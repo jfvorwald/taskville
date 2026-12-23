@@ -1,0 +1,572 @@
+{
+  "pass": "stance",
+  "digest": "a560ec0d2f4fa2b49cff391bc8bfb2d15a3b9f01eaebadf9e83c224a443e4f2d",
+  "steps": [
+    "stand",
+    "ask",
+    "three",
+    "read",
+    "walk-1",
+    "walk-2",
+    "walk-3",
+    "night",
+    "town",
+    "town-pip",
+    "phone",
+    "phone-ask",
+    "phone-three",
+    "phone-helper"
+  ],
+  "views": {
+    "stand": {
+      "state": {
+        "view": "pair",
+        "pose": "stand",
+        "family": "courier",
+        "night": false,
+        "team": 0,
+        "angle": -24,
+        "paused": false
+      },
+      "frames": 2,
+      "diag": {
+        "models": {
+          "calls": 251,
+          "triangles": 90014,
+          "geometries": 167,
+          "textures": 5
+        },
+        "street": {
+          "calls": 96,
+          "triangles": 147168,
+          "geometries": 167,
+          "textures": 5
+        }
+      },
+      "agents": 6,
+      "requests": 2,
+      "layout": {
+        "viewport": [
+          1440,
+          900
+        ],
+        "content": [
+          1440,
+          900
+        ],
+        "small": [],
+        "overlaps": []
+      }
+    },
+    "ask": {
+      "state": {
+        "view": "pair",
+        "pose": "ask",
+        "family": "courier",
+        "night": false,
+        "team": 0,
+        "angle": -24,
+        "paused": false
+      },
+      "frames": 3,
+      "diag": {
+        "models": {
+          "calls": 275,
+          "triangles": 95678,
+          "geometries": 175,
+          "textures": 5
+        },
+        "street": {
+          "calls": 96,
+          "triangles": 147168,
+          "geometries": 175,
+          "textures": 5
+        }
+      },
+      "agents": 6,
+      "requests": 2,
+      "layout": {
+        "viewport": [
+          1440,
+          900
+        ],
+        "content": [
+          1440,
+          900
+        ],
+        "small": [],
+        "overlaps": []
+      }
+    },
+    "three": {
+      "state": {
+        "view": "three",
+        "pose": "ask",
+        "family": "courier",
+        "night": false,
+        "team": 0,
+        "angle": -24,
+        "paused": false
+      },
+      "frames": 4,
+      "diag": {
+        "models": {
+          "calls": 296,
+          "triangles": 107044,
+          "geometries": 184,
+          "textures": 5
+        },
+        "street": {
+          "calls": 143,
+          "triangles": 169890,
+          "geometries": 195,
+          "textures": 5
+        }
+      },
+      "agents": 6,
+      "requests": 2,
+      "layout": {
+        "viewport": [
+          1440,
+          900
+        ],
+        "content": [
+          1440,
+          900
+        ],
+        "small": [],
+        "overlaps": []
+      }
+    },
+    "read": {
+      "state": {
+        "view": "pair",
+        "pose": "read",
+        "family": "courier",
+        "night": false,
+        "team": 0,
+        "angle": -24,
+        "paused": false
+      },
+      "frames": 6,
+      "diag": {
+        "models": {
+          "calls": 295,
+          "triangles": 103214,
+          "geometries": 199,
+          "textures": 5
+        },
+        "street": {
+          "calls": 96,
+          "triangles": 147168,
+          "geometries": 199,
+          "textures": 5
+        }
+      },
+      "agents": 6,
+      "requests": 2,
+      "layout": {
+        "viewport": [
+          1440,
+          900
+        ],
+        "content": [
+          1440,
+          900
+        ],
+        "small": [],
+        "overlaps": []
+      }
+    },
+    "walk-1": {
+      "state": {
+        "view": "pair",
+        "pose": "walk",
+        "family": "courier",
+        "night": false,
+        "team": 0,
+        "angle": -24,
+        "paused": false
+      },
+      "frames": 10,
+      "diag": {
+        "models": {
+          "calls": 251,
+          "triangles": 90014,
+          "geometries": 199,
+          "textures": 5
+        },
+        "street": {
+          "calls": 96,
+          "triangles": 147168,
+          "geometries": 199,
+          "textures": 5
+        }
+      },
+      "agents": 6,
+      "requests": 2,
+      "layout": {
+        "viewport": [
+          1440,
+          900
+        ],
+        "content": [
+          1440,
+          900
+        ],
+        "small": [],
+        "overlaps": []
+      }
+    },
+    "walk-2": {
+      "state": {
+        "view": "pair",
+        "pose": "walk",
+        "family": "courier",
+        "night": false,
+        "team": 0,
+        "angle": -24,
+        "paused": false
+      },
+      "frames": 31,
+      "diag": {
+        "models": {
+          "calls": 251,
+          "triangles": 90014,
+          "geometries": 199,
+          "textures": 5
+        },
+        "street": {
+          "calls": 96,
+          "triangles": 147168,
+          "geometries": 199,
+          "textures": 5
+        }
+      },
+      "agents": 6,
+      "requests": 2,
+      "layout": {
+        "viewport": [
+          1440,
+          900
+        ],
+        "content": [
+          1440,
+          900
+        ],
+        "small": [],
+        "overlaps": []
+      }
+    },
+    "walk-3": {
+      "state": {
+        "view": "pair",
+        "pose": "walk",
+        "family": "courier",
+        "night": false,
+        "team": 0,
+        "angle": -24,
+        "paused": false
+      },
+      "frames": 48,
+      "diag": {
+        "models": {
+          "calls": 251,
+          "triangles": 90014,
+          "geometries": 199,
+          "textures": 5
+        },
+        "street": {
+          "calls": 96,
+          "triangles": 147168,
+          "geometries": 199,
+          "textures": 5
+        }
+      },
+      "agents": 6,
+      "requests": 2,
+      "layout": {
+        "viewport": [
+          1440,
+          900
+        ],
+        "content": [
+          1440,
+          900
+        ],
+        "small": [],
+        "overlaps": []
+      }
+    },
+    "night": {
+      "state": {
+        "view": "pair",
+        "pose": "stand",
+        "family": "courier",
+        "night": true,
+        "team": 1,
+        "angle": -24,
+        "paused": true
+      },
+      "frames": 70,
+      "diag": {
+        "models": {
+          "calls": 257,
+          "triangles": 91202,
+          "geometries": 207,
+          "textures": 5
+        },
+        "street": {
+          "calls": 96,
+          "triangles": 149544,
+          "geometries": 303,
+          "textures": 5
+        }
+      },
+      "agents": 6,
+      "requests": 2,
+      "layout": {
+        "viewport": [
+          1440,
+          900
+        ],
+        "content": [
+          1440,
+          900
+        ],
+        "small": [],
+        "overlaps": []
+      }
+    },
+    "town": {
+      "state": {
+        "view": "town",
+        "pose": "stand",
+        "family": "courier",
+        "night": false,
+        "team": 0,
+        "angle": -24,
+        "paused": true
+      },
+      "frames": 73,
+      "diag": {
+        "town": {
+          "calls": 219,
+          "triangles": 373006,
+          "geometries": 449,
+          "textures": 8
+        }
+      },
+      "agents": 6,
+      "requests": 2,
+      "layout": {
+        "viewport": [
+          1440,
+          900
+        ],
+        "content": [
+          1440,
+          900
+        ],
+        "small": [],
+        "overlaps": []
+      }
+    },
+    "town-pip": {
+      "state": {
+        "view": "town",
+        "pose": "stand",
+        "family": "pip",
+        "night": true,
+        "team": 0,
+        "angle": -24,
+        "paused": true
+      },
+      "frames": 75,
+      "diag": {
+        "town": {
+          "calls": 209,
+          "triangles": 352726,
+          "geometries": 521,
+          "textures": 8
+        }
+      },
+      "agents": 6,
+      "requests": 2,
+      "layout": {
+        "viewport": [
+          1440,
+          900
+        ],
+        "content": [
+          1440,
+          900
+        ],
+        "small": [],
+        "overlaps": []
+      }
+    },
+    "phone": {
+      "state": {
+        "view": "pair",
+        "pose": "stand",
+        "family": "original",
+        "night": false,
+        "team": 0,
+        "angle": -24,
+        "paused": true
+      },
+      "frames": 82,
+      "diag": {
+        "models": {
+          "calls": 251,
+          "triangles": 90014,
+          "geometries": 540,
+          "textures": 8
+        },
+        "street": {
+          "calls": 96,
+          "triangles": 147168,
+          "geometries": 540,
+          "textures": 8
+        }
+      },
+      "agents": 6,
+      "requests": 2,
+      "layout": {
+        "viewport": [
+          390,
+          844
+        ],
+        "content": [
+          390,
+          844
+        ],
+        "small": [],
+        "overlaps": []
+      }
+    },
+    "phone-ask": {
+      "state": {
+        "view": "pair",
+        "pose": "ask",
+        "family": "original",
+        "night": false,
+        "team": 0,
+        "angle": -24,
+        "paused": true
+      },
+      "frames": 83,
+      "diag": {
+        "models": {
+          "calls": 275,
+          "triangles": 95678,
+          "geometries": 540,
+          "textures": 8
+        },
+        "street": {
+          "calls": 96,
+          "triangles": 147168,
+          "geometries": 540,
+          "textures": 8
+        }
+      },
+      "agents": 6,
+      "requests": 2,
+      "layout": {
+        "viewport": [
+          390,
+          844
+        ],
+        "content": [
+          390,
+          844
+        ],
+        "small": [],
+        "overlaps": []
+      }
+    },
+    "phone-three": {
+      "state": {
+        "view": "three",
+        "pose": "walk",
+        "family": "original",
+        "night": false,
+        "team": 0,
+        "angle": -24,
+        "paused": true
+      },
+      "frames": 86,
+      "diag": {
+        "models": {
+          "calls": 271,
+          "triangles": 101236,
+          "geometries": 540,
+          "textures": 8
+        },
+        "street": {
+          "calls": 51,
+          "triangles": 56558,
+          "geometries": 540,
+          "textures": 8
+        }
+      },
+      "agents": 6,
+      "requests": 2,
+      "layout": {
+        "viewport": [
+          390,
+          844
+        ],
+        "content": [
+          390,
+          844
+        ],
+        "small": [],
+        "overlaps": []
+      }
+    },
+    "phone-helper": {
+      "state": {
+        "view": "pair",
+        "pose": "helper",
+        "family": "original",
+        "night": false,
+        "team": 0,
+        "angle": -24,
+        "paused": true
+      },
+      "frames": 88,
+      "diag": {
+        "models": {
+          "calls": 295,
+          "triangles": 103214,
+          "geometries": 540,
+          "textures": 8
+        },
+        "street": {
+          "calls": 96,
+          "triangles": 147168,
+          "geometries": 540,
+          "textures": 8
+        }
+      },
+      "agents": 6,
+      "requests": 2,
+      "layout": {
+        "viewport": [
+          390,
+          844
+        ],
+        "content": [
+          390,
+          844
+        ],
+        "small": [],
+        "overlaps": []
+      }
+    }
+  },
+  "errors": [],
+  "chromium": "156.0.8078.4"
+}
