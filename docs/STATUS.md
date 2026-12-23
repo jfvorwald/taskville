@@ -2,7 +2,19 @@
 
 Lead-owned cross-session summary. Teammates write their own reports in [tasks/](tasks/).
 
-**Updated:** 2026-11-10 UTC. **Main:** 3a34c80. **State:** no gate open. Web performance wave W1 done: moving 60 fps (was 33), idle 20 fps; idle CPU above the 5% budget on a quiet machine, accepted as the stated target by decision #560 (defaults, standing instruction). Backlog cleared except owner-held items: #84 and #86 (staging deploy held, #432), #69 (live permission run held by decision #289). Experiment #231 closed with its comparison report.
+**Updated 2026-12-23 UTC.** The owner passed [G9](https://github.com/jfvorwald/taskville/issues/566) and chose **A, the living miniature**, with Courier for main sessions and Pip for helpers. The gate remains open by request. The [M11 ledger](../tickets.md) tracks the [design](superpowers/specs/2026-12-23-living-miniature-design.md) and [implementation plan](superpowers/plans/2026-12-23-living-miniature.md). Main at ed3cb208 has the merged synthetic recording (#569). The running interface has not changed yet.
+
+## M11 decisions and evidence
+
+- M11.01 #564 passed four fixture checks. The clean Ubuntu run passed 6,075 tests. The [report](tasks/M11.01.md) records the initial group-writable permission failures and exact retest.
+- M11.02 #565 remains on the study branch. The [comparison](https://github.com/jfvorwald/taskville/blob/8599f772383ce75f1ff498c33cdc388162096686/docs/ui/m11/README.md) and [robot studies](https://github.com/jfvorwald/taskville/blob/8599f772383ce75f1ff498c33cdc388162096686/docs/ui/m11/robots/NOTES.md) use invented data. The baseline held a synthetic permission in an isolated engine without answering. Keep the original scores separate from any implemented design.
+- M11.03 #570 records the owner’s G9 choices and the exact signal wording in #571. The only approved prompt retention is a short masked first line on the originating machine. This is a design decision. Existing adapters still discard that text, and shims can spool raw events during an outage. No change to external settings, hosted behavior, the constitution or publication is authorized.
+- The independent review identified six blockers. The [response](tasks/M11.03.md) revises the city layout, label timing, prompt handling and test order. #590 and #591 bring the plan to 19 implementation and verification tickets. [#589](https://github.com/jfvorwald/taskville/issues/589) governs new all-project permission holds. The capability contract does not depend on that decision.
+- Merge #572 first among interface tickets. #567 governs the hosted half and #568 governs publishing. Write the retrospective at the end of each milestone.
+
+## Earlier work
+
+The #560 measurements are **historical M1 results**. They are not a new benchmark of this branch. Open owner holds include #84 and #86 (staging deploy held in #432) and #69 (live permission run held by #289). Experiment #231 closed with its comparison report.
 
 ## Done in web performance wave W1 and backlog wave 7 (2026-11-10)
 
