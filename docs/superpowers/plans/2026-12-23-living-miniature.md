@@ -36,7 +36,7 @@ The first contract ticket owns the policy only. Adapter and domain tasks own sou
 - The aggregate stream starts with `registry` containing project IDs, names and heads. Each `event` carries a StoredEnvelope. A `resnapshot` invalidates a supplied project or the whole subscription. Bootstrap buffers up to the existing stream queue bound, never silently skips. A new registry reconciles added and removed projects. Reconnect with a fresh registry and snapshot. Never parse a global sequence from project-local cursors.
 - `Change` holds event kind, project ID, optional agent ID, event ID, receivedAt, sequence, elapsed-time origin and structured summary fields. `DescriptionOptions` includes privacy, locale, live or replay time, and a stable identity map. `Description` returns name, discriminator, primary line, optional context, source qualification and plain accessible text. Use the same descriptions in the list and scene.
 - All local prompt and title text passes the shared 96-code-point rule. Mask before truncation. When validation fails omit the optional field. Join a turn only by its recorded session. Privacy hides the local line and title.
-- Reuse the installed Node runtime for a bounded parser on the trusted shim path. Never load code from a supervised working directory. Ship a self-contained redactor from existing release tooling. Keep the verified loopback POST and spool protections. Document the missing-runtime behavior before installing.
+- Use a bounded parser on the trusted shim path for the two context-bearing hooks. Keep ordinary tool calls on the existing shell and curl path. Never load code from a supervised working directory. Ship a self-contained redactor from existing release tooling. Keep the verified loopback POST and spool protections. Document the missing-runtime behavior before installing.
 
 ## Complexity tracking
 
@@ -110,7 +110,7 @@ expect([presence(s, main), presence(s, helper)]).toEqual(["closed", "working"])
 
 **After** M11.06. **Lane** domain.
 
-**Owns** `packages/domain/src/selectors/attention.ts`, `packages/domain/test/attention/**`.
+**Owns** `packages/domain/src/selectors/attention.ts`, `packages/domain/src/reducer/{entities/index,entities/sessions,entities/types,index}.ts`, `packages/domain/test/reducer/{late-events.test.ts,snapshots/**}`, `packages/domain/test/attention/**`.
 
 **Interface** `attention(state: ProjectState, now: number, options?): Attention[]`.
 
@@ -121,7 +121,7 @@ expect([silentAt(600000), silentAt(600001)]).toEqual([false, true])
 ```
 
 - [ ] Run `pnpm exec vitest run packages/domain/test/attention/main-silence.test.ts`. Confirm the named behavior or missing new interface fails before changing source.
-- [ ] Qualify observed open working Claude and Codex sessions with unknown connection in addition to connected helpers. Exclude explicit disconnects, closed, idle, waiting, attention and late-only sessions. Keep injected time, the existing threshold and a heuristic duration. Suppress warnings on stale transport in the presenter. Never fabricate connections.
+- [ ] Qualify observed open working Claude and Codex sessions with unknown connection in addition to connected helpers. Exclude explicit disconnects, closed, idle, waiting, attention and late-only sessions. Project optional Session.lastLiveWorkAt for non-late live tool or activity starts owned by that session. Clear on reopen, use the later of matching live times, and bump REDUCER_VERSION. Require evidence for the current work. Keep injected time, the existing threshold and a heuristic duration. Suppress warnings on stale transport in the presenter. Never fabricate connections.
 - [ ] Rerun the focused command and require a pass. Exercise both runtimes, a helper, idle, explicit disconnect, refreshed work and replay clock reversal.
 - [ ] Commit only the owned paths, including the report, with `git commit -m "M11.07 Warn about silent main sessions without inventing connections"`. Request independent review and record the accepted commit.
 
@@ -160,15 +160,15 @@ expect(allCapturedBytes).not.toContain(secondLine)
 ```
 
 - [ ] Run `pnpm exec vitest run apps/cli/test/shim/context.test.ts`. Confirm the named behavior or missing new interface fails before changing source.
-- [ ] Use bounded in-memory JSON parsing before any temporary or durable write. Use the existing runtime, trusted installed paths and shared redactor. Reduce prompt hooks to routing metadata and masked first line. Apply the same bound to session_title. No raw argv or regex JSON parser. Fail to metadata or a skipped marker and let the caller continue. Preserve ordinary tool events and replay IDs. Package the filter and preview its installation.
+- [ ] Use bounded in-memory JSON parsing before any temporary or durable write. Pin the context mode in the installer for UserPromptSubmit and SessionStart. Use the existing runtime, trusted installed paths and shared redactor for these hooks only. Keep the shell and curl path for tool calls with no Node startup. An unclassified invocation must protect context too. Recognize both old and new commands on uninstall. Reduce prompt hooks to routing metadata and masked first line. Apply the same bound to session_title. No raw argv or regex JSON parser. Fail to metadata or a skipped marker and let the caller continue. Preserve ordinary tool events and replay IDs. Package the filter and preview its installation.
 - [ ] Rerun the focused command and require a pass. Both shims up and down, lost response, escaped and duplicate keys, Unicode, malformed, over-limit and absent filter. Test install and removal in disposable homes only.
 - [ ] Commit only the owned paths, including the report, with `git commit -m "M11.09 Protect prompt and title text before either shim can spool it"`. Request independent review and record the accepted commit.
 
 ### M11.10 · Retain local masked prompt context and an optional named title
 
-**After** M11.07, M11.09. **Lane** adapter.
+**After** M11.07, M11.09, M11.11. **Lane** adapter.
 
-**Owns** `packages/protocol/src/payloads.ts`, `packages/protocol/test/local-context.test.ts`, `packages/adapters/src/{claude-code/core/map,codex/map}.ts`, `packages/adapters/test/{claude-code/core,codex}/**`, `packages/domain/src/reducer/{entities/types,entities/sessions,entities/index,index}.ts`, `packages/domain/test/reducer/**`, `apps/engine/src/sources/{claude-code,codex}/**`, `apps/engine/src/ingest/normalize.ts`, `apps/engine/test/sources/**`, `specs/001-headless-foundation/contracts/events.md`, `docs/guide/privacy.md`.
+**Owns** `packages/protocol/src/payloads.ts`, `packages/protocol/test/local-context.test.ts`, `packages/adapters/src/{claude-code/core/map,codex/map}.ts`, `packages/adapters/test/{claude-code/core,codex}/**`, `packages/domain/src/reducer/{entities/types,entities/sessions,entities/index,index}.ts`, `packages/domain/test/reducer/**`, `apps/engine/src/sources/{claude-code,codex}/**`, `apps/engine/src/ingest/normalize.ts`, `apps/engine/test/sources/**`, `apps/cli/src/commands/events.ts`, `apps/cli/test/local-context.test.ts`, `specs/001-headless-foundation/contracts/{events,cli}.md`, `docs/guide/privacy.md`.
 
 **Interface** `Session.title?: string and Session.promptLine?: string`.
 
@@ -179,7 +179,7 @@ expect(currentSession(next).promptLine).toBeUndefined()
 ```
 
 - [ ] Run `pnpm exec vitest run packages/domain/test/reducer/local-context.test.ts`. Confirm the named behavior or missing new interface fails before changing source.
-- [ ] Allow optional title on session.started and promptLine on session.prompt_submitted. Remask with localLine before persistence, including legacy ingress. A new submission replaces or clears context. Old empty payloads still replay. Bump the reducer version. No new logs or route. Audit diagnostic and export paths.
+- [ ] Allow optional title on session.started and promptLine on session.prompt_submitted. Remask with localLine before persistence, including legacy ingress and direct batches, before stripping controls, hashing or storing. Keep a line break from joining two lines. Never pass local context to the JSON output of either events follow mode. Test that boundary with the existing CLI. A new submission replaces or clears context. Old empty payloads still replay. Bump the reducer version. No new logs or route. Audit diagnostic and export paths.
 - [ ] Rerun the focused command and require a pass. Trace both adapters through restart, snapshots, old spools and CLI. Assert no raw prompt or secret persisted. Keep new text out of diagnostics, export and watch. Distinguish title from username.
 - [ ] Commit only the owned paths, including the report, with `git commit -m "M11.10 Retain local masked prompt context and an optional named title"`. Request independent review and record the accepted commit.
 
@@ -360,17 +360,17 @@ expect([mode, target.projectId, submitted]).toEqual(["live", "lantern", 0])
 
 **After** M11.19. **Lane** review.
 
-**Owns** `tests/e2e/web/miniature/**`, `apps/web/e2e/miniature/**`.
+**Owns** `tests/e2e/web/miniature.spec.ts`, `tests/e2e/web/miniature/**`, `apps/web/e2e/miniature/**`.
 
 **Interface** `paired disposable capture harness and the fixed moments API`.
 
-- [ ] Write `tests/e2e/web/miniature/everyday.spec.ts`. Test that requests and labels update within a second during motion. Use the nearby harness to construct these observations.
+- [ ] Write `tests/e2e/web/miniature.spec.ts`. Test that requests and labels update within a second during motion. Use the nearby harness to construct these observations.
 
 ```ts
 expect(maxBrowserReceiptToVisibleMs).toBeLessThanOrEqual(1000)
 ```
 
-- [ ] Run `pnpm --filter @taskville/web exec playwright test -c ../../tests/e2e/web/playwright.config.ts miniature/everyday.spec.ts`. Confirm the named behavior or missing new interface fails before changing source.
+- [ ] Run `VITE_TV_TEST_HOOKS=1 pnpm --filter @taskville/web exec vite build && pnpm --filter @taskville/web exec playwright test -c ../../tests/e2e/web/playwright.config.ts miniature.spec.ts`. Confirm the named behavior or missing new interface fails before changing source.
 - [ ] Start the exact client against a throwaway engine with synthetic names. Open a paired stream before sending the real synthetic held request. Assert the 00:30 answers at browser receipt and throughout the walk. Capture the client and study at matching times without real secrets. Run fresh viewers and an independent Opus screenshot-first review. Compare with private runtime observations and collect separate performance evidence on authorized platforms.
 - [ ] Rerun the focused command and require a pass. Verify all acceptance rows, four themes and states, keyboard and contrast. Report platform-specific evidence gaps. No user-level installation, real prompt disclosure, benchmark on Mac or automatic permission answer.
 - [ ] Commit only the owned paths, including the report, with `git commit -m "M11.20 Prove the running client against the selected study"`. Request independent review and record the accepted commit.
