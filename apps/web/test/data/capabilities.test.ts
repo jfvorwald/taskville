@@ -1,12 +1,5 @@
-import { beforeAll, describe, expect, it } from "vitest";
-
-// Load the public export if present so the red phase fails at a named assertion.
-const capabilityPath = "../../src/data/capabilities.ts";
-const modules = import.meta.glob<{ viewerCapabilities?: (input: unknown) => unknown }>(
-  "../../src/data/capabilities.ts",
-  { eager: true },
-);
-const viewerCapabilities = modules[capabilityPath]?.viewerCapabilities;
+import { describe, expect, it } from "vitest";
+import { type ViewerContext, viewerCapabilities } from "../../src/data/capabilities.ts";
 
 const denied = { answerRequests: false, readCode: false, openSessions: false };
 const readOnly = { answerRequests: false, readCode: true, openSessions: false };
@@ -68,7 +61,7 @@ const recognizedRows = [
   ),
 ];
 
-const malformedRows = [
+const malformedRows: { name: string; input: unknown }[] = [
   ...Object.keys(pairedLiveBrowser).map((missing) => ({
     name: `missing ${missing}`,
     input: Object.fromEntries(Object.entries(pairedLiveBrowser).filter(([key]) => key !== missing)),
@@ -91,18 +84,14 @@ const malformedRows = [
 ];
 
 describe("viewerCapabilities prevents watch from inheriting local capabilities", () => {
-  beforeAll(() => {
-    expect(viewerCapabilities, "Missing public viewerCapabilities export").toBeTypeOf("function");
-  });
-
   it.each(recognizedRows)(
     "$surface $mode with paired=$paired, connection=$connection, privacy=$privacy",
     ({ expected, ...input }) => {
-      expect(viewerCapabilities?.(input)).toStrictEqual(expected);
+      expect(viewerCapabilities(input)).toStrictEqual(expected);
     },
   );
 
   it.each(malformedRows)("denies all capabilities for $name", ({ input }) => {
-    expect(viewerCapabilities?.(input)).toStrictEqual(denied);
+    expect(viewerCapabilities(input as ViewerContext)).toStrictEqual(denied);
   });
 });
