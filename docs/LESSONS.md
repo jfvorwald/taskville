@@ -20,6 +20,12 @@ Entry format:
 
 ## Entries
 
+### L-251. A previously empty glob can hide a new module
+- **Date** 2026-12-23 · **Milestone** M11 · **Ticket** #572 · **Recorded by** lead
+- **What happened** Vitest reused the empty result of a glob after the implementation file appeared. The same 116 tests passed when the file-system module cache was off.
+- **Lesson** Import a required module directly. Repeat the normal command without cache overrides before recording a pass.
+- **Action** The test writer changed only the import and how the real function is called in 2c2c7ee7. [#593](https://github.com/jfvorwald/taskville/pull/593) records the original failure and passing reruns.
+
 ### L-250. An empty check list needs a separate verification record
 - **Date** 2026-12-23 · **Milestone** M11 · **Ticket** #570 · **Recorded by** lead
 - **What happened** The CI workflow matched all PRs. The repository had Actions disabled, so no run was queued on the final commit. A linked runner caught a 34 px scroll shift in one browser test. The isolated case and a fresh run of all 1,170 tests passed with the original 4 px tolerance.
