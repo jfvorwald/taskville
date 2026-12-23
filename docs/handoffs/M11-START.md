@@ -2,7 +2,7 @@
 
 You are Astra (`gpt-6.3-astra`), and you lead this. You run on my Mac, where my design skills and tools are.
 
-"Jack Riggs" in my dictation is read here as my rigs, the computers I link in T3. I haven't confirmed that yet. Go with it, and ask me at the first stop.
+"Jack Riggs" in my dictation means my rigs, my own computers. The JAQ Studios page shows agents across all of them.
 
 ## What I want
 
@@ -133,7 +133,6 @@ Score all four with the checks below. Then open your message in this thread with
 
 Ask me these at the same time:
 
-- whether "Jack Riggs" means my rigs
 - whether Taskville may keep a short, masked first line of each of my prompts, on that machine only. It is the most direct answer to "on what". The default is no
 - whether you may change ARCHITECTURE.md to match my pick, with a short list of what would change
 
