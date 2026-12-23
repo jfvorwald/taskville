@@ -165,6 +165,11 @@ try {
   await click("button[data-pose=stand]");
   await shot("compact");
   assert.deepEqual(Object.keys(report.views), steps);
+  for (const [id, { layout }] of Object.entries(report.views)) {
+    assert.deepEqual(layout.content, layout.viewport, id + " must fit the viewport");
+    assert.deepEqual(layout.small, [], id + " needs 44 px targets");
+    assert.deepEqual(layout.overlaps, [], id + " controls must stay separate");
+  }
   assert.deepEqual(report.errors, []);
 } finally {
   writeFileSync(resolve(out, "observations.json"), JSON.stringify(report, null, 2) + "\n");
