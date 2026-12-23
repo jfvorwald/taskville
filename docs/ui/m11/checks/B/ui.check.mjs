@@ -430,46 +430,49 @@ await check("agents stand out from what is behind them, 3:1, day and night", asy
   }
 });
 
-await check("frame cost", async () => {
-  const tab = await open("moment=busy&t=30&paused=1");
-  const cost = await tab.evaluate(() => {
-    const times = [];
-    for (let i = 0; i < 40; i += 1) {
-      const from = performance.now();
-      window.taskville.seek(10 + i / 2);
-      times.push(performance.now() - from);
-    }
-    times.sort((a, b) => a - b);
-    return {
-      ...window.taskville.render(),
-      middle: times[20].toFixed(1),
-      worst: times.at(-1).toFixed(1),
-    };
+// Keep timing measurements out of functional runs. No Mac benchmarks for this study.
+if (process.platform !== "darwin" && process.env.TASKVILLE_STUDY_TIMINGS === "1") {
+  await check("frame cost", async () => {
+    const tab = await open("moment=busy&t=30&paused=1");
+    const cost = await tab.evaluate(() => {
+      const times = [];
+      for (let i = 0; i < 40; i += 1) {
+        const from = performance.now();
+        window.taskville.seek(10 + i / 2);
+        times.push(performance.now() - from);
+      }
+      times.sort((a, b) => a - b);
+      return {
+        ...window.taskville.render(),
+        middle: times[20].toFixed(1),
+        worst: times.at(-1).toFixed(1),
+      };
+    });
+    note(JSON.stringify(cost));
+    await tab.done();
   });
-  note(JSON.stringify(cost));
-  await tab.done();
-});
 
-await check("the running page keeps moving smoothly while someone walks", async () => {
-  const tab = await open("moment=busy&t=20");
-  const gaps = await tab.evaluate(
-    () =>
-      new Promise((done) => {
-        const list = [];
-        let last = performance.now();
-        const step = (now) => {
-          list.push(now - last);
-          last = now;
-          if (list.length < 150) requestAnimationFrame(step);
-          else done(list.slice(10).sort((a, b) => a - b));
-        };
-        requestAnimationFrame(step);
-      }),
-  );
-  note(`frame gap middle ${gaps[70].toFixed(1)} ms, 95th ${gaps[133].toFixed(1)} ms`);
-  assert.ok(gaps[70] < 20);
-  await tab.done();
-});
+  await check("the running page keeps moving smoothly while someone walks", async () => {
+    const tab = await open("moment=busy&t=20");
+    const gaps = await tab.evaluate(
+      () =>
+        new Promise((done) => {
+          const list = [];
+          let last = performance.now();
+          const step = (now) => {
+            list.push(now - last);
+            last = now;
+            if (list.length < 150) requestAnimationFrame(step);
+            else done(list.slice(10).sort((a, b) => a - b));
+          };
+          requestAnimationFrame(step);
+        }),
+    );
+    note(`frame gap middle ${gaps[70].toFixed(1)} ms, 95th ${gaps[133].toFixed(1)} ms`);
+    assert.ok(gaps[70] < 20);
+    await tab.done();
+  });
+}
 
 await browser.close();
 const failed = results.filter((r) => !r).length;

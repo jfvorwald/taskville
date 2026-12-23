@@ -4,7 +4,8 @@ import { mkdirSync, writeFileSync, readFileSync } from 'node:fs'
 import { dirname,resolve } from 'node:path'
 import { fileURLToPath,pathToFileURL } from 'node:url'
 const top=resolve(dirname(fileURLToPath(import.meta.url)),'..')
-const browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-angle=swiftshader']})
+const launch=()=>chromium.launch({args:['--enable-unsafe-swiftshader','--use-angle=swiftshader']})
+let browser=await launch()
 const size={width:1440,height:900}
 const cases=[['everyday'],['night','night=1'],['selected','selected=1'],['quiet','moment=quiet'],['busy','moment=busy'],['empty','moment=empty'],['studios','studios=1'],['walk-1','',2],['walk-2','',19],['walk-3','',29.5],['monitor','',30,2560,1440],['phone','',30,390,844],['compact','',30,480,360]]
 function probe(){
@@ -100,6 +101,11 @@ async function shots(id){
    }
    console.log(id,name,info.unresolved?'missing text':'',info.clipped,info.textOverflows,info.coverage)
    await page.close()
+   // Restart after the logbook sweep, which otherwise stalled the next WebGL page twice.
+   if(id==='B'&&name==='busy'){
+     await browser.close()
+     browser=await launch()
+   }
  }
  writeFileSync(resolve(top,'checks',id,'capture.json'),JSON.stringify(report,null,2)+'\n')
  console.log(id,report.errors,report.external,report.watchRedFlags,report.busy)

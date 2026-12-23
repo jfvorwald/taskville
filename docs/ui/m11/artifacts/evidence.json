@@ -1,0 +1,584 @@
+{
+  "version": 1,
+  "runId": "M11.02-g9-frozen",
+  "scoreSeconds": 30,
+  "day": "local daytime override",
+  "captures": [
+    {
+      "version": "today",
+      "state": "everyday",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/today/everyday.png",
+      "sha256": "c06e575fce2079b240b288affb7ec47aa6dfe4a9a91db7ad07d06113ed292d85"
+    },
+    {
+      "version": "today",
+      "state": "night",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/today/night.png",
+      "sha256": "ab7c3a3c9a48ed58c0050ef44cb55acf6353b11a2317a65924e608ab1832d210"
+    },
+    {
+      "version": "today",
+      "state": "selected",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/today/selected.png",
+      "sha256": "9867a93057fbdd4824baba91318aa70853566c145c5180f3e791e4ad1eb61494"
+    },
+    {
+      "version": "today",
+      "state": "quiet",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/today/quiet.png",
+      "sha256": "6d58d50ee53027d72f56b8b331774be0d9b6f3c0128cefe1ef0196a470f9f342"
+    },
+    {
+      "version": "today",
+      "state": "busy",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/today/busy.png",
+      "sha256": "7c9ca9197cd6bbf5ad4e9892a35b8b0a59eba0a834c3f22ff36d897be6a85280"
+    },
+    {
+      "version": "today",
+      "state": "empty",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/today/empty.png",
+      "sha256": "05f5cf1800250a866e36ad65b084112f25f71b82e78f36ff766d6cc264f59803"
+    },
+    {
+      "version": "today",
+      "state": "walk-1",
+      "seconds": 2,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/today/walk-1.png",
+      "sha256": "e948c3f7d97642ab08bc15c8c495c731c8ca380c33c6e2b79c65dfeb5314926f"
+    },
+    {
+      "version": "today",
+      "state": "walk-2",
+      "seconds": 19,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/today/walk-2.png",
+      "sha256": "43e2fff7cefb784238403842654d395b699dcf8f6ff546f555fff30aab395f00"
+    },
+    {
+      "version": "today",
+      "state": "walk-3",
+      "seconds": 29.5,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/today/walk-3.png",
+      "sha256": "15dc6290536aef915506fd7e3429ce7abe2c1e1d6ee1b2237efa0d3cec85d109"
+    },
+    {
+      "version": "today",
+      "state": "monitor",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 2560,
+      "height": 1440,
+      "file": "captures/today/monitor.png",
+      "sha256": "e68a70a86e6653d05b708bacaf8ef728ed03810ee2c3fc03d86bffbc09325426"
+    },
+    {
+      "version": "today",
+      "state": "compact",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 480,
+      "height": 360,
+      "file": "captures/today/compact.png",
+      "sha256": "db03aad3d337160df17728ad7ee4cb10635937929686c973b2f739764d261fd3"
+    },
+    {
+      "version": "today",
+      "state": "phone",
+      "seconds": 30,
+      "mode": "mobile",
+      "width": 390,
+      "height": 844,
+      "file": "captures/today/phone.png",
+      "sha256": "b542a241b2900c6238e61313284b8d87b706c72ca455c6e084a21e998fc44408"
+    },
+    {
+      "version": "today",
+      "state": "blur",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/today/blur.png",
+      "sha256": "7b9ccec26087c9f82b49019b5e942094a1c5c466e0519f401e2eff6ce09a65bc"
+    },
+    {
+      "version": "A",
+      "state": "everyday",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/A/everyday.png",
+      "sha256": "96254d9c73659f60a4d9badb3a243992364be87bd2c0cdb7e63ab0d05812ff28"
+    },
+    {
+      "version": "A",
+      "state": "night",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/A/night.png",
+      "sha256": "7a022da4bdb90667bc0a1c9a124c36a0ecebefc87f74637335880727a8eb3ac1"
+    },
+    {
+      "version": "A",
+      "state": "selected",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/A/selected.png",
+      "sha256": "d47465c36eed570470174a60eb0241c08eba78fb64ce5052f202a3d084d602ab"
+    },
+    {
+      "version": "A",
+      "state": "quiet",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/A/quiet.png",
+      "sha256": "6005f47d02ab54c78af2d9ca67a9ae1b25f70d35716e9c9c881009e2f12974d1"
+    },
+    {
+      "version": "A",
+      "state": "busy",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/A/busy.png",
+      "sha256": "12cca47d25fd166c9fb902d524957a356c869f2eabcff0d837871cbefbf4c1c6"
+    },
+    {
+      "version": "A",
+      "state": "empty",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/A/empty.png",
+      "sha256": "41284a05351e4a31365d2e3bdf3e2b4283618568b83ab73f16f4b4fbd4f6bcae"
+    },
+    {
+      "version": "A",
+      "state": "walk-1",
+      "seconds": 2,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/A/walk-1.png",
+      "sha256": "ffaf5a2dfea104413f3b5c5401ff012c79fc57f3c8ac646f3c5bdbf008006201"
+    },
+    {
+      "version": "A",
+      "state": "walk-2",
+      "seconds": 19,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/A/walk-2.png",
+      "sha256": "f02700065fa1872b0414b1401214d0642e7a5a9b88a15e8437faf438fcf33d7f"
+    },
+    {
+      "version": "A",
+      "state": "walk-3",
+      "seconds": 29.5,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/A/walk-3.png",
+      "sha256": "df3302ecf1edfa1196309ee50920f09be30935a3afe29f39aab0c2aa47733ed7"
+    },
+    {
+      "version": "A",
+      "state": "monitor",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 2560,
+      "height": 1440,
+      "file": "captures/A/monitor.png",
+      "sha256": "15415420501859ce42a5d4978812a0c0d12d7766a9edd645f533a6a0ded209f2"
+    },
+    {
+      "version": "A",
+      "state": "compact",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 480,
+      "height": 360,
+      "file": "captures/A/compact.png",
+      "sha256": "99d3ede96833bab64cfd0bf71979b1b1fc4300708ad480b10c8f25b58cd4a8d4"
+    },
+    {
+      "version": "A",
+      "state": "phone",
+      "seconds": 30,
+      "mode": "mobile",
+      "width": 390,
+      "height": 844,
+      "file": "captures/A/phone.png",
+      "sha256": "17f23c6576fa4c0cc6f91b2433d052946e95fa6734be32f478fb3c6ec5a0df20"
+    },
+    {
+      "version": "A",
+      "state": "blur",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/A/blur.png",
+      "sha256": "6b88c56a1f8da6be84b5d4ab820cfe2d7cb62ed4bbbf84df901d5d8acabc757f"
+    },
+    {
+      "version": "A",
+      "state": "studios",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/A/studios.png",
+      "sha256": "e334127c79a99793b41d3a86ba82cd3dc7ec7a19517ff3f7a9f6d81493cc25e1"
+    },
+    {
+      "version": "B",
+      "state": "everyday",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/B/everyday.png",
+      "sha256": "1a585c694cc607e8b647e9a7fb6675d6f65a285c4fc50da6b27a6b31c94f778d"
+    },
+    {
+      "version": "B",
+      "state": "night",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/B/night.png",
+      "sha256": "958fa31eeafe4d381b3b9a7ef9a4d193f45691a7bac0bf011703674a9a8539a6"
+    },
+    {
+      "version": "B",
+      "state": "selected",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/B/selected.png",
+      "sha256": "e9a84a6ef991f8044535052a9263e47945555e72b5c74bfc810e1c4b88a13ee5"
+    },
+    {
+      "version": "B",
+      "state": "quiet",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/B/quiet.png",
+      "sha256": "81726380289b660c4873cdf966d7cb21a8a084a98288783e5f75904d5af1d8c8"
+    },
+    {
+      "version": "B",
+      "state": "busy",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/B/busy.png",
+      "sha256": "abb59ce3279c79c9fac1f6cc5e0188e108c59b985ff4455dc16863d7f99cf0ef"
+    },
+    {
+      "version": "B",
+      "state": "empty",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/B/empty.png",
+      "sha256": "8c521b72c81de5049ad7d43def238ab9f030a250db7d7305b8cf4f4c45acc46a"
+    },
+    {
+      "version": "B",
+      "state": "walk-1",
+      "seconds": 2,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/B/walk-1.png",
+      "sha256": "4ae26f7b3d839a3672e56d3d19b817907130357a887546b6893d0f27eeb79a59"
+    },
+    {
+      "version": "B",
+      "state": "walk-2",
+      "seconds": 19,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/B/walk-2.png",
+      "sha256": "6f06b493dfb33072ef0114f0e16a7437ea4104e12480c1b8ce1f40da3a1275a3"
+    },
+    {
+      "version": "B",
+      "state": "walk-3",
+      "seconds": 29.5,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/B/walk-3.png",
+      "sha256": "8cfc694d2b6d802a620d5806b19c45a8f66c15f3356893382de0b5d85ced4c0e"
+    },
+    {
+      "version": "B",
+      "state": "monitor",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 2560,
+      "height": 1440,
+      "file": "captures/B/monitor.png",
+      "sha256": "65312915e8f46619b0c147b4003d4527a772d96e5a848ea447218a55f2decd7e"
+    },
+    {
+      "version": "B",
+      "state": "compact",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 480,
+      "height": 360,
+      "file": "captures/B/compact.png",
+      "sha256": "de0daef7074be00124374ddd682160b21a68fe1b6e4e24b419366e7b99f69a06"
+    },
+    {
+      "version": "B",
+      "state": "phone",
+      "seconds": 30,
+      "mode": "mobile",
+      "width": 390,
+      "height": 844,
+      "file": "captures/B/phone.png",
+      "sha256": "885a104978013341faebeb7fc9c9041e7a6d7c8c0d623d1a81240653011c50ff"
+    },
+    {
+      "version": "B",
+      "state": "blur",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/B/blur.png",
+      "sha256": "fe1bdb22257ea1cf0c5e65899ce4129ea9d2abf7bf7111ff228c63facb78142a"
+    },
+    {
+      "version": "B",
+      "state": "studios",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/B/studios.png",
+      "sha256": "9b067af80cf93723d693cf5b982755f72b751fb6508e3399e4661741281102d5"
+    },
+    {
+      "version": "C",
+      "state": "everyday",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/C/everyday.png",
+      "sha256": "36987a3eb5c8bc7abb5b4a9beae1ed98461938e13fcf6531457f9a094330099d"
+    },
+    {
+      "version": "C",
+      "state": "night",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/C/night.png",
+      "sha256": "956db9e410314517828063d833be6bd7ac5b6203b74b530b142cbf825cb5f0b7"
+    },
+    {
+      "version": "C",
+      "state": "selected",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/C/selected.png",
+      "sha256": "c3ed40e755818a39b06fde1364c87a6d93f6c27fb481793ccb52d5501e356e78"
+    },
+    {
+      "version": "C",
+      "state": "quiet",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/C/quiet.png",
+      "sha256": "af72d3a18dd7ac7674f8beaabb98e012503a071f89ab33cdc0608227f6bcbed5"
+    },
+    {
+      "version": "C",
+      "state": "busy",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/C/busy.png",
+      "sha256": "c1a596bd773b67a6ade44cd002c49f08fd77262424835459e439f5c1761c161d"
+    },
+    {
+      "version": "C",
+      "state": "empty",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/C/empty.png",
+      "sha256": "b019796caa446fc543b85dc8c1c28276444ce2388facc6035d8902a18b8c2085"
+    },
+    {
+      "version": "C",
+      "state": "walk-1",
+      "seconds": 2,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/C/walk-1.png",
+      "sha256": "9d1ee830a6fe294bafda18c93b43a7c050434608b181201b72ddfc48c6fa1b40"
+    },
+    {
+      "version": "C",
+      "state": "walk-2",
+      "seconds": 19,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/C/walk-2.png",
+      "sha256": "965691cd27441e2547e06abe6a2b3f9dd686d904c212e3723dbdd9528ae1a6ac"
+    },
+    {
+      "version": "C",
+      "state": "walk-3",
+      "seconds": 29.5,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/C/walk-3.png",
+      "sha256": "3f4827293a6627a682a8a586d0bd2556beef92ac5c776501b88c72944374b5f9"
+    },
+    {
+      "version": "C",
+      "state": "monitor",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 2560,
+      "height": 1440,
+      "file": "captures/C/monitor.png",
+      "sha256": "dbe024e1d46eee90f10e28b168eeafa7992eb34f3efd46a9cde6569845e1b291"
+    },
+    {
+      "version": "C",
+      "state": "compact",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 480,
+      "height": 360,
+      "file": "captures/C/compact.png",
+      "sha256": "cd97b85515342623f94601475bddfd96b6aeb0223a9f95f150e6c81807ecd190"
+    },
+    {
+      "version": "C",
+      "state": "phone",
+      "seconds": 30,
+      "mode": "mobile",
+      "width": 390,
+      "height": 844,
+      "file": "captures/C/phone.png",
+      "sha256": "fc6dc0e0579dea980858348645e0c2ed53bedd3b500178b0caa7d99b1b9ef7ab"
+    },
+    {
+      "version": "C",
+      "state": "blur",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/C/blur.png",
+      "sha256": "df7e571c02766d48f0b6c40dcd64baa4d91299b2f32fb3e7ab5f6407e353cb5f"
+    },
+    {
+      "version": "C",
+      "state": "studios",
+      "seconds": 30,
+      "mode": "desktop",
+      "width": 1440,
+      "height": 900,
+      "file": "captures/C/studios.png",
+      "sha256": "b39566ec1ffba4a6fe9c727e5bd2fcc58b312f28bb9b5b5e2e561f78593ef47c"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "A.html",
+      "sha256": "a3d3f83885c5fd3208691065362aee89c5d814d5a5da057406f27f5dca4bac71"
+    },
+    {
+      "path": "B.html",
+      "sha256": "e6749e304df7e6f450c99ba46d0d626d5fe6d4aa090a170355390ee419e03ef0"
+    },
+    {
+      "path": "C.html",
+      "sha256": "23bbb15595d6aff4ae1896d98afc21a96f9fc3893f81bef3f1c2f0e44304a247"
+    },
+    {
+      "path": "captures/everyday.png",
+      "sha256": "d18e9b8aa043ef9908aabfb375b52780aeee86944493e9a6d93eeca18eab4f71"
+    },
+    {
+      "path": "checks/today/RESULTS.md",
+      "sha256": "4e7663d8f90067f54a925753b27c128bc0feeec4716c3bf89e863406e30d8214"
+    },
+    {
+      "path": "artifacts/final-evidence.md",
+      "sha256": "f4e35a96d9bf90cc4b89a800dca0f896057e31dbe095670fd296fdb9a7783801"
+    }
+  ]
+}

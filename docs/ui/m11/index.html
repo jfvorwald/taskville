@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>Taskville · The same minute</title>
+<style>
+:root{font:16px/1.5 "Avenir Next","Segoe UI",system-ui,sans-serif;color-scheme:dark;color:#f5f7fd;--chalk:#c6d6ef;--rule:#30425a;--sea:#9ae8ff;--warm:#ffc679;font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}
+body{background:#0a1426;margin:0}
+header,nav,.controls,.row,aside{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+header{padding:12px max(16px,2vw);justify-content:space-between;gap:10px;border-bottom:1px solid var(--rule)}
+h1,h2,h3,button,strong{font-weight:600}
+h1{font-size:20px;letter-spacing:-.03em;margin:0}
+h1 span{color:var(--chalk);font-weight:400;font-size:16px;margin-left:10px}
+a{color:var(--sea);text-decoration-thickness:1px;text-underline-offset:.24em}
+a:hover{color:white}
+button,select{min-height:44px;min-width:44px;cursor:pointer;background:transparent;border:1px solid transparent;font:inherit;color:var(--chalk);border-radius:7px;padding:0 13px}
+nav{gap:2px}nav button{font-weight:600}
+nav button[aria-pressed=true]{background:#d9edff;color:#0b1d33}
+.controls{gap:4px}
+select{background:#101e34;border-color:var(--rule)}
+button:is(:focus-visible,:hover),select:hover{border-color:var(--sea);color:var(--sea)}
+button:disabled{opacity:.5;cursor:default}
+a:focus-visible,button:focus-visible,select:focus-visible{outline:3px solid var(--warm);outline-offset:2px}
+figure{display:block;position:relative;max-height:calc(100dvh - 74px);overflow:auto;margin:0;background:#070f1c;scrollbar-width:thin;outline-offset:-3px}
+figure img{display:block;max-width:none;margin:auto}
+body.fit figure img{max-height:calc(100dvh - 76px);max-width:100%;object-fit:contain}
+body.hide header,body.hide aside,body.hide article{display:none}
+body.hide figure{max-height:100dvh}body.hide.fit figure img{max-height:100dvh}
+aside{justify-content:space-between;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);padding:10px max(16px,2vw);font-size:15px;color:var(--chalk)}
+article{max-width:1112px;padding:36px 24px 80px;margin:auto}
+h2{font-size:clamp(26px,3vw,36px);line-height:1.15;letter-spacing:-.04em;margin:0 0 16px}
+h3{font-size:20px;margin:28px 0 8px}
+p{color:var(--chalk);margin:8px 0 16px;max-width:77ch}
+strong{color:#f4f8ff}
+.row{margin:20px 0 40px;gap:20px}
+.row a{min-height:44px;display:inline-flex;align-items:center;gap:8px}
+table{border-collapse:collapse;width:100%;text-align:left;font-size:15px}
+th,td{padding:12px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{color:var(--sea);font-weight:600}
+td:first-child{width:29%;color:var(--chalk)}
+td:not(:first-child){min-width:120px}td[data-mark=miss]{color:var(--warm)}
+.scroll{overflow:auto}kbd{font:inherit;color:#e6f1ff}
+details{border-top:1px solid var(--rule);margin-top:24px}
+summary{cursor:pointer;padding:16px 0;color:var(--sea)}
+li{margin-bottom:8px;color:var(--chalk)}
+@media(max-width:900px){header{padding:8px 12px}header h1{display:none}nav{justify-content:space-between}nav button{padding:0 8px}
+.controls{width:100%;justify-content:space-between}select{max-width:44vw}figure,body.fit figure img{max-height:calc(100dvh - 125px)}article{padding:28px 16px}}
+@media(max-width:600px){nav{width:100%}button span,aside span{display:none}}
+</style>
+</head>
+<body>
+<header>
+<h1>Taskville <span>00:30</span></h1>
+<nav aria-label="Choose a view">
+<button data-id="today">Today</button>
+<button data-id="A">A <span>Miniature</span></button>
+<button data-id="B">B <span>Logbook</span></button>
+<button data-id="C">C <span>Streets</span></button>
+</nav>
+<div class="controls">
+<select aria-label="Moment or size">
+<option value="everyday">Everyday</option>
+<option value="quiet">Quiet</option>
+<option value="busy">Busy</option>
+<option value="night">Night</option>
+<option value="selected">Selection</option>
+<option value="monitor">Second monitor</option>
+<option value="phone">Phone</option>
+<option value="compact">Small window</option>
+<option value="studios">JAQ Studios</option>
+<option value="empty">Empty city</option>
+<option value="walk-1">Walk · 00:02</option>
+<option value="walk-2">Walk · 00:19</option>
+<option value="walk-3">Walk · 00:29.5</option>
+<option value="blur">Blur</option>
+</select>
+<button id="size">Fit</button><button id="full">Hide controls</button>
+<a href="#scores">Scores</a>
+</div>
+</header>
+<figure tabindex="0" aria-label="Comparison at actual size. Press 0, A, B or C to switch. Press F to show or hide controls.">
+<img id="frame" alt="">
+</figure>
+<aside>
+<div id="caption" aria-live="polite"></div>
+<span><kbd>0 A B C</kbd> switch · <kbd>F</kbd> controls · <kbd>Esc</kbd> restore</span>
+<a id="live" href="A.html?t=30&amp;paused=1" target="_blank" rel="noopener">Open study</a>
+</aside>
+<article>
+<h2 id="scores">One minute, four ways to read it</h2>
+<p>All four frames start at the same second. Switch views without moving the picture. Choose Fit for an overview, or hide controls to use the whole window. Tap the picture to bring them back.</p>
+<p>The three standalone pages play the same synthetic minute. Choosing a person opens their evidence. The decision buttons have no connection to a real session.</p>
+<div class="row">
+<a href="A.html" target="_blank" rel="noopener">A · The living miniature ↗</a>
+<a href="B.html" target="_blank" rel="noopener">B · The city and its logbook ↗</a>
+<a href="C.html" target="_blank" rel="noopener">C · Crossing time ↗</a>
+</div>
+<h3>My pick is B with A’s city</h3>
+<p>Keep B’s raised hands, pinned requests and short log. A glance tells you what needs a decision. If you look back a minute later, the log still tells you what changed. Use A’s quieter roofs, lighting and dotted routes. Put C’s event marks in History so you can rewind to a change.</p>
+<p><strong>Claude Opus 5.6</strong> also chose B’s structure and A’s calmer art. Its reviewer liked B’s real buttons and explicit wording for unknowns. The paper plane and big roof props caught too much attention. Both the writer near Review and the agent stopped before Test Lab need clearer positions.</p>
+<p><strong>Where we differ.</strong> Opus would recenter a quiet city and page through requests in the small window. I would keep the camera fixed and show both requests at once as in A. Open one for the exact input and actions. That keeps the other project visible.</p>
+<h3>What to look for at 00:30</h3>
+<p>Brindlefin at 11:52 on Kite Fen needs permission to run <code>pnpm test -- canopy</code>. The 11:54 Lantern Shoal session needs permission too. Its input is unknown. You can only open that session. Look for the two Workshop calls, the helper, the possible test run and the Git commit with no recorded agent.</p>
+<p>Five fresh viewers per version saw only the native 1440 × 900 frame before answering. Then they saw the empty town and three walk frames. Two others saw only a blur. These were image-reading agents. Your reading decides.</p>
+<div class="scroll"><table><thead><tr><th>Check</th><th>Today</th><th>A · Miniature</th><th>B · Logbook</th><th>C · Streets</th></tr></thead><tbody id="marks"></tbody></table></div>
+<p>The outline measurements are samples. A and C cleared 3 to 1 in the sampled helmet rows. B had some weaker edges, especially where two figures stood close together. No view has an all-pixel guarantee.</p>
+<p>Timing applies only to the real app. One held request appeared within 27 ± 3 ms of the engine POST during a walk. The earlier M1 figures of 59.9 fps moving and 20.1 at rest are historical. The real client was not benchmarked again. B’s designer ran two local timing probes on the Mac. Those results are excluded.</p>
+<details><summary>How the studies differ</summary>
+<p>The scores measure the requested answers. Each design passed those reading questions. Scores alone miss how well a building explains the work. In A the writer can look closer to Review than Workshop. In C the words carried the route more clearly than the motion. The A and C inspectors cover some regular labels, leaving both requests visible.</p>
+<p><strong>A</strong> uses work areas as landmarks. The two amber requests lead the eye. Follow a line back to a figure, then read its neighbors. The lower edge keeps just one recent change.</p>
+<p><strong>B</strong> draws the eye to the raised hands and coral labels. The pins keep the requests above a short history. Hover or focus a line to find the corresponding work in town. N takes you to the next request. The small window crops the town and shows one pin at a time. At phone width, one label partly hides the helper.</p>
+<p><strong>C</strong> separates the projects into streets below a shared skyline. Scan across for the project. Pick a time mark to return to a change, including the people and requests that existed then.</p>
+<p>Watch mode shows chosen names, times, roles, parent relationships, one-word activities and who needs attention. The offline rig stays visible. No request inputs or local actions are available there. The standalone files also include the local synthetic fixtures for switching modes. A real publisher would have to filter the data before sending it.</p>
+</details>
+<details><summary>Evidence and limits</summary>
+<p><a href="artifacts/final-evidence.md">Read the measurements and viewer notes</a> · <a href="checks/today/RESULTS.md">Today's replay</a> · <a href="artifacts/game-progress.md">Art passes</a> · <a href="checks/B/REVIEW.md">Opus’s design notes</a></p>
+<p>Phone and miniature captures use browser viewport sizes. The comparison does not emulate native window chrome or measure actual devices. The current app has no three-rig mode, so Today is unavailable for that frame.</p>
+</details>
+</article>
+<script>
+const $=s=>document.querySelector(s), all=[...document.querySelectorAll('[data-id]')], ids=all.map(el=>el.dataset.id)
+const key=$('select'), img=$('#frame'), live=$('#live'), params=new URLSearchParams(location.search)
+let id=ids.includes(params.get('view'))?params.get('view'):'A'
+if([...key.options].some(o=>o.value===params.get('frame')))key.value=params.get('frame')
+const scores=[
+ ['Both requests and actions','0/5','5/5','5/5','5/5'],
+ ['Other work and recent event','0/5','5/5','5/5','5/5'],
+ ['Four or more places','0/5','5/5','5/5','5/5'],
+ ['Why the walk started','0/5','5/5','5/5','5/5'],
+ ['Request first on blur','0/2','2/2','2/2','2/2'],
+ ['Session / helper height','23 / 14 px','≈70 / 54 px','67 / 44 px','≈70 / 54 px'],
+ ['Sampled outline, day / night','1.25 / 1.12','3.28 / 4.23','Below 3 in places','3.79 / 6.43'],
+ ['Smallest world text','11 px','14 px','14 px','14 px'],
+ ['Second monitor labels','12 px','24 px','≈26 px','24 px'],
+ ['Busy conflicts','32/240 samples','0/241 samples','0/241 samples','0/241 samples'],
+ ['Reach either request','Project switch','One key','Click pin or N','One key'],
+ ['480 × 360','Controls overlap','Both requests fit','One at a time','Both requests fit']
+]
+$('#marks').innerHTML=scores.map(row=>'<tr>'+row.map(val=>'<td'+(val.startsWith('0/')&&val.length===3?' data-mark="miss"':'')+'>'+val+'</td>').join('')+'</tr>').join('')
+function load(v=id){
+ const chosen=key.value,cloud=chosen==='studios'
+ id=v==='today'&&cloud?'A':v
+ const t=({'walk-1':2,'walk-2':19,'walk-3':29.5})[chosen]??30
+ const stamp='00:'+String(t).padStart(2,'0')
+ $('h1 span').textContent=stamp
+ for(const button of all){button.disabled=cloud&&button.dataset.id==='today';button.setAttribute('aria-pressed',String(button.dataset.id===id))}
+ const title=all.find(b=>b.dataset.id===id).textContent.trim()+' · '+key.options[key.selectedIndex].text+' · '+stamp
+ const dir='captures/'+id+'/'
+ const src=dir+chosen+'.png'
+ img.onload=()=>{$('#caption').textContent=title+' · '+img.naturalWidth+' × '+img.naturalHeight+(document.body.classList.contains('fit')?' · Fit':' · Actual size')}
+ img.onerror=()=>{$('#caption').textContent='Keep the captures folder next to this page.'}
+ img.alt=title;img.src=src
+ const extra={night:'&night=1',selected:'&selected=1',studios:'&studios=1',busy:'&moment=busy',quiet:'&moment=quiet',empty:'&moment=empty'}[chosen]||''
+ live.href=id==='today'?src:id+'.html?t='+t+'&paused=1'+extra
+ live.textContent=id==='today'?'Open capture ↗':'Open '+id+' at '+stamp+' ↗'
+}
+function fit(){let active=document.body.classList.toggle('fit');$('#size').textContent=active?'Actual size':'Fit';img.onload()}
+function controls(on){document.body.classList.toggle('hide',!on);window.scrollTo(0,0)}
+all.forEach(b=>b.onclick=()=>load(b.dataset.id))
+key.onchange=()=>load()
+$('#size').onclick=fit
+$('#full').onclick=()=>controls(false)
+img.onclick=()=>controls(true)
+document.addEventListener('keydown',e=>{
+ if(e.ctrlKey||e.altKey||e.metaKey||e.target===key)return
+ let k=e.key.toUpperCase()
+ if(k==='0')k='today'
+ if(ids.includes(k))load(k)
+ if(k==='F')controls(document.body.classList.contains('hide'))
+ if(k==='ESCAPE')controls(true)
+})
+load()
+</script>
+</body>
+</html>

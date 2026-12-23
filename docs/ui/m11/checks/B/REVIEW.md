@@ -131,8 +131,9 @@ Quick local checks only:
 - Median edge contrast per agent at 0:30: 4.7:1 to 9.7:1 by day, 3.6:1 to 7.1:1 at night. That is the
   strongest step across the ground, outline and body. It is not true at every pixel of an edge:
   between 64% and 100% of samples reach 3:1, lowest where two agents stand close together.
-- Busy minute: 304 draw calls, 231,000 triangles including shadows. While people walk the middle
-  frame gap was 16.7 ms and the 95th percentile 17 and 33 ms in two short runs, not a benchmark.
+- Lead note. The original browser check included two timing probes on this Mac. This conflicted with
+  the request to keep benchmarks off the Mac. Their numbers are excluded from the comparison.
+  The two probes are now opt-in on other systems only. The remaining 32 checks are functional.
 - The blurred busy picture was looked at: the three coral agents and labels are the first things seen.
 - Biome passes on these files.
 
