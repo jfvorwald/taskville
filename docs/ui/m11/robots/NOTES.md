@@ -2,7 +2,7 @@
 
 [Open the 3D comparison](index.html) in a WebGL 2 browser. The HTML file works on its own, offline. Drag either robot or use the Turn slider with the arrow keys. Try Walk, pause mid-stride, then switch to With original. The project button changes both suits together. In town compares the shapes on the same street.
 
-A continuation of the [unselected studies](../README.md). The reference remains the Cyberpunk quarter of [the original plate](../../01-minimal-3d-city.png). This study leaves the scored pages and their screenshots frozen.
+**[G9 character decision](https://github.com/jfvorwald/taskville/issues/566)** · Use Courier for main sessions and Pip for helpers. [See them together at 00:30](index.html?view=town&family=mixed). This choice applies across city layouts. The reference remains the Cyberpunk quarter of [the original plate](../../01-minimal-3d-city.png). The [original studies](../README.md) keep the figures used for scoring.
 
 ## Direction
 
@@ -54,7 +54,7 @@ Compared the same reference with the revised three figures and with Pip on the n
 
 ## What changed
 
-[Compare with the original](shots/three.png) or [see the mixed town](shots/town.png). My pick is Courier for sessions and Pip for helpers. Courier's narrow visor and diagonal strap give the eye a direction to follow. Pip's taller face and round antenna keep a different outline even when both robots wear the same project color. Both have a smaller waist, hinged elbows and a planted stride. An open amber hand and a ring on the street draw attention to a request while the project colors stay visible.
+[Compare with the original](shots/three.png) or [see the mixed town](shots/town.png). Courier's narrow visor and diagonal strap give the eye a direction to follow. Pip's taller face and round antenna keep a different outline even when both robots wear the same project color. Both have a smaller waist, hinged elbows and a planted stride. An open amber hand and a ring on the street draw attention to a request while the project colors stay visible.
 
 In town uses the six positions in the Everyday recording at 00:30. Five sessions wear Courier suits and one helper wears Pip in the mixed view. Two have requests. The town holds still and omits the labels and the log so the bodies can be judged on their own. A Read can show a book. Other work without a dedicated pose uses the standing figure. The poses in the separate close-up view are illustrations. Nothing connects to an engine or handles a real request.
 
