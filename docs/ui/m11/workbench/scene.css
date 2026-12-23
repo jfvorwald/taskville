@@ -164,3 +164,32 @@ canvas{width:var(--view);height:900px}
  .tag:not(.ask){min-width:0}
  .C .tag .what{font-size:var(--min)}
 }
+
+/* Fallback type is wider on Linux. Grow the roster rows around it. */
+.small #roster{grid-auto-rows:max-content}
+.small:not(.narrow) #roster .tag{line-height:1.26;padding:6px 11px}
+.small:not(.narrow) #roster{gap:5px;bottom:101px}
+.small:not(.narrow) .ask .what{margin:3px 0 1px}
+.small:not(.narrow) .change{min-height:43px}
+.tag code{font-size:max(14px,.96em)}
+.C:not(.small):not(.busy) .tag .what{font-size:15px}
+.C:not(.small):not(.busy) .tag{padding-inline:11px}
+.C:not(.small):not(.busy) .tag[data-index="1"]{width:207px}
+.C:not(.small):not(.busy) .tag[data-index="2"]{width:244px}
+.C:not(.small):not(.busy) .tag[data-index="3"]{width:215px}
+.C:not(.small):not(.busy) .tag[data-index="5"]{width:303px}
+.C:not(.small):not(.busy) .tag[data-index="0"]:not(.ask){width:231px}
+.C.watch:not(.small):not(.busy) .tag[data-index="0"]{width:290px}
+.C.watch:not(.small):not(.busy) .tag[data-index="4"]{width:249px}
+.C.watch:not(.small):not(.busy) .tag[data-index="13"]{width:250px}
+.C:not(.small) .who,.C:not(.small) .age{line-height:1.4}
+.C:not(.small) .ask{line-height:1.36}
+.C:not(.small) .ask .what{font-size:16px}
+body:not(.small) section{top:calc(2vh + 4.4em);padding:1.1em 1.3em;font-size:calc(15px * var(--unit));max-height:57vh}
+body.A:not(.small) section{left:2vw;right:auto;width:27em}
+body.C:not(.small) section{max-height:80vh}
+section h3{margin-top:.65em}
+section p{margin-bottom:.65em}
+section pre{padding:.75em;margin:.6em 0}
+section dl{display:grid;grid-template-columns:auto 1fr;gap:.3em .8em;margin:0}
+section dd{margin:0}

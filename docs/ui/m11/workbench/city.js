@@ -418,7 +418,7 @@ export function miniature(canvas,street,night) {
    const ring=mesh(p,ringGeo,mat(c,false),0,2,0,false);ring.rotation.x=-Math.PI/2
    pool(p,0,1.5,0,96,86,'#061023',1);pool(p,0,1.65,0,62,56,'#061023',.9)
    const glow=pool(p,0,1.9,0,112,114,'#ff9b37',.55)
-   const flag=group(p,25,72,0)
+   const flag=group(p,25,89,0)
    limb(flag,0,0,0,22,24,6,mat('#ffb350',false),4)
    limb(flag,0,2.7,3.1,3.3,9,1,visor,.7)
    limb(flag,0,-5.2,3.1,3.6,3.6,1,visor,.7)

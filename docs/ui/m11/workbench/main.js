@@ -44,7 +44,7 @@ function action(a,detail=false){
  if(a.need) {
    if(watch)return 'Needs you'
    if(a.need.answer)return privacy?'Bash permission':`Run <code>${html(input(a))}</code>`
-   return 'Permission needed · Input unknown'
+   return 'Permission · Input unknown'
  }
  if(watch)return caps(a.activity)
  if(a.done)return 'Helper returned'
@@ -65,7 +65,7 @@ function action(a,detail=false){
  return (a.guess?'Possibly ':'')+caps(a.activity)
 }
 function detailLine(a){
- if(watch)return a.rig
+ if(watch)return a.rig+(street&&team(a)===2?' · '+a.project:'')
  if(a.need)return a.need.answer?'Allow once · Deny · Open session':'Open session only'
  if(a.parent)return 'Helper for '+a.parent
  if(a.source==='Codex'&&a.details?.phase==='running'&&!privacy)return 'Codex · '+clean(a.details.summary)
@@ -73,11 +73,11 @@ function detailLine(a){
 }
 const shapeA=[
  // Foot, then left and top of a typeset label. Gaps reserve the figure's contour.
- [510,556,180,624],[847,395,767,419],[1039,449,1102,197],[403,429,81,228],
- [367,572,30,512],[932,571,960,624],[465,472,0,0],[650,570,0,0],
+ [510,556,180,624],[847,395,751,413],[1053,450,1102,197],[403,429,81,228],
+ [367,572,30,512],[932,586,960,624],[465,472,0,0],[650,570,0,0],
  [436,521,0,0],[846,644,0,0],[735,379,0,0],[823,493,0,0],[578,519,317,528],[557,405,338,88]]
 const shapeC=[
- [486,440,538,357],[886,397,912,333],[1129,454,1158,401],[188,430,214,353],
+ [486,440,538,357],[880,398,917,330],[1138,458,1171,392],[184,430,216,353],
  [865,629,904,552],[389,632,437,544],[215,458],[696,442],[299,646],[1074,639],[346,580],[1330,622],[442,436,482,371],[1196,613,1228,552]]
 const denseA=[
  [494,555,25,543],[860,407,1113,177],[1001,459,1113,261],[406,418,25,108],
@@ -92,9 +92,10 @@ const siteC=[[574,268],[333,268],[1036,268],[804,268],[1274,268],[112,268]]
 function locate(a,t){
  let i=titles.indexOf(a.key), [x,y,l,b]=(street?(busy?denseC:shapeC):(busy?denseA:shapeA))[i]
  let moving=false,to,way='',sz=busy?.91:1
- if(watch&&i===4){if(street){x=830;l=865}else{x=590;y=603}}
+ if(watch&&i===4){if(street){x=786;l=824}else{x=413;y=589}}
  if(watch&&i===0&&street){l=529;b=349}
- if(watch&&i===13&&street){x=1148;l=1183}
+ if(watch&&i===13&&street){x=1128;l=1166;b=544}
+
  if(i===0&&!watch){
     const dispatch=street?(busy?[586,455]:[572,400]):[649,336],archives=street?(busy?[538,453]:[442,442]):[548,430]
     const stop=[x,y],lab=street?[788,425]:[342,525]
@@ -108,12 +109,12 @@ function locate(a,t){
       moving=!reduced;to=lab;way='Archives → Test Lab'
       ;[x,y]=lerp(archives,stop,reduced?1:jump(t-21,3))
     }
-    if(a.need&&!busy&&!small)way='Possibly testing · stopped before Test Lab'
+    if(a.need&&!busy&&!small)way='Toward Test Lab · possibly testing'
     if(!street&&!busy&&!a.need){l=324;b=81}
     if(street&&!busy){l=530;b=346}
  }
  if(i===4&&!watch&&t<16){
-   const from=street?(busy?[569,653]:[763,632]):[540,604]
+   const from=street?(busy?[569,653]:[794,632]):[540,604]
    to=[x,y];moving=t>=12&&!reduced
    ;[x,y]=lerp(from,to,t<12?0:reduced?1:jump(t-12,4))
    if(moving&&!busy)way='To Test Lab'
@@ -154,8 +155,8 @@ function renderWorld(){
  document.body.classList.toggle('watch',watch)
  document.body.classList.toggle('night',night)
  let places=(street?siteC:siteA).map(([x,y],i)=>`<span class="place" style="left:${x}px;top:${y}px">${names[i]}</span>`).join('')
- if(street&&!busy){
-    places+=['Kite Fen','Lantern Shoal'].map((n,i)=>`<div class="streetname" style="top:${i?571:379}px;color:${ink[i]}">${n}</div>`).join('')
+ if(street&&!busy&&active.length){
+    places+=(moment==='quiet'?['Kite Fen']:['Kite Fen','Lantern Shoal']).map((n,i)=>`<div class="streetname" style="top:${i?571:379}px;color:${ink[i]}">${n}</div>`).join('')
  }
  $('#places').innerHTML=places
  $('#people').innerHTML=people.map(p=>`<button class="person" data-agent="${p.a.key}" aria-label="${html(p.a.name)} ${short(p.a)} · ${p.a.project}" tabindex="-1"></button>`).join('')+(small?'':people.map(label).join(''))
@@ -214,7 +215,7 @@ function renderFooter(){
 function updateText(){
  const pos=$('#position'),bar=$('input[type="range"]')
  pos.textContent=clock(time);bar.value=time;bar.style.setProperty('--fill',time/60*100+'%')
- if(lastChange)$('#ago').textContent=Math.floor(time-lastChange.t)+'s ago'
+ if(lastChange){const d=Math.floor(time-lastChange.t);$('#ago').textContent=(d>=60?Math.floor(d/60)+' min':d+'s')+' ago'}
  for(const elem of document.querySelectorAll('[data-age]')){
    const a=needs.find(a=>a.key===elem.dataset.age)
    if(a)elem.textContent=ageOf(a)

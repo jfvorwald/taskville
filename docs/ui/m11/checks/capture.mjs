@@ -12,8 +12,23 @@ function probe(){
  const els=[...document.querySelectorAll('body *:not(script,style,svg)')].filter(el=>el.getBoundingClientRect().height&&el.checkVisibility()&&[...el.childNodes].some(c=>c.nodeType===3&&c.textContent.trim()))
  const text=els.map(el=>parseFloat(getComputedStyle(el).fontSize))
  const body=document.body.innerText
+ const meet=(a,b)=>a.x+1<b.x+b.w&&a.x+a.w>b.x+1&&a.y+1<b.y+b.h&&a.y+a.h>b.y+1
  const labels=[...document.querySelectorAll('#people .tag, #roster .tag')].filter(el=>el.offsetHeight)
- return {fontFloor:Math.min(...text),unresolved:/undefined|\bNaN\b|\[object Object\]/.test(body),
+ const coverage=[],crowd=window.study?.sample()||[]
+ for(const el of labels){
+   const r=rect(el)
+   if(el.scrollHeight>el.offsetHeight+2)coverage.push('text height '+el.dataset.index)
+   if(el.closest('#roster')&&r.y+r.h>el.closest('#roster').getBoundingClientRect().bottom+1)coverage.push('scroll '+el.dataset.index)
+   for (const other of labels)if(other!==el&&meet(r,rect(other)))coverage.push('paired '+el.dataset.index+','+other.dataset.index)
+   if (el.closest('#people')){
+     const stage=rect(document.querySelector('#world')),s=stage.w/1440
+     for(let a of crowd){
+       const obj={x:stage.x+(a.x-21)*s,y:stage.y+(a.y-a.height)*s,w:42*s,h:a.height*s}
+       if(meet(r,obj))coverage.push('label '+el.dataset.index+' on '+a.id)
+     }
+   }
+ }
+ return {coverage,fontFloor:Math.min(...text),unresolved:/undefined|\bNaN\b|\[object Object\]/.test(body),
    textOverflows:els.filter(el=>el.clientWidth>0&&el.scrollWidth>el.clientWidth+2).map(el=>el.innerText.slice(0,72)),
    clipped:labels.filter(el=>{const r=rect(el);return r.y<0||r.x<0||r.x+r.w>innerWidth+1||r.y+r.h>innerHeight+1}).map(el=>el.dataset.index),
    labels:labels.map(el=>[el.dataset.index,...Object.values(rect(el)).map(Math.round)]),people:window.study?.sample()}
@@ -64,7 +79,7 @@ async function shots(id){
      const text=await page.locator('body').innerText()
      report.watchRedFlags=text.match(/pnpm|canopy|windward|ridge-notes|tidepool|\/synthetic|\.ts\b|allow|deny|open session|Add windward/ig)||[]
    }
-   console.log(id,name,info.unresolved?'missing text':'',info.clipped,info.textOverflows)
+   console.log(id,name,info.unresolved?'missing text':'',info.clipped,info.textOverflows,info.coverage)
    await page.close()
  }
  writeFileSync(resolve(top,'checks',id,'capture.json'),JSON.stringify(report,null,2)+'\n')
