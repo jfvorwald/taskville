@@ -2,7 +2,17 @@
 
 Lead-owned cross-session summary. Teammates write their own reports in [tasks/](tasks/).
 
-**Updated:** 2026-11-10 UTC. **Main:** 3a34c80. **State:** no gate open. Web performance wave W1 done: moving 60 fps (was 33), idle 20 fps; idle CPU above the 5% budget on a quiet machine, accepted as the stated target by decision #560 (defaults, standing instruction). Backlog cleared except owner-held items: #84 and #86 (staging deploy held, #432), #69 (live permission run held by decision #289). Experiment #231 closed with its comparison report.
+**Updated 2026-12-23 UTC.** Main at ed3cb208 has the [synthetic replay](../fixtures/moments/README.md) from #569. The client and demo remain at 2b612f9f. M11 is at [G9](https://github.com/jfvorwald/taskville/issues/566), the owner choice before interface work. The [comparison](ui/m11/index.html) and [study record](tasks/M11.02.md) belong to the study branch. They have no runtime effect.
+
+## M11 studies
+
+- M11.01 #564 merged with four fixture tests. The subsequent clean Ubuntu check passed 6,075 tests. The browser, smoke, release, replay and clean-install checks are recorded in #569. The [ticket report](tasks/M11.01.md) also records the initial group-writable permission failures.
+- M11.02 #565 uses the exact score at 00:30. The current client was captured with a held synthetic permission in an isolated engine. No approval was sent. The studies use invented sessions only. The [gate](https://github.com/jfvorwald/taskville/issues/566) remains open until the owner asks for closure.
+- Prompt retention remains off. There is no approval for changing product scope, protected architecture sections, the constitution or deployment. #567 and #568 are later gates. The M11 retrospective is due at milestone end.
+
+## Earlier work
+
+The #560 measurements are **historical M1 results**. They are not a new benchmark of this branch. Open owner holds include #84 and #86 (staging deploy held in #432) and #69 (live permission run held by #289). Experiment #231 closed with its comparison report.
 
 ## Done in web performance wave W1 and backlog wave 7 (2026-11-10)
 

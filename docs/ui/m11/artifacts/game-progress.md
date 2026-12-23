@@ -69,3 +69,19 @@ C, second pass
 1. The request just touches the editor's left shoulder at native size. Shorten the travel note and move the editor clear of it. Keep both figures completely in view.
 2. The reference has air around the whole model. Set the waterfront back with darker recesses, narrow the front piers visually and take the three bright lines off each bridge end.
 3. In the original a figure reads as a single shape. Give the people a dark outside contour and a light inside edge, and keep the two raised streets distinguishable when their rails are hidden.
+
+## Fall-back type and motion
+
+The first full Linux pass used DejaVu Sans. The phone grid compressed four rows. A card also touched a second helmet. The next pass let the grid size to its content, raised the small warning flag above the measured contour, rebased the inspector to keep both requests visible and constrained the type floor. The last C-only adjustment made room between the Archives and the helper, and between the two Workshop labels.
+
+The screen captures came from the same frozen playhead as the movement checks. A separate live check compared a walker's position while passing the 1 s read, then after the 24 s interruption. Reduced motion skips the interpolation. C's 12 s mark brings back the earlier positions and removes later requests.
+
+## Final polish
+
+Spacing follows the projection of the six buildings. The small window gets two side-by-side permission targets above the playhead, and the phone lays out the whole roster below the town. The controls use the same line art and sentence case. Type is tabular for times. One-line commit evidence avoids a scrolling tape. Hover and keyboard focus use the same team colors. Most color is in the miniature itself.
+
+The world uses light falloff and luminous glass because the approved Cyberpunk reference and house identity take priority over generic advice to remove glows. I retained the requested exclamation signal and two distinct team colors. There is no bloom pass. The tiny people are secondary targets when scaled down. The equivalent agent rows and list control supply the touch path. Event marks sit close together in the replay control. A production touch design needs larger target spacing. No new app theme, payment, account or sign-in flow was designed for this stop.
+
+The [first-look exercise](protocol.md) surfaced the ambiguity in the writer's location in A and the interrupted route in C. The images viewed by the readers remain frozen. These are recommendations for the owner's decision, with no subsequent substitution of an easier frame.
+
+Unslop by Damir Sokolovsky informed the polish pass under CC BY 4.0. The artwork and interface here were built for Taskville.
