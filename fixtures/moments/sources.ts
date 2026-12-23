@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { shortHash } from "../../apps/engine/src/sources/git/watcher.ts";
 import type { InputEventWire } from "../../packages/protocol/src/index.ts";
 
 export const STARTS_AT = "2026-01-15T12:00:00.000Z";
@@ -9,7 +9,12 @@ export const PROJECTS = [
 ] as const;
 
 export type MomentName = "quiet" | "everyday" | "busy";
-type Project = (typeof PROJECTS)[number];
+export const WATCH_PROJECT = {
+  id: "glimmer-inlet",
+  name: "Glimmer Inlet",
+  root: "/synthetic/glimmer-inlet",
+} as const;
+type Project = (typeof PROJECTS)[number] | typeof WATCH_PROJECT;
 type HookKind = "claude-code" | "codex";
 
 interface HookPayload extends Record<string, unknown> {
@@ -180,7 +185,7 @@ function everyday(): (TimedHook | TimedPermission | TimedGit)[] {
       event: {
         schemaVersion: 1,
         projectId: kite.id,
-        sourceId: `git:${createHash("sha256").update(kite.root).digest("hex").slice(0, 16)}`,
+        sourceId: `git:${shortHash(kite.root)}`,
         sourceEventId: `commit:${sha}`,
         occurredAt: timestamp(29_000),
         type: "git.commit",
@@ -247,6 +252,18 @@ function quiet(): TimedHook[] {
       }),
     ),
   ];
+}
+
+export function watchSources(): MomentSource[] {
+  const { hook } = session(12, WATCH_PROJECT);
+  return [
+    hook(-105, "SessionStart", { source: "startup" }),
+    hook(
+      -10,
+      "PreToolUse",
+      tool("read-inlet", "Read", { file_path: `${WATCH_PROJECT.root}/map.md` }),
+    ),
+  ].map((source, index) => ({ ...source, sourceEventId: fixtureUuid(4, index + 1) }));
 }
 
 export function momentSources(name: MomentName): MomentSource[] {

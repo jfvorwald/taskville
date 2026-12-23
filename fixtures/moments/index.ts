@@ -25,6 +25,8 @@ import {
   PROJECTS,
   STARTS_AT,
   timestamp,
+  WATCH_PROJECT,
+  watchSources,
 } from "./sources.ts";
 
 export type { MomentName, MomentSource } from "./sources.ts";
@@ -47,7 +49,7 @@ export interface Moment {
   stateAt(atMs: number): Readonly<Record<string, ProjectState>>;
 }
 
-function sourceEvents(source: MomentSource): InputEventWire[] {
+function sourceEvents(source: MomentSource, ownerName: string): InputEventWire[] {
   if (source.kind === "git") return [source.event];
   const receivedAt = timestamp(source.atMs);
   if (source.kind === "bridge") {
@@ -80,7 +82,7 @@ function sourceEvents(source: MomentSource): InputEventWire[] {
   const mapper = source.kind === "codex" ? mapCodexHook : mapClaudeCodeHook;
   const mapped = mapper(source.payload, {
     projectId: source.projectId,
-    ownerName: OWNER_NAME,
+    ownerName,
     sourceEventId: source.sourceEventId,
     receivedAt,
     late: false,
@@ -91,11 +93,11 @@ function sourceEvents(source: MomentSource): InputEventWire[] {
   return mapped.events;
 }
 
-function timedEvents(sources: readonly MomentSource[]): TimedEvent[] {
+function timedEvents(sources: readonly MomentSource[], ownerName = OWNER_NAME): TimedEvent[] {
   const sequences = new Map<string, number>();
   const events: TimedEvent[] = [];
   for (const source of sources) {
-    for (const input of sourceEvents(source)) {
+    for (const input of sourceEvents(source, ownerName)) {
       const parsed = parseInputEvent(input);
       if (!parsed.ok)
         throw new Error(`Invalid fixture event ${input.sourceEventId}: ${parsed.error.message}`);
@@ -173,11 +175,12 @@ function watchProject(name: string, state: ProjectState): WatchProject {
       const parent =
         agent.parentAgentId === undefined ? undefined : state.agents[agent.parentAgentId];
       const request = requests.find((item) => item.agentId === agent.id);
+      const activity = state.activity[agent.id];
       return {
         name: agent.displayName ?? "Unknown",
         since: agent.firstSeenAt,
         kind: agent.kind === "subagent" ? "helper" : "session",
-        activity: state.activity[agent.id]?.activity ?? "unknown",
+        activity: activity?.heuristic ? "unknown" : (activity?.activity ?? "unknown"),
         ...(parent === undefined
           ? {}
           : { parent: { name: parent.displayName ?? "Unknown", since: parent.firstSeenAt } }),
@@ -191,6 +194,9 @@ function watchProject(name: string, state: ProjectState): WatchProject {
 export function watchEverydayAt(atMs: number): readonly WatchRig[] {
   const moment = loadMoment("everyday");
   const states = moment.stateAt(atMs);
+  const remote = timedEvents(watchSources(), "Velvetrush")
+    .filter((event) => event.atMs <= atMs)
+    .reduce((state, event) => reduce(state, event.stored), initialState(WATCH_PROJECT.id));
   return [
     {
       name: "Paper Tern",
@@ -206,19 +212,7 @@ export function watchEverydayAt(atMs: number): readonly WatchRig[] {
       name: "Spool Heron",
       status: "online",
       lastSeenAt: timestamp(atMs),
-      projects: [
-        {
-          name: "Glimmer Inlet",
-          agents: [
-            {
-              name: "Velvetrush",
-              kind: "session",
-              activity: "researching",
-              since: timestamp(-105_000),
-            },
-          ],
-        },
-      ],
+      projects: [watchProject(WATCH_PROJECT.name, remote)],
     },
     {
       name: "Copper Snipe",
