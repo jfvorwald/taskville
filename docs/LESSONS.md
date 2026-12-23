@@ -20,6 +20,18 @@ Entry format:
 
 ## Entries
 
+### L-248: A hook event named UserPromptSubmit can contain a helper notification
+- **Date** 2026-12-23 · **Milestone** M11 · **Ticket** #570 · **Recorded by** lead
+- **What happened** The independent design review found task notifications on the prompt hook in the existing nested and parallel helper recordings.
+- **Lesson** Check the producer and payload before labeling a line as something the user requested. A helper returning cannot replace the last human instruction.
+- **Action** #577 filters before spooling and #578 checks the mapped and replayed results.
+
+### L-247: Verify the reader at the point where data leaves the engine
+- **Date** 2026-12-23 · **Milestone** M11 · **Ticket** #570 · **Recorded by** lead
+- **What happened** The first plan filtered command output. The review panel found that an authenticated reader could still request the underlying HTTP data. An earlier check had skipped the entire branch because all its commit subjects matched the documentation exclusion.
+- **Lesson** Test the raw snapshot, catch-up and live stream, and timeline page for each reader. Check the review job IDs and verdicts, since an excluded review can also exit successfully.
+- **Action** #578 owns credential-specific serialization and replay checks. The [design report](tasks/M11.03.md) records the panel results.
+
 ### L-246: Protect an excerpt before a failed post can put raw text on disk
 - **Date** 2026-12-23 · **Milestone** M11 · **Ticket** #570 · **Recorded by** lead
 - **What happened** The mappers discard the prompt, but the shims can still write an entire raw hook to the outage spool. Masking at the event store alone misses this path.
