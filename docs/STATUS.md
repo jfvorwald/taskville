@@ -2,7 +2,7 @@
 
 Lead-owned cross-session summary. Teammates write their own reports in [tasks/](tasks/).
 
-**Updated 2026-12-23 UTC.** The owner passed [G9](https://github.com/jfvorwald/taskville/issues/566) and chose **A, the living miniature**, with Courier for main sessions and Pip for helpers. The gate remains open by request. The [M11 ledger](../tickets.md) tracks the [design](superpowers/specs/2026-12-23-living-miniature-design.md) and [implementation plan](superpowers/plans/2026-12-23-living-miniature.md). Main at ed3cb208 has the merged synthetic recording (#569). The running interface has not changed yet.
+**Updated 2026-12-23 UTC.** The owner passed [G9](https://github.com/jfvorwald/taskville/issues/566) and chose **A, the living miniature**, with Courier for main sessions and Pip for helpers. The gate remains open by request. The [M11 ledger](../tickets.md) tracks the [design](superpowers/specs/2026-12-23-living-miniature-design.md) and [implementation plan](superpowers/plans/2026-12-23-living-miniature.md). Main at 1ee7780c has the synthetic recording (#569) and the approved design direction (#592). The running interface has not changed yet.
 
 ## M11 decisions and evidence
 
@@ -10,7 +10,8 @@ Lead-owned cross-session summary. Teammates write their own reports in [tasks/](
 - M11.02 #565 remains on the study branch. The [comparison](https://github.com/jfvorwald/taskville/blob/8599f772383ce75f1ff498c33cdc388162096686/docs/ui/m11/README.md) and [robot studies](https://github.com/jfvorwald/taskville/blob/8599f772383ce75f1ff498c33cdc388162096686/docs/ui/m11/robots/NOTES.md) use invented data. The baseline held a synthetic permission in an isolated engine without answering. Keep the original scores separate from any implemented design.
 - M11.03 #570 records the owner’s G9 choices and the exact signal wording in #571. The only approved prompt retention is a short masked first line on the originating machine. This is a design decision. Existing adapters still discard that text, and shims can spool raw events during an outage. No change to external settings, hosted behavior, the constitution or publication is authorized.
 - The independent review identified six blockers. The [response](tasks/M11.03.md) revises the city layout, label timing, prompt handling and test order. #590 and #591 bring the plan to 19 implementation and verification tickets. [#589](https://github.com/jfvorwald/taskville/issues/589) governs new all-project permission holds. The capability contract does not depend on that decision.
-- Merge #572 first among interface tickets. #567 governs the hosted half and #568 governs publishing. Write the retrospective at the end of each milestone.
+- [#592](https://github.com/jfvorwald/taskville/pull/592) merged with the same tree as deefd8a4. GitHub Actions was disabled. On Ubuntu under WSL2 the workflow equivalents passed 6,075 workspace tests, 1,170 browser tests and 15 app scenarios. The full browser rerun followed a first run with a 34 px anchor shift in LiveRowGrowth. Isolating loopback cleared a smoke preflight stall. No test or setting changed.
+- [#572](https://github.com/jfvorwald/taskville/issues/572) starts at 1ee7780c. Merge the shared viewer policy before starting the independent interface tickets. #567 governs the hosted half and #568 governs publishing. Write the retrospective at the end of each milestone.
 
 ## Earlier work
 

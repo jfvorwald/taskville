@@ -20,6 +20,12 @@ Entry format:
 
 ## Entries
 
+### L-250. An empty check list needs a separate verification record
+- **Date** 2026-12-23 · **Milestone** M11 · **Ticket** #570 · **Recorded by** lead
+- **What happened** The CI workflow matched all PRs. The repository had Actions disabled, so no run was queued on the final commit. A linked runner caught a 34 px scroll shift in one browser test. The isolated case and a fresh run of all 1,170 tests passed with the original 4 px tolerance.
+- **Lesson** Confirm that checks actually ran on the recorded revision. Distinguish a focused retry from the full job, and keep the initial result.
+- **Action** [#592](https://github.com/jfvorwald/taskville/pull/592) records all three workflow equivalents on deefd8a4, their execution environment and both retries.
+
 ### L-249: A displayed deadline cannot release a hook
 - **Date** 2026-12-23 · **Milestone** M11 · **Ticket** #570 · **Recorded by** lead
 - **What happened** Post-commit review found that a forward jump of the wall clock could put a turn boundary after the displayed deadline before the real hold timer fired.
