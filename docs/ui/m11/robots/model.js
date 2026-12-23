@@ -17,16 +17,17 @@ function paint(color,roughness=.4,metalness=.05,emission=.02){
 function light(color){
   return cached('light'+color,()=>new T.MeshBasicMaterial({color,toneMapped:false}))
 }
-const enamel = paint('#edf5ff',.32,.07,.10)
-const pearl = paint('#fffbec',.39,.03,.11)
+const enamel = paint('#e1effe',.34,.10,.12)
+const pearl = paint('#fff3dc',.39,.06,.10)
 const edge = paint('#95a8c2',.41,.28,.04)
 const ink = paint('#19273b',.48,.20)
 const sole = paint('#223651',.75)
 const rubber = paint('#101c30',.72)
 const nickel = paint('#7393ae',.29,.6)
+const steel = paint('#647b9c',.35,.32,.15)
 const screen = paint('#07182e',.19,.4,.25)
 const optic = light('#bcfaff')
-const amber = light('#ffb44b')
+const amber = light('#ffbe50')
 const warm = paint('#ff9b26',.32,.06,.38)
 const leaf = paint('#eaf6ff',.7,.02,.18)
 
@@ -104,7 +105,7 @@ function teamKit(look){
     mark:look.mark, ink:paint(mint?'#239e91':'#6256cc',.42,.1,.11),
     fabric:paint(mint?'#35b79c':'#7667e1',.65,.0,.08),
     color:paint(mint?'#6addbe':'#a59aff',.33,.05,.16),
-    pale:paint(look.color,.36,.03,.25), bright:light(mint?'#8affda':'#c6bfff')
+    bright:light(mint?'#8affda':'#c6bfff')
   }
 }
 function insignia(p,team,x,y,z,mat){
@@ -151,18 +152,16 @@ function helmet(head,team,pip){
     fin.rotation.x=-.79
     const b=standing(fin,team.color,[[0,.032,.05],[.07,.046,.075],[.208,.029,.033],[.22,.016,.012]],3.4)
     b.rotation.y=.11
-    const band=group(head,'crown',0,.006,-.01)
-    block(band,team.ink,0,.146,-.014,.067,.014,.175,.006)
+    const band=group(head,'crown',0,.004,-.02)
+    block(band,team.color,0,.144,-.013,.053,.01,.168,.004)
     for(let i=-1;i<=1;i++)block(head,ink,i*.028,-.018,-.178,.012,.062,.011,.005)
   }
   const eyes=group(head,'eyes',0,pip?.001:-.001,pip?.219:.1885)
   for(const s of [-1,1]){
-    const eye=block(eyes,optic,s*(pip?.078:.068),0,0,pip?.043:.033,pip?.091:.068,.02,.009)
-    eye.scale.z=.72
-    eye.rotation.y=s*.095
-    if(pip){
-      for(const j of [-1,1])ball(eyes,optic,s*.078,j*.029,-.0002,.02).scale.z=.42
-    }
+    const w=pip?.047:.035,h=pip?.097:.067
+    const eye=shell(eyes,optic,[[-.006,w,h],[.008,w,h],[.009,w*.92,h*.94]],pip?2.42:3.6,24)
+    eye.position.x=s*(pip?.077:.068)
+    eye.rotation.y=s*.102
   }
   return eyes
 }
@@ -177,8 +176,13 @@ function torso(g,team,pip){
     : [[.027,.158,.132],[.038,.187,.145],[.082,.224,.169],[.168,w,.19],[.203,.267,.18],[.239,.201,.142],[.247,.137,.12]],pip?2.9:3.55)
   const y=pip?.215:.24
   axis(g,ink,0,y+.027,0,.072,.108)
-  block(g,team.ink,0,y+.001,0,.22,.045,.178,.022)
-  block(g,pip?pearl:team.color,0,y+.019,0,.231,.042,.184,.021)
+  if(pip){
+    axis(g,team.ink,0,y-.003,0,.109,.035)
+    axis(g,pearl,0,y+.015,0,.106,.031)
+  }else{
+    block(g,team.ink,0,y+.001,0,.22,.045,.178,.022)
+    block(g,team.color,0,y+.019,0,.231,.042,.184,.021)
+  }
   if(!pip){
     // A diagonal courier strap disappears behind the clasp.
     block(g,team.fabric,0,.135,.094,.035,.274,.014,.007,-.767)
@@ -220,13 +224,13 @@ export function footPath(f){
 function makeLeg(p,s,team,pip){
   const side=s===1?'left':'right'
   const upper=group(p,side+' thigh')
-  block(upper,ink,0,.48,0,.074,1,.078,.029)
+  block(upper,steel,0,.48,0,.074,1,.078,.029)
   const shin=group(p,side+' shin')
   block(shin,rubber,0,.5,0,.062,1,.069,.029)
   const shield=standing(shin,pip?team.color:enamel,
     [[.11,.062,.066],[.22,.083,.09],[.64,.095,.099],[.79,.085,.097],[.84,.067,.084]],3.2)
   shield.position.z=.006
-  const knee=ball(p,sole,0,0,0,.045)
+  const knee=ball(p,sole,0,0,0,.043)
   const foot=group(p,side+' boot')
   const w=pip?.127:.114
   block(foot,sole,0,.019,.026,w,.038,.186,.018)
@@ -247,17 +251,22 @@ function makeArm(p,s,team,pip){
   standing(lower,pip?team.color:enamel,[[.11,.058,.054],[.18,.078,.075],[.34,.089,.092],[.79,.083,.081],[.86,.065,.071]])
   const elbow=ball(p,sole,0,0,0,.037)
   const hand=group(p,side+' glove')
-  block(hand,ink,0,.001,0,.077,.085,.068,.025)
-  block(hand,team.ink,0,.052,0,.082,.028,.078,.014)
-  block(hand,pip?pearl:edge,-s*.034,0,.017,.035,.062,.043,.017,-s*.3)
-  const fingers=group(hand,'fingers',0,-.026,0)
-  for(let i=-1;i<=1;i++){
-    block(fingers,pip?pearl:edge,i*.027,i===0?-.011:-.005,0,.025,.061,.063,.012)
+  block(hand,ink,0,.011,0,.073,.076,.072,.028)
+  block(hand,team.ink,0,.052,0,.082,.024,.078,.012)
+  const fingers=group(hand,'mitten')
+  block(fingers,pip?pearl:edge,0,-.016,.002,.082,.085,.079,.033)
+  block(fingers,pip?pearl:edge,-s*.032,.002,.03,.035,.054,.035,.017,-s*.32)
+  // One open, illuminated palm, readable even if the project colour is hidden.
+  const pad=group(hand,s===1?'palm-light':'palm-back')
+  block(pad,warm,0,-.008,.006,.103,.11,.063,.029)
+  for(const i of [-1,0,1]){
+    block(pad,warm,i*.034,i===0?-.073:-.064,.005,.033,.082,.043,.016,-i*.11)
   }
-  const pad=button(hand,warm,0,.001,.033,.042,.014)
-  pad.name=s===1?'palm-light':'palm-back'
-  const lamp=button(hand,light('#fff4ca'),0,.001,.043,.021,.007)
-  return {s,upper,lower,hand,elbow,pad,lamp,fingers}
+  block(pad,warm,.058,-.011,.007,.042,.079,.052,.021,.54)
+  button(pad,amber,0,-.01,.039,.046,.011)
+  block(pad,ink,0,-.022,.046,.014,.036,.006,.003)
+  button(pad,ink,0,.011,.046,.008,.006)
+  return {s,upper,lower,hand,elbow,pad,fingers}
 }
 
 function link(segment,a,b){
@@ -267,6 +276,19 @@ function link(segment,a,b){
   segment.quaternion.setFromUnitVectors(up,span.normalize())
 }
 
+// The target is the centre of the glove. The pole picks which way the elbow
+// folds so that a side view never looks like a telescoping sleeve.
+function bendArm(shoulder,palm,pole){
+  const upper=.205, reach=.238
+  const direction=palm.clone().sub(shoulder)
+  const distance=direction.length()
+  direction.normalize()
+  const along=(distance*distance+upper*upper-reach*reach)/(2*distance)
+  const bend=Math.sqrt(Math.max(0,upper*upper-along*along))
+  pole.addScaledVector(direction,-direction.dot(pole)).normalize()
+  return shoulder.clone().addScaledVector(direction,along).addScaledVector(pole,bend)
+}
+
 export class Robot{
   constructor(name,look){
     const pip=name==='pip'
@@ -274,7 +296,7 @@ export class Robot{
     this.root=new T.Group()
     this.root.name=name
     const team=teamKit(look)
-    this.hip=pip?.362:.416
+    this.hip=pip?.333:.414
     this.h= pip?.474:.453
     this.body=group(this.root,'spine')
     torso(this.body,team,pip)
@@ -295,10 +317,11 @@ export class Robot{
     const rise=moving?-.018*Math.cos(cycle*2):0
     body.position.set(.012*sway,hip+rise,0)
     body.rotation.set(moving?.105:reads?.044:0,-.102*tilt,asks?.045:-sway*.038)
-    head.rotation.set(asks?-.21:reads?.09:moving?-.148:-.16,asks?.07:tilt*.084,asks?.075:moving?sway*.024:-.046)
-    head.position.z=reads?.023:0
+    head.rotation.set(asks?-.21:reads?.241:moving?-.148:-.16,asks?.07:tilt*.084,asks?.09:moving?sway*.024:pip?.039:-.046)
+    head.position.z=reads?.043:0
+    this.eyes.position.y=reads?-.022:asks?.012:0
     this.book.visible=reads
-    this.book.position.set(0,.059,.263)
+    this.book.position.set(0,.08,.278)
     this.book.rotation.x=.45
     for(const l of legs){
       const {s}=l
@@ -322,30 +345,28 @@ export class Robot{
       const {s,hand}=a
       const raised=s===1&&asks
       const shoulder=vec(s*(pip?.17:.161),pip?.167:.184,.003)
-      let elbow=vec(s*.207,.03,.001)
+      const pole=vec(s*.33,0,-1)
       let palm=vec(s*.22,-.116,.079)
       hand.rotation.set(-.23,s*.55,s*.1)
       if(raised){
-        elbow.set(.352,.265,.04)
-        palm.set(.447,pip?.499:.501,.097)
+        pole.set(s*.9,-.47,-.24)
+        palm.set(.424,pip?.499:.501,.082)
         hand.rotation.set(-.29,.26,PI-.13)
       }else if(reads){
-        elbow.set(s*.217,.031,.086)
-        palm.set(s*.161,.06,.226)
+        pole.set(s*.45,-1,0)
+        palm.set(s*.168,.078,.234)
         hand.rotation.set(-1.68,-s*.4,0)
       }else if(moving){
-        elbow.set(s*.206,.063,-.073*tilt*s-.017)
-        palm.set(s*.186,-.047+.035*s*tilt,.079-.201*tilt*s)
-        hand.rotation.x=-.47+.4*tilt*s
+        palm.set(s*.19,-.105+.061*tilt*s,.051+.218*tilt*s)
+        hand.rotation.x=-.4-.57*tilt*s
       }
       hand.position.copy(palm)
-      a.fingers.position.y=raised?-.06:-.026
-      a.fingers.scale.y=raised?1.47:1
-      a.fingers.scale.x=raised?1.17:1
-      hand.scale.setScalar(raised?1.18:1)
-      a.pad.visible=a.lamp.visible=raised
+      a.fingers.visible=!raised
+      hand.scale.setScalar(raised?1.08:1)
+      a.pad.visible=raised
+      const elbow=bendArm(shoulder,palm,pole)
       a.elbow.position.copy(elbow)
-      const wrist=palm.clone().lerp(elbow,.29)
+      const wrist=palm.clone().lerp(elbow,.224)
       link(a.upper,elbow,shoulder)
       link(a.lower,wrist,elbow)
     }

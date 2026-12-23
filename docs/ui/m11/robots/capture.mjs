@@ -9,7 +9,7 @@ const here=dirname(fileURLToPath(import.meta.url)),out=resolve(here,'shots')
 const index=resolve(here,'index.html')
 const pass=process.argv[2]||'form'
 mkdirSync(out,{recursive:true})
-const steps=['stand','ask','three','read','walk-1','walk-2','walk-3','night','town','town-pip','phone','phone-ask']
+const steps=['stand','ask','three','read','walk-1','walk-2','walk-3','night','town','town-pip','phone','phone-ask','phone-three','phone-helper']
 const report={pass,digest:createHash('sha256').update(readFileSync(index)).digest('hex'),steps,views:{},errors:[]}
 const browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-angle=swiftshader']})
 report.chromium=browser.version()
@@ -86,7 +86,11 @@ await shot('phone-ask')
 await p.emulateMedia({reducedMotion:'reduce'})
 await click('button[data-pose=walk]')
 assert.equal((await info()).state.paused,true)
+await click('button[data-view=three]')
+await shot('phone-three')
+await click('button[data-view=pair]')
 await click('button[data-pose=helper]')
+await shot('phone-helper')
 assert.equal((await info()).state.pose,'helper')
 assert.deepEqual(Object.keys(report.views),steps)
 assert.deepEqual(report.errors,[])

@@ -34,7 +34,7 @@ nav#view{position:absolute;left:50%;transform:translateX(-50%)}
 canvas{position:absolute;pointer-events:none;inset:0;width:100%;height:100%;z-index:-1}
 .stage{position:relative;flex:1;display:flex;justify-content:center;align-items:center}
 #strip,.names,#models{width:min(100%,1224px);margin:0 auto}
-#models{height:clamp(268px,calc(100svh - 340px),820px);cursor:grab;touch-action:pan-y}
+#models{height:clamp(268px,calc(100svh - 344px),820px);cursor:grab;touch-action:pan-y}
 #models:active{cursor:grabbing}
 .names{align-items:flex-start;justify-content:space-around;height:52px}
 .names span{flex:1;text-align:center;font-size:clamp(22px,2.1vw,36px);font-weight:600;letter-spacing:-.4px}
@@ -85,8 +85,10 @@ input{accent-color:var(--accent);min-width:64px;width:clamp(140px,18vw,300px);he
  .slider{gap:8px}
  #team{padding-inline:8px}
  body[data-view=three] #models{height:220px}
+ body[data-view=pair] .wordmark span{display:none}
  body[data-view=three] #scaleTitle{font-size:14px}
 }
+@media(max-width:425px){.wordmark span{display:none}}
 @media(max-width:355px){.wordmark span,.slider label{display:none}#pose{flex-wrap:wrap;justify-content:center}nav#view{flex-wrap:wrap}}
 </style>
 </head>

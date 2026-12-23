@@ -24,3 +24,23 @@ test('the walk plants feet and holds an open hand clear of the face while waitin
     assert.equal(p.visible,false)
   }
 })
+
+test('a stride uses rigid arm segments, opposite arm swing and a planted sole',()=>{
+  for(const name of ['courier','pip']){
+    const body=new Robot(name,project)
+    const lengths=body.arms.map(a=>[a.upper.scale.y,a.lower.scale.y])
+    for(let i=0;i<=100;i++){
+      const phase=i/100
+      body.pose('walk',phase)
+      let planted=false
+      for(const [j,a] of body.arms.entries()){
+        const l=body.legs[j]
+        if(l.foot.position.y===0)planted=true
+        const error=Math.max(Math.abs(a.upper.scale.y-lengths[j][0]),Math.abs(a.lower.scale.y-lengths[j][1]))
+        assert.ok(error<1e-6,'arm stretched')
+        if(i===0||i===50)assert.ok(l.foot.position.z*(a.hand.position.z-.04)<0)
+      }
+      assert.ok(planted)
+    }
+  }
+})

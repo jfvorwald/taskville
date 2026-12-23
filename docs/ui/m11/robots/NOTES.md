@@ -31,3 +31,13 @@ This is a focused study of the bodies. The new shapes are procedural. No post-pr
 ## Checks planned
 
 Compare to the plate twice before showing the designs. For each pass inspect the two full-size figures, shadows, joints, actual street-size silhouettes and raised hands. Include the current B body as a control. At the final pass check phone (390 by 844), desktop (1440 by 900), reduced motion, keyboard, day and night, turn, walking cycle, reading and helper scale. Count the town agents against the fixture. Frame rate and power are out of scope.
+
+## First comparison with the accepted picture
+
+Set the approved Cyberpunk city beside the first comparison, including the Logbook control, and inspected the two new figures at street size and in the town.
+
+1. The original has a simple hand shape. The three parallel fingers on these gloves looked like rods, and the alert could be mistaken for decoration. Close the resting hands, move the thumb inside the raised palm and give that palm an amber signal.
+2. The reference has one clear line from hip to foot. The dark thighs disappear into the night street. Lighten the joints, reduce the dark interruptions at the knee and shorten Pip's stance. Let the two upper bodies lead.
+3. The reference figures seem to look where they are going. The first readers stare over the book and the walk swings the arm and leg on the same side. Tip the head to the page, solve each elbow from a fixed-length upper arm and forearm, and oppose the stride.
+
+The first recording also caught 1 px of desktop overflow, a sharp end to each cast shadow and too much white on the day shell. Reduce the light and shorten the shadow. Preserve project colors under both lights. Batch fixed street poses separately from the moving close-ups. Keep the page limited to the models and the controls that compare them.

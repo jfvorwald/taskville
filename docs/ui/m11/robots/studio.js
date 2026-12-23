@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {City} from '../checks/B/src/city.js'
 import {Person} from '../checks/B/src/people.js'
 import {Robot} from './model.js'
@@ -19,6 +20,31 @@ if(!canvas.getContext('webgl2',{antialias:true,alpha:true})){
   byId('error').hidden=false
   throw new Error('WebGL 2 unavailable')
 }
+// A street figure holds a fixed pose in this viewer. Join its surfaces once.
+// Keep the articulated version only for the large, moving pair.
+function freezePose(robot){
+  const groups=new Map()
+  const base=robot.root
+  base.updateWorldMatrix(true,true)
+  const inv=new T.Matrix4().copy(base.matrixWorld).invert()
+  base.traverseVisible(o=>{
+    if(!o.isMesh)return
+    const geometry=o.geometry.index?o.geometry.toNonIndexed():o.geometry.clone()
+    geometry.deleteAttribute('uv')
+    geometry.clearGroups()
+    geometry.applyMatrix4(new T.Matrix4().multiplyMatrices(inv,o.matrixWorld))
+    if(!groups.has(o.material))groups.set(o.material,[])
+    groups.get(o.material).push(geometry)
+  })
+  const pose=new T.Group()
+  for(const [material,surfaces] of groups){
+    const m=new T.Mesh(mergeGeometries(surfaces),material)
+    m.castShadow=m.receiveShadow=!material.isMeshBasicMaterial
+    pose.add(m)
+  }
+  base.clear()
+  base.add(pose)
+}
 const town=new City(canvas,{looks,watch:false})
 const render=town.renderer
 const actual=new Map(TOWN.map(a=>[a.id,a.spot]))
@@ -34,6 +60,7 @@ for(const a of TOWN){
     r.root.scale.setScalar(a.helper?.66:1)
     r.root.rotation.y=a.mood==='needs'?Math.PI/4-.13:a.spot.turn
     r.pose(a.mood==='needs'?'ask':a.tool==='Read'?'read':'stand',0)
+    freezePose(r)
   }
 }
 
@@ -48,6 +75,7 @@ function drawTown(){
     for(const mark of [marks.alarm,marks.halo,marks.beam])mark.material.color.set(classic?'#ff6a55':'#ffad46')
   }
   render.setScissorTest(false)
+  render.toneMappingExposure=1
   const w=canvas.clientWidth,h=canvas.clientHeight
   const a=byId('town').getBoundingClientRect(),r=canvas.getBoundingClientRect()
   town.frame({width:w,height:h},{x:a.x-r.x,y:a.y-r.y,width,height},width>900?{px:Math.min(77,width/12.8,(height-12)/9.1)}:{zoom:.98})
@@ -63,7 +91,7 @@ function sceneKit(small){
   scene.environment=town.scene.environment
   const sky=new T.HemisphereLight(white,0x556285,1.22)
   const key=new T.DirectionalLight(0xfff1db,3.15)
-  key.position.set(-3.8,6,4.6)
+  key.position.set(-2.2,7.8,4.25)
   key.castShadow=!small
   key.shadow.mapSize.set(1536,1536)
   Object.assign(key.shadow.camera,{left:-3,right:3,top:2,bottom:-2,near:.1,far:16})
@@ -76,20 +104,20 @@ function sceneKit(small){
   fill.position.set(3.5,2,1.5)
   scene.add(sky,key,key.target,fill,rim)
   if(!small){
-    const ground=new T.Mesh(new T.PlaneGeometry(15,15),new T.ShadowMaterial({color:0x04081a,opacity:.33,transparent:true,depthWrite:false}))
+    const ground=new T.Mesh(new T.PlaneGeometry(15,15),new T.ShadowMaterial({color:0x04081a,opacity:.24,transparent:true,depthWrite:false}))
     ground.rotation.x=-Math.PI/2
     ground.receiveShadow=true
     scene.add(ground)
   }
   function light(night){
-    scene.environmentIntensity=night?.15:.45
-    sky.intensity=night?.56:1.20
+    scene.environmentIntensity=night?.16:.34
+    sky.intensity=night?.56:.93
     sky.color.set(night?0x97b4f7:white)
-    key.intensity=night?1.0:3.12
+    key.intensity=night?1.1:2.86
     key.color.set(night?0x87a9ff:0xffeeda)
-    fill.intensity=night?.27:.64
-    rim.intensity=night?3.5:2.2
-    rim.color.set(night?0x63dbff:0xaeceff)
+    fill.intensity=night?.27:.37
+    rim.intensity=night?3.5:2.8
+    rim.color.set(night?0x63dbff:0x92ceff)
   }
   return {scene,light}
 }
@@ -116,6 +144,7 @@ function model(scene,name,role,team){
   const root=new T.Group()
   const ring=footprint(root)
   const classic=name==='original'
+  let frozen=false
   const robot=classic?new Person({id},looks[team],0):new Robot(name,looks[team])
   scene.add(root)
   root.add(robot.root)
@@ -134,7 +163,13 @@ function model(scene,name,role,team){
         robot.figure.rotation.y=angle
       }else{
         robot.root.rotation.y=angle
-        robot.pose(pose,time)
+        if(!frozen){
+          robot.pose(pose,time)
+          if(role!=='large'){
+            freezePose(robot)
+            frozen=true
+          }
+        }
       }
     }
   }
@@ -168,6 +203,7 @@ function draw(){
     drawTown()
     diag.town=town.info()
   }else{
+    render.toneMappingExposure=.91
     const head=byId('models'),strip=byId('strip')
     for(const m of models.values())m.root.visible=false
     const cast=state.view==='three'?families:families.slice(1)
@@ -244,7 +280,7 @@ byId('night').onclick=()=>{state.night=!state.night;refresh()}
 byId('time').onclick=()=>{state.paused=!state.paused;refresh()}
 byId('team').onclick=()=>{state.team=1-state.team;refresh()}
 function turn(angle){
-  state.angle=Math.round(((angle+540)%360)-180)
+  state.angle=Math.round(angle>=-180&&angle<=180?angle:((angle%360+540)%360)-180)
   byId('turn').value=String(state.angle)
   draw()
 }
