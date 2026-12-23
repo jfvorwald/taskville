@@ -20,6 +20,30 @@ Entry format:
 
 ## Entries
 
+### L-246: Protect an excerpt before a failed post can put raw text on disk
+- **Date** 2026-12-23 · **Milestone** M11 · **Ticket** #570 · **Recorded by** lead
+- **What happened** The mappers discard the prompt, but the shims can still write an entire raw hook to the outage spool. Masking at the event store alone misses this path.
+- **Lesson** Inspect input handling before the first file, including temporary files and a retry after a lost response.
+- **Action** #577 owns both shims and #578 owns the second check on ingest.
+
+### L-245: Keep the city and HTML labels on the same projection
+- **Date** 2026-12-23 · **Milestone** M11 · **Ticket** #565 · **Recorded by** lead
+- **What happened** A small-window study applied the camera fit to the canvas and then applied the scale again to its parent. The people appeared in the corner of an empty street.
+- **Lesson** Bind the canvas CSS extent and its overlay to the same logical coordinates. Device pixels only determine the drawing buffer.
+- **Action** [Two viewport studies](https://github.com/jfvorwald/taskville/blob/8599f772383ce75f1ff498c33cdc388162096686/docs/ui/m11/workbench/main.js) and [the frame checks](https://github.com/jfvorwald/taskville/blob/8599f772383ce75f1ff498c33cdc388162096686/docs/ui/m11/checks/capture.mjs).
+
+### L-244: A copied permission event cannot restore the held input
+- **Date** 2026-12-23 · **Milestone** M11 · **Ticket** #565 · **Recorded by** lead
+- **What happened** Replaying an open request into a second engine restores its record without the in-memory command the answer card needs.
+- **Lesson** Pair the browser and subscribe to that project first. Send a synthetic raw request through the same engine's bridge and leave it connected until after the capture.
+- **Action** [Isolated replay](https://github.com/jfvorwald/taskville/blob/8599f772383ce75f1ff498c33cdc388162096686/docs/ui/m11/checks/today/replay.ts).
+
+### L-243: A single activity word can erase uncertainty
+- **Date** 2026-12-23 · **Milestone** M11 · **Ticket** #564 · **Recorded by** lead
+- **What happened** The watch example passed on a test classification while dropping the flag that marked it as a guess.
+- **Lesson** When the allowed fields cannot express uncertainty, use Unknown. Do not promote an inference to a fact.
+- **Action** #569 added a regression test and corrected the watch projection.
+
 ### L-242: CPU percent is not a stable measure of work on Apple Silicon
 - **Date:** 2026-11-10 · **Milestone:** backlog · **Ticket:** #268, #561 · **Recorded by:** lead
 - **What happened:** Idle CPU read 6.8 to 8.7% in the W1.01 profile and 14 to 18% a day later for the same work. The debugger showed retired instructions were flat; the profile ran on a loaded machine whose hot P-cores ran the work at about 3 GHz instead of about 2 GHz on E-cores.
