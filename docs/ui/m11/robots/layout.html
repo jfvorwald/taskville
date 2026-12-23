@@ -55,6 +55,7 @@ input{accent-color:var(--accent);min-width:64px;width:clamp(140px,18vw,300px);he
  header,footer{gap:8px;padding-block:12px}
  button{padding-inline:12px}
  #time{padding-inline:4px}
+ #clock{font-size:15px}
  #models{height:clamp(260px,calc(100svh - 372px),540px)}
 }
 @media(max-width:760px){
@@ -73,23 +74,39 @@ input{accent-color:var(--accent);min-width:64px;width:clamp(140px,18vw,300px);he
  #scaleTitle{font-size:14px;gap:8px}
  #scaleTitle:before,#scaleTitle:after{width:6vw}
  #clock{width:100%;text-align:center}
- #town{min-height:392px}
+ #town{min-height:310px}
+ #family{flex-wrap:wrap;justify-content:center}
+ #clock{font-size:15px}
 }
 @media(max-width:460px){
  header,footer{padding-inline:12px}
  .wordmark{font-size:18px;gap:8px}
  .wordmark span{font-size:16px;padding-left:12px}
  #view button{flex:1;white-space:nowrap;padding:0 8px}
- #pose button{padding:0 4px;font-size:15px}
+ #pose button,#family button{padding:0 6px;font-size:15px}
  .names span{font-size:20px}
  .slider{gap:8px}
  #team{padding-inline:8px}
  body[data-view=three] #models{height:220px}
- body[data-view=pair] .wordmark span{display:none}
  body[data-view=three] #scaleTitle{font-size:14px}
 }
 @media(max-width:425px){.wordmark span{display:none}}
 @media(max-width:355px){.wordmark span,.slider label{display:none}#pose{flex-wrap:wrap;justify-content:center}nav#view{flex-wrap:wrap}}
+@media(max-height:520px) and (min-width:370px) and (max-width:960px){
+ .wordmark,#strip,#scaleTitle,.slider label{display:none}
+ header,footer{padding:4px 8px;gap:4px;font-size:15px}
+ header{flex-wrap:nowrap}
+ nav#view{position:static;order:0;transform:none;width:auto}
+ #view button,#pose button,button{padding-inline:8px}
+ #time,#night{padding:0;width:44px;font-size:0;gap:0}
+ #pose{width:100%;justify-content:center;gap:4px}
+ #bench #models{height:max(148px,calc(100svh - 184px))}
+ .names{height:32px}.names span{font-size:18px}
+ #town{min-height:164px}
+ #clock{width:100%;text-align:center}
+ footer{justify-content:center}
+ .slider{flex:1;justify-content:center}
+}
 </style>
 </head>
 <body data-view="pair" data-night="false"><main>
@@ -115,7 +132,7 @@ input{accent-color:var(--accent);min-width:64px;width:clamp(140px,18vw,300px);he
 <div class="slider bench"><label for="turn">Turn</label><input id="turn" type="range" min="-180" max="180" step="1" value="-24"><button id="reset" aria-label="Reset angle" title="Reset angle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg></button></div>
 <button class="bench" id="team"></button>
 <div class="town" id="clock">Everyday at 00:30 · Six agents</div>
-<nav class="town" id="family" aria-label="Body style"><button data-family="original">Logbook</button><button data-family="courier">Courier</button><button data-family="pip">Pip</button></nav>
+<nav class="town" id="family" aria-label="Body style"><button data-family="original">Logbook</button><button data-family="courier">Courier</button><button data-family="pip">Pip</button><button data-family="mixed">Courier + Pip</button></nav>
 </footer>
 </main><p hidden id="error">This study needs a browser with WebGL 2.</p>
 <script>/*program*/</script>

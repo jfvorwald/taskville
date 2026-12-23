@@ -41,3 +41,11 @@ Set the approved Cyberpunk city beside the first comparison, including the Logbo
 3. The reference figures seem to look where they are going. The first readers stare over the book and the walk swings the arm and leg on the same side. Tip the head to the page, solve each elbow from a fixed-length upper arm and forearm, and oppose the stride.
 
 The first recording also caught 1 px of desktop overflow, a sharp end to each cast shadow and too much white on the day shell. Reduce the light and shorten the shadow. Preserve project colors under both lights. Batch fixed street poses separately from the moving close-ups. Keep the page limited to the models and the controls that compare them.
+
+## Second comparison with the accepted picture
+
+Compared the same reference with the revised three figures and with Pip on the night street. Three further changes are needed on the figures.
+
+1. The reference leaves open space around the amber request. Here the lit thumb touches the outside of Pip's earpiece at the default angle. Extend the hand to the side and reserve a gap in the silhouette at both viewing angles.
+2. The reference has a single, uncluttered head surface. On Courier the crown stripe cuts into the helmet and the eyes almost touch the bottom of the visor when looking down. Remove the stripe, tuck the visor edge into the shell, and ease the downward gaze.
+3. The reference's resting arms hang naturally. Here both elbows jut behind the body, and the cuffs appear hinged at a sharp angle. Give Pip proportionally shorter arms, bring the elbows in and align the wrists with the forearms. Preserve the clear space between glove and hip.
