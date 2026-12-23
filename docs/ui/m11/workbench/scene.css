@@ -174,7 +174,7 @@ canvas{width:var(--view);height:900px}
 .tag code{font-size:max(14px,.96em)}
 .C:not(.small):not(.busy) .tag .what{font-size:15px}
 .C:not(.small):not(.busy) .tag{padding-inline:11px}
-.C:not(.small):not(.busy) .tag[data-index="1"]{width:207px}
+.C:not(.small):not(.busy) .tag[data-index="1"]{width:198px}
 .C:not(.small):not(.busy) .tag[data-index="2"]{width:244px}
 .C:not(.small):not(.busy) .tag[data-index="3"]{width:215px}
 .C:not(.small):not(.busy) .tag[data-index="5"]{width:303px}
