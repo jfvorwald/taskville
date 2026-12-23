@@ -82,6 +82,8 @@ Bubbles pop over the agent's head with a short built-in line, then fade after ab
 
 Open a request from the agent, its linked label or a direct shortcut. Opening is never consent. A single inspector replaces any other panel and preserves the route back. A shortcut from history explicitly returns to live before looking up the current request.
 
+A paired live window can hold Claude Code requests in every project it shows. It can hold a Codex request only in the one project selected before the request arrives, or the sole project if there is only one. In All projects with several projects, Codex goes straight to the terminal. Every request stays visible. Opening a request cannot take it back from the terminal. Observers never hold requests.
+
 Only a paired live local window with current engine state may offer a decision. The client must confirm the current project, request and supported operation against the held input. An expired, disconnected, stale, ambiguous or changed request cannot be answered. A question or plan that needs a richer response stays in the originating session. The watch view offers no commands, session opener, code or input lookup.
 
 - Who, what, and how long: agent, project, session, waiting time.
