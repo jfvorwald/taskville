@@ -20,6 +20,12 @@ Entry format:
 
 ## Entries
 
+### L-249: A displayed deadline cannot release a hook
+- **Date** 2026-12-23 · **Milestone** M11 · **Ticket** #570 · **Recorded by** lead
+- **What happened** Post-commit review found that a forward jump of the wall clock could put a turn boundary after the displayed deadline before the real hold timer fired.
+- **Lesson** Keep the monotonic timer and the actual hook state authoritative. A supervised event cannot release a still-held decision.
+- **Action** #590 tests the clock jump and the observed boundary after release.
+
 ### L-248: A hook event named UserPromptSubmit can contain a helper notification
 - **Date** 2026-12-23 · **Milestone** M11 · **Ticket** #570 · **Recorded by** lead
 - **What happened** The independent design review found task notifications on the prompt hook in the existing nested and parallel helper recordings.
