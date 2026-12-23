@@ -6,7 +6,7 @@ Governing principles: [constitution](.specify/memory/constitution.md) v1.2.0. Vi
 
 ## 1. Product intent
 
-Taskville is a quiet, live 3D city where block-shaped agents visibly work, hand off tasks, and ask for help. It is meant to sit on a second monitor. A glance answers three questions: who is working, who is waiting, and who needs me. When an agent is stuck it stops, pulses red, and pipes up with a speech bubble. Click it and you can deal with it on the spot.
+Taskville is a quiet, live 3D city where block-shaped agents visibly work, hand off tasks, and ask for help. It is meant to sit on a second monitor. A glance answers three questions: who is working, who is waiting, and who needs me. When an agent needs you, it stops and raises an amber hand. A ring marks its position. Select the agent to inspect the request and the available actions.
 
 **Live is the default and the priority.** History is a secondary mode one click away, with an obvious way back to live.
 
@@ -14,7 +14,7 @@ First release scope:
 
 - Live 3D city with block buildings and block humanoid agents that walk between work areas.
 - Four themes: cyberpunk, steampunk, solarpunk, Frutiger Aero.
-- Stuck agents: blinking red hue, selectable glow, built-in quips and emotes in chat bubbles.
+- Requests keep the agent’s project colors. The raised hand and ring take priority over built-in quips and emotes.
 - Answer Claude Code permission prompts (allow or deny) from the city, and jump to an agent's session.
 - Day/night lighting from the viewer's local time zone, with a setting to turn the cycle off.
 - Small celebrations for completions, handoffs, and merges.
@@ -31,48 +31,47 @@ After the first release, **Break time** (M9, owner request 2026-11-07, [design](
 
 ![Current direction: minimal 3D city in four themes](docs/ui/01-minimal-3d-city.png)
 
-The image is the visual reference, not a pixel specification.
+The [living miniature](docs/superpowers/specs/2026-12-23-living-miniature-design.md) is the M11 target (owner decision #566). The plate sets the atmosphere. Study A sets the layout. Courier and Pip replace its figures. The two request signals in section 1 and the presentation wording in 8.1 follow #571.
 
 ### 2.1 City vocabulary
 
 | Element | Meaning | Behavior |
 | --- | --- | --- |
-| City | Project | Stable layout across sessions and themes |
-| Building | Work area | Dispatch, Workshop, Test Lab, Review, Security, Archives; click for its queue |
-| Block person | Agent | Stable color and label; subagents are smaller and spawn from their parent's building; teammates are full-size with a team scarf (section 2.9) |
-| Carried cube | Task handoff | Appears only during a recorded handoff |
-| Street | Navigation | Connects work areas; not proof of a dependency |
+| City | All local projects | One stable street plan, independent of the project filter and theme. Each project has a name, mark and color. |
+| Building | Shared work area | Label Dispatch, Workshop, Test Lab, Review, Security and Archives even when empty. A destination describes the kind of activity. |
+| Courier | Session, including a teammate | Preserves the recorded display name. Add the shortest stable distinguishing folder, start time or named title. The inspector preserves the full identity. |
+| Pip | Recorded helper | Smaller, round visor and antenna. Show the recorded parent when known. |
+| Street | Suggested route | A dotted path and destination explain a walk. Only recorded transfers can show a handoff. |
 
-Work areas are presentation destinations, not workflow stages. A mapping table turns activity into a destination (section 8.3) and is user-configurable.
+A person's key includes the project and agent IDs. A project filter never hides a request. Unknown remains visible. Prefix every inference with “Possibly”, including in the accessible list and history. A project task title describes the project until recorded assignment ties it to a person.
 
-Default camera: fixed orthographic isometric, optional orbit and zoom with a reset control. Procedural geometry only, soft shadows, generous spacing, no dense scenery.
+The camera starts in a fixed orthographic isometric view. Only the viewer can orbit, zoom, center or reset. Window resizing refits the projection without tracking a person. All geometry is procedural. Empty work areas retain their names and soft shadows.
 
 ### 2.2 Agent states and how they look
 
-Three attention levels, deliberately different in color and in shape so they never depend on color alone:
+The strongest signal is the decision, then the current action, then the latest change. Each ordinary label has a name and one line of work. Include a recorded object whenever possible. A short third line can show parentage, a destination or necessary source context. The bottom edge carries one recent event (section 3).
 
-| Level | Triggered by (Claude Code) | Look | Clickable action |
-| --- | --- | --- | --- |
-| **Needs you** | `PermissionRequest` held by the bridge (answerable); otherwise `Notification` of type `permission_prompt`, `Elicitation`, or an explicit input request (open-session only) | Agent stops where it is (a safe point on the street or at its workstation). Red hue pulses about once per second. Red rim glow. "!" emote. Quip bubble. | Yes: action card |
-| **Trouble** | `StopFailure`, three or more consecutive tool failures, or "running but silent" beyond a threshold (heuristic) | Amber, slow pulse, sweat-drop or "?" emote, occasional quip | Opens details |
-| **Waiting** | Turn ended (`Stop`), `Notification` of type `idle_prompt` | No hue. Sits at the workstation, small "..." or "zzz" emote. With Break time (M9) on (default), after a seeded 60 to 120 s it leaves for a break activity (bar, smoke corner, plaza stroll, small diversions) with an activity emote; the label still reads Waiting, with "on break" as a note. Any work, needs-you or trouble ends the break at once | Opens details |
+| State | Evidence | Presentation |
+| --- | --- | --- |
+| Needs you | An unresolved, current request | Stop, lift an open amber palm and draw an amber ring. Keep the project color. A linked label gives the requester, project, actual command or file when known, wait and available actions. |
+| Trouble | Failed turn, three consecutive tool failures or a qualified silence warning | Distinct warning mark and text. “Possibly gone quiet” includes the measured duration. Never suggest an answer is required without a request. |
+| Working | Current tool or recorded working activity | Use the tool and file or masked, quoted first line. A returned call alone says “Command returned”. Never infer success. |
+| Waiting or idle | Turn ended or idle event in an open session | Quiet posture and literal label. After a seeded 60 to 120 seconds Break time may start. Keep the underlying state and add “On break”. Work, trouble or a request interrupts it immediately. |
+| Unknown | Insufficient evidence | Show “Unknown”. No imagined task or destination. |
+| Finished | Session ended or helper finished | Remove from live occupancy and counts. Keep the recorded change and history. A still-open request remains reachable until resolved. |
 
-Heuristic trouble is labeled as such ("quiet for 12 min") because the constitution forbids presenting guesses as facts. It depends on elapsed time, so it is computed by a selector with an injected clock (wall clock in live, replay clock in history) and never stored in reducer state.
+Count distinct working people, including helpers, by their scoped IDs. Show the count of open decisions separately. Closed, waiting, idle and unknown sessions never inflate the working count. Silence is a time-based selector with the live or replay clock. Only an open, observed working session with fresh transport can qualify. Silence is never proof that a process disconnected.
 
-**One prompt, one red state.** A single permission prompt can produce a `PermissionRequest` and, a few seconds later, a `Notification` of type `permission_prompt`. The reducer merges them into one attention record keyed by session and tool. Only a request held by the permission bridge (section 8.1) is answerable from the city; a needs-you state known only from telemetry offers "Open session" alone, so a forged telemetry event can turn an agent red but can never create something to approve.
+**One permission, one signal.** Join a generic late-arriving notice to a unique compatible open bridge request for the same session and agent. Preserve the bridge ID, input and first wait time. Two real holds stay distinct. Neither telemetry nor ambiguous correlation grants authority. A matching resolution clears the signal without waiting for the tool to finish. Spool replay cannot reopen a live decision.
 
-Normal working states use small loops at the workstation: hammering at the Workshop, beaker at the Test Lab, flipping pages in the Archives. Status labels update the instant an event arrives, even while the agent is still walking.
-
-**Glow means "you can click me."** Hovering any agent adds a soft rim glow. Needs-you agents keep a red glow until handled. Selecting an agent keeps a marker on it and fades buildings that occlude it.
-
-**Blink safety.** The pulse is a smooth sine, at most 1 Hz, and never above 3 flashes per second. With reduced motion turned on, the pulse becomes a steady red ring and the bubbles appear without animation. After 10 minutes unhandled, the pulse slows to keep the scene comfortable, but the red ring stays.
+Hover and focus highlight the person, label and place together. Selection holds a marker, with occluding geometry faded when needed. A smooth ring pulse is optional and never faster than 1 Hz. No flashing. Reduced motion uses a steady ring and immediate placement.
 
 ### 2.3 Quips and emotes
 
 Bubbles pop over the agent's head with a short built-in line, then fade after about 4 seconds. They repeat every 45 to 90 seconds while the state lasts; the jitter is seeded from the same hash as the line choice.
 
-- Built-in phrase sets per state and per theme, for example needs-you: "Little help here?", "Need a yes on this one", "Permission to proceed, boss?"; steampunk: "Requesting authorization, guv'nor!"; cyberpunk: "Access denied. Need your override."
-- A bubble can include one short fact from the event, such as the tool name ("Needs OK: Bash"). Agent-supplied text is never placed in a bubble; it appears only, escaped, in the action card.
+- Use short, theme-specific phrases such as “Little help here?” Avoid any joke that implies a decision or a result.
+- Use built-in phrases only. Keep commands, paths, prompts, titles, summaries and messages outside speech bubbles. Drop optional chatter when it would obscure work or a decision.
 - Line selection is deterministic: a hash of agent ID and event ID picks the line, so replay shows the same quips as live.
 - At most three bubbles on screen. Priority: needs-you by longest wait, then trouble, then the selected agent, then at most one break-time conversation (M9).
 - Break-time banter (M9): two agents on break together alternate a made-up headline and a reaction from the phrase files' `banter` lines. Headlines are built-in nonsense, never fetched news. Pairing and lines are seeded the same way as quips, so replay matches live.
@@ -81,11 +80,13 @@ Bubbles pop over the agent's head with a short built-in line, then fade after ab
 
 ### 2.4 Action card
 
-Clicking a needs-you agent opens one compact card (the single sidebar slot):
+Open a request from the agent, its linked label or a direct shortcut. Opening is never consent. A single inspector replaces any other panel and preserves the route back. A shortcut from history explicitly returns to live before looking up the current request.
+
+Only a paired live local window with current engine state may offer a decision. The client must confirm the current project, request and supported operation against the held input. An expired, disconnected, stale, ambiguous or changed request cannot be answered. A question or plan that needs a richer response stays in the originating session. The watch view offers no commands, session opener, code or input lookup.
 
 - Who, what, and how long: agent, project, session, waiting time.
 - For a permission request: tool name, the exact command or input (escaped, monospace, scrollable, never truncated), and the working directory. The exact input comes from the bridge's in-memory held request, not from the event log, which stores only a redacted copy. Values that look like secrets are masked with click-to-reveal, and Allow stays disabled until every masked part has been revealed, so you never approve something you have not seen.
-- Buttons: **Allow once**, **Deny** (optional note to the agent), **Open session**. For needs-you states that the bridge did not hold (elicitations, input requests, prompts seen only through notifications), the card shows the reason and **Open session** only.
+- Offer **Allow once** and **Deny** only for a supported live hold after review. **Open session** requires a known local target. A notice alone shows “Permission needed · Input unknown” unless it includes a recorded command or file. Show only the actions actually available.
 - No "always allow" in the first release. It would write permission rules, which is too much power for a click on an ambient display.
 - If the request was already answered in the terminal or expired, the card says so and the buttons disable.
 
@@ -119,7 +120,7 @@ Off by default. Browsers block audio until the user enables it, so it is turned 
 
 ### 2.8 Other viewer behavior
 
-- Header: compact counts ("3 active · 1 needs you"), theme switcher, history button. The needs-you count, tab title, chime, and "Back to live" badge come from a global attention feed across all projects (section 10), so an agent stuck in another project's city is never invisible. The header names the other project and switches to it on click.
+- The header names the projects and keeps the global decision count, people list, History, sound and settings within reach. The count, title, chime and return-to-live alert use the same deduplicated requests. Selecting a project filters ordinary work. It cannot hide a decision or start a camera move.
 - Switching themes never changes task state, identity, selection, camera, or history position.
 - If the browser tab is hidden, animation pauses and the presentation is rebuilt on return. A needs-you event while the tab is hidden updates the tab title ("(1) Taskville") and can raise an optional desktop notification.
 - An accessible agent list (keyboard and screen reader) mirrors the scene and is the fallback for larger teams.
@@ -131,20 +132,14 @@ Claude Code has two ways for one agent to bring in others, and the city shows th
 | | Subagent | Agent-team teammate |
 | --- | --- | --- |
 | What it is | A short-lived helper inside one session, spawned with the Agent tool | A full, independent Claude Code session, named, working alongside a lead for the life of the team |
-| In the city | A **smaller** bot that walks out of the parent's door | A **full-size** bot with a name tag and the team's shared scarf color |
-| Lifetime | Appears on start, walks back with a result cube on stop, hands it to the parent, fades out at the door | Stays in the city while the team exists; goes to its workstation and sits ("zzz") when idle |
-| Identity | One bot per run (each run has its own `agent_id`); body color from `agent_type`, trim color from the parent | Stable per `teammate_name` within the team |
-| Can have | Its own subagents (each generation smaller; below two levels shown as a count on the parent) | Its own subagents; teammates cannot spawn teammates |
+| In the city | A smaller Pip with its parent's project mark | A full-size Courier with its recorded name and team cue |
+| Lifetime | Appears on start. A finish can show “Helper returned” and a recorded result if present. | Uses the lifetime of the recorded session |
+| Identity | Project and agent IDs, with parent ID when available | Project and agent IDs, with team membership when recorded |
+| Can have | Further helpers, always respecting the legibility floor | Helpers belonging to the teammate |
 
-**The lead** of a team stands at Dispatch wearing a small hard hat. The team's shared task list (from `TaskCreated` and `TaskCompleted` hooks) appears as the Dispatch building's queue. When a teammate claims a task, it walks from Dispatch to the matching work area.
+**Teams.** Dispatch shows the shared queue. Only a recorded assignment changes who owns a task. A message can link its recorded sender and recipient. An unmatched recipient remains text. No envelope implies receipt or completion. A parent waiting for a helper is distinct from a parent requesting input.
 
-**Messages between teammates** (the `SendMessage` tool, seen through `PreToolUse`) appear as a small paper envelope that flies from sender to recipient. Hovering the envelope shows who wrote to whom; clicking it opens the message in the sender's feed.
-
-**Parent while waiting.** A parent waiting on its subagents sits at its workstation with a "..." emote, which looks different from waiting on you. A lead with teammates in flight shows a tiny progress pip per teammate above Dispatch.
-
-**Crowding.** Up to three subagents per parent get their own bot. Beyond that, a "+N crew" marker stands by the building; clicking it fans the bots out briefly and opens the parent's crew list.
-
-**Stuck subagents and teammates.** Hook inputs fired inside a subagent carry `agent_id` and `agent_type`, so a permission request from a subagent turns that subagent red, and its parent gets a small red dot so the family is easy to find. The docs say teammate permission prompts surface in the lead's session. Until spike S-2 confirms how they are attributed, a teammate prompt shows red on the teammate when the payload identifies it, and otherwise on the lead with "for: <teammate>" in the card when that can be determined.
+**Crowding.** Reserve space for all requesting people before grouping others. The list exposes every individual and each recorded relationship. A helper's request stays with the identified requester. Use “Possibly” for inferred attribution, and never offer another person's decision on that basis.
 
 **Talking to teammates.** Claude Code documents no external way to message a teammate. The card offers Open session (the lead's session, where teammates can be selected) and nothing more.
 
@@ -176,9 +171,9 @@ Behavior details:
 
 **Files tab.** Every file the agent touched this session with per-file edit counts, newest first; clicking one shows all its edits in order.
 
-**Crew tab** (on parents and leads). Lists subagents and teammates with status dots, current activity, and elapsed time. While the crew tab is open, the family is highlighted in the city: the rest of the scene dims slightly, family members get an outline in the parent's trim color, and faint dotted tethers run from the parent to each child. Hovering a row makes that bot bounce once; clicking a row selects it, and the camera eases over without changing zoom. Finished subagents stay in the list, collapsed, with their result summary.
+**Crew tab.** List subagents and teammates with status, activity and elapsed time. Highlight family and tethers on focus. Selecting a row selects that person without moving the camera. Finished helpers stay available here with their recorded summary when present.
 
-**In the city**, the selected agent shows a tiny floating screen above its workstation with the current file name, so you can glance between the panel and the scene.
+**Context.** Show the actual tool and object first. When present, a single short masked first prompt line can explain the current turn in the paired local interface. Label it as the user's words. It never substitutes for a task assignment, a command or permission input. Keep it on its originating machine. Named titles are separate from prompts.
 
 **Honesty rules** (constitution IV):
 
@@ -187,25 +182,16 @@ Behavior details:
 - Output shows what the hook reported, nothing reconstructed.
 - When a field is missing from a payload, the card says "not reported".
 
-**Privacy.** Code is only visible while the panel is open; the city itself never shows code. A privacy setting hides code bodies entirely, leaving file names and counts, for screen sharing or an office wall display. Secret-looking values are masked, as in the action card.
+**Privacy.** Code bodies belong in the inspector only. Privacy mode hides free text, prompt excerpts, titles, commands, code, messages and sensitive paths, including hover text and accessible names. Use safe category labels and counts. Leave privacy mode deliberately to inspect an exact local input before any approval. Never put the unmasked input in history, an ambient label or a bubble.
 
 ## 3. History experience
 
-History is one click away and always one click back.
+The living miniature has one quiet line for what just changed. Derive it from committed recent events in all local projects, including when the page first opens or reconnects. A project commit belongs to the project. Fold adjacent equivalent file operations into one count. Preserve errors, requests, resolutions, helper returns and turn boundaries. There is no ticker or permanent log column.
 
-```mermaid
-stateDiagram-v2
-  [*] --> Live
-  Live --> History: clock button / H key / "How did we get here?" on an agent
-  History --> Live: "Back to live" pill / L key / Esc
-```
-
-- **Entry points:** a clock button in the header; the H key; and "How did we get here?" on any agent card, which opens history at the start of that agent's current task.
-- **Clear mode signal:** the city desaturates slightly with a theme-matched tint (sepia for steampunk, cool scanlines for cyberpunk), and a chip shows "HISTORY · Tue 3:42 PM".
-- **Timeline strip** along the bottom: day markers, an event-density sparkline, red ticks for needs-you moments, green ticks for completions, commits as small dots. Controls: play/pause, speed (1x, 10x, 60x, 600x), next or previous moment, agent filter.
-- **Back to live:** a pill fixed at the top center. If something needs you live while you browse history, the pill turns red and shows a count ("Back to live · 1 needs you"), and the chime plays if sound is on.
-- **Read-only:** cards in history show what happened but have no action buttons. Historical permission requests are displayed, never answerable.
-- Live ingestion continues while history is open. Returning to live loads the current snapshot immediately, with no catch-up animation.
+- **Entry.** History, H or the recent line opens the relevant project's timeline. “How did we get here?” opens a known point for the selected person. Show the project, source and timestamp. Git and imported archives preserve their recorded limits.
+- **Time.** Keep the existing timeline, speeds, filters and next/previous controls. Use its clock for age, lighting and pose. Ignore later events. Recorded changes alone make marks. Interpolated footsteps never do.
+- **Read only.** No commands, exact held input or session launch in replay. Keep live ingestion and live alerts separate from the displayed historical snapshot. A historical request is never a live control.
+- **Return.** Back to live shows the current decision count. Escape dismisses the topmost panel before leaving history. A direct live request shortcut exits replay and resolves the scoped live identity again. Returning shows the latest state immediately without a catch-up walk.
 
 ## 4. System boundaries
 
@@ -367,10 +353,10 @@ The engine, not the hook, maps raw payloads to envelopes: it resolves `projectId
 
 Rejected alternative: HTTP hooks for telemetry. They run synchronously, so every tool call would wait on Taskville.
 
-**Permission bridge: one HTTP hook.** `PermissionRequest` is configured as an `http` hook pointing at `POST /v1/bridge/claude-code/permission`, with the bridge token passed through `allowedEnvVars`. The engine creates a PendingRequest, the agent turns red, and the request is held open.
+**Permission bridge: one HTTP hook.** `PermissionRequest` is configured as an `http` hook pointing at `POST /v1/bridge/claude-code/permission`, with the bridge token passed through `allowedEnvVars`. The engine creates a PendingRequest, the city marks the requesting agent, and the request is held open.
 
 - If the user clicks Allow or Deny, the engine answers the held request with `{"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}}` (or `deny` with the user's message).
-- If no viewer is connected, or nobody answers within the hold window (default 90 s, configurable, independent of whether a viewer is focused; decision #116), the engine returns an empty 2xx and Claude Code falls back to its normal prompt. The agent stays red until a later event shows the request was answered elsewhere.
+- If no viewer is connected, or nobody answers within the hold window (default 90 s, configurable, independent of whether a viewer is focused; decision #116), the engine returns an empty 2xx and Claude Code falls back to its normal prompt. The request stays visible without answer buttons until a later event resolves it.
 - If Taskville is down, the hook fails without blocking and Claude Code behaves as if the hook did not exist.
 - The hook's `timeout` is set to the hold window plus 5 s, so the engine always answers before Claude Code gives up on the hook.
 
@@ -465,9 +451,9 @@ Viewers take a snapshot at cursor N, then stream after N. An unservable cursor g
 
 ## 11. Rendering and performance
 
-- Navigation: a small street graph with fixed workstation slots outside each building. Paths are planned between anchors, slots are reserved, and simple spacing prevents overlap. New work cancels or replans a walk. Needs-you agents stop at the nearest safe point.
-- Presentation states: arriving, walking, working, waiting, idle, departing, stuck. They are derived on the client and never written back.
-- Walking is always interpolation, never a recorded fact. The status label always shows the recorded state ("Testing", "Needs you"), and an agent still walking shows a small "on the way" mark. In history, the timeline marks only recorded events.
+- Reserve workstation slots at named doors, with separate positions for simultaneous readers and writers. Keep each slot closer to its building than a neighboring destination. A new activity updates text immediately, then replans the route. A request stops the journey. Record no motion events.
+- The camera stays put through selection, new work and quiet periods. Use a single projection for meshes, hit regions, labels and lines. At 1440 by 900 target 70 CSS pixels for a session, at least 48, with helpers at least 32. Check 3 to 1 outline contrast against the actual background by day and night.
+- Courier and Pip use shared procedural geometry and reusable joint transforms. Ground the contact foot, oppose the arm swing and keep the raised glove clear of the head. The project mark stays readable under both lighting conditions. A break pose differs from work. Reduced motion snaps to destinations and freezes decorative loops.
 - Instanced geometry for repeated parts (windows, lamps, trees). Shared materials per theme. Device pixel ratio capped at 2. No post-processing; the glow is an inverted-hull rim mesh, not a bloom pass.
 - Confetti and emotes come from pooled objects. Nothing is allocated per frame.
 - The code feed streams only for the selected agent. The list is virtualized, and the syntax highlighter (Shiki) loads lazily the first time a card expands.
@@ -488,7 +474,11 @@ interface OverlayDefinition {
 
 `OverlayProps` provides read-only selectors, selection, world anchors, a mode-aware intent interface (commands still go through the command service), and namespaced local settings. A framework-neutral `mount()` contract for third-party overlays is deferred until someone needs it. The host owns stacking, one sidebar slot, label and bubble collision, and pointer routing: transparent regions pass clicks through to the city.
 
-Built-in overlays: counts header, agent labels, quip bubbles, action card, agent panel (live code feed, files, crew), crew highlight and tethers, task queue, history timeline, accessible agent list, settings (theme, day/night, sound, reduced motion, code privacy).
+Keep the existing header, panel, settings, list, task queue, crew, sound and history controls. An explicit capability policy determines which surfaces may read code, open sessions or answer. The engine separately enforces authorization. A display-only client receives a restricted view and no local action handlers.
+
+Reserve header, inspector, decision and body bounds first. Place decisions before ordinary work and optional quips. Every displaced label has a line to its person. Reflow when text, font metrics, projection, screen size or selection changes. Never cover a requesting figure. Use at least 14 CSS px and 4.5 to 1 text contrast. Main labels approach 24 px on a 2560 by 1440 monitor.
+
+On a phone place the requests then work rows below the city. At 480 by 360 use a short header, a separate miniature and two visible decisions side by side. Overflow has an explicit count and full list. One key or click opens a request. L or Agents opens the keyboard-readable list. H opens History. Escape returns focus. Shortcuts never send answers or interfere with text entry.
 
 Presets: **Ambient** (counts, labels, bubbles), **Operations** (adds queue and details), **History** (timeline and evidence). Switching presets keeps state, selection, camera, theme, and history position.
 
