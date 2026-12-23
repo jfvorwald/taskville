@@ -159,6 +159,9 @@ describe("synthetic moments", () => {
     expect(agents).toHaveLength(6);
     expect(agents.filter((agent) => agent.needsSince !== undefined)).toHaveLength(2);
     expect(agents.find((agent) => agent.kind === "helper")?.parent?.name).toBe("Brindlefin");
+    // The one-word projection cannot qualify a guess. It must not turn it into a fact.
+    expect(agents.filter((agent) => agent.activity === "testing")).toEqual([]);
+    expect(agents.filter((agent) => agent.activity === "unknown")).toHaveLength(3);
     for (const agent of agents) {
       expect(
         Object.keys(agent).every((key) =>
@@ -167,6 +170,10 @@ describe("synthetic moments", () => {
       ).toBe(true);
     }
     expect(online).toMatchObject({ name: "Spool Heron", status: "online" });
+    const other = (ms: number) => watchEverydayAt(ms)[1]?.projects[0]?.agents[0];
+    expect(other(-106_000)).toBeUndefined();
+    expect(other(-104_000)?.activity).toBe("unknown");
+    expect(other(EVERYDAY_SCORE_MS)).toMatchObject({ name: "Velvetrush", activity: "researching" });
     expect(offline).toMatchObject({ name: "Copper Snipe", status: "offline", projects: [] });
     expect(JSON.stringify(loadMoment("everyday").sources)).not.toMatch(/Spool Heron|Copper Snipe/);
   });
