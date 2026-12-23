@@ -9,6 +9,8 @@ Each of [A](A.html), [B](B.html) and [C](C.html) can also travel alone. Open one
 - The standalone pages contain synthetic local data for offline playback. The watch presentation limits what it shows. A future publisher would have to apply that boundary before transmission.
 - The current app only has a local view. [The rehearsal](checks/today/README.md) uses a paired isolated browser while its synthetic permission is held.
 
+[Compare Courier and Pip](robots/index.html) in a separate 3D viewer. The [robot study notes](robots/NOTES.md) cover the two rounds of changes. The four scored views above stay as recorded.
+
 ## Reproduction
 
 Use Node 26 and the frozen workspace dependencies from the repository root. The studies live entirely outside the product.
