@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Taskville</title>
+<style>/*FONTS*/
+/*STYLES*/</style>
+</head>
+<body>
+<main id="town" aria-label="The city">
+  <canvas id="city" aria-hidden="true"></canvas>
+  <div id="signs" aria-hidden="true"></div>
+  <svg id="leads" aria-hidden="true"></svg>
+  <div id="labels" role="group" aria-label="Agents in the city"></div>
+  <header id="top">
+    <button id="lead" type="button"></button>
+    <p id="rest"></p>
+  </header>
+  <section id="history" aria-label="History" hidden></section>
+  <section id="mock" aria-label="Mockup controls"></section>
+</main>
+<aside id="book" aria-label="Logbook">
+  <div id="pins" role="region" aria-label="Requests"></div>
+  <div id="pages">
+    <p id="none" class="none" hidden>Nothing has happened here yet. When Claude Code or Codex starts in one of these projects, its first line appears here.</p>
+    <ol id="log" aria-label="What just happened, newest first"></ol>
+    <div id="leaf" hidden></div>
+  </div>
+  <nav id="tools" aria-label="Taskville"></nav>
+</aside>
+<div id="say" role="status" aria-live="polite" class="unseen"></div>
+<script type="application/json" id="fixture">/*DATA*/</script>
+<!--LICENSES-->
+<script>/*SCRIPT*/</script>
+</body>
+</html>

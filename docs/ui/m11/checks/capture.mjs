@@ -31,7 +31,7 @@ function probe(){
  return {coverage,fontFloor:Math.min(...text),unresolved:/undefined|\bNaN\b|\[object Object\]/.test(body),
    textOverflows:els.filter(el=>el.clientWidth>0&&el.scrollWidth>el.clientWidth+2).map(el=>el.innerText.slice(0,72)),
    clipped:labels.filter(el=>{const r=rect(el);return r.y<0||r.x<0||r.x+r.w>innerWidth+1||r.y+r.h>innerHeight+1}).map(el=>el.dataset.index),
-   labels:labels.map(el=>[el.dataset.index,...Object.values(rect(el)).map(Math.round)]),people:window.study?.sample()}
+   labels:labels.map(el=>[el.dataset.index,...Object.values(rect(el)).map(Math.round)]),people:window.study?.sample(),logbook:window.taskville?.boxes()}
 }
 function busyProbe(){
  const faults=new Map()
@@ -52,6 +52,24 @@ function busyProbe(){
  window.study.seek(30)
  return {samples:241,faults:Object.fromEntries(faults)}
 }
+function logbookProbe(){
+ const faults=new Map()
+ const hit=(a,b)=>a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h
+ for(let i=0;i<=240;i++){
+   const t=i/4
+   window.taskville.seek(t)
+   const boxes=window.taskville.boxes(),tags=boxes.filter(b=>b.label)
+   function mark(v){const a=faults.get(v)||[0,t];a[0]++;a[2]=t;faults.set(v,a)}
+   for(const [j,a] of tags.entries()){
+     const r=a.label
+     if(r.x<0||r.y<0||r.x+r.w>innerWidth||r.y+r.h>innerHeight)mark('clipped '+a.id)
+     for(const b of tags.slice(j+1))if(hit(r,b.label))mark('labels '+a.id+' and '+b.id)
+     for(const b of boxes)if(b.mood==='needs'&&hit(r,b.body))mark('tag '+a.id+' on '+b.id)
+   }
+ }
+ window.taskville.seek(30)
+ return {samples:241,faults:Object.fromEntries(faults)}
+}
 async function shots(id){
  const dir=resolve(top,'captures',id)
  mkdirSync(dir,{recursive:true});mkdirSync(resolve(top,'checks',id),{recursive:true})
@@ -62,6 +80,7 @@ async function shots(id){
    page.on('request',r=>{if(/^https?:/.test(r.url()))report.external.push(name)})
    const here=pathToFileURL(resolve(top,id+'.html')).href
    await page.goto(here+'?paused=1&t='+t+'&'+flags)
+   if(id==='B')await page.waitForSelector('html[data-ready="1"]')
    await page.evaluate(async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))})
    await page.waitForTimeout(250)
    if(await page.evaluate(()=>window.study?.ready===false))throw Error('No WebGL')
@@ -74,7 +93,7 @@ async function shots(id){
      await page.evaluate(()=>document.images[0].decode())
      await page.screenshot({path:resolve(dir,'blur.png')})
    }
-   if(name==='busy'&&id!=='B')report.busy=await page.evaluate(busyProbe)
+   if(name==='busy')report.busy=await page.evaluate(id==='B'?logbookProbe:busyProbe)
    if(name==='studios'){
      const text=await page.locator('body').innerText()
      report.watchRedFlags=text.match(/pnpm|canopy|windward|ridge-notes|tidepool|\/synthetic|\.ts\b|allow|deny|open session|Add windward/ig)||[]
