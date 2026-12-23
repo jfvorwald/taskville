@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'">
+<title>Taskville · Robots</title>
+<!-- /*credits*/ -->
+<style>
+/*fonts*/
+:root{font:16px/1.4 Barlow,system-ui,sans-serif;color:#eff6ff;color-scheme:dark;--sub:#b3c4dd;--edge:#34465e;--accent:#adf1ff;--space:clamp(16px,3vw,56px)}
+*{box-sizing:border-box}
+body{margin:0;background:#101b32;color:inherit}
+body[data-night=true]{background:#080f21;--edge:#283752}
+main{position:relative;isolation:isolate;min-height:100svh;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden}
+header,footer,nav,.group,.wordmark,.slider,.names{display:flex;align-items:center}
+header,footer{justify-content:space-between;padding:16px var(--space);gap:16px}
+header{border-bottom:1px solid var(--edge)}
+footer{border-top:1px solid var(--edge);flex-wrap:wrap}
+.wordmark{gap:12px;font-size:21px;line-height:1;font-weight:600;letter-spacing:-.3px}
+.wordmark svg{width:26px;height:26px;color:var(--accent)}
+.wordmark span{font-weight:400;color:var(--sub);margin-left:4px;padding:0 16px;border-left:1px solid var(--edge);font-size:18px}
+button,input{font:inherit;color:inherit}
+button{padding:0 16px;min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;border:0;border-radius:8px;background:transparent}
+nav{gap:4px}
+nav button{color:var(--sub)}
+button:hover{color:var(--accent);background:#1b2b49}
+button[aria-pressed=true]{background:#d6effc;color:#10213c;font-weight:600}
+button:disabled{cursor:default;opacity:.55}
+button:focus-visible,input:focus-visible{outline:2px solid #8af0ff;outline-offset:2px}
+button svg{width:20px;height:20px}
+nav#view{position:absolute;left:50%;transform:translateX(-50%)}
+[hidden],body[data-view=town] .bench,body:not([data-view=town]) .town{display:none!important}
+canvas{position:absolute;pointer-events:none;inset:0;width:100%;height:100%;z-index:-1}
+.stage{position:relative;flex:1;display:flex;justify-content:center;align-items:center}
+#strip,.names,#models{width:min(100%,1224px);margin:0 auto}
+#models{height:clamp(268px,calc(100svh - 340px),820px);cursor:grab;touch-action:pan-y}
+#models:active{cursor:grabbing}
+.names{align-items:flex-start;justify-content:space-around;height:52px}
+.names span{flex:1;text-align:center;font-size:clamp(22px,2.1vw,36px);font-weight:600;letter-spacing:-.4px}
+#strip{height:114px}
+#scaleTitle{align-items:center;justify-content:center;display:flex;gap:16px;color:var(--sub);font-size:15px}
+#scaleTitle:before,#scaleTitle:after{content:"";width:clamp(24px,12vw,196px);height:1px;background:var(--edge)}
+#bench{width:min(100%,1224px)}
+#town{min-height:400px;align-self:stretch;flex:1}
+.slider{gap:12px;color:var(--sub)}
+input{accent-color:var(--accent);min-width:64px;width:clamp(140px,18vw,300px);height:44px;cursor:pointer;margin:0}
+#reset{padding:8px;color:var(--sub)}
+#reset svg{width:22px;height:22px}
+#clock{color:var(--sub);font-variant-numeric:tabular-nums}
+#error{padding:32px}
+@media(min-width:1600px){:root{font-size:19px}#bench,#models,.names,#strip{width:min(100%,1640px)}#models{height:min(976px,calc(100svh - 388px))}}
+@media(max-width:960px){
+ .wordmark span{display:none}
+ header,footer{gap:8px;padding-block:12px}
+ button{padding-inline:12px}
+ #time{padding-inline:4px}
+ #models{height:clamp(260px,calc(100svh - 372px),540px)}
+}
+@media(max-width:760px){
+ header{flex-wrap:wrap;padding-top:8px}
+ nav#view{position:static;transform:none;order:3;width:100%;justify-content:center}
+ .wordmark span{display:inline}
+ nav button{padding:0 12px}
+ #models{height:clamp(202px,min(75vw,calc(100svh - 462px)),364px)}
+ .names{height:48px}
+ #strip{height:108px}
+ footer{justify-content:center;gap:4px}
+ .slider{flex:1;justify-content:center}
+ .slider input{width:clamp(90px,27vw,260px)}
+ #pose{width:100%;justify-content:space-between}
+ #pose button{padding:0 8px}
+ #scaleTitle{font-size:14px;gap:8px}
+ #scaleTitle:before,#scaleTitle:after{width:6vw}
+ #clock{width:100%;text-align:center}
+ #town{min-height:392px}
+}
+@media(max-width:460px){
+ header,footer{padding-inline:12px}
+ .wordmark{font-size:18px;gap:8px}
+ .wordmark span{font-size:16px;padding-left:12px}
+ #view button{flex:1;white-space:nowrap;padding:0 8px}
+ #pose button{padding:0 4px;font-size:15px}
+ .names span{font-size:20px}
+ .slider{gap:8px}
+ #team{padding-inline:8px}
+ body[data-view=three] #models{height:220px}
+ body[data-view=three] #scaleTitle{font-size:14px}
+}
+@media(max-width:355px){.wordmark span,.slider label{display:none}#pose{flex-wrap:wrap;justify-content:center}nav#view{flex-wrap:wrap}}
+</style>
+</head>
+<body data-view="pair" data-night="false"><main>
+<header>
+<div class="wordmark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 10 5.6v9L12 22 2 16.6v-9zM2 7.6l10 5.5 10-5.5M12 13v9M7 5l10 5.5v5.8"/></svg>Taskville<span>Robots</span></div>
+<nav id="view" aria-label="Comparison"><button data-view="pair">New pair</button><button data-view="three">With original</button><button data-view="town">In town</button></nav>
+<div class="group"><button id="night"></button><button id="time" class="bench"></button></div>
+</header>
+<canvas aria-label="Procedural 3D robot comparison"></canvas>
+<div class="stage">
+<div id="bench" class="bench">
+<div id="models"></div>
+<div class="names"><span id="old">Logbook</span><span>Courier</span><span>Pip</span></div>
+<div id="scaleTitle">Street size · Walking, asking, reading helper</div>
+<div id="strip"></div>
+</div>
+<div id="town" class="town"></div>
+</div>
+<footer>
+<nav class="bench" aria-label="Pose" id="pose">
+<button data-pose="stand">Stand</button><button data-pose="walk">Walk</button><button data-pose="read">Read</button><button data-pose="ask">Needs you</button><button data-pose="helper">Helper</button>
+</nav>
+<div class="slider bench"><label for="turn">Turn</label><input id="turn" type="range" min="-180" max="180" step="1" value="-24"><button id="reset" aria-label="Reset angle" title="Reset angle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg></button></div>
+<button class="bench" id="team"></button>
+<div class="town" id="clock">Everyday at 00:30 · Six agents</div>
+<nav class="town" id="family" aria-label="Body style"><button data-family="original">Logbook</button><button data-family="courier">Courier</button><button data-family="pip">Pip</button></nav>
+</footer>
+</main><p hidden id="error">This study needs a browser with WebGL 2.</p>
+<script>/*program*/</script>
+</body></html>
