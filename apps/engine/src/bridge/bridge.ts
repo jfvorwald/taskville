@@ -468,8 +468,9 @@ export class PermissionBridge {
    * Telemetry the bridge may use: a PostToolUse that matches exactly one PermissionRequest (same
    * project, session, agent, prompt, tool name, and input) shows the user allowed it in the terminal (decision
    * #116 D3), so that request closes as `answered_elsewhere` with `decision: "allow"`. Anything
-   * else, a Notification and other same-session events included, closes nothing. Two requests
-   * with identical correlation fields (open or already closed) are ambiguous and close nothing.
+   * else, a Notification and other same-session events included, closes nothing. For a completion
+   * accepted by the route, only requests opened before the completion count toward a match. Two
+   * eligible requests with identical fields (open or already closed) are ambiguous.
    */
   observeHook(raw: unknown, accepted?: AcceptedClaudeHook): void {
     if (this.#closed) return;
@@ -538,14 +539,16 @@ export class PermissionBridge {
       }
     }
     const matches = [...this.#tracked].filter(
-      ([, tracked]) => tracked.projectId === projectId && tracked.key === key,
+      ([, tracked]) =>
+        tracked.projectId === projectId &&
+        tracked.key === key &&
+        (accepted === undefined || tracked.openedSequence < accepted.firstIngestSequence),
     );
     const [match] = matches;
     if (matches.length !== 1 || match === undefined) return;
     const [requestId, tracked] = match;
     if (
       tracked.state !== "open" ||
-      (accepted !== undefined && tracked.openedSequence >= accepted.firstIngestSequence) ||
       (observedRequests !== undefined && !observedRequests.has(tracked))
     )
       return;
