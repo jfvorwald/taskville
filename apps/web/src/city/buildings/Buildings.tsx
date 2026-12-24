@@ -24,11 +24,14 @@ const DOME_SEGMENTS = 48;
 
 function solid(shape: PartShape, door: boolean): BufferGeometry {
   switch (shape) {
-    case "sawtooth": {
+    case "sawtooth":
+    case "skylight-cap": {
+      const cap = shape === "skylight-cap";
       const section = new Shape();
       section.moveTo(-0.5, -0.5);
-      section.lineTo(0.5, -0.5);
+      section.lineTo(0.5, cap ? 0.36 : -0.5);
       section.lineTo(0.5, 0.5);
+      if (cap) section.lineTo(-0.5, -0.36);
       section.closePath();
       return new ExtrudeGeometry(section, { depth: 1, bevelEnabled: false });
     }

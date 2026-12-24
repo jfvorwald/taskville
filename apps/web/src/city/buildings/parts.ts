@@ -8,6 +8,7 @@ export type PartShape =
   | "door-frame"
   | "door-plinth"
   | "sawtooth"
+  | "skylight-cap"
   | "dome"
   | "drum"
   | "dish";
@@ -125,6 +126,7 @@ function features(
   switch (id) {
     case "dispatch":
       return [
+        ...roofCourses(w, d, top, part),
         part("trim", "dark", -w / 2 + 0.38, h / 2, d / 2 - 0.05, 0.33, h - 0.58, 0.08),
         part(
           "trim",
@@ -146,9 +148,22 @@ function features(
       ];
     case "workshop":
       return [
-        ...[-1, 0, 1].map((bay) => {
+        ...[-1, 0, 1].flatMap((bay) => {
           const x = (bay * w) / 3;
-          return part("feature", "roof", x, top + 0.42, 0, w / 3 - 0.09, 0.7, d - 0.48, "sawtooth");
+          return [
+            part("feature", "roof", x, top + 0.42, 0, w / 3 - 0.09, 0.7, d - 0.48, "sawtooth"),
+            part(
+              "feature",
+              "accent",
+              x,
+              top + 0.455,
+              0,
+              w / 3 - 0.012,
+              0.84,
+              d - 0.26,
+              "skylight-cap",
+            ),
+          ];
         }),
         part("feature", "dark", -2.3, top + 1.22, -1.4, 0.65, 2.44, 0.66),
         part("feature", "glass", -2.3, top + 2.35, -1.4, 0.7, 0.07, 0.7, "box", 0.72),
@@ -184,6 +199,7 @@ function features(
       ];
     case "review":
       return [
+        ...roofCourses(w, d, top, part),
         part("trim", "dark", 0, h - 0.63, 0, w - 0.14, 0.88, d - 0.09),
         part("feature", "dark", -0.22, top + 0.21, -0.36, 0.44, 0.45, 0.45),
         part("feature", "glass", -0.12, top + 1.02, -0.14, 2.85, 1.48, 2.65, "dish"),
@@ -205,6 +221,13 @@ function features(
   }
 }
 
+function roofCourses(w: number, d: number, top: number, part: Part): BuildingPart[] {
+  return [
+    part("feature", "dark", 0, top + 0.03, 0, w - 0.14, 0.1, d - 0.14),
+    part("feature", "wall", 0, top + 0.101, 0, w - 0.36, 0.063, d - 0.36),
+  ];
+}
+
 function securityGate(w: number, h: number, d: number, part: Part): BuildingPart[] {
   return [
     part("body", "dark", 0, 0.105, 0, w, 0.21, d),
@@ -217,7 +240,8 @@ function securityGate(w: number, h: number, d: number, part: Part): BuildingPart
       part("trim", "wall", x, h / 2, 0, 1.57, h, d - 0.18),
       part("feature", "roof", x, h + 0.12, 0, 1.95, 0.24, d),
       part("trim", "dark", x, h * 0.44, d / 2 - 0.095, 0.61, h * 0.53, 0.065),
-      part("trim", "glass", x, h - 0.25, d / 2 - 0.071, 1.33, 0.1, 0.065, "box", 0.48),
+      part("trim", "glass", x, h - 0.22, d / 2 - 0.071, 1.44, 0.075, 0.065, "box", 0.7),
+      part("trim", "glass", x + 0.77, h - 0.22, 0, 0.1, 0.075, d - 0.32, "box", 0.7),
     ]),
     ...[-0.45, 0, 0.45].map((x) => part("trim", "dark", x, 0.96, -0.08, 0.12, 1.51, 0.12)),
   ];
