@@ -1,4 +1,5 @@
 import { mkdirSync, symlinkSync } from "node:fs";
+import { realpath } from "node:fs/promises";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { mapCoreHook } from "@taskville/adapters/claude-code";
@@ -15,11 +16,12 @@ import {
   CLAUDE_CODE_HOOKS_PATH,
   ClaudeCodeSource,
   mapClaudeCodeHook,
+  type ResolveOptions,
   registerClaudeCodeRoutes,
 } from "../../src/sources/claude-code/index.ts";
 import { bootEngine, type Engine } from "../../src/stream/index.ts";
 import { failAppend } from "../commands/helpers.ts";
-import { bearer, CLI_TOKEN, postJson } from "../http/helpers.ts";
+import { bearer, CLI_TOKEN, ORIGIN, postJson, sessionHeaders } from "../http/helpers.ts";
 import { bootInProcess, input } from "../stream/helpers.ts";
 import {
   AGENT,
@@ -495,7 +497,11 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
     cleanup = undefined;
   });
 
-  function bootProjects(wallClockTickMs = 100, pauseAfterIngest?: () => Promise<void>) {
+  function bootProjects(
+    wallClockTickMs = 100,
+    pauseAfterIngest?: (payload: Record<string, unknown>) => Promise<void>,
+    resolveOptions: ResolveOptions = {},
+  ) {
     const database = dbPath();
     const scratch = dirname(database);
     const root = join(scratch, "home-project");
@@ -506,7 +512,7 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
     symlinkSync(root, linkedRoot, "dir");
     let time = Date.parse(T0);
     const now = () => new Date(time);
-    const { app, engine } = bootInProcess(database, { now });
+    const { app, engine, pairing } = bootInProcess(database, { now });
     cleanup = () => engine.close();
     createProject(engine.storage, { id: PROJECT, name: PROJECT, roots: [root] }, { now });
     createProject(
@@ -527,6 +533,7 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
       engine.close();
     };
     const source = new ClaudeCodeSource({
+      ...resolveOptions,
       storage: engine.storage,
       pipeline: engine.pipeline,
       mapper: mapClaudeCodeHook,
@@ -539,15 +546,27 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
         : {
             async ingestHook(input) {
               const response = await source.ingestHook(input);
-              await pauseAfterIngest();
+              await pauseAfterIngest(input.payload);
               return response;
             },
           },
       { observeHook: wired.observeHook },
     );
     let sequence = 0;
+    const postHook = (payload: Record<string, unknown>, rawId?: string) => {
+      sequence += 1;
+      const sourceEventId =
+        rawId ?? `00000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`;
+      return app.request(
+        `${BASE}${CLAUDE_CODE_HOOKS_PATH}`,
+        postJson({ sourceEventId, payload }, bearer(CLI_TOKEN)),
+      );
+    };
     return {
+      app,
       engine,
+      pairing,
+      postHook,
       bridge: wired.bridge,
       scheduler,
       root,
@@ -567,7 +586,6 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
       },
       complete(cwd: string, overrides: Record<string, unknown> = {}, rawId?: string) {
         time += wallClockTickMs;
-        sequence += 1;
         const payload = postToolUseHook({
           cwd,
           tool_name: "SendMessage",
@@ -576,12 +594,7 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
           tool_use_id: undefined,
           ...overrides,
         });
-        const sourceEventId =
-          rawId ?? `00000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`;
-        return app.request(
-          `${BASE}${CLAUDE_CODE_HOOKS_PATH}`,
-          postJson({ sourceEventId, payload }, bearer(CLI_TOKEN)),
-        );
+        return postHook(payload, rawId);
       },
       shiftWallClock(ms: number) {
         time += ms;
@@ -638,6 +651,197 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
     expect(before.bridgeAliases?.[unheld.id]).toBeUndefined();
     return { requestId: unheld.id, heldId, held: before.requests[heldId], pending };
   }
+
+  it.each([
+    { outcome: "clears", timing: "after", noticeMs: 7100, remainsOpen: false },
+    { outcome: "preserves", timing: "before", noticeMs: 6900, remainsOpen: true },
+  ])(
+    "$outcome the notice at Bash Allow when it occurred $timing Edit completion",
+    async ({ noticeMs, remainsOpen }) => {
+      const completionCommitted = Promise.withResolvers<void>();
+      const resumeObserver = Promise.withResolvers<void>();
+      const noticeLookupStarted = Promise.withResolvers<void>();
+      const resumeNoticeLookup = Promise.withResolvers<void>();
+      const at = (ms: number) => new Date(Date.parse(T0) + ms).toISOString();
+      const h = bootProjects(
+        0,
+        async (payload) => {
+          if (payload.hook_event_name !== "PostToolUse") return;
+          completionCommitted.resolve();
+          await resumeObserver.promise;
+        },
+        {
+          async realpath(path) {
+            if (path === h.linkedRoot) {
+              noticeLookupStarted.resolve();
+              await resumeNoticeLookup.promise;
+            }
+            return realpath(path);
+          },
+        },
+      );
+      const promptId = "03dc4896-8835-47f5-a515-94a1ad4c675c";
+      const editInput = {
+        file_path: join(h.root, "example.txt"),
+        old_string: "old",
+        new_string: "new",
+      };
+      const bashInput = { command: "echo example" };
+      const opened = await h.open(editInput, "Edit", { prompt_id: promptId });
+      expect(opened.status).toBe(200);
+      expect(await opened.text()).toBe("");
+      const [edit] = requestsOf(h.engine);
+      if (edit === undefined) throw new Error("Expected an unheld Edit request");
+      expect(edit).toMatchObject({
+        state: "open",
+        answerable: false,
+        toolName: "Edit",
+        unheldBridge: true,
+      });
+      h.connectViewer();
+      const bashHook = h.open(bashInput, "Bash", { prompt_id: promptId });
+      const bashId = await heldRequestId(h.engine);
+      const postNotice = (cwd: string) =>
+        h.postHook({
+          cwd,
+          session_id: SESSION,
+          prompt_id: promptId,
+          hook_event_name: "Notification",
+          notification_type: "permission_prompt",
+        });
+      let completion: Response | Promise<Response> | undefined;
+      let earlyNotice: Response | Promise<Response> | undefined;
+      const toolUseId = "toolu_exact_edit";
+      try {
+        if (noticeMs < 7000) {
+          // Preserve the earlier occurrence while allowing the completion to commit first.
+          h.shiftWallClock(noticeMs);
+          earlyNotice = postNotice(h.linkedRoot);
+          await within(noticeLookupStarted.promise);
+        }
+        h.shiftWallClock(7000 - (earlyNotice === undefined ? 0 : noticeMs));
+        completion = h.complete(h.root, {
+          prompt_id: promptId,
+          tool_name: "Edit",
+          tool_input: editInput,
+          tool_use_id: toolUseId,
+          tool_response: { filePath: editInput.file_path, success: true },
+        });
+        await within(completionCommitted.promise);
+        const [finished] = eventsOf(h.engine, "tool_call.finished");
+        if (finished === undefined) throw new Error("Expected a stored Edit completion");
+        expect(finished).toMatchObject({
+          sourceId: "claude-code",
+          projectId: PROJECT,
+          agentId: AGENT,
+          sessionId: SESSION,
+          occurredAt: at(7000),
+          receivedAt: at(7000),
+          payload: { toolCallId: toolUseId, phase: "succeeded" },
+        });
+
+        h.shiftWallClock(100);
+        resumeNoticeLookup.resolve();
+        const noticeAck = await within(Promise.resolve(earlyNotice ?? postNotice(h.root)));
+        expect(noticeAck.status).toBe(200);
+        const notice = eventsOf(h.engine, "request.opened").at(-1);
+        if (notice?.type !== "request.opened") throw new Error("Expected a stored Claude notice");
+        expect(notice).toMatchObject({
+          sourceId: "claude-code",
+          projectId: PROJECT,
+          sessionId: SESSION,
+          agentId: AGENT,
+          correlationId: promptId,
+          occurredAt: at(noticeMs),
+          receivedAt: at(7100),
+          payload: { kind: "permission" },
+        });
+        expect(notice.payload.toolName).toBeUndefined();
+        expect(notice.ingestSequence).toBeGreaterThan(finished.ingestSequence);
+        expect(await noticeAck.json()).toMatchObject({
+          projectId: PROJECT,
+          results: [{ status: "accepted", ingestSequence: notice.ingestSequence }],
+        });
+
+        h.shiftWallClock(100);
+        resumeObserver.resolve();
+        const completionAck = await within(Promise.resolve(completion));
+        expect(completionAck.status).toBe(200);
+        expect(await completionAck.json()).toMatchObject({
+          projectId: PROJECT,
+          results: [{ status: "accepted", ingestSequence: finished.ingestSequence }],
+        });
+        const outcomes = resolvedEvents(h.engine);
+        expect(outcomes).toMatchObject([
+          {
+            sourceId: "taskville:bridge",
+            projectId: PROJECT,
+            sessionId: SESSION,
+            agentId: AGENT,
+            payload: { requestId: edit.id, resolution: "answered_elsewhere", decision: "allow" },
+          },
+        ]);
+        const beforeAllow = projectState(h.engine);
+        expect(beforeAllow.requests[edit.id]).toMatchObject({ state: "answered_elsewhere" });
+        expect(beforeAllow.requests[bashId]).toMatchObject({ state: "open", answerable: true });
+        expect(h.bridge.lookup(bashId)).toMatchObject({ toolInput: bashInput });
+        expect(Object.keys(beforeAllow.commands)).toEqual([]);
+
+        const secret = h.pairing.exchange(h.pairing.issueCode());
+        if (secret === null) throw new Error("Expected a paired browser session");
+        const allowed = await h.app.request(
+          `${BASE}/v1/commands`,
+          postJson(
+            {
+              type: "permission.decide",
+              projectId: PROJECT,
+              requestId: bashId,
+              idempotencyKey: "allow-bash",
+              decision: { behavior: "allow" },
+            },
+            { ...sessionHeaders(secret), Origin: ORIGIN },
+          ),
+        );
+        expect(allowed.status).toBe(200);
+        expect(await allowed.json()).toMatchObject({
+          command: { requestId: bashId, status: "delivered" },
+        });
+        expect(await (await within(bashHook)).json()).toEqual(ALLOW_BODY);
+        expect(h.bridge.lookup(bashId)).toBeUndefined();
+        expect(resolvedEvents(h.engine)).toMatchObject([
+          outcomes[0],
+          {
+            sourceId: "taskville:engine",
+            payload: { requestId: bashId, resolution: "answered_here", decision: "allow" },
+          },
+        ]);
+        const events = eventsOf(h.engine);
+        expect(events.filter(({ type }) => type.startsWith("command."))).toMatchObject([
+          {
+            type: "command.requested",
+            payload: { requestId: bashId, commandType: "permission.decide" },
+          },
+          { type: "command.delivered" },
+        ]);
+        const afterAllow = projectState(h.engine);
+        expect(afterAllow.requests[bashId]?.state).toBe("answered_here");
+        expect(afterAllow.requests[edit.id]).toEqual(beforeAllow.requests[edit.id]);
+        const replayed = replay(PROJECT, events);
+        expect(projectStateHash(replayed)).toBe(projectStateHash(afterAllow));
+        const open = Object.values(replayed.requests).filter(({ state }) => state === "open");
+        if (remainsOpen) {
+          expect(open).toMatchObject([{ id: notice.payload.requestId, answerable: false }]);
+        } else {
+          expect.soft(outcomes[0]?.occurredAt).toBe(at(7000));
+          expect(open.map(({ id }) => id)).toEqual([]);
+        }
+      } finally {
+        resumeNoticeLookup.resolve();
+        resumeObserver.resolve();
+        await within(Promise.allSettled([earlyNotice, completion]));
+      }
+    },
+  );
 
   describe.each([
     { wait: "a standalone unheld Bash request", folded: false },
