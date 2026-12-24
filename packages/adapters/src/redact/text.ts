@@ -197,13 +197,14 @@ const PAIR_SCAN_BUDGET = 500_000;
 
 /** Masks secret-looking values in a string. Deterministic and idempotent. */
 export const redactText = Object.assign(
-  (input: string): RedactedText => scanText(input, findPasswordFlags),
+  (input: string): RedactedText => scanText(input, findPasswordFlags, false),
   { matchesEarlierBashField },
 );
 
 function scanText(
   input: string,
   findPasswords: (text: string, candidates: Candidate[]) => void,
+  scanRawFlags = true,
 ): RedactedText {
   const candidates: Candidate[] = [];
   findPrivateKeys(input, candidates);
@@ -211,7 +212,8 @@ function scanText(
   findDashedJwts(input, candidates);
   const ends = valueEnds(input);
   findAssignments(input, ends, candidates);
-  findFlags(input, ends, candidates);
+  // The current command scan reads long flags at their own quoting level.
+  if (scanRawFlags) findFlags(input, ends, candidates);
   findPasswords(input, candidates);
   findNameValuePairs(input, ends, candidates);
   findObjectPairs(input, ends, candidates);
@@ -225,7 +227,6 @@ function scanText(
 // separate so later changes to option recognition cannot rewrite the comparison.
 const EARLIER_PASSWORD_COMMAND =
   /(?<![A-Za-z0-9_.-])(?:(mysqldump|mysql)|(sshpass)|(docker\.exe|docker|podman|nerdctl|finch|helm|oras|skopeo|crane|buildah))(?![A-Za-z0-9_-]|\.[A-Za-z0-9])/g;
-const EARLIER_REPLAY_SCAN_LIMIT = 8192;
 
 /** Compares a Bash field as mapped and normalized at a272589d. */
 function matchesEarlierBashField(
@@ -236,25 +237,22 @@ function matchesEarlierBashField(
   firstLine = false,
 ): boolean {
   if (typeof input !== "string" || input === "") return expected === undefined;
-  if (input.length > EARLIER_REPLAY_SCAN_LIMIT) return false;
 
-  const mask = (text: string): RedactedText => scanText(text, findEarlierPasswordFlags);
-  let mapped = mask(input.toWellFormed()).text;
-  // Codex masked the whole command before clipping it and taking its first line.
-  // Decline compatibility at a clipping boundary, where the old row may be a prefix.
-  const newline = firstLine ? mapped.indexOf("\n") : -1;
-  if (newline >= 0) mapped = mapped.slice(0, newline);
-  if (atEarlierClipLimit(mapped, max)) return false;
+  // Hooks already have a byte limit. A later line can affect masks on the first,
+  // so scan the full admitted field before clipping or selecting a line.
+  let mapped = clipEarlierBashField(
+    scanText(input.toWellFormed(), findEarlierPasswordFlags).text,
+    max,
+  );
   if (firstLine) {
-    if (newline >= 0 && mapped.endsWith("\r")) mapped = mapped.slice(0, -1);
-    mapped = mask(mapped).text;
-    if (atEarlierClipLimit(mapped, max)) return false;
+    const line = mapped.split(/\r?\n/, 1)[0] ?? "";
+    if (line === "") return expected === undefined;
+    mapped = clipEarlierBashField(scanText(line, findEarlierPasswordFlags).text, max);
   }
-  if (mapped === "") return expected === undefined;
 
   // Ingest stripped controls and ran the JSON string redactor after mapping.
   const stripped = stripControls(mapped);
-  const normalized = mask(stripped);
+  const normalized = scanText(stripped, findEarlierPasswordFlags);
   const text =
     normalized.spans.length === 0 && isHighEntropyToken(stripped)
       ? maskMarker("high-entropy")
@@ -262,8 +260,13 @@ function matchesEarlierBashField(
   return text === expected;
 }
 
-function atEarlierClipLimit(text: string, max: number): boolean {
-  return text.length >= max && [...text].length >= max;
+function clipEarlierBashField(text: string, max: number): string {
+  if (text.length <= max) return text;
+  let end = 0;
+  for (let count = 0; count < max && end < text.length; count++) {
+    end += (text.codePointAt(end) ?? 0) > 0xffff ? 2 : 1;
+  }
+  return text.slice(0, end);
 }
 
 // The shared cursor skipped executable names consumed by sshpass and by MySQL.
@@ -538,15 +541,34 @@ function findAssignments(input: string, ends: Ends, out: Candidate[]): void {
   }
 }
 
-function findFlags(input: string, ends: Ends, out: Candidate[]): void {
+function findFlags(
+  input: string,
+  ends: Ends | undefined,
+  out: Candidate[],
+  readFlagValue = readValue,
+): void {
   for (const match of input.matchAll(FLAG)) {
     const name = match[1] ?? "";
     if (!isSensitiveName(name)) continue;
     const at = match.index + match[0].length;
     if (input.charAt(at) === "-") continue;
-    const value = readValue(input, at, ends);
+    ends ??= valueEnds(input);
+    const value = readFlagValue(input, at, ends);
     classify(input, name, value, value.quoted || match[2] === "=", out);
   }
+}
+
+/** Reads a long option left in loose text after the known wrappers were decoded. */
+function readCurrentFlagValue(input: string, at: number, ends: Ends): Value {
+  if (input.charAt(at) !== "\\" || !/['"]/.test(input.charAt(at + 1))) {
+    return readValue(input, at, ends);
+  }
+  const start = at + 2;
+  // Each opener follows a flag delimiter. A search ends by the next opener of
+  // the same kind, so even a long line is traversed at most twice by these searches.
+  const close = escapedQuoteEnd(input, at, input.length);
+  const end = close > at ? close - 2 : (ends.word[start] ?? start);
+  return { start, end, looseEnd: end, quoted: true };
 }
 
 /**
@@ -795,6 +817,7 @@ function scanPasswordSegment(
 ): void {
   const segment = input.slice(from, to);
   const masks: Candidate[] = from === 0 ? out : [];
+  findFlags(segment, undefined, masks, readCurrentFlagValue);
   scanPasswordOptions(segment, masks);
   if (depth < MAX_SCRIPT_DEPTH) {
     let resume = 0;
