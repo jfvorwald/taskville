@@ -227,16 +227,17 @@ export function buildCityLayout(): CityLayout {
     if (x <= STREET_STEP) addEdge(streetId(x, WORKSHOP_STREET), id);
     lastPass = id;
   }
-  // Pass north of the Workshop queue before returning to the frontage lane.
+  // Stay north of the queue until past its easternmost rank. The frontage
+  // connection at x = 0 still serves local doors and the north plaza entrance.
   const queuePassZ = WORKSHOP_PASS_Z - 0.9;
   let queuePass = streetId(-STREET_STEP, WORKSHOP_PASS_Z);
-  for (const x of [-4.2, -1]) {
+  for (const x of [-4.2, 1.1]) {
     const id = streetId(x, queuePassZ);
     addNode({ id, x, z: queuePassZ, kind: "street" });
     addEdge(queuePass, id);
     queuePass = id;
   }
-  addEdge(queuePass, streetId(0, WORKSHOP_PASS_Z));
+  addEdge(queuePass, streetId(STREET_STEP, WORKSHOP_PASS_Z));
 
   // Leave the east junction for door access. The plaza route passes between the two bays.
   const eastBendZ = WORKSHOP_STREET + 1.4;
@@ -244,6 +245,12 @@ export function buildCityLayout(): CityLayout {
   addNode({ id: eastBend, x: EAST_PLAZA_LANE_X, z: eastBendZ, kind: "street" });
   addEdge(streetId(EAST_PLAZA_LANE_X, WORKSHOP_PASS_Z), eastBend);
   addEdge(eastBend, streetId(STREET_STEP, 0));
+  // Approach the northeast bay from the south, clear of both the Workshop
+  // bays and anyone standing at the plaza's east entrance.
+  const northeastApproach = streetId(4, -3.2);
+  addNode({ id: northeastApproach, x: 4, z: -3.2, kind: "street" });
+  addEdge(eastBend, northeastApproach);
+
   // Turn back toward the street center between the last Workshop bay and Review's first stop.
   const merge = streetId(REVIEW_MERGE_X, WORKSHOP_STREET);
   addEdge(streetId(WORKSHOP_TURN_X, WORKSHOP_PASS_Z), merge);
@@ -294,7 +301,7 @@ export function buildCityLayout(): CityLayout {
   for (const [name, x, z, sx, sz] of bays) {
     const id = `plaza:${name}`;
     addNode({ id, x, z, kind: "plaza" });
-    addEdge(id, name === "ne" ? "plaza:e" : streetId(sx, sz));
+    addEdge(id, name === "ne" ? northeastApproach : streetId(sx, sz));
   }
 
   // Work areas and their slots.

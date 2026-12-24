@@ -19,6 +19,7 @@ const DOOR_RADIUS = 0.7;
 const BODY_MARGIN = 0.2;
 const SLOT_CLEARANCE = 0.701;
 const STOP_BODY_RADIUS = 0.45;
+const SLOT_BODY_RADIUS = 0.5;
 const HELPER_CLEARANCE = 0.52;
 const GRID_STEP = 0.56;
 const TRAVEL_GRID_STEP = 0.83;
@@ -26,8 +27,11 @@ const TRAVEL_EXTENT = 1.72;
 const FALLBACK_GRID_STEPS = 24;
 const FOLLOW_STEP_MS = 200;
 const FOLLOW_STEP_METERS = 0.6;
+const MAX_NUDGE_RADIUS_CHANGE = 0.42;
 // Start the station transition after the parent has left the passing street lane.
 const STATION_BLEND_DISTANCE = 0.4;
+const STATION_APPROACH_DISTANCE = 1.25;
+const STATION_APPROACH_LANE = 0.38;
 const EXPANDED_CREW_SIZE = 21;
 const ORIGIN = { x: 0, z: 0 };
 const DESKTOP = { width: 1440, height: 900 };
@@ -91,6 +95,8 @@ const OBSTACLES = [
   ),
 ];
 const STOPS = [...slots, ...graph.nodes.filter(({ kind }) => kind === "plaza" || kind === "break")];
+const WORKSTATIONS = new Set<Point>(slots);
+const NODES = new Map(graph.nodes.map((node) => [node.id, node]));
 const MARKER = offset(markerSpot(1));
 const ZOOM = fitZoom(DESKTOP, CITY_CAMERA, CITY_LAYOUT);
 const screenOrigin = projectToScreen({ ...ORIGIN, y: 0 }, ZOOM, DESKTOP, CITY_CAMERA);
@@ -172,19 +178,27 @@ function clearApproach(
   return (
     OBSTACLES.every((footprint) => !crossesFootprint(door, target, footprint, margin)) &&
     STOPS.every(
-      (stop) => stop === ownStop || squaredDistanceToWalk(door, target, stop) >= stopClearance ** 2,
+      (stop) =>
+        stop === ownStop ||
+        (squaredDistanceToWalk(door, target, stop) >= stopClearance ** 2 &&
+          (!WORKSTATIONS.has(stop) ||
+            (target.x - stop.x) ** 2 + (target.z - stop.z) ** 2 >=
+              (SLOT_BODY_RADIUS + margin) ** 2)),
     )
   );
 }
 
 // The orthographic projection is linear in the distance between the two feet.
-function clearsOnScreen(point: Point, neighbor: Point, reach = 1): boolean {
+function clearsOnScreen(
+  point: Point,
+  neighbor: Point,
+  reach = 1,
+  courier = neighbor === ORIGIN && reach === 1,
+): boolean {
   const x = (point.x - neighbor.x) * reach;
   const z = (point.z - neighbor.z) * reach;
   const dx = x * (screenX.x - screenOrigin.x) + z * (screenZ.x - screenOrigin.x);
   const dy = x * (screenX.y - screenOrigin.y) + z * (screenZ.y - screenOrigin.y);
-  // A first-generation parent fits the same reserve as its nested helpers.
-  const courier = neighbor === ORIGIN && reach === 1;
   // Reserve the hand a courier can raise beside its top-right corner.
   const handTop = -COURIER_HEIGHT - HAND_SIZE / 2;
   if (
@@ -284,10 +298,12 @@ function buildStationFormations() {
       points.push(point);
     }
   }
-  return stations.map(({ station, points }) => ({
-    station,
-    spots: points.map((point) => ({ ...point, ...spotFrom(point) })),
-  }));
+  return stations.map(({ station, points }) => {
+    const entry = NODES.get(station.anchorId) ?? station;
+    const length = distance(entry, station) || 1;
+    const direction = { x: (station.x - entry.x) / length, z: (station.z - entry.z) / length };
+    return { station, direction, spots: points.map((point) => ({ ...point, ...spotFrom(point) })) };
+  });
 }
 
 // Compute the bounded set once, so a moving crew only reads a nearby station and interpolates.
@@ -328,6 +344,10 @@ const FALLBACK_GRID = gridPoints(FALLBACK_GRID_STEPS).map((point) => ({
 const NEARBY_OFFSETS = [0.14, 0.28, 0.42].flatMap((radius) =>
   Array.from({ length: 8 }, (_, i) => offset({ angle: (i * Math.PI) / 4, radius })),
 );
+const NEARBY_ARC_STEPS = [0.07, 0.14, 0.21, 0.28, 0.35, 0.42, 0.56, 0.68].flatMap((step) => [
+  step,
+  -step,
+]);
 type Placement = (typeof FALLBACK_GRID)[number];
 const AT_PARENT = asPlacement({ angle: FIRST_SPOT.angle, radius: 0 });
 
@@ -345,19 +365,29 @@ export class CrewFormation {
   private x = Infinity;
   private z = Infinity;
   private reach = 0;
+  private courierX: number | undefined;
+  private courierZ: number | undefined;
   private lastTime: number | undefined;
-  private nearStation = false;
+  private ownStation: WorkstationSlot | undefined;
   private following = false;
   private readonly placements: (Placement | undefined)[] = [];
+  private readonly assignedRadii: number[] = [];
   private readonly displaced: (Placement | undefined)[] = [];
   private readonly occupied: Placement[] = [];
   private readonly visible: Placement[] = [];
   private readonly spots: { angle: number; radius: number }[] = [];
   private readonly overflow: Placement[] = [];
 
-  at(parent: Point, reach: number, count: number, nowMs?: number): readonly Spot[] {
+  at(
+    parent: Point,
+    reach: number,
+    count: number,
+    nowMs?: number,
+    courier?: Point,
+  ): readonly Spot[] {
     const sameFamily = this.reach === reach && this.placements.length === count;
     const moved = this.x !== parent.x || this.z !== parent.z;
+    const courierMoved = this.courierX !== courier?.x || this.courierZ !== courier?.z;
     const continuous =
       nowMs !== undefined &&
       this.lastTime !== undefined &&
@@ -365,25 +395,45 @@ export class CrewFormation {
       nowMs - this.lastTime <= FOLLOW_STEP_MS &&
       Math.hypot(parent.x - this.x, parent.z - this.z) <= FOLLOW_STEP_METERS;
     this.lastTime = nowMs;
-    if (sameFamily && !moved && (continuous || !this.following)) {
+    if (sameFamily && !moved && !courierMoved && (continuous || !this.following)) {
       return this.spots;
     }
 
     const station = STATION_FORMATIONS.find(
       ({ station }) => distance(station, parent) < STATION_BLEND_DISTANCE,
     );
-    const keepPlaces = sameFamily && continuous && !this.nearStation && !station;
+    const stepX = parent.x - this.x;
+    const stepZ = parent.z - this.z;
+    const stepLength = Math.hypot(stepX, stepZ);
+    // A parent owns its reserved bay on the final spur as well as at the
+    // endpoint. Keep that exemption along the spur on departure, too.
+    const onApproach = continuous
+      ? STATION_FORMATIONS.find(({ station, direction }) => {
+          const dx = station.x - parent.x;
+          const dz = station.z - parent.z;
+          return (
+            Math.hypot(dx, dz) <= STATION_APPROACH_DISTANCE &&
+            dx * direction.x + dz * direction.z >= 0 &&
+            Math.abs(dx * direction.z - dz * direction.x) <= STATION_APPROACH_LANE &&
+            (station === this.ownStation ||
+              (stepLength > 0 && stepX * direction.x + stepZ * direction.z >= 0.94 * stepLength))
+          );
+        })
+      : undefined;
+    const keepPlaces = sameFamily && continuous;
     this.x = parent.x;
     this.z = parent.z;
     this.reach = reach;
-    this.nearStation = station !== undefined;
+    this.courierX = courier?.x;
+    this.courierZ = courier?.z;
+    this.ownStation = station?.station ?? onApproach?.station;
     this.following = keepPlaces;
     this.occupied.length = 0;
     this.visible.length = 0;
     this.overflow.length = 0;
     this.displaced.length = 0;
 
-    const ownStop = station?.station ?? STOPS.find((stop) => distance(stop, parent) < 0.01);
+    const ownStop = this.ownStation ?? STOPS.find((stop) => distance(stop, parent) < 0.01);
     const t = station ? 1 - distance(station.station, parent) / STATION_BLEND_DISTANCE : 0;
     const weight = t * t * (3 - 2 * t);
     const clear = (spot: Placement) => clearApproach(parent, spot, spot.radius, reach, ownStop);
@@ -391,12 +441,17 @@ export class CrewFormation {
       this.occupied.every(
         (other) => (spot.x - other.x) ** 2 + (spot.z - other.z) ** 2 >= HELPER_CLEARANCE ** 2,
       );
+    const courierOffset = courier && {
+      x: (courier.x - parent.x) / reach,
+      z: (courier.z - parent.z) / reach,
+    };
     const visible = (spot: Point) =>
       clearsOnScreen(spot, ORIGIN, reach) &&
+      (!courierOffset || clearsOnScreen(spot, courierOffset, reach, true)) &&
       this.visible.every((other) => clearsOnScreen(spot, other, reach));
 
     // Reserve still-safe offsets before filling vacancies, so a landmark passing one bot
-    // doesn't reshuffle its siblings. A seek or a station arrival uses the authored order.
+    // doesn't reshuffle its siblings, even as the parent enters or leaves a station.
     if (keepPlaces) {
       for (const [index, spot] of this.placements.entries()) {
         const firstRow = index < CREW_INDIVIDUAL_LIMIT;
@@ -423,19 +478,37 @@ export class CrewFormation {
       const fits = (candidate: Placement) =>
         (!firstRow || visible(candidate)) && spaced(candidate) && clear(candidate);
       let spot = held;
-      if (!spot && approach && fits(approach)) spot = approach;
       const displaced = this.displaced[index];
-      if (!spot && displaced) {
-        for (const offset of NEARBY_OFFSETS) {
-          const point = worldPoint(displaced, offset);
-          if (!spaced(point) || (firstRow && !visible(point))) continue;
-          const candidate = { ...point, ...spotFrom(point) };
-          if (clear(candidate)) {
+      // A turn at the same reach avoids nudging the helper farther out every
+      // frame when its approach starts to graze a neighboring stop.
+      if (!spot && displaced && displaced.radius > 0) {
+        for (const step of NEARBY_ARC_STEPS) {
+          const candidate = asPlacement({
+            angle: displaced.angle + step / displaced.radius,
+            radius: displaced.radius,
+          });
+          if (fits(candidate)) {
             spot = candidate;
             break;
           }
         }
       }
+      if (!spot && displaced) {
+        for (const offset of NEARBY_OFFSETS) {
+          const point = worldPoint(displaced, offset);
+          if (!spaced(point) || (firstRow && !visible(point))) continue;
+          const candidate = { ...point, ...spotFrom(point) };
+          if (
+            Math.abs(candidate.radius - this.assignedRadii[index]) <= MAX_NUDGE_RADIUS_CHANGE &&
+            clear(candidate)
+          ) {
+            spot = candidate;
+            break;
+          }
+        }
+      }
+      const adjusted = displaced !== undefined && spot !== undefined;
+      if (!spot && approach && fits(approach)) spot = approach;
       if (!spot && travel && fits(travel)) spot = travel;
       if (!spot && firstRow) {
         if (displaced) {
@@ -464,6 +537,7 @@ export class CrewFormation {
         : (this.occupied[0] ?? AT_PARENT);
       this.placements[index] = spot;
       if (!held) {
+        if (!adjusted) this.assignedRadii[index] = spot.radius;
         this.occupied.push(spot);
         if (firstRow) this.visible.push(spot);
       }
@@ -472,6 +546,7 @@ export class CrewFormation {
       result.angle = spot.angle;
       result.radius = spot.radius * reach;
     }
+    this.assignedRadii.length = count;
     this.spots.length = count;
     return this.spots;
   }

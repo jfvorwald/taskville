@@ -348,11 +348,16 @@ function CrewFamilyView({
       slots.current.set(id, i);
     });
     const shown = new Set(view.individual);
+    const courierId =
+      family.parentGeneration > 0 && ancestorIds.length > 1 ? ancestorIds.at(-1) : undefined;
+    const courier =
+      courierId === undefined ? undefined : anchors.getAnchor(agentAnchorId(courierId));
     const workSpots = formation.at(
       parentAnchor,
       reach,
       view.individual.length,
       reducedMotion ? undefined : nowMs,
+      courier === undefined ? undefined : { x: courier[0], z: courier[2] },
     );
     if (marker.current !== null) marker.current.visible = (view.marker?.count ?? 0) > 0;
 
