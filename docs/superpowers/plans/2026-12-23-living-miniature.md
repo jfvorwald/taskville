@@ -113,6 +113,8 @@ expect(openIds(afterAllow)).toEqual([])
 
 **Owns** Create `packages/domain/test/attention/presence.test.ts` and `docs/tasks/M11.06.md`. Modify or add only within `packages/domain/src/selectors/{presence,index,attention}.ts`, `packages/domain/test/attention/**`, `apps/web/src/data/domain.ts`, `apps/cli/src/status.ts`, `apps/cli/test/{real-sessions,retired,units}.test.ts`, `apps/web/src/city/movement/models.ts`, `apps/web/test/city/movement/**`, `apps/web/src/overlays/header/**`, `apps/web/test/overlays/header/**`.
 
+To feed the selector to the bodies and header, include `apps/web/src/city/movement/{CityAgents.tsx,selectors.ts,CityAgents.closed.browser.test.tsx}` and the attention refresh in `apps/web/src/data/store.ts` with its tests. Include `apps/cli/test/tree.test.ts` only for the `active` count. Update the matching sentences in `specs/001-headless-foundation/contracts/cli.md` and the attention rules in `specs/001-headless-foundation/data-model.md`.
+
 **Interface** `presence(state: ProjectState, agentId: string): Presence`.
 
 - [ ] First write the failing regression. Test that a separately working helper survives a closed main session. Use the attention envelope builder. Start a session and a reading helper, end the parent session and query the remaining bodies and count. Exercise an end without Stop, two sessions for one agent, waiting, unknown, failed turn, reopened work and pending requests. Assert the displayed CLI status and header agree, with a parent closed and helper still active.

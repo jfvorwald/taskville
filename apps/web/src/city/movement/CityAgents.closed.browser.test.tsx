@@ -1,0 +1,142 @@
+import { Canvas, type RootState } from "@react-three/fiber";
+import { useSyncExternalStore } from "react";
+import type { Object3D } from "three";
+import { describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import { eventBuilder, PROJECT, registered } from "../../../test/data/fake-engine.ts";
+import { initialState } from "../../data/domain.ts";
+import { createDataStore } from "../../data/store.ts";
+import { AgentList } from "../../overlays/agent-list/AgentList.tsx";
+import { createAnchorSource } from "../../overlays/host/index.ts";
+import type { OverlayProps } from "../../overlays/host/types.ts";
+import { SubagentCrew } from "../crew/subagents/SubagentCrew.tsx";
+import { cameraRig } from "../interaction/cameraRig.ts";
+import { InteractionLayer } from "../interaction/InteractionLayer.tsx";
+import { createSelectionStore, type SelectionStore } from "../interaction/selection.ts";
+import { CityAgents } from "./CityAgents.tsx";
+import { movementLabels } from "./labels.ts";
+
+const WAIT = { timeout: 10_000 };
+
+function List({ selection }: { selection: SelectionStore }) {
+  const selectedId = useSyncExternalStore(selection.subscribe, selection.getSnapshot);
+  return (
+    // The list reads only the mode and the selection.
+    <AgentList
+      {...({
+        mode: "live",
+        selection: { selectedId, select: selection.select },
+      } as unknown as OverlayProps)}
+    />
+  );
+}
+
+async function scene() {
+  const emit = eventBuilder();
+  const began = Date.now();
+  const store = createDataStore({
+    now: () => Date.parse("2026-10-30T10:01:00Z") + (Date.now() - began),
+  });
+  store.getState().reset(PROJECT);
+  store.getState().applySnapshotState(initialState(PROJECT));
+  const send = (agentId: string, type: string, payload: object = {}, extra: object = {}) =>
+    store.getState().applyEvent({
+      ...emit("agent.connected", agentId),
+      type,
+      payload,
+      ...extra,
+    } as never);
+  for (const e of registered(emit, "main", "other")) store.getState().applyEvent(e);
+  store.getState().applyEvent(
+    emit("agent.registered", "kid", {
+      kind: "subagent",
+      parentAgentId: "other",
+      displayName: "kid",
+    }),
+  );
+  send("main", "activity.started", { activity: "implementing" });
+  send("other", "activity.started", { activity: "testing" });
+  const selection = createSelectionStore();
+  const anchors = createAnchorSource();
+  let root: RootState | undefined;
+  await render(
+    <div style={{ width: 640, height: 480 }}>
+      <div style={{ width: 480, height: 320 }}>
+        <Canvas
+          camera={{ position: [0, 30, 30], fov: 40 }}
+          onCreated={(s) => {
+            root = s;
+          }}
+        >
+          <CityAgents store={store} anchors={anchors} reducedMotion={true} />
+          <SubagentCrew store={store} anchors={anchors} reducedMotion={true} />
+          <InteractionLayer store={selection} reducedMotion={true} />
+        </Canvas>
+      </div>
+      <List selection={selection} />
+    </div>,
+  );
+  const bodies = (id: string): Object3D[] => {
+    const found: Object3D[] = [];
+    root?.scene.traverse((o) => {
+      if (o.userData.agentId === id) found.push(o);
+    });
+    return found;
+  };
+  const rows = () => movementLabels.getSnapshot().map((r) => [r.id, r.status, r.kind ?? "block"]);
+  const settle = async (ms: number) => new Promise((r) => setTimeout(r, ms));
+  return { store, send, selection, bodies, rows, settle, root: () => root as RootState };
+}
+
+const bridge = { sourceId: "taskville:bridge" };
+
+// M11.06: a closed agent has no body, but the decision it left open keeps its row and selection.
+
+describe("a closed agent with a decision open", () => {
+  it("has no body, keeps one row, the selection and the camera", async () => {
+    const t = await scene();
+    await vi.waitFor(() => expect(t.bodies("main")).toHaveLength(1), WAIT);
+    t.send("main", "request.opened", { requestId: "r1", kind: "permission" }, bridge);
+    t.selection.select("main");
+    await t.settle(1200);
+    const camera = t.root().camera.position.toArray();
+    const rig = JSON.stringify(cameraRig.getSnapshot());
+
+    t.send("main", "session.ended");
+    await vi.waitFor(() => expect(t.bodies("main")).toHaveLength(0), WAIT);
+    await t.settle(1500);
+
+    expect(t.selection.getSnapshot()).toBe("main");
+    expect(t.rows().filter((r) => r[0] === "main")).toEqual([["main", "Needs you", "block"]]);
+    expect(t.root().camera.position.toArray()).toEqual(camera);
+    expect(JSON.stringify(cameraRig.getSnapshot())).toBe(rig);
+    await expect
+      .element(page.getByRole("row", { name: /main/ }))
+      .toHaveAttribute("aria-selected", "true");
+
+    // Answered: nothing is left to show.
+    t.send("main", "request.resolved", { requestId: "r1", resolution: "approve" }, bridge);
+    await vi.waitFor(() => expect(t.rows().some((r) => r[0] === "main")).toBe(false), WAIT);
+    await t.settle(1500);
+    expect(t.selection.getSnapshot()).toBe(null);
+  });
+
+  it("lists a finished crew bot once, before and after it fades", async () => {
+    const t = await scene();
+    await vi.waitFor(() => expect(t.rows().some((r) => r[0] === "kid")).toBe(true), WAIT);
+    t.send("kid", "request.opened", { requestId: "r2", kind: "permission" }, bridge);
+    t.selection.select("kid");
+    await t.settle(1200);
+    t.send("kid", "agent.finished");
+    await t.settle(300);
+    expect(t.rows().filter((r) => r[0] === "kid")).toHaveLength(1);
+    await vi.waitFor(
+      () =>
+        expect(t.rows().filter((r) => r[0] === "kid")).toEqual([["kid", "Needs you", "subagent"]]),
+      { timeout: 30_000 },
+    );
+    await t.settle(1500);
+    expect(t.selection.getSnapshot()).toBe("kid");
+  }, 60_000);
+});

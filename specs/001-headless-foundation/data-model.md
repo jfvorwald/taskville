@@ -321,6 +321,12 @@ An agent can hold several records; `needs_you` sorts first, then `trouble`, then
 request's stored `reason`; a heuristic record's reason is generated text such as
 "quiet for 12 min" and is labeled heuristic.
 
+An agent is closed when it has finished (`finishedAt`), or it owns sessions and its
+`openSessionCount` is 0. A helper owns no session, so its parent's session ending does not
+close it. A closed agent raises only its `needs_you` records: no `trouble` and no `waiting`.
+It has no body in the city and is not counted as active; an open request keeps its own row
+in the agent list.
+
 ## Storage schema (apps/engine/src/storage, SQLite)
 
 Opened with the `node:sqlite` `Database` and `Statement` classes (not the

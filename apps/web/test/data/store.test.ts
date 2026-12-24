@@ -74,6 +74,51 @@ describe("data store", () => {
     });
   });
 
+  it("recomputes attention when a session ends without changing the agent (M11.06)", () => {
+    const emit = eventBuilder();
+    const store = createDataStore({ now: () => NOW });
+    store.getState().reset(PROJECT);
+    store.getState().applySnapshotState(initialState(PROJECT));
+    for (const event of registered(emit, "a1")) store.getState().applyEvent(event);
+    const stopped = emit("session.turn_failed", "a1");
+    store.getState().applyEvent(stopped);
+    expect(store.getState().counts.trouble).toBe(1);
+    const agents = store.getState().agents;
+    // The same instant as the last event, so nothing about the agent itself moves.
+    store.getState().applyEvent({
+      ...emit("agent.connected", "a1"),
+      type: "session.ended",
+      payload: {},
+      occurredAt: stopped.occurredAt,
+    } as never);
+    expect(store.getState().agents).toBe(agents);
+    expect(store.getState().attention).toEqual([]);
+    expect(store.getState().counts.trouble).toBe(0);
+  });
+
+  it("keeps the attention and counts references for an event attention does not read", () => {
+    const emit = eventBuilder();
+    const store = createDataStore({ now: () => NOW });
+    store.getState().reset(PROJECT);
+    store
+      .getState()
+      .applySnapshotState(
+        [...registered(emit, "a1"), emit("session.turn_failed", "a1")].reduce(
+          reduce,
+          initialState(PROJECT),
+        ),
+      );
+    const { attention, counts, cursor } = store.getState();
+    // A task event that names no agent and no session.
+    const { agentId: _agent, sessionId: _session, ...event } = emit("agent.connected", "a1");
+    store
+      .getState()
+      .applyEvent({ ...event, type: "task.created", taskId: "t1", payload: {} } as never);
+    expect(store.getState().cursor).toBeGreaterThan(cursor);
+    expect(store.getState().attention).toBe(attention);
+    expect(store.getState().counts).toBe(counts);
+  });
+
   it("refreshAttention recomputes time-based attention with the clock", () => {
     let now = Date.parse("2026-10-30T10:05:00Z"); // five minutes after the agent's last event
     const emit = eventBuilder();
