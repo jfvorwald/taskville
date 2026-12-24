@@ -29,7 +29,7 @@ ProjectState
 | ToolCall | `id`, `agentId`, `sessionId?`, `toolName`, `phase`, `filePaths[]`, `summary?`, `evidenceIds[]`, `startedAt`, `finishedAt?`, `durationMs?` | Opened by `tool_call.started`, closed by `tool_call.finished`, or closed `unfinished` by a later boundary (see "Unfinished tool calls") |
 | Task | `id`, `title`, `status`, `assignedAgentIds[]`, `relatedTaskIds[]`, `updatedAt`, `transitionWarning?` | `assignedAgentIds` ordered by assignment time |
 | AgentActivity | `agentId`, `sessionId?`, `taskId?`, `activity`, `heuristic`, `since`, `latestEvidence?`, `openSessionCount` | Primary activity = most recently started open session's activity |
-| PendingRequest | `id`, `agentId`, `sessionId?`, `kind`, `toolName?`, `inputPreview?`, `reason?`, `heuristic?`, `answerable`, `openedAt`, `expiresAt?`, `resolvedAt?`, `state`, `late`, `permissionCorrelation?`, `mergedRequestIds`, `mergedBridgeRequestIds?` | See "Requests and commands" |
+| PendingRequest | `id`, `agentId`, `sessionId?`, `kind`, `toolName?`, `inputPreview?`, `reason?`, `heuristic?`, `answerable`, `openedAt`, `expiresAt?`, `resolvedAt?`, `state`, `late`, `permissionCorrelation?`, `noticePromptId?`, `mergedRequestIds`, `mergedBridgeRequestIds?` | See "Requests and commands" |
 | Command | `id`, `type`, `requestId`, `payload`, `status`, `idempotencyKey`, `updatedAt` | Projection of `command.*` events; none are emitted in this feature |
 | Attention (derived, not stored) | `agentId`, `level`, `kind`, `reason?`, `since`, `requestId?`, `heuristic` | Output of the `attention(state, now)` selector; see "Attention rules" |
 
@@ -159,8 +159,10 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   join the notice only to a unique compatible named Claude bridge record
   for the same project, session and agent. A known prompt conflict vetoes a
   match. Preserve the bridge ID, input and actual hold status. Show the
-  earlier wait in `openedAt`. Keep the original source time and prompt
-  evidence in `permissionCorrelation` for replay.
+  earlier wait in `openedAt`. Use the original bridge time in
+  `permissionCorrelation` to exclude older spooled completions. Store the
+  first known notice prompt in `noticePromptId` to rule out a different
+  prompt while open. Keep the bridge's own prompt ID separate.
 - Only a live engine resolution supplies `resolvedAt`. A notice delivered
   after resolution needs the same recorded prompt ID on both original
   events. Its occurrence must be at or after the bridge opening and strictly
