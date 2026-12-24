@@ -960,7 +960,7 @@ function applyMasks(input, masks) {
 const MAX_CODE_POINTS = 96;
 const MAX_WRAPS = 8;
 const MAX_PIECE = 512;
-const WRAP = /[\s\u0085]+/u;
+const WRAP = /[\s\u0085"'`\\+,;()[\]]+/u;
 const ATTACHED_MASK = /[^\s(]\[REDACTED:|\[REDACTED:[a-z-]+\](?![,.;:!?)]*(?:\s|$))/u;
 const LINE_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/u;
 const UNSAFE = /[\p{Cs}\uFFFD]/u;
@@ -988,11 +988,11 @@ const CREDENTIAL_USE = [
 	/(?:^|[^A-Za-z0-9])--?pass(?:word|wd|phrase|code)/iu,
 	/\bidentified\s+(?:by|with)\b/iu,
 	/(?<![A-Za-z$])(?:(?:pw|pwd|pass)=|(?:pw|pwd):)/iu,
-	/sqlplus|chpasswd|mkpasswd|openssl +passwd|xfreerdp|securestring|\bnet +use\b|\bsudo +-[A-Za-z]{0,8}S\b|\bsecrets? +(?:set|put)\b/iu,
+	/sqlplus|chpasswd|mkpasswd|openssl +passwd|xfreerdp|securestring|\bnet +use\b|\bsecrets? +(?:set|put)\b/iu,
 	/(?<![A-Za-z])basic\s+(?=[A-Za-z0-9+/]{0,512}?[0-9+=])[A-Za-z0-9+/=]{8}/iu,
 	/:\/\/[^\s/@:[]*:(?![0-9]{1,5}(?![^\s/?#)\]>.,;"'`]))/u
 ];
-const CREDENTIAL_PROGRAM = /mysql|mariadb|sshpass|(?:curl|wget|login|redis-cli|mongo[a-z]{0,12}|sqlcmd|bcp|useradd|usermod|rdesktop|htpasswd|smbclient|ldap[a-z]{0,12}|keytool|zip|7z[a-z]?|rar|openssl|ssh-keygen)(?![A-Za-z0-9])/iu;
+const CREDENTIAL_PROGRAM = /mysql|mariadb|sshpass|(?:curl|wget|login|redis-cli|mongo[a-z]{0,12}|sqlcmd|bcp|useradd|usermod|rdesktop|htpasswd|smbclient|ldap[a-z]{0,12}|keytool|zip|7z[a-z]?|rar|openssl|ssh-keygen|sudo)(?![A-Za-z0-9])/iu;
 const ANY_FLAG = /(?:^|[^A-Za-z0-9])-[A-Za-z-]/u;
 const NAMED = /(-{1,2})?([A-Za-z_][A-Za-z0-9_.-]*)((?:\[[^\]\s]{0,32}\])?\]?\s*[+?]?[=:])?/gu;
 const PRIVATE_KEY_HEADER = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----/gu;
@@ -1000,7 +1000,7 @@ const KEY_WORDS = /(?<![A-Za-z])(api|access|private|secret|client|encryption|sig
 const CREDENTIAL_WORD = /^(?:bearer|passcode|(?:.*[^A-Za-z])?(?:password|passwd|passphrase|passcode|secret|[a-z]+_key)s)$/iu;
 const FEATURE = /\s+(?:reset|counter|count|counts|copy|page|screen|dialog|form|flow|support|handling|refresh|rotation|expiry|expiration|validation|policy|rules|strength|manager|managers|usage|budget|limit|limits|docs|bug|endpoint|storage|hashing|parser)(?=[,.;:!?)]*(?:\s|$))/iuy;
 const VALUE_FIELD = /(?<![A-Za-z])value["'`]?\s*[:=]/iu;
-const CONTINUATION = /[\\|&]$/u;
+const CONTINUATION = /\||[\\&]$/u;
 function mentionsCredential(line) {
 	const text = line.replace(PRIVATE_KEY_HEADER, "").replace(KEY_WORDS, "$1_").replace(/(?<![A-Za-z])bearer\s+(?=token(?![A-Za-z]))/giu, "bearer_");
 	for (const match of text.matchAll(NAMED)) {
@@ -1059,14 +1059,16 @@ function localLine(value) {
 	if (boundary < value.length && (VALUE_FIELD.test(plain) || CONTINUATION.test(plain.trimEnd())) || mayPassCredential(plain)) return void 0;
 	const redacted = redactText(value.replaceAll("", "\n"));
 	if (redacted.spans.some(({ start, kind }) => start < boundary && !FIXED_FORMATS.has(kind))) return;
-	const start = first.trimEnd();
-	let joined = /\S+$/u.exec(start.slice(-512))?.[0] ?? "";
-	const from = start.length - joined.length;
-	const masked = (at) => redacted.spans.some((span) => span.start <= at && span.end >= start.length);
+	const piece = first.split(WRAP).findLast(Boolean) ?? "";
+	const from = first.lastIndexOf(piece);
+	const end = from + piece.length;
+	let joined = piece.slice(-512);
+	const masked = redacted.spans.some((span) => span.start <= from && span.end >= end);
 	const later = value.slice(boundary, boundary + MAX_PIECE * MAX_WRAPS);
-	for (const piece of later.split(WRAP).filter(Boolean).slice(0, MAX_WRAPS)) {
-		joined += piece.slice(0, MAX_PIECE);
-		if (redactText(joined).spans.some((span) => from + span.start < start.length && from + span.end > start.length && !masked(from + span.start))) return void 0;
+	for (const next of masked ? [] : later.split(WRAP).filter(Boolean).slice(0, MAX_WRAPS)) {
+		const held = joined.length;
+		joined += next.slice(0, MAX_PIECE);
+		if (redactText(joined).spans.some((span) => span.start < held)) return void 0;
 	}
 	const text = normalizeControls(maskAtBoundary(redacted, boundary)).trim();
 	const rejoined = [text, text.replace(QUOTING, "")];

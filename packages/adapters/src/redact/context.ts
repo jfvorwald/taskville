@@ -5,7 +5,8 @@ const MAX_CODE_POINTS = 96;
 // Pieces of a wrapped token to join, and the longest one looked at.
 const MAX_WRAPS = 8;
 const MAX_PIECE = 512;
-const WRAP = /[\s\u0085]+/u;
+// Between two pieces of one token: line breaks, quotes and what joins or lists strings.
+const WRAP = /[\s\u0085"'`\\+,;()[\]]+/u;
 const ATTACHED_MASK = /[^\s(]\[REDACTED:|\[REDACTED:[a-z-]+\](?![,.;:!?)]*(?:\s|$))/u;
 const LINE_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/u;
 const UNSAFE = /[\p{Cs}\uFFFD]/u;
@@ -45,14 +46,14 @@ const CREDENTIAL_USE: readonly RegExp[] = [
   // Short password labels that are not sensitive names on their own.
   /(?<![A-Za-z$])(?:(?:pw|pwd|pass)=|(?:pw|pwd):)/iu,
   // Programs, commands and files that take a password with no flag that names one.
-  /sqlplus|chpasswd|mkpasswd|openssl +passwd|xfreerdp|securestring|\bnet +use\b|\bsudo +-[A-Za-z]{0,8}S\b|\bsecrets? +(?:set|put)\b/iu,
+  /sqlplus|chpasswd|mkpasswd|openssl +passwd|xfreerdp|securestring|\bnet +use\b|\bsecrets? +(?:set|put)\b/iu,
   // A basic header without its name. `hasBasicPair` finds the ones made of letters alone.
   /(?<![A-Za-z])basic\s+(?=[A-Za-z0-9+/]{0,512}?[0-9+=])[A-Za-z0-9+/=]{8}/iu,
   // A URL whose authority has something other than a port after a colon.
   /:\/\/[^\s/@:[]*:(?![0-9]{1,5}(?![^\s/?#)\]>.,;"'`]))/u,
 ];
 const CREDENTIAL_PROGRAM =
-  /mysql|mariadb|sshpass|(?:curl|wget|login|redis-cli|mongo[a-z]{0,12}|sqlcmd|bcp|useradd|usermod|rdesktop|htpasswd|smbclient|ldap[a-z]{0,12}|keytool|zip|7z[a-z]?|rar|openssl|ssh-keygen)(?![A-Za-z0-9])/iu;
+  /mysql|mariadb|sshpass|(?:curl|wget|login|redis-cli|mongo[a-z]{0,12}|sqlcmd|bcp|useradd|usermod|rdesktop|htpasswd|smbclient|ldap[a-z]{0,12}|keytool|zip|7z[a-z]?|rar|openssl|ssh-keygen|sudo)(?![A-Za-z0-9])/iu;
 const ANY_FLAG = /(?:^|[^A-Za-z0-9])-[A-Za-z-]/u;
 
 // A name with its leading dashes and any assignment after it.
@@ -72,7 +73,8 @@ const FEATURE =
 
 // A `value:` field or a continued command can be explained by a later line.
 const VALUE_FIELD = /(?<![A-Za-z])value["'`]?\s*[:=]/iu;
-const CONTINUATION = /[\\|&]$/u;
+// Any pipe counts: a comment or an open group can follow it on the same line.
+const CONTINUATION = /\||[\\&]$/u;
 
 function mentionsCredential(line: string): boolean {
   const text = line
@@ -174,21 +176,16 @@ export function localLine(value: unknown): string | undefined {
   }
   // A token wrapped onto later lines may be recognized only once its pieces are joined. One
   // already masked up to the end of the line shows nothing.
-  const start = first.trimEnd();
-  let joined = /\S+$/u.exec(start.slice(-MAX_PIECE))?.[0] ?? "";
-  const from = start.length - joined.length;
-  const masked = (at: number) =>
-    redacted.spans.some((span) => span.start <= at && span.end >= start.length);
+  const piece = first.split(WRAP).findLast(Boolean) ?? "";
+  const from = first.lastIndexOf(piece);
+  const end = from + piece.length;
+  let joined = piece.slice(-MAX_PIECE);
+  const masked = redacted.spans.some((span) => span.start <= from && span.end >= end);
   const later = value.slice(boundary, boundary + MAX_PIECE * MAX_WRAPS);
-  for (const piece of later.split(WRAP).filter(Boolean).slice(0, MAX_WRAPS)) {
-    joined += piece.slice(0, MAX_PIECE);
-    const wrapped = redactText(joined).spans.some(
-      (span) =>
-        from + span.start < start.length &&
-        from + span.end > start.length &&
-        !masked(from + span.start),
-    );
-    if (wrapped) return undefined;
+  for (const next of masked ? [] : later.split(WRAP).filter(Boolean).slice(0, MAX_WRAPS)) {
+    const held = joined.length;
+    joined += next.slice(0, MAX_PIECE);
+    if (redactText(joined).spans.some((span) => span.start < held)) return undefined;
   }
   // A token split by controls or quoting is found only once they are gone.
   const text = normalizeControls(maskAtBoundary(redacted, boundary)).trim();

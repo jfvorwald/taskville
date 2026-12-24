@@ -170,6 +170,8 @@ describe("localLine", () => {
     ["a cookie header", "Cookie: sid=plumword"],
     ["an API key header", "send -H 'X-Api-Key: plumword'"],
     ["a password piped to sudo", "echo plumword | sudo -S ls"],
+    ["a password piped to sudo -Sk", "echo plumword | sudo -Sk ls"],
+    ["a password piped to sudo with other flags first", "echo plumword | sudo -k -S ls"],
     ["a password piped to chpasswd", "echo demo:plumword | chpasswd"],
     ["a password read from stdin", "cat plumword | tool --password-stdin"],
     ["a space-separated environment name", "set aws_secret_access_key plumword"],
@@ -191,6 +193,9 @@ describe("localLine", () => {
     ["a name on a later line", "value: plumword\nname: DB_PASSWORD"],
     ["a pipe into a later login", "echo plumword |\n docker login --password-stdin r.test"],
     ["a pipe that also carries errors", "echo plumword |&\n docker login --password-stdin r.test"],
+    ["a pipe before a comment", "echo plumword | # sign in\n docker login --password-stdin r.test"],
+    ["a pipe with errors before a comment", "echo plumword |& # go\n tool --password-stdin"],
+    ["a pipe into a group", "echo plumword | {\n docker login --password-stdin r.test\n }"],
     ["a continued command", "tool plumword \\\n --as-password"],
     ["an Oracle login string", "sqlplus demo/plumword@db"],
     ["a dotted setting name", "git config user.password plumword"],
@@ -255,6 +260,25 @@ describe("localLine", () => {
   });
 
   it.each([
+    ["two quoted pieces", '"', '"\n"'],
+    ["single quotes", "'", "'\n  '"],
+    ["joined strings", '"', '" +\n  "'],
+    ["a list of strings", '["', '",\n "'],
+    ["adjacent shell strings", '"', '"\\\n"'],
+  ])("shows no piece of a token split into %s", (_name, open, split) => {
+    const token = `ghp_${"Ab3".repeat(12)}`;
+    for (let cut = 1; cut < token.length; cut++) {
+      const text = `Check ${open}${token.slice(0, cut)}${split}${token.slice(cut)}" now`;
+      expect.soft(localLine(text), `cut ${cut}`).toBeUndefined();
+    }
+  });
+
+  it("keeps a line whose quoted token is already masked", () => {
+    const token = `ghp_${"Ab3".repeat(12)}`;
+    expect(localLine(`Check ${token}\nthen deploy`)).toBe("Check [REDACTED:github-token]");
+  });
+
+  it.each([
     "Fix the login bug on the settings page",
     "Fix the login page - the button is off",
     "Don't change the password reset copy",
@@ -266,6 +290,8 @@ describe("localLine", () => {
     "Why does `pnpm build` fail with --force?",
     "The user can't log in after we rotate keys",
     "Use curl to check the health route",
+    "Why does sudo ask me twice?",
+    'Rename the "Save" button to "Keep"',
     "Check http://localhost:3000/health again",
     "Open a PR for git@github.com:org/repo.git",
     "Set PORT=8080 and restart",
