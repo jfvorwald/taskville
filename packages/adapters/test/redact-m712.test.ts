@@ -383,6 +383,52 @@ describe("shell password options", () => {
   });
 
   it.each([
+    [
+      "a quoted Bash executable",
+      String.raw`"bash" -c "mysql -p\"orchid indigo\" app"`,
+      ["orchid", "indigo"],
+      ['"bash" -c', "mysql -p", " app"],
+    ],
+    [
+      "an eval-wrapped registry login",
+      String.raw`eval "docker login -u ci -p \"orchid indigo\" registry.test"`,
+      ["orchid", "indigo"],
+      ["eval", "docker login -u ci", " registry.test"],
+    ],
+    [
+      "a quoted Bash -c option in docker exec",
+      `docker exec ci bash "-c" 'docker login -p orchid73 registry.test'`,
+      ["orchid73"],
+      ['docker exec ci bash "-c"', "docker login", " registry.test"],
+    ],
+    [
+      "an SSH remote command with a bundled port option",
+      String.raw`ssh -vp 2222 host "mysql -p\"orchid indigo\" app"`,
+      ["orchid", "indigo"],
+      ["ssh -vp 2222 host", "mysql -p", " app"],
+    ],
+    [
+      "a quoted SSH executable",
+      String.raw`"ssh" -p 2222 host "mysql -p\"orchid indigo\" app"`,
+      ["orchid", "indigo"],
+      ['"ssh" -p 2222 host', "mysql -p", " app"],
+    ],
+  ] as const)("masks wrapped shell passwords for %s", (_name, command, fragments, readable) => {
+    const redacted = redactText(command).text;
+    const excerpt = localLine(command);
+    for (const [surface, output] of [
+      ["shared scanner", redacted],
+      ["local excerpt", excerpt],
+    ] as const) {
+      for (const fragment of fragments) expect.soft(output, surface).not.toContain(fragment);
+      for (const argument of readable) expect.soft(output, surface).toContain(argument);
+      expect.soft(output, surface).toContain(mask);
+    }
+    expect.soft(redactText(redacted).text).toBe(redacted);
+    expect(localLine(excerpt)).toBe(excerpt);
+  });
+
+  it.each([
     ["SSH port", 'ssh "-p"2222 host'],
     ["database argument after a bare MySQL -p", `sh -c "mysql -p"' fixture'`],
     ["registry argument", 'docker login "registry."test'],
