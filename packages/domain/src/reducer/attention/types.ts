@@ -30,6 +30,8 @@ export interface PendingRequest {
   resolvedAt?: string;
   /** First known mapped notice prompt, used to reject conflicts while open. */
   noticePromptId?: string;
+  /** A mapped notice was attached to a bridge, even if the notice had no prompt ID. */
+  hasMergedNotice?: true;
   /** Evidence for correlating a mapped Claude notice with a named bridge request. */
   permissionCorrelation?: {
     source: "notice" | "bridge";

@@ -109,7 +109,12 @@ function retainTasks<S extends RetainedState>(s: S): S {
 
 function retainRequests<S extends RetainedState>(s: S): S {
   const closed = Object.values(s.requests).filter((r) => r.state !== "open");
-  const beyond = beyondNewest(closed, (r: PendingRequest) => r.openedAt, RETAIN_CLOSED_REQUESTS);
+  const beyond = beyondNewest(
+    closed,
+    (r: PendingRequest) =>
+      r.permissionCorrelation?.source === "bridge" ? r.permissionCorrelation.openedAt : r.openedAt,
+    RETAIN_CLOSED_REQUESTS,
+  );
   if (beyond.length === 0) return s;
   const drop = new Set(beyond.map((r) => r.id));
   return {

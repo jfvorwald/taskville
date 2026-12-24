@@ -118,6 +118,8 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
       canonical.noticePromptId !== undefined &&
       canonical.noticePromptId === alias.noticePromptId);
   const noticePromptId = canonical.noticePromptId ?? alias.noticePromptId;
+  const hasMergedNotice =
+    permissionTarget !== undefined || canonical.hasMergedNotice || alias.hasMergedNotice;
   const mergedBridgePromptId =
     canonical.mergedBridgePromptId ?? aliasCorrelation?.promptId ?? alias.mergedBridgePromptId;
   const bridgeAliasIds = isBridgeRequest(alias)
@@ -127,6 +129,7 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
     ...base,
     ...(keepCorrelation ? { permissionCorrelation: canonicalCorrelation } : {}),
     ...(noticePromptId === undefined ? {} : { noticePromptId }),
+    ...(hasMergedNotice ? { hasMergedNotice: true } : {}),
     ...(mergedBridgePromptId === undefined ? {} : { mergedBridgePromptId }),
     openedAt,
     mergedRequestIds: [...target.mergedRequestIds, alias.id],
@@ -244,8 +247,13 @@ function noticeMergeTarget(
     const matches = candidates.filter((bridge) => compatibleBridge(incoming, bridge));
     const match = matches.length === 1 ? matches[0] : undefined;
     if (match === undefined || match.mergedBridgeRequestIds !== undefined) return undefined;
-    if (match.state === "open") return match;
     const promptId = incoming.noticePromptId;
+    if (match.state === "open") {
+      // This bridge can still make a match ambiguous even if it cannot accept another notice.
+      return !match.hasMergedNotice || (promptId !== undefined && promptId === match.noticePromptId)
+        ? match
+        : undefined;
+    }
     return promptId !== undefined && promptId === match.permissionCorrelation?.promptId
       ? match
       : undefined;
