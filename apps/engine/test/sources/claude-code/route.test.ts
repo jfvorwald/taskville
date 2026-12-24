@@ -639,6 +639,166 @@ describe("Bash replay after a redaction upgrade", () => {
     return { legacy, contentHash };
   }
 
+  const literalMarker = `sshpass -e "mysql" -p${marker}`;
+  const sshPortMarker = `DB=/opt/mysql ssh -p${marker} host`;
+  const quotedFlag = `mysql "-p"${orchid}`;
+  const atSummaryLimit = `${quotedFlag} ${"🪻".repeat(280 - quotedFlag.length - 1)}`;
+  const overCodexScanLimit = `${quotedFlag} fixture\necho ${"fixture ".repeat(1_200)}end`;
+
+  type BashInput = { command: string; description?: string };
+  const claude = { provider: "Claude", sourceId: CLAUDE_CODE_SOURCE_ID, map: mapClaudeCodeHook };
+  const codex = { provider: "Codex", sourceId: CODEX_SOURCE_ID, map: mapCodexHook };
+
+  type BashRetryCase = (typeof claude | typeof codex) & {
+    name: string;
+    input: BashInput;
+    oldSummary?: string;
+    equivalent?: BashInput;
+    changed: Record<string, BashInput>;
+  };
+
+  const bashRetryCases: BashRetryCase[] = [
+    ...[claude, codex].flatMap((source) => [
+      {
+        ...source,
+        name: "a historical literal marker",
+        input: { command: literalMarker },
+        oldSummary: literalMarker,
+        changed: {
+          "marker replaced by a password": { command: literalMarker.replace(marker, orchid) },
+          "different database argument": { command: `${literalMarker} otherdb` },
+        },
+      },
+      {
+        ...source,
+        name: "a live SSH port spelled like a marker",
+        input: { command: sshPortMarker },
+        changed: {
+          "marker replaced by a numeric port": { command: sshPortMarker.replace(marker, "2222") },
+          "different SSH host": { command: sshPortMarker.replace(" host", " otherhost") },
+        },
+      },
+      {
+        ...source,
+        name: "a live masked MySQL password",
+        input: { command: quotedFlag },
+        equivalent: { command: quotedFlag.replace(orchid, "changed73") },
+        changed: { "different database argument": { command: `${quotedFlag} otherdb` } },
+      },
+    ]),
+    {
+      ...claude,
+      name: "a historical description containing a quoted password flag",
+      input: { command: "echo fixture", description: quotedFlag },
+      oldSummary: quotedFlag,
+      changed: {
+        "different password in the description": {
+          command: "echo fixture",
+          description: quotedFlag.replace(orchid, "changed73"),
+        },
+        "different database argument in the description": {
+          command: "echo fixture",
+          description: `${quotedFlag} otherdb`,
+        },
+      },
+    },
+    ...[
+      { name: "a historical 280-code-point command", command: atSummaryLimit },
+      {
+        name: "a historical command clipped at 280 code points",
+        command: `${atSummaryLimit} tail`,
+      },
+    ].map(({ name, command }) => ({
+      ...claude,
+      name,
+      input: { command },
+      oldSummary: atSummaryLimit,
+      changed: {
+        "different password": { command: command.replace(orchid, "changed73") },
+        "different code point inside the summary": { command: command.replace("🪻", "🌱") },
+      },
+    })),
+    {
+      ...codex,
+      name: "a historical long command with a short first line",
+      input: { command: overCodexScanLimit },
+      oldSummary: `${quotedFlag} fixture`,
+      changed: {
+        "different password": { command: overCodexScanLimit.replace(orchid, "changed73") },
+        "different database on the first line": {
+          command: overCodexScanLimit.replace(" fixture\n", " otherdb\n"),
+        },
+      },
+    },
+  ];
+
+  it.each(bashRetryCases)(
+    "$provider keeps the original acknowledgment and detects conflicts for $name",
+    async ({ sourceId, map, input, oldSummary, equivalent, changed }) => {
+      const sourceEventId = hookId("bash-retry-masking-boundaries");
+      const sourceKey = `${sourceEventId}:tool_call.started`;
+      const bash = (tool_input: BashInput) =>
+        hook({ tool_name: "Bash", tool_use_id: toolCallId, tool_input });
+      const store = vi.fn();
+      const { app } = setup({ mapper: mapClaudeCodeHook, evidence: { store } });
+      registerCodexRoutes(app, makeCodexSource(db()));
+      const url = sourceId === CODEX_SOURCE_ID ? `http://127.0.0.1:4807${CODEX_HOOKS_PATH}` : URL;
+
+      async function submit(toolInput: BashInput) {
+        const response = await app.request(
+          url,
+          postJson({ sourceEventId, payload: bash(toolInput) }, bearer(CLI_TOKEN)),
+        );
+        expect(response.status).toBe(200);
+        const responseText = await response.clone().text();
+        expect(responseText).not.toContain(orchid);
+        expect(responseText).not.toContain("changed73");
+        return read(response);
+      }
+
+      if (oldSummary === undefined) {
+        expect((await submit(input)).results).toEqual([
+          expect.objectContaining({ sourceEventId: sourceKey, status: "accepted" }),
+        ]);
+      } else {
+        const [mapped] = map(bash(input), {
+          projectId,
+          sourceEventId,
+          receivedAt: T0,
+          late: false,
+        }).events;
+        storeLegacyBash(mapped, oldSummary);
+      }
+      const original = db().findEventBySourceKey(projectId, sourceId, sourceKey);
+      if (original === undefined) throw new Error("Expected the original Bash event");
+      const { eventId, ingestSequence } = original;
+      const events = storedEvents(projectId);
+      const evidenceWrites = store.mock.calls.length;
+      if (oldSummary === undefined) expect(JSON.stringify(events)).not.toContain(orchid);
+      const heads = { [projectId]: ingestSequence };
+      const duplicate = {
+        projectId,
+        results: [{ sourceEventId: sourceKey, status: "duplicate", eventId, ingestSequence }],
+        heads,
+      };
+      expect.soft(await submit(input), "identical retry").toEqual(duplicate);
+      if (equivalent !== undefined) {
+        expect.soft(await submit(equivalent), "same live masked content").toEqual(duplicate);
+      }
+      for (const [label, change] of Object.entries(changed)) {
+        expect.soft(await submit(change), label).toEqual({
+          projectId,
+          results: [{ sourceEventId: sourceKey, status: "conflict", existingEventId: eventId }],
+          heads,
+        });
+      }
+      expect(db().findEventBySourceKey(projectId, sourceId, sourceKey)).toEqual(original);
+      expect(storedEvents(projectId)).toEqual(events);
+      expect(db().head(projectId)).toBe(ingestSequence);
+      expect(store).toHaveBeenCalledTimes(evidenceWrites);
+    },
+  );
+
   it.each<[name: string, command: string, oldSummary: string, password?: string]>([
     ["quoted executable", `sshpass -e "mysql" -p${secret}`, `sshpass -e "mysql" -p${secret}`],
     [
