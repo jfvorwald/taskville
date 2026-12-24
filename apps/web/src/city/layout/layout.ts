@@ -21,8 +21,10 @@ const STREET_WIDTH = 2;
 const STREET_LINES = [-1.5, -0.5, 0.5, 1.5].map((n) => n * CELL);
 const STREET_STEP = CELL / 2;
 const WORKSHOP_STREET = -STREET_STEP;
-const WORKSHOP_PASS_X = [-STREET_STEP, 0, STREET_STEP, CELL];
+const WORKSHOP_TURN_X = STREET_STEP + 0.6;
+const WORKSHOP_PASS_X = [-STREET_STEP, 0, STREET_STEP, WORKSHOP_TURN_X];
 const WORKSHOP_PASS_Z = WORKSHOP_STREET - 1.1;
+const REVIEW_MERGE_X = CELL - 1;
 const HALF_GROUND = 17;
 const PLAZA_HALF = 3.85;
 const BAR_SPOT_SPACING = 1.2;
@@ -189,11 +191,25 @@ export function buildCityLayout(): CityLayout {
       addNode({ id: streetId(x, z), x, z, kind: onLine(x) && onLine(z) ? "junction" : "street" });
     }
   }
+  for (const x of WORKSHOP_PASS_X) {
+    addNode({ id: streetId(x, WORKSHOP_PASS_Z), x, z: WORKSHOP_PASS_Z, kind: "street" });
+  }
+  addNode({
+    id: streetId(REVIEW_MERGE_X, WORKSHOP_STREET),
+    x: REVIEW_MERGE_X,
+    z: WORKSHOP_STREET,
+    kind: "street",
+  });
   for (const x of coords) {
     for (const z of coords) {
       if (!nodeIndex.has(streetId(x, z))) continue;
-      if (onLine(x) && nodeIndex.has(streetId(x, z + STREET_STEP)))
-        addEdge(streetId(x, z), streetId(x, z + STREET_STEP));
+      if (onLine(x)) {
+        const south = z + STREET_STEP;
+        const pass = streetId(x, WORKSHOP_PASS_Z);
+        const neighbor =
+          south === WORKSHOP_STREET && nodeIndex.has(pass) ? pass : streetId(x, south);
+        if (nodeIndex.has(neighbor)) addEdge(streetId(x, z), neighbor);
+      }
       const workshopFront = z === WORKSHOP_STREET && x >= -STREET_STEP && x < CELL;
       if (!workshopFront && onLine(z) && nodeIndex.has(streetId(x + STREET_STEP, z)))
         addEdge(streetId(x, z), streetId(x + STREET_STEP, z));
@@ -205,11 +221,14 @@ export function buildCityLayout(): CityLayout {
   let lastPass: string | undefined;
   for (const x of WORKSHOP_PASS_X) {
     const id = streetId(x, WORKSHOP_PASS_Z);
-    addNode({ id, x, z: WORKSHOP_PASS_Z, kind: "street" });
     if (lastPass !== undefined) addEdge(lastPass, id);
-    addEdge(streetId(x, WORKSHOP_STREET), id);
+    if (x <= STREET_STEP) addEdge(streetId(x, WORKSHOP_STREET), id);
     lastPass = id;
   }
+  // Turn back toward the street center between the last Workshop bay and Review's first stop.
+  const merge = streetId(REVIEW_MERGE_X, WORKSHOP_STREET);
+  addEdge(streetId(WORKSHOP_TURN_X, WORKSHOP_PASS_Z), merge);
+  addEdge(merge, streetId(CELL, WORKSHOP_STREET));
 
   // Plaza: a center node and four doors, each joined to the street midpoint beside it.
   const plazaNodeId = "plaza:center";
