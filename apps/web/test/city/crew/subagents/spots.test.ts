@@ -20,22 +20,22 @@ const at = (angle: number, radius: number): Point => ({
   z: Math.cos(angle) * radius,
 });
 const gap = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
+const row = (start: number) => Array.from({ length: 7 }, (_, i) => workSpot(start + i, 1));
 
 describe("workSpot (the arc)", () => {
-  it("puts the middle slot straight ahead of the parent and the others either side of it", () => {
-    expect(workSpot(3, 1).angle).toBe(0);
-    for (const k of [1, 2, 3]) {
-      expect(workSpot(3 - k, 1).angle).toBeCloseTo(-workSpot(3 + k, 1).angle, 10);
-      expect(workSpot(3 - k, 1).angle).toBeLessThan(0);
-    }
+  it("reserves places ahead of the parent and on both sides", () => {
+    const places = row(0).map(({ angle, radius }) => at(angle, radius));
+    expect(places.every(({ z }) => z >= 0)).toBe(true);
+    expect(places.some(({ x }) => x < 0)).toBe(true);
+    expect(places.some(({ x }) => x > 0)).toBe(true);
+    expect(places.some(({ x, z }) => Math.abs(x) < z)).toBe(true);
   });
 
-  it("gives the first seven bots distinct places on one arc, in order from one side to the other", () => {
-    const spots = Array.from({ length: 7 }, (_, i) => workSpot(i, 1));
-    expect(new Set(spots.map((s) => s.radius)).size).toBe(1);
-    for (let i = 1; i < spots.length; i++) {
-      expect(spots[i]?.angle).toBeGreaterThan(spots[i - 1]?.angle as number);
-    }
+  it("gives the first seven bots repeatable places and preserves the first helper's radius", () => {
+    const spots = row(0);
+    expect(new Set(spots.map(({ angle, radius }) => `${angle}/${radius}`)).size).toBe(7);
+    expect(row(0)).toEqual(spots);
+    expect(workSpot(0, 1).radius).toBe(1.5);
   });
 
   it("keeps every bot of the first two rows apart from the others", () => {
@@ -51,14 +51,22 @@ describe("workSpot (the arc)", () => {
   });
 
   it("starts a second row behind the first when the arc is full, on the same angles", () => {
-    expect(workSpot(7, 1).angle).toBe(workSpot(0, 1).angle);
-    expect(workSpot(13, 1).angle).toBe(workSpot(6, 1).angle);
-    expect(workSpot(7, 1).radius).toBeGreaterThan(workSpot(0, 1).radius);
-    expect(workSpot(14, 1).radius).toBeGreaterThan(workSpot(7, 1).radius);
+    const byDirection = (a: ReturnType<typeof workSpot>, b: ReturnType<typeof workSpot>) =>
+      a.angle - b.angle || a.radius - b.radius;
+    const first = row(0).sort(byDirection);
+    const second = row(7).sort(byDirection);
+    expect(second.map(({ angle }) => angle)).toEqual(first.map(({ angle }) => angle));
+    for (const [i, spot] of second.entries()) {
+      expect(spot.radius, `direction ${spot.angle}`).toBeGreaterThan(first[i].radius);
+    }
+    const next = workSpot(14, 1);
+    const sameDirection = second.filter(({ angle }) => angle === next.angle);
+    expect(sameDirection.length).toBeGreaterThan(0);
+    expect(next.radius).toBeGreaterThan(Math.max(...sameDirection.map(({ radius }) => radius)));
   });
 
   it("scales every distance with the reach of the parent", () => {
-    for (const i of [0, 3, 7]) {
+    for (let i = 0; i < 14; i++) {
       expect(workSpot(i, 0.5).radius).toBeCloseTo(workSpot(i, 1).radius * 0.5, 10);
       expect(workSpot(i, 0.5).angle).toBe(workSpot(i, 1).angle);
     }
@@ -100,7 +108,7 @@ describe("reachOf", () => {
 describe("doorRadius", () => {
   it("is inside the first row of bots, so a bot walks out from the door to its spot", () => {
     expect(doorRadius(1)).toBeGreaterThan(0);
-    expect(doorRadius(1)).toBeLessThan(workSpot(0, 1).radius);
+    expect(doorRadius(1)).toBeLessThan(Math.min(...row(0).map(({ radius }) => radius)));
   });
 
   it("scales with the reach of the parent", () => {

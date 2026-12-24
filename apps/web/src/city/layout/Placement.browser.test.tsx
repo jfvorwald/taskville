@@ -4,6 +4,7 @@ import {
   Color,
   DirectionalLight,
   Light,
+  type Object3D,
   OrthographicCamera,
   Raycaster,
   Vector3,
@@ -14,6 +15,8 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { EVERYDAY_SCORE_MS, loadMoment } from "../../../../../fixtures/moments/index.ts";
 import { type Agent, attention } from "../../data/domain.ts";
+import { createDataStore } from "../../data/store.ts";
+import { createAnchorSource } from "../../overlays/host/index.ts";
 import { cityPaletteFromTokens, resolveTokens, themeController } from "../../themes/core/index.ts";
 import { CityScene } from "../buildings/CityScene.tsx";
 import { setSharedEmissiveLevel } from "../buildings/materials.ts";
@@ -24,8 +27,9 @@ import {
   RETURN_MS,
   type SubagentPhase,
 } from "../crew/subagents/lifecycle.ts";
+import { SubagentCrew } from "../crew/subagents/SubagentCrew.tsx";
 import { doorRadius, reachOf, workSpot } from "../crew/subagents/spots.ts";
-import { LEAD, mount, sub, WORKING_MS } from "../crew/subagents/testScene.tsx";
+import { isShown, LEAD, stateOf, sub, T, WORKING_MS } from "../crew/subagents/testScene.tsx";
 import { createCrewTracker } from "../crew/subagents/tracker.ts";
 import { CameraDriver } from "../interaction/CameraDriver.tsx";
 import { createCameraRig } from "../interaction/cameraRig.ts";
@@ -34,6 +38,7 @@ import { createLightingController } from "../lighting/controller.ts";
 import { DayNightLighting } from "../lighting/DayNightLighting.tsx";
 import { DAY_EMISSIVE } from "../lighting/emissive.ts";
 import { DEFAULT_ACTIVITY_AREAS } from "../movement/areas.ts";
+import { CityAgents } from "../movement/CityAgents.tsx";
 import { buildModels } from "../movement/models.ts";
 import { createNavigator, type NavAgent, type NavIntent } from "../movement/navigator.ts";
 import {
@@ -815,34 +820,93 @@ it("keeps the rendered doorway glow responsive while the facade fades and after 
   }
 }, 20_000);
 
-it("gives the first two helpers of one Workshop parent distinct projected space", async () => {
+it("gives a Workshop parent and its first three helpers distinct projected space", async () => {
+  const previousViewport = { width: window.innerWidth, height: window.innerHeight };
   const layout = buildCityLayout();
   const parent = layout.slots.find(({ areaId }) => areaId === "workshop");
   if (!parent) throw new Error("Missing Workshop workstation");
-  const ids = ["first-helper", "second-helper"];
-  const group = await mount([LEAD, ...ids.map((id) => sub(id, LEAD.id))], {
-    anchor: [parent.x, 0, parent.z],
+  const helpers = ["first-helper", "second-helper", "third-helper"];
+  const ids = [LEAD.id, ...helpers];
+  const snapshot = stateOf([LEAD, ...helpers.map((id) => sub(id, LEAD.id))]);
+  let now = 0;
+  const store = createDataStore({ now: () => now });
+  store.getState().reset(snapshot.projectId);
+  store.getState().applySnapshotState({
+    ...snapshot,
+    activity: { [LEAD.id]: { activity: "implementing", since: T, heuristic: false } },
   });
-  try {
-    group.clock.now = WORKING_MS;
-    await group.frames(2);
-    const viewport = { width: WIDTH, height: HEIGHT };
-    const zoom = fitZoom(viewport, CITY_CAMERA, layout);
-    const bodies = ids.map((id) => {
-      const bot = group.bot(id);
-      if (!bot || !group.shown(id)) throw new Error(`Missing drawn helper ${id}`);
-      const { x, y, z } = group.at(bot);
-      return silhouette({ x, z, helper: true, held: false }, (px, _py, pz) =>
-        projectToScreen({ x: px, y, z: pz }, zoom, viewport, CITY_CAMERA),
-      )[0];
+  const anchors = createAnchorSource();
+  let sceneState: (() => RootState) | undefined;
+  const drawnPeople = () => {
+    const people = new Map<string, Object3D>();
+    sceneState?.().scene.traverse((object) => {
+      const id = object.userData.agentId;
+      if (ids.includes(id)) people.set(id, object);
     });
-    const [a, b] = bodies;
-    expect(
-      overlaps(a, b),
-      `drawn sibling feet are ${Math.abs(a.left - b.left).toFixed(1)} px apart horizontally and ${Math.abs(a.bottom - b.bottom).toFixed(1)} px vertically`,
-    ).toBe(false);
+    return people;
+  };
+  await page.viewport(WIDTH, HEIGHT);
+  try {
+    const view = await render(
+      <div style={{ position: "fixed", inset: 0 }}>
+        <Canvas
+          dpr={1}
+          frameloop="never"
+          onCreated={({ get }) => {
+            sceneState = get;
+          }}
+        >
+          <CityScene layout={layout} />
+          <CityAgents store={store} anchors={anchors} reducedMotion />
+          <SubagentCrew store={store} anchors={anchors} />
+        </Canvas>
+      </div>,
+    );
+    try {
+      await vi.waitFor(
+        () => {
+          expect(sceneState?.().camera).toBeInstanceOf(OrthographicCamera);
+          expect(sceneState?.().size).toMatchObject({ width: WIDTH, height: HEIGHT });
+          expect(drawnPeople().size).toBe(4);
+        },
+        { timeout: 10_000 },
+      );
+      const state = sceneState?.();
+      if (!state) throw new Error("Missing crew scene");
+      now = WORKING_MS;
+      state.advance(1);
+      state.camera.updateMatrixWorld();
+      const people = drawnPeople();
+      const bodies = ids.map((id) => {
+        const bot = people.get(id);
+        if (!bot || !isShown(bot)) throw new Error(`Missing drawn person ${id}`);
+        const { x, y, z } = bot.getWorldPosition(new Vector3());
+        const helper = id !== LEAD.id;
+        if (!helper) {
+          expect(x).toBeCloseTo(parent.x);
+          expect(z).toBeCloseTo(parent.z);
+        }
+        const [body] = silhouette({ x, z, helper, held: false }, (px, _py, pz) => {
+          const point = new Vector3(px, y, pz).project(state.camera);
+          return { x: ((point.x + 1) * WIDTH) / 2, y: ((1 - point.y) * HEIGHT) / 2 };
+        });
+        return { name: helper ? id : "parent", body };
+      });
+
+      const collisions = bodies.flatMap(({ name, body }, index) =>
+        bodies.slice(index + 1).flatMap(({ name: other, body: b }) => {
+          if (!overlaps(body, b)) return [];
+          const dx = b.left + b.width / 2 - (body.left + body.width / 2);
+          const dy = b.bottom - body.bottom;
+          return [`${name} / ${other}: feet offset (${dx.toFixed(1)}, ${dy.toFixed(1)}) px`];
+        }),
+      );
+      expect(collisions).toEqual([]);
+    } finally {
+      await view.unmount();
+    }
   } finally {
-    await group.unmount();
+    await page.viewport(previousViewport.width, previousViewport.height);
   }
 }, 20_000);
 
