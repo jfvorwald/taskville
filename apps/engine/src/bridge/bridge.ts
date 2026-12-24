@@ -549,8 +549,10 @@ export class PermissionBridge {
       (acceptedByRoute || !isHookId(own(raw, "tool_use_id"), MAX_TOOL_USE_ID)) &&
       this.#hasOpenAlias(requestId, tracked)
     ) {
-      tracked.state = "closed";
-      this.#commitTerminal(requestId, tracked, "allow");
+      // A failed append leaves this match eligible for a later accepted observation.
+      if (this.#commitTerminal(requestId, tracked, "allow") !== undefined) {
+        tracked.state = "closed";
+      }
       return;
     }
     tracked.state = "closed";
@@ -707,12 +709,8 @@ export class PermissionBridge {
     );
   }
 
-  #commitTerminal(
-    requestId: string,
-    tracked: Tracked,
-    decision: "allow" | "deny" | undefined,
-  ): void {
-    this.#commit({
+  #commitTerminal(requestId: string, tracked: Tracked, decision: "allow" | "deny" | undefined) {
+    return this.#commit({
       projectId: tracked.projectId,
       sourceId: BRIDGE_SOURCE_ID,
       sourceEventId: `request.resolved:${requestId}`,

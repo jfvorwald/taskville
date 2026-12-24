@@ -103,6 +103,12 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
     return { ...state, requests: { ...state.requests, [request.id]: request } };
   }
 
+  // A bridge arriving after both observations can absorb the notice and the named record.
+  const namedObservation =
+    permissionTarget !== undefined && correlation?.source === "bridge"
+      ? mergeTarget(state.requests, request, true)
+      : undefined;
+
   // Keep a held request canonical. An unheld bridge can replace ordinary telemetry, while the
   // legacy worker merge keeps its heuristic label.
   const unheldOverTelemetry =
@@ -116,12 +122,19 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
   const alias = promote ? target : request;
   const aliasCorrelation = alias.permissionCorrelation;
   let openedAt =
-    permissionTarget !== undefined || (canonical.unheldBridge && alias.heuristic !== true)
+    permissionTarget !== undefined ||
+    (canonical.unheldBridge && alias.heuristic !== true) ||
+    (canonical.permissionCorrelation?.source === "bridge" &&
+      canonical.agentId.startsWith("claude-code:") &&
+      !isBridgeRequest(alias) &&
+      alias.heuristic !== true)
       ? earlierTimestamp(target.openedAt, request.openedAt)
       : target.openedAt;
   if (permissionTarget !== undefined && aliasCorrelation?.foldedNoticeTimes !== undefined) {
     openedAt = aliasCorrelation.foldedNoticeTimes.reduce(earlierTimestamp, openedAt);
   }
+  if (namedObservation !== undefined)
+    openedAt = earlierTimestamp(openedAt, namedObservation.openedAt);
 
   // A folded group can match a bridge only if every member is a mapped notice with the same
   // known prompt. Losing correlation here makes the group ineligible after subsequent folds too.
@@ -158,11 +171,18 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
     ...(hasMergedNotice ? { hasMergedNotice: true } : {}),
     ...(mergedBridgePromptId === undefined ? {} : { mergedBridgePromptId }),
     openedAt,
-    mergedRequestIds: [...target.mergedRequestIds, alias.id],
+    mergedRequestIds: [
+      ...target.mergedRequestIds,
+      alias.id,
+      ...(namedObservation === undefined
+        ? []
+        : [...namedObservation.mergedRequestIds, namedObservation.id]),
+    ],
     ...(bridgeAliasIds === undefined ? {} : { mergedBridgeRequestIds: bridgeAliasIds }),
   };
   const requests = { ...state.requests, [merged.id]: merged };
   if (promote) delete requests[target.id];
+  if (namedObservation !== undefined) delete requests[namedObservation.id];
   if (
     alias.unheldBridge &&
     aliasCorrelation?.source === "bridge" &&
@@ -344,11 +364,12 @@ function noticeMergeTarget(
  * name (both absent counts as the same). A request without a session never merges, two
  * held requests stay separate, as do two heuristic worker prompts from different teammates.
  * Among several candidates the earliest opened wins, then the smallest ID, independent of key
- * order.
+ * order. A bridge that also joins a nameless notice takes only a unique ordinary named record.
  */
 function mergeTarget(
   requests: Record<string, PendingRequest>,
   incoming: PendingRequest,
+  uniqueOrdinary = false,
 ): PendingRequest | undefined {
   if (incoming.kind !== "permission" || incoming.sessionId === undefined) return undefined;
   let best: PendingRequest | undefined;
@@ -359,6 +380,7 @@ function mergeTarget(
       candidate.sessionId !== incoming.sessionId ||
       candidate.agentId !== incoming.agentId ||
       candidate.toolName !== incoming.toolName ||
+      (uniqueOrdinary && (isBridgeRequest(candidate) || candidate.heuristic === true)) ||
       (candidate.answerable && incoming.answerable) ||
       (candidate.hasMergedNotice && isBridgeRequest(incoming)) ||
       ((incoming.toolName !== undefined ||
@@ -373,6 +395,7 @@ function mergeTarget(
     ) {
       continue;
     }
+    if (uniqueOrdinary && best !== undefined) return undefined;
     if (best === undefined || earlier(candidate, best)) best = candidate;
   }
   return best;
@@ -546,12 +569,19 @@ function closeSession(state: RequestsState, event: StoredEnvelope): RequestsStat
     const alias = getOwn(aliases, id);
     if (
       alias === undefined ||
+      alias.closedAt !== undefined ||
       alias.projectId !== event.projectId ||
       alias.sessionId !== event.sessionId ||
-      !matchesClosingAgent(alias.agentId, event) ||
-      !duringWait(event.occurredAt, alias.openedAt, alias.closedAt)
+      !matchesClosingAgent(alias.agentId, event)
     )
       continue;
+    // A new live Claude prompt ends the pending wait even if the wall clock stepped back.
+    // Retention discards the resulting empty interval.
+    const liveClaudePrompt =
+      event.type === "session.prompt_submitted" &&
+      !event.late &&
+      alias.agentId.startsWith("claude-code:");
+    if (!liveClaudePrompt && compareTimestamps(event.occurredAt, alias.openedAt) < 0) continue;
     if (alias.retired) {
       drop.add(id);
       retired.push(closedBridgeAliasEvidence(alias, event.occurredAt));
@@ -597,7 +627,6 @@ export function closesRequest(request: PendingRequest, event: StoredEnvelope): b
 function isLiveClaudeCompletion(event: StoredEnvelope): boolean {
   return (
     event.type === "tool_call.finished" &&
-    event.payload.phase === "succeeded" &&
     event.provenance === "live" &&
     !event.late &&
     event.sourceId === "claude-code" &&

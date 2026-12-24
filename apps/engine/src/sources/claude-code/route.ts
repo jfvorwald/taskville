@@ -55,14 +55,17 @@ export interface HookSource {
 
 export interface ClaudeCodeRouteOptions {
   /**
-   * Called with the raw payload of each accepted hook (at least one `accepted` event, not
-   * `ignored`), after its events committed. The Claude route also passes the resolved project.
+   * Called with the raw payload after its events committed. Claude requires every event to be
+   * newly accepted and passes the resolved project. Codex requires at least one accepted event.
    */
   observeHook?: (payload: Record<string, unknown>, projectId?: string) => void;
 }
 
-function isAccepted(response: HookIngestResponse): boolean {
-  return response.ignored !== true && response.results.some((r) => r.status === "accepted");
+function isAccepted(response: HookIngestResponse, claude: boolean): boolean {
+  if (response.ignored === true || response.results.length === 0) return false;
+  return claude
+    ? response.results.every((r) => r.status === "accepted")
+    : response.results.some((r) => r.status === "accepted");
 }
 
 /**
@@ -93,6 +96,7 @@ export function registerHooksRoute(
   source: HookSource,
   options: ClaudeCodeRouteOptions = {},
 ): void {
+  const claude = path === CLAUDE_CODE_HOOKS_PATH;
   app.post(
     path,
     requireScope("ingest"),
@@ -112,11 +116,11 @@ export function registerHooksRoute(
         );
       }
       const response = await source.ingestHook(wrapper);
-      if (options.observeHook !== undefined && isAccepted(response)) {
+      if (options.observeHook !== undefined && isAccepted(response, claude)) {
         // The observer is a side channel (the permission bridge closing a request): it cannot
         // fail a hook whose events are already committed.
         try {
-          if (path === CLAUDE_CODE_HOOKS_PATH) {
+          if (claude) {
             options.observeHook(wrapper.payload, response.projectId);
           } else {
             options.observeHook(wrapper.payload);
