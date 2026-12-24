@@ -25,6 +25,19 @@ export const HOOK_EVENTS = [
   "Elicitation",
 ] as const;
 
+/** Codex telemetry hook events, grouped by whether the caller waits for delivery. */
+export const CODEX_ASYNC_EVENTS = [
+  "SessionStart",
+  "UserPromptSubmit",
+  "PreToolUse",
+  "PostToolUse",
+  "Stop",
+  "Interrupt",
+  "SubagentStart",
+  "PostModelRequest",
+] as const;
+export const CODEX_SYNC_EVENTS = ["SessionEnd", "SubagentStop"] as const;
+
 /** The hook event the permission bridge's `http` hook is installed for (M4.04). */
 export const BRIDGE_HOOK_EVENT = "PermissionRequest";
 
@@ -43,6 +56,7 @@ export interface BridgeHookParts {
 
 /** File name of the installed shim. Distinctive, because it is how entries are recognized. */
 export const SHIM_NAME = "taskville-claude-code-shim.sh";
+export const CONTEXT_SHIM_NAME = "taskville-claude-code-context.sh";
 /** The `otelHeadersHelper` script (M5.12): prints the Authorization header from the home's token. */
 export const OTEL_HELPER_NAME = "taskville-claude-code-otel-headers.sh";
 
@@ -85,17 +99,17 @@ export function hookCommand(parts: CommandParts): string {
 const QUOTED = `'(?:[^']|'\\\\'')*'`;
 const ABSOLUTE_QUOTED = `'/(?:[^']|'\\\\'')*'`;
 
-export function commandMarker(name: string, telemetry = false): RegExp {
+export function commandMarker(name: string, mode?: "shim" | "context"): RegExp {
   const prefix = `^(?:TASKVILLE_HOME=${QUOTED} )?(?:TASKVILLE_URL=${QUOTED} )?`;
   const shim = `'(?:[^']|'\\\\'')*/${name.replaceAll(".", "\\.")}'`;
   const paths = ` ${ABSOLUTE_QUOTED} '(?:[^']|'\\\\'')*/hooks/context-filter\\.mjs'`;
-  const mode = telemetry
-    ? `(?: --tool| --context SessionStart${paths}| --context UserPromptSubmit${paths}(?: --prompt-line)?)?`
-    : "";
-  return new RegExp(`${prefix}${shim}${mode}(?![\\s\\S])`);
+  const context = ` --context (?:SessionStart${paths}|UserPromptSubmit${paths}(?: --prompt-line)?)`;
+  const suffix = mode === "shim" ? `(?: --tool|${context})?` : mode === "context" ? context : "";
+  return new RegExp(`${prefix}${shim}${suffix}(?![\\s\\S])`);
 }
 
-const MARKER = commandMarker(SHIM_NAME, true);
+const SHIM_MARKER = commandMarker(SHIM_NAME, "shim");
+const CONTEXT_MARKER = commandMarker(CONTEXT_SHIM_NAME, "context");
 
 export type TelemetryCommand = (event: string) => string;
 
@@ -142,7 +156,7 @@ export function isTaskvilleHook(handler: unknown): boolean {
   return (
     handler.type === "command" &&
     typeof handler.command === "string" &&
-    MARKER.test(handler.command)
+    (SHIM_MARKER.test(handler.command) || CONTEXT_MARKER.test(handler.command))
   );
 }
 

@@ -6,9 +6,21 @@ import {
   MAX_SESSION_ID,
 } from "../../../packages/adapters/src/claude-code/core/ids.ts";
 import { localLine } from "../../../packages/adapters/src/redact/context.ts";
-import { duplicateKey } from "../src/commands/install-settings.ts";
+import {
+  CODEX_ASYNC_EVENTS,
+  CODEX_SYNC_EVENTS,
+  duplicateKey,
+  HOOK_EVENTS,
+} from "../src/commands/install-settings.ts";
 
 const [, , event, source, limit, optIn] = process.argv;
+const telemetry = new Set(
+  source === "claude-code"
+    ? HOOK_EVENTS
+    : source === "codex"
+      ? [...CODEX_ASYNC_EVENTS, ...CODEX_SYNC_EVENTS]
+      : [],
+);
 const cap = Number(limit);
 const input = Buffer.allocUnsafe(cap + 1);
 const deadline = Date.now() + 1000;
@@ -19,12 +31,13 @@ let size = 0;
 function project(text) {
   const value = JSON.parse(text);
   if (value === null || Array.isArray(value) || typeof value !== "object") return;
+  if (duplicateKey(text) !== undefined) return;
   const hook = value.hook_event_name;
   const legacy = event === "legacy";
   if (hook !== "UserPromptSubmit" && hook !== "SessionStart") {
     if (
       legacy &&
-      typeof hook === "string" &&
+      telemetry.has(hook) &&
       !["prompt", "session_title", "promptLine", "title"].some((key) => Object.hasOwn(value, key))
     ) {
       return text.replace(/[\r\n]/g, "");
@@ -32,7 +45,6 @@ function project(text) {
     return;
   }
   if ((!legacy && hook !== event) || !isHookId(value.session_id, MAX_SESSION_ID)) return;
-  if (duplicateKey(text) !== undefined) return;
   if (Object.hasOwn(value, "agent_id") && !isHookId(value.agent_id, MAX_AGENT_ID)) return;
 
   const payload = { hook_event_name: hook, session_id: value.session_id };

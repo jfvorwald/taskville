@@ -215,7 +215,7 @@ private_dir() {
 }
 
 # Legacy commands from a second scope use the same installed runtime and filter.
-# An uninstalled shim can still parse input with a fixed system Node.
+# An uninstalled shim can forward known ordinary events with a fixed system Node.
 legacy_payload() {
   if [ -n "$installed_node" ]; then
     context_payload --context legacy "$installed_node" "$home/hooks/context-filter.mjs"
@@ -232,6 +232,42 @@ legacy_payload() {
     // Normal shutdown can wait for the pending read on an open input pipe.
     const timer = setTimeout(() => process.kill(process.pid, "SIGKILL"), 1000);
     let size = 0;
+    // The ordinary events installed for this provider, excluding both context hooks.
+    const telemetry = new Set([
+      "SessionEnd", "PreToolUse", "PostToolUse", "PostToolUseFailure",
+      "Notification", "Stop", "StopFailure", "SubagentStart", "SubagentStop",
+      "TeammateIdle", "TaskCreated", "TaskCompleted", "Elicitation"
+    ]);
+
+    // JSON.parse has already validated the text. Inspect only top-level keys and
+    // decode escapes before comparing the event key.
+    function uniqueEvent(text) {
+      let depth = 0;
+      let key = true;
+      let seen = false;
+      for (let i = 0; i < text.length; i += 1) {
+        const ch = text[i];
+        if (ch === "\"") {
+          const start = i++;
+          while (text[i] !== "\"") i += text[i] === "\\" ? 2 : 1;
+          if (depth === 1 && key) {
+            key = false;
+            if (JSON.parse(text.slice(start, i + 1)) === "hook_event_name") {
+              if (seen) return false;
+              seen = true;
+            }
+          }
+        } else if (ch === "{" || ch === "[") {
+          depth += 1;
+        } else if (ch === "}" || ch === "]") {
+          depth -= 1;
+        } else if (depth === 1 && ch === ",") {
+          key = true;
+        }
+      }
+      return seen;
+    }
+
     function next(error, count) {
       if (error) process.exit(1);
       size += count;
@@ -249,27 +285,9 @@ legacy_payload() {
         const text = new TextDecoder("utf-8", { fatal: true }).decode(input.subarray(0, size));
         const value = JSON.parse(text);
         if (!value || Array.isArray(value) || typeof value !== "object") return;
-        const event = value.hook_event_name;
-        if (event === "UserPromptSubmit" || event === "SessionStart") {
-          const agent = value.agent_id;
-          if (Object.hasOwn(value, "agent_id") &&
-              (typeof agent !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$/.test(agent))) return;
-          const payload = { hook_event_name: event };
-          for (const key of ["session_id", "agent_id", "agent_type"]) {
-            const id = value[key];
-            if (typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9_.@-]{0,199}$/.test(id)) {
-              payload[key] = id;
-            }
-          }
-          const cwd = value.cwd;
-          if (typeof cwd === "string" && cwd.startsWith("/") && cwd.length <= 4096 &&
-              !/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u.test(cwd)) payload.cwd = cwd;
-          if (["startup", "resume", "clear", "compact"].includes(value.source)) {
-            payload.source = value.source;
-          }
-          process.stdout.write(JSON.stringify(payload));
-        } else if (typeof event === "string" &&
-                   !["prompt", "session_title", "promptLine", "title"].some((key) => Object.hasOwn(value, key))) {
+        // Context records need the installed filter to validate their metadata.
+        if (telemetry.has(value.hook_event_name) && uniqueEvent(text) &&
+            !["prompt", "session_title", "promptLine", "title"].some((key) => Object.hasOwn(value, key))) {
           process.stdout.write(text.replace(/[\r\n]/g, ""));
         }
       } catch {

@@ -26,6 +26,7 @@ import {
   BRIDGE_HOOK_EVENT,
   BRIDGE_TOKEN_ENV,
   bridgeHookHandler,
+  CONTEXT_SHIM_NAME,
   detectIndent,
   HOOK_EVENTS,
   hasOtelSettings,
@@ -219,7 +220,7 @@ export function readSettings(target: SettingsTarget): { state: FileState; settin
 export const showPath = (t: SettingsTarget) =>
   t.shown === t.path ? t.path : `${t.shown} -> ${t.path}`;
 
-export async function planContextFilter(p: Plan) {
+export async function planContextFilter(p: Plan, contextName: string, shimSource: string) {
   // The release already contains a self-contained filter. Development installs use the same
   // bundler from the CLI's own checkout, before any hook runs.
   let source: string;
@@ -234,17 +235,24 @@ export async function planContextFilter(p: Plan) {
     source = await bundleContextFilter(root);
   }
   const filter = checkShim(p.home, FILTER_NAME, source);
+  // Older installers in another scope can still overwrite the ordinary shim.
+  const contextShim = checkShim(p.home, contextName, shimSource);
   const optIn = p.values["prompt-line"] === true;
   return {
-    changes: filter.changes,
-    command:
-      (base: string): TelemetryCommand =>
-      (event) => {
-        if (event !== "SessionStart" && event !== "UserPromptSubmit") return `${base} --tool`;
+    changes: filter.changes || contextShim.changes,
+    command(shimPath: string, url: string): TelemetryCommand {
+      const tool = hookCommand({ shimPath, home: p.home, url });
+      const context = hookCommand({ shimPath: contextShim.path, home: p.home, url });
+      return (event) => {
+        if (event !== "SessionStart" && event !== "UserPromptSubmit") return `${tool} --tool`;
         const option = event === "UserPromptSubmit" && optIn ? " --prompt-line" : "";
-        return `${base} --context ${event} ${shellQuote(process.execPath)} ${shellQuote(filter.path)}${option}`;
-      },
+        return `${context} --context ${event} ${shellQuote(process.execPath)} ${shellQuote(filter.path)}${option}`;
+      };
+    },
     preview: [
+      contextShim.changes
+        ? `Context shim: copy to ${contextShim.path} (0755)`
+        : `Context shim: ${contextShim.path} is current`,
       filter.changes
         ? `Context filter: copy to ${filter.path} (0755)`
         : `Context filter: ${filter.path} is current`,
@@ -252,7 +260,10 @@ export async function planContextFilter(p: Plan) {
       "The local event log retains masked titles and opted-in prompt lines for as long as their events. Reinstall without --prompt-line to stop capturing future prompt lines.",
       "Context hooks skip records if the installed Node runtime or filter is unavailable.",
     ],
-    install: () => installShim(p.home, FILTER_NAME, source),
+    install() {
+      installShim(p.home, FILTER_NAME, source);
+      installShim(p.home, contextName, shimSource);
+    },
   };
 }
 
@@ -352,10 +363,10 @@ export async function install(io: Io, args: string[]): Promise<number> {
   if (!isAbsolute(p.home)) fail(`the Taskville home ${p.home} is not absolute`);
   const shimSource = renderTelemetryShim(readFileSync(SHIM_SOURCE, "utf8"));
   const shim = checkShim(p.home, SHIM_NAME, shimSource);
-  const filter = await planContextFilter(p);
+  const filter = await planContextFilter(p, CONTEXT_SHIM_NAME, shimSource);
   // Both variables are always set: the hook runs in Claude Code's environment, where an inherited
   // TASKVILLE_URL or TASKVILLE_HOME would otherwise win over what was installed (roborev 5200).
-  const command = filter.command(hookCommand({ shimPath: shim.path, home: p.home, url }));
+  const command = filter.command(shim.path, url);
 
   // Always the loopback IP, whatever host --url or $TASKVILLE_URL named: the engine listens on
   // 127.0.0.1 only, and "localhost" may resolve to ::1 (decision #284).
@@ -514,7 +525,7 @@ export async function uninstall(io: Io, args: string[]): Promise<number> {
   else writeAtomic(p.target.path, next, state.mode);
   removeFile(backupPath(p.target.path));
   io.stdout(
-    `Removed ${removed} Taskville hook entries from ${showPath(p.target)}. The shim and context filter in ${join(p.home, "hooks")} are kept for other scopes.\n`,
+    `Removed ${removed} Taskville hook entries from ${showPath(p.target)}. The shims and context filter in ${join(p.home, "hooks")} are kept for other scopes.\n`,
   );
   return EXIT.ok;
 }

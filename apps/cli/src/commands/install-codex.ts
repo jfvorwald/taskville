@@ -23,6 +23,8 @@ import {
   writeBackupOnce,
 } from "./install-files.ts";
 import {
+  CODEX_ASYNC_EVENTS,
+  CODEX_SYNC_EVENTS,
   commandMarker,
   detectIndent,
   hookCommand,
@@ -50,19 +52,6 @@ const INSTALL_USAGE =
 const UNINSTALL_USAGE =
   "taskville uninstall codex --scope user|project [--project-dir <dir>] [--yes] [--dry-run] [--home <dir>]";
 
-/** Telemetry hooks: asynchronous, so Codex never waits for them. */
-export const CODEX_ASYNC_EVENTS = [
-  "SessionStart",
-  "UserPromptSubmit",
-  "PreToolUse",
-  "PostToolUse",
-  "Stop",
-  "Interrupt",
-  "SubagentStart",
-  "PostModelRequest",
-] as const;
-/** Synchronous so they finish before Codex exits; the shim is bounded well inside the timeout. */
-export const CODEX_SYNC_EVENTS = ["SessionEnd", "SubagentStop"] as const;
 /** The forwarder's hook: synchronous, because its answer is the decision. */
 export const CODEX_PERMISSION_EVENT = "PermissionRequest";
 
@@ -72,12 +61,14 @@ export const SYNC_TIMEOUT_SECONDS = 3;
 export const PERMISSION_TIMEOUT_SECONDS = 10;
 
 export const CODEX_SHIM_NAME = "taskville-codex-shim.sh";
+const CONTEXT_SHIM_NAME = "taskville-codex-context.sh";
 export const CODEX_PERMISSION_NAME = "taskville-codex-permission.sh";
 
 const SHIM_SOURCE = new URL("../../hooks/codex-shim.sh", import.meta.url);
 const PERMISSION_SOURCE = new URL("../../hooks/codex-permission-bridge.sh", import.meta.url);
 
-const SHIM_MARKER = commandMarker(CODEX_SHIM_NAME, true);
+const SHIM_MARKER = commandMarker(CODEX_SHIM_NAME, "shim");
+const CONTEXT_MARKER = commandMarker(CONTEXT_SHIM_NAME, "context");
 const PERMISSION_MARKER = commandMarker(CODEX_PERMISSION_NAME);
 
 /** True for a command handler this installer wrote. */
@@ -87,7 +78,9 @@ export function isTaskvilleCodexHook(handler: unknown): boolean {
   return (
     h.type === "command" &&
     typeof h.command === "string" &&
-    (SHIM_MARKER.test(h.command) || PERMISSION_MARKER.test(h.command))
+    (SHIM_MARKER.test(h.command) ||
+      CONTEXT_MARKER.test(h.command) ||
+      PERMISSION_MARKER.test(h.command))
   );
 }
 
@@ -130,11 +123,11 @@ export async function installCodex(io: Io, args: string[]): Promise<number> {
   const permissionSource = readFileSync(PERMISSION_SOURCE, "utf8");
   const shim = checkShim(p.home, CODEX_SHIM_NAME, shimSource);
   const permission = checkShim(p.home, CODEX_PERMISSION_NAME, permissionSource);
-  const filter = await planContextFilter(p);
+  const filter = await planContextFilter(p, CONTEXT_SHIM_NAME, shimSource);
   // Both variables are always set, so an inherited TASKVILLE_URL or TASKVILLE_HOME in Codex's
   // environment cannot win over what was installed.
   const commands: Commands = {
-    shim: filter.command(hookCommand({ shimPath: shim.path, home: p.home, url })),
+    shim: filter.command(shim.path, url),
     permission: hookCommand({ shimPath: permission.path, home: p.home, url }),
   };
 
