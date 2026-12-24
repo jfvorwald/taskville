@@ -30,7 +30,7 @@ export interface PendingRequest {
   openedAt: string;
   /** Exact occurrence time of an explicit live resolution recorded by the engine. */
   resolvedAt?: string;
-  /** End of a folded unheld request's wait inferred from a same-session event. */
+  /** End of an unheld wait inferred from completion or recorded by expiry. */
   unheldEndedAt?: string;
   /** First known mapped notice prompt, used to reject conflicts while open. */
   noticePromptId?: string;
@@ -60,11 +60,16 @@ export interface PendingRequest {
   mergedBridgePromptId?: string;
 }
 
-/** An unheld Claude bridge alias can make notice matching ambiguous during its own wait. */
+/** The recorded scope and wait of an unheld bridge alias. */
 export interface BridgeAlias {
+  projectId: string;
+  agentId: string;
+  sessionId: string;
   openedAt: string;
   promptId?: string;
   closedAt?: string;
+  /** The displayed request was retired while this alias was still waiting. */
+  retired?: true;
 }
 
 /** A command relayed to a source, projected from `command.*` events. */

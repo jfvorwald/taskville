@@ -108,16 +108,7 @@ function retainTasks<S extends RetainedState>(s: S): S {
 }
 
 function retainRequests<S extends RetainedState>(s: S): S {
-  const aliases = s.bridgeAliases ?? {};
-  // A closed request can still represent an unheld alias whose wait is open.
-  const closed = Object.values(s.requests).filter(
-    (r) =>
-      r.state !== "open" &&
-      !r.mergedBridgeRequestIds?.some((id) => {
-        const alias = getOwn(aliases, id);
-        return alias !== undefined && alias.closedAt === undefined;
-      }),
-  );
+  const closed = Object.values(s.requests).filter((r) => r.state !== "open");
   const beyond = beyondNewest(
     closed,
     (r: PendingRequest) =>
@@ -126,11 +117,29 @@ function retainRequests<S extends RetainedState>(s: S): S {
   );
   if (beyond.length === 0) return s;
   const drop = new Set(beyond.map((r) => r.id));
-  const dropAliases = new Set(beyond.flatMap((r) => r.mergedBridgeRequestIds ?? []));
+  const dropAliases = new Set<string>();
+  const liveAliases = [];
+  const aliases = s.bridgeAliases ?? {};
+  for (const request of beyond) {
+    for (const id of request.mergedBridgeRequestIds ?? []) {
+      const alias = getOwn(aliases, id);
+      if (alias === undefined) continue;
+      if (alias.closedAt === undefined)
+        liveAliases.push([id, { ...alias, retired: true }] as const);
+      else dropAliases.add(id);
+    }
+  }
   return {
     ...s,
     requests: removeKeys(s.requests, drop) as Record<string, PendingRequest>,
-    ...(s.bridgeAliases === undefined ? {} : { bridgeAliases: removeKeys(aliases, dropAliases) }),
+    ...(dropAliases.size > 0 || liveAliases.length > 0
+      ? {
+          bridgeAliases: {
+            ...removeKeys(aliases, dropAliases),
+            ...Object.fromEntries(liveAliases),
+          },
+        }
+      : {}),
     retired: { ...s.retired, requests: s.retired.requests + drop.size },
   };
 }
