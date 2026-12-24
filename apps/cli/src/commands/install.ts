@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { loadConfig } from "@taskville/engine/src/config/config.ts";
 import { resolveHome } from "@taskville/engine/src/config/home.ts";
@@ -222,7 +222,8 @@ export const showPath = (t: SettingsTarget) =>
   t.shown === t.path ? t.path : `${t.shown} -> ${t.path}`;
 
 export async function planContextFilter(p: Plan, contextName: string, shimSource: string) {
-  const runtime = process.execPath;
+  // The hooks run exactly this path and refuse a link in its place.
+  const runtime = realpathSync(process.execPath);
   checkHookRuntime(runtime);
   // The release already contains a self-contained filter. Development installs use the same
   // bundler from the CLI's own checkout, before any hook runs.

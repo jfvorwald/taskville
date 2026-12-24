@@ -74,7 +74,7 @@ function mentionsCredential(line: string): boolean {
     .replace(/(?<![A-Za-z])bearer\s+(?=token(?![A-Za-z]))/giu, "bearer_");
   for (const match of text.matchAll(NAMED)) {
     const [whole, flag, name = "", assigned] = match;
-    if (assigned && /cookie$/iu.test(name)) return true;
+    if (assigned && /(?:cookie|[_-]auth)$/iu.test(name)) return true;
     const word = name.replace(/[._-]+$/u, "");
     if (!isSensitiveName(word) && !CREDENTIAL_WORD.test(word)) continue;
     // A leading `<` makes it a markup field.

@@ -6,6 +6,8 @@
 // for tool events and others alike ("Matcher patterns"). Command hooks without `args` run in
 // shell form (`sh -c` on macOS and Linux), so the command is POSIX-quoted here.
 
+import { realpathSync } from "node:fs";
+
 /** The async command-hook events of ARCHITECTURE.md 8.1. PermissionRequest is the bridge's. */
 export const HOOK_EVENTS = [
   "SessionStart",
@@ -75,7 +77,10 @@ export function renderTelemetryShim(source: string): string {
   const marker = "\ninstalled_node=''\n";
   if (!source.includes(marker))
     throw new SettingsError("telemetry shim is missing its runtime slot");
-  return source.replace(marker, () => `\ninstalled_node=${shellQuote(process.execPath)}\n`);
+  return source.replace(
+    marker,
+    () => `\ninstalled_node=${shellQuote(realpathSync(process.execPath))}\n`,
+  );
 }
 
 export interface CommandParts {

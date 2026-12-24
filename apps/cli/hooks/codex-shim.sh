@@ -96,17 +96,24 @@ private_dir() {
 }
 
 # Set `runtime` to the real path of a Node executable that no other account can
-# replace. The file and every directory above it must belong to root or this user
-# and refuse writes from anyone else, with no exception for a shared sticky
-# directory such as /tmp. If the check cannot run the answer is no.
+# replace. The file, any link to it and every directory above them must belong to
+# root or this user. Nobody else may write the file or a directory, with no exception
+# for a shared sticky directory such as /tmp. A directory reached through a link is
+# refused. If the check cannot run the answer is no.
 trusted_runtime() {
   runtime=
   _file=$1
   _hops=0
+  set --
   while :; do
     case $_file in /*) ;; *) return 1 ;; esac
-    _dir=$(cd -P -- "${_file%/*}/" 2>/dev/null && pwd -P) || return 1
+    _dir=$(cd -- "${_file%/*}/" 2>/dev/null && [ "$(pwd)" = "$(pwd -P)" ] && pwd) || return 1
     _file=${_dir%/}/${_file##*/}
+    _path=$_file
+    while [ -n "$_path" ]; do
+      set -- "$@" "$_path"
+      _path=${_path%/*}
+    done
     [ -h "$_file" ] || break
     _hops=$((_hops + 1))
     [ "$_hops" -le 10 ] || return 1
@@ -115,14 +122,8 @@ trusted_runtime() {
   done
   [ -f "$_file" ] && [ -x "$_file" ] || return 1
   _uid=$(/usr/bin/id -u) && [ -n "$_uid" ] || return 1
-  _path=$_file
-  set -- "$_file"
-  while [ -n "${_path%/*}" ]; do
-    _path=${_path%/*}
-    set -- "$@" "$_path"
-  done
   _loose=$(/usr/bin/find / "$@" -prune \( ! -user 0 ! -user "$_uid" -o \
-    -perm -0020 -o -perm -0002 \) -print 2>/dev/null) || return 1
+    ! -type l \( -perm -0020 -o -perm -0002 \) \) -print 2>/dev/null) || return 1
   [ -z "$_loose" ] && runtime=$_file
 }
 
@@ -214,7 +215,8 @@ context_payload() {
   case $2 in UserPromptSubmit | SessionStart | legacy) ;; *) return 1 ;; esac
   case $3 in /*) ;; *) return 1 ;; esac
   case $4 in "$home"/hooks/context-filter.mjs) ;; *) return 1 ;; esac
-  trusted_runtime "$3" || return 1
+  # The installer saved the real path, so a link there was put in its place later.
+  trusted_runtime "$3" && [ "$runtime" = "$3" ] || return 1
   [ ! -h "$home" ] && [ -d "$home" ] && private_dir "$home" || return 1
   hook_dir=$home/hooks
   [ ! -h "$hook_dir" ] && [ -d "$hook_dir" ] && private_dir "$hook_dir" || return 1
