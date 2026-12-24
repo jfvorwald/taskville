@@ -422,9 +422,19 @@ function close(
       (event.agentId !== undefined && event.agentId !== alias.agentId)
     )
       return state;
-    // Restart expiry is final even when the prior process recorded a future open time.
+    const matchedTerminalAllow =
+      alias.closedAt === undefined &&
+      event.type === "request.resolved" &&
+      event.sourceId === BRIDGE_SOURCE_ID &&
+      event.payload.resolution === "answered_elsewhere" &&
+      event.payload.decision === "allow" &&
+      event.sessionId === alias.sessionId &&
+      event.agentId === alias.agentId;
+    // Both outcomes end the wait across a clock rollback. Retention drops empty intervals.
     const endedAt =
-      event.type === "request.expired" ? laterTimestamp(closedAt, alias.openedAt) : closedAt;
+      event.type === "request.expired" || matchedTerminalAllow
+        ? laterTimestamp(closedAt, alias.openedAt)
+        : closedAt;
     if (!duringWait(endedAt, alias.openedAt, alias.closedAt)) return state;
     if (alias.retired) {
       return {
@@ -527,7 +537,7 @@ function closeSession(state: RequestsState, event: StoredEnvelope): RequestsStat
     };
   }
   const next = requests === undefined ? state : { ...state, requests };
-  if (event.provenance !== "live") return next;
+  if (event.provenance !== "live" || isLiveClaudeCompletion(event)) return next;
   const closed: Array<[string, BridgeAlias]> = [];
   const retired: ClosedBridgeAlias[] = [];
   const drop = new Set<string>();
@@ -575,12 +585,24 @@ function closeSession(state: RequestsState, event: StoredEnvelope): RequestsStat
  * `request.expired`.
  */
 export function closesRequest(request: PendingRequest, event: StoredEnvelope): boolean {
-  if (request.answerable) return false;
+  if (request.answerable || (request.unheldBridge && isLiveClaudeCompletion(event))) return false;
   // A spooled event before the bridge opened cannot answer it, even if a notice started the wait.
   const correlation = request.permissionCorrelation;
   const openedAt = correlation?.source === "bridge" ? correlation.openedAt : request.openedAt;
   if (event.late && compareTimestamps(event.occurredAt, openedAt) < 0) return false;
   return matchesClosingAgent(request.agentId, event);
+}
+
+/** The live core mapper omits exact input. The bridge records the raw hook's matched outcome. */
+function isLiveClaudeCompletion(event: StoredEnvelope): boolean {
+  return (
+    event.type === "tool_call.finished" &&
+    event.payload.phase === "succeeded" &&
+    event.provenance === "live" &&
+    !event.late &&
+    event.sourceId === "claude-code" &&
+    event.sourceEventId.endsWith(":tool_call.finished")
+  );
 }
 
 function matchesClosingAgent(agentId: string, event: StoredEnvelope): boolean {

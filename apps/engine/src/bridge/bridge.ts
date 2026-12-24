@@ -518,6 +518,7 @@ export class PermissionBridge {
       own(raw, "tool_input"),
     );
     if (key === undefined) return;
+    const acceptedByRoute = projectId !== undefined;
     // The live route has already routed the hook. Resolve cwd only for older direct callers.
     let observedRequests: Set<Tracked> | undefined;
     if (projectId === undefined) {
@@ -542,9 +543,10 @@ export class PermissionBridge {
       (observedRequests !== undefined && !observedRequests.has(tracked))
     )
       return;
-    // An accepted crew hook can lack the usable ID needed to emit a tool completion.
+    // The route has accepted this exact hook. A mapped completion omits the tool input, so
+    // record the matched alias outcome here even when the mapper emitted a completion.
     if (
-      !isHookId(own(raw, "tool_use_id"), MAX_TOOL_USE_ID) &&
+      (acceptedByRoute || !isHookId(own(raw, "tool_use_id"), MAX_TOOL_USE_ID)) &&
       this.#hasOpenAlias(requestId, tracked)
     ) {
       tracked.state = "closed";
