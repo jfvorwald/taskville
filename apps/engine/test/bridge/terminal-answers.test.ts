@@ -522,11 +522,11 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
       otherRoot,
       linkedRoot,
       connectViewer: () => engine.hub.subscribe(PROJECT, { offer: () => {}, end: () => {} }),
-      open(toolInput = message) {
+      open(toolInput: Record<string, unknown> = message, toolName = "SendMessage") {
         time += 100;
         return postPermission(
           app,
-          permissionHook({ cwd: root, tool_name: "SendMessage", tool_input: toolInput }),
+          permissionHook({ cwd: root, tool_name: toolName, tool_input: toolInput }),
         );
       },
       complete(cwd: string, overrides: Record<string, unknown> = {}) {
@@ -545,6 +545,16 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
           `${BASE}${CLAUDE_CODE_HOOKS_PATH}`,
           postJson({ sourceEventId, payload }, bearer(CLI_TOKEN)),
         );
+      },
+      shiftWallClock(ms: number) {
+        time += ms;
+      },
+      restart() {
+        cleanup?.();
+        cleanup = undefined;
+        const { engine } = bootInProcess(database, { now });
+        cleanup = () => engine.close();
+        return engine;
       },
     };
   }
@@ -652,6 +662,127 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
     expect(h.bridge.lookup(heldId)).toMatchObject({ toolInput: siblingInput });
     expect(h.bridge.decide(heldId, { behavior: "allow" })).toBe(true);
     expect(await (await pending).json()).toEqual(ALLOW_BODY);
+  });
+
+  it.each([
+    {
+      wait: "an unrelated unheld Bash",
+      tool: "Bash",
+      toolInput: { command: "echo sibling" },
+      matches: true,
+    },
+    {
+      wait: "an unrelated folded SendMessage",
+      tool: "SendMessage",
+      toolInput: { ...message, message: "unheld sibling message" },
+      matches: true,
+    },
+    {
+      wait: "a second matching folded SendMessage",
+      tool: "SendMessage",
+      toolInput: message,
+      matches: false,
+    },
+  ])("correlates a valid-ID SendMessage alongside $wait", async ({ tool, toolInput, matches }) => {
+    const h = bootProjects();
+    for (const response of [await h.open(), await h.open(toolInput, tool)]) {
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe("");
+    }
+    const [first, second] = eventsOf(h.engine).filter((event) => event.type === "request.opened");
+    if (first === undefined || second === undefined) throw new Error("Expected two unheld waits");
+    const aliasId = first.payload.requestId;
+    const otherId = second.payload.requestId;
+
+    h.connectViewer();
+    const pending = h.open(siblingInput);
+    const heldId = await heldRequestId(h.engine);
+    const before = projectState(h.engine);
+    const alias = before.bridgeAliases?.[aliasId];
+    expect(alias).toBeDefined();
+    expect(alias?.closedAt).toBeUndefined();
+    if (tool === "Bash") {
+      expect(before.requests[otherId]).toMatchObject({ state: "open", answerable: false });
+    } else {
+      expect(before.bridgeAliases?.[otherId]).toBeDefined();
+      expect(before.bridgeAliases?.[otherId]?.closedAt).toBeUndefined();
+    }
+
+    const response = await h.complete(h.root, { tool_use_id: "toolu_sibling_waits" });
+    const atAck = projectState(h.engine);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      projectId: PROJECT,
+      results: [{ status: "accepted" }, { status: "accepted" }],
+    });
+    expect(eventsOf(h.engine, "tool_call.finished")).toMatchObject([
+      { sessionId: SESSION, agentId: AGENT, payload: { toolCallId: "toolu_sibling_waits" } },
+    ]);
+    if (matches) {
+      expect.soft(atAck.bridgeAliases?.[aliasId]?.closedAt).toBeDefined();
+    } else {
+      expect.soft(atAck.bridgeAliases?.[aliasId]).toEqual(alias);
+      expect.soft(resolvedEvents(h.engine)).toEqual([]);
+    }
+    if (tool === "Bash") {
+      expect.soft(atAck.requests[otherId]).toEqual(before.requests[otherId]);
+    } else {
+      expect.soft(atAck.bridgeAliases?.[otherId]).toEqual(before.bridgeAliases?.[otherId]);
+    }
+    expect(atAck.requests[heldId]).toEqual(before.requests[heldId]);
+    expect(h.bridge.lookup(heldId)).toMatchObject({ toolInput: siblingInput });
+    expect(projectStateHash(replay(PROJECT, eventsOf(h.engine)))).toBe(projectStateHash(atAck));
+    expect(h.bridge.decide(heldId, { behavior: "allow" })).toBe(true);
+    expect(await (await pending).json()).toEqual(ALLOW_BODY);
+  });
+
+  it("retires a matched alias before HTTP acknowledgment after the wall clock moves back", async () => {
+    const h = bootProjects();
+    const { aliasId, heldId, held, pending } = await foldWait(h);
+    const openedAt = projectState(h.engine).bridgeAliases?.[aliasId]?.openedAt ?? "";
+    h.shiftWallClock(-3_600_000);
+
+    const response = await h.complete(h.root);
+    const atAck = projectState(h.engine);
+    const outcomesAtAck = resolvedEvents(h.engine);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      projectId: PROJECT,
+      results: [{ status: "accepted" }],
+    });
+    const [sent] = eventsOf(h.engine, "team.message");
+    expect(Date.parse(sent?.occurredAt ?? "")).toBeLessThan(Date.parse(openedAt));
+    expect(eventsOf(h.engine, "tool_call.finished")).toEqual([]);
+    expect(outcomesAtAck).toMatchObject([
+      {
+        sourceId: "taskville:bridge",
+        sessionId: SESSION,
+        agentId: AGENT,
+        payload: { requestId: aliasId, resolution: "answered_elsewhere", decision: "allow" },
+      },
+    ]);
+    expect.soft(atAck.bridgeAliases?.[aliasId]?.closedAt).toBeDefined();
+    expect(atAck.requests[heldId]).toEqual(held);
+    expect(h.bridge.lookup(heldId)).toMatchObject({ toolInput: siblingInput });
+    const atAckEvents = eventsOf(h.engine);
+    expect(projectStateHash(replay(PROJECT, atAckEvents))).toBe(projectStateHash(atAck));
+
+    const restarted = h.restart();
+    expect(await (await within(pending)).text()).toBe("");
+    expect.soft(restarted.expired).toEqual([{ projectId: PROJECT, requestId: heldId }]);
+    expect(projectState(restarted).requests[heldId]?.state).toBe("expired");
+    const restartedEvents = eventsOf(restarted);
+    expect(restartedEvents.slice(0, atAckEvents.length)).toEqual(atAckEvents);
+    expect
+      .soft(restartedEvents.slice(atAckEvents.length))
+      .toMatchObject([{ type: "request.expired", payload: { requestId: heldId } }]);
+    expect(projectStateHash(replay(PROJECT, restartedEvents))).toBe(
+      projectStateHash(projectState(restarted)),
+    );
+
+    const restartedAgain = h.restart();
+    expect(restartedAgain.expired).toEqual([]);
+    expect(eventsOf(restartedAgain)).toEqual(restartedEvents);
   });
 
   it.each([
