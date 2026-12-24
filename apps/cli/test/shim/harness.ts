@@ -133,7 +133,7 @@ export interface Received {
   body: string;
 }
 
-export type Mode = { kind: "status"; status: number } | { kind: "hang" };
+export type Mode = { kind: "status"; status: number } | { kind: "hang" } | { kind: "drop" };
 
 /**
  * True for a request made by curl, the shim's only HTTP client (it never sets
@@ -167,6 +167,10 @@ export async function startServer(initial: Mode = { kind: "status", status: 202 
       });
       if (mode.kind === "hang") {
         hanging.add(() => res.destroy());
+        return;
+      }
+      if (mode.kind === "drop") {
+        res.destroy();
         return;
       }
       res.writeHead(mode.status, { "content-type": "application/json" });

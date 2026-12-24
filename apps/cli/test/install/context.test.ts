@@ -114,10 +114,18 @@ function copyTestRuntime(box: Sandbox): string {
   return realpathSync(runtime);
 }
 
-function expectRouting(body: string[], hook: string) {
+function expectRouting(body: string[], hook: string, cwd: "present" | "absent" = "present") {
   expect(body).toHaveLength(1);
   const envelope = JSON.parse(body[0] ?? "") as { payload: Record<string, unknown> };
-  expect(envelope.payload).toMatchObject({ ...routing, hook_event_name: hook });
+  if (cwd === "present") {
+    expect(envelope.payload).toMatchObject({ ...routing, hook_event_name: hook });
+  } else {
+    expect(envelope.payload).toMatchObject({
+      session_id: routing.session_id,
+      hook_event_name: hook,
+    });
+    expect(envelope.payload).not.toHaveProperty("cwd");
+  }
   expect.soft(envelope.payload).not.toHaveProperty("prompt");
   expect.soft(envelope.payload).not.toHaveProperty("session_title");
   return envelope.payload;
@@ -238,11 +246,16 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
     expect.soft(leaked).toEqual([]);
   }
 
-  function expectDelivery(result: Awaited<ReturnType<typeof emit>>, event: string, status: number) {
-    const payload = expectRouting(result.bodies, event);
+  function expectDelivery(
+    result: Awaited<ReturnType<typeof emit>>,
+    event: string,
+    status: number | "response lost",
+    cwd?: "present" | "absent",
+  ) {
+    const payload = expectRouting(result.bodies, event, cwd);
     const posted = JSON.parse(result.bodies[0] ?? "");
     expect(posted.sourceEventId).toMatch(UUID);
-    if (status === 503) {
+    if (status === 503 || status === "response lost") {
       expect(result.records).toHaveLength(1);
       expect(JSON.parse(result.records[0] ?? "")).toEqual({
         ...posted,
@@ -271,6 +284,44 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
       expect(started.removedFiles).toContain(`Review ${mask}`);
       expectNoPrivateBytes(started.visible);
       expect(existsSync(nodeProbe)).toBe(false);
+    },
+  );
+
+  it.each(["engine offline", "response lost"] as const)(
+    "spools masked prompt and title when %s",
+    async (delivery) => {
+      const installed = await install("--prompt-line", "--yes");
+      expect(installed.code, installed.stderr).toBe(0);
+      if (delivery === "engine offline") rmSync(join(box.tv, "engine.json"));
+      else server.setMode({ kind: "drop" });
+
+      const mask = maskMarker("anthropic-key");
+      for (const [event, input, expected] of [
+        [
+          "UserPromptSubmit",
+          prompt(`Inspect ${credential}\n${later}`),
+          { promptLine: `Inspect ${mask}` },
+        ],
+        ["SessionStart", title(`Review ${credential}\r\n${later}`), { title: `Review ${mask}` }],
+      ] as const) {
+        const observed = await emit(event, input);
+        if (delivery === "response lost") {
+          expectDelivery(observed, event, delivery);
+        } else {
+          expect(observed.bodies).toEqual([]);
+        }
+        expect(expectRouting(observed.records, event)).toEqual({
+          ...routing,
+          hook_event_name: event,
+          ...expected,
+        });
+        expect(JSON.parse(observed.records[0] ?? "")).toMatchObject({
+          sourceEventId: expect.stringMatching(UUID),
+          spooledAt: expect.any(String),
+        });
+        expect(observed.removedFiles).toContain(mask);
+        expectNoPrivateBytes(observed.visible);
+      }
     },
   );
 
@@ -445,6 +496,44 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
         .toBe(true);
       expect(existsSync(settings)).toBe(false);
       expect(existsSync(hookDir)).toBe(false);
+    },
+  );
+
+  it.each([202, 503])(
+    "drops context with an unsafe absolute cwd rather than losing its route under HTTP %i",
+    async (status) => {
+      const installed = await install("--prompt-line", "--yes");
+      expect(installed.code, installed.stderr).toBe(0);
+      server.setMode({ kind: "status", status });
+      const pathMarker = "synthetic-route-child";
+
+      for (const [event, input] of [
+        ["UserPromptSubmit", prompt("Normal submission")],
+        ["SessionStart", title("Normal title")],
+      ] as const) {
+        for (const [mode, command] of [
+          ["registered", installedCommand(event)],
+          ["legacy", commandFor(legacyShim())],
+        ] as const) {
+          const normal = await emit(event, input, { command });
+          expectDelivery(normal, event, status);
+          const absent = await emit(event, { ...input, cwd: undefined }, { command });
+          expectDelivery(absent, event, status, "absent");
+
+          for (const [name, control] of [
+            ["line separator", "\u2028"],
+            ["next line", "\u0085"],
+            ["bidirectional override", "\u202e"],
+          ]) {
+            const unsafeCwd = `${routing.cwd}/${control}${pathMarker}`;
+            const unsafe = await emit(event, { ...input, cwd: unsafeCwd }, { command });
+            const label = `${mode} ${event} with ${name} in cwd`;
+            expect.soft(unsafe.bodies, label).toEqual([]);
+            expect.soft(unsafe.records, label).toEqual([]);
+            expectNoPrivateBytes(unsafe.visible, [pathMarker]);
+          }
+        }
+      }
     },
   );
 

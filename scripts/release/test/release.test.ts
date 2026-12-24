@@ -184,7 +184,7 @@ const fxGit = (root: string, ...args: string[]) =>
  * files) in a temp directory, with node_modules mirrored so a build runs without installing.
  * It is the injectable root for tests that change sources, git history or the lockfile.
  */
-function makeFixture(options: { tamperLock?: boolean } = {}): string {
+function makeFixture(options: { tamperLock?: boolean; omitSource?: string } = {}): string {
   const root = mkdtempSync(join(scratch, "fx-"));
   const listed = execFileSync("git", ["ls-files", "-co", "--exclude-standard", "-z"], {
     cwd: ROOT,
@@ -194,6 +194,7 @@ function makeFixture(options: { tamperLock?: boolean } = {}): string {
     .split("\0")
     .filter(Boolean);
   for (const rel of listed) {
+    if (rel === options.omitSource) continue;
     if (rel.includes("/") && !/^(apps|packages|scripts)\//.test(rel)) continue;
     const from = join(ROOT, rel);
     if (!existsSync(from) || !lstatSync(from).isFile()) continue;
@@ -931,6 +932,46 @@ describe("install-codex.ts in the release bundle (A1.02, roborev 7654)", () => {
 });
 
 describe("bundle guard", () => {
+  it(
+    "rejects an untracked context filter in a dirty staging release",
+    async () => {
+      await withEnv(
+        {
+          HOME: scratch,
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_COUNT: "1",
+          GIT_CONFIG_KEY_0: "core.hooksPath",
+          GIT_CONFIG_VALUE_0: "/dev/null",
+        },
+        async () => {
+          const filter = "apps/cli/hooks/context-filter.mjs";
+          const root = makeFixture({ omitSource: filter });
+          copyFileSync(join(ROOT, filter), join(root, filter));
+          expect(fxGit(root, "ls-files", "--", filter)).toBe("");
+          expect(fxGit(root, "status", "--porcelain", "--untracked-files=all", "--", filter)).toBe(
+            `?? ${filter}`,
+          );
+
+          const outDir = join(scratch, "out-untracked-context");
+          await expect
+            .soft(
+              buildRelease({
+                root,
+                outDir,
+                webDir: tinyWeb(),
+                allowDirty: true,
+                environment: "staging",
+              }),
+            )
+            .rejects.toThrow(/context-filter\.mjs.*track|track.*context-filter\.mjs/i);
+          expect(existsSync(outDir) ? readdirSync(outDir) : []).toEqual([]);
+        },
+      );
+    },
+    SLOW,
+  );
+
   it(
     "fails when a workspace module outside the allowlist contains import.meta.url",
     async () => {
