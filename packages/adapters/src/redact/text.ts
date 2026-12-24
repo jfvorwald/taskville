@@ -177,10 +177,10 @@ const MAX_USER = 128;
 // `login` word after it (see scanLoginSegment). A path in front (`/usr/bin/mysql`) is fine.
 const PASSWORD_COMMAND =
   /(?<![A-Za-z0-9_.-])(?:(mysqldump|mysql)|(sshpass)|(docker\.exe|docker|podman|nerdctl|finch|helm|oras|skopeo|crane|buildah))(?![A-Za-z0-9_-]|\.[A-Za-z0-9])/g;
-const SHELL_SCRIPT =
-  /(?<![\w.-])(?:(?:(?:ba|da|a|k|z)?sh|fish)[ \t]+(?:--[\w-]+[ \t]+|-[A-Za-z]+[ \t]+)*?-[A-Za-z]*c[A-Za-z]*[ \t]+(?=["'])|(ssh)[ \t]+)/g;
+const SHELLS = new Set(["sh", "bash", "dash", "ash", "ksh", "zsh", "fish"]);
 const MAX_SCRIPT_DEPTH = 8;
-const MAX_SSH_PREFIX = 4096;
+const MAX_WRAPPER_PREFIX = 4096;
+const SSH_OPERAND_OPTIONS = "BbcDEeFIiJLlmOoPpQRSWw";
 
 // A `{"name": "DB_PASSWORD", "value": "..."}` pair (Kubernetes env, the GitHub API, AWS
 // tags, `docker inspect`) written as text, in either property order and across lines.
@@ -560,91 +560,142 @@ function findFlags(input: string, ends: Ends, out: Candidate[]): void {
  */
 function findPasswordFlags(input: string, out: Candidate[], depth = 0): void {
   let from = 0;
-  let wordStart = 0;
-  let wordEnd = 0;
   if (depth < MAX_SCRIPT_DEPTH) {
-    for (const match of input.matchAll(SHELL_SCRIPT)) {
-      if (match.index < from) continue;
-      while (wordEnd <= match.index) {
-        wordStart = wordEnd;
-        wordEnd = Math.max(wordStart + 1, shellWordEnd(input, wordStart, input.length, true));
-      }
-      // A wrapper name in a quoted operand does not start a new script word.
+    for (let next = 0; next < input.length; ) {
+      const at = next;
+      const end = shellWordEnd(input, at, input.length, true);
+      next = Math.max(at + 1, end);
+      if (end === at) continue;
+      const wrapper = wrapperBasename(input, at, end);
+      const start = wrapperScriptStart(input, end, wrapper);
+      // A registry client can sit inside an opaque quoted argument to another
+      // client. Scan that word separately from the enclosing command's cursor.
       if (
-        match.index !== wordStart &&
-        (input.charAt(match.index - 1) !== "/" || /['"]/.test(input.charAt(wordStart)))
+        start === undefined &&
+        (!/['"]/.test(input.charAt(at)) ||
+          !input
+            .slice(at, end)
+            .matchAll(PASSWORD_COMMAND)
+            .some((match) => match[3] !== undefined))
       ) {
         continue;
       }
-      const args = match.index + match[0].length;
-      const start = match[1] === undefined ? args : sshScriptStart(input, args);
-      if (start === undefined) continue;
-      const script = readScriptWord(input, start);
-      if (match[1] !== undefined && !/\s/.test(script.text)) continue;
-
-      scanPasswordSegment(input, from, start, out, depth);
+      const script = readScriptWord(input, start ?? at, start === undefined ? undefined : wrapper);
+      if (!/\s/.test(script.text)) continue;
+      if (start !== undefined) {
+        scanPasswordSegment(input, from, start, out, depth);
+        from = script.end;
+      }
       const masks: Candidate[] = [];
       findPasswordFlags(script.text, masks, depth + 1);
-      for (const mask of masks) {
-        // The decoded word can join fragments across quote delimiters. Preserve
-        // those delimiters and report each contiguous run in the original input.
-        let first = script.offsets[mask.start];
-        if (first === undefined) continue;
-        let end = first.end;
-        for (let i = mask.start + 1; i < mask.end; i++) {
-          const next = script.offsets[i];
-          if (next === undefined) break;
-          if (next.start !== end) {
-            if (!isWholeMarker(input, first.start, end)) {
-              out.push({ ...mask, start: first.start, end });
-            }
-            first = next;
-          }
-          end = next.end;
-        }
-        if (!isWholeMarker(input, first.start, end)) {
-          out.push({ ...mask, start: first.start, end });
-        }
-      }
-      from = script.end;
-      wordEnd = from;
+      appendScriptMasks(input, script, masks, out);
+      next = Math.max(next, script.end);
     }
   }
   scanPasswordSegment(input, from, input.length, out, depth);
 }
 
-/** The first remote argument after SSH's options and destination, when quoted. */
-function sshScriptStart(input: string, from: number): number | undefined {
-  const limit = Math.min(input.length, from + MAX_SSH_PREFIX);
-  let at = skipShellBlanks(input, from);
-  while (input.charAt(at) === "-") {
-    const end = shellWordEnd(input, at, limit);
-    if (end === at || end === limit) return undefined;
-    const option = input.slice(at, end);
-    at = skipShellBlanks(input, end);
-    if (option === "--") break;
-    if (/^-[BbcDEeFIiJLlmOoPpQRSWw]$/.test(option)) {
-      const operandEnd = shellWordEnd(input, at, limit);
-      if (operandEnd === at) return undefined;
-      at = skipShellBlanks(input, operandEnd);
+function appendScriptMasks(
+  input: string,
+  script: ReturnType<typeof readScriptWord>,
+  masks: Candidate[],
+  out: Candidate[],
+): void {
+  for (const mask of masks) {
+    // Preserve quote delimiters between fragments joined by the decoded word.
+    let first = script.offsets[mask.start];
+    if (first === undefined) continue;
+    let end = first.end;
+    for (let i = mask.start + 1; i < mask.end; i++) {
+      const next = script.offsets[i];
+      if (next === undefined) break;
+      if (next.start !== end) {
+        if (!isWholeMarker(input, first.start, end)) {
+          out.push({ ...mask, start: first.start, end });
+        }
+        first = next;
+      }
+      end = next.end;
+    }
+    if (!isWholeMarker(input, first.start, end)) {
+      out.push({ ...mask, start: first.start, end });
     }
   }
-  const hostEnd = shellWordEnd(input, at, limit);
-  if (hostEnd === at || hostEnd === limit) return undefined;
-  const script = skipShellBlanks(input, hostEnd);
-  return script < limit && /['"]/.test(input.charAt(script)) ? script : undefined;
+}
+
+function wrapperBasename(input: string, start: number, end: number): string {
+  const word = input.slice(start, end);
+  if (!/['"\\]/.test(word)) return word.slice(word.lastIndexOf("/") + 1);
+  let name = "";
+  for (const { char } of optionCharacters(input, start, end)) {
+    if (char === "/") name = "";
+    else if (name.length <= 4) name += char;
+  }
+  return name;
+}
+
+/** Finds a script operand after reading decoded option words within a bounded prefix. */
+function wrapperScriptStart(input: string, from: number, wrapper: string): number | undefined {
+  const ssh = wrapper === "ssh";
+  if (!ssh && wrapper !== "eval" && !SHELLS.has(wrapper)) return undefined;
+  const limit = Math.min(input.length, from + MAX_WRAPPER_PREFIX);
+  let at = skipShellBlanks(input, from, limit);
+  while (at < limit) {
+    const end = shellWordEnd(input, at, limit, true);
+    if (end === at) return undefined;
+    const chars = optionCharacters(input, at, end);
+    if (chars.next().value?.char !== "-") {
+      if (wrapper === "eval") return at;
+      if (!ssh || end === limit) return undefined;
+      const remote = skipShellBlanks(input, end, limit);
+      return remote < limit ? remote : undefined;
+    }
+    if (end === limit) return undefined;
+    const first = chars.next().value?.char;
+    const next = skipShellBlanks(input, end, limit);
+    if (next === limit) return undefined;
+    if (first === "-" && chars.next().done) {
+      if (wrapper === "eval") return next;
+      if (!ssh) return undefined;
+      const hostEnd = shellWordEnd(input, next, limit, true);
+      if (hostEnd === next || hostEnd === limit) return undefined;
+      const remote = skipShellBlanks(input, hostEnd, limit);
+      return remote < limit ? remote : undefined;
+    }
+    at = next;
+    if (wrapper === "eval") return undefined;
+    if (first === "-" || first === undefined) continue;
+    for (
+      let flag: string | undefined = first;
+      flag !== undefined;
+      flag = chars.next().value?.char
+    ) {
+      if (!ssh && flag === "c") return next;
+      if ((ssh && SSH_OPERAND_OPTIONS.includes(flag)) || (!ssh && "oO".includes(flag))) {
+        if (chars.next().done) {
+          const argEnd = shellWordEnd(input, at, limit, true);
+          if (argEnd === at) return undefined;
+          at = skipShellBlanks(input, argEnd, limit);
+        }
+        break;
+      }
+    }
+  }
+  return undefined;
 }
 
 /** Removes one shell quoting layer. Substitutions keep their own shell syntax. */
 function readScriptWord(
   input: string,
   start: number,
+  wrapper?: string,
 ): { text: string; offsets: Array<{ start: number; end: number }>; end: number } {
   const offsets: Array<{ start: number; end: number }> = [];
   let text = "";
   let quote = "";
   let at = start;
   let balanced = true;
+  let joinWords = wrapper === "eval";
   while (at < input.length) {
     const ch = input.charAt(at);
     if (ch === "\n" || ch === "\r") break;
@@ -665,6 +716,19 @@ function readScriptWord(
     } else if (quote === "" && (ch === "'" || ch === '"')) {
       quote = ch;
     } else {
+      if (quote === "" && (ch === " " || ch === "\t")) {
+        // Eval joins its argv. For SSH, follow further remote arguments once
+        // the first word is already a script. A plain remote command can
+        // still contain a local wrapper such as `ssh host bash -c '...'`.
+        joinWords ||= wrapper === "ssh" && /\s/.test(text);
+        if (!joinWords) break;
+        const next = skipShellBlanks(input, at);
+        if (next === input.length || /[;&|`()\s]/.test(input.charAt(next))) break;
+        text += " ";
+        offsets.push({ start: at, end: next });
+        at = next;
+        continue;
+      }
       if (quote === "" && (UNQUOTED_STOP.has(ch) || /\s/.test(ch) || ch === ")")) break;
       const next = input.charAt(at + 1);
       if (quote === "'" && ch === "\\" && (next === "\n" || input.startsWith("\r\n", at + 1))) {
@@ -984,27 +1048,53 @@ function scanPasswordArgument(
     }
   }
   if (valueStart < end && (!separate || !optionCharacters(input, valueStart, end).next().done)) {
-    if (mask) pushPassword(input, valueStart, end, out, true);
-    return end;
+    return mask ? maskPasswordWord(input, valueStart, end, out) : end;
   }
   if (separate) {
     const value = skipShellBlanks(input, end);
-    const valueEnd = shellWordEnd(input, value, input.length, true);
-    if (mask) pushPassword(input, value, valueEnd, out, true);
-    return valueEnd;
+    const wordEnd = shellWordEnd(input, value, input.length, true);
+    return mask ? maskPasswordWord(input, value, wordEnd, out) : wordEnd;
   }
   return end;
 }
 
-function skipShellBlanks(input: string, at: number): number {
-  let start = skipBlanks(input, at);
-  while (input.charAt(start) === "\\") {
-    if (input.charAt(start + 1) === "\n") start += 2;
-    else if (input.startsWith("\r\n", start + 1)) start += 3;
-    else break;
-    start = skipBlanks(input, start);
+/** Masks a password and returns its end so subsequent arguments stay eligible. */
+function maskPasswordWord(input: string, start: number, end: number, out: Candidate[]): number {
+  // Loose text can contain the escaped spelling of a quote from an unrecognized
+  // wrapper. Look for a balanced pair within a small prefix of the value.
+  const limit = Math.min(input.length, start + MAX_USER);
+  for (let at = start; at < end && at < limit; at++) {
+    const ch = input.charAt(at);
+    if (ch === "'" || ch === '"') {
+      at = quotedEnd(input, at + 1, ch, limit);
+    } else if (ch === "$") {
+      const reference = referenceLength(input, at);
+      if (reference > 0) at += reference - 1;
+    } else if (ch === "\\") {
+      const close = escapedQuoteEnd(input, at, limit);
+      if (close > at) {
+        const wordEnd = shellWordEnd(input, close, input.length, true, true);
+        if (at > start) pushPassword(input, start, at, out, true);
+        pushPassword(input, at, wordEnd, out, true);
+        return wordEnd;
+      }
+      at++;
+    }
   }
-  return start;
+  pushPassword(input, start, end, out, true);
+  return end;
+}
+
+function skipShellBlanks(input: string, at: number, limit = input.length): number {
+  let start = at;
+  while (start < limit) {
+    const ch = input.charAt(start);
+    if (ch === " " || ch === "\t") start++;
+    else if (ch === "\\" && input.charAt(start + 1) === "\n") start += 2;
+    else if (ch === "\\" && input.startsWith("\r\n", start + 1)) start += 3;
+    else break;
+  }
+  return Math.min(start, limit);
 }
 
 /**
@@ -1433,6 +1523,7 @@ function shellWordEnd(
   at: number,
   limit = input.length,
   stopAtParens = false,
+  stopAtUnclosedQuote = false,
 ): number {
   let i = at;
   while (i < limit) {
@@ -1441,7 +1532,7 @@ function shellWordEnd(
     if (ch === '"' || ch === "'" || ansi) {
       const quote = ansi ? "'" : ch;
       const close = quotedEnd(input, i + (ansi ? 2 : 1), quote, limit, ansi);
-      if (close === limit || input.charAt(close) !== quote) return close;
+      if (close === limit || input.charAt(close) !== quote) return stopAtUnclosedQuote ? i : close;
       i = close + 1;
       continue;
     }
