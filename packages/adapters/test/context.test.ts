@@ -175,6 +175,9 @@ describe("localLine", () => {
     ["a space-separated environment name", "set aws_secret_access_key plumword"],
     ["a password named in a sentence", "my password is plumword"],
     ["a password-shaped word after its name", "log in with password plumword42"],
+    ["a plain word after its name", "log in with password plumword"],
+    ["a plain word after a described name", "use the staging password plumword to log in"],
+    ["a camel-case setting", "set apiKey plumword"],
     ["a markup field", "<password>plumword</password>"],
     ["a name on a later line", "value: plumword\nname: DB_PASSWORD"],
     ["a pipe into a later login", "echo plumword |\n docker login --password-stdin r.test"],
@@ -228,6 +231,7 @@ describe("localLine", () => {
     "ssh -v -p 2222 host",
     "Check `http://localhost:3000` again",
     "Change the password. Then run the tests",
+    "Set up token refresh",
   ])("keeps the ordinary prompt %j", (prompt) => {
     expect(localLine(`${prompt}\nprivate synthetic tail`)).toBe(prompt);
   });

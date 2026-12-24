@@ -55,6 +55,8 @@ const NAMED = /(-{1,2})?([A-Za-z_][A-Za-z0-9_.-]*)((?:\[[^\]\s]{0,32}\])?\]?\s*[
 // `user.password`, and after an ordinary word only `is ...` or a word with letters and digits.
 const SETTING_NAME = /[_.][A-Za-z0-9]|^[A-Z0-9-]{3,}$/u;
 const AFTER_SETTING = /\s+\S/y;
+// A sentence that hands over a value, such as `log in with password ...` or `set apiKey ...`.
+const HANDS_OVER = /(?<![A-Za-z])(?:with|use|using|set|enter|try)\s+(?!up\s)(?:[A-Za-z]+\s+){0,2}$/iu;
 const AFTER_WORD = /\s+(?:is\s+\S|(?=\S{0,64}?[0-9])(?=\S{0,64}?[A-Za-z])\S{4})/y;
 
 // A `value:` field or a continued command can be explained by a later line.
@@ -68,7 +70,8 @@ function namesCredential(line: string): boolean {
     if (!isSensitiveName(name)) continue;
     // A leading `<` makes it a markup field.
     if (flag || assigned || line.charAt(match.index - 1) === "<") return true;
-    const value = SETTING_NAME.test(name) ? AFTER_SETTING : AFTER_WORD;
+    const before = line.slice(Math.max(0, match.index - 48), match.index);
+    const value = SETTING_NAME.test(name) || HANDS_OVER.test(before) ? AFTER_SETTING : AFTER_WORD;
     value.lastIndex = match.index + whole.length;
     if (value.test(line)) return true;
   }
