@@ -29,7 +29,7 @@ ProjectState
 | ToolCall | `id`, `agentId`, `sessionId?`, `toolName`, `phase`, `filePaths[]`, `summary?`, `evidenceIds[]`, `startedAt`, `finishedAt?`, `durationMs?` | Opened by `tool_call.started`, closed by `tool_call.finished`, or closed `unfinished` by a later boundary (see "Unfinished tool calls") |
 | Task | `id`, `title`, `status`, `assignedAgentIds[]`, `relatedTaskIds[]`, `updatedAt`, `transitionWarning?` | `assignedAgentIds` ordered by assignment time |
 | AgentActivity | `agentId`, `sessionId?`, `taskId?`, `activity`, `heuristic`, `since`, `latestEvidence?`, `openSessionCount` | Primary activity = most recently started open session's activity |
-| PendingRequest | `id`, `agentId`, `sessionId?`, `kind`, `toolName?`, `inputPreview?`, `reason?`, `heuristic?`, `answerable`, `unheldBridge?`, `openedAt`, `expiresAt?`, `resolvedAt?`, `state`, `late`, `permissionCorrelation?`, `noticePromptId?`, `hasMergedNotice?`, `mergedRequestIds`, `mergedBridgeRequestIds?`, `mergedBridgePromptId?` | See "Requests and commands" |
+| PendingRequest | `id`, `agentId`, `sessionId?`, `kind`, `toolName?`, `inputPreview?`, `reason?`, `heuristic?`, `answerable`, `unheldBridge?`, `openedAt`, `expiresAt?`, `resolvedAt?`, `state`, `late`, `permissionCorrelation?`, `noticePromptId?`, `hasMergedNotice?`, `mergedRequestIds`, `mergedBridgeRequestIds?`, `mergedBridgePromptId?`, `hasBridgeAliasWithoutPrompt?` | See "Requests and commands" |
 | Command | `id`, `type`, `requestId`, `payload`, `status`, `idempotencyKey`, `updatedAt` | Projection of `command.*` events; none are emitted in this feature |
 | Attention (derived, not stored) | `agentId`, `level`, `kind`, `reason?`, `since`, `requestId?`, `heuristic` | Output of the `attention(state, now)` selector; see "Attention rules" |
 
@@ -158,13 +158,20 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   ID, falling back to the known ID of a folded bridge call in
   `mergedBridgePromptId` or the prompt ID recorded by a notice. These
   fallback IDs can veto a merge but cannot establish a match after an answer.
-  Two different known prompts stay separate even for the same tool.
+  Different known prompt IDs on Claude bridges and different known turn IDs
+  on Codex bridges keep the calls separate even for the same tool. A Codex
+  bridge records the original opening time for comparison with spooled
+  completions. Its turn ID can rule out a conflicting call. A Codex bridge
+  never absorbs a nameless Claude notice.
   The held ID and input take precedence. For a live named permission from
   the unheld bridge, `unheldBridge` preserves the engine ID and masked preview
   over ordinary same-tool telemetry. Keep the first opening time. This flag
   never makes a request answerable. Keep aliases in `mergedRequestIds`. A second bridge call folded into a record
   is also listed in `mergedBridgeRequestIds`. Its terminal outcome cannot
-  close the other call. A folded bridge record is ambiguous for the rule below.
+  close the other call. A folded bridge record cannot absorb a nameless
+  notice. It can still make a match ambiguous unless all of its calls have
+  a known prompt ID different from the notice's. Keep
+  `hasBridgeAliasWithoutPrompt` when any folded call has no prompt ID.
 - A live Claude Code `permission_prompt` notice has no tool name. Recognize
   the core mapper's source and pair of event and request IDs. These fields
   describe the observation. A producer with the ingest grant can supply the
@@ -184,7 +191,9 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   when the notice has no prompt ID. A second bridge call then stays separate,
   even in the same turn. Additional notices can join that open
   record only with the same known prompt ID on all the notices. Apply the
-  same rule when the notices fold before the bridge arrives. A bridge that
+  same rule when the notices fold before the bridge arrives. Two nameless
+  notices still fold together even if their prompt IDs conflict. That group
+  cannot join a bridge for either prompt. A bridge that
   cannot accept another notice still counts when checking for ambiguity.
   When both a generic tool-less signal and a unique compatible bridge are
   open, attach an incoming mapped notice to the bridge. The generic signal
