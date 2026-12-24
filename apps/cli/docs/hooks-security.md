@@ -11,6 +11,7 @@ Prompt excerpts default to off. Adding `--prompt-line` to the preview and the in
 The installer writes the following commands for both providers.
 
 - `UserPromptSubmit` and `SessionStart` use `--context` with an explicit event name, the installer's absolute Node path and the installed filter. The shim clears the inherited environment for that process. It reads bounded input in memory and passes only the projected fields on to temporary storage, the engine or the retry file. The filtered Claude path skips helper return notifications.
+- If a working directory looks like it contains a secret, the filter skips the context event. This can happen even with prompt capture off. A long, random-looking part of a path can trigger the check across a directory separator. Removing or shortening the path could send the event to the wrong project.
 - Other telemetry uses `--tool` with the existing shell and curl path. Tool inputs and outputs can still contain unredacted data in the private spool. Keep the whole Taskville home private.
 - An old command with no mode can reach the updated shim when scopes share a home. It cannot opt in to excerpts. If it cannot classify its input safely, the event can be lost.
 
