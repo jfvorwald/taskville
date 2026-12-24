@@ -46,6 +46,28 @@ describe("localLine", () => {
     expect(localLine(input)).toBe(`Review sshpass -e "mysql" -p${maskMarker("sensitive-value")}`);
   });
 
+  it.each([
+    ["ANSI-C-quoted assignment", String.raw`MYSQL_PWD=$'orchid\tindigo92' mysql app`],
+    ["assignment with an escaped space", String.raw`MYSQL_PWD=orchid\ indigo92 mysql app`],
+    ["option with an escaped space", String.raw`mysql -porchid\ indigo92 app`],
+    [
+      "assignment joined across an apostrophe",
+      String.raw`MYSQL_PWD='orchid'\''indigo92' mysql app`,
+    ],
+    ["SSH with bundled options", String.raw`ssh -vp 2222 host "mysql -p\"orchid indigo\" app"`],
+    ["SSH with a quoted executable", String.raw`"ssh" host "mysql -p\"orchid indigo\" app"`],
+  ])("protects password fragments in %s", (_name, command) => {
+    const secondLine = "private synthetic tail";
+    const excerpt = localLine(`${command}\n${secondLine}`) ?? "";
+    for (const fragment of ["orchid", "indigo", secondLine]) {
+      expect.soft(excerpt).not.toContain(fragment);
+    }
+  });
+
+  it("keeps the SSH port and host in an ordinary first-line excerpt", () => {
+    expect(localLine("ssh -v -p 2222 host\nprivate synthetic tail")).toBe("ssh -v -p 2222 host");
+  });
+
   it("bounds and clips Unicode code points", () => {
     const seedling = "🌱";
     expect(localLine(seedling.repeat(96))).toBe(seedling.repeat(96));

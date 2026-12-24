@@ -167,7 +167,7 @@ async function observe(
     ];
     const spool = fileBytes(home.spoolDir);
     const replayed: HookInput[] = [];
-    if (typeof invocation === "object" && delivery === "engine offline") {
+    if (typeof invocation === "object" && delivery !== "accepted") {
       const report = await replaySpool({
         spoolDir: home.spoolDir,
         prefix: invocation.source,
@@ -236,6 +236,80 @@ describe.each<{ source: Source; script: string }>([
   { source: "claude-code", script: SHIM },
   { source: "codex", script: CODEX_SHIM },
 ])("$source shim local context", ({ source, script }) => {
+  async function expectInstalledExcerpts(
+    delivery: Delivery,
+    line: string,
+    forbidden: readonly string[],
+    checkExcerpt?: (excerpt: unknown, event: ContextEvent) => void,
+  ) {
+    for (const [event, inputKey, outputKey] of [
+      ["UserPromptSubmit", "prompt", "promptLine"],
+      ["SessionStart", "session_title", "title"],
+    ] as const) {
+      const input = JSON.stringify({
+        ...routing,
+        hook_event_name: event,
+        [inputKey]: `${line}\n${secondLine}`,
+      });
+      const observed = await observe(script, input, delivery, { source, event });
+      expectPrivate(event, observed, [...forbidden, secondLine]);
+      expect(observed.pathNodeRan).toBe(false);
+      expect(observed.received).toHaveLength(delivery === "engine offline" ? 0 : 1);
+      expect(observed.spool).toHaveLength(delivery === "accepted" ? 0 : 1);
+
+      const posted = observed.received[0]?.body;
+      const saved = observed.spool[0]?.toString("utf8");
+      const envelope = JSON.parse(saved ?? posted ?? "");
+      expect(envelope).toMatchObject({
+        sourceEventId: expect.stringMatching(UUID),
+        payload: { ...routing, hook_event_name: event },
+      });
+      expect(envelope.payload).not.toHaveProperty(inputKey);
+      checkExcerpt?.(envelope.payload[outputKey], event);
+      expect.soft(observed.bytes["temporary files before removal"][0]?.length).toBeGreaterThan(0);
+
+      if (saved !== undefined) {
+        expect(observed.replayed).toEqual([
+          {
+            sourceEventId: envelope.sourceEventId,
+            payload: envelope.payload,
+            late: true,
+            receivedAt: envelope.spooledAt,
+          },
+        ]);
+        if (posted !== undefined) {
+          expect(JSON.parse(posted)).toMatchObject({
+            sourceEventId: envelope.sourceEventId,
+            payload: envelope.payload,
+          });
+        }
+      }
+    }
+  }
+
+  describe.each(deliveries)("installed command boundaries when %s", (delivery) => {
+    it.each([
+      ["ANSI-C-quoted assignment", String.raw`MYSQL_PWD=$'orchid\tindigo92' mysql app`],
+      ["assignment with an escaped space", String.raw`MYSQL_PWD=orchid\ indigo92 mysql app`],
+      ["option with an escaped space", String.raw`mysql -porchid\ indigo92 app`],
+      [
+        "assignment joined across an apostrophe",
+        String.raw`MYSQL_PWD='orchid'\''indigo92' mysql app`,
+      ],
+      ["SSH with bundled options", String.raw`ssh -vp 2222 host "mysql -p\"orchid indigo\" app"`],
+      ["SSH with a quoted executable", String.raw`"ssh" host "mysql -p\"orchid indigo\" app"`],
+    ])("protects password fragments in %s in prompts and titles", async (_name, command) => {
+      await expectInstalledExcerpts(delivery, command, ["orchid", "indigo"]);
+    });
+
+    it("keeps the ordinary SSH port and host in prompts and titles", async () => {
+      const command = "ssh -v -p 2222 host";
+      await expectInstalledExcerpts(delivery, command, [], (excerpt, event) => {
+        expect.soft(excerpt, event).toBe(command);
+      });
+    });
+  });
+
   describe.each(["accepted", "engine offline"] as const)("installed when %s", (delivery) => {
     it.each([
       [
@@ -304,45 +378,10 @@ describe.each<{ source: Source; script: string }>([
     ] as const)(
       "masks %s passwords in opted-in prompts and explicit titles",
       async (_name, command, markers, readable) => {
-        const offline = delivery === "engine offline";
-        for (const [event, inputKey, outputKey] of [
-          ["UserPromptSubmit", "prompt", "promptLine"],
-          ["SessionStart", "session_title", "title"],
-        ] as const) {
-          const input = JSON.stringify({
-            ...routing,
-            hook_event_name: event,
-            [inputKey]: `${command}\n${secondLine}`,
-          });
-          const observed = await observe(script, input, delivery, { source, event });
-          expectPrivate(event, observed, [...markers, secondLine]);
-          expect(observed.pathNodeRan).toBe(false);
-          expect(observed.received).toHaveLength(offline ? 0 : 1);
-          expect(observed.spool).toHaveLength(offline ? 1 : 0);
-          const record = offline ? observed.spool[0]?.toString("utf8") : observed.received[0]?.body;
-          const envelope = JSON.parse(record ?? "");
-          expect(envelope).toMatchObject({
-            sourceEventId: expect.stringMatching(UUID),
-            payload: { ...routing, hook_event_name: event },
-          });
-          expect(envelope.payload).not.toHaveProperty(inputKey);
-          const excerpt = envelope.payload[outputKey];
+        await expectInstalledExcerpts(delivery, command, markers, (excerpt, event) => {
           expect.soft(excerpt, event).toContain("[REDACTED:sensitive-value]");
           expect.soft(excerpt, event).toContain(readable);
-          expect
-            .soft(observed.bytes["temporary files before removal"][0]?.length)
-            .toBeGreaterThan(0);
-          if (offline) {
-            expect(observed.replayed).toEqual([
-              {
-                sourceEventId: envelope.sourceEventId,
-                payload: envelope.payload,
-                late: true,
-                receivedAt: envelope.spooledAt,
-              },
-            ]);
-          }
-        }
+        });
       },
     );
   });
