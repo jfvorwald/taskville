@@ -654,7 +654,7 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
           const input = makeInput(`Review ${command}\n${later}`);
           const observed = await emit(input.hook_event_name, input);
           const payload = delivered(observed, input.hook_event_name);
-          expect.soft(payload[key]).toMatch(/^Review sshpass /u);
+          expect.soft(payload).not.toHaveProperty(key);
           expectNoPrivateBytes(observed.visible, [...markers, later]);
         }
       });
@@ -667,7 +667,7 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
           const input = makeInput(`Review ${command}\n${later}`);
           const observed = await emit(input.hook_event_name, input);
           const payload = delivered(observed, input.hook_event_name);
-          expect.soft(payload[key]).toMatch(/^Review sshpass /u);
+          expect.soft(payload).not.toHaveProperty(key);
           expectNoPrivateBytes(observed.visible, [secret, later]);
         }
       });

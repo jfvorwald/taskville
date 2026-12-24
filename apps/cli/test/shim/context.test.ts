@@ -21,7 +21,7 @@ const deliveries = ["accepted", "engine offline", "response lost"] as const;
 type Delivery = (typeof deliveries)[number];
 type Source = "claude-code" | "codex";
 type ContextEvent = "UserPromptSubmit" | "SessionStart";
-type Installed = { source: Source; event: ContextEvent };
+type Installed = { source: Source; event: ContextEvent; capturePrompts?: boolean };
 type Invocation = "legacy" | "missing-runtime" | "--tool" | Installed;
 
 const secret = "sk-ant-taskville-synthetic-privacy-test-123456";
@@ -94,7 +94,7 @@ function fileBytes(dir: string): Buffer[] {
 }
 
 async function installedArgs(
-  { source, event }: Installed,
+  { source, event, capturePrompts = true }: Installed,
   home: ReturnType<typeof makeHome>,
   url: string,
 ) {
@@ -108,7 +108,7 @@ async function installedArgs(
       home.home,
       "--url",
       url,
-      "--prompt-line",
+      ...(capturePrompts ? ["--prompt-line"] : []),
       "--yes",
     ],
     { cwd: home.root, env: { HOME: home.root } },
@@ -241,6 +241,7 @@ describe.each<{ source: Source; script: string }>([
     line: string,
     forbidden: readonly string[],
     checkExcerpt?: (excerpt: unknown, event: ContextEvent) => void,
+    { titleWithPromptCapture = true }: { titleWithPromptCapture?: boolean } = {},
   ) {
     for (const [event, inputKey, outputKey] of [
       ["UserPromptSubmit", "prompt", "promptLine"],
@@ -251,13 +252,25 @@ describe.each<{ source: Source; script: string }>([
         hook_event_name: event,
         [inputKey]: `${line}\n${secondLine}`,
       });
-      const observed = await observe(script, input, delivery, { source, event });
+      const observed = await observe(script, input, delivery, {
+        source,
+        event,
+        capturePrompts: event === "UserPromptSubmit" || titleWithPromptCapture,
+      });
       expectPrivate(event, observed, [...forbidden, secondLine]);
       expect(observed.pathNodeRan).toBe(false);
       expect(observed.received).toHaveLength(delivery === "engine offline" ? 0 : 1);
       expect(observed.spool).toHaveLength(delivery === "accepted" ? 0 : 1);
 
-      const posted = observed.received[0]?.body;
+      const request = observed.received[0];
+      if (request) {
+        expect(request).toMatchObject({
+          method: "POST",
+          url: `/v1/sources/${source}/hooks`,
+          headers: { authorization: `Bearer ${TOKEN}` },
+        });
+      }
+      const posted = request?.body;
       const saved = observed.spool[0]?.toString("utf8");
       const envelope = JSON.parse(saved ?? posted ?? "");
       expect(envelope).toMatchObject({
@@ -287,6 +300,10 @@ describe.each<{ source: Source; script: string }>([
     }
   }
 
+  const noExcerpt = (excerpt: unknown, event: ContextEvent) => {
+    expect.soft(excerpt, event).toBeUndefined();
+  };
+
   describe.each(deliveries)("installed command boundaries when %s", (delivery) => {
     it.each([
       ["ANSI-C-quoted assignment", String.raw`MYSQL_PWD=$'orchid\tindigo92' mysql app`],
@@ -303,7 +320,7 @@ describe.each<{ source: Source; script: string }>([
       ["SSH with bundled options", String.raw`ssh -vp 2222 host "mysql -p\"orchid indigo\" app"`],
       ["SSH with a quoted executable", String.raw`"ssh" host "mysql -p\"orchid indigo\" app"`],
     ])("protects password fragments in %s in prompts and titles", async (_name, command) => {
-      await expectInstalledExcerpts(delivery, command, ["orchid", "indigo"]);
+      await expectInstalledExcerpts(delivery, command, ["orchid", "indigo"], noExcerpt);
     });
 
     it("keeps the ordinary SSH port and host in prompts and titles", async () => {
@@ -320,75 +337,117 @@ describe.each<{ source: Source; script: string }>([
         "mixed-quote sshpass",
         String.raw`sshpass -p \'orchid" indigo" ssh -p 2222 fixture`,
         ["orchid", "indigo"],
-        "ssh -p 2222 fixture",
       ],
-      ["ANSI-C-quoted MySQL", "mysql $'-porchid' fixture", ["orchid"], " fixture"],
-      ["bundled MySQL", "mysql -Nporchid fixture", ["orchid"], " fixture"],
-      ["backslash-escaped MySQL", String.raw`mysql \-porchid fixture`, ["orchid"], " fixture"],
-      [
-        "separately quoted MySQL option name",
-        "mysql '--password'=orchid fixture",
-        ["orchid"],
-        " fixture",
-      ],
+      ["ANSI-C-quoted MySQL", "mysql $'-porchid' fixture", ["orchid"]],
+      ["bundled MySQL", "mysql -Nporchid fixture", ["orchid"]],
+      ["backslash-escaped MySQL", String.raw`mysql \-porchid fixture`, ["orchid"]],
+      ["separately quoted MySQL option name", "mysql '--password'=orchid fixture", ["orchid"]],
       [
         "MySQL in a double-quoted script joined to a password",
         'sh -c "mysql -p"orchid73" fixture"',
         ["orchid73"],
-        " fixture",
       ],
       [
         "MySQL in a single-quoted script joined to a password",
         "sh -c 'mysql -p'orchid73' fixture'",
         ["orchid73"],
-        " fixture",
       ],
-      [
-        "Docker with a quoted -p",
-        'docker login "-p" orchid73 registry.test',
-        ["orchid73"],
-        " registry.test",
-      ],
-      [
-        "Podman with a quoted -p",
-        'podman login "-p" orchid73 registry.test',
-        ["orchid73"],
-        " registry.test",
-      ],
+      ["Docker with a quoted -p", 'docker login "-p" orchid73 registry.test', ["orchid73"]],
+      ["Podman with a quoted -p", 'podman login "-p" orchid73 registry.test', ["orchid73"]],
       [
         "Docker with a double-quoted -p joined to its value",
         'docker login "-p"orchid73 registry.test',
         ["orchid73"],
-        " registry.test",
       ],
       [
         "Podman with a single-quoted -p joined to its value",
         "podman login '-p'orchid73 registry.test",
         ["orchid73"],
-        " registry.test",
       ],
       [
         "MySQL in an SSH remote command with a spaced password",
         String.raw`ssh host "mysql -p\"orchid indigo\" app"`,
         ["orchid", "indigo"],
-        " app",
       ],
       [
         "MySQL in a command substitution inside a double-quoted script",
         'sh -c "echo $(mysql -p"orchid73" fixture)"',
         ["orchid73"],
-        " fixture",
       ],
     ] as const)(
-      "masks %s passwords in opted-in prompts and explicit titles",
-      async (_name, command, markers, readable) => {
-        await expectInstalledExcerpts(delivery, command, markers, (excerpt, event) => {
-          expect.soft(excerpt, event).toContain("[REDACTED:sensitive-value]");
-          expect.soft(excerpt, event).toContain(readable);
-        });
+      "omits the line for %s passwords in opted-in prompts and explicit titles",
+      async (_name, command, markers) => {
+        await expectInstalledExcerpts(delivery, command, markers, noExcerpt);
       },
     );
   });
+
+  describe.each(["accepted", "engine offline"] as const)(
+    "installed quoted passwords when %s",
+    (delivery) => {
+      it.each([
+        [
+          "a quoted option with a spaced value",
+          'tool "--password=sample dog" host',
+          ["sample", "dog"],
+        ],
+        [
+          "a separate value joined to a suffix",
+          'tool --password "sample "dog host',
+          ["sample", "dog"],
+        ],
+        [
+          "a single-quoted value joined to a suffix",
+          "fixture-cli --password 'plumword'orchidword",
+          ["plumword", "orchidword"],
+        ],
+        [
+          "curl authentication in an SSH remote command",
+          String.raw`ssh fixture.invalid "curl -u demo:\"plumword orchidword\" https://fixture.invalid"`,
+          ["plumword", "orchidword"],
+        ],
+        [
+          "curl authentication in a Bash script with ANSI-C quoting",
+          String.raw`bash -c 'curl -u demo:$'\''plumword orchidword'\'' https://fixture.invalid'`,
+          ["plumword", "orchidword"],
+        ],
+        [
+          "a quoted MySQL option joined to a partly quoted value",
+          'mysql "--password="plumword" orchidword" appdb',
+          ["plumword", "orchidword"],
+        ],
+        [
+          "a single-quoted MySQL value resembling a variable reference",
+          "mysql -p'$SYNTHETIC_LITERAL' appdb",
+          ["SYNTHETIC_LITERAL"],
+        ],
+        [
+          "a registry login wrapped by docker exec and su --command",
+          "docker exec ct su --command='docker login -p orchid73 registry.test'",
+          ["orchid73"],
+        ],
+        [
+          "a MySQL password inside an ANSI-C-quoted Bash script",
+          String.raw`bash -c $'mysql -p\'orchid73 indigo92\' app'`,
+          ["orchid73", "indigo92"],
+        ],
+      ] as const)(
+        "omits the line for %s with prompt capture off",
+        async (_name, command, markers) => {
+          await expectInstalledExcerpts(delivery, command, markers, noExcerpt, {
+            titleWithPromptCapture: false,
+          });
+        },
+      );
+
+      it("omits the line for a password option that holds a variable reference", async () => {
+        const command = 'mysql -p"$SYNTHETIC_LITERAL" appdb && ssh -p 2222 host';
+        await expectInstalledExcerpts(delivery, command, ["SYNTHETIC_LITERAL"], noExcerpt, {
+          titleWithPromptCapture: false,
+        });
+      });
+    },
+  );
 
   it.each(deliveries)("protects unopted prompt and title bytes when %s", async (delivery) => {
     const prompt = JSON.stringify({

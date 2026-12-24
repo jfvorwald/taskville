@@ -35,15 +35,14 @@ describe("localLine", () => {
     expect([...(clipped ?? "")].length).toBeLessThanOrEqual(96);
   });
 
-  it("masks chained password commands in a first-line excerpt", () => {
+  it("omits a first line with chained password commands", () => {
     const input = "Review sshpass -p first123 mysql -phunter42\nprivate synthetic tail";
-    const mask = maskMarker("sensitive-value");
-    expect(localLine(input)).toBe(`Review sshpass -p ${mask} mysql -p${mask}`);
+    expect(localLine(input)).toBeUndefined();
   });
 
-  it("masks chained password commands with a quoted executable in an excerpt", () => {
+  it("omits a first line with chained password commands and a quoted executable", () => {
     const input = 'Review sshpass -e "mysql" -phunter42\nprivate synthetic tail';
-    expect(localLine(input)).toBe(`Review sshpass -e "mysql" -p${maskMarker("sensitive-value")}`);
+    expect(localLine(input)).toBeUndefined();
   });
 
   it.each([
@@ -57,11 +56,7 @@ describe("localLine", () => {
     ["SSH with bundled options", String.raw`ssh -vp 2222 host "mysql -p\"orchid indigo\" app"`],
     ["SSH with a quoted executable", String.raw`"ssh" host "mysql -p\"orchid indigo\" app"`],
   ])("protects password fragments in %s", (_name, command) => {
-    const secondLine = "private synthetic tail";
-    const excerpt = localLine(`${command}\n${secondLine}`) ?? "";
-    for (const fragment of ["orchid", "indigo", secondLine]) {
-      expect.soft(excerpt).not.toContain(fragment);
-    }
+    expect(localLine(`${command}\nprivate synthetic tail`)).toBeUndefined();
   });
 
   it("keeps the SSH port and host in an ordinary first-line excerpt", () => {
@@ -146,5 +141,174 @@ describe("localLine", () => {
     expect(redactText(input).text).toBe(`Inspect ${maskMarker("private-key")} later visible words`);
     expect(localLine(input)).toBe(`Inspect ${maskMarker("private-key")}`);
     expect(localLine(` \t\n${pem}`)).toBeUndefined();
+  });
+
+  it.each([
+    ["a name split by double quotes", 'tool --pass"word" plumword'],
+    ["a name split by empty quotes", "tool --pass''word=plumword"],
+    ["a name split by a backslash", String.raw`DB_PASS\WORD=plumword`],
+    ["a name split by translated quoting", 'tool --pass$""word=plumword'],
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax under test.
+    ["a name split by an empty variable", "tool --pass${EMPTY}word plumword"],
+    ["a name split by a bidirectional override", "tool DB_PASS\u202eWORD=plumword"],
+    ["ANSI-C quoting", String.raw`printf %s $'\x70lumword'`],
+    ["a registry login under bash -c", 'bash -c "docker login -p plumword registry.test"'],
+    ["a Redis password over SSH", "ssh host 'redis-cli -a plumword'"],
+    ["an eval of a MySQL password", "eval mysql -pplumword"],
+    ["a database tool under docker exec", "docker exec db sh -c 'mysqladmin -pplumword ping'"],
+    ["a user flag", "fixture -u demo:plumword"],
+    ["a short auth flag", "http -a demo:plumword fixture.invalid"],
+    ["a percent-joined user flag", "smbclient //host/share -U demo%plumword"],
+    ["a URL with a password", "git clone https://demo:plumword@host.invalid/repo"],
+    ["a URL with a token as its user", "open https://plumword@host.invalid"],
+    ["a URL with a spaced password", 'psql "postgres://demo:plum word@host.invalid/db"'],
+    ["a user and password without a scheme", "connect demo:plumword@host.invalid"],
+    ["a basic header", "Authorization: Basic plumword"],
+    ["a bare bearer token", "send Bearer plumword"],
+    ["a bare basic token", "send basic cGx1bXdvcmQ9"],
+    ["a split bearer scheme", 'send Bea""rer plumword'],
+    ["a cookie header", "Cookie: sid=plumword"],
+    ["an API key header", "send -H 'X-Api-Key: plumword'"],
+    ["a password piped to sudo", "echo plumword | sudo -S ls"],
+    ["a password piped to chpasswd", "echo demo:plumword | chpasswd"],
+    ["a password read from stdin", "cat plumword | tool --password-stdin"],
+    ["a space-separated environment name", "set aws_secret_access_key plumword"],
+    ["a password named in a sentence", "my password is plumword"],
+    ["a password-shaped word after its name", "log in with password plumword42"],
+    ["a markup field", "<password>plumword</password>"],
+    ["a name on a later line", "value: plumword\nname: DB_PASSWORD"],
+    ["a pipe into a later login", "echo plumword |\n docker login --password-stdin r.test"],
+    ["a continued command", "tool plumword \\\n --as-password"],
+    ["an Oracle login string", "sqlplus demo/plumword@db"],
+    ["a dotted setting name", "git config user.password plumword"],
+    ["an upper-case header name", "set X-API-KEY plumword"],
+    ["a short auth flag with a leading digit", "http -a demo:4plumword fixture.invalid"],
+    ["a secret store write", "echo plumword | gh secret set NAME"],
+    ["a literal cluster secret", "kubectl create secret generic s --from-literal=db=plumword"],
+    ["an account password flag", "useradd -p plumword demo"],
+    ["a positional password hash", "openssl passwd -1 plumword"],
+    ["a positional password with no flag", "mkpasswd plumword"],
+    ["a netrc entry", "machine host.invalid login demo password plumword"],
+    ["a short password label", "connect with pwd: plumword"],
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax under test.
+    ["a name split by a sliced variable", "tool --pass${IFS:0:0}word plumword"],
+  ])("omits the line for %s", (_name, input) => {
+    expect(localLine(input)).toBeUndefined();
+  });
+
+  it("shows a fixed-format token in place only when nothing else can pass a credential", () => {
+    expect(localLine(`Check ${credential} now`)).toBe(`Check ${maskMarker("anthropic-key")} now`);
+    expect(localLine(`Check ${credential} with mysql -pplumword`)).toBeUndefined();
+    const split = `${credential.slice(0, 2)}""${credential.slice(2)}`;
+    expect(localLine(`Check ${credential} and ${split}`)).toBeUndefined();
+  });
+
+  it.each([
+    "Fix the login bug on the settings page",
+    "Fix the login page - the button is off",
+    "Don't change the password reset copy",
+    "Add a token counter to the header",
+    "Add bearer token support to the client",
+    "Write a basic test for the parser",
+    "Why does `pnpm build` fail with --force?",
+    "The user can't log in after we rotate keys",
+    "Rename getUserToken to readToken",
+    "Use curl to check the health route",
+    "Check http://localhost:3000/health again",
+    "Open a PR for git@github.com:org/repo.git",
+    "Set PORT=8080 and restart",
+    "Make the author name bold",
+    "Review PR 594 and tell me what's left",
+    "Update the API key docs: they're out of date",
+    "mysql migrations are slow",
+    "Write tests for src/auth/token.ts",
+    'Let\'s ship "dark mode" today',
+    "tokens: how many did we use?",
+    "key: value parsing is wrong in config.ts",
+    "ssh -v -p 2222 host",
+    "Check `http://localhost:3000` again",
+    "Change the password. Then run the tests",
+  ])("keeps the ordinary prompt %j", (prompt) => {
+    expect(localLine(`${prompt}\nprivate synthetic tail`)).toBe(prompt);
+  });
+
+  it("omits every generated line that passes a credential", () => {
+    let seed = 7;
+    const random = (limit: number) => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return (seed >> 8) % limit;
+    };
+    const pick = <T>(items: readonly T[]) => items[random(items.length)] as T;
+    const head = "plumword";
+    const tail = "orchidword";
+    const secrets = [
+      `${head}${tail}`,
+      `'${head} ${tail}'`,
+      `"${head} ${tail}"`,
+      `'${head}'${tail}`,
+      `"${head} "${tail}`,
+      `${head}\\ ${tail}`,
+      `$'${head}\\'${tail}'`,
+      `\\"${head} ${tail}\\"`,
+      `${head}'\\''${tail}`,
+      `'$${head}'${tail}`,
+      `"\${${head}}"${tail}`,
+    ];
+    const commands = [
+      (s: string) => `tool --password ${s} host`,
+      (s: string) => `tool --password=${s} host`,
+      (s: string) => `tool "--password=${s}" host`,
+      (s: string) => `tool --pass'word' ${s} host`,
+      (s: string) => `mysql -p${s} app`,
+      (s: string) => `mysqldump "-p"${s} app`,
+      (s: string) => `mysql --pass"word"=${s} app`,
+      (s: string) => `sshpass -p ${s} ssh -p 2222 host`,
+      (s: string) => `sshpass -p x mysql -p${s} app`,
+      (s: string) => `docker login -u me -p ${s} registry.test`,
+      (s: string) => `podman "login" --password ${s} registry.test`,
+      (s: string) => `curl -u demo:${s} https://fixture.invalid`,
+      (s: string) => `curl --user=demo:${s} https://fixture.invalid`,
+      (s: string) => `curl -H "Authorization: Bearer ${s}" https://fixture.invalid`,
+      (s: string) => `psql postgres://demo:${s}@host.invalid/db`,
+      (s: string) => `DB_PASSWORD=${s} run`,
+      (s: string) => `export API_TOKEN=${s}`,
+      (s: string) => `MYSQL_PWD=${s} mysql app`,
+      (s: string) => `the password: ${s} please`,
+      (s: string) => `docker exec ct su --command=docker login -p ${s} r.test`,
+    ];
+    const wrappers = [
+      (s: string) => s,
+      (s: string) => `bash -c '${s}'`,
+      (s: string) => `bash -c "${s}"`,
+      (s: string) => `ssh host "${s}"`,
+      (s: string) => `bash -c '${s.replaceAll("'", "'\\''")}'`,
+      (s: string) => `ssh host "${s.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`,
+      (s: string) => `bash -c $'${s.replaceAll("'", "\\'")}'`,
+      (s: string) => `eval ${s}`,
+      (s: string) => `docker exec db sh -c "${s}"`,
+      (s: string) => `echo $(${s})`,
+    ];
+    const shown: string[] = [];
+    for (let i = 0; i < 20_000; i++) {
+      const command = pick(commands)(pick(secrets));
+      const line = pick(["", "Run ", "Fix this: "]) + pick(wrappers)(command);
+      if (localLine(line) !== undefined) shown.push(line);
+    }
+    expect({ count: shown.length, first: shown.slice(0, 3) }).toEqual({ count: 0, first: [] });
+  });
+
+  it.each([
+    ["quoted flags", "--a'".repeat(60_000)],
+    ["assignments", "a=".repeat(120_000)],
+    ["one word", "a".repeat(240_000)],
+    ["dashes", "-".repeat(240_000)],
+    ["short auth flags", "-a.".repeat(80_000)],
+    ["sensitive names and spaces", "token ".repeat(40_000)],
+    ["a name before spaces", `token${" ".repeat(240_000)}x`],
+    ["URL schemes", "://".repeat(80_000)],
+    ["header words", "basic ".repeat(40_000)],
+  ])("reads a 240,000 character line of %s in one pass", (_name, line) => {
+    // A scan that revisits the line for each position cannot finish within the test timeout.
+    expect(() => localLine(line)).not.toThrow();
   });
 });
