@@ -1639,6 +1639,48 @@ describe("M11.08 session-only recorded previews", () => {
       expect(cardText()).not.toContain("Later mock context.");
     });
 
+    const nestedPasswordCases = [
+      { following: "mysql with a tab", text: "sshpass -p first123 mysql\t-phunter42" },
+      { following: "mysqldump", text: "sshpass -p first123 mysqldump -phunter42" },
+      {
+        following: "mysql with a no-break space",
+        text: "sshpass -p first123 mysql\u00a0-phunter42",
+      },
+    ];
+
+    it.each(
+      excerpts.flatMap(({ toolName }) =>
+        nestedPasswordCases.map((sample) => ({ toolName, ...sample })),
+      ),
+    )(
+      "withholds both $toolName passwords when sshpass is followed by $following",
+      async ({ toolName, text }) => {
+        const preview = JSON.stringify(
+          toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
+        );
+        const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
+        await expectOnlyOpenSession(engine);
+
+        const card = page.getByTestId("action-card").element();
+        const accessible = utils.aria.renderAriaTree(utils.aria.generateAriaTree(card));
+        for (const password of ["first123", "hunter42"]) {
+          expect.soft(card.outerHTML, "card markup").not.toContain(password);
+          expect.soft(accessible, "accessible card text").not.toContain(password);
+        }
+      },
+    );
+
+    it("keeps a benign SSH port visible after a masked sshpass password", async () => {
+      const preview = JSON.stringify({
+        questions: [{ question: "sshpass -p first123 ssh -p 2222 mock-host" }],
+      });
+      const { engine } = await mount({ store: sessionOnlyStore("AskUserQuestion", preview) });
+      await expectOnlyOpenSession(engine);
+      const card = page.getByTestId("action-card");
+      await expect.element(card.getByText(/\b2222\b/)).toBeVisible();
+      expect(card.element().outerHTML).not.toContain("first123");
+    });
+
     it("protects a first-line value whose sensitive name appears later in the plan", async () => {
       const secret = "mock-db-secret-never-display";
       const preview = JSON.stringify({
