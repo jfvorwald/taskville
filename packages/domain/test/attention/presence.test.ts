@@ -156,6 +156,24 @@ describe("a session that starts again", () => {
     expect(of([...events, call(emit, "new")])).toBe("working");
   });
 
+  it("judges a replayed call by its own session while another stays open", () => {
+    const emit = eventStream();
+    const second = { agentId: MAIN, sessionId: "s2" };
+    const events = [
+      emit("session.started", {}, main),
+      emit("session.started", {}, second),
+      emit("session.ended", {}, second),
+      emit("session.started", {}, second),
+      emit(
+        "tool_call.started",
+        { toolCallId: "old", toolName: "Read" },
+        { ...second, occurredAt: "2026-10-30T10:00:02.500Z", late: true },
+      ),
+    ];
+    expect(of(events)).toBe("unknown");
+    expect(of([...events, call(emit, "new", second)])).toBe("working");
+  });
+
   it("keeps a failed turn while the session it came from stays open", () => {
     const emit = eventStream();
     const events = [

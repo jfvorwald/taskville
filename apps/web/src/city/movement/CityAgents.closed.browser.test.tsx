@@ -36,7 +36,7 @@ function List({ selection }: { selection: SelectionStore }) {
   );
 }
 
-async function scene() {
+async function scene(reducedMotion = true) {
   const emit = eventBuilder();
   const began = Date.now();
   const store = createDataStore({
@@ -76,8 +76,8 @@ async function scene() {
             root = s;
           }}
         >
-          <CityAgents store={store} anchors={anchors} reducedMotion={true} />
-          <SubagentCrew store={store} anchors={anchors} reducedMotion={true} />
+          <CityAgents store={store} anchors={anchors} reducedMotion={reducedMotion} />
+          <SubagentCrew store={store} anchors={anchors} reducedMotion={reducedMotion} />
           <InteractionLayer store={selection} reducedMotion={true} />
         </Canvas>
       </div>
@@ -133,6 +133,30 @@ describe("a closed agent with a decision open", () => {
     await vi.waitFor(() => expect(t.rows().some((r) => r[0] === "main")).toBe(false), WAIT);
     await t.settle(1500);
     expect(t.selection.getSnapshot()).toBe(null);
+  });
+
+  it("drops its rows when the project changes, before the next snapshot", async () => {
+    const t = await scene();
+    await vi.waitFor(() => expect(t.bodies("main")).toHaveLength(1), WAIT);
+    t.send("main", "request.opened", { requestId: "r1", kind: "permission" }, bridge);
+    t.selection.select("main");
+    t.send("main", "session.ended");
+    await vi.waitFor(() => expect(t.bodies("main")).toHaveLength(0), WAIT);
+    expect(t.rows().map((r) => r[0])).toContain("main");
+    t.store.getState().reset("p2");
+    await vi.waitFor(() => expect(t.rows()).toEqual([]), WAIT);
+    await vi.waitFor(() => expect(t.selection.getSnapshot()).toBe(null), WAIT);
+  });
+
+  it("walks out without the trouble its last turn left", async () => {
+    const t = await scene(false);
+    await vi.waitFor(() => expect(t.bodies("main")).toHaveLength(1), WAIT);
+    t.send("main", "session.turn_failed");
+    const status = () => t.rows().find((r) => r[0] === "main")?.[1];
+    await vi.waitFor(() => expect(status()).toMatch(/^Trouble/), WAIT);
+    t.send("main", "session.ended");
+    await vi.waitFor(() => expect(status()).not.toMatch(/^Trouble/), { timeout: 1000 });
+    expect(t.bodies("main"), "still walking out").toHaveLength(1);
   });
 
   it("lists a finished crew bot once, before and after it fades", async () => {

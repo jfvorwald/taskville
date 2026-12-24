@@ -152,7 +152,13 @@ export function CityAgents({
     }
     // A subagent that gained a known parent is the crew layer's now: its old block view goes.
     for (const v of models.crew) lastViews.current.delete(v.id);
-    const leaving = [...lastViews.current.values()].filter((v) => !live.has(v.id));
+    // It keeps only a decision still open: old trouble does not walk out with it.
+    const leaving = [...lastViews.current.values()]
+      .filter((v) => !live.has(v.id))
+      .map(({ attention: _, ...v }) => {
+        const open = models.closed.views.find((c) => c.id === v.id)?.attention;
+        return { ...v, atWork: false, ...(open === undefined ? {} : { attention: open }) };
+      });
     return [...models.views, ...leaving];
   }, [models, pruned]);
 
@@ -230,7 +236,15 @@ export function CityAgents({
   // Before paint, so the first frame already draws every bot where navigation put it.
   const placedOnce = useRef(false);
   useLayoutEffect(() => {
-    if (models === null) return;
+    if (models === null) {
+      // Another project is loading: none of these agents are in it.
+      crewEntries.current = [];
+      crewIds.current = new Set();
+      closedEntries.current = [];
+      closedCrewIds.current = new Set();
+      publishLabels();
+      return;
+    }
     nav.sync(models.intents, { place: !placedOnce.current });
     placedOnce.current = true;
     activeCrewIds.current = new Set(models.crew.map((v) => v.id));

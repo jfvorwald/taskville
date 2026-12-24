@@ -54,7 +54,10 @@ export interface PresenceInput {
     | undefined;
   toolCalls?:
     | Readonly<
-        Record<string, Pick<ProjectState["toolCalls"][string], "agentId" | "phase" | "startedAt">>
+        Record<
+          string,
+          Pick<ProjectState["toolCalls"][string], "agentId" | "sessionId" | "phase" | "startedAt">
+        >
       >
     | undefined;
   requests?: ProjectState["requests"];
@@ -124,10 +127,21 @@ export function presenceIndex(state: PresenceInput): {
   for (const request of Object.values(state.requests ?? {})) {
     if (isOpenRequest(request)) asking.add(request.agentId);
   }
+  // A call made in a session the agent owns belongs to that session's current run.
+  const leftOver = (call: { agentId: string; sessionId?: string; startedAt?: string }) => {
+    const session = call.sessionId === undefined ? undefined : state.sessions?.[call.sessionId];
+    if (session?.agentId !== call.agentId) return earlierRun(call.agentId, call.startedAt);
+    if (session.endedAt !== undefined) return true;
+    return (
+      call.startedAt !== undefined &&
+      session.startedAt !== undefined &&
+      compareTimestamps(call.startedAt, session.startedAt) < 0
+    );
+  };
   // Each agent with a running tool, and when its latest one started.
   const running = new Map<string, string | undefined>();
   for (const call of Object.values(state.toolCalls ?? {})) {
-    if (call.phase !== "running" || earlierRun(call.agentId, call.startedAt)) continue;
+    if (call.phase !== "running" || leftOver(call)) continue;
     const held = running.get(call.agentId);
     const later =
       call.startedAt !== undefined &&
