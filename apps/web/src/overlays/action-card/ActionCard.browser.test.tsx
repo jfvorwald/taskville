@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, utils } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { redactText } from "../../../../../packages/adapters/src/redact/text.ts";
 import type { Attention } from "../../data/domain.ts";
 import { createDataStore, type DataStore } from "../../data/store.ts";
 import { SessionProvider } from "../../pairing/session.tsx";
@@ -1469,6 +1470,60 @@ describe("M11.08 session-only recorded previews", () => {
         const accessible = utils.aria.renderAriaTree(utils.aria.generateAriaTree(element));
         expect.soft(element.outerHTML, "card markup").not.toMatch(withheld);
         expect(accessible, "accessible card text").not.toMatch(withheld);
+      },
+    );
+
+    const contextCredentials = [
+      {
+        kind: "Bearer",
+        clean: "Bearer 12345678ABCDEFGH",
+        interrupted: "ID\tBearer 12345678\tABCDEFGH\tOK",
+        fragments: ["12345678", "ABCDEFGH"],
+      },
+      {
+        kind: "Basic",
+        clean: "Authorization: Basic c29tZXVzZXJwYXNz",
+        interrupted: "ID\u202eAuthorization: Ba\u200bsic c29tZXVz\tZXJwYXNz\u202eOK",
+        fragments: ["c29tZXVz", "ZXJwYXNz"],
+      },
+      {
+        kind: "token assignment",
+        clean: "token = mock36test42",
+        interrupted: "ID\u0001to\u200bken = mock36\u200btest42\u0001OK",
+        fragments: ["mock36", "test42"],
+      },
+    ];
+
+    it.each(
+      excerpts.flatMap(({ toolName }) =>
+        contextCredentials.map((sample) => ({ toolName, ...sample })),
+      ),
+    )(
+      "masks an interrupted $kind credential for $toolName with adjacent fields",
+      async ({ toolName, clean, interrupted, fragments }) => {
+        const { text: cleanMasked } = redactText(clean);
+        expect(cleanMasked).toMatch(/\[REDACTED:/);
+        for (const fragment of fragments) expect(cleanMasked).not.toContain(fragment);
+
+        const later = "Later mock context.";
+        const text = `Ask safe\u200btag. ${interrupted} Done.\n${later}`;
+        const preview = JSON.stringify(
+          toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
+        );
+        const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
+        await expectOnlyOpenSession(engine);
+        const card = page.getByTestId("action-card");
+        await expect
+          .element(card.getByText("Ask safe<U+200B>tag.", { exact: false }))
+          .toBeVisible();
+        await expect.element(card.getByText("Done.", { exact: false })).toBeVisible();
+
+        const element = card.element();
+        const accessible = utils.aria.renderAriaTree(utils.aria.generateAriaTree(element));
+        for (const withheld of [...fragments, later]) {
+          expect.soft(element.outerHTML, "card markup").not.toContain(withheld);
+          expect.soft(accessible, "accessible card text").not.toContain(withheld);
+        }
       },
     );
 
