@@ -14,18 +14,14 @@ import type {
   WorkstationSlot,
 } from "./types.ts";
 
-// The city is a 3 x 3 grid of 10 m cells. The center cell is the plaza, the six work areas
-// take the other cells except the north and south middles, which hold the bar and the smoke
-// corner (M9.02). Streets run on the cell borders, so every building has a street on every side.
+// Ten-meter cells meet at the street lattice. The bar and smoke corner occupy the two
+// cells flanking the front gate, and every destination connects back to the center plaza.
 const CELL = 10;
 const STREET_WIDTH = 2;
 const STREET_LINES = [-1.5, -0.5, 0.5, 1.5].map((n) => n * CELL);
 const STREET_STEP = CELL / 2;
 const HALF_GROUND = 17;
-const PLAZA_HALF = 3.5;
-const SLOT_COUNT = 4;
-const SLOT_SPACING = 1.2;
-const SLOT_OFFSET = 0.9;
+const PLAZA_HALF = 3.85;
 const BAR_SPOT_SPACING = 1.2;
 
 interface AreaSpec {
@@ -36,15 +32,104 @@ interface AreaSpec {
   halfX: number;
   halfZ: number;
   height: number;
+  // Along and across the sidewalk, measured from the cell center. The latter is
+  // the distance from the facade line's parallel street, positive away from the building.
+  standing: readonly (readonly [side: "south" | "east", along: number, offset: number])[];
 }
 
 const AREA_SPECS: AreaSpec[] = [
-  { id: "dispatch", name: "Dispatch", col: -1, row: -1, halfX: 2.4, halfZ: 2.4, height: 5.6 },
-  { id: "workshop", name: "Workshop", col: 1, row: -1, halfX: 2.8, halfZ: 2.4, height: 3.2 },
-  { id: "test_lab", name: "Test Lab", col: 1, row: 0, halfX: 2.4, halfZ: 2.4, height: 3.8 },
-  { id: "review", name: "Review", col: 1, row: 1, halfX: 2.6, halfZ: 2.6, height: 4.6 },
-  { id: "security", name: "Security", col: -1, row: 1, halfX: 2.4, halfZ: 2.8, height: 3.4 },
-  { id: "archives", name: "Archives", col: -1, row: 0, halfX: 3.0, halfZ: 2.2, height: 2.6 },
+  {
+    id: "dispatch",
+    name: "Dispatch",
+    col: -1,
+    row: -1,
+    halfX: 2.1,
+    halfZ: 2,
+    height: 7.2,
+    standing: [
+      ["east", -2.3, -1.45],
+      ["east", 0.25, -1.4],
+      ["south", -1.4, -1.1],
+      ["south", 1.1, -1.1],
+    ],
+  },
+  {
+    id: "workshop",
+    name: "Workshop",
+    col: 0,
+    row: -1,
+    halfX: 3.2,
+    halfZ: 2.3,
+    height: 3.9,
+    // The last two places continue along the adjoining corner, clear of the sawtooth bays.
+    standing: [
+      ["south", -2.7, 0.6],
+      ["south", -0.2, 0.8],
+      ["south", 1.9, 0.25],
+      ["south", 4.1, 0.3],
+      ["south", 6.15, 0.2],
+    ],
+  },
+  {
+    id: "test_lab",
+    name: "Test Lab",
+    col: -1,
+    row: 1,
+    halfX: 2.15,
+    halfZ: 2.05,
+    height: 2.05,
+    standing: [
+      ["east", 1.4, -1],
+      ["east", 3.8, -1],
+      ["south", 1.7, -1.55],
+      ["south", -0.8, -1.55],
+    ],
+  },
+  {
+    id: "review",
+    name: "Review",
+    col: 1,
+    row: -1,
+    halfX: 2.25,
+    halfZ: 2.05,
+    height: 3.7,
+    standing: [
+      ["south", -1.85, -1.4],
+      ["south", 0.6, -0.45],
+      ["south", 3, -0.25],
+      ["east", 0.5, -1.45],
+    ],
+  },
+  {
+    id: "security",
+    name: "Security",
+    col: 1,
+    row: 1,
+    halfX: 2.55,
+    halfZ: 1.7,
+    height: 2.65,
+    standing: [
+      ["south", -2.8, -1.1],
+      ["south", -0.5, -1.1],
+      ["south", 1.8, -1.1],
+      ["south", 4.1, -1.1],
+    ],
+  },
+  {
+    id: "archives",
+    name: "Archives",
+    col: -1,
+    row: 0,
+    halfX: 2.8,
+    halfZ: 2.15,
+    height: 4,
+    standing: [
+      ["east", 1.9, -1.1],
+      ["east", -0.5, -1.1],
+      ["east", -2.9, -1.1],
+      ["south", 1.5, -1.3],
+    ],
+  },
 ];
 
 const streetId = (x: number, z: number) => `st:${x}:${z}`;
@@ -120,6 +205,20 @@ export function buildCityLayout(): CityLayout {
     addEdge(`plaza:${name}`, streetId(sx, sz));
   }
 
+  // Sidewalk bays take overflow from the plaza's four entrances. Each is a leaf, so a
+  // standing person never occupies a junction or blocks the route through the plaza.
+  const bays: Array<[string, number, number, number, number]> = [
+    ["nw", -PLAZA_HALF, -PLAZA_HALF, -5, -5],
+    ["se", 4.1, 8.6, 5, 10],
+    ["ne", 4, -4, 5, -5],
+    ["sw", -2.5, 6.4, -5, 5],
+  ];
+  for (const [name, x, z, sx, sz] of bays) {
+    const id = `plaza:${name}`;
+    addNode({ id, x, z, kind: "plaza" });
+    addEdge(id, streetId(sx, sz));
+  }
+
   // Work areas and their slots.
   const areas: WorkAreaLayout[] = [];
   const slots: WorkstationSlot[] = [];
@@ -130,16 +229,24 @@ export function buildCityLayout(): CityLayout {
       halfX: spec.halfX,
       halfZ: spec.halfZ,
     };
-    const anchorId = streetId(footprint.cx, footprint.cz + STREET_STEP);
-    if (!nodeIndex.has(anchorId)) throw new Error(`no street anchor for ${spec.id}`);
+    const { cx, cz } = footprint;
+    const front = cz + STREET_STEP;
+    const anchorId = streetId(spec.id === "workshop" ? cx - STREET_STEP : cx, front);
     const slotIds: string[] = [];
-    for (let i = 0; i < SLOT_COUNT; i++) {
-      const x = footprint.cx + (i - (SLOT_COUNT - 1) / 2) * SLOT_SPACING;
-      const z = footprint.cz + footprint.halfZ + SLOT_OFFSET;
+    for (const [i, [side, along, offset]] of spec.standing.entries()) {
+      const east = side === "east";
+      const across = STREET_STEP + offset;
+      const x = cx + (east ? across : along);
+      const z = cz + (east ? along : across);
+      const corner = Math.abs(along) > STREET_STEP / 2 ? Math.sign(along) * STREET_STEP : 0;
+      const access = streetId(
+        cx + (east ? STREET_STEP : corner),
+        cz + (east ? corner : STREET_STEP),
+      );
       const id = `${spec.id}:${i}`;
       const nodeId = `slot:${id}`;
       addNode({ id: nodeId, x, z, kind: "slot" });
-      addEdge(nodeId, anchorId);
+      addEdge(nodeId, access);
       slots.push({
         id,
         areaId: spec.id,
@@ -148,7 +255,7 @@ export function buildCityLayout(): CityLayout {
         z,
         facing: Math.atan2(footprint.cx - x, footprint.cz - z),
         nodeId,
-        anchorId,
+        anchorId: access,
       });
       slotIds.push(id);
     }
@@ -162,65 +269,84 @@ export function buildCityLayout(): CityLayout {
     });
   }
 
-  // Break sites: the bar in the north middle cell and the smoke corner in the south middle cell.
-  // Each spot is a dead-end leaf joined only to the street node on the plaza side of its cell, so
-  // ordinary trips never route through a break spot.
+  // Break spots are leaves, reached from the street on the plaza side of each cell.
   const breakSites: BreakSite[] = [];
   const addBreakSite = (
     id: BreakSite["id"],
+    cx: number,
     cz: number,
-    accessZ: number,
-    spotXs: number[],
-    spotZ: number,
+    accessId: string,
+    positions: ReadonlyArray<readonly [number, number]>,
     facing: number,
     props: BreakProp[],
   ) => {
-    const accessId = streetId(0, accessZ);
-    const spots: BreakSpot[] = spotXs.map((x, index) => {
+    const spots: BreakSpot[] = positions.map(([x, z], index) => {
       const nodeId = `break:${id}:${index}`;
-      addNode({ id: nodeId, x, z: spotZ, kind: "break" });
+      addNode({ id: nodeId, x, z, kind: "break" });
       addEdge(nodeId, accessId);
-      return { id: `${id}:${index}`, siteId: id, index, x, z: spotZ, facing, nodeId };
+      return { id: `${id}:${index}`, siteId: id, index, x, z, facing, nodeId };
     });
     breakSites.push({
       id,
-      cell: { cx: 0, cz, halfX: CELL / 2, halfZ: CELL / 2 },
+      cell: { cx, cz, halfX: CELL / 2, halfZ: CELL / 2 },
       spots,
       props,
     });
   };
-  const barXs = [-1.5, -0.5, 0.5, 1.5].map((n) => n * BAR_SPOT_SPACING);
-  addBreakSite("bar", -CELL, -STREET_STEP, barXs, -CELL, Math.PI, [
-    { kind: "counter", x: 0, z: -CELL - 2, halfX: 2.4, halfZ: 0.4 },
-    ...barXs.map(
-      (x): BreakProp => ({ kind: "stool", x, z: -CELL - 0.9, halfX: 0.25, halfZ: 0.25 }),
-    ),
-  ]);
-  // Smoke spots stand on the street side of the bench, facing it, so no walk edge crosses it.
-  addBreakSite("smoke", CELL, STREET_STEP, [-1.2, 0, 1.2], CELL - 3.2, 0, [
-    { kind: "bench", x: 0, z: CELL - 1.8, halfX: 1.4, halfZ: 0.3 },
-    { kind: "lamp", x: 2.8, z: CELL - 0.6, halfX: 0.15, halfZ: 0.15 },
-  ]);
+  const barZs = [-1.5, -0.5, 0.5, 1.5].map((n) => n * BAR_SPOT_SPACING);
+  addBreakSite(
+    "bar",
+    CELL,
+    0,
+    streetId(STREET_STEP, 0),
+    barZs.map((z) => [CELL, z]),
+    Math.PI / 2,
+    [
+      { kind: "counter", x: CELL + 2, z: 0, halfX: 0.4, halfZ: 2.4 },
+      ...barZs.map(
+        (z): BreakProp => ({
+          kind: "stool",
+          x: CELL + 0.9,
+          z,
+          halfX: 0.25,
+          halfZ: 0.25,
+        }),
+      ),
+    ],
+  );
+  addBreakSite(
+    "smoke",
+    0,
+    CELL,
+    streetId(0, STREET_STEP),
+    [-1.2, 0, 1.2].map((x) => [x, CELL - 3.2]),
+    0,
+    [
+      { kind: "bench", x: 0, z: CELL - 1.8, halfX: 1.4, halfZ: 0.3 },
+      { kind: "lamp", x: 2.8, z: CELL - 0.6, halfX: 0.15, halfZ: 0.15 },
+    ],
+  );
 
-  // Scenery: a lamp at the front corners of every cell and the plaza corners; a tree at the
-  // outer back corner of every cell and at the back corners of the two break cells.
-  const lamps: Lamp[] = [];
-  const trees: Tree[] = [];
-  for (const a of areas) {
-    for (const sx of [-1, 1]) lamps.push({ x: a.footprint.cx + sx * 3.6, z: a.footprint.cz + 3.6 });
-    trees.push({
-      x: a.footprint.cx + Math.sign(a.footprint.cx) * 3.4,
-      z: a.footprint.cz - 3.4,
-      scale: 1,
-    });
-  }
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) lamps.push({ x: sx * PLAZA_HALF, z: sz * PLAZA_HALF });
-  }
-  for (const z of [-CELL, CELL]) {
-    trees.push({ x: -3.4, z: z + Math.sign(z) * 3.2, scale: 1.2 });
-    trees.push({ x: 3.4, z: z + Math.sign(z) * 3.2, scale: 0.9 });
-  }
+  // Lamps mark the outside pavement and the ends of the crossings.
+  const lamps: Lamp[] = [
+    { x: -13.5, z: -6.6 },
+    { x: -13.5, z: 6.6 },
+    { x: -7.4, z: 13.5 },
+    { x: 3.25, z: 13.5 },
+    { x: 13.5, z: 12.8 },
+    { x: 13.5, z: -6.6 },
+    { x: 6.6, z: -13.5 },
+    { x: -3.25, z: -3.25 },
+    { x: 3.25, z: 3.25 },
+  ];
+  const trees: Tree[] = [
+    { x: -13.5, z: -3.5, scale: 0.9 },
+    { x: -13.5, z: 3.5, scale: 1 },
+    { x: -6.6, z: 13.5, scale: 0.9 },
+    { x: -3.25, z: 12.8, scale: 0.95 },
+    { x: 13.5, z: 3.4, scale: 0.88 },
+    { x: 13.5, z: -3.5, scale: 0.95 },
+  ];
 
   const half = HALF_GROUND;
   return {

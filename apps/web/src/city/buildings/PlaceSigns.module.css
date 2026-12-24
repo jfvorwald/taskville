@@ -1,0 +1,19 @@
+.layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.sign {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  padding-inline: 8px;
+  border-radius: 4px;
+  font-family: var(--tv-font, system-ui, sans-serif);
+  font-size: clamp(14px, 1.11vw, 26px);
+  line-height: 1.5;
+  color: var(--tv-text, #d8e6fa);
+  background: var(--tv-surface, #18263b);
+  white-space: nowrap;
+}

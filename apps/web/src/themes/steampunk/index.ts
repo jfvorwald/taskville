@@ -134,10 +134,9 @@ function clockTower(): ThemeAccent[] {
 function chimney(): ThemeAccent[] {
   const workshop = CITY_LAYOUT.areas.find((a) => a.id === "workshop");
   if (workshop === undefined) return [];
-  const { halfX, halfZ } = workshop.footprint;
   const h = workshop.height;
-  const x = halfX - 0.8;
-  const z = -(halfZ - 0.8);
+  const x = -2.3;
+  const z = -1.4;
   return [
     {
       id: "chimney-stack",
@@ -145,11 +144,11 @@ function chimney(): ThemeAccent[] {
       tone: "neon",
       glow: false,
       x,
-      y: h + ROOF_THICKNESS + 1.3,
+      y: h + ROOF_THICKNESS + 1.22,
       z,
-      sx: 0.6,
-      sy: 2.6,
-      sz: 0.6,
+      sx: 0.69,
+      sy: 2.44,
+      sz: 0.7,
     },
     {
       id: "chimney-collar",
@@ -157,11 +156,11 @@ function chimney(): ThemeAccent[] {
       tone: "dark",
       glow: false,
       x,
-      y: h + ROOF_THICKNESS + 2.6,
+      y: h + ROOF_THICKNESS + 2.47,
       z,
-      sx: 0.8,
-      sy: 0.2,
-      sz: 0.8,
+      sx: 0.88,
+      sy: 0.21,
+      sz: 0.88,
     },
   ];
 }

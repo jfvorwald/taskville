@@ -58,7 +58,7 @@ const night: Partial<ThemeTokens> = {
 };
 
 const ROOF_THICKNESS = 0.25;
-const SKIRT = 0.7;
+const SKIRT = 1.65;
 
 /** Glass panels either side of the door (clear of its 0.7 m half width) and a bright roof edge. */
 function glassAccents(): ThemeAccent[] {
@@ -66,8 +66,8 @@ function glassAccents(): ThemeAccent[] {
   for (const area of CITY_LAYOUT.areas) {
     const { halfX, halfZ } = area.footprint;
     const h = area.height;
-    const panelH = h - 1.6;
-    const panelX = halfX - 1.0;
+    const panelH = h - SKIRT - 0.14;
+    const panelX = halfX - 0.75;
     for (const side of [-1, 1]) {
       accents.push({
         id: `${area.id}-glass-${side < 0 ? "l" : "r"}`,

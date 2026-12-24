@@ -4,8 +4,8 @@ import type { CityLayout } from "../layout/index.ts";
 import { Instances, type InstanceTransform } from "./Instances.tsx";
 import type { CityMaterials } from "./materials.ts";
 
-const SLAB_THICKNESS = 0.6;
-const STREET_HEIGHT = 0.04;
+const SLAB_THICKNESS = 0.26;
+const STREET_HEIGHT = 0.014;
 const PLAZA_HEIGHT = 0.08;
 
 /** The ground slab, the streets and the plaza as flat boxes, one instanced mesh per material. */
@@ -43,25 +43,68 @@ export function Ground({ layout, materials }: { layout: CityLayout; materials: C
         x: plaza.cx,
         y: PLAZA_HEIGHT / 2,
         z: plaza.cz,
-        scale: { x: plaza.half * 2, y: PLAZA_HEIGHT, z: plaza.half * 2 },
+        scale: { x: plaza.half * 1.7, y: PLAZA_HEIGHT, z: plaza.half * 1.7 },
       },
     ];
-    const mark: InstanceTransform[] = [
+    const width = bounds.maxX - bounds.minX;
+    const depth = bounds.maxZ - bounds.minZ;
+    const border: InstanceTransform[] = [
       {
-        x: plaza.cx,
-        y: PLAZA_HEIGHT + 0.25,
-        z: plaza.cz,
-        scale: { x: 1.2, y: 0.5, z: 1.2 },
+        x: slab[0].x,
+        y: -0.63,
+        z: slab[0].z,
+        scale: { x: width - 0.06, y: 0.74, z: depth - 0.06 },
       },
+      { x: plaza.cx, y: 0.49, z: plaza.cz, scale: { x: 1.68, y: 0.82, z: 1.68 } },
     ];
-    return { slab, streets, square, mark };
+    const marks: InstanceTransform[] = [
+      { x: plaza.cx, y: 0.94, z: plaza.cz, scale: { x: 1.3, y: 0.1, z: 1.3 } },
+    ];
+    const paint: InstanceTransform[] = [];
+    // A single batch of curb strips, broken lane lines and four pairs of zebra crossings.
+    for (const x of [bounds.minX + 0.12, bounds.maxX - 0.12]) {
+      paint.push({ x, y: 0.01, z: slab[0].z, scale: { x: 0.045, y: 0.012, z: depth - 0.24 } });
+    }
+    for (const z of [bounds.minZ + 0.12, bounds.maxZ - 0.12]) {
+      paint.push({ x: slab[0].x, y: 0.01, z, scale: { x: width - 0.24, y: 0.012, z: 0.045 } });
+    }
+    for (const line of layout.streets) {
+      // Leave the outer pavement and the crossing approaches clear.
+      if (Math.abs(line.at) >= Math.abs(line.to)) continue;
+      const mark = (offset: number, along: number, w: number, length: number) =>
+        paint.push(
+          line.axis === "x"
+            ? {
+                x: line.at + offset,
+                y: STREET_HEIGHT + 0.008,
+                z: along,
+                scale: { x: w, y: 0.012, z: length },
+              }
+            : {
+                x: along,
+                y: STREET_HEIGHT + 0.008,
+                z: line.at + offset,
+                scale: { x: length, y: 0.012, z: w },
+              },
+        );
+      for (let along = line.from + 1.25; along < line.to; along += 1.5) {
+        if (Math.abs(Math.abs(along) - Math.abs(line.at)) > 2.3) mark(0, along, 0.045, 0.52);
+      }
+      for (const side of [-1, 1]) {
+        const along = side * (Math.abs(line.at) - 1.56);
+        for (let i = -2; i <= 2; i++) mark(i * 0.28, along, 0.13, 0.52);
+      }
+    }
+    return { slab, streets, square, marks, paint, border };
   }, [layout]);
   return (
     <group name="ground" matrixAutoUpdate={false}>
       <Instances geometry={unit} material={materials.lambert.ground} items={items.slab} />
       <Instances geometry={unit} material={materials.lambert.street} items={items.streets} />
       <Instances geometry={unit} material={materials.lambert.plaza} items={items.square} />
-      <Instances geometry={unit} material={materials.lambert.plazaMark} items={items.mark} />
+      <Instances geometry={unit} material={materials.lambert.plazaMark} items={items.marks} />
+      <Instances geometry={unit} material={materials.lambert.dark} items={items.border} />
+      <Instances geometry={unit} material={materials.lambert.accent} items={items.paint} />
     </group>
   );
 }
