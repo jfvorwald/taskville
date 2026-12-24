@@ -1,6 +1,13 @@
 import { Canvas, flushSync, type RootState } from "@react-three/fiber";
 import type { ReactNode } from "react";
-import { Color, DirectionalLight, OrthographicCamera, Vector3, WebGLRenderTarget } from "three";
+import {
+  Color,
+  DirectionalLight,
+  Light,
+  OrthographicCamera,
+  Vector3,
+  WebGLRenderTarget,
+} from "three";
 import { expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -23,6 +30,7 @@ import { createCameraRig } from "../interaction/cameraRig.ts";
 import { createBuildingFader } from "../interaction/fade.ts";
 import { createLightingController } from "../lighting/controller.ts";
 import { DayNightLighting } from "../lighting/DayNightLighting.tsx";
+import { DAY_EMISSIVE } from "../lighting/emissive.ts";
 import { DEFAULT_ACTIVITY_AREAS } from "../movement/areas.ts";
 import { buildModels } from "../movement/models.ts";
 import { createNavigator, type NavAgent, type NavIntent } from "../movement/navigator.ts";
@@ -280,6 +288,61 @@ const cardSpace = [24, WIDTH - 24 - 328].flatMap((x) =>
   Array.from({ length: 8 }, (_, row) => new DOMRect(x, 78 + 94 * row, 328, 86)),
 );
 
+function facadeProbe({ x, y, z }: BuildingPart["position"], halfPatch: number) {
+  const camera = new OrthographicCamera(-halfPatch, halfPatch, halfPatch, -halfPatch, 0.1, 2);
+  camera.position.set(x, y, z + 1);
+  camera.lookAt(x, y, z);
+  return camera;
+}
+
+function renderedBrightness(
+  { gl, scene }: RootState,
+  camera: OrthographicCamera,
+  target: WebGLRenderTarget,
+) {
+  const pixels = new Uint8Array(target.width * target.height * 4);
+  const previousTarget = gl.getRenderTarget();
+  try {
+    gl.setRenderTarget(target);
+    gl.render(scene, camera);
+    gl.readRenderTargetPixels(target, 0, 0, target.width, target.height, pixels);
+  } finally {
+    gl.setRenderTarget(previousTarget);
+  }
+  const rgb = pixels.reduce((sum, value, index) => sum + (index % 4 === 3 ? 0 : value), 0);
+  return rgb / (target.width * target.height * 3);
+}
+
+function checkDaylightDoorSpill(state: RootState, layout: CityLayout) {
+  const workshop = layout.areas.find(({ id }) => id === "workshop");
+  const door = workshop && buildingParts(workshop).find(({ role }) => role === "door");
+  if (!door) throw new Error("Missing Workshop door face");
+  // Sample the face one quarter of its width from the center, away from the luminous strip.
+  const panel = facadeProbe(
+    { ...door.position, x: door.position.x + door.size.x / 4 },
+    door.size.x / 10,
+  );
+  const center = facadeProbe(door.position, door.size.x / 40);
+  const target = new WebGLRenderTarget(4, 4);
+  try {
+    flushSync(() => setSharedEmissiveLevel(0));
+    const dark = renderedBrightness(state, panel, target);
+    const darkCenter = renderedBrightness(state, center, target);
+    flushSync(() => setSharedEmissiveLevel(DAY_EMISSIVE));
+    const day = renderedBrightness(state, panel, target);
+    const centerGain = renderedBrightness(state, center, target) - darkCenter;
+    expect
+      .soft(
+        day,
+        `Workshop door face at daylight emissive ${DAY_EMISSIVE}: ${dark.toFixed(1)} → ${day.toFixed(1)} (door center +${centerGain.toFixed(1)})`,
+      )
+      .toBeGreaterThan(dark);
+  } finally {
+    flushSync(() => setSharedEmissiveLevel(DAY_EMISSIVE));
+    target.dispose();
+  }
+}
+
 it.each(["day", "night"] as const)(
   "reserves Busy placement at 1440 × 900 by %s",
   async (mode) => {
@@ -330,6 +393,18 @@ it.each(["day", "night"] as const)(
         );
         const state = sceneState?.();
         if (!state) throw new Error("Default city camera is missing");
+        const lights: Light[] = [];
+        state.scene.traverse((object) => {
+          if (object instanceof Light) lights.push(object);
+        });
+        expect
+          .soft(
+            lights.map(({ type }) => type).sort(),
+            `${mode} light budget (${lights.map(({ name }) => name).join(", ")})`,
+          )
+          .toEqual(["DirectionalLight", "HemisphereLight"]);
+        if (mode === "day") checkDaylightDoorSpill(state, layout);
+
         const { camera } = state;
         camera.updateMatrixWorld();
         const project: ProjectPoint = (x, y, z) => {
@@ -645,12 +720,8 @@ it("keeps the rendered doorway glow responsive while the facade fades and after 
   const area = layout.areas.find(({ id }) => id === "workshop");
   const accent = area && buildingParts(area).find(({ role, glow }) => role === "trim" && glow > 0);
   if (!area || !accent) throw new Error("Missing Workshop doorway accent");
-  const { x, y, z } = accent.position;
   // Sample a patch inside the actual luminous trim from close range with nearby lights out of view.
-  const halfPatch = Math.min(accent.size.x, accent.size.y) / 4;
-  const probe = new OrthographicCamera(-halfPatch, halfPatch, halfPatch, -halfPatch, 0.1, 2);
-  probe.position.set(x, y, z + 1);
-  probe.lookAt(x, y, z);
+  const probe = facadeProbe(accent.position, Math.min(accent.size.x, accent.size.y) / 4);
   let sceneState: (() => RootState) | undefined;
   const view = await render(
     <div style={{ width: 320, height: 240 }}>
@@ -676,22 +747,9 @@ it("keeps the rendered doorway glow responsive while the facade fades and after 
     const buildings = state?.scene.getObjectByName("buildings");
     if (!state || !buildings) throw new Error("Missing rendered city buildings");
     fader.bind(buildings);
-    const { gl, scene } = state;
-    const pixels = new Uint8Array(target.width * target.height * 4);
     const brightnessAt = (level: number) => {
       flushSync(() => setSharedEmissiveLevel(level));
-      const previousTarget = gl.getRenderTarget();
-      try {
-        gl.setRenderTarget(target);
-        gl.render(scene, probe);
-        gl.readRenderTargetPixels(target, 0, 0, target.width, target.height, pixels);
-      } finally {
-        gl.setRenderTarget(previousTarget);
-      }
-      return (
-        pixels.reduce((sum, value, index) => sum + (index % 4 === 3 ? 0 : value), 0) /
-        (target.width * target.height * 3)
-      );
+      return renderedBrightness(state, probe, target);
     };
     const glowResponse = () => {
       const dark = brightnessAt(0);
