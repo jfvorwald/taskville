@@ -217,6 +217,70 @@ describe("a delayed Claude permission notice", () => {
   });
 
   it.each([
+    { order: ["known", "held"] },
+    { order: ["held", "known"] },
+    { order: ["known", "unknown", "held"] },
+    { order: ["unknown", "known", "held"] },
+  ] as const)("keeps a conflicting bridge prompt out of a folded request ($order)", ({ order }) => {
+    const emit = eventStream();
+    const requests = {
+      known: { id: "bridge:request:unheld-a", sourceId: UNHELD, prompt: PROMPT },
+      unknown: { id: "bridge:request:unheld-unknown", sourceId: UNHELD, prompt: "" },
+      held: { id: HOLD, sourceId: BRIDGE, prompt: "" },
+    };
+    const folded = run(
+      order.map((key, index) => bridge(emit, { ...requests[key], ms: index * 1000 })),
+    );
+    const aliasIds = order
+      .filter((key) => key !== "held")
+      .map((key) => requests[key].id)
+      .sort();
+    expect(openIds(folded)).toEqual([HOLD]);
+    expect(folded.requests[HOLD]?.answerable).toBe(true);
+    expect(folded.requests[HOLD]?.mergedRequestIds.toSorted()).toEqual(aliasIds);
+
+    const unheldB = "bridge:request:unheld-b";
+    const conflicting = bridge(emit, {
+      id: unheldB,
+      sourceId: UNHELD,
+      prompt: "prompt-two",
+      ms: 6200,
+    });
+    const beforeAllow = reduce(folded, conflicting);
+    const afterAlias = reduce(beforeAllow, terminalAllow(emit, requests.known.id));
+    expect(afterAlias.requests).toEqual(beforeAllow.requests);
+    const afterAllow = reduce(afterAlias, allow(emit));
+
+    expect({ before: openIds(beforeAllow), after: openIds(afterAllow) }).toEqual({
+      before: [HOLD, unheldB],
+      after: [unheldB],
+    });
+    expect(beforeAllow.requests[unheldB]).toMatchObject({
+      answerable: false,
+      mergedRequestIds: [],
+    });
+    expect(afterAllow.requests[unheldB]).toEqual(beforeAllow.requests[unheldB]);
+    expect(afterAllow.requests[HOLD]?.state).toBe("answered_here");
+    expect(afterAllow.requests[HOLD]?.mergedRequestIds.toSorted()).toEqual(aliasIds);
+  });
+
+  it("keeps a notice delivered after Allow independent when only a bridge alias has its prompt", () => {
+    const emit = eventStream();
+    const unheld = bridge(emit, { id: "bridge:request:unheld-a", sourceId: UNHELD });
+    const held = bridge(emit, { prompt: "", ms: 1000 });
+    const accepted = allow(emit);
+    const delayed = notice(emit);
+    const state = run([unheld, held, accepted, delayed]);
+
+    expect(openIds(state)).toEqual([delayed.payload.requestId]);
+    expect(state.requests[HOLD]).toMatchObject({
+      state: "answered_here",
+      mergedRequestIds: [unheld.payload.requestId],
+    });
+    expect(state.requests[delayed.payload.requestId]?.answerable).toBe(false);
+  });
+
+  it.each([
     { name: "unheld first, prompt only on its notice", firstSource: UNHELD, firstPrompt: "" },
     { name: "held first, prompt only on its notice", firstSource: BRIDGE, firstPrompt: "" },
     {
