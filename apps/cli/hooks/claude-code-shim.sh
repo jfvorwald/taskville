@@ -214,6 +214,37 @@ private_dir() {
   [ -z "$_loose" ]
 }
 
+# Set `runtime` to the real path of a Node executable that no other account can
+# replace. The file and every directory above it must belong to root or this user
+# and refuse writes from anyone else, with no exception for a shared sticky
+# directory such as /tmp. If the check cannot run the answer is no.
+trusted_runtime() {
+  runtime=
+  _file=$1
+  _hops=0
+  while :; do
+    case $_file in /*) ;; *) return 1 ;; esac
+    _dir=$(cd -P -- "${_file%/*}/" 2>/dev/null && pwd -P) || return 1
+    _file=${_dir%/}/${_file##*/}
+    [ -h "$_file" ] || break
+    _hops=$((_hops + 1))
+    [ "$_hops" -le 10 ] || return 1
+    _link=$(/usr/bin/readlink "$_file") || return 1
+    case $_link in /*) _file=$_link ;; *) _file=${_dir%/}/$_link ;; esac
+  done
+  [ -f "$_file" ] && [ -x "$_file" ] || return 1
+  _uid=$(/usr/bin/id -u) && [ -n "$_uid" ] || return 1
+  _path=$_file
+  set -- "$_file"
+  while [ -n "${_path%/*}" ]; do
+    _path=${_path%/*}
+    set -- "$@" "$_path"
+  done
+  _loose=$(/usr/bin/find / "$@" -prune \( ! -user 0 ! -user "$_uid" -o \
+    -perm -0020 -o -perm -0002 \) -print 2>/dev/null) || return 1
+  [ -z "$_loose" ] && runtime=$_file
+}
+
 # Legacy commands from a second scope use the same installed runtime and filter.
 # An uninstalled shim can forward known ordinary events with a fixed system Node.
 legacy_payload() {
@@ -222,10 +253,10 @@ legacy_payload() {
     return
   fi
   for node in /usr/bin/node /usr/local/bin/node /opt/homebrew/bin/node; do
-    [ -x "$node" ] && break
+    trusted_runtime "$node" && break
   done
-  [ -x "$node" ] || return 1
-  /usr/bin/env -i "$node" -e '
+  [ -n "$runtime" ] || return 1
+  /usr/bin/env -i "$runtime" -e '
     const { read } = require("node:fs");
     const cap = Number(process.argv[1]);
     const input = Buffer.allocUnsafe(cap + 1);
@@ -296,28 +327,6 @@ legacy_payload() {
     }
     read(0, input, size, input.length, null, next);
   ' "$CAP"
-}
-
-# Print the real path of a Node executable that no other account can replace, now or
-# while the hook runs. The file and every directory above it must belong to root or this
-# user and refuse writes from anyone else. A shared sticky directory (/tmp) passes only
-# while what this user put there still exists. If the check cannot run the answer is no.
-trusted_runtime() {
-  runtime=$(cd -P -- "${1%/*}/" 2>/dev/null && pwd -P) || return 1
-  runtime=${runtime%/}/${1##*/}
-  [ -x "$runtime" ] && [ -f "$runtime" ] && [ ! -h "$runtime" ] || return 1
-  _uid=$(/usr/bin/id -u) && [ -n "$_uid" ] || return 1
-  _path=$runtime
-  set -- "$runtime"
-  while [ -n "${_path%/*}" ]; do
-    _path=${_path%/*}
-    set -- "$@" "$_path"
-  done
-  _loose=$(/usr/bin/find / "$@" -prune \( \
-    ! -user 0 ! -user "$_uid" -o \
-    \( -perm -0020 -o -perm -0002 \) ! \( -type d -perm -1000 \) \
-    \) -print 2>/dev/null) || return 1
-  [ -z "$_loose" ]
 }
 
 context_payload() {

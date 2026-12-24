@@ -38,7 +38,7 @@ const CREDENTIAL_USE: readonly RegExp[] = [
   /(?<![A-Za-z$])(?:(?:pw|pwd|pass)=|(?:pw|pwd):)/iu,
   // Programs, commands and files that take a password with no flag that names one.
   /sqlplus|chpasswd|mkpasswd|openssl +passwd|xfreerdp|securestring|\bnet +use\b|\bsudo +-[A-Za-z]{0,8}S\b|\bsecrets? +(?:set|put)\b/iu,
-  // A basic header without its name.
+  // A basic header without its name. `hasBasicPair` finds the ones made of letters alone.
   /(?<![A-Za-z])basic\s+(?=[A-Za-z0-9+/]{0,512}?[0-9+=])[A-Za-z0-9+/=]{8}/iu,
   // A URL whose authority has something other than a port after a colon.
   /:\/\/[^\s/@:[]*:(?![0-9]{1,5}(?![^\s/?#)\]>.,;"'`]))/u,
@@ -60,7 +60,7 @@ const CREDENTIAL_WORD =
 // feature, as in `password reset`. Listing what is harmless fails closed. Listing every way to
 // give a password away does not.
 const FEATURE =
-  /\s+(?:reset|counter|count|counts|copy|page|screen|dialog|form|flow|support|handling|refresh|rotation|expiry|expiration|validation|policy|rules|strength|manager|managers|usage|budget|limit|limits|docs|bug|endpoint|storage|hashing|parser)(?![A-Za-z0-9_=-])/iuy;
+  /\s+(?:reset|counter|count|counts|copy|page|screen|dialog|form|flow|support|handling|refresh|rotation|expiry|expiration|validation|policy|rules|strength|manager|managers|usage|budget|limit|limits|docs|bug|endpoint|storage|hashing|parser)(?=[,.;:!?)]*(?:\s|$))/iuy;
 
 // A `value:` field or a continued command can be explained by a later line.
 const VALUE_FIELD = /(?<![A-Za-z])value["'`]?\s*[:=]/iu;
@@ -85,6 +85,20 @@ function mentionsCredential(line: string): boolean {
   return false;
 }
 
+/** A basic header value decodes to `user:password`. `basic authentication` does not. */
+function hasBasicPair(line: string): boolean {
+  for (const [, value = ""] of line.matchAll(/(?<![A-Za-z])basic\s+([A-Za-z0-9+/]{4,})/giu)) {
+    try {
+      // Two characters hold a byte, so a value cut short still shows its separator.
+      if (atob(value.slice(0, value.length - (value.length % 4 === 1 ? 1 : 0))).includes(":"))
+        return true;
+    } catch {
+      // Not base64.
+    }
+  }
+  return false;
+}
+
 /** A word such as `user:password@host`, with or without a URL scheme. */
 function hasUserInfo(line: string): boolean {
   return line.split(/\s+/u).some((word) => {
@@ -105,6 +119,7 @@ function mayPassCredential(first: string): boolean {
       CREDENTIAL_USE.some((pattern) => pattern.test(line)) ||
       (CREDENTIAL_PROGRAM.test(line) && ANY_FLAG.test(line)) ||
       hasUserInfo(line) ||
+      hasBasicPair(line) ||
       mentionsCredential(line),
   );
 }
