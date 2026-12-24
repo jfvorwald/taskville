@@ -163,7 +163,11 @@ describe("procedural building parts", () => {
             band.min[outward] <= cap.max[outward] &&
             band.min[along] < middle &&
             band.max[along] > middle &&
-            band.max[along] - band.min[along] > band.max.y - band.min.y,
+            band.max[along] - band.min[along] > band.max.y - band.min.y &&
+            // Some of the band must face out from the cap or clear it vertically.
+            (band.min.y < cap.min.y - 1e-6 ||
+              band.max.y > cap.max.y + 1e-6 ||
+              band.max[outward] > cap.max[outward] + 1e-6),
         );
         expect.soft(hasBand, `Security cap ${index + 1} ${face} glow band`).toBe(true);
       }

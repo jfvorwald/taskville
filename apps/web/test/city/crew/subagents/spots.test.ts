@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { subagentScale } from "../../../../src/city/crew/subagents/generation.ts";
+import { crewGeometries } from "../../../../src/city/crew/subagents/resources.ts";
 import {
   doorRadius,
   markerSpot,
@@ -64,6 +65,47 @@ describe("workSpot (the arc)", () => {
         expect.soft(gap(place, other), `helpers ${i} and ${j}`).toBeGreaterThan(0.5);
       }
     }
+  });
+
+  it.each([
+    ["default crew", 0, 3],
+    ["remaining helpers in the first expanded row", 3, 7],
+    ["second and third expanded rows", 7, 21],
+  ] as const)("keeps the %s on the ground and clear of plaza stops", (_label, first, end) => {
+    const { bounds, slots, graph } = buildCityLayout();
+    const plaza = graph.nodes.filter(({ kind }) => kind === "plaza");
+    const { body } = crewGeometries();
+    body.computeBoundingBox();
+    const bodyBounds = body.boundingBox;
+    if (!bodyBounds) throw new Error("Missing helper body bounds");
+    const halfWidth = ((bodyBounds.max.x - bodyBounds.min.x) * subagentScale(1)) / 2;
+    const outside: string[] = [];
+    const nearPlaza: string[] = [];
+    for (let index = first; index < end; index++) {
+      const { angle, radius } = workSpot(index, reachOf(0));
+      const offset = at(angle, radius);
+      for (const parent of slots) {
+        const helper = { x: parent.x + offset.x, z: parent.z + offset.z };
+        const label = `${parent.id} helper ${index}`;
+        const edge = Math.min(
+          helper.x - bounds.minX,
+          bounds.maxX - helper.x,
+          helper.z - bounds.minZ,
+          bounds.maxZ - helper.z,
+        );
+        if (edge < halfWidth) {
+          outside.push(
+            `${label} (${helper.x.toFixed(3)}, ${helper.z.toFixed(3)}): ${edge.toFixed(3)} m to edge`,
+          );
+        }
+        for (const stop of plaza) {
+          const distance = gap(helper, stop);
+          if (distance < 0.7) nearPlaza.push(`${label} / ${stop.id}: ${distance.toFixed(3)} m`);
+        }
+      }
+    }
+    expect.soft(outside, `ground edge clearance of at least ${halfWidth.toFixed(3)} m`).toEqual([]);
+    expect.soft(nearPlaza, "plaza stop clearance of at least 0.7 m").toEqual([]);
   });
 
   it("keeps the first three helpers clear of the other occupied Workshop slots", () => {
