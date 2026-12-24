@@ -984,6 +984,47 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
     expect(expectRouting(legacy.bodies, "UserPromptSubmit")).not.toHaveProperty("promptLine");
   });
 
+  it.each([
+    [
+      "its directory opens to other accounts",
+      (runtime: string) => chmodSync(dirname(runtime), 0o777),
+    ],
+    ["other accounts can write it", (runtime: string) => chmodSync(runtime, 0o707)],
+    [
+      "a symlink replaces it",
+      (runtime: string) => {
+        const moved = `${runtime}-moved`;
+        renameSync(runtime, moved);
+        symlinkSync(moved, runtime);
+      },
+    ],
+    [
+      "another account owns it",
+      () => {
+        // Stands in for a second account: the hook takes this one for somebody else.
+        const shim = expectedTelemetryPath("UserPromptSubmit", legacyShim());
+        const text = read(shim);
+        expect(text).toContain("$(/usr/bin/id -u)");
+        writeFileSync(shim, text.replace("$(/usr/bin/id -u)", "4242"));
+      },
+    ],
+  ] as const)("skips context without running Node once %s", async (_name, change) => {
+    const bin = join(box.root, "runtime");
+    mkdirSync(bin, { mode: 0o700 });
+    const runtime = copyTestRuntime(bin);
+    const command = commandWithRuntime(runtime);
+    const before = await emit("UserPromptSubmit", prompt("Disposable runtime works"), { command });
+    expect(expectRouting(before.bodies, "UserPromptSubmit").promptLine).toBe(
+      "Disposable runtime works",
+    );
+    change(runtime);
+
+    const refused = await emit("UserPromptSubmit", prompt("Disposable runtime works"), { command });
+    expect(refused.bodies).toEqual([]);
+    expect(refused.records).toEqual([]);
+    expect(refused.visible.join("\n")).toContain("context hook skipped");
+  });
+
   it("skips context when the real installer-selected runtime disappears", async () => {
     const runtime = copyTestRuntime(box.root);
     const command = commandWithRuntime(runtime);

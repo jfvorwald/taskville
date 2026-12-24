@@ -178,6 +178,12 @@ describe("localLine", () => {
     ["a plain word after its name", "log in with password plumword"],
     ["a plain word after a described name", "use the staging password plumword to log in"],
     ["a camel-case setting", "set apiKey plumword"],
+    ["a password after a colon", "The password is: plumword"],
+    ["a password named after its value", "plumword is the password"],
+    ["a password between other words", "the password for staging: plumword"],
+    ["a bearer value that starts like a word", "Bearer auth-plumword"],
+    ["an API key in words", "the api key plumword goes in the header"],
+    ["several passwords", "the passwords are plumword and orchidword"],
     ["a markup field", "<password>plumword</password>"],
     ["a name on a later line", "value: plumword\nname: DB_PASSWORD"],
     ["a pipe into a later login", "echo plumword |\n docker login --password-stdin r.test"],
@@ -199,11 +205,31 @@ describe("localLine", () => {
     expect(localLine(input)).toBeUndefined();
   });
 
+  it.each([
+    "Change the password. Then run the tests",
+    "Rename getUserToken to readToken",
+    "password: reset flow is broken on mobile",
+  ])("prefers to omit the harmless mention %j over guessing", (prompt) => {
+    expect(localLine(prompt)).toBeUndefined();
+  });
+
   it("shows a fixed-format token in place only when nothing else can pass a credential", () => {
     expect(localLine(`Check ${credential} now`)).toBe(`Check ${maskMarker("anthropic-key")} now`);
     expect(localLine(`Check ${credential} with mysql -pplumword`)).toBeUndefined();
     const split = `${credential.slice(0, 2)}""${credential.slice(2)}`;
     expect(localLine(`Check ${credential} and ${split}`)).toBeUndefined();
+  });
+
+  it.each([
+    ["double quotes", '""'],
+    ["single quotes", "''"],
+    ["a backslash", "\\"],
+    ["quotes around the rest", '"'],
+  ])("omits a token that continues past %s", (_name, join) => {
+    for (let cut = 1; cut < credential.length; cut++) {
+      const line = `Check ${credential.slice(0, cut)}${join}${credential.slice(cut)} now`;
+      expect.soft(localLine(line), `cut ${cut}`).toBeUndefined();
+    }
   });
 
   it.each([
@@ -215,7 +241,6 @@ describe("localLine", () => {
     "Write a basic test for the parser",
     "Why does `pnpm build` fail with --force?",
     "The user can't log in after we rotate keys",
-    "Rename getUserToken to readToken",
     "Use curl to check the health route",
     "Check http://localhost:3000/health again",
     "Open a PR for git@github.com:org/repo.git",
@@ -230,7 +255,6 @@ describe("localLine", () => {
     "key: value parsing is wrong in config.ts",
     "ssh -v -p 2222 host",
     "Check `http://localhost:3000` again",
-    "Change the password. Then run the tests",
     "Set up token refresh",
   ])("keeps the ordinary prompt %j", (prompt) => {
     expect(localLine(`${prompt}\nprivate synthetic tail`)).toBe(prompt);
