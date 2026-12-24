@@ -470,9 +470,11 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
     expect(command.startsWith(`${legacy} --context `)).toBe(true);
     const selectedProbe = join(box.root, "selected-node-was-run");
     const quote = (arg: string) => `'${arg.replaceAll("'", "'\\''")}'`;
+    rmSync(runtime);
     writeFileSync(
       runtime,
       `#!/bin/sh\n: > ${quote(selectedProbe)}\nexec ${quote(process.execPath)} "$@"\n`,
+      { flag: "wx", mode: 0o700 },
     );
 
     const control = await emit("UserPromptSubmit", prompt("Selected runtime control"), { command });
