@@ -68,9 +68,35 @@ function solid(shape: PartShape, door: boolean): BufferGeometry {
   }
 }
 
+/** Fit a primitive to the size of its part, centered on the origin. */
+function fitted(geometry: BufferGeometry, dimensions: BuildingPart["size"]): BufferGeometry {
+  geometry.center();
+  const size = geometry.boundingBox?.getSize(new Vector3()) ?? new Vector3(1, 1, 1);
+  return geometry.scale(dimensions.x / size.x, dimensions.y / size.y, dimensions.z / size.z);
+}
+
+/** The distinct corners of a part as drawn. Domes and sloped roofs don't fill their box. */
+export function partCorners({ position, size, shape }: BuildingPart): Vector3[] {
+  const box = shape === "door-frame" || shape === "door-plinth";
+  const geometry = fitted(solid(box ? "box" : shape, false), size);
+  const vertices = geometry.getAttribute("position");
+  const corners = new Map<string, Vector3>();
+  for (let i = 0; i < vertices.count; i++) {
+    const corner = new Vector3().fromBufferAttribute(vertices, i).add(position);
+    corners.set(
+      corner
+        .toArray()
+        .map((n) => n.toFixed(4))
+        .join(),
+      corner,
+    );
+  }
+  geometry.dispose();
+  return [...corners.values()];
+}
+
 /** Bake procedural solids and palette colors into one draw call per landmark. */
 function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): BufferGeometry {
-  const size = new Vector3();
   const { roof, accent, glass, door } = materials.lambert;
   const glazing = roof.color.clone().lerp(glass.color, 0.34);
   const doorGlass = door.color.clone().lerp(glass.color, 0.2);
@@ -87,9 +113,7 @@ function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): B
       : solid(shape, role === "door");
     const geometry = primitive.index ? primitive.toNonIndexed() : primitive;
     if (geometry !== primitive) primitive.dispose();
-    geometry.center();
-    geometry.boundingBox?.getSize(size);
-    geometry.scale(dimensions.x / size.x, dimensions.y / size.y, dimensions.z / size.z);
+    fitted(geometry, dimensions);
 
     const base = materials.lambert[tone].color;
     const positions = geometry.getAttribute("position");

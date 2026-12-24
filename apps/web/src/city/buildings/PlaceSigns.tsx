@@ -1,7 +1,8 @@
 import { useFrame, useThree } from "@react-three/fiber";
 import { useLayoutEffect, useMemo, useRef } from "react";
-import { Matrix4, OrthographicCamera } from "three";
+import { Matrix4, OrthographicCamera, type Vector3 } from "three";
 import { CITY_CAMERA, type CityLayout, fitZoom } from "../layout/index.ts";
+import { partCorners } from "./Buildings.tsx";
 import styles from "./PlaceSigns.module.css";
 import { buildingParts } from "./parts.ts";
 
@@ -14,6 +15,24 @@ interface ScreenBox {
 
 function overlaps(a: ScreenBox, b: ScreenBox): boolean {
   return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
+
+/** Whether a drawn part reaches the viewport. Its box can still touch an edge after it has left. */
+function inView(corners: readonly Vector3[], m: Matrix4["elements"]): boolean {
+  let left = false;
+  let right = false;
+  let low = false;
+  let top = false;
+  for (const { x, y, z } of corners) {
+    const screenX = m[0] * x + m[4] * y + m[8] * z + m[12];
+    const screenY = m[1] * x + m[5] * y + m[9] * z + m[13];
+    left ||= screenX < 1;
+    right ||= screenX > -1;
+    low ||= screenY < 1;
+    top ||= screenY > -1;
+    if (left && right && low && top) return true;
+  }
+  return false;
 }
 
 const SIGN_GAP = 4;
@@ -36,11 +55,14 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
         .map((area) => ({
           area,
           movable: area.id === "dispatch" || area.id === "security",
-          parts: buildingParts(area).map(({ role, position, size }) => ({
-            position,
-            size,
+          parts: buildingParts(area).map((part) => ({
+            position: part.position,
+            size: part.size,
+            corners: partCorners(part),
             anchorsSign:
-              role === "roof" || role === "feature" || (area.id === "security" && role === "body"),
+              part.role === "roof" ||
+              part.role === "feature" ||
+              (area.id === "security" && part.role === "body"),
           })),
         }))
         // Place roof signs first so the two side signs can fall back without displacing them.
@@ -137,7 +159,7 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
       let right = -Infinity;
       let left = Infinity;
       let visible = false;
-      for (const { position, size, anchorsSign } of parts) {
+      for (const { position, size, corners, anchorsSign } of parts) {
         const centerX = m[0] * position.x + m[4] * position.y + m[8] * position.z + m[12];
         const centerY = m[1] * position.x + m[5] * position.y + m[9] * position.z + m[13];
         const reachX =
@@ -149,7 +171,8 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
         const partLow = centerY - reachY;
         const partTop = centerY + reachY;
         // A wall or trim can still be in view after the roof passes the viewport edge.
-        visible ||= partLeft < 1 && partRight > -1 && partLow < 1 && partTop > -1;
+        visible ||=
+          partLeft < 1 && partRight > -1 && partLow < 1 && partTop > -1 && inView(corners, m);
         if (anchorsSign) {
           top = Math.max(top, partTop);
           low = Math.min(low, partLow);
