@@ -1,5 +1,6 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import {
+  chmodSync,
   constants,
   copyFileSync,
   existsSync,
@@ -102,8 +103,8 @@ function filesUnder(dir: string): string[] {
     .map((file) => read(join(file.parentPath, file.name)));
 }
 
-function copyTestRuntime(box: Sandbox): string {
-  const runtime = join(box.root, "selected-node");
+function copyTestRuntime(dir: string): string {
+  const runtime = join(dir, "selected-node");
   copyFileSync(process.execPath, runtime, constants.COPYFILE_FICLONE);
   if (process.platform === "darwin") {
     // Homebrew Node can load libnode from an rpath relative to the executable.
@@ -624,6 +625,15 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
         return expectRouting(offline ? observed.records : observed.bodies, event);
       }
 
+      it("protects a first-line value named after U+0085", async () => {
+        const pair = `{"value":"${pairedValue}","name":\u0085"DB_PASSWORD"}`;
+        for (const input of [prompt(pair), title(pair)]) {
+          const observed = await emit(input.hook_event_name, input);
+          delivered(observed, input.hook_event_name);
+          expectNoPrivateBytes(observed.visible, [pairedValue, "DB_PASSWORD"]);
+        }
+      });
+
       it("protects excerpts with a zero-width character in a sensitive assignment", async () => {
         for (const [event, makeInput, secret] of [
           ["UserPromptSubmit", prompt, "synthetic-prompt-value"],
@@ -879,9 +889,9 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
     expectNoPrivateBytes(stalled.visible);
   });
 
-  function commandWithRuntime(runtime: string) {
+  function installWithRuntime(runtime: string) {
     const entry = join(import.meta.dirname, "../../src/main.ts");
-    execFileSync(
+    return spawnSync(
       runtime,
       [
         entry,
@@ -894,15 +904,50 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
         "--prompt-line",
         "--yes",
       ],
-      { cwd: box.project, env: { HOME: box.home, PATH: env.PATH } },
+      { cwd: box.project, env: { HOME: box.home, PATH: env.PATH }, encoding: "utf8" },
     );
+  }
+
+  function commandWithRuntime(runtime: string) {
+    const installed = installWithRuntime(runtime);
+    expect(installed.error).toBeUndefined();
+    expect(installed.status, installed.stderr).toBe(0);
     const command = installedCommand("UserPromptSubmit");
     expect(command).toContain(`'${runtime}'`);
     return command;
   }
 
+  it.each([
+    ["a group-writable executable", 0o770, 0o700],
+    ["an executable writable by other users", 0o707, 0o700],
+    ["a nonsticky writable ancestor", 0o700, 0o777],
+  ] as const)("refuses to install with %s", async (_reason, executableMode, ancestorMode) => {
+    const ancestor = join(box.root, "runtime");
+    const bin = join(ancestor, "bin");
+    mkdirSync(bin, { recursive: true, mode: 0o700 });
+    const runtime = copyTestRuntime(bin);
+    chmodSync(runtime, executableMode);
+    chmodSync(ancestor, ancestorMode);
+
+    const refused = installWithRuntime(runtime);
+    expect(refused.error).toBeUndefined();
+    expect(refused.signal).toBeNull();
+    expect.soft(refused.status).toBeGreaterThan(0);
+    expect.soft(existsSync(dirname(settings))).toBe(false);
+    expect.soft(existsSync(hookDir)).toBe(false);
+
+    chmodSync(runtime, 0o700);
+    chmodSync(ancestor, 0o700);
+    const command = commandWithRuntime(runtime);
+    const input = prompt("Disposable runtime control");
+    const registered = await emit("UserPromptSubmit", input, { command });
+    expect(expectRouting(registered.bodies, "UserPromptSubmit").promptLine).toBe(input.prompt);
+    const legacy = await emit("UserPromptSubmit", input, { command: commandFor(legacyShim()) });
+    expect(expectRouting(legacy.bodies, "UserPromptSubmit")).not.toHaveProperty("promptLine");
+  });
+
   it("skips context when the real installer-selected runtime disappears", async () => {
-    const runtime = copyTestRuntime(box);
+    const runtime = copyTestRuntime(box.root);
     const command = commandWithRuntime(runtime);
     const before = await emit("UserPromptSubmit", prompt("Disposable runtime works"), { command });
     expect(expectRouting(before.bodies, "UserPromptSubmit").promptLine).toBe(
@@ -922,7 +967,7 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
   });
 
   it("prefers the installer-selected runtime for a legacy command even with system Node", async () => {
-    const runtime = copyTestRuntime(box);
+    const runtime = copyTestRuntime(box.root);
     const command = commandWithRuntime(runtime);
     const shim = legacyShim();
     const legacy = commandFor(shim);
@@ -1197,6 +1242,20 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
         expect(payload).not.toHaveProperty("promptLine");
       },
     );
+
+    it("suppresses a leading literal task-notification without a closing tag", async () => {
+      const installed = await install("--prompt-line", "--yes");
+      expect(installed.code, installed.stderr).toBe(0);
+      const marker = "synthetic helper notification";
+      const input = prompt(` \t<task-notification>${marker}\n${later}`);
+      const filtered = await emit("UserPromptSubmit", input);
+      expect(filtered).toMatchObject({ stdout: "", stderr: "", bodies: [], records: [] });
+      expectNoPrivateBytes(filtered.visible, ["<task-notification>", marker, later]);
+
+      const legacy = await emit("UserPromptSubmit", input, { command: commandFor(legacyShim()) });
+      expect(expectRouting(legacy.bodies, "UserPromptSubmit")).not.toHaveProperty("promptLine");
+      expectNoPrivateBytes(legacy.visible, ["<task-notification>", marker, later]);
+    });
 
     it.each(["nested", "parallel"])(
       "suppresses filtered %s helper submissions",

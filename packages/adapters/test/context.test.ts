@@ -3,17 +3,13 @@ import { localLine } from "../src/redact/context.ts";
 import { maskMarker, redactText } from "../src/redact/index.ts";
 
 const credential = ["sk", "-ant-", "synthetic-context-test-1234".repeat(6)].join("");
+const physicalBreaks = ["\n", "\r", "\r\n", "\u000b", "\u000c", "\u0085", "\u2028", "\u2029"];
 
 describe("localLine", () => {
-  it.each(["\n", "\r", "\r\n", "\u2028", "\u2029", "\u000b", "\u000c"])(
-    "takes the first physical line across %j",
-    (breakChar) => {
-      expect
-        .soft(localLine(`File a report${breakChar}private synthetic tail`))
-        .toBe("File a report");
-      expect.soft(localLine(` \t${breakChar}private synthetic tail`)).toBeUndefined();
-    },
-  );
+  it.each(physicalBreaks)("takes the first physical line across %j", (breakChar) => {
+    expect.soft(localLine(`File a report${breakChar}private synthetic tail`)).toBe("File a report");
+    expect.soft(localLine(` \t${breakChar}private synthetic tail`)).toBeUndefined();
+  });
 
   it("omits text when no string was supplied", () => {
     for (const value of [undefined, null, 123, ["synthetic"], { title: "synthetic" }]) {
@@ -94,6 +90,12 @@ describe("localLine", () => {
     const line = localLine(multiline) ?? "";
     expect(line).not.toContain(secret);
     expect(line).not.toContain("DB_PASSWORD");
+  });
+
+  it.each(physicalBreaks)("protects a value when %j precedes its sensitive name", (breakChar) => {
+    const secret = "synthetic-quiet-thing";
+    const input = `{"value":"${secret}","name":${breakChar}"DB_PASSWORD"}`;
+    expect(localLine(input) ?? "").not.toContain(secret);
   });
 
   it("protects an earlier value when the sensitive name has an invisible character", () => {
