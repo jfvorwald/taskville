@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_CITY_PALETTE } from "../../../src/city/buildings/index.ts";
+import { buildingParts } from "../../../src/city/buildings/parts.ts";
 import { CITY_LAYOUT } from "../../../src/city/layout/index.ts";
 import {
   applyHistoryTint,
@@ -9,6 +10,7 @@ import {
   parseHex,
   REQUIRED_TOKENS,
   resolveTokens,
+  THEMES,
   type ThemeAccent,
   validateAccents,
   validateTheme,
@@ -80,6 +82,29 @@ describe("theme contract", () => {
     expect(validateAccents(CITY_LAYOUT, cyberpunkTheme.accents)).toEqual([]);
   });
 
+  it("leaves the Cyberpunk Dispatch beacon exposed beyond the opaque mast solids", () => {
+    const dispatch = CITY_LAYOUT.areas.find(({ id }) => id === "dispatch");
+    const beacon = cyberpunkTheme.accents.find(({ id }) => id === "dispatch-beacon");
+    if (!dispatch || !beacon) throw new Error("Missing Cyberpunk Dispatch beacon");
+    expect(beacon.glow).toBe(true);
+    expect(beacon.areas).toContain(dispatch.id);
+    const x = dispatch.footprint.cx + beacon.x;
+    const z = dispatch.footprint.cz + beacon.z;
+
+    const coveringSolids = buildingParts(dispatch).filter(({ position, size, shape }) => {
+      if (Math.abs(beacon.y - position.y) + beacon.sy / 2 > size.y / 2) return false;
+      const dx = (Math.abs(x - position.x) + beacon.sx / 2) / (size.x / 2);
+      const dz = (Math.abs(z - position.z) + beacon.sz / 2) / (size.z / 2);
+      if (shape === "box") return dx <= 1 && dz <= 1;
+      // The deepest corner must also fit the drum's radial cross-section, including a small
+      // inset for the faceted circumference. The landmark mesh is opaque even in glass tones.
+      return shape === "drum" && Math.hypot(dx, dz) < 0.95;
+    });
+    expect(
+      coveringSolids.map(({ tone, shape, position }) => ({ tone, shape, y: position.y })),
+    ).toEqual([]);
+  });
+
   it("rejects an accent that leaves the footprint or blocks a door", () => {
     const outside = validateAccents(CITY_LAYOUT, [
       {
@@ -143,13 +168,15 @@ describe("theme contract", () => {
         height: a.height,
       })),
     ).toEqual([
-      { id: "dispatch", cx: -10, cz: -10, halfX: 2.4, halfZ: 2.4, height: 5.6 },
-      { id: "workshop", cx: 10, cz: -10, halfX: 2.8, halfZ: 2.4, height: 3.2 },
-      { id: "test_lab", cx: 10, cz: 0, halfX: 2.4, halfZ: 2.4, height: 3.8 },
-      { id: "review", cx: 10, cz: 10, halfX: 2.6, halfZ: 2.6, height: 4.6 },
-      { id: "security", cx: -10, cz: 10, halfX: 2.4, halfZ: 2.8, height: 3.4 },
-      { id: "archives", cx: -10, cz: 0, halfX: 3.0, halfZ: 2.2, height: 2.6 },
+      { id: "dispatch", cx: -10, cz: -10, halfX: 2.1, halfZ: 2, height: 7.2 },
+      { id: "workshop", cx: 0, cz: -10, halfX: 3.2, halfZ: 2.3, height: 3.9 },
+      { id: "test_lab", cx: -10, cz: 10, halfX: 2.15, halfZ: 2.05, height: 2.05 },
+      { id: "review", cx: 10, cz: -10, halfX: 2.25, halfZ: 2.05, height: 3.7 },
+      { id: "security", cx: 10, cz: 10, halfX: 2.55, halfZ: 1.7, height: 2.65 },
+      { id: "archives", cx: -10, cz: 0, halfX: 2.8, halfZ: 2.15, height: 4 },
     ]);
+    for (const theme of THEMES)
+      expect(validateAccents(CITY_LAYOUT, theme.accents), theme.id).toEqual([]);
   });
 
   it("lists exactly the keys of the default city palette (CITY_PALETTE_KEYS cannot go stale)", () => {

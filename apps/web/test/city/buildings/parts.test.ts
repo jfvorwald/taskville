@@ -1,6 +1,27 @@
+import { Box3, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
-import { buildingParts, windowSites } from "../../../src/city/buildings/parts.ts";
-import { CITY_LAYOUT } from "../../../src/city/layout/index.ts";
+import {
+  type BuildingPart,
+  buildingParts,
+  windowSites,
+} from "../../../src/city/buildings/parts.ts";
+import { CITY_LAYOUT, type Footprint } from "../../../src/city/layout/index.ts";
+
+const ordinaryAreas = CITY_LAYOUT.areas.filter(({ id }) => id !== "security");
+
+function envelope({ position, size }: BuildingPart): Box3 {
+  return new Box3().setFromCenterAndSize(
+    new Vector3(position.x, position.y, position.z),
+    new Vector3(size.x, size.y, size.z),
+  );
+}
+
+function coversFootprint(box: Box3, { cx, cz, halfX, halfZ }: Footprint) {
+  expect(box.min.x).toBeCloseTo(cx - halfX, 6);
+  expect(box.max.x).toBeCloseTo(cx + halfX, 6);
+  expect(box.min.z).toBeCloseTo(cz - halfZ, 6);
+  expect(box.max.z).toBeCloseTo(cz + halfZ, 6);
+}
 
 describe("procedural building parts", () => {
   it("builds a body and a roof for every work area", () => {
@@ -11,17 +32,95 @@ describe("procedural building parts", () => {
     }
   });
 
-  it("body fills the footprint at the area height", () => {
-    for (const area of CITY_LAYOUT.areas) {
-      const body = buildingParts(area).find((p) => p.role === "body");
-      expect(body?.size.x, area.id).toBeCloseTo(area.footprint.halfX * 2, 6);
-      expect(body?.size.z, area.id).toBeCloseTo(area.footprint.halfZ * 2, 6);
-      expect((body?.position.y ?? 0) + (body?.size.y ?? 0) / 2, area.id).toBeCloseTo(
-        area.height,
-        6,
-      );
+  it.each(ordinaryAreas)("insets $name walls between its full plinth and roof", (area) => {
+    const parts = buildingParts(area);
+    const wall = parts.find(({ role }) => role === "body");
+    const roof = parts.find(({ role }) => role === "roof");
+    const plinth = parts.find(
+      (part) => part.role === "trim" && Math.abs(envelope(part).min.y) < 1e-6,
+    );
+    if (!wall || !roof || !plinth) throw new Error(`Missing wall, plinth or roof for ${area.name}`);
+    const base = envelope(plinth);
+    const body = envelope(wall);
+    const cap = envelope(roof);
+    coversFootprint(base, area.footprint);
+    coversFootprint(cap, area.footprint);
+    expect(body.min.x).toBeGreaterThan(base.min.x);
+    expect(body.max.x).toBeLessThan(base.max.x);
+    expect(body.min.z).toBeGreaterThan(base.min.z);
+    expect(body.max.z).toBeLessThan(base.max.z);
+    expect(body.min.y).toBeGreaterThanOrEqual(base.max.y);
+    expect(body.max.y).toBeCloseTo(area.height, 6);
+    expect(cap.min.y).toBeCloseTo(body.max.y, 6);
+    expect(cap.max.y).toBeGreaterThan(area.height);
+  });
+
+  it("builds Security as two pillars and caps on a full base, with a roof spanning the gateway", () => {
+    const area = CITY_LAYOUT.areas.find(({ id }) => id === "security");
+    if (!area) throw new Error("Missing Security");
+    const parts = buildingParts(area);
+    const base = parts.find(({ role }) => role === "body");
+    const roof = parts.find(({ role }) => role === "roof");
+    const gate = parts.find(({ role }) => role === "door");
+    if (!base || !roof || !gate) throw new Error("Missing Security base, gate or roof");
+    const foundation = envelope(base);
+    const canopy = envelope(roof);
+    const passage = envelope(gate);
+    coversFootprint(foundation, area.footprint);
+    expect(foundation.min.y).toBeCloseTo(0, 6);
+    expect(passage.min.y).toBeGreaterThan(foundation.max.y);
+    expect(canopy.min.y).toBeGreaterThan(passage.max.y);
+    expect(canopy.max.y).toBeLessThan(area.height);
+
+    const pillars = parts
+      .filter(({ role, tone }) => role === "trim" && tone === "wall")
+      .map(envelope)
+      .sort((a, b) => a.min.x - b.min.x);
+    const caps = parts
+      .filter(({ role, tone }) => role === "feature" && tone === "roof")
+      .map(envelope)
+      .sort((a, b) => a.min.x - b.min.x);
+    expect(pillars).toHaveLength(2);
+    expect(caps).toHaveLength(2);
+    expect(pillars[0].max.x).toBeLessThan(passage.min.x);
+    expect(pillars[1].min.x).toBeGreaterThan(passage.max.x);
+    for (const [index, pillar] of pillars.entries()) {
+      const cap = caps[index];
+      expect(pillar.min.y).toBeCloseTo(0, 6);
+      expect(pillar.max.y).toBeCloseTo(area.height, 6);
+      expect(canopy.intersectsBox(pillar)).toBe(true);
+      expect(cap.min.y).toBeCloseTo(pillar.max.y, 6);
+      expect(cap.min.x).toBeLessThan(pillar.min.x);
+      expect(cap.max.x).toBeGreaterThan(pillar.max.x);
+      expect(cap.min.z).toBeLessThan(pillar.min.z);
+      expect(cap.max.z).toBeGreaterThan(pillar.max.z);
     }
   });
+
+  it.each(ordinaryAreas)(
+    "keeps the $name door face in front of overlapping opaque trim",
+    (area) => {
+      const parts = buildingParts(area);
+      const door = parts.find(({ role }) => role === "door");
+      if (!door) throw new Error(`Missing ${area.name} door`);
+      const face = envelope(door);
+      const coversDoor = parts
+        .filter(({ role, tone }) => role === "trim" && tone !== "glass")
+        .map(envelope)
+        .filter(
+          (trim) =>
+            trim.min.x < face.max.x &&
+            trim.max.x > face.min.x &&
+            trim.min.y < face.max.y &&
+            trim.max.y > face.min.y &&
+            trim.max.z >= face.max.z - 1e-6,
+        );
+      expect(
+        coversDoor.map((trim) => trim.max.z),
+        `door front z=${face.max.z}`,
+      ).toEqual([]);
+    },
+  );
 
   it("keeps every part within the footprint horizontally and above the ground", () => {
     for (const area of CITY_LAYOUT.areas) {

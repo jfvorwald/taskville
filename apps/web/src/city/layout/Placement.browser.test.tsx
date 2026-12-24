@@ -17,6 +17,8 @@ import {
 } from "../crew/subagents/lifecycle.ts";
 import { doorRadius, reachOf, workSpot } from "../crew/subagents/spots.ts";
 import { createCrewTracker } from "../crew/subagents/tracker.ts";
+import { CameraDriver } from "../interaction/CameraDriver.tsx";
+import { createCameraRig } from "../interaction/cameraRig.ts";
 import { createLightingController } from "../lighting/controller.ts";
 import { DayNightLighting } from "../lighting/DayNightLighting.tsx";
 import { DEFAULT_ACTIVITY_AREAS } from "../movement/areas.ts";
@@ -470,3 +472,71 @@ it.each(["day", "night"] as const)(
   },
   20_000,
 );
+
+it("keeps visible place signs inside the viewport when the city pans", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  const layout = buildCityLayout();
+  const rig = createCameraRig();
+  let sceneState: (() => RootState) | undefined;
+  await page.viewport(WIDTH, HEIGHT);
+  try {
+    const view = await render(
+      <div style={{ position: "fixed", inset: 0 }}>
+        <Canvas
+          dpr={1}
+          onCreated={({ get }) => {
+            sceneState = get;
+          }}
+        >
+          <CityScene layout={layout} />
+          <CameraDriver rig={rig} />
+        </Canvas>
+      </div>,
+    );
+    try {
+      const signs = await Promise.all(
+        layout.areas.map(async ({ name }) => {
+          const locator = page.getByText(name, { exact: true });
+          await expect.element(locator).toBeVisible();
+          const sign = locator.element();
+          if (!(sign instanceof HTMLElement)) throw new Error(`Missing HTML sign for ${name}`);
+          return sign;
+        }),
+      );
+      const state = sceneState?.();
+      const camera = state?.camera;
+      const review = signs.find((sign) => sign.textContent === "Review");
+      if (!state || !(camera instanceof OrthographicCamera) || !review)
+        throw new Error("Missing camera or Review sign");
+      const viewportBox = state.gl.domElement.getBoundingClientRect();
+      const before = review.getBoundingClientRect();
+      // Put the unadjusted anchor just inside the right edge, leaving less than half a sign.
+      const target = viewportBox.right - before.width / 4;
+      const offset = (before.left + before.width / 2 - target) / camera.zoom;
+      const pan = new Vector3(offset, 0, 0).applyQuaternion(camera.quaternion);
+      const destination = camera.position.clone().add(pan);
+      const beforePan = state.gl.info.render.frame;
+      rig.panBy(pan.x, pan.z);
+      await vi.waitFor(
+        () => {
+          expect(camera.position.distanceTo(destination)).toBeLessThan(1e-6);
+          // The sign layer reads the camera on a subsequent frame.
+          expect(state.gl.info.render.frame).toBeGreaterThanOrEqual(beforePan + 2);
+        },
+        { timeout: 10_000 },
+      );
+      for (const sign of signs) {
+        if (sign.hidden) continue;
+        const box = sign.getBoundingClientRect();
+        expect.soft(box.left, sign.textContent).toBeGreaterThanOrEqual(viewportBox.left);
+        expect.soft(box.right, sign.textContent).toBeLessThanOrEqual(viewportBox.right);
+        expect.soft(box.top, sign.textContent).toBeGreaterThanOrEqual(viewportBox.top);
+        expect.soft(box.bottom, sign.textContent).toBeLessThanOrEqual(viewportBox.bottom);
+      }
+    } finally {
+      await view.unmount();
+    }
+  } finally {
+    await page.viewport(viewport.width, viewport.height);
+  }
+}, 20_000);
