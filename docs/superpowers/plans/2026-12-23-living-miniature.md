@@ -92,7 +92,7 @@ expect(viewerCapabilities(watch)).toEqual({ answerRequests: false, readCode: fal
 
 **After** M11.04. **Lane** domain. [Issue 573](https://github.com/jfvorwald/taskville/issues/573).
 
-**Owns** Create `packages/domain/test/attention/delayed-notice.test.ts` and `docs/tasks/M11.05.md`. Modify or add only within `packages/domain/src/reducer/attention/requests.ts`, `packages/domain/src/reducer/index.ts`, `packages/domain/test/attention/**`, `packages/domain/test/reducer/snapshots/**`, `packages/domain/src/reducer/attention/types.ts`, `specs/001-headless-foundation/data-model.md`, `packages/demo/test/breaks.test.ts`.
+**Owns** Create `packages/domain/test/attention/delayed-notice.test.ts` and `docs/tasks/M11.05.md`. Modify or add only within `packages/domain/src/reducer/attention/requests.ts`, `packages/domain/src/reducer/index.ts`, `packages/domain/test/attention/**`, `packages/domain/test/reducer/snapshots/**`, `packages/domain/src/reducer/attention/types.ts`, `specs/001-headless-foundation/data-model.md`, `packages/demo/test/breaks.test.ts`. Only for the existing reducer version assertions, include `packages/domain/test/reducer/entities.test.ts`, `packages/demo/test/offline.test.ts`, `apps/cli/test/demo.test.ts` and `apps/cli/test/integration.test.ts`. Keep the exact version and digest checks.
 
 **Interface** `reduceRequests(state: RequestsState, event: StoredEnvelope): RequestsState`.
 
