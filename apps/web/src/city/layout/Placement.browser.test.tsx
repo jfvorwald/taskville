@@ -734,7 +734,7 @@ it.each([540, 640, 768])(
   20_000,
 );
 
-it("keeps visible place signs inside the viewport when the city pans", async () => {
+it("updates place signs inside the viewport on the first frame of a pan", async () => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   const layout = buildCityLayout();
   const rig = createCameraRig();
@@ -745,16 +745,26 @@ it("keeps visible place signs inside the viewport when the city pans", async () 
       <div style={{ position: "fixed", inset: 0 }}>
         <Canvas
           dpr={1}
+          frameloop="never"
           onCreated={({ get }) => {
             sceneState = get;
           }}
         >
+          {/* CityRoot mounts the city's signs before the interaction layer's camera driver. */}
           <CityScene layout={layout} />
           <CameraDriver rig={rig} />
         </Canvas>
       </div>,
     );
     try {
+      await vi.waitFor(() => expect(sceneState?.().camera).toBeInstanceOf(OrthographicCamera), {
+        timeout: 10_000,
+      });
+      const state = sceneState?.();
+      const camera = state?.camera;
+      if (!state || !(camera instanceof OrthographicCamera)) throw new Error("Missing city camera");
+      await afterSignPaint();
+      state.advance(1);
       const signs = await Promise.all(
         layout.areas.map(async ({ name }) => {
           const locator = page.getByText(name, { exact: true });
@@ -764,11 +774,8 @@ it("keeps visible place signs inside the viewport when the city pans", async () 
           return sign;
         }),
       );
-      const state = sceneState?.();
-      const camera = state?.camera;
       const review = signs.find((sign) => sign.textContent === "Review");
-      if (!state || !(camera instanceof OrthographicCamera) || !review)
-        throw new Error("Missing camera or Review sign");
+      if (!review) throw new Error("Missing Review sign");
       const viewportBox = state.gl.domElement.getBoundingClientRect();
       const before = review.getBoundingClientRect();
       // Put the unadjusted anchor just inside the right edge, leaving less than half a sign.
@@ -778,14 +785,16 @@ it("keeps visible place signs inside the viewport when the city pans", async () 
       const destination = camera.position.clone().add(pan);
       const beforePan = state.gl.info.render.frame;
       rig.panBy(pan.x, pan.z);
-      await vi.waitFor(
-        () => {
-          expect(camera.position.distanceTo(destination)).toBeLessThan(1e-6);
-          // The sign layer reads the camera on a subsequent frame.
-          expect(state.gl.info.render.frame).toBeGreaterThanOrEqual(beforePan + 2);
-        },
-        { timeout: 10_000 },
-      );
+      state.advance(1 + 1 / 60);
+      expect(state.gl.info.render.frame).toBe(beforePan + 1);
+      expect(camera.position.distanceTo(destination)).toBeLessThan(1e-6);
+      const after = review.getBoundingClientRect();
+      expect
+        .soft(
+          review.hidden || Math.abs(after.left - before.left) > 1,
+          `Review follows the pan in one frame (left ${before.left.toFixed(1)} → ${after.left.toFixed(1)} px)`,
+        )
+        .toBe(true);
       for (const sign of signs) {
         if (sign.hidden) continue;
         const box = sign.getBoundingClientRect();

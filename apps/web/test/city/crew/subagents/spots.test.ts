@@ -85,6 +85,31 @@ describe("workSpot (the arc)", () => {
     }
   });
 
+  it("keeps the first seven helpers clear of helpers at every other Workshop slot", () => {
+    const offsets = row(0).map(({ angle, radius }) => at(angle, radius));
+    const crews = buildCityLayout()
+      .slots.filter(({ areaId }) => areaId === "workshop")
+      .map(({ id, x, z }) => ({
+        id,
+        helpers: offsets.map((offset) => ({ x: x + offset.x, z: z + offset.z })),
+      }));
+    expect(crews.length).toBeGreaterThan(1);
+    const conflicts: string[] = [];
+    for (const [index, a] of crews.entries()) {
+      for (const b of crews.slice(index + 1)) {
+        for (const [i, first] of a.helpers.entries()) {
+          for (const [j, second] of b.helpers.entries()) {
+            const distance = gap(first, second);
+            if (distance <= 0.5) {
+              conflicts.push(`${a.id} helper ${i} / ${b.id} helper ${j}: ${distance.toFixed(3)} m`);
+            }
+          }
+        }
+      }
+    }
+    expect(conflicts).toEqual([]);
+  });
+
   it("starts a second row behind the first when the arc is full, on the same angles", () => {
     const byDirection = (a: ReturnType<typeof workSpot>, b: ReturnType<typeof workSpot>) =>
       a.angle - b.angle || a.radius - b.radius;
