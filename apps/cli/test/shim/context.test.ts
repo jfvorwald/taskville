@@ -86,6 +86,15 @@ export PATH="$M1109_REAL_PATH"
 exec rm "$@"
 `;
 
+// A helper found on PATH that reads whatever input the hook left it. The background drain can win
+// that race, so it also reports any input other than /dev/null.
+const readInput = `#!/bin/sh
+[ -c /dev/stdin ] || echo "input still open" >>"$M1109_HELPER_INPUT"
+cat >>"$M1109_HELPER_INPUT"
+export PATH="$M1109_REAL_PATH"
+exec mktemp "$@"
+`;
+
 function runHook(args: string[], input: string, cwd: string, env: Record<string, string>) {
   return new Promise<{ code: number | null; stdout: Buffer; stderr: Buffer }>((resolve, reject) => {
     const child = spawn("/bin/sh", args, {
@@ -159,6 +168,9 @@ async function observe(
     mkdirSync(bin);
     mkdirSync(tmp);
     writeFileSync(removed, "");
+    const helperInput = join(home.root, "helper-input");
+    writeFileSync(helperInput, "");
+    if (invocation !== "--tool") writeFileSync(join(bin, "mktemp"), readInput, { mode: 0o755 });
     writeFileSync(join(bin, "rm"), observeRm, { mode: 0o755 });
     writeFileSync(join(bin, "node"), `#!/bin/sh\n: > ${quoteShellWord(nodeProbe)}\nexit 1\n`, {
       mode: 0o700,
@@ -194,6 +206,7 @@ async function observe(
       PATH: `${bin}:${env.PATH}`,
       M1109_REAL_PATH: env.PATH,
       M1109_REMOVED_BYTES: removed,
+      M1109_HELPER_INPUT: helperInput,
     });
     const received = [
       ...server.received,
@@ -226,6 +239,7 @@ async function observe(
         "remaining temporary files": fileBytes(tmp),
         spool,
         replay: replayed.map((hook) => Buffer.from(JSON.stringify(hook))),
+        "helper input": [readFileSync(helperInput)],
         stdout: [run.stdout],
         stderr: [run.stderr],
       },
@@ -615,6 +629,14 @@ describe.each<{ source: Source; script: string }>([
         await observe(script, oversized, delivery),
         forbidden,
       );
+      // The private text is past the point where the filter stops reading.
+      const late = JSON.stringify({
+        ...fields,
+        prompt: ".".repeat(sizeLimit) + `${privateText}\n`.repeat(40_000),
+      });
+      const observed = await observe(script, late, delivery);
+      expectPrivate("late text in an oversized prompt", observed, forbidden);
+      expect(observed.bytes["helper input"][0]).toHaveLength(0);
     },
   );
 

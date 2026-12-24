@@ -32,6 +32,15 @@ const FIXED_FORMATS: ReadonlySet<MaskKind> = new Set([
 
 // Quotes, escapes and empty expansions can split a name or flag that the shell joins again.
 const QUOTING = /["'`\\]|\$\{[^{}\s]{0,64}\}|\$[@*]|\$\(\)/g;
+// The end of one string and the start of the next, with what joins or lists them.
+const BETWEEN_STRINGS = /["'`][\s\u0085\\+,;.&()[\]]*["'`]/gu;
+
+/** The readings of a line that a shell or a program could make by joining its pieces. */
+const readings = (line: string): string[] => [
+  line,
+  line.replace(QUOTING, ""),
+  line.replace(BETWEEN_STRINGS, "").replace(QUOTING, ""),
+];
 
 // Each expression is bounded or cannot restart inside its own match, so a long line stays linear.
 const CREDENTIAL_USE: readonly RegExp[] = [
@@ -124,7 +133,7 @@ function hasUserInfo(line: string): boolean {
 function mayPassCredential(first: string): boolean {
   // ANSI-C and translated quoting can spell any character.
   if (first.includes("$'") || first.includes('$"')) return true;
-  return [first, first.replace(QUOTING, "")].some(
+  return readings(first).some(
     (line) =>
       CREDENTIAL_USE.some((pattern) => pattern.test(line)) ||
       (CREDENTIAL_PROGRAM.test(line) && ANY_FLAG.test(line)) ||
@@ -176,23 +185,28 @@ export function localLine(value: unknown): string | undefined {
   }
   // A token wrapped onto later lines may be recognized only once its pieces are joined. One
   // already masked up to the end of the line shows nothing.
-  const piece = first.split(WRAP).findLast(Boolean) ?? "";
-  const from = first.lastIndexOf(piece);
-  const end = from + piece.length;
-  let joined = piece.slice(-MAX_PIECE);
-  const masked = redacted.spans.some((span) => span.start <= from && span.end >= end);
+  const pieces = (text: string) =>
+    text
+      .replace(BETWEEN_STRINGS, "")
+      .split(WRAP)
+      .filter((piece) => /[^.&]/u.test(piece));
+  let joined = pieces(first).at(-1)?.slice(-MAX_PIECE) ?? "";
+  const from = first.lastIndexOf(joined);
+  const masked =
+    from !== -1 &&
+    redacted.spans.some((span) => span.start <= from && span.end >= from + joined.length);
   const later = value.slice(boundary, boundary + MAX_PIECE * MAX_WRAPS);
-  for (const next of masked ? [] : later.split(WRAP).filter(Boolean).slice(0, MAX_WRAPS)) {
+  for (const next of masked ? [] : pieces(later).slice(0, MAX_WRAPS)) {
     const held = joined.length;
     joined += next.slice(0, MAX_PIECE);
     if (redactText(joined).spans.some((span) => span.start < held)) return undefined;
   }
   // A token split by controls or quoting is found only once they are gone.
   const text = normalizeControls(maskAtBoundary(redacted, boundary)).trim();
-  const rejoined = [text, text.replace(QUOTING, "")];
   // A mask with anything attached may cover only the start or end of what the shell would join.
   if (ATTACHED_MASK.test(text)) return undefined;
-  if (text === "" || rejoined.some((line) => redactText(line).spans.length > 0)) return undefined;
+  if (text === "" || readings(text).some((line) => redactText(line).spans.length > 0))
+    return undefined;
   let points = 0;
   let offset = 0;
   let clipAt = 0;

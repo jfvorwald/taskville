@@ -263,6 +263,7 @@ describe("localLine", () => {
     ["two quoted pieces", '"', '"\n"'],
     ["single quotes", "'", "'\n  '"],
     ["joined strings", '"', '" +\n  "'],
+    ["strings joined by a dot", '"', '" .\n  "'],
     ["a list of strings", '["', '",\n "'],
     ["adjacent shell strings", '"', '"\\\n"'],
   ])("shows no piece of a token split into %s", (_name, open, split) => {
@@ -271,6 +272,27 @@ describe("localLine", () => {
       const text = `Check ${open}${token.slice(0, cut)}${split}${token.slice(cut)}" now`;
       expect.soft(localLine(text), `cut ${cut}`).toBeUndefined();
     }
+  });
+
+  it.each([
+    ["plus signs", '" + "'],
+    ["commas", '", "'],
+    ["adjacent strings", "' '"],
+    ["dots", "' . '"],
+    ["shell quoting", `"'`],
+  ])("shows no piece of a token joined on one line by %s", (_name, join) => {
+    const token = `ghp_${"Ab3".repeat(12)}`;
+    const pieces = [token.slice(0, 4), token.slice(4, 16), token.slice(16, 28), token.slice(28)];
+    expect(localLine(`Check "${pieces.join(join)}" now`)).toBeUndefined();
+    expect(localLine(`Check "${pieces.join(join)}"\nthen deploy`)).toBeUndefined();
+    const [first, ...rest] = pieces;
+    expect(localLine(`Check "${first}${join}${rest[0]}" +\n "${rest.slice(1).join(join)}"`)).toBe(
+      undefined,
+    );
+  });
+
+  it("omits a flag spelled in joined strings", () => {
+    expect(localLine('run(["tool", "--pass" + "word", "plumword"])')).toBeUndefined();
   });
 
   it("keeps a line whose quoted token is already masked", () => {
@@ -292,6 +314,7 @@ describe("localLine", () => {
     "Use curl to check the health route",
     "Why does sudo ask me twice?",
     'Rename the "Save" button to "Keep"',
+    'Use "Save", "Keep" and "Close" as labels',
     "Check http://localhost:3000/health again",
     "Open a PR for git@github.com:org/repo.git",
     "Set PORT=8080 and restart",

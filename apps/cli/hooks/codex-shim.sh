@@ -37,6 +37,10 @@ fi
 work=
 lock_held=no
 
+# The raw input stays on descriptor 3, for the filter and the drain alone. Any
+# other command of a hook that may carry a prompt gets no input.
+if [ "$mode" != --tool ]; then exec </dev/null; fi
+
 # Drains the rest of stdin in a background reader (stdout and stderr already
 # point at /dev/null, so it holds no pipe Codex waits on), so Codex
 # never writes into a closed pipe and the shim's own run time stays bounded

@@ -981,6 +981,13 @@ const FIXED_FORMATS = /* @__PURE__ */ new Set([
 	"jwt"
 ]);
 const QUOTING = /["'`\\]|\$\{[^{}\s]{0,64}\}|\$[@*]|\$\(\)/g;
+const BETWEEN_STRINGS = /["'`][\s\u0085\\+,;.&()[\]]*["'`]/gu;
+/** The readings of a line that a shell or a program could make by joining its pieces. */
+const readings = (line) => [
+	line,
+	line.replace(QUOTING, ""),
+	line.replace(BETWEEN_STRINGS, "").replace(QUOTING, "")
+];
 const CREDENTIAL_USE = [
 	/(?:^|[^A-Za-z0-9])(?:-[uU]|--(?:proxy-)?user)/u,
 	/(?:^|[^A-Za-z0-9])-a[\s=]{0,8}[^\s:/]{1,128}:\S/u,
@@ -1034,7 +1041,7 @@ function hasUserInfo(line) {
 */
 function mayPassCredential(first) {
 	if (first.includes("$'") || first.includes("$\"")) return true;
-	return [first, first.replace(QUOTING, "")].some((line) => CREDENTIAL_USE.some((pattern) => pattern.test(line)) || CREDENTIAL_PROGRAM.test(line) && ANY_FLAG.test(line) || hasUserInfo(line) || hasBasicPair(line) || mentionsCredential(line));
+	return readings(first).some((line) => CREDENTIAL_USE.some((pattern) => pattern.test(line)) || CREDENTIAL_PROGRAM.test(line) && ANY_FLAG.test(line) || hasUserInfo(line) || hasBasicPair(line) || mentionsCredential(line));
 }
 /** True when a character could hide or create a credential boundary. */
 function hasAmbiguousContextText(value) {
@@ -1059,21 +1066,19 @@ function localLine(value) {
 	if (boundary < value.length && (VALUE_FIELD.test(plain) || CONTINUATION.test(plain.trimEnd())) || mayPassCredential(plain)) return void 0;
 	const redacted = redactText(value.replaceAll("", "\n"));
 	if (redacted.spans.some(({ start, kind }) => start < boundary && !FIXED_FORMATS.has(kind))) return;
-	const piece = first.split(WRAP).findLast(Boolean) ?? "";
-	const from = first.lastIndexOf(piece);
-	const end = from + piece.length;
-	let joined = piece.slice(-512);
-	const masked = redacted.spans.some((span) => span.start <= from && span.end >= end);
+	const pieces = (text) => text.replace(BETWEEN_STRINGS, "").split(WRAP).filter((piece) => /[^.&]/u.test(piece));
+	let joined = pieces(first).at(-1)?.slice(-512) ?? "";
+	const from = first.lastIndexOf(joined);
+	const masked = from !== -1 && redacted.spans.some((span) => span.start <= from && span.end >= from + joined.length);
 	const later = value.slice(boundary, boundary + MAX_PIECE * MAX_WRAPS);
-	for (const next of masked ? [] : later.split(WRAP).filter(Boolean).slice(0, MAX_WRAPS)) {
+	for (const next of masked ? [] : pieces(later).slice(0, MAX_WRAPS)) {
 		const held = joined.length;
 		joined += next.slice(0, MAX_PIECE);
 		if (redactText(joined).spans.some((span) => span.start < held)) return void 0;
 	}
 	const text = normalizeControls(maskAtBoundary(redacted, boundary)).trim();
-	const rejoined = [text, text.replace(QUOTING, "")];
 	if (ATTACHED_MASK.test(text)) return void 0;
-	if (text === "" || rejoined.some((line) => redactText(line).spans.length > 0)) return void 0;
+	if (text === "" || readings(text).some((line) => redactText(line).spans.length > 0)) return void 0;
 	let points = 0;
 	let offset = 0;
 	let clipAt = 0;
