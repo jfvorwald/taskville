@@ -1,3 +1,4 @@
+import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -6,6 +7,7 @@ import { createDataStore, type DataStore } from "../../data/store.ts";
 import { SessionProvider } from "../../pairing/session.tsx";
 import { createAnchorSource } from "../host/anchors.ts";
 import type { OverlayMode, OverlayProps } from "../host/types.ts";
+import { getSettingsStore } from "../settings/store.ts";
 import { ActionCard, actionCardOverlay } from "./ActionCard.tsx";
 
 // M4.07 (ARCHITECTURE.md 2.4, 3, 9; decisions #116 D4 and #271): the action card, one test group
@@ -1001,6 +1003,135 @@ describe("ActionCard: open-session-only variant (not held by the bridge)", () =>
     closeRequest(store, "req-1", "answered_elsewhere");
     await vi.waitFor(() => expect(stateOf()).toBe("answered_elsewhere"));
     await expect.element(openSession()).toBeDisabled();
+  });
+});
+
+describe("M11.08 session-only recorded previews", () => {
+  const questionLine = "Choose a mock label for [REDACTED:github-token]?";
+  const planLine = "Review mock labels for [REDACTED:github-token].";
+  const questionPreview = JSON.stringify({
+    questions: [
+      {
+        question: `${questionLine} <button>Injected action</button>\nExtra question line`,
+        options: [{ label: "Mock choice label", description: "Mock choice description" }],
+      },
+      { question: "Second mock question" },
+    ],
+  });
+  const planPreview = JSON.stringify({
+    plan: `${planLine}\r\nSecond mock plan step`,
+    planFilePath: "/mock/private-plan.md",
+    description: "Mock plan description",
+  });
+  const excerpts = [
+    {
+      toolName: "AskUserQuestion",
+      preview: questionPreview,
+      line: questionLine,
+      omitted: [
+        "Extra question line",
+        "Second mock question",
+        "Mock choice label",
+        "Mock choice description",
+      ],
+    },
+    {
+      toolName: "ExitPlanMode",
+      preview: planPreview,
+      line: planLine,
+      omitted: ["Second mock plan step", "/mock/private-plan.md", "Mock plan description"],
+    },
+  ];
+
+  function sessionOnlyStore(toolName: string, inputPreview?: string) {
+    return makeStore({
+      requests: { "req-1": request({ toolName, answerable: false, inputPreview }) },
+      sessions: { "sess-1": { id: "sess-1", workingDirectory: "/work/mock" } },
+    });
+  }
+
+  async function expectOnlyOpenSession(engine: Engine) {
+    await expect.element(openSession()).toBeEnabled();
+    expect(cardEl()?.querySelectorAll("button")).toHaveLength(1);
+    expect(note().elements()).toHaveLength(0);
+    expect(engine.calls).toHaveLength(0);
+  }
+
+  afterEach(() => getSettingsStore().set("privacyMode", false));
+
+  it.each(excerpts)(
+    "shows only a masked first line for $toolName",
+    async ({ toolName, preview, line, omitted }) => {
+      const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
+      await expectOnlyOpenSession(engine);
+      const text = cardText();
+      expect(text).toContain(line);
+      await expect.element(page.getByText(line, { exact: false })).toBeVisible();
+      await expect.element(page.getByText(/\brecorded preview\b/i)).toBeVisible();
+      await expect.element(page.getByText(/\b(?:partial|first line|excerpt)\b/i)).toBeVisible();
+      expect(text).not.toContain(preview);
+      for (const hidden of omitted) expect(text).not.toContain(hidden);
+    },
+  );
+
+  it.each([
+    {
+      toolName: "AskUserQuestion",
+      shape: "clipped",
+      preview: JSON.stringify({
+        questions: [{ question: `Clipped mock question ${"x".repeat(2000)}` }],
+      }).slice(0, 2000),
+      withheld: "Clipped mock question",
+    },
+    {
+      toolName: "ExitPlanMode",
+      shape: "malformed",
+      preview: '{"plan":"ghp_synthetic_fragment <button>Injected action</button>',
+      withheld: "ghp_synthetic_fragment",
+    },
+    { toolName: "AskUserQuestion", shape: "absent" },
+    { toolName: "ExitPlanMode", shape: "absent" },
+  ])(
+    "makes $shape $toolName preview unavailability clear",
+    async ({ toolName, preview, withheld }) => {
+      const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
+      await expectOnlyOpenSession(engine);
+      if (withheld !== undefined) expect(cardEl()?.outerHTML).not.toContain(withheld);
+      expect(cardText()).toMatch(
+        /\b(?:unavailable|not available|input unknown|no (?:recorded )?(?:preview|input))\b/i,
+      );
+    },
+  );
+
+  it.each(excerpts)(
+    "conceals $toolName detail when privacy starts on or is toggled",
+    async ({ toolName, preview, line }) => {
+      const settings = getSettingsStore();
+      const excerptStart = line.replace(/ \[REDACTED:.*$/, "");
+      settings.set("privacyMode", true);
+      const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
+      await expectOnlyOpenSession(engine);
+      // Markup includes text and attributes used for accessible names.
+      expect(cardText()).not.toContain(excerptStart);
+      expect(cardEl()?.outerHTML).not.toContain(excerptStart);
+
+      await act(async () => settings.set("privacyMode", false));
+      expect(cardText()).toContain(line);
+
+      await act(async () => settings.set("privacyMode", true));
+      expect(cardText()).not.toContain(excerptStart);
+      expect(cardEl()?.outerHTML).not.toContain(excerptStart);
+      await expectOnlyOpenSession(engine);
+    },
+  );
+
+  it("keeps the similar unrelated tool open-only without rendering question detail", async () => {
+    const { engine } = await mount({
+      store: sessionOnlyStore("AskUserQuestionnaire", questionPreview),
+    });
+    await expectOnlyOpenSession(engine);
+    expect(cardText()).not.toContain(questionLine);
+    expect(page.getByText(/\brecorded preview\b/i).elements()).toHaveLength(0);
   });
 });
 
