@@ -1,8 +1,19 @@
 import { mapClaudeCodeHook } from "@taskville/adapters/claude-code";
-import { type StoredEnvelope, storedEnvelopeSchemas } from "@taskville/protocol";
+import {
+  inputEventSchemas,
+  producerPolicyViolation,
+  type StoredEnvelope,
+  storedEnvelopeSchemas,
+} from "@taskville/protocol";
 import { describe, expect, it } from "vitest";
 import { canonicalJson } from "../../src/hash/index.ts";
-import { type ProjectState, type RequestsState, reduce, replay } from "../../src/reducer/index.ts";
+import {
+  type ProjectState,
+  projectStateHash,
+  type RequestsState,
+  reduce,
+  replay,
+} from "../../src/reducer/index.ts";
 import { BRIDGE, type Emit, ENGINE, eventStream, reason, TELEMETRY } from "./envelopes.ts";
 
 const PROJECT = "p1";
@@ -80,6 +91,46 @@ function terminalAllow(emit: Emit, requestId = HOLD) {
 }
 
 describe("a delayed Claude permission notice", () => {
+  it.each([
+    { id: "__proto__", promote: false },
+    { id: "__proto__", promote: true },
+    { id: "constructor", promote: false },
+    { id: "toString", promote: false },
+  ])("keeps canonical request ID $id an own key when promote is $promote", ({ id, promote }) => {
+    const emit = eventStream();
+    const alias = "bash-observation";
+    const first = emit(
+      "request.opened",
+      { requestId: promote ? alias : id, kind: "permission", toolName: "Bash" },
+      { ...LEAD, sourceId: TELEMETRY, occurredAt: at(0) },
+    );
+    const matching = promote
+      ? bridge(emit, { id, ms: 1000 })
+      : emit(
+          "request.opened",
+          { requestId: alias, kind: "permission", toolName: "Bash" },
+          { ...LEAD, sourceId: TELEMETRY, occurredAt: at(1000) },
+        );
+    const state = run([first, matching]);
+    expect
+      .soft({
+        ownKey: Object.hasOwn(state.requests, id),
+        plainPrototype: Object.getPrototypeOf(state.requests) === Object.prototype,
+      })
+      .toEqual({ ownKey: true, plainPrototype: true });
+
+    const roundTrip = JSON.parse(canonicalJson(state)) as ProjectState;
+    expect(Object.keys(roundTrip.requests)).toEqual([id]);
+    expect(roundTrip.requests[id]).toMatchObject({
+      id,
+      answerable: promote,
+      mergedRequestIds: [alias],
+    });
+    const checkpoint = JSON.parse(canonicalJson(run([first]))) as ProjectState;
+    expect(projectStateHash(reduce(checkpoint, matching))).toBe(projectStateHash(state));
+    expect(projectStateHash(roundTrip)).toBe(projectStateHash(state));
+  });
+
   it("clears the sole decision at Allow while Bash is still running", () => {
     const emit = eventStream();
     const call = emit(
@@ -172,6 +223,45 @@ describe("a delayed Claude permission notice", () => {
     });
     expect(state.requests[delayed.payload.requestId]?.answerable).toBe(false);
   });
+
+  it.each([
+    { name: "known then unknown", firstPrompt: PROMPT, secondPrompt: "", matchesBridge: false },
+    { name: "unknown then known", firstPrompt: "", secondPrompt: PROMPT, matchesBridge: false },
+    {
+      name: "both report the same prompt",
+      firstPrompt: PROMPT,
+      secondPrompt: PROMPT,
+      matchesBridge: true,
+    },
+  ])(
+    "correlates a folded notice group only with consistent prompt evidence ($name)",
+    ({ firstPrompt, secondPrompt, matchesBridge }) => {
+      const emit = eventStream();
+      const first = notice(emit, { ms: 0, prompt: firstPrompt });
+      const second = notice(emit, { id: "notice-two", ms: 1000, prompt: secondPrompt });
+      const firstId = first.payload.requestId;
+      const secondId = second.payload.requestId;
+      const folded = run([first, second]);
+      expect(openIds(folded)).toEqual([firstId]);
+      expect(folded.requests[firstId]).toMatchObject({
+        answerable: false,
+        mergedRequestIds: [secondId],
+      });
+
+      const beforeAllow = reduce(folded, bridge(emit, { ms: 2000 }));
+      const afterAllow = reduce(beforeAllow, allow(emit));
+      expect({ before: openIds(beforeAllow), after: openIds(afterAllow) }).toEqual(
+        matchesBridge
+          ? { before: [HOLD], after: [] }
+          : { before: [HOLD, firstId], after: [firstId] },
+      );
+      expect(afterAllow.requests[HOLD]).toMatchObject({
+        state: "answered_here",
+        mergedRequestIds: matchesBridge ? [secondId, firstId] : [],
+      });
+      if (!matchesBridge) expect(afterAllow.requests[firstId]).toEqual(folded.requests[firstId]);
+    },
+  );
 
   it("keeps an unheld bridge request open on a spooled completion older than the bridge", () => {
     const emit = eventStream();
@@ -377,6 +467,61 @@ describe("a delayed Claude permission notice", () => {
       notification.payload.requestId,
       "generic-bash",
     ]);
+  });
+
+  it("limits mapper-shaped producer observations to telemetry even beside a real hold", () => {
+    const emit = eventStream();
+    const namedId = "bridge:request:producer-observation";
+    const named = emit(
+      "request.opened",
+      {
+        requestId: namedId,
+        kind: "permission",
+        toolName: "Edit",
+        inputPreview: JSON.stringify({ file_path: "example.txt" }),
+      },
+      { ...LEAD, sourceId: TELEMETRY, occurredAt: at(0) },
+    );
+    const observationId = "claude-code:request:producer-observation";
+    const payload = { requestId: observationId, kind: "permission" } as const;
+    const raw = inputEventSchemas["request.opened"].parse({
+      ...LEAD,
+      schemaVersion: 1,
+      projectId: PROJECT,
+      sourceId: TELEMETRY,
+      sourceEventId: "producer-observation:request.opened",
+      occurredAt: at(1000),
+      correlationId: PROMPT,
+      type: "request.opened",
+      provenance: "live",
+      payload,
+    });
+    expect(producerPolicyViolation(raw)).toBeUndefined();
+    const observation = storedEnvelopeSchemas["request.opened"].parse({
+      ...emit("request.opened", payload, LEAD),
+      ...raw,
+    });
+    const observed = run([named, observation]);
+    expect(openIds(observed)).toEqual([namedId, observationId]);
+    expect(Object.values(observed.requests).map((request) => request.answerable)).toEqual([
+      false,
+      false,
+    ]);
+
+    const held = reduce(observed, bridge(emit, { ms: 2000 }));
+    expect(openIds(held)).toEqual([HOLD, namedId]);
+    expect(held.requests[HOLD]).toMatchObject({
+      answerable: true,
+      toolName: "Bash",
+      inputPreview: PREVIEW,
+      mergedRequestIds: [observationId],
+    });
+    expect(held.requests[namedId]).toEqual(observed.requests[namedId]);
+
+    for (const requestId of [observationId, HOLD]) {
+      expect(reduce(held, allow(emit, requestId, raw.sourceId)).requests).toEqual(held.requests);
+    }
+    expect(openIds(reduce(held, allow(emit)))).toEqual([namedId]);
   });
 
   it("ignores a forged Allow and keeps a spooled notice out of open attention", () => {
