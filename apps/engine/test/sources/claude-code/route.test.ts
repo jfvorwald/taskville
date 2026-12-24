@@ -1,6 +1,10 @@
-import { MAX_SOURCE_EVENT_ID } from "@taskville/adapters/claude-code";
+import { join } from "node:path";
+import { MAX_SOURCE_EVENT_ID, mapClaudeCodeHook } from "@taskville/adapters/claude-code";
+import { maskMarker } from "@taskville/adapters/redact";
+import { storedEnvelopeSchemas } from "@taskville/protocol";
 import pino from "pino";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { openEvidenceStore } from "../../../src/evidence/index.ts";
 import {
   CLAUDE_CODE_HOOKS_PATH,
   CLAUDE_CODE_SOURCE_ID,
@@ -9,6 +13,7 @@ import {
   MAX_HOOK_BODY_BYTES,
   registerClaudeCodeRoutes,
 } from "../../../src/sources/claude-code/index.ts";
+import { clientContentHash } from "../../../src/storage/index.ts";
 import {
   BRIDGE_TOKEN,
   bearer,
@@ -20,6 +25,7 @@ import {
   sessionHeaders,
 } from "../../http/helpers.ts";
 import { fakeGithubToken } from "../../ingest/helpers.ts";
+import { useTempDir } from "../../storage/helpers.ts";
 import { fixedNow, hookId, makeSource, T0, useProjects } from "./helpers.ts";
 
 const db = useProjects([{ id: "repo", roots: ["/work/repo"] }]);
@@ -597,5 +603,126 @@ describe("idempotency: the shim's sourceEventId is the key (roborev 5059, 5062)"
     const second = await source.ingestHook({ sourceEventId: hookId("r-3"), payload: hook() });
     expect(second.results.map((r) => r.status)).toEqual(["duplicate", "accepted"]);
     expect(second.heads).toEqual({ repo: 3 });
+  });
+});
+
+describe("Bash replay after a redaction upgrade", () => {
+  const dir = useTempDir("taskville-cc-replay-");
+  const projectId = "repo";
+  const toolCallId = "tool-legacy";
+  const secret = "quoted42";
+
+  it.each([
+    ["quoted executable", `sshpass -e "mysql" -p${secret}`, `sshpass -e "mysql" -p${secret}`],
+    [
+      "bare nested command",
+      `sshpass -p first123 mysql -p${secret}`,
+      `sshpass -p ${maskMarker("sensitive-value")} mysql -p${secret}`,
+    ],
+  ])("acknowledges an unchanged pre-upgrade %s", async (_name, command, oldSummary) => {
+    const sourceEventId = hookId("bash-before-upgrade");
+    const bash = (line: string, id = toolCallId) =>
+      hook({ tool_name: "Bash", tool_use_id: id, tool_input: { command: line } });
+    const payload = bash(command);
+    const [mapped] = mapClaudeCodeHook(payload, {
+      projectId,
+      sourceEventId,
+      receivedAt: T0,
+      late: false,
+    }).events;
+    if (mapped?.type !== "tool_call.started") throw new Error("Expected a Bash tool call event");
+
+    // At a272589d, both mapping and ingest kept the nested password in this summary.
+    const legacy = storedEnvelopeSchemas["tool_call.started"].parse({
+      ...mapped,
+      payload: { ...mapped.payload, summary: oldSummary },
+      evidenceIds: mapped.evidenceIds ?? [],
+      eventId: hookId("bash-original-event"),
+      receivedAt: T0,
+      ingestSequence: 2,
+    });
+    const contentHash = clientContentHash(legacy);
+    db().transaction((tx) => tx.appendEvent(legacy, contentHash));
+    const original = { eventId: legacy.eventId, ingestSequence: legacy.ingestSequence };
+
+    const evidence = openEvidenceStore(join(dir(), "evidence.db"), { now: fixedNow });
+    try {
+      evidence.store(projectId, [{ toolCallId, input: { command: oldSummary } }]);
+      const originalEvidence = evidence.get(projectId, toolCallId);
+      expect(originalEvidence?.input?.status).toBe("stored");
+      const store = vi.spyOn(evidence, "store");
+      const { app } = setup({
+        mapper: mapClaudeCodeHook,
+        evidence,
+        now: () => new Date(Date.parse(T0) + 60_000),
+      });
+
+      async function submit(body: Record<string, unknown>, id = sourceEventId) {
+        const response = await app.request(
+          URL,
+          postJson({ sourceEventId: id, payload: body }, bearer(CLI_TOKEN)),
+        );
+        expect(response.status).toBe(200);
+        return read(response);
+      }
+
+      expect.soft(await submit(payload)).toEqual({
+        projectId,
+        results: [{ sourceEventId: legacy.sourceEventId, status: "duplicate", ...original }],
+        heads: { [projectId]: legacy.ingestSequence },
+      });
+
+      for (const [change, changed] of [
+        ["command", bash(`${command} otherdb`)],
+        ["literal password", bash(command.replace(secret, "changed73"))],
+        ["tool call ID", bash(command, "tool-changed")],
+      ] as const) {
+        expect.soft(await submit(changed), change).toEqual({
+          projectId,
+          results: [
+            {
+              sourceEventId: legacy.sourceEventId,
+              status: "conflict",
+              existingEventId: legacy.eventId,
+            },
+          ],
+          heads: { [projectId]: legacy.ingestSequence },
+        });
+      }
+      expect(storedEvents(projectId)).toEqual([legacy]);
+      expect(store).not.toHaveBeenCalled();
+
+      const newId = hookId("bash-after-upgrade");
+      const newToolCallId = "tool-fresh";
+      const accepted = await submit(bash(command, newToolCallId), newId);
+      const freshKey = `${newId}:tool_call.started`;
+      const committed = accepted.results[0];
+      if (committed?.status !== "accepted") throw new Error("Expected a fresh Bash event");
+      expect(committed.sourceEventId).toBe(freshKey);
+      const fresh = db().findEventBySourceKey(projectId, CLAUDE_CODE_SOURCE_ID, freshKey);
+      expect(fresh?.envelope.payload).toMatchObject({
+        summary: expect.stringContaining(maskMarker("sensitive-value")),
+      });
+      expect(JSON.stringify(fresh?.envelope)).not.toContain(secret);
+      expect(evidence.get(projectId, newToolCallId)?.input).toMatchObject({
+        status: "stored",
+        masked: true,
+        text: expect.not.stringContaining(secret),
+      });
+      expect(await submit(bash(command, newToolCallId), newId)).toEqual({
+        projectId,
+        results: [{ ...committed, status: "duplicate" }],
+        heads: { [projectId]: legacy.ingestSequence + 1 },
+      });
+      expect(store).toHaveBeenCalledTimes(1);
+      expect(evidence.get(projectId, toolCallId)).toEqual(originalEvidence);
+      expect(storedEvents(projectId)).toEqual([legacy, fresh?.envelope]);
+      expect(
+        db().findEventBySourceKey(projectId, CLAUDE_CODE_SOURCE_ID, legacy.sourceEventId)
+          ?.contentHash,
+      ).toBe(contentHash);
+    } finally {
+      evidence.close();
+    }
   });
 });
