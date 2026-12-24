@@ -124,6 +124,12 @@ describe("chained password commands", () => {
 
   it.each([
     ["relative path with spaces before its first slash", 'sshpass -e "My Tools/bin/mysql" -p', ""],
+    ["relative directory ending in a space", 'sshpass -e "My Tools /bin/mysql" -p', ""],
+    [
+      "relative directory ending in a space inside a shell wrapper",
+      `sh -c 'sshpass -e "My Tools /bin/mysql" -p`,
+      " app'",
+    ],
     ["mysql directory before mysql", "sshpass -e '/opt/mysql/bin/mysql' -p", " app"],
     [
       "mysql client directory before mysqldump",
@@ -147,6 +153,12 @@ describe("chained password commands", () => {
     const masked = `${before}${mask}${after}`;
     expect.soft(redactText(input).text).toBe(masked);
     expect(localLine(`${input}\nprivate synthetic tail`)).toBe(masked);
+  });
+
+  it("masks quoted executable paths with a flag-like directory name before the password", () => {
+    const input = `sshpass -e "/opt/mysql -p2222/bin/mysql" -p${pw}`;
+    expect.soft(redactText(input).text).not.toContain(pw);
+    expect(localLine(input) ?? "").not.toContain(pw);
   });
 
   it.each([
@@ -180,6 +192,10 @@ describe("chained password commands", () => {
     ["MySQL password reference", 'mysql "-p$DB_PASS" app'],
     ["nested sshpass password reference", 'sshpass -e "sshpass" \'-p\' "$SSH_PW" ssh -p 2222 host'],
     ["nested SSH port", 'sshpass -e "ssh" "-p" 2222 host'],
+    [
+      "nested SSH port after a directory ending in a space",
+      'sshpass -e "My Tools /bin/ssh" -p 2222 host',
+    ],
   ])("keeps %s readable next to a quoted password flag", (_name, input) => {
     expect(redactText(input).text).toBe(input);
   });
