@@ -31,6 +31,11 @@ const STATION_BLEND_DISTANCE = 0.4;
 const EXPANDED_CREW_SIZE = 21;
 const ORIGIN = { x: 0, z: 0 };
 const DESKTOP = { width: 1440, height: 900 };
+const HELPER_HALF_WIDTH = 12.4;
+const HELPER_HEIGHT = 46.8;
+const COURIER_HALF_WIDTH = 18;
+const COURIER_HEIGHT = 70;
+const HAND_SIZE = 16;
 
 interface Point {
   readonly x: number;
@@ -88,6 +93,9 @@ const OBSTACLES = [
 const STOPS = [...slots, ...graph.nodes.filter(({ kind }) => kind === "plaza" || kind === "break")];
 const MARKER = offset(markerSpot(1));
 const ZOOM = fitZoom(DESKTOP, CITY_CAMERA, CITY_LAYOUT);
+const screenOrigin = projectToScreen({ ...ORIGIN, y: 0 }, ZOOM, DESKTOP, CITY_CAMERA);
+const screenX = projectToScreen({ x: 1, y: 0, z: 0 }, ZOOM, DESKTOP, CITY_CAMERA);
+const screenZ = projectToScreen({ x: 0, y: 0, z: 1 }, ZOOM, DESKTOP, CITY_CAMERA);
 
 function squaredDistanceToWalk(from: Point, to: Point, stop: Point): number {
   const dx = to.x - from.x;
@@ -169,15 +177,29 @@ function clearApproach(
   );
 }
 
-// Measure at full size, using the same courier and helper outlines as the placement trial.
-function clearsOnScreen(point: Point, neighbor: Point): boolean {
-  const a = projectToScreen({ ...point, y: 0 }, ZOOM, DESKTOP, CITY_CAMERA);
-  const b = projectToScreen({ ...neighbor, y: 0 }, ZOOM, DESKTOP, CITY_CAMERA);
-  const parent = neighbor === ORIGIN;
+// The orthographic projection is linear in the distance between the two feet.
+function clearsOnScreen(point: Point, neighbor: Point, reach = 1): boolean {
+  const x = (point.x - neighbor.x) * reach;
+  const z = (point.z - neighbor.z) * reach;
+  const dx = x * (screenX.x - screenOrigin.x) + z * (screenZ.x - screenOrigin.x);
+  const dy = x * (screenX.y - screenOrigin.y) + z * (screenZ.y - screenOrigin.y);
+  // A first-generation parent fits the same reserve as its nested helpers.
+  const courier = neighbor === ORIGIN && reach === 1;
+  // Reserve the hand a courier can raise beside its top-right corner.
+  const handTop = -COURIER_HEIGHT - HAND_SIZE / 2;
+  if (
+    courier &&
+    dx > COURIER_HALF_WIDTH - HELPER_HALF_WIDTH &&
+    dx < COURIER_HALF_WIDTH + HAND_SIZE + HELPER_HALF_WIDTH &&
+    dy > handTop &&
+    dy - HELPER_HEIGHT < handTop + HAND_SIZE
+  ) {
+    return false;
+  }
   return (
-    Math.abs(a.x - b.x) >= (parent ? 30.8 : 24.8) ||
-    a.y - b.y >= 46.8 ||
-    b.y - a.y >= (parent ? 70.8 : 46.8)
+    Math.abs(dx) >= HELPER_HALF_WIDTH + (courier ? COURIER_HALF_WIDTH + 0.4 : HELPER_HALF_WIDTH) ||
+    dy >= HELPER_HEIGHT ||
+    -dy >= (courier ? COURIER_HEIGHT + 0.8 : HELPER_HEIGHT)
   );
 }
 
@@ -370,15 +392,17 @@ export class CrewFormation {
         (other) => (spot.x - other.x) ** 2 + (spot.z - other.z) ** 2 >= HELPER_CLEARANCE ** 2,
       );
     const visible = (spot: Point) =>
-      clearsOnScreen(spot, ORIGIN) && this.visible.every((other) => clearsOnScreen(spot, other));
+      clearsOnScreen(spot, ORIGIN, reach) &&
+      this.visible.every((other) => clearsOnScreen(spot, other, reach));
 
     // Reserve still-safe offsets before filling vacancies, so a landmark passing one bot
     // doesn't reshuffle its siblings. A seek or a station arrival uses the authored order.
     if (keepPlaces) {
       for (const [index, spot] of this.placements.entries()) {
-        if (spot && clear(spot) && spaced(spot)) {
+        const firstRow = index < CREW_INDIVIDUAL_LIMIT;
+        if (spot && (!firstRow || visible(spot)) && clear(spot) && spaced(spot)) {
           this.occupied.push(spot);
-          if (index < CREW_INDIVIDUAL_LIMIT) this.visible.push(spot);
+          if (firstRow) this.visible.push(spot);
         } else {
           this.displaced[index] = spot;
           this.placements[index] = undefined;
@@ -396,8 +420,10 @@ export class CrewFormation {
       const target = station?.spots[index];
       const approach = target && (travel ? towardStation(travel, target, weight) : target);
       const firstRow = index < CREW_INDIVIDUAL_LIMIT;
+      const fits = (candidate: Placement) =>
+        (!firstRow || visible(candidate)) && spaced(candidate) && clear(candidate);
       let spot = held;
-      if (!spot && approach && clear(approach) && spaced(approach)) spot = approach;
+      if (!spot && approach && fits(approach)) spot = approach;
       const displaced = this.displaced[index];
       if (!spot && displaced) {
         for (const offset of NEARBY_OFFSETS) {
@@ -410,13 +436,20 @@ export class CrewFormation {
           }
         }
       }
-      if (!spot && travel && (!firstRow || visible(travel)) && clear(travel) && spaced(travel)) {
-        spot = travel;
-      }
+      if (!spot && travel && fits(travel)) spot = travel;
       if (!spot && firstRow) {
-        spot = FIRST_CHOICES.find(
-          (candidate) => visible(candidate) && spaced(candidate) && clear(candidate),
-        );
+        if (displaced) {
+          let nearest = Infinity;
+          for (const candidate of FIRST_CHOICES) {
+            const gap = distance(candidate, displaced);
+            if (gap < nearest && fits(candidate)) {
+              nearest = gap;
+              spot = candidate;
+            }
+          }
+        }
+        // Leave the nearby grid points available to the expanded rows.
+        spot ??= FIRST_CHOICES.find(fits) ?? FALLBACK_GRID.find(fits);
       }
       while (!spot && cursor < FALLBACK_GRID.length) {
         const candidate = FALLBACK_GRID[cursor++];
