@@ -1,0 +1,350 @@
+// M11.14: one clearance property for every parked stop and every arrival at an overflow place.
+// Positions and walks come from the real navigator. Body and scenery sizes are read from the
+// elements the real AgentBlock and Scenery components return, so no size is copied here.
+// Shared roads between places are not covered (M11.16).
+import { createElement, isValidElement, type ReactNode } from "react";
+import { renderToString } from "react-dom/server";
+import { type BufferGeometry, Color } from "three";
+import { describe, expect, it, vi } from "vitest";
+import { AgentBlock } from "../../../src/city/agents/AgentBlock.tsx";
+import type { AgentView } from "../../../src/city/agents/types.ts";
+import type { CityMaterials } from "../../../src/city/buildings/materials.ts";
+import { Scenery } from "../../../src/city/buildings/Scenery.tsx";
+import {
+  AREA_IDS,
+  type AreaId,
+  buildCityLayout,
+  nodeById,
+} from "../../../src/city/layout/index.ts";
+import {
+  createNavigator,
+  type NavAgent,
+  type NavIntent,
+  type Navigator,
+} from "../../../src/city/movement/navigator.ts";
+
+// There is no canvas here; only the returned elements are read, never a frame.
+vi.mock("@react-three/fiber", () => ({ useFrame: () => {} }));
+
+const MIN_SPACING = 0.7;
+const OVERFLOW_PLACES = 12;
+const STEP_MS = 10;
+const EPSILON = 1e-9;
+
+const layout = buildCityLayout();
+const plazaNodes = layout.graph.nodes.filter(({ kind }) => kind === "plaza");
+const areaName = (id: AreaId) => layout.areas.find((area) => area.id === id)?.name ?? id;
+const stations = (id: AreaId) => layout.slots.filter(({ areaId }) => areaId === id).length;
+
+/** A box mesh in the space of the component that returned it. */
+interface Box {
+  x: number;
+  y: number;
+  z: number;
+  halfX: number;
+  halfY: number;
+  halfZ: number;
+}
+
+interface ElementProps {
+  children?: ReactNode;
+  geometry?: BufferGeometry;
+  position?: [number, number, number];
+  visible?: boolean;
+  items?: ReadonlyArray<{
+    x: number;
+    y: number;
+    z: number;
+    scale?: number | { x: number; y: number; z: number };
+  }>;
+}
+
+/** Every mesh in an element tree, instanced ones included. Hidden props are skipped. */
+function boxes(node: ReactNode, offset = [0, 0, 0]): Box[] {
+  if (Array.isArray(node)) return node.flatMap((child) => boxes(child, offset));
+  if (!isValidElement<ElementProps>(node) || node.props.visible === false) return [];
+  const { children, geometry, items, position = [0, 0, 0] } = node.props;
+  const at = offset.map((value, i) => value + position[i]);
+  const out: Box[] = [];
+  if (geometry) {
+    geometry.computeBoundingBox();
+    const bounds = geometry.boundingBox;
+    if (!bounds) throw new Error("Geometry without bounds");
+    const half = {
+      x: (bounds.max.x - bounds.min.x) / 2,
+      y: (bounds.max.y - bounds.min.y) / 2,
+      z: (bounds.max.z - bounds.min.z) / 2,
+    };
+    for (const item of items ?? [{ x: at[0], y: at[1], z: at[2] }]) {
+      const given = "scale" in item && item.scale !== undefined ? item.scale : 1;
+      const scale = typeof given === "number" ? { x: given, y: given, z: given } : given;
+      out.push({
+        x: item.x,
+        y: item.y,
+        z: item.z,
+        halfX: half.x * scale.x,
+        halfY: half.y * scale.y,
+        halfZ: half.z * scale.z,
+      });
+    }
+  }
+  return [...out, ...boxes(children, at)];
+}
+
+function Probe({ run }: { run: () => void }) {
+  run();
+  return null;
+}
+
+function render(build: () => ReactNode): Box[] {
+  let tree: ReactNode;
+  const run = () => {
+    tree = build();
+  };
+  renderToString(createElement(Probe, { run }));
+  return boxes(tree);
+}
+
+const bodyParts = render(() => {
+  const agent: AgentView = {
+    id: "body",
+    kind: "session",
+    activity: "idle" as AgentView["activity"],
+    placement: { x: 0, y: 0, z: 0, heading: 0 },
+  };
+  return AgentBlock({ agent, localLabel: false });
+});
+const body = {
+  halfWidth: Math.max(...bodyParts.map((part) => Math.abs(part.x) + part.halfX)),
+  halfDepth: Math.max(...bodyParts.map((part) => Math.abs(part.z) + part.halfZ)),
+  height: Math.max(...bodyParts.map((part) => part.y + part.halfY)),
+};
+
+interface Solid {
+  name: string;
+  cx: number;
+  cz: number;
+  halfX: number;
+  halfZ: number;
+}
+
+// Only the lamp cap color is read from the materials; no size depends on them.
+const tinted = { color: new Color() };
+const materials = { lambert: { accent: tinted, roof: tinted } } as unknown as CityMaterials;
+const sceneryBoxes = render(() => Scenery({ layout, materials }));
+
+/** The widest part, below head height, of the lamp or tree standing at each layout position. */
+function standing(kind: string, positions: ReadonlyArray<{ x: number; z: number }>): Solid[] {
+  return positions.map(({ x, z }) => {
+    const parts = sceneryBoxes.filter(
+      (part) => part.x === x && part.z === z && part.y - part.halfY < body.height,
+    );
+    if (parts.length === 0) throw new Error(`No drawn ${kind} at (${x}, ${z})`);
+    return {
+      name: `${kind} at (${x}, ${z})`,
+      cx: x,
+      cz: z,
+      halfX: Math.max(...parts.map((part) => part.halfX)),
+      halfZ: Math.max(...parts.map((part) => part.halfZ)),
+    };
+  });
+}
+
+// Buildings stand for the walls and the Security gate, as in the walk edge test.
+const solids: Solid[] = [
+  ...layout.areas.map(({ name, footprint }) => ({ name: `${name} building`, ...footprint })),
+  ...standing("lamp", layout.props.lamps),
+  ...standing("tree", layout.props.trees),
+  ...layout.breakSites.flatMap((site) =>
+    site.props.map(({ kind, x, z, halfX, halfZ }) => ({
+      name: `${site.id} ${kind} at (${x}, ${z})`,
+      cx: x,
+      cz: z,
+      halfX,
+      halfZ,
+    })),
+  ),
+];
+
+/** How far the body, turned to its heading, reaches into a footprint. Negative when apart. */
+function overlap(walker: NavAgent, solid: Solid): number {
+  const forward = [Math.sin(walker.heading), Math.cos(walker.heading)];
+  const right = [forward[1], -forward[0]];
+  const reach = (half: number[], axis: number[], u: number[], v: number[]) =>
+    half[0] * Math.abs(u[0] * axis[0] + u[1] * axis[1]) +
+    half[1] * Math.abs(v[0] * axis[0] + v[1] * axis[1]);
+  return Math.min(
+    ...[[1, 0], [0, 1], forward, right].map((axis) => {
+      const apart = Math.abs((walker.x - solid.cx) * axis[0] + (walker.z - solid.cz) * axis[1]);
+      return (
+        reach([body.halfWidth, body.halfDepth], axis, right, forward) +
+        reach([solid.halfX, solid.halfZ], axis, [1, 0], [0, 1]) -
+        apart
+      );
+    }),
+  );
+}
+
+function workers(area: AreaId, count: number): NavIntent[] {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `${area} ${index + 1}`,
+    area,
+    rest: "working",
+  }));
+}
+
+function person(navigator: Navigator, id: string): NavAgent {
+  const found = navigator.get(id);
+  if (!found) throw new Error(`Missing ${id}`);
+  return found;
+}
+
+interface Stop {
+  name: string;
+  agent: NavAgent;
+  x: number;
+  z: number;
+}
+
+/** Places the crew and names each stop, checking that every one of them is really parked. */
+function park(navigator: Navigator, crew: NavIntent[]): Stop[] {
+  navigator.sync(crew, { place: true });
+  navigator.tick(0);
+  const waiting = new Map<AreaId, number>();
+  return crew.map(({ id, area, breakSpot }) => {
+    const agent = person(navigator, id);
+    expect(agent.onTheWay, id).toBe(false);
+    let name: string;
+    if (area === null) {
+      const node = plazaNodes[breakSpot?.kind === "plaza" ? breakSpot.index : -1];
+      expect(agent, id).toMatchObject({ x: node.x, z: node.z, queued: false });
+      name = `plaza spot ${node.id}`;
+    } else if (agent.queued) {
+      const place = (waiting.get(area) ?? 0) + 1;
+      waiting.set(area, place);
+      name = `${areaName(area)} overflow ${place}`;
+    } else {
+      const slot = layout.slots.find((s) => s.id === agent.slotId);
+      expect(slot?.areaId, id).toBe(area);
+      expect(agent, id).toMatchObject({ x: slot?.x, z: slot?.z });
+      name = `${areaName(area)} workstation ${(slot?.index ?? -1) + 1} (${slot?.id})`;
+    }
+    return { name, agent, x: agent.x, z: agent.z };
+  });
+}
+
+const at = ({ x, z }: { x: number; z: number }) => `(${x.toFixed(3)}, ${z.toFixed(3)})`;
+
+describe("parked clearance", () => {
+  it("keeps every workstation, overflow place and plaza spot 0.70 m apart at once", () => {
+    const crew: NavIntent[] = [
+      ...AREA_IDS.flatMap((area) => workers(area, stations(area) + OVERFLOW_PLACES)),
+      ...plazaNodes.map(
+        (node, index): NavIntent => ({
+          id: node.id,
+          area: null,
+          rest: "idle",
+          breakSpot: { kind: "plaza", index },
+        }),
+      ),
+    ];
+    const stops = park(createNavigator({ layout }), crew);
+    expect(stops).toHaveLength(
+      layout.slots.length + AREA_IDS.length * OVERFLOW_PLACES + plazaNodes.length,
+    );
+
+    const offenders = stops.flatMap((a, index) =>
+      stops.slice(index + 1).flatMap((b) => {
+        const distance = Math.hypot(a.x - b.x, a.z - b.z);
+        return distance < MIN_SPACING - EPSILON
+          ? [`${a.name} ${at(a)} / ${b.name} ${at(b)}: ${distance.toFixed(3)} m`]
+          : [];
+      }),
+    );
+    expect(offenders, `${offenders.length} pairs too close:\n${offenders.join("\n")}`).toEqual([]);
+  });
+});
+
+describe("arrival clearance", () => {
+  it("reads the agent and every lamp and tree from the drawn components", () => {
+    expect(body.halfWidth).toBeGreaterThan(body.halfDepth);
+    expect(body.height).toBeGreaterThan(0);
+    expect(solids.length).toBeGreaterThan(
+      layout.areas.length + layout.props.lamps.length + layout.props.trees.length,
+    );
+  });
+
+  it.each(
+    AREA_IDS.flatMap((area) =>
+      Array.from({ length: OVERFLOW_PLACES }, (_, i) => ({
+        area,
+        name: areaName(area),
+        place: i + 1,
+      })),
+    ),
+  )("walks into $name overflow $place clear of people and scenery", ({ area, place }) => {
+    const anchorId = layout.areas.find(({ id }) => id === area)?.anchorId ?? "";
+    const anchor = nodeById(layout, anchorId);
+    if (!anchor) throw new Error(`Missing anchor for ${area}`);
+    const crew = [
+      ...workers(area, stations(area) + place - 1),
+      // Full as in the parked case: every workstation and overflow place of the others.
+      ...AREA_IDS.filter((other) => other !== area).flatMap((other) =>
+        workers(other, stations(other) + OVERFLOW_PLACES),
+      ),
+    ];
+    const lane = 0.3; // The navigator's default, also used to spot the arrival at the anchor.
+    const navigator = createNavigator({ layout });
+    const stops = park(navigator, crew);
+    const incoming: NavIntent = { id: "incoming", area, rest: "working" };
+    navigator.sync([...crew, incoming]);
+    const walker = person(navigator, incoming.id);
+    expect(walker).toMatchObject({ onTheWay: true, queued: true, slotId: null });
+
+    const samples: NavAgent[] = [{ ...walker }];
+    for (let now = STEP_MS; walker.onTheWay && now <= 90_000; now += STEP_MS) {
+      navigator.tick(now);
+      samples.push({ ...walker });
+    }
+    expect(walker).toMatchObject({ onTheWay: false, queued: true, state: "waiting" });
+    for (const { name, agent, x, z } of stops) expect(agent, name).toMatchObject({ x, z });
+
+    // The centerline passes through the anchor, so the body is then within one lane offset of
+    // it, plus what it walks in one sample (under 0.05 m).
+    const near = lane + 0.05;
+    const gap = (sample: NavAgent) => Math.hypot(sample.x - anchor.x, sample.z - anchor.z);
+    const first = samples.findIndex((sample) => gap(sample) <= near);
+    expect(first, "the walk reaches the destination anchor").toBeGreaterThanOrEqual(0);
+    let entry = first;
+    for (let i = first; i < samples.length && gap(samples[i]) <= near; i++) {
+      if (gap(samples[i]) < gap(samples[entry])) entry = i;
+    }
+    const approach = samples.slice(entry);
+
+    const label = `${areaName(area)} overflow ${place}`;
+    const offenders: string[] = [];
+    for (const stop of stops) {
+      let closest = { distance: Infinity, sample: approach[0] };
+      for (const sample of approach) {
+        const distance = Math.hypot(sample.x - stop.x, sample.z - stop.z);
+        if (distance < closest.distance) closest = { distance, sample };
+      }
+      if (closest.distance < MIN_SPACING - EPSILON)
+        offenders.push(
+          `${label}: passes ${stop.name} at ${closest.distance.toFixed(3)} m, walker at ${at(closest.sample)}`,
+        );
+    }
+    for (const solid of solids) {
+      let worst = { depth: -Infinity, sample: approach[0] };
+      for (const sample of approach) {
+        const depth = overlap(sample, solid);
+        if (depth > worst.depth) worst = { depth, sample };
+      }
+      if (worst.depth >= 0)
+        offenders.push(
+          `${label}: body touches ${solid.name}, overlap ${worst.depth.toFixed(3)} m, walker at ${at(worst.sample)}`,
+        );
+    }
+    expect(offenders, offenders.join("\n")).toEqual([]);
+  });
+});
