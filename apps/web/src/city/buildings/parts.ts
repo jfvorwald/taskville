@@ -3,7 +3,14 @@ import type { AreaId, CityLayout, WorkAreaLayout } from "../layout/index.ts";
 /** Which shared material a part uses; the palette maps tones to colors. */
 export type Tone = "wall" | "roof" | "accent" | "dark" | "glass" | "door";
 export type PartRole = "body" | "roof" | "door" | "feature" | "trim";
-export type PartShape = "box" | "sawtooth" | "dome" | "drum" | "dish";
+export type PartShape =
+  | "box"
+  | "door-frame"
+  | "door-plinth"
+  | "sawtooth"
+  | "dome"
+  | "drum"
+  | "dish";
 
 export interface Vec3 {
   x: number;
@@ -71,12 +78,12 @@ export function buildingParts(area: WorkAreaLayout): BuildingPart[] {
   const top = h + ROOF_THICKNESS;
   const inset = area.id === "workshop" ? 0.36 : 0.22;
   return [
-    part("trim", "accent", 0, 0.055, 0, w, 0.11, d),
+    part("trim", "accent", 0, 0.055, 0, w, 0.11, d, "door-plinth"),
     part("trim", "dark", 0, 0.14, 0, w - 0.12, 0.14, d - 0.12),
     part("body", "wall", 0, (h + 0.21) / 2, 0, w - inset, h - 0.21, d - 0.14),
     part("roof", "roof", 0, h + ROOF_THICKNESS / 2, 0, w, ROOF_THICKNESS, d),
     // The wall is inset so the sill, frame and glass can stay within the plinth.
-    part("trim", "dark", doorX, 0.85, halfZ - 0.055, 1.12, 1.7, 0.12),
+    part("trim", "dark", doorX, 0.85, halfZ - 0.055, 1.12, 1.7, 0.12, "door-frame"),
     part(
       "door",
       "door",

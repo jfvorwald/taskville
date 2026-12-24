@@ -57,6 +57,10 @@ function solid(shape: PartShape, door: boolean): BufferGeometry {
     }
     case "box":
       return door ? new BoxGeometry(1, 1, 1, 6, 3, 1) : new BoxGeometry(1, 1, 1);
+    case "door-frame":
+      return new BoxGeometry(1, 1, 1, 20, 8, 1);
+    case "door-plinth":
+      return new BoxGeometry(1, 1, 1, 32, 1, 8);
   }
 }
 
@@ -67,6 +71,7 @@ function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): B
   const glazing = roof.color.clone().lerp(glass.color, 0.34);
   const doorGlass = door.color.clone().lerp(glass.color, 0.2);
   const fascia = roof.color.clone().lerp(accent.color, 0.45);
+  const doorFrame = parts.find(({ shape }) => shape === "door-frame");
   const geometries = parts.map(({ position, size: dimensions, shape, tone, glow, role }) => {
     const edged =
       role === "roof" ||
@@ -91,12 +96,18 @@ function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): B
       let shade = 1;
       let strength = glow;
       if (role === "door" && normals.getZ(i) > 0.99) {
-        // The seam lights both panes and the sill. Jambs and the head sit in the canopy's shade.
+        // Both glass panes pick up the seam, with less light toward the jambs and canopy.
         const across = (2 * Math.abs(positions.getX(i))) / dimensions.x;
         const up = positions.getY(i) / dimensions.y + 0.5;
         color = doorGlass;
         shade = 1 - 0.22 * across;
         strength = (0.66 - 0.46 * across) * (1 - 0.38 * up);
+      } else if (shape === "door-frame" && normals.getZ(i) > 0.99) {
+        // The bounce is strongest at the pane edges and falls off toward the outer jambs.
+        const across = (2 * Math.abs(positions.getX(i))) / dimensions.x;
+        const inward = Math.min(1, 5 * (1 - across));
+        const up = positions.getY(i) / dimensions.y + 0.5;
+        strength = 0.29 * inward ** 2 * (1 - 0.58 * up) * (1 - 0.3 * across);
       } else if (shape === "sawtooth" && normals.getX(i) > 0.99) {
         color = glass.color;
         strength = 0.86;
@@ -120,6 +131,19 @@ function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): B
         // A little baked contact shade above the plinth and below the roof overhang.
         const top = positions.getY(i) > 0;
         shade = top ? 0.83 : 0.72;
+      }
+      if (shape === "door-plinth" && doorFrame) {
+        // Light reaches the upper lip immediately below the door and fades down to the paving.
+        const across =
+          Math.abs(positions.getX(i) + position.x - doorFrame.position.x) /
+          (doorFrame.size.x * 0.8);
+        const falloff = Math.max(0, 1 - across ** 2);
+        if (normals.getZ(i) > 0.99) {
+          strength = 0.21 * falloff ** 2 * (positions.getY(i) / dimensions.y + 0.5);
+        } else if (normals.getY(i) > 0.99) {
+          const depth = dimensions.z / 2 - positions.getZ(i);
+          strength = 0.21 * falloff ** 2 * Math.max(0, 1 - depth / 0.23);
+        }
       }
       colors.push(color.r * shade, color.g * shade, color.b * shade);
       emission[i] = strength;
