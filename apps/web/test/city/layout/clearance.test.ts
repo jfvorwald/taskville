@@ -274,6 +274,16 @@ describe("parked clearance", () => {
   });
 });
 
+it("keeps every parked body out of the buildings, lamps, trees and break furniture", () => {
+  const crew = AREA_IDS.flatMap((area) => workers(area, stations(area) + OVERFLOW_PLACES));
+  const inside = park(createNavigator({ layout }), crew).flatMap((stop) =>
+    solids
+      .filter((solid) => overlap(stop.agent, solid) > EPSILON)
+      .map((solid) => `${stop.name} ${at(stop)} in the ${solid.name}`),
+  );
+  expect(inside).toEqual([]);
+});
+
 describe("waiting lines", () => {
   // Distance alone lets a line stand at another building's door, where a viewer reads it as that
   // building's line.
@@ -518,5 +528,63 @@ it.each(["dispatch", "workshop", "review"] as const)(
     }
     expect(strayed, "farthest anyone went from their place").toBeLessThan(1);
     expect(line.slice(1).map(({ x, z }) => ({ x, z }))).toEqual(places.slice(0, -1));
+  },
+);
+
+it("forgets the way out of a line when motion is reduced", () => {
+  const seats = stations("dispatch");
+  const crew = workers("dispatch", seats + 4);
+  const navigator = createNavigator({ layout });
+  navigator.sync(crew, { place: true });
+  navigator.tick(0);
+  const last = crew.at(-1);
+  if (!last) throw new Error("Missing agent");
+  const others = crew.slice(0, -1);
+  const full = workers("review", stations("review"));
+  // Straight to the head of Review's line, without walking there.
+  navigator.sync([...others, ...full, { ...last, area: "review" }]);
+  navigator.setReducedMotion(true);
+  navigator.tick(100);
+  navigator.setReducedMotion(false);
+  const walker = person(navigator, last.id);
+  expect(walker.queued).toBe(true);
+  const start = { x: walker.x, z: walker.z };
+  navigator.sync([...others, ...full, { ...last, area: "security" }]);
+  let west = Infinity;
+  for (let now = 150; walker.onTheWay && now <= 60_000; now += 50) {
+    navigator.tick(now);
+    west = Math.min(west, walker.x);
+  }
+  expect(walker.slotId).toBe("security:0");
+  expect(west, `goes from (${start.x}, ${start.z}) without visiting Dispatch`).toBeGreaterThan(0);
+});
+
+it.each(["dispatch", "workshop", "review"] as const)(
+  "leaves the %s line by the aisle while the line is still moving up",
+  (id) => {
+    const seats = stations(id);
+    const crew = workers(id, seats + 6);
+    const elsewhere = id === "dispatch" ? "archives" : "dispatch";
+    const navigator = createNavigator({ layout });
+    navigator.sync(crew, { place: true });
+    navigator.tick(0);
+    const send = (gone: number[]) =>
+      crew.map((intent, index) =>
+        gone.includes(index - seats) ? { ...intent, area: elsewhere } : intent,
+      );
+    navigator.sync(send([0]) as NavIntent[]);
+    navigator.tick(50);
+    navigator.tick(250);
+    navigator.sync(send([0, 3]) as NavIntent[]);
+    const leaver = person(navigator, crew[seats + 3].id);
+    const ahead = [1, 2].map((place) => person(navigator, crew[seats + place].id));
+    let nearest = Infinity;
+    for (let now = 300; leaver.onTheWay && now <= 60_000; now += 50) {
+      navigator.tick(now);
+      for (const other of ahead) {
+        nearest = Math.min(nearest, Math.hypot(leaver.x - other.x, leaver.z - other.z));
+      }
+    }
+    expect(nearest).toBeGreaterThan(WALKING_PAST - 0.05);
   },
 );

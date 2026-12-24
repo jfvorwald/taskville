@@ -294,8 +294,9 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       if (i < 0) continue;
       const arms = areaOf.get(area)?.queue.length ?? 0;
       const spot = queueSpot(area, i);
-      if (i >= arms && dist(spot, { x: w.lx, z: w.lz }) < 1e-9)
-        w.wayOut = queueApproach(spot, false, true).slice(0, -1).reverse();
+      // From where it stands on the row, which is between two places while the line moves up.
+      if (i >= arms && w.last.free && Math.abs(w.lz - spot.z) < 1e-9)
+        w.wayOut = queueApproach({ ...spot, x: w.lx }, false, true).slice(0, -1).reverse();
       line.splice(i, 1);
       refreshQueue(area);
     }
@@ -730,6 +731,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     const end = w.path[w.path.length - 1];
     if (end !== undefined) moveTo(w, end);
     w.path = [];
+    w.wayOut = [];
     w.offX = 0;
     w.offZ = 0;
     settle(w);

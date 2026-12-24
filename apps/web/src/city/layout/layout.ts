@@ -549,7 +549,7 @@ export function buildCityLayout(): CityLayout {
   const trees: Tree[] = [
     { x: -13.5, z: -3.5, scale: 0.9 },
     { x: -13.5, z: 3, scale: 1 },
-    { x: -6.6, z: 13.3, scale: 0.9 },
+    { x: -7, z: 12.45, scale: 0.9 },
     { x: -3.25, z: 12.8, scale: 0.95 },
     { x: 13.5, z: 3.4, scale: 0.88 },
     { x: 13.5, z: -2.2, scale: 0.95 },
