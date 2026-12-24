@@ -25,9 +25,21 @@ const telemetry = new Set(
 const cap = Number(limit);
 const input = Buffer.allocUnsafe(cap + 1);
 const deadline = Date.now() + 1000;
+const MAX_ROLE_CODE_POINTS = 200;
 // Normal shutdown can wait for the pending read on an open input pipe.
 const timer = setTimeout(() => process.kill(process.pid, "SIGKILL"), 1000);
 let size = 0;
+
+function isSafeClaudeRole(role) {
+  if (typeof role !== "string" || role.length > 2 * MAX_ROLE_CODE_POINTS) return false;
+  return (
+    role.trim() !== "" &&
+    [...role].length <= MAX_ROLE_CODE_POINTS &&
+    !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(role) &&
+    redactText(role).spans.length === 0 &&
+    !role.split(/[\s:/\\]+/u).some((part) => part !== "" && redactText(part).spans.length > 0)
+  );
+}
 
 function project(text) {
   const value = JSON.parse(text);
@@ -87,7 +99,12 @@ function project(text) {
   if (legacy || hook === "SessionStart") {
     if (["startup", "resume", "clear", "compact"].includes(value.source))
       payload.source = value.source;
-    if (isHookId(value.agent_type, 200)) payload.agent_type = value.agent_type;
+    const role = value.agent_type;
+    const safeRole =
+      source === "claude-code" && hook === "SessionStart"
+        ? isSafeClaudeRole(role)
+        : isHookId(role, MAX_ROLE_CODE_POINTS);
+    if (safeRole) payload.agent_type = role;
   }
   if (legacy) return JSON.stringify(payload);
 

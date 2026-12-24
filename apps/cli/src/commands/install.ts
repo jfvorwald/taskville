@@ -258,7 +258,9 @@ export async function planContextFilter(p: Plan, contextName: string, shimSource
         : `Context filter: ${filter.path} is current`,
       `Prompt line: ${optIn ? "on with --prompt-line" : "off"}.`,
       "Failed delivery may leave a filtered retry record in the local spool.",
-      "A supporting engine can retain masked titles and opted-in masked prompt lines for as long as their events. Reinstall without --prompt-line to stop capturing future prompt lines.",
+      "A supporting engine can retain masked titles and opted-in masked prompt lines for as long as their events.",
+      "Reinstall without --prompt-line to stop future prompt capture in the selected scope.",
+      "Other opted-in scopes can keep capturing prompts until you reinstall each without --prompt-line.",
       "Context hooks skip records if the installed Node runtime or filter is unavailable.",
     ],
     install() {
