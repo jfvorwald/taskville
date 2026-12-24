@@ -1,5 +1,6 @@
 import { Box2, Box3, Mesh, Vector2, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
+import { type CrewClock, collapseCrew } from "../../../../src/city/crew/subagents/crew.ts";
 import { subagentScale } from "../../../../src/city/crew/subagents/generation.ts";
 import { crewGeometries } from "../../../../src/city/crew/subagents/resources.ts";
 import {
@@ -457,6 +458,33 @@ describe("workSpot at constrained street anchors", () => {
     expect(positions(formation, next, 900), "a backward seek rebuilds the formation").toEqual(
       fresh,
     );
+  });
+
+  it("keeps visible helpers in their clear spots when the crew marker opens", () => {
+    const street = streetPoint(-10, 15);
+    const start = { x: street.x - 2, z: street.z };
+    const stopped = { x: street.x - 1.65, z: street.z };
+    const ids = ["helper-a", "helper-b", "helper-c", "helper-d"];
+    const formation = new CrewFormation();
+    const sample = (parent: Point, clock: CrewClock) => {
+      const { individual } = collapseCrew(ids, clock);
+      const spots = formation.at(parent, reachOf(0), individual.length, clock.nowMs);
+      return individual.map((id, index) => ({ id, ...worldSpot(parent, spots[index]) }));
+    };
+
+    sample(start, { nowMs: 1000 });
+    const before = sample(stopped, { nowMs: 1100 });
+    const after = sample(stopped, { nowMs: 1110, fannedAtMs: 1105 });
+    expect(before.map(({ id }) => id)).toEqual(ids.slice(0, 3));
+    expect(after.map(({ id }) => id)).toEqual(ids);
+    for (const [index, helper] of after.entries()) {
+      for (const sibling of after.slice(index + 1)) {
+        expect.soft(gap(helper, sibling), `${helper.id} and ${sibling.id}`).toBeGreaterThan(0.5);
+      }
+    }
+    for (const [index, helper] of before.entries()) {
+      expect.soft(gap(helper, after[index]), `${helper.id} position change`).toBeCloseTo(0, 8);
+    }
   });
 
   it("keeps one working helper steady on an Archives arrival and departure", () => {

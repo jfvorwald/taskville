@@ -417,6 +417,115 @@ it.each([
 );
 
 it.each([
+  { workers: 11, slot: 1 },
+  { workers: 12, slot: 0 },
+  { workers: 12, slot: 1 },
+  { workers: 12, slot: 2 },
+  { workers: 12, slot: 3 },
+  { workers: 12, slot: 4 },
+  { workers: 18, slot: 1 },
+])(
+  "returns from a plaza break to Workshop slot $slot with $workers workers",
+  ({ workers, slot }) => {
+    const crew: NavIntent[] = Array.from({ length: workers }, (_, index) => ({
+      id: `worker-${index}`,
+      area: "workshop",
+      rest: "working",
+    }));
+    const worker = crew[slot];
+    const station = workshopSlots[slot];
+    const plaza = layout.graph.nodes.filter(({ kind }) => kind === "plaza");
+    const breakIndex = plaza.findIndex(({ id }) => id === "plaza:ne");
+    const breakStop = plaza[breakIndex];
+    if (!breakStop) throw new Error("Missing northeast plaza bay");
+    const onBreak: NavIntent[] = crew.map((intent) =>
+      intent === worker
+        ? { ...intent, rest: "idle", breakSpot: { kind: "plaza", index: breakIndex } }
+        : intent,
+    );
+
+    for (const lane of [0, 0.3]) {
+      const navigator = createNavigator({ layout, lane });
+      navigator.sync(crew, { place: true });
+      navigator.tick(0);
+      const returning = navigator.get(worker.id);
+      if (!returning) throw new Error(`Missing Workshop worker at ${station.id}`);
+      expect(returning).toMatchObject({ x: station.x, z: station.z, slotId: station.id });
+      navigator.sync(onBreak);
+      expect(returning.onTheWay).toBe(true);
+      let now = 0;
+      while (returning.onTheWay && now < 60_000) {
+        now += 5;
+        navigator.tick(now);
+      }
+      expect(returning).toMatchObject({
+        x: breakStop.x,
+        z: breakStop.z,
+        slotId: station.id,
+        onTheWay: false,
+        state: "idle",
+      });
+
+      let queueIndex = 0;
+      const occupied = navigator
+        .list()
+        .filter((person) => person !== returning)
+        .map((person) => {
+          const { x, z, queued, slotId, onTheWay } = person;
+          expect(onTheWay).toBe(false);
+          return {
+            person,
+            stop: { x, z, queued, slotId },
+            label: queued ? `queue index ${queueIndex++} at (${x}, ${z})` : slotId,
+            closest: Infinity,
+            atMs: 0,
+          };
+        });
+      expect(queueIndex).toBe(workers - workshopSlots.length);
+      expect(new Set(occupied.map(({ stop }) => `${stop.x},${stop.z}`)).size).toBe(workers - 1);
+      const occupiedSlots = occupied
+        .filter(({ stop }) => !stop.queued)
+        .map(({ stop }) => stop.slotId);
+      expect(new Set(occupiedSlots)).toEqual(
+        new Set(workshopSlots.filter(({ id }) => id !== station.id).map(({ id }) => id)),
+      );
+
+      navigator.sync(crew);
+      expect(returning.onTheWay).toBe(true);
+      const deadline = now + 60_000;
+      while (returning.onTheWay && now < deadline) {
+        now += 5;
+        navigator.tick(now);
+        for (const other of occupied) {
+          const distance = Math.hypot(returning.x - other.person.x, returning.z - other.person.z);
+          if (distance < other.closest) {
+            other.closest = distance;
+            other.atMs = now;
+          }
+        }
+      }
+      expect(returning).toMatchObject({
+        x: station.x,
+        z: station.z,
+        slotId: station.id,
+        onTheWay: false,
+        state: "working",
+      });
+      for (const { person, stop } of occupied)
+        expect(person).toMatchObject({ ...stop, onTheWay: false });
+      expect
+        .soft(
+          occupied
+            .filter(({ closest }) => closest < 0.7)
+            .map(({ label, closest, atMs }) => `${label}: ${closest.toFixed(3)} m at ${atMs} ms`),
+          `lane ${lane} keeps 0.70 m clearance from occupied positions`,
+        )
+        .toEqual([]);
+    }
+  },
+);
+
+it.each([
   { origin: "Review", destination: "Dispatch", workers: 6, queued: 1, eastVisitor: false },
   { origin: "Review", destination: "Dispatch", workers: 12, queued: 7, eastVisitor: false },
   { origin: "Review", destination: "Dispatch", workers: 18, queued: 13, eastVisitor: false },
