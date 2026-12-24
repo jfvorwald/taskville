@@ -107,7 +107,7 @@ function groundShadows(layout: CityLayout) {
     };
 
     ctx.filter = "blur(1.5px)";
-    ctx.fillStyle = "rgba(255, 255, 255, 0.60)";
+    ctx.fillStyle = "rgba(255, 255, 255, 0.44)";
     ctx.beginPath();
     for (const { position, size } of parts) {
       silhouette(
@@ -130,12 +130,13 @@ function groundShadows(layout: CityLayout) {
     }
     ctx.fill();
 
-    ctx.filter = "blur(3px)";
-    ctx.fillStyle = "rgba(255, 255, 255, 0.48)";
+    // Keep the stronger contact near the footing, with a shorter, sharper projected edge.
+    ctx.filter = "blur(1.1px)";
+    ctx.fillStyle = "rgba(255, 255, 255, 0.36)";
     ctx.beginPath();
     for (const { footprint } of layout.areas) {
       const { cx, cz, halfX, halfZ } = footprint;
-      ctx.rect(cx - halfX - 0.19, cz - halfZ - 0.19, halfX * 2 + 0.38, halfZ * 2 + 0.38);
+      silhouette(cx, cz, halfX * 2 + 0.24, halfZ * 2 + 0.24, 0, 0.58);
     }
     ctx.fill();
     texture.needsUpdate = true;
@@ -231,8 +232,8 @@ export function GroundLight({
       return {
         x: door.x,
         y: 0.086,
-        z: door.z + 0.8,
-        scale: { x: 2.65, y: 1, z: 3.12 },
+        z: door.z + 0.86,
+        scale: { x: 3.18, y: 1, z: 3.35 },
       };
     });
     const spills: InstanceTransform[] = [];

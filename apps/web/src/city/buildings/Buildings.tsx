@@ -80,7 +80,10 @@ function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): B
       role === "roof" ||
       (role === "trim" && tone === "accent") ||
       (role === "feature" && tone === "roof" && shape === "box");
-    const primitive = solid(shape, role === "door");
+    const wallDoor = role === "body" && tone === "wall" ? doorFrame : undefined;
+    const primitive = wallDoor
+      ? new BoxGeometry(1, 1, 1, 24, 24, 1)
+      : solid(shape, role === "door");
     const geometry = primitive.index ? primitive.toNonIndexed() : primitive;
     if (geometry !== primitive) primitive.dispose();
     geometry.center();
@@ -131,9 +134,17 @@ function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): B
         color = fascia;
         shade = normals.getY(i) < -0.5 ? 0.58 : 1.22;
       } else if (role === "body" && tone === "wall" && normals.getY(i) < 0.5) {
-        // A little baked contact shade above the plinth and below the roof overhang.
-        const top = positions.getY(i) > 0;
-        shade = top ? 0.83 : 0.72;
+        // Keep the wall's contact shading continuous after subdividing it for the light falloff.
+        shade = 0.775 + (0.11 * positions.getY(i)) / dimensions.y;
+        if (wallDoor && normals.getZ(i) > 0.99) {
+          const localX = positions.getX(i);
+          const across = (localX + position.x - wallDoor.position.x) / 1.48;
+          const up = (positions.getY(i) + position.y - wallDoor.position.y) / 1.1;
+          const falloff = Math.max(0, 1 - across ** 2 - up ** 2);
+          // End the bounce at the corner, including beside Review's off-center frame.
+          const corner = Math.max(0, dimensions.x / 2 - Math.abs(localX));
+          strength = 0.28 * falloff ** 2 * Math.min(1, corner / 0.16);
+        }
       }
       if (shape === "door-plinth" && doorFrame) {
         // Light reaches the upper lip immediately below the door and fades down to the paving.

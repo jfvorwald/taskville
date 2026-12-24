@@ -165,8 +165,9 @@ function features(
             ),
           ];
         }),
-        part("feature", "dark", -2.3, top + 1.22, -1.4, 0.65, 2.44, 0.66),
-        part("feature", "glass", -2.3, top + 2.35, -1.4, 0.7, 0.07, 0.7, "box", 0.72),
+        // The collar spans the gap between the stack and the cap's underside.
+        part("feature", "dark", -2.3, top + 1.105, -1.4, 0.65, 2.21, 0.66),
+        part("feature", "glass", -2.3, top + 2.29, -1.4, 0.75, 0.16, 0.75, "box", 0.95),
         part("feature", "roof", -2.3, top + 2.47, -1.4, 0.83, 0.2, 0.83),
         ...[-1, 0, 1].flatMap((bay) =>
           [-1.5, -0.75, 0, 0.75, 1.5].map((z) =>
