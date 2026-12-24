@@ -351,7 +351,7 @@ export class PermissionBridge {
       key: codexKey(sessionId, turnId, subject.sourceAgentId, toolName, toolInput),
       ...(turnId === undefined ? {} : { turnId }),
       holdMs: this.#codexHoldWindowMs,
-      holdable: own(raw, "permission_mode") !== "bypassPermissions",
+      holdable: !isSessionOnlyTool(toolName) && own(raw, "permission_mode") !== "bypassPermissions",
       onClose: "release",
       signal,
     });
