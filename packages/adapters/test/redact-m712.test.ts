@@ -322,6 +322,75 @@ describe("shell password options", () => {
     }
   });
 
+  it.each([
+    [
+      "MySQL in a double-quoted script joined to a password",
+      'sh -c "mysql -p"orchid73" fixture"',
+      ["orchid73"],
+      " fixture",
+    ],
+    [
+      "MySQL in a single-quoted script joined to a password",
+      "sh -c 'mysql -p'orchid73' fixture'",
+      ["orchid73"],
+      " fixture",
+    ],
+    [
+      "Docker with a quoted -p",
+      'docker login "-p" orchid73 registry.test',
+      ["orchid73"],
+      " registry.test",
+    ],
+    [
+      "Podman with a quoted -p",
+      'podman login "-p" orchid73 registry.test',
+      ["orchid73"],
+      " registry.test",
+    ],
+    [
+      "Docker with a double-quoted -p joined to its value",
+      'docker login "-p"orchid73 registry.test',
+      ["orchid73"],
+      " registry.test",
+    ],
+    [
+      "Podman with a single-quoted -p joined to its value",
+      "podman login '-p'orchid73 registry.test",
+      ["orchid73"],
+      " registry.test",
+    ],
+    [
+      "MySQL in an SSH remote command with a spaced password",
+      String.raw`ssh host "mysql -p\"orchid indigo\" app"`,
+      ["orchid", "indigo"],
+      " app",
+    ],
+    [
+      "MySQL in a command substitution inside a double-quoted script",
+      'sh -c "echo $(mysql -p"orchid73" fixture)"',
+      ["orchid73"],
+      " fixture",
+    ],
+  ] as const)("masks shell passwords for %s", (_name, command, markers, readable) => {
+    for (const [surface, output] of [
+      ["shared scanner", redactText(command).text],
+      ["local excerpt", localLine(command)],
+    ] as const) {
+      for (const marker of markers) expect.soft(output, surface).not.toContain(marker);
+      expect.soft(output, surface).toContain(mask);
+      expect.soft(output, surface).toContain(readable);
+    }
+  });
+
+  it.each([
+    ["SSH port", 'ssh "-p"2222 host'],
+    ["database argument after a bare MySQL -p", `sh -c "mysql -p"' fixture'`],
+    ["registry argument", 'docker login "registry."test'],
+  ])("keeps the joined %s readable", (_name, command) => {
+    expect.soft(redactText(command).text).toBe(command);
+    expect(localLine(command)).toBe(command);
+  });
+
   describe.each([
     ["prompt", "-P mysql", "-P mysql"],
     ["file name", "-f mysql", "-f mysql"],

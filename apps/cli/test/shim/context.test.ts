@@ -253,6 +253,54 @@ describe.each<{ source: Source; script: string }>([
         ["orchid"],
         " fixture",
       ],
+      [
+        "MySQL in a double-quoted script joined to a password",
+        'sh -c "mysql -p"orchid73" fixture"',
+        ["orchid73"],
+        " fixture",
+      ],
+      [
+        "MySQL in a single-quoted script joined to a password",
+        "sh -c 'mysql -p'orchid73' fixture'",
+        ["orchid73"],
+        " fixture",
+      ],
+      [
+        "Docker with a quoted -p",
+        'docker login "-p" orchid73 registry.test',
+        ["orchid73"],
+        " registry.test",
+      ],
+      [
+        "Podman with a quoted -p",
+        'podman login "-p" orchid73 registry.test',
+        ["orchid73"],
+        " registry.test",
+      ],
+      [
+        "Docker with a double-quoted -p joined to its value",
+        'docker login "-p"orchid73 registry.test',
+        ["orchid73"],
+        " registry.test",
+      ],
+      [
+        "Podman with a single-quoted -p joined to its value",
+        "podman login '-p'orchid73 registry.test",
+        ["orchid73"],
+        " registry.test",
+      ],
+      [
+        "MySQL in an SSH remote command with a spaced password",
+        String.raw`ssh host "mysql -p\"orchid indigo\" app"`,
+        ["orchid", "indigo"],
+        " app",
+      ],
+      [
+        "MySQL in a command substitution inside a double-quoted script",
+        'sh -c "echo $(mysql -p"orchid73" fixture)"',
+        ["orchid73"],
+        " fixture",
+      ],
     ] as const)(
       "masks %s passwords in opted-in prompts and explicit titles",
       async (_name, command, markers, readable) => {
