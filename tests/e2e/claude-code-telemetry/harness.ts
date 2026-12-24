@@ -42,6 +42,8 @@ export interface Engine {
 
 /** Starts `taskville serve --headless` and resolves once it printed its pairing URL. */
 export async function startEngine(home: string, port: number): Promise<Engine> {
+  // Installed hooks already have their filter when replay starts timing delivery.
+  await prepareContextFilter(home);
   const child = spawn(
     process.execPath,
     [CLI_MAIN, "serve", "--headless", "--home", home, "--port", String(port)],
