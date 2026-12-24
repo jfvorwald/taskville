@@ -53,19 +53,18 @@ export interface HookSource {
   ingestHook(input: HookInput): Promise<HookIngestResponse>;
 }
 
+/** The committed position of a newly accepted Claude hook within its resolved project. */
+export interface AcceptedClaudeHook {
+  projectId: string;
+  firstIngestSequence: number;
+}
+
 export interface ClaudeCodeRouteOptions {
   /**
    * Called with the raw payload after its events committed. Claude requires every event to be
-   * newly accepted and passes the resolved project. Codex requires at least one accepted event.
+   * newly accepted and passes their project and sequence. Codex requires at least one accepted event.
    */
-  observeHook?: (payload: Record<string, unknown>, projectId?: string) => void;
-}
-
-function isAccepted(response: HookIngestResponse, claude: boolean): boolean {
-  if (response.ignored === true || response.results.length === 0) return false;
-  return claude
-    ? response.results.every((r) => r.status === "accepted")
-    : response.results.some((r) => r.status === "accepted");
+  observeHook?: (payload: Record<string, unknown>, accepted?: AcceptedClaudeHook) => void;
 }
 
 /**
@@ -116,13 +115,23 @@ export function registerHooksRoute(
         );
       }
       const response = await source.ingestHook(wrapper);
-      if (options.observeHook !== undefined && isAccepted(response, claude)) {
+      if (options.observeHook !== undefined && response.ignored !== true) {
         // The observer is a side channel (the permission bridge closing a request): it cannot
         // fail a hook whose events are already committed.
         try {
           if (claude) {
-            options.observeHook(wrapper.payload, response.projectId);
-          } else {
+            const first = response.results[0];
+            if (
+              first?.status === "accepted" &&
+              response.results.every((r) => r.status === "accepted")
+            ) {
+              // The hook's events commit together. The first sequence bounds prior openings.
+              options.observeHook(wrapper.payload, {
+                projectId: response.projectId,
+                firstIngestSequence: first.ingestSequence,
+              });
+            }
+          } else if (response.results.some((r) => r.status === "accepted")) {
             options.observeHook(wrapper.payload);
           }
         } catch {

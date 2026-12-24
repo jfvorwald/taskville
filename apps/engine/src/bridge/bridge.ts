@@ -12,6 +12,7 @@ import {
 } from "@taskville/protocol";
 import type { Logger } from "pino";
 import { matchProjectRoot, resolveProjectId } from "../sources/claude-code/index.ts";
+import type { AcceptedClaudeHook } from "../sources/claude-code/route.ts";
 import type { Storage } from "../storage/index.ts";
 import type { StreamHub } from "../stream/index.ts";
 import { commitEngineEvent, type EngineCommitOptions } from "./commit.ts";
@@ -97,6 +98,8 @@ interface Tracked {
   projectId: string;
   sessionId: string;
   agentId: string;
+  /** Sequence of this request's own `request.opened`, even when the projection folds it. */
+  openedSequence: number;
   /** Session, agent, prompt, tool name, and input hash, as S-1 correlates them; undefined if unhashable. */
   key: string | undefined;
   /** `open` until the bridge records an outcome or a city decision reaches the hook. */
@@ -391,6 +394,7 @@ export class PermissionBridge {
       projectId,
       sessionId,
       agentId,
+      openedSequence: opened.ingestSequence,
       key: spec.key,
       state: "open",
       ...(spec.turnId === undefined ? {} : { turnId: spec.turnId }),
@@ -467,9 +471,9 @@ export class PermissionBridge {
    * else, a Notification and other same-session events included, closes nothing. Two requests
    * with identical correlation fields (open or already closed) are ambiguous and close nothing.
    */
-  observeHook(raw: unknown, projectId?: string): void {
+  observeHook(raw: unknown, accepted?: AcceptedClaudeHook): void {
     if (this.#closed) return;
-    void this.#observeHook(raw, projectId).catch((error) => {
+    void this.#observeHook(raw, accepted).catch((error) => {
       this.#logFailure(error, "bridge telemetry outcome failed");
     });
   }
@@ -501,7 +505,7 @@ export class PermissionBridge {
     };
   }
 
-  async #observeHook(raw: unknown, projectId?: string): Promise<void> {
+  async #observeHook(raw: unknown, accepted?: AcceptedClaudeHook): Promise<void> {
     if (!isRecord(raw) || own(raw, "hook_event_name") !== "PostToolUse") return;
     const sessionId = idText(own(raw, "session_id"));
     const toolName = idText(own(raw, "tool_name"));
@@ -518,7 +522,8 @@ export class PermissionBridge {
       own(raw, "tool_input"),
     );
     if (key === undefined) return;
-    const acceptedByRoute = projectId !== undefined;
+    const acceptedByRoute = accepted !== undefined;
+    let projectId = accepted?.projectId;
     // The live route has already routed the hook. Resolve cwd only for older direct callers.
     let observedRequests: Set<Tracked> | undefined;
     if (projectId === undefined) {
@@ -540,6 +545,7 @@ export class PermissionBridge {
     const [requestId, tracked] = match;
     if (
       tracked.state !== "open" ||
+      (accepted !== undefined && tracked.openedSequence >= accepted.firstIngestSequence) ||
       (observedRequests !== undefined && !observedRequests.has(tracked))
     )
       return;
