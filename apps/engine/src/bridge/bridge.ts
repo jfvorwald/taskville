@@ -550,14 +550,18 @@ export class PermissionBridge {
       this.#hasOpenAlias(requestId, tracked)
     ) {
       // A failed append leaves this match eligible for a later accepted observation.
-      if (this.#commitTerminal(requestId, tracked, "allow") !== undefined) {
+      if (this.#commitTerminal(requestId, tracked, "allow", acceptedByRoute) !== undefined) {
         tracked.state = "closed";
       }
       return;
     }
     tracked.state = "closed";
     try {
-      this.#recordTerminal(requestId, tracked, "allow");
+      this.#recordTerminal(requestId, tracked, "allow", acceptedByRoute);
+    } catch (error) {
+      // The hold still falls through, but a fresh accepted observation can record the outcome.
+      if (acceptedByRoute) tracked.state = "open";
+      throw error;
     } finally {
       this.#take(requestId)?.resolve(fallThrough());
     }
@@ -686,13 +690,14 @@ export class PermissionBridge {
     requestId: string,
     tracked: Tracked,
     decision: "allow" | "deny" | undefined,
+    retryOnFailure = false,
   ): void {
     // A request the projection merged into another ("one prompt, one red state") has no record of
     // its own; resolving its ID would close the record it was merged into, which may be a
     // different request whose hook is still held.
     const projection = this.#options.storage.projection<ProjectState>(tracked.projectId);
     if (projection === undefined || !Object.hasOwn(projection.state.requests, requestId)) return;
-    this.#commitTerminal(requestId, tracked, decision);
+    this.#commitTerminal(requestId, tracked, decision, retryOnFailure);
   }
 
   #hasOpenAlias(requestId: string, tracked: Tracked): boolean {
@@ -709,20 +714,28 @@ export class PermissionBridge {
     );
   }
 
-  #commitTerminal(requestId: string, tracked: Tracked, decision: "allow" | "deny" | undefined) {
-    return this.#commit({
-      projectId: tracked.projectId,
-      sourceId: BRIDGE_SOURCE_ID,
-      sourceEventId: `request.resolved:${requestId}`,
-      agentId: tracked.agentId,
-      sessionId: tracked.sessionId,
-      type: "request.resolved",
-      payload: {
-        requestId,
-        resolution: "answered_elsewhere",
-        ...(decision === undefined ? {} : { decision }),
+  #commitTerminal(
+    requestId: string,
+    tracked: Tracked,
+    decision: "allow" | "deny" | undefined,
+    retryOnFailure = false,
+  ) {
+    return this.#commit(
+      {
+        projectId: tracked.projectId,
+        sourceId: BRIDGE_SOURCE_ID,
+        sourceEventId: `request.resolved:${requestId}`,
+        agentId: tracked.agentId,
+        sessionId: tracked.sessionId,
+        type: "request.resolved",
+        payload: {
+          requestId,
+          resolution: "answered_elsewhere",
+          ...(decision === undefined ? {} : { decision }),
+        },
       },
-    });
+      retryOnFailure,
+    );
   }
 
   /** Removes a held request, stops its timer and listener, and drops its exact input. */
@@ -772,25 +785,33 @@ export class PermissionBridge {
     this.#options.logger?.error({ errName: (error as Error).name }, message);
   }
 
-  #commit(event: Record<string, unknown>) {
-    return commitEngineEvent(
-      {
-        storage: this.#options.storage,
-        hub: this.#options.hub,
-        ...(this.#options.onCommit ? { onCommit: this.#options.onCommit } : {}),
-        ...(this.#options.now ? { now: this.#options.now } : {}),
-        ...(this.#options.newEventId ? { newEventId: this.#options.newEventId } : {}),
-        ...(this.#options.logger ? { logger: this.#options.logger } : {}),
-      },
-      {
-        schemaVersion: 1,
-        occurredAt: (this.#options.now ?? (() => new Date()))().toISOString(),
-        evidenceIds: [],
-        provenance: "live",
-        late: false,
-        ...event,
-      },
-    );
+  #commit(event: Record<string, unknown>, retryOnFailure = false) {
+    const now = this.#options.now ?? (() => new Date());
+    const input = {
+      schemaVersion: 1,
+      occurredAt: now().toISOString(),
+      evidenceIds: [],
+      provenance: "live",
+      late: false,
+      ...event,
+    };
+    let receivedAt: Date | undefined;
+    let eventId: string | undefined;
+    const options: EngineCommitOptions = {
+      storage: this.#options.storage,
+      hub: this.#options.hub,
+      ...(this.#options.onCommit ? { onCommit: this.#options.onCommit } : {}),
+      ...(this.#options.logger ? { logger: this.#options.logger } : {}),
+      now: () => (receivedAt ??= now()),
+      newEventId: () => (eventId ??= (this.#options.newEventId ?? randomUUID)()),
+    };
+    try {
+      return commitEngineEvent(options, input);
+    } catch (error) {
+      if (!retryOnFailure || this.#closed) throw error;
+      // Retry the same outcome immediately after rollback, within this observation.
+      return commitEngineEvent(options, input);
+    }
   }
 }
 
