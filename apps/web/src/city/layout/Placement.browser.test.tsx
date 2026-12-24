@@ -837,6 +837,80 @@ it("keeps the rendered doorway glow responsive while the facade fades and after 
   }
 }, 20_000);
 
+it("lights the solid doorway jambs at Dispatch and Review", async () => {
+  const layout = buildCityLayout();
+  const probes = ["dispatch", "review"].map((id) => {
+    const area = layout.areas.find((area) => area.id === id);
+    if (!area) throw new Error(`Missing ${id} building`);
+    const parts = buildingParts(area);
+    const door = parts.find(({ role }) => role === "door");
+    if (!door) throw new Error(`Missing ${area.name} door`);
+    const frame = parts.find(
+      ({ role, position, size }) =>
+        role === "trim" &&
+        position.x === door.position.x &&
+        Math.abs(position.z - door.position.z) < door.size.z &&
+        size.x > door.size.x &&
+        size.y >= door.size.y,
+    );
+    if (!frame) throw new Error(`Missing ${area.name} door surround`);
+    // Look straight at the jamb, halfway between the panel edge and the outside of the frame.
+    // The patch is at door mid-height, above the horizontal spill and clear of both glass strips.
+    const halfJamb = (frame.size.x - door.size.x) / 4;
+    const position = {
+      ...door.position,
+      x: door.position.x + door.size.x / 2 + halfJamb,
+      z: frame.position.z + frame.size.z / 2,
+    };
+    return { name: area.name, probe: facadeProbe(position, halfJamb / 2) };
+  });
+  const previousMode = themeController.store.getState().mode;
+  const palette = cityPaletteFromTokens(resolveTokens(themeController.theme(), "day"));
+  const lighting = createLightingController({
+    theme: themeController,
+    initialSetting: "always-day",
+  });
+  let sceneState: (() => RootState) | undefined;
+  const view = await render(
+    <div style={{ width: 320, height: 240 }}>
+      <Canvas
+        dpr={1}
+        frameloop="demand"
+        onCreated={({ get }) => {
+          sceneState = get;
+        }}
+      >
+        <CityScene layout={layout} palette={palette} />
+        <DayNightLighting controller={lighting} start={false} />
+      </Canvas>
+    </div>,
+  );
+  const target = new WebGLRenderTarget(4, 4);
+  try {
+    await vi.waitFor(() => expect(sceneState?.().gl.info.render.frame ?? 0).toBeGreaterThan(0), {
+      timeout: 10_000,
+    });
+    const state = sceneState?.();
+    if (!state) throw new Error("Missing rendered city");
+    const lit = probes.map((sample) => ({
+      ...sample,
+      on: renderedBrightness(state, sample.probe, target),
+    }));
+    flushSync(() => setSharedEmissiveLevel(0));
+    for (const { name, probe, on } of lit) {
+      const off = renderedBrightness(state, probe, target);
+      expect
+        .soft(on, `${name} solid jamb brightness ${off.toFixed(2)} → ${on.toFixed(2)}`)
+        .toBeGreaterThan(off);
+    }
+  } finally {
+    target.dispose();
+    await view.unmount();
+    themeController.setMode(previousMode);
+    setSharedEmissiveLevel(1);
+  }
+}, 20_000);
+
 it("gives a Workshop parent and its first three helpers distinct projected space", async () => {
   const previousViewport = { width: window.innerWidth, height: window.innerHeight };
   const layout = buildCityLayout();
