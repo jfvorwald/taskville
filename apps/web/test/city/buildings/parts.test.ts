@@ -12,6 +12,8 @@ import {
   fitZoom,
   projectToScreen,
 } from "../../../src/city/layout/index.ts";
+import { aeroTheme } from "../../../src/themes/aero/index.ts";
+import { steampunkTheme } from "../../../src/themes/steampunk/index.ts";
 
 const ordinaryAreas = CITY_LAYOUT.areas.filter(({ id }) => id !== "security");
 const cameraFacingSides = [
@@ -259,6 +261,45 @@ describe("procedural building parts", () => {
       }
     }
   });
+
+  it.each([steampunkTheme, aeroTheme])(
+    "seats $name roof trim that spans the Security passage against its canopy",
+    (theme) => {
+      const area = CITY_LAYOUT.areas.find(({ id }) => id === "security");
+      if (!area) throw new Error("Missing Security");
+      const parts = buildingParts(area);
+      const roof = parts.find(({ role }) => role === "roof");
+      const gate = parts.find(({ role }) => role === "door");
+      if (!roof || !gate) throw new Error("Missing Security canopy or gate");
+      const canopy = envelope(roof);
+      const { cx, cz } = area.footprint;
+
+      for (const accent of theme.accents) {
+        if (accent.areas !== "all" && !accent.areas.includes(area.id)) continue;
+        const strip = new Box3().setFromCenterAndSize(
+          new Vector3(cx + accent.x, accent.y, cz + accent.z),
+          new Vector3(accent.sx, accent.sy, accent.sz),
+        );
+        if (
+          accent.sx <= Math.max(accent.sy, accent.sz) ||
+          strip.min.x > gate.position.x ||
+          strip.max.x < gate.position.x ||
+          strip.max.y < canopy.min.y
+        )
+          continue;
+
+        // The piers can carry their own trim. A strip over the passage meets the central canopy.
+        const verticalGap = Math.max(canopy.min.y - strip.max.y, strip.min.y - canopy.max.y, 0);
+        const depthGap = Math.max(canopy.min.z - strip.max.z, strip.min.z - canopy.max.z, 0);
+        expect
+          .soft(
+            Math.hypot(verticalGap, depthGap),
+            `${accent.id}: ${verticalGap.toFixed(3)} m vertical and ${depthGap.toFixed(3)} m depth gap`,
+          )
+          .toBeLessThanOrEqual(1e-6);
+      }
+    },
+  );
 
   it.each(ordinaryAreas)(
     "keeps the $name door face in front of overlapping opaque trim",

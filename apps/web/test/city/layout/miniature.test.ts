@@ -1,6 +1,11 @@
 import { expect, it } from "vitest";
+import { sharedGeometries } from "../../../src/city/agents/resources.ts";
+import { agentScale } from "../../../src/city/agents/scale.ts";
 import { buildingParts } from "../../../src/city/buildings/parts.ts";
+import { CROWN_SIZE, TRUNK_HEIGHT } from "../../../src/city/buildings/Scenery.tsx";
 import {
+  AREA_IDS,
+  type AreaId,
   buildCityLayout,
   CITY_CAMERA,
   type Footprint,
@@ -9,10 +14,17 @@ import {
   nodeById,
   projectToScreen,
 } from "../../../src/city/layout/index.ts";
-import { createNavigator, type NavIntent } from "../../../src/city/movement/navigator.ts";
+import {
+  createNavigator,
+  type NavAgent,
+  type NavIntent,
+  type Navigator,
+} from "../../../src/city/movement/navigator.ts";
 
 const layout = buildCityLayout();
 const workshopSlots = layout.slots.filter((slot) => slot.areaId === "workshop");
+const MIN_SPACING = 0.7;
+const BUSY_COUNT = 12;
 
 // World x follows columns and world z follows rows in the design's ten-unit grid.
 it.each([
@@ -210,6 +222,245 @@ it("walks a fifth Workshop worker to a distinct workstation while the first four
   expect(new Set(arrivals.map(({ slotId }) => slotId)).size).toBe(5);
   expect(new Set(arrivals.map(({ x, z }) => `${x},${z}`)).size).toBe(5);
 });
+
+function workersAt(area: AreaId, count: number): NavIntent[] {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `${area} worker ${index + 1}`,
+    area,
+    rest: "working",
+  }));
+}
+
+function capacity(area: AreaId) {
+  return layout.slots.filter((slot) => slot.areaId === area).length;
+}
+
+function worker(navigator: Navigator, id: string): NavAgent {
+  const person = navigator.get(id);
+  if (!person) throw new Error(`Missing ${id}`);
+  return person;
+}
+
+function parkedCrew(navigator: Navigator, crew: NavIntent[], area: AreaId): NavAgent[] {
+  const parked = crew.map(({ id }) => worker(navigator, id));
+  const slots = parked.filter(({ queued }) => !queued).map(({ slotId }) => slotId);
+  expect(slots).toHaveLength(Math.min(crew.length, capacity(area)));
+  expect(new Set(slots).size).toBe(slots.length);
+  for (const person of parked) {
+    expect(person, person.id).toMatchObject({
+      onTheWay: false,
+      state: person.queued ? "waiting" : "working",
+    });
+    if (person.queued) expect(person.slotId, person.id).toBeNull();
+    else expect(layout.slots.find(({ id }) => id === person.slotId)?.areaId).toBe(area);
+  }
+  return parked;
+}
+
+function describeStop(person: NavAgent): string {
+  return person.slotId ?? `${person.id} (queue)`;
+}
+
+function queueEncroachments(crew: NavAgent[], neighbors?: NavAgent[]): string[] {
+  return crew.flatMap((a, index) =>
+    (neighbors ?? crew.slice(index + 1)).flatMap((b) => {
+      if (!a.queued && !b.queued) return [];
+      const distance = Math.hypot(a.x - b.x, a.z - b.z);
+      return distance < MIN_SPACING
+        ? [`${describeStop(a)} / ${describeStop(b)}: ${distance.toFixed(3)} m`]
+        : [];
+    }),
+  );
+}
+
+it.each(
+  AREA_IDS.flatMap((area, index) =>
+    AREA_IDS.slice(index + 1).map((other) => [area, other] as const),
+  ),
+)(
+  "keeps the %s and %s queues clear of the other area's workers with up to 12 agents",
+  (area, other) => {
+    const violations = new Map<string, string>();
+    for (let total = 2; total <= BUSY_COUNT; total++) {
+      for (let count = 1; count < total; count++) {
+        const neighborCount = total - count;
+        if (count <= capacity(area) && neighborCount <= capacity(other)) continue;
+        const crew = workersAt(area, count);
+        const neighbors = workersAt(other, neighborCount);
+        const navigator = createNavigator({ layout });
+        navigator.sync([...crew, ...neighbors], { place: true });
+        navigator.tick(0);
+        for (const conflict of queueEncroachments(
+          parkedCrew(navigator, crew, area),
+          parkedCrew(navigator, neighbors, other),
+        )) {
+          if (!violations.has(conflict)) {
+            violations.set(conflict, `${count} at ${area}, ${neighborCount} at ${other}`);
+          }
+        }
+      }
+    }
+    expect([...violations].map(([conflict, crowd]) => `${crowd}: ${conflict}`)).toEqual([]);
+  },
+);
+
+it.each(AREA_IDS)("keeps %s queue stops clear within its own crowd of up to 12", (area) => {
+  const violations = new Map<string, number>();
+  for (let count = capacity(area) + 1; count <= BUSY_COUNT; count++) {
+    const crew = workersAt(area, count);
+    const navigator = createNavigator({ layout });
+    navigator.sync(crew, { place: true });
+    navigator.tick(0);
+    for (const conflict of queueEncroachments(parkedCrew(navigator, crew, area))) {
+      if (!violations.has(conflict)) violations.set(conflict, count);
+    }
+  }
+  expect([...violations].map(([conflict, count]) => `${count} workers: ${conflict}`)).toEqual([]);
+});
+
+it.each([
+  ["archives", "security", 2, "none"],
+  ["archives", "review", 1, "none"],
+  ["review", "test_lab", 5, "none"],
+  ["archives", "workshop", 2, "none"],
+  ["archives", "workshop", 2, "dispatch"],
+  ["archives", "dispatch", 1, "workshop"],
+] as const)(
+  "keeps the walk from %s to %s queue place %i clear (other occupied area: %s)",
+  (origin, area, overflow, other) => {
+    const crew = workersAt(area, capacity(area) + overflow - 1);
+    const neighbors = other === "none" ? [] : workersAt(other, BUSY_COUNT - crew.length - 1);
+    const incoming = { id: "incoming worker", area: origin, rest: "working" } as const;
+    for (const lane of [0, 0.3]) {
+      const navigator = createNavigator({ layout, lane });
+      navigator.sync([...crew, ...neighbors, incoming], { place: true });
+      navigator.tick(0);
+      const walker = worker(navigator, incoming.id);
+      expect(walker.slotId).toBe(layout.areas.find(({ id }) => id === incoming.area)?.slotIds[0]);
+      const blockers = [
+        ...parkedCrew(navigator, crew, area),
+        ...(other === "none" ? [] : parkedCrew(navigator, neighbors, other)),
+      ].map((person) => ({ person, x: person.x, z: person.z, distance: Infinity, atMs: 0 }));
+
+      const label = `${origin} to ${area}, queue place ${overflow}, lane ${lane}`;
+      navigator.sync([...crew, ...neighbors, { ...incoming, area }]);
+      expect(walker, label).toMatchObject({ onTheWay: true, queued: true, slotId: null });
+      for (let now = 5; walker.onTheWay && now <= 60_000; now += 5) {
+        navigator.tick(now);
+        for (const stop of blockers) {
+          const distance = Math.hypot(walker.x - stop.person.x, walker.z - stop.person.z);
+          if (distance < stop.distance) {
+            stop.distance = distance;
+            stop.atMs = now;
+          }
+        }
+      }
+      expect(walker, label).toMatchObject({
+        onTheWay: false,
+        queued: true,
+        slotId: null,
+        state: "waiting",
+      });
+      for (const { person, x, z, distance, atMs } of blockers) {
+        expect(person, label).toMatchObject({ x, z, onTheWay: false });
+        expect
+          .soft(distance, `${label}, passing ${describeStop(person)} at ${atMs} ms`)
+          .toBeGreaterThanOrEqual(MIN_SPACING);
+      }
+    }
+  },
+);
+
+it("promotes the head of each queue independently as Workshop and Dispatch slots open", () => {
+  const workshop = workersAt("workshop", workshopSlots.length + 2);
+  const dispatch = workersAt("dispatch", capacity("dispatch") + 1);
+  const lineup = [...workshop, ...dispatch];
+  const navigator = createNavigator({ layout });
+  navigator.sync(lineup, { place: true });
+  navigator.tick(0);
+  const [workshopHead, workshopTail] = workshop.slice(-2).map(({ id }) => worker(navigator, id));
+  const dispatchHead = worker(navigator, dispatch[dispatch.length - 1].id);
+  const promotions = [
+    { leaving: workshop[0], promoted: workshopHead, stillQueued: [workshopTail, dispatchHead] },
+    { leaving: dispatch[0], promoted: dispatchHead, stillQueued: [workshopTail] },
+    { leaving: workshop[1], promoted: workshopTail, stillQueued: [] },
+  ];
+  for (const { promoted } of promotions) {
+    expect(promoted).toMatchObject({ state: "waiting", queued: true, slotId: null });
+  }
+
+  let now = 0;
+  for (const { leaving, promoted, stillQueued } of promotions) {
+    const slot = layout.slots.find(({ id }) => id === worker(navigator, leaving.id).slotId);
+    if (!slot) throw new Error(`Missing workstation for ${leaving.id}`);
+    lineup[lineup.indexOf(leaving)] = { ...leaving, area: "archives" };
+    navigator.sync(lineup);
+    expect(promoted).toMatchObject({ queued: false, slotId: slot.id });
+    for (const other of stillQueued) {
+      expect(other).toMatchObject({ queued: true, slotId: null });
+    }
+    const deadline = now + 60_000;
+    while (navigator.list().some(({ onTheWay }) => onTheWay) && now < deadline) {
+      now += 20;
+      navigator.tick(now);
+    }
+    expect(promoted).toMatchObject({ x: slot.x, z: slot.z, onTheWay: false, state: "working" });
+  }
+});
+
+const reviewSlots = layout.slots.filter(({ areaId }) => areaId === "review");
+it.each(reviewSlots.flatMap((slot, index) => [0, 0.3].map((lane) => ({ slot, index, lane }))))(
+  "keeps the westbound walk from $slot.id to Dispatch clear of low tree crowns with lane $lane",
+  ({ slot, index, lane }) => {
+    const head = sharedGeometries().head;
+    head.computeBoundingBox();
+    if (!head.boundingBox) throw new Error("Missing agent head bounds");
+    // AgentBlock centers its head at y = 0.94 in local space.
+    const headTop = (0.94 + head.boundingBox.max.y) * agentScale("session", 0);
+    const crowns = layout.props.trees.flatMap(({ x, z, scale }) => {
+      const bottom = TRUNK_HEIGHT * scale;
+      if (bottom >= headTop) return [];
+      const halfSize = (CROWN_SIZE * scale) / 2;
+      return [{ cx: x, cz: z, halfX: halfSize, halfZ: halfSize, bottom }];
+    });
+
+    const crew = workersAt("review", index);
+    const traveler = { id: "traveler", area: "review", rest: "working" } as const;
+    const navigator = createNavigator({ layout, lane });
+    navigator.sync([...crew, traveler], { place: true });
+    navigator.tick(0);
+    const walker = worker(navigator, traveler.id);
+    expect(walker).toMatchObject({ slotId: slot.id, x: slot.x, z: slot.z });
+
+    navigator.sync([...crew, { ...traveler, area: "dispatch" }]);
+    const destination = layout.slots.find(({ id }) => id === walker.slotId);
+    expect(destination?.areaId).toBe("dispatch");
+    expect(walker.onTheWay).toBe(true);
+    const hits = new Map<Footprint, number>();
+    for (let now = 5; walker.onTheWay && now <= 60_000; now += 5) {
+      const previous = { x: walker.x, z: walker.z };
+      navigator.tick(now);
+      for (const crown of crowns) {
+        if (!hits.has(crown) && crossesFootprint(previous, walker, crown)) hits.set(crown, now);
+      }
+    }
+    expect(walker).toMatchObject({
+      onTheWay: false,
+      state: "working",
+      x: destination?.x,
+      z: destination?.z,
+    });
+    expect(
+      crowns
+        .filter((crown) => hits.has(crown))
+        .map(
+          (crown) =>
+            `crown at (${crown.cx}, ${crown.cz}) at ${hits.get(crown)} ms: ` +
+            `foliage starts at ${crown.bottom.toFixed(2)} m, head reaches ${headTop.toFixed(2)} m`,
+        ),
+    ).toEqual([]);
+  },
+);
 
 it("walks from Review to Dispatch without passing through occupied Workshop stops", () => {
   const workers: NavIntent[] = Array.from({ length: 5 }, (_, index) => ({
