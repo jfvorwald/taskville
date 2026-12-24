@@ -8,13 +8,7 @@ import type {
 } from "@taskville/protocol";
 import type { PendingRequest } from "../reducer/attention/types.ts";
 import { compareTimestamps, epochMillis } from "../reducer/entities/time.ts";
-import {
-  type ClosureInput,
-  closureIndex,
-  isOpenRequest,
-  laterToolIndex,
-  type WorkInput,
-} from "./presence.ts";
+import { endsWaitIndex, isOpenRequest, type PresenceInput, presenceIndex } from "./presence.ts";
 
 // Attention selectors (data-model.md "Attention rules"). Attention is derived on read with an
 // injected clock and is never stored in reducer state, so it is never part of stateHash.
@@ -34,16 +28,21 @@ export interface AttentionAgent {
   lastTurn?: LastTurn;
   /** When the latest turn event happened; `since` falls back to `lastSeenAt` without it. */
   lastTurnAt?: string;
+  /** The session the turn event came from. */
+  lastTurnSessionId?: string;
 }
 
 /** The slice of ProjectState the attention selectors read. */
-export interface AttentionInput extends ClosureInput, WorkInput {
+export interface AttentionInput extends PresenceInput {
   agents: Readonly<Record<string, AttentionAgent>>;
   requests: Readonly<Record<string, PendingRequest>>;
+  sessions?:
+    | Readonly<Record<string, { agentId: string; endedAt?: string; lastLiveWorkAt?: string }>>
+    | undefined;
 }
 
 export interface AttentionOptions {
-  /** Quiet time after which a connected agent counts as silent trouble. */
+  /** Quiet time after which an agent at work counts as silent trouble. */
   silentThresholdMs?: number;
 }
 
@@ -69,8 +68,12 @@ export function attention(
   const threshold = options.silentThresholdMs ?? SILENT_THRESHOLD_MS;
   const records = openRequestRecords(state);
   const needsYou = new Set(records.map((r) => r.agentId));
-  const isClosed = closureIndex(state);
-  const laterTool = laterToolIndex(state);
+  const { isClosed, presence } = presenceIndex(state);
+  const endsWait = endsWaitIndex(state);
+  const seenWorking = new Set<string>();
+  for (const s of Object.values(state.sessions ?? {})) {
+    if (s.endedAt === undefined && s.lastLiveWorkAt !== undefined) seenWorking.add(s.agentId);
+  }
 
   for (const agent of Object.values(state.agents)) {
     // A closed agent keeps only its open requests.
@@ -85,7 +88,7 @@ export function attention(
     // The reducer clears a wait when a tool starts, except for a start that arrives late.
     const waiting =
       (agent.lastTurn === "ended" || agent.lastTurn === "idle_prompt") &&
-      !laterTool(agent.id, agent.lastTurnAt);
+      !endsWait(agent.id, agent.lastTurnAt, agent.lastTurnSessionId);
     if (waiting && agent.lastTurn === "ended") {
       // A teammate's turn ending means it is idle, waiting on its lead, not on you. It still
       // counts as waiting below, so an idle teammate is never reported as silent trouble.
@@ -96,12 +99,13 @@ export function attention(
       records.push(record(agent.id, "waiting", "idle_prompt", turnSince));
     }
     const quietMs = now - epochMillis(agent.lastSeenAt);
-    if (
-      agent.connection === "connected" &&
-      !waiting &&
-      !needsYou.has(agent.id) &&
-      quietMs > threshold
-    ) {
+    // A main session never reports a connection, so live work that has not ended stands in for one.
+    const expected =
+      agent.connection === "connected" ||
+      (agent.connection === "unknown" &&
+        seenWorking.has(agent.id) &&
+        presence(agent.id) === "working");
+    if (expected && !waiting && !needsYou.has(agent.id) && quietMs > threshold) {
       records.push({
         ...record(agent.id, "trouble", "silent", agent.lastSeenAt),
         reason: quietReason(quietMs),

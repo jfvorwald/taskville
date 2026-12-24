@@ -193,8 +193,15 @@ export function staleForAgent(s: EntitiesState, e: DomainEvent, agentId: string)
 }
 
 /** Records the agent's latest turn event (session.turn_ended, turn_failed, idle_prompt). */
-export const setLastTurn = (agent: Agent, lastTurn: Agent["lastTurn"], at: string): Agent =>
-  lastTurn === undefined ? agent : { ...agent, lastTurn, lastTurnAt: at };
+export const setLastTurn = (
+  agent: Agent,
+  lastTurn: Agent["lastTurn"],
+  at: string,
+  sessionId: string,
+): Agent =>
+  lastTurn === undefined
+    ? agent
+    : { ...agent, lastTurn, lastTurnAt: at, lastTurnSessionId: sessionId };
 
 /**
  * Clears the latest turn per the attention rules (data-model.md): a prompt clears any turn; a
@@ -204,5 +211,8 @@ export const setLastTurn = (agent: Agent, lastTurn: Agent["lastTurn"], at: strin
 export function clearLastTurn(agent: Agent, by: "prompt" | "tool" | "tool_succeeded"): Agent {
   if (agent.lastTurn === undefined) return agent;
   if (by === "tool" && agent.lastTurn === "failed") return agent;
-  return omit(agent, ["lastTurn", "lastTurnAt"]);
+  return withoutTurn(agent);
 }
+
+export const withoutTurn = (agent: Agent): Agent =>
+  omit(agent, ["lastTurn", "lastTurnAt", "lastTurnSessionId"]);

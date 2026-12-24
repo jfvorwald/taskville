@@ -8,15 +8,22 @@ import {
   staleForAgent,
   touchAgent,
   updateAgent,
+  withoutTurn,
 } from "./agents.ts";
+import { getOwn } from "./maps.ts";
 import {
   applySessionEnded,
   applySessionSeen,
   applySessionStarted,
+  clearLiveWork,
+  fromEarlierRun,
+  hasOtherOpenSession,
   leaveIdle,
+  markLiveWork,
   refreshActivity,
   setActivity,
   setLatestEvidence,
+  WORKING,
 } from "./sessions.ts";
 import {
   applyTaskAssigned,
@@ -24,6 +31,7 @@ import {
   applyTaskHandoff,
   applyTaskStatusChanged,
 } from "./tasks.ts";
+import { compareTimestamps } from "./time.ts";
 import { applyToolCallFinished, applyToolCallStarted, closeUnfinishedCalls } from "./tool-calls.ts";
 import type { DomainEvent, EntitiesState } from "./types.ts";
 
@@ -63,7 +71,8 @@ export function reduceEntities<S extends EntitiesState>(state: S, event: DomainE
 function applyEvent(s0: EntitiesState, e: DomainEvent): EntitiesState {
   const agentId = e.agentId;
   // Judged before this event widens the agent's seen times (M7.15).
-  const stale = agentId !== undefined && staleForAgent(s0, e, agentId);
+  const earlierRun = agentId !== undefined && fromEarlierRun(s0, e, agentId);
+  const stale = earlierRun || (agentId !== undefined && staleForAgent(s0, e, agentId));
   // Registration decides for itself whether the event counts (an identity conflict does not).
   let s = agentId === undefined || e.type === "agent.registered" ? s0 : touchAgent(s0, e, agentId);
 
@@ -100,10 +109,15 @@ function applyEvent(s0: EntitiesState, e: DomainEvent): EntitiesState {
     case "session.idle_prompt": {
       const sessionId = e.sessionId;
       if (agentId === undefined || sessionId === undefined) return s;
-      if (e.type === "session.started") s = applySessionStarted(s, e, agentId, sessionId);
-      else if (e.type === "session.ended") s = applySessionEnded(s, e, agentId, sessionId);
+      if (e.type === "session.started") {
+        s = applySessionStarted(s, e, agentId, sessionId);
+        s = leaveEarlierRun(s0, s, e, agentId, sessionId, stale);
+      } else if (e.type === "session.ended") s = applySessionEnded(s, e, agentId, sessionId);
       else s = applySessionSeen(s, e, agentId, sessionId);
-      if (!stale) s = updateAgent(s, agentId, (a) => turnEffect(a, e.type, e.occurredAt));
+      if (!stale) {
+        s = updateAgent(s, agentId, (a) => turnEffect(a, e.type, e.occurredAt, sessionId));
+        if (e.type !== "session.started") s = clearLiveWork(s, e, agentId, sessionId);
+      }
       if (CLOSES_UNFINISHED.has(e.type)) s = closeUnfinishedCalls(s, e, agentId);
       if (e.type === "session.prompt_submitted" && !stale) s = leaveIdle(s, e, agentId, sessionId);
       return refreshActivity(s, e, agentId);
@@ -145,12 +159,24 @@ function applyEvent(s0: EntitiesState, e: DomainEvent): EntitiesState {
               ...(e.taskId === undefined ? {} : { taskId: e.taskId }),
             }
           : { activity: "idle" as const, heuristic: false, since: e.occurredAt };
-      return refreshActivity(setActivity(s, e, agentId, e.sessionId, entry), e, agentId);
+      s = setActivity(s, e, agentId, e.sessionId, entry);
+      if (WORKING.has(entry.activity) && !stale) s = markLiveWork(s, e, agentId);
+      return refreshActivity(s, e, agentId);
     }
     case "tool_call.started":
       if (agentId === undefined) return s;
-      s = applyToolCallStarted(s, e, agentId, stale);
-      return stale ? s : refreshActivity(leaveIdle(s, e, agentId, e.sessionId), e, agentId);
+      s = applyToolCallStarted(
+        s,
+        e,
+        agentId,
+        stale,
+        earlierRun && e.sessionId !== undefined
+          ? getOwn(s.sessions, e.sessionId)?.reopenedAt
+          : undefined,
+      );
+      if (stale) return s;
+      s = markLiveWork(s, e, agentId);
+      return refreshActivity(leaveIdle(s, e, agentId, e.sessionId), e, agentId);
     case "tool_call.finished":
       return agentId === undefined ? s : applyToolCallFinished(s, e, agentId, stale);
     case "test.result":
@@ -177,18 +203,52 @@ const CLOSES_UNFINISHED: ReadonlySet<string> = new Set([
   "session.ended",
 ]);
 
+/**
+ * When a session starts again, its earlier run is over: the turn result it left, the failures it
+ * counted and any call still running from it no longer describe the agent. A turn result of
+ * another session stays, and so does anything newer than this start.
+ */
+function leaveEarlierRun(
+  before: EntitiesState,
+  s: EntitiesState,
+  e: DomainEvent,
+  agentId: string,
+  sessionId: string,
+  stale: boolean,
+): EntitiesState {
+  const session = getOwn(s.sessions, sessionId);
+  const reopened =
+    getOwn(before.sessions, sessionId)?.endedAt !== undefined &&
+    session?.agentId === agentId &&
+    session.endedAt === undefined;
+  if (!reopened) return s;
+  const resetsStreak = !stale && !hasOtherOpenSession(s, agentId, sessionId);
+  const next = updateAgent(s, agentId, (a) => {
+    const old =
+      a.lastTurnSessionId === sessionId &&
+      a.lastTurnAt !== undefined &&
+      compareTimestamps(a.lastTurnAt, e.occurredAt) <= 0;
+    const agent = old ? withoutTurn(a) : a;
+    return resetsStreak && agent.consecutiveToolFailures > 0
+      ? { ...agent, consecutiveToolFailures: 0 }
+      : agent;
+  });
+  return closeUnfinishedCalls(next, e, agentId);
+}
+
 function turnEffect<A extends Parameters<typeof clearLastTurn>[0]>(
   agent: A,
   type: DomainEvent["type"],
   at: string,
+  sessionId: string,
 ) {
   switch (type) {
     case "session.turn_ended":
-      return setLastTurn(agent, "ended", at);
+      return setLastTurn(agent, "ended", at, sessionId);
     case "session.turn_failed":
-      return setLastTurn(agent, "failed", at);
+      return setLastTurn(agent, "failed", at, sessionId);
     case "session.idle_prompt":
-      return setLastTurn(agent, "idle_prompt", at);
+      return setLastTurn(agent, "idle_prompt", at, sessionId);
     case "session.prompt_submitted":
       return clearLastTurn(agent, "prompt");
     default:

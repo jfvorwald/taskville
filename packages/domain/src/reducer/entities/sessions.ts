@@ -1,5 +1,6 @@
+import type { Activity } from "@taskville/protocol";
 import { getOwn, omit, optional, put } from "./maps.ts";
-import { compareTimestamps } from "./time.ts";
+import { compareTimestamps, laterTimestamp } from "./time.ts";
 import type {
   ActivityEntry,
   AgentActivity,
@@ -13,6 +14,17 @@ import type {
 // of the most recently started open one (data-model.md). A session belongs to the agent that
 // first reported it, and no other agent's events change it: in-process teammates share the
 // lead's session_id (S-2), so their activity is the teammate's own, not the lead's session's.
+
+/** The activities that are work, as opposed to idle, waiting or unknown. */
+export const WORKING: ReadonlySet<Activity> = new Set<Activity>([
+  "implementing",
+  "testing",
+  "reviewing",
+  "researching",
+  "documenting",
+  "dispatching",
+  "handing_off",
+]);
 
 const unknownActivity = (since: string): ActivityEntry => ({
   activity: "unknown",
@@ -82,7 +94,9 @@ export function applySessionStarted(
   if (reopens) {
     // New, or reopened after it ended: it becomes the most recently started session.
     session = {
-      ...(existing === undefined ? {} : omit(existing, ["endedAt"])),
+      ...(existing === undefined
+        ? {}
+        : { ...omit(existing, ["endedAt", "lastLiveWorkAt"]), reopenedAt: e.occurredAt }),
       id: sessionId,
       agentId,
       sourceId: existing?.sourceId ?? e.sourceId,
@@ -102,6 +116,54 @@ export function applySessionStarted(
     };
   }
   return { ...s, sessions: put(s.sessions, sessionId, session) };
+}
+
+/**
+ * Whether `e` belongs to a run of the agent's own session that ended before the session started
+ * again. Such an event is history, whenever it arrives.
+ */
+export function fromEarlierRun(s: EntitiesState, e: DomainEvent, agentId: string): boolean {
+  if (e.sessionId === undefined) return false;
+  const reopenedAt = ownSession(s, agentId, e.sessionId)?.reopenedAt;
+  return reopenedAt !== undefined && compareTimestamps(e.occurredAt, reopenedAt) < 0;
+}
+
+/** Whether the agent has an open session other than `sessionId`. */
+export const hasOtherOpenSession = (
+  s: EntitiesState,
+  agentId: string,
+  sessionId: string,
+): boolean =>
+  Object.values(s.sessions).some(
+    (o) => o.agentId === agentId && o.id !== sessionId && o.endedAt === undefined,
+  );
+
+/** The hook sources. A transcript or another importer is not evidence of live work. */
+const LIVE_RUNTIMES: ReadonlySet<string> = new Set(["claude-code", "codex"]);
+
+/** Records a live start of work in the agent's own session (`Session.lastLiveWorkAt`). */
+export function markLiveWork(s: EntitiesState, e: DomainEvent, agentId: string): EntitiesState {
+  if (e.late || e.provenance !== "live" || !LIVE_RUNTIMES.has(e.sourceId)) return s;
+  const session = e.sessionId === undefined ? undefined : ownSession(s, agentId, e.sessionId);
+  if (session === undefined) return s;
+  const lastLiveWorkAt =
+    session.lastLiveWorkAt === undefined
+      ? e.occurredAt
+      : laterTimestamp(session.lastLiveWorkAt, e.occurredAt);
+  return { ...s, sessions: put(s.sessions, session.id, { ...session, lastLiveWorkAt }) };
+}
+
+/** A turn event ends the work before it. Work that started after it stays. */
+export function clearLiveWork(
+  s: EntitiesState,
+  e: DomainEvent,
+  agentId: string,
+  sessionId: string,
+): EntitiesState {
+  const session = ownSession(s, agentId, sessionId);
+  if (session?.lastLiveWorkAt === undefined) return s;
+  if (compareTimestamps(session.lastLiveWorkAt, e.occurredAt) > 0) return s;
+  return { ...s, sessions: put(s.sessions, sessionId, omit(session, ["lastLiveWorkAt"])) };
 }
 
 export function applySessionEnded(
