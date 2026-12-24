@@ -156,6 +156,49 @@ describe("procedural building parts", () => {
     }
   });
 
+  it("gives the Dispatch wall light a legible width at the default desktop fit", () => {
+    const dispatch = CITY_LAYOUT.areas.find(({ id }) => id === "dispatch");
+    if (!dispatch) throw new Error("Missing Dispatch");
+    const parts = buildingParts(dispatch);
+    const body = parts.find(({ role }) => role === "body");
+    if (!body) throw new Error("Missing Dispatch wall");
+    const light = parts.find(
+      ({ role, tone, size }) =>
+        role === "trim" && tone === "glass" && size.y > body.size.y / 2 && size.y > size.x,
+    );
+    if (!light) throw new Error("Missing Dispatch vertical wall light");
+    const strip = envelope(light);
+    const wall = envelope(body);
+    const surround = parts
+      .filter(({ role, tone }) => role === "trim" && tone === "dark")
+      .map(envelope)
+      .find(
+        (rail) =>
+          rail.min.x < strip.min.x &&
+          strip.max.x < rail.max.x &&
+          rail.min.y < strip.min.y &&
+          strip.max.y < rail.max.y &&
+          rail.max.z > wall.max.z &&
+          rail.intersectsBox(wall),
+      );
+    if (!surround) throw new Error("Missing Dispatch wall light's dark surround");
+    expect(light.glow).toBeGreaterThan(0);
+    expect(strip.max.z, "Dispatch wall light in front of its surround").toBeGreaterThan(
+      surround.max.z,
+    );
+
+    const viewport = { width: 1440, height: 900 };
+    const zoom = fitZoom(viewport, CITY_CAMERA, CITY_LAYOUT);
+    // Measure the south face between its vertical edges at the default camera fit.
+    const screenX = (x: number, z: number) =>
+      projectToScreen({ x, y: light.position.y, z }, zoom, viewport, CITY_CAMERA).x;
+    const left = screenX(strip.min.x, strip.max.z);
+    const right = screenX(strip.max.x, strip.max.z);
+    expect(left).toBeGreaterThan(screenX(surround.min.x, surround.max.z));
+    expect(right).toBeLessThan(screenX(surround.max.x, surround.max.z));
+    expect(right - left, "Dispatch south wall light width in CSS px").toBeGreaterThanOrEqual(2.5);
+  });
+
   it("builds Security as two pillars and caps on a full base, with a roof spanning the gateway", () => {
     const area = CITY_LAYOUT.areas.find(({ id }) => id === "security");
     if (!area) throw new Error("Missing Security");
