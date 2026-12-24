@@ -128,6 +128,7 @@ interface BotHandle {
   cube: Mesh;
   bodyHex: string;
   trimHex: string;
+  footing: { x: number; z: number; detouring: boolean } | undefined;
 }
 
 interface CrewFamilyViewProps {
@@ -279,6 +280,7 @@ function CrewFamilyView({
       g.visible = false;
       for (const [id, bot] of bots.current) {
         bot.root.visible = false;
+        bot.footing = undefined;
         const frame = tracker.frame(id, nowMs);
         const representative = representHidden(
           id,
@@ -358,6 +360,7 @@ function CrewFamilyView({
       view.individual.length,
       reducedMotion ? undefined : nowMs,
       courier === undefined ? undefined : { x: courier[0], z: courier[2] },
+      view.individual,
     );
     if (marker.current !== null) marker.current.visible = (view.marker?.count ?? 0) > 0;
 
@@ -366,6 +369,7 @@ function CrewFamilyView({
       const index = slots.current.get(id);
       if (found === undefined || index === undefined || !shown.has(id)) {
         bot.root.visible = false;
+        bot.footing = undefined;
         const representative = representHidden(
           id,
           bot.root,
@@ -394,8 +398,16 @@ function CrewFamilyView({
       const hop = walking && !reducedMotion ? Math.abs(Math.sin(nowMs * HOP_RATE)) * HOP_HEIGHT : 0;
       bot.root.visible = f.opacity > 0;
       bot.root.userData.crewRepresentative = bot.root.visible ? bot.root : null;
-      const x = Math.sin(spot.angle) * radius;
-      const z = Math.cos(spot.angle) * radius;
+      const desired = { x: Math.sin(spot.angle) * radius, z: Math.cos(spot.angle) * radius };
+      const prior = bot.footing;
+      const { x, z } =
+        !reducedMotion && prior && (f.outward < 1 || prior.detouring)
+          ? formation.doorStep(parentAnchor, desired, prior, reach)
+          : desired;
+      bot.footing ??= { x: 0, z: 0, detouring: false };
+      bot.footing.x = doorX + x;
+      bot.footing.z = doorZ + z;
+      bot.footing.detouring = Math.hypot(x - desired.x, z - desired.z) > 1e-8;
       bot.root.position.set(x, hop, z);
       if (bot.root.visible) {
         const point = anchorPoint.current;
@@ -555,6 +567,7 @@ function CrewBot({ member, register }: CrewBotProps) {
       cube: cube.current,
       bodyHex: colors.body,
       trimHex: colors.trim,
+      footing: undefined,
     });
     return () => register(member.id, null);
   }, [register, member.id, colors.body, colors.trim]);

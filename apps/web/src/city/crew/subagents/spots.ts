@@ -27,7 +27,10 @@ const TRAVEL_EXTENT = 1.72;
 const FALLBACK_GRID_STEPS = 24;
 const FOLLOW_STEP_MS = 200;
 const FOLLOW_STEP_METERS = 0.6;
-const MAX_NUDGE_RADIUS_CHANGE = 0.42;
+const FOLLOW_SPEED = 9;
+const MAX_OFFSET_DRIFT = 0.4;
+const TRAIL_SPACING = 0.45;
+const TRAIL_POINT_LIMIT = 48;
 // Start the station transition after the parent has left the passing street lane.
 const STATION_BLEND_DISTANCE = 0.4;
 const STATION_APPROACH_DISTANCE = 1.25;
@@ -80,6 +83,7 @@ function offset({ angle, radius }: Spot): Point {
 }
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
+const squaredGap = (a: Point, b: Point) => (a.x - b.x) ** 2 + (a.z - b.z) ** 2;
 const worldPoint = (parent: Point, point: Point) => ({
   x: parent.x + point.x,
   z: parent.z + point.z,
@@ -106,7 +110,10 @@ const screenZ = projectToScreen({ x: 0, y: 0, z: 1 }, ZOOM, DESKTOP, CITY_CAMERA
 function squaredDistanceToWalk(from: Point, to: Point, stop: Point): number {
   const dx = to.x - from.x;
   const dz = to.z - from.z;
-  const along = ((stop.x - from.x) * dx + (stop.z - from.z) * dz) / (dx * dx + dz * dz);
+  const lengthSquared = dx * dx + dz * dz;
+  const along = lengthSquared
+    ? ((stop.x - from.x) * dx + (stop.z - from.z) * dz) / lengthSquared
+    : 0;
   const t = Math.max(0, Math.min(1, along));
   return (from.x + t * dx - stop.x) ** 2 + (from.z + t * dz - stop.z) ** 2;
 }
@@ -185,6 +192,47 @@ function clearApproach(
             (target.x - stop.x) ** 2 + (target.z - stop.z) ** 2 >=
               (SLOT_BODY_RADIUS + margin) ** 2)),
     )
+  );
+}
+
+function stopRadius(stop: Point, margin: number): number {
+  return (WORKSTATIONS.has(stop) ? SLOT_BODY_RADIUS : STOP_BODY_RADIUS) + margin;
+}
+
+function clearsGround(from: Point, target: Point, margin: number, ownStop?: Point): boolean {
+  return (
+    target.x >= bounds.minX + margin &&
+    target.x <= bounds.maxX - margin &&
+    target.z >= bounds.minZ + margin &&
+    target.z <= bounds.maxZ - margin &&
+    OBSTACLES.every((footprint) => !crossesFootprint(from, target, footprint, margin)) &&
+    STOPS.every((stop) => {
+      if (stop === ownStop) return true;
+      const clearanceSquared = stopRadius(stop, margin) ** 2;
+      return (
+        squaredGap(target, stop) >= clearanceSquared &&
+        squaredDistanceToWalk(from, target, stop) + 1e-8 >=
+          Math.min(clearanceSquared, squaredGap(from, stop))
+      );
+    })
+  );
+}
+
+function atWorld(parent: Point, spot: Point, reach: number): Point {
+  return { x: parent.x + spot.x * reach, z: parent.z + spot.z * reach };
+}
+
+function clearFooting(
+  parent: Point,
+  spot: Point,
+  reach: number,
+  from: Point,
+  ownStop?: Point,
+): boolean {
+  return (
+    squaredGap(spot, ORIGIN) >= (DOOR_RADIUS + 0.05) ** 2 &&
+    squaredGap(spot, MARKER) >= HELPER_CLEARANCE ** 2 &&
+    clearsGround(from, atWorld(parent, spot, reach), BODY_MARGIN * reach, ownStop)
   );
 }
 
@@ -341,13 +389,9 @@ const FALLBACK_GRID = gridPoints(FALLBACK_GRID_STEPS).map((point) => ({
   ...point,
   ...spotFrom(point),
 }));
-const NEARBY_OFFSETS = [0.14, 0.28, 0.42].flatMap((radius) =>
-  Array.from({ length: 8 }, (_, i) => offset({ angle: (i * Math.PI) / 4, radius })),
+const FOLLOW_DIRECTIONS = Array.from({ length: 24 }, (_, index) =>
+  offset({ angle: (index * Math.PI) / 12, radius: 1 }),
 );
-const NEARBY_ARC_STEPS = [0.07, 0.14, 0.21, 0.28, 0.35, 0.42, 0.56, 0.68].flatMap((step) => [
-  step,
-  -step,
-]);
 type Placement = (typeof FALLBACK_GRID)[number];
 const AT_PARENT = asPlacement({ angle: FIRST_SPOT.angle, radius: 0 });
 
@@ -360,6 +404,49 @@ function towardStation(travel: Placement, target: Placement, weight: number): Pl
   });
 }
 
+// Try the direct step, then sample shorter and lateral steps when the way is blocked.
+// Every sample starts at the same world position and stays within the frame's walking budget.
+function followStep(
+  start: Point,
+  goal: Point,
+  stride: number,
+  clear: (point: Point) => boolean,
+  visible: (point: Point) => boolean,
+): Placement {
+  const gap = distance(start, goal);
+  const scale = gap > stride ? stride / gap : 1;
+  const direct = {
+    x: start.x + (goal.x - start.x) * scale,
+    z: start.z + (goal.z - start.z) * scale,
+  };
+  if (visible(direct) && clear(direct)) return { ...direct, ...spotFrom(direct) };
+  let best: Point | undefined;
+  for (const check of [visible, () => true]) {
+    let remaining = Infinity;
+    const consider = (point: Point) => {
+      const gap = distance(point, goal);
+      if (gap >= remaining || !check(point) || !clear(point)) return;
+      best = point;
+      remaining = gap;
+    };
+    consider(direct);
+    for (const fraction of [0.5, 1]) {
+      for (const direction of FOLLOW_DIRECTIONS) {
+        consider(
+          worldPoint(start, {
+            x: direction.x * stride * fraction,
+            z: direction.z * stride * fraction,
+          }),
+        );
+      }
+    }
+    if (remaining < gap) break;
+  }
+  // Waiting keeps the previous world position when every step is blocked.
+  const point = best ?? start;
+  return { ...point, ...spotFrom(point) };
+}
+
 /** A family's reusable allocation for its current anchor and visible size. */
 export class CrewFormation {
   private x = Infinity;
@@ -370,9 +457,14 @@ export class CrewFormation {
   private lastTime: number | undefined;
   private ownStation: WorkstationSlot | undefined;
   private following = false;
+  private settling = false;
+  private memberIds: readonly string[] | undefined;
   private readonly placements: (Placement | undefined)[] = [];
+  private readonly trail: Point[] = [];
+  private walkBudget: number | undefined;
   private readonly assignedRadii: number[] = [];
-  private readonly displaced: (Placement | undefined)[] = [];
+  private readonly previous: (Placement | undefined)[] = [];
+  private readonly starts: (Point | undefined)[] = [];
   private readonly occupied: Placement[] = [];
   private readonly visible: Placement[] = [];
   private readonly spots: { angle: number; radius: number }[] = [];
@@ -384,6 +476,7 @@ export class CrewFormation {
     count: number,
     nowMs?: number,
     courier?: Point,
+    memberIds?: readonly string[],
   ): readonly Spot[] {
     const sameReach = this.reach === reach;
     const moved = this.x !== parent.x || this.z !== parent.z;
@@ -394,12 +487,21 @@ export class CrewFormation {
       nowMs >= this.lastTime &&
       nowMs - this.lastTime <= FOLLOW_STEP_MS &&
       Math.hypot(parent.x - this.x, parent.z - this.z) <= FOLLOW_STEP_METERS;
+    const elapsed = (nowMs ?? 0) - (this.lastTime ?? 0);
+    const keepPlaces = sameReach && continuous;
+    this.walkBudget = keepPlaces ? (FOLLOW_SPEED * elapsed) / 1000 : undefined;
     this.lastTime = nowMs;
+    const sameMembers =
+      this.placements.length === count &&
+      (memberIds
+        ? memberIds.every((id, index) => id === this.memberIds?.[index])
+        : !this.memberIds);
     if (
       sameReach &&
-      this.placements.length === count &&
+      sameMembers &&
       !moved &&
       !courierMoved &&
+      !this.settling &&
       (continuous || !this.following)
     ) {
       return this.spots;
@@ -426,7 +528,13 @@ export class CrewFormation {
           );
         })
       : undefined;
-    const keepPlaces = sameReach && continuous;
+    const previousParent = { x: this.x, z: this.z };
+    if (!keepPlaces) this.trail.length = 0;
+    const last = this.trail.at(-1);
+    if (!last || distance(last, parent) >= TRAIL_SPACING) {
+      this.trail.push({ x: parent.x, z: parent.z });
+      if (this.trail.length > TRAIL_POINT_LIMIT) this.trail.shift();
+    }
     this.x = parent.x;
     this.z = parent.z;
     this.reach = reach;
@@ -437,16 +545,15 @@ export class CrewFormation {
     this.occupied.length = 0;
     this.visible.length = 0;
     this.overflow.length = 0;
-    this.displaced.length = 0;
+    const preserveOffsets = keepPlaces && !sameMembers && !moved && !courierMoved;
+    this.settling = preserveOffsets && this.settling;
 
     const ownStop = this.ownStation ?? STOPS.find((stop) => distance(stop, parent) < 0.01);
     const t = station ? 1 - distance(station.station, parent) / STATION_BLEND_DISTANCE : 0;
     const weight = t * t * (3 - 2 * t);
     const clear = (spot: Placement) => clearApproach(parent, spot, spot.radius, reach, ownStop);
     const spaced = (spot: Point) =>
-      this.occupied.every(
-        (other) => (spot.x - other.x) ** 2 + (spot.z - other.z) ** 2 >= HELPER_CLEARANCE ** 2,
-      );
+      this.occupied.every((other) => squaredGap(spot, other) >= HELPER_CLEARANCE ** 2);
     const courierOffset = courier && {
       x: (courier.x - parent.x) / reach,
       z: (courier.z - parent.z) / reach,
@@ -456,22 +563,53 @@ export class CrewFormation {
       (!courierOffset || clearsOnScreen(spot, courierOffset, reach, true)) &&
       this.visible.every((other) => clearsOnScreen(spot, other, reach));
 
-    // Reserve still-safe offsets before filling vacancies, so a landmark passing one bot
-    // doesn't reshuffle its siblings. Dropped rows free their spots when the marker closes.
+    this.previous.length = 0;
+    this.starts.length = 0;
     if (keepPlaces) {
-      this.placements.length = Math.min(this.placements.length, count);
-      for (const [index, spot] of this.placements.entries()) {
-        const firstRow = index < CREW_INDIVIDUAL_LIMIT;
-        if (spot && (!firstRow || visible(spot)) && clear(spot) && spaced(spot)) {
-          this.occupied.push(spot);
-          if (firstRow) this.visible.push(spot);
-        } else {
-          this.displaced[index] = spot;
-          this.placements[index] = undefined;
-        }
+      const lastRadii = sameMembers ? this.assignedRadii : this.assignedRadii.slice();
+      for (let index = 0; index < count; index++) {
+        const lastIndex =
+          memberIds && !sameMembers ? (this.memberIds?.indexOf(memberIds[index]) ?? -1) : index;
+        const spot = this.placements[lastIndex];
+        this.previous.push(spot);
+        this.starts.push(spot && { x: spot.x - stepX / reach, z: spot.z - stepZ / reach });
+        if (spot) this.assignedRadii[index] = lastRadii[lastIndex];
       }
-    } else {
-      this.placements.length = 0;
+    }
+    this.memberIds = memberIds;
+    this.placements.length = 0;
+    const clearsSiblings = (index: number, from: Point, candidate: Point) =>
+      this.starts.every((start, sibling) => {
+        if (!start || sibling === index) return true;
+        const end = this.placements[sibling] ?? start;
+        return (
+          squaredDistanceToWalk(
+            { x: from.x - start.x, z: from.z - start.z },
+            { x: candidate.x - end.x, z: candidate.z - end.z },
+            ORIGIN,
+          ) +
+            1e-8 >=
+          HELPER_CLEARANCE ** 2
+        );
+      });
+
+    // Reserve the clear positions first. A blocked helper can wait on the same ground
+    // while adjusting its route, so siblings also give its previous position room.
+    for (const [index, spot] of this.previous.entries()) {
+      const start = this.starts[index];
+      if (!spot || !start) continue;
+      const firstRow = index < CREW_INDIVIDUAL_LIMIT;
+      if (
+        preserveOffsets ||
+        ((!firstRow || visible(spot)) &&
+          spot.radius <= this.assignedRadii[index] + MAX_OFFSET_DRIFT &&
+          clearFooting(parent, spot, reach, atWorld(previousParent, spot, reach), ownStop) &&
+          clearsSiblings(index, start, spot))
+      ) {
+        this.placements[index] = spot;
+        this.occupied.push(spot);
+        if (firstRow) this.visible.push(spot);
+      }
     }
 
     let cursor = 0;
@@ -485,36 +623,7 @@ export class CrewFormation {
       const fits = (candidate: Placement) =>
         (!firstRow || visible(candidate)) && spaced(candidate) && clear(candidate);
       let spot = held;
-      const displaced = this.displaced[index];
-      // A turn at the same reach avoids nudging the helper farther out every
-      // frame when its approach starts to graze a neighboring stop.
-      if (!spot && displaced && displaced.radius > 0) {
-        for (const step of NEARBY_ARC_STEPS) {
-          const candidate = asPlacement({
-            angle: displaced.angle + step / displaced.radius,
-            radius: displaced.radius,
-          });
-          if (fits(candidate)) {
-            spot = candidate;
-            break;
-          }
-        }
-      }
-      if (!spot && displaced) {
-        for (const offset of NEARBY_OFFSETS) {
-          const point = worldPoint(displaced, offset);
-          if (!spaced(point) || (firstRow && !visible(point))) continue;
-          const candidate = { ...point, ...spotFrom(point) };
-          if (
-            Math.abs(candidate.radius - this.assignedRadii[index]) <= MAX_NUDGE_RADIUS_CHANGE &&
-            clear(candidate)
-          ) {
-            spot = candidate;
-            break;
-          }
-        }
-      }
-      const adjusted = displaced !== undefined && spot !== undefined;
+      const displaced = held ? undefined : this.previous[index];
       if (!spot && approach && fits(approach)) spot = approach;
       if (!spot && travel && fits(travel)) spot = travel;
       if (!spot && firstRow) {
@@ -537,6 +646,26 @@ export class CrewFormation {
         if (spaced(candidate)) spot = candidate;
         else this.overflow.push(candidate);
       }
+      const previous = this.starts[index];
+      if (displaced && displaced.radius > 0 && previous) {
+        const stride = (this.walkBudget ?? 0) / reach;
+        const from = atWorld(previousParent, displaced, reach);
+        const goal = spot ?? displaced;
+        const aim =
+          displaced.radius > this.assignedRadii[index] + MAX_OFFSET_DRIFT
+            ? this.towardTrail(parent, goal, from, reach, ownStop)
+            : goal;
+        spot = followStep(
+          previous,
+          aim,
+          stride,
+          (point) =>
+            clearsSiblings(index, previous, point) &&
+            clearFooting(parent, point, reach, from, ownStop),
+          (point) => !firstRow || visible(point),
+        );
+        this.settling ||= moved || distance(previous, spot) > 1e-8;
+      }
       // Exceptionally large families can share reachable ground after exhausting the grid.
       // Keep their bots individually represented so their attention cues still draw.
       spot ??= this.overflow.length
@@ -544,7 +673,7 @@ export class CrewFormation {
         : (this.occupied[0] ?? AT_PARENT);
       this.placements[index] = spot;
       if (!held) {
-        if (!adjusted) this.assignedRadii[index] = spot.radius;
+        if (!displaced) this.assignedRadii[index] = spot.radius;
         this.occupied.push(spot);
         if (firstRow) this.visible.push(spot);
       }
@@ -556,6 +685,51 @@ export class CrewFormation {
     this.assignedRadii.length = count;
     this.spots.length = count;
     return this.spots;
+  }
+
+  /**
+   * The radial animation uses the same ground clearance as the following walk.
+   * If a helper finishes while detouring, it walks back around the obstruction.
+   */
+  doorStep(parent: Point, point: Point, from: Point, reach: number): Point {
+    if (this.walkBudget === undefined) return point;
+    const ownStop = this.ownStation ?? STOPS.find((stop) => distance(stop, parent) < 0.01);
+    const start = { x: (from.x - parent.x) / reach, z: (from.z - parent.z) / reach };
+    const goal = { x: point.x / reach, z: point.z / reach };
+    const aim = this.towardTrail(parent, goal, from, reach, ownStop);
+    const next = followStep(
+      start,
+      aim,
+      this.walkBudget / reach,
+      (candidate) =>
+        clearsGround(from, atWorld(parent, candidate, reach), BODY_MARGIN * reach, ownStop),
+      () => true,
+    );
+    return { x: next.x * reach, z: next.z * reach };
+  }
+
+  // When a helper falls behind a landmark, the parent's recent route offers
+  // waypoints around it. Only use a waypoint the helper can actually walk to.
+  private towardTrail(
+    parent: Point,
+    goal: Point,
+    from: Point,
+    reach: number,
+    ownStop?: Point,
+  ): Point {
+    const margin = BODY_MARGIN * reach;
+    if (clearsGround(from, atWorld(parent, goal, reach), margin, ownStop)) return goal;
+    let shortest = Infinity;
+    let aim = goal;
+    for (const [index, waypoint] of this.trail.entries()) {
+      const gap = distance(from, waypoint);
+      const length = gap + (this.trail.length - index) * TRAIL_SPACING;
+      if (gap > 0.12 && length < shortest && clearsGround(from, waypoint, margin, ownStop)) {
+        shortest = length;
+        aim = { x: (waypoint.x - parent.x) / reach, z: (waypoint.z - parent.z) / reach };
+      }
+    }
+    return aim;
   }
 }
 
