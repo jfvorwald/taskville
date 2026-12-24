@@ -114,13 +114,26 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
     correlation === undefined ? undefined : noticeMergeTarget(state, request);
   const target = permissionTarget ?? (late ? undefined : mergeTarget(state.requests, request));
   if (target === undefined) {
-    return { ...state, requests: { ...state.requests, [request.id]: request } };
+    const deferredNoticeMatch = deferNoticeMatch(state, request, event.receivedAt);
+    const standalone =
+      deferredNoticeMatch === undefined ? request : { ...request, deferredNoticeMatch };
+    return { ...state, requests: put(state.requests, request.id, standalone) };
   }
 
+  return mergeOpenedRequest(state, request, target, permissionTarget !== undefined);
+}
+
+function mergeOpenedRequest(
+  state: RequestsState,
+  request: PendingRequest,
+  target: PendingRequest,
+  mergeNotice: boolean,
+): RequestsState {
+  const correlation = request.permissionCorrelation;
   // A bridge arriving after both observations can absorb the notice and the named record.
   const namedObservation =
-    permissionTarget !== undefined && correlation?.source === "bridge"
-      ? mergeTarget(state.requests, request, permissionTarget)
+    mergeNotice && correlation?.source === "bridge"
+      ? mergeTarget(state.requests, request, target)
       : undefined;
 
   // Keep a held request canonical. An unheld bridge can replace ordinary telemetry, while the
@@ -129,14 +142,14 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
     request.unheldBridge === true && !isBridgeRequest(target) && target.heuristic !== true;
   const workerOverGeneric = request.heuristic === true && target.heuristic !== true;
   const promote =
-    (permissionTarget !== undefined && correlation?.source === "bridge") ||
+    (mergeNotice && correlation?.source === "bridge") ||
     unheldOverTelemetry ||
     (!target.answerable && (request.answerable || workerOverGeneric));
   const canonical = promote ? request : target;
   const alias = promote ? target : request;
   const aliasCorrelation = alias.permissionCorrelation;
   const useEarliestWait =
-    permissionTarget !== undefined ||
+    mergeNotice ||
     (canonical.unheldBridge && alias.heuristic !== true) ||
     (canonical.permissionCorrelation?.source === "bridge" &&
       canonical.agentId.startsWith("claude-code:") &&
@@ -145,7 +158,7 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
   let openedAt = useEarliestWait
     ? earlierTimestamp(target.openedAt, request.openedAt)
     : target.openedAt;
-  if (permissionTarget !== undefined) {
+  if (mergeNotice) {
     openedAt = earliestNoticeTime(alias, openedAt);
   }
   if (namedObservation !== undefined)
@@ -176,15 +189,14 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
     canonical.namedTelemetryPromptId,
     (namedObservation ?? alias).namedTelemetryPromptId,
   );
-  const hasMergedNotice =
-    permissionTarget !== undefined || canonical.hasMergedNotice || alias.hasMergedNotice;
+  const hasMergedNotice = mergeNotice || canonical.hasMergedNotice || alias.hasMergedNotice;
   const mergedBridgePromptId =
     canonical.mergedBridgePromptId ?? aliasCorrelation?.promptId ?? alias.mergedBridgePromptId;
   const bridgeAliasIds = isBridgeRequest(alias)
     ? [...(target.mergedBridgeRequestIds ?? []), alias.id]
     : target.mergedBridgeRequestIds;
   let leadNotices = canonical.leadNotices;
-  if (permissionTarget !== undefined && isClaudeLead(canonical)) {
+  if (mergeNotice && isClaudeLead(canonical)) {
     const bridgeOpenedAt = leadNotices?.openedAtWithoutNotices ?? canonical.openedAt;
     leadNotices = {
       openedAtWithoutNotices:
@@ -409,19 +421,61 @@ function duringWait(at: string, openedAt: string, closedAt?: string): boolean {
   );
 }
 
+function bridgeAliases(state: RequestsState): BridgeAlias[] {
+  return [...Object.values(state.bridgeAliases ?? {}), ...(state.closedBridgeAliases ?? [])];
+}
+
+function noticeBridges(state: RequestsState, notice: PendingRequest): PendingRequest[] {
+  return hasCompatibleAlias(notice, bridgeAliases(state))
+    ? []
+    : Object.values(state.requests).filter((bridge) => compatibleBridge(notice, bridge));
+}
+
+/** Remember only a known-prompt notice with one hold and one competing unheld call. */
+function deferNoticeMatch(
+  state: RequestsState,
+  notice: PendingRequest,
+  receivedAt: string,
+): PendingRequest["deferredNoticeMatch"] {
+  const observation = notice.permissionCorrelation;
+  if (
+    observation?.source !== "notice" ||
+    notice.noticePromptId === undefined ||
+    compareTimestamps(observation.openedAt, receivedAt) > 0
+  )
+    return undefined;
+  const matches = noticeBridges(state, notice);
+  if (matches.length !== 2) return undefined;
+  const held = matches.find(
+    (bridge) =>
+      bridge.answerable &&
+      bridge.state === "open" &&
+      bridge.agentId === notice.agentId &&
+      bridge.mergedBridgeRequestIds === undefined &&
+      bridge.permissionCorrelation !== undefined &&
+      bridge.permissionCorrelation.promptId === notice.noticePromptId &&
+      duringWait(observation.openedAt, bridge.permissionCorrelation.openedAt),
+  );
+  const unheld = matches.find(
+    (bridge) =>
+      bridge.unheldBridge &&
+      bridge.state === "open" &&
+      bridge.agentId === notice.agentId &&
+      bridge.permissionCorrelation !== undefined &&
+      duringWait(observation.openedAt, bridge.permissionCorrelation.openedAt),
+  );
+  return held === undefined || unheld === undefined
+    ? undefined
+    : { heldId: held.id, unheldId: unheld.id, receivedAt };
+}
+
 /** A nameless notice needs one compatible record. A resolved match also needs a known prompt. */
 function noticeMergeTarget(
   state: RequestsState,
   incoming: PendingRequest,
 ): PendingRequest | undefined {
-  const candidates = Object.values(state.requests);
-  const aliases = [
-    ...Object.values(state.bridgeAliases ?? {}),
-    ...(state.closedBridgeAliases ?? []),
-  ];
   if (incoming.permissionCorrelation?.source === "notice") {
-    if (hasCompatibleAlias(incoming, aliases)) return undefined;
-    const matches = candidates.filter((bridge) => compatibleBridge(incoming, bridge));
+    const matches = noticeBridges(state, incoming);
     const match = matches.length === 1 ? matches[0] : undefined;
     // A teammate can contribute ambiguity, but only the recorded agent can be matched.
     if (
@@ -442,6 +496,7 @@ function noticeMergeTarget(
       : undefined;
   }
 
+  const candidates = Object.values(state.requests);
   const matches = candidates.filter(
     (notice) =>
       notice.state === "open" &&
@@ -450,7 +505,7 @@ function noticeMergeTarget(
   );
   const match = matches.length === 1 ? matches[0] : undefined;
   return match !== undefined &&
-    !hasCompatibleAlias(match, aliases) &&
+    !hasCompatibleAlias(match, bridgeAliases(state)) &&
     !candidates.some((bridge) => compatibleBridge(match, bridge))
     ? match
     : undefined;
@@ -668,14 +723,56 @@ function close(
     (event.sessionId === undefined || event.sessionId === request.sessionId)
       ? closedAt
       : undefined;
-  const closed = {
+  const closed: PendingRequest = {
     ...withClosedNotices,
     state: to,
     ...(resolvedAt === undefined ? {} : { resolvedAt }),
     ...(unheldEndedAt === undefined ? {} : { unheldEndedAt }),
     ...(heldExpiredAt === undefined ? {} : { heldExpiredAt }),
   };
-  return { ...state, requests: { ...state.requests, [request.id]: closed } };
+  const next = { ...state, requests: put(state.requests, request.id, closed) };
+  if (
+    event.type !== "request.resolved" ||
+    event.sourceId !== BRIDGE_SOURCE_ID ||
+    event.payload.resolution !== "answered_elsewhere" ||
+    event.payload.decision !== "allow" ||
+    resolvedAt === undefined ||
+    request.state !== "open" ||
+    !request.unheldBridge ||
+    request.id !== requestId ||
+    correlation?.source !== "bridge" ||
+    correlation.projectId !== event.projectId ||
+    request.sessionId !== event.sessionId ||
+    request.agentId !== event.agentId ||
+    compareTimestamps(resolvedAt, correlation.openedAt) <= 0
+  )
+    return next;
+  return reconsiderNotice(next, request.id, resolvedAt, event.receivedAt);
+}
+
+/** The recorded terminal outcome can remove a competing wait from the notice's interval. */
+function reconsiderNotice(
+  state: RequestsState,
+  unheldId: string,
+  closedAt: string,
+  receivedAt: string,
+): RequestsState {
+  for (const notice of Object.values(state.requests)) {
+    const { deferredNoticeMatch, ...observation } = notice;
+    if (
+      deferredNoticeMatch?.unheldId !== unheldId ||
+      notice.state !== "open" ||
+      notice.mergedRequestIds.length !== 0 ||
+      compareTimestamps(notice.openedAt, closedAt) <= 0 ||
+      compareTimestamps(deferredNoticeMatch.receivedAt, receivedAt) > 0
+    )
+      continue;
+    const held = noticeMergeTarget(state, notice);
+    if (held?.id !== deferredNoticeMatch.heldId || held.state !== "open") continue;
+    const requests = removeKeys(state.requests, new Set([notice.id]));
+    return mergeOpenedRequest({ ...state, requests }, observation, held, true);
+  }
+  return state;
 }
 
 /**
