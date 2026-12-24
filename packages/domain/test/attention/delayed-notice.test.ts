@@ -86,11 +86,11 @@ function notice(
   });
 }
 
-function allow(emit: Emit, requestId = HOLD, sourceId = ENGINE) {
+function allow(emit: Emit, requestId = HOLD, sourceId = ENGINE, ms = 6400) {
   return emit(
     "request.resolved",
     { requestId, resolution: "answered_here", decision: "allow" },
-    { ...LEAD, sourceId, occurredAt: at(6400) },
+    { ...LEAD, sourceId, occurredAt: at(ms) },
   );
 }
 
@@ -103,6 +103,76 @@ function terminalAllow(emit: Emit, requestId = HOLD, ms = 6400) {
 }
 
 describe("a delayed Claude permission notice", () => {
+  describe.each([
+    { provider: "Claude", agentId: LEAD.agentId, sourceId: TELEMETRY, phase: "succeeded" },
+    {
+      provider: "Codex",
+      agentId: codexSessionAgentId(SESSION),
+      sourceId: "codex",
+      phase: "returned",
+    },
+  ] as const)("$provider folded unheld calls", ({ agentId, sourceId, phase }) => {
+    it.each([
+      { order: "older then newer", reverse: false, laterIsSpool: false },
+      { order: "newer then older", reverse: true, laterIsSpool: true },
+      {
+        order: "ordinary telemetry then both bridges",
+        reverse: false,
+        laterIsSpool: true,
+        withTelemetry: true,
+      },
+    ])(
+      "keeps the newer call open on an intervening spooled completion ($order)",
+      ({ reverse, laterIsSpool, withTelemetry = false }) => {
+        const emit = eventStream();
+        const subject = { agentId, sessionId: SESSION };
+        const telemetryId = "telemetry:earlier-shell";
+        const firstMs = reverse ? 3000 : 1000;
+        const secondMs = reverse ? 1000 : 3000;
+        const firstId = "bridge:request:first-arrival";
+        const secondId = "bridge:request:second-arrival";
+        const telemetry = withTelemetry
+          ? [
+              emit(
+                "request.opened",
+                { requestId: telemetryId, kind: "permission", toolName: "Bash" },
+                { ...subject, sourceId, occurredAt: at(0) },
+              ),
+            ]
+          : [];
+        const first = bridge(emit, { id: firstId, sourceId: UNHELD, subject, ms: firstMs });
+        const second = bridge(emit, { id: secondId, sourceId: UNHELD, subject, ms: secondMs });
+        const before = run([...telemetry, first, second]);
+        const expected = {
+          state: "open",
+          openedAt: at(withTelemetry ? 0 : 1000),
+          answerable: false,
+          mergedRequestIds: withTelemetry ? [telemetryId, secondId] : [secondId],
+        };
+        expect(openIds(before)).toEqual([firstId]);
+        expect.soft(before.requests[firstId]).toMatchObject(expected);
+
+        const completion = (ms: number, late: boolean) =>
+          emit(
+            "tool_call.finished",
+            { toolCallId: `shell-${ms}`, phase },
+            { ...subject, sourceId, occurredAt: at(ms), late },
+          );
+        const between = reduce(before, completion(2000, true));
+        const firstWait = before.requests[firstId]?.openedAt;
+        expect.soft(between.requests[firstId]).toMatchObject({ ...expected, openedAt: firstWait });
+
+        const after = reduce(between, completion(4000, laterIsSpool));
+        expect(openIds(after)).toEqual([]);
+        expect(after.requests[firstId]).toMatchObject({
+          ...expected,
+          openedAt: firstWait,
+          state: "answered_elsewhere",
+        });
+      },
+    );
+  });
+
   describe("Codex bridge turn evidence", () => {
     const subject = { agentId: codexSessionAgentId(SESSION), sessionId: SESSION };
     const turn = "turn-one";
@@ -1500,6 +1570,104 @@ describe("a delayed Claude permission notice", () => {
       earlier.payload.requestId,
       delayed.payload.requestId,
     ]);
+  });
+
+  describe("retention with pending unheld aliases", () => {
+    const foldedEdit = (emit: Emit, id: string, aliasId: string, prompt: string, ms: number) => [
+      bridge(emit, { id: aliasId, sourceId: UNHELD, toolName: "Edit", prompt, ms }),
+      bridge(emit, { id, toolName: "Edit", prompt, ms: ms + 20 }),
+      allow(emit, id, ENGINE, ms + 40),
+    ];
+    const closedIds = (state: RequestsState) =>
+      Object.values(state.requests)
+        .filter((request) => request.state !== "open")
+        .map((request) => request.id)
+        .sort();
+
+    it.each([
+      { evidence: "alias still pending", joins: false },
+      { evidence: "conflicting prompt", bashPrompt: OTHER_PROMPT, joins: true },
+      { evidence: "authorized terminal answer", release: "terminal", joins: true },
+      { evidence: "owning agent completes a tool call", release: "completion", joins: true },
+      { evidence: "session boundary", release: "boundary", joins: true },
+    ] as const)(
+      "keeps a pending alias relevant after its closed bridge is retired ($evidence)",
+      ({ bashPrompt = PROMPT, release = "none" as const, joins }) => {
+        const emit = eventStream();
+        const editId = "__proto__";
+        const aliasId = "constructor";
+        const first = foldedEdit(emit, editId, aliasId, PROMPT, 0);
+        const beforeFilling = run(first);
+        expect(Object.hasOwn(beforeFilling.requests, editId)).toBe(true);
+        expect(beforeFilling.requests[editId]?.mergedRequestIds).toEqual([aliasId]);
+
+        const newest = Array.from(
+          { length: RETAIN_CLOSED_REQUESTS },
+          (_, index) => `newer-${index}`,
+        );
+        const history = [
+          ...first,
+          ...newest.flatMap((id, index) => {
+            const ms = 1000 + index * 100;
+            return [bridge(emit, { id, prompt: id, ms }), allow(emit, id, ENGINE, ms + 40)];
+          }),
+        ];
+        const retained = run(history);
+        expect
+          .soft({
+            closed: closedIds(retained),
+            keptOldEdit: Object.hasOwn(retained.requests, editId),
+            retired: retained.retired.requests,
+          })
+          .toEqual({ closed: newest.toSorted(), keptOldEdit: false, retired: 1 });
+
+        const ms = 1000 + RETAIN_CLOSED_REQUESTS * 100;
+        const releases = {
+          none: () => [],
+          terminal: () => [terminalAllow(emit, aliasId, ms)],
+          completion: () => [
+            emit(
+              "tool_call.finished",
+              { toolCallId: "edit-completion", phase: "succeeded" },
+              { ...LEAD, occurredAt: at(ms) },
+            ),
+          ],
+          boundary: () => [emit("session.turn_ended", {}, { ...TEAMMATE, occurredAt: at(ms) })],
+        };
+        const terminalEvidence = releases[release]();
+        const bash = bridge(emit, { prompt: bashPrompt, ms: ms + 100 });
+        const notification = notice(emit, { prompt: bashPrompt, ms: ms + 200 });
+        const noticeId = notification.payload.requestId;
+        const allowed = allow(emit, HOLD, ENGINE, ms + 300);
+        const remaining = [...terminalEvidence, bash, notification, allowed];
+        const checkpoint = JSON.parse(canonicalJson(retained)) as ProjectState;
+        const after = remaining.reduce(reduce, checkpoint);
+        expect(projectStateHash(after)).toBe(projectStateHash(run([...history, ...remaining])));
+        expect(after.requests[noticeId]?.state).toBe(joins ? undefined : "open");
+        expect(after.requests[HOLD]).toMatchObject({
+          state: "answered_here",
+          mergedRequestIds: joins ? [noticeId] : [],
+        });
+        if (!joins) expect(after.requests[noticeId]?.answerable).toBe(false);
+      },
+    );
+
+    it("keeps exactly the newest capped closed records when all have open aliases", () => {
+      const emit = eventStream();
+      const closed = Array.from(
+        { length: RETAIN_CLOSED_REQUESTS + 8 },
+        (_, index) => `folded-edit-${index}`,
+      );
+      const state = run(
+        closed.flatMap((id, index) => foldedEdit(emit, id, `alias-${id}`, id, index * 100)),
+      );
+      const retained = closedIds(state);
+      expect({ closed: retained.length, retired: state.retired.requests }).toEqual({
+        closed: RETAIN_CLOSED_REQUESTS,
+        retired: 8,
+      });
+      expect(retained).toEqual(closed.slice(-RETAIN_CLOSED_REQUESTS).sort());
+    });
   });
 
   it.each([

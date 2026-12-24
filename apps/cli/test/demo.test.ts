@@ -2,7 +2,7 @@ import { CALM, runOffline } from "@taskville/demo";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cli, freePort, startServe, tempDir } from "./helpers.ts";
 
-const HASH = /^stateHash 15:[0-9a-f]{64}$/m;
+const HASH = /^stateHash 16:[0-9a-f]{64}$/m;
 
 describe("demo run --offline (US3-1, quickstart section 4)", () => {
   it("prints the same stateHash twice for the same seed", async () => {
