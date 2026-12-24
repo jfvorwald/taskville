@@ -314,15 +314,21 @@ describe("a request the projection merged into another (roborev 5763)", () => {
 
 describe("PostToolUse through the Claude telemetry route for a folded permission wait", () => {
   it.each([
-    { scenario: "missing tool use ID", outcome: "alias" },
-    { scenario: "empty tool use ID", toolUseId: "", outcome: "alias" },
-    { scenario: "valid tool use ID", toolUseId: "toolu_message", outcome: "telemetry" },
+    { scenario: "missing tool use ID", outcome: "alias", withSibling: true },
+    { scenario: "empty tool use ID", toolUseId: "", outcome: "alias", withSibling: true },
+    { scenario: "valid tool use ID", toolUseId: "toolu_message", outcome: "alias" },
     { scenario: "unrelated input", match: "unrelated", outcome: "pending" },
+    {
+      scenario: "valid tool use ID with unrelated input",
+      toolUseId: "toolu_unrelated_message",
+      match: "unrelated",
+      outcome: "pending",
+    },
     { scenario: "two matching inputs", match: "ambiguous", outcome: "pending" },
     { scenario: "ignored Bash without a tool use ID", toolName: "Bash", outcome: "ignored" },
   ] as const)(
     "closes a folded wait only with scoped completion evidence ($scenario)",
-    async ({ toolUseId, match, toolName = "SendMessage", outcome }) => {
+    async ({ toolUseId, match, toolName = "SendMessage", outcome, withSibling }) => {
       let time = Date.parse(T0);
       const now = () => new Date(time);
       harness = bootBridge(dbPath(), { now });
@@ -335,14 +341,14 @@ describe("PostToolUse through the Claude telemetry route for a folded permission
         now,
       });
       registerClaudeCodeRoutes(app, source, {
-        observeHook: (payload) => {
+        observeHook: (payload, projectId) => {
           observations.push(
             eventsOf(engine)
               .filter(({ type }) => type === "team.message" || type === "tool_call.finished")
               .map(({ type }) => type)
               .sort(),
           );
-          bridge.observeHook(payload);
+          bridge.observeHook(payload, projectId);
         },
       });
       const toolInput = (label: string) =>
@@ -362,7 +368,7 @@ describe("PostToolUse through the Claude telemetry route for a folded permission
       if (unheld === undefined) throw new Error("Expected the unheld request");
       const aliasId = unheld.id;
       let siblingId: string | undefined;
-      if (outcome === "alias") {
+      if (withSibling) {
         const sibling = await postPermission(
           app,
           permissionHook({ tool_name: toolName, tool_input: toolInput("other unheld message") }),
@@ -403,15 +409,17 @@ describe("PostToolUse through the Claude telemetry route for a folded permission
         app.request(`${BASE}${CLAUDE_CODE_HOOKS_PATH}`, postJson(body, bearer(CLI_TOKEN)));
       time += 100;
       const response = await post();
+      const after = projectState(engine);
+      const atAckEvents = eventsOf(engine);
+      const outcomesAtAck = resolvedEvents(engine);
       expect(response.status).toBe(200);
       const result = await response.json();
       if (outcome === "ignored") {
         expect(result).toMatchObject({ ignored: true, results: [] });
         expect(observations).toEqual([]);
-        expect(eventsOf(engine)).toHaveLength(before.head);
+        expect(atAckEvents).toHaveLength(before.head);
       } else {
-        const expectedTypes =
-          outcome === "telemetry" ? ["team.message", "tool_call.finished"] : ["team.message"];
+        const expectedTypes = toolUseId ? ["team.message", "tool_call.finished"] : ["team.message"];
         expect(result).toMatchObject({
           projectId: PROJECT,
           results: expectedTypes.map(() => ({ status: "accepted" })),
@@ -422,12 +430,21 @@ describe("PostToolUse through the Claude telemetry route for a folded permission
         ]);
       }
       expect(eventsOf(engine, "tool_call.finished")).toMatchObject(
-        outcome === "telemetry" ? [{ payload: { toolCallId: toolUseId, phase: "succeeded" } }] : [],
+        toolUseId
+          ? [
+              {
+                sessionId: SESSION,
+                agentId: AGENT,
+                payload: { toolCallId: toolUseId, phase: "succeeded" },
+              },
+            ]
+          : [],
       );
-      expect.soft(resolvedEvents(engine)).toMatchObject(
+      expect.soft(outcomesAtAck).toMatchObject(
         outcome === "alias"
           ? [
               {
+                projectId: PROJECT,
                 sourceId: "taskville:bridge",
                 sessionId: SESSION,
                 agentId: AGENT,
@@ -440,10 +457,10 @@ describe("PostToolUse through the Claude telemetry route for a folded permission
             ]
           : [],
       );
-      const after = projectState(engine);
+      if (outcome === "pending") expect.soft(after.bridgeAliases?.[aliasId]).toEqual(alias);
       expect
         .soft(after.bridgeAliases?.[aliasId]?.closedAt)
-        .toBe(outcome === "alias" || outcome === "telemetry" ? now().toISOString() : undefined);
+        .toBe(outcome === "alias" ? now().toISOString() : undefined);
       if (siblingId !== undefined) {
         const sibling = before.bridgeAliases?.[siblingId];
         expect(sibling).toBeDefined();
@@ -453,11 +470,12 @@ describe("PostToolUse through the Claude telemetry route for a folded permission
       expect(after.requests[heldId]).toEqual(held);
       expect(bridge.lookup(heldId)).toMatchObject({ toolName, toolInput: heldInput });
       expect(scheduler.pending).toBe(1);
-      expect(projectStateHash(after)).toBe(projectStateHash(replay(PROJECT, eventsOf(engine))));
+      expect(projectStateHash(after)).toBe(projectStateHash(replay(PROJECT, atAckEvents)));
 
       const repeated = await post();
       expect(repeated.status).toBe(200);
       expect(projectState(engine)).toEqual(after);
+      expect(eventsOf(engine)).toEqual(atAckEvents);
       expect(observations).toHaveLength(outcome === "ignored" ? 0 : 1);
       expect(bridge.decide(heldId, { behavior: "allow" })).toBe(true);
       expect(await (await pending).json()).toEqual(ALLOW_BODY);
@@ -710,6 +728,7 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
 
     const response = await h.complete(h.root, { tool_use_id: "toolu_sibling_waits" });
     const atAck = projectState(h.engine);
+    const outcomesAtAck = resolvedEvents(h.engine);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({
       projectId: PROJECT,
@@ -718,11 +737,23 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
     expect(eventsOf(h.engine, "tool_call.finished")).toMatchObject([
       { sessionId: SESSION, agentId: AGENT, payload: { toolCallId: "toolu_sibling_waits" } },
     ]);
+    expect(eventsOf(h.engine, "team.message")).toMatchObject([
+      { sessionId: SESSION, agentId: AGENT, payload: { to: "teammate" } },
+    ]);
     if (matches) {
+      expect.soft(outcomesAtAck).toMatchObject([
+        {
+          projectId: PROJECT,
+          sourceId: "taskville:bridge",
+          sessionId: SESSION,
+          agentId: AGENT,
+          payload: { requestId: aliasId, resolution: "answered_elsewhere", decision: "allow" },
+        },
+      ]);
       expect.soft(atAck.bridgeAliases?.[aliasId]?.closedAt).toBeDefined();
     } else {
       expect.soft(atAck.bridgeAliases?.[aliasId]).toEqual(alias);
-      expect.soft(resolvedEvents(h.engine)).toEqual([]);
+      expect.soft(outcomesAtAck).toEqual([]);
     }
     if (tool === "Bash") {
       expect.soft(atAck.requests[otherId]).toEqual(before.requests[otherId]);
@@ -735,6 +766,57 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
     expect(h.bridge.decide(heldId, { behavior: "allow" })).toBe(true);
     expect(await (await pending).json()).toEqual(ALLOW_BODY);
   });
+
+  it.each([
+    { input: "unrelated", toolInput: siblingInput, matches: false },
+    { input: "uniquely matching", toolInput: message, matches: true },
+  ])(
+    "correlates a valid-ID completion for a standalone unheld wait ($input)",
+    async ({ toolInput, matches }) => {
+      const h = bootProjects();
+      const opened = await h.open();
+      expect(opened.status).toBe(200);
+      expect(await opened.text()).toBe("");
+      const requests = requestsOf(h.engine);
+      expect(requests).toHaveLength(1);
+      const [request] = requests;
+      expect(request).toMatchObject({ state: "open", answerable: false, unheldBridge: true });
+      if (request === undefined) throw new Error("Expected a standalone unheld wait");
+
+      const toolUseId = "toolu_standalone_wait";
+      const response = await h.complete(h.root, { tool_use_id: toolUseId, tool_input: toolInput });
+      const atAck = projectState(h.engine);
+      const atAckEvents = eventsOf(h.engine);
+      const outcomesAtAck = resolvedEvents(h.engine);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        projectId: PROJECT,
+        results: [{ status: "accepted" }, { status: "accepted" }],
+      });
+      expect(eventsOf(h.engine, "team.message")).toMatchObject([
+        { sessionId: SESSION, agentId: AGENT, payload: { to: "teammate" } },
+      ]);
+      expect(eventsOf(h.engine, "tool_call.finished")).toMatchObject([
+        { sessionId: SESSION, agentId: AGENT, payload: { toolCallId: toolUseId } },
+      ]);
+      if (matches) {
+        expect(outcomesAtAck).toMatchObject([
+          {
+            projectId: PROJECT,
+            sourceId: "taskville:bridge",
+            sessionId: SESSION,
+            agentId: AGENT,
+            payload: { requestId: request.id, resolution: "answered_elsewhere", decision: "allow" },
+          },
+        ]);
+        expect(atAck.requests[request.id]).toMatchObject({ state: "answered_elsewhere" });
+      } else {
+        expect(outcomesAtAck).toEqual([]);
+        expect(atAck.requests[request.id]).toEqual(request);
+      }
+      expect(projectStateHash(replay(PROJECT, atAckEvents))).toBe(projectStateHash(atAck));
+    },
+  );
 
   it("retires a matched alias before HTTP acknowledgment after the wall clock moves back", async () => {
     const h = bootProjects();
