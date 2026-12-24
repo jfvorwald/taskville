@@ -2,6 +2,7 @@ import { isSensitiveName, type MaskKind } from "./rules.ts";
 import { type RedactedText, redactText } from "./text.ts";
 
 const MAX_CODE_POINTS = 96;
+const ATTACHED_MASK = /[^\s(]\[REDACTED:|\[REDACTED:[a-z-]+\](?![,.;:!?)]*(?:\s|$))/u;
 const LINE_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/u;
 const UNSAFE = /[\p{Cs}\uFFFD]/u;
 const CONTROLS = /[\p{Cc}\p{Bidi_Control}]/gu;
@@ -37,11 +38,8 @@ const CREDENTIAL_USE: readonly RegExp[] = [
   /(?<![A-Za-z$])(?:(?:pw|pwd|pass)=|(?:pw|pwd):)/iu,
   // Programs, commands and files that take a password with no flag that names one.
   /sqlplus|chpasswd|mkpasswd|openssl +passwd|xfreerdp|securestring|\bnet +use\b|\bsudo +-[A-Za-z]{0,8}S\b|\bsecrets? +(?:set|put)\b/iu,
-  /\bmachine +\S+ +login +\S+ +password\b/iu,
-  // Authorization headers, with or without the header name.
-  /(?<![A-Za-z])bearer\s+(?!tokens?\b|auth)\S{6}/iu,
+  // A basic header without its name.
   /(?<![A-Za-z])basic\s+(?=[A-Za-z0-9+/]{0,512}?[0-9+=])[A-Za-z0-9+/=]{8}/iu,
-  /(?<![A-Za-z])authorization\s+(?:basic|bearer|token)\s+\S/iu,
   // A URL whose authority has something other than a port after a colon.
   /:\/\/[^\s/@:[]*:(?![0-9]{1,5}(?![^\s/?#)\]>.,;"'`]))/u,
 ];
@@ -51,29 +49,38 @@ const ANY_FLAG = /(?:^|[^A-Za-z0-9])-[A-Za-z-]/u;
 
 // A name with its leading dashes and any assignment after it.
 const NAMED = /(-{1,2})?([A-Za-z_][A-Za-z0-9_.-]*)((?:\[[^\]\s]{0,32}\])?\]?\s*[+?]?[=:])?/gu;
-// What passes a value without an assignment: anything after a setting name such as `API_TOKEN` or
-// `user.password`, and after an ordinary word only `is ...` or a word with letters and digits.
-const SETTING_NAME = /[_.][A-Za-z0-9]|^[A-Z0-9-]{3,}$/u;
-const AFTER_SETTING = /\s+\S/y;
-// A sentence that hands over a value, such as `log in with password ...` or `set apiKey ...`.
-const HANDS_OVER = /(?<![A-Za-z])(?:with|use|using|set|enter|try)\s+(?!up\s)(?:[A-Za-z]+\s+){0,2}$/iu;
-const AFTER_WORD = /\s+(?:is\s+\S|(?=\S{0,64}?[0-9])(?=\S{0,64}?[A-Za-z])\S{4})/y;
+// The redactor masks the whole block, so its heading is not a mention.
+const PRIVATE_KEY_HEADER = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----/gu;
+const KEY_WORDS =
+  /(?<![A-Za-z])(api|access|private|secret|client|encryption|signing)[ -]+(?=keys?(?![A-Za-z]))/giu;
+// Credential words that are not sensitive names on their own. Plain `tokens` is usually a count.
+const CREDENTIAL_WORD =
+  /^(?:bearer|passcode|(?:.*[^A-Za-z])?(?:password|passwd|passphrase|passcode|secret|[a-z]+_key)s)$/iu;
+// A line that mentions a credential is shown only when the next word makes it the name of a
+// feature, as in `password reset`. Listing what is harmless fails closed. Listing every way to
+// give a password away does not.
+const FEATURE =
+  /\s+(?:reset|counter|count|counts|copy|page|screen|dialog|form|flow|support|handling|refresh|rotation|expiry|expiration|validation|policy|rules|strength|manager|managers|usage|budget|limit|limits|docs|bug|endpoint|storage|hashing|parser)(?![A-Za-z0-9_=-])/iuy;
 
 // A `value:` field or a continued command can be explained by a later line.
 const VALUE_FIELD = /(?<![A-Za-z])value["'`]?\s*[:=]/iu;
 const CONTINUATION = /[\\|]$/u;
 
-function namesCredential(line: string): boolean {
-  for (const match of line.matchAll(NAMED)) {
+function mentionsCredential(line: string): boolean {
+  const text = line
+    .replace(PRIVATE_KEY_HEADER, "")
+    .replace(KEY_WORDS, "$1_")
+    // `bearer token support` is judged as one name.
+    .replace(/(?<![A-Za-z])bearer\s+(?=token(?![A-Za-z]))/giu, "bearer_");
+  for (const match of text.matchAll(NAMED)) {
     const [whole, flag, name = "", assigned] = match;
     if (assigned && /cookie$/iu.test(name)) return true;
-    if (!isSensitiveName(name)) continue;
+    const word = name.replace(/[._-]+$/u, "");
+    if (!isSensitiveName(word) && !CREDENTIAL_WORD.test(word)) continue;
     // A leading `<` makes it a markup field.
-    if (flag || assigned || line.charAt(match.index - 1) === "<") return true;
-    const before = line.slice(Math.max(0, match.index - 48), match.index);
-    const value = SETTING_NAME.test(name) || HANDS_OVER.test(before) ? AFTER_SETTING : AFTER_WORD;
-    value.lastIndex = match.index + whole.length;
-    if (value.test(line)) return true;
+    if (flag || assigned || text.charAt(match.index - 1) === "<") return true;
+    FEATURE.lastIndex = match.index + whole.length;
+    if (!FEATURE.test(text)) return true;
   }
   return false;
 }
@@ -98,7 +105,7 @@ function mayPassCredential(first: string): boolean {
       CREDENTIAL_USE.some((pattern) => pattern.test(line)) ||
       (CREDENTIAL_PROGRAM.test(line) && ANY_FLAG.test(line)) ||
       hasUserInfo(line) ||
-      namesCredential(line),
+      mentionsCredential(line),
   );
 }
 
@@ -145,6 +152,8 @@ export function localLine(value: unknown): string | undefined {
   // A token split by controls or quoting is found only once they are gone.
   const text = normalizeControls(maskAtBoundary(redacted, boundary)).trim();
   const rejoined = [text, text.replace(QUOTING, "")];
+  // A mask with anything attached may cover only the start or end of what the shell would join.
+  if (ATTACHED_MASK.test(text)) return undefined;
   if (text === "" || rejoined.some((line) => redactText(line).spans.length > 0)) return undefined;
   let points = 0;
   let offset = 0;

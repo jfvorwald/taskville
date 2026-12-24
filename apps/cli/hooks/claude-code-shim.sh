@@ -298,17 +298,39 @@ legacy_payload() {
   ' "$CAP"
 }
 
+# Print the real path of a Node executable that no other account can replace, now or
+# while the hook runs. The file and every directory above it must belong to root or this
+# user and refuse writes from anyone else. A shared sticky directory (/tmp) passes only
+# while what this user put there still exists. If the check cannot run the answer is no.
+trusted_runtime() {
+  runtime=$(cd -P -- "${1%/*}/" 2>/dev/null && pwd -P) || return 1
+  runtime=${runtime%/}/${1##*/}
+  [ -x "$runtime" ] && [ -f "$runtime" ] && [ ! -h "$runtime" ] || return 1
+  _uid=$(/usr/bin/id -u) && [ -n "$_uid" ] || return 1
+  _path=$runtime
+  set -- "$runtime"
+  while [ -n "${_path%/*}" ]; do
+    _path=${_path%/*}
+    set -- "$@" "$_path"
+  done
+  _loose=$(/usr/bin/find / "$@" -prune \( \
+    ! -user 0 ! -user "$_uid" -o \
+    \( -perm -0020 -o -perm -0002 \) ! \( -type d -perm -1000 \) \
+    \) -print 2>/dev/null) || return 1
+  [ -z "$_loose" ]
+}
+
 context_payload() {
   [ "$#" -eq 4 ] || [ "$#" -eq 5 ] || return 1
   case $2 in UserPromptSubmit | SessionStart | legacy) ;; *) return 1 ;; esac
   case $3 in /*) ;; *) return 1 ;; esac
   case $4 in "$home"/hooks/context-filter.mjs) ;; *) return 1 ;; esac
-  [ -x "$3" ] && [ -f "$3" ] || return 1
+  trusted_runtime "$3" || return 1
   [ ! -h "$home" ] && [ -d "$home" ] && private_dir "$home" || return 1
   hook_dir=$home/hooks
   [ ! -h "$hook_dir" ] && [ -d "$hook_dir" ] && private_dir "$hook_dir" || return 1
   [ ! -h "$4" ] && [ -f "$4" ] && private_dir "$4" || return 1
-  /usr/bin/env -i "$3" -- "$4" "$2" claude-code "$CAP" "${5:-}"
+  /usr/bin/env -i "$runtime" -- "$4" "$2" claude-code "$CAP" "${5:-}"
 }
 
 skip_context() {
