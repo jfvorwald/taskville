@@ -40,8 +40,8 @@ export interface PendingRequest {
   namedTelemetryPromptId?: string | null;
   /** A mapped notice was attached to a bridge, even if the notice had no prompt ID. */
   hasMergedNotice?: true;
-  /** A standalone notice blocked by one still-open unheld bridge when it arrived. */
-  deferredNoticeMatch?: { heldId: string; unheldId: string; receivedAt: string };
+  /** A known hold and the competing unheld waits that need an exact outcome. */
+  deferredNoticeMatch?: { heldId: string; unheldIds: string[]; receivedAt: string };
   /** Lead notices can become independent when a teammate's earlier wait arrives later. */
   leadNotices?: { openedAtWithoutNotices: string; requests: PendingRequest[] };
   /** Original source evidence for a named bridge request or mapped Claude notice. */
@@ -52,6 +52,8 @@ export interface PendingRequest {
     promptId?: string;
     /** The source event's time, before combining it with another request's wait. */
     openedAt: string;
+    /** Sequence of the bridge opening or the latest notice in a folded group. */
+    ingestSequence?: number;
     /** Occurrence times of other mapped notices folded under the same known prompt. */
     foldedNoticeTimes?: string[];
   };
@@ -76,6 +78,8 @@ export interface BridgeAlias {
   agentId: string;
   sessionId: string;
   openedAt: string;
+  /** Opening order disambiguates pending waits across clock rollback. */
+  ingestSequence?: number;
   promptId?: string;
   closedAt?: string;
   /** The displayed request was retired while this alias was still waiting. */
@@ -83,7 +87,9 @@ export interface BridgeAlias {
 }
 
 /** A retired alias interval used only to keep a delayed notice ambiguous. */
-export type ClosedBridgeAlias = Omit<BridgeAlias, "closedAt" | "retired"> & { closedAt: string };
+export type ClosedBridgeAlias = Omit<BridgeAlias, "closedAt" | "retired" | "ingestSequence"> & {
+  closedAt: string;
+};
 
 /** A command relayed to a source, projected from `command.*` events. */
 export interface Command {
