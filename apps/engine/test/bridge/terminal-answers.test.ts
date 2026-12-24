@@ -783,6 +783,125 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
     });
   });
 
+  describe.each([
+    { wait: "held", held: true, folded: false },
+    { wait: "unheld, folded into the first request", held: false, folded: false },
+    { wait: "unheld, folded into a separate hold", held: false, folded: true },
+  ])("identical Bash requests with equal timestamps ($wait)", ({ held, folded }) => {
+    it.each([
+      { order: "resolve only the first across the completion commit", bothBefore: false },
+      { order: "stay unresolved when both precede the completion commit", bothBefore: true },
+    ])("$order", async ({ bothBefore }) => {
+      const ingested = Promise.withResolvers<void>();
+      const resumeRoute = Promise.withResolvers<void>();
+      const h = bootProjects(0, () => {
+        ingested.resolve();
+        return resumeRoute.promise;
+      });
+      const toolInput = { command: "echo repeated" };
+      let parentId: string | undefined;
+      if (folded) {
+        const disconnect = h.connectViewer();
+        void h.open({ command: "echo parent" }, "Bash");
+        parentId = await heldRequestId(h.engine);
+        disconnect();
+      } else if (held) {
+        h.connectViewer();
+      }
+
+      const openMatching = async () => {
+        const nextSequence = projectState(h.engine).head + 1;
+        const pending = h.open(toolInput, "Bash");
+        if (!held) expect(await (await within(pending)).text()).toBe("");
+        return eventually(() => {
+          const opened = eventsOf(h.engine).at(-1);
+          if (opened?.type !== "request.opened" || opened.ingestSequence !== nextSequence) {
+            throw new Error("Expected the new Bash request opening");
+          }
+          return opened;
+        });
+      };
+
+      const first = await openMatching();
+      const alreadyOpened = bothBefore ? await openMatching() : undefined;
+      const completion = h.complete(h.root, {
+        tool_name: "Bash",
+        tool_input: toolInput,
+        tool_use_id: "toolu_bash_repeated",
+        tool_response: { stdout: "repeated\n", stderr: "", interrupted: false },
+      });
+      let response: Response;
+      let second: typeof first;
+      let finishedSequence: number;
+      let before: ReturnType<typeof projectState>;
+      try {
+        await within(ingested.promise);
+        const finished = eventsOf(h.engine).at(-1);
+        if (finished?.type !== "tool_call.finished") throw new Error("Expected a committed finish");
+        finishedSequence = finished.ingestSequence;
+        expect(finished.payload).toMatchObject({
+          toolCallId: "toolu_bash_repeated",
+          phase: "succeeded",
+        });
+        // Keep the observer paused while recording the second identical request.
+        second = alreadyOpened ?? (await openMatching());
+        expect([first.occurredAt, finished.occurredAt, second.occurredAt]).toEqual([T0, T0, T0]);
+        expect(first.ingestSequence).toBeLessThan(finishedSequence);
+        expect(second.ingestSequence < finishedSequence).toBe(bothBefore);
+        before = projectState(h.engine);
+        const firstId = first.payload.requestId;
+        const secondId = second.payload.requestId;
+        if (parentId === undefined) {
+          expect(before.requests[firstId]).toMatchObject({ state: "open", answerable: held });
+        }
+        if (held) {
+          expect(before.requests[secondId]).toMatchObject({ state: "open", answerable: true });
+        } else {
+          // Without a separate hold, the second unheld call folds into the first.
+          for (const requestId of folded ? [firstId, secondId] : [secondId]) {
+            expect(before.bridgeAliases?.[requestId]).toBeDefined();
+            expect(before.bridgeAliases?.[requestId]?.closedAt).toBeUndefined();
+            expect(before.requests[parentId ?? firstId]?.mergedRequestIds).toContain(requestId);
+          }
+        }
+      } finally {
+        resumeRoute.resolve();
+        response = await within(Promise.resolve(completion));
+      }
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        projectId: PROJECT,
+        results: [{ status: "accepted", ingestSequence: finishedSequence }],
+      });
+      const firstId = first.payload.requestId;
+      const secondId = second.payload.requestId;
+      expect
+        .soft(resolvedEvents(h.engine).map(({ payload }) => payload))
+        .toMatchObject(
+          bothBefore
+            ? []
+            : [{ requestId: firstId, resolution: "answered_elsewhere", decision: "allow" }],
+        );
+      const atAck = projectState(h.engine);
+      if (folded) {
+        expect
+          .soft(atAck.bridgeAliases?.[firstId])
+          .toEqual(bothBefore ? before.bridgeAliases?.[firstId] : undefined);
+      } else {
+        expect
+          .soft(atAck.requests[firstId]?.state)
+          .toBe(bothBefore ? "open" : "answered_elsewhere");
+      }
+      if (held) {
+        expect(atAck.requests[secondId]?.state).toBe("open");
+      } else {
+        expect(atAck.bridgeAliases?.[secondId]).toEqual(before.bridgeAliases?.[secondId]);
+      }
+      expect.soft(h.scheduler.pending).toBe(held ? (bothBefore ? 2 : 1) : folded ? 1 : 0);
+    });
+  });
+
   it("closes the alias before acknowledging an accepted SendMessage from a symlinked cwd", async () => {
     const h = bootProjects();
     const { aliasId, heldId, held, pending } = await foldWait(h);
