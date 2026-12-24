@@ -159,15 +159,22 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   is also listed in `mergedBridgeRequestIds`. Its terminal outcome cannot
   close the other call. A folded bridge record is ambiguous for the rule below.
 - A live Claude Code `permission_prompt` notice has no tool name. Recognize
-  the core mapper's source and pair of event and request IDs. Exclude guessed
-  teammate prompts, unrelated telemetry and spooled events. In either order,
+  the core mapper's source and pair of event and request IDs. These fields
+  describe the observation. A producer with the ingest grant can supply the
+  same fields through a batch or submit the raw hook. Either can affect the
+  visible wait and matching hints. Neither grants a hold, supplies its exact
+  input or authorizes a decision. Exclude guessed teammate prompts, unrelated
+  telemetry and spooled events. In either order,
   join the notice only to a unique compatible named Claude bridge record
   for the same project, session and agent. A known prompt conflict vetoes a
   match. Preserve the bridge ID, input and actual hold status. Show the
   earlier wait in `openedAt`. Use the original bridge time in
   `permissionCorrelation` to exclude older spooled completions. Store the
   first known notice prompt in `noticePromptId` to rule out a different
-  prompt while open. Keep the bridge's own prompt ID separate.
+  prompt while open. Keep the bridge's own prompt ID separate. A single
+  notice without a prompt ID can match one unambiguous open hold. When
+  several notices have already folded together, every member needs the same
+  known prompt ID to join a bridge. Otherwise the group remains separate.
 - Only a live engine resolution supplies `resolvedAt`. A notice delivered
   after resolution needs the same recorded prompt ID on both original
   events. Its occurrence must be at or after the bridge opening and strictly
