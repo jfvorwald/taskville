@@ -378,11 +378,12 @@ function findPasswordFlags(input: string, out: Candidate[]): void {
     let at = match.index + match[0].length;
     for (;;) {
       at = skipBlanks(input, at);
+      const option = input.charAt(at) === "-";
+      if (sshpass && !option) break; // leave the nested command for the outer scan
       const end = shellWordEnd(input, at);
       if (end === at) break; // newline, `;`, `&`, `|`, a backtick, or the end of the text
       scannedUntil = end;
-      if (input.charAt(at) !== "-") {
-        if (sshpass) break; // the command sshpass runs: its own flags are not ours
+      if (!option) {
         at = end;
         continue;
       }
