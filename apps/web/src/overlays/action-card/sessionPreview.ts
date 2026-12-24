@@ -9,6 +9,7 @@ const PHYSICAL_LINE_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/u;
 const EXCERPT_MAX_CODE_POINTS = 96;
 const MAX_CLUSTER_FRAGMENTS = 8;
 const MAX_CLUSTER_CODE_UNITS = 256;
+const CONTEXT_SCAN_BUDGET = 48_000;
 
 export function isSessionOnlyTool(tool: string | undefined): tool is SessionOnlyTool {
   return tool === "AskUserQuestion" || tool === "ExitPlanMode";
@@ -94,8 +95,109 @@ function interruptedClusterMasks(text: string): Mask[] {
   return masks;
 }
 
+interface ContextFragment {
+  start: number;
+  end: number;
+  spaceBefore: boolean;
+}
+
+function contextFragments(text: string): ContextFragment[] {
+  const fragments: ContextFragment[] = [];
+  let start: number | undefined;
+  let offset = 0;
+  const finish = () => {
+    if (start === undefined) return;
+    const previousEnd = fragments.at(-1)?.end ?? start;
+    const spaceBefore = stripControls(text.slice(previousEnd, start)) !== "";
+    fragments.push({ start, end: offset, spaceBefore });
+    start = undefined;
+  };
+  for (const char of text) {
+    if (stripControls(char) === "" || /\s/u.test(char)) finish();
+    else start ??= offset;
+    offset += char.length;
+  }
+  finish();
+  return fragments;
+}
+
+/** Keep real spaces, and try removable separators as either joins or syntax boundaries. */
+function contextualMasks(
+  text: string,
+  limit: number,
+  covered: readonly Mask[],
+): Mask[] | undefined {
+  const fragments = contextFragments(text);
+  const masks: Mask[] = [];
+  let budget = CONTEXT_SCAN_BUDGET;
+  const scan = (window: readonly ContextFragment[], boundaries: readonly number[]): boolean => {
+    let joined = "";
+    const offsets: number[] = [];
+    for (const [index, fragment] of window.entries()) {
+      if (index > 0 && (fragment.spaceBefore || boundaries.includes(index))) {
+        joined += " ";
+        offsets.push(fragment.start - 1);
+      }
+      joined += text.slice(fragment.start, fragment.end);
+      for (let at = fragment.start; at < fragment.end; at++) offsets.push(at);
+    }
+
+    const record = (projection: string, overflowEnd?: number): boolean => {
+      budget -= projection.length;
+      if (budget < 0) return false;
+      for (const { start, end, kind } of redactText(projection).spans) {
+        const originalEnd =
+          end === projection.length && overflowEnd !== undefined
+            ? overflowEnd
+            : (offsets[end - 1] ?? text.length - 1) + 1;
+        masks.push({ start: offsets[start] ?? 0, end: originalEnd, kind });
+      }
+      return true;
+    };
+
+    const last = window.at(-1);
+    if (last !== undefined && last.end - last.start > MAX_CLUSTER_CODE_UNITS) {
+      // A loose assignment can exceed the redactor's value limit. If its prefix is
+      // sensitive all the way to the cutoff, mask through the rest of that fragment.
+      const excess = last.end - last.start - MAX_CLUSTER_CODE_UNITS;
+      if (!record(joined.slice(0, -excess), last.end)) return false;
+    }
+    return record(joined);
+  };
+
+  let nextMask = 0;
+  let maskedThrough = 0;
+  for (const [start, first] of fragments.entries()) {
+    if (first.start >= limit) break;
+    for (
+      let mask = covered[nextMask];
+      mask !== undefined && mask.start <= first.start;
+      mask = covered[++nextMask]
+    ) {
+      maskedThrough = Math.max(maskedThrough, mask.end);
+    }
+    const gaps: number[] = [];
+    const window = [first];
+    for (const next of fragments.slice(start + 1, start + MAX_CLUSTER_FRAGMENTS)) {
+      if (!next.spaceBefore) gaps.push(window.length);
+      window.push(next);
+      if (gaps.length === 0 || next.end <= maskedThrough) continue;
+
+      // Test joins and single or paired syntax boundaries, without enumerating every partition.
+      if (!scan(window, [])) return undefined;
+      for (const [index, gap] of gaps.entries()) {
+        if (!scan(window, [gap])) return undefined;
+        for (const other of gaps.slice(index + 1)) {
+          if (!scan(window, [gap, other])) return undefined;
+        }
+      }
+    }
+  }
+  return masks;
+}
+
 /** Use the whole field for detection, then render only spans or text from its original first line. */
-function maskedFirstLine(text: string): string {
+function maskedFirstLine(text: string): string | undefined {
   const firstBreak = text.search(PHYSICAL_LINE_BREAK);
   const limit = firstBreak === -1 ? text.length : firstBreak;
   const masks = [
@@ -106,6 +208,10 @@ function maskedFirstLine(text: string): string {
     ...rejoinedMasks(text, "none"),
     ...interruptedClusterMasks(text),
   ].sort((a, b) => a.start - b.start);
+  const withContext = contextualMasks(text, limit, masks);
+  if (withContext === undefined) return undefined;
+  for (const mask of withContext) masks.push(mask);
+  masks.sort((a, b) => a.start - b.start);
   let line = "";
   let cursor = 0;
   for (const { start, end, kind } of masks) {
@@ -135,7 +241,9 @@ export function recordedSessionLine(
         ? input.questions[0]?.question
         : undefined;
   if (typeof text !== "string") return undefined;
-  const line = visibleControls(maskedFirstLine(text.toWellFormed())).trim();
+  const masked = maskedFirstLine(text.toWellFormed());
+  if (masked === undefined) return undefined;
+  const line = visibleControls(masked).trim();
   if (line === "") return undefined;
   const characters = Array.from(line);
   return characters.length <= EXCERPT_MAX_CODE_POINTS
