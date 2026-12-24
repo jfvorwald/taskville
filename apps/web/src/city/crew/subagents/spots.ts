@@ -8,10 +8,8 @@ import {
 } from "../../layout/index.ts";
 import { subagentScale } from "./generation.ts";
 
-// Where a family stands around its parent, in the parent's frame (+z is the front). The bots keep
-// to an arc in front; the "+N crew" marker has its own spot to the side, so it never sits on a
-// bot. Distances are for a full-size parent and shrink with `reach`, so the bots of a small
-// parent stand close to it instead of among its neighbors.
+// Where a family stands around its parent (+z is the front). Distances are for a full-size
+// parent and shrink with `reach`. The "+N crew" marker has its own spot to the side.
 
 const FIRST_RADIUS = 1.5;
 const ROW_STEP = 0.51;
@@ -21,7 +19,10 @@ const BODY_MARGIN = 0.2;
 const SLOT_CLEARANCE = 0.701;
 const HELPER_CLEARANCE = 0.52;
 const GRID_STEP = 0.56;
-const STATION_BLEND_DISTANCE = 1;
+const TRAVEL_GRID_STEP = 0.83;
+const TRAVEL_EXTENT = 1.72;
+// Start the station transition after the parent has left the passing street lane.
+const STATION_BLEND_DISTANCE = 0.4;
 const EXPANDED_CREW_SIZE = 21;
 const ORIGIN = { x: 0, z: 0 };
 const DESKTOP = { width: 1440, height: 900 };
@@ -231,12 +232,59 @@ function buildStationFormations() {
 // Compute the bounded set once, so a moving crew only reads a nearby station and interpolates.
 const STATION_FORMATIONS = buildStationFormations();
 
+function buildTravelFormation(): Spot[] {
+  // Keep the visible siblings separated in the camera projection. The expanded crew fills
+  // a compact grid around them, with space for the parent, its door and the crew marker.
+  const visible = [
+    offset(FIRST_SPOT),
+    { x: 0.5, z: -1.53 },
+    { x: -TRAVEL_EXTENT, z: TRAVEL_EXTENT },
+  ];
+  const marker = offset(markerSpot(1));
+  const axis = Array.from({ length: 5 }, (_, index) => (index - 2) * TRAVEL_GRID_STEP);
+  const expanded = axis
+    .flatMap((x) => axis.map((z) => ({ x, z })))
+    .filter(
+      (point) =>
+        distance(point, ORIGIN) > DOOR_RADIUS &&
+        // The marker keeps its radius when the grid narrows at the ground edge.
+        distance(point, marker) >= 0.72 &&
+        visible.every((other) => distance(point, other) >= 0.6),
+    )
+    .sort((a, b) => distance(a, ORIGIN) - distance(b, ORIGIN));
+  return [FIRST_SPOT, ...visible.slice(1).concat(expanded).map(spotFrom)];
+}
+
+const TRAVEL_FORMATION = buildTravelFormation();
+
 /** The work spot for a crew member, optionally adjusted for the parent's live city anchor. */
 export function workSpot(index: number, reach: number, parent?: Point): Spot {
   const base = ROW[index % ROW.length] ?? FIRST_SPOT;
   let angle = base.angle;
   let radius = base.radius + ROW_STEP * Math.floor(index / ROW.length);
   if (!parent) return { angle, radius: radius * reach };
+
+  const { minX, maxX, minZ, maxZ } = CITY_LAYOUT.bounds;
+  const margin = BODY_MARGIN * reach;
+  const travel = TRAVEL_FORMATION[index];
+  if (travel) {
+    // Narrow the whole formation along each axis as the parent approaches a ground edge.
+    // This keeps the rows distinct as the parent moves down a street or around a corner.
+    const extent = TRAVEL_EXTENT * reach;
+    const scaleX = Math.max(
+      0,
+      Math.min(1, (Math.min(parent.x - minX, maxX - parent.x) - margin) / extent),
+    );
+    const scaleZ = Math.max(
+      0,
+      Math.min(1, (Math.min(parent.z - minZ, maxZ - parent.z) - margin) / extent),
+    );
+    ({ angle, radius } = travel);
+    if (scaleX !== 1 || scaleZ !== 1) {
+      const { x, z } = offset(travel);
+      ({ angle, radius } = spotFrom({ x: x * scaleX, z: z * scaleZ }));
+    }
+  }
 
   for (const { station, spots } of STATION_FORMATIONS) {
     const x = station.x - parent.x;
@@ -254,8 +302,6 @@ export function workSpot(index: number, reach: number, parent?: Point): Spot {
     break;
   }
 
-  const { minX, maxX, minZ, maxZ } = CITY_LAYOUT.bounds;
-  const margin = BODY_MARGIN * reach;
   const dx = Math.sin(angle);
   const dz = Math.cos(angle);
   const xClearance = dx >= 0 ? maxX - margin - parent.x : parent.x - minX - margin;
