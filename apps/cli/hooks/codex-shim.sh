@@ -244,7 +244,7 @@ if [ "$mode" = --tool ]; then
   if [ "$size" -gt "$CAP" ]; then
     drain
     extra=",\"payloadBytesAtLeast\":$size"
-    printf 'null' >"$work/payload"
+    printf 'null' >"$work/payload" || exit 0
   else
     grep '[^[:space:]]' "$work/raw" >/dev/null || exit 0
     tr -d '\r\n' <"$work/raw" >"$work/payload" || exit 0
@@ -333,8 +333,8 @@ post() {
   [ ${#token} -ge 32 ] || return 1
 
   {
-    printf '{"payload":'
-    cat "$work/payload"
+    printf '{"payload":' &&
+    cat "$work/payload" &&
     printf '%s,"sourceEventId":"%s"}' "$extra" "$uuid"
   } >"$work/body" || return 1
 
@@ -355,8 +355,8 @@ if post; then exit 0; fi
 
 now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 {
-  printf '{"payload":'
-  cat "$work/payload"
+  printf '{"payload":' &&
+  cat "$work/payload" &&
   printf '%s,"sourceEventId":"%s","spooledAt":"%s"}\n' "$extra" "$uuid" "$now"
 } >"$work/line" || exit 0
 
