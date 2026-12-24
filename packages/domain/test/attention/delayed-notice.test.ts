@@ -103,6 +103,48 @@ function terminalAllow(emit: Emit, requestId = HOLD, ms = 6400) {
 }
 
 describe("a delayed Claude permission notice", () => {
+  it.each([
+    { ending: "tool completion", expires: false, ms: 1000, joins: false },
+    { ending: "tool completion", expires: false, ms: 2100, joins: true },
+    { ending: "request expiry", expires: true, ms: 1000, joins: false },
+    { ending: "request expiry", expires: true, ms: 2100, joins: true },
+  ])(
+    "checks a standalone unheld Edit wait on a notice at +$ms ms delivered after $ending",
+    ({ expires, ms, joins }) => {
+      const emit = eventStream();
+      const editId = "bridge:request:unheld-edit";
+      const edit = bridge(emit, { id: editId, sourceId: UNHELD, toolName: "Edit", ms: 100 });
+      const bash = bridge(emit, { ms: 300 });
+      const concurrent = run([edit, bash]);
+      expect(openIds(concurrent)).toEqual([HOLD, editId]);
+      const end = expires
+        ? emit("request.expired", { requestId: editId }, { sourceId: ENGINE, occurredAt: at(2000) })
+        : emit(
+            "tool_call.finished",
+            { toolCallId: "edit-completion", phase: "succeeded" },
+            { ...LEAD, occurredAt: at(2000) },
+          );
+      const afterEdit = reduce(concurrent, end);
+      expect(openIds(afterEdit)).toEqual([HOLD]);
+      const closedEdit = afterEdit.requests[editId];
+      expect(closedEdit?.state).toBe(expires ? "expired" : "answered_elsewhere");
+      const observation = notice(emit, { ms });
+      const noticeId = observation.payload.requestId;
+      const withNotice = reduce(afterEdit, observation);
+      const afterAllow = reduce(withNotice, allow(emit, HOLD, ENGINE, 2400));
+      expect(afterAllow.requests[editId]).toEqual(closedEdit);
+      expect({
+        open: openIds(afterAllow),
+        bash: afterAllow.requests[HOLD],
+        notice: afterAllow.requests[noticeId],
+      }).toMatchObject({
+        open: joins ? [] : [noticeId],
+        bash: { state: "answered_here", mergedRequestIds: joins ? [noticeId] : [] },
+        notice: joins ? undefined : { state: "open", answerable: false },
+      });
+    },
+  );
+
   describe.each([
     { provider: "Claude", agentId: LEAD.agentId, sourceId: TELEMETRY, phase: "succeeded" },
     {

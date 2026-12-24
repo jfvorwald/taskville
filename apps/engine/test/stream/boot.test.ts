@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { mapClaudeCodeHook } from "@taskville/adapters/claude-code";
 import {
   type ProjectState,
   projectStateHash,
@@ -7,6 +8,7 @@ import {
 } from "@taskville/domain/reducer";
 import { storedEnvelopeSchema } from "@taskville/protocol";
 import { afterEach, describe, expect, it } from "vitest";
+import { commitEngineEvent } from "../../src/bridge/commit.ts";
 import { openStorage } from "../../src/storage/index.ts";
 import { addProject, bootInProcess, type Engine, ingest, input, useDbPath } from "./helpers.ts";
 
@@ -89,6 +91,121 @@ describe("bootEngine", () => {
     engine = bootInProcess(dbPath()).engine;
     expect(engine.expired).toEqual([]);
     expect(engine.storage.head("demo")).toBe(3);
+  });
+
+  it("expires a folded unheld wait once on restart after its displayed hold was answered", async () => {
+    const projectId = "demo";
+    const sessionId = "sess-1";
+    const subject = { sessionId, agentId: `claude-code:${sessionId}` };
+    const prompt = "prompt-one";
+    const aliasId = "bridge:request:unheld-edit";
+    const editId = "bridge:request:held-edit";
+    const bashId = "bridge:request:held-bash";
+    const at = (ms: number) => new Date(Date.UTC(2026, 9, 30, 12) + ms);
+    const bootAt = (ms: number) => bootInProcess(dbPath(), { now: () => at(ms) });
+    const commitAt = (
+      target: Engine,
+      ms: number,
+      sourceEventId: string,
+      fields: Record<string, unknown>,
+    ) => {
+      const committed = commitEngineEvent(
+        { storage: target.storage, hub: target.hub, onCommit: target.onCommit, now: () => at(ms) },
+        input(sourceEventId, { ...subject, occurredAt: at(ms).toISOString(), ...fields }),
+      );
+      expect(committed).toBeDefined();
+    };
+    const open = (target: Engine, ms: number, requestId: string, toolName: string, held: boolean) =>
+      commitAt(target, ms, `request.opened:${requestId}`, {
+        type: "request.opened",
+        sourceId: held ? "taskville:bridge" : "taskville:bridge-unheld",
+        correlationId: prompt,
+        payload: { requestId, kind: "permission", toolName },
+      });
+    const allow = (target: Engine, ms: number, requestId: string) =>
+      commitAt(target, ms, `request.resolved:${requestId}`, {
+        type: "request.resolved",
+        sourceId: "taskville:engine",
+        payload: { requestId, resolution: "answered_here", decision: "allow" },
+      });
+    const projection = (target: Engine) => {
+      const projected = target.storage.projection<ProjectState>(projectId);
+      if (projected === undefined) throw new Error("Expected a demo projection");
+      return projected;
+    };
+    const expectReplay = (target: Engine) =>
+      expect(projection(target).stateHash).toBe(
+        projectStateHash(replay(projectId, target.storage.events(projectId))),
+      );
+
+    engine = bootAt(0).engine;
+    addProject(engine.storage, projectId);
+    open(engine, 100, aliasId, "Edit", false);
+    open(engine, 300, editId, "Edit", true);
+    const folded = projection(engine).state.requests;
+    expect(Object.keys(folded)).toEqual([editId]);
+    expect(folded[editId]).toMatchObject({
+      state: "open",
+      answerable: true,
+      mergedRequestIds: [aliasId],
+    });
+    allow(engine, 500, editId);
+    const prior = projection(engine);
+    const answeredEdit = prior.state.requests[editId];
+    expect(answeredEdit).toMatchObject({
+      state: "answered_here",
+      resolvedAt: at(500).toISOString(),
+    });
+    engine.close();
+
+    engine = bootAt(1000).engine;
+    expect.soft(engine.expired).toEqual([{ projectId, requestId: aliasId }]);
+    const appended = [...engine.storage.events(projectId, prior.head)];
+    expect.soft(appended).toMatchObject([
+      {
+        type: "request.expired",
+        sourceId: "taskville:engine",
+        payload: { requestId: aliasId },
+      },
+    ]);
+    for (const event of appended) expect(storedEnvelopeSchema.parse(event)).toEqual(event);
+    expect(projection(engine).state.requests[editId]).toEqual(answeredEdit);
+    expectReplay(engine);
+    const headAfterExpiry = projection(engine).head;
+    engine.close();
+
+    const restarted = bootAt(1100);
+    engine = restarted.engine;
+    expect(engine.expired).toEqual([]);
+    expect(engine.storage.head(projectId)).toBe(headAfterExpiry);
+
+    open(engine, 1200, bashId, "Bash", true);
+    const { events } = mapClaudeCodeHook(
+      {
+        session_id: sessionId,
+        hook_event_name: "Notification",
+        notification_type: "permission_prompt",
+        message: "Claude Code needs your permission",
+        prompt_id: prompt,
+      },
+      { projectId, sourceEventId: "notice-bash", receivedAt: at(1300).toISOString(), late: false },
+    );
+    const [notice] = events;
+    if (events.length !== 1 || notice?.type !== "request.opened") {
+      throw new Error("Expected one mapped Claude permission notice");
+    }
+    await ingest(restarted.app, [notice]);
+    allow(engine, 1400, bashId);
+    const afterAllow = projection(engine).state.requests;
+    expect(afterAllow[editId]).toEqual(answeredEdit);
+    expectReplay(engine);
+    expect({
+      bash: afterAllow[bashId],
+      notice: afterAllow[notice.payload.requestId],
+    }).toMatchObject({
+      bash: { state: "answered_here", mergedRequestIds: [notice.payload.requestId] },
+      notice: undefined,
+    });
   });
 
   it("reports storage health for /health", () => {
