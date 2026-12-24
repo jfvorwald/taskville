@@ -1026,6 +1026,51 @@ describe("a delayed Claude permission notice", () => {
   );
 
   it.each([
+    { records: "folded", clock: "rolled back", noticeAt: 900, editPrompt: PROMPT },
+    { records: "folded", clock: "forward", noticeAt: 1300, editPrompt: PROMPT },
+    { records: "separate", clock: "rolled back", noticeAt: 900, editPrompt: OTHER_PROMPT },
+    { records: "separate", clock: "forward", noticeAt: 1300, editPrompt: OTHER_PROMPT },
+  ])(
+    "keeps an ambiguous notice after Bash Allow with $records Edit waits and a $clock clock",
+    ({ records, noticeAt, editPrompt }) => {
+      const emit = eventStream();
+      const unheldId = "bridge:request:unheld-edit";
+      const heldId = "bridge:request:held-edit";
+      const opens = [
+        bridge(emit, { id: unheldId, sourceId: UNHELD, toolName: "Edit", ms: 1000 }),
+        bridge(emit, { id: heldId, toolName: "Edit", prompt: editPrompt, ms: 1100 }),
+        bridge(emit, { ms: 1200 }),
+      ];
+      const editIds = records === "folded" ? [heldId] : [heldId, unheldId];
+      const waiting = run(opens);
+      expect(openIds(waiting)).toEqual([...editIds, HOLD].sort());
+      expect(waiting.requests[heldId]?.mergedRequestIds).toEqual(
+        records === "folded" ? [unheldId] : [],
+      );
+
+      const observation = notice(emit, { ms: noticeAt });
+      const noticeId = observation.payload.requestId;
+      const bashAllow = allow(emit, HOLD, ENGINE, 1400);
+      const beforeAllow = reduce(waiting, observation);
+      const after = run([...opens, observation, bashAllow]);
+      const checkpoint = JSON.parse(canonicalJson(waiting)) as ProjectState;
+      const resumed = [observation, bashAllow].reduce(reduce, checkpoint);
+      expect(projectStateHash(resumed)).toBe(projectStateHash(after));
+      expect({
+        beforeAllow: openIds(beforeAllow),
+        open: openIds(after),
+        notice: after.requests[noticeId],
+        bash: after.requests[HOLD],
+      }).toMatchObject({
+        beforeAllow: [...editIds, HOLD, noticeId].sort(),
+        open: [...editIds, noticeId].sort(),
+        notice: { state: "open", answerable: false, openedAt: at(noticeAt) },
+        bash: { state: "answered_here", mergedRequestIds: [] },
+      });
+    },
+  );
+
+  it.each([
     {
       name: "different prompt, held first",
       prompts: [OTHER_PROMPT, OTHER_PROMPT],
