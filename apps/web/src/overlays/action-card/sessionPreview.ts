@@ -9,6 +9,8 @@ const PHYSICAL_LINE_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/u;
 const EXCERPT_MAX_CODE_POINTS = 96;
 const MAX_CLUSTER_FRAGMENTS = 8;
 const MAX_CLUSTER_CODE_UNITS = 256;
+const MAX_CONTEXT_SPACE_BOUNDARIES = 7;
+const MAX_CONTEXT_AMBIGUOUS_GAPS = 8;
 const CONTEXT_SCAN_BUDGET = 48_000;
 
 export function isSessionOnlyTool(tool: string | undefined): tool is SessionOnlyTool {
@@ -98,7 +100,7 @@ function interruptedClusterMasks(text: string): Mask[] {
 interface ContextFragment {
   start: number;
   end: number;
-  spaceBefore: boolean;
+  plainSpaceBefore: boolean;
 }
 
 function contextFragments(text: string): ContextFragment[] {
@@ -108,12 +110,12 @@ function contextFragments(text: string): ContextFragment[] {
   const finish = () => {
     if (start === undefined) return;
     const previousEnd = fragments.at(-1)?.end ?? start;
-    const spaceBefore = stripControls(text.slice(previousEnd, start)) !== "";
-    fragments.push({ start, end: offset, spaceBefore });
+    const plainSpaceBefore = /^ +$/u.test(text.slice(previousEnd, start));
+    fragments.push({ start, end: offset, plainSpaceBefore });
     start = undefined;
   };
   for (const char of text) {
-    if (stripControls(char) === "" || /\s/u.test(char)) finish();
+    if (stripControls(char) === "" || /[\s\u2800]/u.test(char)) finish();
     else start ??= offset;
     offset += char.length;
   }
@@ -121,7 +123,7 @@ function contextFragments(text: string): ContextFragment[] {
   return fragments;
 }
 
-/** Keep real spaces, and try removable separators as either joins or syntax boundaries. */
+/** Only plain ASCII spaces guarantee a boundary in these detection projections. */
 function contextualMasks(
   text: string,
   limit: number,
@@ -134,7 +136,7 @@ function contextualMasks(
     let joined = "";
     const offsets: number[] = [];
     for (const [index, fragment] of window.entries()) {
-      if (index > 0 && (fragment.spaceBefore || boundaries.includes(index))) {
+      if (index > 0 && (fragment.plainSpaceBefore || boundaries.includes(index))) {
         joined += " ";
         offsets.push(fragment.start - 1);
       }
@@ -178,13 +180,27 @@ function contextualMasks(
     }
     const gaps: number[] = [];
     const window = [first];
-    for (const next of fragments.slice(start + 1, start + MAX_CLUSTER_FRAGMENTS)) {
-      if (!next.spaceBefore) gaps.push(window.length);
+    let spaces = 0;
+    for (let index = start + 1; index < fragments.length; index++) {
+      const next = fragments[index];
+      if (next === undefined) break;
+      if (next.plainSpaceBefore) {
+        if (spaces === MAX_CONTEXT_SPACE_BOUNDARIES) break;
+        spaces++;
+      } else {
+        gaps.push(window.length);
+      }
       window.push(next);
+      // Only a definite space ends local context. Across ambiguous gaps,
+      // exhausting either budget withholds any excerpt with unmasked text.
+      budget--;
+      if (budget < 0) return undefined;
       if (gaps.length === 0 || next.end <= maskedThrough) continue;
+      if (gaps.length > MAX_CONTEXT_AMBIGUOUS_GAPS) return undefined;
 
-      // Test joins and single or paired syntax boundaries, without enumerating every partition.
+      // Test the extremes and single or paired syntax boundaries.
       if (!scan(window, [])) return undefined;
+      if (gaps.length > 2 && !scan(window, gaps)) return undefined;
       for (const [index, gap] of gaps.entries()) {
         if (!scan(window, [gap])) return undefined;
         for (const other of gaps.slice(index + 1)) {
