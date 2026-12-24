@@ -369,7 +369,10 @@ describe("workSpot at constrained street anchors", () => {
           index === 2 && finishThirdAt !== undefined && travelMs >= finishThirdAt
             ? WALK_OUT_MS + finishThirdAt
             : undefined;
-        const frame = subagentFrame({ startedAtMs: 0, finishedAtMs }, nowMs);
+        const frame = subagentFrame(
+          finishedAtMs === undefined ? { startedAtMs: 0 } : { startedAtMs: 0, finishedAtMs },
+          nowMs,
+        );
         return frame.opacity > 0 ? [{ id, frame }] : [];
       });
       const { individual } = collapseCrew(
