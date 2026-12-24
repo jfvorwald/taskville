@@ -642,6 +642,8 @@ describe("Bash replay after a redaction upgrade", () => {
   const literalMarker = `sshpass -e "mysql" -p${marker}`;
   const sshPortMarker = `DB=/opt/mysql ssh -p${marker} host`;
   const quotedFlag = `mysql "-p"${orchid}`;
+  const escapedAuthWord = String.raw`${quotedFlag}; curl -u user:$'pass\' suffix'`;
+  const changedAuthSuffix = escapedAuthWord.replace(" suffix'", " other-suffix'");
   const atSummaryLimit = `${quotedFlag} ${"🪻".repeat(280 - quotedFlag.length - 1)}`;
   const overCodexScanLimit = `${quotedFlag} fixture\necho ${"fixture ".repeat(1_200)}end`;
 
@@ -684,6 +686,20 @@ describe("Bash replay after a redaction upgrade", () => {
         input: { command: quotedFlag },
         equivalent: { command: quotedFlag.replace(orchid, "changed73") },
         changed: { "different database argument": { command: `${quotedFlag} otherdb` } },
+      },
+      {
+        ...source,
+        name: "a historical auth word with an escaped quote",
+        input: { command: escapedAuthWord },
+        oldSummary: `${quotedFlag}; curl -u user:[REDACTED:basic-auth] suffix'`,
+        changed: { "different historical suffix": { command: changedAuthSuffix } },
+      },
+      {
+        ...source,
+        name: "a versioned auth word with an escaped quote",
+        input: { command: escapedAuthWord },
+        equivalent: { command: changedAuthSuffix },
+        changed: { "different user": { command: escapedAuthWord.replace("user:", "other:") } },
       },
     ]),
     {
@@ -771,6 +787,7 @@ describe("Bash replay after a redaction upgrade", () => {
       }
       const original = db().findEventBySourceKey(projectId, sourceId, sourceKey);
       if (original === undefined) throw new Error("Expected the original Bash event");
+      expect(original.maskingVersion).toBe(oldSummary === undefined ? 1 : undefined);
       const { eventId, ingestSequence } = original;
       const events = storedEvents(projectId);
       const evidenceWrites = store.mock.calls.length;
