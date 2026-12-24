@@ -7,7 +7,8 @@ import { createDataStore } from "../../../src/data/store.ts";
 import { eventBuilder, PROJECT, registered } from "../../data/fake-engine.ts";
 
 describe("header counts over the data store", () => {
-  it("counts live agents, and keeps its snapshot until the counts change", () => {
+  // M11.06: a registered agent with no observed work is not counted.
+  it("counts working agents, and keeps its snapshot until the counts change", () => {
     const store = createDataStore({ now: () => Date.parse("2026-10-30T10:30:00Z") });
     const counts = countsSelector(store);
     let calls = 0;
@@ -20,11 +21,44 @@ describe("header counts over the data store", () => {
     store.getState().applySnapshotState(initialState(PROJECT));
     expect(counts.getSnapshot()).toBe(empty);
     for (const event of registered(emit, "a1", "a2")) store.getState().applyEvent(event);
+    expect(counts.getSnapshot()).toBe(empty);
+    for (const id of ["a1", "a2"]) {
+      store.getState().applyEvent({
+        ...emit("agent.connected", id),
+        type: "activity.started",
+        payload: { activity: "implementing" },
+      } as never);
+    }
     const two = counts.getSnapshot();
     expect(two).toEqual({ active: 2, needsYou: 0 });
     expect(counts.getSnapshot()).toBe(two);
     expect(calls).toBeGreaterThan(0);
     off();
+  });
+});
+
+describe("header counts follow closure (M11.06)", () => {
+  it("recounts when a session ends without changing the agent", () => {
+    const emit = eventBuilder();
+    const store = createDataStore({ now: () => Date.parse("2026-10-30T10:30:00Z") });
+    const counts = countsSelector(store);
+    store.getState().reset(PROJECT);
+    store.getState().applySnapshotState(initialState(PROJECT));
+    for (const event of registered(emit, "a1")) store.getState().applyEvent(event);
+    const working = {
+      ...emit("agent.connected", "a1"),
+      type: "activity.started",
+      payload: { activity: "implementing" },
+    };
+    store.getState().applyEvent(working as never);
+    expect(counts.getSnapshot().active).toBe(1);
+    store.getState().applyEvent({
+      ...emit("agent.connected", "a1"),
+      type: "session.ended",
+      payload: {},
+      occurredAt: working.occurredAt,
+    } as never);
+    expect(counts.getSnapshot().active).toBe(0);
   });
 });
 
