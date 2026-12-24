@@ -14,7 +14,7 @@ import {
   WebGLRenderTarget,
 } from "three";
 import { expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { EVERYDAY_SCORE_MS, loadMoment } from "../../../../../fixtures/moments/index.ts";
 import { type Agent, attention } from "../../data/domain.ts";
@@ -51,8 +51,9 @@ import {
   WORKING_MS,
 } from "../crew/subagents/testScene.tsx";
 import { createCrewTracker } from "../crew/subagents/tracker.ts";
+import { CameraControls } from "../interaction/CameraControls.tsx";
 import { CameraDriver } from "../interaction/CameraDriver.tsx";
-import { createCameraRig } from "../interaction/cameraRig.ts";
+import { cameraRig, createCameraRig } from "../interaction/cameraRig.ts";
 import { createBuildingFader } from "../interaction/fade.ts";
 import { createLightingController, type LightingController } from "../lighting/controller.ts";
 import { DayNightLighting } from "../lighting/DayNightLighting.tsx";
@@ -781,6 +782,101 @@ it.each([540, 640, 768])(
   },
   20_000,
 );
+
+it("keeps fully framed landmark signs visible after four keyboard turns in either direction", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  const layout = buildCityLayout();
+  let sceneState: (() => RootState) | undefined;
+  cameraRig.reset();
+  await page.viewport(WIDTH, HEIGHT);
+  try {
+    const view = await render(
+      <div style={{ position: "fixed", inset: 0 }}>
+        <Canvas
+          dpr={1}
+          frameloop="never"
+          onCreated={({ get }) => {
+            sceneState = get;
+          }}
+        >
+          <CityScene layout={layout} />
+          <CameraDriver />
+        </Canvas>
+        <CameraControls
+          mode="live"
+          selectors={{
+            counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
+          }}
+          selection={{ selectedId: null, select: () => {} }}
+          anchors={createAnchorSource()}
+          intents={{ available: true, run: () => {} }}
+          settings={{ get: (_key, fallback) => fallback, set: () => {} }}
+        />
+      </div>,
+    );
+    try {
+      await vi.waitFor(
+        () => {
+          expect(sceneState?.().camera).toBeInstanceOf(OrthographicCamera);
+          expect(sceneState?.().size).toMatchObject({ width: WIDTH, height: HEIGHT });
+        },
+        { timeout: 10_000 },
+      );
+      const state = sceneState?.();
+      if (!state) throw new Error("Missing empty city scene");
+      await afterSignPaint();
+      let time = 0;
+      const draw = () => state.advance(++time / 60);
+      const pressEnter = async (name: string) => {
+        const button = page.getByRole("button", { name, exact: true }).element();
+        if (!(button instanceof HTMLButtonElement)) throw new Error(`Missing ${name} button`);
+        button.focus();
+        await userEvent.keyboard("{Enter}");
+        draw();
+      };
+      const signs = () => paintedSigns(layout, state.gl.domElement);
+      draw();
+      expect(signs().map(({ name }) => name)).toEqual(layout.areas.map(({ name }) => name));
+      for (const [button, azimuth, id] of [
+        ["Turn left", -60, "archives"],
+        ["Turn right", 60, "workshop"],
+      ] as const) {
+        for (let turn = 0; turn < 4; turn++) await pressEnter(button);
+        expect(cameraRig.getSnapshot().azimuthOffset).toBe(azimuth);
+        const area = layout.areas.find((area) => area.id === id);
+        if (!area) throw new Error(`Missing ${id} landmark`);
+        const { name } = area;
+        const landmark = state.scene.getObjectByName(`building-${id}`);
+        if (!landmark) throw new Error(`Missing ${name} geometry`);
+        const world = new Box3().setFromObject(landmark, true);
+        expect(world.isEmpty(), name).toBe(false);
+        const clip = new Box3();
+        for (const x of [world.min.x, world.max.x]) {
+          for (const y of [world.min.y, world.max.y]) {
+            for (const z of [world.min.z, world.max.z]) {
+              clip.expandByPoint(new Vector3(x, y, z).project(state.camera));
+            }
+          }
+        }
+        const frustum = new Box3(new Vector3(-1, -1, -1), new Vector3(1, 1, 1));
+        expect(frustum.containsBox(clip), `${name} geometry is fully in frame`).toBe(true);
+        const sign = signs().find((sign) => sign.name === name);
+        expect.soft(sign, `${name} sign is painted after ${button} × 4`).toBeDefined();
+        if (sign) expect.soft(inViewport(sign.box), `${name} sign fits on screen`).toBe(true);
+        if (azimuth < 0) {
+          await pressEnter("Reset view");
+          expect(cameraRig.isDefault()).toBe(true);
+          expect(signs().map(({ name }) => name)).toEqual(layout.areas.map(({ name }) => name));
+        }
+      }
+    } finally {
+      await view.unmount();
+    }
+  } finally {
+    cameraRig.reset();
+    await page.viewport(viewport.width, viewport.height);
+  }
+}, 20_000);
 
 it("updates place signs inside the viewport on the first frame of a pan", async () => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };

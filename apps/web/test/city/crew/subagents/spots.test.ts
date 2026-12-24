@@ -2,6 +2,7 @@ import { Box2, Box3, Mesh, Vector2, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { type CrewClock, collapseCrew } from "../../../../src/city/crew/subagents/crew.ts";
 import { subagentScale } from "../../../../src/city/crew/subagents/generation.ts";
+import { WALK_OUT_MS } from "../../../../src/city/crew/subagents/lifecycle.ts";
 import { crewGeometries } from "../../../../src/city/crew/subagents/resources.ts";
 import {
   CrewFormation,
@@ -11,6 +12,7 @@ import {
   type Spot,
   workSpot,
 } from "../../../../src/city/crew/subagents/spots.ts";
+import { createCrewTracker } from "../../../../src/city/crew/subagents/tracker.ts";
 import {
   buildCityLayout,
   CITY_CAMERA,
@@ -18,6 +20,7 @@ import {
   projectToScreen,
 } from "../../../../src/city/layout/index.ts";
 import { createNavigator, type NavIntent } from "../../../../src/city/movement/navigator.ts";
+import type { Agent } from "../../../../src/data/domain.ts";
 
 // Where a family stands around its parent (ARCHITECTURE 2.9: the bots stand in front of the
 // parent, a "+N crew" marker stands by them). In the parent's frame, +z is the front.
@@ -485,6 +488,96 @@ describe("workSpot at constrained street anchors", () => {
     for (const [index, helper] of before.entries()) {
       expect.soft(gap(helper, after[index]), `${helper.id} position change`).toBeCloseTo(0, 8);
     }
+  });
+
+  it("moves the same three visible working helpers continuously from Workshop to Review", () => {
+    const departure = layout.slots.find(({ id }) => id === "workshop:0");
+    const arrival = layout.slots.find(({ id }) => id === "review:0");
+    if (!departure || !arrival) throw new Error("Missing Workshop or Review workstation");
+
+    const parent: NavIntent = { id: "parent", area: "workshop", rest: "working" };
+    const firstSeenAt = "2026-12-24T00:00:00.000Z";
+    const courier: Agent = {
+      id: parent.id,
+      kind: "session",
+      sourceId: "demo:crew",
+      registered: true,
+      connection: "connected",
+      firstSeenAt,
+      lastSeenAt: firstSeenAt,
+      toolCallCount: 0,
+      consecutiveToolFailures: 0,
+    };
+    const ids = ["helper-1", "helper-2", "helper-3"];
+    const tracker = createCrewTracker();
+    const [family] = tracker.sync(
+      [
+        courier,
+        ...ids.map(
+          (id): Agent => ({ ...courier, id, kind: "subagent", parentAgentId: courier.id }),
+        ),
+      ],
+      0,
+    );
+    if (!family) throw new Error("Missing the Workshop family");
+    expect(family.parentId).toBe(parent.id);
+    const formation = new CrewFormation();
+    const navigator = createNavigator({ layout });
+    navigator.sync([parent], { place: true });
+    navigator.tick(0);
+    const walker = navigator.get(parent.id);
+    if (!walker) throw new Error("Missing Workshop parent");
+    expect(walker).toMatchObject({ x: departure.x, z: departure.z, slotId: departure.id });
+
+    const workingAt = WALK_OUT_MS;
+    const reach = reachOf(family.parentGeneration);
+    const visiblePositions = (travelMs: number) => {
+      const nowMs = workingAt + travelMs;
+      const live = family.members.filter(({ id }) => tracker.frame(id, nowMs)?.opacity === 1);
+      const { individual } = collapseCrew(
+        live.map(({ id }) => id),
+        { nowMs },
+      );
+      expect(individual).toEqual(ids);
+      // Working bots draw at full outward radius from the parent's current world position.
+      const spots = formation.at(walker, reach, individual.length, nowMs);
+      return new Map(
+        individual.map((id, index) => {
+          expect(tracker.frame(id, nowMs)?.phase).toBe("working");
+          return [id, worldSpot(walker, spots[index])];
+        }),
+      );
+    };
+
+    let previous = visiblePositions(0);
+    let previousParent: Point = { x: walker.x, z: walker.z };
+    let largestStep = { id: "", distance: 0, atMs: 0, parentStep: 0 };
+    navigator.sync([{ ...parent, area: "review" }]);
+    expect(walker.onTheWay).toBe(true);
+    for (let atMs = 20; walker.onTheWay && atMs <= 20_000; atMs += 20) {
+      navigator.tick(atMs);
+      const next = visiblePositions(atMs);
+      const parentStep = gap(walker, previousParent);
+      for (const [id, point] of next) {
+        const prior = previous.get(id);
+        if (!prior) throw new Error(`Missing previous position for ${id}`);
+        const distance = gap(point, prior);
+        if (distance > largestStep.distance) largestStep = { id, distance, atMs, parentStep };
+      }
+      previous = next;
+      previousParent = { x: walker.x, z: walker.z };
+    }
+    expect(walker).toMatchObject({
+      x: arrival.x,
+      z: arrival.z,
+      slotId: arrival.id,
+      onTheWay: false,
+    });
+    // Allow 10 m/s per helper for short adjustments on top of the ordinary walking pace.
+    expect(
+      largestStep.distance,
+      `${largestStep.id} at ${largestStep.atMs} ms, parent stepped ${largestStep.parentStep.toFixed(3)} m`,
+    ).toBeLessThanOrEqual(0.2);
   });
 
   it("keeps one working helper steady on an Archives arrival and departure", () => {
