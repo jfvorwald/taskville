@@ -132,7 +132,7 @@ expect([presence(s, main), presence(s, helper)]).toEqual(["closed", "working"])
 
 **After** M11.06. **Lane** domain. [Issue 575](https://github.com/jfvorwald/taskville/issues/575).
 
-**Owns** Create `packages/domain/test/attention/main-silence.test.ts` and `docs/tasks/M11.07.md`. Modify or add only within `packages/domain/src/selectors/{attention,presence}.ts`, `packages/domain/src/reducer/{entities/index,entities/agents,entities/sessions,entities/tool-calls,entities/types,index}.ts`, `packages/domain/test/reducer/{late-events.test.ts,entities.test.ts,snapshots/**}`, `packages/domain/test/attention/**`, `packages/demo/test/{breaks,offline}.test.ts`, `apps/cli/test/{demo,integration}.test.ts`, `specs/001-headless-foundation/data-model.md`.
+**Owns** Create `packages/domain/test/attention/main-silence.test.ts` and `docs/tasks/M11.07.md`. Modify or add only within `packages/domain/src/selectors/{attention,presence}.ts`, `packages/domain/src/reducer/{entities/index,entities/agents,entities/sessions,entities/tool-calls,entities/types,index}.ts`, `packages/domain/test/reducer/{late-events.test.ts,entities.test.ts,snapshots/**}`, `packages/domain/test/attention/**`, `packages/demo/test/{breaks,offline}.test.ts`, `apps/cli/test/{demo,integration}.test.ts`, `apps/engine/src/feed/tool-calls.ts`, `apps/engine/test/feed/feed-closure.test.ts`, `specs/001-headless-foundation/data-model.md`.
 
 **Interface** `attention(state: ProjectState, now: number, options?): Attention[]`.
 

@@ -186,3 +186,33 @@ describe("closed frames of one boundary", () => {
     expect(frames.map((f) => f.id)).toEqual([-1, -1, head]);
   });
 });
+
+describe("a session that starts again (M11.07)", () => {
+  const live = (type: string, second: number, payload: Record<string, unknown> = {}) => ({
+    ...envelope(type, AGENT, payload),
+    occurredAt: at(1000 + second),
+  });
+  const call = (toolCallId: string) => ({ toolCallId, toolName: "Bash", filePaths: [] });
+
+  it("shows a call of its earlier run as unfinished, until a result arrives", () => {
+    const tracker = new ToolCallTracker("p", AGENT);
+    for (const event of [
+      live("session.started", 0),
+      live("session.ended", 10),
+      live("session.started", 20),
+      live("tool_call.started", 21, call("new")),
+    ])
+      tracker.applyAll(event as StoredEnvelope);
+    expect(
+      tracker.applyAll(live("tool_call.started", 5, call("old")) as StoredEnvelope),
+    ).toMatchObject([{ toolCallId: "old", phase: "unfinished", finishedAt: at(1020) }]);
+    expect(tracker.openCallCount()).toBe(1);
+    // The earlier run's Stop closes nothing of the new run.
+    expect(tracker.applyAll(live("session.turn_ended", 9) as StoredEnvelope)).toEqual([]);
+    expect(
+      tracker.applyAll(
+        live("tool_call.finished", 6, { toolCallId: "old", phase: "failed" }) as StoredEnvelope,
+      ),
+    ).toMatchObject([{ toolCallId: "old", phase: "failed", toolName: "Bash" }]);
+  });
+});

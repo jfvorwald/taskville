@@ -27,6 +27,7 @@ export {
   applyRegistration,
   callsClosedAtBoundary,
   compareTimestamps,
+  earlierRunEndedAt,
   initialEntities,
   MAX_OPEN_TOOL_CALLS_PER_AGENT,
   reduceEntities,

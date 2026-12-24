@@ -127,6 +127,101 @@ describe("a session that starts again", () => {
     ];
     expect(run(events).toolCalls.t1?.phase).toBe("running");
     expect(presence(run(events), AGENT)).toBe("working");
+    expect(run(events).sessions.s1?.lastLiveWorkAt).toBe(at(21));
+  });
+
+  it("keeps the activity the new run already reported", () => {
+    const emit = eventStream();
+    const events = [
+      emit("session.started", {}, one),
+      emit("session.ended", {}, { ...one, occurredAt: at(10) }),
+      emit("activity.started", { activity: "testing" }, { ...one, occurredAt: at(21) }),
+      emit("session.started", {}, { ...one, occurredAt: at(20) }),
+    ];
+    expect(run(events).activity[AGENT]).toMatchObject({ activity: "testing", since: at(21) });
+  });
+
+  // A resumed session, then one event of the earlier run that was only recorded now.
+  const resumed = (emit: ReturnType<typeof eventStream>) => [
+    emit("session.started", {}, one),
+    emit("session.ended", {}, { ...one, occurredAt: at(10) }),
+    emit("session.started", {}, { ...one, occurredAt: at(20) }),
+    emit("tool_call.started", call("new"), { ...one, occurredAt: at(21) }),
+  ];
+
+  it("keeps a new tool running when the earlier run's Stop arrives", () => {
+    const emit = eventStream();
+    const events = [
+      ...resumed(emit),
+      emit("session.turn_ended", {}, { ...one, occurredAt: at(9) }),
+      emit("activity.ended", {}, { ...one, occurredAt: at(9) }),
+    ];
+    expect(run(events).toolCalls.new?.phase).toBe("running");
+    expect(presence(run(events), AGENT)).toBe("working");
+    expect(run(events).activity[AGENT]?.activity).toBe("unknown");
+  });
+
+  it("keeps the new run's finished call when an older result arrives", () => {
+    const emit = eventStream();
+    const events = [
+      ...resumed(emit),
+      emit(
+        "tool_call.finished",
+        { toolCallId: "new", phase: "succeeded" },
+        { ...one, occurredAt: at(22) },
+      ),
+      emit(
+        "tool_call.finished",
+        { toolCallId: "old", phase: "failed" },
+        { ...one, occurredAt: at(8) },
+      ),
+    ];
+    expect(Object.keys(run(events).toolCalls)).toEqual(["new"]);
+    expect(run(events).agents[AGENT]?.consecutiveToolFailures).toBe(0);
+  });
+
+  it("closes an old call of an unregistered helper, and not of a registered one", () => {
+    const phase = (registered: boolean) => {
+      const emit = eventStream();
+      const helper = { agentId: `${AGENT}:h1`, sessionId: "s1" };
+      const events = [
+        ...resumed(emit),
+        ...(registered
+          ? [
+              emit(
+                "agent.registered",
+                { sourceAgentId: "h1", displayName: "Explore", role: "Explore", kind: "subagent" },
+                { ...helper, occurredAt: at(4) },
+              ),
+            ]
+          : []),
+        emit("tool_call.started", call("h"), { ...helper, occurredAt: at(5) }),
+      ];
+      return run(events).toolCalls.h?.phase;
+    };
+    expect([phase(false), phase(true)]).toEqual(["unfinished", "running"]);
+  });
+
+  it("keeps the new run's failure when its start arrives after it", () => {
+    const emit = eventStream();
+    const failed = (id: string, second: number) => [
+      emit("tool_call.started", call(id), { ...one, occurredAt: at(second) }),
+      emit(
+        "tool_call.finished",
+        { toolCallId: id, phase: "failed" },
+        { ...one, occurredAt: at(second) },
+      ),
+    ];
+    const events = [
+      emit("session.started", {}, { ...one, occurredAt: at(1) }),
+      ...failed("a", 2),
+      ...failed("b", 3),
+      emit("session.ended", {}, { ...one, occurredAt: at(10) }),
+      ...failed("c", 21),
+      emit("session.started", {}, { ...one, occurredAt: at(20) }),
+    ];
+    expect(run(events).agents[AGENT]?.consecutiveToolFailures).toBe(1);
+    expect(kinds([...events, ...failed("d", 22), ...failed("e", 23)])).toEqual(["tool_failures"]);
   });
 
   it("clears nothing when the first start arrives late", () => {

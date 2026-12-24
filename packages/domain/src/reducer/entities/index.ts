@@ -16,7 +16,7 @@ import {
   applySessionSeen,
   applySessionStarted,
   clearLiveWork,
-  fromEarlierRun,
+  earlierRunEndedAt,
   hasOtherOpenSession,
   leaveIdle,
   markLiveWork,
@@ -36,6 +36,7 @@ import { applyToolCallFinished, applyToolCallStarted, closeUnfinishedCalls } fro
 import type { DomainEvent, EntitiesState } from "./types.ts";
 
 export { applyRegistration } from "./agents.ts";
+export { earlierRunEndedAt } from "./sessions.ts";
 export { compareTimestamps, laterTimestamp } from "./time.ts";
 export { callsClosedAtBoundary, MAX_OPEN_TOOL_CALLS_PER_AGENT } from "./tool-calls.ts";
 export type * from "./types.ts";
@@ -68,11 +69,13 @@ export function reduceEntities<S extends EntitiesState>(state: S, event: DomainE
   return after === before ? state : { ...state, ...after };
 }
 
-function applyEvent(s0: EntitiesState, e: DomainEvent): EntitiesState {
+function applyEvent(s0: EntitiesState, event: DomainEvent): EntitiesState {
+  // An event of a session's earlier run gets the rules for late events, even when it arrives live.
+  const closedAt = earlierRunEndedAt(s0, event);
+  const e: DomainEvent = closedAt === undefined || event.late ? event : { ...event, late: true };
   const agentId = e.agentId;
   // Judged before this event widens the agent's seen times (M7.15).
-  const earlierRun = agentId !== undefined && fromEarlierRun(s0, e, agentId);
-  const stale = earlierRun || (agentId !== undefined && staleForAgent(s0, e, agentId));
+  const stale = agentId !== undefined && staleForAgent(s0, e, agentId);
   // Registration decides for itself whether the event counts (an identity conflict does not).
   let s = agentId === undefined || e.type === "agent.registered" ? s0 : touchAgent(s0, e, agentId);
 
@@ -165,15 +168,7 @@ function applyEvent(s0: EntitiesState, e: DomainEvent): EntitiesState {
     }
     case "tool_call.started":
       if (agentId === undefined) return s;
-      s = applyToolCallStarted(
-        s,
-        e,
-        agentId,
-        stale,
-        earlierRun && e.sessionId !== undefined
-          ? getOwn(s.sessions, e.sessionId)?.reopenedAt
-          : undefined,
-      );
+      s = applyToolCallStarted(s, e, agentId, stale, closedAt);
       if (stale) return s;
       s = markLiveWork(s, e, agentId);
       return refreshActivity(leaveIdle(s, e, agentId, e.sessionId), e, agentId);
@@ -229,8 +224,17 @@ function leaveEarlierRun(
       a.lastTurnAt !== undefined &&
       compareTimestamps(a.lastTurnAt, e.occurredAt) <= 0;
     const agent = old ? withoutTurn(a) : a;
-    return resetsStreak && agent.consecutiveToolFailures > 0
-      ? { ...agent, consecutiveToolFailures: 0 }
+    if (!resetsStreak) return agent;
+    // The new run's first failure can be reported before this start.
+    const failures = Object.values(s.toolCalls).filter(
+      (c) =>
+        c.agentId === agentId &&
+        c.phase === "failed" &&
+        c.finishedAt !== undefined &&
+        compareTimestamps(c.finishedAt, e.occurredAt) > 0,
+    ).length;
+    return failures < agent.consecutiveToolFailures
+      ? { ...agent, consecutiveToolFailures: failures }
       : agent;
   });
   return closeUnfinishedCalls(next, e, agentId);

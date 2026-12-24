@@ -68,6 +68,12 @@ describe("a silent main session", () => {
     expect(silentAt(events, LIMIT, LIMIT + 1)).toEqual([false, true]);
   });
 
+  it("warns when the tool was reported before the session", () => {
+    const emit = eventStream();
+    const events = [tool(emit, "t1", 0), ...started(emit).slice(0, 2)];
+    expect(silentAt(events, LIMIT, LIMIT + 1)).toEqual([false, true]);
+  });
+
   it("starts the ten minutes again at any newer observation", () => {
     const emit = eventStream();
     const events = [...started(emit), tool(emit, "t1", 0), tool(emit, "t2", 60_000)];

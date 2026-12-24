@@ -1,6 +1,7 @@
 import type { StoredEnvelopeOf } from "@taskville/protocol";
 import { clearLastTurn, updateAgent } from "./agents.ts";
 import { appendUnique, getOwn, optional, put, removeKeys } from "./maps.ts";
+import { earlierRunEndedAt } from "./sessions.ts";
 import { compareTimestamps } from "./time.ts";
 import type { DomainEvent, EntitiesState, ToolCall } from "./types.ts";
 
@@ -164,15 +165,13 @@ export function callsClosedAtBoundary(
 ): ToolCall[] {
   const sessionId = e.type === "agent.finished" ? undefined : e.sessionId;
   const ownsSession = sessionId !== undefined && getOwn(s.sessions, sessionId)?.agentId === agentId;
+  const late = e.late || e.type === "session.started" || earlierRunEndedAt(s, e) !== undefined;
   const closes = (c: ToolCall): boolean => {
     if (c.phase !== "running") return false;
     // A late boundary cannot close a call that started after it (M7.15). Nor can a session's new
-    // start, which can arrive after the first calls of the run it begins.
-    if (
-      (e.late || e.type === "session.started") &&
-      c.startedAt !== undefined &&
-      compareTimestamps(c.startedAt, e.occurredAt) > 0
-    ) {
+    // start, which can arrive after the first calls of the run it begins, or a boundary of the run
+    // before that.
+    if (late && c.startedAt !== undefined && compareTimestamps(c.startedAt, e.occurredAt) > 0) {
       return false;
     }
     if (e.type === "session.ended" && sessionId !== undefined && c.sessionId === sessionId) {
