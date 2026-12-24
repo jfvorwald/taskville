@@ -8,7 +8,13 @@ import {
 import { getOwn, put, removeKeys } from "../entities/maps.ts";
 import { compareTimestamps, earlierTimestamp, laterTimestamp } from "../entities/time.ts";
 import { BRIDGE_SOURCE_ID, isEngineSource } from "./sources.ts";
-import type { BridgeAlias, Command, PendingRequest, RequestsState } from "./types.ts";
+import type {
+  BridgeAlias,
+  ClosedBridgeAlias,
+  Command,
+  PendingRequest,
+  RequestsState,
+} from "./types.ts";
 
 const UNHELD_BRIDGE_SOURCE_ID = `${RESERVED_SOURCE_PREFIX}bridge-unheld`;
 
@@ -279,7 +285,10 @@ function noticeMergeTarget(
   incoming: PendingRequest,
 ): PendingRequest | undefined {
   const candidates = Object.values(state.requests);
-  const aliases = Object.values(state.bridgeAliases ?? {});
+  const aliases = [
+    ...Object.values(state.bridgeAliases ?? {}),
+    ...(state.closedBridgeAliases ?? []),
+  ];
   if (incoming.permissionCorrelation?.source === "notice") {
     if (hasCompatibleAlias(incoming, aliases)) return undefined;
     const matches = candidates.filter((bridge) => compatibleBridge(incoming, bridge));
@@ -360,6 +369,18 @@ function findRequest(
   return Object.values(requests).find((r) => r.mergedRequestIds.includes(requestId));
 }
 
+export function closedBridgeAliasEvidence(alias: BridgeAlias, closedAt: string): ClosedBridgeAlias {
+  const { projectId, agentId, sessionId, openedAt, promptId } = alias;
+  return {
+    projectId,
+    agentId,
+    sessionId,
+    openedAt,
+    closedAt,
+    ...(promptId === undefined ? {} : { promptId }),
+  };
+}
+
 /** Closes an open request and preserves the first outcome and explicit resolution time. */
 function close(
   state: RequestsState,
@@ -381,10 +402,17 @@ function close(
     const endedAt =
       event.type === "request.expired" ? laterTimestamp(closedAt, alias.openedAt) : closedAt;
     if (!duringWait(endedAt, alias.openedAt, alias.closedAt)) return state;
-    const bridgeAliases = alias.retired
-      ? removeKeys(aliases, new Set([requestId]))
-      : put(aliases, requestId, { ...alias, closedAt: endedAt });
-    return { ...state, bridgeAliases };
+    if (alias.retired) {
+      return {
+        ...state,
+        bridgeAliases: removeKeys(aliases, new Set([requestId])),
+        closedBridgeAliases: [
+          ...(state.closedBridgeAliases ?? []),
+          closedBridgeAliasEvidence(alias, endedAt),
+        ],
+      };
+    }
+    return { ...state, bridgeAliases: put(aliases, requestId, { ...alias, closedAt: endedAt }) };
   }
   const request = findRequest(state.requests, requestId);
   if (request === undefined || request.mergedBridgeRequestIds?.includes(requestId)) return state;
@@ -465,23 +493,34 @@ function closeSession(state: RequestsState, event: StoredEnvelope): RequestsStat
   const next = requests === undefined ? state : { ...state, requests };
   if (event.provenance !== "live") return next;
   const closed: Array<[string, BridgeAlias]> = [];
+  const retired: ClosedBridgeAlias[] = [];
   const drop = new Set<string>();
-  for (const [id, alias] of Object.entries(aliases)) {
+  // Checkpoint maps can have a different key order from a live projection.
+  for (const id of Object.keys(aliases).sort()) {
+    const alias = getOwn(aliases, id);
     if (
+      alias === undefined ||
       alias.projectId !== event.projectId ||
       alias.sessionId !== event.sessionId ||
       !matchesClosingAgent(alias.agentId, event) ||
       !duringWait(event.occurredAt, alias.openedAt, alias.closedAt)
     )
       continue;
-    if (alias.retired) drop.add(id);
-    else closed.push([id, { ...alias, closedAt: event.occurredAt }]);
+    if (alias.retired) {
+      drop.add(id);
+      retired.push(closedBridgeAliasEvidence(alias, event.occurredAt));
+    } else closed.push([id, { ...alias, closedAt: event.occurredAt }]);
   }
   return closed.length === 0 && drop.size === 0
     ? next
     : {
         ...next,
         bridgeAliases: { ...removeKeys(aliases, drop), ...Object.fromEntries(closed) },
+        ...(retired.length === 0
+          ? {}
+          : {
+              closedBridgeAliases: [...(state.closedBridgeAliases ?? []), ...retired],
+            }),
       };
 }
 

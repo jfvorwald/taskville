@@ -39,7 +39,7 @@ export {
   type Retired,
 } from "./retention.ts";
 
-export const REDUCER_VERSION = 16;
+export const REDUCER_VERSION = 17;
 
 export interface ProjectMeta {
   readonly projectId: string;
@@ -63,6 +63,9 @@ const requestsSlice: Slice = (state, event) => {
     requests: state.requests,
     commands: state.commands,
     ...(state.bridgeAliases === undefined ? {} : { bridgeAliases: state.bridgeAliases }),
+    ...(state.closedBridgeAliases === undefined
+      ? {}
+      : { closedBridgeAliases: state.closedBridgeAliases }),
   };
   const after = reduceRequests(before, event);
   return after === before ? state : { ...state, ...after };

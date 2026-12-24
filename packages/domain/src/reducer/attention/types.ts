@@ -72,6 +72,9 @@ export interface BridgeAlias {
   retired?: true;
 }
 
+/** A retired alias interval used only to keep a delayed notice ambiguous. */
+export type ClosedBridgeAlias = Omit<BridgeAlias, "closedAt" | "retired"> & { closedAt: string };
+
 /** A command relayed to a source, projected from `command.*` events. */
 export interface Command {
   id: string;
@@ -91,4 +94,6 @@ export interface RequestsState {
   commands: Record<string, Command>;
   /** Alias lifetimes are independent of the displayed request's outcome. */
   bridgeAliases?: Readonly<Record<string, BridgeAlias>>;
+  /** Bounded history independent of the IDs used for waiting aliases. */
+  closedBridgeAliases?: readonly ClosedBridgeAlias[];
 }

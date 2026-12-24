@@ -1,4 +1,6 @@
 import type { PendingRequest, RequestsState } from "./attention/index.ts";
+import { closedBridgeAliasEvidence } from "./attention/requests.ts";
+import type { ClosedBridgeAlias } from "./attention/types.ts";
 import { getOwn, type IdMap, put, removeKeys } from "./entities/maps.ts";
 import { compareTimestamps } from "./entities/time.ts";
 import type { Agent, EntitiesState, Task } from "./entities/types.ts";
@@ -14,6 +16,8 @@ export const RETAIN_FINISHED_AGENTS = 50;
 export const RETAIN_TERMINAL_TASKS = 50;
 /** Closed requests (state not `open`) kept per project. */
 export const RETAIN_CLOSED_REQUESTS = 50;
+/** Closed alias waits kept independently of displayed closed requests. */
+const RETAIN_CLOSED_BRIDGE_ALIASES = 50;
 
 /** How many records retention dropped; kept records plus these are the totals. */
 export interface Retired {
@@ -41,7 +45,7 @@ function beyondNewest<T extends { id: string }>(
 }
 
 export function retain<S extends RetainedState>(state: S): S {
-  return retainRequests(retainTasks(retainAgents(state)));
+  return retainClosedBridgeAliases(retainRequests(retainTasks(retainAgents(state))));
 }
 
 function retainAgents<S extends RetainedState>(s: S): S {
@@ -119,6 +123,7 @@ function retainRequests<S extends RetainedState>(s: S): S {
   const drop = new Set(beyond.map((r) => r.id));
   const dropAliases = new Set<string>();
   const liveAliases = [];
+  const closedAliases: ClosedBridgeAlias[] = [];
   const aliases = s.bridgeAliases ?? {};
   for (const request of beyond) {
     for (const id of request.mergedBridgeRequestIds ?? []) {
@@ -126,7 +131,10 @@ function retainRequests<S extends RetainedState>(s: S): S {
       if (alias === undefined) continue;
       if (alias.closedAt === undefined)
         liveAliases.push([id, { ...alias, retired: true }] as const);
-      else dropAliases.add(id);
+      else {
+        dropAliases.add(id);
+        closedAliases.push(closedBridgeAliasEvidence(alias, alias.closedAt));
+      }
     }
   }
   return {
@@ -140,6 +148,47 @@ function retainRequests<S extends RetainedState>(s: S): S {
           },
         }
       : {}),
+    ...(closedAliases.length === 0
+      ? {}
+      : {
+          closedBridgeAliases: [...(s.closedBridgeAliases ?? []), ...closedAliases],
+        }),
     retired: { ...s.retired, requests: s.retired.requests + drop.size },
+  };
+}
+
+/** Cap both attached and retired closed waits without evicting pending aliases. */
+function retainClosedBridgeAliases<S extends RetainedState>(s: S): S {
+  const aliases = s.bridgeAliases ?? {};
+  const history = s.closedBridgeAliases ?? [];
+  const dropAliases = new Set<string>();
+  const dropHistory = new Set<number>();
+  const closed: Array<{ id: string; key: string | number; closedAt: string }> = [];
+  for (const [id, alias] of Object.entries(aliases)) {
+    if (alias.closedAt === undefined) continue;
+    if (compareTimestamps(alias.openedAt, alias.closedAt) >= 0) dropAliases.add(id);
+    else closed.push({ id: `attached:${id}`, key: id, closedAt: alias.closedAt });
+  }
+  for (const [index, alias] of history.entries()) {
+    if (compareTimestamps(alias.openedAt, alias.closedAt) >= 0) dropHistory.add(index);
+    else closed.push({ id: `retired:${index}`, key: index, closedAt: alias.closedAt });
+  }
+  for (const { key } of beyondNewest(
+    closed,
+    (alias) => alias.closedAt,
+    RETAIN_CLOSED_BRIDGE_ALIASES,
+  )) {
+    if (typeof key === "string") dropAliases.add(key);
+    else dropHistory.add(key);
+  }
+  if (dropAliases.size === 0 && dropHistory.size === 0) return s;
+  return {
+    ...s,
+    ...(dropAliases.size === 0 ? {} : { bridgeAliases: removeKeys(aliases, dropAliases) }),
+    ...(dropHistory.size === 0
+      ? {}
+      : {
+          closedBridgeAliases: history.filter((_, index) => !dropHistory.has(index)),
+        }),
   };
 }
