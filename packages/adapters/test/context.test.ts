@@ -197,6 +197,7 @@ describe("localLine", () => {
     ["a short auth flag with a leading digit", "http -a demo:4plumword fixture.invalid"],
     ["a secret store write", "echo plumword | gh secret set NAME"],
     ["a literal cluster secret", "kubectl create secret generic s --from-literal=db=plumword"],
+    ["an SQL account password", "CREATE USER demo IDENTIFIED BY 'plumword'"],
     ["a passphrase read from a file descriptor", "echo plumword | gpg --passphrase-fd 0 -d f"],
     ["an account password flag", "useradd -p plumword demo"],
     ["a positional password hash", "openssl passwd -1 plumword"],
@@ -233,6 +234,21 @@ describe("localLine", () => {
     for (let cut = 1; cut < credential.length; cut++) {
       const line = `Check ${credential.slice(0, cut)}${join}${credential.slice(cut)} now`;
       expect.soft(localLine(line), `cut ${cut}`).toBeUndefined();
+    }
+  });
+
+  it.each([
+    ["Anthropic", credential],
+    ["GitHub", ["gh", "p_", "a1B2".repeat(9)].join("")],
+  ])("shows no piece of a wrapped %s token at any break", (_name, token) => {
+    for (let cut = 1; cut < token.length; cut++) {
+      for (const wrap of ["\n", "\r\n    "]) {
+        const text = `Check ${token.slice(0, cut)}${wrap}${token.slice(cut)}`;
+        // Either nothing, or a mask that covers the whole first piece.
+        expect
+          .soft(localLine(text) ?? "", `cut ${cut}`)
+          .toMatch(/^(?:Check \[REDACTED:[a-z-]+\])?$/);
+      }
     }
   });
 

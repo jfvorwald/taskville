@@ -123,7 +123,7 @@ export async function installCodex(io: Io, args: string[]): Promise<number> {
   const permissionSource = readFileSync(PERMISSION_SOURCE, "utf8");
   const shim = checkShim(p.home, CODEX_SHIM_NAME, shimSource);
   const permission = checkShim(p.home, CODEX_PERMISSION_NAME, permissionSource);
-  const filter = await planContextFilter(p, CONTEXT_SHIM_NAME, shimSource);
+  const filter = planContextFilter(p, CONTEXT_SHIM_NAME, shimSource);
   // Both variables are always set, so an inherited TASKVILLE_URL or TASKVILLE_HOME in Codex's
   // environment cannot win over what was installed.
   const commands: Commands = {

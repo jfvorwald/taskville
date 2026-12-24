@@ -312,14 +312,8 @@ function fingerprint(directory: string): FileEntry[] {
 }
 
 function resolveTools(root: string): { vite: string; rolldown: string } {
-  // Node's own lookup would continue into the folders above a checkout with missing dependencies,
-  // where another account may be able to write. Take only this checkout's installed copy.
-  const installed = join(root, "apps/web/node_modules/vite");
-  const vite = existsSync(installed) ? realpathSync(installed) : undefined;
-  if (vite === undefined || !existsSync(join(dirname(vite), "rolldown"))) {
-    throw new Error("The build tools are not installed in this checkout. Run `pnpm install`.");
-  }
-  const vitePackage = join(vite, "package.json");
+  const fromWeb = createRequire(join(root, "apps/web/package.json"));
+  const vitePackage = fromWeb.resolve("vite/package.json");
   const pkg = JSON.parse(readFileSync(vitePackage, "utf8")) as { bin: { vite: string } };
   // vite ships rolldown; resolve it from vite's own location so no new dependency is needed.
   return {
@@ -365,36 +359,7 @@ function buildWeb(root: string, vite: string, outDir: string, work: string): voi
 }
 
 interface RolldownApi {
-  rolldown(options: unknown): Promise<{
-    close(): Promise<void>;
-    generate(options: unknown): Promise<{ output: { code?: string }[] }>;
-    write(options: unknown): Promise<unknown>;
-  }>;
-}
-
-const CONTEXT_FILTER = "apps/cli/hooks/context-filter.mjs";
-
-/** Build the hook with its shared redactor, for source installs and packaged releases. */
-export async function bundleContextFilter(
-  root: string,
-  rolldownPath = resolveTools(root).rolldown,
-): Promise<string> {
-  const { rolldown } = (await import(pathToFileURL(rolldownPath).href)) as RolldownApi;
-  const bundle = await rolldown({
-    input: join(root, CONTEXT_FILTER),
-    cwd: root,
-    platform: "node",
-    external: [/^node:/],
-  });
-  try {
-    const { output } = await bundle.generate({ format: "esm", codeSplitting: false });
-    const code = output[0]?.code;
-    if (output.length !== 1 || code === undefined)
-      throw new Error("Expected one context filter bundle.");
-    return code;
-  } finally {
-    await bundle.close();
-  }
+  rolldown(options: unknown): Promise<{ write(options: unknown): Promise<unknown> }>;
 }
 
 async function bundleCli(root: string, rolldownPath: string, file: string): Promise<void> {
@@ -511,10 +476,6 @@ export async function buildRelease(options: BuildOptions): Promise<Release> {
   if (dirty && !allowDirty) {
     throw new Error("The working tree is dirty (uncommitted changes); commit or stash them first.");
   }
-  const trackedHooks = git(root, "ls-files", "--", "apps/cli/hooks").split("\n").filter(Boolean);
-  if (!trackedHooks.includes(CONTEXT_FILTER)) {
-    throw new Error(`Release files must be tracked: ${CONTEXT_FILTER}`);
-  }
   const cli = JSON.parse(readFileSync(join(root, "apps/cli/package.json"), "utf8")) as {
     version: string;
   };
@@ -548,7 +509,7 @@ export async function buildRelease(options: BuildOptions): Promise<Release> {
     chmodSync(bin, 0o755);
 
     // Only tracked scripts are shipped, never whatever else sits in the folder.
-    const tracked = trackedHooks.filter((path) => path !== CONTEXT_FILTER);
+    const tracked = git(root, "ls-files", "--", "apps/cli/hooks").split("\n").filter(Boolean);
     for (const path of tracked) {
       const name = path.slice("apps/cli/hooks/".length);
       const source = join(root, path);
@@ -559,13 +520,10 @@ export async function buildRelease(options: BuildOptions): Promise<Release> {
       chmodSync(join(stage, "hooks", name), info.mode & 0o111 ? 0o755 : 0o644);
     }
     if (tracked.length === 0) throw new Error("apps/cli/hooks has no tracked scripts.");
-    if (!lstatSync(join(root, CONTEXT_FILTER)).isFile()) {
-      throw new Error(`Release files cannot be symlinks: ${CONTEXT_FILTER}`);
+    // The installer copies this file, so a release without it could not install its hooks.
+    if (!tracked.includes("apps/cli/hooks/context-filter.mjs")) {
+      throw new Error("Release files must be tracked: apps/cli/hooks/context-filter.mjs");
     }
-    writeFileSync(
-      join(stage, "hooks/context-filter.mjs"),
-      await bundleContextFilter(root, tools.rolldown),
-    );
 
     writeFileSync(
       join(stage, "package.json"),
