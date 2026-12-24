@@ -31,7 +31,6 @@ import {
 import { CityScene } from "../buildings/CityScene.tsx";
 import { setSharedEmissiveLevel } from "../buildings/materials.ts";
 import { type BuildingPart, buildingParts, windowSites } from "../buildings/parts.ts";
-import { collapseCrew } from "../crew/subagents/crew.ts";
 import {
   FADE_MS,
   HAND_OVER_MS,
@@ -39,7 +38,7 @@ import {
   type SubagentPhase,
 } from "../crew/subagents/lifecycle.ts";
 import { SubagentCrew } from "../crew/subagents/SubagentCrew.tsx";
-import { CrewFormation, doorRadius, reachOf, workSpot } from "../crew/subagents/spots.ts";
+import { doorRadius, reachOf, workSpot } from "../crew/subagents/spots.ts";
 import {
   isShown,
   LEAD,
@@ -58,6 +57,7 @@ import { createBuildingFader } from "../interaction/fade.ts";
 import { createLightingController, type LightingController } from "../lighting/controller.ts";
 import { DayNightLighting } from "../lighting/DayNightLighting.tsx";
 import { DAY_EMISSIVE } from "../lighting/emissive.ts";
+import { agentAnchorId } from "../movement/AgentLabels.tsx";
 import { DEFAULT_ACTIVITY_AREAS } from "../movement/areas.ts";
 import { CityAgents } from "../movement/CityAgents.tsx";
 import { buildModels } from "../movement/models.ts";
@@ -89,7 +89,7 @@ type Person = Pick<NavAgent, "x" | "z"> & {
   helper: boolean;
   held: boolean;
   stationary: boolean;
-  crew?: { parentId: string; phase: SubagentPhase; workRadius: number };
+  crew?: { parentId: string; phase: SubagentPhase; bot: Object3D };
 };
 
 const scopeAgent = (projectId: string, agentId: string) => JSON.stringify([projectId, agentId]);
@@ -103,20 +103,26 @@ const crewGone = crewHome + FADE_MS;
 const returnChecks = helperStops.flatMap(({ atMs, id }) =>
   (
     [
-      [0, "returning", 1],
-      [RETURN_MS / 2, "returning", 0.5],
-      [RETURN_MS, "handing_over", 0],
-      [crewHome, "fading", 0],
-      [crewGone - 1, "fading", 0],
-      [crewGone, "gone", 0],
+      [0, "returning"],
+      [RETURN_MS / 2, "returning"],
+      [RETURN_MS, "handing_over"],
+      [crewHome, "fading"],
+      [crewHome + FADE_MS / 2, "fading"],
+      [crewGone - 1, "fading"],
+      [crewGone, "gone"],
     ] as const
-  ).map(([after, phase, outward]) => ({ id, atMs: atMs + after, phase, outward })),
+  ).map(([after, phase]) => ({ id, atMs: atMs + after, after, phase })),
 );
 
-function* busyFrames(layout: CityLayout) {
+function* busyFrames(
+  layout: CityLayout,
+  scene: RootState,
+  store: ReturnType<typeof createDataStore>,
+  anchors: ReturnType<typeof createAnchorSource>,
+  clock: { now: number },
+) {
   const navigator = createNavigator({ layout });
   const tracker = createCrewTracker();
-  const formations = new Map<string, CrewFormation>();
   const startsAt = Date.parse(busy.startsAt);
   const beats = new Set(busy.events.map(({ atMs }) => atMs));
   const samples = new Set([
@@ -127,23 +133,30 @@ function* busyFrames(layout: CityLayout) {
     ...returnChecks.map(({ atMs }) => atMs),
   ]);
   for (let atMs = 100; atMs < busy.durationMs; atMs += 100) samples.add(atMs);
+  const frames = new Set(samples);
+  for (let atMs = 20; atMs < busy.durationMs; atMs += 20) frames.add(atMs);
 
   let roster = new Map<string, Pick<Person, "name" | "helper" | "held">>();
   let displayedByNavigator: string[] = [];
-  let crewAgents: Agent[] = [];
+  let families: ReturnType<typeof tracker.sync> = [];
   let decisions = 0;
-  for (const atMs of [...samples].sort((a, b) => a - b)) {
+  for (const atMs of [...frames].sort((a, b) => a - b)) {
+    clock.now = startsAt + atMs;
     if (atMs >= 0) navigator.tick(atMs);
     if (atMs === 0 || beats.has(atMs)) {
       roster = new Map();
       displayedByNavigator = [];
-      crewAgents = [];
+      const crewAgents: Agent[] = [];
+      const crewAttention: ReturnType<typeof attention>[number][] = [];
       decisions = 0;
       const intents: NavIntent[] = [];
       for (const [projectId, state] of Object.entries(busy.stateAt(atMs))) {
         const scope = (id: string) => scopeAgent(projectId, id);
         const agents = Object.values(state.agents);
         const records = attention(state, startsAt + atMs);
+        crewAttention.push(
+          ...records.map((record) => ({ ...record, agentId: scope(record.agentId) })),
+        );
         decisions += records.filter(({ level }) => level === "needs_you").length;
         const held = new Set(
           records.filter(({ level }) => level === "needs_you").map(({ agentId }) => agentId),
@@ -179,21 +192,19 @@ function* busyFrames(layout: CityLayout) {
         }
       }
       if (atMs >= 0) navigator.sync(intents, { place: atMs === 0 });
+      // Replay pre-roll roster changes before the first visible frame so the opening helpers
+      // have already been observed. The tracker here supplies phase/parent metadata only.
+      families = tracker.sync(crewAgents, clock.now);
+      flushSync(() => store.setState({ agents: crewAgents, attention: crewAttention }));
     }
-    // Play the pre-roll crew starts so the opening frame shows the already running helpers.
-    const now = startsAt + atMs;
-    const families = tracker.sync(crewAgents, now);
     if (atMs < 0) continue;
-    const familyIds = new Set(families.map(({ parentId }) => parentId));
-    for (const id of formations.keys()) {
-      if (!familyIds.has(id)) formations.delete(id);
-    }
     const people = new Map<string, Person>();
     for (const id of displayedByNavigator) {
       const person = roster.get(id);
       const agent = navigator.get(id);
       if (!person || !agent || agent.gone)
         throw new Error(`No placement for observed person ${id}`);
+      anchors.setAnchor(agentAnchorId(id), [agent.x, 0, agent.z]);
       people.set(id, {
         ...person,
         id,
@@ -202,43 +213,36 @@ function* busyFrames(layout: CityLayout) {
         stationary: agent.state !== "walking" && agent.state !== "arriving",
       });
     }
+    // Keep one mounted crew through the entire minute. Advance it at 20 ms steps between
+    // placement samples so the production formation can retain its footing through turns.
+    scene.advance(atMs / 1000, false);
+    const drawn = new Map<string, Object3D>();
+    scene.scene.traverse((object) => {
+      const id = object.userData.agentId;
+      if (typeof id === "string" && isShown(object)) drawn.set(id, object);
+    });
     for (const family of families) {
       const parent = people.get(family.parentId);
       if (!parent) throw new Error(`No placement for Busy crew parent ${family.parentId}`);
-      const reach = reachOf(family.parentGeneration);
-      let formation = formations.get(family.parentId);
-      if (!formation) {
-        formation = new CrewFormation();
-        formations.set(family.parentId, formation);
-      }
-      const live = family.members.flatMap(({ id }) => {
-        const frame = tracker.frame(id, now);
-        return frame && frame.phase !== "absent" && frame.phase !== "gone" ? [id] : [];
-      });
-      const { individual } = collapseCrew(live, { nowMs: now });
-      const spots = formation.at(parent, reach, individual.length, now);
-      for (const [index, id] of individual.entries()) {
-        const frame = tracker.frame(id, now);
+      for (const { id } of family.members) {
+        const bot = drawn.get(id);
+        if (!bot) continue;
+        const frame = tracker.frame(id, clock.now);
         const person = roster.get(id);
         if (!frame || !person) throw new Error(`No crew frame for ${id}`);
-        if (frame.opacity === 0) continue;
-        const spot = spots[index];
-        const door = Math.min(doorRadius(reach), spot.radius);
-        const radius = door + (spot.radius - door) * frame.outward;
-        // SubagentCrew translates its work arc by the parent anchor without rotating it.
-        // Its brief hop affects moving feet by under one pixel at this viewport.
+        const { x, z } = bot.getWorldPosition(new Vector3());
         people.set(id, {
           ...person,
           id,
-          x: parent.x + Math.sin(spot.angle) * radius,
-          z: parent.z + Math.cos(spot.angle) * radius,
+          x,
+          z,
           stationary:
             parent.stationary && frame.phase !== "walking_out" && frame.phase !== "returning",
-          crew: { parentId: parent.id, phase: frame.phase, workRadius: spot.radius },
+          crew: { parentId: parent.id, phase: frame.phase, bot },
         });
       }
     }
-    yield { atMs, people: [...people.values()], decisions };
+    yield { atMs, people: [...people.values()], decisions, drawn, sample: samples.has(atMs) };
   }
 }
 
@@ -443,6 +447,10 @@ it.each(["day", "night"] as const)(
       initialSetting: mode === "day" ? "always-day" : "always-night",
     });
     let sceneState: (() => RootState) | undefined;
+    let crewScene: RootState | undefined;
+    const clock = { now: Date.parse(busy.startsAt) };
+    const store = createDataStore({ now: () => clock.now });
+    const anchors = createAnchorSource();
     let firstFrame = 0;
     let firstLampDraw: { frame: number; color: Color } | undefined;
     const scene = (silhouettes?: ReactNode) => (
@@ -478,6 +486,17 @@ it.each(["day", "night"] as const)(
           <CityScene layout={layout} palette={palette} />
           <DayNightLighting controller={lighting} start={false} />
         </Canvas>
+        {/* Advance the mounted crew independently of the city paint used by the sign checks. */}
+        <div aria-hidden="true" style={{ position: "absolute", width: 1, height: 1, opacity: 0 }}>
+          <Canvas
+            frameloop="never"
+            onCreated={(state) => {
+              crewScene = state;
+            }}
+          >
+            <SubagentCrew store={store} anchors={anchors} />
+          </Canvas>
+        </div>
         {silhouettes}
       </div>
     );
@@ -492,6 +511,7 @@ it.each(["day", "night"] as const)(
             expect(state?.size.width).toBe(WIDTH);
             expect(state?.size.height).toBe(HEIGHT);
             expect(state?.gl.info.render.frame ?? 0).toBeGreaterThan(0);
+            expect(crewScene).toBeDefined();
             expect(state?.scene.background).toEqual(
               new Color(resolveTokens(theme, mode)["--tv-scene-bg"]),
             );
@@ -502,6 +522,7 @@ it.each(["day", "night"] as const)(
         );
         const state = sceneState?.();
         if (!state) throw new Error("Default city camera is missing");
+        if (!crewScene) throw new Error("Busy crew scene is missing");
         const lights: Light[] = [];
         state.scene.traverse((object) => {
           if (object instanceof Light) lights.push(object);
@@ -568,8 +589,30 @@ it.each(["day", "night"] as const)(
         let movementOverlaps = 0;
         let firstMovementOverlap: string | undefined;
         let returnContacts = 0;
+        const door = doorRadius(reachOf(0));
+        const returnStart = new Map<string, number>();
+        const doorDistances = new Map<string, { atMs: number; distance: number }>();
         expect(helperStops.map(({ atMs }) => atMs)).toEqual([42_000, 46_000]);
-        for (const { atMs, people, decisions } of busyFrames(layout)) {
+        for (const { atMs, people, decisions, drawn, sample } of busyFrames(
+          layout,
+          crewScene,
+          store,
+          anchors,
+          clock,
+        )) {
+          for (const helper of people) {
+            const phase = helper.crew?.phase;
+            if (phase !== "handing_over" && phase !== "fading") continue;
+            const parent = people.find(({ id }) => id === helper.crew?.parentId);
+            if (!parent) throw new Error(`Missing parent for ${helper.name}`);
+            const distance = Math.hypot(helper.x - parent.x, helper.z - parent.z);
+            const key = `${helper.name} ${phase}`;
+            const previous = doorDistances.get(key);
+            if (!previous || Math.abs(distance - door) > Math.abs(previous.distance - door)) {
+              doorDistances.set(key, { atMs, distance });
+            }
+          }
+          if (!sample) continue;
           const outlines = people.map((person) => ({
             ...person,
             boxes: silhouette(person, project),
@@ -584,9 +627,13 @@ it.each(["day", "night"] as const)(
               const parent = people.find(({ id }) => id === helper.crew?.parentId);
               expect(helper.crew?.phase, helper.name).toBe("working");
               if (!parent || !helper.crew) throw new Error(`Missing parent for ${helper.name}`);
-              expect(Math.hypot(helper.x - parent.x, helper.z - parent.z), helper.name).toBeCloseTo(
-                helper.crew.workRadius,
-              );
+              expect(
+                Math.hypot(helper.x - parent.x, helper.z - parent.z),
+                helper.name,
+              ).toBeGreaterThan(door);
+              const labelAnchor = anchors.getAnchor(agentAnchorId(helper.id));
+              expect(labelAnchor?.[0], `${helper.name} label x`).toBeCloseTo(helper.x);
+              expect(labelAnchor?.[2], `${helper.name} label z`).toBeCloseTo(helper.z);
             }
             expect(decisions).toBe(3);
             expect(people.filter(({ held }) => held)).toHaveLength(3);
@@ -626,18 +673,38 @@ it.each(["day", "night"] as const)(
           for (const check of returnChecks.filter((check) => check.atMs === atMs)) {
             const helper = people.find(({ id }) => id === check.id);
             if (check.phase === "gone") {
-              expect(helper, `${check.id} after the fade`).toBeUndefined();
+              expect(drawn.get(check.id), `${check.id} after the fade`).toBeUndefined();
               continue;
             }
             expect(helper?.crew?.phase, `${atMs} ms: ${check.id}`).toBe(check.phase);
             const parent = people.find(({ id }) => id === helper?.crew?.parentId);
             if (!helper?.crew || !parent) throw new Error(`No return placement for ${check.id}`);
-            const workDistance = helper.crew.workRadius;
-            const door = Math.min(doorRadius(reachOf(0)), workDistance);
-            expect(
-              Math.hypot(helper.x - parent.x, helper.z - parent.z),
-              `${atMs} ms: ${helper.name} ${check.phase}`,
-            ).toBeCloseTo(door + (workDistance - door) * check.outward);
+            const label = `${atMs} ms: ${helper.name} ${check.phase}`;
+            const distance = Math.hypot(helper.x - parent.x, helper.z - parent.z);
+            const bot = helper.crew.bot;
+            const { body, trim } = partsOf(bot);
+            const cube = bot.children.find(
+              (child) => child instanceof Mesh && child !== body && child !== trim,
+            );
+            expect(cube?.visible, `${label} result cube`).toBe(check.phase !== "fading");
+            if (check.phase === "returning") {
+              const startDistance = returnStart.get(helper.id);
+              if (startDistance === undefined) {
+                returnStart.set(helper.id, distance);
+                expect.soft(distance, `${label} starts away from the door`).toBeGreaterThan(door);
+              } else {
+                expect.soft(distance, `${label} approaches the parent`).toBeLessThan(startDistance);
+              }
+            }
+            if (check.phase === "fading") {
+              const material = body.material;
+              if (Array.isArray(material))
+                throw new Error(`Expected a single material for ${label}`);
+              const expectedOpacity = 1 - (check.after - crewHome) / FADE_MS;
+              expect
+                .soft(material.opacity, `${label} body opacity`)
+                .toBeCloseTo(expectedOpacity, 1);
+            }
           }
 
           for (const [index, person] of outlines.entries()) {
@@ -697,6 +764,12 @@ it.each(["day", "night"] as const)(
         console.info(
           `Busy ${mode} sampled ${movementOverlaps} overlaps involving movement (${firstMovementOverlap ?? "none"}) and ${returnContacts} intentional parent contacts.`,
         );
+        expect(doorDistances.size, "both helpers hand over and fade").toBe(4);
+        for (const [phase, { atMs, distance }] of doorDistances) {
+          const measurement = `${atMs} ms: ${phase} ${distance.toFixed(3)} m from its parent`;
+          console.info(`Busy ${mode} largest door deviation for ${measurement}.`);
+          expect.soft(Math.abs(distance - door), measurement).toBeLessThanOrEqual(0.1);
+        }
         expect
           .soft(roofConflicts, "Workshop slots clear the Workshop roof with raised hands")
           .toEqual([]);
