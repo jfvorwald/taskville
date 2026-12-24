@@ -6,8 +6,8 @@ import {
   MAX_SESSION_ID,
 } from "../../../packages/adapters/src/claude-code/core/ids.ts";
 import {
+  hasAmbiguousContextText,
   localLine,
-  withoutContextIgnorables,
 } from "../../../packages/adapters/src/redact/context.ts";
 import { redactText } from "../../../packages/adapters/src/redact/text.ts";
 import {
@@ -33,17 +33,11 @@ const MAX_ROLE_CODE_POINTS = 200;
 const timer = setTimeout(() => process.kill(process.pid, "SIGKILL"), 1000);
 let size = 0;
 
-function hasCredential(value, separator) {
+function isUnsafeContext(value, separator) {
   return (
+    hasAmbiguousContextText(value) ||
     redactText(value).spans.length > 0 ||
     value.split(separator).some((part) => part !== "" && redactText(part).spans.length > 0)
-  );
-}
-
-function hasContextCredential(value, separator) {
-  const visible = withoutContextIgnorables(value);
-  return (
-    hasCredential(value, separator) || (visible !== value && hasCredential(visible, separator))
   );
 }
 
@@ -52,8 +46,8 @@ function isSafeClaudeRole(role) {
   return (
     role.trim() !== "" &&
     [...role].length <= MAX_ROLE_CODE_POINTS &&
-    !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(role) &&
-    !hasContextCredential(role, /[\s:/\\]+/u)
+    !/[\p{Cc}\p{Cs}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(role) &&
+    !isUnsafeContext(role, /[\s:/\\]+/u)
   );
 }
 
@@ -102,7 +96,7 @@ function project(text) {
       return null;
     }
     if (cwd.length <= 4096) {
-      if (hasContextCredential(cwd, "/")) return null;
+      if (isUnsafeContext(cwd, "/")) return null;
       if (absolute) payload.cwd = cwd;
     }
   }
