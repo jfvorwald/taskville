@@ -144,6 +144,126 @@ it.each([
   },
 );
 
+const questionPrefix = "Which canopy label with";
+const later = "Later mock context must stay in the originating session.";
+const previewCases = [
+  {
+    scenario: "password before a line break",
+    text: `${questionPrefix} password=mock-secret\n${later}`,
+    retainPrefix: true,
+  },
+  {
+    scenario: "blank first line",
+    text: `\n${later}`,
+    retainPrefix: false,
+  },
+  {
+    scenario: "sensitive name on a later line",
+    text: `Check {"value":"mock-secret",\n"name":"DB_PASSWORD"}\n${later}`,
+    retainPrefix: false,
+  },
+];
+const bashInput = {
+  command: "echo canopy label\necho another label",
+  description: "Print two labels",
+};
+
+it.each([
+  ...interactiveTools.flatMap((toolName) =>
+    previewCases.map(({ scenario, text, retainPrefix }) => ({
+      toolName,
+      scenario,
+      retainPrefix,
+      toolInput:
+        toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
+    })),
+  ),
+  {
+    toolName: "Bash",
+    scenario: "ordinary multiline input",
+    retainPrefix: false,
+    toolInput: bashInput,
+  },
+])(
+  "stores a safe $toolName bridge preview for $scenario",
+  async ({ toolName, retainPrefix, toolInput }) => {
+    const { app, bridge, engine, pairing, scheduler } = bootBridge(dbPath());
+    let reader: SseReader | undefined;
+    try {
+      const session = pairing.exchange(pairing.issueCode()) ?? "";
+      const stream = await streamRequest(
+        app,
+        PROJECT,
+        { ...sessionHeaders(session), Origin: ORIGIN },
+        `?after=${engine.storage.head(PROJECT)}`,
+      );
+      expect(stream.status).toBe(200);
+      reader = new SseReader(stream);
+      expect(engine.hub.subscriberCount(PROJECT)).toBe(1);
+
+      const pending = postPermission(
+        app,
+        permissionHook({ tool_name: toolName, tool_input: toolInput }),
+      );
+      const [frame] = await reader.events(1);
+      const [notice] = eventsOf(engine).filter((event) => event.type === "request.opened");
+      if (!notice) throw new Error("Expected a committed permission notice");
+      expect(frame?.data).toEqual(notice);
+      const { requestId, inputPreview } = notice.payload;
+      const request = projectState(engine).requests[requestId];
+      const held = toolName === "Bash";
+      expect(request).toMatchObject({ state: "open", toolName, answerable: held });
+      expect(request?.inputPreview).toBe(inputPreview);
+      expect(bridge.stats().held).toBe(held ? 1 : 0);
+
+      if (held) {
+        expect(bridge.lookup(requestId)?.toolInput).toEqual(bashInput);
+        scheduler.advance(HOLD_MS);
+      } else {
+        expect(bridge.lookup(requestId)).toBeUndefined();
+        expect(scheduler.pending).toBe(0);
+        const service = createCommandService({
+          engine,
+          bridge,
+          opener: { config: { sessionOpener: null }, execFile: async () => undefined },
+        });
+        expect(await service.submit(decideBody({ requestId }))).toMatchObject({
+          status: 422,
+          body: { error: { code: "not_answerable" } },
+        });
+      }
+      const response = await within(pending);
+      expect(response.ok).toBe(true);
+      expect(await response.text()).toBe("");
+
+      if (held) {
+        expect(inputPreview).toBe(JSON.stringify(bashInput));
+      } else {
+        const stored = inputPreview ?? "";
+        expect.soft(stored).not.toMatch(/mock context must stay|mock-secret|DB_PASSWORD/);
+        if (retainPrefix) {
+          expect(stored).not.toBe("");
+          const decoded = JSON.parse(stored) as {
+            questions?: { question?: string }[];
+            plan?: string;
+          };
+          const line =
+            toolName === "AskUserQuestion" ? decoded.questions?.[0]?.question : decoded.plan;
+          expect(line).toContain(questionPrefix);
+          expect(line).toContain("[REDACTED:");
+        }
+      }
+    } finally {
+      bridge.close();
+      try {
+        await reader?.cancel();
+      } finally {
+        engine.close();
+      }
+    }
+  },
+);
+
 it.each(["telemetry", "bridge"] as const)(
   "keeps the masked Codex question when %s arrives first",
   async (firstProducer) => {
