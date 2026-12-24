@@ -4,6 +4,7 @@ import { isAbsolute, relative, sep } from "node:path";
 import type { Command, PendingRequest, ProjectState, Session } from "@taskville/domain/reducer";
 import type { CommandStatus, CommandType } from "@taskville/protocol";
 import type { Logger } from "pino";
+import { isSessionOnlyTool } from "../bridge/bridge.ts";
 import {
   type BridgeDecision,
   commitEngineEvent,
@@ -350,8 +351,8 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
     if (request.state !== "open") {
       return endWithout(body, commandId, "failed", "request_not_open", 409);
     }
-    // Only a request the bridge held is answerable (elicitations and notifications are not).
-    if (!request.answerable) {
+    // Answering requires a bridge hold and a tool that accepts a plain permission decision.
+    if (!request.answerable || isSessionOnlyTool(request.toolName)) {
       return endWithout(body, commandId, "unsupported", "not_answerable", 422);
     }
     // The bridge must hold this very request: another project's or session's hold with the same
@@ -363,6 +364,9 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
       held.sessionId !== request.sessionId
     ) {
       return endWithout(body, commandId, "expired", "request_expired", 410);
+    }
+    if (isSessionOnlyTool(held.toolName)) {
+      return endWithout(body, commandId, "unsupported", "not_answerable", 422);
     }
     const decision: CommandBridgeDecision =
       body.decision.behavior === "allow"

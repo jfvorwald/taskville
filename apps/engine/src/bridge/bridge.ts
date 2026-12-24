@@ -124,7 +124,7 @@ interface OpenSpec {
   key: string | undefined;
   turnId?: string;
   holdMs: number;
-  /** False when the hook's mode means nobody could answer (Codex `bypassPermissions`). */
+  /** Whether the viewer can answer this tool in the hook's mode. */
   holdable: boolean;
   /**
    * What a closed hook connection means. Claude Code: the user answered No in the terminal.
@@ -153,6 +153,11 @@ const idText = (value: unknown): string | undefined =>
   typeof value === "string" && value.length > 0 && value.length <= ID_MAX_LENGTH
     ? value
     : undefined;
+
+/** Claude Code's question and plan review need a response from the originating session. */
+export function isSessionOnlyTool(toolName: string | undefined): boolean {
+  return toolName === "AskUserQuestion" || toolName === "ExitPlanMode";
+}
 
 /** Whether a tool input is small enough to keep in memory while its hook response is held. */
 function withinHeldInputCap(toolInput: unknown): boolean {
@@ -314,7 +319,7 @@ export class PermissionBridge {
       correlationId: promptId,
       key: correlationKey(sessionId, sourceAgentId, promptId, toolName, toolInput),
       holdMs: this.#holdWindowMs,
-      holdable: true,
+      holdable: !isSessionOnlyTool(toolName),
       onClose: "deny",
       signal,
     });
