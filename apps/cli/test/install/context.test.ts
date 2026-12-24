@@ -246,6 +246,19 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
     expect.soft(leaked).toEqual([]);
   }
 
+  function expectContextSkip(
+    observed: Awaited<ReturnType<typeof emit>>,
+    label: string,
+    markers?: string[],
+  ) {
+    // emit rejects if the shim fails to exit successfully.
+    expect.soft(observed.stdout, label).toBe("");
+    expect.soft(observed.stderr, label).toBe("Taskville: context hook skipped.\n");
+    expect.soft(observed.bodies, label).toEqual([]);
+    expect.soft(observed.records, label).toEqual([]);
+    expectNoPrivateBytes(observed.visible, markers);
+  }
+
   function expectDelivery(
     result: Awaited<ReturnType<typeof emit>>,
     event: string,
@@ -532,6 +545,63 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
             expect.soft(unsafe.records, label).toEqual([]);
             expectNoPrivateBytes(unsafe.visible, [pathMarker]);
           }
+        }
+      }
+    },
+  );
+
+  it.each([
+    ["UserPromptSubmit", prompt],
+    ["SessionStart", title],
+  ] as const)("reports a content-free skip for unsafe %s projection", async (event, makeInput) => {
+    const installed = await install("--prompt-line", "--yes");
+    expect(installed.code, installed.stderr).toBe(0);
+    const input = makeInput(`${credential}\n${later}`);
+    const routeMarker = "private-unsafe-route";
+    const duplicate =
+      JSON.stringify(input).slice(0, -1) +
+      ',"\\u0073ession_id":' +
+      JSON.stringify(routing.session_id) +
+      "}";
+    for (const [mode, command] of [
+      ["registered", installedCommand(event)],
+      ["legacy", commandFor(legacyShim())],
+    ] as const) {
+      for (const [reason, unsafe] of [
+        ["unsafe cwd", { ...input, cwd: `${routing.cwd}/\u2028${routeMarker}` }],
+        ["invalid session ID", { ...input, session_id: "bad:id" }],
+        ["duplicate session ID key", duplicate],
+      ] as const) {
+        expectContextSkip(await emit(event, unsafe, { command }), `${mode} ${event}: ${reason}`, [
+          "sk-ant-",
+          later,
+          routeMarker,
+          "bad:id",
+        ]);
+      }
+    }
+  });
+
+  it.each(["accepted", "engine offline"] as const)(
+    "skips cwd with a credential-shaped path component when %s",
+    async (delivery) => {
+      const installed = await install("--prompt-line", "--yes");
+      expect(installed.code, installed.stderr).toBe(0);
+      if (delivery === "engine offline") rmSync(join(box.tv, "engine.json"));
+      const component = ["AKIA", "1234567890ABCDEF"].join("");
+      const cwd = `/synthetic/${component}/test`;
+      expect(redactText(component).spans.length).toBeGreaterThan(0);
+
+      for (const [event, input] of [
+        ["UserPromptSubmit", prompt(`${credential}\n${later}`)],
+        ["SessionStart", title(`${credential}\n${later}`)],
+      ] as const) {
+        for (const [mode, command] of [
+          ["registered", installedCommand(event)],
+          ["legacy", commandFor(legacyShim())],
+        ] as const) {
+          const observed = await emit(event, { ...input, cwd }, { command });
+          expectContextSkip(observed, `${mode} ${event}`, [component, "sk-ant-", later]);
         }
       }
     },
@@ -862,6 +932,74 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
   });
 
   if (source === "claude-code") {
+    it.each([
+      { type: "idle_prompt", offline: false },
+      { type: "permission_prompt", offline: false },
+      { type: "idle_prompt", offline: true },
+      { type: "permission_prompt", offline: true },
+    ])(
+      "preserves a legacy $type notification without its private title (offline $offline)",
+      async ({ type, offline }) => {
+        const installed = await install("--prompt-line", "--yes");
+        expect(installed.code, installed.stderr).toBe(0);
+        if (offline) rmSync(join(box.tv, "engine.json"));
+        const command = commandFor(legacyShim());
+        const notice = {
+          ...routing,
+          hook_event_name: "Notification",
+          notification_type: type,
+          prompt_id: "a9b812ab-42c2-4d7f-96f2-11da34ade02b",
+          message:
+            type === "idle_prompt" ? "Claude is waiting for input" : "Claude needs your permission",
+        };
+        function delivered(observed: Awaited<ReturnType<typeof emit>>, event: string) {
+          expect(observed.bodies).toHaveLength(offline ? 0 : 1);
+          expect(observed.records).toHaveLength(offline ? 1 : 0);
+          return expectRouting(offline ? observed.records : observed.bodies, event);
+        }
+
+        const untitled = await emit("Notification", notice, { command });
+        expect(delivered(untitled, "Notification")).toMatchObject(notice);
+
+        const firstLine = "Synthetic private notification title";
+        const privateTitle = `${firstLine} ${credential}\n${later}`;
+        const initial = JSON.stringify({
+          ...notice,
+          hook_event_name: "UserPromptSubmit",
+          title: privateTitle,
+        }).slice(0, -1);
+        const ambiguous = `${initial},"\\u0068ook_event_name":"Notification"}`;
+        const rejected = await emit("Notification", ambiguous, { command });
+        expect(rejected.bodies).toEqual([]);
+        expect(rejected.records).toEqual([]);
+        expectNoPrivateBytes(rejected.visible, [firstLine, "sk-ant-", later]);
+
+        const unnamed = await emit("SessionStart", title(privateTitle), { command });
+        const legacySession = delivered(unnamed, "SessionStart");
+        expect(legacySession).not.toHaveProperty("title");
+        expect(legacySession).not.toHaveProperty("promptLine");
+        expectNoPrivateBytes(unnamed.visible, [firstLine, "sk-ant-", later]);
+
+        const observed = await emit(
+          "Notification",
+          { ...notice, title: privateTitle },
+          { command },
+        );
+        expectNoPrivateBytes(observed.visible, [firstLine, "sk-ant-", later]);
+
+        const named = await emit("SessionStart", title(privateTitle));
+        expect(delivered(named, "SessionStart").title).toBe(
+          `${firstLine} ${maskMarker("anthropic-key")}`,
+        );
+        expectNoPrivateBytes(named.visible);
+
+        const payload = delivered(observed, "Notification");
+        expect(payload).toMatchObject(notice);
+        expect(payload).not.toHaveProperty("title");
+        expect(payload).not.toHaveProperty("promptLine");
+      },
+    );
+
     it.each(["nested", "parallel"])(
       "suppresses filtered %s helper submissions",
       async (fixture) => {
@@ -877,6 +1015,8 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
         for (const notification of prompts) {
           const observed = await emit("UserPromptSubmit", prompt(` \t${notification}`));
           expect.soft(observed.bodies).toHaveLength(0);
+          expect.soft(observed.stdout).toBe("");
+          expect.soft(observed.stderr).toBe("");
           expectNoPrivateBytes(observed.visible, ["<task-notification>", "<summary>", "<result>"]);
         }
         expect(spool(box)).toEqual([]);
