@@ -1,10 +1,26 @@
 # Hook shim and OTel helper: security notes
 
-The general security model is in ARCHITECTURE.md section 13 (owner-gated, not edited here). This file records the limits specific to the Claude Code hook shim (`hooks/claude-code-shim.sh`) and the OpenTelemetry headers helper (`hooks/claude-code-otel-headers.sh`).
+The general security model is in ARCHITECTURE.md section 13. This note covers both telemetry shims, the Claude Code OpenTelemetry headers helper and the Codex permission forwarder.
+
+## Prompt and title handling on upgrade (M11.09, #577)
+
+Updating the checkout leaves earlier hook copies in place. Those copies can still write raw prompts and titles when the engine is unavailable. Preview each scope with `taskville install claude-code --scope project --dry-run` or `taskville install codex --scope project --dry-run`. For a user-wide install use `--scope user` instead. Review the paths and the change to the hook commands before installing. The installer does not rewrite existing spool files.
+
+Prompt excerpts default to off. Adding `--prompt-line` to the preview and the install enables them for that scope. Reinstall without the option to stop future excerpts. A session's explicit title has its own field. For either kind of text the limit is the first physical line, up to 96 Unicode code points including any ellipsis. A blank line does not authorize reading the next line. The filter uses Taskville's credential masks. A project name, a private phrase or a secret in an unrecognized format can remain readable.
+
+The installer writes the following commands for both providers.
+
+- `UserPromptSubmit` and `SessionStart` use `--context` with an explicit event name, the installer's absolute Node path and the installed filter. The shim clears the inherited environment for that process. It reads bounded input in memory and passes only the projected fields on to temporary storage, the engine or the retry file. The filtered Claude path skips helper return notifications.
+- Other telemetry uses `--tool` with the existing shell and curl path. Tool inputs and outputs can still contain unredacted data in the private spool. Keep the whole Taskville home private.
+- An old command with no mode can reach the updated shim when scopes share a home. It cannot opt in to excerpts. If it cannot classify its input safely, the event can be lost.
+
+A missing runtime or filter, malformed input or a timeout can cost a context event. The agent can continue. A failed filter cannot fall back to the original bytes. Oversize input gets the existing size marker. A failed POST reuses the event ID and the filtered payload in `$TASKVILLE_HOME/spool`.
+
+Treat the spool and local `$TASKVILLE_HOME/taskville.db` as sensitive. The hook change alone does not put a line on a label. M11.10 covers ingest, replay and which local readers can see it. Once recorded, a masked excerpt lives as long as its event. Anyone with read access to those files can see it. Turning on privacy mode or disabling future capture does not erase it.
 
 ## Live engine rule (M7.30, #434)
 
-The shim posts the CLI token and the unredacted hook payload, and the helper prints the token, only when `$TASKVILLE_HOME/engine.json` (written by `taskville serve`) exists as a regular file, its `url` equals the target origin (`TASKVILLE_URL` with trailing slashes stripped) and its `pid` is alive (`kill -0`). Otherwise the shim spools the event without contacting the port, and the helper prints nothing and exits 0.
+The shim posts the CLI token and the payload for its hook mode, and the helper prints the token, only when `$TASKVILLE_HOME/engine.json` (written by `taskville serve`) exists as a regular file, its `url` equals the target origin (`TASKVILLE_URL` with trailing slashes stripped) and its `pid` is alive (`kill -0`). Otherwise the shim spools the event without contacting the port, and the helper prints nothing and exits 0.
 
 The host `localhost` is treated as `127.0.0.1` in both the target origin and the recorded `url`; no other host is rewritten. The recorded `pid` must be 1 to 7 digits (some shells truncate an oversized pid to 0, and `kill 0` would signal the caller's process group).
 
