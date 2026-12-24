@@ -9,6 +9,7 @@
       "**/*.js",
       "**/*.mjs",
       "**/*.json",
+      "!apps/cli/hooks/context-filter.mjs",
       "!**/.claude",
       "!**/.specify"
     ]

@@ -2,6 +2,8 @@ import { isSensitiveName, type MaskKind } from "./rules.ts";
 import { type RedactedText, redactText } from "./text.ts";
 
 const MAX_CODE_POINTS = 96;
+// How much of the later lines can complete a token that starts on the first.
+const MAX_WRAPPED = 4096;
 const ATTACHED_MASK = /[^\s(]\[REDACTED:|\[REDACTED:[a-z-]+\](?![,.;:!?)]*(?:\s|$))/u;
 const LINE_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/u;
 const UNSAFE = /[\p{Cs}\uFFFD]/u;
@@ -36,6 +38,8 @@ const CREDENTIAL_USE: readonly RegExp[] = [
   /(?:^|[^A-Za-z0-9])--?(?:pass(?:in|out)?|pwd?|storepass|keypass|auth|cookie|from-literal|[a-z]{0,32}-?stdin)(?![A-Za-z])/u,
   // Any longer flag that starts with the word, such as `--passphrase-fd`.
   /(?:^|[^A-Za-z0-9])--?pass(?:word|wd|phrase|code)/iu,
+  // An SQL account statement.
+  /\bidentified\s+(?:by|with)\b/iu,
   // Short password labels that are not sensitive names on their own.
   /(?<![A-Za-z$])(?:(?:pw|pwd|pass)=|(?:pw|pwd):)/iu,
   // Programs, commands and files that take a password with no flag that names one.
@@ -164,6 +168,20 @@ export function localLine(value: unknown): string | undefined {
   // Give the redactor a recognized line break without moving the original boundary.
   const redacted = redactText(value.replaceAll("\u0085", "\n"));
   if (redacted.spans.some(({ start, kind }) => start < boundary && !FIXED_FORMATS.has(kind))) {
+    return undefined;
+  }
+  // A token wrapped onto later lines may be recognized only once its pieces are joined. One
+  // already masked up to the end of the line shows nothing.
+  const start = first.trimEnd();
+  const rest = value.slice(boundary).replace(/\s+/gu, "").slice(0, MAX_WRAPPED);
+  const masked = (from: number) =>
+    redacted.spans.some((span) => span.start <= from && span.end >= start.length);
+  if (
+    rest !== "" &&
+    redactText(start + rest).spans.some(
+      (span) => span.start < start.length && span.end > start.length && !masked(span.start),
+    )
+  ) {
     return undefined;
   }
   // A token split by controls or quoting is found only once they are gone.

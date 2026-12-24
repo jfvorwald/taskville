@@ -21,7 +21,7 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { startServer, TOKEN } from "../../../apps/cli/test/shim/harness.ts";
-import { buildRelease, bundleContextFilter } from "../src/release.ts";
+import { buildRelease } from "../src/release.ts";
 
 // M7.02 (#83): release packaging with release identity. Red-phase tests.
 //
@@ -568,23 +568,6 @@ describe("installing the tarball", () => {
 });
 
 describe("refusals", () => {
-  it("never runs a bundler from a folder above the checkout", async () => {
-    const shared = mkdtempSync(join(scratch, "shared-"));
-    for (const name of ["vite", "rolldown"]) {
-      const dir = join(shared, "node_modules", name);
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(
-        join(dir, "package.json"),
-        JSON.stringify({ name, version: "1.0.0", main: "index.js", bin: { vite: "index.js" } }),
-      );
-      writeFileSync(join(dir, "index.js"), "globalThis.taskvilleRanDecoy = true;\n");
-    }
-    const root = join(shared, "checkout");
-    mkdirSync(join(root, "apps/web"), { recursive: true });
-    await expect(bundleContextFilter(root)).rejects.toThrow(/pnpm install/);
-    expect(globalThis).not.toHaveProperty("taskvilleRanDecoy");
-  });
-
   function webDirWith(setup: (dir: string) => void): string {
     const dir = mkdtempSync(join(scratch, "web-"));
     writeFileSync(join(dir, "index.html"), '<!doctype html><div id="root"></div>');

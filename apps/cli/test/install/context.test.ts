@@ -7,6 +7,7 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -16,6 +17,7 @@ import {
 import { dirname, join } from "node:path";
 import { maskMarker, redactText } from "@taskville/adapters/redact";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { buildContextFilter } from "../../../../scripts/release/src/context-filter.ts";
 import { hookPayload, runtimeRoot, startServer, TOKEN, UUID } from "../shim/harness.ts";
 import {
   expectedTelemetryMode,
@@ -132,6 +134,12 @@ function expectRouting(body: string[], hook: string, cwd: "present" | "absent" =
   expect.soft(envelope.payload).not.toHaveProperty("session_title");
   return envelope.payload;
 }
+
+it("ships the context filter built from its current source", async () => {
+  // If this fails, run `node scripts/release/src/context-filter.ts` and commit the result.
+  const shipped = readFileSync(new URL("../../hooks/context-filter.mjs", import.meta.url), "utf8");
+  expect(shipped === (await buildContextFilter()), "the committed filter is current").toBe(true);
+});
 
 describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (source) => {
   let box: Sandbox;

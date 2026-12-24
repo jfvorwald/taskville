@@ -221,23 +221,11 @@ export function readSettings(target: SettingsTarget): { state: FileState; settin
 export const showPath = (t: SettingsTarget) =>
   t.shown === t.path ? t.path : `${t.shown} -> ${t.path}`;
 
-export async function planContextFilter(p: Plan, contextName: string, shimSource: string) {
+export function planContextFilter(p: Plan, contextName: string, shimSource: string) {
   // The hooks run exactly this path and refuse a link in its place.
   const runtime = realpathSync(process.execPath);
   checkHookRuntime(runtime);
-  // The release already contains a self-contained filter. Development installs use the same
-  // bundler from the CLI's own checkout, before any hook runs.
-  let source: string;
-  if (existsSync(join(PACKAGE_ROOT, "release.json"))) {
-    source = readFileSync(FILTER_SOURCE, "utf8");
-  } else {
-    const root = resolve(PACKAGE_ROOT, "../..");
-    const moduleUrl = new URL("../../../../scripts/release/src/release.ts", import.meta.url).href;
-    const { bundleContextFilter } = (await import(
-      moduleUrl
-    )) as typeof import("../../../../scripts/release/src/release.ts");
-    source = await bundleContextFilter(root);
-  }
+  const source = readFileSync(FILTER_SOURCE, "utf8");
   const filter = checkShim(p.home, FILTER_NAME, source);
   // Older installers in another scope can still overwrite the ordinary shim.
   const contextShim = checkShim(p.home, contextName, shimSource);
@@ -371,7 +359,7 @@ export async function install(io: Io, args: string[]): Promise<number> {
   if (!isAbsolute(p.home)) fail(`the Taskville home ${p.home} is not absolute`);
   const shimSource = renderTelemetryShim(readFileSync(SHIM_SOURCE, "utf8"));
   const shim = checkShim(p.home, SHIM_NAME, shimSource);
-  const filter = await planContextFilter(p, CONTEXT_SHIM_NAME, shimSource);
+  const filter = planContextFilter(p, CONTEXT_SHIM_NAME, shimSource);
   // Both variables are always set: the hook runs in Claude Code's environment, where an inherited
   // TASKVILLE_URL or TASKVILLE_HOME would otherwise win over what was installed (roborev 5200).
   const command = filter.command(shim.path, url);

@@ -3,18 +3,17 @@
 // reads over HTTP with the CLI token.
 
 import { type ChildProcess, execFile, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { Database } from "../../../apps/engine/src/storage/sqlite.ts";
-import { bundleContextFilter } from "../../../scripts/release/src/release.ts";
 
 export const REPO = resolve(import.meta.dirname, "../../..");
 export const CLI_MAIN = join(REPO, "apps/cli/src/main.ts");
 export const SHIM = join(REPO, "apps/cli/hooks/claude-code-shim.sh");
 const run = promisify(execFile);
-let contextFilterBundle: Promise<string> | undefined;
+const FILTER = join(REPO, "apps/cli/hooks/context-filter.mjs");
 
 export function freePort(): Promise<number> {
   return new Promise((done, fail) => {
@@ -43,7 +42,7 @@ export interface Engine {
 /** Starts `taskville serve --headless` and resolves once it printed its pairing URL. */
 export async function startEngine(home: string, port: number): Promise<Engine> {
   // Installed hooks already have their filter when replay starts timing delivery.
-  await prepareContextFilter(home);
+  prepareContextFilter(home);
   const child = spawn(
     process.execPath,
     [CLI_MAIN, "serve", "--headless", "--home", home, "--port", String(port)],
@@ -153,26 +152,22 @@ export async function snapshot(
   return (await res.json()) as Snapshot;
 }
 
-async function prepareContextFilter(home: string): Promise<string> {
+function prepareContextFilter(home: string): string {
   const dir = join(home, "hooks");
   const filter = join(dir, "context-filter.mjs");
   if (!existsSync(filter)) {
-    contextFilterBundle ??= bundleContextFilter(REPO);
-    const bundle = await contextFilterBundle;
-    if (!existsSync(filter)) {
-      mkdirSync(dir, { recursive: true, mode: 0o700 });
-      writeFileSync(filter, bundle, { flag: "wx", mode: 0o700 });
-    }
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    copyFileSync(FILTER, filter);
   }
   return filter;
 }
 
 /** Pipes one hook through the real shim in the mode its installed command would use. */
-export async function runShim(input: string, home: string, url: string): Promise<number | null> {
+export function runShim(input: string, home: string, url: string): Promise<number | null> {
   const { hook_event_name: event } = JSON.parse(input) as { hook_event_name?: unknown };
   const args =
     event === "SessionStart" || event === "UserPromptSubmit"
-      ? ["--context", event, process.execPath, await prepareContextFilter(home)]
+      ? ["--context", event, process.execPath, prepareContextFilter(home)]
       : ["--tool"];
   return new Promise((done, fail) => {
     const child = spawn("/bin/sh", [SHIM, ...args], {
