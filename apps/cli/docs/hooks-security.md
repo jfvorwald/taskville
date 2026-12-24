@@ -14,6 +14,8 @@ The installer writes the following commands for both providers.
 - Other telemetry uses `--tool` with the existing shell and curl path. Tool inputs and outputs can still contain unredacted data in the private spool. Keep the whole Taskville home private.
 - An old command with no mode can reach the updated shim when scopes share a home. It cannot opt in to excerpts. If it cannot classify its input safely, the event can be lost.
 
+Before registering either provider, the installer checks the Node executable and the directories leading to it. The file must be executable, owned by you or root, and protected against group and other writes. A shared, writable directory on that path can also prevent installation. If the check fails, run the installer with a private Node installation. Leave shared directory permissions alone. The check covers the installation time. Keep the executable and its path protected when upgrading Node.
+
 A missing runtime or filter, malformed input or a timeout can cost a context event. The agent can continue. A failed filter cannot fall back to the original bytes. Oversize input gets the existing size marker. A failed POST reuses the event ID and the filtered payload in `$TASKVILLE_HOME/spool`.
 
 Treat the spool and local `$TASKVILLE_HOME/taskville.db` as sensitive. The hook change alone does not put a line on a label. M11.10 covers ingest, replay and which local readers can see it. Once recorded, a masked excerpt lives as long as its event. Anyone with read access to those files can see it. Turning on privacy mode or disabling future capture does not erase it.
