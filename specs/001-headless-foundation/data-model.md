@@ -29,7 +29,7 @@ ProjectState
 | ToolCall | `id`, `agentId`, `sessionId?`, `toolName`, `phase`, `filePaths[]`, `summary?`, `evidenceIds[]`, `startedAt`, `finishedAt?`, `durationMs?` | Opened by `tool_call.started`, closed by `tool_call.finished`, or closed `unfinished` by a later boundary (see "Unfinished tool calls") |
 | Task | `id`, `title`, `status`, `assignedAgentIds[]`, `relatedTaskIds[]`, `updatedAt`, `transitionWarning?` | `assignedAgentIds` ordered by assignment time |
 | AgentActivity | `agentId`, `sessionId?`, `taskId?`, `activity`, `heuristic`, `since`, `latestEvidence?`, `openSessionCount` | Primary activity = most recently started open session's activity |
-| PendingRequest | `id`, `agentId`, `sessionId?`, `kind`, `toolName?`, `inputPreview?`, `reason?`, `heuristic?`, `answerable`, `openedAt`, `expiresAt?`, `resolvedAt?`, `state`, `late`, `permissionCorrelation?`, `noticePromptId?`, `hasMergedNotice?`, `mergedRequestIds`, `mergedBridgeRequestIds?`, `mergedBridgePromptId?` | See "Requests and commands" |
+| PendingRequest | `id`, `agentId`, `sessionId?`, `kind`, `toolName?`, `inputPreview?`, `reason?`, `heuristic?`, `answerable`, `unheldBridge?`, `openedAt`, `expiresAt?`, `resolvedAt?`, `state`, `late`, `permissionCorrelation?`, `noticePromptId?`, `hasMergedNotice?`, `mergedRequestIds`, `mergedBridgeRequestIds?`, `mergedBridgePromptId?` | See "Requests and commands" |
 | Command | `id`, `type`, `requestId`, `payload`, `status`, `idempotencyKey`, `updatedAt` | Projection of `command.*` events; none are emitted in this feature |
 | Attention (derived, not stored) | `agentId`, `level`, `kind`, `reason?`, `since`, `requestId?`, `heuristic` | Output of the `attention(state, now)` selector; see "Attention rules" |
 
@@ -157,8 +157,10 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   `mergedBridgePromptId` or the prompt ID recorded by a notice. These
   fallback IDs can veto a merge but cannot establish a match after an answer.
   Two different known prompts stay separate even for the same tool.
-  The held ID and input take precedence. Keep
-  aliases in `mergedRequestIds`. A second bridge call folded into a record
+  The held ID and input take precedence. For a live named permission from
+  the unheld bridge, `unheldBridge` preserves the engine ID and masked preview
+  over ordinary same-tool telemetry. Keep the first opening time. This flag
+  never makes a request answerable. Keep aliases in `mergedRequestIds`. A second bridge call folded into a record
   is also listed in `mergedBridgeRequestIds`. Its terminal outcome cannot
   close the other call. A folded bridge record is ambiguous for the rule below.
 - A live Claude Code `permission_prompt` notice has no tool name. Recognize
@@ -177,7 +179,8 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   prompt while open. Keep the bridge's own prompt ID separate. A single
   notice without a prompt ID can match one unambiguous open hold.
   `hasMergedNotice` records that a bridge has already taken a notice, even
-  when the notice has no prompt ID. Additional notices can join that open
+  when the notice has no prompt ID. A second bridge call then stays separate,
+  even in the same turn. Additional notices can join that open
   record only with the same known prompt ID on all the notices. Apply the
   same rule when the notices fold before the bridge arrives. A bridge that
   cannot accept another notice still counts when checking for ambiguity.
