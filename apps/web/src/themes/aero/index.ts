@@ -1,3 +1,4 @@
+import { frontRoofEdge } from "../../city/buildings/parts.ts";
 import { CITY_LAYOUT } from "../../city/layout/index.ts";
 import type { ThemeAccent, ThemeDefinition, ThemeTokens } from "../core/contract.ts";
 
@@ -57,7 +58,6 @@ const night: Partial<ThemeTokens> = {
   "--tv-city-window-glow": "#ffeaa0",
 };
 
-const ROOF_THICKNESS = 0.25;
 const SKIRT = 1.65;
 
 /** Glass panels either side of the door (clear of its 0.7 m half width) and a bright roof edge. */
@@ -82,16 +82,18 @@ function glassAccents(): ThemeAccent[] {
         sz: 0.08,
       });
     }
+    const edge = frontRoofEdge(area);
+    const edgeHeight = 0.07;
     accents.push({
       id: `${area.id}-roof-edge`,
       areas: [area.id],
       tone: "neon",
       glow: true,
       x: 0,
-      y: h + ROOF_THICKNESS + 0.04,
-      z: halfZ - 0.06,
+      y: edge.y + (area.id === "security" ? edgeHeight / 2 : 0.04),
+      z: edge.z - 0.06,
       sx: halfX * 2 - 0.3,
-      sy: 0.07,
+      sy: edgeHeight,
       sz: 0.1,
     });
   }

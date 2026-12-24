@@ -1,3 +1,4 @@
+import { frontRoofEdge, ROOF_THICKNESS } from "../../city/buildings/parts.ts";
 import { CITY_LAYOUT } from "../../city/layout/index.ts";
 import type { ThemeAccent, ThemeDefinition, ThemeTokens } from "../core/contract.ts";
 
@@ -55,8 +56,6 @@ const night: Partial<ThemeTokens> = {
   "--tv-city-lamp-glow": "#ffd080",
   "--tv-city-window-glow": "#ffe0a0",
 };
-
-const ROOF_THICKNESS = 0.25;
 
 /** The tallest building carries the clock tower: a crown, a face and a belfry cap. */
 function clockTower(): ThemeAccent[] {
@@ -167,18 +166,21 @@ function chimney(): ThemeAccent[] {
 
 /** Brass trim: a thin band along each front roof edge. */
 function brassTrim(): ThemeAccent[] {
-  return CITY_LAYOUT.areas.map((area) => ({
-    id: `${area.id}-brass-band`,
-    areas: [area.id],
-    tone: "neon" as const,
-    glow: false,
-    x: 0,
-    y: area.height + ROOF_THICKNESS + 0.05,
-    z: area.footprint.halfZ - 0.06,
-    sx: area.footprint.halfX * 2 - 0.2,
-    sy: 0.1,
-    sz: 0.12,
-  }));
+  return CITY_LAYOUT.areas.map((area) => {
+    const edge = frontRoofEdge(area);
+    return {
+      id: `${area.id}-brass-band`,
+      areas: [area.id],
+      tone: "neon",
+      glow: false,
+      x: 0,
+      y: edge.y + 0.05,
+      z: edge.z - 0.06,
+      sx: area.footprint.halfX * 2 - 0.2,
+      sy: 0.1,
+      sz: 0.12,
+    };
+  });
 }
 
 export const steampunkTheme: ThemeDefinition = {

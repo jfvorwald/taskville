@@ -155,18 +155,25 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
       const above = screenY(top) - SIGN_GAP;
       const halfWidth = border.inlineSize / 2;
       const height = border.blockSize;
+      const leftSide = screenX(left) - halfWidth - SIGN_GAP;
+      const rightSide = screenX(right) + halfWidth + SIGN_GAP;
+      const front = screenY(low);
       const choices = [
         { center, bottom: above },
-        { center: screenX(left) - halfWidth - SIGN_GAP, bottom: screenY(top) + height },
+        { center: leftSide, bottom: screenY(top) + height },
+        { center: rightSide, bottom: screenY(top) + height },
+        { center: leftSide, bottom: above },
+        { center: rightSide, bottom: above },
+        { center: leftSide, bottom: front },
+        { center: rightSide, bottom: front },
       ];
       if (area.id === "dispatch") {
         const shoulder = m[1] * cx + m[5] * (area.height - 0.58) + m[9] * cz + m[13];
         choices.unshift({
-          center: screenX(right) + halfWidth + SIGN_GAP,
+          center: rightSide,
           bottom: screenY(shoulder) + height / 2,
         });
       } else if (area.id === "security") {
-        const front = screenY(low);
         choices.unshift(
           { center, bottom: front + height + SIGN_GAP },
           { center, bottom: securityFeet + height + SIGN_GAP },

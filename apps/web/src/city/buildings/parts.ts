@@ -31,6 +31,7 @@ export interface BuildingPart {
 }
 
 export const ROOF_THICKNESS = 0.25;
+const SECURITY_CANOPY = { drop: 0.74, thickness: 0.28, depthInset: 0.55 };
 const DOOR = { w: 0.9, h: 1.4, d: 0.1 };
 const FRONT_OFFSET = 0.025;
 
@@ -45,6 +46,18 @@ function doorOffset(id: AreaId): number {
 export function doorThreshold(area: WorkAreaLayout): { x: number; z: number } {
   const { cx, cz, halfZ } = area.footprint;
   return { x: cx + doorOffset(area.id), z: cz + halfZ };
+}
+
+/** Top of the front roof edge for trim, with depth relative to the footprint center. */
+export function frontRoofEdge(area: WorkAreaLayout): { y: number; z: number } {
+  const { height, footprint } = area;
+  if (area.id === "security") {
+    return {
+      y: height - SECURITY_CANOPY.drop + SECURITY_CANOPY.thickness / 2,
+      z: footprint.halfZ - SECURITY_CANOPY.depthInset / 2,
+    };
+  }
+  return { y: height + ROOF_THICKNESS, z: footprint.halfZ };
 }
 
 type Part = (
@@ -231,10 +244,11 @@ function roofCourses(w: number, d: number, top: number, part: Part): BuildingPar
 }
 
 function securityGate(w: number, h: number, d: number, part: Part): BuildingPart[] {
+  const { drop, thickness, depthInset } = SECURITY_CANOPY;
   return [
     part("body", "dark", 0, 0.105, 0, w, 0.21, d),
     // One roof spans the passage; taller caps pick out the two side towers.
-    part("roof", "roof", 0, h - 0.74, 0, w - 0.16, 0.28, d - 0.55),
+    part("roof", "roof", 0, h - drop, 0, w - 0.16, thickness, d - depthInset),
     part("trim", "glass", 0, h - 0.82, d / 2 - 0.26, 1.48, 0.04, 0.047, "box", 0.64),
     part("door", "door", 0, 0.72, d / 2 - 0.02, DOOR.w, 0.19, 0.06),
     part("trim", "glass", 0, 1.38, d / 2 + 0.02, 0.32, 0.13, 0.045, "box", 0.8),
