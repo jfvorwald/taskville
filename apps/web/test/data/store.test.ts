@@ -74,6 +74,82 @@ describe("data store", () => {
     });
   });
 
+  it("recomputes attention when a session ends without changing the agent (M11.06)", () => {
+    const emit = eventBuilder();
+    const store = createDataStore({ now: () => NOW });
+    store.getState().reset(PROJECT);
+    store.getState().applySnapshotState(initialState(PROJECT));
+    for (const event of registered(emit, "a1")) store.getState().applyEvent(event);
+    const stopped = emit("session.turn_failed", "a1");
+    store.getState().applyEvent(stopped);
+    expect(store.getState().counts.trouble).toBe(1);
+    const agents = store.getState().agents;
+    // The same instant as the last event, so nothing about the agent itself moves.
+    store.getState().applyEvent({
+      ...emit("agent.connected", "a1"),
+      type: "session.ended",
+      payload: {},
+      occurredAt: stopped.occurredAt,
+    } as never);
+    expect(store.getState().agents).toBe(agents);
+    expect(store.getState().attention).toEqual([]);
+    expect(store.getState().counts.trouble).toBe(0);
+  });
+
+  it("shows the wait again when a late tool call ends without changing the agent", () => {
+    const emit = eventBuilder();
+    const store = createDataStore({ now: () => NOW });
+    store.getState().reset(PROJECT);
+    store.getState().applySnapshotState(initialState(PROJECT));
+    for (const event of registered(emit, "a1")) store.getState().applyEvent(event);
+    const idle = {
+      ...emit("agent.connected", "a1"),
+      type: "session.idle_prompt",
+      payload: {},
+    } as const;
+    const at = (ms: number) => new Date(Date.parse(idle.occurredAt) + ms).toISOString();
+    const tool = (type: string, payload: object, ms: number) =>
+      ({
+        ...emit("agent.connected", "a1"),
+        type,
+        payload: { toolCallId: "t1", ...payload },
+        occurredAt: at(ms),
+        late: true,
+      }) as never;
+    store.getState().applyEvent(idle as never);
+    store.getState().applyEvent({ ...emit("agent.connected", "a1"), occurredAt: at(30_000) });
+    expect(store.getState().counts.waiting).toBe(1);
+    store.getState().applyEvent(tool("tool_call.started", { toolName: "Read" }, 10_000));
+    expect(store.getState().counts.waiting).toBe(0);
+    const agents = store.getState().agents;
+    store.getState().applyEvent(tool("tool_call.finished", { phase: "succeeded" }, 11_000));
+    expect(store.getState().agents).toBe(agents);
+    expect(store.getState().counts.waiting).toBe(1);
+  });
+
+  it("keeps the attention and counts references for an event attention does not read", () => {
+    const emit = eventBuilder();
+    const store = createDataStore({ now: () => NOW });
+    store.getState().reset(PROJECT);
+    store
+      .getState()
+      .applySnapshotState(
+        [...registered(emit, "a1"), emit("session.turn_failed", "a1")].reduce(
+          reduce,
+          initialState(PROJECT),
+        ),
+      );
+    const { attention, counts, cursor } = store.getState();
+    // A task event that names no agent and no session.
+    const { agentId: _agent, sessionId: _session, ...event } = emit("agent.connected", "a1");
+    store
+      .getState()
+      .applyEvent({ ...event, type: "task.created", taskId: "t1", payload: {} } as never);
+    expect(store.getState().cursor).toBeGreaterThan(cursor);
+    expect(store.getState().attention).toBe(attention);
+    expect(store.getState().counts).toBe(counts);
+  });
+
   it("refreshAttention recomputes time-based attention with the clock", () => {
     let now = Date.parse("2026-10-30T10:05:00Z"); // five minutes after the agent's last event
     const emit = eventBuilder();
