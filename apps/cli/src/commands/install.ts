@@ -8,6 +8,7 @@ import { PACKAGE_ROOT } from "../package-root.ts";
 import { settingsDiff } from "./install-diff.ts";
 import {
   backupPath,
+  checkHookRuntime,
   checkShim,
   type FileState,
   installShim,
@@ -221,6 +222,8 @@ export const showPath = (t: SettingsTarget) =>
   t.shown === t.path ? t.path : `${t.shown} -> ${t.path}`;
 
 export async function planContextFilter(p: Plan, contextName: string, shimSource: string) {
+  const runtime = process.execPath;
+  checkHookRuntime(runtime);
   // The release already contains a self-contained filter. Development installs use the same
   // bundler from the CLI's own checkout, before any hook runs.
   let source: string;
@@ -246,7 +249,7 @@ export async function planContextFilter(p: Plan, contextName: string, shimSource
       return (event) => {
         if (event !== "SessionStart" && event !== "UserPromptSubmit") return `${tool} --tool`;
         const option = event === "UserPromptSubmit" && optIn ? " --prompt-line" : "";
-        return `${context} --context ${event} ${shellQuote(process.execPath)} ${shellQuote(filter.path)}${option}`;
+        return `${context} --context ${event} ${shellQuote(runtime)} ${shellQuote(filter.path)}${option}`;
       };
     },
     preview: [
@@ -264,6 +267,7 @@ export async function planContextFilter(p: Plan, contextName: string, shimSource
       "Context hooks skip records if the installed Node runtime or filter is unavailable.",
     ],
     install() {
+      checkHookRuntime(runtime);
       installShim(p.home, FILTER_NAME, source);
       installShim(p.home, contextName, shimSource);
     },

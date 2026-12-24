@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  accessSync,
   closeSync,
   constants,
   fchmodSync,
@@ -303,6 +304,29 @@ export function parentDirProblem(
     rest = after;
   }
   return undefined;
+}
+
+/** Verify the executable and its path before the installer gives them to context hooks. */
+export function checkHookRuntime(path: string): void {
+  try {
+    if (isAbsolute(path) && parentDirProblem(path) === undefined) {
+      const resolved = realpathSync(path);
+      const file = lstatSync(resolved);
+      if (
+        file.isFile() &&
+        (file.uid === 0 || file.uid === process.getuid?.()) &&
+        (file.mode & GROUP_OTHER_WRITE) === 0
+      ) {
+        accessSync(resolved, constants.X_OK);
+        return;
+      }
+    }
+  } catch {
+    // An inaccessible file or path cannot be verified.
+  }
+  fail(
+    "The current Node executable or its path is unsafe for context hooks. Run Taskville with a privately installed Node.",
+  );
 }
 
 /**

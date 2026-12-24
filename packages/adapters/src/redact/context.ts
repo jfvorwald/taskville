@@ -43,7 +43,8 @@ export function localLine(value: unknown): string | undefined {
   // A later line can supply a sensitive name for a value on the first line.
   if (UNSAFE.test(first) || first.trim() === "" || hasAmbiguousContextText(value)) return undefined;
 
-  let masked = maskAtBoundary(value, boundary);
+  // Give the redactor a recognized line break without moving the original boundary.
+  let masked = maskAtBoundary(value.replaceAll("\u0085", "\n"), boundary);
   const head = normalizeControls(masked.text.slice(0, masked.end));
   const tail = normalizeControls(masked.text.slice(masked.end));
   if (head + tail !== masked.text) masked = maskAtBoundary(head + tail, head.length);
