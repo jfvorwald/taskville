@@ -3,9 +3,13 @@ import { DatabaseSync } from "node:sqlite";
 import type { StoredEnvelope } from "@taskville/protocol";
 import { describe, expect, it } from "vitest";
 import { LATEST_SCHEMA_VERSION, openStorage } from "../../src/storage/index.ts";
-import { envelope, HASH_A, removeMaskingVersion, useTempDir } from "./helpers.ts";
+import { envelope, HASH_A, useTempDir } from "./helpers.ts";
 
-// M5.14 (#281): V6 adds the agent index, its trigger, and a backfill for existing events.
+// M5.14 (#281): migration V6 (V3 before main gained V3 to V5) adds the agent index (`agent_events`), a trigger that keeps it, and a
+// backfill for databases that already hold events. V1 and V2 are not exported, so the V2 state is
+// built through the real migrate API: open at the latest schema, then with a raw connection drop
+// the V3 objects (trigger, table with its indexes) and the version-3 record, which is exactly
+// what a V2 database looks like. Reopening runs migration V3 over a log that has events.
 
 const dir = useTempDir();
 
@@ -60,14 +64,12 @@ function seed(path: string): StoredEnvelope[] {
 /** Agentless events retention reads; the feed subset includes them for every agent (roborev 7827). */
 const RETENTION = new Set(["team.started", "team.ended", "request.expired"]);
 
-/** Restores the schema from before the agent index while keeping the seeded log. */
-function downgradeToV5(path: string): void {
+/** Turns the database into one written before the agent index (V6): no index, no trigger, version 6 not recorded. */
+function downgradeToV2(path: string): void {
   const raw = new DatabaseSync(path);
   try {
-    removeMaskingVersion(raw);
     raw.exec("DROP TRIGGER events_index_agent");
     raw.exec("DROP TABLE agent_events");
-    raw.exec("DROP INDEX events_by_type");
     raw.exec("DELETE FROM schema_migrations WHERE version = 6");
     expect(raw.prepare("SELECT max(version) AS v FROM schema_migrations").get()?.v).toBe(5);
   } finally {
@@ -113,7 +115,7 @@ describe("migration V6: the agent index over an existing log", () => {
   it("backfills exactly the rows of the events that name an agent, and records version 6", () => {
     const path = join(dir(), "taskville.db");
     const log = seed(path);
-    downgradeToV5(path);
+    downgradeToV2(path);
 
     const storage = openStorage(path);
     storage.close();
@@ -136,7 +138,7 @@ describe("migration V6: the agent index over an existing log", () => {
   it("answers the lookups for events written before the migration, as a full read of the log does", () => {
     const path = join(dir(), "taskville.db");
     const log = seed(path);
-    downgradeToV5(path);
+    downgradeToV2(path);
 
     const storage = openStorage(path);
     try {
@@ -177,7 +179,7 @@ describe("migration V6: the agent index over an existing log", () => {
   it("indexes events appended after the migration through the trigger", () => {
     const path = join(dir(), "taskville.db");
     seed(path);
-    downgradeToV5(path);
+    downgradeToV2(path);
 
     const storage = openStorage(path);
     try {

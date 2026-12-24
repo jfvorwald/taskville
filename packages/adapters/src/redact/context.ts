@@ -1,5 +1,5 @@
-import { isSensitiveName, isWholeMarker, referenceLength } from "./rules.ts";
-import { type MaskSpan, type RedactedText, redactText } from "./text.ts";
+import { isSensitiveName, type MaskKind } from "./rules.ts";
+import { type RedactedText, redactText } from "./text.ts";
 
 const MAX_CODE_POINTS = 96;
 const LINE_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/u;
@@ -11,10 +11,93 @@ const HIDDEN_BOUNDARY =
   /[[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zs}\u2800]--[ \p{Bidi_Control}]]/v;
 const NON_ASCII_EMOJI = /(?=\P{ASCII})\p{RGI_Emoji}/gv;
 const AMBIGUOUS_TAB = /\S *\t[ \t]*\S/u;
-const TIGHT_ASSIGNMENT = /(?<![A-Za-z0-9_.$-])(?:--)?([A-Za-z_][A-Za-z0-9_.-]{0,99})=(?![=>~\s])/gu;
-const WORD_STOP = /[\s;&|]/u;
-const QUOTE = /["'`]/u;
-const WRAPPED_ESCAPED_VALUE = /^[^"'`\\$]*"[^"'`\\$]*\\"([^"\\]*)\\" [^"'`\\$]*" *$/du;
+
+/** Tokens whose whole extent the format fixes. Any other match may leave part of a value behind. */
+const FIXED_FORMATS: ReadonlySet<MaskKind> = new Set([
+  "private-key",
+  "anthropic-key",
+  "openai-key",
+  "github-token",
+  "aws-access-key",
+  "slack-token",
+  "stripe-key",
+  "jwt",
+]);
+
+// Quotes, escapes and empty expansions can split a name or flag that the shell joins again.
+const QUOTING = /["'`\\]|\$\{[^{}\s]{0,64}\}|\$[@*]|\$\(\)/g;
+
+// Each expression is bounded or cannot restart inside its own match, so a long line stays linear.
+const CREDENTIAL_USE: readonly RegExp[] = [
+  // Flags that carry a user and password, or only a password.
+  /(?:^|[^A-Za-z0-9])(?:-[uU]|--(?:proxy-)?user)/u,
+  /(?:^|[^A-Za-z0-9])-a[\s=]{0,8}[^\s:/]{1,128}:\S/u,
+  /(?:^|[^A-Za-z0-9])--?(?:pass(?:in|out)?|pwd?|storepass|keypass|auth|cookie|from-literal|[a-z]{0,32}-?stdin)(?![A-Za-z])/u,
+  // Short password labels that are not sensitive names on their own.
+  /(?<![A-Za-z$])(?:(?:pw|pwd|pass)=|(?:pw|pwd):)/iu,
+  // Programs, commands and files that take a password with no flag that names one.
+  /sqlplus|chpasswd|mkpasswd|openssl +passwd|xfreerdp|securestring|\bnet +use\b|\bsudo +-[A-Za-z]{0,8}S\b|\bsecrets? +(?:set|put)\b/iu,
+  /\bmachine +\S+ +login +\S+ +password\b/iu,
+  // Authorization headers, with or without the header name.
+  /(?<![A-Za-z])bearer\s+(?!tokens?\b|auth)\S{6}/iu,
+  /(?<![A-Za-z])basic\s+(?=[A-Za-z0-9+/]{0,512}?[0-9+=])[A-Za-z0-9+/=]{8}/iu,
+  /(?<![A-Za-z])authorization\s+(?:basic|bearer|token)\s+\S/iu,
+  // A URL whose authority has something other than a port after a colon.
+  /:\/\/[^\s/@:[]*:(?![0-9]{1,5}(?![^\s/?#)\]>.,;"'`]))/u,
+];
+const CREDENTIAL_PROGRAM =
+  /mysql|mariadb|sshpass|(?:curl|wget|login|redis-cli|mongo[a-z]{0,12}|sqlcmd|bcp|useradd|usermod|rdesktop|htpasswd|smbclient|ldap[a-z]{0,12}|keytool|zip|7z[a-z]?|rar|openssl|ssh-keygen)(?![A-Za-z0-9])/iu;
+const ANY_FLAG = /(?:^|[^A-Za-z0-9])-[A-Za-z-]/u;
+
+// A name with its leading dashes and any assignment after it.
+const NAMED = /(-{1,2})?([A-Za-z_][A-Za-z0-9_.-]*)((?:\[[^\]\s]{0,32}\])?\]?\s*[+?]?[=:])?/gu;
+// What passes a value without an assignment: anything after a setting name such as `API_TOKEN` or
+// `user.password`, and after an ordinary word only `is ...` or a word with letters and digits.
+const SETTING_NAME = /[_.][A-Za-z0-9]|^[A-Z0-9-]{3,}$/u;
+const AFTER_SETTING = /\s+\S/y;
+const AFTER_WORD = /\s+(?:is\s+\S|(?=\S{0,64}?[0-9])(?=\S{0,64}?[A-Za-z])\S{4})/y;
+
+// A `value:` field or a continued command can be explained by a later line.
+const VALUE_FIELD = /(?<![A-Za-z])value["'`]?\s*[:=]/iu;
+const CONTINUATION = /[\\|]$/u;
+
+function namesCredential(line: string): boolean {
+  for (const match of line.matchAll(NAMED)) {
+    const [whole, flag, name = "", assigned] = match;
+    if (assigned && /cookie$/iu.test(name)) return true;
+    if (!isSensitiveName(name)) continue;
+    // A leading `<` makes it a markup field.
+    if (flag || assigned || line.charAt(match.index - 1) === "<") return true;
+    const value = SETTING_NAME.test(name) ? AFTER_SETTING : AFTER_WORD;
+    value.lastIndex = match.index + whole.length;
+    if (value.test(line)) return true;
+  }
+  return false;
+}
+
+/** A word such as `user:password@host`, with or without a URL scheme. */
+function hasUserInfo(line: string): boolean {
+  return line.split(/\s+/u).some((word) => {
+    const colon = word.indexOf(":");
+    return colon !== -1 && word.lastIndexOf("@") > colon + 1;
+  });
+}
+
+/**
+ * True when a line may pass a credential. The line is then omitted, not parsed: shells allow too
+ * many spellings of one argument to prove that a mask covers all of it.
+ */
+function mayPassCredential(first: string): boolean {
+  // ANSI-C and translated quoting can spell any character.
+  if (first.includes("$'") || first.includes('$"')) return true;
+  return [first, first.replace(QUOTING, "")].some(
+    (line) =>
+      CREDENTIAL_USE.some((pattern) => pattern.test(line)) ||
+      (CREDENTIAL_PROGRAM.test(line) && ANY_FLAG.test(line)) ||
+      hasUserInfo(line) ||
+      namesCredential(line),
+  );
+}
 
 /** True when a character could hide or create a credential boundary. */
 export function hasAmbiguousContextText(value: string): boolean {
@@ -25,74 +108,18 @@ export function hasAmbiguousContextText(value: string): boolean {
   );
 }
 
-/** Check whether a joined assignment is ambiguous or its whole value is masked. */
-function joinedSensitiveAssignment(first: string, spans: readonly MaskSpan[]) {
-  let status: "masked" | undefined;
-  // Candidates can overlap in arbitrary prose. Suppress the excerpt if the scan
-  // would revisit more characters than a pass over the line.
-  let remaining = first.length;
-  for (const match of first.matchAll(TIGHT_ASSIGNMENT)) {
-    if (!isSensitiveName(match[1] ?? "")) continue;
-    const start = match.index + match[0].length;
-    if (match[0].startsWith("--") && first.startsWith('\\"', start)) {
-      // A single escaped value in a simple quoted script can be kept only
-      // when the mask covers its whole body and a space ends the option.
-      const body = WRAPPED_ESCAPED_VALUE.exec(first)?.indices?.[1];
-      if (
-        first.charAt(match.index - 1) !== " " ||
-        body?.[0] !== start + 2 ||
-        (!isWholeMarker(first, body[0], body[1]) &&
-          !spans.some(({ start, end }) => start === body[0] && end === body[1]))
-      ) {
-        return "ambiguous";
-      }
-      status = "masked";
-      continue;
-    }
-    const quote = first.charAt(start);
-    const quoted = quote === "'" || quote === '"';
-    let at = quoted ? start + 1 : start + referenceLength(first, start);
-    while (at < first.length) {
-      const char = first.charAt(at);
-      if (--remaining < 0) return "ambiguous";
-      if (quoted) {
-        if (char === quote) {
-          // Another shell fragment can start immediately after a closing quote.
-          if (at + 1 < first.length && !/[\s;&|<>()]/u.test(first.charAt(at + 1))) {
-            return "ambiguous";
-          }
-          break;
-        }
-      } else {
-        if (QUOTE.test(char)) return "ambiguous";
-        if (WORD_STOP.test(char)) break;
-      }
-      if (char === "\\" && quote !== "'") {
-        const next = first.charAt(at + 1);
-        if (!quoted && (WORD_STOP.test(next) || QUOTE.test(next))) return "ambiguous";
-        at += 2;
-      } else {
-        at += 1;
-      }
-    }
-  }
-  return status;
-}
-
 function maskAtBoundary(masked: RedactedText, boundary: number) {
   // Keep a complete mask when it crosses the original first-line boundary.
   const last = masked.spans.findLast((span) => span.start < boundary);
   const end = last === undefined ? boundary : last.maskedEnd + Math.max(0, boundary - last.end);
-  return { text: masked.text, end };
+  return masked.text.slice(0, end);
 }
 
 function normalizeControls(value: string): string {
-  return value
-    .replaceAll("\t", " ")
-    .replace(CONTROLS, (control) => (LINE_BREAK.test(control) ? control : ""));
+  return value.replaceAll("\t", " ").replace(CONTROLS, "");
 }
 
-/** An optional local excerpt, masked before any of its first line is clipped. */
+/** An optional local excerpt: the first line, or nothing when it may pass a credential. */
 export function localLine(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const lineBreak = value.search(LINE_BREAK);
@@ -102,24 +129,26 @@ export function localLine(value: unknown): string | undefined {
   if (UNSAFE.test(first) || first.trim() === "" || hasAmbiguousContextText(value)) {
     return undefined;
   }
+  const plain = normalizeControls(first);
+  const explainedLater =
+    boundary < value.length && (VALUE_FIELD.test(plain) || CONTINUATION.test(plain.trimEnd()));
+  if (explainedLater || mayPassCredential(plain)) return undefined;
 
   // Give the redactor a recognized line break without moving the original boundary.
   const redacted = redactText(value.replaceAll("\u0085", "\n"));
-  const assignment = joinedSensitiveAssignment(first, redacted.spans);
-  if (assignment === "ambiguous") return undefined;
-  let masked = maskAtBoundary(redacted, boundary);
-  const head = normalizeControls(masked.text.slice(0, masked.end));
-  const tail = normalizeControls(masked.text.slice(masked.end));
-  if (head + tail !== masked.text) masked = maskAtBoundary(redactText(head + tail), head.length);
-  const text = masked.text.slice(0, masked.end).trim();
-  if (text === "") return undefined;
+  if (redacted.spans.some(({ start, kind }) => start < boundary && !FIXED_FORMATS.has(kind))) {
+    return undefined;
+  }
+  // A token split by controls or quoting is found only once they are gone.
+  const text = normalizeControls(maskAtBoundary(redacted, boundary)).trim();
+  const rejoined = [text, text.replace(QUOTING, "")];
+  if (text === "" || rejoined.some((line) => redactText(line).spans.length > 0)) return undefined;
   let points = 0;
   let offset = 0;
   let clipAt = 0;
   for (const point of text) {
     if (points === MAX_CODE_POINTS) {
-      // Keep the quote boundary that made the escaped option safe to show.
-      return assignment === "masked" ? undefined : `${text.slice(0, clipAt)}…`;
+      return `${text.slice(0, clipAt)}…`;
     }
     clipAt = offset;
     offset += point.length;

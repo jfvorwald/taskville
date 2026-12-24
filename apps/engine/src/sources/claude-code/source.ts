@@ -1,18 +1,7 @@
 import { userInfo } from "node:os";
-import { SOURCE_ID as CODEX_SOURCE_ID } from "@taskville/adapters/codex";
-import { redactText } from "@taskville/adapters/redact";
-import {
-  type EventBatchResponse,
-  type IngestResult,
-  type InputEvent,
-  parseInputEvent,
-} from "@taskville/protocol";
+import { type EventBatchResponse, type IngestResult, parseInputEvent } from "@taskville/protocol";
 import type { Logger } from "pino";
-import {
-  type IngestPipeline,
-  normalizePayload,
-  stripControlCharacters,
-} from "../../ingest/index.ts";
+import { type IngestPipeline, normalizePayload } from "../../ingest/index.ts";
 import { textProblem } from "../../ingest/text-check.ts";
 import {
   clientContentHash,
@@ -161,7 +150,7 @@ export class ClaudeCodeSource {
     const events = mapped.events.map((event) =>
       isPlainRecord(event) ? { ...event, projectId, sourceId: this.#sourceId, late } : event,
     );
-    const { results, heads } = this.#ingestOnce(projectId, events, input.payload);
+    const { results, heads } = this.#ingestOnce(projectId, events);
     try {
       this.#options.afterIngest?.({ payload: input.payload, mapped, results });
     } catch (error) {
@@ -193,11 +182,7 @@ export class ClaudeCodeSource {
    * the rest go through the pipeline. The check and the ingest run in the same tick, with
    * no await between them, so no other request can interleave.
    */
-  #ingestOnce(
-    projectId: string,
-    events: readonly unknown[],
-    hook: Record<string, unknown>,
-  ): EventBatchResponse {
+  #ingestOnce(projectId: string, events: readonly unknown[]): EventBatchResponse {
     const known = new Map<number, IngestResult>();
     const fresh: unknown[] = [];
     for (const [index, event] of events.entries()) {
@@ -207,7 +192,7 @@ export class ClaudeCodeSource {
           ? this.#options.storage.findEventBySourceKey(projectId, this.#sourceId, key)
           : undefined;
       if (typeof key === "string" && existing !== undefined) {
-        known.set(index, compareWithLogged(key, event, existing, hook));
+        known.set(index, compareWithLogged(key, event, existing));
       } else {
         fresh.push(event);
       }
@@ -233,16 +218,14 @@ export class ClaudeCodeSource {
 /**
  * The pipeline's dedupe hash (ingest `#ingestOne`: parse, mask, then
  * `clientContentHash`) of `event` with the logged event's `occurredAt` and
- * `late` put in, so only those two transport fields are ignored. Unversioned
- * Claude and Codex Bash starts use the historical mapper and mask. Every
- * other event uses the current pipeline normalization. A matching hash
- * returns the original acknowledgment.
+ * `late` put in, so only those two transport fields are ignored. Equal to the
+ * logged hash means the same content: `duplicate`. Anything else, including an
+ * event that no longer parses, is a `conflict`.
  */
 function compareWithLogged(
   sourceEventId: string,
   event: unknown,
   logged: StoredEventRecord,
-  hook: Record<string, unknown>,
 ): IngestResult {
   const parsed = parseInputEvent({
     ...(event as Record<string, unknown>),
@@ -250,88 +233,19 @@ function compareWithLogged(
     late: logged.envelope.late,
   });
   // Text the pipeline would reject (a lone surrogate) cannot be hashed (L-31): it differs.
-  const conflict = { sourceEventId, status: "conflict", existingEventId: logged.eventId } as const;
-  if (!parsed.ok || textProblem(parsed.event) !== undefined) return conflict;
-
-  const previous = logged.envelope;
-  const earlierBashStart =
-    logged.maskingVersion == null &&
-    (previous.sourceId === CLAUDE_CODE_SOURCE_ID || previous.sourceId === CODEX_SOURCE_ID) &&
-    previous.type === "tool_call.started" &&
-    previous.payload.toolName === "Bash";
-  const matches = earlierBashStart
-    ? matchesEarlierBashStart(parsed.event, logged, hook)
-    : clientContentHash({ ...parsed.event, payload: normalizePayload(parsed.event).hashed }) ===
-      logged.contentHash;
-  if (!matches) return conflict;
-  return {
-    sourceEventId,
-    status: "duplicate",
-    ingestSequence: logged.ingestSequence,
-    eventId: logged.eventId,
-  };
-}
-
-// Limits in the historical Bash mappers.
-const BASH_SUMMARY_LIMIT = 280;
-const BASH_PATH_LIMIT = 4096;
-
-function matchesEarlierBashStart(
-  event: InputEvent,
-  logged: StoredEventRecord,
-  hook: Record<string, unknown>,
-): boolean {
-  const previous = logged.envelope;
-  const codex = event.sourceId === CODEX_SOURCE_ID;
-  const rawName = own(hook, "tool_name");
-  if (
-    previous.sourceId !== event.sourceId ||
-    event.type !== "tool_call.started" ||
-    previous.type !== "tool_call.started" ||
-    stripControlCharacters(event.payload.toolName) !== previous.payload.toolName ||
-    event.payload.toolCallId !== previous.payload.toolCallId ||
-    own(hook, "hook_event_name") !== "PreToolUse" ||
-    typeof rawName !== "string" ||
-    own(hook, "tool_use_id") !== event.payload.toolCallId
-  ) {
-    return false;
+  if (parsed.ok && textProblem(parsed.event) === undefined) {
+    const { hashed } = normalizePayload(parsed.event);
+    const hash = clientContentHash({ ...parsed.event, payload: hashed });
+    if (hash === logged.contentHash) {
+      return {
+        sourceEventId,
+        status: "duplicate",
+        ingestSequence: logged.ingestSequence,
+        eventId: logged.eventId,
+      };
+    }
   }
-
-  const input = own(hook, "tool_input");
-  const { summary, filePaths } = previous.payload;
-  if (filePaths !== undefined && (codex || filePaths.length !== 1)) return false;
-  if (
-    !codex &&
-    !redactText.matchesEarlierBashField(
-      own(input, "file_path") ?? own(input, "notebook_path"),
-      filePaths?.[0],
-      BASH_PATH_LIMIT,
-      stripControlCharacters,
-    )
-  ) {
-    return false;
-  }
-
-  // Only the raw Bash name produced a summary, even for a Codex alias mapped to Bash.
-  const description = codex ? undefined : own(input, "description");
-  const bashSummary = typeof description === "string" ? description : own(input, "command");
-  const summaryInput = rawName === "Bash" ? bashSummary : undefined;
-
-  // Each payload field is checked against the stored value. Use those values
-  // for the full hash, including the current event's IDs and attribution.
-  return (
-    redactText.matchesEarlierBashField(
-      summaryInput,
-      summary,
-      BASH_SUMMARY_LIMIT,
-      stripControlCharacters,
-      codex,
-    ) && clientContentHash({ ...event, payload: previous.payload }) === logged.contentHash
-  );
-}
-
-function own(record: unknown, key: string): unknown {
-  return isPlainRecord(record) && Object.hasOwn(record, key) ? record[key] : undefined;
+  return { sourceEventId, status: "conflict", existingEventId: logged.eventId };
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {

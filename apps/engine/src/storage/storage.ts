@@ -102,8 +102,6 @@ export interface StoredEventRecord {
   ingestSequence: number;
   contentHash: string;
   envelope: StoredEnvelope;
-  /** Internal masking version recorded at ingest. Absent on unversioned rows. */
-  maskingVersion?: 1;
 }
 
 /** Reads available both inside and outside a transaction. */
@@ -135,7 +133,7 @@ export interface StorageTransaction extends StorageReads {
    * the head advances with the insert. `contentHash` is the dedupe hash
    * (research R-6), 64 lowercase hex characters.
    */
-  appendEvent(envelope: StoredEnvelope, contentHash: string, maskingVersion?: 1): void;
+  appendEvent(envelope: StoredEnvelope, contentHash: string): void;
   /** Writes the project's projection and returns its stateHash. */
   writeProjection(projection: ProjectionWrite): string;
   /** Writes a replay checkpoint: the state after events 1..sequence (a disposable cache). */
@@ -195,7 +193,7 @@ function prepareStatements(db: Database) {
          head = excluded.head, state_hash = excluded.state_hash, state_json = excluded.state_json`,
     ),
     bySourceKey: prepare(
-      `SELECT event_id, ingest_sequence, content_hash, envelope_json, masking_version FROM events
+      `SELECT event_id, ingest_sequence, content_hash, envelope_json FROM events
        WHERE project_id = ? AND source_id = ? AND source_event_id = ?`,
     ),
     events: prepare(
@@ -241,8 +239,8 @@ function prepareStatements(db: Database) {
     appendEvent: prepare(
       `INSERT INTO events (project_id, ingest_sequence, event_id, source_id, source_event_id,
          source_sequence, occurred_at, received_at, type, schema_version, provenance,
-         content_hash, envelope_json, masking_version)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         content_hash, envelope_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ),
   };
 }
@@ -335,13 +333,7 @@ export class Storage implements StorageReads {
     sourceEventId: string,
   ): StoredEventRecord | undefined {
     const row = this.#stmt.bySourceKey.get(projectId, sourceId, sourceEventId) as
-      | {
-          event_id: string;
-          ingest_sequence: number;
-          content_hash: string;
-          envelope_json: string;
-          masking_version: 1 | null;
-        }
+      | { event_id: string; ingest_sequence: number; content_hash: string; envelope_json: string }
       | undefined;
     if (!row) return undefined;
     return {
@@ -349,7 +341,6 @@ export class Storage implements StorageReads {
       ingestSequence: row.ingest_sequence,
       contentHash: row.content_hash,
       envelope: JSON.parse(row.envelope_json) as StoredEnvelope,
-      ...(row.masking_version === null ? {} : { maskingVersion: row.masking_version }),
     };
   }
 
@@ -434,9 +425,9 @@ export class Storage implements StorageReads {
         live();
         this.#insertProject(project);
       },
-      appendEvent: (envelope, contentHash, maskingVersion) => {
+      appendEvent: (envelope, contentHash) => {
         live();
-        this.#appendEvent(envelope, contentHash, maskingVersion);
+        this.#appendEvent(envelope, contentHash);
       },
       writeProjection: (projection) => {
         live();
@@ -511,7 +502,7 @@ export class Storage implements StorageReads {
     );
   }
 
-  #appendEvent(envelope: StoredEnvelope, contentHash: string, maskingVersion?: 1): void {
+  #appendEvent(envelope: StoredEnvelope, contentHash: string): void {
     if (!SHA256_HEX.test(contentHash)) {
       throw new StorageError("content hash must be 64 lowercase hex characters");
     }
@@ -529,7 +520,6 @@ export class Storage implements StorageReads {
       envelope.provenance,
       contentHash,
       canonicalJson(envelope),
-      maskingVersion ?? null,
     );
   }
 
