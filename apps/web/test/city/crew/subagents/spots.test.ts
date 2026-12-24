@@ -130,6 +130,84 @@ describe("workSpot (the arc)", () => {
     expect(conflicts).toEqual([]);
   });
 
+  it("fits all 21 expanded helpers around a parent on the outer streets", () => {
+    const { bounds, graph } = buildCityLayout();
+    const street = graph.nodes.filter(({ kind }) => kind === "street" || kind === "junction");
+    const xs = street.map(({ x }) => x);
+    const zs = street.map(({ z }) => z);
+    const west = Math.min(...xs);
+    const east = Math.max(...xs);
+    const north = Math.min(...zs);
+    const south = Math.max(...zs);
+    const outer = street.filter(
+      ({ x, z }) => x === west || x === east || z === north || z === south,
+    );
+    const [from, to] = outer
+      .filter(({ z }) => z === south)
+      .sort((a, b) => a.x - b.x)
+      .slice(-2);
+    if (!from || !to) throw new Error("Missing the last two nodes on the south street");
+    expect(
+      graph.edges.some(
+        (edge) =>
+          (edge.from === from.id && edge.to === to.id) ||
+          (edge.from === to.id && edge.to === from.id),
+      ),
+    ).toBe(true);
+    const parents = [
+      ...outer,
+      ...[0.25, 0.5, 0.75].map((fraction) => ({
+        id: `${from.id} toward ${to.id} at ${fraction}`,
+        x: from.x + (to.x - from.x) * fraction,
+        z: from.z + (to.z - from.z) * fraction,
+      })),
+    ];
+    const body = new Mesh(crewGeometries().body);
+    body.scale.setScalar(subagentScale(1));
+    const bodyBounds = new Box3();
+    const minParentGap = doorRadius(reachOf(0));
+    const outside: string[] = [];
+    const nearParent: string[] = [];
+    const conflicts: string[] = [];
+    for (const parent of parents) {
+      const helpers = Array.from({ length: 21 }, (_, index) => helperAt(index, parent));
+      const pairs: string[] = [];
+      for (const [i, helper] of helpers.entries()) {
+        body.position.set(helper.x, 0, helper.z);
+        body.rotation.y = helper.angle;
+        bodyBounds.setFromObject(body, true);
+        const edge = Math.min(
+          bodyBounds.min.x - bounds.minX,
+          bounds.maxX - bodyBounds.max.x,
+          bodyBounds.min.z - bounds.minZ,
+          bounds.maxZ - bodyBounds.max.z,
+        );
+        if (edge < 0)
+          outside.push(`${parent.id} helper ${i}: ${(-edge).toFixed(3)} m beyond ground`);
+        const parentGap = gap(helper, parent);
+        if (parentGap < minParentGap)
+          nearParent.push(`${parent.id} helper ${i}: ${parentGap.toFixed(3)} m`);
+        for (let j = i + 1; j < helpers.length; j++) {
+          const distance = gap(helper, helpers[j]);
+          if (distance <= 0.5) pairs.push(`${i}/${j} ${distance.toFixed(3)} m`);
+        }
+      }
+      if (pairs.length > 0) {
+        conflicts.push(
+          `${parent.id}: ${pairs.length} close pairs, first ${pairs.slice(0, 5).join(", ")}`,
+        );
+      }
+    }
+    expect.soft(outside, "rotated helper bodies fit on the ground").toEqual([]);
+    expect.soft(nearParent, `helpers clear the parent by at least ${minParentGap} m`).toEqual([]);
+    expect
+      .soft(
+        conflicts,
+        `helper pairs stay more than 0.5 m apart at ${parents.length} street positions`,
+      )
+      .toEqual([]);
+  });
+
   it("keeps the first three helpers clear of the other occupied Workshop slots", () => {
     const slots = buildCityLayout().slots.filter(({ areaId }) => areaId === "workshop");
     expect(slots.length).toBeGreaterThan(1);
