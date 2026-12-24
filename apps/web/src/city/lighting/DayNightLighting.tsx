@@ -12,11 +12,8 @@ import { useLighting } from "./react.ts";
 import { lightRig } from "./skyColors.ts";
 
 /**
- * The clock drives the sky and key light. A cool rim gives the landmarks' edges definition
- * and recedes at night. The theme's
- * window and lamp emissives follow `themeController.setMode`, which the controller sets, so they
- * switch from the theme's night palette. No post-processing. Mount it after `ThemedCity` so the
- * sky it sets in an effect wins over the theme's own background effect.
+ * The clock drives the sky, hemisphere and sun. Window and lamp glow use the active theme
+ * palette and the same emissive level. Mount after `ThemedCity` so the clock's sky takes precedence.
  */
 export function DayNightLighting({
   controller = lightingController,
@@ -66,12 +63,6 @@ export function DayNightLighting({
         color={rig.sunColor}
         intensity={rig.sunIntensity}
         position={rig.sunPosition}
-      />
-      <directionalLight
-        name="lighting-rim"
-        color={rig.rimColor}
-        intensity={rig.rimIntensity}
-        position={[9, 6, -15]}
       />
     </>
   );

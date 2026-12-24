@@ -9,8 +9,6 @@ export interface LightRig {
   hemisphereSky: string;
   hemisphereGround: string;
   sunColor: string;
-  rimColor: string;
-  rimIntensity: number;
   sunPosition: [number, number, number];
   ambientIntensity: number;
   sunIntensity: number;
@@ -56,8 +54,6 @@ export function lightRig(state: LightingState, day: ThemeTokens, night: ThemeTok
     hemisphereSky: mixHex("#ffffff", nightSky, n),
     hemisphereGround: mixHex(DAY_GROUND, nightGround, n),
     sunColor,
-    rimColor: mixHex("#bccdf4", "#719bd1", n),
-    rimIntensity: 0.48 - 0.12 * n,
     sunPosition: sunPosition(state.sunAngleDeg),
     ambientIntensity: state.ambientIntensity,
     sunIntensity: state.sunIntensity,

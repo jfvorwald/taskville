@@ -87,7 +87,7 @@ export function buildingParts(area: WorkAreaLayout): BuildingPart[] {
       DOOR.h,
       DOOR.d,
     ),
-    part("trim", "glass", doorX, 0.74, halfZ + 0.032, 0.07, 1.18, 0.012, "box", 1.15),
+    part("trim", "glass", doorX, 0.74, halfZ + 0.032, 0.07, 1.18, 0.012, "box", 1.35),
     part("trim", "glass", doorX, 1.535, halfZ + 0.033, 0.88, 0.036, 0.013, "box", 0.88),
     part("trim", "accent", doorX, 1.61, halfZ - 0.09, 1.18, 0.13, 0.26),
     ...features(area.id, w, h, d, top, part),
@@ -119,12 +119,23 @@ function features(
     case "dispatch":
       return [
         part("trim", "dark", -w / 2 + 0.38, h / 2, d / 2 - 0.05, 0.33, h - 0.58, 0.08),
-        part("trim", "glass", -w / 2 + 0.38, h / 2, d / 2 + 0.012, 0.075, h - 0.8, 0.02),
+        part(
+          "trim",
+          "glass",
+          -w / 2 + 0.38,
+          h / 2,
+          d / 2 + 0.012,
+          0.075,
+          h - 0.8,
+          0.02,
+          "box",
+          0.83,
+        ),
         part("feature", "dark", 0, top + 0.14, 0, 2.65, 0.28, 2.6),
         part("feature", "glass", 0, top + 0.32, 0, 1.86, 0.12, 1.86, "box", 0.52),
         part("feature", "roof", 0, top + 0.47, 0, 1.39, 0.25, 1.39),
         part("feature", "accent", 0, top + 1.25, 0, 0.09, 1.45, 0.09, "drum"),
-        part("feature", "glass", 0, top + 2, 0, 0.25, 0.23, 0.24, "drum"),
+        part("feature", "glass", 0, top + 2, 0, 0.25, 0.23, 0.24, "drum", 1.3),
       ];
     case "workshop":
       return [
@@ -133,7 +144,7 @@ function features(
           return part("feature", "roof", x, top + 0.42, 0, w / 3 - 0.09, 0.7, d - 0.48, "sawtooth");
         }),
         part("feature", "dark", -2.3, top + 1.22, -1.4, 0.65, 2.44, 0.66),
-        part("feature", "glass", -2.3, top + 2.35, -1.4, 0.7, 0.07, 0.7),
+        part("feature", "glass", -2.3, top + 2.35, -1.4, 0.7, 0.07, 0.7, "box", 0.72),
         part("feature", "roof", -2.3, top + 2.47, -1.4, 0.83, 0.2, 0.83),
         ...[-1, 0, 1].flatMap((bay) =>
           [-1.5, -0.75, 0, 0.75, 1.5].map((z) =>
@@ -151,8 +162,9 @@ function features(
         ),
         ...[-1.8, -0.3].flatMap((x) => [
           part("trim", "dark", x, 0.97, d / 2 - 0.045, 1.26, 1.83, 0.14),
+          part("trim", "glass", x, 1.75, d / 2 + 0.028, 1.08, 0.038, 0.024, "box", 0.57),
           ...[0.4, 0.7, 1, 1.3, 1.6].map((y) =>
-            part("trim", "roof", x, y, d / 2 + 0.027, 1.11, 0.05, 0.015),
+            part("trim", y === 1.3 ? "glass" : "roof", x, y, d / 2 + 0.027, 1.11, 0.05, 0.015),
           ),
         ]),
       ];
@@ -191,11 +203,13 @@ function securityGate(w: number, h: number, d: number, part: Part): BuildingPart
     part("body", "dark", 0, 0.105, 0, w, 0.21, d),
     // One roof spans the passage; taller caps pick out the two side towers.
     part("roof", "roof", 0, h - 0.74, 0, w - 0.16, 0.28, d - 0.55),
+    part("trim", "glass", 0, h - 0.82, d / 2 - 0.26, 1.48, 0.04, 0.047, "box", 0.64),
     part("door", "door", 0, 0.72, d / 2 - 0.02, DOOR.w, 0.19, 0.06),
     part("trim", "glass", 0, 1.38, d / 2 + 0.02, 0.32, 0.13, 0.045, "box", 0.8),
     ...[-1.55, 1.55].flatMap((x) => [
       part("trim", "wall", x, h / 2, 0, 1.57, h, d - 0.18),
       part("feature", "roof", x, h + 0.12, 0, 1.95, 0.24, d),
+      part("trim", "dark", x, h * 0.44, d / 2 - 0.095, 0.61, h * 0.53, 0.065),
       part("trim", "glass", x, h - 0.25, d / 2 - 0.071, 1.33, 0.1, 0.065, "box", 0.48),
     ]),
     ...[-0.45, 0, 0.45].map((x) => part("trim", "dark", x, 0.96, -0.08, 0.12, 1.51, 0.12)),
@@ -217,6 +231,7 @@ const WINDOW_MARGIN = 0.76;
 const ROW_START = 1.58;
 const ROW_STEP = 1.19;
 const ROW_TOP_CLEARANCE = 0.39;
+const PANE_COLORS = ["#fff2d6", "#9cc8df", "#e2eff6", "#25354a", "#34425b"];
 
 function wallSites(
   areaId: AreaId,
@@ -233,8 +248,7 @@ function wallSites(
       const row = Math.round((y - ROW_START) / ROW_STEP);
       if (skip(along) || (c + row * 2) % 4 === 3) continue;
       const site = place(along, y);
-      const shades = ["#ffffff", "#9cc8df", "#c3d3df", "#fff2d6"];
-      const color = shades[(c * 3 + row * 5 + Number(site.yaw !== 0)) % shades.length];
+      const color = PANE_COLORS[(c * 3 + row * 2 + Number(site.yaw !== 0)) % PANE_COLORS.length];
       sites.push({ ...site, areaId, color });
     }
   }

@@ -22,7 +22,7 @@ import { type BuildingPart, buildingParts, type PartShape, windowSites } from ".
 
 const DOME_SEGMENTS = 48;
 
-function solid(shape: PartShape): BufferGeometry {
+function solid(shape: PartShape, door: boolean): BufferGeometry {
   switch (shape) {
     case "sawtooth": {
       const section = new Shape();
@@ -56,27 +56,30 @@ function solid(shape: PartShape): BufferGeometry {
         .rotateZ(-0.23);
     }
     case "box":
-      return new BoxGeometry(1, 1, 1);
+      return door ? new BoxGeometry(1, 1, 1, 6, 3, 1) : new BoxGeometry(1, 1, 1);
   }
 }
 
 /** Bake procedural solids and palette colors into one draw call per landmark. */
 function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): BufferGeometry {
   const size = new Vector3();
-  const geometries = parts.map(({ position, size: dimensions, shape, tone, glow }) => {
-    const primitive = solid(shape);
+  const { roof, accent, glass, door } = materials.lambert;
+  const glazing = roof.color.clone().lerp(glass.color, 0.34);
+  const doorGlass = door.color.clone().lerp(glass.color, 0.2);
+  const fascia = roof.color.clone().lerp(accent.color, 0.45);
+  const geometries = parts.map(({ position, size: dimensions, shape, tone, glow, role }) => {
+    const edged =
+      role === "roof" ||
+      (role === "trim" && tone === "accent") ||
+      (role === "feature" && tone === "roof" && shape === "box");
+    const primitive = solid(shape, role === "door");
     const geometry = primitive.index ? primitive.toNonIndexed() : primitive;
     if (geometry !== primitive) primitive.dispose();
     geometry.center();
     geometry.boundingBox?.getSize(size);
     geometry.scale(dimensions.x / size.x, dimensions.y / size.y, dimensions.z / size.z);
-    geometry.computeBoundingBox();
 
     const base = materials.lambert[tone].color;
-    const glass = materials.lambert.glass.color;
-    const roof = materials.lambert.roof.color;
-    const dark = materials.lambert.dark.color;
-    const glazing = roof.clone().lerp(glass, 0.26);
     const positions = geometry.getAttribute("position");
     const normals = geometry.getAttribute("normal");
     const uv = geometry.getAttribute("uv");
@@ -84,26 +87,39 @@ function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): B
     const emission = new Float32Array(positions.count);
     for (let i = 0; i < positions.count; i++) {
       const face = i - (i % 3);
-      const skylight = shape === "sawtooth" && normals.getX(i) > 0.99;
       let color = base;
       let shade = 1;
       let strength = glow;
-      if (skylight) {
-        color = glass;
-        strength = 0.43;
+      if (role === "door" && normals.getZ(i) > 0.99) {
+        // The seam lights both panes and the sill. Jambs and the head sit in the canopy's shade.
+        const across = (2 * Math.abs(positions.getX(i))) / dimensions.x;
+        const up = positions.getY(i) / dimensions.y + 0.5;
+        color = doorGlass;
+        shade = 1 - 0.22 * across;
+        strength = (0.66 - 0.46 * across) * (1 - 0.38 * up);
+      } else if (shape === "sawtooth" && normals.getX(i) > 0.99) {
+        color = glass.color;
+        strength = 0.86;
       } else if (shape === "dome") {
         // One narrow strip per meridian group makes the ribs part of the shell.
         const u = (uv.getX(face) + uv.getX(face + 1) + uv.getX(face + 2)) / 3;
         const segment = Math.floor(u * DOME_SEGMENTS);
         const stride = DOME_SEGMENTS / 6;
-        color = segment % stride === 0 ? dark : glazing;
+        color = segment % stride === 0 ? fascia : glazing;
         shade = 0.82 + 0.06 * (segment % 3);
       } else if (shape === "dish") {
         // The fifth ring of the lathe profile is the thin outer lip.
         const v = (uv.getY(face) + uv.getY(face + 1) + uv.getY(face + 2)) / 3;
         const rim = v > 0.5 && v < 0.625;
-        color = rim ? glass : roof;
+        color = rim ? glass.color : roof.color;
         strength = rim ? 0.48 : 0;
+      } else if (edged && normals.getY(i) < 0.5) {
+        color = fascia;
+        shade = normals.getY(i) < -0.5 ? 0.58 : 1.22;
+      } else if (role === "body" && tone === "wall" && normals.getY(i) < 0.5) {
+        // A little baked contact shade above the plinth and below the roof overhang.
+        const top = positions.getY(i) > 0;
+        shade = top ? 0.83 : 0.72;
       }
       colors.push(color.r * shade, color.g * shade, color.b * shade);
       emission[i] = strength;
@@ -182,7 +198,14 @@ export function Buildings({ layout, materials }: { layout: CityLayout; materials
   );
   useEffect(() => () => material.dispose(), [material]);
   useEffect(() => () => windowGeometry.dispose(), [windowGeometry]);
-  const windows = useMemo(() => windowSites(layout), [layout]);
+  const windows = useMemo(
+    () =>
+      windowSites(layout).map(({ color, ...site }) => ({
+        ...site,
+        color: new Color(color).multiplyScalar(2.1),
+      })),
+    [layout],
+  );
   return (
     <group name="buildings" matrixAutoUpdate={false}>
       {buildings.map((building) => (
