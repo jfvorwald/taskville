@@ -5,10 +5,9 @@ import { subagentScale } from "./generation.ts";
 // bot. Distances are for a full-size parent and shrink with `reach`, so the bots of a small
 // parent stand close to it instead of among its neighbors.
 
-// Keep the first work spot to the side in the city's isometric view, while
-// keeping the two rows symmetric and the door on the same return path.
-const ARC_STEP = 0.4;
-const ARC_SLOTS = 7;
+// Fill opposite sides first so the first siblings have room in the isometric view.
+// The same seven positions repeat on each row.
+const ARC_ANGLES = [-1.2, 0.8, -0.4, 0, 0.4, -0.8, 1.2];
 const FIRST_RADIUS = 1.5;
 const ROW_STEP = 0.55;
 
@@ -33,8 +32,8 @@ export interface Spot {
 /** The work spot of the `index`th bot of a family (0 first). */
 export function workSpot(index: number, reach: number): Spot {
   return {
-    angle: ((index % ARC_SLOTS) - Math.floor(ARC_SLOTS / 2)) * ARC_STEP,
-    radius: (FIRST_RADIUS + ROW_STEP * Math.floor(index / ARC_SLOTS)) * reach,
+    angle: ARC_ANGLES[index % ARC_ANGLES.length] ?? 0,
+    radius: (FIRST_RADIUS + ROW_STEP * Math.floor(index / ARC_ANGLES.length)) * reach,
   };
 }
 

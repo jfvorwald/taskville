@@ -20,6 +20,9 @@ const CELL = 10;
 const STREET_WIDTH = 2;
 const STREET_LINES = [-1.5, -0.5, 0.5, 1.5].map((n) => n * CELL);
 const STREET_STEP = CELL / 2;
+const WORKSHOP_STREET = -STREET_STEP;
+const WORKSHOP_PASS_X = [-STREET_STEP, 0, STREET_STEP, CELL];
+const WORKSHOP_PASS_Z = WORKSHOP_STREET - 1.1;
 const HALF_GROUND = 17;
 const PLAZA_HALF = 3.85;
 const BAR_SPOT_SPACING = 1.2;
@@ -147,7 +150,13 @@ function buildStreets(): StreetLine[] {
   const lines: StreetLine[] = [];
   for (const at of STREET_LINES) {
     lines.push({ axis: "x", at, from: -max, to: max, width: STREET_WIDTH });
-    lines.push({ axis: "z", at, from: -max, to: max, width: STREET_WIDTH });
+    lines.push({
+      axis: "z",
+      at,
+      from: -max,
+      to: max,
+      width: at === WORKSHOP_STREET ? 2.8 : STREET_WIDTH,
+    });
   }
   return lines;
 }
@@ -185,9 +194,21 @@ export function buildCityLayout(): CityLayout {
       if (!nodeIndex.has(streetId(x, z))) continue;
       if (onLine(x) && nodeIndex.has(streetId(x, z + STREET_STEP)))
         addEdge(streetId(x, z), streetId(x, z + STREET_STEP));
-      if (onLine(z) && nodeIndex.has(streetId(x + STREET_STEP, z)))
+      const workshopFront = z === WORKSHOP_STREET && x >= -STREET_STEP && x < CELL;
+      if (!workshopFront && onLine(z) && nodeIndex.has(streetId(x + STREET_STEP, z)))
         addEdge(streetId(x, z), streetId(x + STREET_STEP, z));
     }
+  }
+
+  // Cross the Workshop frontage on the north side of the pavement. The original
+  // junctions still serve the door bays and streets that enter from the sides.
+  let lastPass: string | undefined;
+  for (const x of WORKSHOP_PASS_X) {
+    const id = streetId(x, WORKSHOP_PASS_Z);
+    addNode({ id, x, z: WORKSHOP_PASS_Z, kind: "street" });
+    if (lastPass !== undefined) addEdge(lastPass, id);
+    addEdge(streetId(x, WORKSHOP_STREET), id);
+    lastPass = id;
   }
 
   // Plaza: a center node and four doors, each joined to the street midpoint beside it.

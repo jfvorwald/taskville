@@ -1,30 +1,86 @@
-import { useEffect, useMemo } from "react";
-import { AdditiveBlending, CanvasTexture, MeshBasicMaterial, PlaneGeometry } from "three";
+import { useThree } from "@react-three/fiber";
+import { useEffect, useLayoutEffect, useMemo } from "react";
+import {
+  AdditiveBlending,
+  CanvasTexture,
+  MeshBasicMaterial,
+  PlaneGeometry,
+  type Scene,
+} from "three";
 import type { CityLayout } from "../layout/index.ts";
+import { PLAZA_HEIGHT } from "./Ground.tsx";
 import { Instances, type InstanceTransform } from "./Instances.tsx";
 import type { CityMaterials } from "./materials.ts";
 import { buildingParts, doorThreshold } from "./parts.ts";
 import { CROWN_SIZE, POLE_HEIGHT, TRUNK_HEIGHT } from "./Scenery.tsx";
 
+type LightPosition = readonly [x: number, y: number, z: number];
+const FALLBACK_KEY: LightPosition = [-0.44, 1, 0.34];
+const SHADOW_Y = PLAZA_HEIGHT + 0.002;
+const sceneKeys = new WeakMap<
+  Scene,
+  { position: LightPosition; listeners: Set<(position: LightPosition) => void> }
+>();
+
+function keyFor(scene: Scene) {
+  let key = sceneKeys.get(scene);
+  if (!key) {
+    key = { position: FALLBACK_KEY, listeners: new Set() };
+    sceneKeys.set(scene, key);
+  }
+  return key;
+}
+
+/** Project onto the paving when this scene's key changes, including on a history seek. */
+export function setGroundLightKey(scene: Scene, position = FALLBACK_KEY): void {
+  const key = keyFor(scene);
+  key.position = position;
+  for (const listener of key.listeners) listener(position);
+}
+
+function textureCanvas(size: number): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  return canvas;
+}
+
 function canvasTexture(
   size: number,
   paint: (ctx: CanvasRenderingContext2D) => void,
 ): CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = size;
+  const canvas = textureCanvas(size);
   const ctx = canvas.getContext("2d");
   if (ctx) paint(ctx);
   return new CanvasTexture(canvas);
 }
 
-/** Bake the fixed diagonal of the key light into a single silhouette map clipped to the slab. */
-function groundShadows(layout: CityLayout): CanvasTexture {
+/** The silhouettes share one slab-sized texture, redrawn only when the projection changes. */
+function groundShadows(layout: CityLayout) {
   const size = 512;
   const { minX, minZ, maxX, maxZ } = layout.bounds;
-  return canvasTexture(size, (ctx) => {
+  const parts = layout.areas.flatMap((area) =>
+    buildingParts(area).filter(({ role, tone }) => role !== "trim" || tone === "wall"),
+  );
+  const canvas = textureCanvas(size);
+  const texture = new CanvasTexture(canvas);
+  const ctx = canvas.getContext("2d");
+  let lastX = Number.NaN;
+  let lastZ = Number.NaN;
+
+  function project([x, y, z]: LightPosition) {
+    // One step moves the tip of Dispatch's shadow by about one texel.
+    const alongX = Math.round((-128 * x) / y) / 128;
+    const alongZ = Math.round((-128 * z) / y) / 128;
+    if (!ctx || (alongX === lastX && alongZ === lastZ)) return;
+    lastX = alongX;
+    lastZ = alongZ;
+    ctx.resetTransform();
+    ctx.clearRect(0, 0, size, size);
     ctx.scale(size / (maxX - minX), size / (maxZ - minZ));
     ctx.translate(-minX, -minZ);
+    const directionX = Math.sign(alongX) || 1;
+    const directionZ = Math.sign(alongZ) || -1;
     const silhouette = (
       x: number,
       z: number,
@@ -33,36 +89,35 @@ function groundShadows(layout: CityLayout): CanvasTexture {
       bottom: number,
       top: number,
     ) => {
-      const left = x - w / 2 + 0.44 * bottom;
-      const right = left + w;
-      const north = z - d / 2 - 0.34 * bottom;
-      const south = north + d;
-      const eastward = 0.44 * (top - bottom);
-      const northward = -0.34 * (top - bottom);
-      ctx.moveTo(left, north);
-      ctx.lineTo(left + eastward, north + northward);
-      ctx.lineTo(right + eastward, north + northward);
-      ctx.lineTo(right + eastward, south + northward);
-      ctx.lineTo(right, south);
-      ctx.lineTo(left, south);
+      const from = Math.max(0, bottom - SHADOW_Y);
+      const rise = top - SHADOW_Y - from;
+      const nearX = x - (directionX * w) / 2 + alongX * from;
+      const farX = nearX + directionX * w;
+      const farZ = z + (directionZ * d) / 2 + alongZ * from;
+      const nearZ = farZ - directionZ * d;
+      const dx = alongX * rise;
+      const dz = alongZ * rise;
+      ctx.moveTo(nearX, farZ);
+      ctx.lineTo(nearX + dx, farZ + dz);
+      ctx.lineTo(farX + dx, farZ + dz);
+      ctx.lineTo(farX + dx, nearZ + dz);
+      ctx.lineTo(farX, nearZ);
+      ctx.lineTo(nearX, nearZ);
       ctx.closePath();
     };
 
-    ctx.filter = "blur(2px)";
-    ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
+    ctx.filter = "blur(1.5px)";
+    ctx.fillStyle = "rgba(255, 255, 255, 0.60)";
     ctx.beginPath();
-    for (const area of layout.areas) {
-      for (const { position, size, role, tone } of buildingParts(area)) {
-        if (role === "trim" && tone !== "wall") continue;
-        silhouette(
-          position.x,
-          position.z,
-          size.x,
-          size.z,
-          position.y - size.y / 2,
-          position.y + size.y / 2,
-        );
-      }
+    for (const { position, size } of parts) {
+      silhouette(
+        position.x,
+        position.z,
+        size.x,
+        size.z,
+        position.y - size.y / 2,
+        position.y + size.y / 2,
+      );
     }
     for (const tree of layout.props.trees) {
       const trunk = TRUNK_HEIGHT * tree.scale;
@@ -73,7 +128,6 @@ function groundShadows(layout: CityLayout): CanvasTexture {
     for (const lamp of layout.props.lamps) {
       silhouette(lamp.x, lamp.z, 0.12, 0.12, 0, POLE_HEIGHT);
     }
-    silhouette(layout.plaza.cx, layout.plaza.cz, 1.68, 1.68, 0.08, 0.99);
     ctx.fill();
 
     ctx.filter = "blur(3px)";
@@ -84,7 +138,10 @@ function groundShadows(layout: CityLayout): CanvasTexture {
       ctx.rect(cx - halfX - 0.19, cz - halfZ - 0.19, halfX * 2 + 0.38, halfZ * 2 + 0.38);
     }
     ctx.fill();
-  });
+    texture.needsUpdate = true;
+  }
+
+  return { texture, project };
 }
 
 /** Projected contact shadows and two batches of local light on the ground. */
@@ -95,7 +152,16 @@ export function GroundLight({
   layout: CityLayout;
   materials: CityMaterials;
 }) {
-  const shadowMap = useMemo(() => groundShadows(layout), [layout]);
+  const scene = useThree((state) => state.scene);
+  const shadows = useMemo(() => groundShadows(layout), [layout]);
+  useLayoutEffect(() => {
+    const key = keyFor(scene);
+    shadows.project(key.position);
+    key.listeners.add(shadows.project);
+    return () => {
+      key.listeners.delete(shadows.project);
+    };
+  }, [scene, shadows]);
   const resources = useMemo(() => {
     const spillMap = canvasTexture(64, (ctx) => {
       const gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
@@ -112,14 +178,14 @@ export function GroundLight({
       const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, 29);
       gradient.addColorStop(0, "rgba(255,255,255,0.93)");
       gradient.addColorStop(0.22, "rgba(255,255,255,0.61)");
-      gradient.addColorStop(0.56, "rgba(255,255,255,0.2)");
+      gradient.addColorStop(0.56, "rgba(255,255,255,0.27)");
       gradient.addColorStop(1, "rgba(255,255,255,0)");
       ctx.fillStyle = gradient;
       ctx.fillRect(-32, -16, 64, 64);
     });
     const plane = new PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
     const contact = new MeshBasicMaterial({
-      map: shadowMap,
+      map: shadows.texture,
       color: "#06101d",
       transparent: true,
       opacity: 0.73,
@@ -136,10 +202,10 @@ export function GroundLight({
     thresholds.map = thresholdMap;
     thresholds.opacity = 0.74;
     return { spillMap, thresholdMap, plane, contact, spill, thresholds };
-  }, [shadowMap]);
+  }, [shadows]);
   useEffect(
     () => () => {
-      shadowMap.dispose();
+      shadows.texture.dispose();
       resources.spillMap.dispose();
       resources.thresholdMap.dispose();
       resources.plane.dispose();
@@ -147,7 +213,7 @@ export function GroundLight({
       resources.spill.dispose();
       resources.thresholds.dispose();
     },
-    [resources, shadowMap],
+    [resources, shadows],
   );
 
   const items = useMemo(() => {
@@ -155,7 +221,7 @@ export function GroundLight({
     const contacts: InstanceTransform[] = [
       {
         x: (minX + maxX) / 2,
-        y: 0.082,
+        y: SHADOW_Y,
         z: (minZ + maxZ) / 2,
         scale: { x: maxX - minX, y: 1, z: maxZ - minZ },
       },
@@ -165,8 +231,8 @@ export function GroundLight({
       return {
         x: door.x,
         y: 0.086,
-        z: door.z + 0.62,
-        scale: { x: 2.18, y: 1, z: 2.36 },
+        z: door.z + 0.8,
+        scale: { x: 2.65, y: 1, z: 3.12 },
       };
     });
     const spills: InstanceTransform[] = [];

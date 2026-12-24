@@ -10,6 +10,13 @@ import {
   fitZoom,
 } from "../layout/index.ts";
 
+const fittedZooms = new WeakMap<OrthographicCameraImpl, number>();
+
+/** The current fit calculated by CityCamera for this camera's viewport and layout. */
+export function cityCameraFit(camera: OrthographicCameraImpl): number | undefined {
+  return fittedZooms.get(camera);
+}
+
 /**
  * The fixed isometric camera: orthographic, looking at the city center from the south-east,
  * zoomed to fit the whole ground slab in the canvas. It becomes the scene's default camera.
@@ -19,6 +26,9 @@ export function CityCamera({ layout = CITY_LAYOUT }: { layout?: CityLayout }) {
   const ref = useRef<OrthographicCameraImpl>(null);
   const zoom = fitZoom({ width: size.width, height: size.height }, CITY_CAMERA, layout);
   const position = cameraPosition(CITY_CAMERA);
+  useLayoutEffect(() => {
+    if (ref.current) fittedZooms.set(ref.current, zoom);
+  }, [zoom]);
   useLayoutEffect(() => {
     const cam = ref.current;
     if (!cam) return;

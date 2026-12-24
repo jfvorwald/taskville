@@ -6,7 +6,7 @@ import type { CityMaterials } from "./materials.ts";
 
 const SLAB_THICKNESS = 0.26;
 const STREET_HEIGHT = 0.014;
-const PLAZA_HEIGHT = 0.08;
+export const PLAZA_HEIGHT = 0.08;
 
 /** The ground slab, the streets and the plaza as flat boxes, one instanced mesh per material. */
 export function Ground({ layout, materials }: { layout: CityLayout; materials: CityMaterials }) {
@@ -55,12 +55,28 @@ export function Ground({ layout, materials }: { layout: CityLayout; materials: C
         z: slab[0].z,
         scale: { x: width - 0.06, y: 0.74, z: depth - 0.06 },
       },
-      { x: plaza.cx, y: 0.49, z: plaza.cz, scale: { x: 1.68, y: 0.82, z: 1.68 } },
     ];
     const marks: InstanceTransform[] = [
-      { x: plaza.cx, y: 0.94, z: plaza.cz, scale: { x: 1.3, y: 0.1, z: 1.3 } },
+      { x: plaza.cx, y: PLAZA_HEIGHT + 0.003, z: plaza.cz, scale: { x: 1.04, y: 0.006, z: 1.04 } },
     ];
     const paint: InstanceTransform[] = [];
+    // Inlaid outline around the luminous square at the four-way safe stop.
+    for (const side of [-0.82, 0.82]) {
+      paint.push(
+        {
+          x: plaza.cx + side,
+          y: PLAZA_HEIGHT + 0.003,
+          z: plaza.cz,
+          scale: { x: 0.055, y: 0.006, z: 1.64 },
+        },
+        {
+          x: plaza.cx,
+          y: PLAZA_HEIGHT + 0.003,
+          z: plaza.cz + side,
+          scale: { x: 1.64, y: 0.006, z: 0.055 },
+        },
+      );
+    }
     // A single batch of curb strips, broken lane lines and four pairs of zebra crossings.
     for (const x of [bounds.minX + 0.12, bounds.maxX - 0.12]) {
       paint.push({ x, y: 0.01, z: slab[0].z, scale: { x: 0.045, y: 0.012, z: depth - 0.24 } });

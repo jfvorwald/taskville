@@ -1,9 +1,10 @@
 import { useThree } from "@react-three/fiber";
-import { useEffect, useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo } from "react";
 import { Color } from "three";
 import { resolveTokens, tintHex } from "../../themes/core/contract.ts";
 import { themeController } from "../../themes/core/index.ts";
 import { useTheme } from "../../themes/core/react.ts";
+import { setGroundLightKey } from "../buildings/GroundLight.tsx";
 import { setSharedEmissiveLevel } from "../buildings/materials.ts";
 import type { LightingController } from "./controller.ts";
 import { emissiveLevel } from "./emissive.ts";
@@ -37,6 +38,11 @@ export function DayNightLighting({
     if (history) r.sky = tintHex(r.sky, theme.history.tint, theme.history.desaturate);
     return r;
   }, [state, themeId, history]);
+
+  useLayoutEffect(() => {
+    setGroundLightKey(scene, rig.sunPosition);
+  }, [scene, rig.sunPosition]);
+  useLayoutEffect(() => () => setGroundLightKey(scene), [scene]);
 
   // The window and lamp glow follow nightness through one shared level, with no per-frame work.
   useEffect(() => {
