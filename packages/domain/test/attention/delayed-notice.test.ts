@@ -1,4 +1,5 @@
 import { mapClaudeCodeHook } from "@taskville/adapters/claude-code";
+import { sessionAgentId as codexSessionAgentId, mapCodexHook } from "@taskville/adapters/codex";
 import {
   inputEventSchemas,
   producerPolicyViolation,
@@ -101,6 +102,91 @@ function terminalAllow(emit: Emit, requestId = HOLD) {
 }
 
 describe("a delayed Claude permission notice", () => {
+  it.each([
+    { order: "telemetry first, blank preview", bridgeFirst: false },
+    { order: "bridge first, blank preview", bridgeFirst: true },
+    {
+      order: "telemetry first, conflicting preview",
+      bridgeFirst: false,
+      command: "echo unrelated",
+    },
+    { order: "bridge first, conflicting preview", bridgeFirst: true, command: "echo unrelated" },
+  ])(
+    "keeps the unheld Codex question's bridge ID and preview ($order)",
+    ({ bridgeFirst, command }) => {
+      const emit = eventStream();
+      const subject = { agentId: codexSessionAgentId(SESSION), sessionId: SESSION };
+      const toolName = "AskUserQuestion";
+      const requestId = "bridge:request:codex-question";
+      const turnId = "turn-one";
+      const questionInput = {
+        questions: [
+          {
+            id: "profile",
+            header: "Profile",
+            question: "Use the profile with password=[REDACTED:sensitive-value]?",
+            options: [
+              { label: "Use profile", description: "Continue with this profile" },
+              { label: "Skip", description: "Continue without this profile" },
+            ],
+          },
+        ],
+      };
+      const inputPreview = JSON.stringify(questionInput);
+      const bridgeQuestion = (ms: number) =>
+        bridge(emit, {
+          id: requestId,
+          sourceId: UNHELD,
+          toolName,
+          prompt: turnId,
+          subject,
+          ms,
+          inputPreview,
+        });
+      const earlyBridge = bridgeFirst ? bridgeQuestion(0) : undefined;
+      const [mapped] = mapCodexHook(
+        {
+          hook_event_name: "PermissionRequest",
+          session_id: SESSION,
+          turn_id: turnId,
+          tool_name: "collaborationAskUserQuestion",
+          tool_input: { ...questionInput, ...(command === undefined ? {} : { command }) },
+        },
+        {
+          projectId: PROJECT,
+          sourceEventId: "codex-question",
+          receivedAt: at(bridgeFirst ? 1000 : 0),
+          late: false,
+        },
+      ).events;
+      if (mapped?.type !== "request.opened") throw new Error("Expected a mapped Codex question");
+      expect(mapped.payload.toolName).toBe(toolName);
+      expect(mapped.payload.inputPreview).toBe(command);
+      const { reason: text, ...payload } = mapped.payload;
+      const storedPayload = { ...payload, ...(text === undefined ? {} : { reason: reason(text) }) };
+      const telemetry = storedEnvelopeSchemas["request.opened"].parse({
+        ...emit("request.opened", storedPayload, subject),
+        ...mapped,
+        payload: storedPayload,
+      });
+      const unheld = earlyBridge ?? bridgeQuestion(1000);
+      const state = run(bridgeFirst ? [unheld, telemetry] : [telemetry, unheld]);
+
+      expect(Object.values(state.requests)).toMatchObject([
+        {
+          id: requestId,
+          ...subject,
+          toolName,
+          inputPreview,
+          answerable: false,
+          state: "open",
+          openedAt: at(0),
+          mergedRequestIds: [telemetry.payload.requestId],
+        },
+      ]);
+    },
+  );
+
   it.each([
     { id: "__proto__", promote: false },
     { id: "__proto__", promote: true },
