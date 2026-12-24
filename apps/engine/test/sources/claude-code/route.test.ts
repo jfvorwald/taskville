@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import { MAX_SOURCE_EVENT_ID, mapClaudeCodeHook } from "@taskville/adapters/claude-code";
+import { mapCodexHook } from "@taskville/adapters/codex";
 import { maskMarker } from "@taskville/adapters/redact";
-import { storedEnvelopeSchemas } from "@taskville/protocol";
+import { type InputEventWire, storedEnvelopeSchemas } from "@taskville/protocol";
 import pino from "pino";
 import { describe, expect, it, vi } from "vitest";
 import { openEvidenceStore } from "../../../src/evidence/index.ts";
@@ -13,6 +14,11 @@ import {
   MAX_HOOK_BODY_BYTES,
   registerClaudeCodeRoutes,
 } from "../../../src/sources/claude-code/index.ts";
+import {
+  CODEX_HOOKS_PATH,
+  CODEX_SOURCE_ID,
+  registerCodexRoutes,
+} from "../../../src/sources/codex/index.ts";
 import { clientContentHash } from "../../../src/storage/index.ts";
 import {
   BRIDGE_TOKEN,
@@ -26,6 +32,7 @@ import {
 } from "../../http/helpers.ts";
 import { fakeGithubToken } from "../../ingest/helpers.ts";
 import { useTempDir } from "../../storage/helpers.ts";
+import { makeCodexSource } from "../codex/helpers.ts";
 import { fixedNow, hookId, makeSource, T0, useProjects } from "./helpers.ts";
 
 const db = useProjects([{ id: "repo", roots: ["/work/repo"] }]);
@@ -614,12 +621,49 @@ describe("Bash replay after a redaction upgrade", () => {
   const marker = maskMarker("sensitive-value");
   const commandWithMarker = `sshpass -e "mysql" -p${marker} -p${secret}`;
 
+  function storeLegacyBash(mapped: InputEventWire | undefined, oldSummary: string) {
+    if (mapped?.type !== "tool_call.started") throw new Error("Expected a Bash tool call event");
+    // The summaries below are the stored output from a272589d.
+    const legacy = storedEnvelopeSchemas["tool_call.started"].parse({
+      ...mapped,
+      payload: { ...mapped.payload, summary: oldSummary },
+      evidenceIds: mapped.evidenceIds ?? [],
+      eventId: hookId(`bash-original-${mapped.sourceId}`),
+      receivedAt: T0,
+      ingestSequence: 2,
+    });
+    const contentHash = clientContentHash(legacy);
+    db().transaction((tx) => tx.appendEvent(legacy, contentHash));
+    return { legacy, contentHash };
+  }
+
   it.each([
     ["quoted executable", `sshpass -e "mysql" -p${secret}`, `sshpass -e "mysql" -p${secret}`],
     [
       "bare nested command",
       `sshpass -p first123 mysql -p${secret}`,
       `sshpass -p ${marker} mysql -p${secret}`,
+    ],
+    [
+      "quoted outer password with a space",
+      `sshpass -p "outer sample" mysql -p${secret}`,
+      `sshpass -p "${marker}" mysql -p${secret}`,
+    ],
+    [
+      "quoted MySQL host option",
+      `sshpass -e mysql --host="localhost" -p${secret}`,
+      `sshpass -e mysql --host="localhost" -p${secret}`,
+    ],
+    ["quoted MySQL password flag", `mysql "-p"${secret}`, `mysql "-p"${secret}`],
+    [
+      "nested quoted MySQL password flag",
+      `sshpass -e mysql "-p"${secret}`,
+      `sshpass -e mysql "-p"${secret}`,
+    ],
+    [
+      "sshpass prompt named mysql",
+      `sshpass -P "mysql" mysql -p${secret}`,
+      `sshpass -P "mysql" mysql -p${secret}`,
     ],
     ["literal redaction marker followed by a password", commandWithMarker, commandWithMarker],
   ])("acknowledges an unchanged pre-upgrade %s", async (_name, command, oldSummary) => {
@@ -637,19 +681,7 @@ describe("Bash replay after a redaction upgrade", () => {
       receivedAt: T0,
       late: false,
     }).events;
-    if (mapped?.type !== "tool_call.started") throw new Error("Expected a Bash tool call event");
-
-    // At a272589d, both mapping and ingest kept the nested password in this summary.
-    const legacy = storedEnvelopeSchemas["tool_call.started"].parse({
-      ...mapped,
-      payload: { ...mapped.payload, summary: oldSummary },
-      evidenceIds: mapped.evidenceIds ?? [],
-      eventId: hookId("bash-original-event"),
-      receivedAt: T0,
-      ingestSequence: 2,
-    });
-    const contentHash = clientContentHash(legacy);
-    db().transaction((tx) => tx.appendEvent(legacy, contentHash));
+    const { legacy, contentHash } = storeLegacyBash(mapped, oldSummary);
     const original = { eventId: legacy.eventId, ingestSequence: legacy.ingestSequence };
 
     const evidence = openEvidenceStore(join(dir(), "evidence.db"), { now: fixedNow });
@@ -670,6 +702,7 @@ describe("Bash replay after a redaction upgrade", () => {
           postJson({ sourceEventId: id, payload: body }, bearer(CLI_TOKEN)),
         );
         expect(response.status).toBe(200);
+        expect(await response.clone().text()).not.toContain(secret);
         return read(response);
       }
 
@@ -681,6 +714,14 @@ describe("Bash replay after a redaction upgrade", () => {
 
       const changes: [string, Record<string, unknown>][] = [
         ["command", bash(`${command} otherdb`)],
+        [
+          "host option",
+          bash(
+            command.includes('host="localhost"')
+              ? command.replace('host="localhost"', 'host="otherhost"')
+              : `${command} --host=otherhost`,
+          ),
+        ],
         ["literal password", bash(command.replace(secret, "changed73"))],
         ["file path", bash(command, toolCallId, "/work/repo/other.sql")],
         ["tool call ID", bash(command, "tool-changed")],
@@ -713,7 +754,7 @@ describe("Bash replay after a redaction upgrade", () => {
       expect(committed.sourceEventId).toBe(freshKey);
       const fresh = db().findEventBySourceKey(projectId, CLAUDE_CODE_SOURCE_ID, freshKey);
       expect(fresh?.envelope.payload).toMatchObject({
-        summary: expect.stringContaining(maskMarker("sensitive-value")),
+        summary: oldSummary.replace(secret, marker),
       });
       expect(JSON.stringify(fresh?.envelope)).not.toContain(secret);
       expect(evidence.get(projectId, newToolCallId)?.input).toMatchObject({
@@ -736,5 +777,98 @@ describe("Bash replay after a redaction upgrade", () => {
     } finally {
       evidence.close();
     }
+  });
+
+  it("acknowledges an unchanged Codex Bash hook using its own first-line summary", async () => {
+    const sourceEventId = hookId("codex-bash-before-upgrade");
+    const sourceKey = `${sourceEventId}:tool_call.started`;
+    const oldSummary = `sshpass -e "mysql" -p${secret}`;
+    const codexToolId = "codex-tool-legacy";
+    const bash = (line: string, tool_use_id = codexToolId) =>
+      hook({
+        tool_name: "Bash",
+        tool_use_id,
+        tool_input: { command: `${line}\necho second-line` },
+      });
+    const payload = bash(oldSummary);
+    const [mapped] = mapCodexHook(payload, {
+      projectId,
+      sourceEventId,
+      receivedAt: T0,
+      late: false,
+    }).events;
+    const { legacy } = storeLegacyBash(mapped, oldSummary);
+    const { app } = setup({ mapper: mapClaudeCodeHook });
+    registerCodexRoutes(app, makeCodexSource(db()));
+
+    async function submit(body: Record<string, unknown>, id = sourceEventId) {
+      const response = await app.request(
+        `http://127.0.0.1:4807${CODEX_HOOKS_PATH}`,
+        postJson({ sourceEventId: id, payload: body }, bearer(CLI_TOKEN)),
+      );
+      expect(response.status).toBe(200);
+      expect(await response.clone().text()).not.toContain(secret);
+      return read(response);
+    }
+
+    expect.soft(await submit(payload)).toEqual({
+      projectId,
+      results: [
+        {
+          sourceEventId: sourceKey,
+          status: "duplicate",
+          eventId: legacy.eventId,
+          ingestSequence: 2,
+        },
+      ],
+      heads: { [projectId]: 2 },
+    });
+    const changedPassword = oldSummary.replace(secret, "changed73");
+    for (const changed of [
+      bash(changedPassword),
+      bash(`${oldSummary} --host=otherhost`),
+      bash(oldSummary, "codex-tool-changed"),
+    ]) {
+      expect(await submit(changed)).toEqual({
+        projectId,
+        results: [
+          { sourceEventId: sourceKey, status: "conflict", existingEventId: legacy.eventId },
+        ],
+        heads: { [projectId]: 2 },
+      });
+    }
+    expect(storedEvents(projectId)).toEqual([legacy]);
+
+    const claude = await app.request(URL, postJson({ sourceEventId, payload }, bearer(CLI_TOKEN)));
+    expect((await read(claude)).results[0]).toMatchObject({
+      sourceEventId: sourceKey,
+      status: "accepted",
+    });
+    expect(
+      db().findEventBySourceKey(projectId, CLAUDE_CODE_SOURCE_ID, sourceKey)?.envelope,
+    ).toMatchObject({
+      agentId: "claude-code:sess-1",
+    });
+    expect(db().findEventBySourceKey(projectId, CODEX_SOURCE_ID, sourceKey)?.envelope).toEqual(
+      legacy,
+    );
+
+    const freshId = hookId("codex-bash-after-upgrade");
+    const freshKey = `${freshId}:tool_call.started`;
+    const freshToolId = "codex-tool-fresh";
+    const [accepted] = (await submit(bash(oldSummary, freshToolId), freshId)).results;
+    expect(accepted).toMatchObject({ sourceEventId: freshKey, status: "accepted" });
+    expect(db().findEventBySourceKey(projectId, CODEX_SOURCE_ID, freshKey)?.envelope).toMatchObject(
+      {
+        agentId: "codex:sess-1",
+        payload: { toolCallId: freshToolId, summary: oldSummary.replace(secret, marker) },
+      },
+    );
+    expect(await submit(bash(changedPassword, freshToolId), freshId)).toEqual({
+      projectId,
+      results: [{ ...accepted, status: "duplicate" }],
+      heads: { [projectId]: 4 },
+    });
+    expect(storedEvents(projectId)).toHaveLength(3);
   });
 });

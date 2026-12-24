@@ -2,6 +2,9 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import type { HookInput } from "../../../engine/src/sources/claude-code/source.ts";
+import { replaySpool } from "../../../engine/src/sources/claude-code/spool.ts";
+import { cli } from "../helpers.ts";
 import {
   hookPayload,
   liveShimEnv,
@@ -16,7 +19,10 @@ import {
 const CODEX_SHIM = join(import.meta.dirname, "..", "..", "hooks", "codex-shim.sh");
 const deliveries = ["accepted", "engine offline", "response lost"] as const;
 type Delivery = (typeof deliveries)[number];
-type Invocation = "legacy" | "missing-runtime" | "--tool";
+type Source = "claude-code" | "codex";
+type ContextEvent = "UserPromptSubmit" | "SessionStart";
+type Installed = { source: Source; event: ContextEvent };
+type Invocation = "legacy" | "missing-runtime" | "--tool" | Installed;
 
 const secret = "sk-ant-taskville-synthetic-privacy-test-123456";
 const secondLine = "synthetic-second-line-private";
@@ -61,15 +67,9 @@ export PATH="$M1109_REAL_PATH"
 exec rm "$@"
 `;
 
-function runHook(
-  script: string,
-  input: string,
-  cwd: string,
-  env: Record<string, string>,
-  args: string[],
-) {
+function runHook(args: string[], input: string, cwd: string, env: Record<string, string>) {
   return new Promise<{ code: number | null; stdout: Buffer; stderr: Buffer }>((resolve, reject) => {
-    const child = spawn("/bin/sh", [script, ...args], {
+    const child = spawn("/bin/sh", args, {
       cwd,
       env,
       stdio: ["pipe", "pipe", "pipe"],
@@ -93,6 +93,36 @@ function fileBytes(dir: string): Buffer[] {
     .map((entry) => readFileSync(join(entry.parentPath, entry.name)));
 }
 
+async function installedArgs(
+  { source, event }: Installed,
+  home: ReturnType<typeof makeHome>,
+  url: string,
+) {
+  const result = await cli(
+    [
+      "install",
+      source,
+      "--scope",
+      "project",
+      "--home",
+      home.home,
+      "--url",
+      url,
+      "--prompt-line",
+      "--yes",
+    ],
+    { cwd: home.root, env: { HOME: home.root } },
+  );
+  expect(result.code, result.stderr).toBe(0);
+  const settings = source === "claude-code" ? ".claude/settings.local.json" : ".codex/hooks.json";
+  const { hooks } = JSON.parse(readFileSync(join(home.root, settings), "utf8")) as {
+    hooks: Record<ContextEvent, { hooks: { command: string }[] }[]>;
+  };
+  const handlers = hooks[event].flatMap((group) => group.hooks);
+  expect(handlers).toHaveLength(1);
+  return ["-c", handlers[0]?.command ?? ""];
+}
+
 async function observe(
   script: string,
   input: string,
@@ -114,38 +144,54 @@ async function observe(
       mode: 0o700,
     });
     const env = (delivery === "engine offline" ? shimEnv : liveShimEnv)(home, server.url);
-    const candidate =
-      invocation === "missing-runtime" ? join(home.root, "absent-node") : process.execPath;
-    const target =
-      invocation === "--tool" ? script : sourceShimWithNode(script, home.root, candidate);
-    const run = await runHook(
-      target,
-      input,
-      home.root,
-      {
-        ...env,
-        TMPDIR: tmp,
-        PATH: `${bin}:${env.PATH}`,
-        M1109_REAL_PATH: env.PATH,
-        M1109_REMOVED_BYTES: removed,
-      },
-      invocation === "--tool" ? ["--tool"] : [],
-    );
+    let args: string[];
+    if (typeof invocation === "object") {
+      args = await installedArgs(invocation, home, server.url);
+    } else if (invocation === "--tool") {
+      args = [script, invocation];
+    } else {
+      const candidate =
+        invocation === "missing-runtime" ? join(home.root, "absent-node") : process.execPath;
+      args = [sourceShimWithNode(script, home.root, candidate)];
+    }
+    const run = await runHook(args, input, home.root, {
+      ...env,
+      TMPDIR: tmp,
+      PATH: `${bin}:${env.PATH}`,
+      M1109_REAL_PATH: env.PATH,
+      M1109_REMOVED_BYTES: removed,
+    });
     const received = [
       ...server.received,
       ...server.foreign.filter((request) => request.method === "POST"),
     ];
     const spool = fileBytes(home.spoolDir);
+    const replayed: HookInput[] = [];
+    if (typeof invocation === "object" && delivery === "engine offline") {
+      const report = await replaySpool({
+        spoolDir: home.spoolDir,
+        prefix: invocation.source,
+        source: {
+          async ingestHook(hook) {
+            replayed.push(hook);
+            return { projectId: "fixture-project", results: [], heads: {} };
+          },
+        },
+      });
+      expect(report).toMatchObject({ hooks: 1, invalidLines: 0, failed: false });
+    }
     return {
       run,
       received,
       spool,
+      replayed,
       pathNodeRan: existsSync(nodeProbe),
       bytes: {
         POST: received.map((request) => Buffer.from(request.body)),
         "temporary files before removal": [readFileSync(removed)],
         "remaining temporary files": fileBytes(tmp),
         spool,
+        replay: replayed.map((hook) => Buffer.from(JSON.stringify(hook))),
         stdout: [run.stdout],
         stderr: [run.stderr],
       },
@@ -186,10 +232,73 @@ function expectPrivate(
   }
 }
 
-describe.each([
+describe.each<{ source: Source; script: string }>([
   { source: "claude-code", script: SHIM },
   { source: "codex", script: CODEX_SHIM },
 ])("$source shim local context", ({ source, script }) => {
+  describe.each(["accepted", "engine offline"] as const)("installed when %s", (delivery) => {
+    it.each([
+      [
+        "mixed-quote sshpass",
+        String.raw`sshpass -p \'orchid" indigo" ssh -p 2222 fixture`,
+        ["orchid", "indigo"],
+        "ssh -p 2222 fixture",
+      ],
+      ["ANSI-C-quoted MySQL", "mysql $'-porchid' fixture", ["orchid"], " fixture"],
+      ["bundled MySQL", "mysql -Nporchid fixture", ["orchid"], " fixture"],
+      ["backslash-escaped MySQL", String.raw`mysql \-porchid fixture`, ["orchid"], " fixture"],
+      [
+        "separately quoted MySQL option name",
+        "mysql '--password'=orchid fixture",
+        ["orchid"],
+        " fixture",
+      ],
+    ] as const)(
+      "masks %s passwords in opted-in prompts and explicit titles",
+      async (_name, command, markers, readable) => {
+        const offline = delivery === "engine offline";
+        for (const [event, inputKey, outputKey] of [
+          ["UserPromptSubmit", "prompt", "promptLine"],
+          ["SessionStart", "session_title", "title"],
+        ] as const) {
+          const input = JSON.stringify({
+            ...routing,
+            hook_event_name: event,
+            [inputKey]: `${command}\n${secondLine}`,
+          });
+          const observed = await observe(script, input, delivery, { source, event });
+          expectPrivate(event, observed, [...markers, secondLine]);
+          expect(observed.pathNodeRan).toBe(false);
+          expect(observed.received).toHaveLength(offline ? 0 : 1);
+          expect(observed.spool).toHaveLength(offline ? 1 : 0);
+          const record = offline ? observed.spool[0]?.toString("utf8") : observed.received[0]?.body;
+          const envelope = JSON.parse(record ?? "");
+          expect(envelope).toMatchObject({
+            sourceEventId: expect.stringMatching(UUID),
+            payload: { ...routing, hook_event_name: event },
+          });
+          expect(envelope.payload).not.toHaveProperty(inputKey);
+          const excerpt = envelope.payload[outputKey];
+          expect.soft(excerpt, event).toContain("[REDACTED:sensitive-value]");
+          expect.soft(excerpt, event).toContain(readable);
+          expect
+            .soft(observed.bytes["temporary files before removal"][0]?.length)
+            .toBeGreaterThan(0);
+          if (offline) {
+            expect(observed.replayed).toEqual([
+              {
+                sourceEventId: envelope.sourceEventId,
+                payload: envelope.payload,
+                late: true,
+                receivedAt: envelope.spooledAt,
+              },
+            ]);
+          }
+        }
+      },
+    );
+  });
+
   it.each(deliveries)("protects unopted prompt and title bytes when %s", async (delivery) => {
     const prompt = JSON.stringify({
       ...routing,

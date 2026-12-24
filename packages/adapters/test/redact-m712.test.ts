@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { mapCoreHook } from "../src/claude-code/index.ts";
 import { localLine } from "../src/redact/context.ts";
 import { maskMarker, redactText } from "../src/redact/index.ts";
 
@@ -266,6 +267,79 @@ describe("chained password commands", () => {
     const ssh = "ssh -p 2222 host";
     expect(redactText(ssh).text).toBe(ssh);
     expect(redactText(`sshpass -p ${pw} ${ssh}`).text).toBe(`sshpass -p ${mask} ${ssh}`);
+  });
+});
+
+describe("shell password options", () => {
+  const mask = maskMarker("sensitive-value");
+  const ssh = "ssh -p 2222 fixture";
+  const attachedPort = "ssh -p2222 fixture";
+
+  it("keeps an attached SSH port readable without sshpass", () => {
+    expect(redactText(attachedPort).text).toBe(attachedPort);
+    expect(localLine(attachedPort)).toBe(attachedPort);
+  });
+
+  it("masks the entire mixed-quote sshpass password in a Bash summary", () => {
+    const command = String.raw`sshpass -p \'orchid" indigo" ${ssh}`;
+    const { events } = mapCoreHook(
+      {
+        hook_event_name: "PreToolUse",
+        session_id: "fixture-session",
+        tool_name: "Bash",
+        tool_use_id: "fixture-tool",
+        tool_input: { command },
+      },
+      {
+        projectId: "fixture-project",
+        sourceEventId: "fixture-event",
+        receivedAt: "2026-12-24T00:00:00Z",
+        late: false,
+      },
+    );
+    const started = events.find((event) => event.type === "tool_call.started");
+    const summary = started?.payload.summary;
+    expect(summary).toContain(mask);
+    expect.soft(summary).toContain(ssh);
+    expect.soft(summary).not.toContain("orchid");
+    expect(summary).not.toContain("indigo");
+  });
+
+  it.each([
+    ["ANSI-C quoting", "mysql $'-porchid' fixture"],
+    ["bundled flags", "mysql -Nporchid fixture"],
+    ["an escaped hyphen", String.raw`mysql \-porchid fixture`],
+    ["a separately quoted long option name", "mysql '--password'=orchid fixture"],
+    ["a quoted short option letter", "mysql -'p'orchid fixture"],
+  ])("masks an attached MySQL password with %s", (_name, command) => {
+    for (const [surface, output] of [
+      ["shared scanner", redactText(command).text],
+      ["local excerpt", localLine(command)],
+    ]) {
+      expect.soft(output, surface).not.toContain("orchid");
+      expect.soft(output, surface).toContain(mask);
+      expect.soft(output, surface).toContain(" fixture");
+    }
+  });
+
+  describe.each([
+    ["prompt", "-P mysql", "-P mysql"],
+    ["file name", "-f mysql", "-f mysql"],
+    ["password", "-p mysql", `-p ${mask}`],
+  ])("sshpass with mysql as its %s", (_name, argument, maskedArgument) => {
+    it.each([attachedPort, ssh])("keeps the SSH port readable in %s", (command) => {
+      const input = `sshpass ${argument} ${command}`;
+      const expected = `sshpass ${maskedArgument} ${command}`;
+      expect.soft(redactText(input).text).toBe(expected);
+      expect(localLine(input)).toBe(expected);
+    });
+
+    it("masks the same digits as a password on the nested MySQL command", () => {
+      const input = `sshpass ${argument} mysql -p2222 fixture`;
+      const expected = `sshpass ${maskedArgument} mysql -p${mask} fixture`;
+      expect.soft(redactText(input).text).toBe(expected);
+      expect(localLine(input)).toBe(expected);
+    });
   });
 });
 
