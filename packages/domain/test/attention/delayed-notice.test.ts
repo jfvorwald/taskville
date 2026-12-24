@@ -102,6 +102,21 @@ function terminalAllow(emit: Emit, requestId = HOLD, ms = 6400) {
   );
 }
 
+function newPrompt(emit: Emit, ms: number, late = false) {
+  const { events } = mapClaudeCodeHook(
+    { session_id: SESSION, hook_event_name: "UserPromptSubmit" },
+    { projectId: PROJECT, sourceEventId: "new-prompt", receivedAt: at(ms), late },
+  );
+  const [mapped] = events;
+  if (events.length !== 1 || mapped?.type !== "session.prompt_submitted") {
+    throw new Error("Expected one mapped Claude prompt submission");
+  }
+  return storedEnvelopeSchemas["session.prompt_submitted"].parse({
+    ...emit("session.prompt_submitted", {}, LEAD),
+    ...mapped,
+  });
+}
+
 describe("a delayed Claude permission notice", () => {
   it.each([
     { ending: "tool completion", expires: false, ms: 1000, joins: false },
@@ -1520,6 +1535,64 @@ describe("a delayed Claude permission notice", () => {
     ]);
   });
 
+  it.each([
+    { order: "named then notice then hold", openings: ["named", "mapped", "held"] },
+    { order: "notice then named then hold", openings: ["mapped", "named", "held"] },
+    { order: "named then hold then notice", openings: ["named", "held", "mapped"] },
+  ] as const)("joins both Bash observations by Allow ($order)", ({ openings }) => {
+    const emit = eventStream();
+    const namedId = "telemetry:named-bash";
+    const genericId = "telemetry:generic";
+    const noticeId = "claude-code:request:notice-one";
+    const emitOpening = {
+      named: (ms: number) =>
+        emit(
+          "request.opened",
+          { requestId: namedId, kind: "permission", toolName: "Bash" },
+          { ...LEAD, occurredAt: at(ms) },
+        ),
+      mapped: (ms: number) => notice(emit, { ms }),
+      held: (ms: number) => bridge(emit, { ms }),
+    };
+    const events = openings.map((opening, index) => emitOpening[opening]((index + 1) * 100));
+    const holdIndex = openings.indexOf("held");
+    const observed = run(events.slice(0, holdIndex));
+    expect(Object.values(observed.requests).some((request) => request.answerable)).toBe(false);
+
+    const generic = emit(
+      "request.opened",
+      { requestId: genericId, kind: "permission" },
+      { ...LEAD, occurredAt: at(400) },
+    );
+    const beforeAllow = [...events.slice(holdIndex), generic].reduce(reduce, observed);
+    const afterAllow = reduce(beforeAllow, allow(emit, HOLD, ENGINE, 500));
+    expect(openIds(afterAllow)).toEqual([genericId]);
+    expect(openIds(beforeAllow)).toEqual([HOLD, genericId]);
+    expect(beforeAllow.requests[HOLD]).toMatchObject({
+      id: HOLD,
+      state: "open",
+      answerable: true,
+      inputPreview: PREVIEW,
+      openedAt: at(100),
+    });
+    expect(afterAllow.requests[HOLD]).toMatchObject({
+      id: HOLD,
+      state: "answered_here",
+      inputPreview: PREVIEW,
+      openedAt: at(100),
+    });
+    expect(afterAllow.requests[HOLD]?.mergedRequestIds.toSorted()).toEqual([noticeId, namedId]);
+    expect(afterAllow.requests[noticeId]).toBeUndefined();
+    expect(afterAllow.requests[namedId]).toBeUndefined();
+    expect(afterAllow.requests[genericId]).toMatchObject({
+      id: genericId,
+      state: "open",
+      answerable: false,
+      openedAt: at(400),
+      mergedRequestIds: [],
+    });
+  });
+
   it("limits mapper-shaped producer observations to telemetry even beside a real hold", () => {
     const emit = eventStream();
     const namedId = "bridge:request:producer-observation";
@@ -1737,6 +1810,106 @@ describe("a delayed Claude permission notice", () => {
         .filter((request) => request.state !== "open")
         .map((request) => request.id)
         .sort();
+
+    it.each([
+      { scenario: "earlier live prompt", ms: 400, late: false },
+      { scenario: "same-instant live prompt", ms: 500, late: false },
+      { scenario: "earlier spooled prompt", ms: 400, late: true, pending: true },
+      { scenario: "later spooled prompt", ms: 900, late: true, closedAt: at(900) },
+    ])(
+      "projects a folded Edit after a prompt submission ($scenario)",
+      ({ ms, late, pending, closedAt }) => {
+        const emit = eventStream();
+        const editId = "bridge:request:held-edit";
+        const aliasId = "bridge:request:unheld-edit";
+        const alias = bridge(emit, { id: aliasId, sourceId: UNHELD, toolName: "Edit", ms: 500 });
+        const held = bridge(emit, { id: editId, toolName: "Edit", ms: 520 });
+        const beforePrompt = run([alias, held]);
+        expect(openIds(beforePrompt)).toEqual([editId]);
+        expect(beforePrompt.requests[editId]?.mergedRequestIds).toEqual([aliasId]);
+        expect(beforePrompt.bridgeAliases?.[aliasId]).toMatchObject({ openedAt: at(500) });
+        expect(beforePrompt.bridgeAliases?.[aliasId]?.closedAt).toBeUndefined();
+
+        const afterPrompt = reduce(beforePrompt, newPrompt(emit, ms, late));
+        expect(openIds(afterPrompt)).toEqual([editId]);
+        expect(afterPrompt.requests[editId]).toEqual(beforePrompt.requests[editId]);
+        if (!pending && closedAt === undefined) {
+          expect.soft(afterPrompt.bridgeAliases?.[aliasId]).toBeUndefined();
+          expect(afterPrompt.closedBridgeAliases ?? []).toEqual([]);
+        } else {
+          expect(afterPrompt.bridgeAliases?.[aliasId]).toEqual({
+            ...beforePrompt.bridgeAliases?.[aliasId],
+            ...(closedAt === undefined ? {} : { closedAt }),
+          });
+        }
+
+        // An expiry can only end a wait still present in the checkpoint.
+        const checkpoint = JSON.parse(canonicalJson(afterPrompt)) as ProjectState;
+        const expiry = emit(
+          "request.expired",
+          { requestId: aliasId },
+          { sourceId: ENGINE, occurredAt: at(1200) },
+        );
+        const afterExpiry = reduce(checkpoint, expiry);
+        expect(afterExpiry.bridgeAliases?.[aliasId]?.closedAt).toBe(pending ? at(1200) : closedAt);
+        if (!pending) expect(afterExpiry).toEqual({ ...checkpoint, head: expiry.ingestSequence });
+        expect(afterExpiry.requests[editId]).toEqual(beforePrompt.requests[editId]);
+      },
+    );
+
+    it.each([
+      { scenario: "notice before Bash Allow", ms: 600, allowFirst: false, ambiguous: true },
+      { scenario: "notice after Bash Allow", ms: 600, allowFirst: true, ambiguous: true },
+      { scenario: "notice at the Edit close", ms: 900, allowFirst: true, ambiguous: false },
+      {
+        scenario: "notice and Bash in another prompt",
+        ms: 600,
+        prompt: "prompt-three",
+        allowFirst: true,
+        ambiguous: false,
+      },
+    ])(
+      "preserves an exact folded Edit close across a clock rollback ($scenario)",
+      ({ ms, prompt = PROMPT, allowFirst, ambiguous }) => {
+        const emit = eventStream();
+        const editId = "bridge:request:held-edit";
+        const aliasId = "bridge:request:unheld-edit";
+        const edits = foldedEdit(emit, editId, aliasId, PROMPT, 100);
+        const bash = bridge(emit, { ms: 300, prompt });
+        const exactClose = terminalAllow(emit, aliasId, 900);
+        const closed = run([...edits, bash, exactClose]);
+        expect(closed.bridgeAliases?.[aliasId]).toMatchObject({
+          openedAt: at(100),
+          closedAt: at(900),
+        });
+        const afterPrompt = reduce(closed, newPrompt(emit, 400));
+        if (ambiguous) {
+          expect
+            .soft(afterPrompt.bridgeAliases?.[aliasId])
+            .toEqual(closed.bridgeAliases?.[aliasId]);
+        }
+        expect(openIds(afterPrompt)).toEqual([HOLD]);
+        expect(afterPrompt.requests[HOLD]).toEqual(closed.requests[HOLD]);
+
+        const allowed = () => allow(emit, HOLD, ENGINE, 1100);
+        const delayed = () => notice(emit, { ms, prompt });
+        const events = allowFirst ? [allowed(), delayed()] : [delayed(), allowed()];
+        const after = events.reduce(reduce, afterPrompt);
+        const noticeId = "claude-code:request:notice-one";
+        expect(openIds(after)).toEqual(ambiguous ? [noticeId] : []);
+        expect(after.requests[HOLD]).toMatchObject({
+          state: "answered_here",
+          mergedRequestIds: ambiguous ? [] : [noticeId],
+        });
+        if (ambiguous) {
+          expect(after.requests[noticeId]).toMatchObject({
+            answerable: false,
+            openedAt: at(ms),
+            state: "open",
+          });
+        }
+      },
+    );
 
     it.each([
       { order: "earlier notice first", times: [500, 1500], staysOpen: true },
