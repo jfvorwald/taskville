@@ -262,6 +262,13 @@ describe("parked clearance", () => {
       }),
     );
     expect(offenders, `${offenders.length} pairs too close:\n${offenders.join("\n")}`).toEqual([]);
+
+    const { minX, maxX, minZ, maxZ } = layout.bounds;
+    const reach = Math.max(body.halfWidth, body.halfDepth);
+    const offEdge = stops.filter(
+      ({ x, z }) => x - reach < minX || x + reach > maxX || z - reach < minZ || z + reach > maxZ,
+    );
+    expect(offEdge.map((stop) => `${stop.name} ${at(stop)} reaches past the ground`)).toEqual([]);
   });
 });
 
