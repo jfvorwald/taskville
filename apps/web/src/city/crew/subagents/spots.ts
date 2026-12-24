@@ -27,16 +27,17 @@ export interface Spot {
 }
 
 const FIRST_SPOT: Spot = { angle: -1.2, radius: FIRST_RADIUS };
-// The second helper stands opposite the first, and the third stands farther out on the
-// first helper's side. Their ground positions clear the parent and one another in projection.
+// Keep paired angles around the direct-forward spot. The second helper uses the opposite
+// ray and stands far enough forward to clear the next workstation as it leaves the door.
+// The third stands farther out on the first helper's side for room in projection.
 const ROW: readonly Spot[] = [
   FIRST_SPOT,
-  { angle: 1.46, radius: 2.15 },
+  { angle: -FIRST_SPOT.angle, radius: 3.2 },
   { angle: -0.76, radius: 2.6 },
   { angle: 0, radius: FIRST_RADIUS },
   { angle: 0.4, radius: FIRST_RADIUS },
-  { angle: -0.8, radius: FIRST_RADIUS },
-  { angle: 1.2, radius: FIRST_RADIUS },
+  { angle: -0.4, radius: FIRST_RADIUS },
+  { angle: 0.76, radius: FIRST_RADIUS },
 ];
 
 /** The work spot of the `index`th bot of a family (0 first). */
