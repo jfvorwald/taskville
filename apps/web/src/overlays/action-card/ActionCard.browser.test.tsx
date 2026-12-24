@@ -1,7 +1,7 @@
 import { act, type CSSProperties } from "react";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, utils } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import type { Attention } from "../../data/domain.ts";
 import { createDataStore, type DataStore } from "../../data/store.ts";
@@ -1429,6 +1429,46 @@ describe("M11.08 session-only recorded previews", () => {
         expect.soft(shown).not.toContain("AKIA");
         expect.soft(shown).not.toContain(keyEnd);
         expect(shown).not.toContain("X");
+      },
+    );
+
+    const keyStart = "AKIA1234";
+    const keyMiddle = "5678";
+    const keyEnd = "ABCDEFGH";
+    const interruptedRuns = [
+      { boundaries: "tabs", run: `ID\t${keyStart}${keyMiddle}\t${keyEnd}\tOK` },
+      { boundaries: "zero widths", run: `ID\u200b${keyStart}${keyMiddle}\u200b${keyEnd}\u200bOK` },
+      { boundaries: "C0 controls", run: `ID\u0001${keyStart}${keyMiddle}\t${keyEnd}\u0001OK` },
+      {
+        boundaries: "bidi overrides and two internal splits",
+        run: `ID=7\u202e${keyStart}\t${keyMiddle}\u200b${keyEnd}\u202eOK=8`,
+      },
+    ];
+
+    it.each(
+      excerpts.flatMap(({ toolName }) =>
+        interruptedRuns.map((sample) => ({ toolName, ...sample })),
+      ),
+    )(
+      "masks a delimited synthetic key for $toolName with $boundaries",
+      async ({ toolName, run }) => {
+        const text = `Keep safe\u200bname. ${run} Keep reading.\nLater mock detail.`;
+        const preview = JSON.stringify(
+          toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
+        );
+        const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
+        await expectOnlyOpenSession(engine);
+        const card = page.getByTestId("action-card");
+        await expect
+          .element(card.getByText("Keep safe<U+200B>name.", { exact: false }))
+          .toBeVisible();
+        await expect.element(card.getByText("Keep reading.", { exact: false })).toBeVisible();
+
+        const withheld = /AKIA|\b(?:1234|5678)\b|ABCDEFGH|Later mock detail/;
+        const element = card.element();
+        const accessible = utils.aria.renderAriaTree(utils.aria.generateAriaTree(element));
+        expect.soft(element.outerHTML, "card markup").not.toMatch(withheld);
+        expect(accessible, "accessible card text").not.toMatch(withheld);
       },
     );
 
