@@ -537,7 +537,12 @@ function CardBody({
 
   const statusText =
     state !== "open" ? STATUS_TEXT[state] : notice?.kind === "info" ? notice.text : "";
-  const title = <h2 className={styles.title}>{visibleControls(target.agentName)}</h2>;
+  const heading = hideSessionDetails
+    ? toolName === "AskUserQuestion"
+      ? "Session question"
+      : "Plan review"
+    : visibleControls(target.agentName);
+  const title = <h2 className={styles.title}>{heading}</h2>;
   const actions = !readOnly && (
     <div className={styles.actions}>
       {variant === "decision" && (

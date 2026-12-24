@@ -13,13 +13,14 @@ export function isSessionOnlyTool(tool: string | undefined): tool is SessionOnly
 }
 
 /** Find secrets split by controls and map each masked range back to the recorded field. */
-function rejoinedMasks(text: string, preserveWhitespace: boolean): Mask[] {
+function rejoinedMasks(text: string, keep: "tabs-and-breaks" | "breaks" | "none"): Mask[] {
   let joined = "";
   let offset = 0;
   const originalOffsets: number[] = [];
   for (const char of text) {
-    const whitespace = char === "\t" || PHYSICAL_LINE_BREAK.test(char);
-    if ((preserveWhitespace && whitespace) || stripControls(char) !== "") {
+    const keepTab = keep === "tabs-and-breaks" && char === "\t";
+    const keepBreak = keep !== "none" && PHYSICAL_LINE_BREAK.test(char);
+    if (keepTab || keepBreak || stripControls(char) !== "") {
       joined += char;
       for (let index = 0; index < char.length; index++) originalOffsets.push(offset + index);
     }
@@ -39,8 +40,10 @@ function maskedFirstLine(text: string): string {
   const limit = firstBreak === -1 ? text.length : firstBreak;
   const masks = [
     ...redactText(text).spans,
-    ...rejoinedMasks(text, true),
-    ...rejoinedMasks(text, false),
+    ...rejoinedMasks(text, "tabs-and-breaks"),
+    // Joining tabs alone keeps a following line from becoming part of the token.
+    ...rejoinedMasks(text, "breaks"),
+    ...rejoinedMasks(text, "none"),
   ].sort((a, b) => a.start - b.start);
   let line = "";
   let cursor = 0;
