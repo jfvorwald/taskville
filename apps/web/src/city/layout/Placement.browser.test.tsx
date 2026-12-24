@@ -1028,105 +1028,122 @@ it("updates place signs inside the viewport on the first frame of a pan", async 
   }
 }, 20_000);
 
-it("hides the Review sign on the first frame its landmark leaves the viewport", async () => {
-  const viewport = { width: window.innerWidth, height: window.innerHeight };
-  const layout = buildCityLayout();
-  const rig = createCameraRig();
-  let sceneState: (() => RootState) | undefined;
-  await page.viewport(WIDTH, HEIGHT);
-  try {
-    const view = await render(
-      <div style={{ position: "fixed", inset: 0 }}>
-        <Canvas
-          dpr={1}
-          frameloop="never"
-          onCreated={({ get }) => {
-            sceneState = get;
-          }}
-        >
-          <CityScene layout={layout} />
-          <CameraDriver rig={rig} />
-        </Canvas>
-      </div>,
-    );
+it.each([
+  { name: "Review", neighbors: ["Dispatch", "Workshop"] },
+  // The dome is narrower at the top than its projected box.
+  { name: "Test Lab", neighbors: ["Archives"] },
+])(
+  "hides the $name sign on the first frame its landmark leaves the viewport",
+  async ({ name: placeName, neighbors }) => {
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const layout = buildCityLayout();
+    const rig = createCameraRig();
+    let sceneState: (() => RootState) | undefined;
+    await page.viewport(WIDTH, HEIGHT);
     try {
-      await vi.waitFor(
-        () => {
-          expect(sceneState?.().camera).toBeInstanceOf(OrthographicCamera);
-          expect(sceneState?.().size).toMatchObject({ width: WIDTH, height: HEIGHT });
-        },
-        { timeout: 10_000 },
+      const view = await render(
+        <div style={{ position: "fixed", inset: 0 }}>
+          <Canvas
+            dpr={1}
+            frameloop="never"
+            onCreated={({ get }) => {
+              sceneState = get;
+            }}
+          >
+            <CityScene layout={layout} />
+            <CameraDriver rig={rig} />
+          </Canvas>
+        </div>,
       );
-      const state = sceneState?.();
-      const camera = state?.camera;
-      const review = layout.areas.find(({ id }) => id === "review");
-      if (!state || !(camera instanceof OrthographicCamera) || !review) {
-        throw new Error("Missing Review landmark or city camera");
-      }
-      await afterSignPaint();
-      const fittedZoom = camera.zoom;
-      rig.zoomBy(3);
-      state.advance(1);
-      expect(camera.zoom).toBeCloseTo(3 * fittedZoom);
+      try {
+        await vi.waitFor(
+          () => {
+            expect(sceneState?.().camera).toBeInstanceOf(OrthographicCamera);
+            expect(sceneState?.().size).toMatchObject({ width: WIDTH, height: HEIGHT });
+          },
+          { timeout: 10_000 },
+        );
+        const state = sceneState?.();
+        const camera = state?.camera;
+        const place = layout.areas.find(({ name }) => name === placeName);
+        if (!state || !(camera instanceof OrthographicCamera) || !place) {
+          throw new Error(`Missing ${placeName} landmark or city camera`);
+        }
+        await afterSignPaint();
+        const fittedZoom = camera.zoom;
+        rig.zoomBy(3);
+        state.advance(1);
+        expect(camera.zoom).toBeCloseTo(3 * fittedZoom);
 
-      const project: ProjectPoint = (x, y, z) => {
-        const point = new Vector3(x, y, z).project(camera);
-        return { x: ((1 + point.x) * WIDTH) / 2, y: ((1 - point.y) * HEIGHT) / 2 };
-      };
-      const reviewParts = buildingParts(review);
-      const reviewTop = () =>
-        Math.min(...reviewParts.map((part) => projectedPart(part, project).top));
-      const signFor = (name: string) =>
-        paintedSigns(layout, state.gl.domElement).find((sign) => sign.name === name);
+        const project: ProjectPoint = (x, y, z) => {
+          const point = new Vector3(x, y, z).project(camera);
+          return { x: ((1 + point.x) * WIDTH) / 2, y: ((1 - point.y) * HEIGHT) / 2 };
+        };
+        const mesh = state.scene.getObjectByName(`building-${place.id}`)?.children[0];
+        if (!(mesh instanceof Mesh)) throw new Error(`Missing ${placeName} mesh`);
+        const vertices = mesh.geometry.getAttribute("position");
+        const renderedTop = () => {
+          let top = Infinity;
+          for (let i = 0; i < vertices.count; i++)
+            top = Math.min(top, project(vertices.getX(i), vertices.getY(i), vertices.getZ(i)).y);
+          return top;
+        };
+        const signFor = (name: string) =>
+          paintedSigns(layout, state.gl.domElement).find((sign) => sign.name === name);
 
-      // Camera pans stay on the ground, so scale by the screen-up vector's horizontal component.
-      const right = new Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
-      const up = new Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
-      up.y = 0;
-      const pan = (left: number, down: number) => {
-        const offset = right
-          .clone()
-          .multiplyScalar(left / camera.zoom)
-          .addScaledVector(up, down / (camera.zoom * up.lengthSq()));
-        rig.panBy(offset.x, offset.z);
-      };
-      const { cx, cz } = review.footprint;
-      pan(project(cx, 0, cz).x - WIDTH * 0.8, HEIGHT - 2 - reviewTop());
-      state.advance(1 + 1 / 60);
-      expect(reviewTop()).toBeCloseTo(HEIGHT - 2);
-      const before = signFor("Review");
-      expect(before && inViewport(before.box), "Review sign fits before its landmark leaves").toBe(
-        true,
-      );
-
-      const beforePan = state.gl.info.render.frame;
-      pan(0, 4);
-      state.advance(1 + 2 / 60);
-      expect(state.gl.info.render.frame).toBe(beforePan + 1);
-      expect(reviewTop(), "every part of Review is below the viewport").toBeCloseTo(HEIGHT + 2);
-
-      const frame = new DOMRect(0, 0, WIDTH, HEIGHT);
-      for (const name of ["Dispatch", "Workshop"]) {
-        const area = layout.areas.find((area) => area.name === name);
-        if (!area) throw new Error(`Missing ${name} landmark`);
+        // Camera pans stay on the ground, so scale by the screen-up vector's horizontal component.
+        const right = new Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+        const up = new Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+        up.y = 0;
+        const pan = (left: number, down: number) => {
+          const offset = right
+            .clone()
+            .multiplyScalar(left / camera.zoom)
+            .addScaledVector(up, down / (camera.zoom * up.lengthSq()));
+          rig.panBy(offset.x, offset.z);
+        };
+        const { cx, cz } = place.footprint;
+        pan(project(cx, 0, cz).x - WIDTH * 0.8, HEIGHT - 2 - renderedTop());
+        state.advance(1 + 1 / 60);
+        expect(renderedTop()).toBeCloseTo(HEIGHT - 2);
+        const before = signFor(placeName);
         expect(
-          buildingParts(area).some((part) => overlaps(projectedPart(part, project), frame)),
-          `${name} still intersects the viewport`,
+          before && inViewport(before.box),
+          `${placeName} sign fits before its landmark leaves`,
         ).toBe(true);
-        const sign = signFor(name);
-        expect(sign && inViewport(sign.box), `${name} sign still fits`).toBe(true);
+
+        const beforePan = state.gl.info.render.frame;
+        pan(0, 4);
+        state.advance(1 + 2 / 60);
+        expect(state.gl.info.render.frame).toBe(beforePan + 1);
+        expect(renderedTop(), `every part of ${placeName} is below the viewport`).toBeCloseTo(
+          HEIGHT + 2,
+        );
+
+        const frame = new DOMRect(0, 0, WIDTH, HEIGHT);
+        for (const name of neighbors) {
+          const area = layout.areas.find((area) => area.name === name);
+          if (!area) throw new Error(`Missing ${name} landmark`);
+          expect(
+            buildingParts(area).some((part) => overlaps(projectedPart(part, project), frame)),
+            `${name} still intersects the viewport`,
+          ).toBe(true);
+          const sign = signFor(name);
+          expect(sign && inViewport(sign.box), `${name} sign still fits`).toBe(true);
+        }
+        expect(
+          signFor(placeName)?.box.toJSON(),
+          `${placeName} sign is hidden on the first fully offscreen frame`,
+        ).toBeUndefined();
+      } finally {
+        await view.unmount();
       }
-      expect(
-        signFor("Review")?.box.toJSON(),
-        "Review sign is hidden on the first fully offscreen frame",
-      ).toBeUndefined();
     } finally {
-      await view.unmount();
+      await page.viewport(viewport.width, viewport.height);
     }
-  } finally {
-    await page.viewport(viewport.width, viewport.height);
-  }
-}, 20_000);
+  },
+  20_000,
+);
 
 it("keeps the rendered doorway glow responsive while the facade fades and after it returns", async () => {
   const layout = buildCityLayout();
