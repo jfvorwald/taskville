@@ -20,6 +20,12 @@ Entry format:
 
 ## Entries
 
+### L-252. Repeated edge cases call for a simpler rule, not another patch
+- **Date** 2026-12-24 · **Milestone** M11 · **Tickets** #573, #577 · **Recorded by** lead
+- **What happened** Two tickets went through many fix and review rounds, and each round found another case of the same problem. The notice reducer grew by about 900 lines. The shared masker grew from 969 to 1,711 lines and still let password fragments through.
+- **Lesson** After two fixes for the same kind of finding, stop and compare a simpler rule on generated input. For #577 that comparison took one prototype and showed 9,455 leaks against 0.
+- **Action** The owner chose the simpler design for #577 and a follow-up for #573 in [#600](https://github.com/jfvorwald/taskville/issues/600).
+
 ### L-251. A previously empty glob can hide a new module
 - **Date** 2026-12-23 · **Milestone** M11 · **Ticket** #572 · **Recorded by** lead
 - **What happened** Vitest reused the empty result of a glob after the implementation file appeared. The same 116 tests passed when the file-system module cache was off.
