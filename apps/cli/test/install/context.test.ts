@@ -15,7 +15,7 @@ import {
 import { dirname, join } from "node:path";
 import { maskMarker, redactText } from "@taskville/adapters/redact";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { hookPayload, startServer, TOKEN, UUID } from "../shim/harness.ts";
+import { hookPayload, runtimeRoot, startServer, TOKEN, UUID } from "../shim/harness.ts";
 import {
   expectedTelemetryMode,
   expectedTelemetryPath,
@@ -141,6 +141,7 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
   let nodeProbe: string;
   let captured: string;
   let tmp: string;
+  let runtimes: ReturnType<typeof runtimeRoot> | undefined;
 
   beforeEach(async () => {
     box = sandbox("taskville-install-context-");
@@ -182,10 +183,17 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
   afterEach(async () => {
     await server.close();
     box.remove();
+    runtimes?.remove();
+    runtimes = undefined;
   });
 
   const install = (...args: string[]) =>
     tv(box, ["install", source, "--scope", "project", "--url", server.url, ...args]);
+
+  const runtimeDir = () => {
+    runtimes ??= runtimeRoot();
+    return runtimes.dir;
+  };
 
   const legacyShim = () => join(hookDir, `taskville-${source}-shim.sh`);
   const commandFor = (shim: string) =>
@@ -959,8 +967,9 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
     ["a group-writable executable", 0o770, 0o700],
     ["an executable writable by other users", 0o707, 0o700],
     ["a nonsticky writable ancestor", 0o700, 0o777],
+    ["a shared sticky ancestor", 0o700, 0o1777],
   ] as const)("refuses to install with %s", async (_reason, executableMode, ancestorMode) => {
-    const ancestor = join(box.root, "runtime");
+    const ancestor = join(runtimeDir(), "runtime");
     const bin = join(ancestor, "bin");
     mkdirSync(bin, { recursive: true, mode: 0o700 });
     const runtime = copyTestRuntime(bin);
@@ -989,13 +998,19 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
       "its directory opens to other accounts",
       (runtime: string) => chmodSync(dirname(runtime), 0o777),
     ],
+    [
+      "its directory becomes shared and sticky",
+      (runtime: string) => chmodSync(dirname(runtime), 0o1777),
+    ],
     ["other accounts can write it", (runtime: string) => chmodSync(runtime, 0o707)],
     [
-      "a symlink replaces it",
+      "a symlink leads out of its directory",
       (runtime: string) => {
-        const moved = `${runtime}-moved`;
-        renameSync(runtime, moved);
-        symlinkSync(moved, runtime);
+        const open = join(runtimeDir(), "open");
+        mkdirSync(open);
+        chmodSync(open, 0o777);
+        renameSync(runtime, join(open, "node"));
+        symlinkSync(join(open, "node"), runtime);
       },
     ],
     [
@@ -1009,7 +1024,7 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
       },
     ],
   ] as const)("skips context without running Node once %s", async (_name, change) => {
-    const bin = join(box.root, "runtime");
+    const bin = join(runtimeDir(), "runtime");
     mkdirSync(bin, { mode: 0o700 });
     const runtime = copyTestRuntime(bin);
     const command = commandWithRuntime(runtime);
@@ -1026,7 +1041,7 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
   });
 
   it("skips context when the real installer-selected runtime disappears", async () => {
-    const runtime = copyTestRuntime(box.root);
+    const runtime = copyTestRuntime(runtimeDir());
     const command = commandWithRuntime(runtime);
     const before = await emit("UserPromptSubmit", prompt("Disposable runtime works"), { command });
     expect(expectRouting(before.bodies, "UserPromptSubmit").promptLine).toBe(
@@ -1046,7 +1061,7 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
   });
 
   it("prefers the installer-selected runtime for a legacy command even with system Node", async () => {
-    const runtime = copyTestRuntime(box.root);
+    const runtime = copyTestRuntime(runtimeDir());
     const command = commandWithRuntime(runtime);
     const shim = legacyShim();
     const legacy = commandFor(shim);

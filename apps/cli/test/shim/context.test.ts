@@ -1,5 +1,15 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  constants,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { HookInput } from "../../../engine/src/sources/claude-code/source.ts";
@@ -9,6 +19,7 @@ import {
   hookPayload,
   liveShimEnv,
   makeHome,
+  runtimeRoot,
   SHIM,
   shimEnv,
   startServer,
@@ -22,7 +33,13 @@ type Delivery = (typeof deliveries)[number];
 type Source = "claude-code" | "codex";
 type ContextEvent = "UserPromptSubmit" | "SessionStart";
 type Installed = { source: Source; event: ContextEvent; capturePrompts?: boolean };
-type Invocation = "legacy" | "missing-runtime" | "--tool" | Installed;
+type Invocation =
+  | "legacy"
+  | "missing-runtime"
+  | "shared-runtime"
+  | "linked-runtime"
+  | "--tool"
+  | Installed;
 
 const secret = "sk-ant-taskville-synthetic-privacy-test-123456";
 const secondLine = "synthetic-second-line-private";
@@ -131,6 +148,7 @@ async function observe(
 ) {
   const home = makeHome();
   const server = await startServer(delivery === "response lost" ? { kind: "hang" } : undefined);
+  let runtimes: ReturnType<typeof runtimeRoot> | undefined;
   try {
     const bin = join(home.root, "observe-bin");
     const tmp = join(home.root, "tmp");
@@ -150,8 +168,19 @@ async function observe(
     } else if (invocation === "--tool") {
       args = [script, invocation];
     } else {
-      const candidate =
-        invocation === "missing-runtime" ? join(home.root, "absent-node") : process.execPath;
+      let candidate = process.execPath;
+      if (invocation === "missing-runtime") candidate = join(home.root, "absent-node");
+      if (invocation === "linked-runtime" || invocation === "shared-runtime") {
+        runtimes = runtimeRoot();
+        const dir = join(runtimes.dir, "bin");
+        mkdirSync(dir, { mode: 0o700 });
+        candidate = join(dir, "node");
+        if (invocation === "linked-runtime") symlinkSync(process.execPath, candidate);
+        else {
+          copyFileSync(process.execPath, candidate, constants.COPYFILE_FICLONE);
+          chmodSync(dir, 0o1777);
+        }
+      }
       args = [sourceShimWithNode(script, home.root, candidate)];
     }
     const run = await runHook(args, input, home.root, {
@@ -199,6 +228,7 @@ async function observe(
   } finally {
     await server.close();
     home.remove();
+    runtimes?.remove();
   }
 }
 
@@ -448,6 +478,16 @@ describe.each<{ source: Source; script: string }>([
       });
     },
   );
+
+  it("gives raw input only to a fallback Node that no other account can replace", async () => {
+    const serialized = JSON.stringify(hookPayload(577));
+    const linked = await observe(script, serialized, "accepted", "linked-runtime");
+    expect(linked.received).toHaveLength(1);
+    const shared = await observe(script, serialized, "accepted", "shared-runtime");
+    expect(shared.run.code).toBe(0);
+    expect(shared.received).toEqual([]);
+    expect(shared.spool).toEqual([]);
+  });
 
   it.each(deliveries)("protects unopted prompt and title bytes when %s", async (delivery) => {
     const prompt = JSON.stringify({

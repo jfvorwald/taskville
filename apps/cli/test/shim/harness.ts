@@ -8,12 +8,14 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 
 export const SHIM = join(import.meta.dirname, "..", "..", "hooks", "claude-code-shim.sh");
 
@@ -256,4 +258,20 @@ export function hookPayload(index: number, bytes = 200): Record<string, unknown>
   // Quotes, backslashes, and non-ASCII so escaping mistakes would show.
   const filler = `${"x".repeat(pad)}`.replace(/x{40}/g, 'x"\\ é 🙂 x'.padEnd(40, "x"));
   return { ...base, tool_response: { stdout: filler } };
+}
+
+/**
+ * A disposable directory for a Node copy. Context hooks refuse a runtime under a directory other
+ * accounts can write, and Linux keeps its temporary directory shared.
+ */
+export function runtimeRoot(): { dir: string; remove(): void } {
+  const shared = (dir: string): boolean =>
+    (statSync(dir).mode & 0o022) !== 0 || (dirname(dir) !== dir && shared(dirname(dir)));
+  let base = realpathSync(tmpdir());
+  if (shared(base)) {
+    base = join(homedir(), ".cache");
+    mkdirSync(base, { recursive: true, mode: 0o700 });
+  }
+  const dir = realpathSync(mkdtempSync(join(base, "taskville-test-runtime-")));
+  return { dir, remove: () => rmSync(dir, { recursive: true, force: true }) };
 }
