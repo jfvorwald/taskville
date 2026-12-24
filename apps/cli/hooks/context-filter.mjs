@@ -961,7 +961,7 @@ const MAX_CODE_POINTS = 96;
 const MAX_WRAPS = 8;
 const MAX_PIECE = 512;
 const WRAP = /[\s\u0085"'`\\+,;()[\]]+/u;
-const ATTACHED_MASK = /[^\s(]\[REDACTED:|\[REDACTED:[a-z-]+\](?![,.;:!?)]*(?:\s|$))/u;
+const ATTACHED_MASK = /[^\s(]\[REDACTED:|\[REDACTED:[a-z-]+\](?![,.;:!?)]*(?:\s|…?$))/u;
 const LINE_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/u;
 const UNSAFE = /[\p{Cs}\uFFFD]/u;
 const CONTROLS = /[\p{Cc}\p{Bidi_Control}]/gu;
@@ -996,7 +996,8 @@ const CREDENTIAL_USE = [
 	/\bidentified\s+(?:by|with)\b/iu,
 	/(?<![A-Za-z$])(?:(?:pw|pwd|pass)=|(?:pw|pwd):)/iu,
 	/sqlplus|masterauth|chpasswd|mkpasswd|openssl +passwd|xfreerdp|securestring|\bnet +use\b|\bsecrets? +(?:set|put)\b/iu,
-	/(?<![A-Za-z])AUTH\s+\S|redis-cli(?![A-Za-z])[^\n]{0,256}\sauth\s/u,
+	/(?<![A-Za-z])AUTH\s+\S/u,
+	/redis-cli(?![A-Za-z])[^\n]{0,256}\sauth\s/iu,
 	/(?<![A-Za-z])basic\s+(?=[A-Za-z0-9+/]{0,512}?[0-9+=])[A-Za-z0-9+/=]{8}/iu,
 	/:\/\/[^\s/@:[]*:(?![0-9]{1,5}(?![^\s/?#)\]>.,;"'`]))/u
 ];
@@ -1091,7 +1092,10 @@ function localLine(value) {
 	let offset = 0;
 	let clipAt = 0;
 	for (const point of text) {
-		if (points === MAX_CODE_POINTS) return `${text.slice(0, clipAt)}…`;
+		if (points === MAX_CODE_POINTS) {
+			const cut = [...text.matchAll(MARKER)].find(({ index, 0: mask }) => index < clipAt && index + mask.length > clipAt);
+			return `${text.slice(0, cut?.index ?? clipAt).trimEnd()}…`;
+		}
 		clipAt = offset;
 		offset += point.length;
 		points += 1;

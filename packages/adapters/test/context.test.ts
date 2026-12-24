@@ -196,6 +196,7 @@ describe("localLine", () => {
     ["a value after a feature name", "Password policy: plumword"],
     ["a Redis login", "redis-cli AUTH plumword"],
     ["a Redis login with a user", "redis-cli auth default plumword"],
+    ["a Redis login in mixed case", "redis-cli Auth plumword"],
     ["a Redis login on its own", "AUTH default plumword"],
     ["a Redis server password", "redis-cli CONFIG SET requirepass plumword"],
     ["a Redis replica password", "CONFIG SET masterauth plumword"],
@@ -464,4 +465,20 @@ describe("localLine", () => {
     // A scan that revisits the line for each position cannot finish within the test timeout.
     expect(() => localLine(line)).not.toThrow();
   });
+});
+
+it("gives the same line when it is applied again to a clipped line", () => {
+  for (let words = 0; words < 12; words++) {
+    const line = localLine(
+      `${"word ".repeat(words)}AKIAABCDEFGHIJKLMNOP ${"then update the list of colors ".repeat(5)}`,
+    );
+    expect(line).toMatch(/…$/u);
+    expect(localLine(line)).toBe(line);
+  }
+  for (let pad = 40; pad < 96; pad++) {
+    const line = localLine(
+      `${"x".repeat(pad)} AKIAABCDEFGHIJKLMNOP and more words after it, a few`,
+    );
+    if (line !== undefined) expect(localLine(line), line).toBe(line);
+  }
 });
