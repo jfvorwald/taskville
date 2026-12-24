@@ -25,8 +25,8 @@ const at = (angle: number, radius: number): Point => ({
 const gap = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
 const row = (start: number) => Array.from({ length: 7 }, (_, i) => workSpot(start + i, 1));
 
-function helperAt(index: number, parent: Point) {
-  const { angle, radius } = workSpot(index, reachOf(0), parent);
+function helperAt(index: number, parent: Point, reach = reachOf(0)) {
+  const { angle, radius } = workSpot(index, reach, parent);
   const offset = at(angle, radius);
   return { x: parent.x + offset.x, z: parent.z + offset.z, angle };
 }
@@ -268,6 +268,130 @@ describe("workSpot (the arc)", () => {
       expect(workSpot(i, 0.5).radius).toBeCloseTo(workSpot(i, 1).radius * 0.5, 10);
       expect(workSpot(i, 0.5).angle).toBe(workSpot(i, 1).angle);
     }
+  });
+});
+
+describe("workSpot at constrained street anchors", () => {
+  const { areas, bounds, graph } = buildCityLayout();
+  const { nodes, edges } = graph;
+  const streetPoint = (x: number, z: number) => {
+    const node = nodes.find(
+      (node) =>
+        (node.kind === "street" || node.kind === "junction") && node.x === x && node.z === z,
+    );
+    if (!node) throw new Error(`Missing street point (${x}, ${z})`);
+    return node;
+  };
+  const junctions = nodes.filter(({ kind }) => kind === "junction");
+  const xs = junctions.map(({ x }) => x);
+  const zs = junctions.map(({ z }) => z);
+  const corners = junctions.filter(
+    ({ x, z }) =>
+      (x === Math.min(...xs) || x === Math.max(...xs)) &&
+      (z === Math.min(...zs) || z === Math.max(...zs)),
+  );
+  const childAnchors = corners.flatMap((corner) =>
+    Array.from({ length: 3 }, (_, i) => {
+      const child = helperAt(i, corner);
+      return {
+        ...child,
+        id: `${corner.id} child ${i} (${child.x.toFixed(3)}, ${child.z.toFixed(3)})`,
+      };
+    }),
+  );
+
+  const bypass = streetPoint(0, -6.1);
+  const bypassAnchors = [
+    bypass,
+    ...nodes
+      .filter(
+        ({ id, z }) =>
+          z === bypass.z &&
+          edges.some(
+            ({ from, to }) =>
+              (from === bypass.id && to === id) || (to === bypass.id && from === id),
+          ),
+      )
+      .map((neighbor) => ({
+        id: `${bypass.id} toward ${neighbor.id}`,
+        x: (bypass.x + neighbor.x) / 2,
+        z: bypass.z,
+      })),
+  ];
+  const workshop = areas.find(({ id }) => id === "workshop")?.footprint;
+  if (!workshop) throw new Error("Missing Workshop footprint");
+  const southStreet = [streetPoint(10, 15)];
+
+  it.each([
+    {
+      name: "three second-generation siblings at corner child anchors",
+      anchors: childAnchors,
+      generation: 2,
+      count: 3,
+    },
+    {
+      name: "21 helpers on the Workshop bypass",
+      anchors: bypassAnchors,
+      generation: 1,
+      count: 21,
+      clearsWorkshop: true,
+    },
+    { name: "24 helpers at the south street", anchors: southStreet, generation: 1, count: 24 },
+    { name: "40 helpers at the south street", anchors: southStreet, generation: 1, count: 40 },
+  ])("fits $name", ({ anchors, generation, count, clearsWorkshop }) => {
+    expect(anchors.length).toBeGreaterThan(clearsWorkshop ? 1 : 0);
+    const reach = reachOf(generation - 1);
+    const door = doorRadius(reach);
+    const siblingGap = 0.5 * reach;
+    const body = new Mesh(crewGeometries().body);
+    body.scale.setScalar(subagentScale(generation));
+    const box = new Box3();
+    const outside: string[] = [];
+    const insideDoor: string[] = [];
+    const overlapsWorkshop: string[] = [];
+    const crowded: string[] = [];
+    for (const parent of anchors) {
+      const helpers = Array.from({ length: count }, (_, i) => helperAt(i, parent, reach));
+      const pairs: { i: number; j: number; distance: number }[] = [];
+      for (const [i, helper] of helpers.entries()) {
+        const label = `${parent.id} helper ${i}`;
+        body.position.set(helper.x, 0, helper.z);
+        body.rotation.y = helper.angle;
+        box.setFromObject(body, true);
+        const edge = Math.min(
+          box.min.x - bounds.minX,
+          bounds.maxX - box.max.x,
+          box.min.z - bounds.minZ,
+          bounds.maxZ - box.max.z,
+        );
+        if (edge < 0) outside.push(`${label}: ${(-edge).toFixed(3)} m beyond ground`);
+        if (
+          clearsWorkshop &&
+          box.max.x > workshop.cx - workshop.halfX &&
+          box.min.x < workshop.cx + workshop.halfX &&
+          box.max.z > workshop.cz - workshop.halfZ &&
+          box.min.z < workshop.cz + workshop.halfZ
+        )
+          overlapsWorkshop.push(label);
+        const parentGap = gap(helper, parent);
+        if (parentGap < door) insideDoor.push(`${label}: ${parentGap.toFixed(3)} m from parent`);
+        for (let j = i + 1; j < helpers.length; j++) {
+          const distance = gap(helper, helpers[j]);
+          if (distance <= siblingGap) pairs.push({ i, j, distance });
+        }
+      }
+      if (pairs.length > 0) {
+        const closest = pairs
+          .sort((a, b) => a.distance - b.distance)
+          .slice(0, 5)
+          .map(({ i, j, distance }) => `${i}/${j} ${distance.toFixed(3)} m`);
+        crowded.push(`${parent.id}: ${pairs.length} close pairs, closest ${closest.join(", ")}`);
+      }
+    }
+    expect.soft(outside, "rotated helper bodies fit on the ground").toEqual([]);
+    expect.soft(overlapsWorkshop, "helper bodies clear the Workshop footprint").toEqual([]);
+    expect.soft(insideDoor, `helpers stand at least ${door} m from their parent`).toEqual([]);
+    expect.soft(crowded, `sibling pairs stay more than ${siblingGap} m apart`).toEqual([]);
   });
 });
 
