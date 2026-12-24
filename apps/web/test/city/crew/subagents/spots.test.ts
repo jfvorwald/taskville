@@ -357,17 +357,17 @@ describe("workSpot at constrained street anchors", () => {
   const overlaps = (a: Box2, b: Box2) =>
     a.min.x < b.max.x && a.max.x > b.min.x && a.min.y < b.max.y && a.max.y > b.min.y;
 
-  function threeWorkingHelpers(finishThirdAt?: number) {
+  function visibleCrewPositions(count: number, finishLastAt?: number) {
     const formation = new CrewFormation();
-    const ids = ["helper-1", "helper-2", "helper-3"];
+    const ids = Array.from({ length: count }, (_, index) => `helper-${index + 1}`);
     const reach = reachOf(0);
     const footings = new Map<string, Point & { detouring: boolean }>();
     return (parent: Point, travelMs: number) => {
       const nowMs = WALK_OUT_MS + travelMs;
       const visible = ids.flatMap((id, index) => {
         const finishedAtMs =
-          index === 2 && finishThirdAt !== undefined && travelMs >= finishThirdAt
-            ? WALK_OUT_MS + finishThirdAt
+          index === count - 1 && finishLastAt !== undefined && travelMs >= finishLastAt
+            ? WALK_OUT_MS + finishLastAt
             : undefined;
         const frame = subagentFrame(
           finishedAtMs === undefined ? { startedAtMs: 0 } : { startedAtMs: 0, finishedAtMs },
@@ -636,7 +636,7 @@ describe("workSpot at constrained street anchors", () => {
     expect(courier).toMatchObject({ slotId: "security:0", onTheWay: false });
 
     const finishAt = 4_400;
-    const positions = threeWorkingHelpers(finishAt);
+    const positions = visibleCrewPositions(3, finishAt);
     let previous = positions(courier, 0)[2];
     expect(previous).toMatchObject({ id: "helper-3", phase: "working" });
     navigator.sync([{ ...parent, area: "dispatch" }]);
@@ -669,18 +669,64 @@ describe("workSpot at constrained street anchors", () => {
     }
   });
 
-  it("settles three helpers into a legible formation after walking from Test Lab to Workshop", () => {
-    const parent: NavIntent = { id: "parent", area: "test_lab", rest: "working" };
+  it("keeps a lone helper at handover distance while the Courier walks from Review to Test Lab", () => {
+    const parent: NavIntent = { id: "parent", area: "review", rest: "working" };
     const navigator = createNavigator({ layout });
     navigator.sync([parent], { place: true });
     navigator.tick(0);
     const courier = navigator.get(parent.id);
+    if (!courier) throw new Error("Missing Review Courier");
+    expect(courier).toMatchObject({ slotId: "review:0", onTheWay: false });
+
+    const finishAt = 8_500;
+    const stepMs = 20;
+    const positions = visibleCrewPositions(1, finishAt);
+    expect(positions(courier, 0)).toMatchObject([{ id: "helper-1", phase: "working" }]);
+    navigator.sync([{ ...parent, area: "test_lab" }]);
+    expect(courier).toMatchObject({ slotId: "test_lab:0", onTheWay: true });
+
+    const distances: number[] = [];
+    const handoverEndsAt = finishAt + RETURN_MS + HAND_OVER_MS;
+    for (let now = stepMs; now < handoverEndsAt; now += stepMs) {
+      navigator.tick(now);
+      const [helper] = positions(courier, now);
+      if (helper?.phase !== "handing_over") continue;
+      expect(courier.onTheWay).toBe(true);
+      distances.push(gap(courier, helper));
+    }
+    expect(distances).toHaveLength(HAND_OVER_MS / stepMs);
+    const outside = distances.filter((distance) => distance < 0.6 || distance > 0.8);
+    expect(
+      outside.length,
+      `handover distance ranged from ${Math.min(...distances).toFixed(3)} m to ${Math.max(...distances).toFixed(3)} m`,
+    ).toBe(0);
+  });
+
+  it.each([
+    { destination: "workshop", occupied: 0 },
+    { destination: "archives", occupied: 1 },
+  ] as const)("$destination parking settles three helpers", ({ destination, occupied }) => {
+    const parent: NavIntent = { id: "parent", area: "test_lab", rest: "working" };
+    const workers = Array.from(
+      { length: occupied },
+      (_, index): NavIntent => ({ id: `worker-${index}`, area: destination, rest: "working" }),
+    );
+    const navigator = createNavigator({ layout });
+    navigator.sync([...workers, parent], { place: true });
+    navigator.tick(0);
+    for (const [index, worker] of workers.entries()) {
+      expect(navigator.get(worker.id)).toMatchObject({
+        slotId: `${destination}:${index}`,
+        onTheWay: false,
+      });
+    }
+    const courier = navigator.get(parent.id);
     if (!courier) throw new Error("Missing Test Lab Courier");
     expect(courier).toMatchObject({ slotId: "test_lab:0", onTheWay: false });
 
-    const positions = threeWorkingHelpers();
+    const positions = visibleCrewPositions(3);
     let previous = positions(courier, 0);
-    navigator.sync([{ ...parent, area: "workshop" }]);
+    navigator.sync([...workers, { ...parent, area: destination }]);
     expect(courier.onTheWay).toBe(true);
     let now = 0;
     while (courier.onTheWay && now < 30_000) {
@@ -688,12 +734,16 @@ describe("workSpot at constrained street anchors", () => {
       navigator.tick(now);
       previous = positions(courier, now);
     }
-    expect(courier).toMatchObject({ slotId: "workshop:0", onTheWay: false, state: "working" });
+    expect(courier).toMatchObject({
+      slotId: `${destination}:${occupied}`,
+      onTheWay: false,
+      state: "working",
+    });
 
     const settledAt = now + 5_000;
     const conflicts = new Set<string>();
     let largestStep = { id: "", distance: 0 };
-    while (now < settledAt + 60) {
+    while (now < settledAt + 5_000) {
       now += 20;
       navigator.tick(now);
       const helpers = positions(courier, now);
@@ -717,9 +767,9 @@ describe("workSpot at constrained street anchors", () => {
       previous = helpers;
     }
     expect
-      .soft(largestStep.distance, `${largestStep.id} step five seconds after parking`)
+      .soft(largestStep.distance, `${largestStep.id} step 5–10 seconds after parking`)
       .toBeLessThanOrEqual(0.01);
-    expect.soft([...conflicts], "overlapping projected silhouettes at Workshop").toEqual([]);
+    expect.soft([...conflicts], "overlapping projected silhouettes after parking").toEqual([]);
   });
 
   it("keeps one working helper steady on an Archives arrival and departure", () => {
