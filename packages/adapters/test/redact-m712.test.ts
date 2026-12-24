@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { redactText } from "../src/redact/index.ts";
+import { maskMarker, redactText } from "../src/redact/index.ts";
 
 // M7.12 (#222 gaps G-1 to G-4, #215 F5). Fake secrets are assembled at runtime so no
 // token-shaped literal sits in the source. None is real.
@@ -66,6 +66,49 @@ describe("M7.12 G-3: no word cap before -p<password>", () => {
     const result = redactText(input);
     expect(result.text).not.toContain(pw);
     expect(result.text).toContain("-p 2222 host");
+  });
+});
+
+describe("chained password commands", () => {
+  const second = "hunter42";
+  const third = "third789";
+  const mask = maskMarker("sensitive-value");
+
+  it.each([
+    ["mysql", `sshpass -p ${pw} mysql -p${second}`, `sshpass -p ${mask} mysql -p${mask}`],
+    [
+      "mysql separated by a tab",
+      `sshpass -p ${pw}\tmysql -p${second}`,
+      `sshpass -p ${mask}\tmysql -p${mask}`,
+    ],
+    [
+      "mysqldump",
+      `sshpass -p ${pw} mysqldump -p${second} app`,
+      `sshpass -p ${mask} mysqldump -p${mask} app`,
+    ],
+    [
+      "another sshpass with an SSH port",
+      `sshpass -p ${pw} sshpass -p${second} ssh -p 2222 host`,
+      `sshpass -p ${mask} sshpass -p${mask} ssh -p 2222 host`,
+    ],
+    [
+      "multiple levels inside a shell wrapper",
+      `sh -c 'sshpass -p ${pw} sshpass -p ${second} mysql -p${third} app'`,
+      `sh -c 'sshpass -p ${mask} sshpass -p ${mask} mysql -p${mask} app'`,
+    ],
+    [
+      "an env wrapper between commands",
+      `sshpass -p ${pw} env mysql -p${second}`,
+      `sshpass -p ${mask} env mysql -p${mask}`,
+    ],
+  ])("masks passwords in %s", (_name, input, expected) => {
+    expect(redactText(input).text).toBe(expected);
+  });
+
+  it("keeps an ordinary SSH port readable", () => {
+    const ssh = "ssh -p 2222 host";
+    expect(redactText(ssh).text).toBe(ssh);
+    expect(redactText(`sshpass -p ${pw} ${ssh}`).text).toBe(`sshpass -p ${mask} ${ssh}`);
   });
 });
 

@@ -35,6 +35,12 @@ describe("localLine", () => {
     expect([...(clipped ?? "")].length).toBeLessThanOrEqual(96);
   });
 
+  it("masks chained password commands in a first-line excerpt", () => {
+    const input = "Review sshpass -p first123 mysql -phunter42\nprivate synthetic tail";
+    const mask = maskMarker("sensitive-value");
+    expect(localLine(input)).toBe(`Review sshpass -p ${mask} mysql -p${mask}`);
+  });
+
   it("bounds and clips Unicode code points", () => {
     const seedling = "🌱";
     expect(localLine(seedling.repeat(96))).toBe(seedling.repeat(96));

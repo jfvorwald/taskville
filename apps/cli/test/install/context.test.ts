@@ -634,6 +634,19 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
         }
       });
 
+      it("protects chained password commands in delivered excerpts", async () => {
+        for (const [makeInput, key, command, first, second] of [
+          [prompt, "promptLine", "mysql", "first123", "hunter42"],
+          [title, "title", "mysqldump", "sample123", "example42"],
+        ] as const) {
+          const input = makeInput(`Review sshpass -p ${first} ${command} -p${second}\n${later}`);
+          const observed = await emit(input.hook_event_name, input);
+          const payload = delivered(observed, input.hook_event_name);
+          expect.soft(payload[key]).toMatch(/^Review sshpass /u);
+          expectNoPrivateBytes(observed.visible, [first, second, later]);
+        }
+      });
+
       it("protects excerpts with a zero-width character in a sensitive assignment", async () => {
         for (const [event, makeInput, secret] of [
           ["UserPromptSubmit", prompt, "synthetic-prompt-value"],
