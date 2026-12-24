@@ -36,7 +36,10 @@ function bridge(
   });
 }
 
-function notice(emit: Emit, { ms = 6100, prompt = PROMPT, late = false, worker = false } = {}) {
+function notice(
+  emit: Emit,
+  { id = "notice-one", ms = 6100, prompt = PROMPT, late = false, worker = false } = {},
+) {
   const { events } = mapClaudeCodeHook(
     {
       session_id: SESSION,
@@ -45,7 +48,7 @@ function notice(emit: Emit, { ms = 6100, prompt = PROMPT, late = false, worker =
       message: worker ? "teammate needs permission for Bash" : "Claude Code needs your permission",
       ...(prompt === "" ? {} : { prompt_id: prompt }),
     },
-    { projectId: PROJECT, sourceEventId: "notice-one", receivedAt: at(ms), late },
+    { projectId: PROJECT, sourceEventId: id, receivedAt: at(ms), late },
   );
   const [mapped] = events;
   if (events.length !== 1 || mapped?.type !== "request.opened") {
@@ -65,6 +68,14 @@ function allow(emit: Emit, requestId = HOLD, sourceId = ENGINE) {
     "request.resolved",
     { requestId, resolution: "answered_here", decision: "allow" },
     { ...LEAD, sourceId, occurredAt: at(6400) },
+  );
+}
+
+function terminalAllow(emit: Emit, requestId = HOLD) {
+  return emit(
+    "request.resolved",
+    { requestId, resolution: "answered_elsewhere", decision: "allow" },
+    { ...LEAD, sourceId: BRIDGE, occurredAt: at(6400) },
   );
 }
 
@@ -116,17 +127,93 @@ describe("a delayed Claude permission notice", () => {
       openedAt: noticeFirst ? at(-100) : at(0),
       mergedRequestIds: [alias],
     });
-    const resolution =
-      sourceId === BRIDGE
-        ? allow(emit, alias)
-        : emit(
-            "request.resolved",
-            { requestId: HOLD, resolution: "answered_elsewhere", decision: "allow" },
-            { ...LEAD, sourceId: BRIDGE, occurredAt: at(6400) },
-          );
+    const resolution = sourceId === BRIDGE ? allow(emit, alias) : terminalAllow(emit);
     const resolved = reduce(before, resolution);
     expect(openIds(resolved)).toEqual([]);
     expect(resolved.requests[HOLD]?.state).toBe(resolution.payload.resolution);
+  });
+
+  it.each([
+    { order: "notice A first", noticeFirst: true },
+    { order: "bridge first", noticeFirst: false },
+  ])(
+    "keeps a second prompt separate from a bridge without a prompt ID ($order)",
+    ({ noticeFirst }) => {
+      const emit = eventStream();
+      const earlyNotice = noticeFirst ? notice(emit, { ms: -100 }) : undefined;
+      const held = bridge(emit, { prompt: "" });
+      const first = earlyNotice ?? notice(emit);
+      const firstId = first.payload.requestId;
+      const withFirst = run(noticeFirst ? [first, held] : [held, first]);
+      expect(openIds(withFirst)).toEqual([HOLD]);
+      expect(withFirst.requests[HOLD]?.mergedRequestIds).toEqual([firstId]);
+
+      const second = notice(emit, { id: "notice-two", ms: 6200, prompt: "prompt-two" });
+      const secondId = second.payload.requestId;
+      const afterAllow = reduce(reduce(withFirst, second), allow(emit, firstId));
+      expect(afterAllow.requests[HOLD]?.state).toBe("answered_here");
+      expect(openIds(afterAllow)).toEqual([secondId]);
+      expect(afterAllow.requests[HOLD]?.mergedRequestIds).toEqual([firstId]);
+      expect(afterAllow.requests[secondId]?.answerable).toBe(false);
+    },
+  );
+
+  it("requires the bridge's own prompt ID to absorb a notice after Allow", () => {
+    const emit = eventStream();
+    const held = bridge(emit, { prompt: "" });
+    const first = notice(emit);
+    const accepted = allow(emit);
+    const delayed = notice(emit, { id: "notice-two", ms: 6200 });
+    const state = run([held, first, accepted, delayed]);
+    expect(openIds(state)).toEqual([delayed.payload.requestId]);
+    expect(state.requests[HOLD]).toMatchObject({
+      state: "answered_here",
+      mergedRequestIds: [first.payload.requestId],
+    });
+    expect(state.requests[delayed.payload.requestId]?.answerable).toBe(false);
+  });
+
+  it("keeps an unheld bridge request open on a spooled completion older than the bridge", () => {
+    const emit = eventStream();
+    const first = notice(emit, { ms: -100 });
+    const unheld = bridge(emit, { sourceId: UNHELD });
+    const olderCompletion = emit(
+      "tool_call.finished",
+      { toolCallId: "previous-shell", phase: "succeeded" },
+      { ...LEAD, occurredAt: at(-50), late: true },
+    );
+    const beforeCompletion = run([first, unheld]);
+    expect(openIds(beforeCompletion)).toEqual([HOLD]);
+    expect(beforeCompletion.requests[HOLD]).toMatchObject({
+      answerable: false,
+      openedAt: first.occurredAt,
+      mergedRequestIds: [first.payload.requestId],
+    });
+    const afterCompletion = reduce(beforeCompletion, olderCompletion);
+    expect(openIds(afterCompletion)).toEqual([HOLD]);
+    expect(afterCompletion.requests[HOLD]?.openedAt).toBe(first.occurredAt);
+  });
+
+  it("keeps a notice independent when a held request has a same-tool unheld alias", () => {
+    const emit = eventStream();
+    const held = bridge(emit);
+    const unheld = bridge(emit, { id: "bridge:request:unheld", sourceId: UNHELD });
+    const notification = notice(emit);
+    const noticeId = notification.payload.requestId;
+    const unheldId = unheld.payload.requestId;
+    const before = run([held, unheld, notification]);
+    expect(openIds(before)).toEqual([HOLD, noticeId]);
+    expect(before.requests[HOLD]).toMatchObject({
+      answerable: true,
+      mergedRequestIds: [unheldId],
+    });
+    expect(before.requests[noticeId]?.answerable).toBe(false);
+
+    const afterTerminal = reduce(before, terminalAllow(emit, unheldId));
+    expect(openIds(afterTerminal)).toEqual([HOLD, noticeId]);
+    const afterAllow = reduce(afterTerminal, allow(emit));
+    expect(openIds(afterAllow)).toEqual([noticeId]);
+    expect(afterAllow.requests[HOLD]?.state).toBe("answered_here");
   });
 
   it.each([
