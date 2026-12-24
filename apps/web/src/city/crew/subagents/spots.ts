@@ -6,6 +6,7 @@ import {
   projectToScreen,
   type WorkstationSlot,
 } from "../../layout/index.ts";
+import { CREW_INDIVIDUAL_LIMIT } from "./crew.ts";
 import { subagentScale } from "./generation.ts";
 
 // Where a family stands around its parent (+z is the front). Distances are for a full-size
@@ -17,10 +18,14 @@ const ROW_STEP = 0.51;
 const DOOR_RADIUS = 0.7;
 const BODY_MARGIN = 0.2;
 const SLOT_CLEARANCE = 0.701;
+const STOP_BODY_RADIUS = 0.45;
 const HELPER_CLEARANCE = 0.52;
 const GRID_STEP = 0.56;
 const TRAVEL_GRID_STEP = 0.83;
 const TRAVEL_EXTENT = 1.72;
+const FALLBACK_GRID_STEPS = 24;
+const FOLLOW_STEP_MS = 200;
+const FOLLOW_STEP_METERS = 0.6;
 // Start the station transition after the parent has left the passing street lane.
 const STATION_BLEND_DISTANCE = 0.4;
 const EXPANDED_CREW_SIZE = 21;
@@ -71,21 +76,46 @@ const worldPoint = (parent: Point, point: Point) => ({
   z: parent.z + point.z,
 });
 const spotFrom = ({ x, z }: Point): Spot => ({ angle: Math.atan2(x, z), radius: Math.hypot(x, z) });
+const asPlacement = (spot: Spot) => ({ ...offset(spot), ...spot });
 
-function distanceToWalk(from: Point, to: Point, stop: Point): number {
+const { areas, bounds, breakSites, graph, slots } = CITY_LAYOUT;
+const OBSTACLES = [
+  ...areas.map(({ footprint }) => footprint),
+  ...breakSites.flatMap(({ props }) =>
+    props.map(({ x: cx, z: cz, halfX, halfZ }) => ({ cx, cz, halfX, halfZ })),
+  ),
+];
+const STOPS = [...slots, ...graph.nodes.filter(({ kind }) => kind === "plaza" || kind === "break")];
+const MARKER = offset(markerSpot(1));
+const ZOOM = fitZoom(DESKTOP, CITY_CAMERA, CITY_LAYOUT);
+
+function squaredDistanceToWalk(from: Point, to: Point, stop: Point): number {
   const dx = to.x - from.x;
   const dz = to.z - from.z;
   const along = ((stop.x - from.x) * dx + (stop.z - from.z) * dz) / (dx * dx + dz * dz);
   const t = Math.max(0, Math.min(1, along));
-  return Math.hypot(from.x + t * dx - stop.x, from.z + t * dz - stop.z);
+  return (from.x + t * dx - stop.x) ** 2 + (from.z + t * dz - stop.z) ** 2;
 }
 
-function crossesFootprint(from: Point, to: Point, { cx, cz, halfX, halfZ }: Footprint): boolean {
+function crossesFootprint(
+  from: Point,
+  to: Point,
+  { cx, cz, halfX, halfZ }: Footprint,
+  margin: number,
+): boolean {
+  if (
+    Math.max(from.x, to.x) <= cx - halfX - margin ||
+    Math.min(from.x, to.x) >= cx + halfX + margin ||
+    Math.max(from.z, to.z) <= cz - halfZ - margin ||
+    Math.min(from.z, to.z) >= cz + halfZ + margin
+  ) {
+    return false;
+  }
   let enter = 0;
   let leave = 1;
   for (const [first, last, center, half] of [
-    [from.x, to.x, cx, halfX + BODY_MARGIN],
-    [from.z, to.z, cz, halfZ + BODY_MARGIN],
+    [from.x, to.x, cx, halfX + margin],
+    [from.z, to.z, cz, halfZ + margin],
   ]) {
     const delta = last - first;
     if (delta === 0) {
@@ -100,24 +130,58 @@ function crossesFootprint(from: Point, to: Point, { cx, cz, halfX, halfZ }: Foot
   return enter < leave;
 }
 
-function buildStationFormations() {
-  const { areas, bounds, breakSites, graph, slots } = CITY_LAYOUT;
-  const obstacles = [
-    ...areas.map(({ footprint }) => footprint),
-    ...breakSites.flatMap(({ props }) =>
-      props.map(({ x: cx, z: cz, halfX, halfZ }) => ({ cx, cz, halfX, halfZ })),
-    ),
-  ];
-  const occupied = [
-    ...slots,
-    ...graph.nodes.filter(({ kind }) => kind === "plaza" || kind === "break"),
-  ];
-  const zoom = fitZoom(DESKTOP, CITY_CAMERA, CITY_LAYOUT);
-  const marker = offset(markerSpot(1));
-  const grid = Array.from({ length: 15 }, (_, i) => (i - 7) * GRID_STEP);
-  const candidates = grid
+function gridPoints(steps: number): Point[] {
+  const grid = Array.from({ length: 2 * steps + 1 }, (_, i) => (i - steps) * GRID_STEP);
+  return grid
     .flatMap((x) => grid.map((z) => ({ x, z })))
     .sort((a, b) => distance(a, ORIGIN) - distance(b, ORIGIN));
+}
+
+function clearApproach(
+  parent: Point,
+  point: Point,
+  radius: number,
+  reach: number,
+  ownStop?: Point,
+  stopClearance = STOP_BODY_RADIUS + BODY_MARGIN * reach,
+): boolean {
+  const margin = BODY_MARGIN * reach;
+  const target = { x: parent.x + point.x * reach, z: parent.z + point.z * reach };
+  if (
+    radius < DOOR_RADIUS + 0.05 ||
+    target.x < bounds.minX + margin ||
+    target.x > bounds.maxX - margin ||
+    target.z < bounds.minZ + margin ||
+    target.z > bounds.maxZ - margin ||
+    distance(point, MARKER) < HELPER_CLEARANCE
+  ) {
+    return false;
+  }
+  const door = {
+    x: parent.x + (point.x * DOOR_RADIUS * reach) / radius,
+    z: parent.z + (point.z * DOOR_RADIUS * reach) / radius,
+  };
+  return (
+    OBSTACLES.every((footprint) => !crossesFootprint(door, target, footprint, margin)) &&
+    STOPS.every(
+      (stop) => stop === ownStop || squaredDistanceToWalk(door, target, stop) >= stopClearance ** 2,
+    )
+  );
+}
+
+// Measure at full size, using the same courier and helper outlines as the placement trial.
+function clearsOnScreen(point: Point, neighbor: Point): boolean {
+  const a = projectToScreen({ ...point, y: 0 }, ZOOM, DESKTOP, CITY_CAMERA);
+  const b = projectToScreen({ ...neighbor, y: 0 }, ZOOM, DESKTOP, CITY_CAMERA);
+  const parent = neighbor === ORIGIN;
+  return (
+    Math.abs(a.x - b.x) >= (parent ? 30.8 : 24.8) ||
+    a.y - b.y >= 46.8 ||
+    b.y - a.y >= (parent ? 70.8 : 46.8)
+  );
+}
+
+function firstChoices() {
   const firstAngles = [FIRST_SPOT.angle];
   for (let step = 1; step <= 18; step++) {
     firstAngles.push(
@@ -125,43 +189,15 @@ function buildStationFormations() {
       FIRST_SPOT.angle - (step * Math.PI) / 18,
     );
   }
-  const firstChoices = firstAngles.map((angle) => offset({ angle, radius: FIRST_RADIUS }));
+  return firstAngles.map((angle) => asPlacement({ angle, radius: FIRST_RADIUS }));
+}
 
-  function safe(parent: WorkstationSlot, point: Point): boolean {
-    const target = worldPoint(parent, point);
-    const radius = distance(point, ORIGIN);
-    if (
-      radius < DOOR_RADIUS + 0.05 ||
-      target.x < bounds.minX + BODY_MARGIN ||
-      target.x > bounds.maxX - BODY_MARGIN ||
-      target.z < bounds.minZ + BODY_MARGIN ||
-      target.z > bounds.maxZ - BODY_MARGIN ||
-      distance(point, marker) < HELPER_CLEARANCE
-    ) {
-      return false;
-    }
-    const door = worldPoint(parent, {
-      x: (point.x * DOOR_RADIUS) / radius,
-      z: (point.z * DOOR_RADIUS) / radius,
-    });
-    return (
-      occupied.every(
-        (stop) => stop === parent || distanceToWalk(door, target, stop) >= SLOT_CLEARANCE,
-      ) && obstacles.every((footprint) => !crossesFootprint(door, target, footprint))
-    );
-  }
+const FIRST_CHOICES = firstChoices();
 
-  // The desktop reserve uses the same courier and helper outlines as the placement trial.
-  function clearsOnScreen(point: Point, neighbor: Point): boolean {
-    const a = projectToScreen({ ...point, y: 0 }, zoom, DESKTOP, CITY_CAMERA);
-    const b = projectToScreen({ ...neighbor, y: 0 }, zoom, DESKTOP, CITY_CAMERA);
-    const parent = neighbor === ORIGIN;
-    return (
-      Math.abs(a.x - b.x) >= (parent ? 30.8 : 24.8) ||
-      a.y - b.y >= 46.8 ||
-      b.y - a.y >= (parent ? 70.8 : 46.8)
-    );
-  }
+function buildStationFormations() {
+  const candidates = gridPoints(7);
+  const safe = (parent: WorkstationSlot, point: Point) =>
+    clearApproach(parent, point, distance(point, ORIGIN), 1, parent, SLOT_CLEARANCE);
 
   const stations = slots
     .map((station) => {
@@ -169,7 +205,7 @@ function buildStationFormations() {
       const available = candidates.filter(
         (point) => (!workshop || Math.abs(point.x) <= 2 * GRID_STEP) && safe(station, point),
       );
-      const first = firstChoices.find(
+      const first = FIRST_CHOICES.find(
         (point) => safe(station, point) && clearsOnScreen(point, ORIGIN),
       );
       return { station, available, points: [first ?? offset(FIRST_SPOT)] };
@@ -226,13 +262,16 @@ function buildStationFormations() {
       points.push(point);
     }
   }
-  return stations.map(({ station, points }) => ({ station, spots: points.map(spotFrom) }));
+  return stations.map(({ station, points }) => ({
+    station,
+    spots: points.map((point) => ({ ...point, ...spotFrom(point) })),
+  }));
 }
 
 // Compute the bounded set once, so a moving crew only reads a nearby station and interpolates.
 const STATION_FORMATIONS = buildStationFormations();
 
-function buildTravelFormation(): Spot[] {
+function buildTravelFormation() {
   // Keep the visible siblings separated in the camera projection. The expanded crew fills
   // a compact grid around them, with space for the parent, its door and the crew marker.
   const visible = [
@@ -240,77 +279,178 @@ function buildTravelFormation(): Spot[] {
     { x: 0.5, z: -1.53 },
     { x: -TRAVEL_EXTENT, z: TRAVEL_EXTENT },
   ];
-  const marker = offset(markerSpot(1));
   const axis = Array.from({ length: 5 }, (_, index) => (index - 2) * TRAVEL_GRID_STEP);
   const expanded = axis
     .flatMap((x) => axis.map((z) => ({ x, z })))
     .filter(
       (point) =>
         distance(point, ORIGIN) > DOOR_RADIUS &&
-        // The marker keeps its radius when the grid narrows at the ground edge.
-        distance(point, marker) >= 0.72 &&
+        distance(point, MARKER) >= 0.72 &&
         visible.every((other) => distance(point, other) >= 0.6),
     )
     .sort((a, b) => distance(a, ORIGIN) - distance(b, ORIGIN));
-  return [FIRST_SPOT, ...visible.slice(1).concat(expanded).map(spotFrom)];
+  return [
+    asPlacement(FIRST_SPOT),
+    ...visible
+      .slice(1)
+      .concat(expanded)
+      .map((point) => ({ ...point, ...spotFrom(point) })),
+  ];
 }
 
 const TRAVEL_FORMATION = buildTravelFormation();
+const FALLBACK_GRID = gridPoints(FALLBACK_GRID_STEPS).map((point) => ({
+  ...point,
+  ...spotFrom(point),
+}));
+const NEARBY_OFFSETS = [0.14, 0.28, 0.42].flatMap((radius) =>
+  Array.from({ length: 8 }, (_, i) => offset({ angle: (i * Math.PI) / 4, radius })),
+);
+type Placement = (typeof FALLBACK_GRID)[number];
+const AT_PARENT = asPlacement({ angle: FIRST_SPOT.angle, radius: 0 });
 
-/** The work spot for a crew member, optionally adjusted for the parent's live city anchor. */
+function towardStation(travel: Placement, target: Placement, weight: number): Placement {
+  if (weight === 1) return target;
+  const turn = target.angle - travel.angle;
+  return asPlacement({
+    angle: travel.angle + Math.atan2(Math.sin(turn), Math.cos(turn)) * weight,
+    radius: travel.radius + (target.radius - travel.radius) * weight,
+  });
+}
+
+/** A family's reusable allocation for its current anchor and visible size. */
+export class CrewFormation {
+  private x = Infinity;
+  private z = Infinity;
+  private reach = 0;
+  private lastTime: number | undefined;
+  private nearStation = false;
+  private following = false;
+  private readonly placements: (Placement | undefined)[] = [];
+  private readonly displaced: (Placement | undefined)[] = [];
+  private readonly occupied: Placement[] = [];
+  private readonly visible: Placement[] = [];
+  private readonly spots: { angle: number; radius: number }[] = [];
+  private readonly overflow: Placement[] = [];
+
+  at(parent: Point, reach: number, count: number, nowMs?: number): readonly Spot[] {
+    const sameFamily = this.reach === reach && this.placements.length === count;
+    const moved = this.x !== parent.x || this.z !== parent.z;
+    const continuous =
+      nowMs !== undefined &&
+      this.lastTime !== undefined &&
+      nowMs >= this.lastTime &&
+      nowMs - this.lastTime <= FOLLOW_STEP_MS &&
+      Math.hypot(parent.x - this.x, parent.z - this.z) <= FOLLOW_STEP_METERS;
+    this.lastTime = nowMs;
+    if (sameFamily && !moved && (continuous || !this.following)) {
+      return this.spots;
+    }
+
+    const station = STATION_FORMATIONS.find(
+      ({ station }) => distance(station, parent) < STATION_BLEND_DISTANCE,
+    );
+    const keepPlaces = sameFamily && continuous && !this.nearStation && !station;
+    this.x = parent.x;
+    this.z = parent.z;
+    this.reach = reach;
+    this.nearStation = station !== undefined;
+    this.following = keepPlaces;
+    this.occupied.length = 0;
+    this.visible.length = 0;
+    this.overflow.length = 0;
+    this.displaced.length = 0;
+
+    const ownStop = station?.station ?? STOPS.find((stop) => distance(stop, parent) < 0.01);
+    const t = station ? 1 - distance(station.station, parent) / STATION_BLEND_DISTANCE : 0;
+    const weight = t * t * (3 - 2 * t);
+    const clear = (spot: Placement) => clearApproach(parent, spot, spot.radius, reach, ownStop);
+    const spaced = (spot: Point) =>
+      this.occupied.every(
+        (other) => (spot.x - other.x) ** 2 + (spot.z - other.z) ** 2 >= HELPER_CLEARANCE ** 2,
+      );
+    const visible = (spot: Point) =>
+      clearsOnScreen(spot, ORIGIN) && this.visible.every((other) => clearsOnScreen(spot, other));
+
+    // Reserve still-safe offsets before filling vacancies, so a landmark passing one bot
+    // doesn't reshuffle its siblings. A seek or a station arrival uses the authored order.
+    if (keepPlaces) {
+      for (const [index, spot] of this.placements.entries()) {
+        if (spot && clear(spot) && spaced(spot)) {
+          this.occupied.push(spot);
+          if (index < CREW_INDIVIDUAL_LIMIT) this.visible.push(spot);
+        } else {
+          this.displaced[index] = spot;
+          this.placements[index] = undefined;
+        }
+      }
+    } else {
+      this.placements.length = 0;
+    }
+
+    let cursor = 0;
+    let overflow = 0;
+    for (let index = 0; index < count; index++) {
+      const held = this.placements[index];
+      const travel = TRAVEL_FORMATION[index];
+      const target = station?.spots[index];
+      const approach = target && (travel ? towardStation(travel, target, weight) : target);
+      const firstRow = index < CREW_INDIVIDUAL_LIMIT;
+      let spot = held;
+      if (!spot && approach && clear(approach) && spaced(approach)) spot = approach;
+      const displaced = this.displaced[index];
+      if (!spot && displaced) {
+        for (const offset of NEARBY_OFFSETS) {
+          const point = worldPoint(displaced, offset);
+          if (!spaced(point) || (firstRow && !visible(point))) continue;
+          const candidate = { ...point, ...spotFrom(point) };
+          if (clear(candidate)) {
+            spot = candidate;
+            break;
+          }
+        }
+      }
+      if (!spot && travel && (!firstRow || visible(travel)) && clear(travel) && spaced(travel)) {
+        spot = travel;
+      }
+      if (!spot && firstRow) {
+        spot = FIRST_CHOICES.find(
+          (candidate) => visible(candidate) && spaced(candidate) && clear(candidate),
+        );
+      }
+      while (!spot && cursor < FALLBACK_GRID.length) {
+        const candidate = FALLBACK_GRID[cursor++];
+        if (!clear(candidate)) continue;
+        if (spaced(candidate)) spot = candidate;
+        else this.overflow.push(candidate);
+      }
+      // Exceptionally large families can share reachable ground after exhausting the grid.
+      // Keep their bots individually represented so their attention cues still draw.
+      spot ??= this.overflow.length
+        ? this.overflow[overflow++ % this.overflow.length]
+        : (this.occupied[0] ?? AT_PARENT);
+      this.placements[index] = spot;
+      if (!held) {
+        this.occupied.push(spot);
+        if (firstRow) this.visible.push(spot);
+      }
+      this.spots[index] ??= { angle: 0, radius: 0 };
+      const result = this.spots[index];
+      result.angle = spot.angle;
+      result.radius = spot.radius * reach;
+    }
+    this.spots.length = count;
+    return this.spots;
+  }
+}
+
+/** The work spot for one member, optionally adjusted for the parent's live city anchor. */
 export function workSpot(index: number, reach: number, parent?: Point): Spot {
+  if (parent) return new CrewFormation().at(parent, reach, index + 1)[index];
   const base = ROW[index % ROW.length] ?? FIRST_SPOT;
-  let angle = base.angle;
-  let radius = base.radius + ROW_STEP * Math.floor(index / ROW.length);
-  if (!parent) return { angle, radius: radius * reach };
-
-  const { minX, maxX, minZ, maxZ } = CITY_LAYOUT.bounds;
-  const margin = BODY_MARGIN * reach;
-  const travel = TRAVEL_FORMATION[index];
-  if (travel) {
-    // Narrow the whole formation along each axis as the parent approaches a ground edge.
-    // This keeps the rows distinct as the parent moves down a street or around a corner.
-    const extent = TRAVEL_EXTENT * reach;
-    const scaleX = Math.max(
-      0,
-      Math.min(1, (Math.min(parent.x - minX, maxX - parent.x) - margin) / extent),
-    );
-    const scaleZ = Math.max(
-      0,
-      Math.min(1, (Math.min(parent.z - minZ, maxZ - parent.z) - margin) / extent),
-    );
-    ({ angle, radius } = travel);
-    if (scaleX !== 1 || scaleZ !== 1) {
-      const { x, z } = offset(travel);
-      ({ angle, radius } = spotFrom({ x: x * scaleX, z: z * scaleZ }));
-    }
-  }
-
-  for (const { station, spots } of STATION_FORMATIONS) {
-    const x = station.x - parent.x;
-    const z = station.z - parent.z;
-    const squared = x * x + z * z;
-    if (squared >= STATION_BLEND_DISTANCE ** 2) continue;
-    const target = spots[index];
-    if (target) {
-      const t = 1 - Math.sqrt(squared) / STATION_BLEND_DISTANCE;
-      const weight = t * t * (3 - 2 * t);
-      const turn = target.angle - angle;
-      angle += Math.atan2(Math.sin(turn), Math.cos(turn)) * weight;
-      radius += (target.radius - radius) * weight;
-    }
-    break;
-  }
-
-  const dx = Math.sin(angle);
-  const dz = Math.cos(angle);
-  const xClearance = dx >= 0 ? maxX - margin - parent.x : parent.x - minX - margin;
-  const zClearance = dz >= 0 ? maxZ - margin - parent.z : parent.z - minZ - margin;
-  const xLimit = dx === 0 ? Infinity : xClearance / Math.abs(dx);
-  const zLimit = dz === 0 ? Infinity : zClearance / Math.abs(dz);
   return {
-    angle,
-    radius: Math.max(0, Math.min(radius * reach, xLimit, zLimit)),
+    angle: base.angle,
+    radius: (base.radius + ROW_STEP * Math.floor(index / ROW.length)) * reach,
   };
 }
 

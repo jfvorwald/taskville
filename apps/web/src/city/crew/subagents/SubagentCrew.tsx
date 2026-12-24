@@ -14,7 +14,7 @@ import { collapseCrew, crewMarkerLabel } from "./crew.ts";
 import { crewLineage, subagentScale } from "./generation.ts";
 import { parentIsWaiting, type SubagentPhase, stillFrame } from "./lifecycle.ts";
 import { crewGeometries, crewMaterial, PILL_SIZE, pillMaterial } from "./resources.ts";
-import { doorRadius, markerSpot, reachOf, workSpot } from "./spots.ts";
+import { CrewFormation, doorRadius, markerSpot, reachOf } from "./spots.ts";
 import { type CrewBotTint, crewBotTint, TINT_HEX } from "./tint.ts";
 import {
   type CrewFamily,
@@ -183,6 +183,7 @@ function CrewFamilyView({
   const live = useRef<string[]>([]);
   const phases = useRef<SubagentPhase[]>([]);
   const slots = useRef(new Map<string, number>());
+  const formation = useMemo(() => new CrewFormation(), []);
   // Where this family's door last was while its parent was in sight.
   const lastDoor = useRef<Place | undefined>(undefined);
   const anchorPoint = useRef<[number, number, number]>([0, 0, 0]);
@@ -331,8 +332,8 @@ function CrewFamilyView({
       lastDoor.current ??= { x: CITY_LAYOUT.plaza.cx, z: CITY_LAYOUT.plaza.cz };
     }
     g.visible = true;
-    const doorX = (lastDoor.current as Place).x;
-    const doorZ = (lastDoor.current as Place).z;
+    const parentAnchor = lastDoor.current as Place;
+    const { x: doorX, z: doorZ } = parentAnchor;
     g.position.set(doorX, 0, doorZ);
     if (deeper.current !== null) {
       for (const id of family.deepIds) representHidden(id, deeper.current, deeper.current);
@@ -347,6 +348,12 @@ function CrewFamilyView({
       slots.current.set(id, i);
     });
     const shown = new Set(view.individual);
+    const workSpots = formation.at(
+      parentAnchor,
+      reach,
+      view.individual.length,
+      reducedMotion ? undefined : nowMs,
+    );
     if (marker.current !== null) marker.current.visible = (view.marker?.count ?? 0) > 0;
 
     for (const [id, bot] of bots.current) {
@@ -373,7 +380,7 @@ function CrewFamilyView({
         continue;
       }
       const f = reducedMotion ? stillFrame(found) : found;
-      const spot = workSpot(index, reach, lastDoor.current);
+      const spot = workSpots[index];
       const door = Math.min(doorRadius(reach), spot.radius);
       const radius = door + (spot.radius - door) * f.outward;
       const homeward =
