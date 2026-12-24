@@ -1,5 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
 import { createCommandService } from "../../src/commands/index.ts";
+import {
+  CODEX_HOOKS_PATH,
+  CODEX_SOURCE_ID,
+  CodexSource,
+  registerCodexRoutes,
+} from "../../src/sources/codex/index.ts";
 import {
   bootHarness,
   commandEvents,
@@ -9,7 +16,7 @@ import {
   SESSION_ID,
   types,
 } from "../commands/helpers.ts";
-import { ORIGIN, sessionHeaders } from "../http/helpers.ts";
+import { bearer, CLI_TOKEN, ORIGIN, postJson, sessionHeaders } from "../http/helpers.ts";
 import { SseReader, streamRequest } from "../stream/helpers.ts";
 import {
   CODEX_AGENT,
@@ -21,14 +28,18 @@ import {
 } from "./codex-helpers.ts";
 import {
   AGENT,
+  BASE,
   bootBridge,
   eventsOf,
+  fakeGithubToken,
   HOLD_MS,
   PROJECT,
   permissionHook,
   postPermission,
   projectState,
+  requestsOf,
   SESSION,
+  T0,
   useDbPath,
   within,
 } from "./helpers.ts";
@@ -122,6 +133,112 @@ it.each([
       const response = await within(pending);
       expect(response.ok).toBe(true);
       expect(await response.text()).toBe("");
+    } finally {
+      bridge.close();
+      try {
+        await reader?.cancel();
+      } finally {
+        engine.close();
+      }
+    }
+  },
+);
+
+it.each(["telemetry", "bridge"] as const)(
+  "keeps the masked Codex question when %s arrives first",
+  async (firstProducer) => {
+    let nowMs = Date.parse(T0);
+    const now = () => new Date(nowMs);
+    const { app, bridge, engine, pairing, scheduler } = bootBridge(dbPath(), { now });
+    let reader: SseReader | undefined;
+    try {
+      registerCodexAgent(engine);
+      const source = new CodexSource({ storage: engine.storage, pipeline: engine.pipeline, now });
+      registerCodexRoutes(app, source, { observeHook: (raw) => bridge.observeCodexHook(raw) });
+      const session = pairing.exchange(pairing.issueCode()) ?? "";
+      const stream = await streamRequest(
+        app,
+        PROJECT,
+        { ...sessionHeaders(session), Origin: ORIGIN },
+        `?after=${engine.storage.head(PROJECT)}`,
+      );
+      expect(stream.status).toBe(200);
+      reader = new SseReader(stream);
+      expect(engine.hub.subscriberCount(PROJECT)).toBe(1);
+
+      // Exercise both producers with a synthetic question shape, not an observed Codex hook.
+      const secret = fakeGithubToken();
+      const question = "Which synthetic label should use this token";
+      const payload = codexPermissionHook({
+        tool_name: "collaborationAskUserQuestion",
+        tool_input: { questions: [{ question: `${question} ${secret}?` }] },
+      });
+      const telemetry = async () => {
+        const res = await app.request(
+          `${BASE}${CODEX_HOOKS_PATH}`,
+          postJson({ sourceEventId: randomUUID(), payload }, bearer(CLI_TOKEN)),
+        );
+        expect(res.status).toBe(200);
+        expect(await res.json()).toMatchObject({
+          projectId: PROJECT,
+          results: [{ status: "accepted" }],
+        });
+      };
+      const bridgeHook = async () => {
+        const res = await within(postCodexPermission(app, payload));
+        expect(res.ok).toBe(true);
+        expect(await res.text()).toBe("");
+      };
+      const telemetryFirst = firstProducer === "telemetry";
+      const [sendFirst, sendSecond] = telemetryFirst
+        ? [telemetry, bridgeHook]
+        : [bridgeHook, telemetry];
+      await sendFirst();
+      nowMs += 1000;
+      await sendSecond();
+
+      const opened = eventsOf(engine).filter((event) => event.type === "request.opened");
+      expect(opened).toHaveLength(2);
+      const [first, second] = opened;
+      if (!first || !second) throw new Error("Expected both committed request notices");
+      expect((await reader.events(2)).map((frame) => frame.data)).toEqual(opened);
+      const [mapped, bridged] = telemetryFirst ? [first, second] : [second, first];
+      expect(mapped.sourceId).toBe(CODEX_SOURCE_ID);
+      expect(mapped.payload.requestId).not.toBe(bridged.payload.requestId);
+      for (const notice of opened) {
+        expect(notice).toMatchObject({
+          agentId: CODEX_AGENT,
+          sessionId: CODEX_SESSION,
+          payload: { kind: "permission", toolName: "AskUserQuestion" },
+        });
+      }
+      expect(first.occurredAt).not.toBe(second.occurredAt);
+      const masked = bridged.payload.inputPreview;
+      expect(masked).toContain(question);
+      expect(masked).toContain("[REDACTED:github-token]");
+      expect(masked).not.toContain(secret);
+
+      const open = requestsOf(engine).filter((request) => request.state === "open");
+      expect(open).toHaveLength(1);
+      const [request] = open;
+      if (!request) throw new Error("Expected one open question");
+      expect(request).toMatchObject({ openedAt: first.occurredAt, answerable: false });
+      expect(bridge.stats().held).toBe(0);
+      expect(scheduler.pending).toBe(0);
+      expect(bridge.lookup(bridged.payload.requestId)).toBeUndefined();
+      const service = createCommandService({
+        engine,
+        bridge,
+        opener: { config: { sessionOpener: null }, execFile: async () => undefined },
+      });
+      expect(await service.submit(decideBody({ requestId: request.id }))).toMatchObject({
+        status: 422,
+        body: { error: { code: "not_answerable" } },
+      });
+      expect(request).toMatchObject({
+        id: bridged.payload.requestId,
+        inputPreview: masked,
+      });
     } finally {
       bridge.close();
       try {
