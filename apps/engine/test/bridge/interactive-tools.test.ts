@@ -146,7 +146,12 @@ it.each([
 
 const questionPrefix = "Which canopy label with";
 const later = "Later mock context must stay in the originating session.";
-const previewCases = [
+const previewCases: {
+  scenario: string;
+  text: string;
+  retainPrefix: boolean;
+  expectedText?: string;
+}[] = [
   {
     scenario: "password before a line break",
     text: `${questionPrefix} password=mock-secret\n${later}`,
@@ -162,6 +167,17 @@ const previewCases = [
     text: `Check {"value":"mock-secret",\n"name":"DB_PASSWORD"}\n${later}`,
     retainPrefix: false,
   },
+  ...["mysql", "mysqldump"].map((command) => ({
+    scenario: `nested sshpass and ${command} passwords`,
+    text: `Review sshpass -p first123 ${command} -phunter42`,
+    retainPrefix: false,
+  })),
+  {
+    scenario: "a benign SSH port after sshpass",
+    text: "Review sshpass -p first123 ssh -p 2222 mock-host",
+    retainPrefix: false,
+    expectedText: "ssh -p 2222",
+  },
 ];
 const bashInput = {
   command: "echo canopy label\necho another label",
@@ -170,10 +186,11 @@ const bashInput = {
 
 it.each([
   ...interactiveTools.flatMap((toolName) =>
-    previewCases.map(({ scenario, text, retainPrefix }) => ({
+    previewCases.map(({ scenario, text, retainPrefix, expectedText }) => ({
       toolName,
       scenario,
       retainPrefix,
+      expectedText,
       toolInput:
         toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
     })),
@@ -182,11 +199,12 @@ it.each([
     toolName: "Bash",
     scenario: "ordinary multiline input",
     retainPrefix: false,
+    expectedText: undefined,
     toolInput: bashInput,
   },
 ])(
   "stores a safe $toolName bridge preview for $scenario",
-  async ({ toolName, retainPrefix, toolInput }) => {
+  async ({ toolName, retainPrefix, expectedText, toolInput }) => {
     const { app, bridge, engine, pairing, scheduler } = bootBridge(dbPath());
     let reader: SseReader | undefined;
     try {
@@ -241,6 +259,9 @@ it.each([
       } else {
         const stored = inputPreview ?? "";
         expect.soft(stored).not.toMatch(/mock context must stay|mock-secret|DB_PASSWORD/);
+        const exposed = JSON.stringify([notice, request]).match(/first123|hunter42/g) ?? [];
+        expect.soft(exposed, "passwords in stored event and projection").toEqual([]);
+        if (expectedText !== undefined) expect(stored).toContain(expectedText);
         if (retainPrefix) {
           expect(stored).not.toBe("");
           const decoded = JSON.parse(stored) as {
