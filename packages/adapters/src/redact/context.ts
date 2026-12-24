@@ -1,7 +1,7 @@
 import { redactText } from "./text.ts";
 
 const MAX_CODE_POINTS = 96;
-const LINE_BREAK = /[\r\n\u0085\u2028\u2029]/u;
+const LINE_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/u;
 const UNSAFE = /[\p{Cs}\uFFFD]/u;
 const CONTROLS = /[\p{Cc}\p{Bidi_Control}]/gu;
 const EMBEDDED_CONTROLS =

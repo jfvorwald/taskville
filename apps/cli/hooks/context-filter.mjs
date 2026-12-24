@@ -6,6 +6,7 @@ import {
   MAX_SESSION_ID,
 } from "../../../packages/adapters/src/claude-code/core/ids.ts";
 import { localLine } from "../../../packages/adapters/src/redact/context.ts";
+import { redactText } from "../../../packages/adapters/src/redact/text.ts";
 import {
   CODEX_ASYNC_EVENTS,
   CODEX_SYNC_EVENTS,
@@ -48,13 +49,13 @@ function project(text) {
   if (Object.hasOwn(value, "agent_id") && !isHookId(value.agent_id, MAX_AGENT_ID)) return;
 
   const payload = { hook_event_name: hook, session_id: value.session_id };
-  if (
-    typeof value.cwd === "string" &&
-    value.cwd.startsWith("/") &&
-    value.cwd.length <= 4096 &&
-    !/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u.test(value.cwd)
-  ) {
-    payload.cwd = value.cwd;
+  const cwd = value.cwd;
+  if (typeof cwd === "string" && cwd.length <= 4096) {
+    // A masked or omitted path would change where the event is routed.
+    if (redactText(cwd).spans.length > 0) return;
+    if (cwd.startsWith("/") && !/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u.test(cwd)) {
+      payload.cwd = cwd;
+    }
   }
   if (Object.hasOwn(value, "agent_id")) payload.agent_id = value.agent_id;
 
