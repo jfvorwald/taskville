@@ -33,19 +33,16 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
   const places = useMemo(
     () =>
       layout.areas
-        .map((area) => {
-          const parts = buildingParts(area);
-          return {
-            area,
-            movable: area.id === "dispatch" || area.id === "security",
-            silhouette: parts.filter(
-              ({ role }) =>
-                role === "roof" ||
-                role === "feature" ||
-                (area.id === "security" && role === "body"),
-            ),
-          };
-        })
+        .map((area) => ({
+          area,
+          movable: area.id === "dispatch" || area.id === "security",
+          parts: buildingParts(area).map(({ role, position, size }) => ({
+            position,
+            size,
+            anchorsSign:
+              role === "roof" || role === "feature" || (area.id === "security" && role === "body"),
+          })),
+        }))
         // Place roof signs first so the two side signs can fall back without displacing them.
         .sort((a, b) => Number(a.movable) - Number(b.movable)),
     [layout],
@@ -129,7 +126,7 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
       if (slot.areaId === "security") securityFeet = Math.max(securityFeet, bottom);
     }
 
-    for (const [index, { area, silhouette }] of places.entries()) {
+    for (const [index, { area, parts }] of places.entries()) {
       const sign = elements.current[index];
       const border = sign && bounds.current.get(sign);
       if (!sign || !border) continue;
@@ -139,17 +136,30 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
       let low = Infinity;
       let right = -Infinity;
       let left = Infinity;
-      for (const { position, size } of silhouette) {
-        const y = m[1] * position.x + m[5] * position.y + m[9] * position.z + m[13];
-        const reachY =
-          (Math.abs(m[1]) * size.x + Math.abs(m[5]) * size.y + Math.abs(m[9]) * size.z) / 2;
-        top = Math.max(top, y + reachY);
-        low = Math.min(low, y - reachY);
+      let visible = false;
+      for (const { position, size, anchorsSign } of parts) {
         const centerX = m[0] * position.x + m[4] * position.y + m[8] * position.z + m[12];
+        const centerY = m[1] * position.x + m[5] * position.y + m[9] * position.z + m[13];
         const reachX =
           (Math.abs(m[0]) * size.x + Math.abs(m[4]) * size.y + Math.abs(m[8]) * size.z) / 2;
-        right = Math.max(right, centerX + reachX);
-        left = Math.min(left, centerX - reachX);
+        const reachY =
+          (Math.abs(m[1]) * size.x + Math.abs(m[5]) * size.y + Math.abs(m[9]) * size.z) / 2;
+        const partLeft = centerX - reachX;
+        const partRight = centerX + reachX;
+        const partLow = centerY - reachY;
+        const partTop = centerY + reachY;
+        // A wall or trim can still be in view after the roof passes the viewport edge.
+        visible ||= partLeft < 1 && partRight > -1 && partLow < 1 && partTop > -1;
+        if (anchorsSign) {
+          top = Math.max(top, partTop);
+          low = Math.min(low, partLow);
+          right = Math.max(right, partRight);
+          left = Math.min(left, partLeft);
+        }
+      }
+      if (!visible) {
+        sign.hidden = true;
+        continue;
       }
       const center = screenX(x);
       const above = screenY(top) - SIGN_GAP;
