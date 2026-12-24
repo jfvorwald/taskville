@@ -493,7 +493,7 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
     cleanup = undefined;
   });
 
-  function bootProjects() {
+  function bootProjects(wallClockTickMs = 100) {
     const database = dbPath();
     const scratch = dirname(database);
     const root = join(scratch, "home-project");
@@ -541,14 +541,14 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
       linkedRoot,
       connectViewer: () => engine.hub.subscribe(PROJECT, { offer: () => {}, end: () => {} }),
       open(toolInput: Record<string, unknown> = message, toolName = "SendMessage") {
-        time += 100;
+        time += wallClockTickMs;
         return postPermission(
           app,
           permissionHook({ cwd: root, tool_name: toolName, tool_input: toolInput }),
         );
       },
       complete(cwd: string, overrides: Record<string, unknown> = {}) {
-        time += 100;
+        time += wallClockTickMs;
         sequence += 1;
         const payload = postToolUseHook({
           cwd,
@@ -818,11 +818,26 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
     },
   );
 
-  it("retires a matched alias before HTTP acknowledgment after the wall clock moves back", async () => {
-    const h = bootProjects();
+  it.each([
+    {
+      scenario: "after the wall clock moves back",
+      tickMs: 100,
+      shiftMs: -3_600_000,
+      openedAt: "2026-10-30T12:00:00.100Z",
+      observedAt: "2026-10-30T11:00:00.300Z",
+    },
+    {
+      scenario: "at the same instant as opening",
+      tickMs: 0,
+      shiftMs: 0,
+      openedAt: T0,
+      observedAt: T0,
+    },
+  ])("retires a matched alias before HTTP acknowledgment $scenario", async (clock) => {
+    const h = bootProjects(clock.tickMs);
     const { aliasId, heldId, held, pending } = await foldWait(h);
-    const openedAt = projectState(h.engine).bridgeAliases?.[aliasId]?.openedAt ?? "";
-    h.shiftWallClock(-3_600_000);
+    expect(projectState(h.engine).bridgeAliases?.[aliasId]?.openedAt).toBe(clock.openedAt);
+    h.shiftWallClock(clock.shiftMs);
 
     const response = await h.complete(h.root);
     const atAck = projectState(h.engine);
@@ -833,17 +848,19 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
       results: [{ status: "accepted" }],
     });
     const [sent] = eventsOf(h.engine, "team.message");
-    expect(Date.parse(sent?.occurredAt ?? "")).toBeLessThan(Date.parse(openedAt));
+    expect(sent?.occurredAt).toBe(clock.observedAt);
     expect(eventsOf(h.engine, "tool_call.finished")).toEqual([]);
     expect(outcomesAtAck).toMatchObject([
       {
         sourceId: "taskville:bridge",
+        occurredAt: clock.observedAt,
         sessionId: SESSION,
         agentId: AGENT,
         payload: { requestId: aliasId, resolution: "answered_elsewhere", decision: "allow" },
       },
     ]);
-    expect.soft(atAck.bridgeAliases?.[aliasId]?.closedAt).toBeDefined();
+    expect.soft(atAck.bridgeAliases?.[aliasId]).toBeUndefined();
+    expect.soft(atAck.closedBridgeAliases ?? []).toEqual([]);
     expect(atAck.requests[heldId]).toEqual(held);
     expect(h.bridge.lookup(heldId)).toMatchObject({ toolInput: siblingInput });
     const atAckEvents = eventsOf(h.engine);
