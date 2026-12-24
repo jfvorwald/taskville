@@ -186,6 +186,49 @@ describe("chained password commands", () => {
     expect(result).toContain(preserved);
   });
 
+  const passwordTail = "dbtail87";
+  it.each([
+    [
+      "env assignment before a quoted option",
+      `env DB=mysql sshpass "-p" ${pw} ssh -p 2222 host`,
+      [pw],
+      ["env DB=mysql sshpass", "ssh -p 2222 host"],
+    ],
+    [
+      "env assignment before an unquoted option",
+      `env DB=mysql sshpass -p ${pw} ssh -p 2222 host`,
+      [pw],
+      ["env DB=mysql sshpass", "ssh -p 2222 host"],
+    ],
+    [
+      "escaped prompt and password options in a shell wrapper",
+      String.raw`sh -c "sshpass \"-P\" \"Enter password:\" \"-p\" ${pw} ssh host"`,
+      [pw],
+      ["Enter password:", "ssh host"],
+    ],
+    [
+      "escaped quotes and an attached password tail before an SSH command",
+      String.raw`mysql "-p\"${second}\"${passwordTail}" && ssh -p 2222 host`,
+      [second, passwordTail],
+      ["mysql", "ssh -p 2222 host"],
+    ],
+  ] as const)(
+    "masks every fragment of a quoted password flag for %s",
+    (_name, input, secrets, readable) => {
+      const redacted = redactText(input).text;
+      const excerpt = localLine(input) ?? "";
+      for (const [source, output] of [
+        ["redactText", redacted],
+        ["localLine", excerpt],
+      ] as const) {
+        for (const secret of secrets) expect.soft(output, source).not.toContain(secret);
+        for (const text of readable) expect.soft(output, source).toContain(text);
+      }
+      expect.soft(redactText(redacted).text).toBe(redacted);
+      expect(localLine(excerpt)).toBe(excerpt);
+    },
+  );
+
   it.each([
     ["bare MySQL prompt", 'sshpass -e "mysql" "-p" app'],
     ["bare mysqldump prompt", "mysqldump '-p' app"],
