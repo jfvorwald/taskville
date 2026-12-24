@@ -23,6 +23,7 @@ const thirdLine = "synthetic-third-line-private";
 const promptLine = "synthetic-human-first-line";
 const titleLine = "synthetic-title-first-line";
 const routing = { session_id: "context-test-session", cwd: "/synthetic/project" };
+const sizeLimit = 5 * 1024 * 1024 - 1024;
 
 // Capture files synchronously before forwarding the removal, without depending on their
 // names or timing. The shim, file writes, cleanup, curl, and receiving server are all real.
@@ -166,6 +167,27 @@ describe.each([
     ]);
   });
 
+  it.each(["accepted", "engine offline"] as const)(
+    "keeps malformed and oversized prompt bytes private when %s",
+    async (delivery) => {
+      const fields = { ...routing, hook_event_name: "UserPromptSubmit" };
+      const privateText = `${secret}\n${secondLine}\n${thirdLine}`;
+      const malformed = JSON.stringify({ ...fields, prompt: privateText }).slice(0, -1);
+      const oversized = JSON.stringify({ ...fields, prompt: privateText + ".".repeat(sizeLimit) });
+      const forbidden = [secret, secondLine, thirdLine];
+      expectPrivate(
+        "malformed UserPromptSubmit",
+        await observe(script, malformed, delivery),
+        forbidden,
+      );
+      expectPrivate(
+        "oversized UserPromptSubmit",
+        await observe(script, oversized, delivery),
+        forbidden,
+      );
+    },
+  );
+
   it.each(deliveries)("still delivers ordinary tool telemetry when %s", async (delivery) => {
     const tool = hookPayload(577);
     const { run, received, spool } = await observe(script, JSON.stringify(tool), delivery);
@@ -202,6 +224,13 @@ describe("Claude Code legacy helper notifications", () => {
       .filter((prompt): prompt is string => prompt?.startsWith("<task-notification>") ?? false);
     expect(prompts.length).toBeGreaterThan(0);
     for (const prompt of prompts) {
+      const summary = /<summary>([^\n<]+)<\/summary>/.exec(prompt)?.[1];
+      const resultLine = /<result>([^\n<]+)/.exec(prompt)?.[1];
+      if (!summary || !resultLine)
+        throw new Error(`Missing helper summary or result in ${fixture}`);
+      const content = new Set(
+        [summary, resultLine].flatMap((line) => [line, JSON.stringify(line).slice(1, -1)]),
+      );
       const input = JSON.stringify({
         ...routing,
         hook_event_name: "UserPromptSubmit",
@@ -211,6 +240,7 @@ describe("Claude Code legacy helper notifications", () => {
         "<task-notification>",
         "<summary>",
         "<result>",
+        ...content,
       ]);
     }
   });

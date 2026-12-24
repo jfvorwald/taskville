@@ -1,0 +1,290 @@
+import { execFile } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { hookPayload, startServer, TOKEN } from "../shim/harness.ts";
+import { json, read, type Sandbox, sandbox, tv } from "./helpers.ts";
+
+const credential = ["sk", "-ant-", "synthetic-context-test-1234".repeat(6)].join("");
+const later = "private-synthetic-second-line";
+const routing = { session_id: "aa1e09bd-f3c6-4ffd-b7ef-ea0ef1e1698e", cwd: "/synthetic/project" };
+const prompt = (text: string) => ({
+  ...routing,
+  hook_event_name: "UserPromptSubmit",
+  prompt: text,
+});
+const title = (text: string) => ({
+  ...routing,
+  hook_event_name: "SessionStart",
+  session_title: text,
+});
+const sizeLimit = 5 * 1024 * 1024 - 1024;
+
+type Handler = { type: string; command?: string; async?: boolean };
+type Group = { hooks: Handler[] };
+type Settings = { hooks: Record<string, Group[]> };
+
+function runHook(box: Sandbox, command: string, input: string, env: Record<string, string>) {
+  return new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
+    const child = execFile(
+      "/bin/sh",
+      ["-c", command],
+      { cwd: box.home, env, timeout: 4000, maxBuffer: sizeLimit + 2048 },
+      (error, stdout, stderr) => {
+        if (error) reject(error);
+        else resolve({ stdout, stderr });
+      },
+    );
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(input);
+  });
+}
+
+function spool(box: Sandbox): string[] {
+  const dir = join(box.tv, "spool");
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((name) => name.endsWith(".jsonl"))
+    .flatMap((name) => read(join(dir, name)).trimEnd().split("\n"));
+}
+
+function expectRouting(body: string[], hook: string) {
+  expect(body).toHaveLength(1);
+  const envelope = JSON.parse(body[0] ?? "") as { payload: Record<string, unknown> };
+  expect(envelope.payload).toMatchObject({ ...routing, hook_event_name: hook });
+  expect.soft(envelope.payload).not.toHaveProperty("prompt");
+  expect.soft(envelope.payload).not.toHaveProperty("session_title");
+  return envelope.payload;
+}
+
+describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (source) => {
+  let box: Sandbox;
+  let server: Awaited<ReturnType<typeof startServer>>;
+  let settings: string;
+  let hookDir: string;
+  let env: Record<string, string>;
+  let nodeProbe: string;
+
+  beforeEach(async () => {
+    box = sandbox("taskville-install-context-");
+    server = await startServer();
+    settings =
+      source === "claude-code" ? box.projectSettings : join(box.project, ".codex/hooks.json");
+    hookDir = dirname(box.shim);
+    const bin = join(box.root, "hook-bin");
+    const tmp = join(box.root, "hook-tmp");
+    nodeProbe = join(box.root, "path-node-was-run");
+    for (const dir of [bin, tmp, box.tv]) mkdirSync(dir, { mode: 0o700 });
+    writeFileSync(
+      join(box.tv, "engine.json"),
+      JSON.stringify({
+        url: server.url,
+        pid: process.pid,
+        startedAt: new Date().toISOString(),
+        keyListener: false,
+      }),
+      { mode: 0o600 },
+    );
+    writeFileSync(join(box.tv, "token"), `${TOKEN}\n`, { mode: 0o600 });
+    writeFileSync(join(bin, "node"), '#!/bin/sh\n: >"$NODE_PROBE"\nexit 127\n', { mode: 0o755 });
+    env = {
+      HOME: box.home,
+      TMPDIR: tmp,
+      PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+      NODE_PROBE: nodeProbe,
+      NODE_OPTIONS: `--require=${join(box.root, "absent-loader.cjs")}`,
+    };
+  });
+
+  afterEach(async () => {
+    await server.close();
+    box.remove();
+  });
+
+  const install = (...args: string[]) =>
+    tv(box, ["install", source, "--scope", "project", "--url", server.url, ...args]);
+
+  async function emit(event: string, input: string | Record<string, unknown>) {
+    const handlers = (json(settings) as Settings).hooks[event]?.flatMap((group) => group.hooks);
+    expect(handlers).toHaveLength(1);
+    const command = handlers?.[0]?.command;
+    if (typeof command !== "string") throw new Error(`No installed command for ${event}`);
+    const before = server.received.length;
+    const foreign = server.foreign.length;
+    const run = await runHook(
+      box,
+      command,
+      typeof input === "string" ? input : JSON.stringify(input),
+      env,
+    );
+    const received = [
+      ...server.received.slice(before),
+      ...server.foreign.slice(foreign).filter((request) => request.method === "POST"),
+    ];
+    for (const request of received) {
+      expect(request).toMatchObject({
+        method: "POST",
+        url: `/v1/sources/${source}/hooks`,
+        headers: { authorization: `Bearer ${TOKEN}` },
+      });
+    }
+    return { ...run, bodies: received.map((request) => request.body) };
+  }
+
+  it("previews without writes and defaults to routing-only human submissions", async () => {
+    const preview = await install("--dry-run");
+    expect(preview.code, preview.stderr).toBe(0);
+    expect(preview.stdout).toContain(settings);
+    expect(existsSync(settings)).toBe(false);
+    expect(existsSync(hookDir)).toBe(false);
+
+    const installed = await install("--yes");
+    expect(installed.code, installed.stderr).toBe(0);
+    const subject = "Synthetic private human line";
+    const { bodies } = await emit("UserPromptSubmit", prompt(`${subject}\n${later}`));
+    expect(expectRouting(bodies, "UserPromptSubmit")).not.toHaveProperty("promptLine");
+    expect.soft(bodies[0]).not.toContain(subject);
+    expect.soft(bodies[0]).not.toContain(later);
+
+    const named = await emit("SessionStart", title(`Review station ${credential}\r${later}`));
+    const payload = expectRouting(named.bodies, "SessionStart");
+    expect(payload).not.toHaveProperty("promptLine");
+    expect.soft(payload.title).toEqual(expect.stringContaining("Review station"));
+    expect.soft(named.bodies[0]).not.toContain(credential);
+    expect.soft(named.bodies[0]).not.toContain(later);
+  });
+
+  it("previews explicit opt-in, sends masked excerpts, and opts out again on reinstall", async () => {
+    const preview = await install("--prompt-line", "--dry-run");
+    expect(preview.code, preview.stderr).toBe(0);
+    expect(preview.stdout).toMatch(/prompt[- ]line/i);
+    expect(preview.stdout).toMatch(/\blocal\b/i);
+    expect(preview.stdout).toMatch(/retain|retention|remain|kept|as long/i);
+    expect(existsSync(settings)).toBe(false);
+    expect(existsSync(hookDir)).toBe(false);
+
+    const installed = await install("--prompt-line", "--yes");
+    expect(installed.code, installed.stderr).toBe(0);
+    const first = `Inspect \u202e${credential} checkpoint ${"🌱".repeat(96)}`;
+    const optedIn = await emit("UserPromptSubmit", {
+      ...prompt(`${first}\u2028${later}`),
+      title: "fabricated title",
+    });
+    const payload = expectRouting(optedIn.bodies, "UserPromptSubmit");
+    expect(payload).not.toHaveProperty("title");
+    const line = String(payload.promptLine);
+    expect(line).toContain("checkpoint");
+    expect(line).toMatch(/…$/u);
+    expect([...line].length).toBeLessThanOrEqual(96);
+    expect(line).not.toContain("\u202e");
+    expect(optedIn.bodies[0]).not.toContain(credential);
+    expect(optedIn.bodies[0]).not.toContain(later);
+
+    const blank = await emit("UserPromptSubmit", prompt(` \t\r\n${later}`));
+    expect(expectRouting(blank.bodies, "UserPromptSubmit")).not.toHaveProperty("promptLine");
+    expect(blank.bodies[0]).not.toContain(later);
+    expect(existsSync(nodeProbe)).toBe(false);
+
+    const reinstalled = await install("--yes");
+    expect(reinstalled.code, reinstalled.stderr).toBe(0);
+    const optedOut = await emit("UserPromptSubmit", prompt("Opt-in has been removed"));
+    expect(expectRouting(optedOut.bodies, "UserPromptSubmit")).not.toHaveProperty("promptLine");
+    expect(optedOut.bodies[0]).not.toContain("Opt-in has been removed");
+  });
+
+  it("replaces the old owned command and uninstalls mixed generations without removing an edit", async () => {
+    const shim = join(hookDir, `taskville-${source}-shim.sh`);
+    const legacy: Handler = {
+      type: "command",
+      command: `TASKVILLE_HOME='${box.tv}' TASKVILLE_URL='${server.url}' '${shim}'`,
+      async: true,
+    };
+    const edited: Handler = { ...legacy, command: `${legacy.command} # my edited hook` };
+    const original = { hooks: { UserPromptSubmit: [{ hooks: [legacy, edited] }] } };
+    mkdirSync(dirname(settings));
+    writeFileSync(settings, JSON.stringify(original));
+
+    const installed = await install("--prompt-line", "--yes");
+    expect(installed.code, installed.stderr).toBe(0);
+    const current = json(settings) as Settings;
+    const groups = current.hooks.UserPromptSubmit ?? [];
+    const handlers = groups.flatMap((group) => group.hooks);
+    expect(handlers).toHaveLength(2);
+    expect(handlers).toContainEqual(edited);
+    expect(handlers).not.toContainEqual(legacy);
+    groups.push({ hooks: [legacy] });
+    writeFileSync(settings, JSON.stringify(current));
+
+    const removed = await tv(box, ["uninstall", source, "--scope", "project", "--yes"]);
+    expect(removed.code, removed.stderr).toBe(0);
+    expect(json(settings)).toEqual({ hooks: { UserPromptSubmit: [{ hooks: [edited] }] } });
+  });
+
+  it("fails closed on malformed and oversized context when the POST fails", async () => {
+    const installed = await install("--yes");
+    expect(installed.code, installed.stderr).toBe(0);
+    server.setMode({ kind: "status", status: 503 });
+    const malformed = await emit(
+      "UserPromptSubmit",
+      JSON.stringify(prompt(credential)).slice(0, -1),
+    );
+    expect.soft(malformed.bodies).toEqual([]);
+    expect.soft(spool(box)).toEqual([]);
+    expect(malformed.stderr).not.toContain(credential);
+
+    const firstSpoolLength = spool(box).length;
+    const oversized = await emit("UserPromptSubmit", prompt(credential + ".".repeat(sizeLimit)));
+    const records = spool(box).slice(firstSpoolLength);
+    expect(records).toHaveLength(1);
+    const line = JSON.parse(records[0] ?? "");
+    expect(line).toMatchObject({ payload: null, payloadBytesAtLeast: expect.any(Number) });
+    expect(line.payloadBytesAtLeast).toBeGreaterThan(sizeLimit);
+    for (const bytes of [...oversized.bodies, oversized.stdout, oversized.stderr, ...records]) {
+      expect(bytes).not.toContain(credential);
+    }
+  });
+
+  it("keeps ordinary tools working when the installed context filter is removed", async () => {
+    const installed = await install("--prompt-line", "--yes");
+    expect(installed.code, installed.stderr).toBe(0);
+    const filters = readdirSync(hookDir, { withFileTypes: true, recursive: true }).filter(
+      (entry) => entry.isFile() && /\.[cm]?js$/.test(entry.name),
+    );
+    expect(filters.length).toBeGreaterThan(0);
+    for (const filter of filters) rmSync(join(filter.parentPath, filter.name));
+
+    const failed = await emit("UserPromptSubmit", prompt(`${credential}\n${later}`));
+    const visible = [...failed.bodies, failed.stdout, failed.stderr, ...spool(box)].join("\n");
+    expect(visible).not.toContain(credential);
+    expect(visible).not.toContain(later);
+    expect(visible).not.toContain("promptLine");
+
+    const tool = hookPayload(577);
+    const { bodies } = await emit("PostToolUse", tool);
+    expect(bodies).toHaveLength(1);
+    expect(JSON.parse(bodies[0] ?? "")).toMatchObject({ payload: tool });
+    expect(existsSync(nodeProbe)).toBe(false);
+  });
+
+  if (source === "claude-code") {
+    it.each(["nested", "parallel"])(
+      "suppresses filtered %s helper submissions",
+      async (fixture) => {
+        const installed = await install("--yes");
+        expect(installed.code, installed.stderr).toBe(0);
+        const fixtures = join(import.meta.dirname, "../../../../fixtures/claude-code/subagent");
+        const prompts = read(join(fixtures, `${fixture}.jsonl`))
+          .trimEnd()
+          .split("\n")
+          .map((line) => (JSON.parse(line) as { input: { prompt?: string } }).input.prompt)
+          .filter((text): text is string => text?.startsWith("<task-notification>") ?? false);
+        expect(prompts.length).toBeGreaterThan(0);
+        for (const notification of prompts) {
+          const { bodies } = await emit("UserPromptSubmit", prompt(` \t${notification}`));
+          expect.soft(bodies).toHaveLength(0);
+        }
+        expect(spool(box)).toEqual([]);
+      },
+    );
+  }
+});
