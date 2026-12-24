@@ -24,6 +24,7 @@ import { cityPaletteFromTokens, resolveTokens, themeController } from "../../the
 import { CityScene } from "../buildings/CityScene.tsx";
 import { setSharedEmissiveLevel } from "../buildings/materials.ts";
 import { type BuildingPart, buildingParts, windowSites } from "../buildings/parts.ts";
+import { collapseCrew } from "../crew/subagents/crew.ts";
 import {
   FADE_MS,
   HAND_OVER_MS,
@@ -31,7 +32,7 @@ import {
   type SubagentPhase,
 } from "../crew/subagents/lifecycle.ts";
 import { SubagentCrew } from "../crew/subagents/SubagentCrew.tsx";
-import { doorRadius, reachOf, workSpot } from "../crew/subagents/spots.ts";
+import { CrewFormation, doorRadius, reachOf, workSpot } from "../crew/subagents/spots.ts";
 import {
   isShown,
   LEAD,
@@ -80,7 +81,7 @@ type Person = Pick<NavAgent, "x" | "z"> & {
   helper: boolean;
   held: boolean;
   stationary: boolean;
-  crew?: { parentId: string; phase: SubagentPhase };
+  crew?: { parentId: string; phase: SubagentPhase; workRadius: number };
 };
 
 const scopeAgent = (projectId: string, agentId: string) => JSON.stringify([projectId, agentId]);
@@ -107,6 +108,7 @@ const returnChecks = helperStops.flatMap(({ atMs, id }) =>
 function* busyFrames(layout: CityLayout) {
   const navigator = createNavigator({ layout });
   const tracker = createCrewTracker();
+  const formations = new Map<string, CrewFormation>();
   const startsAt = Date.parse(busy.startsAt);
   const beats = new Set(busy.events.map(({ atMs }) => atMs));
   const samples = new Set([
@@ -174,6 +176,10 @@ function* busyFrames(layout: CityLayout) {
     const now = startsAt + atMs;
     const families = tracker.sync(crewAgents, now);
     if (atMs < 0) continue;
+    const familyIds = new Set(families.map(({ parentId }) => parentId));
+    for (const id of formations.keys()) {
+      if (!familyIds.has(id)) formations.delete(id);
+    }
     const people = new Map<string, Person>();
     for (const id of displayedByNavigator) {
       const person = roster.get(id);
@@ -192,13 +198,24 @@ function* busyFrames(layout: CityLayout) {
       const parent = people.get(family.parentId);
       if (!parent) throw new Error(`No placement for Busy crew parent ${family.parentId}`);
       const reach = reachOf(family.parentGeneration);
-      const door = doorRadius(reach);
-      for (const [index, { id }] of family.members.entries()) {
+      let formation = formations.get(family.parentId);
+      if (!formation) {
+        formation = new CrewFormation();
+        formations.set(family.parentId, formation);
+      }
+      const live = family.members.flatMap(({ id }) => {
+        const frame = tracker.frame(id, now);
+        return frame && frame.phase !== "absent" && frame.phase !== "gone" ? [id] : [];
+      });
+      const { individual } = collapseCrew(live, { nowMs: now });
+      const spots = formation.at(parent, reach, individual.length, now);
+      for (const [index, id] of individual.entries()) {
         const frame = tracker.frame(id, now);
         const person = roster.get(id);
         if (!frame || !person) throw new Error(`No crew frame for ${id}`);
         if (frame.opacity === 0) continue;
-        const spot = workSpot(index, reach, parent);
+        const spot = spots[index];
+        const door = Math.min(doorRadius(reach), spot.radius);
         const radius = door + (spot.radius - door) * frame.outward;
         // SubagentCrew translates its work arc by the parent anchor without rotating it.
         // Its brief hop affects moving feet by under one pixel at this viewport.
@@ -209,7 +226,7 @@ function* busyFrames(layout: CityLayout) {
           z: parent.z + Math.cos(spot.angle) * radius,
           stationary:
             parent.stationary && frame.phase !== "walking_out" && frame.phase !== "returning",
-          crew: { parentId: parent.id, phase: frame.phase },
+          crew: { parentId: parent.id, phase: frame.phase, workRadius: spot.radius },
         });
       }
     }
@@ -540,6 +557,9 @@ it.each(["day", "night"] as const)(
         let clippedPerson: string | undefined;
         let cardConflict: string | undefined;
         const helperConflicts = new Map<string, string>();
+        let movementOverlaps = 0;
+        let firstMovementOverlap: string | undefined;
+        let returnContacts = 0;
         expect(helperStops.map(({ atMs }) => atMs)).toEqual([42_000, 46_000]);
         for (const { atMs, people, decisions } of busyFrames(layout)) {
           const outlines = people.map((person) => ({
@@ -552,13 +572,12 @@ it.each(["day", "night"] as const)(
             expect(helpers).toHaveLength(2);
             const parentIds = new Set(helpers.map(({ crew }) => crew?.parentId));
             expect(parentIds.size).toBe(2);
-            const reach = reachOf(0);
             for (const helper of helpers) {
               const parent = people.find(({ id }) => id === helper.crew?.parentId);
               expect(helper.crew?.phase, helper.name).toBe("working");
-              if (!parent) throw new Error(`Missing parent for ${helper.name}`);
+              if (!parent || !helper.crew) throw new Error(`Missing parent for ${helper.name}`);
               expect(Math.hypot(helper.x - parent.x, helper.z - parent.z), helper.name).toBeCloseTo(
-                workSpot(0, reach, parent).radius,
+                helper.crew.workRadius,
               );
             }
             expect(decisions).toBe(3);
@@ -604,19 +623,17 @@ it.each(["day", "night"] as const)(
             }
             expect(helper?.crew?.phase, `${atMs} ms: ${check.id}`).toBe(check.phase);
             const parent = people.find(({ id }) => id === helper?.crew?.parentId);
-            if (!helper || !parent) throw new Error(`No return placement for ${check.id}`);
-            const reach = reachOf(0);
-            const door = doorRadius(reach);
-            const workDistance = workSpot(0, reach, parent).radius;
+            if (!helper?.crew || !parent) throw new Error(`No return placement for ${check.id}`);
+            const workDistance = helper.crew.workRadius;
+            const door = Math.min(doorRadius(reachOf(0)), workDistance);
             expect(
               Math.hypot(helper.x - parent.x, helper.z - parent.z),
               `${atMs} ms: ${helper.name} ${check.phase}`,
             ).toBeCloseTo(door + (workDistance - door) * check.outward);
           }
 
-          const stationary = outlines.filter(({ stationary }) => stationary);
-          for (const [index, person] of stationary.entries()) {
-            for (const other of stationary.slice(index + 1)) {
+          for (const [index, person] of outlines.entries()) {
+            for (const other of outlines.slice(index + 1)) {
               if (!person.boxes.some((a) => other.boxes.some((b) => overlaps(a, b)))) continue;
               const parentPair =
                 person.crew?.parentId === other.id
@@ -625,16 +642,27 @@ it.each(["day", "night"] as const)(
                     ? other
                     : undefined;
               const collision = `${atMs} ms: ${person.name} / ${other.name}`;
+              const phase = parentPair?.crew?.phase;
+              // The return brings the helper to its own parent's door for intentional contact.
+              if (phase === "returning" || phase === "handing_over" || phase === "fading") {
+                returnContacts++;
+                continue;
+              }
+              if (!person.stationary || !other.stationary) {
+                movementOverlaps++;
+                firstMovementOverlap ??= collision;
+                continue;
+              }
               if (parentPair === undefined) {
                 personConflict ??= collision;
               } else if (
                 parentPair.crew?.phase === "working" &&
                 !helperConflicts.has(parentPair.id)
               ) {
-                // The return brings the helper to the parent's door for intentional contact.
                 helperConflicts.set(parentPair.id, collision);
               }
             }
+            if (!person.stationary) continue;
             for (const sign of signs) {
               if (person.boxes.some((box) => overlaps(box, sign.box))) {
                 signConflict ??= `${atMs} ms: ${person.name} / ${sign.name}`;
@@ -658,6 +686,9 @@ it.each(["day", "night"] as const)(
             cardConflict ??= `${atMs} ms: ${clearCards.length}/${needed} cards, ${lowerCards}/${decisions} lower decision spaces`;
           }
         }
+        console.info(
+          `Busy ${mode} sampled ${movementOverlaps} overlaps involving movement (${firstMovementOverlap ?? "none"}) and ${returnContacts} intentional parent contacts.`,
+        );
         expect
           .soft(roofConflicts, "Workshop slots clear the Workshop roof with raised hands")
           .toEqual([]);

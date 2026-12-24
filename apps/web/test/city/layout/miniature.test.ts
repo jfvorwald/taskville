@@ -415,3 +415,79 @@ it.each([
     }
   },
 );
+
+it.each([
+  { destination: "Dispatch", workers: 6, queued: 1 },
+  { destination: "the northeast plaza", workers: 4, queued: 0 },
+])(
+  "walks both ways between Review and $destination clear of Workshop workers",
+  ({ destination, workers, queued }) => {
+    const crew: NavIntent[] = Array.from({ length: workers }, (_, i) => ({
+      id: `worker-${i}`,
+      area: "workshop",
+      rest: "working",
+    }));
+    const plaza = layout.graph.nodes.filter(({ kind }) => kind === "plaza");
+    const ne = plaza.findIndex(({ id }) => id === "plaza:ne");
+    const review = layout.slots.find(({ id }) => id === "review:0");
+    const dispatch = layout.slots.find(({ id }) => id === "dispatch:0");
+    if (!review || !dispatch || ne < 0)
+      throw new Error("Missing Review, Dispatch or plaza destination");
+    const traveler: NavIntent = { id: "traveler", area: "review", rest: "working" };
+    const outbound: NavIntent =
+      destination === "Dispatch"
+        ? { ...traveler, area: dispatch.areaId }
+        : { ...traveler, rest: "idle", breakSpot: { kind: "plaza", index: ne } };
+    const target = outbound.breakSpot ? plaza[ne] : dispatch;
+    for (const lane of [0, 0.3]) {
+      const navigator = createNavigator({ layout, lane });
+      navigator.sync([...crew, traveler], { place: true });
+      navigator.tick(0);
+      const walker = navigator.get(traveler.id);
+      if (!walker) throw new Error("Missing traveler from Review");
+      expect(walker).toMatchObject({ slotId: review.id, x: review.x, z: review.z });
+      const blockers = crew.map(({ id }) => {
+        const worker = navigator.get(id);
+        if (!worker) throw new Error(`Missing Workshop ${id}`);
+        const { x, z, slotId, queued } = worker;
+        expect(worker.onTheWay).toBe(false);
+        return { worker, stop: { x, z, slotId, queued } };
+      });
+      expect(blockers.filter(({ stop }) => stop.queued)).toHaveLength(queued);
+      let now = 0;
+      for (const [from, to, intent, arrival, slotId] of [
+        ["Review", destination, outbound, target, outbound.breakSpot ? review.id : dispatch.id],
+        [destination, "Review", traveler, review, review.id],
+      ] as const) {
+        const trip = `${from} → ${to} with lane ${lane}`;
+        navigator.sync([...crew, intent]);
+        expect.soft(walker.onTheWay, trip).toBe(true);
+        const closest = blockers.map(() => ({ distance: Infinity, atMs: 0 }));
+        const deadline = now + 60_000;
+        while (walker.onTheWay && now < deadline) {
+          now += 5;
+          navigator.tick(now);
+          for (const [index, { worker }] of blockers.entries()) {
+            const distance = Math.hypot(walker.x - worker.x, walker.z - worker.z);
+            if (distance < closest[index].distance) closest[index] = { distance, atMs: now };
+          }
+        }
+        expect.soft(walker, trip).toMatchObject({
+          x: arrival.x,
+          z: arrival.z,
+          slotId,
+          onTheWay: false,
+          state: intent.rest,
+        });
+        for (const [index, { worker, stop }] of blockers.entries()) {
+          expect.soft(worker, trip).toMatchObject({ ...stop, onTheWay: false });
+          const { distance, atMs } = closest[index];
+          const place = stop.slotId ?? `queued ${worker.id} at (${stop.x}, ${stop.z})`;
+          expect
+            .soft(distance, `${trip}, passing ${place} at ${atMs} ms`)
+            .toBeGreaterThanOrEqual(0.7);
+        }
+      }
+    }
+  },
+);

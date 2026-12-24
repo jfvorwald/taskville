@@ -1,14 +1,21 @@
-import { Box3, Mesh } from "three";
+import { Box2, Box3, Mesh, Vector2, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { subagentScale } from "../../../../src/city/crew/subagents/generation.ts";
 import { crewGeometries } from "../../../../src/city/crew/subagents/resources.ts";
 import {
+  CrewFormation,
   doorRadius,
   markerSpot,
   reachOf,
+  type Spot,
   workSpot,
 } from "../../../../src/city/crew/subagents/spots.ts";
-import { buildCityLayout } from "../../../../src/city/layout/index.ts";
+import {
+  buildCityLayout,
+  CITY_CAMERA,
+  fitZoom,
+  projectToScreen,
+} from "../../../../src/city/layout/index.ts";
 
 // Where a family stands around its parent (ARCHITECTURE 2.9: the bots stand in front of the
 // parent, a "+N crew" marker stands by them). In the parent's frame, +z is the front.
@@ -25,10 +32,13 @@ const at = (angle: number, radius: number): Point => ({
 const gap = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
 const row = (start: number) => Array.from({ length: 7 }, (_, i) => workSpot(start + i, 1));
 
-function helperAt(index: number, parent: Point, reach = reachOf(0)) {
-  const { angle, radius } = workSpot(index, reach, parent);
+function worldSpot(parent: Point, { angle, radius }: Spot) {
   const offset = at(angle, radius);
   return { x: parent.x + offset.x, z: parent.z + offset.z, angle };
+}
+
+function helperAt(index: number, parent: Point, reach = reachOf(0)) {
+  return worldSpot(parent, workSpot(index, reach, parent));
 }
 
 describe("workSpot (the arc)", () => {
@@ -272,7 +282,8 @@ describe("workSpot (the arc)", () => {
 });
 
 describe("workSpot at constrained street anchors", () => {
-  const { areas, bounds, graph } = buildCityLayout();
+  const layout = buildCityLayout();
+  const { areas, bounds, graph } = layout;
   const { nodes, edges } = graph;
   const streetPoint = (x: number, z: number) => {
     const node = nodes.find(
@@ -291,8 +302,8 @@ describe("workSpot at constrained street anchors", () => {
       (z === Math.min(...zs) || z === Math.max(...zs)),
   );
   const childAnchors = corners.flatMap((corner) =>
-    Array.from({ length: 3 }, (_, i) => {
-      const child = helperAt(i, corner);
+    new CrewFormation().at(corner, reachOf(0), 3).map((spot, i) => {
+      const child = worldSpot(corner, spot);
       return {
         ...child,
         id: `${corner.id} child ${i} (${child.x.toFixed(3)}, ${child.z.toFixed(3)})`,
@@ -321,6 +332,98 @@ describe("workSpot at constrained street anchors", () => {
   const workshop = areas.find(({ id }) => id === "workshop")?.footprint;
   if (!workshop) throw new Error("Missing Workshop footprint");
   const southStreet = [streetPoint(10, 15)];
+
+  it("separates the projected bodies of nested crews at the corner anchors", () => {
+    const viewport = { width: 1440, height: 900 };
+    const zoom = fitZoom(viewport, CITY_CAMERA, layout);
+    const body = new Mesh(crewGeometries().body);
+    const vertices = body.geometry.getAttribute("position");
+    const vertex = new Vector3();
+    const project = (point: Point & { y: number }) => {
+      const { x, y } = projectToScreen(point, zoom, viewport, CITY_CAMERA);
+      return new Vector2(x, y);
+    };
+    const measure = (helper: Point & { angle: number }, generation: number) => {
+      body.position.set(helper.x, 0, helper.z);
+      body.rotation.y = helper.angle;
+      body.scale.setScalar(subagentScale(generation));
+      body.updateMatrix();
+      const drawn = new Box2();
+      for (let i = 0; i < vertices.count; i++) {
+        vertex.fromBufferAttribute(vertices, i).applyMatrix4(body.matrix);
+        drawn.expandByPoint(project(vertex));
+      }
+      const feet = project({ ...helper, y: 0 });
+      const reserve = new Box2(
+        new Vector2(feet.x - 12.4, feet.y - 46.8),
+        new Vector2(feet.x + 12.4, feet.y),
+      );
+      return { drawn, feet, reserve };
+    };
+    const overlaps = (a: Box2, b: Box2) =>
+      a.min.x < b.max.x && a.max.x > b.min.x && a.min.y < b.max.y && a.max.y > b.min.y;
+    const drawnConflicts: string[] = [];
+    const reserveConflicts: string[] = [];
+    for (const parent of childAnchors) {
+      const helpers = new CrewFormation().at(parent, reachOf(1), 3);
+      const bodies = [
+        { name: "parent", ...measure(parent, 1) },
+        ...helpers.map((spot, index) => ({
+          name: `helper ${index}`,
+          ...measure(worldSpot(parent, spot), 2),
+        })),
+      ];
+      for (const [index, a] of bodies.entries()) {
+        for (const b of bodies.slice(index + 1)) {
+          const dx = Math.abs(a.feet.x - b.feet.x);
+          const dy = Math.abs(a.feet.y - b.feet.y);
+          const pair = `${parent.id}: ${a.name} / ${b.name} (${dx.toFixed(1)} × ${dy.toFixed(1)} px feet gap)`;
+          if (overlaps(a.drawn, b.drawn)) drawnConflicts.push(pair);
+          if (overlaps(a.reserve, b.reserve)) reserveConflicts.push(pair);
+        }
+      }
+    }
+    expect.soft(drawnConflicts, "current scaled helper bodies have separate space").toEqual([]);
+    expect.soft(reserveConflicts, "full-size helper envelopes have separate space").toEqual([]);
+  });
+
+  it("keeps clear siblings while following and recomputes their places on seek", () => {
+    const from = streetPoint(-15, 15);
+    const to = streetPoint(-10, 15);
+    const anchor = (fraction: number) => ({ x: from.x + (to.x - from.x) * fraction, z: from.z });
+    const start = anchor(0.6);
+    const next = anchor(0.67);
+    const worker = layout.slots.find(({ id }) => id === "test_lab:3");
+    if (!worker) throw new Error("Missing Test Lab workstation beside the route");
+    const formation = new CrewFormation();
+    const positions = (crew: CrewFormation, parent: Point, time: number) =>
+      crew.at(parent, reachOf(0), 3, time).map((spot) => {
+        const { x, z } = worldSpot(parent, spot);
+        return { x, z };
+      });
+    const before = positions(formation, start, 1000);
+    const after = positions(formation, next, 1100);
+    const translated = before.map(({ x, z }) => ({ x: x + next.x - start.x, z }));
+    const clear = translated.map((point) => gap(point, worker) >= 0.7);
+    expect(clear).toContain(true);
+    expect(clear).toContain(false);
+    for (const [index, position] of after.entries()) {
+      expect(
+        gap(position, worker),
+        `helper ${index} clears the workstation`,
+      ).toBeGreaterThanOrEqual(0.7);
+      if (clear[index])
+        expect(gap(position, translated[index]), `helper ${index} follows the parent`).toBeCloseTo(
+          0,
+          8,
+        );
+    }
+    const fresh = positions(new CrewFormation(), next, 900);
+    expect(after, "following preserves history in this fixture").not.toEqual(fresh);
+    expect(positions(formation, next, 900), "a backward seek rebuilds the formation").toEqual(
+      fresh,
+    );
+  });
 
   it.each([
     {
