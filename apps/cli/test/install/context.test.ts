@@ -1,6 +1,7 @@
 import { execFile, spawnSync } from "node:child_process";
 import {
   chmodSync,
+  chownSync,
   constants,
   copyFileSync,
   existsSync,
@@ -1014,8 +1015,19 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
       },
     ],
     [
+      "a link points at another safe Node",
+      (runtime: string) => {
+        const other = join(runtimeDir(), "other");
+        mkdirSync(other, { mode: 0o700 });
+        renameSync(runtime, join(other, "node"));
+        symlinkSync(join(other, "node"), runtime);
+      },
+    ],
+    [
       "another account owns it",
-      () => {
+      (runtime: string) => {
+        // Root may own a trusted Node, so a run as root hands the file to somebody else.
+        if (process.getuid?.() === 0) chownSync(runtime, 4243, 4243);
         // Stands in for a second account: the hook takes this one for somebody else.
         const shim = expectedTelemetryPath("UserPromptSubmit", legacyShim());
         const text = read(shim);

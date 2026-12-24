@@ -185,6 +185,7 @@ describe("localLine", () => {
     ["an API key in words", "the api key plumword goes in the header"],
     ["a letters-only basic value", "send Basic QTpBQUFB"],
     ["a password that starts like a feature", "Use password support.team to sign in"],
+    ["a Redis password variable", "REDISCLI_AUTH=plumword redis-cli ping"],
     ["several passwords", "the passwords are plumword and orchidword"],
     ["a markup field", "<password>plumword</password>"],
     ["a name on a later line", "value: plumword\nname: DB_PASSWORD"],

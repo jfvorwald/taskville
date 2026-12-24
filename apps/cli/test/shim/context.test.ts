@@ -38,6 +38,8 @@ type Invocation =
   | "missing-runtime"
   | "shared-runtime"
   | "linked-runtime"
+  | "shared-link"
+  | "linked-directory"
   | "--tool"
   | Installed;
 
@@ -170,15 +172,18 @@ async function observe(
     } else {
       let candidate = process.execPath;
       if (invocation === "missing-runtime") candidate = join(home.root, "absent-node");
-      if (invocation === "linked-runtime" || invocation === "shared-runtime") {
+      if (/-(?:runtime|link|directory)$/u.test(invocation) && invocation !== "missing-runtime") {
         runtimes = runtimeRoot();
         const dir = join(runtimes.dir, "bin");
         mkdirSync(dir, { mode: 0o700 });
         candidate = join(dir, "node");
-        if (invocation === "linked-runtime") symlinkSync(process.execPath, candidate);
-        else {
-          copyFileSync(process.execPath, candidate, constants.COPYFILE_FICLONE);
-          chmodSync(dir, 0o1777);
+        if (invocation === "linked-runtime" || invocation === "shared-link")
+          symlinkSync(process.execPath, candidate);
+        else copyFileSync(process.execPath, candidate, constants.COPYFILE_FICLONE);
+        if (invocation.startsWith("shared-")) chmodSync(dir, 0o1777);
+        if (invocation === "linked-directory") {
+          symlinkSync(dir, join(runtimes.dir, "linked"));
+          candidate = join(runtimes.dir, "linked", "node");
         }
       }
       args = [sourceShimWithNode(script, home.root, candidate)];
@@ -483,10 +488,12 @@ describe.each<{ source: Source; script: string }>([
     const serialized = JSON.stringify(hookPayload(577));
     const linked = await observe(script, serialized, "accepted", "linked-runtime");
     expect(linked.received).toHaveLength(1);
-    const shared = await observe(script, serialized, "accepted", "shared-runtime");
-    expect(shared.run.code).toBe(0);
-    expect(shared.received).toEqual([]);
-    expect(shared.spool).toEqual([]);
+    for (const invocation of ["shared-runtime", "shared-link", "linked-directory"] as const) {
+      const refused = await observe(script, serialized, "accepted", invocation);
+      expect(refused.run.code, invocation).toBe(0);
+      expect(refused.received, invocation).toEqual([]);
+      expect(refused.spool, invocation).toEqual([]);
+    }
   });
 
   it.each(deliveries)("protects unopted prompt and title bytes when %s", async (delivery) => {
