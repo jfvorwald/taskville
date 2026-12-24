@@ -16,7 +16,8 @@ function walkingNav(reduced = false) {
   nav.sync([{ id: "a", area: "workshop", rest: "working" }]);
   let t = 0;
   nav.tick(t);
-  while (t < 2_500) {
+  // The shorter Workshop approach is nearly complete at 2,500 ms. Sample it mid-walk.
+  while (t < 1_000) {
     t += 50;
     nav.tick(t);
   }
