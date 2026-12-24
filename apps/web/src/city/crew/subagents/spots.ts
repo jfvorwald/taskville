@@ -16,6 +16,8 @@ const FIRST_RADIUS = 1.5;
 const ROW_STEP = 0.51;
 
 const DOOR_RADIUS = 0.7;
+// Leave room to round the door without cutting through the parent.
+const DOOR_INNER_RADIUS = 0.61;
 const BODY_MARGIN = 0.2;
 const SLOT_CLEARANCE = 0.701;
 const STOP_BODY_RADIUS = 0.45;
@@ -422,9 +424,9 @@ function parkingPath(
   clear: (from: Point, to: Point) => boolean,
 ): Point[] {
   if (clear(start, goal)) return [goal];
-  // Search a fixed ring only when an arriving helper needs a detour. Keep the
+  // Search a fixed set of waypoints only when an arriving helper needs a detour. Keep the
   // resulting waypoints so it can round a corner without retargeting each frame.
-  const points = [start, goal, ...FIRST_CHOICES];
+  const points = [start, goal, ...FIRST_CHOICES, ...TRAVEL_FORMATION];
   const distances = points.map(() => Infinity);
   const parents = points.map(() => -1);
   const visited = points.map(() => false);
@@ -484,6 +486,7 @@ function followStep(
   stride: number,
   clear: (point: Point) => boolean,
   visible: (point: Point) => boolean,
+  requireProgress = false,
 ): Placement {
   const gap = distance(start, goal);
   const scale = gap > stride ? stride / gap : 1;
@@ -494,7 +497,7 @@ function followStep(
   if (visible(direct) && clear(direct)) return { ...direct, ...spotFrom(direct) };
   let best: Point | undefined;
   for (const check of [visible, () => true]) {
-    let remaining = Infinity;
+    let remaining = requireProgress ? gap - 1e-8 : Infinity;
     const consider = (point: Point) => {
       const gap = distance(point, goal);
       if (gap >= remaining || !check(point) || !clear(point)) return;
@@ -512,11 +515,24 @@ function followStep(
         );
       }
     }
-    if (remaining < gap) break;
+    if (best && remaining < gap) break;
   }
   // Waiting keeps the previous world position when every step is blocked.
   const point = best ?? start;
   return { ...point, ...spotFrom(point) };
+}
+
+function clearDoorTarget(goal: Point, clear: (point: Point) => boolean): Point | undefined {
+  if (clear(goal)) return goal;
+  // Try the other sides of the door before following the older trail.
+  const { angle, radius } = spotFrom(goal);
+  for (let step = 1; step <= FOLLOW_DIRECTIONS.length / 2; step++) {
+    const turn = (step * 2 * Math.PI) / FOLLOW_DIRECTIONS.length;
+    for (const direction of [-1, 1]) {
+      const alternate = offset({ angle: angle + turn * direction, radius });
+      if (clear(alternate)) return alternate;
+    }
+  }
 }
 
 /** A family's reusable allocation for its current anchor and visible size. */
@@ -526,12 +542,14 @@ export class CrewFormation {
   private reach = 0;
   private courierX: number | undefined;
   private courierZ: number | undefined;
+  private parentStep: Point = ORIGIN;
   private lastTime: number | undefined;
   private ownStation: WorkstationSlot | undefined;
   private following = false;
   private settling = false;
   private parkedTargets: readonly Placement[] = [];
   private readonly parkedPaths: (Point[] | undefined)[] = [];
+  private parkedCount = 0;
   private memberIds: readonly string[] | undefined;
   private readonly placements: (Placement | undefined)[] = [];
   private readonly trail: Point[] = [];
@@ -553,16 +571,20 @@ export class CrewFormation {
     memberIds?: readonly string[],
   ): readonly Spot[] {
     const sameReach = this.reach === reach;
-    const moved = this.x !== parent.x || this.z !== parent.z;
+    const stepX = parent.x - this.x;
+    const stepZ = parent.z - this.z;
+    const moved = stepX !== 0 || stepZ !== 0;
+    const stepLength = Math.hypot(stepX, stepZ);
     const courierMoved = this.courierX !== courier?.x || this.courierZ !== courier?.z;
     const continuous =
       nowMs !== undefined &&
       this.lastTime !== undefined &&
       nowMs >= this.lastTime &&
       nowMs - this.lastTime <= FOLLOW_STEP_MS &&
-      Math.hypot(parent.x - this.x, parent.z - this.z) <= FOLLOW_STEP_METERS;
+      stepLength <= FOLLOW_STEP_METERS;
     const elapsed = (nowMs ?? 0) - (this.lastTime ?? 0);
     const keepPlaces = sameReach && continuous;
+    this.parentStep = keepPlaces ? { x: stepX, z: stepZ } : ORIGIN;
     this.walkBudget = keepPlaces ? (FOLLOW_SPEED * elapsed) / 1000 : undefined;
     this.lastTime = nowMs;
     const sameMembers =
@@ -584,9 +606,6 @@ export class CrewFormation {
     const station = STATION_FORMATIONS.find(
       ({ station }) => distance(station, parent) < STATION_BLEND_DISTANCE,
     );
-    const stepX = parent.x - this.x;
-    const stepZ = parent.z - this.z;
-    const stepLength = Math.hypot(stepX, stepZ);
     // A parent owns its reserved bay on the final spur as well as at the
     // endpoint. Keep that exemption along the spur on departure, too.
     const onApproach = continuous
@@ -655,6 +674,7 @@ export class CrewFormation {
     if (moved || !sameMembers || !keepPlaces) {
       this.parkedTargets = [];
       this.parkedPaths.length = 0;
+      this.parkedCount = 0;
     }
     if (
       !moved &&
@@ -683,6 +703,15 @@ export class CrewFormation {
       ) {
         this.parkedTargets = parkingTargets(this.starts, targets);
       }
+    }
+    const parked = this.parkedTargets.filter((target, index) => {
+      const start = this.starts[index];
+      return start && distance(start, target) < 1e-8;
+    });
+    // A sibling that reaches its bay becomes a fixed obstacle for the remaining paths.
+    if (this.parkedCount !== parked.length) {
+      this.parkedPaths.length = 0;
+      this.parkedCount = parked.length;
     }
     const clearsSiblings = (index: number, from: Point, candidate: Point) =>
       this.starts.every((start, sibling) => {
@@ -771,6 +800,10 @@ export class CrewFormation {
               parking,
               (start, end) =>
                 clearsDoor(start, end) &&
+                parked.every(
+                  (sibling) =>
+                    squaredDistanceToWalk(start, end, sibling) + 1e-8 >= HELPER_CLEARANCE ** 2,
+                ) &&
                 clearFooting(parent, end, reach, atWorld(parent, start, reach), ownStop),
             );
             this.parkedPaths[index] = path;
@@ -791,6 +824,7 @@ export class CrewFormation {
                   clearsSiblings(index, previous, point) &&
                   clearFooting(parent, point, reach, from, ownStop),
                 (point) => !!parking || !firstRow || visible(point),
+                !!parking,
               );
         this.settling ||= moved || distance(previous, spot) > 1e-8;
       }
@@ -823,16 +857,19 @@ export class CrewFormation {
     if (this.walkBudget === undefined) return point;
     const ownStop = this.ownStation ?? STOPS.find((stop) => distance(stop, parent) < 0.01);
     const start = { x: (from.x - parent.x) / reach, z: (from.z - parent.z) / reach };
+    // Check the whole step in the moving parent's frame as well as on the ground.
+    const relativeFrom = {
+      x: start.x + this.parentStep.x / reach,
+      z: start.z + this.parentStep.z / reach,
+    };
     const goal = { x: point.x / reach, z: point.z / reach };
-    const aim = this.doorAim(parent, goal, from, reach, ownStop);
-    const next = followStep(
-      start,
-      aim,
-      this.walkBudget / reach,
-      (candidate) =>
-        clearsGround(from, atWorld(parent, candidate, reach), BODY_MARGIN * reach, ownStop),
-      () => true,
-    );
+    const minRadius = Math.min(DOOR_INNER_RADIUS, distance(relativeFrom, ORIGIN));
+    const clear = (candidate: Point) =>
+      squaredDistanceToWalk(relativeFrom, candidate, ORIGIN) + 1e-8 >= minRadius ** 2 &&
+      clearsGround(from, atWorld(parent, candidate, reach), BODY_MARGIN * reach, ownStop);
+    const aim =
+      clearDoorTarget(goal, clear) ?? this.towardTrail(parent, goal, from, reach, ownStop);
+    const next = followStep(start, aim, this.walkBudget / reach, clear, () => true);
     return { x: next.x * reach, z: next.z * reach };
   }
 
@@ -858,25 +895,6 @@ export class CrewFormation {
       }
     }
     return aim;
-  }
-
-  private doorAim(parent: Point, goal: Point, from: Point, reach: number, ownStop?: Point): Point {
-    const margin = BODY_MARGIN * reach;
-    const clear = (point: Point) =>
-      clearsGround(from, atWorld(parent, point, reach), margin, ownStop);
-    if (clear(goal)) return goal;
-
-    // The radial door can end on the far side of a stop. Approach the parent
-    // from another side at the same radius before following the older trail.
-    const { angle, radius } = spotFrom(goal);
-    for (let step = 1; step <= FOLLOW_DIRECTIONS.length / 2; step++) {
-      const turn = (step * 2 * Math.PI) / FOLLOW_DIRECTIONS.length;
-      for (const direction of [-1, 1]) {
-        const alternate = offset({ angle: angle + turn * direction, radius });
-        if (clear(alternate)) return alternate;
-      }
-    }
-    return this.towardTrail(parent, goal, from, reach, ownStop);
   }
 }
 

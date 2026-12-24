@@ -216,54 +216,81 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   }
 
   function queueApproach(spot: Waypoint, index: number): Waypoint[] {
-    if (index < 2) return [spot];
-
-    // Walk parallel to the row past the earlier ranks before turning into the assigned stop.
-    // Leave room for the lane offset on the straight and on the turn into the row.
     const anchor = pos(spot.node);
     const laneWidth = Math.abs(lane);
     const clearance = spacing + laneWidth;
-    const z = Math.max(anchor.z, spot.z + clearance);
+    const aisleZ = Math.max(anchor.z, spot.z + clearance);
     const side = Math.sign(spot.x - anchor.x);
-    const x = spot.x + side * laneWidth;
+    const turnX = index < 2 ? spot.x : spot.x + side * laneWidth;
     const at = (x: number, z: number): Waypoint => ({ ...spot, x, z });
+
+    // The lane can drift from the centerline at a bend. Check the entire
+    // approach against the workstations with room for that drift.
+    const clearsSlots = (approach: Waypoint[]) =>
+      approach.every((to, i) => {
+        const from = i === 0 ? anchor : approach[i - 1];
+        const dx = to.x - from.x;
+        const dz = to.z - from.z;
+        const length = dx * dx + dz * dz;
+        if (length === 0) return true;
+        return layout.slots.every((slot) => {
+          const along = ((slot.x - from.x) * dx + (slot.z - from.z) * dz) / length;
+          const t = Math.max(0, Math.min(1, along));
+          return Math.hypot(from.x + dx * t - slot.x, from.z + dz * t - slot.z) >= clearance - 1e-8;
+        });
+      });
+
+    if (index < 2 && clearsSlots([spot])) return [spot];
+
+    const alongRow = (passZ: number) => {
+      const turn = at(turnX, passZ);
+      return passZ === anchor.z ? [turn, spot] : [at(anchor.x, passZ), turn, spot];
+    };
+    const regular = alongRow(aisleZ);
+    if (clearsSlots(regular)) return regular;
+
+    // A lane pointing away from the queue can use a tighter aisle. Count only
+    // half the offset toward queue clearance to leave room for easing at turns.
+    const awayFromRow = -side * lane;
+    if (awayFromRow > 0) {
+      const pass = alongRow(spot.z + spacing - awayFromRow / 2);
+      if (clearsSlots(pass)) return pass;
+    }
+
+    const backZ = spot.z - clearance;
+    const crossesBuilding = layout.areas.some(
+      ({ footprint: { cx, cz, halfX, halfZ } }) =>
+        anchor.z + laneWidth > cz - halfZ &&
+        backZ - laneWidth < cz + halfZ &&
+        Math.max(turnX, anchor.x) + laneWidth > cx - halfX &&
+        Math.min(turnX, anchor.x) - laneWidth < cx + halfX,
+    );
+    const behind = alongRow(backZ);
+    if (!crossesBuilding && clearsSlots(behind)) return behind;
+
     // A frontage can have workstations between the overflow spur and the back
     // of the queue. Turn in the gap before passing on the open side of the bays.
     const frontage = layout.slots.filter(
       (slot) =>
         (slot.x - anchor.x) * side > 0 &&
-        (x - slot.x) * side > 0 &&
-        Math.abs(slot.z - z) < clearance,
+        (turnX - slot.x) * side > 0 &&
+        Math.abs(slot.z - aisleZ) < clearance,
     );
     if (frontage.length) {
+      const passZ = Math.max(aisleZ, ...frontage.map((slot) => slot.z + clearance));
+      const pass = alongRow(passZ);
+      if (clearsSlots(pass)) return pass;
+
       const first = Math.min(...frontage.map((slot) => (slot.x - anchor.x) * side));
       const entryX = anchor.x + (side * first) / 2;
-      const passZ = Math.max(z, ...frontage.map((slot) => slot.z + clearance));
-      // The lane can drift from the centerline at a bend. Accept the detour
-      // only when the entire final approach has room around the workstations.
-      const clearsFrontage = (detour: Waypoint[]) =>
-        detour.every((to, i) => {
-          const from = i === 0 ? anchor : detour[i - 1];
-          const dx = to.x - from.x;
-          const dz = to.z - from.z;
-          const length = dx * dx + dz * dz;
-          if (length === 0) return true;
-          return layout.slots.every((slot) => {
-            const along = ((slot.x - from.x) * dx + (slot.z - from.z) * dz) / length;
-            const t = Math.max(0, Math.min(1, along));
-            return (
-              Math.hypot(from.x + dx * t - slot.x, from.z + dz * t - slot.z) >= clearance - 1e-8
-            );
-          });
-        });
       // Give a workstation beyond the end of the line room without moving
       // the turn so far inward that it intersects the preceding rank.
-      for (const turnX of [x, spot.x, spot.x - side * Math.max(0, QUEUE_RANK_X - spacing)]) {
-        const detour = [at(entryX, anchor.z), at(entryX, passZ), at(turnX, passZ), spot];
-        if (clearsFrontage(detour)) return detour;
+      for (const endX of [turnX, spot.x, spot.x - side * Math.max(0, QUEUE_RANK_X - spacing)]) {
+        const detour = [at(entryX, anchor.z), at(entryX, passZ), at(endX, passZ), spot];
+        if (clearsSlots(detour)) return detour;
       }
     }
-    return z > anchor.z ? [at(anchor.x, z), at(x, z), spot] : [at(x, z), spot];
+    return regular;
   }
 
   function releaseSlot(w: Walker) {

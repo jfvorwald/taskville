@@ -56,7 +56,8 @@ const AREA_SPECS: AreaSpec[] = [
     halfX: 2.1,
     halfZ: 2,
     height: 7.2,
-    overflow: [-0.9, 4.65],
+    // Keep the overflow row north of the neighboring Workshop queue.
+    overflow: [-0.9, 4.25],
     standing: [
       ["east", -2.3, -1.45],
       ["east", 1.7, -1.4],
@@ -366,7 +367,7 @@ export function buildCityLayout(): CityLayout {
   // Sidewalk bays take overflow from the plaza's four entrances. Each is a leaf, so a
   // standing person never occupies a junction or blocks the route through the plaza.
   const bays: Array<[string, number, number, number, number]> = [
-    ["nw", -PLAZA_HALF, -PLAZA_HALF, -5, -5],
+    ["nw", -PLAZA_HALF, -PLAZA_HALF + 0.3, -5, -5],
     ["se", 3.85, 8.6, 5, 10],
     ["ne", 4, -4, 5, -5],
     ["sw", -2.5, 6.4, -5, 5],
