@@ -227,18 +227,16 @@ export function buildCityLayout(): CityLayout {
     if (x <= STREET_STEP) addEdge(streetId(x, WORKSHOP_STREET), id);
     lastPass = id;
   }
-  // Stay north of the queue until past its easternmost rank. The frontage
-  // connection at x = 0 still serves local doors and the north plaza entrance.
+  // Keep through traffic parallel to the queue across the Workshop frontage.
+  // The lower lane still serves the doors and north plaza entrance.
   const queuePassZ = WORKSHOP_PASS_Z - 0.9;
   let queuePass = streetId(-STREET_STEP, WORKSHOP_PASS_Z);
-  for (const x of [-4.2, 1.1]) {
+  for (const x of [-4.2, WORKSHOP_TURN_X]) {
     const id = streetId(x, queuePassZ);
     addNode({ id, x, z: queuePassZ, kind: "street" });
     addEdge(queuePass, id);
     queuePass = id;
   }
-  addEdge(queuePass, streetId(STREET_STEP, WORKSHOP_PASS_Z));
-
   // Leave the east junction for door access. The plaza route passes between the two bays.
   const eastBendZ = WORKSHOP_STREET + 1.4;
   const eastBend = streetId(EAST_PLAZA_LANE_X, eastBendZ);
@@ -253,7 +251,16 @@ export function buildCityLayout(): CityLayout {
 
   // Turn back toward the street center between the last Workshop bay and Review's first stop.
   const merge = streetId(REVIEW_MERGE_X, WORKSHOP_STREET);
-  addEdge(streetId(WORKSHOP_TURN_X, WORKSHOP_PASS_Z), merge);
+  const rejoinX = WORKSHOP_TURN_X + 0.5;
+  const rejoinZ =
+    WORKSHOP_PASS_Z +
+    ((rejoinX - WORKSHOP_TURN_X) / (REVIEW_MERGE_X - WORKSHOP_TURN_X)) *
+      (WORKSHOP_STREET - WORKSHOP_PASS_Z);
+  const rejoin = streetId(rejoinX, rejoinZ);
+  addNode({ id: rejoin, x: rejoinX, z: rejoinZ, kind: "street" });
+  addEdge(queuePass, rejoin);
+  addEdge(streetId(WORKSHOP_TURN_X, WORKSHOP_PASS_Z), rejoin);
+  addEdge(rejoin, merge);
   addEdge(merge, streetId(CELL, WORKSHOP_STREET));
 
   // The through route continues on the open side of Review's standing bays.
@@ -270,6 +277,7 @@ export function buildCityLayout(): CityLayout {
   // Plaza: a center node and four doors, each joined to the street midpoint beside it.
   const plazaNodeId = "plaza:center";
   addNode({ id: plazaNodeId, x: 0, z: 0, kind: "plaza" });
+  addEdge(plazaNodeId, northeastApproach);
   const doors: Array<[string, number, number, number, number]> = [
     ["n", 0, -PLAZA_HALF + 0.5, 0, -STREET_STEP],
     ["s", 0, PLAZA_HALF, 0, STREET_STEP],
