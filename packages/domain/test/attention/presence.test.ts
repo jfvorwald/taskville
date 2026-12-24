@@ -235,6 +235,42 @@ describe("waiting, idle and failed", () => {
     expect(of([...events, emit("session.turn_failed", {}, main)])).toBe("failed");
   });
 
+  it("keeps waiting when only a handoff follows the end of its turn", () => {
+    const emit = eventStream();
+    const events = [
+      ...working(emit),
+      emit("session.idle_prompt", {}, main),
+      emit("activity.started", { activity: "handing_off" }, main),
+    ];
+    // Attention still says waiting, so the count and the label agree.
+    expect(of(events)).toBe("waiting");
+    expect(of([...events, call(emit, "t2")])).toBe("working");
+  });
+
+  it("ignores a late start of a call from a session that has ended", () => {
+    const emit = eventStream();
+    const second = { agentId: MAIN, sessionId: "s2" };
+    const events = [
+      ...working(emit),
+      emit("session.started", {}, second),
+      emit("session.ended", {}, main),
+      call(emit, "t2"),
+    ];
+    expect(of(events)).toBe("unknown");
+    expect(of([...events, call(emit, "t3", second)])).toBe("working");
+  });
+
+  it("counts a helper's new call after its parent's session has ended", () => {
+    const emit = eventStream();
+    const events = [
+      ...working(emit),
+      registerHelper(emit),
+      emit("session.ended", {}, main),
+      call(emit, "h1", helper),
+    ];
+    expect(of(events, HELPER)).toBe("working");
+  });
+
   it("lets a fresh running call clear an earlier failed turn", () => {
     const emit = eventStream();
     expect(of([...working(emit), emit("session.turn_failed", {}, main), call(emit, "t2")])).toBe(

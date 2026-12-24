@@ -158,21 +158,20 @@ function ProjectAgents({
     }
     // A subagent that gained a known parent is the crew layer's now: its old block view goes.
     for (const v of models.crew) lastViews.current.delete(v.id);
-    // It keeps only a decision still open: old trouble does not walk out with it.
+    // It keeps only a decision still open: old work and trouble do not walk out with it.
     const leaving = [...lastViews.current.values()]
       .filter((v) => !live.has(v.id))
       .map(({ attention: _, ...v }) => {
         const open = models.closed.views.find((c) => c.id === v.id)?.attention;
-        const activity = state?.activity[v.id]?.activity ?? v.activity;
         return {
           ...v,
-          activity,
+          activity: "unknown" as const,
           atWork: false,
           ...(open === undefined ? {} : { attention: open }),
         };
       });
     return [...models.views, ...leaving];
-  }, [models, pruned, state]);
+  }, [models, pruned]);
 
   const entries = useRef<readonly AgentLabelEntry[]>([]);
   const offsets = useRef(new Map<string, number>());

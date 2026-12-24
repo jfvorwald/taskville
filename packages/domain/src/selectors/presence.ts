@@ -18,7 +18,7 @@ export type Presence =
 /** The slice of ProjectState that says whether an agent has left. */
 export interface ClosureInput {
   agents: Readonly<Record<string, { finishedAt?: string }>>;
-  sessions?: Readonly<Record<string, { agentId: string }>> | undefined;
+  sessions?: Readonly<Record<string, { agentId: string; endedAt?: string }>> | undefined;
   activity?: Readonly<Record<string, { openSessionCount: number } | undefined>> | undefined;
 }
 
@@ -52,7 +52,10 @@ export interface PresenceInput {
     | undefined;
   toolCalls?:
     | Readonly<
-        Record<string, Pick<ProjectState["toolCalls"][string], "agentId" | "phase" | "startedAt">>
+        Record<
+          string,
+          Pick<ProjectState["toolCalls"][string], "agentId" | "sessionId" | "phase" | "startedAt">
+        >
       >
     | undefined;
   requests?: ProjectState["requests"];
@@ -85,8 +88,9 @@ export const isClosed = (state: ClosureInput, agentId: string): boolean =>
 /**
  * `presence` and `isClosed` for many agents, with one pass over the sessions, requests and tool
  * calls. In order: an open request, closed, the latest turn result, waiting or idle, observed
- * work, unknown. Work is a working activity or a running tool; nothing else implies it. Work that
- * started after a turn result, or after the agent went idle or waiting, supersedes it.
+ * work, unknown. Work is a working activity or a running tool; nothing else implies it. A tool
+ * that started after a turn result, or after the agent went idle or waiting, supersedes it. A
+ * newer working activity supersedes only a failed turn.
  */
 export function presenceIndex(state: PresenceInput): {
   presence(agentId: string): Presence;
@@ -101,6 +105,9 @@ export function presenceIndex(state: PresenceInput): {
   const running = new Map<string, string | undefined>();
   for (const call of Object.values(state.toolCalls ?? {})) {
     if (call.phase !== "running") continue;
+    // A late start can arrive after its session ended. A helper's calls name its parent's session.
+    const session = call.sessionId === undefined ? undefined : state.sessions?.[call.sessionId];
+    if (session?.agentId === call.agentId && session.endedAt !== undefined) continue;
     const held = running.get(call.agentId);
     const later =
       call.startedAt !== undefined &&
@@ -117,13 +124,15 @@ export function presenceIndex(state: PresenceInput): {
 
       const entry = state.activity?.[agentId];
       const atWork = entry !== undefined && WORKING.has(entry.activity);
-      const observed = [running.get(agentId), atWork ? entry.since : undefined];
-      const supersedes = (at: string | undefined) =>
-        at !== undefined &&
-        observed.some((work) => work !== undefined && compareTimestamps(work, at) > 0);
+      const started = running.get(agentId);
+      const supersedes = (at: string | undefined, work = started) =>
+        at !== undefined && work !== undefined && compareTimestamps(work, at) > 0;
 
-      if (agent.lastTurn !== undefined && !supersedes(agent.lastTurnAt)) {
-        if (agent.lastTurn === "failed") return "failed";
+      // A tool start clears a normal end but not a failure, so newer work of any kind clears that.
+      const failed = agent.lastTurn === "failed";
+      const recovered = failed && atWork && supersedes(agent.lastTurnAt, entry.since);
+      if (agent.lastTurn !== undefined && !recovered && !supersedes(agent.lastTurnAt)) {
+        if (failed) return "failed";
         // A teammate's ended turn means idle, waiting on its lead (M2.13).
         return agent.lastTurn === "ended" && agent.kind === "teammate" ? "idle" : "waiting";
       }

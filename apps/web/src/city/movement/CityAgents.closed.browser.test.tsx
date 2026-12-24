@@ -182,6 +182,23 @@ describe("a closed agent with a decision open", () => {
     expect(t.bodies("main"), "still walking out").toHaveLength(1);
   });
 
+  it("walks out of a finished helper's work before its parent is known", async () => {
+    const t = await scene(false);
+    t.send("stray", "agent.registered", {
+      sourceAgentId: "stray",
+      role: "Explore",
+      kind: "subagent",
+      displayName: "stray",
+    });
+    t.send("stray", "activity.started", { activity: "implementing" });
+    await vi.waitFor(() => expect(t.bodies("stray")).toHaveLength(1), WAIT);
+    const status = () => t.rows().find((r) => r[0] === "stray")?.[1];
+    await vi.waitFor(() => expect(status()).toBe("Implementing"), WAIT);
+    t.send("stray", "agent.finished");
+    await vi.waitFor(() => expect(status()).toBe("Unknown"), { timeout: 1000 });
+    expect(t.bodies("stray"), "still walking out").toHaveLength(1);
+  });
+
   it("walks out without the trouble its last turn left", async () => {
     const t = await scene(false);
     await vi.waitFor(() => expect(t.bodies("main")).toHaveLength(1), WAIT);
