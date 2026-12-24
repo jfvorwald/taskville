@@ -1,4 +1,4 @@
-import { frontRoofEdge } from "../../city/buildings/parts.ts";
+import { frontRoofEdge, windowSites } from "../../city/buildings/parts.ts";
 import { CITY_LAYOUT } from "../../city/layout/index.ts";
 import type { ThemeAccent, ThemeDefinition, ThemeTokens } from "../core/contract.ts";
 
@@ -63,11 +63,14 @@ const SKIRT = 1.65;
 /** Glass panels either side of the door (clear of its 0.7 m half width) and a bright roof edge. */
 function glassAccents(): ThemeAccent[] {
   const accents: ThemeAccent[] = [];
+  const glazed = new Set(windowSites(CITY_LAYOUT).map((site) => site.areaId));
   for (const area of CITY_LAYOUT.areas) {
     const { halfX, halfZ } = area.footprint;
     const h = area.height;
     const panelH = h - SKIRT - 0.14;
     const panelX = halfX - 0.75;
+    // Between the wall and the window plates, so the lit panes stay in front of the glass.
+    const behind = glazed.has(area.id);
     for (const side of [-1, 1]) {
       accents.push({
         id: `${area.id}-glass-${side < 0 ? "l" : "r"}`,
@@ -76,10 +79,10 @@ function glassAccents(): ThemeAccent[] {
         glow: false,
         x: side * panelX,
         y: SKIRT + panelH / 2,
-        z: halfZ - 0.03,
+        z: halfZ - (behind ? 0.06 : 0.03),
         sx: 1.0,
         sy: panelH,
-        sz: 0.08,
+        sz: behind ? 0.04 : 0.08,
       });
     }
     const edge = frontRoofEdge(area);
