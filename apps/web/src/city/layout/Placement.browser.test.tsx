@@ -1,6 +1,7 @@
 import { Canvas, flushSync, type RootState } from "@react-three/fiber";
 import type { ReactNode } from "react";
 import {
+  Box3,
   Color,
   DirectionalLight,
   Light,
@@ -31,7 +32,16 @@ import {
 } from "../crew/subagents/lifecycle.ts";
 import { SubagentCrew } from "../crew/subagents/SubagentCrew.tsx";
 import { doorRadius, reachOf, workSpot } from "../crew/subagents/spots.ts";
-import { isShown, LEAD, stateOf, sub, T, WORKING_MS } from "../crew/subagents/testScene.tsx";
+import {
+  isShown,
+  LEAD,
+  mount as mountCrew,
+  partsOf,
+  stateOf,
+  sub,
+  T,
+  WORKING_MS,
+} from "../crew/subagents/testScene.tsx";
 import { createCrewTracker } from "../crew/subagents/tracker.ts";
 import { CameraDriver } from "../interaction/CameraDriver.tsx";
 import { createCameraRig } from "../interaction/cameraRig.ts";
@@ -188,7 +198,7 @@ function* busyFrames(layout: CityLayout) {
         const person = roster.get(id);
         if (!frame || !person) throw new Error(`No crew frame for ${id}`);
         if (frame.opacity === 0) continue;
-        const spot = workSpot(index, reach);
+        const spot = workSpot(index, reach, parent);
         const radius = door + (spot.radius - door) * frame.outward;
         // SubagentCrew translates its work arc by the parent anchor without rotating it.
         // Its brief hop affects moving feet by under one pixel at this viewport.
@@ -548,7 +558,7 @@ it.each(["day", "night"] as const)(
               expect(helper.crew?.phase, helper.name).toBe("working");
               if (!parent) throw new Error(`Missing parent for ${helper.name}`);
               expect(Math.hypot(helper.x - parent.x, helper.z - parent.z), helper.name).toBeCloseTo(
-                workSpot(0, reach).radius,
+                workSpot(0, reach, parent).radius,
               );
             }
             expect(decisions).toBe(3);
@@ -597,7 +607,7 @@ it.each(["day", "night"] as const)(
             if (!helper || !parent) throw new Error(`No return placement for ${check.id}`);
             const reach = reachOf(0);
             const door = doorRadius(reach);
-            const workDistance = workSpot(0, reach).radius;
+            const workDistance = workSpot(0, reach, parent).radius;
             expect(
               Math.hypot(helper.x - parent.x, helper.z - parent.z),
               `${atMs} ms: ${helper.name} ${check.phase}`,
@@ -1045,6 +1055,43 @@ it("gives a Workshop parent and its first three helpers distinct projected space
     }
   } finally {
     await page.viewport(previousViewport.width, previousViewport.height);
+  }
+}, 20_000);
+
+it("keeps the mounted crew on the ground at Review's outer workstation", async () => {
+  const { bounds, slots } = buildCityLayout();
+  const parent = slots.find(({ id }) => id === "review:3");
+  if (!parent) throw new Error("Missing Review's outer workstation");
+  const helpers = ["first-helper", "second-helper", "third-helper"];
+  const crew = await mountCrew([LEAD, ...helpers.map((id) => sub(id, LEAD.id))], {
+    anchor: [parent.x, 0, parent.z],
+  });
+  try {
+    await crew.frames(1);
+    crew.clock.now = WORKING_MS;
+    await crew.frames(1);
+    for (const [index, id] of helpers.entries()) {
+      const bot = crew.bot(id);
+      if (!bot || !isShown(bot)) throw new Error(`Missing drawn ${id}`);
+      const position = crew.at(bot);
+      const { angle, radius } = workSpot(index, reachOf(0), parent);
+      expect
+        .soft(position.x, `${id} uses the Review parent anchor`)
+        .toBeCloseTo(parent.x + Math.sin(angle) * radius, 6);
+      expect
+        .soft(position.z, `${id} uses the Review parent anchor`)
+        .toBeCloseTo(parent.z + Math.cos(angle) * radius, 6);
+      const body = new Box3().setFromObject(partsOf(bot).body, true);
+      const edge = Math.min(
+        body.min.x - bounds.minX,
+        bounds.maxX - body.max.x,
+        body.min.z - bounds.minZ,
+        bounds.maxZ - body.max.z,
+      );
+      expect.soft(edge, `${id} body clearance from the ground edge`).toBeGreaterThanOrEqual(0);
+    }
+  } finally {
+    await crew.unmount();
   }
 }, 20_000);
 

@@ -1,3 +1,4 @@
+import { Box3, Mesh } from "three";
 import { describe, expect, it } from "vitest";
 import { subagentScale } from "../../../../src/city/crew/subagents/generation.ts";
 import { crewGeometries } from "../../../../src/city/crew/subagents/resources.ts";
@@ -23,6 +24,12 @@ const at = (angle: number, radius: number): Point => ({
 });
 const gap = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
 const row = (start: number) => Array.from({ length: 7 }, (_, i) => workSpot(start + i, 1));
+
+function helperAt(index: number, parent: Point) {
+  const { angle, radius } = workSpot(index, reachOf(0), parent);
+  const offset = at(angle, radius);
+  return { x: parent.x + offset.x, z: parent.z + offset.z, angle };
+}
 
 describe("workSpot (the arc)", () => {
   it("reserves places ahead of the parent and on both sides", () => {
@@ -74,28 +81,27 @@ describe("workSpot (the arc)", () => {
   ] as const)("keeps the %s on the ground and clear of plaza stops", (_label, first, end) => {
     const { bounds, slots, graph } = buildCityLayout();
     const plaza = graph.nodes.filter(({ kind }) => kind === "plaza");
-    const { body } = crewGeometries();
-    body.computeBoundingBox();
-    const bodyBounds = body.boundingBox;
-    if (!bodyBounds) throw new Error("Missing helper body bounds");
-    const halfWidth = ((bodyBounds.max.x - bodyBounds.min.x) * subagentScale(1)) / 2;
+    const body = new Mesh(crewGeometries().body);
+    body.scale.setScalar(subagentScale(1));
+    const bodyBounds = new Box3();
     const outside: string[] = [];
     const nearPlaza: string[] = [];
     for (let index = first; index < end; index++) {
-      const { angle, radius } = workSpot(index, reachOf(0));
-      const offset = at(angle, radius);
       for (const parent of slots) {
-        const helper = { x: parent.x + offset.x, z: parent.z + offset.z };
+        const helper = helperAt(index, parent);
+        body.position.set(helper.x, 0, helper.z);
+        body.rotation.y = helper.angle;
+        bodyBounds.setFromObject(body, true);
         const label = `${parent.id} helper ${index}`;
         const edge = Math.min(
-          helper.x - bounds.minX,
-          bounds.maxX - helper.x,
-          helper.z - bounds.minZ,
-          bounds.maxZ - helper.z,
+          bodyBounds.min.x - bounds.minX,
+          bounds.maxX - bodyBounds.max.x,
+          bodyBounds.min.z - bounds.minZ,
+          bounds.maxZ - bodyBounds.max.z,
         );
-        if (edge < halfWidth) {
+        if (edge < 0) {
           outside.push(
-            `${label} (${helper.x.toFixed(3)}, ${helper.z.toFixed(3)}): ${edge.toFixed(3)} m to edge`,
+            `${label} (${helper.x.toFixed(3)}, ${helper.z.toFixed(3)}): body ${(-edge).toFixed(3)} m beyond ground`,
           );
         }
         for (const stop of plaza) {
@@ -104,19 +110,32 @@ describe("workSpot (the arc)", () => {
         }
       }
     }
-    expect.soft(outside, `ground edge clearance of at least ${halfWidth.toFixed(3)} m`).toEqual([]);
+    expect.soft(outside, "rotated helper bodies fit on the ground").toEqual([]);
     expect.soft(nearPlaza, "plaza stop clearance of at least 0.7 m").toEqual([]);
+  });
+
+  it("keeps all 21 helper places apart for each workstation parent", () => {
+    const conflicts: string[] = [];
+    for (const parent of buildCityLayout().slots) {
+      const helpers = Array.from({ length: 21 }, (_, index) => helperAt(index, parent));
+      for (const [i, first] of helpers.entries()) {
+        for (let j = i + 1; j < helpers.length; j++) {
+          const distance = gap(first, helpers[j]);
+          if (distance <= 0.5) {
+            conflicts.push(`${parent.id} helpers ${i} and ${j}: ${distance.toFixed(3)} m`);
+          }
+        }
+      }
+    }
+    expect(conflicts).toEqual([]);
   });
 
   it("keeps the first three helpers clear of the other occupied Workshop slots", () => {
     const slots = buildCityLayout().slots.filter(({ areaId }) => areaId === "workshop");
     expect(slots.length).toBeGreaterThan(1);
-    const offsets = row(0)
-      .slice(0, 3)
-      .map(({ angle, radius }) => at(angle, radius));
     for (const parent of slots) {
-      for (const [index, offset] of offsets.entries()) {
-        const helper = { x: parent.x + offset.x, z: parent.z + offset.z };
+      for (let index = 0; index < 3; index++) {
+        const helper = helperAt(index, parent);
         for (const worker of slots) {
           if (worker === parent) continue;
           expect
@@ -128,12 +147,11 @@ describe("workSpot (the arc)", () => {
   });
 
   it("keeps the first seven helpers clear of helpers at every other Workshop slot", () => {
-    const offsets = row(0).map(({ angle, radius }) => at(angle, radius));
     const crews = buildCityLayout()
       .slots.filter(({ areaId }) => areaId === "workshop")
-      .map(({ id, x, z }) => ({
-        id,
-        helpers: offsets.map((offset) => ({ x: x + offset.x, z: z + offset.z })),
+      .map((parent) => ({
+        id: parent.id,
+        helpers: Array.from({ length: 7 }, (_, index) => helperAt(index, parent)),
       }));
     expect(crews.length).toBeGreaterThan(1);
     const conflicts: string[] = [];
