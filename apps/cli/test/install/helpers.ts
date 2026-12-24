@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterAll, beforeAll, expect } from "vitest";
 import type { Io } from "../../src/main.ts";
 import { cli, tempDir } from "../helpers.ts";
@@ -51,6 +51,30 @@ export const read = (path: string) => readFileSync(path, "utf8");
 export const json = (path: string) => JSON.parse(read(path)) as Record<string, unknown>;
 export const mode = (path: string) => statSync(path).mode & 0o777;
 export const isLink = (path: string) => lstatSync(path).isSymbolicLink();
+
+const quoteShellWord = (arg: string) => `'${arg.replaceAll("'", "'\\''")}'`;
+
+export function expectedTelemetryPath(event: string, shim: string): string {
+  return event === "UserPromptSubmit" || event === "SessionStart"
+    ? shim.replace(/-shim\.sh$/, "-context.sh")
+    : shim;
+}
+
+export function expectedTelemetryMode(event: string, shim: string, promptLine = false): string {
+  if (event !== "UserPromptSubmit" && event !== "SessionStart") return " --tool";
+  const filter = join(dirname(shim), "context-filter.mjs");
+  const optIn = event === "UserPromptSubmit" && promptLine ? " --prompt-line" : "";
+  return ` --context ${event} ${quoteShellWord(process.execPath)} ${quoteShellWord(filter)}${optIn}`;
+}
+
+export function expectedTelemetryShim(source: string): string {
+  const placeholder = "\ninstalled_node=''\n";
+  expect(source.split(placeholder)).toHaveLength(2);
+  return source.replace(
+    placeholder,
+    () => `\ninstalled_node=${quoteShellWord(process.execPath)}\n`,
+  );
+}
 
 /** Fails the suite if the real ~/.claude/settings.json changed while it ran. */
 export function guardRealSettings(): void {
