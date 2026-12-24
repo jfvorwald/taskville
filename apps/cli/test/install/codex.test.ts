@@ -2,7 +2,16 @@ import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { isLink, json, mode, read, type Sandbox, sandbox, tv } from "./helpers.ts";
+import {
+  expectedTelemetryMode,
+  isLink,
+  json,
+  mode,
+  read,
+  type Sandbox,
+  sandbox,
+  tv,
+} from "./helpers.ts";
 
 // A1.02 (#507): `taskville install codex --scope user|project` and `uninstall codex`
 // (docs/spikes/S-5-codex.md "Recommendation"). Entries go into <HOME>/.codex/hooks.json or
@@ -10,7 +19,7 @@ import { isLink, json, mode, read, type Sandbox, sandbox, tv } from "./helpers.t
 //
 // Pinned shape (same group layout as the Claude Code installer, no matcher):
 // - telemetry shim: apps/cli/hooks/codex-shim.sh, copied to <taskville home>/hooks/
-//   taskville-codex-shim.sh; command `TASKVILLE_HOME='..' TASKVILLE_URL='..' '<copy>'`;
+//   taskville-codex-shim.sh, called with the mode and arguments for the event;
 // - permission forwarder: apps/cli/hooks/codex-permission-bridge.sh, copied to
 //   <taskville home>/hooks/taskville-codex-permission.sh, run for PermissionRequest;
 // - async telemetry events, synchronous SessionEnd and SubagentStop (timeout 1 to 3 s),
@@ -53,6 +62,8 @@ const HOOKS_DIR = join(import.meta.dirname, "../../hooks");
 
 const commandFor = (path: string, box: Sandbox, url = "http://127.0.0.1:4807") =>
   `TASKVILLE_HOME='${box.tv}' TASKVILLE_URL='${url}' '${path}'`;
+const telemetryFor = (event: string, box: Sandbox, url?: string) =>
+  commandFor(shimCopy(box), box, url) + expectedTelemetryMode(event, shimCopy(box));
 
 const write = (path: string, text: string) => {
   mkdirSync(dirname(path), { recursive: true });
@@ -87,7 +98,7 @@ describe("install codex --scope user", () => {
       expect(hooks[event]?.[0]?.hooks).toEqual([
         expect.objectContaining({
           type: "command",
-          command: commandFor(shimCopy(sb), sb),
+          command: telemetryFor(event, sb),
           async: true,
         }),
       ]);
@@ -96,7 +107,7 @@ describe("install codex --scope user", () => {
       const [handler] = hooks[event]?.[0]?.hooks ?? [];
       expect(handler, event).toMatchObject({
         type: "command",
-        command: commandFor(shimCopy(sb), sb),
+        command: telemetryFor(event, sb),
       });
       expect(handler?.async === undefined || handler.async === false, event).toBe(true);
       expect(handler?.timeout, event).toBeGreaterThanOrEqual(1);
@@ -241,12 +252,11 @@ describe("install codex --scope user", () => {
     expect(r.code, r.stderr).toBe(0);
     const entries = ours(userHooks(sb));
     expect(entries).toHaveLength(ASYNC_EVENTS.length + SYNC_EVENTS.length + 1);
-    expect(new Set(entries.map((e) => e.h.command))).toEqual(
-      new Set([
-        commandFor(shimCopy(sb), sb, "http://127.0.0.1:5123"),
-        commandFor(permissionCopy(sb), sb, "http://127.0.0.1:5123"),
-      ]),
-    );
+    const url = "http://127.0.0.1:5123";
+    expect(entries.map(({ event, h }) => [event, h.command])).toEqual([
+      ...[...ASYNC_EVENTS, ...SYNC_EVENTS].map((event) => [event, telemetryFor(event, sb, url)]),
+      ["PermissionRequest", commandFor(permissionCopy(sb), sb, url)],
+    ]);
   });
 
   it("refuses a malformed hooks.json and leaves it untouched", async () => {

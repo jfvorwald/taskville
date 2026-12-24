@@ -20,6 +20,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { startServer, TOKEN } from "../../../apps/cli/test/shim/harness.ts";
 import { buildRelease } from "../src/release.ts";
 
 // M7.02 (#83): release packaging with release identity. Red-phase tests.
@@ -474,6 +475,95 @@ describe("installing the tarball", () => {
     expect(out).toContain("taskville-claude-code-shim.sh");
     expect(existsSync(join(project, ".claude"))).toBe(false);
   });
+
+  it.each(["claude-code", "codex"] as const)(
+    "runs the packaged context filter through the installed %s shim",
+    async (source) => {
+      const pkg = dirname(dirname(realpathSync(bin)));
+      const cli = readFileSync(realpathSync(bin), "utf8");
+      expect(cli).toContain('"../hooks/context-filter.mjs"');
+      expect(cli).not.toContain('"../../hooks/context-filter.mjs"');
+      const packaged = readFileSync(join(pkg, "hooks/context-filter.mjs"));
+      expect(built.manifest.files.some((entry) => entry.path === "hooks/context-filter.mjs")).toBe(
+        true,
+      );
+
+      const box = mkdtempSync(join(scratch, "context-hook-"));
+      const project = join(box, "project");
+      const tv = join(box, "taskville");
+      mkdirSync(project);
+      const env = { HOME: box, TASKVILLE_HOME: tv, PATH: process.env.PATH, TMPDIR: box };
+      const server = await startServer();
+      try {
+        execFileSync(
+          process.execPath,
+          [
+            realpathSync(bin),
+            "install",
+            source,
+            "--scope",
+            "project",
+            "--url",
+            server.url,
+            "--prompt-line",
+            "--yes",
+          ],
+          { cwd: project, env },
+        );
+        writeFileSync(join(tv, "token"), `${TOKEN}\n`, { mode: 0o600 });
+        writeFileSync(
+          join(tv, "engine.json"),
+          JSON.stringify({
+            url: server.url,
+            pid: process.pid,
+            startedAt: new Date().toISOString(),
+            keyListener: false,
+          }),
+          { mode: 0o600 },
+        );
+        expect(readFileSync(join(tv, "hooks/context-filter.mjs"))).toEqual(packaged);
+        const file = source === "codex" ? ".codex/hooks.json" : ".claude/settings.local.json";
+        const settings = JSON.parse(readFileSync(join(project, file), "utf8")) as {
+          hooks: Record<string, { hooks: { command: string }[] }[]>;
+        };
+        const secret = ["sk", "-ant-", "synthetic-packaged-context-1234"].join("");
+        const tail = "synthetic private second line";
+        for (const [event, rawKey, projectedKey] of [
+          ["UserPromptSubmit", "prompt", "promptLine"],
+          ["SessionStart", "session_title", "title"],
+        ]) {
+          const command = only(only(settings.hooks[event] ?? []).hooks).command;
+          const routing = { hook_event_name: event, session_id: "packaged-context", cwd: project };
+          const child = spawn("/bin/sh", ["-c", command], {
+            cwd: project,
+            env,
+            stdio: ["pipe", "ignore", "pipe"],
+          });
+          const failures: Buffer[] = [];
+          child.stderr.on("data", (chunk) => failures.push(chunk));
+          await new Promise<void>((resolve, reject) => {
+            child.once("error", reject);
+            child.once("close", (code) => {
+              if (code === 0) resolve();
+              else reject(new Error(`packaged hook exited with ${code}`));
+            });
+            child.stdin.on("error", reject);
+            child.stdin.end(JSON.stringify({ ...routing, [rawKey]: `Inspect ${secret}\n${tail}` }));
+          });
+          const request = only(server.received.splice(0));
+          expect(request.url).toBe(`/v1/sources/${source}/hooks`);
+          expect(JSON.parse(request.body).payload).toEqual({
+            ...routing,
+            [projectedKey]: "Inspect [REDACTED:anthropic-key]",
+          });
+          expect(request.body + Buffer.concat(failures).toString()).not.toContain("sk-ant-");
+          expect(request.body).not.toContain(tail);
+        }
+      } finally {
+        await server.close();
+      }
+    },
+  );
 });
 
 describe("refusals", () => {

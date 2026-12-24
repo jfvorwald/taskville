@@ -168,6 +168,31 @@ describe.each([
   });
 
   it.each(["accepted", "engine offline"] as const)(
+    "does not attribute a legacy helper with an invalid ID to its parent when %s",
+    async (delivery) => {
+      for (const hook_event_name of ["UserPromptSubmit", "SessionStart"]) {
+        const valid = JSON.stringify({ ...routing, hook_event_name, agent_id: "valid-helper-id" });
+        const control = await observe(script, valid, delivery);
+        const records =
+          delivery === "accepted"
+            ? control.received.map(({ body }) => body)
+            : control.spool.map((bytes) => bytes.toString("utf8"));
+        expect(records).toHaveLength(1);
+        expect(JSON.parse(records[0] ?? "").payload).toMatchObject({
+          ...routing,
+          hook_event_name,
+          agent_id: "valid-helper-id",
+        });
+        const input = JSON.stringify({ ...routing, hook_event_name, agent_id: "bad:id" });
+        const observed = await observe(script, input, delivery);
+        expect(observed.run.code).toBe(0);
+        expect.soft(observed.received).toHaveLength(0);
+        expect.soft(observed.spool).toHaveLength(0);
+      }
+    },
+  );
+
+  it.each(["accepted", "engine offline"] as const)(
     "keeps malformed and oversized prompt bytes private when %s",
     async (delivery) => {
       const fields = { ...routing, hook_event_name: "UserPromptSubmit" };

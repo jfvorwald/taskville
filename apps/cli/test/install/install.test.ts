@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   bridgeHook,
   EVENTS,
+  expectedTelemetryMode,
   guardRealSettings,
   isLink,
   json,
@@ -57,7 +58,15 @@ describe("install --scope user", () => {
     expect(hooks.PermissionRequest).toEqual([{ hooks: [bridgeHook()] }]);
     for (const event of EVENTS) {
       expect(hooks[event]).toEqual([
-        { hooks: [{ type: "command", command: commandFor(sb), async: true }] },
+        {
+          hooks: [
+            {
+              type: "command",
+              command: commandFor(sb) + expectedTelemetryMode(event, sb.shim),
+              async: true,
+            },
+          ],
+        },
       ]);
     }
     // The shim is a private copy in the Taskville home, so the path survives package moves.
@@ -162,9 +171,21 @@ describe("install --scope user", () => {
       "http://127.0.0.1:5123",
     ]);
     expect(r.code, r.stderr).toBe(0);
-    const commands = ours(sb.userSettings).map((h) => h.command);
-    expect(commands).toHaveLength(EVENTS.length);
-    expect(new Set(commands)).toEqual(new Set([commandFor(sb, "http://127.0.0.1:5123")]));
+    expect(ours(sb.userSettings)).toHaveLength(EVENTS.length);
+    for (const event of EVENTS) {
+      expect(hooksOf(sb.userSettings)[event]).toEqual([
+        {
+          hooks: [
+            {
+              type: "command",
+              command:
+                commandFor(sb, "http://127.0.0.1:5123") + expectedTelemetryMode(event, sb.shim),
+              async: true,
+            },
+          ],
+        },
+      ]);
+    }
     // The bridge hook follows the engine URL too, and is replaced, not duplicated.
     expect(hooksOf(sb.userSettings).PermissionRequest).toEqual([
       { hooks: [bridgeHook("http://127.0.0.1:5123")] },
@@ -362,12 +383,13 @@ describe("hook command", () => {
     );
     // --url and the env both given: the flag wins. TASKVILLE_HOME from the env is the home here.
     expect(r.code, r.stderr).toBe(0);
-    const command = String(ours(join(sb.home, ".claude", "settings.json"))[0]?.command);
+    const shim = join(sb.root, "other", "hooks", "taskville-claude-code-shim.sh");
+    const command = String(hooksOf(sb.userSettings).SessionStart?.[0]?.hooks[0]?.command);
     expect(command).toBe(
-      `TASKVILLE_HOME='${join(sb.root, "other")}' TASKVILLE_URL='http://127.0.0.1:4807' '${join(sb.root, "other", "hooks", "taskville-claude-code-shim.sh")}'`,
+      `TASKVILLE_HOME='${join(sb.root, "other")}' TASKVILLE_URL='http://127.0.0.1:4807' '${shim}'` +
+        expectedTelemetryMode("SessionStart", shim),
     );
     // Run under an environment that has other values: the command's assignments win.
-    const shim = join(sb.root, "other", "hooks", "taskville-claude-code-shim.sh");
     writeFileSync(shim, `#!/bin/sh\nprintf '%s|%s' "$TASKVILLE_HOME" "$TASKVILLE_URL"\n`);
     const out = execFileSync("/bin/sh", ["-c", command], {
       encoding: "utf8",
@@ -381,16 +403,17 @@ describe("hook command", () => {
     const odd = join(sb.root, `it's a "home" $x`);
     const r = await tv(sb, ["install", "claude-code", "--scope", "user", "--yes", "--home", odd]);
     expect(r.code, r.stderr).toBe(0);
-    const [hook] = ours(sb.userSettings);
-    const command = String(hook?.command);
+    const command = String(hooksOf(sb.userSettings).SessionStart?.[0]?.hooks[0]?.command);
     // Run the exact command under sh -c with the shim swapped for a probe that prints what it got.
     const shim = join(odd, "hooks", "taskville-claude-code-shim.sh");
     writeFileSync(
       shim,
-      `#!/bin/sh\nprintf '%s|%s|%s' "$0" "$TASKVILLE_HOME" "\${TASKVILLE_URL-unset}"\n`,
+      `#!/bin/sh\nprintf '%s|' "$0" "$TASKVILLE_HOME" "\${TASKVILLE_URL-unset}" "$@"\n`,
     );
     const out = execFileSync("/bin/sh", ["-c", command], { encoding: "utf8", env: {} });
-    expect(out).toBe(`${shim}|${odd}|http://127.0.0.1:4807`);
+    expect(out).toBe(
+      `${shim}|${odd}|http://127.0.0.1:4807|--context|SessionStart|${process.execPath}|${join(odd, "hooks", "context-filter.mjs")}|`,
+    );
   });
 
   it("refuses a URL the shim would never contact", async () => {
@@ -409,7 +432,9 @@ describe("hook command", () => {
     chmodSync(join(sb.tv, "config.json"), 0o600);
     const r = await tv(sb, ["install", "claude-code", "--scope", "user", "--yes"]);
     expect(r.code, r.stderr).toBe(0);
-    expect(ours(sb.userSettings)[0]?.command).toBe(commandFor(sb, "http://127.0.0.1:5999"));
+    expect(hooksOf(sb.userSettings).SessionStart?.[0]?.hooks[0]?.command).toBe(
+      commandFor(sb, "http://127.0.0.1:5999") + expectedTelemetryMode("SessionStart", sb.shim),
+    );
     expect(hooksOf(sb.userSettings).PermissionRequest).toEqual([
       { hooks: [bridgeHook("http://127.0.0.1:5999")] },
     ]);

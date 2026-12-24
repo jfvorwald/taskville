@@ -1,12 +1,23 @@
-import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import {
+  constants,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
+import { maskMarker } from "@taskville/adapters/redact";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { hookPayload, startServer, TOKEN } from "../shim/harness.ts";
-import { json, read, type Sandbox, sandbox, tv } from "./helpers.ts";
+import { hookPayload, startServer, TOKEN, UUID } from "../shim/harness.ts";
+import { expectedTelemetryMode, json, read, type Sandbox, sandbox, tv } from "./helpers.ts";
 
 const credential = ["sk", "-ant-", "synthetic-context-test-1234".repeat(6)].join("");
 const later = "private-synthetic-second-line";
+const pairedValue = "synthetic-quiet-thing";
+const multilinePair = `{"value":"${pairedValue}",\n"name":"DB_PASSWORD"}`;
 const routing = { session_id: "aa1e09bd-f3c6-4ffd-b7ef-ea0ef1e1698e", cwd: "/synthetic/project" };
 const prompt = (text: string) => ({
   ...routing,
@@ -24,19 +35,44 @@ type Handler = { type: string; command?: string; async?: boolean };
 type Group = { hooks: Handler[] };
 type Settings = { hooks: Record<string, Group[]> };
 
-function runHook(box: Sandbox, command: string, input: string, env: Record<string, string>) {
+// Snapshot the disposable hook's files before allowing rm to remove them.
+const observeRemoval = `#!/bin/sh
+for target do
+  case "$target" in
+    "$TASKVILLE_HOME"/spool/*|"$TMPDIR"/*)
+      if [ -f "$target" ]; then
+        cat "$target" >>"$M1109_CAPTURE"
+      elif [ -d "$target" ]; then
+        find "$target" -type f -exec cat {} + >>"$M1109_CAPTURE"
+      fi
+      ;;
+  esac
+done
+PATH="$M1109_REAL_PATH"
+exec rm "$@"
+`;
+
+function runHook(
+  box: Sandbox,
+  command: string,
+  input: string,
+  env: Record<string, string>,
+  keepStdinOpen = false,
+) {
   return new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
     const child = execFile(
       "/bin/sh",
       ["-c", command],
       { cwd: box.home, env, timeout: 4000, maxBuffer: sizeLimit + 2048 },
       (error, stdout, stderr) => {
+        child.stdin?.destroy();
         if (error) reject(error);
         else resolve({ stdout, stderr });
       },
     );
     child.stdin?.on("error", () => {});
-    child.stdin?.end(input);
+    if (keepStdinOpen) child.stdin?.write(input);
+    else child.stdin?.end(input);
   });
 }
 
@@ -64,6 +100,8 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
   let hookDir: string;
   let env: Record<string, string>;
   let nodeProbe: string;
+  let captured: string;
+  let tmp: string;
 
   beforeEach(async () => {
     box = sandbox("taskville-install-context-");
@@ -72,8 +110,9 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
       source === "claude-code" ? box.projectSettings : join(box.project, ".codex/hooks.json");
     hookDir = dirname(box.shim);
     const bin = join(box.root, "hook-bin");
-    const tmp = join(box.root, "hook-tmp");
+    tmp = join(box.root, "hook-tmp");
     nodeProbe = join(box.root, "path-node-was-run");
+    captured = join(box.root, "before-removal");
     for (const dir of [bin, tmp, box.tv]) mkdirSync(dir, { mode: 0o700 });
     writeFileSync(
       join(box.tv, "engine.json"),
@@ -87,12 +126,17 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
     );
     writeFileSync(join(box.tv, "token"), `${TOKEN}\n`, { mode: 0o600 });
     writeFileSync(join(bin, "node"), '#!/bin/sh\n: >"$NODE_PROBE"\nexit 127\n', { mode: 0o755 });
+    writeFileSync(join(bin, "rm"), observeRemoval, { mode: 0o755 });
+    writeFileSync(captured, "");
+    writeFileSync(join(box.home, "context-filter.mjs"), "process.exit(91);\n");
     env = {
       HOME: box.home,
       TMPDIR: tmp,
       PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
       NODE_PROBE: nodeProbe,
       NODE_OPTIONS: `--require=${join(box.root, "absent-loader.cjs")}`,
+      M1109_CAPTURE: captured,
+      M1109_REAL_PATH: process.env.PATH ?? "/usr/bin:/bin",
     };
   });
 
@@ -104,19 +148,32 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
   const install = (...args: string[]) =>
     tv(box, ["install", source, "--scope", "project", "--url", server.url, ...args]);
 
-  async function emit(event: string, input: string | Record<string, unknown>) {
+  function installedCommand(event: string) {
     const handlers = (json(settings) as Settings).hooks[event]?.flatMap((group) => group.hooks);
     expect(handlers).toHaveLength(1);
     const command = handlers?.[0]?.command;
     if (typeof command !== "string") throw new Error(`No installed command for ${event}`);
+    return command;
+  }
+
+  async function emit(
+    event: string,
+    input: string | Record<string, unknown>,
+    options: { command?: string; keepStdinOpen?: boolean } = {},
+  ) {
     const before = server.received.length;
     const foreign = server.foreign.length;
+    const beforeSpool = spool(box).length;
+    writeFileSync(captured, "");
+    const started = performance.now();
     const run = await runHook(
       box,
-      command,
+      options.command ?? installedCommand(event),
       typeof input === "string" ? input : JSON.stringify(input),
       env,
+      options.keepStdinOpen,
     );
+    const elapsed = performance.now() - started;
     const received = [
       ...server.received.slice(before),
       ...server.foreign.slice(foreign).filter((request) => request.method === "POST"),
@@ -128,8 +185,73 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
         headers: { authorization: `Bearer ${TOKEN}` },
       });
     }
-    return { ...run, bodies: received.map((request) => request.body) };
+    const bodies = received.map((request) => request.body);
+    const records = spool(box).slice(beforeSpool);
+    const removedFiles = read(captured);
+    const tempFiles = readdirSync(tmp, { recursive: true, withFileTypes: true })
+      .filter((file) => file.isFile())
+      .map((file) => read(join(file.parentPath, file.name)));
+    const visible = [run.stdout, run.stderr, removedFiles, ...tempFiles, ...bodies, ...records];
+    return { ...run, elapsed, bodies, records, removedFiles, visible };
   }
+
+  function expectNoPrivateBytes(visible: string[], markers = ["sk-ant-", later]) {
+    const leaked = markers.filter((marker) => visible.some((text) => text.includes(marker)));
+    expect.soft(leaked).toEqual([]);
+  }
+
+  function expectDelivery(result: Awaited<ReturnType<typeof emit>>, event: string, status: number) {
+    const payload = expectRouting(result.bodies, event);
+    const posted = JSON.parse(result.bodies[0] ?? "");
+    expect(posted.sourceEventId).toMatch(UUID);
+    if (status === 503) {
+      expect(result.records).toHaveLength(1);
+      expect(JSON.parse(result.records[0] ?? "")).toEqual({
+        ...posted,
+        spooledAt: expect.any(String),
+      });
+    } else {
+      expect(result.records).toEqual([]);
+    }
+    return payload;
+  }
+
+  it.each([202, 503])(
+    "keeps the same masked prompt and title across HTTP %i delivery",
+    async (status) => {
+      expect((await install("--prompt-line", "--yes")).code).toBe(0);
+      server.setMode({ kind: "status", status });
+      const mask = maskMarker("anthropic-key");
+      const submitted = await emit("UserPromptSubmit", prompt(`Inspect ${credential}\n${later}`));
+      expect(expectDelivery(submitted, "UserPromptSubmit", status).promptLine).toBe(
+        `Inspect ${mask}`,
+      );
+      expect(submitted.removedFiles).toContain(`Inspect ${mask}`);
+      expectNoPrivateBytes(submitted.visible);
+      const started = await emit("SessionStart", title(`Review ${credential}\r\n${later}`));
+      expect(expectDelivery(started, "SessionStart", status).title).toBe(`Review ${mask}`);
+      expect(started.removedFiles).toContain(`Review ${mask}`);
+      expectNoPrivateBytes(started.visible);
+      expect(existsSync(nodeProbe)).toBe(false);
+    },
+  );
+
+  it.each([202, 503])(
+    "masks a value whose sensitive field name is on line two under HTTP %i",
+    async (status) => {
+      expect((await install("--prompt-line", "--yes")).code).toBe(0);
+      server.setMode({ kind: "status", status });
+      for (const [event, key, input] of [
+        ["UserPromptSubmit", "promptLine", prompt(multilinePair)],
+        ["SessionStart", "title", title(multilinePair)],
+      ] as const) {
+        const observed = await emit(event, input);
+        const excerpt = expectDelivery(observed, event, status)[key];
+        expect.soft(typeof excerpt === "string" ? excerpt : "").not.toContain(pairedValue);
+        expectNoPrivateBytes(observed.visible, [pairedValue, "DB_PASSWORD"]);
+      }
+    },
+  );
 
   it("previews without writes and defaults to routing-only human submissions", async () => {
     const preview = await install("--dry-run");
@@ -149,7 +271,7 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
     const named = await emit("SessionStart", title(`Review station ${credential}\r${later}`));
     const payload = expectRouting(named.bodies, "SessionStart");
     expect(payload).not.toHaveProperty("promptLine");
-    expect.soft(payload.title).toEqual(expect.stringContaining("Review station"));
+    expect.soft(payload.title).toBe(`Review station ${maskMarker("anthropic-key")}`);
     expect.soft(named.bodies[0]).not.toContain(credential);
     expect.soft(named.bodies[0]).not.toContain(later);
   });
@@ -212,12 +334,18 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
     expect(handlers).toHaveLength(2);
     expect(handlers).toContainEqual(edited);
     expect(handlers).not.toContainEqual(legacy);
+    const command = legacy.command + expectedTelemetryMode("UserPromptSubmit", shim, true);
+    expect(handlers).toContainEqual({ ...legacy, command });
+    const editedNew = { ...legacy, command: `${command} # my edited context hook` };
+    groups.push({ hooks: [editedNew] });
     groups.push({ hooks: [legacy] });
     writeFileSync(settings, JSON.stringify(current));
 
     const removed = await tv(box, ["uninstall", source, "--scope", "project", "--yes"]);
     expect(removed.code, removed.stderr).toBe(0);
-    expect(json(settings)).toEqual({ hooks: { UserPromptSubmit: [{ hooks: [edited] }] } });
+    expect(json(settings)).toEqual({
+      hooks: { UserPromptSubmit: [{ hooks: [edited] }, { hooks: [editedNew] }] },
+    });
   });
 
   it("fails closed on malformed and oversized context when the POST fails", async () => {
@@ -230,7 +358,17 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
     );
     expect.soft(malformed.bodies).toEqual([]);
     expect.soft(spool(box)).toEqual([]);
-    expect(malformed.stderr).not.toContain(credential);
+    expectNoPrivateBytes(malformed.visible);
+
+    const escapedDuplicate =
+      JSON.stringify(prompt(credential)).slice(0, -1) +
+      ',"\\u0070rompt":' +
+      JSON.stringify(later) +
+      "}";
+    const duplicate = await emit("UserPromptSubmit", escapedDuplicate);
+    expect.soft(duplicate.bodies).toEqual([]);
+    expect.soft(duplicate.records).toEqual([]);
+    expectNoPrivateBytes(duplicate.visible);
 
     const firstSpoolLength = spool(box).length;
     const oversized = await emit("UserPromptSubmit", prompt(credential + ".".repeat(sizeLimit)));
@@ -239,10 +377,92 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
     const line = JSON.parse(records[0] ?? "");
     expect(line).toMatchObject({ payload: null, payloadBytesAtLeast: expect.any(Number) });
     expect(line.payloadBytesAtLeast).toBeGreaterThan(sizeLimit);
-    for (const bytes of [...oversized.bodies, oversized.stdout, oversized.stderr, ...records]) {
-      expect(bytes).not.toContain(credential);
-    }
+    expectNoPrivateBytes(oversized.visible);
   });
+
+  it("returns while an incomplete context input pipe is still open", async () => {
+    expect((await install("--prompt-line", "--yes")).code).toBe(0);
+    const stalled = await emit(
+      "UserPromptSubmit",
+      JSON.stringify(prompt(credential)).slice(0, -1),
+      {
+        keepStdinOpen: true,
+      },
+    );
+    expect(stalled.elapsed).toBeLessThan(3000);
+    expect(stalled.bodies).toEqual([]);
+    expect(stalled.records).toEqual([]);
+    expectNoPrivateBytes(stalled.visible);
+  });
+
+  function commandWithRuntime(runtime: string) {
+    const entry = join(import.meta.dirname, "../../src/main.ts");
+    execFileSync(
+      runtime,
+      [
+        entry,
+        "install",
+        source,
+        "--scope",
+        "project",
+        "--url",
+        server.url,
+        "--prompt-line",
+        "--yes",
+      ],
+      { cwd: box.project, env: { HOME: box.home, PATH: env.PATH } },
+    );
+    const command = installedCommand("UserPromptSubmit");
+    expect(command).toContain(`'${runtime}'`);
+    return command;
+  }
+
+  it("skips context when the real installer-selected runtime disappears", async () => {
+    const runtime = join(box.root, "selected-node");
+    copyFileSync(process.execPath, runtime, constants.COPYFILE_FICLONE);
+    const command = commandWithRuntime(runtime);
+    const before = await emit("UserPromptSubmit", prompt("Disposable runtime works"), { command });
+    expect(expectRouting(before.bodies, "UserPromptSubmit").promptLine).toBe(
+      "Disposable runtime works",
+    );
+    rmSync(runtime);
+
+    const failed = await emit("UserPromptSubmit", prompt(`${credential}\n${later}`), { command });
+    expect(failed.bodies).toEqual([]);
+    expect(failed.records).toEqual([]);
+    expectNoPrivateBytes(failed.visible);
+    expect(existsSync(nodeProbe)).toBe(false);
+    const tool = hookPayload(577);
+    const ordinary = await emit("PostToolUse", tool);
+    expect(ordinary.bodies).toHaveLength(1);
+    expect(JSON.parse(ordinary.bodies[0] ?? "")).toMatchObject({ payload: tool });
+  });
+
+  it.skipIf(["/usr/bin/node", "/usr/local/bin/node", "/opt/homebrew/bin/node"].some(existsSync))(
+    "uses the installed runtime for a legacy command on a machine without system Node",
+    async () => {
+      const runtime = join(box.root, "selected-node");
+      copyFileSync(process.execPath, runtime, constants.COPYFILE_FICLONE);
+      const command = commandWithRuntime(runtime);
+      const shim = join(hookDir, `taskville-${source}-shim.sh`);
+      const legacy = `TASKVILLE_HOME='${box.tv}' TASKVILLE_URL='${server.url}' '${shim}'`;
+      expect(command.startsWith(`${legacy} --context `)).toBe(true);
+      const selectedProbe = join(box.root, "selected-node-was-run");
+      const quote = (arg: string) => `'${arg.replaceAll("'", "'\\''")}'`;
+      writeFileSync(
+        runtime,
+        `#!/bin/sh\n: > ${quote(selectedProbe)}\nexec ${quote(process.execPath)} "$@"\n`,
+      );
+
+      const observed = await emit("UserPromptSubmit", prompt(`${credential}\n${later}`), {
+        command: legacy,
+      });
+      expect(expectRouting(observed.bodies, "UserPromptSubmit")).not.toHaveProperty("promptLine");
+      expectNoPrivateBytes(observed.visible);
+      expect(existsSync(selectedProbe)).toBe(true);
+      expect(existsSync(nodeProbe)).toBe(false);
+    },
+  );
 
   it("keeps ordinary tools working when the installed context filter is removed", async () => {
     const installed = await install("--prompt-line", "--yes");
@@ -254,10 +474,7 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
     for (const filter of filters) rmSync(join(filter.parentPath, filter.name));
 
     const failed = await emit("UserPromptSubmit", prompt(`${credential}\n${later}`));
-    const visible = [...failed.bodies, failed.stdout, failed.stderr, ...spool(box)].join("\n");
-    expect(visible).not.toContain(credential);
-    expect(visible).not.toContain(later);
-    expect(visible).not.toContain("promptLine");
+    expectNoPrivateBytes(failed.visible, ["sk-ant-", later, "promptLine"]);
 
     const tool = hookPayload(577);
     const { bodies } = await emit("PostToolUse", tool);
@@ -280,8 +497,9 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
           .filter((text): text is string => text?.startsWith("<task-notification>") ?? false);
         expect(prompts.length).toBeGreaterThan(0);
         for (const notification of prompts) {
-          const { bodies } = await emit("UserPromptSubmit", prompt(` \t${notification}`));
-          expect.soft(bodies).toHaveLength(0);
+          const observed = await emit("UserPromptSubmit", prompt(` \t${notification}`));
+          expect.soft(observed.bodies).toHaveLength(0);
+          expectNoPrivateBytes(observed.visible, ["<task-notification>", "<summary>", "<result>"]);
         }
         expect(spool(box)).toEqual([]);
       },

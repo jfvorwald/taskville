@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterAll, beforeAll, expect } from "vitest";
 import type { Io } from "../../src/main.ts";
 import { cli, tempDir } from "../helpers.ts";
@@ -51,6 +51,14 @@ export const read = (path: string) => readFileSync(path, "utf8");
 export const json = (path: string) => JSON.parse(read(path)) as Record<string, unknown>;
 export const mode = (path: string) => statSync(path).mode & 0o777;
 export const isLink = (path: string) => lstatSync(path).isSymbolicLink();
+
+export function expectedTelemetryMode(event: string, shim: string, promptLine = false): string {
+  if (event !== "UserPromptSubmit" && event !== "SessionStart") return " --tool";
+  const quote = (arg: string) => `'${arg.replaceAll("'", "'\\''")}'`;
+  const filter = join(dirname(shim), "context-filter.mjs");
+  const optIn = event === "UserPromptSubmit" && promptLine ? " --prompt-line" : "";
+  return ` --context ${event} ${quote(process.execPath)} ${quote(filter)}${optIn}`;
+}
 
 /** Fails the suite if the real ~/.claude/settings.json changed while it ran. */
 export function guardRealSettings(): void {
