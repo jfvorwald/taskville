@@ -1527,6 +1527,53 @@ describe("M11.08 session-only recorded previews", () => {
       },
     );
 
+    const valueFragments = ["12", "34", "56", "78", "AB", "CD", "EF", "GH"];
+    const unicodeSpaces = [
+      { boundary: "a no-break space", separator: "\u00a0" },
+      { boundary: "a narrow no-break space", separator: "\u202f" },
+      { boundary: "zero width plus no-break space", separator: "\u200b\u00a0" },
+    ];
+    const bearerCases = [
+      {
+        boundary: "exactly eight value fragments",
+        text: `ID\tBearer ${valueFragments.join("\t")}`,
+        withheld: new RegExp(valueFragments.join("|")),
+      },
+      ...unicodeSpaces.map(({ boundary, separator }) => ({
+        boundary,
+        text: `Authorization: Bearer${separator}synthetic-token-123456`,
+        withheld: /synthetic|123456/,
+      })),
+    ];
+
+    it.each(
+      excerpts.flatMap(({ toolName }) => bearerCases.map((sample) => ({ toolName, ...sample }))),
+    )(
+      "withholds the $toolName Bearer credential with $boundary",
+      async ({ toolName, text, withheld }) => {
+        const preview = JSON.stringify(
+          toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
+        );
+        const writeText = stubClipboard();
+        const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
+        await expectOnlyOpenSession(engine);
+
+        const card = page.getByTestId("action-card").element();
+        const accessible = utils.aria.renderAriaTree(utils.aria.generateAriaTree(card));
+        expect.soft(card.textContent, "card text").not.toMatch(withheld);
+        expect.soft(accessible, "accessible card text").not.toMatch(withheld);
+
+        await openSession().click();
+        await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+        expect(engine.calls).toHaveLength(1);
+        expect(engine.calls[0]).toMatchObject({
+          method: "POST",
+          path: "/v1/commands",
+          body: { type: "session.open", requestId: "req-1", sessionId: "sess-1" },
+        });
+      },
+    );
+
     it("protects a first-line value whose sensitive name appears later in the plan", async () => {
       const secret = "mock-db-secret-never-display";
       const preview = JSON.stringify({
