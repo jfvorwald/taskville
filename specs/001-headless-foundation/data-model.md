@@ -216,6 +216,10 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   notices still fold together even if their prompt IDs conflict. That group
   cannot join a bridge for either prompt. A bridge that
   cannot accept another notice still counts when checking for ambiguity.
+  If one named ordinary observation and one mapped notice arrive before
+  the matching bridge, keep both observations under the bridge ID in either
+  order. Preserve their IDs and earliest wait. A guessed teammate request,
+  another bridge or a request for a different tool stays separate.
   When both a generic tool-less signal and a unique compatible bridge are
   open, attach an incoming mapped notice to the bridge. The generic signal
   remains independent. If the generic signal and notice already folded before
@@ -244,14 +248,20 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   closed hook (M4), `request.resolved`, or `request.expired`. `request.resolved` (engine only) closes it as
   `answered_here` or `answered_elsewhere`; `request.expired` (engine only, emitted
   for every open request at engine start) closes it as `expired`.
-- A successful live Claude Code tool completion from the core mapper carries
+- A live Claude Code tool completion from the core mapper carries
   the tool use ID but omits the input needed to distinguish bridge requests.
   For an unheld Claude bridge call, including one folded into a different
   request, wait for the bridge's own `request.resolved` event. The bridge
   compares the original input, tool, prompt, agent, session and project on
-  the accepted hook. Only a unique match closes that call. A completion
-  that also records a team message follows the same rule. Ordinary telemetry
-  notices, spooled events and turn boundaries keep their existing rules.
+  the accepted hook. Only a unique successful match closes that call.
+  A failed tool event supplies no terminal permission decision. The Claude
+  observer requires every emitted event to be newly accepted. A successful
+  SendMessage without a usable tool use ID can emit just a team message.
+  A conflicting completion alongside an accepted team message cannot
+  resolve the call. If the engine cannot append the outcome of a folded
+  call, a later newly accepted observation can match it again. Ordinary
+  telemetry notices and spooled events keep their existing rules.
+  A later inferred session boundary cannot shorten a closed alias interval.
   When the clock steps back, preserve the actual engine event time. A
   matched alias that closes at or before its opening has no nonempty wait
   interval to retain and cannot expire again at startup.
