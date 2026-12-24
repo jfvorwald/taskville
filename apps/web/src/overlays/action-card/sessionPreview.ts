@@ -7,6 +7,8 @@ type Mask = Pick<MaskSpan, "start" | "end" | "kind">;
 
 const PHYSICAL_LINE_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/u;
 const EXCERPT_MAX_CODE_POINTS = 96;
+const MAX_CLUSTER_FRAGMENTS = 8;
+const MAX_CLUSTER_CODE_UNITS = 256;
 
 export function isSessionOnlyTool(tool: string | undefined): tool is SessionOnlyTool {
   return tool === "AskUserQuestion" || tool === "ExitPlanMode";
@@ -34,6 +36,64 @@ function rejoinedMasks(text: string, keep: "tabs-and-breaks" | "breaks" | "none"
   }));
 }
 
+/** Try contiguous joins independently so surrounding fragments cannot hide a token boundary. */
+function masksWhenJoined(fragments: readonly string[]): boolean {
+  for (let start = 0; start + 1 < fragments.length; start++) {
+    let joined = fragments[start] ?? "";
+    for (const next of fragments.slice(start + 1)) {
+      joined += next;
+      if (redactText(joined).spans.length > 0) return true;
+    }
+  }
+  return false;
+}
+
+/** A removable control may be a boundary or may interrupt a secret between two fragments. */
+function interruptedClusterMasks(text: string): Mask[] {
+  const masks: Mask[] = [];
+  const fragments: string[] = [];
+  let offset = 0;
+  let fragmentStart = 0;
+  let clusterStart = 0;
+  let clusterEnd = 0;
+
+  const finishFragment = () => {
+    if (fragmentStart === offset) return;
+    if (fragments.length === 0) clusterStart = fragmentStart;
+    // One extra fragment records overflow. Keep tracking the end of the entire cluster.
+    if (fragments.length <= MAX_CLUSTER_FRAGMENTS) {
+      fragments.push(text.slice(fragmentStart, offset));
+    }
+    clusterEnd = offset;
+  };
+  const finishCluster = () => {
+    finishFragment();
+    // Bound both the number and size of redactor calls. Oversized ambiguous clusters fail closed.
+    if (
+      fragments.length > 1 &&
+      (fragments.length > MAX_CLUSTER_FRAGMENTS ||
+        clusterEnd - clusterStart > MAX_CLUSTER_CODE_UNITS ||
+        masksWhenJoined(fragments))
+    ) {
+      masks.push({ start: clusterStart, end: clusterEnd, kind: "sensitive-value" });
+    }
+    fragments.length = 0;
+  };
+
+  for (const char of text) {
+    if (stripControls(char) === "") {
+      finishFragment();
+      fragmentStart = offset + char.length;
+    } else if (/\s/u.test(char)) {
+      finishCluster();
+      fragmentStart = offset + char.length;
+    }
+    offset += char.length;
+  }
+  finishCluster();
+  return masks;
+}
+
 /** Use the whole field for detection, then render only spans or text from its original first line. */
 function maskedFirstLine(text: string): string {
   const firstBreak = text.search(PHYSICAL_LINE_BREAK);
@@ -44,6 +104,7 @@ function maskedFirstLine(text: string): string {
     // Joining tabs alone keeps a following line from becoming part of the token.
     ...rejoinedMasks(text, "breaks"),
     ...rejoinedMasks(text, "none"),
+    ...interruptedClusterMasks(text),
   ].sort((a, b) => a.start - b.start);
   let line = "";
   let cursor = 0;
