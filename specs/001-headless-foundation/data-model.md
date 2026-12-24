@@ -29,7 +29,7 @@ ProjectState
 | ToolCall | `id`, `agentId`, `sessionId?`, `toolName`, `phase`, `filePaths[]`, `summary?`, `evidenceIds[]`, `startedAt`, `finishedAt?`, `durationMs?` | Opened by `tool_call.started`, closed by `tool_call.finished`, or closed `unfinished` by a later boundary (see "Unfinished tool calls") |
 | Task | `id`, `title`, `status`, `assignedAgentIds[]`, `relatedTaskIds[]`, `updatedAt`, `transitionWarning?` | `assignedAgentIds` ordered by assignment time |
 | AgentActivity | `agentId`, `sessionId?`, `taskId?`, `activity`, `heuristic`, `since`, `latestEvidence?`, `openSessionCount` | Primary activity = most recently started open session's activity |
-| PendingRequest | `id`, `agentId`, `sessionId?`, `kind`, `toolName?`, `inputPreview?`, `reason?`, `heuristic?`, `answerable`, `unheldBridge?`, `openedAt`, `expiresAt?`, `resolvedAt?`, `unheldEndedAt?`, `heldExpiredAt?`, `state`, `late`, `permissionCorrelation?`, `noticePromptId?`, `hasMergedNotice?`, `mergedRequestIds`, `mergedBridgeRequestIds?`, `mergedBridgePromptId?` | See "Requests and commands" |
+| PendingRequest | `id`, `agentId`, `sessionId?`, `kind`, `toolName?`, `inputPreview?`, `reason?`, `heuristic?`, `answerable`, `unheldBridge?`, `openedAt`, `expiresAt?`, `resolvedAt?`, `unheldEndedAt?`, `heldExpiredAt?`, `state`, `late`, `permissionCorrelation?`, `noticePromptId?`, `namedTelemetryPromptId?`, `hasMergedNotice?`, `mergedRequestIds`, `mergedBridgeRequestIds?`, `mergedBridgePromptId?` | See "Requests and commands" |
 | BridgeAlias | `projectId`, `agentId`, `sessionId`, `openedAt`, `promptId?`, `closedAt?`, `retired?` | Stored by request ID in `bridgeAliases` for a folded bridge call |
 | ClosedBridgeAlias | `projectId`, `agentId`, `sessionId`, `openedAt`, `closedAt`, `promptId?` | A wait from a retired request in `closedBridgeAliases`. It has no request ID or answer controls. |
 | Command | `id`, `type`, `requestId`, `payload`, `status`, `idempotencyKey`, `updatedAt` | Projection of `command.*` events; none are emitted in this feature |
@@ -218,7 +218,12 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   cannot accept another notice still counts when checking for ambiguity.
   If one named ordinary observation and one mapped notice arrive before
   the matching bridge, keep both observations under the bridge ID in either
-  order. Preserve their IDs and earliest wait. A guessed teammate request,
+  order. Preserve their IDs and earliest wait. A live named Claude observation
+  keeps its known prompt in `namedTelemetryPromptId`. A group with conflicting
+  named prompts stores `null`. A conflict with the notice or bridge, or within
+  the group, prevents a bridge merge. Named observations alone cannot establish
+  a match after an answer.
+  A guessed teammate request,
   another bridge or a request for a different tool stays separate.
   When both a generic tool-less signal and a unique compatible bridge are
   open, attach an incoming mapped notice to the bridge. The generic signal
@@ -258,10 +263,15 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   observer requires every emitted event to be newly accepted. A successful
   SendMessage without a usable tool use ID can emit just a team message.
   A conflicting completion alongside an accepted team message cannot
-  resolve the call. If the engine cannot append the outcome of a folded
-  call, a later newly accepted observation can match it again. Ordinary
+  resolve the call. If the outcome write rolls back, the engine retries it
+  once with the same event identity and times while the bridge remains active.
+  If both writes fail, a fresh accepted observation can match again. The
+  original held hook falls through without an answer. Ordinary
   telemetry notices and spooled events keep their existing rules.
   A later inferred session boundary cannot shorten a closed alias interval.
+  A live prompt, turn end, failed turn or session end closes the corresponding
+  pending unheld wait even when the clock steps back. A later engine outcome
+  still supplies its own resolution time. The earlier endpoint limits ambiguity.
   When the clock steps back, preserve the actual engine event time. A
   matched alias that closes at or before its opening has no nonempty wait
   interval to retain and cannot expire again at startup.
