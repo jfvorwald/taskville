@@ -1,11 +1,13 @@
 import { Box2, Box3, Mesh, Vector2, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
+import { agentScale } from "../../../../src/city/agents/scale.ts";
 import { type CrewClock, collapseCrew } from "../../../../src/city/crew/subagents/crew.ts";
 import { subagentScale } from "../../../../src/city/crew/subagents/generation.ts";
 import {
   FADE_MS,
   HAND_OVER_MS,
   RETURN_MS,
+  type SubagentPhase,
   subagentFrame,
   WALK_OUT_MS,
 } from "../../../../src/city/crew/subagents/lifecycle.ts";
@@ -13,6 +15,7 @@ import { crewGeometries } from "../../../../src/city/crew/subagents/resources.ts
 import {
   CrewFormation,
   doorRadius,
+  groundSpot,
   markerSpot,
   reachOf,
   type Spot,
@@ -382,9 +385,7 @@ describe("workSpot at constrained street anchors", () => {
       const spots = formation.at(parent, reach, individual.length, nowMs, undefined, individual);
       return visible.map(({ id, frame }, index) => {
         // Match SubagentCrew's ground position, including its return detour across frames.
-        const { angle, radius } = spots[index];
-        const door = Math.min(doorRadius(reach), radius);
-        const desired = at(angle, door + (radius - door) * frame.outward);
+        const desired = groundSpot(spots[index], reach, frame.outward);
         const prior = footings.get(id);
         const offset =
           prior && (frame.outward < 1 || prior.detouring)
@@ -902,6 +903,233 @@ describe("workSpot at constrained street anchors", () => {
     expect.soft(insideDoor, `helpers stand at least ${door} m from their parent`).toEqual([]);
     expect.soft(crowded, `sibling pairs stay more than ${siblingGap} m apart`).toEqual([]);
   });
+});
+
+describe("helpers coming home to one door", () => {
+  const STEP_MS = 20;
+  const FIRST_FINISH_MS = WALK_OUT_MS + 500;
+  const GONE_MS = RETURN_MS + HAND_OVER_MS + FADE_MS;
+  const EPSILON = 1e-9;
+  const layout = buildCityLayout();
+  const center = layout.graph.nodes.find(({ id }) => id === layout.plazaNodeId);
+  if (!center) throw new Error("Missing the plaza center");
+  const places = [
+    ...layout.slots,
+    ...layout.graph.nodes.filter(({ kind }) => kind === "plaza" || kind === "break"),
+  ];
+
+  // The block agent's body as drawn: the merged parts and the scarf of the real geometries.
+  const body = new Box3();
+  for (const geometry of [crewGeometries().body, crewGeometries().trim]) {
+    geometry.computeBoundingBox();
+    if (!geometry.boundingBox) throw new Error("Geometry without bounds");
+    body.union(geometry.boundingBox);
+  }
+  const HALF_WIDTH = Math.max(-body.min.x, body.max.x);
+  const HALF_DEPTH = Math.max(-body.min.z, body.max.z);
+
+  interface Body extends Point {
+    heading: number;
+    scale: number;
+  }
+
+  const corners = ({ x, z, heading, scale }: Body) => {
+    const forward = at(heading, HALF_DEPTH * scale);
+    const right = at(heading + Math.PI / 2, HALF_WIDTH * scale);
+    return [
+      [1, 1],
+      [1, -1],
+      [-1, -1],
+      [-1, 1],
+    ].map(([r, f]) => ({
+      x: x + r * right.x + f * forward.x,
+      z: z + r * right.z + f * forward.z,
+    }));
+  };
+
+  const toEdge = (point: Point, from: Point, to: Point) => {
+    const dx = to.x - from.x;
+    const dz = to.z - from.z;
+    const t = Math.max(
+      0,
+      Math.min(1, ((point.x - from.x) * dx + (point.z - from.z) * dz) / (dx * dx + dz * dz)),
+    );
+    return gap(point, { x: from.x + t * dx, z: from.z + t * dz });
+  };
+
+  /** The clear ground between two turned bodies. Negative is how far they cut into each other. */
+  function bodyGap(a: Body, b: Body): number {
+    const first = corners(a);
+    const second = corners(b);
+    let depth = Infinity;
+    let apart = false;
+    for (const heading of [
+      a.heading,
+      a.heading + Math.PI / 2,
+      b.heading,
+      b.heading + Math.PI / 2,
+    ]) {
+      const axis = at(heading, 1);
+      const project = (points: Point[]) => points.map(({ x, z }) => x * axis.x + z * axis.z);
+      const p = project(first);
+      const q = project(second);
+      const overlap = Math.min(Math.max(...p) - Math.min(...q), Math.max(...q) - Math.min(...p));
+      if (overlap <= 0) apart = true;
+      depth = Math.min(depth, overlap);
+    }
+    if (!apart) return -depth;
+    return Math.min(
+      ...[
+        [first, second],
+        [second, first],
+      ].flatMap(([points, edges]) =>
+        points.flatMap((point) => edges.map((from, i) => toEdge(point, from, edges[(i + 1) % 4]))),
+      ),
+    );
+  }
+
+  /** From a point to the nearest part of a body; zero when the body covers it. */
+  function reachTo(point: Point, body: Body): number {
+    const forward = at(body.heading, 1);
+    const right = at(body.heading + Math.PI / 2, 1);
+    const dx = point.x - body.x;
+    const dz = point.z - body.z;
+    return Math.hypot(
+      Math.max(0, Math.abs(dx * right.x + dz * right.z) - HALF_WIDTH * body.scale),
+      Math.max(0, Math.abs(dx * forward.x + dz * forward.z) - HALF_DEPTH * body.scale),
+    );
+  }
+
+  interface Visit {
+    startedAtMs: number;
+    finishedAtMs: number;
+  }
+
+  const scenarios: { name: string; visit: (index: number, count: number) => Visit }[] = [
+    { name: "together", visit: () => ({ startedAtMs: 0, finishedAtMs: FIRST_FINISH_MS }) },
+    {
+      name: "first to last",
+      visit: (index) => ({ startedAtMs: 0, finishedAtMs: FIRST_FINISH_MS + index * 400 }),
+    },
+    {
+      name: "last to first",
+      visit: (index, count) => ({
+        startedAtMs: 0,
+        finishedAtMs: FIRST_FINISH_MS + (count - 1 - index) * 400,
+      }),
+    },
+    {
+      // Later helpers set out while earlier ones come home, and turn back before arriving.
+      name: "joining",
+      visit: (index) => ({
+        startedAtMs: index * 700,
+        finishedAtMs: FIRST_FINISH_MS + index * 300,
+      }),
+    },
+  ];
+
+  /** Runs one family through SubagentCrew's ground position, frame by frame. */
+  function comeHome(
+    parent: Point,
+    parentGeneration: number,
+    count: number,
+    { visit }: (typeof scenarios)[number],
+  ): string[] {
+    const reach = reachOf(parentGeneration);
+    const scale = subagentScale(parentGeneration + 1);
+    const parentScale =
+      parentGeneration === 0 ? agentScale("session", 0) : subagentScale(parentGeneration);
+    // A block agent may face any way, so it gets the circle its body turns within.
+    const parentRadius = Math.hypot(HALF_WIDTH, HALF_DEPTH) * parentScale;
+    const formation = new CrewFormation();
+    const visits = Array.from({ length: count }, (_, index) => ({
+      id: `helper ${index + 1}`,
+      ...visit(index, count),
+    }));
+    const footings = new Map<string, Point & { detouring: boolean }>();
+    const last = new Map<string, Point>();
+    const assigned = new Map<string, string>();
+    const handedOver = new Set<string>();
+    const worst = new Map<string, number>();
+    const fail = (what: string, amount: number) => {
+      if (amount > (worst.get(what) ?? -Infinity)) worst.set(what, amount);
+    };
+    const end = Math.max(...visits.map(({ finishedAtMs }) => finishedAtMs)) + GONE_MS;
+
+    for (let nowMs = 0; nowMs < end; nowMs += STEP_MS) {
+      const live = visits.flatMap(({ id, startedAtMs, finishedAtMs }) => {
+        if (nowMs < startedAtMs) return [];
+        const frame = subagentFrame(
+          nowMs < finishedAtMs ? { startedAtMs } : { startedAtMs, finishedAtMs },
+          nowMs,
+        );
+        return frame.phase === "gone" ? [] : [{ id, frame }];
+      });
+      const ids = live.map(({ id }) => id);
+      const spots = formation.at(parent, reach, ids.length, nowMs, undefined, ids);
+      const drawn: (Body & { id: string; phase: SubagentPhase })[] = [];
+      for (const [index, { id, frame }] of live.entries()) {
+        const spot = spots[index];
+        const desired = groundSpot(spot, reach, frame.outward);
+        const prior = footings.get(id);
+        const offset =
+          prior && (frame.outward < 1 || prior.detouring)
+            ? formation.doorStep(parent, desired, prior, reach)
+            : desired;
+        const point = { x: parent.x + offset.x, z: parent.z + offset.z };
+        footings.set(id, { ...point, detouring: gap(offset, desired) > 1e-8 });
+        const homeward = ["returning", "handing_over", "fading"].includes(frame.phase);
+        const heading = homeward ? desired.angle + Math.PI : desired.angle;
+        drawn.push({ id, phase: frame.phase, heading, scale, ...point });
+
+        const place = JSON.stringify(spot);
+        if ((assigned.get(id) ?? place) !== place) fail(`${id} was given another place`, 0);
+        assigned.set(id, place);
+        const before = last.get(id);
+        if (before && gap(before, point) > 0.2) fail(`${id} jumped (m)`, gap(before, point));
+        last.set(id, point);
+      }
+      if (nowMs < FIRST_FINISH_MS) continue;
+      for (const [index, helper] of drawn.entries()) {
+        const fromParent = gap(helper, parent);
+        const toParent = reachTo(parent, helper);
+        if (toParent < parentRadius)
+          fail(`${helper.id} cuts into the parent (m)`, parentRadius - toParent);
+        if (helper.phase === "handing_over" || helper.phase === "fading") {
+          handedOver.add(helper.id);
+          if (fromParent > doorRadius(reach) + EPSILON)
+            fail(`${helper.id} handed over from too far (m)`, fromParent);
+        }
+        for (const other of drawn.slice(index + 1)) {
+          const between = bodyGap(helper, other);
+          if (between <= 0) fail(`${helper.id} and ${other.id} overlap (m)`, -between);
+        }
+      }
+    }
+    for (const { id } of visits) if (!handedOver.has(id)) fail(`${id} never handed over`, 0);
+    return [...worst].map(([what, amount]) => `${what} ${amount.toFixed(3)}`);
+  }
+
+  it.each([
+    { name: "a block agent", parentGeneration: 0, parents: places },
+    { name: "a subagent", parentGeneration: 1, parents: [center] },
+  ])(
+    "keeps one to six helpers of $name apart all the way through the fade",
+    (family) => {
+      const failures: string[] = [];
+      for (const parent of family.parents) {
+        for (let count = 1; count <= 6; count++) {
+          for (const scenario of scenarios) {
+            for (const failure of comeHome(parent, family.parentGeneration, count, scenario)) {
+              failures.push(`${parent.id}, ${count} ${scenario.name}: ${failure}`);
+            }
+          }
+        }
+      }
+      expect(failures.length, failures.join("\n")).toBe(0);
+    },
+    60_000,
+  );
 });
 
 describe("markerSpot", () => {
