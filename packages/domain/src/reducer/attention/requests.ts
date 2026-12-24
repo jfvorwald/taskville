@@ -325,16 +325,14 @@ function compatibleBridge(notice: PendingRequest, bridge: PendingRequest): boole
   const folded = bridge.mergedBridgeRequestIds !== undefined;
   const promptId = !folded && bridge.state === "open" ? promptIdForMerge(bridge) : hold.promptId;
   if (promptsConflict(promptId, notice.noticePromptId)) return false;
-  if (!folded && bridge.state === "open") return !namedTelemetryConflicts(bridge, notice);
+  // An open call can explain a notice across clock rollback, including when folded.
+  if (bridge.state === "open") return folded || !namedTelemetryConflicts(bridge, notice);
   const { resolvedAt, unheldEndedAt, heldExpiredAt } = bridge;
   const closedAt =
     resolvedAt !== undefined && unheldEndedAt !== undefined
       ? earlierTimestamp(resolvedAt, unheldEndedAt)
       : (resolvedAt ?? unheldEndedAt ?? heldExpiredAt);
-  return (
-    (bridge.state === "open" || closedAt !== undefined) &&
-    noticeOverlapsWait(observation, hold.openedAt, closedAt)
-  );
+  return closedAt !== undefined && noticeOverlapsWait(observation, hold.openedAt, closedAt);
 }
 
 /** A hidden alias can veto a match even after its displayed request has been retired. */
@@ -347,7 +345,8 @@ function hasCompatibleAlias(notice: PendingRequest, aliases: readonly BridgeAlia
       alias.sessionId === notice.sessionId &&
       alias.agentId === notice.agentId &&
       !promptsConflict(alias.promptId, notice.noticePromptId) &&
-      noticeOverlapsWait(observation, alias.openedAt, alias.closedAt),
+      (alias.closedAt === undefined ||
+        noticeOverlapsWait(observation, alias.openedAt, alias.closedAt)),
   );
 }
 
