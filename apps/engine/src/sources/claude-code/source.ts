@@ -8,7 +8,11 @@ import {
   parseInputEvent,
 } from "@taskville/protocol";
 import type { Logger } from "pino";
-import { type IngestPipeline, normalizePayload } from "../../ingest/index.ts";
+import {
+  type IngestPipeline,
+  normalizePayload,
+  stripControlCharacters,
+} from "../../ingest/index.ts";
 import { textProblem } from "../../ingest/text-check.ts";
 import {
   clientContentHash,
@@ -230,9 +234,9 @@ export class ClaudeCodeSource {
  * The pipeline's dedupe hash (ingest `#ingestOne`: parse, mask, then
  * `clientContentHash`) of `event` with the logged event's `occurredAt` and
  * `late` put in, so only those two transport fields are ignored. Equal to the
- * logged hash means the same content: `duplicate`. A pre-upgrade Bash summary
- * can also prove the original hash using its still-literal password. An event
- * that fails both comparisons is a `conflict`.
+ * logged hash means the same content: `duplicate`. Bash starts can also match
+ * the content mapped before the password redaction upgrade. An event that
+ * fails both comparisons is a `conflict`.
  */
 function compareWithLogged(
   sourceEventId: string,
@@ -249,10 +253,7 @@ function compareWithLogged(
   if (parsed.ok && textProblem(parsed.event) === undefined) {
     const { hashed } = normalizePayload(parsed.event);
     const hash = clientContentHash({ ...parsed.event, payload: hashed });
-    if (
-      hash === logged.contentHash ||
-      matchesEarlierBashSummary(parsed.event, hashed, logged, hook)
-    ) {
+    if (hash === logged.contentHash || matchesEarlierBashStart(parsed.event, logged, hook)) {
       return {
         sourceEventId,
         status: "duplicate",
@@ -264,13 +265,12 @@ function compareWithLogged(
   return { sourceEventId, status: "conflict", existingEventId: logged.eventId };
 }
 
-// Both mappers clip Bash summaries at 280 code points. At the limit an earlier
-// summary could be a prefix of a different command.
+// Limits in the historical Bash mappers.
 const BASH_SUMMARY_LIMIT = 280;
+const BASH_PATH_LIMIT = 4096;
 
-function matchesEarlierBashSummary(
+function matchesEarlierBashStart(
   event: InputEvent,
-  hashed: Record<string, unknown>,
   logged: StoredEventRecord,
   hook: Record<string, unknown>,
 ): boolean {
@@ -295,42 +295,39 @@ function matchesEarlierBashSummary(
     return false;
   }
   const input = hook.tool_input;
-  if (
-    !isPlainRecord(input) ||
-    Object.hasOwn(input, "description") ||
-    !Object.hasOwn(input, "command")
-  ) {
+  if (!isPlainRecord(input) || !Object.hasOwn(input, "command")) return false;
+  // Claude uses its description when present. This fallback covers command summaries.
+  if (!codex && Object.hasOwn(input, "description") && typeof input.description === "string") {
     return false;
   }
-  const { command } = input;
-  const summary = previous.payload.summary;
-  if (typeof command !== "string" || typeof summary !== "string") return false;
-
-  // Codex records only its first line. Require independent redaction of that
-  // complete line to agree with the mapper and pipeline before looking back.
-  const lineEnd = codex ? command.indexOf("\n") : -1;
-  const line = lineEnd < 0 ? command : command.slice(0, lineEnd).replace(/\r$/, "");
-  if (line.length >= BASH_SUMMARY_LIMIT || summary.length >= BASH_SUMMARY_LIMIT) return false;
-  const current = redactText(line).text;
-  if (current !== event.payload.summary || current !== hashed.summary) return false;
-
-  // Claude Bash can also report a path. Only use the fallback where this field
-  // can be checked without relying on the newer scanner to equate two paths.
+  const { summary, filePaths } = previous.payload;
+  if (typeof input.command !== "string" || summary === undefined) return false;
+  if (filePaths !== undefined && (codex || filePaths.length !== 1)) return false;
   if (!codex) {
     const file = Object.hasOwn(input, "file_path") ? input.file_path : undefined;
     const notebook = Object.hasOwn(input, "notebook_path") ? input.notebook_path : undefined;
-    const path = file ?? notebook;
     if (
-      typeof path === "string" &&
-      (!/^[\w./-]*$/.test(path) || (path !== "" && event.payload.filePaths?.[0] !== path))
+      !redactText.matchesEarlierBashField(
+        file ?? notebook,
+        filePaths?.[0],
+        BASH_PATH_LIMIT,
+        stripControlCharacters,
+      )
     ) {
       return false;
     }
   }
 
+  // Each payload field is checked against the stored value. Use those values
+  // for the full hash, including the current event's IDs and attribution.
   return (
-    redactText.matchesEarlierSimpleBashSummary(line, summary) &&
-    clientContentHash({ ...event, payload: { ...hashed, summary } }) === logged.contentHash
+    redactText.matchesEarlierBashField(
+      input.command,
+      summary,
+      BASH_SUMMARY_LIMIT,
+      stripControlCharacters,
+      codex,
+    ) && clientContentHash({ ...event, payload: previous.payload }) === logged.contentHash
   );
 }
 
