@@ -5,7 +5,7 @@ import {
   type StoredEnvelope,
   type StoredEnvelopeOf,
 } from "@taskville/protocol";
-import { getOwn, put, removeKeys } from "../entities/maps.ts";
+import { appendUnique, getOwn, put, removeKeys } from "../entities/maps.ts";
 import { compareTimestamps, earlierTimestamp, laterTimestamp } from "../entities/time.ts";
 import { BRIDGE_SOURCE_ID, isEngineSource } from "./sources.ts";
 import type {
@@ -123,13 +123,23 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
   // known prompt. Losing correlation here makes the group ineligible after subsequent folds too.
   const { permissionCorrelation: canonicalCorrelation, ...base } = canonical;
   const aliasCorrelation = alias.permissionCorrelation;
-  const keepCorrelation =
-    canonicalCorrelation?.source === "bridge" ||
-    (canonicalCorrelation?.source === "notice" &&
-      aliasCorrelation?.source === "notice" &&
-      canonicalCorrelation.projectId === aliasCorrelation.projectId &&
-      canonical.noticePromptId !== undefined &&
-      canonical.noticePromptId === alias.noticePromptId);
+  let mergedCorrelation =
+    canonicalCorrelation?.source === "bridge" ? canonicalCorrelation : undefined;
+  if (
+    canonicalCorrelation?.source === "notice" &&
+    aliasCorrelation?.source === "notice" &&
+    canonicalCorrelation.projectId === aliasCorrelation.projectId &&
+    canonical.noticePromptId !== undefined &&
+    canonical.noticePromptId === alias.noticePromptId
+  ) {
+    mergedCorrelation = {
+      ...canonicalCorrelation,
+      foldedNoticeTimes: appendUnique(canonicalCorrelation.foldedNoticeTimes ?? [], [
+        aliasCorrelation.openedAt,
+        ...(aliasCorrelation.foldedNoticeTimes ?? []),
+      ]),
+    };
+  }
   const noticePromptId = canonical.noticePromptId ?? alias.noticePromptId;
   const hasMergedNotice =
     permissionTarget !== undefined || canonical.hasMergedNotice || alias.hasMergedNotice;
@@ -140,7 +150,7 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
     : target.mergedBridgeRequestIds;
   const merged: PendingRequest = {
     ...base,
-    ...(keepCorrelation ? { permissionCorrelation: canonicalCorrelation } : {}),
+    ...(mergedCorrelation === undefined ? {} : { permissionCorrelation: mergedCorrelation }),
     ...(noticePromptId === undefined ? {} : { noticePromptId }),
     ...(hasMergedNotice ? { hasMergedNotice: true } : {}),
     ...(mergedBridgePromptId === undefined ? {} : { mergedBridgePromptId }),
@@ -254,7 +264,7 @@ function compatibleBridge(notice: PendingRequest, bridge: PendingRequest): boole
   const closedAt = bridge.resolvedAt ?? bridge.unheldEndedAt;
   return (
     (bridge.state === "open" || closedAt !== undefined) &&
-    duringWait(observation.openedAt, hold.openedAt, closedAt)
+    noticeOverlapsWait(observation, hold.openedAt, closedAt)
   );
 }
 
@@ -268,7 +278,18 @@ function hasCompatibleAlias(notice: PendingRequest, aliases: readonly BridgeAlia
       alias.sessionId === notice.sessionId &&
       alias.agentId === notice.agentId &&
       !promptsConflict(alias.promptId, notice.noticePromptId) &&
-      duringWait(observation.openedAt, alias.openedAt, alias.closedAt),
+      noticeOverlapsWait(observation, alias.openedAt, alias.closedAt),
+  );
+}
+
+function noticeOverlapsWait(
+  observation: NonNullable<PendingRequest["permissionCorrelation"]>,
+  openedAt: string,
+  closedAt?: string,
+): boolean {
+  return (
+    duringWait(observation.openedAt, openedAt, closedAt) ||
+    (observation.foldedNoticeTimes?.some((at) => duringWait(at, openedAt, closedAt)) ?? false)
   );
 }
 

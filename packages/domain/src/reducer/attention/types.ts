@@ -44,6 +44,8 @@ export interface PendingRequest {
     promptId?: string;
     /** The source event's time, before combining it with another request's wait. */
     openedAt: string;
+    /** Occurrence times of other mapped notices folded under the same known prompt. */
+    foldedNoticeTimes?: string[];
   };
   expiresAt?: string;
   state: RequestState;
