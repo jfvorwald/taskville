@@ -56,6 +56,8 @@ const CREDENTIAL_USE: readonly RegExp[] = [
   /(?<![A-Za-z$])(?:(?:pw|pwd|pass)=|(?:pw|pwd):)/iu,
   // Programs, commands and files that take a password with no flag that names one.
   /sqlplus|masterauth|chpasswd|mkpasswd|openssl +passwd|xfreerdp|securestring|\bnet +use\b|\bsecrets? +(?:set|put)\b/iu,
+  // A Redis login. Lowercase `auth` is an ordinary word without the program.
+  /(?<![A-Za-z])AUTH\s+\S|redis-cli(?![A-Za-z])[^\n]{0,256}\sauth\s/u,
   // A basic header without its name. `hasBasicPair` finds the ones made of letters alone.
   /(?<![A-Za-z])basic\s+(?=[A-Za-z0-9+/]{0,512}?[0-9+=])[A-Za-z0-9+/=]{8}/iu,
   // A URL whose authority has something other than a port after a colon.
@@ -88,6 +90,11 @@ const JOINED_PASS =
 const FEATURE =
   /\s+(?:reset|counter|count|counts|copy|page|screen|dialog|form|flow|support|handling|refresh|rotation|expiry|expiration|validation|policy|rules|strength|manager|managers|usage|budget|limit|limits|docs|bug|endpoint|storage|hashing|parser)(?=[,.;:!?)]*(?:\s|$))/iuy;
 
+// What can still follow a feature name and hold a secret: a reset code or link, a number, or
+// a field with one word for its value.
+const FEATURE_VALUE =
+  /[^\n]{0,64}?(?:(?<![A-Za-z])(?:codes?|links?|pins?|otp|keys?|tokens?)(?![A-Za-z])|[0-9]{3}|[:=]\s{0,8}\S{1,256}\s*$)/iuy;
+
 // A `value:` field or a continued command can be explained by a later line.
 const VALUE_FIELD = /(?<![A-Za-z])value["'`]?\s*[:=]/iu;
 // Any pipe counts: a comment or an open group can follow it on the same line.
@@ -110,6 +117,8 @@ function mentionsCredential(line: string): boolean {
     if (flag || assigned || text.charAt(match.index - 1) === "<") return true;
     FEATURE.lastIndex = match.index + whole.length;
     if (!FEATURE.test(text)) return true;
+    FEATURE_VALUE.lastIndex = FEATURE.lastIndex;
+    if (FEATURE_VALUE.test(text)) return true;
   }
   return false;
 }

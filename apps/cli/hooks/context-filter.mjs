@@ -996,6 +996,7 @@ const CREDENTIAL_USE = [
 	/\bidentified\s+(?:by|with)\b/iu,
 	/(?<![A-Za-z$])(?:(?:pw|pwd|pass)=|(?:pw|pwd):)/iu,
 	/sqlplus|masterauth|chpasswd|mkpasswd|openssl +passwd|xfreerdp|securestring|\bnet +use\b|\bsecrets? +(?:set|put)\b/iu,
+	/(?<![A-Za-z])AUTH\s+\S|redis-cli(?![A-Za-z])[^\n]{0,256}\sauth\s/u,
 	/(?<![A-Za-z])basic\s+(?=[A-Za-z0-9+/]{0,512}?[0-9+=])[A-Za-z0-9+/=]{8}/iu,
 	/:\/\/[^\s/@:[]*:(?![0-9]{1,5}(?![^\s/?#)\]>.,;"'`]))/u
 ];
@@ -1009,6 +1010,7 @@ const KEY_WORDS = /(?<![A-Za-z])(api|access|private|secret|client|encryption|sig
 const CREDENTIAL_WORD = /^(?:bearer|passcode|(?:.*[^A-Za-z])?(?:password|passwd|passphrase|passcode|secret|[a-z]+_key)s)$/iu;
 const JOINED_PASS = /(?<!(?:^|[^A-Za-z])(?:by|com|encom|over|sur|tres|under))(?<=[A-Za-z0-9])pass$/iu;
 const FEATURE = /\s+(?:reset|counter|count|counts|copy|page|screen|dialog|form|flow|support|handling|refresh|rotation|expiry|expiration|validation|policy|rules|strength|manager|managers|usage|budget|limit|limits|docs|bug|endpoint|storage|hashing|parser)(?=[,.;:!?)]*(?:\s|$))/iuy;
+const FEATURE_VALUE = /[^\n]{0,64}?(?:(?<![A-Za-z])(?:codes?|links?|pins?|otp|keys?|tokens?)(?![A-Za-z])|[0-9]{3}|[:=]\s{0,8}\S{1,256}\s*$)/iuy;
 const VALUE_FIELD = /(?<![A-Za-z])value["'`]?\s*[:=]/iu;
 const CONTINUATION = /\||[\\&]$/u;
 function mentionsCredential(line) {
@@ -1021,6 +1023,8 @@ function mentionsCredential(line) {
 		if (flag || assigned || text.charAt(match.index - 1) === "<") return true;
 		FEATURE.lastIndex = match.index + whole.length;
 		if (!FEATURE.test(text)) return true;
+		FEATURE_VALUE.lastIndex = FEATURE.lastIndex;
+		if (FEATURE_VALUE.test(text)) return true;
 	}
 	return false;
 }
