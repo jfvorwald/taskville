@@ -149,7 +149,10 @@ there is no other way to change them (ARCHITECTURE.md section 6).
 - **One prompt, one signal.** In a project, ordinary permission records
   merge by session, agent and tool name, including two absent tool names.
   Requests without a session stay separate. So do two actual holds or two
-  guessed teammate prompts. The held ID and input take precedence. Keep
+  guessed teammate prompts. Before merging, compare each bridge's prompt
+  ID, falling back to the prompt ID recorded by its notice.
+  Two different known prompts stay separate even for the same tool.
+  The held ID and input take precedence. Keep
   aliases in `mergedRequestIds`. A second bridge call folded into a record
   is also listed in `mergedBridgeRequestIds`. Its terminal outcome cannot
   close the other call. A folded bridge record is ambiguous for the rule below.
