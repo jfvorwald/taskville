@@ -265,7 +265,7 @@ expect(currentSession(next).promptLine).toBeUndefined()
 
 **After** M11.04. **Lane** web-city. [Issue 581](https://github.com/jfvorwald/taskville/issues/581).
 
-**Owns** Create `apps/web/test/city/layout/miniature.test.ts` and `docs/tasks/M11.14.md`. Modify or add only within `apps/web/src/city/{layout,buildings,lighting}/**`, `apps/web/src/themes/**`, `apps/web/test/city/{layout,buildings,lighting}/**`, `apps/web/test/themes/**`, `apps/web/e2e/lighting.spec.ts`, `apps/web/src/city/layout/Placement.browser.test.tsx`.
+**Owns** Create `apps/web/test/city/layout/miniature.test.ts` and `docs/tasks/M11.14.md`. Modify or add only within `apps/web/src/city/{layout,buildings,lighting}/**`, `apps/web/src/themes/**`, `apps/web/test/city/{layout,buildings,lighting}/**`, `apps/web/test/themes/**`, `apps/web/e2e/lighting.spec.ts`, `apps/web/src/city/layout/Placement.browser.test.tsx`. For the placement trial, `apps/web/src/city/crew/subagents/spots.ts` and `apps/web/src/city/crew/subagents/CityCrew.history.browser.test.tsx` cover the helper offsets and their exact radius expectations before #582. Use the shared crew positions and return timing when reserving space. Keep character meshes and animation in #582.
 
 **Interface** `buildCityLayout(): CityLayout and the existing theme palette types`.
 
