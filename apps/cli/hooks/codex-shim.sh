@@ -266,6 +266,8 @@ if [ "$mode" != --tool ]; then
       extra=",\"payloadBytesAtLeast\":$((CAP + 1))"
       payload=null
       ;;
+    # Read to its end: nothing started from here on may hold the raw input.
+    *) exec 3<&- ;;
   esac
 fi
 

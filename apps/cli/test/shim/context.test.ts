@@ -90,6 +90,7 @@ exec rm "$@"
 // that race, so it also reports any input other than /dev/null.
 const readInput = `#!/bin/sh
 [ -c /dev/stdin ] || echo "input still open" >>"$M1109_HELPER_INPUT"
+if (: <&3) 2>/dev/null; then echo "input still open on 3" >>"$M1109_HELPER_INPUT"; fi
 cat >>"$M1109_HELPER_INPUT"
 export PATH="$M1109_REAL_PATH"
 exec mktemp "$@"
@@ -256,6 +257,8 @@ async function expectLegacyToolDelivery(script: string, delivery: Delivery) {
   const ordinary = await observe(script, serialized, delivery);
   expect(ordinary.run.code).toBe(0);
   expect(ordinary.pathNodeRan).toBe(false);
+  // Nothing the hook starts after the filter still holds its raw input.
+  expect(ordinary.bytes["helper input"].map(String)).toEqual([""]);
   expect(ordinary.received, "known tool must reach the source legacy parser").toHaveLength(
     delivery === "accepted" ? 1 : 0,
   );
@@ -522,12 +525,8 @@ describe.each<{ source: Source; script: string }>([
       session_title: `${titleLine} ☃ ${secret}\u2028${secondLine}\u2029${thirdLine}`,
     });
 
-    expectPrivate("UserPromptSubmit", await observe(script, prompt, delivery), [
-      promptLine,
-      secret,
-      secondLine,
-      thirdLine,
-    ]);
+    const submitted = await observe(script, prompt, delivery);
+    expectPrivate("UserPromptSubmit", submitted, [promptLine, secret, secondLine, thirdLine]);
     expectPrivate("SessionStart", await observe(script, title, delivery), [
       titleLine,
       secret,

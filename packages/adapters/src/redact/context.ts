@@ -69,6 +69,11 @@ const ANY_FLAG = /(?:^|[^A-Za-z0-9])-[A-Za-z-]/u;
 const NAMED = /(-{1,2})?([A-Za-z_][A-Za-z0-9_.-]*)((?:\[[^\]\s]{0,32}\])?\]?\s*[+?]?[=:])?/gu;
 // The redactor masks the whole block, so its heading is not a mention.
 const PRIVATE_KEY_HEADER = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----/gu;
+// The redactor's own marker. Its name is not a mention either.
+const MARKER = /\[REDACTED:[a-z-]{1,32}\]/gu;
+// A known token's first letters with no complete token: the rest may be anywhere below.
+const TOKEN_START =
+  /(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|sk-(?!learn)|[srp]k_(?:live|test)_|xox[a-z]-|(?:AKIA|ASIA)(?![a-z]))/u;
 const KEY_WORDS =
   /(?<![A-Za-z])(api|access|private|secret|client|encryption|signing)[ -]+(?=keys?(?![A-Za-z]))/giu;
 // Credential words that are not sensitive names on their own. Plain `tokens` is usually a count.
@@ -88,13 +93,15 @@ const CONTINUATION = /\||[\\&]$/u;
 function mentionsCredential(line: string): boolean {
   const text = line
     .replace(PRIVATE_KEY_HEADER, "")
+    .replace(MARKER, "")
     .replace(KEY_WORDS, "$1_")
     // `bearer token support` is judged as one name.
     .replace(/(?<![A-Za-z])bearer\s+(?=token(?![A-Za-z]))/giu, "bearer_");
   for (const match of text.matchAll(NAMED)) {
     const [whole, flag, name = "", assigned] = match;
-    if (assigned && /(?:cookie|[_-]auth)$/iu.test(name)) return true;
-    const word = name.replace(/[._-]+$/u, "");
+    if (assigned && /(?:cookie|(?:^|[_-])auth)$/iu.test(name)) return true;
+    // The lookbehind keeps a long run from being tried again at each of its characters.
+    const word = name.replace(/(?<![._-])[._-]+$/u, "");
     if (!isSensitiveName(word) && !CREDENTIAL_WORD.test(word)) continue;
     // A leading `<` makes it a markup field.
     if (flag || assigned || text.charAt(match.index - 1) === "<") return true;
@@ -205,6 +212,7 @@ export function localLine(value: unknown): string | undefined {
   const text = normalizeControls(maskAtBoundary(redacted, boundary)).trim();
   // A mask with anything attached may cover only the start or end of what the shell would join.
   if (ATTACHED_MASK.test(text)) return undefined;
+  if (readings(text).some((line) => TOKEN_START.test(line))) return undefined;
   if (text === "" || readings(text).some((line) => redactText(line).spans.length > 0))
     return undefined;
   let points = 0;

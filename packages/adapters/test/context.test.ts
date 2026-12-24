@@ -190,6 +190,7 @@ describe("localLine", () => {
     ["a Redis password variable", "REDISCLI_AUTH=plumword redis-cli ping"],
     ["several passwords", "the passwords are plumword and orchidword"],
     ["a markup field", "<password>plumword</password>"],
+    ["a registry login", '"auth": "ZGVtbzpwbHVtd29yZA"'],
     ["a name on a later line", "value: plumword\nname: DB_PASSWORD"],
     ["a pipe into a later login", "echo plumword |\n docker login --password-stdin r.test"],
     ["a pipe that also carries errors", "echo plumword |&\n docker login --password-stdin r.test"],
@@ -291,6 +292,36 @@ describe("localLine", () => {
     );
   });
 
+  it.each([
+    ["a comment after the first piece", 'const parts = ["ghp_", // prefix\n "Ab3"];'],
+    ["a comment that names nothing", 'x = "sk-ant-" # first half\n "api03"'],
+    ["words after the first piece", "the token starts with ghp_ and\nthen Ab3Ab3"],
+    ["an access key's first letters", 'id = "AKIA" /* rest below */\n"ABCD"'],
+  ])("omits the start of a known token with %s", (_name, input) => {
+    expect(localLine(input)).toBeUndefined();
+  });
+
+  it("shows its own output again unchanged", () => {
+    const once = localLine(`Check ghp_${"Ab3".repeat(12)} now`);
+    expect(once).toBe("Check [REDACTED:github-token] now");
+    expect(localLine(once)).toBe(once);
+    expect(localLine("Check [REDACTED:github-token] password plumword")).toBeUndefined();
+  });
+
+  it.each([
+    ["dots", "."],
+    ["dashes", "-"],
+    ["underscores", "_"],
+    ["quotes", '"'],
+    ["pluses", "+ "],
+    ["a dotted word", "a."],
+    ["assignments", "a="],
+  ])("stays fast on a long run of %s", (_name, piece) => {
+    const started = performance.now();
+    localLine(`Progress${piece.repeat(240_000 / piece.length)}done`);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   it("omits a flag spelled in joined strings", () => {
     expect(localLine('run(["tool", "--pass" + "word", "plumword"])')).toBeUndefined();
   });
@@ -329,6 +360,8 @@ describe("localLine", () => {
     "ssh -v -p 2222 host",
     "Check `http://localhost:3000` again",
     "Set up token refresh",
+    "Plot it with sk-learn",
+    "The auth page is slow",
   ])("keeps the ordinary prompt %j", (prompt) => {
     expect(localLine(`${prompt}\nprivate synthetic tail`)).toBe(prompt);
   });
