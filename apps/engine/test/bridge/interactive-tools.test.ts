@@ -165,7 +165,7 @@ const previewCases: { scenario: string; text: string; line?: string }[] = [
     scenario: "a hidden character in a token",
     text: `Check ${token.slice(0, 9)}\u200b${token.slice(9)}`,
   },
-  { scenario: "a wrapped token", text: `Check ${token.slice(0, 20)}\n${token.slice(20)}` },
+  { scenario: "a wrapped token", text: `Check ${token.slice(0, 12)}\n${token.slice(12)}` },
   {
     scenario: "nested command passwords",
     text: "Review sshpass -p first123 mysql -phunter42",
@@ -249,7 +249,7 @@ it.each([
 
       expect(inputPreview).toBe(stored);
       const secrets = new RegExp(
-        `mock context must stay|mock-secret|DB_PASSWORD|first123|hunter42|${token.slice(9, 20)}`,
+        `mock context must stay|mock-secret|DB_PASSWORD|first123|hunter42|${token.slice(4, 12)}`,
       );
       expect(JSON.stringify([notice, request])).not.toMatch(secrets);
     } finally {
