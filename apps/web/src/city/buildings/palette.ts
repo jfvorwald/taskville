@@ -17,6 +17,7 @@ export interface CityPalette extends Record<Tone, string> {
   barStool: string;
   smokeBench: string;
   windowGlow: string;
+  roofDayGlow?: string;
 }
 
 export const DEFAULT_CITY_PALETTE: CityPalette = {

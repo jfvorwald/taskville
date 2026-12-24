@@ -58,6 +58,7 @@ function solid(shape: PartShape, door: boolean): BufferGeometry {
         .rotateX(0.5)
         .rotateZ(-0.23);
     }
+    case "roof-light":
     case "box":
       return door ? new BoxGeometry(1, 1, 1, 6, 3, 1) : new BoxGeometry(1, 1, 1);
     case "door-frame":
@@ -95,12 +96,13 @@ function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): B
     const normals = geometry.getAttribute("normal");
     const uv = geometry.getAttribute("uv");
     const colors: number[] = [];
-    const emission = new Float32Array(positions.count);
+    const emission = new Float32Array(positions.count * 2);
     for (let i = 0; i < positions.count; i++) {
       const face = i - (i % 3);
       let color = base;
       let shade = 1;
       let strength = glow;
+      let dayGlow = 0;
       if (role === "door" && normals.getZ(i) > 0.99) {
         // Both glass panes pick up the seam, with less light toward the jambs and canopy.
         const across = (2 * Math.abs(positions.getX(i))) / dimensions.x;
@@ -117,6 +119,10 @@ function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): B
       } else if (shape === "sawtooth" && normals.getX(i) > 0.99) {
         color = glass.color;
         strength = 0.86;
+        dayGlow = 1.9;
+      } else if (shape === "roof-light" && Math.abs(normals.getY(i)) < 0.5) {
+        // Keep the daylight stripe on the vertical faces below each cap.
+        dayGlow = 1.4;
       } else if (shape === "dome") {
         // One narrow strip per meridian group makes the ribs part of the shell.
         const u = (uv.getX(face) + uv.getX(face + 1) + uv.getX(face + 2)) / 3;
@@ -160,10 +166,11 @@ function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): B
         }
       }
       colors.push(color.r * shade, color.g * shade, color.b * shade);
-      emission[i] = strength;
+      emission[i * 2] = strength;
+      emission[i * 2 + 1] = dayGlow;
     }
     geometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
-    geometry.setAttribute("cityEmission", new Float32BufferAttribute(emission, 1));
+    geometry.setAttribute("cityEmission", new Float32BufferAttribute(emission, 2));
     geometry.translate(position.x, position.y, position.z);
     return geometry;
   });
@@ -172,37 +179,41 @@ function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): B
   return merged;
 }
 
-/** The fader clones the facade, but each copy follows the same live lamp color. */
+/** Faded facades share the live illumination colors with the original. */
 class FacadeMaterial extends MeshLambertMaterial {
   private glow: Color;
+  private roofDayGlow: Color;
 
-  constructor(glow = new Color(0)) {
+  constructor(glow = new Color(0), roofDayGlow = new Color(0)) {
     super({ vertexColors: true });
     this.glow = glow;
+    this.roofDayGlow = roofDayGlow;
   }
 
   override copy(source: FacadeMaterial): this {
     super.copy(source);
     this.glow = source.glow;
+    this.roofDayGlow = source.roofDayGlow;
     return this;
   }
 
   override onBeforeCompile(shader: WebGLProgramParametersWithUniforms): void {
     shader.uniforms.cityGlow = { value: this.glow };
+    shader.uniforms.roofDayGlow = { value: this.roofDayGlow };
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
-        "#include <common>\nattribute float cityEmission;\nvarying float vCityEmission;",
+        "#include <common>\nattribute vec2 cityEmission;\nvarying vec2 vCityEmission;",
       )
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvCityEmission = cityEmission;");
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
-        "#include <common>\nuniform vec3 cityGlow;\nvarying float vCityEmission;",
+        "#include <common>\nuniform vec3 cityGlow;\nuniform vec3 roofDayGlow;\nvarying vec2 vCityEmission;",
       )
       .replace(
         "#include <emissivemap_fragment>",
-        "#include <emissivemap_fragment>\ntotalEmissiveRadiance += cityGlow * vCityEmission;",
+        "#include <emissivemap_fragment>\ntotalEmissiveRadiance += cityGlow * vCityEmission.x + roofDayGlow * vCityEmission.y;",
       );
   }
 }
@@ -213,7 +224,10 @@ class FacadeMaterial extends MeshLambertMaterial {
  */
 export function Buildings({ layout, materials }: { layout: CityLayout; materials: CityMaterials }) {
   const windowGeometry = useMemo(() => new BoxGeometry(0.27, 0.44, 0.055), []);
-  const material = useMemo(() => new FacadeMaterial(materials.lampGlow.color), [materials]);
+  const material = useMemo(
+    () => new FacadeMaterial(materials.lampGlow.color, materials.roofDayGlow),
+    [materials],
+  );
   const parts = useMemo(
     () => layout.areas.map((area) => ({ id: area.id, parts: buildingParts(area) })),
     [layout],

@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
-import { MeshBasicMaterial, MeshLambertMaterial } from "three";
+import { Color, MeshBasicMaterial, MeshLambertMaterial } from "three";
 import type { CityPalette } from "./palette.ts";
 
 export interface CityMaterials {
-  lambert: Record<keyof CityPalette, MeshLambertMaterial>;
+  lambert: Record<keyof Omit<CityPalette, "roofDayGlow">, MeshLambertMaterial>;
   windowGlow: MeshBasicMaterial;
   lampGlow: MeshBasicMaterial;
+  roofDayGlow: Color;
 }
 
 /**
@@ -46,19 +47,25 @@ const readEmissiveLevel = () => sharedEmissiveLevel;
 /** Shared materials for the whole city, created once per palette and disposed on change. */
 export function useCityMaterials(palette: CityPalette): CityMaterials {
   const materials = useMemo(() => {
+    const { roofDayGlow, ...surfaceColors } = palette;
     const lambert = {} as CityMaterials["lambert"];
-    for (const key of Object.keys(palette) as Array<keyof CityPalette>) {
-      lambert[key] = new MeshLambertMaterial({ color: palette[key] });
+    for (const key of Object.keys(surfaceColors) as Array<keyof typeof surfaceColors>) {
+      lambert[key] = new MeshLambertMaterial({ color: surfaceColors[key] });
     }
     return {
       lambert,
       windowGlow: new MeshBasicMaterial({ color: palette.windowGlow }),
       lampGlow: new MeshBasicMaterial({ color: palette.lampGlow }),
+      roofDayGlow: new Color(roofDayGlow ?? 0),
     };
   }, [palette]);
   const level = useSyncExternalStore(subscribeEmissiveLevel, readEmissiveLevel);
   // A layout effect: materials made for a new palette are scaled before their first paint.
-  useLayoutEffect(() => applyEmissiveLevel(materials, level, palette), [materials, level, palette]);
+  useLayoutEffect(() => {
+    applyEmissiveLevel(materials, level, palette);
+    // The daylight tint tapers as the existing nighttime illumination takes over.
+    materials.roofDayGlow.set(palette.roofDayGlow ?? 0).multiplyScalar(1 - level);
+  }, [materials, level, palette]);
   useEffect(
     () => () => {
       for (const m of Object.values(materials.lambert)) m.dispose();

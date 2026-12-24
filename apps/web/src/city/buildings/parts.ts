@@ -9,6 +9,7 @@ export type PartShape =
   | "door-plinth"
   | "sawtooth"
   | "skylight-cap"
+  | "roof-light"
   | "dome"
   | "drum"
   | "dish";
@@ -140,9 +141,9 @@ function features(
           "box",
           0.83,
         ),
-        part("feature", "dark", 0, top + 0.14, 0, 2.65, 0.28, 2.6),
-        part("feature", "glass", 0, top + 0.32, 0, 1.86, 0.12, 1.86, "box", 0.52),
-        part("feature", "roof", 0, top + 0.47, 0, 1.39, 0.25, 1.39),
+        part("feature", "dark", 0, top + 0.115, 0, 2.65, 0.23, 2.6),
+        part("feature", "glass", 0, top + 0.32, 0, 1.86, 0.18, 1.86, "roof-light", 0.52),
+        part("feature", "roof", 0, top + 0.5, 0, 1.39, 0.19, 1.39),
         part("feature", "accent", 0, top + 1.25, 0, 0.09, 1.45, 0.09, "drum"),
         part("feature", "glass", 0, top + 2, 0, 0.25, 0.23, 0.24, "drum", 1.3),
       ];
@@ -167,7 +168,7 @@ function features(
         }),
         // The collar spans the gap between the stack and the cap's underside.
         part("feature", "dark", -2.3, top + 1.105, -1.4, 0.65, 2.21, 0.66),
-        part("feature", "glass", -2.3, top + 2.29, -1.4, 0.75, 0.16, 0.75, "box", 0.95),
+        part("feature", "glass", -2.3, top + 2.29, -1.4, 0.75, 0.16, 0.75, "roof-light", 0.95),
         part("feature", "roof", -2.3, top + 2.47, -1.4, 0.83, 0.2, 0.83),
         ...[-1, 0, 1].flatMap((bay) =>
           [-1.5, -0.75, 0, 0.75, 1.5].map((z) =>
