@@ -227,7 +227,12 @@ SELECT project_id, json_extract(envelope_json, '$.agentId'), ingest_sequence,
 FROM events WHERE json_extract(envelope_json, '$.agentId') IS NOT NULL;
 `;
 
-const MIGRATIONS: readonly string[] = [V1, V2, V3, V4, V5, V6];
+const V7 = `
+ALTER TABLE events ADD COLUMN masking_version INTEGER
+  CHECK (masking_version IS NULL OR masking_version = 1);
+`;
+
+const MIGRATIONS: readonly string[] = [V1, V2, V3, V4, V5, V6, V7];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS.length;
 

@@ -225,7 +225,13 @@ export class IngestPipeline {
       return { result: rejectedResult(raw, storedShapeError(checked.error.issues[0])), projectId };
     }
     const stored = checked.data as StoredEnvelope;
-    tx.appendEvent(stored, contentHash);
+    const maskingVersion =
+      event.type === "tool_call.started" &&
+      event.payload.toolName === "Bash" &&
+      (event.sourceId === "claude-code" || event.sourceId === "codex")
+        ? 1
+        : undefined;
+    tx.appendEvent(stored, contentHash, maskingVersion);
     projectWork.state = this.#reducer.apply(projectWork.state, stored);
     projectWork.head = stored.ingestSequence;
     // Replay checkpoint (ARCHITECTURE.md 7.4), in the same commit: the state is already in hand.

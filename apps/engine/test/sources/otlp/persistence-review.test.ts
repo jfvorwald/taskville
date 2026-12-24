@@ -9,6 +9,7 @@ import {
   SqliteOtlpCost,
   type Storage,
 } from "../../../src/storage/index.ts";
+import { removeMaskingVersion } from "../../storage/helpers.ts";
 import {
   costOf,
   fixture,
@@ -323,6 +324,7 @@ describe("guards that hold today", () => {
     first.close();
     // Make it look like a V2 file: no telemetry tables, schema_migrations at 2.
     const raw = new DatabaseSync(dbPath());
+    removeMaskingVersion(raw);
     raw.exec(
       "DROP TABLE archive_events; DROP TABLE archives; DROP TABLE otlp_cost; DROP TABLE otlp_seen; DELETE FROM schema_migrations WHERE version > 2;",
     );

@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { LATEST_SCHEMA_VERSION, openStorage } from "../../src/storage/index.ts";
+import { removeMaskingVersion } from "../storage/helpers.ts";
 import { useImportsEnv } from "./helpers.ts";
 
 // The archives migration (M8.06): applies to a database created at the previous schema version
@@ -28,6 +29,7 @@ describe("archives migration", () => {
     const raw = new DatabaseSync(dbPath);
     raw.exec("DROP TABLE IF EXISTS archive_events");
     raw.exec("DROP TABLE IF EXISTS archives");
+    removeMaskingVersion(raw);
     raw.prepare("DELETE FROM schema_migrations WHERE version > ?").run(PREVIOUS_VERSION);
     raw.close();
 
