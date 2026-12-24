@@ -244,6 +244,17 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   closed hook (M4), `request.resolved`, or `request.expired`. `request.resolved` (engine only) closes it as
   `answered_here` or `answered_elsewhere`; `request.expired` (engine only, emitted
   for every open request at engine start) closes it as `expired`.
+- A successful live Claude Code tool completion from the core mapper carries
+  the tool use ID but omits the input needed to distinguish bridge requests.
+  For an unheld Claude bridge call, including one folded into a different
+  request, wait for the bridge's own `request.resolved` event. The bridge
+  compares the original input, tool, prompt, agent, session and project on
+  the accepted hook. Only a unique match closes that call. A completion
+  that also records a team message follows the same rule. Ordinary telemetry
+  notices, spooled events and turn boundaries keep their existing rules.
+  When the clock steps back, preserve the actual engine event time. A
+  matched alias that closes at or before its opening has no nonempty wait
+  interval to retain and cannot expire again at startup.
 - A `late` `request.opened` is recorded with `late: true` and state `expired`; it
   never opens a request and never produces `needs_you`.
 - A Command moves through `requested -> delivered -> succeeded | failed | expired`
