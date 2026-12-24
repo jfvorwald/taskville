@@ -333,17 +333,24 @@ describe("workSpot at constrained street anchors", () => {
   const workshop = areas.find(({ id }) => id === "workshop")?.footprint;
   if (!workshop) throw new Error("Missing Workshop footprint");
   const southStreet = [streetPoint(10, 15)];
+  const viewport = { width: 1440, height: 900 };
+  const zoom = fitZoom(viewport, CITY_CAMERA, layout);
+  const project = (point: Point & { y: number }) => {
+    const { x, y } = projectToScreen(point, zoom, viewport, CITY_CAMERA);
+    return new Vector2(x, y);
+  };
+  const reserve = (feet: Vector2, halfWidth = 12.4, height = 46.8) =>
+    new Box2(
+      new Vector2(feet.x - halfWidth, feet.y - height),
+      new Vector2(feet.x + halfWidth, feet.y),
+    );
+  const overlaps = (a: Box2, b: Box2) =>
+    a.min.x < b.max.x && a.max.x > b.min.x && a.min.y < b.max.y && a.max.y > b.min.y;
 
   it("separates the projected bodies of nested crews at the corner anchors", () => {
-    const viewport = { width: 1440, height: 900 };
-    const zoom = fitZoom(viewport, CITY_CAMERA, layout);
     const body = new Mesh(crewGeometries().body);
     const vertices = body.geometry.getAttribute("position");
     const vertex = new Vector3();
-    const project = (point: Point & { y: number }) => {
-      const { x, y } = projectToScreen(point, zoom, viewport, CITY_CAMERA);
-      return new Vector2(x, y);
-    };
     const measure = (helper: Point & { angle: number }, generation: number) => {
       body.position.set(helper.x, 0, helper.z);
       body.rotation.y = helper.angle;
@@ -355,14 +362,8 @@ describe("workSpot at constrained street anchors", () => {
         drawn.expandByPoint(project(vertex));
       }
       const feet = project({ ...helper, y: 0 });
-      const reserve = new Box2(
-        new Vector2(feet.x - 12.4, feet.y - 46.8),
-        new Vector2(feet.x + 12.4, feet.y),
-      );
-      return { drawn, feet, reserve };
+      return { drawn, feet, reserve: reserve(feet) };
     };
-    const overlaps = (a: Box2, b: Box2) =>
-      a.min.x < b.max.x && a.max.x > b.min.x && a.min.y < b.max.y && a.max.y > b.min.y;
     const drawnConflicts: string[] = [];
     const reserveConflicts: string[] = [];
     for (const parent of childAnchors) {
@@ -386,6 +387,38 @@ describe("workSpot at constrained street anchors", () => {
     }
     expect.soft(drawnConflicts, "current scaled helper bodies have separate space").toEqual([]);
     expect.soft(reserveConflicts, "full-size helper envelopes have separate space").toEqual([]);
+  });
+
+  it("keeps nested helpers clear of their Courier at plaza stops", () => {
+    const plaza = nodes.filter(({ kind }) => kind === "plaza");
+    expect(plaza.some(({ id }) => id === layout.plazaNodeId)).toBe(true);
+    const courierConflicts: string[] = [];
+    const familyConflicts: string[] = [];
+    for (const courier of plaza) {
+      const [parentSpot] = new CrewFormation().at(courier, reachOf(0), 1);
+      const parent = worldSpot(courier, parentSpot);
+      const children = new CrewFormation().at(parent, reachOf(1), 2, undefined, courier);
+      expect(children, courier.id).toHaveLength(2);
+      const courierFeet = project({ ...courier, y: 0 });
+      const courierReserve = reserve(courierFeet, 18.4, 70.8);
+      const feet = children.map((spot) => project({ ...worldSpot(parent, spot), y: 0 }));
+      const reserves = feet.map((point) => reserve(point));
+      const parentReserve = reserve(project({ ...parent, y: 0 }));
+      for (const [index, child] of reserves.entries()) {
+        if (overlaps(child, courierReserve)) {
+          const dx = feet[index].x - courierFeet.x;
+          const dy = feet[index].y - courierFeet.y;
+          courierConflicts.push(
+            `${courier.id} child ${index + 1} (${dx.toFixed(1)}, ${dy.toFixed(1)} px from Courier feet)`,
+          );
+        }
+        if (overlaps(child, parentReserve))
+          familyConflicts.push(`${courier.id} child ${index + 1} / parent`);
+      }
+      if (overlaps(reserves[0], reserves[1])) familyConflicts.push(`${courier.id} / both children`);
+    }
+    expect.soft(courierConflicts, "nested helpers clear their Courier").toEqual([]);
+    expect.soft(familyConflicts, "nested helpers clear their parent and sibling").toEqual([]);
   });
 
   it("keeps clear siblings while following and recomputes their places on seek", () => {

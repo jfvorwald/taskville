@@ -418,6 +418,7 @@ it.each([
 
 it.each([
   { destination: "Dispatch", workers: 6, queued: 1, eastVisitor: false },
+  { destination: "Dispatch", workers: 12, queued: 7, eastVisitor: false },
   { destination: "the northeast plaza", workers: 4, queued: 0, eastVisitor: false },
   {
     destination: "the northeast plaza with an east plaza visitor",
@@ -426,7 +427,7 @@ it.each([
     eastVisitor: true,
   },
 ])(
-  "walks both ways between Review and $destination clear of Workshop workers",
+  "walks both ways between Review and $destination clear of Workshop workers ($workers total)",
   ({ destination, workers, queued, eastVisitor }) => {
     const crew: NavIntent[] = Array.from({ length: workers }, (_, i) => ({
       id: `worker-${i}`,
@@ -471,12 +472,17 @@ it.each([
           onTheWay: false,
         });
       }
+      let nextQueueRank = 0;
       const blockers = crew.map(({ id }) => {
         const worker = navigator.get(id);
         if (!worker) throw new Error(`Missing Workshop ${id}`);
         const { x, z, slotId, queued } = worker;
         expect(worker.onTheWay).toBe(false);
-        return { worker, stop: { x, z, slotId, queued } };
+        return {
+          worker,
+          stop: { x, z, slotId, queued },
+          rank: queued ? nextQueueRank++ : undefined,
+        };
       });
       expect(blockers.filter(({ stop }) => stop.queued)).toHaveLength(queued);
       let now = 0;
@@ -504,11 +510,12 @@ it.each([
           onTheWay: false,
           state: intent.rest,
         });
-        for (const [index, { worker, stop }] of blockers.entries()) {
+        for (const [index, { worker, stop, rank }] of blockers.entries()) {
           expect.soft(worker, trip).toMatchObject({ ...stop, onTheWay: false });
           const { distance, atMs } = closest[index];
           const place =
-            stop.slotId ?? `${stop.queued ? "queued " : ""}${worker.id} at (${stop.x}, ${stop.z})`;
+            stop.slotId ??
+            `${rank === undefined ? "" : `queue rank ${rank} `}${worker.id} at (${stop.x}, ${stop.z})`;
           expect
             .soft(distance, `${trip}, passing ${place} at ${atMs} ms`)
             .toBeGreaterThanOrEqual(0.7);
