@@ -49,6 +49,22 @@ describe("appendEvent", () => {
     expect(storage.findEventBySourceKey("p2", "test-source", "e-1")).toBeUndefined();
   });
 
+  it("keeps a directly appended Bash start unversioned when given only an envelope and hash", () => {
+    const event = envelope("p1", 1, {
+      sourceId: "claude-code",
+      sessionId: "session-1",
+      type: "tool_call.started",
+      payload: { toolCallId: "direct-bash", toolName: "Bash", summary: "echo fixture" },
+    });
+    storage.transaction((tx) => tx.appendEvent(event, HASH_A));
+    expect(storage.findEventBySourceKey("p1", event.sourceId, event.sourceEventId)).toStrictEqual({
+      eventId: event.eventId,
+      ingestSequence: 1,
+      contentHash: HASH_A,
+      envelope: event,
+    });
+  });
+
   it("enforces (project, source, sourceEventId) uniqueness", () => {
     storage.transaction((tx) => tx.appendEvent(envelope("p1", 1), HASH_A));
     expect(() =>
@@ -150,7 +166,10 @@ describe("insert-only events table", () => {
     try {
       expect(() =>
         raw.exec(
-          `INSERT OR REPLACE INTO events SELECT project_id, ingest_sequence, 'replaced', source_id,
+          `INSERT OR REPLACE INTO events (
+             project_id, ingest_sequence, event_id, source_id, source_event_id, source_sequence,
+             occurred_at, received_at, type, schema_version, provenance, content_hash, envelope_json
+           ) SELECT project_id, ingest_sequence, 'replaced', source_id,
              source_event_id, source_sequence, occurred_at, received_at, type, schema_version,
              provenance, content_hash, envelope_json FROM events WHERE ingest_sequence = 1`,
         ),

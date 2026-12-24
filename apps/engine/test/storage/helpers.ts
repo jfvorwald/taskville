@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import { type StoredEnvelope, storedEnvelopeSchema } from "@taskville/protocol";
 import { afterEach, beforeEach } from "vitest";
 import type { ProjectionReducer } from "../../src/storage/index.ts";
@@ -19,6 +20,15 @@ export function useTempDir(prefix = "taskville-storage-"): () => string {
 }
 
 export const AT = "2026-10-30T12:00:00.000Z";
+
+/** Removes V7 from a disposable database before exercising upgrades from an older schema. */
+export function removeMaskingVersion(db: DatabaseSync): void {
+  const columns = db.prepare("PRAGMA table_info(events)").all();
+  if (columns.some((column) => column.name === "masking_version")) {
+    db.exec("ALTER TABLE events DROP COLUMN masking_version");
+  }
+  db.exec("DELETE FROM schema_migrations WHERE version = 7");
+}
 
 /** A stored `agent.connected` envelope, validated against the protocol schema. */
 export function envelope(

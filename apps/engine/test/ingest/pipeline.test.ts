@@ -4,6 +4,7 @@ import { type ProjectState, projectStateHash, replay } from "@taskville/domain/r
 import { eventBatchResponseSchema, storedEnvelopeSchema } from "@taskville/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { type CommittedBatch, domainReducer, IngestPipeline } from "../../src/ingest/index.ts";
+import { clientContentHash } from "../../src/storage/index.ts";
 import { addProject, fakeGithubToken, fixedNow, input, useStorage } from "./helpers.ts";
 
 const db = useStorage(["demo", "other"]);
@@ -449,5 +450,141 @@ describe("masking and truncation (FR-017)", () => {
       }
       expect(bytes.includes(Buffer.from(token))).toBe(false);
     }
+  });
+});
+
+describe("Bash start masking versions", () => {
+  it.each([
+    { sourceId: "claude-code", late: false },
+    { sourceId: "claude-code", late: true },
+    { sourceId: "codex", late: false },
+    { sourceId: "codex", late: true },
+  ])("writes version 1 for $sourceId Bash starts with late=$late", ({ sourceId, late }) => {
+    const event = input("bash", {
+      sourceId,
+      late,
+      sessionId: "sess-1",
+      type: "tool_call.started",
+      payload: { toolCallId: "tool-1", toolName: "Bash", summary: `echo ${fakeGithubToken()}` },
+    });
+    const expectedPayload = {
+      toolCallId: "tool-1",
+      toolName: "Bash",
+      summary: "echo [REDACTED:github-token]",
+    };
+    const onCommit = vi.fn<(batch: CommittedBatch) => void>();
+    const response = pipeline({ onCommit }).ingest([event]);
+    const [stored] = [...db.storage().events("demo", 1)];
+    expect(storedEnvelopeSchema.parse(stored)).toStrictEqual(stored);
+    expect(stored).toMatchObject({ sourceId, late, payload: expectedPayload });
+    expect(eventBatchResponseSchema.parse(response)).toStrictEqual(response);
+    expect(response).toEqual({
+      results: [
+        { sourceEventId: "bash", status: "accepted", ingestSequence: 2, eventId: stored?.eventId },
+      ],
+      heads: { demo: 2 },
+    });
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith({ events: [stored], heads: { demo: 2 } });
+
+    const contentHash = clientContentHash({ ...event, evidenceIds: [], payload: expectedPayload });
+    expect(db.storage().findEventBySourceKey("demo", sourceId, "bash")).toStrictEqual({
+      eventId: stored?.eventId,
+      ingestSequence: 2,
+      contentHash,
+      envelope: stored,
+      maskingVersion: 1,
+    });
+    const raw = new DatabaseSync(db.path());
+    try {
+      expect(
+        raw
+          .prepare("SELECT masking_version FROM events WHERE event_id = ?")
+          .get(stored?.eventId ?? ""),
+      ).toEqual({
+        masking_version: 1,
+      });
+    } finally {
+      raw.close();
+    }
+  });
+
+  it.each([
+    {
+      label: "a Bash start from another source",
+      sourceId: "adapter:test",
+      type: "tool_call.started",
+      payload: { toolCallId: "tool-1", toolName: "Bash" },
+    },
+    {
+      label: "a non-Bash start",
+      sourceId: "claude-code",
+      type: "tool_call.started",
+      payload: { toolCallId: "tool-1", toolName: "Read" },
+    },
+    {
+      label: "a tool finish",
+      sourceId: "codex",
+      type: "tool_call.finished",
+      payload: { toolCallId: "tool-1", phase: "returned" },
+    },
+    {
+      label: "a Bash permission notice",
+      sourceId: "claude-code",
+      type: "request.opened",
+      payload: { requestId: "request-1", kind: "permission", toolName: "Bash" },
+    },
+  ])("leaves $label unversioned", ({ sourceId, type, payload }) => {
+    const response = pipeline().ingest([
+      input("other-event", { sourceId, sessionId: "sess-1", type, payload }),
+    ]);
+    expect(response.results[0]?.status).toBe("accepted");
+    const stored = db.storage().findEventBySourceKey("demo", sourceId, "other-event");
+    expect(stored).toBeDefined();
+    expect(stored).not.toHaveProperty("maskingVersion");
+    const raw = new DatabaseSync(db.path());
+    try {
+      const row = raw.prepare("SELECT * FROM events WHERE event_id = ?").get(stored?.eventId ?? "");
+      expect(row).toBeDefined();
+      expect(row?.masking_version ?? null).toBeNull();
+    } finally {
+      raw.close();
+    }
+  });
+
+  it("rolls back a versioned Bash start with the rest of the transaction", () => {
+    const event = input("bash", {
+      sourceId: "codex",
+      sessionId: "sess-1",
+      type: "tool_call.started",
+      payload: { toolCallId: "tool-1", toolName: "Bash", summary: "echo fixture" },
+    });
+    const storage = db.storage();
+    const reducer = {
+      ...domainReducer,
+      apply: (state: ProjectState, stored: Parameters<typeof domainReducer.apply>[1]) => {
+        if (stored.sourceEventId === "bash") {
+          expect.soft(storage.findEventBySourceKey("demo", "codex", "bash")).toMatchObject({
+            envelope: stored,
+            maskingVersion: 1,
+          });
+          throw new Error("Bash projection failed");
+        }
+        return domainReducer.apply(state, stored);
+      },
+    };
+    const onCommit = vi.fn();
+    const before = storage.projection("demo");
+    expect(() => pipeline({ reducer, onCommit }).ingest([input("sibling"), event])).toThrow(
+      "Bash projection failed",
+    );
+    expect(storage.findEventBySourceKey("demo", "codex", "bash")).toBeUndefined();
+    expect(storage.head("demo")).toBe(1);
+    expect([...storage.events("demo", 1)]).toEqual([]);
+    expect(storage.projection("demo")).toEqual(before);
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(pipeline().ingest([event]).results[0]).toMatchObject({
+      status: "accepted",
+      ingestSequence: 2,
+    });
   });
 });
