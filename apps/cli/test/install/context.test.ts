@@ -932,6 +932,68 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
   });
 
   if (source === "claude-code") {
+    describe.each(["accepted", "engine offline"] as const)(
+      "Claude SessionStart roles when %s",
+      (delivery) => {
+        const offline = delivery === "engine offline";
+        beforeEach(async () => {
+          const installed = await install("--yes");
+          expect(installed.code, installed.stderr).toBe(0);
+          if (offline) rmSync(join(box.tv, "engine.json"));
+        });
+
+        const commands = () =>
+          [
+            ["registered", installedCommand("SessionStart")],
+            ["legacy", commandFor(legacyShim())],
+          ] as const;
+
+        async function emitRole(agentType: string, command: string) {
+          const observed = await emit(
+            "SessionStart",
+            { ...routing, hook_event_name: "SessionStart", agent_type: agentType },
+            { command },
+          );
+          expect(observed.bodies).toHaveLength(offline ? 0 : 1);
+          expect(observed.records).toHaveLength(offline ? 1 : 0);
+          const delivered = offline ? observed.records : observed.bodies;
+          expect(JSON.parse(delivered[0] ?? "")).toMatchObject({
+            sourceEventId: expect.stringMatching(UUID),
+            ...(offline ? { spooledAt: expect.any(String) } : {}),
+          });
+          return { observed, payload: expectRouting(delivered, "SessionStart") };
+        }
+
+        it("preserves safe bounded role text in either installed mode", async () => {
+          for (const [mode, command] of commands()) {
+            for (const role of [
+              "review-tools:reviewer",
+              "Research notebook",
+              "Révision 日本語 🔎",
+              `${"Review ".repeat(28)}work`,
+            ]) {
+              const { payload } = await emitRole(role, command);
+              expect.soft(payload, `${mode}: ${role}`).toEqual({
+                ...routing,
+                hook_event_name: "SessionStart",
+                agent_type: role,
+              });
+            }
+          }
+        });
+
+        it("does not expose a credential-shaped role in either installed mode", async () => {
+          const role = ["sk", "-ant-", "synthetic-role-test-1234567890"].join("");
+          expect(redactText(role).spans.length).toBeGreaterThan(0);
+          for (const [, command] of commands()) {
+            const { observed } = await emitRole(role, command);
+            expect(observed.removedFiles).toContain(routing.session_id);
+            expectNoPrivateBytes(observed.visible, [role, "sk-ant-"]);
+          }
+        });
+      },
+    );
+
     it.each([
       { type: "idle_prompt", offline: false },
       { type: "permission_prompt", offline: false },
