@@ -495,7 +495,7 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
     cleanup = undefined;
   });
 
-  function bootProjects(wallClockTickMs = 100) {
+  function bootProjects(wallClockTickMs = 100, pauseAfterIngest?: () => Promise<void>) {
     const database = dbPath();
     const scratch = dirname(database);
     const root = join(scratch, "home-project");
@@ -532,7 +532,19 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
       mapper: mapClaudeCodeHook,
       now,
     });
-    registerClaudeCodeRoutes(app, source, { observeHook: wired.observeHook });
+    registerClaudeCodeRoutes(
+      app,
+      pauseAfterIngest === undefined
+        ? source
+        : {
+            async ingestHook(input) {
+              const response = await source.ingestHook(input);
+              await pauseAfterIngest();
+              return response;
+            },
+          },
+      { observeHook: wired.observeHook },
+    );
     let sequence = 0;
     return {
       engine,
@@ -626,6 +638,150 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
     expect(before.bridgeAliases?.[unheld.id]).toBeUndefined();
     return { requestId: unheld.id, heldId, held: before.requests[heldId], pending };
   }
+
+  describe.each([
+    { wait: "a standalone unheld Bash request", folded: false },
+    { wait: "a folded unheld Bash request", folded: true },
+  ])("completion ordering for $wait", ({ folded }) => {
+    it.each([
+      { order: "commits before the request opens", openedFirst: false, tickMs: 100 },
+      { order: "commits before the request opens at the same time", openedFirst: false, tickMs: 0 },
+      { order: "commits after the request opens", openedFirst: true, tickMs: 100 },
+      { order: "commits after the request opens at the same time", openedFirst: true, tickMs: 0 },
+    ])("uses ingest order when Bash PostToolUse $order", async ({ openedFirst, tickMs }) => {
+      const ingested = Promise.withResolvers<void>();
+      const resumeRoute = Promise.withResolvers<void>();
+      const h = bootProjects(tickMs, () => {
+        ingested.resolve();
+        return resumeRoute.promise;
+      });
+      const toolInput = { command: "echo repeated" };
+      const heldInput = { command: "echo held" };
+      const disconnect = h.connectViewer();
+      const pending = h.open(
+        heldInput,
+        "Bash",
+        folded ? {} : { prompt_id: "03dc4896-8835-47f5-a515-94a1ad4c675d" },
+      );
+      const heldId = await heldRequestId(h.engine);
+      disconnect();
+      const head = projectState(h.engine).head;
+      const openMatching = async () => {
+        const response = await within(h.open(toolInput, "Bash"));
+        expect(response.status).toBe(200);
+        expect(await response.text()).toBe("");
+        const opened = eventsOf(h.engine).at(-1);
+        if (opened?.type !== "request.opened") throw new Error("Missing Bash request opening");
+        expect(opened).toMatchObject({
+          sourceId: "taskville:bridge-unheld",
+          sessionId: SESSION,
+          agentId: AGENT,
+          payload: { toolName: "Bash", inputPreview: JSON.stringify(toolInput) },
+        });
+        expect(opened.payload.requestId).not.toBe(heldId);
+        return opened;
+      };
+
+      const alreadyOpened = openedFirst ? await openMatching() : undefined;
+      const toolUseId = "toolu_bash_ordering";
+      const completion = h.complete(h.root, {
+        tool_name: "Bash",
+        tool_input: toolInput,
+        tool_use_id: toolUseId,
+        tool_response: { stdout: "repeated\n", stderr: "", interrupted: false },
+      });
+
+      let response: Response;
+      let opened: Awaited<ReturnType<typeof openMatching>>;
+      let beforeObservation: ReturnType<typeof projectState>;
+      try {
+        // The real source has committed. Keep the route's observer waiting while the
+        // permission route records the new request, even when both clocks read T0.
+        await within(ingested.promise);
+        expect(
+          eventsOf(h.engine)
+            .slice(head)
+            .map(({ type }) => type),
+        ).toEqual(openedFirst ? ["request.opened", "tool_call.finished"] : ["tool_call.finished"]);
+        opened = alreadyOpened ?? (await openMatching());
+        beforeObservation = projectState(h.engine);
+      } finally {
+        resumeRoute.resolve();
+        response = await within(Promise.resolve(completion));
+      }
+
+      const requestId = opened.payload.requestId;
+      const alias = beforeObservation.bridgeAliases?.[requestId];
+      if (folded) {
+        expect(beforeObservation.requests[requestId]).toBeUndefined();
+        expect(beforeObservation.requests[heldId]?.mergedRequestIds).toEqual([requestId]);
+        expect(alias).toMatchObject({ projectId: PROJECT, sessionId: SESSION, agentId: AGENT });
+        expect(alias?.closedAt).toBeUndefined();
+      } else {
+        expect(beforeObservation.requests[requestId]).toMatchObject({
+          state: "open",
+          answerable: false,
+          unheldBridge: true,
+        });
+        expect(alias).toBeUndefined();
+      }
+
+      const atAck = projectState(h.engine);
+      const atAckEvents = eventsOf(h.engine);
+      const finishedSequence = head + (openedFirst ? 2 : 1);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        projectId: PROJECT,
+        results: [{ status: "accepted", ingestSequence: finishedSequence }],
+      });
+      const finished = atAckEvents[finishedSequence - 1];
+      expect(finished).toMatchObject({
+        type: "tool_call.finished",
+        ingestSequence: finishedSequence,
+        agentId: AGENT,
+        sessionId: SESSION,
+        payload: { toolCallId: toolUseId, phase: "succeeded" },
+      });
+      expect(opened.ingestSequence).toBe(head + (openedFirst ? 1 : 2));
+      if (tickMs === 0) {
+        expect(finished).toMatchObject({ occurredAt: T0, receivedAt: T0 });
+        expect(opened).toMatchObject({ occurredAt: T0, receivedAt: T0 });
+      }
+      expect.soft(atAckEvents.slice(head)).toMatchObject(
+        openedFirst
+          ? [
+              opened,
+              finished,
+              {
+                type: "request.resolved",
+                ingestSequence: head + 3,
+                sourceId: "taskville:bridge",
+                payload: { requestId, resolution: "answered_elsewhere", decision: "allow" },
+              },
+            ]
+          : [finished, opened],
+      );
+      if (folded) {
+        const expectedAlias = openedFirst
+          ? tickMs === 0
+            ? undefined
+            : { ...alias, closedAt: finished?.occurredAt }
+          : alias;
+        expect.soft(atAck.bridgeAliases?.[requestId]).toEqual(expectedAlias);
+      } else {
+        expect
+          .soft(atAck.requests[requestId]?.state)
+          .toBe(openedFirst ? "answered_elsewhere" : "open");
+      }
+      expect(atAck.requests[heldId]).toEqual(beforeObservation.requests[heldId]);
+      expect(h.bridge.lookup(requestId)).toBeUndefined();
+      expect(h.bridge.lookup(heldId)).toMatchObject({ toolName: "Bash", toolInput: heldInput });
+      expect(h.scheduler.pending).toBe(1);
+      expect(projectStateHash(replay(PROJECT, atAckEvents))).toBe(projectStateHash(atAck));
+      expect(h.bridge.decide(heldId, { behavior: "allow" })).toBe(true);
+      expect(await (await within(pending)).json()).toEqual(ALLOW_BODY);
+    });
+  });
 
   it("closes the alias before acknowledging an accepted SendMessage from a symlinked cwd", async () => {
     const h = bootProjects();
