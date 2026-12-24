@@ -31,31 +31,55 @@ let size = 0;
 
 function project(text) {
   const value = JSON.parse(text);
-  if (value === null || Array.isArray(value) || typeof value !== "object") return;
-  if (duplicateKey(text) !== undefined) return;
+  if (value === null || Array.isArray(value) || typeof value !== "object") return null;
+  if (duplicateKey(text) !== undefined) return null;
   const hook = value.hook_event_name;
   const legacy = event === "legacy";
   if (hook !== "UserPromptSubmit" && hook !== "SessionStart") {
     if (
-      legacy &&
-      telemetry.has(hook) &&
-      !["prompt", "session_title", "promptLine", "title"].some((key) => Object.hasOwn(value, key))
+      !legacy ||
+      !telemetry.has(hook) ||
+      ["prompt", "session_title", "promptLine"].some((key) => Object.hasOwn(value, key))
     ) {
-      return text.replace(/[\r\n]/g, "");
+      return null;
     }
+    if (!Object.hasOwn(value, "title")) return text.replace(/[\r\n]/g, "");
+    if (source !== "claude-code" || hook !== "Notification") return null;
+    delete value.title;
+    return JSON.stringify(value);
+  }
+  if (!legacy && hook !== event) return null;
+  if (
+    !legacy &&
+    hook === "UserPromptSubmit" &&
+    source === "claude-code" &&
+    typeof value.prompt === "string" &&
+    value.prompt.trimStart().startsWith("<task-notification>")
+  ) {
     return;
   }
-  if ((!legacy && hook !== event) || !isHookId(value.session_id, MAX_SESSION_ID)) return;
-  if (Object.hasOwn(value, "agent_id") && !isHookId(value.agent_id, MAX_AGENT_ID)) return;
+  if (!isHookId(value.session_id, MAX_SESSION_ID)) return null;
+  if (Object.hasOwn(value, "agent_id") && !isHookId(value.agent_id, MAX_AGENT_ID)) return null;
 
   const payload = { hook_event_name: hook, session_id: value.session_id };
   const cwd = value.cwd;
-  if (typeof cwd === "string" && cwd.length <= 4096) {
-    // A masked or omitted path would change where the event is routed.
-    if (redactText(cwd).spans.length > 0) return;
-    if (cwd.startsWith("/")) {
-      if (/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u.test(cwd)) return;
-      payload.cwd = cwd;
+  if (typeof cwd === "string") {
+    const absolute = cwd.startsWith("/");
+    // A masked or omitted absolute path would change where the event is routed.
+    if (
+      absolute &&
+      (cwd.length > 4096 || /[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u.test(cwd))
+    ) {
+      return null;
+    }
+    if (cwd.length <= 4096) {
+      if (
+        redactText(cwd).spans.length > 0 ||
+        cwd.split("/").some((part) => part !== "" && redactText(part).spans.length > 0)
+      ) {
+        return null;
+      }
+      if (absolute) payload.cwd = cwd;
     }
   }
   if (Object.hasOwn(value, "agent_id")) payload.agent_id = value.agent_id;
@@ -68,14 +92,7 @@ function project(text) {
   if (legacy) return JSON.stringify(payload);
 
   if (hook === "UserPromptSubmit") {
-    const prompt = value.prompt;
-    if (
-      source === "claude-code" &&
-      typeof prompt === "string" &&
-      prompt.trimStart().startsWith("<task-notification>")
-    )
-      return;
-    if (optIn === "--prompt-line") payload.promptLine = localLine(prompt);
+    if (optIn === "--prompt-line") payload.promptLine = localLine(value.prompt);
   } else {
     payload.title = localLine(value.session_title);
   }
@@ -101,7 +118,8 @@ function next(error, count) {
   try {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(input.subarray(0, size));
     const payload = runInNewContext("project(text)", { project, text }, { timeout: remaining });
-    if (payload !== undefined) process.stdout.write(payload);
+    if (payload === null) process.exitCode = 1;
+    else if (payload !== undefined) process.stdout.write(payload);
   } catch {
     // Parse errors can include input text. Only the exit status goes to the shim.
     process.exitCode = 1;

@@ -311,17 +311,25 @@ context_payload() {
   /usr/bin/env -i "$3" -- "$4" "$2" claude-code "$CAP" "${5:-}"
 }
 
+skip_context() {
+  printf '%s\n' 'Taskville: context hook skipped.' >&4
+  bail
+}
+
 mode=${1:-}
 extra=
 case $mode in
   --tool) [ "$#" -eq 1 ] || bail ;;
   --context)
-    payload=$(context_payload "$@" <&3 3<&- 4>&-) || {
-      printf '%s\n' 'Taskville: context hook skipped.' >&4
+    payload=$(context_payload "$@" <&3 3<&- 4>&-) || skip_context
+    ;;
+  '')
+    [ "$#" -eq 0 ] || bail
+    payload=$(legacy_payload <&3 3<&- 4>&-) || {
+      if [ -n "$installed_node" ]; then skip_context; fi
       bail
     }
     ;;
-  '') [ "$#" -eq 0 ] || bail; payload=$(legacy_payload <&3 3<&- 4>&-) || bail ;;
   *) bail ;;
 esac
 if [ "$mode" != --tool ]; then
