@@ -11,7 +11,11 @@ import {
   RESERVED_SOURCE_PREFIX,
 } from "@taskville/protocol";
 import type { Logger } from "pino";
-import { matchProjectRoot, resolveProjectId } from "../sources/claude-code/index.ts";
+import {
+  CLAUDE_CODE_SOURCE_ID,
+  matchProjectRoot,
+  resolveProjectId,
+} from "../sources/claude-code/index.ts";
 import type { AcceptedClaudeHook } from "../sources/claude-code/route.ts";
 import type { Storage } from "../storage/index.ts";
 import type { StreamHub } from "../stream/index.ts";
@@ -552,6 +556,22 @@ export class PermissionBridge {
       (observedRequests !== undefined && !observedRequests.has(tracked))
     )
       return;
+    let occurredAt: string | undefined;
+    if (accepted !== undefined) {
+      // All events from one hook share its occurrence time. Destructuring closes the storage
+      // iterator before the outcome is appended.
+      const [event] = this.#options.storage.events(
+        accepted.projectId,
+        accepted.firstIngestSequence - 1,
+      );
+      if (
+        event?.ingestSequence !== accepted.firstIngestSequence ||
+        event.sourceId !== CLAUDE_CODE_SOURCE_ID ||
+        event.late
+      )
+        return;
+      occurredAt = event.occurredAt;
+    }
     // The route has accepted this exact hook. A mapped completion omits the tool input, so
     // record the matched alias outcome here even when the mapper emitted a completion.
     if (
@@ -559,14 +579,14 @@ export class PermissionBridge {
       this.#hasOpenAlias(requestId, tracked)
     ) {
       // A failed append leaves this match eligible for a later accepted observation.
-      if (this.#commitTerminal(requestId, tracked, "allow", acceptedByRoute) !== undefined) {
+      if (this.#commitTerminal(requestId, tracked, "allow", occurredAt) !== undefined) {
         tracked.state = "closed";
       }
       return;
     }
     tracked.state = "closed";
     try {
-      this.#recordTerminal(requestId, tracked, "allow", acceptedByRoute);
+      this.#recordTerminal(requestId, tracked, "allow", occurredAt);
     } catch (error) {
       // The hold still falls through, but a fresh accepted observation can record the outcome.
       if (acceptedByRoute) tracked.state = "open";
@@ -699,14 +719,14 @@ export class PermissionBridge {
     requestId: string,
     tracked: Tracked,
     decision: "allow" | "deny" | undefined,
-    retryOnFailure = false,
+    occurredAt?: string,
   ): void {
     // A request the projection merged into another ("one prompt, one red state") has no record of
     // its own; resolving its ID would close the record it was merged into, which may be a
     // different request whose hook is still held.
     const projection = this.#options.storage.projection<ProjectState>(tracked.projectId);
     if (projection === undefined || !Object.hasOwn(projection.state.requests, requestId)) return;
-    this.#commitTerminal(requestId, tracked, decision, retryOnFailure);
+    this.#commitTerminal(requestId, tracked, decision, occurredAt);
   }
 
   #hasOpenAlias(requestId: string, tracked: Tracked): boolean {
@@ -727,7 +747,7 @@ export class PermissionBridge {
     requestId: string,
     tracked: Tracked,
     decision: "allow" | "deny" | undefined,
-    retryOnFailure = false,
+    occurredAt?: string,
   ) {
     return this.#commit(
       {
@@ -737,13 +757,14 @@ export class PermissionBridge {
         agentId: tracked.agentId,
         sessionId: tracked.sessionId,
         type: "request.resolved",
+        ...(occurredAt === undefined ? {} : { occurredAt }),
         payload: {
           requestId,
           resolution: "answered_elsewhere",
           ...(decision === undefined ? {} : { decision }),
         },
       },
-      retryOnFailure,
+      occurredAt !== undefined, // Only a freshly accepted Claude observation can retry.
     );
   }
 
