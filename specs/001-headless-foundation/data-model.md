@@ -233,6 +233,17 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   remains independent. If the generic signal and notice already folded before
   the bridge arrived, keep their group separate. In both cases, answering
   the bridge leaves the generic signal visible and preserves all the IDs.
+- An open wait that precedes a notice in the event log can explain it even
+  if a clock adjustment puts the notice first by time. Keep the opening
+  sequence of each bridge call and the latest sequence in a notice group.
+  When one held call has the same recorded prompt and only unheld calls
+  prevent a match, `deferredNoticeMatch` remembers that hold, the competing
+  call IDs and the receipt time. The notice stays visible on its own.
+  If exact outcomes later show that all competitors ended at or before
+  the first notice, check the entire group against the original hold again.
+  A group that overlaps a competing wait remains separate. An answer can
+  precede this check only when every notice occurred before the answer.
+  Grouping never reopens a call or grants permission.
 - Only a live engine resolution supplies `resolvedAt`. A notice delivered
   after resolution needs the same recorded prompt ID on both original
   events. Its occurrence must be at or after the bridge opening and strictly
@@ -263,9 +274,11 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   compares the original input, tool, prompt, agent, session and project on
   the accepted hook. Only a unique successful match closes that call.
   A failed tool event supplies no terminal permission decision. The Claude
-  observer requires every emitted event to be newly accepted. The original
-  opening sequence of the matched call must precede the first committed
-  event of the hook in that project. Compare the individual call's sequence
+  observer requires every emitted event to be newly accepted. Before
+  asynchronous project lookup the source reads the project heads. Only
+  calls already recorded at the resolved project's head at receipt can
+  participate in matching. Each opening must also precede the first
+  committed event of that hook. Compare the individual call's sequence
   even when it shares a displayed request. A successful
   SendMessage without a usable tool use ID can emit just a team message.
   A conflicting completion alongside an accepted team message cannot
