@@ -91,7 +91,7 @@ export function buildingParts(area: WorkAreaLayout): BuildingPart[] {
 
   const doorX = doorOffset(area.id);
   const top = h + ROOF_THICKNESS;
-  const inset = area.id === "workshop" ? 0.36 : 0.22;
+  const inset = wallInset(area.id);
   return [
     part("trim", "accent", 0, 0.055, 0, w, 0.11, d, "door-plinth"),
     part("trim", "dark", 0, 0.14, 0, w - 0.12, 0.14, d - 0.12),
@@ -118,10 +118,10 @@ export function buildingParts(area: WorkAreaLayout): BuildingPart[] {
       return part(
         "trim",
         "dark",
-        x - cx - (east ? 0.016 : 0),
+        x - cx - (east ? 0.026 : 0),
         y,
         z - cz - (east ? 0 : 0.016),
-        east ? 0.06 : 0.42,
+        east ? 0.08 : 0.42,
         0.58,
         east ? 0.42 : 0.06,
       );
@@ -280,6 +280,11 @@ const ROW_STEP = 1.19;
 const ROW_TOP_CLEARANCE = 0.39;
 const PANE_COLORS = ["#fff2d6", "#9cc8df", "#e2eff6", "#25354a", "#34425b"];
 
+/** How much narrower the wall is than the footprint, both sides together. */
+function wallInset(id: AreaId): number {
+  return id === "workshop" ? 0.36 : 0.22;
+}
+
 function wallSites(
   areaId: AreaId,
   wallWidth: number,
@@ -317,7 +322,12 @@ function areaWindows(area: WorkAreaLayout): WindowSite[] {
       area.id,
       halfZ * 2,
       area.height,
-      (along, y) => ({ x: cx + halfX - 0.055, y, z: cz + along, yaw: Math.PI / 2 }),
+      (along, y) => ({
+        x: cx + halfX - wallInset(area.id) / 2 + 0.055,
+        y,
+        z: cz + along,
+        yaw: Math.PI / 2,
+      }),
       () => false,
     ),
   ];

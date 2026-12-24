@@ -495,6 +495,121 @@ it.each(["dispatch", "workshop", "review"] as const)(
   },
 );
 
+// The same while still walking into the line, at any moment between the street and the place.
+it.each(AREA_IDS)("turns back on the way into the %s line without meeting anyone", (id) => {
+  const anchor = nodeById(layout, layout.areas.find((area) => area.id === id)?.anchorId ?? "");
+  if (!anchor) throw new Error(`Missing anchor for ${id}`);
+  const to = id === "dispatch" ? "security" : "dispatch";
+  const close: string[] = [];
+  let turned = 0;
+  for (let ahead = 1; ahead <= 7; ahead++) {
+    const crew = workers(id, stations(id) + ahead);
+    for (let wait = 0; ; wait += 300) {
+      const navigator = createNavigator({ layout });
+      const stops = park(navigator, crew);
+      navigator.sync([...crew, { id: "late", area: id, rest: "working" }]);
+      const late = person(navigator, "late");
+      const away = () => Math.hypot(late.x - anchor.x, late.z - anchor.z);
+      let now = 0;
+      const step = () => {
+        now += 50;
+        navigator.tick(now);
+      };
+      while (late.onTheWay && away() > 0.35 && now < 90_000) step();
+      for (const end = now + wait; late.onTheWay && now < end; ) step();
+      if (!late.onTheWay) break;
+      const from = at(late);
+      navigator.sync([...crew, { id: "late", area: to, rest: "working" }]);
+      turned++;
+      let nearest = Infinity;
+      const touched = new Set<string>();
+      for (const end = now + 20_000; away() > 0.6 && now < end; ) {
+        step();
+        for (const stop of stops)
+          nearest = Math.min(nearest, Math.hypot(late.x - stop.x, late.z - stop.z));
+        for (const solid of solids) if (overlap(late, solid) > EPSILON) touched.add(solid.name);
+      }
+      expect(away(), `gets back to the street from ${from}`).toBeLessThanOrEqual(0.6);
+      if (nearest < WALKING_PAST || touched.size > 0)
+        close.push(`${ahead} ahead, from ${from}: ${nearest.toFixed(2)} m ${[...touched]}`);
+    }
+  }
+  expect(turned).toBeGreaterThan(20);
+  expect(close).toEqual([]);
+});
+
+// A place frees up ahead while someone is still walking in: they carry on to their new place.
+it.each(AREA_IDS)("moves up on the way into the %s line without meeting anyone", (id) => {
+  const anchor = nodeById(layout, layout.areas.find((area) => area.id === id)?.anchorId ?? "");
+  if (!anchor) throw new Error(`Missing anchor for ${id}`);
+  const elsewhere = id === "dispatch" ? "security" : "dispatch";
+  const close: string[] = [];
+  for (const leaver of [0, stations(id)]) {
+    for (let ahead = 3; ahead <= 7; ahead++) {
+      const crew = workers(id, stations(id) + ahead);
+      for (let wait = 0; ; wait += 300) {
+        const navigator = createNavigator({ layout });
+        const stops = park(navigator, crew);
+        const incoming: NavIntent = { id: "late", area: id, rest: "working" };
+        navigator.sync([...crew, incoming]);
+        const late = person(navigator, "late");
+        let now = 0;
+        const step = () => {
+          now += 50;
+          navigator.tick(now);
+        };
+        while (late.onTheWay && Math.hypot(late.x - anchor.x, late.z - anchor.z) > 0.35) step();
+        for (const end = now + wait; late.onTheWay && now < end; ) step();
+        if (!late.onTheWay) break;
+        const from = at(late);
+        navigator.sync([
+          ...crew.map((intent, i) => (i === leaver ? { ...intent, area: elsewhere } : intent)),
+          incoming,
+        ]);
+        let nearest = Infinity;
+        for (const end = now + 30_000; late.onTheWay && now < end; ) {
+          step();
+          for (const { agent } of stops)
+            if (!agent.onTheWay)
+              nearest = Math.min(nearest, Math.hypot(late.x - agent.x, late.z - agent.z));
+        }
+        expect(late, `from ${from}`).toMatchObject({ onTheWay: false, queued: true });
+        if (nearest < WALKING_PAST)
+          close.push(`${leaver}, ${ahead} ahead, from ${from}: ${nearest.toFixed(2)} m`);
+      }
+    }
+  }
+  expect(close).toEqual([]);
+});
+
+it("walks between any two workstations without touching a building, lamp or tree", () => {
+  const touched = new Map<string, string>();
+  for (const from of layout.slots) {
+    for (const to of layout.slots) {
+      if (from.areaId === to.areaId) continue;
+      const navigator = createNavigator({ layout });
+      // The walker is last in its area and first free in the other, so both ends are as named.
+      const own = workers(from.areaId, from.index + 1);
+      const theirs = workers(to.areaId, to.index);
+      navigator.sync([...own, ...theirs], { place: true });
+      navigator.tick(0);
+      const walker = own[from.index];
+      const body = person(navigator, walker.id);
+      expect(body.slotId).toBe(from.id);
+      navigator.sync([...own.slice(0, -1), ...theirs, { ...walker, area: to.areaId }]);
+      expect(body.slotId).toBe(to.id);
+      for (let now = 50; body.onTheWay && now <= 90_000; now += 50) {
+        navigator.tick(now);
+        for (const solid of solids)
+          if (!touched.has(solid.name) && overlap(body, solid) > EPSILON)
+            touched.set(solid.name, `${from.id} to ${to.id} at ${at(body)}`);
+      }
+      expect(body.onTheWay, `${from.id} reaches ${to.id}`).toBe(false);
+    }
+  }
+  expect([...touched].map(([name, where]) => `${name}: ${where}`)).toEqual([]);
+});
+
 it.each(["dispatch", "workshop", "review"] as const)(
   "moves the %s line up one place when its head leaves",
   (id) => {

@@ -2,7 +2,7 @@
 
 Lead-owned cross-session summary. Teammates write their own reports in [tasks/](tasks/).
 
-**Updated 2026-12-24 UTC.** The owner passed [G9](https://github.com/jfvorwald/taskville/issues/566) and chose **A, the living miniature**, with Courier for main sessions and Pip for helpers. The gate remains open by request. The [M11 ledger](../tickets.md) tracks the [design](superpowers/specs/2026-12-23-living-miniature-design.md) and [implementation plan](superpowers/plans/2026-12-23-living-miniature.md). Main at 2d55357e includes the synthetic recording (#569), design (#592), shared viewer policy (#593) and the delayed notice fix (#594). The running interface has not changed yet.
+**Updated 2026-12-24 UTC.** The owner passed [G9](https://github.com/jfvorwald/taskville/issues/566) and chose **A, the living miniature**, with Courier for main sessions and Pip for helpers. The gate remains open by request. The [M11 ledger](../tickets.md) tracks the [design](superpowers/specs/2026-12-23-living-miniature-design.md) and [implementation plan](superpowers/plans/2026-12-23-living-miniature.md). Main at b5cc2912 includes the synthetic recording (#569), design (#592), shared viewer policy (#593), the delayed notice fix (#594) and the observed work rule (#607).
 
 ## M11 decisions and evidence
 
@@ -14,7 +14,8 @@ Lead-owned cross-session summary. Teammates write their own reports in [tasks/](
 - [#593](https://github.com/jfvorwald/taskville/pull/593) merged the [shared viewer policy](tasks/M11.04.md) and the exact D1 paragraph. All 116 focused cases passed on the Mac. The linked Ubuntu environment under WSL2 passed 6,191 workspace tests, 1,170 browser tests, 15 app scenarios and review panel 9. The last commit added only the report. The policy has no consumer yet.
 - [#594](https://github.com/jfvorwald/taskville/pull/594) merged the [delayed notice fix](tasks/M11.05.md) at 2d55357e. The engine's answer now clears a matching Claude notice at once. On Ubuntu under WSL2, 6,509 workspace tests, 19 app scenarios and 1,170 browser tests passed. The last review panel did not pass. The owner accepted its rare timing cases in [#600](https://github.com/jfvorwald/taskville/issues/600), and #602 owns them.
 - In #600 the owner also chose a simpler design for #577. Taskville leaves out a prompt or title line that may pass a credential and keeps main's masker, engine and database schema. #601 owns the masking gaps already on main.
-- #574 is in progress from 2d55357e. #577 and #581 are finishing. #576 waits for #577. #567 governs the hosted half and #568 governs publishing. Write the retrospective at the end of each milestone.
+- [#607](https://github.com/jfvorwald/taskville/pull/607) merged the [observed work rule](tasks/M11.06.md) at b5cc2912. The CLI, the header and the city now count only work Taskville has seen, and a closed agent leaves the city. On Ubuntu under WSL2, 6,562 workspace tests, 15 app scenarios and 1,178 browser tests passed. The last review's open points belong to #575 and #584.
+- #577 and #581 are finishing. #576 waits for #577. #575 can start. #567 governs the hosted half and #568 governs publishing. Write the retrospective at the end of each milestone.
 
 ## Earlier work
 

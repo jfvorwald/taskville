@@ -389,10 +389,38 @@ describe("window sites (instanced across all buildings)", () => {
       const f = area.footprint;
       expect(w.y).toBeGreaterThan(0);
       expect(w.y).toBeLessThan(area.height);
-      const onX = Math.abs(Math.abs(w.x - f.cx) - f.halfX) < 0.1;
+      const onX = Math.abs(Math.abs(w.x - f.cx) - f.halfX) < 0.13;
       const onZ = Math.abs(Math.abs(w.z - f.cz) - f.halfZ) < 0.1;
       expect(onX || onZ, `${w.areaId} window on a face`).toBe(true);
       expect([0, Math.PI / 2, Math.PI, -Math.PI / 2]).toContain(w.yaw);
+    }
+  });
+
+  it("mounts every window plate on its wall with the pane in front", () => {
+    const paneDepth = 0.055;
+    for (const area of CITY_LAYOUT.areas) {
+      const parts = buildingParts(area);
+      const wall = parts.find((p) => p.role === "body" && p.tone === "wall");
+      for (const w of windowSites(CITY_LAYOUT).filter((s) => s.areaId === area.id)) {
+        if (!wall) throw new Error(`No wall on ${area.id}`);
+        const axis = w.yaw === 0 ? "z" : "x";
+        const other = w.yaw === 0 ? "x" : "z";
+        const face = wall.position[axis] + wall.size[axis] / 2;
+        const plate = parts.find(
+          (p) =>
+            p.tone === "dark" &&
+            p.size.y === 0.58 &&
+            Math.abs(p.position.y - w.y) < 1e-9 &&
+            Math.abs(p.position[other] - w[other]) < 1e-9 &&
+            Math.abs(p.position[axis] - w[axis]) < 0.1,
+        );
+        if (!plate) throw new Error(`No plate behind a ${area.id} window`);
+        const where = `${area.id} ${axis} window`;
+        const front = plate.position[axis] + plate.size[axis] / 2;
+        expect(plate.position[axis] - plate.size[axis] / 2, where).toBeLessThan(face);
+        expect(front, where).toBeGreaterThan(face);
+        expect(w[axis] + paneDepth / 2, where).toBeGreaterThan(front);
+      }
     }
   });
 

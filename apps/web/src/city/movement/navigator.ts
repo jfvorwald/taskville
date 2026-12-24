@@ -262,6 +262,44 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     return !crossesBuilding && clearsSlots(behind) ? behind : regular;
   }
 
+  /** Between the anchor and a place on the row, on the same side as `spot`. */
+  function walkingIn(w: Walker, spot: Waypoint): boolean {
+    const { x } = pos(spot.node);
+    return (
+      w.last.node === spot.node &&
+      Boolean(w.last.free || w.path[0]?.free) &&
+      Math.sign(w.lx - x) === Math.sign(spot.x - x)
+    );
+  }
+
+  /** The walk back to the anchor for a walker in line for `spot`, or still on its way in. */
+  function wayOutOf(w: Walker, spot: Waypoint): Waypoint[] {
+    // From where it stands on the row, which is between two places while the line moves up.
+    if (w.last.free && Math.abs(w.lz - spot.z) < 1e-9)
+      return queueApproach({ ...spot, x: w.lx }, false, true)
+        .slice(0, -1)
+        .reverse();
+    const anchor = pos(spot.node);
+    const side = Math.sign(spot.x - anchor.x);
+    const turn = queueApproach(spot, false).at(-2);
+    if (!walkingIn(w, spot) || !turn || (w.lx - anchor.x) * side <= Math.abs(lane)) return [];
+    // Back along the aisle it came in by, which may be behind the row. The lane is on the other
+    // side now. That is clear of the row, but where workstations line the aisle the centerline
+    // moves over, so the body crosses the same ground both ways.
+    const across = side * Math.abs(lane);
+    const beside = layout.slots.some(
+      (slot) =>
+        (slot.x - anchor.x) * (slot.x - w.lx) < 0 &&
+        Math.abs(slot.z - turn.z - across) < spacing - 1e-8,
+    );
+    const back = { ...turn, x: w.lx };
+    if (!beside) return [back, { ...turn, x: anchor.x }];
+    const z = turn.z - 2 * across;
+    // Three lanes long: shorter, and the centerline is over before the body has changed lanes.
+    const drift = Math.min(3 * Math.abs(across), Math.abs(w.lx - anchor.x));
+    return [back, { ...turn, x: w.lx - side * drift, z }, { ...turn, x: anchor.x, z }];
+  }
+
   function releaseSlot(w: Walker) {
     const id = w.view.slotId;
     if (id === null) return;
@@ -294,9 +332,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       if (i < 0) continue;
       const arms = areaOf.get(area)?.queue.length ?? 0;
       const spot = queueSpot(area, i);
-      // From where it stands on the row, which is between two places while the line moves up.
-      if (i >= arms && w.last.free && Math.abs(w.lz - spot.z) < 1e-9)
-        w.wayOut = queueApproach({ ...spot, x: w.lx }, false, true).slice(0, -1).reverse();
+      if (i >= arms) w.wayOut = wayOutOf(w, spot);
       line.splice(i, 1);
       refreshQueue(area);
     }
@@ -382,15 +418,22 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     }
   }
 
-  /** Moving up in its own line: straight along the row, or nowhere. Null when that is not so. */
+  /**
+   * Moving up in its own line: straight along the row, or nowhere. Still on the walk in, it
+   * carries on along the aisle to the new place. Null when it is not in that line yet.
+   */
   function moveUp(w: Walker): Waypoint[] | null {
-    if (w.goal.kind !== "queue" || !w.last.free) return null;
-    const line = queues.get(w.goal.area) ?? [];
-    const spot = queueSpot(w.goal.area, Math.max(0, line.indexOf(w.view.id)));
-    if (spot.node !== w.last.node || Math.abs(w.lz - spot.z) > 1e-9) return null;
-    const { x } = pos(spot.node);
-    if (Math.sign(w.lx - x) !== Math.sign(spot.x - x)) return null;
-    return Math.abs(w.lx - spot.x) < 1e-9 ? [] : [spot];
+    if (w.goal.kind !== "queue") return null;
+    const { area } = w.goal;
+    const index = Math.max(0, (queues.get(area) ?? []).indexOf(w.view.id));
+    const spot = queueSpot(area, index);
+    if (!walkingIn(w, spot)) return null;
+    if (w.last.free && Math.abs(w.lz - spot.z) < 1e-9)
+      return Math.abs(w.lx - spot.x) < 1e-9 ? [] : [spot];
+    const turn = queueApproach(spot, false).at(-2);
+    if (!turn) return null;
+    const first = index < (areaOf.get(area)?.queue.length ?? 0);
+    return [first ? { ...turn, x: spot.x } : turn, spot];
   }
 
   function plan(w: Walker) {

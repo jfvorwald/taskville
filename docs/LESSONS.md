@@ -20,6 +20,12 @@ Entry format:
 
 ## Entries
 
+### L-253. Start times cannot tell an old run from a new one
+- **Date** 2026-12-24 · **Milestone** M11 · **Ticket** #574 · **Recorded by** lead
+- **What happened** A rule that ignored a turn result or tool call from before its session's start was wrong in both directions. Hooks can arrive out of order, and a turn result does not say which session it belongs to.
+- **Lesson** Record which run an event belongs to when it arrives. Do not work it out later from timestamps.
+- **Action** The rule was removed in #607. #575 adds the session to each turn result.
+
 ### L-252. Repeated edge cases call for a simpler rule, not another patch
 - **Date** 2026-12-24 · **Milestone** M11 · **Tickets** #573, #577 · **Recorded by** lead
 - **What happened** Two tickets went through many fix and review rounds, and each round found another case of the same problem. The notice reducer grew by about 900 lines. The shared masker grew from 969 to 1,711 lines and still let password fragments through.

@@ -541,7 +541,7 @@ export function buildCityLayout(): CityLayout {
     { x: -7.4, z: 13.5 },
     { x: 3.25, z: 13.5 },
     { x: 13.5, z: 12.8 },
-    { x: 13.5, z: -3.4 },
+    { x: 13.5, z: -2.9 },
     { x: 6.6, z: -13.5 },
     { x: -3.25, z: -3.25 },
     { x: 3.25, z: 3.25 },
@@ -552,7 +552,7 @@ export function buildCityLayout(): CityLayout {
     { x: -7, z: 12.45, scale: 0.9 },
     { x: -3.25, z: 12.8, scale: 0.95 },
     { x: 13.5, z: 3.4, scale: 0.88 },
-    { x: 13.5, z: -2.2, scale: 0.95 },
+    { x: 13.5, z: -1.7, scale: 0.95 },
   ];
 
   const half = HALF_GROUND;
