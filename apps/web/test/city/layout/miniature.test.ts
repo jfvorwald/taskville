@@ -260,3 +260,82 @@ it("walks from Review to Dispatch without passing through occupied Workshop stop
       .map(({ person, closest }) => `${person.slotId}: ${closest.toFixed(3)} m`),
   ).toEqual([]);
 });
+
+it("splits street edges at every junction or bypass node along them", () => {
+  const streetNodes = layout.graph.nodes.filter(
+    ({ kind }) => kind === "street" || kind === "junction",
+  );
+  const streets = new Map(streetNodes.map((node) => [node.id, node]));
+  const unsplit: string[] = [];
+  for (const edge of layout.graph.edges) {
+    const from = streets.get(edge.from);
+    const to = streets.get(edge.to);
+    if (!from || !to) continue;
+    const dx = to.x - from.x;
+    const dz = to.z - from.z;
+    const length = Math.hypot(dx, dz);
+    if (length === 0) continue;
+    for (const node of streetNodes) {
+      const x = node.x - from.x;
+      const z = node.z - from.z;
+      const along = (x * dx + z * dz) / length;
+      const sideways = Math.abs(x * dz - z * dx) / length;
+      if (along > 1e-6 && along < length - 1e-6 && sideways < 1e-6) {
+        unsplit.push(`${node.id} inside ${from.id} → ${to.id}`);
+      }
+    }
+  }
+  expect(unsplit).toEqual([]);
+});
+
+it("walks from Dispatch to a free Review slot without backtracking or crossing its coworker", () => {
+  const worker: NavIntent = { id: "worker", area: "review", rest: "working" };
+  const traveler: NavIntent = { id: "traveler", area: "dispatch", rest: "working" };
+  const navigator = createNavigator({ layout, lane: 0.3 });
+  navigator.sync([worker, traveler], { place: true });
+  navigator.tick(0);
+  const coworker = navigator.get(worker.id);
+  const walker = navigator.get(traveler.id);
+  if (!coworker || !walker) throw new Error("Missing eastbound placement");
+  expect(coworker.slotId).toBe("review:0");
+  expect(walker.slotId).toBe("dispatch:0");
+  const start = layout.slots.find(({ id }) => id === walker.slotId);
+  navigator.sync([worker, { ...traveler, area: "review" }]);
+  expect(walker.slotId).toBe("review:1");
+  expect(walker.onTheWay).toBe(true);
+  const end = layout.slots.find(({ id }) => id === walker.slotId);
+  if (!start || !end) throw new Error("Missing eastbound endpoints");
+
+  const route = findPath(layout, start.nodeId, end.nodeId);
+  if (!route) throw new Error("Missing Dispatch to Review route");
+  const streetNodes = route.nodeIds.map((id) => {
+    const node = nodeById(layout, id);
+    return node?.kind === "street" || node?.kind === "junction" ? node : undefined;
+  });
+  const backtracking: string[] = [];
+  for (let i = 1; i + 1 < streetNodes.length; i++) {
+    const [a, b, c] = streetNodes.slice(i - 1, i + 2);
+    if (!a || !b || !c) continue;
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const nextX = c.x - b.x;
+    const nextZ = c.z - b.z;
+    if (Math.abs(dx * nextZ - dz * nextX) < 1e-6 && dx * nextX + dz * nextZ < 0) {
+      backtracking.push(`${a.id} → ${b.id} → ${c.id}`);
+    }
+  }
+  expect.soft(backtracking, "eastbound route has no immediate street backtracking").toEqual([]);
+
+  let closest = { distance: Infinity, atMs: 0 };
+  for (let now = 20; walker.onTheWay && now <= 60_000; now += 20) {
+    navigator.tick(now);
+    const distance = Math.hypot(walker.x - coworker.x, walker.z - coworker.z);
+    if (distance < closest.distance) closest = { distance, atMs: now };
+  }
+  expect(walker).toMatchObject({ state: "working", x: end.x, z: end.z });
+  expect(coworker).toMatchObject({ state: "working", slotId: "review:0" });
+  expect(
+    closest.distance,
+    `closest to ${coworker.slotId} at ${closest.atMs} ms`,
+  ).toBeGreaterThanOrEqual(0.7);
+});

@@ -34,7 +34,7 @@ import { createCrewTracker } from "../crew/subagents/tracker.ts";
 import { CameraDriver } from "../interaction/CameraDriver.tsx";
 import { createCameraRig } from "../interaction/cameraRig.ts";
 import { createBuildingFader } from "../interaction/fade.ts";
-import { createLightingController } from "../lighting/controller.ts";
+import { createLightingController, type LightingController } from "../lighting/controller.ts";
 import { DayNightLighting } from "../lighting/DayNightLighting.tsx";
 import { DAY_EMISSIVE } from "../lighting/emissive.ts";
 import { DEFAULT_ACTIVITY_AREAS } from "../movement/areas.ts";
@@ -327,7 +327,11 @@ function renderedBrightness(
   return rgb / (target.width * target.height * 3);
 }
 
-function checkDaylightDoorSpill(state: RootState, layout: CityLayout) {
+function checkDaylightDoorSpill(
+  state: RootState,
+  layout: CityLayout,
+  lighting: LightingController,
+) {
   const workshop = layout.areas.find(({ id }) => id === "workshop");
   const door = workshop && buildingParts(workshop).find(({ role }) => role === "door");
   if (!door) throw new Error("Missing Workshop door face");
@@ -338,21 +342,30 @@ function checkDaylightDoorSpill(state: RootState, layout: CityLayout) {
   );
   const center = facadeProbe(door.position, door.size.x / 40);
   const target = new WebGLRenderTarget(4, 4);
+  const setting = lighting.getSetting();
   try {
+    const day = renderedBrightness(state, panel, target);
+    const dayCenter = renderedBrightness(state, center, target);
     flushSync(() => setSharedEmissiveLevel(0));
     const dark = renderedBrightness(state, panel, target);
     const darkCenter = renderedBrightness(state, center, target);
-    flushSync(() => setSharedEmissiveLevel(DAY_EMISSIVE));
-    const day = renderedBrightness(state, panel, target);
-    const centerGain = renderedBrightness(state, center, target) - darkCenter;
     expect
       .soft(
         day,
-        `Workshop door face at daylight emissive ${DAY_EMISSIVE}: ${dark.toFixed(1)} → ${day.toFixed(1)} (door center +${centerGain.toFixed(1)})`,
+        `Workshop door face under the day rig: ${dark.toFixed(1)} → ${day.toFixed(1)} (door center +${(dayCenter - darkCenter).toFixed(1)})`,
       )
       .toBeGreaterThan(dark);
-  } finally {
+
+    // Calibrate after observing the rig, so an unpublished day level cannot pass at full glow.
     flushSync(() => setSharedEmissiveLevel(DAY_EMISSIVE));
+    const calibrated = renderedBrightness(state, panel, target);
+    expect
+      .soft(day, "day rig matches the daylight level, including on first paint")
+      .toBeCloseTo(calibrated, 0);
+  } finally {
+    // Return control of the shared level to the real lighting publisher.
+    flushSync(() => lighting.setSetting("always-night"));
+    flushSync(() => lighting.setSetting(setting));
     target.dispose();
   }
 }
@@ -441,7 +454,7 @@ it.each(["day", "night"] as const)(
           )
           .toEqual(["DirectionalLight", "HemisphereLight"]);
         if (mode === "day") {
-          checkDaylightDoorSpill(state, layout);
+          checkDaylightDoorSpill(state, layout, lighting);
           checkPlazaFooting(state, layout);
         }
 
@@ -669,6 +682,10 @@ it.each([540, 640, 768])(
         if (!canvas) throw new Error("Missing compact city canvas");
         await afterSignPaint();
         const signs = paintedSigns(layout, canvas);
+        expect(
+          signs.map(({ name }) => name),
+          `painted landmark names at ${width} × ${HEIGHT}`,
+        ).toEqual(layout.areas.map(({ name }) => name));
         for (const { name, box, fontSize } of signs) {
           expect(fontSize, name).toBeGreaterThanOrEqual(14);
           expect(box.left, name).toBeGreaterThanOrEqual(0);
