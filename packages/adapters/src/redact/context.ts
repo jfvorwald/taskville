@@ -34,6 +34,8 @@ const CREDENTIAL_USE: readonly RegExp[] = [
   /(?:^|[^A-Za-z0-9])(?:-[uU]|--(?:proxy-)?user)/u,
   /(?:^|[^A-Za-z0-9])-a[\s=]{0,8}[^\s:/]{1,128}:\S/u,
   /(?:^|[^A-Za-z0-9])--?(?:pass(?:in|out)?|pwd?|storepass|keypass|auth|cookie|from-literal|[a-z]{0,32}-?stdin)(?![A-Za-z])/u,
+  // Any longer flag that starts with the word, such as `--passphrase-fd`.
+  /(?:^|[^A-Za-z0-9])--?pass(?:word|wd|phrase|code)/iu,
   // Short password labels that are not sensitive names on their own.
   /(?<![A-Za-z$])(?:(?:pw|pwd|pass)=|(?:pw|pwd):)/iu,
   // Programs, commands and files that take a password with no flag that names one.

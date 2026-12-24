@@ -618,6 +618,28 @@ describe.each<{ source: Source; script: string }>([
     },
   );
 
+  it("delivers installed tool telemetry on a host without the fixed system tools", async () => {
+    const root = runtimeRoot();
+    try {
+      const elsewhere = join(root.dir, "shim.sh");
+      const moved = readFileSync(script, "utf8").replace(
+        /\/(?:usr\/)?bin\/(?=cat|find)/g,
+        "/missing/",
+      );
+      writeFileSync(elsewhere, moved, { flag: "wx", mode: 0o700 });
+      const { run, spool } = await observe(
+        elsewhere,
+        JSON.stringify(hookPayload(577)),
+        "engine offline",
+        "--tool",
+      );
+      expect(run.code).toBe(0);
+      expect(spool).toHaveLength(1);
+    } finally {
+      root.remove();
+    }
+  });
+
   it.each(deliveries)("still delivers ordinary tool telemetry when %s", async (delivery) => {
     const tool = hookPayload(577);
     const { run, received, spool } = await observe(
