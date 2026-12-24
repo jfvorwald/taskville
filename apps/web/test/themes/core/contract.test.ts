@@ -106,6 +106,26 @@ describe("theme contract", () => {
     ).toEqual([]);
   });
 
+  it.each(THEMES)("leaves every roof light in view under the $id accents", ({ accents }) => {
+    for (const area of CITY_LAYOUT.areas) {
+      const { cx, cz } = area.footprint;
+      for (const { shape, position, size } of buildingParts(area)) {
+        if (shape !== "roof-light") continue;
+        const light = new Box3().setFromCenterAndSize(
+          new Vector3(position.x - cx, position.y, position.z - cz),
+          new Vector3(size.x, size.y, size.z),
+        );
+        for (const accent of accents.filter(({ areas }) => areas.includes(area.id))) {
+          const box = new Box3().setFromCenterAndSize(
+            new Vector3(accent.x, accent.y, accent.z),
+            new Vector3(accent.sx, accent.sy, accent.sz),
+          );
+          expect(box.containsBox(light), `${accent.id} hides a light on ${area.name}`).toBe(false);
+        }
+      }
+    }
+  });
+
   it("exposes the Workshop chimney light on both visible faces in Cyberpunk", () => {
     const workshop = CITY_LAYOUT.areas.find(({ id }) => id === "workshop");
     if (!workshop) throw new Error("Missing Workshop");

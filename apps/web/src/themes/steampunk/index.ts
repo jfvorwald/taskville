@@ -57,7 +57,7 @@ const night: Partial<ThemeTokens> = {
   "--tv-city-window-glow": "#ffe0a0",
 };
 
-/** The tallest building carries the clock tower: a crown, a face and a belfry cap. */
+/** The tallest building carries the clock tower: a crown and cap around its roof light, and a face. */
 function clockTower(): ThemeAccent[] {
   const tallest = [...CITY_LAYOUT.areas].sort((a, b) => b.height - a.height)[0];
   if (tallest === undefined) return [];
@@ -72,10 +72,10 @@ function clockTower(): ThemeAccent[] {
       tone: "dark",
       glow: false,
       x: 0,
-      y: top + 0.35,
+      y: top + 0.1,
       z: 0,
       sx: halfX * 2 - 0.5,
-      sy: 0.7,
+      sy: 0.2,
       sz: halfZ * 2 - 0.5,
     },
     {
@@ -120,11 +120,11 @@ function clockTower(): ThemeAccent[] {
       tone: "neon",
       glow: false,
       x: 0,
-      y: top + 0.8,
+      y: top + 0.69,
       z: 0,
-      sx: halfX * 2 - 1.4,
+      sx: 1.5,
       sy: 0.2,
-      sz: halfZ * 2 - 1.4,
+      sz: 1.5,
     },
   ];
 }
