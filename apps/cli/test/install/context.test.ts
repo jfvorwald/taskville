@@ -636,6 +636,29 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
     expect(preview.stdout).toMatch(/prompt[- ]line/i);
     expect(preview.stdout).toMatch(/\blocal\b/i);
     expect(preview.stdout).toMatch(/retain|retention|remain|kept|as long/i);
+    const instructions = preview.stdout.split("\n").filter((line) => !/^[+-]/.test(line));
+    const disabling = instructions.find(
+      (line) =>
+        /\b(?:reinstall|disable|stop|turn off)\b/i.test(line) &&
+        /--prompt-line|prompt[- ](?:lines?|capture)/i.test(line),
+    );
+    expect
+      .soft(disabling, "turning off prompt capture applies to the updated scope")
+      .toMatch(
+        /\b(?:same|this|current|selected|chosen|that|affected|own) scope\b|\bscope (?:being )?(?:reinstalled|updated|changed)\b/i,
+      );
+    expect
+      .soft(
+        instructions.some(
+          (line) =>
+            /\b(?:other|another)\b/i.test(line) &&
+            /\b(?:scopes?|registrations?|hooks?|installs?|installations?)\b/i.test(line) &&
+            /\b(?:can|may|still|continue|keep)\b/i.test(line) &&
+            /\b(?:captur\w*|record\w*|collect\w*)\b/i.test(line),
+        ),
+        "the preview should warn that other installations can continue capturing prompts",
+      )
+      .toBe(true);
     expect(existsSync(settings)).toBe(false);
     expect(existsSync(hookDir)).toBe(false);
 
@@ -965,12 +988,15 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
         }
 
         it("preserves safe bounded role text in either installed mode", async () => {
+          const unicodeBoundary = `${"Review ".repeat(28)}復習🔎📝`;
+          expect([...unicodeBoundary]).toHaveLength(200);
           for (const [mode, command] of commands()) {
             for (const role of [
               "review-tools:reviewer",
               "Research notebook",
               "Révision 日本語 🔎",
               `${"Review ".repeat(28)}work`,
+              unicodeBoundary,
             ]) {
               const { payload } = await emitRole(role, command);
               expect.soft(payload, `${mode}: ${role}`).toEqual({
@@ -984,11 +1010,15 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
 
         it("does not expose a credential-shaped role in either installed mode", async () => {
           const role = ["sk", "-ant-", "synthetic-role-test-1234567890"].join("");
+          const component = ["AKIA", "1234567890ABCDEF"].join("");
           expect(redactText(role).spans.length).toBeGreaterThan(0);
+          expect(redactText(component).spans.length).toBeGreaterThan(0);
           for (const [, command] of commands()) {
-            const { observed } = await emitRole(role, command);
-            expect(observed.removedFiles).toContain(routing.session_id);
-            expectNoPrivateBytes(observed.visible, [role, "sk-ant-"]);
+            for (const input of [role, `review-tools:${component}`]) {
+              const { observed } = await emitRole(input, command);
+              expect(observed.removedFiles).toContain(routing.session_id);
+              expectNoPrivateBytes(observed.visible, [role, "sk-ant-", component]);
+            }
           }
         });
       },
