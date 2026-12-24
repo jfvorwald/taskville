@@ -265,6 +265,38 @@ describe("parked clearance", () => {
   });
 });
 
+describe("waiting lines", () => {
+  // Distance alone lets a line stand at another building's door, where a viewer reads it as that
+  // building's line.
+  it.each(AREA_IDS)("keeps the first six people waiting for %s in front of it", (area) => {
+    const own = layout.areas.find(({ id }) => id === area)?.footprint;
+    if (!own) throw new Error(`Missing ${area}`);
+    const gap = (stop: Stop, { cx, cz, halfX, halfZ }: typeof own) =>
+      Math.hypot(
+        Math.max(0, Math.abs(stop.x - cx) - halfX),
+        Math.max(0, Math.abs(stop.z - cz) - halfZ),
+      );
+    const line = park(createNavigator({ layout }), workers(area, stations(area) + 6)).slice(
+      stations(area),
+    );
+    expect(line).toHaveLength(6);
+    const offenders = line.flatMap((stop) => {
+      const nearest = layout.areas.reduce((a, b) =>
+        gap(stop, b.footprint) < gap(stop, a.footprint) ? b : a,
+      );
+      // The camera looks from the south and east, so those are the visible sides.
+      const inFront = stop.x > own.cx + own.halfX || stop.z > own.cz + own.halfZ;
+      return [
+        ...(nearest.id === area
+          ? []
+          : [`${stop.name} ${at(stop)} stands nearer to ${nearest.name}`]),
+        ...(inFront ? [] : [`${stop.name} ${at(stop)} stands behind its building`]),
+      ];
+    });
+    expect(offenders, offenders.join("\n")).toEqual([]);
+  });
+});
+
 describe("arrival clearance", () => {
   it("reads the agent and every lamp and tree from the drawn components", () => {
     expect(body.halfWidth).toBeGreaterThan(body.halfDepth);
