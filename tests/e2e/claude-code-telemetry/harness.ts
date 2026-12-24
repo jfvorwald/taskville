@@ -3,16 +3,18 @@
 // reads over HTTP with the CLI token.
 
 import { type ChildProcess, execFile, spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { Database } from "../../../apps/engine/src/storage/sqlite.ts";
+import { bundleContextFilter } from "../../../scripts/release/src/release.ts";
 
 export const REPO = resolve(import.meta.dirname, "../../..");
 export const CLI_MAIN = join(REPO, "apps/cli/src/main.ts");
 export const SHIM = join(REPO, "apps/cli/hooks/claude-code-shim.sh");
 const run = promisify(execFile);
+let contextFilterBundle: Promise<string> | undefined;
 
 export function freePort(): Promise<number> {
   return new Promise((done, fail) => {
@@ -149,10 +151,29 @@ export async function snapshot(
   return (await res.json()) as Snapshot;
 }
 
-/** Pipes one hook payload through the real shim, as Claude Code does. Resolves when it exits. */
-export function runShim(input: string, home: string, url: string): Promise<number | null> {
+async function prepareContextFilter(home: string): Promise<string> {
+  const dir = join(home, "hooks");
+  const filter = join(dir, "context-filter.mjs");
+  if (!existsSync(filter)) {
+    contextFilterBundle ??= bundleContextFilter(REPO);
+    const bundle = await contextFilterBundle;
+    if (!existsSync(filter)) {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      writeFileSync(filter, bundle, { flag: "wx", mode: 0o700 });
+    }
+  }
+  return filter;
+}
+
+/** Pipes one hook through the real shim in the mode its installed command would use. */
+export async function runShim(input: string, home: string, url: string): Promise<number | null> {
+  const { hook_event_name: event } = JSON.parse(input) as { hook_event_name?: unknown };
+  const args =
+    event === "SessionStart" || event === "UserPromptSubmit"
+      ? ["--context", event, process.execPath, await prepareContextFilter(home)]
+      : ["--tool"];
   return new Promise((done, fail) => {
-    const child = spawn("/bin/sh", [SHIM], {
+    const child = spawn("/bin/sh", [SHIM, ...args], {
       stdio: ["pipe", "ignore", "ignore"],
       env: {
         PATH: process.env.PATH ?? "/usr/bin:/bin",
