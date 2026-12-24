@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { localLine } from "../src/redact/context.ts";
 import { maskMarker, redactText } from "../src/redact/index.ts";
 
 // M7.12 (#222 gaps G-1 to G-4, #215 F5). Fake secrets are assembled at runtime so no
@@ -122,11 +123,47 @@ describe("chained password commands", () => {
   });
 
   it.each([
+    ["relative path with spaces before its first slash", 'sshpass -e "My Tools/bin/mysql" -p', ""],
+    ["mysql directory before mysql", "sshpass -e '/opt/mysql/bin/mysql' -p", " app"],
+    [
+      "mysql client directory before mysqldump",
+      'sshpass -e "/opt/mysql client/bin/mysqldump" -p',
+      " app",
+    ],
+    ["bracketed directory before mysql", "sshpass -e '/opt/[mysql client]/bin/mysql' -p", " app"],
+    [
+      "relative path to nested sshpass",
+      'sshpass -e "My Tools/bin/sshpass" -p ',
+      " ssh -p 2222 host",
+    ],
+    [
+      "mysql path inside a shell wrapper",
+      `sh -c 'sshpass -e "/opt/mysql client/bin/mysql" -p`,
+      " app'",
+    ],
+    ["ordinary absolute path", 'sshpass -e "/opt/bin/mysql" -p', " app"],
+  ])("masks quoted executable paths for %s", (_name, before, after) => {
+    const input = `${before}${pw}${after}`;
+    const masked = `${before}${mask}${after}`;
+    expect.soft(redactText(input).text).toBe(masked);
+    expect(localLine(`${input}\nprivate synthetic tail`)).toBe(masked);
+  });
+
+  it.each([
     ["bare mysql -p", 'sshpass -e "mysql" -p app'],
     ["bare mysqldump -p", "sshpass -e '/opt/bin/mysqldump' -p app"],
     ["mysql password reference", 'sshpass -e "mysql" -p"$DB_PASS" app'],
     ["mysqldump password reference", "sshpass -e '/opt/bin/mysqldump' -p$DB_PASS app"],
     ["sshpass password reference", 'sshpass -e "sshpass" -p "$SSH_PW" ssh -p 2222 host'],
+    [
+      "database after bare -p on a path with spaces",
+      'sshpass -e "/opt/mysql client/bin/mysql" -p app',
+    ],
+    [
+      "password reference on a path with a mysql directory",
+      'sshpass -e "/opt/mysql/bin/mysql" -p"$DB_PASS" app',
+    ],
+    ["SSH port on a relative path with spaces", 'sshpass -e "My Tools/bin/ssh" -p 2222 host'],
   ])("keeps %s readable with a quoted executable", (_name, input) => {
     expect(redactText(input).text).toBe(input);
   });
