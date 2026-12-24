@@ -50,6 +50,8 @@ export interface PendingRequest {
   mergedRequestIds: string[];
   /** Bridge aliases describe separate tool calls and cannot resolve the canonical request. */
   mergedBridgeRequestIds?: string[];
+  /** A bridge alias's known prompt, used only to veto conflicting open merges. */
+  mergedBridgePromptId?: string;
 }
 
 /** A command relayed to a source, projected from `command.*` events. */

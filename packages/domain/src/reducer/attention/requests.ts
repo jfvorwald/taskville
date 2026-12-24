@@ -116,6 +116,8 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
       aliasCorrelation?.source === "notice" &&
       canonicalCorrelation.projectId === aliasCorrelation.projectId);
   const noticePromptId = canonical.noticePromptId ?? alias.noticePromptId;
+  const mergedBridgePromptId =
+    canonical.mergedBridgePromptId ?? aliasCorrelation?.promptId ?? alias.mergedBridgePromptId;
   const bridgeAliasIds = isBridgeRequest(alias)
     ? [...(target.mergedBridgeRequestIds ?? []), alias.id]
     : target.mergedBridgeRequestIds;
@@ -123,6 +125,7 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
     ...base,
     ...(keepCorrelation ? { permissionCorrelation: canonicalCorrelation } : {}),
     ...(noticePromptId === undefined ? {} : { noticePromptId }),
+    ...(mergedBridgePromptId === undefined ? {} : { mergedBridgePromptId }),
     openedAt,
     mergedRequestIds: [...target.mergedRequestIds, alias.id],
     ...(bridgeAliasIds === undefined ? {} : { mergedBridgeRequestIds: bridgeAliasIds }),
@@ -183,6 +186,14 @@ function isBridgeRequest(request: PendingRequest): boolean {
   return request.answerable || request.permissionCorrelation?.source === "bridge";
 }
 
+function promptIdForMerge(request: PendingRequest): string | undefined {
+  return (
+    request.permissionCorrelation?.promptId ??
+    request.mergedBridgePromptId ??
+    request.noticePromptId
+  );
+}
+
 function promptsConflict(a: string | undefined, b: string | undefined): boolean {
   return a !== undefined && b !== undefined && a !== b;
 }
@@ -201,7 +212,7 @@ function compatibleBridge(notice: PendingRequest, bridge: PendingRequest): boole
   )
     return false;
 
-  const promptId = hold.promptId ?? (bridge.state === "open" ? bridge.noticePromptId : undefined);
+  const promptId = bridge.state === "open" ? promptIdForMerge(bridge) : hold.promptId;
   if (
     bridge.mergedBridgeRequestIds === undefined &&
     promptsConflict(promptId, notice.noticePromptId)
@@ -267,10 +278,7 @@ function mergeTarget(
       candidate.agentId !== incoming.agentId ||
       candidate.toolName !== incoming.toolName ||
       (candidate.answerable && incoming.answerable) ||
-      promptsConflict(
-        candidate.permissionCorrelation?.promptId ?? candidate.noticePromptId,
-        incoming.permissionCorrelation?.promptId ?? incoming.noticePromptId,
-      ) ||
+      promptsConflict(promptIdForMerge(candidate), promptIdForMerge(incoming)) ||
       // Two worker prompts (#120) are two teammates' prompts, never one.
       (candidate.heuristic === true && incoming.heuristic === true)
     ) {
