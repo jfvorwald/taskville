@@ -1,12 +1,15 @@
-import type {
-  CommandStatus,
-  RequestState,
-  StoredEnvelope,
-  StoredEnvelopeOf,
+import {
+  type CommandStatus,
+  RESERVED_SOURCE_PREFIX,
+  type RequestState,
+  type StoredEnvelope,
+  type StoredEnvelopeOf,
 } from "@taskville/protocol";
-import { compareTimestamps } from "../entities/time.ts";
+import { compareTimestamps, earlierTimestamp } from "../entities/time.ts";
 import { BRIDGE_SOURCE_ID, isEngineSource } from "./sources.ts";
 import type { Command, PendingRequest, RequestsState } from "./types.ts";
+
+const UNHELD_BRIDGE_SOURCE_ID = `${RESERVED_SOURCE_PREFIX}bridge-unheld`;
 
 export function initialRequestsState(): RequestsState {
   return { requests: {}, commands: {} };
@@ -22,7 +25,12 @@ export function reduceRequests(state: RequestsState, event: StoredEnvelope): Req
       return opened(state, event);
     case "request.resolved":
       return isEngineSource(event.sourceId)
-        ? close(state, event.payload.requestId, event.payload.resolution)
+        ? close(
+            state,
+            event.payload.requestId,
+            event.payload.resolution,
+            !event.late && event.provenance === "live" ? event.occurredAt : undefined,
+          )
         : state;
     case "request.expired":
       return isEngineSource(event.sourceId)
@@ -56,6 +64,7 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
   if (findRequest(state.requests, payload.requestId) !== undefined) return state;
 
   const late = event.late;
+  const correlation = permissionCorrelation(event);
   const request: PendingRequest = {
     id: payload.requestId,
     agentId,
@@ -67,45 +76,168 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
     ...(payload.heuristic === true ? { heuristic: true as const } : {}),
     answerable: !late && event.sourceId === BRIDGE_SOURCE_ID,
     openedAt: event.occurredAt,
+    ...(correlation === undefined ? {} : { permissionCorrelation: correlation }),
     ...(payload.expiresAt === undefined ? {} : { expiresAt: payload.expiresAt }),
     state: late ? "expired" : "open",
     late,
     mergedRequestIds: [],
   };
 
-  const target = late ? undefined : mergeTarget(state.requests, request);
+  const permissionTarget =
+    correlation === undefined ? undefined : noticeMergeTarget(state.requests, request);
+  const target = permissionTarget ?? (late ? undefined : mergeTarget(state.requests, request));
   if (target === undefined) {
     return { ...state, requests: { ...state.requests, [request.id]: request } };
   }
 
+  const openedAt =
+    permissionTarget === undefined
+      ? target.openedAt
+      : earlierTimestamp(target.openedAt, request.openedAt);
+  // Prefer the held input and ID over any alias. The notice-specific merge also prefers an
+  // unheld bridge over a nameless notice. The legacy worker merge keeps the heuristic label.
   const workerOverGeneric = request.heuristic === true && target.heuristic !== true;
-  if ((request.answerable && !target.answerable) || (workerOverGeneric && !target.answerable)) {
-    // The bridge's record wins over telemetry: its preview is the one an Allow would approve, so a
-    // forged telemetry preview must never become answerable. A worker prompt (#120) wins over the
-    // lead's generic notification so the teammate's name survives either arrival order; it stays
-    // labeled heuristic. The red state keeps its first time.
-    const { [target.id]: _replaced, ...rest } = state.requests;
-    const merged: PendingRequest = {
-      ...request,
-      openedAt: target.openedAt,
-      mergedRequestIds: [...target.mergedRequestIds, target.id],
-    };
-    return { ...state, requests: { ...rest, [merged.id]: merged } };
+  const promote =
+    (permissionTarget !== undefined && correlation?.source === "bridge") ||
+    (!target.answerable && (request.answerable || workerOverGeneric));
+  const canonical = promote ? request : target;
+  const alias = promote ? target : request;
+
+  // The legacy tool-less merge can include generic telemetry. Only retain notice evidence
+  // when the entire record still represents mapped notices with consistent prompt IDs.
+  const { permissionCorrelation: canonicalCorrelation, ...base } = canonical;
+  const aliasCorrelation = alias.permissionCorrelation;
+  const keepCorrelation =
+    canonicalCorrelation?.source === "bridge" ||
+    (canonicalCorrelation?.source === "notice" &&
+      aliasCorrelation?.source === "notice" &&
+      canonicalCorrelation.projectId === aliasCorrelation.projectId &&
+      canonicalCorrelation.promptId === aliasCorrelation.promptId);
+  const bridgeAliasIds = isBridgeRequest(alias)
+    ? [...(target.mergedBridgeRequestIds ?? []), alias.id]
+    : target.mergedBridgeRequestIds;
+  const merged: PendingRequest = {
+    ...base,
+    ...(keepCorrelation ? { permissionCorrelation: canonicalCorrelation } : {}),
+    openedAt,
+    mergedRequestIds: [...target.mergedRequestIds, alias.id],
+    ...(bridgeAliasIds === undefined ? {} : { mergedBridgeRequestIds: bridgeAliasIds }),
+  };
+  const requests = { ...state.requests };
+  if (promote) delete requests[target.id];
+  requests[merged.id] = merged;
+  return { ...state, requests };
+}
+
+function permissionCorrelation(
+  event: StoredEnvelopeOf<"request.opened">,
+): PendingRequest["permissionCorrelation"] {
+  const { agentId, sessionId, payload, sourceId, sourceEventId } = event;
+  if (
+    event.late ||
+    event.provenance !== "live" ||
+    payload.kind !== "permission" ||
+    payload.heuristic === true ||
+    sessionId === undefined ||
+    (agentId !== `claude-code:${sessionId}` && !agentId?.startsWith(`claude-code:${sessionId}:`))
+  )
+    return undefined;
+
+  const evidence = {
+    projectId: event.projectId,
+    openedAt: event.occurredAt,
+    ...(event.correlationId === undefined ? {} : { promptId: event.correlationId }),
+  };
+  if (
+    (sourceId === BRIDGE_SOURCE_ID || sourceId === UNHELD_BRIDGE_SOURCE_ID) &&
+    payload.toolName !== undefined
+  ) {
+    return { ...evidence, source: "bridge" };
   }
 
-  const merged: PendingRequest = {
-    ...target,
-    mergedRequestIds: [...target.mergedRequestIds, request.id],
-  };
-  return { ...state, requests: { ...state.requests, [target.id]: merged } };
+  // The core Claude mapper emits this ID pair for permission_prompt. The crew mapper
+  // uses a :worker request ID and marks its attribution heuristic.
+  const { requestId } = payload;
+  const prefix = "claude-code:request:";
+  if (
+    sourceId === "claude-code" &&
+    payload.toolName === undefined &&
+    payload.inputPreview === undefined &&
+    payload.expiresAt === undefined &&
+    requestId.startsWith(prefix) &&
+    requestId.length > prefix.length &&
+    `${requestId.slice(prefix.length)}:request.opened` === sourceEventId
+  )
+    return { ...evidence, source: "notice" };
+  return undefined;
+}
+
+function isBridgeRequest(request: PendingRequest): boolean {
+  return request.answerable || request.permissionCorrelation?.source === "bridge";
+}
+
+/** The project, agent and prompt evidence for a bridge that could explain a notice. */
+function compatibleBridge(notice: PendingRequest, bridge: PendingRequest): boolean {
+  const observation = notice.permissionCorrelation;
+  const hold = bridge.permissionCorrelation;
+  if (
+    observation?.source !== "notice" ||
+    hold?.source !== "bridge" ||
+    notice.state !== "open" ||
+    hold.projectId !== observation.projectId ||
+    bridge.sessionId !== notice.sessionId ||
+    bridge.agentId !== notice.agentId ||
+    (bridge.mergedBridgeRequestIds === undefined &&
+      hold.promptId !== undefined &&
+      observation.promptId !== undefined &&
+      hold.promptId !== observation.promptId)
+  )
+    return false;
+
+  if (bridge.state === "open") return true;
+  // A folded bridge record can veto a match in its interval. Its canonical prompt cannot
+  // distinguish between its own tool call and the folded bridge aliases.
+  const openedAt =
+    bridge.mergedBridgeRequestIds === undefined
+      ? hold.openedAt
+      : earlierTimestamp(bridge.openedAt, hold.openedAt);
+  return (
+    bridge.resolvedAt !== undefined &&
+    compareTimestamps(observation.openedAt, openedAt) >= 0 &&
+    compareTimestamps(observation.openedAt, bridge.resolvedAt) < 0
+  );
+}
+
+/** A nameless notice needs one compatible record. A resolved match also needs a known prompt. */
+function noticeMergeTarget(
+  requests: Record<string, PendingRequest>,
+  incoming: PendingRequest,
+): PendingRequest | undefined {
+  const candidates = Object.values(requests);
+  if (incoming.permissionCorrelation?.source === "notice") {
+    const matches = candidates.filter((bridge) => compatibleBridge(incoming, bridge));
+    const match = matches.length === 1 ? matches[0] : undefined;
+    if (match === undefined || match.mergedBridgeRequestIds !== undefined) return undefined;
+    if (match.state === "open") return match;
+    const promptId = incoming.permissionCorrelation.promptId;
+    return promptId !== undefined && promptId === match.permissionCorrelation?.promptId
+      ? match
+      : undefined;
+  }
+
+  const matches = candidates.filter((notice) => compatibleBridge(notice, incoming));
+  const match = matches.length === 1 ? matches[0] : undefined;
+  return match !== undefined && !candidates.some((bridge) => compatibleBridge(match, bridge))
+    ? match
+    : undefined;
 }
 
 /**
  * "One prompt, one red state": an open permission request with the same session, agent, and tool
  * name (both absent counts as the same). A request without a session never merges, two
- * bridge-held requests never merge, because each holds its own hook response, and two heuristic
- * worker prompts never merge, because each is a different teammate's prompt. Among several
- * candidates the earliest opened wins, then the smallest ID, independent of key order.
+ * held requests stay separate, as do two heuristic worker prompts from different teammates.
+ * Among several candidates the earliest opened wins, then the smallest ID, independent of key
+ * order.
  */
 function mergeTarget(
   requests: Record<string, PendingRequest>,
@@ -146,11 +278,30 @@ function findRequest(
   return Object.values(requests).find((r) => r.mergedRequestIds.includes(requestId));
 }
 
-/** Closes an open request; a request that is already closed keeps its first outcome. */
-function close(state: RequestsState, requestId: string, to: RequestState): RequestsState {
+/** Closes an open request and preserves the first outcome and explicit resolution time. */
+function close(
+  state: RequestsState,
+  requestId: string,
+  to: RequestState,
+  resolvedAt?: string,
+): RequestsState {
   const request = findRequest(state.requests, requestId);
-  if (request === undefined || request.state !== "open") return state;
-  return { ...state, requests: { ...state.requests, [request.id]: { ...request, state: to } } };
+  if (request === undefined || request.mergedBridgeRequestIds?.includes(requestId)) return state;
+  if (request.state !== "open") {
+    // PostToolUse can close an unheld request before the bridge records the terminal answer.
+    // Keep the existing outcome and accept its first explicit timestamp from the bridge record.
+    if (
+      request.permissionCorrelation?.source !== "bridge" ||
+      request.id !== requestId ||
+      request.state !== "answered_elsewhere" ||
+      to !== "answered_elsewhere" ||
+      resolvedAt === undefined ||
+      request.resolvedAt !== undefined
+    )
+      return state;
+  }
+  const closed = { ...request, state: to, ...(resolvedAt === undefined ? {} : { resolvedAt }) };
+  return { ...state, requests: { ...state.requests, [request.id]: closed } };
 }
 
 /**

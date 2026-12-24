@@ -26,15 +26,27 @@ export interface PendingRequest {
   /** True only for a request held by the permission bridge (`taskville:bridge`). */
   answerable: boolean;
   openedAt: string;
+  /** Exact occurrence time of an explicit live resolution recorded by the engine. */
+  resolvedAt?: string;
+  /** Evidence for correlating a mapped Claude notice with a named bridge request. */
+  permissionCorrelation?: {
+    source: "notice" | "bridge";
+    projectId: string;
+    promptId?: string;
+    /** The source event's time, before combining it with another request's wait. */
+    openedAt: string;
+  };
   expiresAt?: string;
   state: RequestState;
   /** Opened by a late (spooled) event: recorded as `expired`, never `needs_you`. */
   late: boolean;
   /**
    * IDs of the requests merged into this record by "one prompt, one red state", in event order.
-   * `request.resolved` and `request.expired` for any of them close this record.
+   * `request.resolved` and `request.expired` can close this record through a telemetry alias.
    */
   mergedRequestIds: string[];
+  /** Bridge aliases describe separate tool calls and cannot resolve the canonical request. */
+  mergedBridgeRequestIds?: string[];
 }
 
 /** A command relayed to a source, projected from `command.*` events. */
