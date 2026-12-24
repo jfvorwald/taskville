@@ -611,18 +611,25 @@ describe("Bash replay after a redaction upgrade", () => {
   const projectId = "repo";
   const toolCallId = "tool-legacy";
   const secret = "quoted42";
+  const marker = maskMarker("sensitive-value");
+  const commandWithMarker = `sshpass -e "mysql" -p${marker} -p${secret}`;
 
   it.each([
     ["quoted executable", `sshpass -e "mysql" -p${secret}`, `sshpass -e "mysql" -p${secret}`],
     [
       "bare nested command",
       `sshpass -p first123 mysql -p${secret}`,
-      `sshpass -p ${maskMarker("sensitive-value")} mysql -p${secret}`,
+      `sshpass -p ${marker} mysql -p${secret}`,
     ],
+    ["literal redaction marker followed by a password", commandWithMarker, commandWithMarker],
   ])("acknowledges an unchanged pre-upgrade %s", async (_name, command, oldSummary) => {
     const sourceEventId = hookId("bash-before-upgrade");
-    const bash = (line: string, id = toolCallId) =>
-      hook({ tool_name: "Bash", tool_use_id: id, tool_input: { command: line } });
+    const bash = (line: string, id = toolCallId, filePath = "/work/repo/schema.sql") =>
+      hook({
+        tool_name: "Bash",
+        tool_use_id: id,
+        tool_input: { command: line, file_path: filePath },
+      });
     const payload = bash(command);
     const [mapped] = mapClaudeCodeHook(payload, {
       projectId,
@@ -672,11 +679,16 @@ describe("Bash replay after a redaction upgrade", () => {
         heads: { [projectId]: legacy.ingestSequence },
       });
 
-      for (const [change, changed] of [
+      const changes: [string, Record<string, unknown>][] = [
         ["command", bash(`${command} otherdb`)],
         ["literal password", bash(command.replace(secret, "changed73"))],
+        ["file path", bash(command, toolCallId, "/work/repo/other.sql")],
         ["tool call ID", bash(command, "tool-changed")],
-      ] as const) {
+      ];
+      if (command === commandWithMarker) {
+        changes.push(["literal redaction marker", bash(command.replace(marker, "changed84"))]);
+      }
+      for (const [change, changed] of changes) {
         expect.soft(await submit(changed), change).toEqual({
           projectId,
           results: [
