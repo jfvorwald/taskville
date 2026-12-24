@@ -242,9 +242,13 @@ class FacadeMaterial extends MeshLambertMaterial {
   }
 }
 
+/** Trim follows the walls and roof, except where it is a wall itself. */
+export const shapesBuilding = ({ role, tone }: BuildingPart): boolean =>
+  role !== "trim" || tone === "wall";
+
 /**
  * The six work-area buildings: one merged mesh each (tones as vertex colors), plus every window
- * drawn as one instanced mesh. Each mesh lists its part envelopes in `userData.boxes` for the hover glow.
+ * drawn as one instanced mesh. Each mesh lists its main envelopes in `userData.boxes` for the hover glow.
  */
 export function Buildings({ layout, materials }: { layout: CityLayout; materials: CityMaterials }) {
   const windowGeometry = useMemo(() => new BoxGeometry(0.27, 0.44, 0.055), []);
@@ -261,7 +265,9 @@ export function Buildings({ layout, materials }: { layout: CityLayout; materials
     () =>
       parts.map((building) => ({
         id: building.id,
-        boxes: building.parts.map((p) => ({ position: p.position, size: p.size })),
+        boxes: building.parts
+          .filter(shapesBuilding)
+          .map(({ position, size }) => ({ position, size })),
         geometry: mergeParts(building.parts, materials),
       })),
     [parts, materials],

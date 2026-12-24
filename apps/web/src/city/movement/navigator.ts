@@ -140,6 +140,8 @@ interface Walker {
   offZ: number;
   path: Waypoint[];
   last: Waypoint;
+  /** The way out of a line it has left, still to walk before the street. */
+  wayOut: Waypoint[];
   progressed: number;
   goal: Goal;
   area: AreaId | null;
@@ -208,14 +210,18 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     return { x: arm.x + rank * arm.step, z: arm.z, node: anchorId, free: true };
   }
 
-  /** `first`: the head of an arm, with nobody between it and the anchor. */
-  function queueApproach(spot: Waypoint, first: boolean): Waypoint[] {
+  /**
+   * The walk from the anchor to `spot`. `first`: the head of an arm, with nobody between it and
+   * the anchor. `leaving`: the walk back out, reversed. The lane is on the other side then, so
+   * its centerline moves over and the body crosses the same ground both ways.
+   */
+  function queueApproach(spot: Waypoint, first: boolean, leaving = false): Waypoint[] {
     const anchor = pos(spot.node);
     const laneWidth = Math.abs(lane);
     const clearance = spacing + laneWidth;
     const aisleZ = Math.max(anchor.z, spot.z + clearance);
     const side = Math.sign(spot.x - anchor.x);
-    const turnX = first ? spot.x : spot.x + side * laneWidth;
+    const turnX = first ? spot.x : spot.x + (leaving ? -side : side) * laneWidth;
     const at = (x: number, z: number): Waypoint => ({ ...spot, x, z });
 
     // The lane can drift from the centerline at a bend. Check the entire
@@ -236,7 +242,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
 
     if (first && clearsSlots([spot])) return [spot];
 
-    const alongRow = (passZ: number) => {
+    const alongRow = (z: number) => {
+      const passZ = leaving ? z - 2 * side * laneWidth : z;
       const turn = at(turnX, passZ);
       return passZ === anchor.z ? [turn, spot] : [at(anchor.x, passZ), turn, spot];
     };
@@ -285,6 +292,10 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     for (const [area, line] of queues) {
       const i = line.indexOf(w.view.id);
       if (i < 0) continue;
+      const arms = areaOf.get(area)?.queue.length ?? 0;
+      const spot = queueSpot(area, i);
+      if (i >= arms && dist(spot, { x: w.lx, z: w.lz }) < 1e-9)
+        w.wayOut = queueApproach(spot, false, true).slice(0, -1).reverse();
       line.splice(i, 1);
       refreshQueue(area);
     }
@@ -370,10 +381,26 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     }
   }
 
+  /** Moving up in its own line: straight along the row, or nowhere. Null when that is not so. */
+  function moveUp(w: Walker): Waypoint[] | null {
+    if (w.goal.kind !== "queue" || !w.last.free) return null;
+    const line = queues.get(w.goal.area) ?? [];
+    const spot = queueSpot(w.goal.area, Math.max(0, line.indexOf(w.view.id)));
+    if (spot.node !== w.last.node || Math.abs(w.lz - spot.z) > 1e-9) return null;
+    const { x } = pos(spot.node);
+    if (Math.sign(w.lx - x) !== Math.sign(spot.x - x)) return null;
+    return Math.abs(w.lx - spot.x) < 1e-9 ? [] : [spot];
+  }
+
   function plan(w: Walker) {
     w.noPath = false;
     w.progressed = 0;
     w.blockedMs = 0;
+    const up = moveUp(w);
+    if (up !== null) {
+      w.path = up;
+      return;
+    }
     const t = targetOf(w);
     if (t === null) {
       // Stop where it stands: at the waypoint just reached, or the next one when mid-street,
@@ -400,7 +427,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       w.noPath = true;
       return;
     }
-    const path = best.nodeIds.map(point);
+    const path = [...w.wayOut, ...best.nodeIds.map(point)];
     if (t.approach) path.push(...t.approach);
     while (path.length > 0 && dist(path[0] as Waypoint, { x: w.lx, z: w.lz }) < 1e-9) {
       w.last = path.shift() as Waypoint;
@@ -663,6 +690,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       offX: 0,
       offZ: 0,
       path: [],
+      wayOut: [],
       last: start,
       progressed: 0,
       goal: { kind: "stay" },
@@ -693,6 +721,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     w.lx = at.x;
     w.lz = at.z;
     w.last = at;
+    w.wayOut = at.free ? w.wayOut.filter((p) => p !== at) : [];
     w.view.x = w.lx + w.offX;
     w.view.z = w.lz + w.offZ;
   }

@@ -9,6 +9,7 @@ import {
 } from "three";
 import type { CityLayout } from "../layout/index.ts";
 import { LAMP_POLE_HEIGHT } from "./BreakProps.tsx";
+import { shapesBuilding } from "./Buildings.tsx";
 import { PLAZA_HEIGHT } from "./Ground.tsx";
 import { Instances, type InstanceTransform } from "./Instances.tsx";
 import type { CityMaterials } from "./materials.ts";
@@ -63,9 +64,7 @@ const breakLamps = (layout: CityLayout) =>
 function groundShadows(layout: CityLayout) {
   const size = 512;
   const { minX, minZ, maxX, maxZ } = layout.bounds;
-  const parts = layout.areas.flatMap((area) =>
-    buildingParts(area).filter(({ role, tone }) => role !== "trim" || tone === "wall"),
-  );
+  const parts = layout.areas.flatMap((area) => buildingParts(area).filter(shapesBuilding));
   const canvas = textureCanvas(size);
   const texture = new CanvasTexture(canvas);
   const ctx = canvas.getContext("2d");

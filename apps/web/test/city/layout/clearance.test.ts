@@ -27,6 +27,8 @@ import {
 vi.mock("@react-three/fiber", () => ({ useFrame: () => {} }));
 
 const MIN_SPACING = 0.7;
+// Bodies are about half a meter wide.
+const WALKING_PAST = 0.55;
 const OVERFLOW_PLACES = 12;
 const STEP_MS = 10;
 const EPSILON = 1e-9;
@@ -436,3 +438,85 @@ it.each(
   }
   expect(close).toEqual([]);
 });
+
+// Someone called elsewhere steps out of the line and goes back along its aisle.
+it.each(["dispatch", "workshop", "review"] as const)(
+  "leaves the %s line without walking through the people ahead",
+  (id) => {
+    const seats = stations(id);
+    const close: string[] = [];
+    for (const to of AREA_IDS.filter((other) => other !== id)) {
+      for (let place = 1; place < OVERFLOW_PLACES; place++) {
+        const everyone: NavIntent[] = Array.from({ length: seats + place + 1 }, (_, index) => ({
+          id: `${index}`,
+          area: id,
+          rest: "working",
+        }));
+        const navigator = createNavigator({ layout });
+        navigator.sync(everyone, { place: true });
+        navigator.tick(0);
+        const leaver = navigator.get(`${seats + place}`);
+        const ahead = everyone
+          .slice(seats, seats + place)
+          .map((intent) => navigator.get(intent.id));
+        if (!leaver) throw new Error("Missing agent");
+        navigator.sync(
+          everyone.map((intent) => (intent.id === leaver.id ? { ...intent, area: to } : intent)),
+        );
+        expect(
+          ahead.filter((other) => other?.onTheWay),
+          "nobody ahead has a reason to move",
+        ).toEqual([]);
+        let nearest = Infinity;
+        for (let now = 50; leaver.onTheWay && now <= 60_000; now += 50) {
+          navigator.tick(now);
+          for (const other of ahead) {
+            if (!other) throw new Error("Missing agent");
+            nearest = Math.min(nearest, Math.hypot(leaver.x - other.x, leaver.z - other.z));
+          }
+        }
+        expect(leaver.onTheWay, `${id} place ${place + 1} reaches ${to}`).toBe(false);
+        if (nearest < WALKING_PAST) {
+          close.push(`place ${place + 1} to ${to}: ${nearest.toFixed(2)} m`);
+        }
+      }
+    }
+    expect(close).toEqual([]);
+  },
+);
+
+it.each(["dispatch", "workshop", "review"] as const)(
+  "moves the %s line up one place when its head leaves",
+  (id) => {
+    const seats = stations(id);
+    const everyone: NavIntent[] = Array.from({ length: seats + 6 }, (_, index) => ({
+      id: `${index}`,
+      area: id,
+      rest: "working",
+    }));
+    const navigator = createNavigator({ layout });
+    navigator.sync(everyone, { place: true });
+    navigator.tick(0);
+    const line = everyone.slice(seats).map((intent) => {
+      const waiting = navigator.get(intent.id);
+      if (!waiting) throw new Error("Missing agent");
+      return waiting;
+    });
+    const places = line.map(({ x, z }) => ({ x, z }));
+    const elsewhere = id === "dispatch" ? "archives" : "dispatch";
+    navigator.sync(
+      everyone.map((intent, index) => (index === seats ? { ...intent, area: elsewhere } : intent)),
+    );
+    let strayed = 0;
+    for (let now = 50; now <= 5_000; now += 50) {
+      navigator.tick(now);
+      for (const [index, { x, z }] of line.entries()) {
+        const [ahead, own] = [places[index - 1], places[index]];
+        if (!ahead || !own) continue;
+        strayed = Math.max(strayed, Math.hypot(x - own.x, z - own.z));
+      }
+    }
+    expect(strayed, "farthest anyone went from their place").toBeLessThan(1);
+    expect(line.slice(1).map(({ x, z }) => ({ x, z }))).toEqual(places.slice(0, -1));
+  },
+);

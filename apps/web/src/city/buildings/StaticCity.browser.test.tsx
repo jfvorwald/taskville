@@ -134,3 +134,17 @@ describe("ground light", () => {
     expect(lamps.filter(({ x, z }) => alpha(x, z) === 0)).toEqual([]);
   });
 });
+
+describe("hover glow", () => {
+  it("outlines the parts that shape a building, not its trim", async () => {
+    const s = await mountCity();
+    const outlined: number[] = [];
+    s.scene.getObjectByName("buildings")?.traverse((o) => {
+      if (o.userData.boxes) outlined.push(o.userData.boxes.length);
+    });
+    expect(outlined).toHaveLength(CITY_LAYOUT.areas.length);
+    // One hull is drawn per box, so this is also the draw cost of a hover.
+    expect(Math.min(...outlined)).toBeGreaterThan(2);
+    expect(Math.max(...outlined)).toBeLessThanOrEqual(15);
+  });
+});
