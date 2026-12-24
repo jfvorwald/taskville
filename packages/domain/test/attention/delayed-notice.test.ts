@@ -24,13 +24,13 @@ const openIds = (state: RequestsState) =>
 
 function bridge(
   emit: Emit,
-  { id = HOLD, sourceId = BRIDGE, toolName = "Bash", prompt = PROMPT, subject = LEAD } = {},
+  { id = HOLD, sourceId = BRIDGE, toolName = "Bash", prompt = PROMPT, subject = LEAD, ms = 0 } = {},
 ) {
   return storedEnvelopeSchemas["request.opened"].parse({
     ...emit(
       "request.opened",
       { requestId: id, kind: "permission", toolName, inputPreview: PREVIEW },
-      { ...subject, sourceId, occurredAt: at(0) },
+      { ...subject, sourceId, occurredAt: at(ms) },
     ),
     ...(prompt === "" ? {} : { correlationId: prompt }),
   });
@@ -215,6 +215,52 @@ describe("a delayed Claude permission notice", () => {
     expect(openIds(afterAllow)).toEqual([noticeId]);
     expect(afterAllow.requests[HOLD]?.state).toBe("answered_here");
   });
+
+  it.each([
+    { name: "unheld first, prompt only on its notice", firstSource: UNHELD, firstPrompt: "" },
+    { name: "held first, prompt only on its notice", firstSource: BRIDGE, firstPrompt: "" },
+    {
+      name: "unheld first, both bridges report a prompt",
+      firstSource: UNHELD,
+      firstPrompt: PROMPT,
+    },
+  ])(
+    "keeps same-tool bridge requests for different prompts separate ($name)",
+    ({ firstSource, firstPrompt }) => {
+      const emit = eventStream();
+      const unheldId = "bridge:request:unheld";
+      const unheldFirst = firstSource === UNHELD;
+      const firstId = unheldFirst ? unheldId : HOLD;
+      const first = bridge(emit, { id: firstId, sourceId: firstSource, prompt: firstPrompt });
+      const notification = notice(emit);
+      const noticeId = notification.payload.requestId;
+      const withNotice = run([first, notification]);
+      expect(openIds(withNotice)).toEqual([firstId]);
+      expect(withNotice.requests[firstId]?.mergedRequestIds).toEqual([noticeId]);
+
+      const second = bridge(emit, {
+        id: unheldFirst ? HOLD : unheldId,
+        sourceId: unheldFirst ? BRIDGE : UNHELD,
+        prompt: "prompt-two",
+        ms: 6200,
+      });
+      const beforeAllow = reduce(withNotice, second);
+      const afterAllow = reduce(beforeAllow, allow(emit));
+      expect({ before: openIds(beforeAllow), after: openIds(afterAllow) }).toEqual({
+        before: [HOLD, unheldId],
+        after: [unheldId],
+      });
+      expect(beforeAllow.requests[unheldId]).toMatchObject({
+        answerable: false,
+        mergedRequestIds: unheldFirst ? [noticeId] : [],
+      });
+      expect(afterAllow.requests[unheldId]).toEqual(beforeAllow.requests[unheldId]);
+      expect(afterAllow.requests[HOLD]).toMatchObject({
+        state: "answered_here",
+        mergedRequestIds: unheldFirst ? [] : [noticeId],
+      });
+    },
+  );
 
   it.each([
     { name: "conflicting prompt IDs", prompt: "other-prompt" },
