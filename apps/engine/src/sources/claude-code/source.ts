@@ -1,5 +1,11 @@
 import { userInfo } from "node:os";
-import { type EventBatchResponse, type IngestResult, parseInputEvent } from "@taskville/protocol";
+import { maskMarker, redactText } from "@taskville/adapters/redact";
+import {
+  type EventBatchResponse,
+  type IngestResult,
+  type InputEvent,
+  parseInputEvent,
+} from "@taskville/protocol";
 import type { Logger } from "pino";
 import { type IngestPipeline, normalizePayload } from "../../ingest/index.ts";
 import { textProblem } from "../../ingest/text-check.ts";
@@ -150,7 +156,7 @@ export class ClaudeCodeSource {
     const events = mapped.events.map((event) =>
       isPlainRecord(event) ? { ...event, projectId, sourceId: this.#sourceId, late } : event,
     );
-    const { results, heads } = this.#ingestOnce(projectId, events);
+    const { results, heads } = this.#ingestOnce(projectId, events, input.payload);
     try {
       this.#options.afterIngest?.({ payload: input.payload, mapped, results });
     } catch (error) {
@@ -182,7 +188,11 @@ export class ClaudeCodeSource {
    * the rest go through the pipeline. The check and the ingest run in the same tick, with
    * no await between them, so no other request can interleave.
    */
-  #ingestOnce(projectId: string, events: readonly unknown[]): EventBatchResponse {
+  #ingestOnce(
+    projectId: string,
+    events: readonly unknown[],
+    hook: Record<string, unknown>,
+  ): EventBatchResponse {
     const known = new Map<number, IngestResult>();
     const fresh: unknown[] = [];
     for (const [index, event] of events.entries()) {
@@ -192,7 +202,7 @@ export class ClaudeCodeSource {
           ? this.#options.storage.findEventBySourceKey(projectId, this.#sourceId, key)
           : undefined;
       if (typeof key === "string" && existing !== undefined) {
-        known.set(index, compareWithLogged(key, event, existing));
+        known.set(index, compareWithLogged(key, event, existing, hook));
       } else {
         fresh.push(event);
       }
@@ -219,13 +229,15 @@ export class ClaudeCodeSource {
  * The pipeline's dedupe hash (ingest `#ingestOne`: parse, mask, then
  * `clientContentHash`) of `event` with the logged event's `occurredAt` and
  * `late` put in, so only those two transport fields are ignored. Equal to the
- * logged hash means the same content: `duplicate`. Anything else, including an
- * event that no longer parses, is a `conflict`.
+ * logged hash means the same content: `duplicate`. A pre-upgrade Bash summary
+ * can also prove the original hash using its still-literal password. An event
+ * that fails both comparisons is a `conflict`.
  */
 function compareWithLogged(
   sourceEventId: string,
   event: unknown,
   logged: StoredEventRecord,
+  hook: Record<string, unknown>,
 ): IngestResult {
   const parsed = parseInputEvent({
     ...(event as Record<string, unknown>),
@@ -236,7 +248,10 @@ function compareWithLogged(
   if (parsed.ok && textProblem(parsed.event) === undefined) {
     const { hashed } = normalizePayload(parsed.event);
     const hash = clientContentHash({ ...parsed.event, payload: hashed });
-    if (hash === logged.contentHash) {
+    if (
+      hash === logged.contentHash ||
+      matchesEarlierBashSummary(parsed.event, hashed.summary, logged, hook)
+    ) {
       return {
         sourceEventId,
         status: "duplicate",
@@ -246,6 +261,119 @@ function compareWithLogged(
     }
   }
   return { sourceEventId, status: "conflict", existingEventId: logged.eventId };
+}
+
+// The Claude mapper clips tool summaries at 280 code points. At the limit an old
+// summary could be a prefix of a different command, so require room to spare.
+const BASH_SUMMARY_LIMIT = 280;
+const SIMPLE_BASH_PREFIX =
+  /^[ \t]*(?:[\w./-]+\/)?sshpass[ \t]+(?:-e[ \t]+|-p[ \t]*(?<sshPassword>[\w.+:@%=-]+)[ \t]+)?(?:(?:[\w./-]+\/)?mysql(?:dump)?|"(?:[\w./ -]+\/)?mysql(?:dump)?"|'(?:[\w./ -]+\/)?mysql(?:dump)?')(?=[ \t])/d;
+const SENSITIVE_MARKER = maskMarker("sensitive-value");
+
+function matchesEarlierBashSummary(
+  event: InputEvent,
+  normalizedSummary: unknown,
+  logged: StoredEventRecord,
+  hook: Record<string, unknown>,
+): boolean {
+  const previous = logged.envelope;
+  if (
+    event.sourceId !== CLAUDE_CODE_SOURCE_ID ||
+    previous.sourceId !== CLAUDE_CODE_SOURCE_ID ||
+    event.type !== "tool_call.started" ||
+    previous.type !== "tool_call.started" ||
+    event.payload.toolName !== "Bash" ||
+    previous.payload.toolName !== "Bash" ||
+    event.payload.toolCallId !== previous.payload.toolCallId ||
+    !Object.hasOwn(hook, "hook_event_name") ||
+    hook.hook_event_name !== "PreToolUse" ||
+    !Object.hasOwn(hook, "tool_name") ||
+    hook.tool_name !== "Bash" ||
+    !Object.hasOwn(hook, "tool_use_id") ||
+    hook.tool_use_id !== event.payload.toolCallId ||
+    !Object.hasOwn(hook, "tool_input")
+  ) {
+    return false;
+  }
+  const input = hook.tool_input;
+  if (
+    !isPlainRecord(input) ||
+    Object.hasOwn(input, "description") ||
+    !Object.hasOwn(input, "command")
+  ) {
+    return false;
+  }
+  const { command } = input;
+  const summary = previous.payload.summary;
+  if (
+    typeof command !== "string" ||
+    command.length >= BASH_SUMMARY_LIMIT ||
+    typeof summary !== "string" ||
+    summary.length >= BASH_SUMMARY_LIMIT ||
+    earlierBashSummary(command, event.payload.summary, normalizedSummary) !== summary
+  ) {
+    return false;
+  }
+
+  // Verify the original hash in memory, including every other mapped field.
+  return (
+    clientContentHash({ ...event, payload: { ...event.payload, summary } }) === logged.contentHash
+  );
+}
+
+function earlierBashSummary(
+  command: string,
+  mappedSummary: string | undefined,
+  normalizedSummary: unknown,
+): string | undefined {
+  // Only simple words and balanced quotes qualify. The literal marker is
+  // allowed as text, including as a nested password.
+  const syntax = command.replaceAll(/\[REDACTED:[a-z-]+\]/g, "");
+  if (/[^\x20-\x7e\t]|[;&|`\\$<>(){}!*?~#[\]]/.test(syntax)) {
+    return undefined;
+  }
+  const prefix = SIMPLE_BASH_PREFIX.exec(command);
+  if (prefix === null) return undefined;
+  const { text, spans } = redactText(command);
+  if (text !== mappedSummary || text !== normalizedSummary) return undefined;
+
+  const [sshStart, sshEnd] = prefix.indices?.groups?.sshPassword ?? [];
+  const outer = spans[0];
+  const maskedOuter =
+    outer !== undefined &&
+    outer.kind === "sensitive-value" &&
+    outer.start === sshStart &&
+    outer.end === sshEnd;
+  const firstNestedSpan = maskedOuter ? 1 : 0;
+  let nextSpan = firstNestedSpan;
+  const args = /[ \t]+(-p(?:"[^"]+"|'[^']+')|"[^"]*"|'[^']*'|[^ \t"']+)(?=[ \t]|$)/dy;
+  args.lastIndex = prefix[0].length;
+  const end = command.trimEnd().length;
+  while (args.lastIndex < end) {
+    const arg = args.exec(command)?.indices?.[1];
+    if (arg === undefined) return undefined;
+    const span = spans[nextSpan];
+    if (span !== undefined && span.start < arg[1]) {
+      const password = /^(['"]?)-p(['"]?)([^'"]+)\2\1$/d.exec(command.slice(...arg));
+      const value = password?.indices?.[3];
+      if (
+        value === undefined ||
+        span.kind !== "sensitive-value" ||
+        span.start !== arg[0] + value[0] ||
+        span.end !== arg[0] + value[1]
+      ) {
+        return undefined;
+      }
+      nextSpan++;
+    }
+  }
+  if (nextSpan !== spans.length || nextSpan === firstNestedSpan) return undefined;
+
+  // At a272589d only the outer SSH password was masked in this shape. Keep
+  // every byte of each nested password, even when it spells a redaction marker.
+  return maskedOuter
+    ? command.slice(0, outer.start) + SENSITIVE_MARKER + command.slice(outer.end)
+    : command;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
