@@ -76,7 +76,7 @@ function project(text) {
     hook === "UserPromptSubmit" &&
     source === "claude-code" &&
     typeof value.prompt === "string" &&
-    value.prompt.trimStart().startsWith("<task-notification>")
+    /^[\s\u0085]*<task-notification>/u.test(value.prompt)
   ) {
     return;
   }

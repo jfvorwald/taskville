@@ -376,6 +376,21 @@ function findPasswordFlags(input: string, out: Candidate[]): void {
     const spaced = match[1] === undefined; // sshpass takes `-p SECRET` too
     const sshpass = match[2] !== undefined;
     let at = match.index + match[0].length;
+    const quote = input.charAt(at);
+    if ((quote === '"' || quote === "'") && /[ \t]/.test(input.charAt(at + 1))) {
+      // Resume after a quoted executable. Each search stops at the preceding quote,
+      // so successive searches for the same quote look at disjoint spans.
+      const open = input.lastIndexOf(quote, match.index - 1);
+      if (open !== -1) {
+        const prefix = input.slice(open + 1, match.index);
+        if (
+          prefix === "" ||
+          (prefix.endsWith("/") && !/[\r\n]/.test(prefix) && /^\S*\//.test(prefix))
+        ) {
+          at += 1;
+        }
+      }
+    }
     for (;;) {
       at = skipBlanks(input, at);
       const option = input.charAt(at) === "-";
