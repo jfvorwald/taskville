@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { attributeHook, isHookId } from "@taskville/adapters/claude-code";
+import { attributeHook, isHookId, MAX_TOOL_USE_ID } from "@taskville/adapters/claude-code";
 import { sessionAgentId, stripNamespace, subagentAgentId } from "@taskville/adapters/codex";
 import { redactJson } from "@taskville/adapters/redact";
 import { hashCanonical } from "@taskville/domain/hash";
@@ -469,11 +469,9 @@ export class PermissionBridge {
    */
   observeHook(raw: unknown): void {
     if (this.#closed) return;
-    try {
-      this.#observeHook(raw);
-    } catch (error) {
+    void this.#observeHook(raw).catch((error) => {
       this.#logFailure(error, "bridge telemetry outcome failed");
-    }
+    });
   }
 
   /**
@@ -503,7 +501,7 @@ export class PermissionBridge {
     };
   }
 
-  #observeHook(raw: unknown): void {
+  async #observeHook(raw: unknown): Promise<void> {
     if (!isRecord(raw) || own(raw, "hook_event_name") !== "PostToolUse") return;
     const sessionId = idText(own(raw, "session_id"));
     const toolName = idText(own(raw, "tool_name"));
@@ -525,6 +523,27 @@ export class PermissionBridge {
     if (matches.length !== 1 || match === undefined) return;
     const [requestId, tracked] = match;
     if (tracked.state !== "open") return;
+    // An accepted crew hook can lack the usable ID needed to emit a tool completion.
+    if (
+      !isHookId(own(raw, "tool_use_id"), MAX_TOOL_USE_ID) &&
+      this.#hasOpenAlias(requestId, tracked)
+    ) {
+      const projectId = await resolveProjectId(own(raw, "cwd"), this.#options.storage.projects());
+      if (
+        this.#closed ||
+        projectId !== tracked.projectId ||
+        this.#lossyOverflow ||
+        this.#lossySessions.has(sessionId) ||
+        tracked.state !== "open" ||
+        this.#tracked.get(requestId) !== tracked ||
+        [...this.#tracked.values()].some((entry) => entry !== tracked && entry.key === key) ||
+        !this.#hasOpenAlias(requestId, tracked)
+      )
+        return;
+      tracked.state = "closed";
+      this.#commitTerminal(requestId, tracked, "allow");
+      return;
+    }
     tracked.state = "closed";
     try {
       this.#recordTerminal(requestId, tracked, "allow");
@@ -662,6 +681,28 @@ export class PermissionBridge {
     // different request whose hook is still held.
     const projection = this.#options.storage.projection<ProjectState>(tracked.projectId);
     if (projection === undefined || !Object.hasOwn(projection.state.requests, requestId)) return;
+    this.#commitTerminal(requestId, tracked, decision);
+  }
+
+  #hasOpenAlias(requestId: string, tracked: Tracked): boolean {
+    const aliases = this.#options.storage.projection<ProjectState>(tracked.projectId)?.state
+      .bridgeAliases;
+    const alias =
+      aliases !== undefined && Object.hasOwn(aliases, requestId) ? aliases[requestId] : undefined;
+    return (
+      alias !== undefined &&
+      alias.closedAt === undefined &&
+      alias.projectId === tracked.projectId &&
+      alias.sessionId === tracked.sessionId &&
+      alias.agentId === tracked.agentId
+    );
+  }
+
+  #commitTerminal(
+    requestId: string,
+    tracked: Tracked,
+    decision: "allow" | "deny" | undefined,
+  ): void {
     this.#commit({
       projectId: tracked.projectId,
       sourceId: BRIDGE_SOURCE_ID,
