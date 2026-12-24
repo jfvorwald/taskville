@@ -29,7 +29,7 @@ ProjectState
 | ToolCall | `id`, `agentId`, `sessionId?`, `toolName`, `phase`, `filePaths[]`, `summary?`, `evidenceIds[]`, `startedAt`, `finishedAt?`, `durationMs?` | Opened by `tool_call.started`, closed by `tool_call.finished`, or closed `unfinished` by a later boundary (see "Unfinished tool calls") |
 | Task | `id`, `title`, `status`, `assignedAgentIds[]`, `relatedTaskIds[]`, `updatedAt`, `transitionWarning?` | `assignedAgentIds` ordered by assignment time |
 | AgentActivity | `agentId`, `sessionId?`, `taskId?`, `activity`, `heuristic`, `since`, `latestEvidence?`, `openSessionCount` | Primary activity = most recently started open session's activity |
-| PendingRequest | `id`, `agentId`, `sessionId?`, `kind`, `toolName?`, `inputPreview?`, `reason?`, `answerable`, `openedAt`, `expiresAt?`, `state`, `late` | See "Requests and commands" |
+| PendingRequest | `id`, `agentId`, `sessionId?`, `kind`, `toolName?`, `inputPreview?`, `reason?`, `heuristic?`, `answerable`, `openedAt`, `expiresAt?`, `resolvedAt?`, `state`, `late`, `permissionCorrelation?`, `mergedRequestIds`, `mergedBridgeRequestIds?` | See "Requests and commands" |
 | Command | `id`, `type`, `requestId`, `payload`, `status`, `idempotencyKey`, `updatedAt` | Projection of `command.*` events; none are emitted in this feature |
 | Attention (derived, not stored) | `agentId`, `level`, `kind`, `reason?`, `since`, `requestId?`, `heuristic` | Output of the `attention(state, now)` selector; see "Attention rules" |
 
@@ -142,20 +142,30 @@ retained. Nothing auto-fails on disconnect.
 PendingRequest and Command are projections of `request.*` and `command.*` events;
 there is no other way to change them (ARCHITECTURE.md section 6).
 
-- `request.opened` creates a request in state `open`. `answerable` is true only
-  when the event's `sourceId` is `taskville:bridge`, which only the engine's
-  permission bridge (M4) can emit. Requests ingested through `POST /v1/events/batch`
-  are always `answerable: false`, so a forged telemetry event can turn an agent red
-  but never creates something to approve.
-- **One prompt, one red state.** A `permission` request merges with an open
-  `permission` request that has the same `sessionId`, `agentId`, and `toolName`:
-  the existing record is kept, `answerable` becomes true if either is, and no
-  second attention record appears. ARCHITECTURE.md section 2.2 keys the merge by
-  session and tool; the agent is part of the key so that two subagents in one
-  session asking for the same tool keep separate records (section 2.9). If spike
-  S-2 shows that a `Notification` carries no subagent attribution, the M2 adapter
-  attributes it before ingest; the reducer never guesses. A request without a
-  `sessionId` never merges.
+- A live `request.opened` creates an open request. The only source that
+  can make it answerable is the engine's `taskville:bridge`. A request from
+  `taskville:bridge-unheld` or from telemetry can still require the user's
+  attention. Neither gives the viewer a hook response to send.
+- **One prompt, one signal.** In a project, ordinary permission records
+  merge by session, agent and tool name, including two absent tool names.
+  Requests without a session stay separate. So do two actual holds or two
+  guessed teammate prompts. The held ID and input take precedence. Keep
+  aliases in `mergedRequestIds`. A second bridge call folded into a record
+  is also listed in `mergedBridgeRequestIds`. Its terminal outcome cannot
+  close the other call. A folded bridge record is ambiguous for the rule below.
+- A live Claude Code `permission_prompt` notice has no tool name. Recognize
+  the core mapper's source and pair of event and request IDs. Exclude guessed
+  teammate prompts, unrelated telemetry and spooled events. In either order,
+  join the notice only to a unique compatible named Claude bridge record
+  for the same project, session and agent. A known prompt conflict vetoes a
+  match. Preserve the bridge ID, input and actual hold status. Show the
+  earlier wait in `openedAt`. Keep the original source time and prompt
+  evidence in `permissionCorrelation` for replay.
+- Only a live engine resolution supplies `resolvedAt`. A notice delivered
+  after resolution needs the same recorded prompt ID on both original
+  events. Its occurrence must be at or after the bridge opening and strictly
+  before the resolution. Keep an inconclusive notice independently visible
+  without answer controls.
 - A request closes as `answered_elsewhere` when the next event from the same
   session arrives (`tool_call.finished`, `session.turn_ended`,
   `session.turn_failed`, `session.prompt_submitted`, `session.ended`) and the
