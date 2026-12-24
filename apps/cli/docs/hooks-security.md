@@ -1,10 +1,29 @@
 # Hook shim and OTel helper: security notes
 
-The general security model is in ARCHITECTURE.md section 13 (owner-gated, not edited here). This file records the limits specific to the Claude Code hook shim (`hooks/claude-code-shim.sh`) and the OpenTelemetry headers helper (`hooks/claude-code-otel-headers.sh`).
+The general security model is in ARCHITECTURE.md section 13. This note covers both telemetry shims, the Claude Code OpenTelemetry headers helper and the Codex permission forwarder.
+
+## Prompt and title handling on upgrade (M11.09, #577)
+
+Updating the checkout leaves earlier hook copies in place. Those copies can still write raw prompts and titles when the engine is unavailable. Preview each scope with `taskville install claude-code --scope project --dry-run` or `taskville install codex --scope project --dry-run`. For a user-wide install use `--scope user` instead. Review the paths and the change to the hook commands before installing. The installer does not rewrite existing spool files.
+
+Prompt excerpts default to off. Adding `--prompt-line` to the preview and the install enables them for that scope. Reinstall without the option to stop future excerpts in the selected scope. Other installations can still capture prompts. Repeat the change in each scope where you enabled it. A session's explicit title has its own field. For either kind of text the limit is the first physical line, up to 96 Unicode code points including any ellipsis. A blank line does not authorize reading the next line. When the first line may pass a credential, the filter leaves the whole line out and still records the event. Examples are a password or user flag, a value given to a secret name, a URL with a user and password, and an authorization header. It prefers to leave a line out when unsure, so some ordinary prompts lose theirs. A recognized token format such as an API key is masked in place. A project name, a private phrase, a password written in an ordinary sentence or a secret in an unrecognized form can remain readable.
+
+The installer writes the following commands for both providers.
+
+- `UserPromptSubmit` and `SessionStart` use `--context` with an explicit event name, the installer's absolute Node path and the installed filter. The shim clears the inherited environment for that process. It reads bounded input in memory and passes only the projected fields on to temporary storage, the engine or the retry file. The filtered Claude path skips helper return notifications.
+- If a working directory looks like it contains a secret, the filter skips the context event. This can happen even with prompt capture off. A long, random-looking part of a path can trigger the check across a directory separator. Removing or shortening the path could send the event to the wrong project.
+- Other telemetry uses `--tool` with the existing shell and curl path. Tool inputs and outputs can still contain unredacted data in the private spool. Keep the whole Taskville home private.
+- An old command with no mode can reach the updated shim when scopes share a home. It cannot opt in to excerpts. If it cannot classify its input safely, the event can be lost.
+
+Before registering either provider, the installer checks the Node executable and the directories leading to it. The file must be executable, owned by you or root, and protected against group and other writes. A directory on that path that other accounts can write prevents installation, even a sticky one such as `/tmp`. If the check fails, run the installer with a private Node installation. Leave shared directory permissions alone. Each context hook repeats the ownership and write checks on the real path before it starts Node. If the path has moved, or another account could replace it, the hook skips the record and prints a fixed notice. Reinstall after moving or upgrading Node. The checks read owners and permission bits. They don't read macOS access lists, so don't grant other accounts write access to Node through one (#605). These checks use only `/usr/bin/find`, `/usr/bin/readlink`, `/usr/bin/id`, `/usr/bin/env` and `/bin/cat`. On a system without them, context hooks are skipped and other telemetry still works.
+
+A missing runtime or filter, malformed input or a timeout can cost a context event. The agent can continue. A failed filter cannot fall back to the original bytes. Oversize input gets the existing size marker. A failed POST reuses the event ID and the filtered payload in `$TASKVILLE_HOME/spool`.
+
+Treat the spool and local `$TASKVILLE_HOME/taskville.db` as sensitive. The hook change alone does not put a line on a label. M11.10 covers ingest, replay and which local readers can see it. Once recorded, a masked excerpt lives as long as its event. Anyone with read access to those files can see it. Turning on privacy mode or disabling future capture does not erase it.
 
 ## Live engine rule (M7.30, #434)
 
-The shim posts the CLI token and the unredacted hook payload, and the helper prints the token, only when `$TASKVILLE_HOME/engine.json` (written by `taskville serve`) exists as a regular file, its `url` equals the target origin (`TASKVILLE_URL` with trailing slashes stripped) and its `pid` is alive (`kill -0`). Otherwise the shim spools the event without contacting the port, and the helper prints nothing and exits 0.
+The shim posts the CLI token and the payload for its hook mode, and the helper prints the token, only when `$TASKVILLE_HOME/engine.json` (written by `taskville serve`) exists as a regular file, its `url` equals the target origin (`TASKVILLE_URL` with trailing slashes stripped) and its `pid` is alive (`kill -0`). Otherwise the shim spools the event without contacting the port, and the helper prints nothing and exits 0.
 
 The host `localhost` is treated as `127.0.0.1` in both the target origin and the recorded `url`; no other host is rewritten. The recorded `pid` must be 1 to 7 digits (some shells truncate an oversized pid to 0, and `kill 0` would signal the caller's process group).
 

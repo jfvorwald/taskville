@@ -311,7 +311,7 @@ describe.each(SHELLS)("claude-code-shim.sh under %s", (shell) => {
   });
 
   it("returns promptly on an oversized payload whose stdin stays open", async () => {
-    const child = spawn(shell, [SHIM], {
+    const child = spawn(shell, [SHIM, "--tool"], {
       env: shimEnv(home, server.url),
       stdio: ["pipe", "ignore", "ignore"],
     });
@@ -570,7 +570,7 @@ describe.each(SHELLS)("claude-code-shim.sh under %s", (shell) => {
     const aExited = new Promise((resolve) => holderA.on("exit", resolve));
     mkdirSync(lock, { mode: 0o700 });
     writeFileSync(join(lock, "pid"), `${holderA.pid}\n`);
-    const child = spawn(shell, [paused], {
+    const child = spawn(shell, [paused, "--tool"], {
       env: shimEnv(home, await deadUrl()),
       stdio: ["pipe", "ignore", "ignore"],
     });

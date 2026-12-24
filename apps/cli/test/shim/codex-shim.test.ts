@@ -9,6 +9,7 @@ import {
   hookPayload,
   liveShimEnv,
   makeHome,
+  runShim,
   SHELLS,
   shimEnv,
   startServer,
@@ -81,7 +82,12 @@ describe.each(SHELLS)("codex-shim.sh under %s", (shell) => {
 
   it("posts to the Codex hooks route of a live engine and does not spool", async () => {
     const payload = codexPayload();
-    const r = await run(shell, SHIM, JSON.stringify(payload), liveShimEnv(home, server.url));
+    const r = await runShim({
+      shell,
+      script: SHIM,
+      input: JSON.stringify(payload),
+      env: liveShimEnv(home, server.url),
+    });
     expect(r).toMatchObject({ code: 0, stdout: "" });
     expect(server.received).toHaveLength(1);
     expect(server.received[0]).toMatchObject({
@@ -100,7 +106,12 @@ describe.each(SHELLS)("codex-shim.sh under %s", (shell) => {
 
   it("spools to codex.jsonl, without contacting the port, when no live engine is recorded", async () => {
     const payload = codexPayload();
-    const r = await run(shell, SHIM, JSON.stringify(payload), shimEnv(home, server.url));
+    const r = await runShim({
+      shell,
+      script: SHIM,
+      input: JSON.stringify(payload),
+      env: shimEnv(home, server.url),
+    });
     expect(r).toMatchObject({ code: 0, stdout: "" });
     expect(server.received).toHaveLength(0);
     const lines = spoolText(home).trimEnd().split("\n");
@@ -114,14 +125,24 @@ describe.each(SHELLS)("codex-shim.sh under %s", (shell) => {
 
   it("spools when the live engine's port refuses the connection", async () => {
     const dead = await deadUrl();
-    const r = await run(shell, SHIM, JSON.stringify(codexPayload()), liveShimEnv(home, dead));
+    const r = await runShim({
+      shell,
+      script: SHIM,
+      input: JSON.stringify(codexPayload()),
+      env: liveShimEnv(home, dead),
+    });
     expect(r).toMatchObject({ code: 0, stdout: "" });
     expect(spoolText(home).trimEnd().split("\n")).toHaveLength(1);
   });
 
   it("stays inside a synchronous hook's 3 second limit when the engine hangs, and spools", async () => {
     server.setMode({ kind: "hang" });
-    const r = await run(shell, SHIM, JSON.stringify(codexPayload()), liveShimEnv(home, server.url));
+    const r = await runShim({
+      shell,
+      script: SHIM,
+      input: JSON.stringify(codexPayload()),
+      env: liveShimEnv(home, server.url),
+    });
     expect(r).toMatchObject({ code: 0, stdout: "" });
     expect(r.ms).toBeLessThan(3_000);
     expect(spoolText(home).trimEnd().split("\n")).toHaveLength(1);

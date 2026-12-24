@@ -20,6 +20,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { startServer, TOKEN } from "../../../apps/cli/test/shim/harness.ts";
 import { buildRelease } from "../src/release.ts";
 
 // M7.02 (#83): release packaging with release identity. Red-phase tests.
@@ -183,7 +184,7 @@ const fxGit = (root: string, ...args: string[]) =>
  * files) in a temp directory, with node_modules mirrored so a build runs without installing.
  * It is the injectable root for tests that change sources, git history or the lockfile.
  */
-function makeFixture(options: { tamperLock?: boolean } = {}): string {
+function makeFixture(options: { tamperLock?: boolean; omitSource?: string } = {}): string {
   const root = mkdtempSync(join(scratch, "fx-"));
   const listed = execFileSync("git", ["ls-files", "-co", "--exclude-standard", "-z"], {
     cwd: ROOT,
@@ -193,6 +194,7 @@ function makeFixture(options: { tamperLock?: boolean } = {}): string {
     .split("\0")
     .filter(Boolean);
   for (const rel of listed) {
+    if (rel === options.omitSource) continue;
     if (rel.includes("/") && !/^(apps|packages|scripts)\//.test(rel)) continue;
     const from = join(ROOT, rel);
     if (!existsSync(from) || !lstatSync(from).isFile()) continue;
@@ -474,6 +476,95 @@ describe("installing the tarball", () => {
     expect(out).toContain("taskville-claude-code-shim.sh");
     expect(existsSync(join(project, ".claude"))).toBe(false);
   });
+
+  it.each(["claude-code", "codex"] as const)(
+    "runs the packaged context filter through the installed %s shim",
+    async (source) => {
+      const pkg = dirname(dirname(realpathSync(bin)));
+      const cli = readFileSync(realpathSync(bin), "utf8");
+      expect(cli).toContain('"../hooks/context-filter.mjs"');
+      expect(cli).not.toContain('"../../hooks/context-filter.mjs"');
+      const packaged = readFileSync(join(pkg, "hooks/context-filter.mjs"));
+      expect(built.manifest.files.some((entry) => entry.path === "hooks/context-filter.mjs")).toBe(
+        true,
+      );
+
+      const box = mkdtempSync(join(scratch, "context-hook-"));
+      const project = join(box, "project");
+      const tv = join(box, "taskville");
+      mkdirSync(project);
+      const env = { HOME: box, TASKVILLE_HOME: tv, PATH: process.env.PATH, TMPDIR: box };
+      const server = await startServer();
+      try {
+        execFileSync(
+          process.execPath,
+          [
+            realpathSync(bin),
+            "install",
+            source,
+            "--scope",
+            "project",
+            "--url",
+            server.url,
+            "--prompt-line",
+            "--yes",
+          ],
+          { cwd: project, env },
+        );
+        writeFileSync(join(tv, "token"), `${TOKEN}\n`, { mode: 0o600 });
+        writeFileSync(
+          join(tv, "engine.json"),
+          JSON.stringify({
+            url: server.url,
+            pid: process.pid,
+            startedAt: new Date().toISOString(),
+            keyListener: false,
+          }),
+          { mode: 0o600 },
+        );
+        expect(readFileSync(join(tv, "hooks/context-filter.mjs"))).toEqual(packaged);
+        const file = source === "codex" ? ".codex/hooks.json" : ".claude/settings.local.json";
+        const settings = JSON.parse(readFileSync(join(project, file), "utf8")) as {
+          hooks: Record<string, { hooks: { command: string }[] }[]>;
+        };
+        const secret = ["sk", "-ant-", "synthetic-packaged-context-1234"].join("");
+        const tail = "synthetic private second line";
+        for (const [event, rawKey, projectedKey] of [
+          ["UserPromptSubmit", "prompt", "promptLine"],
+          ["SessionStart", "session_title", "title"],
+        ] as const) {
+          const command = only(only(settings.hooks[event] ?? []).hooks).command;
+          const routing = { hook_event_name: event, session_id: "packaged-context", cwd: project };
+          const child = spawn("/bin/sh", ["-c", command], {
+            cwd: project,
+            env,
+            stdio: ["pipe", "ignore", "pipe"],
+          });
+          const failures: Buffer[] = [];
+          child.stderr.on("data", (chunk) => failures.push(chunk));
+          await new Promise<void>((resolve, reject) => {
+            child.once("error", reject);
+            child.once("close", (code) => {
+              if (code === 0) resolve();
+              else reject(new Error(`packaged hook exited with ${code}`));
+            });
+            child.stdin.on("error", reject);
+            child.stdin.end(JSON.stringify({ ...routing, [rawKey]: `Inspect ${secret}\n${tail}` }));
+          });
+          const request = only(server.received.splice(0));
+          expect(request.url).toBe(`/v1/sources/${source}/hooks`);
+          expect(JSON.parse(request.body).payload).toEqual({
+            ...routing,
+            [projectedKey]: "Inspect [REDACTED:anthropic-key]",
+          });
+          expect(request.body + Buffer.concat(failures).toString()).not.toContain("sk-ant-");
+          expect(request.body).not.toContain(tail);
+        }
+      } finally {
+        await server.close();
+      }
+    },
+  );
 });
 
 describe("refusals", () => {
@@ -841,6 +932,46 @@ describe("install-codex.ts in the release bundle (A1.02, roborev 7654)", () => {
 });
 
 describe("bundle guard", () => {
+  it(
+    "rejects an untracked context filter in a dirty staging release",
+    async () => {
+      await withEnv(
+        {
+          HOME: scratch,
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_COUNT: "1",
+          GIT_CONFIG_KEY_0: "core.hooksPath",
+          GIT_CONFIG_VALUE_0: "/dev/null",
+        },
+        async () => {
+          const filter = "apps/cli/hooks/context-filter.mjs";
+          const root = makeFixture({ omitSource: filter });
+          copyFileSync(join(ROOT, filter), join(root, filter));
+          expect(fxGit(root, "ls-files", "--", filter)).toBe("");
+          expect(fxGit(root, "status", "--porcelain", "--untracked-files=all", "--", filter)).toBe(
+            `?? ${filter}`,
+          );
+
+          const outDir = join(scratch, "out-untracked-context");
+          await expect
+            .soft(
+              buildRelease({
+                root,
+                outDir,
+                webDir: tinyWeb(),
+                allowDirty: true,
+                environment: "staging",
+              }),
+            )
+            .rejects.toThrow(/context-filter\.mjs.*track|track.*context-filter\.mjs/i);
+          expect(existsSync(outDir) ? readdirSync(outDir) : []).toEqual([]);
+        },
+      );
+    },
+    SLOW,
+  );
+
   it(
     "fails when a workspace module outside the allowlist contains import.meta.url",
     async () => {

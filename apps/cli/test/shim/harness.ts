@@ -8,12 +8,14 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 
 export const SHIM = join(import.meta.dirname, "..", "..", "hooks", "claude-code-shim.sh");
 
@@ -65,17 +67,18 @@ export interface ShimRun {
 
 export interface ShimOptions {
   shell: string;
+  script?: string;
   input: string | Buffer;
   env: Record<string, string>;
   /** Working directory (a relative TASKVILLE_HOME resolves against it). */
   cwd?: string;
 }
 
-/** Runs the shim once, piping `input` to its stdin. */
+/** Runs an ordinary hook in the installed tool mode, piping `input` to its stdin. */
 export function runShim(options: ShimOptions): Promise<ShimRun> {
   const started = performance.now();
   return new Promise((resolve, reject) => {
-    const child = spawn(options.shell, [SHIM], {
+    const child = spawn(options.shell, [options.script ?? SHIM, "--tool"], {
       env: options.env,
       ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
       stdio: ["pipe", "pipe", "pipe"],
@@ -132,7 +135,7 @@ export interface Received {
   body: string;
 }
 
-export type Mode = { kind: "status"; status: number } | { kind: "hang" };
+export type Mode = { kind: "status"; status: number } | { kind: "hang" } | { kind: "drop" };
 
 /**
  * True for a request made by curl, the shim's only HTTP client (it never sets
@@ -166,6 +169,10 @@ export async function startServer(initial: Mode = { kind: "status", status: 202 
       });
       if (mode.kind === "hang") {
         hanging.add(() => res.destroy());
+        return;
+      }
+      if (mode.kind === "drop") {
+        res.destroy();
         return;
       }
       res.writeHead(mode.status, { "content-type": "application/json" });
@@ -251,4 +258,20 @@ export function hookPayload(index: number, bytes = 200): Record<string, unknown>
   // Quotes, backslashes, and non-ASCII so escaping mistakes would show.
   const filler = `${"x".repeat(pad)}`.replace(/x{40}/g, 'x"\\ é 🙂 x'.padEnd(40, "x"));
   return { ...base, tool_response: { stdout: filler } };
+}
+
+/**
+ * A disposable directory for a Node copy. Context hooks refuse a runtime under a directory other
+ * accounts can write, and Linux keeps its temporary directory shared.
+ */
+export function runtimeRoot(): { dir: string; remove(): void } {
+  const shared = (dir: string): boolean =>
+    (statSync(dir).mode & 0o022) !== 0 || (dirname(dir) !== dir && shared(dirname(dir)));
+  let base = realpathSync(tmpdir());
+  if (shared(base)) {
+    base = join(homedir(), ".cache");
+    mkdirSync(base, { recursive: true, mode: 0o700 });
+  }
+  const dir = realpathSync(mkdtempSync(join(base, "taskville-test-runtime-")));
+  return { dir, remove: () => rmSync(dir, { recursive: true, force: true }) };
 }

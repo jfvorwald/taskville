@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  accessSync,
   closeSync,
   constants,
   fchmodSync,
@@ -248,13 +249,15 @@ const MAX_SYMLINK_HOPS = 40;
  * by component from `/`, following every symlink to its target (and that target's own links), and
  * requires each directory passed through to be owned by root or this user and not writable by
  * group or other, and each symlink to be owned by root or this user. A sticky bit (like /tmp)
- * excuses the write bits, never the owner. The walk stops at the first component that does not
+ * excuses the write bits, never the owner. It does not excuse them for a program that later hooks
+ * run (`allowSticky` false): once that file is cleaned up, anyone can take its name. The walk stops at the first component that does not
  * exist yet (the home may be created later); the home itself is judged by `privateDirProblem`.
  */
 export function parentDirProblem(
   path: string,
   view: ParentView = realView,
   uid: number | undefined = process.getuid?.(),
+  allowSticky = true,
 ): string | undefined {
   const split = (p: string) => p.split("/").filter((part) => part !== "");
   const trusted = (stat: StatLike) => uid === undefined || stat.uid === uid || stat.uid === 0;
@@ -264,7 +267,7 @@ export function parentDirProblem(
   // An ancestor directory is unsafe when someone else owns it or can write it without the sticky bit.
   const dirProblem = (dir: string, stat: StatLike) => {
     if (!trusted(stat)) return `${dir} is owned by another user, who could replace ${path}`;
-    if ((stat.mode & GROUP_OTHER_WRITE) !== 0 && (stat.mode & STICKY) === 0) {
+    if ((stat.mode & GROUP_OTHER_WRITE) !== 0 && !(allowSticky && (stat.mode & STICKY) !== 0)) {
       return `${dir} is writable by other accounts and is not sticky, so one of them could replace ${path}; run chmod go-w ${dir} first`;
     }
     return undefined;
@@ -303,6 +306,32 @@ export function parentDirProblem(
     rest = after;
   }
   return undefined;
+}
+
+/** Verify the executable and its path before the installer gives them to context hooks. */
+export function checkHookRuntime(path: string): void {
+  try {
+    if (
+      isAbsolute(path) &&
+      parentDirProblem(path, realView, process.getuid?.(), false) === undefined
+    ) {
+      const resolved = realpathSync(path);
+      const file = lstatSync(resolved);
+      if (
+        file.isFile() &&
+        (file.uid === 0 || file.uid === process.getuid?.()) &&
+        (file.mode & GROUP_OTHER_WRITE) === 0
+      ) {
+        accessSync(resolved, constants.X_OK);
+        return;
+      }
+    }
+  } catch {
+    // An inaccessible file or path cannot be verified.
+  }
+  fail(
+    "The current Node executable or its path is unsafe for context hooks. Run Taskville with a privately installed Node.",
+  );
 }
 
 /**
