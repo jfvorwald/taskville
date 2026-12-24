@@ -1,5 +1,6 @@
 import { userInfo } from "node:os";
-import { maskMarker, redactText } from "@taskville/adapters/redact";
+import { SOURCE_ID as CODEX_SOURCE_ID } from "@taskville/adapters/codex";
+import { redactText } from "@taskville/adapters/redact";
 import {
   type EventBatchResponse,
   type IngestResult,
@@ -250,7 +251,7 @@ function compareWithLogged(
     const hash = clientContentHash({ ...parsed.event, payload: hashed });
     if (
       hash === logged.contentHash ||
-      matchesEarlierBashSummary(parsed.event, hashed.summary, logged, hook)
+      matchesEarlierBashSummary(parsed.event, hashed, logged, hook)
     ) {
       return {
         sourceEventId,
@@ -263,23 +264,21 @@ function compareWithLogged(
   return { sourceEventId, status: "conflict", existingEventId: logged.eventId };
 }
 
-// The Claude mapper clips tool summaries at 280 code points. At the limit an old
-// summary could be a prefix of a different command, so require room to spare.
+// Both mappers clip Bash summaries at 280 code points. At the limit an earlier
+// summary could be a prefix of a different command.
 const BASH_SUMMARY_LIMIT = 280;
-const SIMPLE_BASH_PREFIX =
-  /^[ \t]*(?:[\w./-]+\/)?sshpass[ \t]+(?:-e[ \t]+|-p[ \t]*(?<sshPassword>[\w.+:@%=-]+)[ \t]+)?(?:(?:[\w./-]+\/)?mysql(?:dump)?|"(?:[\w./ -]+\/)?mysql(?:dump)?"|'(?:[\w./ -]+\/)?mysql(?:dump)?')(?=[ \t])/d;
-const SENSITIVE_MARKER = maskMarker("sensitive-value");
 
 function matchesEarlierBashSummary(
   event: InputEvent,
-  normalizedSummary: unknown,
+  hashed: Record<string, unknown>,
   logged: StoredEventRecord,
   hook: Record<string, unknown>,
 ): boolean {
   const previous = logged.envelope;
+  const codex = event.sourceId === CODEX_SOURCE_ID;
   if (
-    event.sourceId !== CLAUDE_CODE_SOURCE_ID ||
-    previous.sourceId !== CLAUDE_CODE_SOURCE_ID ||
+    (!codex && event.sourceId !== CLAUDE_CODE_SOURCE_ID) ||
+    previous.sourceId !== event.sourceId ||
     event.type !== "tool_call.started" ||
     previous.type !== "tool_call.started" ||
     event.payload.toolName !== "Bash" ||
@@ -305,75 +304,34 @@ function matchesEarlierBashSummary(
   }
   const { command } = input;
   const summary = previous.payload.summary;
-  if (
-    typeof command !== "string" ||
-    command.length >= BASH_SUMMARY_LIMIT ||
-    typeof summary !== "string" ||
-    summary.length >= BASH_SUMMARY_LIMIT ||
-    earlierBashSummary(command, event.payload.summary, normalizedSummary) !== summary
-  ) {
-    return false;
-  }
+  if (typeof command !== "string" || typeof summary !== "string") return false;
 
-  // Verify the original hash in memory, including every other mapped field.
-  return (
-    clientContentHash({ ...event, payload: { ...event.payload, summary } }) === logged.contentHash
-  );
-}
+  // Codex records only its first line. Require independent redaction of that
+  // complete line to agree with the mapper and pipeline before looking back.
+  const lineEnd = codex ? command.indexOf("\n") : -1;
+  const line = lineEnd < 0 ? command : command.slice(0, lineEnd).replace(/\r$/, "");
+  if (line.length >= BASH_SUMMARY_LIMIT || summary.length >= BASH_SUMMARY_LIMIT) return false;
+  const current = redactText(line).text;
+  if (current !== event.payload.summary || current !== hashed.summary) return false;
 
-function earlierBashSummary(
-  command: string,
-  mappedSummary: string | undefined,
-  normalizedSummary: unknown,
-): string | undefined {
-  // Only simple words and balanced quotes qualify. The literal marker is
-  // allowed as text, including as a nested password.
-  const syntax = command.replaceAll(/\[REDACTED:[a-z-]+\]/g, "");
-  if (/[^\x20-\x7e\t]|[;&|`\\$<>(){}!*?~#[\]]/.test(syntax)) {
-    return undefined;
-  }
-  const prefix = SIMPLE_BASH_PREFIX.exec(command);
-  if (prefix === null) return undefined;
-  const { text, spans } = redactText(command);
-  if (text !== mappedSummary || text !== normalizedSummary) return undefined;
-
-  const [sshStart, sshEnd] = prefix.indices?.groups?.sshPassword ?? [];
-  const outer = spans[0];
-  const maskedOuter =
-    outer !== undefined &&
-    outer.kind === "sensitive-value" &&
-    outer.start === sshStart &&
-    outer.end === sshEnd;
-  const firstNestedSpan = maskedOuter ? 1 : 0;
-  let nextSpan = firstNestedSpan;
-  const args = /[ \t]+(-p(?:"[^"]+"|'[^']+')|"[^"]*"|'[^']*'|[^ \t"']+)(?=[ \t]|$)/dy;
-  args.lastIndex = prefix[0].length;
-  const end = command.trimEnd().length;
-  while (args.lastIndex < end) {
-    const arg = args.exec(command)?.indices?.[1];
-    if (arg === undefined) return undefined;
-    const span = spans[nextSpan];
-    if (span !== undefined && span.start < arg[1]) {
-      const password = /^(['"]?)-p(['"]?)([^'"]+)\2\1$/d.exec(command.slice(...arg));
-      const value = password?.indices?.[3];
-      if (
-        value === undefined ||
-        span.kind !== "sensitive-value" ||
-        span.start !== arg[0] + value[0] ||
-        span.end !== arg[0] + value[1]
-      ) {
-        return undefined;
-      }
-      nextSpan++;
+  // Claude Bash can also report a path. Only use the fallback where this field
+  // can be checked without relying on the newer scanner to equate two paths.
+  if (!codex) {
+    const file = Object.hasOwn(input, "file_path") ? input.file_path : undefined;
+    const notebook = Object.hasOwn(input, "notebook_path") ? input.notebook_path : undefined;
+    const path = file ?? notebook;
+    if (
+      typeof path === "string" &&
+      (!/^[\w./-]*$/.test(path) || (path !== "" && event.payload.filePaths?.[0] !== path))
+    ) {
+      return false;
     }
   }
-  if (nextSpan !== spans.length || nextSpan === firstNestedSpan) return undefined;
 
-  // At a272589d only the outer SSH password was masked in this shape. Keep
-  // every byte of each nested password, even when it spells a redaction marker.
-  return maskedOuter
-    ? command.slice(0, outer.start) + SENSITIVE_MARKER + command.slice(outer.end)
-    : command;
+  return (
+    redactText.matchesEarlierSimpleBashSummary(line, summary) &&
+    clientContentHash({ ...event, payload: { ...hashed, summary } }) === logged.contentHash
+  );
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {

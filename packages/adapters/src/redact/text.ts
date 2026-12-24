@@ -177,6 +177,8 @@ const MAX_USER = 128;
 // `login` word after it (see scanLoginSegment). A path in front (`/usr/bin/mysql`) is fine.
 const PASSWORD_COMMAND =
   /(?<![A-Za-z0-9_.-])(?:(mysqldump|mysql)|(sshpass)|(docker\.exe|docker|podman|nerdctl|finch|helm|oras|skopeo|crane|buildah))(?![A-Za-z0-9_-]|\.[A-Za-z0-9])/g;
+const SHELL_SCRIPT =
+  /(?<![\w.-])(?:(?:ba|da|a|k|z)?sh|fish)[ \t]+(?:--[\w-]+[ \t]+|-[A-Za-z]+[ \t]+)*?-[A-Za-z]*c[A-Za-z]*[ \t]+["']/g;
 
 // A `{"name": "DB_PASSWORD", "value": "..."}` pair (Kubernetes env, the GitHub API, AWS
 // tags, `docker inspect`) written as text, in either property order and across lines.
@@ -192,7 +194,15 @@ const VALUE_KEY = /(["'])value\1\s*:\s*/gi;
 const PAIR_SCAN_BUDGET = 500_000;
 
 /** Masks secret-looking values in a string. Deterministic and idempotent. */
-export function redactText(input: string): RedactedText {
+export const redactText = Object.assign(
+  (input: string): RedactedText => scanText(input, findPasswordFlags),
+  { matchesEarlierSimpleBashSummary },
+);
+
+function scanText(
+  input: string,
+  findPasswords: (text: string, candidates: Candidate[]) => void,
+): RedactedText {
   const candidates: Candidate[] = [];
   findPrivateKeys(input, candidates);
   findTokens(input, candidates);
@@ -200,13 +210,83 @@ export function redactText(input: string): RedactedText {
   const ends = valueEnds(input);
   findAssignments(input, ends, candidates);
   findFlags(input, ends, candidates);
-  findPasswordFlags(input, candidates);
+  findPasswords(input, candidates);
   findNameValuePairs(input, ends, candidates);
   findObjectPairs(input, ends, candidates);
   findAuthParams(input, candidates);
   findUserFlags(input, candidates);
   findStandaloneTokens(input, candidates);
   return applyMasks(input, merge(candidates));
+}
+
+// The older scanner advanced past the executable after sshpass, skipping its
+// password flags. Compare only complete, simple summaries and keep the earlier
+// representation inside this function.
+function matchesEarlierSimpleBashSummary(command: string, summary: string): boolean {
+  const withinLimit = (text: string) => text.length < 280;
+  if (!withinLimit(command) || !withinLimit(summary)) return false;
+
+  function earlierPass(input: string): string | undefined {
+    if (
+      /[^\x20-\x7e\t]|[;&|`\\$<>(){}!*?~#[\]]/.test(input.replaceAll(/\[REDACTED:[a-z-]+\]/g, ""))
+    ) {
+      return undefined;
+    }
+    const words = /[ \t]*((?:[^ \t"']+|"[^"]*"|'[^']*')+)/dy;
+    const args: [number, number][] = [];
+    while (words.lastIndex < input.trimEnd().length) {
+      const word = words.exec(input)?.indices?.[1];
+      if (word === undefined) return undefined;
+      args.push(word);
+    }
+    const [first, ...rest] = args;
+    if (first === undefined) return undefined;
+    const executable = input.slice(...first);
+    if (
+      [...executable.matchAll(PASSWORD_COMMAND)].length !== 1 ||
+      [...input.matchAll(PASSWORD_COMMAND)].some((match) => match[3] !== undefined)
+    ) {
+      return undefined;
+    }
+    const masks: Candidate[] = [];
+    const scan = () => scanText(input, (_, candidates) => candidates.push(...masks)).text;
+    if (/^(?:[\w./-]*\/)?sshpass$/.test(executable)) {
+      let index = 0;
+      while (index < rest.length) {
+        const bounds = rest[index++];
+        if (bounds === undefined) return undefined;
+        const [start, end] = bounds;
+        const word = input.slice(start, end);
+        if (/^(['"]?)(?:[\w./ -]*\/)?mysql(?:dump)?\1$/.test(word)) {
+          // A later command-shaped word could have started another scan then.
+          if (input.slice(end).match(PASSWORD_COMMAND) !== null) return undefined;
+          return scan();
+        }
+        if (/^-[ev]$/.test(word)) continue;
+        if (!/^-[pfdP]/.test(word)) return undefined;
+        const value: [number, number] | undefined =
+          word.length === 2 ? rest[index++] : [start + 2, end];
+        if (value === undefined) return undefined;
+        if (word.charAt(1) === "p") pushPassword(input, ...value, masks);
+      }
+      return undefined;
+    }
+    if (!/^(?:[\w./-]*\/)?mysql(?:dump)?$/.test(executable)) return undefined;
+    for (const [start, end] of rest) {
+      if (input.startsWith("-p", start)) pushPassword(input, start + 2, end, masks);
+    }
+    return scan();
+  }
+
+  const mapped = earlierPass(command);
+  // The Codex mapper cleans the first line again before ingestion. Require
+  // the earlier result to be stable across that additional pass.
+  return (
+    mapped !== undefined &&
+    withinLimit(mapped) &&
+    earlierPass(mapped) === summary &&
+    earlierPass(summary) === summary
+  );
 }
 
 function findPrivateKeys(input: string, out: Candidate[]): void {
@@ -358,6 +438,11 @@ function findFlags(input: string, ends: Ends, out: Candidate[]): void {
 function findPasswordFlags(input: string, out: Candidate[]): void {
   const mysqlUntil = { plain: 0, quoted: 0 };
   const sshpassUntil = { plain: 0, quoted: 0 };
+  let operandsUntil = 0;
+  const scripts = input.matchAll(SHELL_SCRIPT);
+  let script = scripts.next().value;
+  let scriptEnd = 0;
+  let doubleScript = false;
   let dockerUntil = 0;
   let flatUntil = 0;
   for (const match of input.matchAll(PASSWORD_COMMAND)) {
@@ -372,6 +457,17 @@ function findPasswordFlags(input: string, out: Candidate[]): void {
         flatUntil = scanLoginSegment(input, match.index + match[0].length, out, true);
       }
       continue;
+    }
+    // A word consumed by sshpass is an option operand, even if it names a client.
+    if (match.index < operandsUntil) continue;
+    while (script !== undefined && script.index < match.index && scriptEnd <= match.index) {
+      const start = script.index + script[0].length;
+      if (start >= scriptEnd) {
+        const quote = input.charAt(start - 1);
+        scriptEnd = quotedEnd(input, start, quote);
+        doubleScript = quote === '"';
+      }
+      script = scripts.next().value;
     }
     const basenameEnd = match.index + match[0].length;
     if (input.charAt(basenameEnd) === "/") continue; // a directory component
@@ -389,7 +485,17 @@ function findPasswordFlags(input: string, out: Candidate[]): void {
     // Loose matches may scan past a quoted executable or a command of the other kind.
     const mode = end === basenameEnd ? "plain" : "quoted";
     if (match.index >= until[mode]) {
-      until[mode] = scanShortPasswordOptions(input, end, sshpass, out);
+      const inScript = match.index < scriptEnd;
+      const limit = inScript ? scriptEnd : input.length;
+      until[mode] = scanShortPasswordOptions(
+        input,
+        end,
+        sshpass,
+        out,
+        limit,
+        inScript && doubleScript,
+      );
+      if (sshpass) operandsUntil = until[mode];
     }
   }
 }
@@ -437,73 +543,168 @@ function plainWordStart(input: string, end: number): number {
   return start;
 }
 
+// Short options that can precede a password option in the same word. An
+// option that accepts an argument (such as -h) owns the remainder of the word.
+const MYSQL_SWITCHES = "?aAbBcCdEfFGHiKLlnNoqQrRstUvVwxX";
+const SSHPASS_SWITCHES = "ev";
+const ANSI_ESCAPE = /(?:x[\da-fA-F]{1,2}|u[\da-fA-F]{1,4}|U[\da-fA-F]{1,8}|[0-7]{1,3})/y;
+
+interface OptionCharacter {
+  char: string;
+  end: number;
+  quote: string;
+}
+
+/** Reads only as much of a shell word as needed to identify the option. */
+function* optionCharacters(
+  input: string,
+  start: number,
+  end: number,
+  doubleScript: boolean,
+): Generator<OptionCharacter, void> {
+  let quote = "";
+  for (let at = start; at < end; ) {
+    if (quote !== "" && input.startsWith(quote === "$'" ? "'" : quote, at)) {
+      at += quote === "$'" ? 1 : quote.length;
+      quote = "";
+      continue;
+    }
+    const ch = input.charAt(at);
+    if (quote === "") {
+      const escapedEnd = doubleScript ? escapedQuoteEnd(input, at, end) : at;
+      if (escapedEnd > at) quote = input.slice(at, at + 2);
+      else if (input.startsWith("$'", at)) quote = "$'";
+      else if (ch === "'" || ch === '"') quote = ch;
+      if (quote !== "") {
+        at += quote.length;
+        continue;
+      }
+    }
+    at++;
+    if (ch === "\\" && at < end && quote !== "'") {
+      if (quote === "$'") {
+        ANSI_ESCAPE.lastIndex = at;
+        const digits = ANSI_ESCAPE.exec(input)?.[0];
+        if (digits !== undefined && at + digits.length <= end) {
+          at += digits.length;
+          const hex = /^[xuU]/.test(digits);
+          const code = Number.parseInt(hex ? digits.slice(1) : digits, hex ? 16 : 8);
+          yield { char: code <= 0x7f ? String.fromCharCode(code) : "\ufffd", end: at, quote };
+          continue;
+        }
+      }
+      const next = input.charAt(at);
+      if (quote === "" || quote === "$'" || next === "\\" || next === '"') {
+        at++;
+        if (quote !== "$'" && next === "\n") continue;
+        if (quote !== "$'" && next === "\r" && input.charAt(at) === "\n") {
+          at++;
+          continue;
+        }
+        yield { char: next, end: at, quote };
+        continue;
+      }
+    }
+    yield { char: ch, end: at, quote };
+  }
+}
+
+function passwordOption(
+  chars: Generator<OptionCharacter, void>,
+  sshpass: boolean,
+): (OptionCharacter & { flag: string }) | undefined {
+  const first = chars.next().value;
+  if (first?.char !== "-") return undefined;
+  const second = chars.next().value;
+  if (second === undefined) return undefined; // lone hyphen
+  if (second.char === "-") {
+    let name = "";
+    for (const part of chars) {
+      if (part.char === "=" && !sshpass && /^password[123]?$/.test(name)) {
+        return { ...part, flag: "p" };
+      }
+      name += part.char;
+      if (name.length > "password1".length) break;
+    }
+    return { ...second, flag: name === "" ? "--" : "" };
+  }
+  const switches = sshpass ? SSHPASS_SWITCHES : MYSQL_SWITCHES;
+  let part: OptionCharacter = second;
+  for (;;) {
+    if (part.char === "p" || (sshpass && "fdP".includes(part.char))) {
+      return { ...part, flag: part.char };
+    }
+    if (!switches.includes(part.char)) break;
+    const next = chars.next().value;
+    if (next === undefined) break;
+    part = next;
+  }
+  return { ...second, flag: "" };
+}
+
 function scanShortPasswordOptions(
   input: string,
   from: number,
   sshpass: boolean,
   out: Candidate[],
+  limit: number,
+  doubleScript: boolean,
 ): number {
   let at = from;
   for (;;) {
-    at = skipBlanks(input, at);
-    const quote = input.charAt(at);
-    const quoted = (quote === '"' || quote === "'") && input.charAt(at + 1) === "-";
-    const escapedEnd = input.charAt(at + 2) === "-" ? escapedQuoteEnd(input, at, input.length) : at;
-    const escaped = escapedEnd > at;
-    const optionStart = escaped ? at + 2 : quoted ? at + 1 : at;
-    const option = input.charAt(optionStart) === "-";
-    if (sshpass && !option) return at; // leave the nested command for the outer scan
-    const flag = input.charAt(optionStart + 1);
-    const value = optionStart + 2;
-    const quoteEnd = escaped ? escapedEnd - 2 : quoted ? quotedEnd(input, optionStart, quote) : -1;
-    const attached = quoteEnd === value ? value + (escaped ? 2 : 1) : value;
-    // A leading escaped quote in the attached value may enclose spaces.
-    const attachedEnd =
-      option && flag === "p" && (quoteEnd < 0 || quoteEnd === value)
-        ? escapedQuoteEnd(input, attached, input.length)
-        : attached;
-    const escapedWord = attachedEnd > attached || escaped;
-    const end = shellWordEnd(
-      input,
-      attachedEnd > attached ? attachedEnd : escapedEnd,
-      false,
-      escapedWord,
-    );
-    if (end === at) return at;
+    const start = Math.min(skipShellBlanks(input, at), limit);
+    const end = shellWordEnd(input, start, false, limit, doubleScript);
+    if (end === start) return start;
+    const option = passwordOption(optionCharacters(input, start, end, doubleScript), sshpass);
+    if (sshpass && option === undefined) return start; // leave the nested command eligible
+    if (sshpass && option?.flag === "--") return end;
     at = end;
-    if (!option) continue;
+    if (option === undefined || option.flag === "" || option.flag === "--") continue;
 
-    const closesWrapper = escapedWord && input.charAt(end) === '"';
-    const close = quoteEnd < 0 ? end : quoteEnd;
-    const afterClose = escaped ? escapedEnd : Math.min(close + 1, end);
-    const suffix = input.charAt(afterClose);
-    const wrapperClose =
-      close < end && afterClose + 1 === end && (suffix === '"' || suffix === "'");
-    const valueEnd = wrapperClose ? afterClose : end;
-    const valueStart = close === value && close < end ? afterClose : value;
-    if (flag === "p" && valueStart < valueEnd) {
-      if (valueStart < close && close < valueEnd) {
-        // Preserve the quote in `"-pSECRET"` and in words with an unquoted suffix.
-        pushPassword(input, valueStart, close, out, true);
-        pushPassword(input, afterClose, valueEnd, out, true);
-      } else {
-        pushPassword(input, valueStart, valueEnd, out, true);
+    const { flag, quote } = option;
+    let valueStart = option.end;
+    if (quote !== "") {
+      const delimiter = quote === "$'" ? "'" : quote;
+      const close = quotedEnd(input, valueStart, delimiter, end, quote === "$'");
+      if (flag === "p") {
+        if (quote === "$'") {
+          // ANSI-C quoting makes a variable-looking value literal.
+          if (valueStart < close && !isWholeMarker(input, valueStart, close)) {
+            out.push({ start: valueStart, end: close, kind: "sensitive-value" });
+          }
+        } else {
+          pushPassword(input, valueStart, close, out, true);
+        }
       }
-    } else if (
-      sshpass &&
-      !closesWrapper &&
-      valueStart === valueEnd &&
-      (flag === "p" || flag === "f" || flag === "d" || flag === "P")
-    ) {
-      // sshpass -p VALUE, -f FILE, -d FD and -P PROMPT take a separate argument.
-      const start = skipBlanks(input, end);
-      const escapedArgument = input.charAt(start) === "\\" && /['"]/.test(input.charAt(start + 1));
-      at = shellWordEnd(input, escapedQuoteEnd(input, start, input.length), false, escapedArgument);
-      if (flag === "p") pushPassword(input, start, at, out, true);
-      if (escapedArgument && input.charAt(at) === '"') return at;
+      valueStart = Math.min(close + delimiter.length, end);
+      if (close > option.end) {
+        if (flag === "p") pushPassword(input, valueStart, end, out, true);
+        continue;
+      }
     }
-    if (closesWrapper) return at;
+    const hasValue =
+      valueStart < end &&
+      (!sshpass || !optionCharacters(input, valueStart, end, doubleScript).next().done);
+    if (hasValue) {
+      if (flag === "p") pushPassword(input, valueStart, end, out, true);
+    } else if (sshpass) {
+      // sshpass -p VALUE, -f FILE, -d FD and -P PROMPT take a separate argument.
+      const value = Math.min(skipShellBlanks(input, end), limit);
+      at = shellWordEnd(input, value, false, limit, doubleScript);
+      if (flag === "p") pushPassword(input, value, at, out, true);
+    }
   }
+}
+
+function skipShellBlanks(input: string, at: number): number {
+  let start = skipBlanks(input, at);
+  while (input.charAt(start) === "\\") {
+    if (input.charAt(start + 1) === "\n") start += 2;
+    else if (input.startsWith("\r\n", start + 1)) start += 3;
+    else break;
+    start = skipBlanks(input, start);
+  }
+  return start;
 }
 
 /**
@@ -918,19 +1119,32 @@ function userSeparator(input: string, at: number): { colon: number; quote: strin
  * End of the shell word at `at`: quoted and unquoted segments joined, complete
  * references (`$(id -u)`) taken whole, backslash escapes honored. Ends at whitespace or a
  * command separator outside quotes; an unterminated quote ends it at the line end. With `flat`
- * set, quote characters are ordinary characters and do not group words. A double quote
- * closes the surrounding shell word when scanning the argument of a nested command.
+ * set, quote characters are ordinary characters and do not group words.
  */
-function shellWordEnd(input: string, at: number, flat = false, inDoubleQuotes = false): number {
+function shellWordEnd(
+  input: string,
+  at: number,
+  flat = false,
+  limit = input.length,
+  doubleScript = false,
+): number {
   let i = at;
-  while (i < input.length) {
+  while (i < limit) {
     const ch = input.charAt(i);
-    if (inDoubleQuotes && ch === '"') return i;
-    if (!flat && (ch === '"' || ch === "'")) {
-      const close = quotedEnd(input, i + 1, ch);
-      if (input.charAt(close) !== ch) return close;
+    const ansi = ch === "$" && input.charAt(i + 1) === "'";
+    if (!flat && (ch === '"' || ch === "'" || ansi)) {
+      const quote = ansi ? "'" : ch;
+      const close = quotedEnd(input, i + (ansi ? 2 : 1), quote, limit, ansi);
+      if (close === limit || input.charAt(close) !== quote) return close;
       i = close + 1;
       continue;
+    }
+    if (doubleScript && ch === "\\") {
+      const close = escapedQuoteEnd(input, i, limit);
+      if (close > i) {
+        i = close;
+        continue;
+      }
     }
     const ref = referenceLength(input, i);
     if (ref > 0) {
@@ -950,21 +1164,27 @@ function shellWordEnd(input: string, at: number, flat = false, inDoubleQuotes = 
     if (UNQUOTED_STOP.has(ch) || /\s/.test(ch)) return i;
     i += 1;
   }
-  return Math.min(i, input.length);
+  return Math.min(i, limit);
 }
 
 /**
  * Index of the `quote` that closes a quoted segment whose text starts at `from`,
  * or of the line end (or text end) if none. Backslash escapes inside double quotes.
  */
-function quotedEnd(input: string, from: number, quote: string): number {
+function quotedEnd(
+  input: string,
+  from: number,
+  quote: string,
+  limit = input.length,
+  ansi = false,
+): number {
   let j = from;
-  while (j < input.length) {
+  while (j < limit) {
     const ch = input.charAt(j);
-    if (ch === quote || ch === "\n" || ch === "\r") return j;
-    j += ch === "\\" && quote === '"' ? 2 : 1;
+    if (input.startsWith(quote, j) || ch === "\n" || ch === "\r") return j;
+    j += ch === "\\" && (quote === '"' || ansi) ? 2 : 1;
   }
-  return input.length;
+  return limit;
 }
 
 /**
