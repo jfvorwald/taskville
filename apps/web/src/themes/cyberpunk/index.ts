@@ -8,7 +8,7 @@ const tokens: ThemeTokens = {
   "--tv-scene-bg": "#152236",
   "--tv-surface": "#17263b",
   "--tv-text": "#d8e6ff",
-  "--tv-text-muted": "#c5d1e7",
+  "--tv-text-muted": "#b8c2db",
   "--tv-accent": "#35d6ff",
   "--tv-focus": "#ffb84d",
   "--tv-ok": "#5fb98a",
@@ -39,6 +39,7 @@ const tokens: ThemeTokens = {
 /** Night: deeper sky, dimmer walls, brighter neon and lights. */
 const night: Partial<ThemeTokens> = {
   "--tv-scene-bg": "#0c1629",
+  "--tv-text-muted": "#c5d1e7",
   "--tv-neon": "#7df4ff",
   "--tv-accent": "#7df4ff",
   "--tv-city-wall": "#485a78",
