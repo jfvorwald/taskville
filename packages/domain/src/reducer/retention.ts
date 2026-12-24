@@ -1,5 +1,5 @@
 import type { PendingRequest, RequestsState } from "./attention/index.ts";
-import { type IdMap, put, removeKeys } from "./entities/maps.ts";
+import { getOwn, type IdMap, put, removeKeys } from "./entities/maps.ts";
 import { compareTimestamps } from "./entities/time.ts";
 import type { Agent, EntitiesState, Task } from "./entities/types.ts";
 
@@ -108,7 +108,16 @@ function retainTasks<S extends RetainedState>(s: S): S {
 }
 
 function retainRequests<S extends RetainedState>(s: S): S {
-  const closed = Object.values(s.requests).filter((r) => r.state !== "open");
+  const aliases = s.bridgeAliases ?? {};
+  // A closed request can still represent an unheld alias whose wait is open.
+  const closed = Object.values(s.requests).filter(
+    (r) =>
+      r.state !== "open" &&
+      !r.mergedBridgeRequestIds?.some((id) => {
+        const alias = getOwn(aliases, id);
+        return alias !== undefined && alias.closedAt === undefined;
+      }),
+  );
   const beyond = beyondNewest(
     closed,
     (r: PendingRequest) =>
@@ -117,9 +126,11 @@ function retainRequests<S extends RetainedState>(s: S): S {
   );
   if (beyond.length === 0) return s;
   const drop = new Set(beyond.map((r) => r.id));
+  const dropAliases = new Set(beyond.flatMap((r) => r.mergedBridgeRequestIds ?? []));
   return {
     ...s,
     requests: removeKeys(s.requests, drop) as Record<string, PendingRequest>,
+    ...(s.bridgeAliases === undefined ? {} : { bridgeAliases: removeKeys(aliases, dropAliases) }),
     retired: { ...s.retired, requests: s.retired.requests + drop.size },
   };
 }

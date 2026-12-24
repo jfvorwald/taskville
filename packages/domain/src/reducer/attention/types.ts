@@ -30,6 +30,8 @@ export interface PendingRequest {
   openedAt: string;
   /** Exact occurrence time of an explicit live resolution recorded by the engine. */
   resolvedAt?: string;
+  /** End of a folded unheld request's wait inferred from a same-session event. */
+  unheldEndedAt?: string;
   /** First known mapped notice prompt, used to reject conflicts while open. */
   noticePromptId?: string;
   /** A mapped notice was attached to a bridge, even if the notice had no prompt ID. */
@@ -56,8 +58,13 @@ export interface PendingRequest {
   mergedBridgeRequestIds?: string[];
   /** A bridge alias's known prompt, used only to veto conflicting open merges. */
   mergedBridgePromptId?: string;
-  /** At least one folded bridge alias lacked a recorded prompt ID. */
-  hasBridgeAliasWithoutPrompt?: true;
+}
+
+/** An unheld Claude bridge alias can make notice matching ambiguous during its own wait. */
+export interface BridgeAlias {
+  openedAt: string;
+  promptId?: string;
+  closedAt?: string;
 }
 
 /** A command relayed to a source, projected from `command.*` events. */
@@ -77,4 +84,6 @@ export interface Command {
 export interface RequestsState {
   requests: Record<string, PendingRequest>;
   commands: Record<string, Command>;
+  /** Alias lifetimes are independent of the displayed request's outcome. */
+  bridgeAliases?: Readonly<Record<string, BridgeAlias>>;
 }

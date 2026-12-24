@@ -5,9 +5,10 @@ import {
   type StoredEnvelope,
   type StoredEnvelopeOf,
 } from "@taskville/protocol";
+import { getOwn, put } from "../entities/maps.ts";
 import { compareTimestamps, earlierTimestamp } from "../entities/time.ts";
 import { BRIDGE_SOURCE_ID, isEngineSource } from "./sources.ts";
-import type { Command, PendingRequest, RequestsState } from "./types.ts";
+import type { BridgeAlias, Command, PendingRequest, RequestsState } from "./types.ts";
 
 const UNHELD_BRIDGE_SOURCE_ID = `${RESERVED_SOURCE_PREFIX}bridge-unheld`;
 
@@ -24,18 +25,8 @@ export function reduceRequests(state: RequestsState, event: StoredEnvelope): Req
     case "request.opened":
       return opened(state, event);
     case "request.resolved":
-      return isEngineSource(event.sourceId)
-        ? close(
-            state,
-            event.payload.requestId,
-            event.payload.resolution,
-            !event.late && event.provenance === "live" ? event.occurredAt : undefined,
-          )
-        : state;
     case "request.expired":
-      return isEngineSource(event.sourceId)
-        ? close(state, event.payload.requestId, "expired")
-        : state;
+      return isEngineSource(event.sourceId) ? close(state, event) : state;
     case "tool_call.finished":
     case "session.turn_ended":
     case "session.turn_failed":
@@ -96,7 +87,7 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
   };
 
   const permissionTarget =
-    correlation === undefined ? undefined : noticeMergeTarget(state.requests, request);
+    correlation === undefined ? undefined : noticeMergeTarget(state, request);
   const target = permissionTarget ?? (late ? undefined : mergeTarget(state.requests, request));
   if (target === undefined) {
     return { ...state, requests: { ...state.requests, [request.id]: request } };
@@ -135,12 +126,7 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
     permissionTarget !== undefined || canonical.hasMergedNotice || alias.hasMergedNotice;
   const mergedBridgePromptId =
     canonical.mergedBridgePromptId ?? aliasCorrelation?.promptId ?? alias.mergedBridgePromptId;
-  const bridgeAlias = isBridgeRequest(alias);
-  const hasBridgeAliasWithoutPrompt =
-    canonical.hasBridgeAliasWithoutPrompt ||
-    alias.hasBridgeAliasWithoutPrompt ||
-    (bridgeAlias && aliasCorrelation?.promptId === undefined);
-  const bridgeAliasIds = bridgeAlias
+  const bridgeAliasIds = isBridgeRequest(alias)
     ? [...(target.mergedBridgeRequestIds ?? []), alias.id]
     : target.mergedBridgeRequestIds;
   const merged: PendingRequest = {
@@ -149,13 +135,24 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
     ...(noticePromptId === undefined ? {} : { noticePromptId }),
     ...(hasMergedNotice ? { hasMergedNotice: true } : {}),
     ...(mergedBridgePromptId === undefined ? {} : { mergedBridgePromptId }),
-    ...(hasBridgeAliasWithoutPrompt ? { hasBridgeAliasWithoutPrompt: true } : {}),
     openedAt,
     mergedRequestIds: [...target.mergedRequestIds, alias.id],
     ...(bridgeAliasIds === undefined ? {} : { mergedBridgeRequestIds: bridgeAliasIds }),
   };
   const requests = { ...state.requests, [merged.id]: merged };
   if (promote) delete requests[target.id];
+  if (
+    alias.unheldBridge &&
+    aliasCorrelation?.source === "bridge" &&
+    alias.agentId.startsWith("claude-code:")
+  ) {
+    const { openedAt, promptId } = aliasCorrelation;
+    const bridgeAliases = put(state.bridgeAliases ?? {}, alias.id, {
+      openedAt,
+      ...(promptId === undefined ? {} : { promptId }),
+    });
+    return { ...state, requests, bridgeAliases };
+  }
   return { ...state, requests };
 }
 
@@ -225,7 +222,11 @@ function promptsConflict(a: string | undefined, b: string | undefined): boolean 
 }
 
 /** The project, agent and prompt evidence for a bridge that could explain a notice. */
-function compatibleBridge(notice: PendingRequest, bridge: PendingRequest): boolean {
+function compatibleBridge(
+  notice: PendingRequest,
+  bridge: PendingRequest,
+  aliases: NonNullable<RequestsState["bridgeAliases"]>,
+): boolean {
   const observation = notice.permissionCorrelation;
   const hold = bridge.permissionCorrelation;
   if (
@@ -240,44 +241,60 @@ function compatibleBridge(notice: PendingRequest, bridge: PendingRequest): boole
 
   const folded = bridge.mergedBridgeRequestIds !== undefined;
   const promptId = !folded && bridge.state === "open" ? promptIdForMerge(bridge) : hold.promptId;
-  if (!bridge.hasBridgeAliasWithoutPrompt && promptsConflict(promptId, notice.noticePromptId)) {
-    return false;
+  if (!promptsConflict(promptId, notice.noticePromptId)) {
+    if (!folded && bridge.state === "open") return true;
+    const closedAt = bridge.resolvedAt ?? bridge.unheldEndedAt;
+    if (
+      (bridge.state === "open" || closedAt !== undefined) &&
+      duringWait(observation.openedAt, hold.openedAt, closedAt)
+    )
+      return true;
   }
-  if (bridge.state === "open") return true;
-  // A folded bridge can make the notice ambiguous over its combined wait interval.
-  const openedAt = folded ? earlierTimestamp(bridge.openedAt, hold.openedAt) : hold.openedAt;
+  // Unheld aliases can still make a notice ambiguous after the held request closes.
   return (
-    bridge.resolvedAt !== undefined &&
-    compareTimestamps(observation.openedAt, openedAt) >= 0 &&
-    compareTimestamps(observation.openedAt, bridge.resolvedAt) < 0
+    bridge.mergedBridgeRequestIds?.some((id) => {
+      const alias = getOwn(aliases, id);
+      return (
+        alias !== undefined &&
+        !promptsConflict(alias.promptId, notice.noticePromptId) &&
+        duringWait(observation.openedAt, alias.openedAt, alias.closedAt)
+      );
+    }) ?? false
+  );
+}
+
+function duringWait(at: string, openedAt: string, closedAt?: string): boolean {
+  return (
+    compareTimestamps(at, openedAt) >= 0 &&
+    (closedAt === undefined || compareTimestamps(at, closedAt) < 0)
   );
 }
 
 /** A nameless notice needs one compatible record. A resolved match also needs a known prompt. */
 function noticeMergeTarget(
-  requests: Record<string, PendingRequest>,
+  state: RequestsState,
   incoming: PendingRequest,
 ): PendingRequest | undefined {
-  const candidates = Object.values(requests);
+  const candidates = Object.values(state.requests);
+  const aliases = state.bridgeAliases ?? {};
   if (incoming.permissionCorrelation?.source === "notice") {
-    const matches = candidates.filter((bridge) => compatibleBridge(incoming, bridge));
+    const matches = candidates.filter((bridge) => compatibleBridge(incoming, bridge, aliases));
     const match = matches.length === 1 ? matches[0] : undefined;
     if (match === undefined || match.mergedBridgeRequestIds !== undefined) return undefined;
     const promptId = incoming.noticePromptId;
-    if (match.state === "open") {
-      // This bridge can still make a match ambiguous even if it cannot accept another notice.
-      return !match.hasMergedNotice || (promptId !== undefined && promptId === match.noticePromptId)
-        ? match
-        : undefined;
-    }
+    // A bridge can make a match ambiguous even if it cannot absorb another notice.
+    if (match.hasMergedNotice && (promptId === undefined || promptId !== match.noticePromptId))
+      return undefined;
+    if (match.state === "open") return match;
     return promptId !== undefined && promptId === match.permissionCorrelation?.promptId
       ? match
       : undefined;
   }
 
-  const matches = candidates.filter((notice) => compatibleBridge(notice, incoming));
+  const matches = candidates.filter((notice) => compatibleBridge(notice, incoming, aliases));
   const match = matches.length === 1 ? matches[0] : undefined;
-  return match !== undefined && !candidates.some((bridge) => compatibleBridge(match, bridge))
+  return match !== undefined &&
+    !candidates.some((bridge) => compatibleBridge(match, bridge, aliases))
     ? match
     : undefined;
 }
@@ -339,12 +356,27 @@ function findRequest(
 /** Closes an open request and preserves the first outcome and explicit resolution time. */
 function close(
   state: RequestsState,
-  requestId: string,
-  to: RequestState,
-  resolvedAt?: string,
+  event: StoredEnvelopeOf<"request.resolved" | "request.expired">,
 ): RequestsState {
+  const { requestId } = event.payload;
   const request = findRequest(state.requests, requestId);
-  if (request === undefined || request.mergedBridgeRequestIds?.includes(requestId)) return state;
+  if (request === undefined) return state;
+  const closedAt = !event.late && event.provenance === "live" ? event.occurredAt : undefined;
+  if (request.mergedBridgeRequestIds?.includes(requestId)) {
+    const aliases = state.bridgeAliases ?? {};
+    const alias = getOwn(aliases, requestId);
+    if (
+      alias === undefined ||
+      closedAt === undefined ||
+      (event.sessionId !== undefined && event.sessionId !== request.sessionId) ||
+      (event.agentId !== undefined && event.agentId !== request.agentId) ||
+      !duringWait(closedAt, alias.openedAt, alias.closedAt)
+    )
+      return state;
+    return { ...state, bridgeAliases: put(aliases, requestId, { ...alias, closedAt }) };
+  }
+  const to: RequestState = event.type === "request.resolved" ? event.payload.resolution : "expired";
+  const resolvedAt = event.type === "request.resolved" ? closedAt : undefined;
   if (request.state !== "open") {
     // PostToolUse can close an unheld request before the bridge records the terminal answer.
     // Keep the existing outcome and accept its first explicit timestamp from the bridge record.
@@ -369,13 +401,45 @@ function close(
  */
 function closeSession(state: RequestsState, event: StoredEnvelope): RequestsState {
   let requests: Record<string, PendingRequest> | undefined;
+  const aliases = state.bridgeAliases;
+  const closedAliases: Array<[string, BridgeAlias]> = [];
   for (const request of Object.values(state.requests)) {
-    if (request.state !== "open" || request.sessionId !== event.sessionId) continue;
+    if (request.sessionId !== event.sessionId) continue;
+    if (
+      aliases !== undefined &&
+      event.provenance === "live" &&
+      matchesClosingAgent(request.agentId, event)
+    ) {
+      for (const id of request.mergedBridgeRequestIds ?? []) {
+        const alias = getOwn(aliases, id);
+        if (alias !== undefined && duringWait(event.occurredAt, alias.openedAt, alias.closedAt)) {
+          closedAliases.push([id, { ...alias, closedAt: event.occurredAt }]);
+        }
+      }
+    }
+    if (request.state !== "open") continue;
     if (!closesRequest(request, event)) continue;
+    const correlation = request.permissionCorrelation;
+    const unheldEndedAt =
+      request.unheldBridge &&
+      request.mergedBridgeRequestIds !== undefined &&
+      correlation?.source === "bridge" &&
+      request.agentId.startsWith("claude-code:") &&
+      event.provenance === "live" &&
+      compareTimestamps(event.occurredAt, correlation.openedAt) >= 0
+        ? event.occurredAt
+        : undefined;
     requests ??= { ...state.requests };
-    requests[request.id] = { ...request, state: "answered_elsewhere" };
+    requests[request.id] = {
+      ...request,
+      state: "answered_elsewhere",
+      ...(unheldEndedAt === undefined ? {} : { unheldEndedAt }),
+    };
   }
-  return requests === undefined ? state : { ...state, requests };
+  const next = requests === undefined ? state : { ...state, requests };
+  return closedAliases.length === 0
+    ? next
+    : { ...next, bridgeAliases: { ...aliases, ...Object.fromEntries(closedAliases) } };
 }
 
 /**
@@ -398,6 +462,10 @@ export function closesRequest(request: PendingRequest, event: StoredEnvelope): b
   const correlation = request.permissionCorrelation;
   const openedAt = correlation?.source === "bridge" ? correlation.openedAt : request.openedAt;
   if (event.late && compareTimestamps(event.occurredAt, openedAt) < 0) return false;
+  return matchesClosingAgent(request.agentId, event);
+}
+
+function matchesClosingAgent(agentId: string, event: StoredEnvelope): boolean {
   if (
     event.type === "session.turn_ended" ||
     event.type === "session.prompt_submitted" ||
@@ -405,7 +473,7 @@ export function closesRequest(request: PendingRequest, event: StoredEnvelope): b
   ) {
     return true;
   }
-  return event.agentId === request.agentId;
+  return event.agentId === agentId;
 }
 
 // --- commands ---------------------------------------------------------------------------------
