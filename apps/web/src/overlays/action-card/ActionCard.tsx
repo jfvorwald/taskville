@@ -9,12 +9,15 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
+import { redactText } from "../../../../../packages/adapters/src/redact/text.ts";
 import { useData } from "../../data/react.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
 import { useSession } from "../../pairing/session.tsx";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import type { OverlayDefinition, OverlayMode, OverlayProps } from "../host/types.ts";
+import { getSettingsStore } from "../settings/store.ts";
 import styles from "./action-card.module.css";
 import {
   buildDecideBody,
@@ -26,7 +29,7 @@ import {
   type HeldRequest,
   sendCommand,
 } from "./api.ts";
-import { copyOnlyText, formatWaiting, visibleControls } from "./format.ts";
+import { copyOnlyText, formatWaiting, stripControls, visibleControls } from "./format.ts";
 import { inputText } from "./input.ts";
 import { inputMaskSpans, type MaskSpan, markControls } from "./mask.ts";
 import { type CardTarget, useCardTarget } from "./target.ts";
@@ -163,6 +166,48 @@ function InputBox({
   );
 }
 
+function recordedSessionLine({ inputPreview, toolName }: CardTarget): string | undefined {
+  if (inputPreview === undefined) return undefined;
+  let input: { plan?: unknown; questions?: { question?: unknown }[] } | null;
+  try {
+    input = JSON.parse(inputPreview);
+  } catch {
+    // The engine caps the recorded JSON. A partial document is not safe to excerpt.
+    return undefined;
+  }
+  const text =
+    toolName === "ExitPlanMode"
+      ? input?.plan
+      : Array.isArray(input?.questions)
+        ? input.questions[0]?.question
+        : undefined;
+  if (typeof text !== "string") return undefined;
+  const [firstLine = ""] = text.split(/[\r\n\u0085\u2028\u2029]/u, 1);
+  const line = stripControls(firstLine.replaceAll("\t", " ")).trim();
+  return line === "" ? undefined : visibleControls(redactText(line.toWellFormed()).text);
+}
+
+function SessionOnlyPreview({ target }: { target: CardTarget }) {
+  const settings = getSettingsStore();
+  const { privacyMode } = useSyncExternalStore(
+    settings.subscribe,
+    settings.getSnapshot,
+    settings.getSnapshot,
+  );
+  if (privacyMode) return null;
+  const line = recordedSessionLine(target);
+  return line === undefined ? (
+    <p className={styles.hint}>Recorded preview unavailable.</p>
+  ) : (
+    <>
+      <p className={styles.hint}>Recorded preview (first line)</p>
+      <p className={styles.input} style={{ flexShrink: 0, maxHeight: "none" }}>
+        {line}
+      </p>
+    </>
+  );
+}
+
 /**
  * The action card (ARCHITECTURE.md 2.4): for the selected agent that needs you, who is asking,
  * for what, the exact input, and Allow once, Deny or Open session. Every string from the agent or
@@ -259,7 +304,9 @@ function CardBody({
     store,
   );
   const { requestId } = target;
-  const wantsInput = !readOnly && target.answerable && projectId !== null;
+  const sessionOnly =
+    !readOnly && (target.toolName === "AskUserQuestion" || target.toolName === "ExitPlanMode");
+  const wantsInput = !readOnly && !sessionOnly && target.answerable && projectId !== null;
 
   const [load, setLoad] = useState<Load>({ kind: wantsInput ? "loading" : "idle" });
   // A recorded card never reads or writes this: only the live card has sent anything.
@@ -346,7 +393,7 @@ function CardBody({
   // The bridge no longer holding the request only matters while the request is still open: a
   // state the store recorded outranks it.
   const variant =
-    target.answerable && !((notHeld || load.kind === "expired") && state === "open")
+    !sessionOnly && target.answerable && !((notHeld || load.kind === "expired") && state === "open")
       ? "decision"
       : "open-only";
 
@@ -556,6 +603,7 @@ function CardBody({
         {statusText}
       </p>
 
+      {sessionOnly && state === "open" && <SessionOnlyPreview target={target} />}
       {readOnly ? (
         <>
           <p className={styles.hint}>Recorded preview</p>
