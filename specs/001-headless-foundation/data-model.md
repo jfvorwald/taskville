@@ -31,6 +31,7 @@ ProjectState
 | AgentActivity | `agentId`, `sessionId?`, `taskId?`, `activity`, `heuristic`, `since`, `latestEvidence?`, `openSessionCount` | Primary activity = most recently started open session's activity |
 | PendingRequest | `id`, `agentId`, `sessionId?`, `kind`, `toolName?`, `inputPreview?`, `reason?`, `heuristic?`, `answerable`, `unheldBridge?`, `openedAt`, `expiresAt?`, `resolvedAt?`, `unheldEndedAt?`, `state`, `late`, `permissionCorrelation?`, `noticePromptId?`, `hasMergedNotice?`, `mergedRequestIds`, `mergedBridgeRequestIds?`, `mergedBridgePromptId?` | See "Requests and commands" |
 | BridgeAlias | `projectId`, `agentId`, `sessionId`, `openedAt`, `promptId?`, `closedAt?`, `retired?` | Stored by request ID in `bridgeAliases` for a folded bridge call |
+| ClosedBridgeAlias | `projectId`, `agentId`, `sessionId`, `openedAt`, `closedAt`, `promptId?` | A wait from a retired request in `closedBridgeAliases`. It has no request ID or answer controls. |
 | Command | `id`, `type`, `requestId`, `payload`, `status`, `idempotencyKey`, `updatedAt` | Projection of `command.*` events; none are emitted in this feature |
 | Attention (derived, not stored) | `agentId`, `level`, `kind`, `reason?`, `since`, `requestId?`, `heuristic` | Output of the `attention(state, now)` selector; see "Attention rules" |
 
@@ -62,8 +63,12 @@ the log, not the projection. After every event, as the last step of `reduce`:
   otherwise. An earlier notice can extend the displayed wait without making
   a recent bridge answer fall out of the projection. If a folded call is
   still waiting when the displayed request is dropped, keep just its
-  matching evidence with `retired: true` until that wait ends. Discard
-  closed aliases with their displayed request.
+  matching evidence with `retired: true` until that wait ends. Once both
+  the request has retired and the call has closed, move its wait interval
+  to `closedBridgeAliases`. This releases the request ID for reuse. Keep
+  up to 50 nonempty closed intervals in total across both alias collections,
+  ordered by closing time with a deterministic tie break. Outstanding waits
+  do not count against this limit.
 - `retired` counts what was dropped (`agents`, `tasks`, `requests`), so totals stay
   countable: totals are the kept records plus `retired`.
 
@@ -180,7 +185,9 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   each call separately. A known conflicting prompt rules out that call.
   A spooled completion earlier than a still-waiting unheld call cannot
   close the group. On restart, expire each outstanding bridge alias once,
-  even when its displayed request was answered or retired.
+  even when its displayed request was answered or retired. A closed
+  interval can prevent a match only for a notice that occurred during
+  the wait. It cannot establish a match or trigger another expiry.
 - A live Claude Code `permission_prompt` notice has no tool name. Recognize
   the core mapper's source and pair of event and request IDs. These fields
   describe the observation. A producer with the ingest grant can supply the
