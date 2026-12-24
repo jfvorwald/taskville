@@ -16,6 +16,7 @@ import {
 const CODEX_SHIM = join(import.meta.dirname, "..", "..", "hooks", "codex-shim.sh");
 const deliveries = ["accepted", "engine offline", "response lost"] as const;
 type Delivery = (typeof deliveries)[number];
+type Invocation = "legacy" | "missing-runtime" | "--tool";
 
 const secret = "sk-ant-taskville-synthetic-privacy-test-123456";
 const secondLine = "synthetic-second-line-private";
@@ -24,9 +25,23 @@ const promptLine = "synthetic-human-first-line";
 const titleLine = "synthetic-title-first-line";
 const routing = { session_id: "context-test-session", cwd: "/synthetic/project" };
 const sizeLimit = 5 * 1024 * 1024 - 1024;
-const hasSystemNode = ["/usr/bin/node", "/usr/local/bin/node", "/opt/homebrew/bin/node"].some(
-  existsSync,
-);
+const quoteShellWord = (arg: string) => `'${arg.replaceAll("'", "'\\''")}'`;
+
+function sourceShimWithNode(script: string, root: string, candidate: string): string {
+  const source = readFileSync(script, "utf8");
+  const candidates = "  for node in /usr/bin/node /usr/local/bin/node /opt/homebrew/bin/node; do\n";
+  expect(source.split(candidates)).toHaveLength(2);
+  const copy = join(root, "source-shim.sh");
+  writeFileSync(
+    copy,
+    source.replace(candidates, () => `  for node in ${quoteShellWord(candidate)}; do\n`),
+    {
+      flag: "wx",
+      mode: 0o700,
+    },
+  );
+  return copy;
+}
 
 // Capture files synchronously before forwarding the removal, without depending on their
 // names or timing. The shim, file writes, cleanup, curl, and receiving server are all real.
@@ -78,20 +93,33 @@ function fileBytes(dir: string): Buffer[] {
     .map((entry) => readFileSync(join(entry.parentPath, entry.name)));
 }
 
-async function observe(script: string, input: string, delivery: Delivery, ...args: string[]) {
+async function observe(
+  script: string,
+  input: string,
+  delivery: Delivery,
+  invocation: Invocation = "legacy",
+) {
   const home = makeHome();
   const server = await startServer(delivery === "response lost" ? { kind: "hang" } : undefined);
   try {
     const bin = join(home.root, "observe-bin");
     const tmp = join(home.root, "tmp");
     const removed = join(home.root, "removed-bytes");
+    const nodeProbe = join(home.root, "path-node-was-run");
     mkdirSync(bin);
     mkdirSync(tmp);
     writeFileSync(removed, "");
     writeFileSync(join(bin, "rm"), observeRm, { mode: 0o755 });
+    writeFileSync(join(bin, "node"), `#!/bin/sh\n: > ${quoteShellWord(nodeProbe)}\nexit 1\n`, {
+      mode: 0o700,
+    });
     const env = (delivery === "engine offline" ? shimEnv : liveShimEnv)(home, server.url);
+    const candidate =
+      invocation === "missing-runtime" ? join(home.root, "absent-node") : process.execPath;
+    const target =
+      invocation === "--tool" ? script : sourceShimWithNode(script, home.root, candidate);
     const run = await runHook(
-      script,
+      target,
       input,
       home.root,
       {
@@ -101,7 +129,7 @@ async function observe(script: string, input: string, delivery: Delivery, ...arg
         M1109_REAL_PATH: env.PATH,
         M1109_REMOVED_BYTES: removed,
       },
-      args,
+      invocation === "--tool" ? ["--tool"] : [],
     );
     const received = [
       ...server.received,
@@ -112,6 +140,7 @@ async function observe(script: string, input: string, delivery: Delivery, ...arg
       run,
       received,
       spool,
+      pathNodeRan: existsSync(nodeProbe),
       bytes: {
         POST: received.map((request) => Buffer.from(request.body)),
         "temporary files before removal": [readFileSync(removed)],
@@ -125,6 +154,24 @@ async function observe(script: string, input: string, delivery: Delivery, ...arg
     await server.close();
     home.remove();
   }
+}
+
+async function expectLegacyToolDelivery(script: string, delivery: Delivery) {
+  const serialized = JSON.stringify(hookPayload(577));
+  const ordinary = await observe(script, serialized, delivery);
+  expect(ordinary.run.code).toBe(0);
+  expect(ordinary.pathNodeRan).toBe(false);
+  expect(ordinary.received, "known tool must reach the source legacy parser").toHaveLength(
+    delivery === "accepted" ? 1 : 0,
+  );
+  expect(ordinary.spool, "known tool must reach the source legacy parser").toHaveLength(
+    delivery === "accepted" ? 0 : 1,
+  );
+  const [record] =
+    delivery === "accepted"
+      ? ordinary.received.map(({ body }) => body)
+      : ordinary.spool.map((bytes) => bytes.toString("utf8"));
+  expect(record).toContain(serialized);
 }
 
 function expectPrivate(
@@ -170,6 +217,7 @@ describe.each([
   });
 
   it("keeps text from duplicate and JSON-escaped prompt keys private", async () => {
+    await expectLegacyToolDelivery(script, "accepted");
     const prefix = JSON.stringify({ ...routing, hook_event_name: "UserPromptSubmit" }).slice(0, -1);
     const input =
       prefix +
@@ -189,19 +237,8 @@ describe.each([
   it.each(["accepted", "engine offline"] as const)(
     "drops unknown and ambiguous source legacy events when %s",
     async (delivery) => {
+      await expectLegacyToolDelivery(script, delivery);
       const tool = hookPayload(577);
-      const serialized = JSON.stringify(tool);
-      if (hasSystemNode) {
-        const ordinary = await observe(script, serialized, delivery);
-        expect(ordinary.run.code).toBe(0);
-        expect(ordinary.received).toHaveLength(delivery === "accepted" ? 1 : 0);
-        expect(ordinary.spool).toHaveLength(delivery === "accepted" ? 0 : 1);
-        const [record] =
-          delivery === "accepted"
-            ? ordinary.received.map(({ body }) => body)
-            : ordinary.spool.map((bytes) => bytes.toString("utf8"));
-        expect(record).toContain(serialized);
-      }
 
       const rawField = `${secret}\n${secondLine}\n${thirdLine}`;
       const unknown = JSON.stringify({ ...tool, hook_event_name: "UnrecognizedHook", rawField });
@@ -223,6 +260,7 @@ describe.each([
   it.each(["accepted", "engine offline"] as const)(
     "drops credential-shaped source legacy context IDs when %s",
     async (delivery) => {
+      await expectLegacyToolDelivery(script, delivery);
       for (const event of ["UserPromptSubmit", "SessionStart"]) {
         for (const idField of ["session_id", "agent_id"]) {
           const input = JSON.stringify({ ...routing, hook_event_name: event, [idField]: secret });
@@ -232,6 +270,23 @@ describe.each([
           expect.soft(observed.spool, label).toHaveLength(0);
           expectPrivate(label, observed, [secret]);
         }
+      }
+    },
+  );
+
+  it.each(["accepted", "engine offline"] as const)(
+    "skips source legacy input without a fixed Node candidate when %s",
+    async (delivery) => {
+      const privateText = `${secret}\n${secondLine}\n${thirdLine}`;
+      for (const input of [
+        { ...hookPayload(577), tool_response: { stdout: privateText } },
+        { ...routing, hook_event_name: "UserPromptSubmit", prompt: privateText },
+      ]) {
+        const observed = await observe(script, JSON.stringify(input), delivery, "missing-runtime");
+        expectPrivate("missing runtime", observed, [secret, secondLine, thirdLine]);
+        expect(observed.pathNodeRan).toBe(false);
+        expect(observed.received).toHaveLength(0);
+        expect(observed.spool).toHaveLength(0);
       }
     },
   );
