@@ -1144,9 +1144,15 @@ describe("M11.08 session-only recorded previews", () => {
   });
 
   describe("M11.08 preview review regressions", () => {
-    it.each(excerpts)(
-      "fits the $toolName preview and its action in a compact live card",
-      async ({ toolName, line }) => {
+    it.each(
+      excerpts.flatMap((excerpt) => [
+        { ...excerpt, slotTop: 64, slotHeight: 280 },
+        // The production header leaves this much space for the card at 480 x 360.
+        { ...excerpt, slotTop: 217, slotHeight: 127 },
+      ]),
+    )(
+      "fits the $toolName preview and its action in a compact live card ($slotHeight px slot)",
+      async ({ toolName, line, slotTop, slotHeight }) => {
         const viewport = { width: window.innerWidth, height: window.innerHeight };
         await page.viewport(480, 360);
         try {
@@ -1158,7 +1164,13 @@ describe("M11.08 session-only recorded previews", () => {
           );
           const { engine } = await mount({
             store: sessionOnlyStore(toolName, preview),
-            frameStyle: { position: "absolute", top: 64, right: 16, width: 360, height: 280 },
+            frameStyle: {
+              position: "absolute",
+              top: slotTop,
+              right: 16,
+              width: 360,
+              height: slotHeight,
+            },
           });
           await expectOnlyOpenSession(engine);
           const excerpt = page.getByText(excerptStart, { exact: false });
@@ -1170,6 +1182,11 @@ describe("M11.08 session-only recorded previews", () => {
           const content = excerpt.element();
           const cardBounds = card.getBoundingClientRect();
           const frameBounds = frame.getBoundingClientRect();
+          const nameRange = document.createRange();
+          nameRange.selectNodeContents(
+            page.getByRole("heading", { name: "Ada", exact: true }).element(),
+          );
+          const nameBounds = nameRange.getBoundingClientRect();
           const actionBounds = openSession().element().getBoundingClientRect();
           const top = Math.max(cardBounds.top, frameBounds.top, 0);
           const bottom = Math.min(cardBounds.bottom, frameBounds.bottom, window.innerHeight);
@@ -1183,6 +1200,15 @@ describe("M11.08 session-only recorded previews", () => {
           expect.soft(actionBounds.right, "Open session right").toBeLessThanOrEqual(right);
           expect.soft(actionBounds.width, "Open session width").toBeGreaterThanOrEqual(44);
           expect.soft(actionBounds.height, "Open session height").toBeGreaterThanOrEqual(44);
+          const overlapX =
+            Math.min(nameBounds.right, actionBounds.right) -
+            Math.max(nameBounds.left, actionBounds.left);
+          const overlapY =
+            Math.min(nameBounds.bottom, actionBounds.bottom) -
+            Math.max(nameBounds.top, actionBounds.top);
+          expect
+            .soft(Math.min(overlapX, overlapY), "agent name and Open session overlap")
+            .toBeLessThanOrEqual(0);
           const fontPx = Number.parseFloat(getComputedStyle(content).fontSize);
           expect.soft(fontPx, "preview font size").toBeGreaterThanOrEqual(14);
 
@@ -1278,6 +1304,27 @@ describe("M11.08 session-only recorded previews", () => {
       expect(cardEl()?.outerHTML).not.toContain("Mock heading");
       expect(cardEl()?.outerHTML).not.toContain("Private markdown details");
     });
+
+    it.each(
+      excerpts.flatMap(({ toolName, line }) => [
+        { toolName, line, code: "U+000B", separator: "\u000b" },
+        { toolName, line, code: "U+000C", separator: "\u000c" },
+      ]),
+    )(
+      "ends the $toolName first-line preview at $code",
+      async ({ toolName, line, code, separator }) => {
+        const secondLine = "Private mock detail after the separator";
+        const text = `${line}${separator}${secondLine}`;
+        const preview = JSON.stringify(
+          toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
+        );
+        const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
+        await expectOnlyOpenSession(engine);
+        await expect.element(page.getByText(line, { exact: false })).toBeVisible();
+        expect.soft(cardText()).not.toContain(`<${code}>`);
+        expect(cardEl()?.outerHTML).not.toContain(secondLine);
+      },
+    );
 
     it("marks invisible characters in benign preview text and masks interrupted credentials", async () => {
       const interrupted = `${GITHUB.slice(0, 10)}\u200b${GITHUB.slice(10)}`;
