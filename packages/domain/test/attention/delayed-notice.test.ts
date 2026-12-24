@@ -25,6 +25,7 @@ const HOLD = "bridge:request:one";
 const UNHELD = "taskville:bridge-unheld";
 const PROMPT = "prompt-one";
 const PREVIEW = JSON.stringify({ command: "printf 'hello\\n'" });
+const UNHELD_PREVIEW = JSON.stringify({ command: "printf 'terminal\\n'" });
 const at = (ms: number) => new Date(Date.UTC(2026, 9, 30, 9, 59, 50) + ms).toISOString();
 
 const run = (events: StoredEnvelope[]) => replay(PROJECT, events);
@@ -36,12 +37,20 @@ const openIds = (state: RequestsState) =>
 
 function bridge(
   emit: Emit,
-  { id = HOLD, sourceId = BRIDGE, toolName = "Bash", prompt = PROMPT, subject = LEAD, ms = 0 } = {},
+  {
+    id = HOLD,
+    sourceId = BRIDGE,
+    toolName = "Bash",
+    prompt = PROMPT,
+    subject = LEAD,
+    ms = 0,
+    inputPreview = PREVIEW,
+  } = {},
 ) {
   return storedEnvelopeSchemas["request.opened"].parse({
     ...emit(
       "request.opened",
-      { requestId: id, kind: "permission", toolName, inputPreview: PREVIEW },
+      { requestId: id, kind: "permission", toolName, inputPreview },
       { ...subject, sourceId, occurredAt: at(ms) },
     ),
     ...(prompt === "" ? {} : { correlationId: prompt }),
@@ -355,26 +364,101 @@ describe("a delayed Claude permission notice", () => {
     expect(afterCompletion.requests[HOLD]?.openedAt).toBe(first.occurredAt);
   });
 
-  it("keeps a notice independent when a held request has a same-tool unheld alias", () => {
-    const emit = eventStream();
-    const held = bridge(emit);
-    const unheld = bridge(emit, { id: "bridge:request:unheld", sourceId: UNHELD });
-    const notification = notice(emit);
-    const noticeId = notification.payload.requestId;
-    const unheldId = unheld.payload.requestId;
-    const before = run([held, unheld, notification]);
-    expect(openIds(before)).toEqual([HOLD, noticeId]);
-    expect(before.requests[HOLD]).toMatchObject({
-      answerable: true,
-      mergedRequestIds: [unheldId],
-    });
-    expect(before.requests[noticeId]?.answerable).toBe(false);
+  it.each([
+    { order: "held then unheld, same known prompt", heldFirst: true, prompt: PROMPT },
+    { order: "unheld then held, same known prompt", heldFirst: false, prompt: PROMPT },
+    { order: "unheld then held, no prompt IDs", heldFirst: false, prompt: "" },
+  ])(
+    "keeps a notice independent when a held request already has a same-tool unheld alias ($order)",
+    ({ heldFirst, prompt }) => {
+      const emit = eventStream();
+      const unheldFields = {
+        id: "bridge:request:unheld",
+        sourceId: UNHELD,
+        prompt,
+        inputPreview: UNHELD_PREVIEW,
+      };
+      const first = bridge(emit, heldFirst ? { prompt } : unheldFields);
+      const second = bridge(emit, { ...(heldFirst ? unheldFields : { prompt }), ms: 1000 });
+      const notification = notice(emit, { prompt });
+      const noticeId = notification.payload.requestId;
+      const before = run([first, second, notification]);
+      expect(openIds(before)).toEqual([HOLD, noticeId]);
+      expect(before.requests[HOLD]).toMatchObject({
+        answerable: true,
+        inputPreview: PREVIEW,
+        mergedRequestIds: [unheldFields.id],
+      });
+      expect(before.requests[noticeId]?.answerable).toBe(false);
 
-    const afterTerminal = reduce(before, terminalAllow(emit, unheldId));
-    expect(openIds(afterTerminal)).toEqual([HOLD, noticeId]);
-    const afterAllow = reduce(afterTerminal, allow(emit));
-    expect(openIds(afterAllow)).toEqual([noticeId]);
-    expect(afterAllow.requests[HOLD]?.state).toBe("answered_here");
+      const afterTerminal = reduce(before, terminalAllow(emit, unheldFields.id));
+      expect(openIds(afterTerminal)).toEqual([HOLD, noticeId]);
+      const afterAllow = reduce(afterTerminal, allow(emit));
+      expect(openIds(afterAllow)).toEqual([noticeId]);
+      expect(afterAllow.requests[HOLD]?.state).toBe("answered_here");
+    },
+  );
+
+  describe.each([
+    { evidence: "no prompt IDs", prompt: "" },
+    { evidence: "the same known prompt", prompt: PROMPT },
+  ])("same-tool bridge calls with $evidence", ({ prompt }) => {
+    it.each([
+      { order: "ANB", heldFirst: false, noticeFirst: false },
+      { order: "NAB", heldFirst: false, noticeFirst: true },
+      { order: "BNA", heldFirst: true, noticeFirst: false },
+      { order: "NBA", heldFirst: true, noticeFirst: true },
+    ])(
+      "keeps the notice with its first bridge and the other call independent ($order)",
+      ({ heldFirst, noticeFirst }) => {
+        const emit = eventStream();
+        const unheldId = "bridge:request:unheld";
+        const unheldFields = {
+          id: unheldId,
+          sourceId: UNHELD,
+          prompt,
+          inputPreview: UNHELD_PREVIEW,
+        };
+        const heldFields = { prompt };
+        const earlyNotice = noticeFirst ? notice(emit, { prompt, ms: 0 }) : undefined;
+        const first = bridge(emit, {
+          ...(heldFirst ? heldFields : unheldFields),
+          ms: noticeFirst ? 1000 : 0,
+        });
+        const notification = earlyNotice ?? notice(emit, { prompt, ms: 1000 });
+        const noticeId = notification.payload.requestId;
+        const firstId = first.payload.requestId;
+        const attached = run(noticeFirst ? [notification, first] : [first, notification]);
+        expect(openIds(attached)).toEqual([firstId]);
+        expect(attached.requests[firstId]?.mergedRequestIds).toEqual([noticeId]);
+
+        const second = bridge(emit, {
+          ...(heldFirst ? unheldFields : heldFields),
+          ms: 2000,
+        });
+        const beforeAllow = reduce(attached, second);
+        const afterAllow = reduce(beforeAllow, allow(emit));
+        expect({ before: openIds(beforeAllow), after: openIds(afterAllow) }).toEqual({
+          before: [HOLD, unheldId],
+          after: [unheldId],
+        });
+        expect(beforeAllow.requests[unheldId]).toMatchObject({
+          sessionId: SESSION,
+          state: "open",
+          answerable: false,
+          toolName: "Bash",
+          inputPreview: UNHELD_PREVIEW,
+          mergedRequestIds: heldFirst ? [] : [noticeId],
+        });
+        expect(afterAllow.requests[unheldId]).toEqual(beforeAllow.requests[unheldId]);
+        expect(afterAllow.requests[HOLD]).toMatchObject({
+          state: "answered_here",
+          toolName: "Bash",
+          inputPreview: PREVIEW,
+          mergedRequestIds: heldFirst ? [noticeId] : [],
+        });
+      },
+    );
   });
 
   it.each([
@@ -525,6 +609,45 @@ describe("a delayed Claude permission notice", () => {
     );
     expect(openIds(run([held, generic]))).toEqual([HOLD, "generic-notice"]);
   });
+
+  it.each([
+    { order: "GNB", noticeFirst: false },
+    { order: "NGB", noticeFirst: true },
+  ])(
+    "keeps grouped generic and mapped telemetry separate from a named hold ($order)",
+    ({ noticeFirst }) => {
+      const emit = eventStream();
+      const genericId = "generic-notice";
+      const earlyNotice = noticeFirst ? notice(emit, { prompt: "", ms: 0 }) : undefined;
+      const generic = emit(
+        "request.opened",
+        { requestId: genericId, kind: "permission" },
+        { ...LEAD, sourceId: TELEMETRY, occurredAt: at(noticeFirst ? 1000 : 0) },
+      );
+      const notification = earlyNotice ?? notice(emit, { prompt: "", ms: 1000 });
+      const noticeId = notification.payload.requestId;
+      const groupId = noticeFirst ? noticeId : genericId;
+      const aliasId = noticeFirst ? genericId : noticeId;
+      const grouped = run(noticeFirst ? [notification, generic] : [generic, notification]);
+      expect(openIds(grouped)).toEqual([groupId]);
+      expect(grouped.requests[groupId]).toMatchObject({
+        sessionId: SESSION,
+        answerable: false,
+        mergedRequestIds: [aliasId],
+      });
+
+      const before = reduce(grouped, bridge(emit, { prompt: "", ms: 2000 }));
+      const after = reduce(before, allow(emit));
+      expect(openIds(before)).toEqual([HOLD, groupId]);
+      expect(openIds(after)).toEqual([groupId]);
+      expect(after.requests[groupId]).toEqual(grouped.requests[groupId]);
+      expect(after.requests[HOLD]).toMatchObject({
+        state: "answered_here",
+        inputPreview: PREVIEW,
+        mergedRequestIds: [],
+      });
+    },
+  );
 
   it("keeps a mapped Claude notice separate from named telemetry", () => {
     const emit = eventStream();
