@@ -215,6 +215,21 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     };
   }
 
+  function queueApproach(spot: Waypoint, index: number): Waypoint[] {
+    if (index < 2) return [spot];
+
+    // Walk parallel to the row past the earlier ranks before turning into the assigned stop.
+    // Leave room for the lane offset on the straight and on the turn into the row.
+    const anchor = pos(spot.node);
+    const laneWidth = Math.abs(lane);
+    const z = Math.max(anchor.z, spot.z + spacing + laneWidth);
+    const x = spot.x + Math.sign(spot.x - anchor.x) * laneWidth;
+    const approach: Waypoint[] = [];
+    if (z > anchor.z) approach.push({ ...spot, x: anchor.x, z });
+    approach.push({ ...spot, x, z }, spot);
+    return approach;
+  }
+
   function releaseSlot(w: Walker) {
     const id = w.view.slotId;
     if (id === null) return;
@@ -308,7 +323,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     return best;
   }
 
-  function targetOf(w: Walker): { node: string; free?: Waypoint } | null {
+  function targetOf(w: Walker): { node: string; approach?: Waypoint[] } | null {
     const g = w.goal;
     switch (g.kind) {
       case "stay":
@@ -316,9 +331,9 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       case "slot":
         return { node: g.slot.nodeId };
       case "queue": {
-        const index = (queues.get(g.area) ?? []).indexOf(w.view.id);
-        const spot = queueSpot(g.area, Math.max(0, index));
-        return { node: spot.node, free: spot };
+        const index = Math.max(0, (queues.get(g.area) ?? []).indexOf(w.view.id));
+        const spot = queueSpot(g.area, index);
+        return { node: spot.node, approach: queueApproach(spot, index) };
       }
       case "home":
         return g.node === null ? null : { node: g.node };
@@ -360,7 +375,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       return;
     }
     const path = best.nodeIds.map(point);
-    if (t.free) path.push(t.free);
+    if (t.approach) path.push(...t.approach);
     while (path.length > 0 && dist(path[0] as Waypoint, { x: w.lx, z: w.lz }) < 1e-9) {
       w.last = path.shift() as Waypoint;
     }
