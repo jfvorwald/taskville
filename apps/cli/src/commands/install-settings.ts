@@ -6,6 +6,8 @@
 // for tool events and others alike ("Matcher patterns"). Command hooks without `args` run in
 // shell form (`sh -c` on macOS and Linux), so the command is POSIX-quoted here.
 
+import { realpathSync } from "node:fs";
+
 /** The async command-hook events of ARCHITECTURE.md 8.1. PermissionRequest is the bridge's. */
 export const HOOK_EVENTS = [
   "SessionStart",
@@ -25,6 +27,19 @@ export const HOOK_EVENTS = [
   "Elicitation",
 ] as const;
 
+/** Codex telemetry hook events, grouped by whether the caller waits for delivery. */
+export const CODEX_ASYNC_EVENTS = [
+  "SessionStart",
+  "UserPromptSubmit",
+  "PreToolUse",
+  "PostToolUse",
+  "Stop",
+  "Interrupt",
+  "SubagentStart",
+  "PostModelRequest",
+] as const;
+export const CODEX_SYNC_EVENTS = ["SessionEnd", "SubagentStop"] as const;
+
 /** The hook event the permission bridge's `http` hook is installed for (M4.04). */
 export const BRIDGE_HOOK_EVENT = "PermissionRequest";
 
@@ -43,6 +58,7 @@ export interface BridgeHookParts {
 
 /** File name of the installed shim. Distinctive, because it is how entries are recognized. */
 export const SHIM_NAME = "taskville-claude-code-shim.sh";
+export const CONTEXT_SHIM_NAME = "taskville-claude-code-context.sh";
 /** The `otelHeadersHelper` script (M5.12): prints the Authorization header from the home's token. */
 export const OTEL_HELPER_NAME = "taskville-claude-code-otel-headers.sh";
 
@@ -55,6 +71,17 @@ export class SettingsError extends Error {
 
 /** Single-quotes `value` for a POSIX shell: `'` becomes `'\''`. */
 export const shellQuote = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
+
+/** Bind old no-argument commands to the Node executable used for installation. */
+export function renderTelemetryShim(source: string): string {
+  const marker = "\ninstalled_node=''\n";
+  if (!source.includes(marker))
+    throw new SettingsError("telemetry shim is missing its runtime slot");
+  return source.replace(
+    marker,
+    () => `\ninstalled_node=${shellQuote(realpathSync(process.execPath))}\n`,
+  );
+}
 
 export interface CommandParts {
   shimPath: string;
@@ -73,11 +100,43 @@ export function hookCommand(parts: CommandParts): string {
   return words.join(" ");
 }
 
-// Exactly the commands hookCommand produces, for any home, URL, and shim location.
+// The legacy command, or exactly one of the installed telemetry modes.
 const QUOTED = `'(?:[^']|'\\\\'')*'`;
-const MARKER = new RegExp(
-  `^(?:TASKVILLE_HOME=${QUOTED} )?(?:TASKVILLE_URL=${QUOTED} )?'(?:[^']|'\\\\'')*/${SHIM_NAME.replaceAll(".", "\\.")}'$`,
-);
+const ABSOLUTE_QUOTED = `'/(?:[^']|'\\\\'')*'`;
+
+export function commandMarker(name: string, mode?: "shim" | "context"): RegExp {
+  const prefix = `^(?:TASKVILLE_HOME=${QUOTED} )?(?:TASKVILLE_URL=${QUOTED} )?`;
+  const shim = `'(?:[^']|'\\\\'')*/${name.replaceAll(".", "\\.")}'`;
+  const paths = ` ${ABSOLUTE_QUOTED} '(?:[^']|'\\\\'')*/hooks/context-filter\\.mjs'`;
+  const context = ` --context (?:SessionStart${paths}|UserPromptSubmit${paths}(?: --prompt-line)?)`;
+  const suffix = mode === "shim" ? `(?: --tool|${context})?` : mode === "context" ? context : "";
+  return new RegExp(`${prefix}${shim}${suffix}(?![\\s\\S])`);
+}
+
+const SHIM_MARKER = commandMarker(SHIM_NAME, "shim");
+const CONTEXT_MARKER = commandMarker(CONTEXT_SHIM_NAME, "context");
+
+export type TelemetryCommand = (event: string) => string;
+
+/** Rebuild the per-event commands for an uninstall's byte-for-byte backup check. */
+export function installedTelemetryCommand(
+  settings: JsonObject,
+  isMine: (handler: unknown) => boolean,
+): TelemetryCommand {
+  const commands = new Map<string, string>();
+  if (isObject(settings.hooks)) {
+    for (const [event, groups] of Object.entries(settings.hooks)) {
+      for (const group of groups as JsonObject[]) {
+        const handler = (Array.isArray(group.hooks) ? group.hooks : []).find(isMine);
+        if (isObject(handler) && typeof handler.command === "string") {
+          commands.set(event, handler.command);
+          break;
+        }
+      }
+    }
+  }
+  return (event) => commands.get(event) ?? "";
+}
 
 // Exactly the URL the installer writes: a loopback origin and the bridge route, nothing after it.
 const BRIDGE_URL = new RegExp(`^http://(?:127\\.0\\.0\\.1|localhost):[0-9]{1,5}${BRIDGE_ROUTE}$`);
@@ -102,7 +161,7 @@ export function isTaskvilleHook(handler: unknown): boolean {
   return (
     handler.type === "command" &&
     typeof handler.command === "string" &&
-    MARKER.test(handler.command)
+    (SHIM_MARKER.test(handler.command) || CONTEXT_MARKER.test(handler.command))
   );
 }
 
@@ -262,7 +321,7 @@ export function removeTaskvilleHooks(
  */
 export function addTaskvilleHooks(
   settings: JsonObject,
-  command: string,
+  command: TelemetryCommand,
   bridge?: JsonObject,
 ): JsonObject {
   const base = removeTaskvilleHooks(settings).settings;
@@ -271,7 +330,7 @@ export function addTaskvilleHooks(
     const existing = Object.hasOwn(hooks, event) ? (hooks[event] as Json[]) : [];
     hooks = put(hooks, event, [
       ...existing,
-      { hooks: [{ type: "command", command, async: true }] },
+      { hooks: [{ type: "command", command: command(event), async: true }] },
     ]);
   }
   if (bridge !== undefined) {

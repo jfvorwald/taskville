@@ -144,39 +144,30 @@ it.each([
   },
 );
 
-const questionPrefix = "Which canopy label with";
+const label = "Which canopy label should the north gate use?";
 const later = "Later mock context must stay in the originating session.";
-const previewCases: {
-  scenario: string;
-  text: string;
-  retainPrefix: boolean;
-  expectedText?: string;
-}[] = [
+const token = fakeGithubToken();
+// `line` is the whole stored excerpt. Without one, nothing from the question or plan is stored.
+const previewCases: { scenario: string; text: string; line?: string }[] = [
+  { scenario: "an ordinary first line", text: `${label}\n${later}`, line: label },
   {
-    scenario: "password before a line break",
-    text: `${questionPrefix} password=mock-secret\n${later}`,
-    retainPrefix: true,
+    scenario: "a complete token",
+    text: `Which label suits ${token}?\n${later}`,
+    line: "Which label suits [REDACTED:github-token]?",
   },
+  { scenario: "a password", text: `Which canopy label with password=mock-secret\n${later}` },
+  { scenario: "a blank first line", text: `\n${later}` },
   {
-    scenario: "blank first line",
-    text: `\n${later}`,
-    retainPrefix: false,
-  },
-  {
-    scenario: "sensitive name on a later line",
+    scenario: "a sensitive name on a later line",
     text: `Check {"value":"mock-secret",\n"name":"DB_PASSWORD"}\n${later}`,
-    retainPrefix: false,
   },
-  ...["mysql", "mysqldump"].map((command) => ({
-    scenario: `nested sshpass and ${command} passwords`,
-    text: `Review sshpass -p first123 ${command} -phunter42`,
-    retainPrefix: false,
-  })),
   {
-    scenario: "a benign SSH port after sshpass",
-    text: "Review sshpass -p first123 ssh -p 2222 mock-host",
-    retainPrefix: false,
-    expectedText: "ssh -p 2222",
+    scenario: "a hidden character in a token",
+    text: `Check ${token.slice(0, 9)}\u200b${token.slice(9)}`,
+  },
+  {
+    scenario: "nested command passwords",
+    text: "Review sshpass -p first123 mysql -phunter42",
   },
 ];
 const bashInput = {
@@ -186,25 +177,26 @@ const bashInput = {
 
 it.each([
   ...interactiveTools.flatMap((toolName) =>
-    previewCases.map(({ scenario, text, retainPrefix, expectedText }) => ({
-      toolName,
-      scenario,
-      retainPrefix,
-      expectedText,
-      toolInput:
-        toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
-    })),
+    previewCases.map(({ scenario, text, line }) => {
+      const input = (value: string) =>
+        toolName === "AskUserQuestion" ? { questions: [{ question: value }] } : { plan: value };
+      return {
+        toolName,
+        scenario,
+        toolInput: input(text),
+        stored: line === undefined ? undefined : JSON.stringify(input(line)),
+      };
+    }),
   ),
   {
     toolName: "Bash",
     scenario: "ordinary multiline input",
-    retainPrefix: false,
-    expectedText: undefined,
     toolInput: bashInput,
+    stored: JSON.stringify(bashInput),
   },
 ])(
   "stores a safe $toolName bridge preview for $scenario",
-  async ({ toolName, retainPrefix, expectedText, toolInput }) => {
+  async ({ toolName, toolInput, stored }) => {
     const { app, bridge, engine, pairing, scheduler } = bootBridge(dbPath());
     let reader: SseReader | undefined;
     try {
@@ -254,26 +246,11 @@ it.each([
       expect(response.ok).toBe(true);
       expect(await response.text()).toBe("");
 
-      if (held) {
-        expect(inputPreview).toBe(JSON.stringify(bashInput));
-      } else {
-        const stored = inputPreview ?? "";
-        expect.soft(stored).not.toMatch(/mock context must stay|mock-secret|DB_PASSWORD/);
-        const exposed = JSON.stringify([notice, request]).match(/first123|hunter42/g) ?? [];
-        expect.soft(exposed, "passwords in stored event and projection").toEqual([]);
-        if (expectedText !== undefined) expect(stored).toContain(expectedText);
-        if (retainPrefix) {
-          expect(stored).not.toBe("");
-          const decoded = JSON.parse(stored) as {
-            questions?: { question?: string }[];
-            plan?: string;
-          };
-          const line =
-            toolName === "AskUserQuestion" ? decoded.questions?.[0]?.question : decoded.plan;
-          expect(line).toContain(questionPrefix);
-          expect(line).toContain("[REDACTED:");
-        }
-      }
+      expect(inputPreview).toBe(stored);
+      const secrets = new RegExp(
+        `mock context must stay|mock-secret|DB_PASSWORD|first123|hunter42|${token.slice(9)}`,
+      );
+      expect(JSON.stringify([notice, request])).not.toMatch(secrets);
     } finally {
       bridge.close();
       try {
@@ -309,7 +286,7 @@ it.each(["telemetry", "bridge"] as const)(
 
       // Exercise both producers with a synthetic question shape, not an observed Codex hook.
       const secret = fakeGithubToken();
-      const question = "Which synthetic label should use this token";
+      const question = "Which synthetic label suits";
       const payload = codexPermissionHook({
         tool_name: "collaborationAskUserQuestion",
         tool_input: { questions: [{ question: `${question} ${secret}?` }] },

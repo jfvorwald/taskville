@@ -737,7 +737,17 @@ describe("replaySpool", () => {
       `#!/bin/sh\nfor d; do :; done\n'${real}' "$@" 2>/dev/null || [ -d "$d" ]\n`,
     );
     chmodSync(join(bin, "mkdir"), 0o755);
-    writeFileSync(join(root, "hook.json"), JSON.stringify(hook()));
+    writeFileSync(
+      join(root, "hook.json"),
+      JSON.stringify({
+        session_id: "sess-1",
+        cwd: "/work/repo",
+        hook_event_name: "PreToolUse",
+        tool_use_id: "toolu_spool_lock",
+        tool_name: "Bash",
+        tool_input: { command: "printf test" },
+      }),
+    );
     writeFileSync(main(), line(), { mode: 0o600 });
 
     let shim: ChildProcess | undefined;
@@ -745,7 +755,7 @@ describe("replaySpool", () => {
     seam.afterMkdir = (path) => {
       if (shim !== undefined || path !== join(spoolDir, "claude-code.lock")) return;
       const input = openSync(join(root, "hook.json"), "r");
-      shim = spawn("/bin/sh", [paused], {
+      shim = spawn("/bin/sh", [paused, "--tool"], {
         env: {
           PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
           HOME: root,

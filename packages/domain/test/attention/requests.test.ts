@@ -224,14 +224,18 @@ describe("one prompt, one red state", () => {
     expect(Object.keys(run(events).requests).sort()).toEqual(["r1", "r2"]);
   });
 
-  it("does not guess a tool: a request without a tool name stays separate from one with a tool", () => {
-    const emit = eventStream();
-    const events = [
-      opened(emit, "bridge-1", { toolName: "Bash" }, { sourceId: BRIDGE }),
-      opened(emit, "notif-1", {}),
-    ];
-    expect(Object.keys(run(events).requests).sort()).toEqual(["bridge-1", "notif-1"]);
-  });
+  it.each([TELEMETRY, "demo:1"])(
+    "keeps a generic tool-less request from %s separate from a named bridge request",
+    (sourceId) => {
+      const emit = eventStream();
+      const agentId = "claude-code:s1";
+      const events = [
+        opened(emit, "bridge-1", { toolName: "Bash" }, { agentId, sourceId: BRIDGE }),
+        opened(emit, "notif-1", {}, { agentId, sourceId }),
+      ];
+      expect(Object.keys(run(events).requests).sort()).toEqual(["bridge-1", "notif-1"]);
+    },
+  );
 
   it("merges two requests that both lack a tool name", () => {
     const emit = eventStream();

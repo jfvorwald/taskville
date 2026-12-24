@@ -3,7 +3,6 @@ import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, utils } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { redactText } from "../../../../../packages/adapters/src/redact/text.ts";
 import type { Attention } from "../../data/domain.ts";
 import { createDataStore, type DataStore } from "../../data/store.ts";
 import { SessionProvider } from "../../pairing/session.tsx";
@@ -1017,8 +1016,8 @@ describe("ActionCard: open-session-only variant (not held by the bridge)", () =>
 });
 
 describe("M11.08 session-only recorded previews", () => {
-  const questionLine = "Choose a mock label for [REDACTED:github-token]?";
-  const planLine = "Review mock labels for [REDACTED:github-token].";
+  const questionLine = "Choose a mock label for the north gate?";
+  const planLine = "Review mock labels for the north gate.";
   const questionPreview = JSON.stringify({
     questions: [
       {
@@ -1070,7 +1069,7 @@ describe("M11.08 session-only recorded previews", () => {
   afterEach(() => getSettingsStore().set("privacyMode", false));
 
   it.each(excerpts)(
-    "shows only a masked first line for $toolName",
+    "shows only the first line for $toolName",
     async ({ toolName, preview, line, omitted }) => {
       const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
       await expectOnlyOpenSession(engine);
@@ -1117,20 +1116,19 @@ describe("M11.08 session-only recorded previews", () => {
     "conceals $toolName detail when privacy starts on or is toggled",
     async ({ toolName, preview, line }) => {
       const settings = getSettingsStore();
-      const excerptStart = line.replace(/ \[REDACTED:.*$/, "");
       settings.set("privacyMode", true);
       const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
       await expectOnlyOpenSession(engine);
       // Markup includes text and attributes used for accessible names.
-      expect(cardText()).not.toContain(excerptStart);
-      expect(cardEl()?.outerHTML).not.toContain(excerptStart);
+      expect(cardText()).not.toContain(line);
+      expect(cardEl()?.outerHTML).not.toContain(line);
 
       await act(async () => settings.set("privacyMode", false));
       expect(cardText()).toContain(line);
 
       await act(async () => settings.set("privacyMode", true));
-      expect(cardText()).not.toContain(excerptStart);
-      expect(cardEl()?.outerHTML).not.toContain(excerptStart);
+      expect(cardText()).not.toContain(line);
+      expect(cardEl()?.outerHTML).not.toContain(line);
       await expectOnlyOpenSession(engine);
     },
   );
@@ -1158,7 +1156,6 @@ describe("M11.08 session-only recorded previews", () => {
         await page.viewport(480, 360);
         try {
           const privateLine = "Private mock detail on the next line";
-          const excerptStart = line.replace(/ \[REDACTED:.*$/, "");
           const text = `${line} ${"Compare its mock label with the sample set. ".repeat(8)}${"x".repeat(100)}\n${privateLine}`;
           const preview = JSON.stringify(
             toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
@@ -1174,7 +1171,7 @@ describe("M11.08 session-only recorded previews", () => {
             },
           });
           await expectOnlyOpenSession(engine);
-          const excerpt = page.getByText(excerptStart, { exact: false });
+          const excerpt = page.getByText(line, { exact: false });
           await expect.element(excerpt).toBeVisible();
           await expect.element(page.getByText(/\b(?:partial|first line|excerpt)\b/i)).toBeVisible();
           const card = cardEl();
@@ -1256,7 +1253,7 @@ describe("M11.08 session-only recorded previews", () => {
           expect(cardText()).not.toContain(privateLine);
 
           flushSync(() => getSettingsStore().set("privacyMode", true));
-          expect(card.outerHTML).not.toContain(excerptStart);
+          expect(card.outerHTML).not.toContain(line);
           await expectOnlyOpenSession(engine);
         } finally {
           await page.viewport(viewport.width, viewport.height);
@@ -1275,8 +1272,7 @@ describe("M11.08 session-only recorded previews", () => {
         });
         const card = page.getByTestId("action-card");
         await expect.element(card).toHaveAttribute("data-readonly", "true");
-        const excerptStart = line.replace(/ \[REDACTED:.*$/, "");
-        const privateDetail = [excerptStart, ...omitted];
+        const privateDetail = [line, ...omitted];
         const present = (details: string[]) =>
           details.filter((detail) => card.element().outerHTML.includes(detail));
 
@@ -1399,233 +1395,56 @@ describe("M11.08 session-only recorded previews", () => {
       },
     );
 
-    it("marks invisible characters in benign preview text and masks interrupted credentials", async () => {
-      const interrupted = `${GITHUB.slice(0, 10)}\u200b${GITHUB.slice(10)}`;
-      const preview = JSON.stringify({
-        questions: [{ question: `Use safe\u200bname with ${interrupted}` }],
-      });
-      const { engine } = await mount({ store: sessionOnlyStore("AskUserQuestion", preview) });
+    // The engine applies the same rule before it records a preview. The card repeats it for
+    // previews from telemetry and from earlier versions.
+    const withheldLines = [
+      {
+        scenario: "a hidden character inside a token",
+        text: `Use ${GITHUB.slice(0, 10)}\u200b${GITHUB.slice(10)}`,
+        secret: GITHUB.slice(10),
+      },
+      { scenario: "a key split by a tab", text: "Use AKIA12345678\tABCDEFGH", secret: "ABCDEFGH" },
+      {
+        scenario: "a Bearer value after a no-break space",
+        text: "Authorization: Bearer\u00a0synthetic-value-123456",
+        secret: "synthetic",
+      },
+      {
+        scenario: "an earlier mask that leaves a value",
+        text: "Check password=[REDACTED:secret-value]hunter42",
+        secret: "hunter42",
+      },
+      {
+        scenario: "a Docker password",
+        text: "Run docker login -u bob -p hunter42",
+        secret: "hunter42",
+      },
+      {
+        scenario: "nested command passwords",
+        text: "Run sshpass -p first123 mysql -phunter42",
+        secret: "hunter42",
+      },
+      {
+        scenario: "a value named on a later line",
+        text: 'Check {"value":"mock-db-value",\n"name":"DB_PASSWORD"}',
+        secret: "mock-db-value",
+      },
+    ];
+
+    it.each(
+      excerpts.flatMap(({ toolName }) => withheldLines.map((sample) => ({ toolName, ...sample }))),
+    )("withholds the $toolName first line with $scenario", async ({ toolName, text, secret }) => {
+      const preview = JSON.stringify(
+        toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
+      );
+      const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
       await expectOnlyOpenSession(engine);
-      expect.soft(cardText()).toContain("safe<U+200B>name");
-      expect(cardText()).toMatch(/\[REDACTED:/);
-      expect(cardEl()?.outerHTML).not.toContain("ghp_");
-      expect(cardEl()?.outerHTML).not.toContain(GITHUB.slice(10));
+      await expect.element(page.getByText(/recorded preview unavailable/i)).toBeVisible();
+      const card = page.getByTestId("action-card").element();
+      const accessible = utils.aria.renderAriaTree(utils.aria.generateAriaTree(card));
+      expect(card.outerHTML, "card markup").not.toContain(secret);
+      expect(accessible, "accessible card text").not.toContain(secret);
     });
-
-    it.each(excerpts)(
-      "masks a tab-split synthetic key in the $toolName first line",
-      async ({ toolName }) => {
-        const keyStart = "AKIA12345678";
-        const keyEnd = "ABCDEFGH";
-        const text = `Use safe\u200bname with ${keyStart}\t${keyEnd}\nX`;
-        const preview = JSON.stringify(
-          toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
-        );
-        const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
-        await expectOnlyOpenSession(engine);
-        const excerpt = page.getByText("Use safe<U+200B>name with", { exact: false });
-        await expect.element(excerpt).toBeVisible();
-        const shown = excerpt.element().textContent ?? "";
-        expect.soft(shown).toMatch(/\[REDACTED:[a-z-]+\]/);
-        expect.soft(shown).not.toContain("AKIA");
-        expect.soft(shown).not.toContain(keyEnd);
-        expect(shown).not.toContain("X");
-      },
-    );
-
-    const keyStart = "AKIA1234";
-    const keyMiddle = "5678";
-    const keyEnd = "ABCDEFGH";
-    const interruptedRuns = [
-      { boundaries: "tabs", run: `ID\t${keyStart}${keyMiddle}\t${keyEnd}\tOK` },
-      { boundaries: "zero widths", run: `ID\u200b${keyStart}${keyMiddle}\u200b${keyEnd}\u200bOK` },
-      { boundaries: "C0 controls", run: `ID\u0001${keyStart}${keyMiddle}\t${keyEnd}\u0001OK` },
-      {
-        boundaries: "bidi overrides and two internal splits",
-        run: `ID=7\u202e${keyStart}\t${keyMiddle}\u200b${keyEnd}\u202eOK=8`,
-      },
-    ];
-
-    it.each(
-      excerpts.flatMap(({ toolName }) =>
-        interruptedRuns.map((sample) => ({ toolName, ...sample })),
-      ),
-    )(
-      "masks a delimited synthetic key for $toolName with $boundaries",
-      async ({ toolName, run }) => {
-        const text = `Keep safe\u200bname. ${run} Keep reading.\nLater mock detail.`;
-        const preview = JSON.stringify(
-          toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
-        );
-        const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
-        await expectOnlyOpenSession(engine);
-        const card = page.getByTestId("action-card");
-        await expect
-          .element(card.getByText("Keep safe<U+200B>name.", { exact: false }))
-          .toBeVisible();
-        await expect.element(card.getByText("Keep reading.", { exact: false })).toBeVisible();
-
-        const withheld = /AKIA|\b(?:1234|5678)\b|ABCDEFGH|Later mock detail/;
-        const element = card.element();
-        const accessible = utils.aria.renderAriaTree(utils.aria.generateAriaTree(element));
-        expect.soft(element.outerHTML, "card markup").not.toMatch(withheld);
-        expect(accessible, "accessible card text").not.toMatch(withheld);
-      },
-    );
-
-    const contextCredentials = [
-      {
-        kind: "Bearer",
-        clean: "Bearer 12345678ABCDEFGH",
-        interrupted: "ID\tBearer 12345678\tABCDEFGH\tOK",
-        fragments: ["12345678", "ABCDEFGH"],
-      },
-      {
-        kind: "Basic",
-        clean: "Authorization: Basic c29tZXVzZXJwYXNz",
-        interrupted: "ID\u202eAuthorization: Ba\u200bsic c29tZXVz\tZXJwYXNz\u202eOK",
-        fragments: ["c29tZXVz", "ZXJwYXNz"],
-      },
-      {
-        kind: "token assignment",
-        clean: "token = mock36test42",
-        interrupted: "ID\u0001to\u200bken = mock36\u200btest42\u0001OK",
-        fragments: ["mock36", "test42"],
-      },
-    ];
-
-    it.each(
-      excerpts.flatMap(({ toolName }) =>
-        contextCredentials.map((sample) => ({ toolName, ...sample })),
-      ),
-    )(
-      "masks an interrupted $kind credential for $toolName with adjacent fields",
-      async ({ toolName, clean, interrupted, fragments }) => {
-        const { text: cleanMasked } = redactText(clean);
-        expect(cleanMasked).toMatch(/\[REDACTED:/);
-        for (const fragment of fragments) expect(cleanMasked).not.toContain(fragment);
-
-        const later = "Later mock context.";
-        const text = `Ask safe\u200btag. ${interrupted} Done.\n${later}`;
-        const preview = JSON.stringify(
-          toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
-        );
-        const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
-        await expectOnlyOpenSession(engine);
-        const card = page.getByTestId("action-card");
-        await expect
-          .element(card.getByText("Ask safe<U+200B>tag.", { exact: false }))
-          .toBeVisible();
-        await expect.element(card.getByText("Done.", { exact: false })).toBeVisible();
-
-        const element = card.element();
-        const accessible = utils.aria.renderAriaTree(utils.aria.generateAriaTree(element));
-        for (const withheld of [...fragments, later]) {
-          expect.soft(element.outerHTML, "card markup").not.toContain(withheld);
-          expect.soft(accessible, "accessible card text").not.toContain(withheld);
-        }
-      },
-    );
-
-    const valueFragments = ["12", "34", "56", "78", "AB", "CD", "EF", "GH"];
-    const unicodeSpaces = [
-      { boundary: "a no-break space", separator: "\u00a0" },
-      { boundary: "a narrow no-break space", separator: "\u202f" },
-      { boundary: "zero width plus no-break space", separator: "\u200b\u00a0" },
-    ];
-    const bearerCases = [
-      {
-        boundary: "exactly eight value fragments",
-        text: `ID\tBearer ${valueFragments.join("\t")}`,
-        withheld: new RegExp(valueFragments.join("|")),
-      },
-      ...unicodeSpaces.map(({ boundary, separator }) => ({
-        boundary,
-        text: `Authorization: Bearer${separator}synthetic-token-123456`,
-        withheld: /synthetic|123456/,
-      })),
-    ];
-
-    it.each(
-      excerpts.flatMap(({ toolName }) => bearerCases.map((sample) => ({ toolName, ...sample }))),
-    )(
-      "withholds the $toolName Bearer credential with $boundary",
-      async ({ toolName, text, withheld }) => {
-        const preview = JSON.stringify(
-          toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
-        );
-        const writeText = stubClipboard();
-        const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
-        await expectOnlyOpenSession(engine);
-
-        const card = page.getByTestId("action-card").element();
-        const accessible = utils.aria.renderAriaTree(utils.aria.generateAriaTree(card));
-        expect.soft(card.textContent, "card text").not.toMatch(withheld);
-        expect.soft(accessible, "accessible card text").not.toMatch(withheld);
-
-        await openSession().click();
-        await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
-        expect(engine.calls).toHaveLength(1);
-        expect(engine.calls[0]).toMatchObject({
-          method: "POST",
-          path: "/v1/commands",
-          body: { type: "session.open", requestId: "req-1", sessionId: "sess-1" },
-        });
-      },
-    );
-
-    const dockerPassword = "hunter42";
-    const dockerLogin = `docker login -u bob -p ${dockerPassword}`;
-    const dockerFlags = `--context dev --config cfg login -u bob -p ${dockerPassword}`;
-    const alreadyMasked = "sample987";
-    const ambiguousColumns = Array.from({ length: 24 }, (_, index) => `field${index}`);
-    const dockerCases = [
-      {
-        boundary: "no-break spaces and a split login",
-        clean: dockerLogin,
-        interrupted: `docker\u00a0lo\u200bgin\u00a0-u\u00a0bob\u00a0-p ${dockerPassword}`,
-      },
-      {
-        boundary: "a no-break space before global flags",
-        clean: `docker ${dockerFlags}`,
-        interrupted: `docker\u00a0${dockerFlags}`,
-      },
-      {
-        boundary: "zero-width field and login splits",
-        clean: dockerLogin,
-        interrupted: ["docker", "lo\u200bgin", "-u", "bob", "-p", dockerPassword].join("\u200b"),
-      },
-      {
-        boundary: "an earlier secret and many ambiguous columns",
-        clean: `TOKEN=${alreadyMasked}; docker login -p ${dockerPassword} ${ambiguousColumns.join(" ")}`,
-        interrupted: `TOKEN=${alreadyMasked}; docker\u00a0lo\u200bgin -p ${dockerPassword} ${ambiguousColumns.join("\u200b")}`,
-      },
-    ];
-
-    it.each(
-      excerpts.flatMap(({ toolName }) => dockerCases.map((sample) => ({ toolName, ...sample }))),
-    )(
-      "withholds the $toolName Docker login password with $boundary",
-      async ({ toolName, clean, interrupted }) => {
-        const withheld = /hunt|er42|sample987/;
-        const cleanMasked = redactText(clean).text;
-        expect(cleanMasked).toMatch(/\[REDACTED:/);
-        expect(cleanMasked).not.toMatch(withheld);
-
-        const preview = JSON.stringify(
-          toolName === "AskUserQuestion"
-            ? { questions: [{ question: interrupted }] }
-            : { plan: interrupted },
-        );
-        const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
-        await expectOnlyOpenSession(engine);
-
-        const card = page.getByTestId("action-card").element();
-        const accessible = utils.aria.renderAriaTree(utils.aria.generateAriaTree(card));
-        expect.soft(card.outerHTML, "card markup").not.toMatch(withheld);
-        expect(accessible, "accessible card text").not.toMatch(withheld);
-      },
-    );
 
     it.each(excerpts)("keeps a benign $toolName first line with emoji", async ({ toolName }) => {
       const firstLine = "Review the mock route 🧭 before lunch.";
@@ -1637,60 +1456,6 @@ describe("M11.08 session-only recorded previews", () => {
       await expectOnlyOpenSession(engine);
       await expect.element(page.getByText(firstLine, { exact: false })).toBeVisible();
       expect(cardText()).not.toContain("Later mock context.");
-    });
-
-    const nestedPasswordCases = [
-      { following: "mysql with a tab", text: "sshpass -p first123 mysql\t-phunter42" },
-      { following: "mysqldump", text: "sshpass -p first123 mysqldump -phunter42" },
-      {
-        following: "mysql with a no-break space",
-        text: "sshpass -p first123 mysql\u00a0-phunter42",
-      },
-    ];
-
-    it.each(
-      excerpts.flatMap(({ toolName }) =>
-        nestedPasswordCases.map((sample) => ({ toolName, ...sample })),
-      ),
-    )(
-      "withholds both $toolName passwords when sshpass is followed by $following",
-      async ({ toolName, text }) => {
-        const preview = JSON.stringify(
-          toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
-        );
-        const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
-        await expectOnlyOpenSession(engine);
-
-        const card = page.getByTestId("action-card").element();
-        const accessible = utils.aria.renderAriaTree(utils.aria.generateAriaTree(card));
-        for (const password of ["first123", "hunter42"]) {
-          expect.soft(card.outerHTML, "card markup").not.toContain(password);
-          expect.soft(accessible, "accessible card text").not.toContain(password);
-        }
-      },
-    );
-
-    it("keeps a benign SSH port visible after a masked sshpass password", async () => {
-      const preview = JSON.stringify({
-        questions: [{ question: "sshpass -p first123 ssh -p 2222 mock-host" }],
-      });
-      const { engine } = await mount({ store: sessionOnlyStore("AskUserQuestion", preview) });
-      await expectOnlyOpenSession(engine);
-      const card = page.getByTestId("action-card");
-      await expect.element(card.getByText(/\b2222\b/)).toBeVisible();
-      expect(card.element().outerHTML).not.toContain("first123");
-    });
-
-    it("protects a first-line value whose sensitive name appears later in the plan", async () => {
-      const secret = "mock-db-secret-never-display";
-      const preview = JSON.stringify({
-        plan: `Check {"value":"${secret}",\n"name":"DB_PASSWORD"}\nPrivate markdown details`,
-      });
-      const { engine } = await mount({ store: sessionOnlyStore("ExitPlanMode", preview) });
-      await expectOnlyOpenSession(engine);
-      expect(cardEl()?.outerHTML).not.toContain("DB_PASSWORD");
-      expect(cardEl()?.outerHTML).not.toContain("Private markdown details");
-      expect(cardEl()?.outerHTML).not.toContain("mock-db-secret");
     });
   });
 });

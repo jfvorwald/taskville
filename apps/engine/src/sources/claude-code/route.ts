@@ -53,16 +53,20 @@ export interface HookSource {
   ingestHook(input: HookInput): Promise<HookIngestResponse>;
 }
 
-export interface ClaudeCodeRouteOptions {
-  /**
-   * Called with the raw payload of each accepted hook (at least one `accepted` event, not
-   * `ignored`), after its events committed. M4.04 passes the permission bridge's `observeHook`.
-   */
-  observeHook?: (payload: Record<string, unknown>) => void;
+/** The receipt and commit positions of a newly accepted Claude hook in its resolved project. */
+export interface AcceptedClaudeHook {
+  projectId: string;
+  firstIngestSequence: number;
+  projectHeadAtReceipt: number | undefined;
 }
 
-function isAccepted(response: HookIngestResponse): boolean {
-  return response.ignored !== true && response.results.some((r) => r.status === "accepted");
+export interface ClaudeCodeRouteOptions {
+  /**
+   * Called with the raw payload after its events committed. Claude requires every event to be
+   * newly accepted and passes the resolved project and both positions. Codex requires at least one
+   * accepted event.
+   */
+  observeHook?: (payload: Record<string, unknown>, accepted?: AcceptedClaudeHook) => void;
 }
 
 /**
@@ -93,6 +97,7 @@ export function registerHooksRoute(
   source: HookSource,
   options: ClaudeCodeRouteOptions = {},
 ): void {
+  const claude = path === CLAUDE_CODE_HOOKS_PATH;
   app.post(
     path,
     requireScope("ingest"),
@@ -111,12 +116,39 @@ export function registerHooksRoute(
           "Expected { sourceEventId: string of 1 to 170 characters, payload: object }",
         );
       }
-      const response = await source.ingestHook(wrapper);
-      if (options.observeHook !== undefined && isAccepted(response)) {
+      let projectHeadAtReceipt: number | undefined;
+      const response = await source.ingestHook(
+        claude &&
+          options.observeHook !== undefined &&
+          wrapper.payload.hook_event_name === "PostToolUse"
+          ? {
+              ...wrapper,
+              onProjectReceipt: (head) => {
+                projectHeadAtReceipt = head;
+              },
+            }
+          : wrapper,
+      );
+      if (options.observeHook !== undefined && response.ignored !== true) {
         // The observer is a side channel (the permission bridge closing a request): it cannot
         // fail a hook whose events are already committed.
         try {
-          options.observeHook(wrapper.payload);
+          if (claude) {
+            const first = response.results[0];
+            if (
+              first?.status === "accepted" &&
+              response.results.every((r) => r.status === "accepted")
+            ) {
+              // Carry both the receipt and commit positions for the resolved project.
+              options.observeHook(wrapper.payload, {
+                projectId: response.projectId,
+                firstIngestSequence: first.ingestSequence,
+                projectHeadAtReceipt,
+              });
+            }
+          } else if (response.results.some((r) => r.status === "accepted")) {
+            options.observeHook(wrapper.payload);
+          }
         } catch {
           // Nothing to record here: the error could echo the hook's content.
         }

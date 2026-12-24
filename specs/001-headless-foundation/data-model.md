@@ -29,7 +29,9 @@ ProjectState
 | ToolCall | `id`, `agentId`, `sessionId?`, `toolName`, `phase`, `filePaths[]`, `summary?`, `evidenceIds[]`, `startedAt`, `finishedAt?`, `durationMs?` | Opened by `tool_call.started`, closed by `tool_call.finished`, or closed `unfinished` by a later boundary (see "Unfinished tool calls") |
 | Task | `id`, `title`, `status`, `assignedAgentIds[]`, `relatedTaskIds[]`, `updatedAt`, `transitionWarning?` | `assignedAgentIds` ordered by assignment time |
 | AgentActivity | `agentId`, `sessionId?`, `taskId?`, `activity`, `heuristic`, `since`, `latestEvidence?`, `openSessionCount` | Primary activity = most recently started open session's activity |
-| PendingRequest | `id`, `agentId`, `sessionId?`, `kind`, `toolName?`, `inputPreview?`, `reason?`, `answerable`, `openedAt`, `expiresAt?`, `state`, `late` | See "Requests and commands" |
+| PendingRequest | `id`, `agentId`, `sessionId?`, `kind`, `toolName?`, `inputPreview?`, `reason?`, `heuristic?`, `answerable`, `unheldBridge?`, `openedAt`, `expiresAt?`, `resolvedAt?`, `unheldEndedAt?`, `heldExpiredAt?`, `state`, `late`, `permissionCorrelation?`, `noticePromptId?`, `namedTelemetryPromptId?`, `hasMergedNotice?`, `mergedRequestIds`, `mergedBridgeRequestIds?`, `mergedBridgePromptId?` | See "Requests and commands" |
+| BridgeAlias | `projectId`, `agentId`, `sessionId`, `openedAt`, `promptId?`, `closedAt?`, `retired?` | Stored by request ID in `bridgeAliases` for a folded bridge call |
+| ClosedBridgeAlias | `projectId`, `agentId`, `sessionId`, `openedAt`, `closedAt`, `promptId?` | A wait from a retired request in `closedBridgeAliases`. It has no request ID or answer controls. |
 | Command | `id`, `type`, `requestId`, `payload`, `status`, `idempotencyKey`, `updatedAt` | Projection of `command.*` events; none are emitted in this feature |
 | Attention (derived, not stored) | `agentId`, `level`, `kind`, `reason?`, `since`, `requestId?`, `heuristic` | Output of the `attention(state, now)` selector; see "Attention rules" |
 
@@ -56,7 +58,17 @@ the log, not the projection. After every event, as the last step of `reduce`:
   `RETAIN_TERMINAL_TASKS` (50), ordered by `updatedAt` then ID, are dropped.
   Activity that names a dropped task keeps its `taskId`.
 - **Closed requests** (state not `open`) beyond the newest `RETAIN_CLOSED_REQUESTS`
-  (50), ordered by `openedAt` then ID, are dropped.
+  (50), ordered by opening time then ID, are dropped. Use the original
+  `permissionCorrelation.openedAt` for a correlated bridge and `openedAt`
+  otherwise. An earlier notice can extend the displayed wait without making
+  a recent bridge answer fall out of the projection. If a folded call is
+  still waiting when the displayed request is dropped, keep just its
+  matching evidence with `retired: true` until that wait ends. Once both
+  the request has retired and the call has closed, move its wait interval
+  to `closedBridgeAliases`. This releases the request ID for reuse. Keep
+  up to 50 nonempty closed intervals in total across both alias collections,
+  ordered by closing time with a deterministic tie break. Outstanding waits
+  do not count against this limit.
 - `retired` counts what was dropped (`agents`, `tasks`, `requests`), so totals stay
   countable: totals are the kept records plus `retired`.
 
@@ -142,20 +154,105 @@ retained. Nothing auto-fails on disconnect.
 PendingRequest and Command are projections of `request.*` and `command.*` events;
 there is no other way to change them (ARCHITECTURE.md section 6).
 
-- `request.opened` creates a request in state `open`. `answerable` is true only
-  when the event's `sourceId` is `taskville:bridge`, which only the engine's
-  permission bridge (M4) can emit. Requests ingested through `POST /v1/events/batch`
-  are always `answerable: false`, so a forged telemetry event can turn an agent red
-  but never creates something to approve.
-- **One prompt, one red state.** A `permission` request merges with an open
-  `permission` request that has the same `sessionId`, `agentId`, and `toolName`:
-  the existing record is kept, `answerable` becomes true if either is, and no
-  second attention record appears. ARCHITECTURE.md section 2.2 keys the merge by
-  session and tool; the agent is part of the key so that two subagents in one
-  session asking for the same tool keep separate records (section 2.9). If spike
-  S-2 shows that a `Notification` carries no subagent attribution, the M2 adapter
-  attributes it before ingest; the reducer never guesses. A request without a
-  `sessionId` never merges.
+- A live `request.opened` creates an open request. The only source that
+  can make it answerable is the engine's `taskville:bridge`. A request from
+  `taskville:bridge-unheld` or from telemetry can still require the user's
+  attention. Neither gives the viewer a hook response to send.
+- **One prompt, one signal.** In a project, ordinary permission records
+  merge by session, agent and tool name, including two absent tool names.
+  Requests without a session stay separate. So do two actual holds or two
+  guessed teammate prompts. A named bridge request and a guessed teammate
+  request stay separate, even if they report the same tool. An answer to the
+  bridge cannot answer the guess. Before merging, compare each bridge's prompt
+  ID, falling back to the known ID of a folded bridge call in
+  `mergedBridgePromptId` or the prompt ID recorded by a notice. These
+  fallback IDs can veto a merge but cannot establish a match after an answer.
+  Different known prompt IDs on Claude bridges and different known turn IDs
+  on Codex bridges keep the calls separate even for the same tool. A Codex
+  bridge records the original opening time for comparison with spooled
+  completions. Its turn ID can rule out a conflicting call. A Codex bridge
+  never absorbs a nameless Claude notice.
+  The held ID and input take precedence. For a live named permission from
+  the unheld bridge, `unheldBridge` preserves the engine ID and masked preview
+  over ordinary same-tool telemetry. Keep the first opening time. This flag
+  never makes a request answerable. Keep aliases in `mergedRequestIds`.
+  A second bridge call folded into a record is also listed in
+  `mergedBridgeRequestIds`. Its terminal outcome cannot close the other
+  call. A folded bridge record cannot absorb a nameless notice. Each
+  compatible call active when the notice occurred can rule out a match to
+  another bridge, even if the decision is already visible when the notice
+  arrives. Compare the original project, agent, session, prompt and wait of
+  each call separately. A pending call can rule out a match even if its
+  opening timestamp is later than the notice. The clock can step back
+  between events. This also applies to folded calls. A known conflicting
+  prompt rules out that call.
+  A spooled completion earlier than a still-waiting unheld call cannot
+  close the group. On restart, expire each outstanding bridge alias once,
+  even when its displayed request was answered or retired. A closed
+  interval can prevent a match only for a notice that occurred during
+  the wait. It cannot establish a match or trigger another expiry.
+- A live Claude Code `permission_prompt` notice has no tool name. Recognize
+  the core mapper's source and pair of event and request IDs. These fields
+  describe the observation. A producer with the ingest grant can supply the
+  same fields through a batch or submit the raw hook. Either can affect the
+  visible wait and matching hints. Neither grants a hold, supplies its exact
+  input or authorizes a decision. Exclude guessed teammate prompts, unrelated
+  telemetry and spooled events. In either order,
+  join the notice only to a unique compatible named Claude bridge record
+  for the same project, session and agent. A known prompt conflict vetoes a
+  match. Preserve the bridge ID, input and actual hold status. Show the
+  earliest wait in `openedAt`, including every notice in a group that
+  joins the bridge. Use the original bridge time in
+  `permissionCorrelation` to exclude older spooled completions. Store the
+  first known notice prompt in `noticePromptId` to rule out a different
+  prompt while open. Keep the bridge's own prompt ID separate. A single
+  notice without a prompt ID can match one unambiguous open hold.
+  `hasMergedNotice` records that a bridge has already taken a notice, even
+  when the notice has no prompt ID. A second bridge call then stays separate,
+  even in the same turn. Additional notices can join that open
+  record only with the same known prompt ID on all the notices. Apply the
+  same rule when the notices fold before the bridge arrives. Keep the other
+  distinct occurrence times in `permissionCorrelation.foldedNoticeTimes`
+  while a group is eligible. If any member falls within a competing wait,
+  the group remains separate. Check the individual times, since a wait can
+  fall entirely between two notices without overlapping either. Two nameless
+  notices still fold together even if their prompt IDs conflict. That group
+  cannot join a bridge for either prompt. A bridge that
+  cannot accept another notice still counts when checking for ambiguity.
+  If one named ordinary observation and one mapped notice arrive before
+  the matching bridge, keep both observations under the bridge ID in either
+  order. Preserve their IDs and earliest wait. A live named Claude observation
+  keeps its known prompt in `namedTelemetryPromptId`. A group with conflicting
+  named prompts stores `null`. A conflict with the notice or bridge, or within
+  the group, prevents a bridge merge. Named observations alone cannot establish
+  a match after an answer.
+  A guessed teammate request,
+  another bridge or a request for a different tool stays separate.
+  When both a generic tool-less signal and a unique compatible bridge are
+  open, attach an incoming mapped notice to the bridge. The generic signal
+  remains independent. If the generic signal and notice already folded before
+  the bridge arrived, keep their group separate. In both cases, answering
+  the bridge leaves the generic signal visible and preserves all the IDs.
+- An open wait that precedes a notice in the event log can explain it even
+  if a clock adjustment puts the notice first by time. Keep the opening
+  sequence of each bridge call and the latest sequence in a notice group.
+  When one held call has the same recorded prompt and only unheld calls
+  prevent a match, `deferredNoticeMatch` remembers that hold, the competing
+  call IDs and the receipt time. The notice stays visible on its own.
+  If exact outcomes later show that all competitors ended at or before
+  the first notice, check the entire group against the original hold again.
+  A group that overlaps a competing wait remains separate. An answer can
+  precede this check only when every notice occurred before the answer.
+  Grouping never reopens a call or grants permission.
+- Only a live engine resolution supplies `resolvedAt`. A notice delivered
+  after resolution needs the same recorded prompt ID on both original
+  events. Its occurrence must be at or after the bridge opening and strictly
+  before the resolution. Keep an inconclusive notice independently visible
+  without answer controls. An inferred completion or expiry can supply
+  `unheldEndedAt` for an unheld Claude call. A held Claude call can
+  record `heldExpiredAt` when it expires. Each limits the period of
+  ambiguity, excluding the endpoint. Neither can establish a match
+  after closure.
 - A request closes as `answered_elsewhere` when the next event from the same
   session arrives (`tool_call.finished`, `session.turn_ended`,
   `session.turn_failed`, `session.prompt_submitted`, `session.ended`) and the
@@ -170,6 +267,33 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   closed hook (M4), `request.resolved`, or `request.expired`. `request.resolved` (engine only) closes it as
   `answered_here` or `answered_elsewhere`; `request.expired` (engine only, emitted
   for every open request at engine start) closes it as `expired`.
+- A live Claude Code tool completion from the core mapper carries
+  the tool use ID but omits the input needed to distinguish bridge requests.
+  For an unheld Claude bridge call, including one folded into a different
+  request, wait for the bridge's own `request.resolved` event. The bridge
+  compares the original input, tool, prompt, agent, session and project on
+  the accepted hook. Only a unique successful match closes that call.
+  A failed tool event supplies no terminal permission decision. The Claude
+  observer requires every emitted event to be newly accepted. Before
+  asynchronous project lookup the source reads the project heads. Only
+  calls already recorded at the resolved project's head at receipt can
+  participate in matching. Each opening must also precede the first
+  committed event of that hook. Compare the individual call's sequence
+  even when it shares a displayed request. A successful
+  SendMessage without a usable tool use ID can emit just a team message.
+  A conflicting completion alongside an accepted team message cannot
+  resolve the call. If the outcome write rolls back, the engine retries it
+  once with the same event identity and times while the bridge remains active.
+  If both writes fail, a fresh accepted observation can match again. The
+  original held hook falls through without an answer. Ordinary
+  telemetry notices and spooled events keep their existing rules.
+  A later inferred session boundary cannot shorten a closed alias interval.
+  A live prompt, turn end, failed turn or session end closes the corresponding
+  pending unheld wait even when the clock steps back. A later engine outcome
+  still supplies its own resolution time. The earlier endpoint limits ambiguity.
+  When the clock steps back, preserve the actual engine event time. A
+  matched alias that closes at or before its opening has no nonempty wait
+  interval to retain and cannot expire again at startup.
 - A `late` `request.opened` is recorded with `late: true` and state `expired`; it
   never opens a request and never produces `needs_you`.
 - A Command moves through `requested -> delivered -> succeeded | failed | expired`

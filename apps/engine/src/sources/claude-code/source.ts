@@ -97,6 +97,8 @@ export interface HookInput {
    * route never does (its body allows no such key); the engine clock is used.
    */
   receivedAt?: string;
+  /** Internal live observer: the resolved project's ingest head at receipt. */
+  onProjectReceipt?: (head: number | undefined) => void;
 }
 
 export interface HookIngestResponse {
@@ -133,13 +135,20 @@ export class ClaudeCodeSource {
 
   async ingestHook(input: HookInput): Promise<HookIngestResponse> {
     const late = input.late === true;
+    // A Claude notice can arrive during a hold even if the answer commits during project lookup.
+    const receivedAt =
+      input.receivedAt ??
+      (this.#sourceId === CLAUDE_CODE_SOURCE_ID ? this.#now().toISOString() : undefined);
     // An inherited `cwd` (a `__proto__` key in the JSON) is not the hook's cwd.
     const cwd = Object.hasOwn(input.payload, "cwd") ? input.payload.cwd : undefined;
-    const projectId = await resolveProjectId(cwd, this.#options.storage.projects(), this.#options);
+    // Use the pre-lookup registry snapshot for the head too. Realpath can yield to new openings.
+    const projects = this.#options.storage.projects();
+    const projectId = await resolveProjectId(cwd, projects, this.#options);
+    input.onProjectReceipt?.(projects.find((project) => project.id === projectId)?.head);
     const ctx: MapContext = {
       projectId,
       sourceEventId: input.sourceEventId,
-      receivedAt: input.receivedAt ?? this.#now().toISOString(),
+      receivedAt: receivedAt ?? this.#now().toISOString(),
       late,
       ...(this.#ownerName === undefined ? {} : { ownerName: this.#ownerName }),
     };
