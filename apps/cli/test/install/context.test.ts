@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { maskMarker } from "@taskville/adapters/redact";
+import { maskMarker, redactText } from "@taskville/adapters/redact";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { hookPayload, startServer, TOKEN, UUID } from "../shim/harness.ts";
 import {
@@ -353,6 +353,98 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
         expect.soft(typeof excerpt === "string" ? excerpt : "").not.toContain(pairedValue);
         expectNoPrivateBytes(observed.visible, [pairedValue, "DB_PASSWORD"]);
       }
+    },
+  );
+
+  it.each([
+    ["vertical tab", "\u000b"],
+    ["form feed", "\u000c"],
+  ] as const)(
+    "treats %s as the first physical line boundary in prompts and titles",
+    async (_name, separator) => {
+      const installed = await install("--prompt-line", "--yes");
+      expect(installed.code, installed.stderr).toBe(0);
+      for (const [event, key, input] of [
+        ["UserPromptSubmit", "promptLine", prompt],
+        ["SessionStart", "title", title],
+      ] as const) {
+        const nonblank = await emit(event, input(`Public${separator} ${later}`));
+        expect.soft(expectRouting(nonblank.bodies, event)[key], event).toBe("Public");
+        expectNoPrivateBytes(nonblank.visible);
+
+        const blank = await emit(event, input(` \t${separator} ${later}`));
+        expect.soft(expectRouting(blank.bodies, event), event).not.toHaveProperty(key);
+        expectNoPrivateBytes(blank.visible);
+      }
+    },
+  );
+
+  it.each([
+    { optIn: false, status: 202 },
+    { optIn: false, status: 503 },
+    { optIn: true, status: 202 },
+    { optIn: true, status: 503 },
+  ])(
+    "drops context with a credential-bearing cwd (opt-in $optIn, HTTP $status)",
+    async ({ optIn, status }) => {
+      const installed = await install("--yes", ...(optIn ? ["--prompt-line"] : []));
+      expect(installed.code, installed.stderr).toBe(0);
+      server.setMode({ kind: "status", status });
+      const privateCwd = `/synthetic/workspaces/${credential}/project`;
+      expect(redactText(privateCwd).spans.length).toBeGreaterThan(0);
+
+      for (const [event, input] of [
+        ["UserPromptSubmit", prompt("Normal submission")],
+        ["SessionStart", title("Normal title")],
+      ] as const) {
+        for (const [mode, command] of [
+          ["registered", installedCommand(event)],
+          ["legacy", commandFor(legacyShim())],
+        ] as const) {
+          const normal = await emit(event, input, { command });
+          expectDelivery(normal, event, status);
+
+          const unsafe = await emit(event, { ...input, cwd: privateCwd }, { command });
+          const label = `${mode} ${event}`;
+          expect.soft(unsafe.bodies, label).toEqual([]);
+          expect.soft(unsafe.records, label).toEqual([]);
+          expectNoPrivateBytes(unsafe.visible);
+        }
+      }
+    },
+  );
+
+  it.each([false, true])(
+    "previews the local retry spool and retention on a supported engine (opt-in %s)",
+    async (optIn) => {
+      const preview = await install("--dry-run", ...(optIn ? ["--prompt-line"] : []));
+      expect(preview.code, preview.stderr).toBe(0);
+      const lines = preview.stdout.split("\n");
+      expect
+        .soft(
+          lines.some(
+            (line) =>
+              /\blocal\b/i.test(line) &&
+              /\bspool\b/i.test(line) &&
+              /\b(?:retry|retries|retried|offline|fail(?:s|ed|ure)?)\b/i.test(line),
+          ),
+          "preview should describe the local retry spool",
+        )
+        .toBe(true);
+      expect
+        .soft(
+          lines.some(
+            (line) =>
+              /\bengine\b/i.test(line) &&
+              /\b(?:support\w*|compatible)\b/i.test(line) &&
+              /\bevents?\b/i.test(line) &&
+              /\b(?:retain\w*|kept|lifetime|as long)\b/i.test(line),
+          ),
+          "preview should describe event retention on a supported engine",
+        )
+        .toBe(true);
+      expect(existsSync(settings)).toBe(false);
+      expect(existsSync(hookDir)).toBe(false);
     },
   );
 

@@ -5,11 +5,13 @@ import { maskMarker, redactText } from "../src/redact/index.ts";
 const credential = ["sk", "-ant-", "synthetic-context-test-1234".repeat(6)].join("");
 
 describe("localLine", () => {
-  it.each(["\n", "\r", "\r\n", "\u2028", "\u2029"])(
+  it.each(["\n", "\r", "\r\n", "\u2028", "\u2029", "\u000b", "\u000c"])(
     "takes the first physical line across %j",
     (breakChar) => {
-      expect(localLine(`File a report${breakChar}private synthetic tail`)).toBe("File a report");
-      expect(localLine(` \t${breakChar}private synthetic tail`)).toBeUndefined();
+      expect
+        .soft(localLine(`File a report${breakChar}private synthetic tail`))
+        .toBe("File a report");
+      expect.soft(localLine(` \t${breakChar}private synthetic tail`)).toBeUndefined();
     },
   );
 
