@@ -4,6 +4,8 @@ import {
   Color,
   DirectionalLight,
   Light,
+  Mesh,
+  MeshBasicMaterial,
   type Object3D,
   OrthographicCamera,
   Raycaster,
@@ -359,9 +361,7 @@ function checkDaylightDoorSpill(
     // Calibrate after observing the rig, so an unpublished day level cannot pass at full glow.
     flushSync(() => setSharedEmissiveLevel(DAY_EMISSIVE));
     const calibrated = renderedBrightness(state, panel, target);
-    expect
-      .soft(day, "day rig matches the daylight level, including on first paint")
-      .toBeCloseTo(calibrated, 0);
+    expect.soft(day, "day rig matches the calibrated daylight level").toBeCloseTo(calibrated, 0);
   } finally {
     // Return control of the shared level to the real lighting publisher.
     flushSync(() => lighting.setSetting("always-night"));
@@ -399,6 +399,7 @@ it.each(["day", "night"] as const)(
     const viewport = { width: window.innerWidth, height: window.innerHeight };
     const previousMode = themeController.store.getState().mode;
     const theme = themeController.theme();
+    const palette = cityPaletteFromTokens(resolveTokens(theme, mode));
     const layout = buildCityLayout();
     const lighting = createLightingController({
       theme: themeController,
@@ -407,16 +408,39 @@ it.each(["day", "night"] as const)(
       initialSetting: mode === "day" ? "always-day" : "always-night",
     });
     let sceneState: (() => RootState) | undefined;
+    let firstFrame = 0;
+    let firstLampDraw: { frame: number; color: Color } | undefined;
     const scene = (silhouettes?: ReactNode) => (
       <div style={{ position: "fixed", inset: 0 }}>
         <Canvas
           dpr={1}
           frameloop="demand"
-          onCreated={({ get }) => {
+          onCreated={({ get, gl, scene }) => {
             sceneState = get;
+            if (mode !== "day") return;
+            const lamp = scene
+              .getObjectByName("scenery")
+              ?.children.find(
+                (object) => object instanceof Mesh && object.material instanceof MeshBasicMaterial,
+              );
+            if (!lamp) throw new Error("Missing the rendered street lamp heads");
+            // Capture the color used by the first real draw before any later calibration.
+            firstFrame = gl.info.render.frame + 1;
+            const onAfterRender = lamp.onAfterRender;
+            lamp.onAfterRender = (...args) => {
+              const [renderer, , , , material] = args;
+              if (material instanceof MeshBasicMaterial) {
+                firstLampDraw = {
+                  frame: renderer.info.render.frame,
+                  color: material.color.clone(),
+                };
+              }
+              lamp.onAfterRender = onAfterRender;
+              onAfterRender.apply(lamp, args);
+            };
           }}
         >
-          <CityScene layout={layout} palette={cityPaletteFromTokens(resolveTokens(theme, mode))} />
+          <CityScene layout={layout} palette={palette} />
           <DayNightLighting controller={lighting} start={false} />
         </Canvas>
         {silhouettes}
@@ -454,6 +478,12 @@ it.each(["day", "night"] as const)(
           )
           .toEqual(["DirectionalLight", "HemisphereLight"]);
         if (mode === "day") {
+          expect
+            .soft(firstLampDraw?.frame, "street lamps draw on the first frame")
+            .toBe(firstFrame);
+          expect
+            .soft(firstLampDraw?.color, "street lamp color on the first daylight draw")
+            .toEqual(new Color(palette.lampGlow).multiplyScalar(DAY_EMISSIVE));
           checkDaylightDoorSpill(state, layout, lighting);
           checkPlazaFooting(state, layout);
         }

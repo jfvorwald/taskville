@@ -6,6 +6,7 @@ import {
   reachOf,
   workSpot,
 } from "../../../../src/city/crew/subagents/spots.ts";
+import { buildCityLayout } from "../../../../src/city/layout/index.ts";
 
 // Where a family stands around its parent (ARCHITECTURE 2.9: the bots stand in front of the
 // parent, a "+N crew" marker stands by them). In the parent's frame, +z is the front.
@@ -31,6 +32,20 @@ describe("workSpot (the arc)", () => {
     expect(places.some(({ x, z }) => Math.abs(x) < z)).toBe(true);
   });
 
+  it("pairs the first row's angles on either side of one direct-forward slot", () => {
+    const angles = row(0).map(({ angle }) => angle);
+    expect(angles.filter((angle) => angle === 0)).toHaveLength(1);
+    const left = angles
+      .filter((angle) => angle < 0)
+      .map((angle) => -angle)
+      .sort((a, b) => a - b);
+    const right = angles.filter((angle) => angle > 0).sort((a, b) => a - b);
+    expect(left).toHaveLength(right.length);
+    for (const [index, angle] of left.entries()) {
+      expect.soft(angle, `angle pair ${index + 1} from the center`).toBeCloseTo(right[index], 10);
+    }
+  });
+
   it("gives the first seven bots repeatable places and preserves the first helper's radius", () => {
     const spots = row(0);
     expect(new Set(spots.map(({ angle, radius }) => `${angle}/${radius}`)).size).toBe(7);
@@ -38,14 +53,34 @@ describe("workSpot (the arc)", () => {
     expect(workSpot(0, 1).radius).toBe(1.5);
   });
 
-  it("keeps every bot of the first two rows apart from the others", () => {
-    const places = Array.from({ length: 14 }, (_, i) => {
-      const s = workSpot(i, 1);
-      return at(s.angle, s.radius);
+  it("keeps every bot of the first three rows apart in the expanded crew", () => {
+    const places = Array.from({ length: 21 }, (_, i) => {
+      const { angle, radius } = workSpot(i, 1);
+      return at(angle, radius);
     });
-    for (let i = 0; i < places.length; i++) {
-      for (let j = i + 1; j < places.length; j++) {
-        expect(gap(places[i] as Point, places[j] as Point), `${i} and ${j}`).toBeGreaterThan(0.5);
+    for (const [i, place] of places.entries()) {
+      for (const [j, other] of places.entries()) {
+        if (j <= i) continue;
+        expect.soft(gap(place, other), `helpers ${i} and ${j}`).toBeGreaterThan(0.5);
+      }
+    }
+  });
+
+  it("keeps the first three helpers clear of the other occupied Workshop slots", () => {
+    const slots = buildCityLayout().slots.filter(({ areaId }) => areaId === "workshop");
+    expect(slots.length).toBeGreaterThan(1);
+    const offsets = row(0)
+      .slice(0, 3)
+      .map(({ angle, radius }) => at(angle, radius));
+    for (const parent of slots) {
+      for (const [index, offset] of offsets.entries()) {
+        const helper = { x: parent.x + offset.x, z: parent.z + offset.z };
+        for (const worker of slots) {
+          if (worker === parent) continue;
+          expect
+            .soft(gap(helper, worker), `${parent.id} helper ${index} to worker at ${worker.id}`)
+            .toBeGreaterThanOrEqual(0.7);
+        }
       }
     }
   });
