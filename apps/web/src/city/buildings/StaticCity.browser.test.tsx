@@ -1,7 +1,17 @@
 import { Canvas, type RootState } from "@react-three/fiber";
-import { type Camera, Matrix4, type Object3D, Quaternion, Vector3 } from "three";
+import {
+  type Camera,
+  type CanvasTexture,
+  type InstancedMesh,
+  Matrix4,
+  type MeshBasicMaterial,
+  type Object3D,
+  Quaternion,
+  Vector3,
+} from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
+import { CITY_LAYOUT } from "../layout/index.ts";
 import { CityScene } from "./CityScene.tsx";
 
 // W1.05 (#549): the static city (ground, streets, plaza, buildings, windows, scenery, break props)
@@ -77,5 +87,50 @@ describe("static city draw cost", () => {
       `${list.length}: ${[...new Set(list)].slice(0, 6).join(", ")}`;
     expect(summary(auto), "objects with matrixAutoUpdate on").toBe("0: ");
     expect(summary(stale), "objects whose matrix is not composed").toBe("0: ");
+  });
+});
+
+describe("ground light", () => {
+  const smokeLamp = CITY_LAYOUT.breakSites
+    .flatMap((site) => site.props)
+    .find(({ kind }) => kind === "lamp");
+  if (!smokeLamp) throw new Error("no lamp at the smoke corner");
+  const lamps = [...CITY_LAYOUT.props.lamps, smokeLamp];
+
+  it("pools light under every lamp, the smoke corner's too", async () => {
+    const s = await mountCity();
+    const pools = new Set<string>();
+    const matrix = new Matrix4();
+    const at = new Vector3();
+    s.scene.getObjectByName("ground-light")?.traverse((o) => {
+      const mesh = o as InstancedMesh;
+      for (let i = 0; mesh.isInstancedMesh && i < mesh.count; i++) {
+        mesh.getMatrixAt(i, matrix);
+        at.setFromMatrixPosition(matrix);
+        pools.add(`${at.x.toFixed(2)},${at.z.toFixed(2)}`);
+      }
+    });
+    const dark = lamps
+      .map(({ x, z }) => `${x.toFixed(2)},${z.toFixed(2)}`)
+      .filter((key) => !pools.has(key));
+    expect(dark).toEqual([]);
+  });
+
+  it("draws a shadow at the foot of every lamp", async () => {
+    const s = await mountCity();
+    const contact = s.scene.getObjectByName("ground-light")?.children[0] as InstancedMesh;
+    const canvas = ((contact.material as MeshBasicMaterial).map as CanvasTexture)
+      .image as HTMLCanvasElement;
+    const pixels = canvas.getContext("2d");
+    if (!pixels) throw new Error("no shadow canvas");
+    const { minX, maxX, minZ, maxZ } = CITY_LAYOUT.bounds;
+    const alpha = (x: number, z: number) =>
+      pixels.getImageData(
+        Math.floor(((x - minX) / (maxX - minX)) * canvas.width),
+        Math.floor(((z - minZ) / (maxZ - minZ)) * canvas.height),
+        1,
+        1,
+      ).data[3] ?? 0;
+    expect(lamps.filter(({ x, z }) => alpha(x, z) === 0)).toEqual([]);
   });
 });

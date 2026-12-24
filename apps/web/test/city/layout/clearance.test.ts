@@ -387,3 +387,52 @@ describe("arrival clearance", () => {
     expect(offenders, offenders.join("\n")).toEqual([]);
   });
 });
+
+// A break crosses the city past the plaza, where anyone may be standing.
+it.each(
+  layout.breakSites.flatMap(({ id: site, spots }) =>
+    plazaNodes.map((held) => ({ site, door: held.id, held, spots })),
+  ),
+)("walks to the $site clear of someone standing at $door", ({ held, spots }) => {
+  const visitor: NavIntent = {
+    id: "visitor",
+    area: null,
+    rest: "idle",
+    breakSpot: { kind: "plaza", index: plazaNodes.indexOf(held) },
+  };
+  const close: string[] = [];
+  for (const slot of layout.slots) {
+    const crew: NavIntent[] = Array.from({ length: slot.index + 1 }, (_, index) => ({
+      id: `${index}`,
+      area: slot.areaId,
+      rest: "working",
+    }));
+    const walkerId = `${slot.index}`;
+    for (const { id, nodeId } of spots) {
+      const navigator = createNavigator({ layout });
+      navigator.sync([visitor, ...crew], { place: true });
+      navigator.tick(0);
+      const standing = navigator.get("visitor");
+      const walker = navigator.get(walkerId);
+      if (!standing || !walker) throw new Error("Missing agent");
+      expect(standing).toMatchObject({ x: held.x, z: held.z });
+      expect(walker.slotId).toBe(slot.id);
+      navigator.sync([
+        visitor,
+        ...crew.map((intent) =>
+          intent.id === walkerId
+            ? { ...intent, rest: "idle" as const, breakSpot: { kind: "site" as const, nodeId } }
+            : intent,
+        ),
+      ]);
+      let nearest = Infinity;
+      for (let now = 100; walker.onTheWay && now <= 60_000; now += 100) {
+        navigator.tick(now);
+        nearest = Math.min(nearest, Math.hypot(walker.x - standing.x, walker.z - standing.z));
+      }
+      expect(walker.onTheWay, `${slot.id} reaches ${id}`).toBe(false);
+      if (nearest < MIN_SPACING) close.push(`${slot.id} to ${id}: ${nearest.toFixed(2)} m`);
+    }
+  }
+  expect(close).toEqual([]);
+});

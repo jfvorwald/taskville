@@ -378,8 +378,10 @@ export function buildCityLayout(): CityLayout {
   ];
   for (const [name, x, z, sx, sz] of doors) {
     addNode({ id: `plaza:${name}`, x, z, kind: "plaza" });
-    addEdge(`plaza:${name}`, plazaNodeId);
+    // Break walks start across the plaza from the bar and the smoke corner. These doors are
+    // leaves, so the walk goes around the plaza, not through whoever stands here.
     if (name === "n") {
+      addEdge(`plaza:${name}`, plazaNodeId);
       addEdge(`plaza:${name}`, westTurn);
       addEdge(`plaza:${name}`, middleTurn);
     } else {

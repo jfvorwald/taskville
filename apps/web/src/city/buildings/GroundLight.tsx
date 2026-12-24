@@ -8,6 +8,7 @@ import {
   type Scene,
 } from "three";
 import type { CityLayout } from "../layout/index.ts";
+import { LAMP_POLE_HEIGHT } from "./BreakProps.tsx";
 import { PLAZA_HEIGHT } from "./Ground.tsx";
 import { Instances, type InstanceTransform } from "./Instances.tsx";
 import type { CityMaterials } from "./materials.ts";
@@ -54,6 +55,9 @@ function canvasTexture(
   if (ctx) paint(ctx);
   return new CanvasTexture(canvas);
 }
+
+const breakLamps = (layout: CityLayout) =>
+  layout.breakSites.flatMap(({ props }) => props.filter(({ kind }) => kind === "lamp"));
 
 /** The silhouettes share one slab-sized texture, redrawn only when the projection changes. */
 function groundShadows(layout: CityLayout) {
@@ -127,6 +131,9 @@ function groundShadows(layout: CityLayout) {
     }
     for (const lamp of layout.props.lamps) {
       silhouette(lamp.x, lamp.z, 0.12, 0.12, 0, POLE_HEIGHT);
+    }
+    for (const { x, z, halfX, halfZ } of breakLamps(layout)) {
+      silhouette(x, z, halfX * 2, halfZ * 2, 0, LAMP_POLE_HEIGHT);
     }
     ctx.fill();
 
@@ -237,7 +244,7 @@ export function GroundLight({
       };
     });
     const spills: InstanceTransform[] = [];
-    for (const lamp of layout.props.lamps) {
+    for (const lamp of [...layout.props.lamps, ...breakLamps(layout)]) {
       spills.push({ x: lamp.x, y: 0.085, z: lamp.z, scale: { x: 1.65, y: 1, z: 1.65 } });
     }
     spills.push({

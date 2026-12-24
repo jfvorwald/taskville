@@ -3,6 +3,7 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import { Matrix4, OrthographicCamera, type Vector3 } from "three";
 import { CITY_CAMERA, type CityLayout, fitZoom } from "../layout/index.ts";
 import { partCorners } from "./Buildings.tsx";
+import { hullInView } from "./inView.ts";
 import styles from "./PlaceSigns.module.css";
 import { buildingParts } from "./parts.ts";
 
@@ -19,20 +20,12 @@ function overlaps(a: ScreenBox, b: ScreenBox): boolean {
 
 /** Whether a drawn part reaches the viewport. Its box can still touch an edge after it has left. */
 function inView(corners: readonly Vector3[], m: Matrix4["elements"]): boolean {
-  let left = false;
-  let right = false;
-  let low = false;
-  let top = false;
-  for (const { x, y, z } of corners) {
-    const screenX = m[0] * x + m[4] * y + m[8] * z + m[12];
-    const screenY = m[1] * x + m[5] * y + m[9] * z + m[13];
-    left ||= screenX < 1;
-    right ||= screenX > -1;
-    low ||= screenY < 1;
-    top ||= screenY > -1;
-    if (left && right && low && top) return true;
-  }
-  return false;
+  return hullInView(
+    corners.map(({ x, y, z }) => [
+      m[0] * x + m[4] * y + m[8] * z + m[12],
+      m[1] * x + m[5] * y + m[9] * z + m[13],
+    ]),
+  );
 }
 
 const SIGN_GAP = 4;
