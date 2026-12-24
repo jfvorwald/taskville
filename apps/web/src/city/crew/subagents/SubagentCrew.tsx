@@ -373,8 +373,8 @@ function CrewFamilyView({
         continue;
       }
       const f = reducedMotion ? stillFrame(found) : found;
-      const spot = workSpot(index, reach);
-      const door = doorRadius(reach);
+      const spot = workSpot(index, reach, lastDoor.current);
+      const door = Math.min(doorRadius(reach), spot.radius);
       const radius = door + (spot.radius - door) * f.outward;
       const homeward =
         f.phase === "returning" || f.phase === "handing_over" || f.phase === "fading";
