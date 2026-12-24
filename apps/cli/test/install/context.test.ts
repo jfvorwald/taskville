@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -101,7 +102,7 @@ function copyTestRuntime(box: Sandbox): string {
     const bundled = join(dirname(dirname(process.execPath)), "lib", library);
     if (existsSync(bundled)) symlinkSync(bundled, join(dirname(runtime), library));
   }
-  return runtime;
+  return realpathSync(runtime);
 }
 
 function expectRouting(body: string[], hook: string) {
