@@ -2,7 +2,13 @@ import { Box2, Box3, Mesh, Vector2, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { type CrewClock, collapseCrew } from "../../../../src/city/crew/subagents/crew.ts";
 import { subagentScale } from "../../../../src/city/crew/subagents/generation.ts";
-import { WALK_OUT_MS } from "../../../../src/city/crew/subagents/lifecycle.ts";
+import {
+  FADE_MS,
+  HAND_OVER_MS,
+  RETURN_MS,
+  subagentFrame,
+  WALK_OUT_MS,
+} from "../../../../src/city/crew/subagents/lifecycle.ts";
 import { crewGeometries } from "../../../../src/city/crew/subagents/resources.ts";
 import {
   CrewFormation,
@@ -351,6 +357,43 @@ describe("workSpot at constrained street anchors", () => {
   const overlaps = (a: Box2, b: Box2) =>
     a.min.x < b.max.x && a.max.x > b.min.x && a.min.y < b.max.y && a.max.y > b.min.y;
 
+  function threeWorkingHelpers(finishThirdAt?: number) {
+    const formation = new CrewFormation();
+    const ids = ["helper-1", "helper-2", "helper-3"];
+    const reach = reachOf(0);
+    const footings = new Map<string, Point & { detouring: boolean }>();
+    return (parent: Point, travelMs: number) => {
+      const nowMs = WALK_OUT_MS + travelMs;
+      const visible = ids.flatMap((id, index) => {
+        const finishedAtMs =
+          index === 2 && finishThirdAt !== undefined && travelMs >= finishThirdAt
+            ? WALK_OUT_MS + finishThirdAt
+            : undefined;
+        const frame = subagentFrame({ startedAtMs: 0, finishedAtMs }, nowMs);
+        return frame.opacity > 0 ? [{ id, frame }] : [];
+      });
+      const { individual } = collapseCrew(
+        visible.map(({ id }) => id),
+        { nowMs },
+      );
+      const spots = formation.at(parent, reach, individual.length, nowMs, undefined, individual);
+      return visible.map(({ id, frame }, index) => {
+        // Match SubagentCrew's ground position, including its return detour across frames.
+        const { angle, radius } = spots[index];
+        const door = Math.min(doorRadius(reach), radius);
+        const desired = at(angle, door + (radius - door) * frame.outward);
+        const prior = footings.get(id);
+        const offset =
+          prior && (frame.outward < 1 || prior.detouring)
+            ? formation.doorStep(parent, desired, prior, reach)
+            : desired;
+        const point = { x: parent.x + offset.x, z: parent.z + offset.z };
+        footings.set(id, { ...point, detouring: gap(offset, desired) > 1e-8 });
+        return { id, ...point, phase: frame.phase };
+      });
+    };
+  }
+
   it("separates the projected bodies of nested crews at the corner anchors", () => {
     const body = new Mesh(crewGeometries().body);
     const vertices = body.geometry.getAttribute("position");
@@ -578,6 +621,102 @@ describe("workSpot at constrained street anchors", () => {
       largestStep.distance,
       `${largestStep.id} at ${largestStep.atMs} ms, parent stepped ${largestStep.parentStep.toFixed(3)} m`,
     ).toBeLessThanOrEqual(0.2);
+  });
+
+  it("hands over and fades near the Courier while walking from Security to Dispatch", () => {
+    const parent: NavIntent = { id: "parent", area: "security", rest: "working" };
+    const navigator = createNavigator({ layout });
+    navigator.sync([parent], { place: true });
+    navigator.tick(0);
+    const courier = navigator.get(parent.id);
+    if (!courier) throw new Error("Missing Security Courier");
+    expect(courier).toMatchObject({ slotId: "security:0", onTheWay: false });
+
+    const finishAt = 4_400;
+    const positions = threeWorkingHelpers(finishAt);
+    let previous = positions(courier, 0)[2];
+    expect(previous).toMatchObject({ id: "helper-3", phase: "working" });
+    navigator.sync([{ ...parent, area: "dispatch" }]);
+    const lastVisibleAt = finishAt + RETURN_MS + HAND_OVER_MS + FADE_MS;
+    const farthest = {
+      handing_over: { distance: -Infinity, atMs: 0 },
+      fading: { distance: -Infinity, atMs: 0 },
+    };
+    let largestStep = 0;
+    for (let now = 20; now < lastVisibleAt; now += 20) {
+      navigator.tick(now);
+      const third = positions(courier, now)[2];
+      if (!third) throw new Error(`Missing third helper at ${now} ms`);
+      largestStep = Math.max(largestStep, gap(third, previous));
+      previous = third;
+      const { phase } = third;
+      if (phase !== "handing_over" && phase !== "fading") continue;
+      expect(courier.onTheWay).toBe(true);
+      const distance = gap(courier, third);
+      if (distance > farthest[phase].distance) farthest[phase] = { distance, atMs: now };
+    }
+    navigator.tick(lastVisibleAt);
+    expect(positions(courier, lastVisibleAt).map(({ id }) => id)).toEqual(["helper-1", "helper-2"]);
+    expect.soft(largestStep, "largest helper step in 20 ms").toBeLessThanOrEqual(0.2);
+    for (const [phase, { distance, atMs }] of Object.entries(farthest)) {
+      expect(Number.isFinite(distance), `observed ${phase}`).toBe(true);
+      expect
+        .soft(distance, `${phase} at ${atMs} ms`)
+        .toBeLessThanOrEqual(doorRadius(reachOf(0)) + 0.1);
+    }
+  });
+
+  it("settles three helpers into a legible formation after walking from Test Lab to Workshop", () => {
+    const parent: NavIntent = { id: "parent", area: "test_lab", rest: "working" };
+    const navigator = createNavigator({ layout });
+    navigator.sync([parent], { place: true });
+    navigator.tick(0);
+    const courier = navigator.get(parent.id);
+    if (!courier) throw new Error("Missing Test Lab Courier");
+    expect(courier).toMatchObject({ slotId: "test_lab:0", onTheWay: false });
+
+    const positions = threeWorkingHelpers();
+    let previous = positions(courier, 0);
+    navigator.sync([{ ...parent, area: "workshop" }]);
+    expect(courier.onTheWay).toBe(true);
+    let now = 0;
+    while (courier.onTheWay && now < 30_000) {
+      now += 20;
+      navigator.tick(now);
+      previous = positions(courier, now);
+    }
+    expect(courier).toMatchObject({ slotId: "workshop:0", onTheWay: false, state: "working" });
+
+    const settledAt = now + 5_000;
+    const conflicts = new Set<string>();
+    let largestStep = { id: "", distance: 0 };
+    while (now < settledAt + 60) {
+      now += 20;
+      navigator.tick(now);
+      const helpers = positions(courier, now);
+      if (now >= settledAt) {
+        expect(helpers.map(({ id, phase }) => [id, phase])).toEqual([
+          ["helper-1", "working"],
+          ["helper-2", "working"],
+          ["helper-3", "working"],
+        ]);
+        const bodies = [{ id: "Courier", box: reserve(project({ ...courier, y: 0 }), 18.4, 70.8) }];
+        for (const [index, helper] of helpers.entries()) {
+          const distance = gap(helper, previous[index]);
+          if (distance > largestStep.distance) largestStep = { id: helper.id, distance };
+          const box = reserve(project({ ...helper, y: 0 }));
+          for (const other of bodies) {
+            if (overlaps(box, other.box)) conflicts.add(`${helper.id} / ${other.id}`);
+          }
+          bodies.push({ id: helper.id, box });
+        }
+      }
+      previous = helpers;
+    }
+    expect
+      .soft(largestStep.distance, `${largestStep.id} step five seconds after parking`)
+      .toBeLessThanOrEqual(0.01);
+    expect.soft([...conflicts], "overlapping projected silhouettes at Workshop").toEqual([]);
   });
 
   it("keeps one working helper steady on an Archives arrival and departure", () => {

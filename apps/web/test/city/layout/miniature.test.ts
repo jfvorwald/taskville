@@ -371,6 +371,85 @@ it.each([
   },
 );
 
+it("walks from Archives to the fourth Review queue place clear of parked workers", () => {
+  const crew = workersAt("review", capacity("review") + 3);
+  const incoming: NavIntent = { id: "incoming worker", area: "archives", rest: "working" };
+  const navigator = createNavigator({ layout });
+  navigator.sync([...crew, incoming], { place: true });
+  navigator.tick(0);
+  const walker = worker(navigator, incoming.id);
+  expect(walker).toMatchObject({ slotId: "archives:0", onTheWay: false });
+  const parked = parkedCrew(navigator, crew, "review");
+  expect(parked.filter(({ queued }) => queued)).toHaveLength(3);
+  const stops = parked.map((person) => ({
+    person,
+    x: person.x,
+    z: person.z,
+    distance: Infinity,
+    atMs: 0,
+  }));
+
+  navigator.sync([...crew, { ...incoming, area: "review" }]);
+  expect(walker).toMatchObject({ onTheWay: true, queued: true, slotId: null });
+  for (let now = 10; walker.onTheWay && now <= 60_000; now += 10) {
+    navigator.tick(now);
+    for (const stop of stops) {
+      const distance = Math.hypot(walker.x - stop.person.x, walker.z - stop.person.z);
+      if (distance < stop.distance) {
+        stop.distance = distance;
+        stop.atMs = now;
+      }
+    }
+  }
+  expect(walker).toMatchObject({ onTheWay: false, queued: true, state: "waiting" });
+  for (const { person, x, z, distance, atMs } of stops) {
+    expect(person).toMatchObject({ x, z, onTheWay: false });
+    expect
+      .soft(distance, `passing ${describeStop(person)} at ${atMs} ms`)
+      .toBeGreaterThanOrEqual(MIN_SPACING);
+  }
+});
+
+it("walks from Security to the bar clear of an occupied southeast plaza bay", () => {
+  const plaza = layout.graph.nodes.filter(({ kind }) => kind === "plaza");
+  const bayIndex = plaza.findIndex(({ id }) => id === "plaza:se");
+  const bay = plaza[bayIndex];
+  const bar = layout.breakSites.find(({ id }) => id === "bar")?.spots[0];
+  if (!bay || !bar) throw new Error("Missing southeast plaza bay or bar stop");
+  const visitor: NavIntent = {
+    id: "plaza visitor",
+    area: null,
+    rest: "idle",
+    breakSpot: { kind: "plaza", index: bayIndex },
+  };
+  const traveler: NavIntent = { id: "traveler", area: "security", rest: "working" };
+  const navigator = createNavigator({ layout });
+  navigator.sync([visitor, traveler], { place: true });
+  navigator.tick(0);
+  const walker = worker(navigator, traveler.id);
+  const parked = worker(navigator, visitor.id);
+  const bayPosition = { x: bay.x, z: bay.z, state: "idle", onTheWay: false };
+  expect(parked).toMatchObject(bayPosition);
+  expect(walker).toMatchObject({ slotId: "security:0", onTheWay: false });
+
+  navigator.sync([
+    visitor,
+    { ...traveler, rest: "idle", breakSpot: { kind: "site", nodeId: bar.nodeId } },
+  ]);
+  expect(walker.onTheWay).toBe(true);
+  let closest = { distance: Infinity, atMs: 0 };
+  for (let now = 10; walker.onTheWay && now <= 60_000; now += 10) {
+    navigator.tick(now);
+    const distance = Math.hypot(walker.x - parked.x, walker.z - parked.z);
+    if (distance < closest.distance) closest = { distance, atMs: now };
+  }
+  expect(walker).toMatchObject({ x: bar.x, z: bar.z, state: "idle", onTheWay: false });
+  expect(parked).toMatchObject(bayPosition);
+  expect(closest.distance, `passing ${bay.id} at ${closest.atMs} ms`).toBeGreaterThanOrEqual(
+    MIN_SPACING,
+  );
+});
+
 it("promotes the head of each queue independently as Workshop and Dispatch slots open", () => {
   const workshop = workersAt("workshop", workshopSlots.length + 2);
   const dispatch = workersAt("dispatch", capacity("dispatch") + 1);
