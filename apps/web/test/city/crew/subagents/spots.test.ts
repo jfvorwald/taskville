@@ -1000,6 +1000,9 @@ describe("helpers coming home to one door", () => {
     );
   }
 
+  // A block agent may face any way, so it gets the circle its body turns within.
+  const BLOCK_RADIUS = Math.hypot(HALF_WIDTH, HALF_DEPTH) * agentScale("session", 0);
+
   interface Visit {
     startedAtMs: number;
     finishedAtMs: number;
@@ -1034,13 +1037,14 @@ describe("helpers coming home to one door", () => {
     parentGeneration: number,
     count: number,
     { visit }: (typeof scenarios)[number],
+    others: readonly (Point & { id: string })[] = [],
   ): string[] {
     const reach = reachOf(parentGeneration);
     const scale = subagentScale(parentGeneration + 1);
-    const parentScale =
-      parentGeneration === 0 ? agentScale("session", 0) : subagentScale(parentGeneration);
-    // A block agent may face any way, so it gets the circle its body turns within.
-    const parentRadius = Math.hypot(HALF_WIDTH, HALF_DEPTH) * parentScale;
+    const parentRadius =
+      parentGeneration === 0
+        ? BLOCK_RADIUS
+        : Math.hypot(HALF_WIDTH, HALF_DEPTH) * subagentScale(parentGeneration);
     const formation = new CrewFormation();
     const visits = Array.from({ length: count }, (_, index) => ({
       id: `helper ${index + 1}`,
@@ -1095,6 +1099,10 @@ describe("helpers coming home to one door", () => {
         const toParent = reachTo(parent, helper);
         if (toParent < parentRadius)
           fail(`${helper.id} cuts into the parent (m)`, parentRadius - toParent);
+        for (const other of others) {
+          const into = BLOCK_RADIUS - reachTo(other, helper);
+          if (into > 0) fail(`${helper.id} cuts into ${other.id} (m)`, into);
+        }
         if (helper.phase === "handing_over" || helper.phase === "fading") {
           handedOver.add(helper.id);
           if (fromParent > doorRadius(reach) + EPSILON)
@@ -1130,6 +1138,37 @@ describe("helpers coming home to one door", () => {
     },
     60_000,
   );
+
+  // The first twelve places of every line, and one more in each arm behind the last of them.
+  const LINE_PLACES = 14;
+  const lines = layout.areas.map(({ id, queue }) => ({
+    id,
+    // The navigator's rule: places are dealt to the arms in turn.
+    places: Array.from({ length: LINE_PLACES }, (_, index) => {
+      const arm = queue[index % queue.length];
+      if (!arm) throw new Error(`No line for ${id}`);
+      const x = arm.x + Math.floor(index / queue.length) * arm.step;
+      return { id: `${id} place ${index + 1}`, x, z: arm.z };
+    }),
+  }));
+  const standing = [...layout.slots, ...layout.graph.nodes.filter(({ kind }) => kind === "plaza")];
+
+  it("keeps the helpers of someone waiting in line clear of everyone standing", () => {
+    const failures: string[] = [];
+    for (const line of lines) {
+      for (const parent of line.places.slice(0, 12)) {
+        const others = [...line.places.filter((place) => place !== parent), ...standing];
+        for (let count = 1; count <= 3; count++) {
+          for (const scenario of scenarios) {
+            for (const failure of comeHome(parent, 0, count, scenario, others)) {
+              failures.push(`${parent.id}, ${count} ${scenario.name}: ${failure}`);
+            }
+          }
+        }
+      }
+    }
+    expect(failures.length, failures.join("\n")).toBe(0);
+  }, 60_000);
 });
 
 describe("markerSpot", () => {

@@ -4,6 +4,7 @@ import {
   type Footprint,
   fitZoom,
   projectToScreen,
+  type QueueArm,
   type WorkstationSlot,
 } from "../../layout/index.ts";
 import { CREW_INDIVIDUAL_LIMIT } from "./crew.ts";
@@ -27,8 +28,15 @@ const DOOR_TURN_STEP = Math.PI / 36;
 const PATH_STEP = 0.12;
 // Spots tried for a free way before a helper settles for going straight in. Where the ground
 // leaves no way at all, this bounds the work of one frame.
-const WAY_SEARCH_LIMIT = 32;
+const WAY_SEARCH_LIMIT = 16;
 const BODY_MARGIN = 0.2;
+// People in line stand too close together for the margin kept around other stops. This is the
+// room a helper body and a standing person need between their centres.
+const LINE_CLEARANCE = 0.52;
+// Waiting places looked at in each area: twelve, and one more in each arm behind the last.
+const LINE_PLACES = 14;
+// Someone in line has room for doors only across the front, so helpers head for its sides first.
+const LINE_DOOR_ANGLE = Math.PI * 0.27;
 const SLOT_CLEARANCE = 0.701;
 const STOP_BODY_RADIUS = 0.45;
 const SLOT_BODY_RADIUS = 0.5;
@@ -126,6 +134,13 @@ const OBSTACLES = [
   ),
 ];
 const STOPS = [...slots, ...graph.nodes.filter(({ kind }) => kind === "plaza" || kind === "break")];
+// The first places of each line, by the navigator's rule: dealt to the arms in turn.
+const WAITING_PLACES: readonly Point[] = areas.flatMap(({ queue }) =>
+  Array.from({ length: LINE_PLACES }, (_, index) => {
+    const arm = queue[index % queue.length] as QueueArm;
+    return { x: arm.x + Math.floor(index / queue.length) * arm.step, z: arm.z };
+  }),
+);
 const WORKSTATIONS = new Set<Point>(slots);
 const NODES = new Map(graph.nodes.map((node) => [node.id, node]));
 const MARKER = offset(markerSpot(1));
@@ -221,6 +236,34 @@ function clearApproach(
     )
   );
 }
+
+/**
+ * The places around a parent that waits in line, where others may be standing. A parent
+ * anywhere else has none, so its helpers stand where they always have.
+ */
+function lineAround(parent: Point): readonly Point[] {
+  const own = WAITING_PLACES.find((place) => distance(place, parent) < 0.01);
+  return own ? WAITING_PLACES.filter((place) => place !== own) : [];
+}
+
+/** First choices with the most room between them and the doors already in use come first. */
+function farthestFromDoors(taken: readonly (readonly Point[])[]): readonly Placement[] {
+  const doors = taken.flatMap(([door]) => (door ? [Math.atan2(door.x, door.z)] : []));
+  const room = ({ angle }: Spot) =>
+    Math.min(
+      ...doors.map(
+        (door) => Math.PI - Math.abs((Math.abs(angle - door) % (2 * Math.PI)) - Math.PI),
+      ),
+    );
+  return doors.length ? [...FIRST_CHOICES].sort((a, b) => room(b) - room(a)) : FIRST_CHOICES;
+}
+
+const clearsLine = (from: Point, to: Point, line: readonly Point[]) =>
+  line.every((place) => squaredDistanceToWalk(from, to, place) >= LINE_CLEARANCE ** 2);
+
+/** The door a helper of someone in line tries first: the side its spot is on. */
+const sideDoor = (spot: Spot, line: readonly Point[]) =>
+  line.length ? Math.sign(spot.angle) * LINE_DOOR_ANGLE : undefined;
 
 function stopRadius(stop: Point, margin: number): number {
   return (WORKSTATIONS.has(stop) ? SLOT_BODY_RADIUS : STOP_BODY_RADIUS) + margin;
@@ -560,13 +603,27 @@ function clearDoorTarget(goal: Point, clear: (point: Point) => boolean): Point |
   }
 }
 
-/** A bot's whole way between the door and its spot, sampled in the parent's full-size frame. */
-function wayHome(spot: Spot, doorAngle: number): Point[] {
+/** Whether one point of a way will do, coming from the point before it. */
+type Footstep = (point: Point, previous: Point) => boolean;
+
+/**
+ * A bot's whole way between the door and its spot, sampled in the parent's full-size frame.
+ * Given `clear`, tracing stops at the first step that fails it and there is no way.
+ */
+function wayHome(spot: Spot, doorAngle: number): Point[];
+function wayHome(spot: Spot, doorAngle: number, clear: Footstep): Point[] | undefined;
+function wayHome(spot: Spot, doorAngle: number, clear?: Footstep): Point[] | undefined {
   const turn = Math.atan2(Math.sin(spot.angle - doorAngle), Math.cos(spot.angle - doorAngle));
   const length = Math.abs(spot.radius - DOOR_RADIUS) + Math.abs(turn) * spot.radius;
   const steps = Math.max(1, Math.ceil(length / PATH_STEP));
-  const way = { angle: spot.angle, radius: spot.radius, doorAngle };
-  return Array.from({ length: steps + 1 }, (_, step) => groundSpot(way, 1, step / steps));
+  const traced = { angle: spot.angle, radius: spot.radius, doorAngle };
+  const way: Point[] = [];
+  for (let step = 0; step <= steps; step++) {
+    const point = groundSpot(traced, 1, step / steps);
+    if (clear && !clear(point, way[step - 1] ?? point)) return;
+    way.push(point);
+  }
+  return way;
 }
 
 const keepsApart = (way: readonly Point[], taken: readonly (readonly Point[])[]) =>
@@ -578,32 +635,34 @@ const keepsApart = (way: readonly Point[], taken: readonly (readonly Point[])[])
 function freeWay(
   spot: Spot,
   taken: readonly (readonly Point[])[],
-  clearGround: (way: readonly Point[]) => boolean,
+  onFoot: Footstep,
   preferred = spot.angle,
 ): { angle: number; way: Point[] } | undefined {
   // No door position helps a spot that is itself in the way.
   if (!keepsApart([offset(spot)], taken)) return;
+  const clear: Footstep = (point, previous) =>
+    keepsApart([point], taken) && onFoot(point, previous);
   const turns = Math.round(Math.PI / DOOR_TURN_STEP);
   for (let step = -1; step <= turns; step++) {
     for (const side of step > 0 ? [-1, 1] : [1]) {
       const angle = step < 0 ? preferred : spot.angle + side * step * DOOR_TURN_STEP;
       // Most door positions are ruled out by the door itself, without tracing the way.
-      const door = [offset({ angle, radius: Math.min(DOOR_RADIUS, spot.radius) })];
-      if (!keepsApart(door, taken) || !clearGround(door)) continue;
-      const way = wayHome(spot, angle);
-      if (keepsApart(way, taken) && clearGround(way)) return { angle, way };
+      const door = offset({ angle, radius: Math.min(DOOR_RADIUS, spot.radius) });
+      if (!clear(door, door)) continue;
+      const way = wayHome(spot, angle, clear);
+      if (way) return { angle, way };
     }
   }
 }
 
-/** Whether every part of a way has ground to walk on. */
-function onGround(parent: Point, reach: number, ownStop?: Point) {
-  return (way: readonly Point[]) =>
-    way.every((point, step) => {
-      const to = atWorld(parent, point, reach);
-      const from = step ? atWorld(parent, way[step - 1], reach) : to;
-      return clearsGround(from, to, BODY_MARGIN * reach, ownStop);
-    });
+/** Whether a step of a way has ground to walk on. */
+function onGround(parent: Point, reach: number, ownStop?: Point): Footstep {
+  const line = lineAround(parent);
+  return (point, previous) => {
+    const to = atWorld(parent, point, reach);
+    const from = atWorld(parent, previous, reach);
+    return clearsGround(from, to, BODY_MARGIN * reach, ownStop) && clearsLine(from, to, line);
+  };
 }
 
 /** A family's reusable allocation for its current anchor and visible size. */
@@ -721,7 +780,18 @@ export class CrewFormation {
     const ownStop = this.ownStation ?? STOPS.find((stop) => distance(stop, parent) < 0.01);
     const t = station ? 1 - distance(station.station, parent) / STATION_BLEND_DISTANCE : 0;
     const weight = t * t * (3 - 2 * t);
-    const clear = (spot: Placement) => clearApproach(parent, spot, spot.radius, reach, ownStop);
+    const line = lineAround(parent);
+    const clear = (spot: Placement) => {
+      const door = (DOOR_RADIUS * reach) / spot.radius;
+      return (
+        clearApproach(parent, spot, spot.radius, reach, ownStop) &&
+        clearsLine(
+          { x: parent.x + spot.x * door, z: parent.z + spot.z * door },
+          atWorld(parent, spot, reach),
+          line,
+        )
+      );
+    };
     const spaced = (spot: Point) =>
       this.occupied.every((other) => squaredGap(spot, other) >= HELPER_CLEARANCE ** 2);
     const courierOffset = courier && {
@@ -833,7 +903,7 @@ export class CrewFormation {
       this.doors.clear();
       this.standAt(parent, reach);
     }
-    const clearGround = onGround(parent, reach, ownStop);
+    const onFoot = onGround(parent, reach, ownStop);
     const taken: Point[][] = [];
     for (const [index, spot] of this.placements.entries()) {
       const door = this.doors.get(this.idAt(index));
@@ -855,7 +925,8 @@ export class CrewFormation {
       const leavesWay = (candidate: Placement) =>
         !plans ||
         (keepsApart([offset(candidate)], taken) &&
-          (++searches > WAY_SEARCH_LIMIT || !!freeWay(candidate, taken, clearGround)));
+          (++searches > WAY_SEARCH_LIMIT ||
+            !!freeWay(candidate, taken, onFoot, sideDoor(candidate, line))));
       const fits = (candidate: Placement) =>
         (!firstRow || visible(candidate)) &&
         spaced(candidate) &&
@@ -864,6 +935,14 @@ export class CrewFormation {
       let spot = held;
       const displaced = held ? undefined : this.previous[index];
       spot ??= parking;
+      // In line the door has little room, so helpers are spread around what there is.
+      if (!spot && plans && line.length) {
+        const spread = farthestFromDoors(taken);
+        // Better partly behind the parent on screen than standing in another helper's way.
+        spot =
+          spread.find(fits) ??
+          spread.find((candidate) => spaced(candidate) && clear(candidate) && leavesWay(candidate));
+      }
       if (!spot && approach && fits(approach)) spot = approach;
       if (!spot && travel && fits(travel)) spot = travel;
       // A station's own places are clear of its neighbors. A grouped helper leaves the first
@@ -940,7 +1019,7 @@ export class CrewFormation {
       this.placements[index] = spot;
       if (plans) {
         // With no free way, it goes straight in.
-        const found = freeWay(spot, taken, clearGround);
+        const found = freeWay(spot, taken, onFoot, sideDoor(spot, line));
         this.doors.set(this.idAt(index), found?.angle ?? spot.angle);
         taken.push(found?.way ?? wayHome(spot, spot.angle));
       }
@@ -1001,7 +1080,8 @@ export class CrewFormation {
     });
 
     const ownStop = this.ownStation ?? STOPS.find((stop) => distance(stop, parent) < 0.01);
-    const clearGround = onGround(parent, reach, ownStop);
+    const onFoot = onGround(parent, reach, ownStop);
+    const line = lineAround(parent);
     // A helper shut out by the ones before it gets the first choice on the next try.
     let order = pending;
     const first = new Set<number>();
@@ -1016,7 +1096,8 @@ export class CrewFormation {
         // Helpers still without a way will stand on their spots, so leave those free too.
         const waiting = order.slice(turn + 1).map((other) => [offset(spots[other])]);
         const kept = first.size ? undefined : this.doors.get(ids[index]);
-        const found = freeWay(spot, [...ways, ...waiting], clearGround, kept);
+        const preferred = kept ?? sideDoor(spot, line);
+        const found = freeWay(spot, [...ways, ...waiting], onFoot, preferred);
         if (!found && !first.has(index)) shutOut ??= index;
         chosen[index] = found?.angle ?? spot.angle;
         ways.push(found?.way ?? wayHome(spot, spot.angle));
