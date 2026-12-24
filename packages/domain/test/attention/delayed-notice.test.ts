@@ -1627,6 +1627,158 @@ describe("a delayed Claude permission notice", () => {
         .sort();
 
     it.each([
+      { order: "earlier notice first", times: [500, 1500], staysOpen: true },
+      { order: "in-wait notice first", times: [1500, 500], staysOpen: true },
+      { order: "middle notice during the wait", times: [500, 1500, 2300], staysOpen: true },
+      { order: "all notices before the wait", times: [500, 800], staysOpen: false },
+      { order: "all notices after the wait", times: [2100, 2300], staysOpen: false },
+      { order: "notices on either side of the wait", times: [500, 2300], staysOpen: false },
+      {
+        order: "conflicting prompts within the group",
+        times: [500, 1500],
+        secondPrompt: OTHER_PROMPT,
+        staysOpen: true,
+      },
+      {
+        order: "group prompt differs from Edit",
+        times: [500, 1500],
+        groupPrompt: OTHER_PROMPT,
+        staysOpen: false,
+      },
+      { order: "attached alias wait", times: [500, 1500], pair: "attached", staysOpen: true },
+      { order: "retired alias wait", times: [500, 1500], pair: "retired", staysOpen: true },
+    ] as const)(
+      "uses every folded notice's occurrence time ($order)",
+      ({ times, secondPrompt, groupPrompt = PROMPT, pair = "standalone" as const, staysOpen }) => {
+        const emit = eventStream();
+        const aliasId = "bridge:request:unheld-edit";
+        const editId = "bridge:request:held-edit";
+        const edits =
+          pair === "standalone"
+            ? [bridge(emit, { id: aliasId, sourceId: UNHELD, toolName: "Edit", ms: 1000 })]
+            : foldedEdit(emit, editId, aliasId, PROMPT, 1000);
+        const fillers =
+          pair === "retired"
+            ? Array.from({ length: RETAIN_CLOSED_REQUESTS }, (_, index) => {
+                const id = `unrelated-${index}`;
+                const ms = 1100 + index * 10;
+                return [bridge(emit, { id, prompt: id, ms }), allow(emit, id, ENGINE, ms + 5)];
+              }).flat()
+            : [];
+        const expired = emit(
+          "request.expired",
+          { requestId: aliasId },
+          { sourceId: ENGINE, occurredAt: at(2000) },
+        );
+        const closed = run([...edits, ...fillers, expired]);
+        expect(openIds(closed)).toEqual([]);
+        if (pair === "attached") expect(closed.requests[editId]?.state).toBe("answered_here");
+        if (pair === "retired") expect(closed.retired.requests).toBe(1);
+
+        const notices = times.map((ms, index) =>
+          notice(emit, {
+            id: `folded-notice-${ms}`,
+            ms,
+            prompt: index === 1 ? (secondPrompt ?? groupPrompt) : groupPrompt,
+          }),
+        );
+        const ids = notices.map((event) => event.payload.requestId);
+        const [groupId, ...aliases] = ids;
+        if (groupId === undefined) throw new Error("Expected a folded notice group");
+        const folded = notices.reduce(reduce, closed);
+        expect(openIds(folded)).toEqual([groupId]);
+        expect(folded.requests[groupId]).toMatchObject({
+          answerable: false,
+          mergedRequestIds: aliases,
+        });
+
+        const bash = bridge(emit, { prompt: groupPrompt, ms: 2600 });
+        const allowed = allow(emit, HOLD, ENGINE, 2800);
+        const checkpoint = JSON.parse(canonicalJson(folded)) as ProjectState;
+        const after = [bash, allowed].reduce(reduce, checkpoint);
+        expect(projectStateHash(after)).toBe(
+          projectStateHash(run([...edits, ...fillers, expired, ...notices, bash, allowed])),
+        );
+        expect({
+          open: openIds(after),
+          bash: after.requests[HOLD],
+          group: after.requests[groupId],
+        }).toMatchObject({
+          open: staysOpen ? [groupId] : [],
+          bash: {
+            state: "answered_here",
+            mergedRequestIds: staysOpen ? [] : [...aliases, groupId],
+          },
+          group: staysOpen
+            ? { state: "open", answerable: false, mergedRequestIds: aliases }
+            : undefined,
+        });
+      },
+    );
+
+    it.each([0, 7, 8, 57])(
+      "caps closed alias history by close time even when ingested in reverse order (wait %i)",
+      (chosen) => {
+        const emit = eventStream();
+        const indexes = Array.from({ length: 58 }, (_, index) => index);
+        const aliasId = (index: number) => `alias-${index}`;
+        const prompt = (index: number) => `prompt-${index}`;
+        const opens = indexes.flatMap((index) => {
+          const id = `held-edit-${index}`;
+          const ms = index * 100;
+          const fields = { toolName: "Edit", prompt: prompt(index) };
+          return [
+            bridge(emit, { ...fields, id: aliasId(index), sourceId: UNHELD, ms }),
+            bridge(emit, { ...fields, id, ms: ms + 10 }),
+            allow(emit, id, ENGINE, ms + 20),
+          ];
+        });
+        const bash = bridge(emit, { prompt: prompt(chosen), ms: 6000 });
+        const waiting = run([...opens, bash]);
+        expect(waiting.retired.requests).toBe(8);
+        expect(Object.keys(waiting.bridgeAliases ?? {}).sort()).toEqual(
+          indexes.map(aliasId).sort(),
+        );
+
+        const resolutions = indexes.map((index) =>
+          terminalAllow(emit, aliasId(index), 7000 - index),
+        );
+        const earlierClosures = resolutions.slice(0, -1);
+        const last = resolutions.at(-1);
+        if (last === undefined) throw new Error("Expected a final alias resolution");
+        const pending = earlierClosures.reduce(reduce, waiting);
+        expect(
+          Object.entries(pending.bridgeAliases ?? {})
+            .filter(([, alias]) => alias.closedAt === undefined)
+            .map(([id]) => id),
+        ).toEqual([aliasId(57)]);
+
+        const observation = notice(emit, { prompt: prompt(chosen), ms: 6100 });
+        const allowed = allow(emit, HOLD, ENGINE, 7100);
+        const checkpoint = JSON.parse(canonicalJson(pending)) as ProjectState;
+        const closed = reduce(checkpoint, last);
+        expect(Object.keys(closed.bridgeAliases ?? {}).sort()).toEqual(
+          indexes.slice(8, 50).map(aliasId).sort(),
+        );
+        expect(closed.closedBridgeAliases?.map((alias) => alias.promptId).sort()).toEqual(
+          indexes.slice(0, 8).map(prompt).sort(),
+        );
+        const after = [observation, allowed].reduce(reduce, closed);
+        expect(projectStateHash(after)).toBe(
+          projectStateHash(run([...opens, bash, ...resolutions, observation, allowed])),
+        );
+        const noticeId = observation.payload.requestId;
+        const vetoed = chosen !== 57;
+        expect(openIds(after)).toEqual(vetoed ? [noticeId] : []);
+        expect(after.requests[HOLD]).toMatchObject({
+          state: "answered_here",
+          mergedRequestIds: vetoed ? [] : [noticeId],
+        });
+        if (vetoed) expect(after.requests[noticeId]?.answerable).toBe(false);
+      },
+    );
+
+    it.each([
       { evidence: "alias still pending", joins: false },
       { evidence: "conflicting prompt", bashPrompt: OTHER_PROMPT, joins: true },
       { evidence: "authorized terminal answer", release: "terminal", joins: true },
