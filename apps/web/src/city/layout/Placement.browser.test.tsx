@@ -850,7 +850,15 @@ it("gives a Workshop parent and its first three helpers distinct projected space
   store.getState().reset(snapshot.projectId);
   store.getState().applySnapshotState({
     ...snapshot,
-    activity: { [LEAD.id]: { activity: "implementing", since: T, heuristic: false } },
+    activity: {
+      [LEAD.id]: {
+        agentId: LEAD.id,
+        activity: "implementing",
+        since: T,
+        heuristic: false,
+        openSessionCount: 1,
+      },
+    },
   });
   const anchors = createAnchorSource();
   let sceneState: (() => RootState) | undefined;
