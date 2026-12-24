@@ -450,6 +450,62 @@ describe("a delayed Claude permission notice", () => {
     expect(afterCompletion.requests[HOLD]?.openedAt).toBe(first.occurredAt);
   });
 
+  describe.each([BRIDGE, UNHELD])("named bridge from %s", (sourceId) => {
+    it.each([
+      { order: ["guess", "bridge"] },
+      { order: ["bridge", "guess"] },
+      { order: ["bridge", "notice", "guess"] },
+    ] as const)("keeps a named teammate guess separate ($order)", ({ order }) => {
+      const emit = eventStream();
+      const guessId = "producer:guessed-teammate";
+      const openings = {
+        bridge: (ms: number) => bridge(emit, { sourceId, prompt: "", ms }),
+        notice: (ms: number) => notice(emit, { prompt: "", ms }),
+        guess: (ms: number) =>
+          emit(
+            "request.opened",
+            {
+              requestId: guessId,
+              kind: "permission",
+              toolName: "Bash",
+              inputPreview: UNHELD_PREVIEW,
+              heuristic: true,
+              reason: reason("for: guessed teammate"),
+            },
+            { ...LEAD, sourceId: TELEMETRY, occurredAt: at(ms) },
+          ),
+      };
+      const events = order.map((key, index) => openings[key](index * 1000));
+      const noticeIds = events
+        .filter((event) => event.payload.toolName === undefined)
+        .map((event) => event.payload.requestId);
+      const before = run(events);
+      const after = reduce(before, terminalAllow(emit));
+      expect({ before: openIds(before), after: openIds(after) }).toEqual({
+        before: [HOLD, guessId],
+        after: [guessId],
+      });
+      expect(before.requests[HOLD]).toMatchObject({
+        answerable: sourceId === BRIDGE,
+        inputPreview: PREVIEW,
+        mergedRequestIds: noticeIds,
+      });
+      expect(before.requests[HOLD]?.heuristic).toBeUndefined();
+      expect(after.requests[HOLD]).toMatchObject({
+        state: "answered_elsewhere",
+        inputPreview: PREVIEW,
+        mergedRequestIds: noticeIds,
+      });
+      expect(after.requests[guessId]).toMatchObject({
+        state: "open",
+        answerable: false,
+        heuristic: true,
+        mergedRequestIds: [],
+      });
+      expect(after.requests[guessId]).toEqual(before.requests[guessId]);
+    });
+  });
+
   it.each([
     { order: "held then unheld, same known prompt", heldFirst: true, prompt: PROMPT },
     { order: "unheld then held, same known prompt", heldFirst: false, prompt: PROMPT },
@@ -545,6 +601,41 @@ describe("a delayed Claude permission notice", () => {
         });
       },
     );
+  });
+
+  it("keeps the unheld notice open until its own agent reports a tool completion", () => {
+    const emit = eventStream();
+    const unheldId = "bridge:request:unheld";
+    const unheld = bridge(emit, {
+      id: unheldId,
+      sourceId: UNHELD,
+      prompt: "",
+      inputPreview: UNHELD_PREVIEW,
+    });
+    const notification = notice(emit, { prompt: "", ms: 1000 });
+    const held = bridge(emit, { prompt: "", ms: 2000 });
+    const afterAllow = run([unheld, notification, held, allow(emit)]);
+    const otherCompletion = emit(
+      "tool_call.finished",
+      { toolCallId: "teammate-shell", phase: "succeeded" },
+      { ...TEAMMATE, occurredAt: at(6500) },
+    );
+    const ownCompletion = emit(
+      "tool_call.finished",
+      { toolCallId: "lead-shell", phase: "succeeded" },
+      { ...LEAD, occurredAt: at(6600) },
+    );
+    const afterOther = reduce(afterAllow, otherCompletion);
+    const afterOwn = reduce(afterOther, ownCompletion);
+    expect(openIds(afterAllow)).toEqual([unheldId]);
+    expect(openIds(afterOther)).toEqual([unheldId]);
+    expect(openIds(afterOwn)).toEqual([]);
+    expect(afterOwn.requests[unheldId]).toMatchObject({
+      state: "answered_elsewhere",
+      answerable: false,
+      mergedRequestIds: [notification.payload.requestId],
+    });
+    expect(afterOwn.requests[HOLD]?.state).toBe("answered_here");
   });
 
   it.each([
@@ -695,6 +786,41 @@ describe("a delayed Claude permission notice", () => {
     );
     expect(openIds(run([held, generic]))).toEqual([HOLD, "generic-notice"]);
   });
+
+  it.each([
+    { order: ["B", "G", "N"] },
+    { order: ["G", "B", "N"] },
+    { order: ["B", "N", "G"] },
+    { order: ["N", "B", "G"] },
+  ] as const)(
+    "keeps the mapped notice on its bridge and generic telemetry open ($order)",
+    ({ order }) => {
+      const emit = eventStream();
+      const genericId = "generic-notice";
+      const openings = {
+        B: (ms: number) => bridge(emit, { prompt: "", ms }),
+        G: (ms: number) =>
+          emit(
+            "request.opened",
+            { requestId: genericId, kind: "permission" },
+            { ...LEAD, occurredAt: at(ms) },
+          ),
+        N: (ms: number) => notice(emit, { prompt: "", ms }),
+      };
+      const events = order.map((key, index) => openings[key](index * 1000));
+      const noticeId = "claude-code:request:notice-one";
+      const before = run(events);
+      const after = reduce(before, allow(emit));
+      expect(openIds(before)).toEqual([HOLD, genericId]);
+      expect(before.requests[HOLD]?.mergedRequestIds).toEqual([noticeId]);
+      expect(openIds(after)).toEqual([genericId]);
+      expect(after.requests[genericId]).toMatchObject({ answerable: false, mergedRequestIds: [] });
+      expect(after.requests[HOLD]).toMatchObject({
+        state: "answered_here",
+        mergedRequestIds: [noticeId],
+      });
+    },
+  );
 
   it.each([
     { order: "GNB", noticeFirst: false },
