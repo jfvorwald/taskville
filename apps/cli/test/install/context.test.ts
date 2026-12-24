@@ -635,15 +635,27 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
       });
 
       it("protects chained password commands in delivered excerpts", async () => {
-        for (const [makeInput, key, command, first, second] of [
-          [prompt, "promptLine", "mysql", "first123", "hunter42"],
-          [title, "title", "mysqldump", "sample123", "example42"],
+        for (const [makeInput, key, command, markers] of [
+          [prompt, "promptLine", "sshpass -p first123 mysql -phunter42", ["first123", "hunter42"]],
+          [
+            title,
+            "title",
+            "sshpass -p sample123 mysqldump -pexample42",
+            ["sample123", "example42"],
+          ],
+          [prompt, "promptLine", 'sshpass -e "mysql" -pquoted42', ["quoted42"]],
+          [
+            title,
+            "title",
+            "sshpass -p path123 '/opt/bin/mysqldump' -pbackup42",
+            ["path123", "backup42"],
+          ],
         ] as const) {
-          const input = makeInput(`Review sshpass -p ${first} ${command} -p${second}\n${later}`);
+          const input = makeInput(`Review ${command}\n${later}`);
           const observed = await emit(input.hook_event_name, input);
           const payload = delivered(observed, input.hook_event_name);
           expect.soft(payload[key]).toMatch(/^Review sshpass /u);
-          expectNoPrivateBytes(observed.visible, [first, second, later]);
+          expectNoPrivateBytes(observed.visible, [...markers, later]);
         }
       });
 
@@ -1256,19 +1268,57 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
       },
     );
 
-    it("suppresses a leading literal task-notification without a closing tag", async () => {
-      const installed = await install("--prompt-line", "--yes");
-      expect(installed.code, installed.stderr).toBe(0);
-      const marker = "synthetic helper notification";
-      const input = prompt(` \t<task-notification>${marker}\n${later}`);
-      const filtered = await emit("UserPromptSubmit", input);
-      expect(filtered).toMatchObject({ stdout: "", stderr: "", bodies: [], records: [] });
-      expectNoPrivateBytes(filtered.visible, ["<task-notification>", marker, later]);
+    it.each([
+      { optIn: true, offline: false },
+      { optIn: false, offline: false },
+      { optIn: true, offline: true },
+      { optIn: false, offline: true },
+    ])(
+      "suppresses a leading literal task-notification without a closing tag (opt-in $optIn, offline $offline)",
+      async ({ optIn, offline }) => {
+        const installed = await install("--yes", ...(optIn ? ["--prompt-line"] : []));
+        expect(installed.code, installed.stderr).toBe(0);
+        if (offline) rmSync(join(box.tv, "engine.json"));
+        const event = "UserPromptSubmit";
+        const command = commandFor(legacyShim());
+        const tag = "<task-notification>";
+        const marker = "synthetic helper notification";
 
-      const legacy = await emit("UserPromptSubmit", input, { command: commandFor(legacyShim()) });
-      expect(expectRouting(legacy.bodies, "UserPromptSubmit")).not.toHaveProperty("promptLine");
-      expectNoPrivateBytes(legacy.visible, ["<task-notification>", marker, later]);
-    });
+        function delivered(observed: Awaited<ReturnType<typeof emit>>) {
+          expect(observed.bodies).toHaveLength(offline ? 0 : 1);
+          expect(observed.records).toHaveLength(offline ? 1 : 0);
+          return expectRouting(offline ? observed.records : observed.bodies, event);
+        }
+
+        for (const [label, prefix] of [
+          ["ASCII", " \t"],
+          ["NEXT LINE", "\u0085"],
+          ["mixed whitespace", " \t\r\n\u0085\u2003"],
+          ["BOM and NEXT LINE", "\ufeff\u0085 "],
+        ]) {
+          const input = prompt(`${prefix}${tag}${marker}\n${later}`);
+          const filtered = await emit(event, input);
+          expect.soft(filtered, label).toMatchObject({
+            stdout: "",
+            stderr: "",
+            bodies: [],
+            records: [],
+          });
+          expectNoPrivateBytes(filtered.visible, [tag, marker, later]);
+
+          const legacy = await emit(event, input, { command });
+          expect(delivered(legacy)).toEqual({ ...routing, hook_event_name: event });
+          expectNoPrivateBytes(legacy.visible, [tag, marker, later]);
+        }
+
+        const humanLine = `Review ${tag} syntax`;
+        const human = await emit(event, prompt(` \t${humanLine}\n${later}`));
+        const payload = delivered(human);
+        if (optIn) expect(payload.promptLine).toBe(humanLine);
+        else expect(payload).not.toHaveProperty("promptLine");
+        expectNoPrivateBytes(human.visible, [later]);
+      },
+    );
 
     it.each(["nested", "parallel"])(
       "suppresses filtered %s helper submissions",

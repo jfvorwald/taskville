@@ -101,8 +101,34 @@ describe("chained password commands", () => {
       `sshpass -p ${pw} env mysql -p${second}`,
       `sshpass -p ${mask} env mysql -p${mask}`,
     ],
+    ["double-quoted mysql", `sshpass -e "mysql" -p${second}`, `sshpass -e "mysql" -p${mask}`],
+    [
+      "single-quoted mysqldump path",
+      `sshpass -p ${pw} '/opt/bin/mysqldump' -p${second}`,
+      `sshpass -p ${mask} '/opt/bin/mysqldump' -p${mask}`,
+    ],
+    [
+      "double-quoted sshpass followed by an SSH port",
+      `sshpass -p ${pw} "sshpass" -p ${second} ssh -p 2222 host`,
+      `sshpass -p ${mask} "sshpass" -p ${mask} ssh -p 2222 host`,
+    ],
+    [
+      "quoted mysql inside a shell wrapper",
+      `sh -c 'sshpass -e "mysql" -p${second} app'`,
+      `sh -c 'sshpass -e "mysql" -p${mask} app'`,
+    ],
   ])("masks passwords in %s", (_name, input, expected) => {
     expect(redactText(input).text).toBe(expected);
+  });
+
+  it.each([
+    ["bare mysql -p", 'sshpass -e "mysql" -p app'],
+    ["bare mysqldump -p", "sshpass -e '/opt/bin/mysqldump' -p app"],
+    ["mysql password reference", 'sshpass -e "mysql" -p"$DB_PASS" app'],
+    ["mysqldump password reference", "sshpass -e '/opt/bin/mysqldump' -p$DB_PASS app"],
+    ["sshpass password reference", 'sshpass -e "sshpass" -p "$SSH_PW" ssh -p 2222 host'],
+  ])("keeps %s readable with a quoted executable", (_name, input) => {
+    expect(redactText(input).text).toBe(input);
   });
 
   it("keeps an ordinary SSH port readable", () => {

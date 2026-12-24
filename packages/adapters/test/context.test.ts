@@ -41,6 +41,11 @@ describe("localLine", () => {
     expect(localLine(input)).toBe(`Review sshpass -p ${mask} mysql -p${mask}`);
   });
 
+  it("masks chained password commands with a quoted executable in an excerpt", () => {
+    const input = 'Review sshpass -e "mysql" -phunter42\nprivate synthetic tail';
+    expect(localLine(input)).toBe(`Review sshpass -e "mysql" -p${maskMarker("sensitive-value")}`);
+  });
+
   it("bounds and clips Unicode code points", () => {
     const seedling = "🌱";
     expect(localLine(seedling.repeat(96))).toBe(seedling.repeat(96));
