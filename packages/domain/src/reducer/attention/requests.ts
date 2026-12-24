@@ -77,6 +77,9 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
     answerable: !late && event.sourceId === BRIDGE_SOURCE_ID,
     openedAt: event.occurredAt,
     ...(correlation === undefined ? {} : { permissionCorrelation: correlation }),
+    ...(correlation?.source === "notice" && event.correlationId !== undefined
+      ? { noticePromptId: event.correlationId }
+      : {}),
     ...(payload.expiresAt === undefined ? {} : { expiresAt: payload.expiresAt }),
     state: late ? "expired" : "open",
     late,
@@ -111,14 +114,15 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
     canonicalCorrelation?.source === "bridge" ||
     (canonicalCorrelation?.source === "notice" &&
       aliasCorrelation?.source === "notice" &&
-      canonicalCorrelation.projectId === aliasCorrelation.projectId &&
-      canonicalCorrelation.promptId === aliasCorrelation.promptId);
+      canonicalCorrelation.projectId === aliasCorrelation.projectId);
+  const noticePromptId = canonical.noticePromptId ?? alias.noticePromptId;
   const bridgeAliasIds = isBridgeRequest(alias)
     ? [...(target.mergedBridgeRequestIds ?? []), alias.id]
     : target.mergedBridgeRequestIds;
   const merged: PendingRequest = {
     ...base,
     ...(keepCorrelation ? { permissionCorrelation: canonicalCorrelation } : {}),
+    ...(noticePromptId === undefined ? {} : { noticePromptId }),
     openedAt,
     mergedRequestIds: [...target.mergedRequestIds, alias.id],
     ...(bridgeAliasIds === undefined ? {} : { mergedBridgeRequestIds: bridgeAliasIds }),
@@ -146,13 +150,16 @@ function permissionCorrelation(
   const evidence = {
     projectId: event.projectId,
     openedAt: event.occurredAt,
-    ...(event.correlationId === undefined ? {} : { promptId: event.correlationId }),
   };
   if (
     (sourceId === BRIDGE_SOURCE_ID || sourceId === UNHELD_BRIDGE_SOURCE_ID) &&
     payload.toolName !== undefined
   ) {
-    return { ...evidence, source: "bridge" };
+    return {
+      ...evidence,
+      source: "bridge",
+      ...(event.correlationId === undefined ? {} : { promptId: event.correlationId }),
+    };
   }
 
   // The core Claude mapper emits this ID pair for permission_prompt. The crew mapper
@@ -176,6 +183,10 @@ function isBridgeRequest(request: PendingRequest): boolean {
   return request.answerable || request.permissionCorrelation?.source === "bridge";
 }
 
+function promptsConflict(a: string | undefined, b: string | undefined): boolean {
+  return a !== undefined && b !== undefined && a !== b;
+}
+
 /** The project, agent and prompt evidence for a bridge that could explain a notice. */
 function compatibleBridge(notice: PendingRequest, bridge: PendingRequest): boolean {
   const observation = notice.permissionCorrelation;
@@ -186,14 +197,17 @@ function compatibleBridge(notice: PendingRequest, bridge: PendingRequest): boole
     notice.state !== "open" ||
     hold.projectId !== observation.projectId ||
     bridge.sessionId !== notice.sessionId ||
-    bridge.agentId !== notice.agentId ||
-    (bridge.mergedBridgeRequestIds === undefined &&
-      hold.promptId !== undefined &&
-      observation.promptId !== undefined &&
-      hold.promptId !== observation.promptId)
+    bridge.agentId !== notice.agentId
   )
     return false;
 
+  const promptId = hold.promptId ?? (bridge.state === "open" ? bridge.noticePromptId : undefined);
+  if (
+    bridge.mergedBridgeRequestIds === undefined &&
+    promptsConflict(promptId, notice.noticePromptId)
+  ) {
+    return false;
+  }
   if (bridge.state === "open") return true;
   // A folded bridge record can veto a match in its interval. Its canonical prompt cannot
   // distinguish between its own tool call and the folded bridge aliases.
@@ -219,7 +233,7 @@ function noticeMergeTarget(
     const match = matches.length === 1 ? matches[0] : undefined;
     if (match === undefined || match.mergedBridgeRequestIds !== undefined) return undefined;
     if (match.state === "open") return match;
-    const promptId = incoming.permissionCorrelation.promptId;
+    const promptId = incoming.noticePromptId;
     return promptId !== undefined && promptId === match.permissionCorrelation?.promptId
       ? match
       : undefined;
@@ -253,6 +267,7 @@ function mergeTarget(
       candidate.agentId !== incoming.agentId ||
       candidate.toolName !== incoming.toolName ||
       (candidate.answerable && incoming.answerable) ||
+      promptsConflict(candidate.noticePromptId, incoming.noticePromptId) ||
       // Two worker prompts (#120) are two teammates' prompts, never one.
       (candidate.heuristic === true && incoming.heuristic === true)
     ) {
@@ -336,8 +351,10 @@ function closeSession(state: RequestsState, event: StoredEnvelope): RequestsStat
  */
 export function closesRequest(request: PendingRequest, event: StoredEnvelope): boolean {
   if (request.answerable) return false;
-  // A late (replayed) event older than the request is history, not an answer to it.
-  if (event.late && compareTimestamps(event.occurredAt, request.openedAt) < 0) return false;
+  // A spooled event before the bridge opened cannot answer it, even if a notice started the wait.
+  const correlation = request.permissionCorrelation;
+  const openedAt = correlation?.source === "bridge" ? correlation.openedAt : request.openedAt;
+  if (event.late && compareTimestamps(event.occurredAt, openedAt) < 0) return false;
   if (
     event.type === "session.turn_ended" ||
     event.type === "session.prompt_submitted" ||

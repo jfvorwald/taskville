@@ -28,10 +28,13 @@ export interface PendingRequest {
   openedAt: string;
   /** Exact occurrence time of an explicit live resolution recorded by the engine. */
   resolvedAt?: string;
+  /** First known mapped notice prompt, used to reject conflicts while open. */
+  noticePromptId?: string;
   /** Evidence for correlating a mapped Claude notice with a named bridge request. */
   permissionCorrelation?: {
     source: "notice" | "bridge";
     projectId: string;
+    /** Prompt ID reported by the bridge itself. Required to match a resolved bridge. */
     promptId?: string;
     /** The source event's time, before combining it with another request's wait. */
     openedAt: string;
