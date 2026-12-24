@@ -6,7 +6,7 @@ The general security model is in ARCHITECTURE.md section 13. This note covers bo
 
 Updating the checkout leaves earlier hook copies in place. Those copies can still write raw prompts and titles when the engine is unavailable. Preview each scope with `taskville install claude-code --scope project --dry-run` or `taskville install codex --scope project --dry-run`. For a user-wide install use `--scope user` instead. Review the paths and the change to the hook commands before installing. The installer does not rewrite existing spool files.
 
-Prompt excerpts default to off. Adding `--prompt-line` to the preview and the install enables them for that scope. Reinstall without the option to stop future excerpts. A session's explicit title has its own field. For either kind of text the limit is the first physical line, up to 96 Unicode code points including any ellipsis. A blank line does not authorize reading the next line. The filter uses Taskville's credential masks. A project name, a private phrase or a secret in an unrecognized format can remain readable.
+Prompt excerpts default to off. Adding `--prompt-line` to the preview and the install enables them for that scope. Reinstall without the option to stop future excerpts in the selected scope. Other installations can still capture prompts. Repeat the change in each scope where you enabled it. A session's explicit title has its own field. For either kind of text the limit is the first physical line, up to 96 Unicode code points including any ellipsis. A blank line does not authorize reading the next line. The filter uses Taskville's credential masks. A project name, a private phrase or a secret in an unrecognized format can remain readable.
 
 The installer writes the following commands for both providers.
 
