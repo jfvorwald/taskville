@@ -2,6 +2,7 @@ import { useEffect, useMemo } from "react";
 import {
   BoxGeometry,
   type BufferGeometry,
+  Color,
   CylinderGeometry,
   ExtrudeGeometry,
   Float32BufferAttribute,
@@ -11,6 +12,7 @@ import {
   SphereGeometry,
   Vector2,
   Vector3,
+  type WebGLProgramParametersWithUniforms,
 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { CityLayout } from "../layout/index.ts";
@@ -116,39 +118,48 @@ function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): B
   return merged;
 }
 
+/** The fader clones the facade, but each copy follows the same live lamp color. */
+class FacadeMaterial extends MeshLambertMaterial {
+  private glow: Color;
+
+  constructor(glow = new Color(0)) {
+    super({ vertexColors: true });
+    this.glow = glow;
+  }
+
+  override copy(source: FacadeMaterial): this {
+    super.copy(source);
+    this.glow = source.glow;
+    return this;
+  }
+
+  override onBeforeCompile(shader: WebGLProgramParametersWithUniforms): void {
+    shader.uniforms.cityGlow = { value: this.glow };
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        "#include <common>\nattribute float cityEmission;\nvarying float vCityEmission;",
+      )
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvCityEmission = cityEmission;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        "#include <common>\nuniform vec3 cityGlow;\nvarying float vCityEmission;",
+      )
+      .replace(
+        "#include <emissivemap_fragment>",
+        "#include <emissivemap_fragment>\ntotalEmissiveRadiance += cityGlow * vCityEmission;",
+      );
+  }
+}
+
 /**
  * The six work-area buildings: one merged mesh each (tones as vertex colors), plus every window
  * drawn as one instanced mesh. Each mesh lists its part envelopes in `userData.boxes` for the hover glow.
  */
 export function Buildings({ layout, materials }: { layout: CityLayout; materials: CityMaterials }) {
   const windowGeometry = useMemo(() => new BoxGeometry(0.27, 0.44, 0.055), []);
-  const material = useMemo(() => {
-    const facade = new MeshLambertMaterial({ vertexColors: true });
-    // Baked accent strength and the existing clock-driven lamp color keep the
-    // doorways and roof glazing in the same draw call as the masonry.
-    facade.onBeforeCompile = (shader) => {
-      shader.uniforms.cityGlow = { value: materials.lampGlow.color };
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          "#include <common>",
-          "#include <common>\nattribute float cityEmission;\nvarying float vCityEmission;",
-        )
-        .replace(
-          "#include <begin_vertex>",
-          "#include <begin_vertex>\nvCityEmission = cityEmission;",
-        );
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          "#include <common>",
-          "#include <common>\nuniform vec3 cityGlow;\nvarying float vCityEmission;",
-        )
-        .replace(
-          "#include <emissivemap_fragment>",
-          "#include <emissivemap_fragment>\ntotalEmissiveRadiance += cityGlow * vCityEmission;",
-        );
-    };
-    return facade;
-  }, [materials]);
+  const material = useMemo(() => new FacadeMaterial(materials.lampGlow.color), [materials]);
   const parts = useMemo(
     () => layout.areas.map((area) => ({ id: area.id, parts: buildingParts(area) })),
     [layout],

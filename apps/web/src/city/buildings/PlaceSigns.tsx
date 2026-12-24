@@ -1,9 +1,26 @@
 import { useFrame, useThree } from "@react-three/fiber";
 import { useLayoutEffect, useMemo, useRef } from "react";
-import { Matrix4 } from "three";
-import type { CityLayout } from "../layout/index.ts";
+import { Matrix4, OrthographicCamera } from "three";
+import { CITY_CAMERA, type CityLayout, fitZoom } from "../layout/index.ts";
 import styles from "./PlaceSigns.module.css";
 import { buildingParts } from "./parts.ts";
+
+interface ScreenBox {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+function overlaps(a: ScreenBox, b: ScreenBox): boolean {
+  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
+
+const SIGN_GAP = 4;
+const MIN_SIGN_VIEW = 540;
+const COURIER_WIDTH = 36;
+const COURIER_HEIGHT = 70;
+const PALM_SIZE = 16;
 
 /** Project the landmark envelopes with the camera already used for the city. */
 export function PlaceSigns({ layout }: { layout: CityLayout }) {
@@ -15,16 +32,26 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
   const previous = useRef({ matrix: new Matrix4(), width: 0, height: 0 });
   const places = useMemo(
     () =>
-      layout.areas.map((area) => {
-        const parts = buildingParts(area);
-        return {
-          area,
-          silhouette: parts.filter(
-            ({ role }) =>
-              role === "roof" || role === "feature" || (area.id === "security" && role === "body"),
-          ),
-        };
-      }),
+      layout.areas
+        .map((area) => {
+          const parts = buildingParts(area);
+          return {
+            area,
+            movable: area.id === "dispatch" || area.id === "security",
+            silhouette: parts.filter(
+              ({ role }) =>
+                role === "roof" ||
+                role === "feature" ||
+                (area.id === "security" && role === "body"),
+            ),
+          };
+        })
+        // Place roof signs first so the two side signs can fall back without displacing them.
+        .sort((a, b) => Number(a.movable) - Number(b.movable)),
+    [layout],
+  );
+  const desktopZoom = useMemo(
+    () => fitZoom({ width: 1440, height: 900 }, CITY_CAMERA, layout),
     [layout],
   );
 
@@ -67,7 +94,7 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
   useFrame(({ camera, size }) => {
     // The scene camera is orthographic. Project each envelope's highest screen point using
     // the signs of the projection row, independent of orbit, zoom and viewport.
-    if (!("isOrthographicCamera" in camera)) return;
+    if (!(camera instanceof OrthographicCamera)) return;
     camera.updateMatrixWorld();
     projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     const last = previous.current;
@@ -76,7 +103,32 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
     last.matrix.copy(projection);
     last.width = size.width;
     last.height = size.height;
+    if (size.width < MIN_SIGN_VIEW || size.height < MIN_SIGN_VIEW) {
+      // Study A leaves place names off the miniature in the smallest layouts.
+      for (const sign of elements.current) sign.hidden = true;
+      return;
+    }
     const m = projection.elements;
+    const screenX = (x: number) => ((1 + x) * size.width) / 2;
+    const screenY = (y: number) => ((1 - y) * size.height) / 2;
+    const scale = camera.zoom / desktopZoom;
+    const halfBody = (COURIER_WIDTH * scale) / 2;
+    const bodyHeight = COURIER_HEIGHT * scale;
+    const palm = PALM_SIZE * scale;
+    const occupied: ScreenBox[] = [];
+    let securityFeet = 0;
+    for (const slot of layout.slots) {
+      const x = screenX(m[0] * slot.x + m[8] * slot.z + m[12]);
+      const bottom = screenY(m[1] * slot.x + m[9] * slot.z + m[13]);
+      const top = bottom - bodyHeight;
+      const right = x + halfBody;
+      occupied.push(
+        { left: x - halfBody, top, right, bottom },
+        { left: right, top: top - palm / 2, right: right + palm, bottom: top + palm / 2 },
+      );
+      if (slot.areaId === "security") securityFeet = Math.max(securityFeet, bottom);
+    }
+
     for (const [index, { area, silhouette }] of places.entries()) {
       const sign = elements.current[index];
       const border = sign && bounds.current.get(sign);
@@ -86,6 +138,7 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
       let top = -Infinity;
       let low = Infinity;
       let right = -Infinity;
+      let left = Infinity;
       for (const { position, size } of silhouette) {
         const y = m[1] * position.x + m[5] * position.y + m[9] * position.z + m[13];
         const reachY =
@@ -96,27 +149,50 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
         const reachX =
           (Math.abs(m[0]) * size.x + Math.abs(m[4]) * size.y + Math.abs(m[8]) * size.z) / 2;
         right = Math.max(right, centerX + reachX);
+        left = Math.min(left, centerX - reachX);
       }
-      let left = ((1 + x) * size.width) / 2;
-      let bottom = ((1 - top) * size.height) / 2 - 4;
+      const center = screenX(x);
+      const above = screenY(top) - SIGN_GAP;
+      const halfWidth = border.inlineSize / 2;
+      const height = border.blockSize;
+      const choices = [
+        { center, bottom: above },
+        { center: screenX(left) - halfWidth - SIGN_GAP, bottom: screenY(top) + height },
+      ];
       if (area.id === "dispatch") {
-        // Keep the tall tower's name just beside its upper wall.
         const shoulder = m[1] * cx + m[5] * (area.height - 0.58) + m[9] * cz + m[13];
-        left = ((1 + right) * size.width) / 2 + border.inlineSize / 2 + 5;
-        bottom = ((1 - shoulder) * size.height) / 2 + border.blockSize / 2;
+        choices.unshift({
+          center: screenX(right) + halfWidth + SIGN_GAP,
+          bottom: screenY(shoulder) + height / 2,
+        });
       } else if (area.id === "security") {
-        // The front gate leaves clear paving below its foundation.
-        bottom = ((1 - low) * size.height) / 2 + border.blockSize + 5;
+        const front = screenY(low);
+        choices.unshift(
+          { center, bottom: front + height + SIGN_GAP },
+          { center, bottom: securityFeet + height + SIGN_GAP },
+        );
       }
-      // The compact miniature leaves landmark names off the canvas, as in Study A.
-      sign.hidden =
-        size.width < 540 ||
-        left - border.inlineSize / 2 < 0 ||
-        left + border.inlineSize / 2 > size.width ||
-        bottom - border.blockSize < 0 ||
-        bottom > size.height;
-      sign.style.left = `${left}px`;
-      sign.style.top = `${bottom}px`;
+      const box = choices
+        .map(({ center, bottom }) => ({
+          left: center - halfWidth,
+          top: bottom - height,
+          right: center + halfWidth,
+          bottom,
+        }))
+        .find(
+          (box) =>
+            box.left >= 0 &&
+            box.right <= size.width &&
+            box.top >= 0 &&
+            box.bottom <= size.height &&
+            !occupied.some((other) => overlaps(box, other)),
+        );
+      sign.hidden = box === undefined;
+      if (box) {
+        occupied.push(box);
+        sign.style.left = `${box.left + halfWidth}px`;
+        sign.style.top = `${box.bottom}px`;
+      }
     }
   });
   return null;
