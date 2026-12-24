@@ -1,11 +1,15 @@
+import { mkdirSync, symlinkSync } from "node:fs";
 import { createServer } from "node:net";
+import { dirname, join } from "node:path";
 import { projectStateHash, replay } from "@taskville/domain/reducer";
 import pino from "pino";
 import { afterEach, describe, expect, it } from "vitest";
 import { PairingStore } from "../../src/auth/pairing.ts";
 import { MAX_TRACKED_REQUESTS } from "../../src/bridge/index.ts";
+import { wirePermissionBridge } from "../../src/bridge/wire.ts";
 import { createApp } from "../../src/http/app.ts";
 import { type RunningServer, startServer } from "../../src/http/server.ts";
+import { createProject } from "../../src/projects/index.ts";
 import {
   CLAUDE_CODE_HOOKS_PATH,
   ClaudeCodeSource,
@@ -14,7 +18,7 @@ import {
 } from "../../src/sources/claude-code/index.ts";
 import { bootEngine, type Engine } from "../../src/stream/index.ts";
 import { bearer, CLI_TOKEN, postJson } from "../http/helpers.ts";
-import { input } from "../stream/helpers.ts";
+import { bootInProcess, input } from "../stream/helpers.ts";
 import {
   AGENT,
   ALLOW_BODY,
@@ -27,6 +31,7 @@ import {
   eventually,
   HOLD_MS,
   heldRequestId,
+  ManualScheduler,
   PROJECT,
   permissionHook,
   postPermission,
@@ -37,6 +42,7 @@ import {
   T0,
   useDbPath,
   wireBridge,
+  within,
 } from "./helpers.ts";
 
 const dbPath = useDbPath();
@@ -455,6 +461,241 @@ describe("PostToolUse through the Claude telemetry route for a folded permission
       expect(observations).toHaveLength(outcome === "ignored" ? 0 : 1);
       expect(bridge.decide(heldId, { behavior: "allow" })).toBe(true);
       expect(await (await pending).json()).toEqual(ALLOW_BODY);
+    },
+  );
+});
+
+describe("the registered Claude route scopes terminal outcomes to the ingested project", () => {
+  const otherProject = "other";
+  const message = { to: "teammate", message: "first message", summary: "first message" };
+  const siblingInput = { ...message, message: "sibling message" };
+  let cleanup: (() => void) | undefined;
+  afterEach(() => {
+    cleanup?.();
+    cleanup = undefined;
+  });
+
+  function bootProjects() {
+    const database = dbPath();
+    const scratch = dirname(database);
+    const root = join(scratch, "home-project");
+    const otherRoot = join(scratch, "other-project");
+    const linkedRoot = join(scratch, "linked-cwd");
+    mkdirSync(root);
+    mkdirSync(otherRoot);
+    symlinkSync(root, linkedRoot, "dir");
+    let time = Date.parse(T0);
+    const now = () => new Date(time);
+    const { app, engine } = bootInProcess(database, { now });
+    cleanup = () => engine.close();
+    createProject(engine.storage, { id: PROJECT, name: PROJECT, roots: [root] }, { now });
+    createProject(
+      engine.storage,
+      { id: otherProject, name: otherProject, roots: [otherRoot] },
+      { now },
+    );
+    const scheduler = new ManualScheduler();
+    const wired = wirePermissionBridge({
+      app,
+      engine,
+      config: { bridge: { holdWindowSeconds: 90, hookTimeoutSeconds: 95 }, sessionOpener: null },
+      now,
+      schedule: scheduler.schedule,
+    });
+    cleanup = () => {
+      wired.close();
+      engine.close();
+    };
+    const source = new ClaudeCodeSource({
+      storage: engine.storage,
+      pipeline: engine.pipeline,
+      mapper: mapClaudeCodeHook,
+      now,
+    });
+    registerClaudeCodeRoutes(app, source, { observeHook: wired.observeHook });
+    let sequence = 0;
+    return {
+      engine,
+      bridge: wired.bridge,
+      scheduler,
+      root,
+      otherRoot,
+      linkedRoot,
+      connectViewer: () => engine.hub.subscribe(PROJECT, { offer: () => {}, end: () => {} }),
+      open(toolInput = message) {
+        time += 100;
+        return postPermission(
+          app,
+          permissionHook({ cwd: root, tool_name: "SendMessage", tool_input: toolInput }),
+        );
+      },
+      complete(cwd: string, overrides: Record<string, unknown> = {}) {
+        time += 100;
+        sequence += 1;
+        const payload = postToolUseHook({
+          cwd,
+          tool_name: "SendMessage",
+          tool_input: message,
+          tool_response: { success: true },
+          tool_use_id: undefined,
+          ...overrides,
+        });
+        const sourceEventId = `00000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`;
+        return app.request(
+          `${BASE}${CLAUDE_CODE_HOOKS_PATH}`,
+          postJson({ sourceEventId, payload }, bearer(CLI_TOKEN)),
+        );
+      },
+    };
+  }
+
+  async function foldWait(h: ReturnType<typeof bootProjects>) {
+    const first = await h.open();
+    expect(first.status).toBe(200);
+    expect(await first.text()).toBe("");
+    const [unheld] = requestsOf(h.engine);
+    expect(unheld).toMatchObject({ state: "open", answerable: false });
+    if (unheld === undefined) throw new Error("Expected an unheld permission");
+    h.connectViewer();
+    const pending = h.open(siblingInput);
+    const heldId = await heldRequestId(h.engine);
+    const before = projectState(h.engine);
+    const held = before.requests[heldId];
+    expect(held).toMatchObject({
+      state: "open",
+      answerable: true,
+      mergedRequestIds: [unheld.id],
+    });
+    expect(before.bridgeAliases?.[unheld.id]).toMatchObject({
+      projectId: PROJECT,
+      agentId: AGENT,
+      sessionId: SESSION,
+    });
+    expect(before.bridgeAliases?.[unheld.id]?.closedAt).toBeUndefined();
+    return { aliasId: unheld.id, heldId, held, pending };
+  }
+
+  it("closes the alias before acknowledging an accepted SendMessage from a symlinked cwd", async () => {
+    const h = bootProjects();
+    const { aliasId, heldId, held, pending } = await foldWait(h);
+    const response = await h.complete(h.linkedRoot);
+    const atAck = projectState(h.engine);
+    const outcomesAtAck = resolvedEvents(h.engine);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      projectId: PROJECT,
+      results: [{ status: "accepted" }],
+    });
+    expect(eventsOf(h.engine, "team.message")).toHaveLength(1);
+    expect(eventsOf(h.engine, "tool_call.finished")).toEqual([]);
+    expect(atAck.requests[heldId]).toEqual(held);
+    expect
+      .soft(outcomesAtAck)
+      .toMatchObject([
+        { payload: { requestId: aliasId, resolution: "answered_elsewhere", decision: "allow" } },
+      ]);
+    expect.soft(atAck.bridgeAliases?.[aliasId]?.closedAt).toBeDefined();
+
+    const sameInput = h.open();
+    const nextId = await eventually(() => {
+      const next = answerableOpen(h.engine).find(({ id }) => id !== heldId);
+      expect(next).toBeDefined();
+      return next?.id ?? "";
+    });
+    expect(h.bridge.lookup(nextId)).toMatchObject({ toolInput: message });
+    const repeated = await h.complete(h.root);
+    expect(repeated.status).toBe(200);
+    expect(await repeated.json()).toMatchObject({ results: [{ status: "accepted" }] });
+    expect(resolvedEvents(h.engine)).toEqual(outcomesAtAck);
+    expect(h.bridge.lookup(heldId)).toMatchObject({ toolInput: siblingInput });
+    expect(h.bridge.decide(nextId, { behavior: "allow" })).toBe(true);
+    expect(h.bridge.decide(heldId, { behavior: "allow" })).toBe(true);
+    expect(await (await sameInput).json()).toEqual(ALLOW_BODY);
+    expect(await (await pending).json()).toEqual(ALLOW_BODY);
+  });
+
+  it("keeps alias tracking after another project's completion for a later matching SendMessage", async () => {
+    const h = bootProjects();
+    const { aliasId, heldId, held, pending } = await foldWait(h);
+    const before = projectState(h.engine);
+    const other = await h.complete(h.otherRoot, { tool_use_id: "toolu_other_project" });
+    expect(other.status).toBe(200);
+    expect(await other.json()).toMatchObject({
+      projectId: otherProject,
+      results: [{ status: "accepted" }, { status: "accepted" }],
+    });
+    expect(
+      [...h.engine.storage.events(otherProject)].find(({ type }) => type === "tool_call.finished"),
+    ).toMatchObject({
+      sessionId: SESSION,
+      agentId: AGENT,
+      payload: { toolCallId: "toolu_other_project" },
+    });
+    expect(projectState(h.engine)).toEqual(before);
+    expect(resolvedEvents(h.engine)).toEqual([]);
+
+    const matching = await h.complete(h.root);
+    expect(matching.status).toBe(200);
+    expect(await matching.json()).toMatchObject({
+      projectId: PROJECT,
+      results: [{ status: "accepted" }],
+    });
+    const after = projectState(h.engine);
+    expect
+      .soft(resolvedEvents(h.engine))
+      .toMatchObject([
+        { payload: { requestId: aliasId, resolution: "answered_elsewhere", decision: "allow" } },
+      ]);
+    expect.soft(after.bridgeAliases?.[aliasId]?.closedAt).toBeDefined();
+    expect(after.requests[heldId]).toEqual(held);
+    expect(h.bridge.lookup(heldId)).toMatchObject({ toolInput: siblingInput });
+    expect(h.bridge.decide(heldId, { behavior: "allow" })).toBe(true);
+    expect(await (await pending).json()).toEqual(ALLOW_BODY);
+  });
+
+  it.each([
+    { scope: "another project", sameProject: false, matches: false },
+    { scope: "a different agent", sameProject: true, agent: "another-agent", matches: false },
+    { scope: "the same project and agent", sameProject: true, matches: true },
+  ] as const)(
+    "applies a valid-ID completion to an actual hold only in scope ($scope)",
+    async ({ sameProject, agent, matches }) => {
+      const h = bootProjects();
+      h.connectViewer();
+      const pending = h.open();
+      const heldId = await heldRequestId(h.engine);
+      const before = projectState(h.engine).requests[heldId];
+      const response = await h.complete(sameProject ? h.root : h.otherRoot, {
+        tool_use_id: "toolu_scoped_completion",
+        agent_id: agent,
+      });
+      expect(response.status).toBe(200);
+      const projectId = sameProject ? PROJECT : otherProject;
+      const accepted = { status: "accepted" };
+      expect(await response.json()).toMatchObject({
+        projectId,
+        results: agent === undefined ? [accepted, accepted] : [accepted],
+      });
+      expect(
+        [...h.engine.storage.events(projectId)].find(({ type }) => type === "tool_call.finished"),
+      ).toMatchObject({ sessionId: SESSION, payload: { toolCallId: "toolu_scoped_completion" } });
+      if (matches) {
+        expect(resolvedEvents(h.engine)).toMatchObject([
+          { payload: { requestId: heldId, resolution: "answered_elsewhere", decision: "allow" } },
+        ]);
+        expect(projectState(h.engine).requests[heldId]?.state).toBe("answered_elsewhere");
+        expect(h.bridge.lookup(heldId)).toBeUndefined();
+        expect(h.scheduler.pending).toBe(0);
+        expect(await (await within(pending)).text()).toBe("");
+      } else {
+        expect.soft(resolvedEvents(h.engine)).toEqual([]);
+        expect.soft(projectState(h.engine).requests[heldId]).toEqual(before);
+        expect.soft(h.bridge.lookup(heldId)).toMatchObject({ toolInput: message });
+        expect.soft(h.scheduler.pending).toBe(1);
+        expect(h.bridge.decide(heldId, { behavior: "allow" })).toBe(true);
+        expect(await (await pending).json()).toEqual(ALLOW_BODY);
+      }
     },
   );
 });
