@@ -14,7 +14,7 @@ import { collapseCrew, crewMarkerLabel } from "./crew.ts";
 import { crewLineage, subagentScale } from "./generation.ts";
 import { parentIsWaiting, type SubagentPhase, stillFrame } from "./lifecycle.ts";
 import { crewGeometries, crewMaterial, PILL_SIZE, pillMaterial } from "./resources.ts";
-import { CrewFormation, doorRadius, markerSpot, reachOf } from "./spots.ts";
+import { CrewFormation, groundSpot, markerSpot, reachOf } from "./spots.ts";
 import { type CrewBotTint, crewBotTint, TINT_HEX } from "./tint.ts";
 import {
   type CrewFamily,
@@ -390,15 +390,13 @@ function CrewFamilyView({
       }
       const f = reducedMotion ? stillFrame(found) : found;
       const spot = workSpots[index];
-      const door = Math.min(doorRadius(reach), spot.radius);
-      const radius = door + (spot.radius - door) * f.outward;
       const homeward =
         f.phase === "returning" || f.phase === "handing_over" || f.phase === "fading";
       const walking = f.phase === "walking_out" || f.phase === "returning";
       const hop = walking && !reducedMotion ? Math.abs(Math.sin(nowMs * HOP_RATE)) * HOP_HEIGHT : 0;
       bot.root.visible = f.opacity > 0;
       bot.root.userData.crewRepresentative = bot.root.visible ? bot.root : null;
-      const desired = { x: Math.sin(spot.angle) * radius, z: Math.cos(spot.angle) * radius };
+      const desired = groundSpot(spot, reach, f.outward);
       const prior = bot.footing;
       const { x, z } =
         !reducedMotion && prior && (f.outward < 1 || prior.detouring)
@@ -424,7 +422,7 @@ function CrewFamilyView({
         place.hidden = false;
         place.representative = null;
       }
-      bot.root.rotation.y = homeward ? spot.angle + Math.PI : spot.angle;
+      bot.root.rotation.y = homeward ? desired.angle + Math.PI : desired.angle;
       const tint = tintsRef.current.get(id);
       const tinted = tint === undefined ? undefined : TINT_HEX[tint.hue];
       const body = crewMaterial(tinted ?? bot.bodyHex, f.opacity);
