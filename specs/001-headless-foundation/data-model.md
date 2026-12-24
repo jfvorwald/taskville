@@ -182,7 +182,10 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   compatible call active when the notice occurred can rule out a match to
   another bridge, even if the decision is already visible when the notice
   arrives. Compare the original project, agent, session, prompt and wait of
-  each call separately. A known conflicting prompt rules out that call.
+  each call separately. A pending call can rule out a match even if its
+  opening timestamp is later than the notice. The clock can step back
+  between events. This also applies to folded calls. A known conflicting
+  prompt rules out that call.
   A spooled completion earlier than a still-waiting unheld call cannot
   close the group. On restart, expire each outstanding bridge alias once,
   even when its displayed request was answered or retired. A closed
@@ -260,7 +263,10 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   compares the original input, tool, prompt, agent, session and project on
   the accepted hook. Only a unique successful match closes that call.
   A failed tool event supplies no terminal permission decision. The Claude
-  observer requires every emitted event to be newly accepted. A successful
+  observer requires every emitted event to be newly accepted. The original
+  opening sequence of the matched call must precede the first committed
+  event of the hook in that project. Compare the individual call's sequence
+  even when it shares a displayed request. A successful
   SendMessage without a usable tool use ID can emit just a team message.
   A conflicting completion alongside an accepted team message cannot
   resolve the call. If the outcome write rolls back, the engine retries it
