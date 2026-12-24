@@ -65,6 +65,14 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
 
   const late = event.late;
   const correlation = permissionCorrelation(event);
+  const unheldBridge =
+    event.sourceId === UNHELD_BRIDGE_SOURCE_ID &&
+    event.provenance === "live" &&
+    !late &&
+    payload.kind === "permission" &&
+    payload.toolName !== undefined &&
+    payload.heuristic !== true &&
+    sessionId !== undefined;
   const request: PendingRequest = {
     id: payload.requestId,
     agentId,
@@ -75,6 +83,7 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
     ...(payload.reason === undefined ? {} : { reason: payload.reason }),
     ...(payload.heuristic === true ? { heuristic: true as const } : {}),
     answerable: !late && event.sourceId === BRIDGE_SOURCE_ID,
+    ...(unheldBridge ? { unheldBridge: true } : {}),
     openedAt: event.occurredAt,
     ...(correlation === undefined ? {} : { permissionCorrelation: correlation }),
     ...(correlation?.source === "notice" && event.correlationId !== undefined
@@ -93,18 +102,22 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
     return { ...state, requests: { ...state.requests, [request.id]: request } };
   }
 
-  const openedAt =
-    permissionTarget === undefined
-      ? target.openedAt
-      : earlierTimestamp(target.openedAt, request.openedAt);
-  // Prefer the held input and ID over any alias. The notice-specific merge also prefers an
-  // unheld bridge over a nameless notice. The legacy worker merge keeps the heuristic label.
+  // Keep a held request canonical. An unheld bridge can replace ordinary telemetry, while the
+  // legacy worker merge keeps its heuristic label.
+  const unheldOverTelemetry =
+    request.unheldBridge === true && !isBridgeRequest(target) && target.heuristic !== true;
   const workerOverGeneric = request.heuristic === true && target.heuristic !== true;
   const promote =
     (permissionTarget !== undefined && correlation?.source === "bridge") ||
+    unheldOverTelemetry ||
     (!target.answerable && (request.answerable || workerOverGeneric));
   const canonical = promote ? request : target;
   const alias = promote ? target : request;
+  const openedAt =
+    permissionTarget !== undefined ||
+    (canonical.unheldBridge && !isBridgeRequest(alias) && alias.heuristic !== true)
+      ? earlierTimestamp(target.openedAt, request.openedAt)
+      : target.openedAt;
 
   // A folded group can match a bridge only if every member is a mapped notice with the same
   // known prompt. Losing correlation here makes the group ineligible after subsequent folds too.
@@ -187,7 +200,7 @@ function permissionCorrelation(
 }
 
 function isBridgeRequest(request: PendingRequest): boolean {
-  return request.answerable || request.permissionCorrelation?.source === "bridge";
+  return request.answerable || request.unheldBridge === true;
 }
 
 function promptIdForMerge(request: PendingRequest): string | undefined {
@@ -287,6 +300,7 @@ function mergeTarget(
       candidate.agentId !== incoming.agentId ||
       candidate.toolName !== incoming.toolName ||
       (candidate.answerable && incoming.answerable) ||
+      (candidate.hasMergedNotice && isBridgeRequest(incoming)) ||
       promptsConflict(promptIdForMerge(candidate), promptIdForMerge(incoming)) ||
       // Two worker prompts (#120) are two teammates' prompts, never one.
       (candidate.heuristic === true && incoming.heuristic === true)

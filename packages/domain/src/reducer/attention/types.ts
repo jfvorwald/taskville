@@ -25,6 +25,8 @@ export interface PendingRequest {
   heuristic?: true;
   /** True only for a request held by the permission bridge (`taskville:bridge`). */
   answerable: boolean;
+  /** A live named permission reported by the engine's unheld bridge source. */
+  unheldBridge?: true;
   openedAt: string;
   /** Exact occurrence time of an explicit live resolution recorded by the engine. */
   resolvedAt?: string;
