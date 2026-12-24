@@ -25,6 +25,7 @@ const TEAMMATE = { agentId: "claude-code:s1:teammate", sessionId: SESSION };
 const HOLD = "bridge:request:one";
 const UNHELD = "taskville:bridge-unheld";
 const PROMPT = "prompt-one";
+const OTHER_PROMPT = "prompt-two";
 const PREVIEW = JSON.stringify({ command: "printf 'hello\\n'" });
 const UNHELD_PREVIEW = JSON.stringify({ command: "printf 'terminal\\n'" });
 const at = (ms: number) => new Date(Date.UTC(2026, 9, 30, 9, 59, 50) + ms).toISOString();
@@ -93,11 +94,11 @@ function allow(emit: Emit, requestId = HOLD, sourceId = ENGINE) {
   );
 }
 
-function terminalAllow(emit: Emit, requestId = HOLD) {
+function terminalAllow(emit: Emit, requestId = HOLD, ms = 6400) {
   return emit(
     "request.resolved",
     { requestId, resolution: "answered_elsewhere", decision: "allow" },
-    { ...LEAD, sourceId: BRIDGE, occurredAt: at(6400) },
+    { ...LEAD, sourceId: BRIDGE, occurredAt: at(ms) },
   );
 }
 
@@ -329,22 +330,49 @@ describe("a delayed Claude permission notice", () => {
       secondPrompt: PROMPT,
       matchesBridge: true,
     },
+    {
+      name: "conflicting prompts, bridge matches the first",
+      secondPrompt: OTHER_PROMPT,
+      matchesBridge: false,
+    },
+    {
+      name: "conflicting prompts, bridge matches the second",
+      secondPrompt: OTHER_PROMPT,
+      bridgePrompt: OTHER_PROMPT,
+      matchesBridge: false,
+    },
+    {
+      name: "conflicting prompts followed by another notice for the first prompt",
+      secondPrompt: OTHER_PROMPT,
+      thirdPrompt: PROMPT,
+      matchesBridge: false,
+    },
+    {
+      name: "conflicting prompts followed by another notice for the second prompt",
+      secondPrompt: OTHER_PROMPT,
+      thirdPrompt: OTHER_PROMPT,
+      bridgePrompt: OTHER_PROMPT,
+      matchesBridge: false,
+    },
   ])(
     "correlates a folded notice group only with consistent prompt evidence ($name)",
-    ({ firstPrompt, secondPrompt, matchesBridge }) => {
+    ({ firstPrompt = PROMPT, secondPrompt, thirdPrompt, bridgePrompt = PROMPT, matchesBridge }) => {
       const emit = eventStream();
       const first = notice(emit, { ms: 0, prompt: firstPrompt });
-      const second = notice(emit, { id: "notice-two", ms: 1000, prompt: secondPrompt });
+      const following = [notice(emit, { id: "notice-two", ms: 1000, prompt: secondPrompt })];
+      if (thirdPrompt !== undefined) {
+        following.push(notice(emit, { id: "notice-three", ms: 1500, prompt: thirdPrompt }));
+      }
       const firstId = first.payload.requestId;
-      const secondId = second.payload.requestId;
-      const folded = run([first, second]);
+      const aliases = following.map((event) => event.payload.requestId);
+      const folded = run([first, ...following]);
       expect(openIds(folded)).toEqual([firstId]);
       expect(folded.requests[firstId]).toMatchObject({
         answerable: false,
-        mergedRequestIds: [secondId],
+        mergedRequestIds: aliases,
       });
 
-      const beforeAllow = reduce(folded, bridge(emit, { ms: 2000 }));
+      const beforeAllow = reduce(folded, bridge(emit, { prompt: bridgePrompt, ms: 2000 }));
       const afterAllow = reduce(beforeAllow, allow(emit));
       expect({ before: openIds(beforeAllow), after: openIds(afterAllow) }).toEqual(
         matchesBridge
@@ -353,7 +381,7 @@ describe("a delayed Claude permission notice", () => {
       );
       expect(afterAllow.requests[HOLD]).toMatchObject({
         state: "answered_here",
-        mergedRequestIds: matchesBridge ? [secondId, firstId] : [],
+        mergedRequestIds: matchesBridge ? [...aliases, firstId] : [],
       });
       if (!matchesBridge) expect(afterAllow.requests[firstId]).toEqual(folded.requests[firstId]);
     },
@@ -538,6 +566,85 @@ describe("a delayed Claude permission notice", () => {
       const afterAllow = reduce(afterTerminal, allow(emit));
       expect(openIds(afterAllow)).toEqual([noticeId]);
       expect(afterAllow.requests[HOLD]?.state).toBe("answered_here");
+    },
+  );
+
+  it.each([
+    {
+      name: "different prompt, held first",
+      prompts: [OTHER_PROMPT, OTHER_PROMPT],
+      joinsBash: true,
+    },
+    {
+      name: "different prompt, unheld first",
+      prompts: [OTHER_PROMPT, OTHER_PROMPT],
+      heldIndex: 1,
+      joinsBash: true,
+    },
+    {
+      name: "different prompt, Edit resolved before delivery",
+      prompts: [OTHER_PROMPT, OTHER_PROMPT, OTHER_PROMPT, OTHER_PROMPT],
+      editResolved: true,
+      joinsBash: true,
+    },
+    { name: "same prompt", prompts: [PROMPT, PROMPT], joinsBash: false },
+    {
+      name: "unknown held prompt",
+      prompts: ["", OTHER_PROMPT, OTHER_PROMPT, OTHER_PROMPT],
+      joinsBash: false,
+    },
+    ...[1, 2, 3].map((missing) => ({
+      name: `unknown Edit alias ${missing} of 3`,
+      prompts: Array.from({ length: 4 }, (_, index) => (index === missing ? "" : OTHER_PROMPT)),
+      joinsBash: false,
+    })),
+    {
+      name: "unknown alias, Edit resolved before delivery",
+      prompts: [OTHER_PROMPT, ""],
+      editResolved: true,
+      joinsBash: false,
+    },
+  ])(
+    "uses every folded Edit prompt when matching a Bash notice ($name)",
+    ({ prompts, heldIndex = 0, editResolved = false, joinsBash }) => {
+      const emit = eventStream();
+      const editId = "bridge:request:edit";
+      const edits = prompts.map((prompt, index) =>
+        bridge(emit, {
+          id: index === heldIndex ? editId : `bridge:request:edit-alias-${index}`,
+          sourceId: index === heldIndex ? BRIDGE : UNHELD,
+          toolName: "Edit",
+          prompt,
+          ms: index * 1000,
+        }),
+      );
+      const bash = bridge(emit, { ms: 4000 });
+      const resolutions = editResolved ? [terminalAllow(emit, editId, 5600)] : [];
+      const notification = notice(emit, { ms: 5000 });
+      const noticeId = notification.payload.requestId;
+      const beforeNotice = run([...edits, bash, ...resolutions]);
+      expect(beforeNotice.requests[editId]).toMatchObject({
+        state: editResolved ? "answered_elsewhere" : "open",
+        mergedRequestIds: edits
+          .map((event) => event.payload.requestId)
+          .filter((id) => id !== editId),
+      });
+
+      const beforeAllow = reduce(beforeNotice, notification);
+      const afterAllow = reduce(beforeAllow, allow(emit));
+      const editOpen = editResolved ? [] : [editId];
+      expect({ before: openIds(beforeAllow), after: openIds(afterAllow) }).toEqual({
+        before: [...editOpen, HOLD, ...(joinsBash ? [] : [noticeId])],
+        after: [...editOpen, ...(joinsBash ? [] : [noticeId])],
+      });
+      expect(afterAllow.requests[editId]).toEqual(beforeNotice.requests[editId]);
+      expect(afterAllow.requests[HOLD]).toMatchObject({
+        state: "answered_here",
+        mergedRequestIds: joinsBash ? [noticeId] : [],
+      });
+      if (!joinsBash) {
+        expect(afterAllow.requests[noticeId]).toMatchObject({ state: "open", answerable: false });
+      }
     },
   );
 
