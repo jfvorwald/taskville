@@ -20,7 +20,14 @@ import { EVERYDAY_SCORE_MS, loadMoment } from "../../../../../fixtures/moments/i
 import { type Agent, attention } from "../../data/domain.ts";
 import { createDataStore } from "../../data/store.ts";
 import { createAnchorSource } from "../../overlays/host/index.ts";
-import { cityPaletteFromTokens, resolveTokens, themeController } from "../../themes/core/index.ts";
+import {
+  cityPaletteFromTokens,
+  createThemeController,
+  resolveTokens,
+  THEMES,
+  ThemedCity,
+  themeController,
+} from "../../themes/core/index.ts";
 import { CityScene } from "../buildings/CityScene.tsx";
 import { setSharedEmissiveLevel } from "../buildings/materials.ts";
 import { type BuildingPart, buildingParts, windowSites } from "../buildings/parts.ts";
@@ -912,6 +919,76 @@ it("keeps the rendered doorway glow responsive while the facade fades and after 
   } finally {
     fader.dispose();
     target.dispose();
+    await view.unmount();
+    setSharedEmissiveLevel(1);
+  }
+}, 20_000);
+
+it("keeps each Workshop skylight bright enough to read in default daylight", async () => {
+  const layout = buildCityLayout();
+  const workshop = layout.areas.find(({ id }) => id === "workshop");
+  if (!workshop) throw new Error("Missing Workshop");
+  const bays = buildingParts(workshop).filter(({ shape }) => shape === "sawtooth");
+  expect(bays).toHaveLength(3);
+  const theme = createThemeController({ themes: THEMES });
+  const lighting = createLightingController({
+    theme,
+    now: () => Date.UTC(2026, 11, 23, 12),
+    timeZone: "UTC",
+  });
+  let sceneState: (() => RootState) | undefined;
+  const view = await render(
+    <div style={{ width: WIDTH, height: HEIGHT }}>
+      <Canvas
+        dpr={1}
+        frameloop="demand"
+        onCreated={({ get }) => {
+          sceneState = get;
+        }}
+      >
+        <ThemedCity controller={theme} />
+        <DayNightLighting controller={lighting} start={false} />
+      </Canvas>
+    </div>,
+  );
+  try {
+    await vi.waitFor(() => expect(sceneState?.().gl.info.render.frame ?? 0).toBeGreaterThan(0), {
+      timeout: 10_000,
+    });
+    const state = sceneState?.();
+    if (!state) throw new Error("Missing rendered city");
+    const { gl, scene, camera } = state;
+    // Read the onscreen framebuffer so the samples include the renderer's tone mapping and sRGB.
+    gl.render(scene, camera);
+    const context = gl.getContext();
+    const pixels = new Uint8Array(WIDTH * HEIGHT * 4);
+    context.readPixels(0, 0, WIDTH, HEIGHT, context.RGBA, context.UNSIGNED_BYTE, pixels);
+    for (const [index, { position, size }] of bays.entries()) {
+      // The east face is the glazing beneath the sloping overhang. Sample its interior so that
+      // the overhang, narrow mullions and antialiasing along the edges cannot dominate the result.
+      const brightness = [-0.18, 0, 0.18].flatMap((rise) =>
+        [-0.3, -0.16, -0.04, 0.08, 0.21, 0.32].map((along) => {
+          const point = new Vector3(
+            position.x + size.x / 2,
+            position.y + rise * size.y,
+            position.z + along * size.z,
+          ).project(camera);
+          const x = Math.floor(((point.x + 1) * WIDTH) / 2);
+          const y = Math.floor(((point.y + 1) * HEIGHT) / 2);
+          const offset = (y * WIDTH + x) * 4;
+          return (
+            0.2126 * pixels[offset] + 0.7152 * pixels[offset + 1] + 0.0722 * pixels[offset + 2]
+          );
+        }),
+      );
+      brightness.sort((a, b) => a - b);
+      const upperQuartile = brightness[Math.floor(brightness.length * 0.75)];
+      // The study's bright pane interiors are around 220 on this display-space scale.
+      expect
+        .soft(upperQuartile, `Workshop skylight ${index + 1} daylight brightness`)
+        .toBeGreaterThanOrEqual(175);
+    }
+  } finally {
     await view.unmount();
     setSharedEmissiveLevel(1);
   }

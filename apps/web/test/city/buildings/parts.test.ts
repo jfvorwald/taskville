@@ -5,7 +5,13 @@ import {
   buildingParts,
   windowSites,
 } from "../../../src/city/buildings/parts.ts";
-import { CITY_LAYOUT, type Footprint } from "../../../src/city/layout/index.ts";
+import {
+  CITY_CAMERA,
+  CITY_LAYOUT,
+  type Footprint,
+  fitZoom,
+  projectToScreen,
+} from "../../../src/city/layout/index.ts";
 
 const ordinaryAreas = CITY_LAYOUT.areas.filter(({ id }) => id !== "security");
 const cameraFacingSides = [
@@ -110,6 +116,43 @@ describe("procedural building parts", () => {
         );
       });
       expect.soft(hasBand, `${area.name} ${face} roof rim`).toBe(true);
+    }
+  });
+
+  it("gives the Dispatch roof light a legible width at the default desktop fit", () => {
+    const dispatch = CITY_LAYOUT.areas.find(({ id }) => id === "dispatch");
+    if (!dispatch) throw new Error("Missing Dispatch");
+    const parts = buildingParts(dispatch);
+    const roof = parts.find(({ role }) => role === "roof");
+    if (!roof) throw new Error("Missing Dispatch roof");
+    const viewport = { width: 1440, height: 900 };
+    const zoom = fitZoom(viewport, CITY_CAMERA, CITY_LAYOUT);
+    const project = (point: BuildingPart["position"]) =>
+      projectToScreen(point, zoom, viewport, CITY_CAMERA);
+
+    for (const [face, outward, along] of cameraFacingSides) {
+      const widths = parts
+        .filter(
+          (part) =>
+            part.glow > 0 &&
+            envelope(part).min.y >= envelope(roof).min.y &&
+            part.size[along] >= roof.size[along] / 4,
+        )
+        .map(({ position, size }) => {
+          const faceCenter = { ...position, [outward]: position[outward] + size[outward] / 2 };
+          const start = project(faceCenter);
+          const end = project({ ...faceCenter, [along]: position[along] + size[along] / 2 });
+          const upper = project({ ...faceCenter, y: position.y + size.y });
+          // Measure across the diagonal stripe, perpendicular to its edge in screen space.
+          return (
+            (Math.abs(end.x - start.x) * Math.abs(upper.y - start.y)) /
+            Math.hypot(end.x - start.x, end.y - start.y)
+          );
+        });
+      const width = Math.max(0, ...widths);
+      expect
+        .soft(width, `Dispatch ${face} roof light (${width.toFixed(2)} CSS px)`)
+        .toBeGreaterThanOrEqual(2.5);
     }
   });
 

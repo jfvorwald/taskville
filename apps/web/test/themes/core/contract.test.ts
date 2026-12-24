@@ -1,3 +1,4 @@
+import { Box3, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_CITY_PALETTE } from "../../../src/city/buildings/index.ts";
 import { buildingParts } from "../../../src/city/buildings/parts.ts";
@@ -103,6 +104,52 @@ describe("theme contract", () => {
     expect(
       coveringSolids.map(({ tone, shape, position }) => ({ tone, shape, y: position.y })),
     ).toEqual([]);
+  });
+
+  it("exposes the Workshop chimney light on both visible faces in Cyberpunk", () => {
+    const workshop = CITY_LAYOUT.areas.find(({ id }) => id === "workshop");
+    if (!workshop) throw new Error("Missing Workshop");
+    const parts = buildingParts(workshop);
+    const accent = cyberpunkTheme.accents.find(({ id }) => id === "workshop-chimney-light");
+    // Cyberpunk may use the shared luminous collar instead of drawing a separate accent.
+    const collar = parts.find(({ position, glow }) => position.y > workshop.height && glow > 0);
+    const box = (center: Vector3, size: Vector3) => new Box3().setFromCenterAndSize(center, size);
+    const bounds = (part: (typeof parts)[number]) =>
+      box(new Vector3().copy(part.position), new Vector3().copy(part.size));
+    const light = accent
+      ? box(
+          new Vector3(workshop.footprint.cx + accent.x, accent.y, workshop.footprint.cz + accent.z),
+          new Vector3(accent.sx, accent.sy, accent.sz),
+        )
+      : collar && bounds(collar);
+    if (!light) throw new Error("Missing Workshop chimney light");
+    const solids = parts.filter((part) => accent || part !== collar).map(bounds);
+    const center = light.getCenter(new Vector3());
+
+    for (const [face, outward, along] of [
+      ["east", "x", "z"],
+      ["south", "z", "x"],
+    ] as const) {
+      const inFront = solids.filter(
+        (solid) =>
+          solid.max[outward] >= light.max[outward] - 1e-6 &&
+          solid.min[along] <= center[along] &&
+          solid.max[along] >= center[along],
+      );
+      // Split the face at every covering edge. The collar and cap can hide the light together.
+      const edges = inFront
+        .flatMap(({ min, max }) => [min.y, max.y])
+        .filter((y) => y > light.min.y && y < light.max.y);
+      const heights = [light.min.y, ...edges.sort((a, b) => a - b), light.max.y];
+      const exposed = heights.some((bottom, index) => {
+        const top = heights[index + 1];
+        const middle = (bottom + top) / 2;
+        return (
+          top - bottom > 1e-6 && inFront.every(({ min, max }) => middle < min.y || middle > max.y)
+        );
+      });
+      expect.soft(exposed, `Workshop chimney light has an exposed ${face} face`).toBe(true);
+    }
   });
 
   it("rejects an accent that leaves the footprint or blocks a door", () => {
