@@ -197,28 +197,28 @@ const PAIR_SCAN_BUDGET = 500_000;
 
 /** Masks secret-looking values in a string. Deterministic and idempotent. */
 export const redactText = Object.assign(
-  (input: string): RedactedText => scanText(input, findPasswordFlags, false),
+  (input: string): RedactedText => scanText(input, "current"),
   { matchesEarlierBashField },
 );
 
-function scanText(
-  input: string,
-  findPasswords: (text: string, candidates: Candidate[]) => void,
-  scanRawFlags = true,
-): RedactedText {
+function scanText(input: string, rules: "current" | "earlier"): RedactedText {
   const candidates: Candidate[] = [];
   findPrivateKeys(input, candidates);
   findTokens(input, candidates);
   findDashedJwts(input, candidates);
   const ends = valueEnds(input);
   findAssignments(input, ends, candidates);
-  // The current command scan reads long flags at their own quoting level.
-  if (scanRawFlags) findFlags(input, ends, candidates);
-  findPasswords(input, candidates);
+  if (rules === "earlier") {
+    findFlags(input, ends, candidates);
+    findEarlierPasswordFlags(input, candidates);
+  } else {
+    // The current command scan reads long flags at their own quoting level.
+    findPasswordFlags(input, candidates);
+  }
   findNameValuePairs(input, ends, candidates);
   findObjectPairs(input, ends, candidates);
   findAuthParams(input, candidates);
-  findUserFlags(input, candidates);
+  findUserFlags(input, candidates, rules === "earlier" ? earlierShellWordEnd : shellWordEnd);
   findStandaloneTokens(input, candidates);
   return applyMasks(input, merge(candidates));
 }
@@ -240,19 +240,16 @@ function matchesEarlierBashField(
 
   // Hooks already have a byte limit. A later line can affect masks on the first,
   // so scan the full admitted field before clipping or selecting a line.
-  let mapped = clipEarlierBashField(
-    scanText(input.toWellFormed(), findEarlierPasswordFlags).text,
-    max,
-  );
+  let mapped = clipEarlierBashField(scanText(input.toWellFormed(), "earlier").text, max);
   if (firstLine) {
     const line = mapped.split(/\r?\n/, 1)[0] ?? "";
     if (line === "") return expected === undefined;
-    mapped = clipEarlierBashField(scanText(line, findEarlierPasswordFlags).text, max);
+    mapped = clipEarlierBashField(scanText(line, "earlier").text, max);
   }
 
   // Ingest stripped controls and ran the JSON string redactor after mapping.
   const stripped = stripControls(mapped);
-  const normalized = scanText(stripped, findEarlierPasswordFlags);
+  const normalized = scanText(stripped, "earlier");
   const text =
     normalized.spans.length === 0 && isHighEntropyToken(stripped)
       ? maskMarker("high-entropy")
@@ -1453,7 +1450,11 @@ function findObjectPairs(input: string, ends: Ends, out: Candidate[]): void {
  * colon, such as `rsync -u host:/srv` or `docker run -u 1000:1000`, are masked too:
  * hiding a path or group ID costs less than leaking a password.
  */
-function findUserFlags(input: string, out: Candidate[]): void {
+function findUserFlags(
+  input: string,
+  out: Candidate[],
+  wordEnd: (input: string, at: number) => number,
+): void {
   // A flag inside a password already masked is hidden anyway; skipping it keeps
   // `--user=a:--user=a:...` linear. A flag inside a password left readable (one
   // complete reference, at most a few hundred characters) is still read, and so is
@@ -1471,7 +1472,7 @@ function findUserFlags(input: string, out: Candidate[]): void {
     let start = colon + 1;
     let end: number;
     if (quote === "") {
-      end = shellWordEnd(input, start);
+      end = wordEnd(input, start);
       // `user:"pass"`: drop quotes that wrap the whole password.
       const first = input.charAt(start);
       if (
@@ -1489,7 +1490,7 @@ function findUserFlags(input: string, out: Candidate[]): void {
       if (input.charAt(close) !== quote) {
         end = close;
       } else {
-        end = shellWordEnd(input, close + 1);
+        end = wordEnd(input, close + 1);
         if (end === close + 1) end = close;
       }
     }
