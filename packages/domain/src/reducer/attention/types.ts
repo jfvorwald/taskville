@@ -40,6 +40,8 @@ export interface PendingRequest {
   namedTelemetryPromptId?: string | null;
   /** A mapped notice was attached to a bridge, even if the notice had no prompt ID. */
   hasMergedNotice?: true;
+  /** Lead notices can become independent when a teammate's earlier wait arrives later. */
+  leadNotices?: { openedAtWithoutNotices: string; requests: PendingRequest[] };
   /** Original source evidence for a named bridge request or mapped Claude notice. */
   permissionCorrelation?: {
     source: "notice" | "bridge";
