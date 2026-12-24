@@ -23,8 +23,9 @@ const STREET_STEP = CELL / 2;
 const WORKSHOP_STREET = -STREET_STEP;
 const WORKSHOP_TURN_X = STREET_STEP + 0.6;
 const EAST_PLAZA_LANE_X = STREET_STEP + 0.125;
-const WORKSHOP_PASS_X = [-STREET_STEP, 0, STREET_STEP, EAST_PLAZA_LANE_X, WORKSHOP_TURN_X];
 const WORKSHOP_PASS_Z = WORKSHOP_STREET - 1.1;
+const WORKSHOP_ACCESS_X = [-STREET_STEP, -1.3, 1.05, 3, STREET_STEP];
+const WORKSHOP_WALK_Z = -2.2;
 const REVIEW_MERGE_X = CELL - 1;
 const HALF_GROUND = 17;
 const PLAZA_HALF = 3.85;
@@ -188,13 +189,15 @@ export function buildCityLayout(): CityLayout {
   const coords = streetCoords();
   for (const x of coords) {
     for (const z of coords) {
+      if ((x === 0 || x === STREET_STEP) && z === WORKSHOP_STREET) continue;
       if (!onLine(x) && !onLine(z)) continue;
       addNode({ id: streetId(x, z), x, z, kind: onLine(x) && onLine(z) ? "junction" : "street" });
     }
   }
-  for (const x of WORKSHOP_PASS_X) {
-    addNode({ id: streetId(x, WORKSHOP_PASS_Z), x, z: WORKSHOP_PASS_Z, kind: "street" });
-  }
+  const westPass = streetId(-STREET_STEP, WORKSHOP_PASS_Z);
+  addNode({ id: westPass, x: -STREET_STEP, z: WORKSHOP_PASS_Z, kind: "street" });
+  const westWalk = streetId(-STREET_STEP, WORKSHOP_WALK_Z);
+  addNode({ id: westWalk, x: -STREET_STEP, z: WORKSHOP_WALK_Z, kind: "street" });
   addNode({
     id: streetId(REVIEW_MERGE_X, WORKSHOP_STREET),
     x: REVIEW_MERGE_X,
@@ -209,8 +212,12 @@ export function buildCityLayout(): CityLayout {
         const pass = streetId(x, WORKSHOP_PASS_Z);
         const neighbor =
           south === WORKSHOP_STREET && nodeIndex.has(pass) ? pass : streetId(x, south);
-        const routedPlaza = x === STREET_STEP && z === WORKSHOP_STREET;
-        if (!routedPlaza && nodeIndex.has(neighbor)) addEdge(streetId(x, z), neighbor);
+        if (x === -STREET_STEP && z === WORKSHOP_STREET) {
+          addEdge(streetId(x, z), westWalk);
+          addEdge(westWalk, neighbor);
+        } else if (nodeIndex.has(neighbor)) {
+          addEdge(streetId(x, z), neighbor);
+        }
       }
       const routedFrontages = z === WORKSHOP_STREET && x >= -STREET_STEP && x <= CELL;
       if (!routedFrontages && onLine(z) && nodeIndex.has(streetId(x + STREET_STEP, z)))
@@ -218,35 +225,32 @@ export function buildCityLayout(): CityLayout {
     }
   }
 
-  // Cross the Workshop frontage on the north side of the pavement. The original
-  // junctions still serve the door bays and streets that enter from the sides.
-  let lastPass: string | undefined;
-  for (const x of WORKSHOP_PASS_X) {
-    const id = streetId(x, WORKSHOP_PASS_Z);
-    if (lastPass !== undefined && x !== 0) addEdge(lastPass, id);
-    if (x <= STREET_STEP) addEdge(streetId(x, WORKSHOP_STREET), id);
-    lastPass = id;
-  }
-  // Keep through traffic parallel to the queue across the Workshop frontage.
-  // The lower lane still serves the doors and north plaza entrance.
+  // Keep through traffic parallel to the queue, with door access on the plaza side.
+  addEdge(streetId(-STREET_STEP, WORKSHOP_STREET), westPass);
   const queuePassZ = WORKSHOP_PASS_Z - 0.9;
-  let queuePass = streetId(-STREET_STEP, WORKSHOP_PASS_Z);
-  for (const x of [-4.2, WORKSHOP_TURN_X]) {
+  let queuePass = westPass;
+  for (const x of [-4.2, 0, STREET_STEP, WORKSHOP_TURN_X]) {
     const id = streetId(x, queuePassZ);
     addNode({ id, x, z: queuePassZ, kind: "street" });
     addEdge(queuePass, id);
     queuePass = id;
   }
+  // Keep the north frontage spur off the through route.
+  const northFrontage = streetId(0, WORKSHOP_PASS_Z);
+  addNode({ id: northFrontage, x: 0, z: WORKSHOP_PASS_Z, kind: "street" });
+  addEdge(streetId(0, queuePassZ), northFrontage);
+  const frontageEnd = streetId(STREET_STEP, WORKSHOP_PASS_Z);
+  addNode({ id: frontageEnd, x: STREET_STEP, z: WORKSHOP_PASS_Z, kind: "street" });
+  addEdge(northFrontage, frontageEnd);
+  addEdge(streetId(STREET_STEP, WORKSHOP_STREET - STREET_STEP), streetId(STREET_STEP, queuePassZ));
   // Leave the east junction for door access. The plaza route passes between the two bays.
-  const eastBendZ = WORKSHOP_STREET + 1.4;
+  const eastBendZ = WORKSHOP_STREET + 1.7;
   const eastBend = streetId(EAST_PLAZA_LANE_X, eastBendZ);
   addNode({ id: eastBend, x: EAST_PLAZA_LANE_X, z: eastBendZ, kind: "street" });
-  addEdge(streetId(EAST_PLAZA_LANE_X, WORKSHOP_PASS_Z), eastBend);
-  addEdge(eastBend, streetId(STREET_STEP, 0));
   // Approach the northeast bay from the south, clear of both the Workshop
   // bays and anyone standing at the plaza's east entrance.
-  const northeastApproach = streetId(4, -3.2);
-  addNode({ id: northeastApproach, x: 4, z: -3.2, kind: "street" });
+  const northeastApproach = streetId(4, -2.75);
+  addNode({ id: northeastApproach, x: 4, z: -2.75, kind: "street" });
   addEdge(eastBend, northeastApproach);
 
   // Turn back toward the street center between the last Workshop bay and Review's first stop.
@@ -259,9 +263,19 @@ export function buildCityLayout(): CityLayout {
   const rejoin = streetId(rejoinX, rejoinZ);
   addNode({ id: rejoin, x: rejoinX, z: rejoinZ, kind: "street" });
   addEdge(queuePass, rejoin);
-  addEdge(streetId(WORKSHOP_TURN_X, WORKSHOP_PASS_Z), rejoin);
   addEdge(rejoin, merge);
   addEdge(merge, streetId(CELL, WORKSHOP_STREET));
+  const eastTurn = streetId(7.25, eastBendZ);
+  addNode({ id: eastTurn, x: 7.25, z: eastBendZ, kind: "street" });
+  addEdge(merge, eastTurn);
+  addEdge(eastTurn, eastBend);
+  const farAccess = streetId(STREET_STEP, WORKSHOP_STREET);
+  const farTurn = streetId(5.9, -4.4);
+  addNode({ id: farAccess, x: STREET_STEP, z: WORKSHOP_STREET, kind: "street" });
+  addNode({ id: farTurn, x: 5.9, z: -4.4, kind: "street" });
+  addEdge(eastBend, farTurn);
+  addEdge(farTurn, farAccess);
+  addEdge(eastBend, streetId(STREET_STEP, 0));
 
   // The through route continues on the open side of Review's standing bays.
   const reviewPassZ = WORKSHOP_STREET + 1.05;
@@ -278,6 +292,38 @@ export function buildCityLayout(): CityLayout {
   const plazaNodeId = "plaza:center";
   addNode({ id: plazaNodeId, x: 0, z: 0, kind: "plaza" });
   addEdge(plazaNodeId, northeastApproach);
+  // Serve the Workshop bays from the plaza side without crossing the queue
+  // or sending visitors through an occupied plaza door.
+  let previousWalk = westWalk;
+  for (const x of WORKSHOP_ACCESS_X.slice(1, -1)) {
+    const access = streetId(x, WORKSHOP_STREET);
+    const walk = streetId(x, WORKSHOP_WALK_Z);
+    addNode({ id: access, x, z: WORKSHOP_STREET, kind: "street" });
+    addNode({ id: walk, x, z: WORKSHOP_WALK_Z, kind: "street" });
+    addEdge(access, walk);
+    addEdge(previousWalk, walk);
+    previousWalk = walk;
+  }
+  const westTurn = streetId(WORKSHOP_ACCESS_X[1], WORKSHOP_WALK_Z);
+  const middleTurn = streetId(WORKSHOP_ACCESS_X[2], WORKSHOP_WALK_Z);
+  addEdge(westTurn, plazaNodeId);
+  addEdge(middleTurn, plazaNodeId);
+  addEdge(previousWalk, northeastApproach);
+  // Connect both sides of the Workshop walk to the street outside the plaza doors.
+  const westPlazaTurn = streetId(-4.8, -1);
+  addNode({ id: westPlazaTurn, x: -4.8, z: -1, kind: "street" });
+  addEdge(streetId(-STREET_STEP, 0), westPlazaTurn);
+  addEdge(westPlazaTurn, westTurn);
+  const eastPlazaTurn = streetId(4.65, -1.2);
+  addNode({ id: eastPlazaTurn, x: 4.65, z: -1.2, kind: "street" });
+  addEdge(streetId(STREET_STEP, 0), eastPlazaTurn);
+  addEdge(eastPlazaTurn, previousWalk);
+  // The western bay can reach the southeast break bay without crossing the plaza.
+  const southwestCrossing = streetId(-4.55, 3.4);
+  addNode({ id: southwestCrossing, x: -4.55, z: 3.4, kind: "street" });
+  addEdge(streetId(-STREET_STEP, 0), southwestCrossing);
+  addEdge(southwestCrossing, streetId(0, STREET_STEP));
+
   const doors: Array<[string, number, number, number, number]> = [
     ["n", 0, -PLAZA_HALF + 0.5, 0, -STREET_STEP],
     ["s", 0, PLAZA_HALF, 0, STREET_STEP],
@@ -288,11 +334,8 @@ export function buildCityLayout(): CityLayout {
     addNode({ id: `plaza:${name}`, x, z, kind: "plaza" });
     addEdge(`plaza:${name}`, plazaNodeId);
     if (name === "n") {
-      // Bend the north entrance around the Workshop door bays before joining the bypass.
-      const id = streetId(1.5, z);
-      addNode({ id, x: 1.5, z, kind: "street" });
-      addEdge(`plaza:${name}`, id);
-      addEdge(id, streetId(sx, WORKSHOP_PASS_Z));
+      addEdge(`plaza:${name}`, westTurn);
+      addEdge(`plaza:${name}`, middleTurn);
     } else {
       addEdge(`plaza:${name}`, streetId(sx, sz));
     }
@@ -333,7 +376,7 @@ export function buildCityLayout(): CityLayout {
       const z = cz + (east ? along : across);
       const corner = Math.abs(along) > STREET_STEP / 2 ? Math.sign(along) * STREET_STEP : 0;
       const access = streetId(
-        cx + (east ? STREET_STEP : corner),
+        cx + (spec.id === "workshop" ? WORKSHOP_ACCESS_X[i] : east ? STREET_STEP : corner),
         cz + (east ? corner : STREET_STEP),
       );
       const id = `${spec.id}:${i}`;

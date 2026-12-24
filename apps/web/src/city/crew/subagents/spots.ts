@@ -385,7 +385,7 @@ export class CrewFormation {
     nowMs?: number,
     courier?: Point,
   ): readonly Spot[] {
-    const sameFamily = this.reach === reach && this.placements.length === count;
+    const sameReach = this.reach === reach;
     const moved = this.x !== parent.x || this.z !== parent.z;
     const courierMoved = this.courierX !== courier?.x || this.courierZ !== courier?.z;
     const continuous =
@@ -395,7 +395,13 @@ export class CrewFormation {
       nowMs - this.lastTime <= FOLLOW_STEP_MS &&
       Math.hypot(parent.x - this.x, parent.z - this.z) <= FOLLOW_STEP_METERS;
     this.lastTime = nowMs;
-    if (sameFamily && !moved && !courierMoved && (continuous || !this.following)) {
+    if (
+      sameReach &&
+      this.placements.length === count &&
+      !moved &&
+      !courierMoved &&
+      (continuous || !this.following)
+    ) {
       return this.spots;
     }
 
@@ -420,7 +426,7 @@ export class CrewFormation {
           );
         })
       : undefined;
-    const keepPlaces = sameFamily && continuous;
+    const keepPlaces = sameReach && continuous;
     this.x = parent.x;
     this.z = parent.z;
     this.reach = reach;
@@ -451,8 +457,9 @@ export class CrewFormation {
       this.visible.every((other) => clearsOnScreen(spot, other, reach));
 
     // Reserve still-safe offsets before filling vacancies, so a landmark passing one bot
-    // doesn't reshuffle its siblings, even as the parent enters or leaves a station.
+    // doesn't reshuffle its siblings. Dropped rows free their spots when the marker closes.
     if (keepPlaces) {
+      this.placements.length = Math.min(this.placements.length, count);
       for (const [index, spot] of this.placements.entries()) {
         const firstRow = index < CREW_INDIVIDUAL_LIMIT;
         if (spot && (!firstRow || visible(spot)) && clear(spot) && spaced(spot)) {
