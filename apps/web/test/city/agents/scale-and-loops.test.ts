@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { agentScale } from "../../../src/city/agents/scale.ts";
-import { areaFor, createPose, workPose } from "../../../src/city/agents/workLoop.ts";
+import { areaFor, createPose, workAreaOf, workPose } from "../../../src/city/agents/workLoop.ts";
 
 describe("agentScale", () => {
   it("is full size for sessions, leads and teammates", () => {
@@ -25,6 +25,12 @@ describe("work loops", () => {
     expect(areaFor("documenting")).toBe("archives");
     expect(areaFor("idle")).toBeUndefined();
     expect(areaFor("dispatching")).toBeUndefined();
+  });
+
+  it("acts out no work for a body that is not at work", () => {
+    expect(workAreaOf({ activity: "implementing" })).toBe("workshop");
+    expect(workAreaOf({ activity: "implementing", atWork: true })).toBe("workshop");
+    expect(workAreaOf({ activity: "implementing", atWork: false })).toBeUndefined();
   });
 
   it("is periodic and bounded", () => {
