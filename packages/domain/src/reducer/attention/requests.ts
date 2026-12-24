@@ -114,15 +114,18 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
     (!target.answerable && (request.answerable || workerOverGeneric));
   const canonical = promote ? request : target;
   const alias = promote ? target : request;
-  const openedAt =
+  const aliasCorrelation = alias.permissionCorrelation;
+  let openedAt =
     permissionTarget !== undefined || (canonical.unheldBridge && alias.heuristic !== true)
       ? earlierTimestamp(target.openedAt, request.openedAt)
       : target.openedAt;
+  if (permissionTarget !== undefined && aliasCorrelation?.foldedNoticeTimes !== undefined) {
+    openedAt = aliasCorrelation.foldedNoticeTimes.reduce(earlierTimestamp, openedAt);
+  }
 
   // A folded group can match a bridge only if every member is a mapped notice with the same
   // known prompt. Losing correlation here makes the group ineligible after subsequent folds too.
   const { permissionCorrelation: canonicalCorrelation, ...base } = canonical;
-  const aliasCorrelation = alias.permissionCorrelation;
   let mergedCorrelation =
     canonicalCorrelation?.source === "bridge" ? canonicalCorrelation : undefined;
   if (
@@ -261,7 +264,7 @@ function compatibleBridge(notice: PendingRequest, bridge: PendingRequest): boole
   const promptId = !folded && bridge.state === "open" ? promptIdForMerge(bridge) : hold.promptId;
   if (promptsConflict(promptId, notice.noticePromptId)) return false;
   if (!folded && bridge.state === "open") return true;
-  const closedAt = bridge.resolvedAt ?? bridge.unheldEndedAt;
+  const closedAt = bridge.resolvedAt ?? bridge.unheldEndedAt ?? bridge.heldExpiredAt;
   return (
     (bridge.state === "open" || closedAt !== undefined) &&
     noticeOverlapsWait(observation, hold.openedAt, closedAt)
@@ -461,11 +464,23 @@ function close(
     request.agentId.startsWith("claude-code:")
       ? laterTimestamp(closedAt, correlation.openedAt)
       : undefined;
+  const heldExpiredAt =
+    event.type === "request.expired" &&
+    request.answerable &&
+    request.id === requestId &&
+    correlation?.source === "bridge" &&
+    request.agentId.startsWith("claude-code:") &&
+    event.projectId === correlation.projectId &&
+    (event.agentId === undefined || event.agentId === request.agentId) &&
+    (event.sessionId === undefined || event.sessionId === request.sessionId)
+      ? closedAt
+      : undefined;
   const closed = {
     ...request,
     state: to,
     ...(resolvedAt === undefined ? {} : { resolvedAt }),
     ...(unheldEndedAt === undefined ? {} : { unheldEndedAt }),
+    ...(heldExpiredAt === undefined ? {} : { heldExpiredAt }),
   };
   return { ...state, requests: { ...state.requests, [request.id]: closed } };
 }

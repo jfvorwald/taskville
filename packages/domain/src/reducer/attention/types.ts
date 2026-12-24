@@ -32,6 +32,8 @@ export interface PendingRequest {
   resolvedAt?: string;
   /** End of an unheld wait inferred from completion or recorded by expiry. */
   unheldEndedAt?: string;
+  /** Expiry time of a held Claude bridge wait, used only to check for ambiguity. */
+  heldExpiredAt?: string;
   /** First known mapped notice prompt, used to reject conflicts while open. */
   noticePromptId?: string;
   /** A mapped notice was attached to a bridge, even if the notice had no prompt ID. */
