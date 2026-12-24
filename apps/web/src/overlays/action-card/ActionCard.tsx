@@ -11,7 +11,6 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { redactText } from "../../../../../packages/adapters/src/redact/text.ts";
 import { useData } from "../../data/react.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
 import { useSession } from "../../pairing/session.tsx";
@@ -29,9 +28,10 @@ import {
   type HeldRequest,
   sendCommand,
 } from "./api.ts";
-import { copyOnlyText, formatWaiting, stripControls, visibleControls } from "./format.ts";
+import { copyOnlyText, formatWaiting, visibleControls } from "./format.ts";
 import { inputText } from "./input.ts";
 import { inputMaskSpans, type MaskSpan, markControls } from "./mask.ts";
+import { isSessionOnlyTool, recordedSessionLine } from "./sessionPreview.ts";
 import { type CardTarget, useCardTarget } from "./target.ts";
 
 export const ACTION_CARD_ID = "action-card";
@@ -166,44 +166,13 @@ function InputBox({
   );
 }
 
-function recordedSessionLine({ inputPreview, toolName }: CardTarget): string | undefined {
-  if (inputPreview === undefined) return undefined;
-  let input: { plan?: unknown; questions?: { question?: unknown }[] } | null;
-  try {
-    input = JSON.parse(inputPreview);
-  } catch {
-    // The engine caps the recorded JSON. A partial document is not safe to excerpt.
-    return undefined;
-  }
-  const text =
-    toolName === "ExitPlanMode"
-      ? input?.plan
-      : Array.isArray(input?.questions)
-        ? input.questions[0]?.question
-        : undefined;
-  if (typeof text !== "string") return undefined;
-  const [firstLine = ""] = text.split(/[\r\n\u0085\u2028\u2029]/u, 1);
-  const line = stripControls(firstLine.replaceAll("\t", " ")).trim();
-  return line === "" ? undefined : visibleControls(redactText(line.toWellFormed()).text);
-}
-
-function SessionOnlyPreview({ target }: { target: CardTarget }) {
-  const settings = getSettingsStore();
-  const { privacyMode } = useSyncExternalStore(
-    settings.subscribe,
-    settings.getSnapshot,
-    settings.getSnapshot,
-  );
-  if (privacyMode) return null;
-  const line = recordedSessionLine(target);
+function SessionOnlyPreview({ line }: { line: string | undefined }) {
   return line === undefined ? (
     <p className={styles.hint}>Recorded preview unavailable.</p>
   ) : (
     <>
       <p className={styles.hint}>Recorded preview (first line)</p>
-      <p className={styles.input} style={{ flexShrink: 0, maxHeight: "none" }}>
-        {line}
-      </p>
+      <p className={`${styles.input} ${styles.sessionExcerpt}`}>{line}</p>
     </>
   );
 }
@@ -303,9 +272,15 @@ function CardBody({
         : s.state?.sessions?.[target.sessionId]?.workingDirectory,
     store,
   );
-  const { requestId } = target;
-  const sessionOnly =
-    !readOnly && (target.toolName === "AskUserQuestion" || target.toolName === "ExitPlanMode");
+  const { requestId, toolName } = target;
+  const sessionOnly = isSessionOnlyTool(toolName);
+  const settings = getSettingsStore();
+  const { privacyMode } = useSyncExternalStore(
+    settings.subscribe,
+    settings.getSnapshot,
+    settings.getSnapshot,
+  );
+  const hideSessionDetails = sessionOnly && privacyMode;
   const wantsInput = !readOnly && !sessionOnly && target.answerable && projectId !== null;
 
   const [load, setLoad] = useState<Load>({ kind: wantsInput ? "loading" : "idle" });
@@ -542,7 +517,9 @@ function CardBody({
             if (mounted.current) {
               setNotice({
                 kind: "info",
-                text: `Could not copy. Session ${visibleControls(detail)}`,
+                text: sessionOnly
+                  ? "Could not copy the session details."
+                  : `Could not copy. Session ${visibleControls(detail)}`,
               });
             }
           }
@@ -560,16 +537,47 @@ function CardBody({
 
   const statusText =
     state !== "open" ? STATUS_TEXT[state] : notice?.kind === "info" ? notice.text : "";
+  const actions = !readOnly && (
+    <div className={styles.actions}>
+      {variant === "decision" && (
+        <>
+          <button
+            type="button"
+            className={styles.allow}
+            disabled={!canAllow}
+            onClick={() => decide("allow")}
+          >
+            Allow once
+          </button>
+          <button
+            type="button"
+            className={styles.deny}
+            disabled={locked}
+            onClick={() => decide("deny")}
+          >
+            Deny
+          </button>
+        </>
+      )}
+      <button type="button" className={styles.open} disabled={!canOpen} onClick={open}>
+        Open session
+      </button>
+    </div>
+  );
 
   return (
     <InteractiveRegion
-      className={styles.card}
+      className={sessionOnly ? `${styles.card} ${styles.sessionOnly}` : styles.card}
       data-testid="action-card"
       data-state={state}
       data-variant={variant}
       data-readonly={readOnly ? "true" : undefined}
     >
       <h2 className={styles.title}>{visibleControls(target.agentName)}</h2>
+      {sessionOnly && actions}
+      {sessionOnly && !hideSessionDetails && (readOnly || state === "open") && (
+        <SessionOnlyPreview line={recordedSessionLine(toolName, target.inputPreview)} />
+      )}
       {target.heuristic === true && (
         <p className={styles.hint}>
           Possibly needs you: the source guessed which agent this request belongs to.
@@ -578,7 +586,7 @@ function CardBody({
       <dl className={styles.facts}>
         <dt>Project</dt>
         <dd>{projectId === null ? null : visibleControls(projectId)}</dd>
-        {target.sessionId !== undefined && (
+        {!hideSessionDetails && target.sessionId !== undefined && (
           <>
             <dt>Session</dt>
             <dd>{visibleControls(target.sessionId)}</dd>
@@ -593,7 +601,7 @@ function CardBody({
         <dt>Waiting</dt>
         <dd>{formatWaiting(now - target.sinceMs)}</dd>
       </dl>
-      {!readOnly && load.kind !== "loading" && (
+      {!readOnly && !hideSessionDetails && load.kind !== "loading" && (
         <p className={styles.cwd} data-testid="action-card-cwd">
           {`Working directory: ${cwd === undefined ? "unknown" : visibleControls(cwd)}`}
         </p>
@@ -603,8 +611,10 @@ function CardBody({
         {statusText}
       </p>
 
-      {sessionOnly && state === "open" && <SessionOnlyPreview target={target} />}
-      {readOnly ? (
+      {sessionOnly ? (
+        !readOnly &&
+        state === "open" && <p className={styles.reason}>Answer in the originating session.</p>
+      ) : readOnly ? (
         <>
           <p className={styles.hint}>Recorded preview</p>
           <InputBox boxRef={boxRef}>
@@ -665,33 +675,7 @@ function CardBody({
         </p>
       )}
 
-      {!readOnly && (
-        <div className={styles.actions}>
-          {variant === "decision" && (
-            <>
-              <button
-                type="button"
-                className={styles.allow}
-                disabled={!canAllow}
-                onClick={() => decide("allow")}
-              >
-                Allow once
-              </button>
-              <button
-                type="button"
-                className={styles.deny}
-                disabled={locked}
-                onClick={() => decide("deny")}
-              >
-                Deny
-              </button>
-            </>
-          )}
-          <button type="button" className={styles.open} disabled={!canOpen} onClick={open}>
-            Open session
-          </button>
-        </div>
-      )}
+      {!sessionOnly && actions}
     </InteractiveRegion>
   );
 }

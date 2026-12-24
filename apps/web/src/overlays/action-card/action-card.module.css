@@ -141,6 +141,32 @@
   cursor: not-allowed;
 }
 
+.sessionOnly .title {
+  flex-shrink: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sessionOnly .actions {
+  flex-shrink: 0;
+}
+
+.sessionOnly .open {
+  min-width: 44px;
+  min-height: 44px;
+  border: 1px solid var(--tv-text-muted);
+  font-weight: 600;
+}
+
+.sessionExcerpt {
+  flex-shrink: 0;
+  max-height: none;
+  overflow: visible;
+  font-size: max(14px, 0.875rem);
+  line-height: 1.35;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .card,
   .card * {
