@@ -29,7 +29,7 @@ ProjectState
 | ToolCall | `id`, `agentId`, `sessionId?`, `toolName`, `phase`, `filePaths[]`, `summary?`, `evidenceIds[]`, `startedAt`, `finishedAt?`, `durationMs?` | Opened by `tool_call.started`, closed by `tool_call.finished`, or closed `unfinished` by a later boundary (see "Unfinished tool calls") |
 | Task | `id`, `title`, `status`, `assignedAgentIds[]`, `relatedTaskIds[]`, `updatedAt`, `transitionWarning?` | `assignedAgentIds` ordered by assignment time |
 | AgentActivity | `agentId`, `sessionId?`, `taskId?`, `activity`, `heuristic`, `since`, `latestEvidence?`, `openSessionCount` | Primary activity = most recently started open session's activity |
-| PendingRequest | `id`, `agentId`, `sessionId?`, `kind`, `toolName?`, `inputPreview?`, `reason?`, `heuristic?`, `answerable`, `openedAt`, `expiresAt?`, `resolvedAt?`, `state`, `late`, `permissionCorrelation?`, `noticePromptId?`, `mergedRequestIds`, `mergedBridgeRequestIds?`, `mergedBridgePromptId?` | See "Requests and commands" |
+| PendingRequest | `id`, `agentId`, `sessionId?`, `kind`, `toolName?`, `inputPreview?`, `reason?`, `heuristic?`, `answerable`, `openedAt`, `expiresAt?`, `resolvedAt?`, `state`, `late`, `permissionCorrelation?`, `noticePromptId?`, `hasMergedNotice?`, `mergedRequestIds`, `mergedBridgeRequestIds?`, `mergedBridgePromptId?` | See "Requests and commands" |
 | Command | `id`, `type`, `requestId`, `payload`, `status`, `idempotencyKey`, `updatedAt` | Projection of `command.*` events; none are emitted in this feature |
 | Attention (derived, not stored) | `agentId`, `level`, `kind`, `reason?`, `since`, `requestId?`, `heuristic` | Output of the `attention(state, now)` selector; see "Attention rules" |
 
@@ -56,7 +56,10 @@ the log, not the projection. After every event, as the last step of `reduce`:
   `RETAIN_TERMINAL_TASKS` (50), ordered by `updatedAt` then ID, are dropped.
   Activity that names a dropped task keeps its `taskId`.
 - **Closed requests** (state not `open`) beyond the newest `RETAIN_CLOSED_REQUESTS`
-  (50), ordered by `openedAt` then ID, are dropped.
+  (50), ordered by opening time then ID, are dropped. Use the original
+  `permissionCorrelation.openedAt` for a correlated bridge and `openedAt`
+  otherwise. An earlier notice can extend the displayed wait without making
+  a recent bridge answer fall out of the projection.
 - `retired` counts what was dropped (`agents`, `tasks`, `requests`), so totals stay
   countable: totals are the kept records plus `retired`.
 
@@ -172,9 +175,12 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   `permissionCorrelation` to exclude older spooled completions. Store the
   first known notice prompt in `noticePromptId` to rule out a different
   prompt while open. Keep the bridge's own prompt ID separate. A single
-  notice without a prompt ID can match one unambiguous open hold. When
-  several notices have already folded together, every member needs the same
-  known prompt ID to join a bridge. Otherwise the group remains separate.
+  notice without a prompt ID can match one unambiguous open hold.
+  `hasMergedNotice` records that a bridge has already taken a notice, even
+  when the notice has no prompt ID. Additional notices can join that open
+  record only with the same known prompt ID on all the notices. Apply the
+  same rule when the notices fold before the bridge arrives. A bridge that
+  cannot accept another notice still counts when checking for ambiguity.
 - Only a live engine resolution supplies `resolvedAt`. A notice delivered
   after resolution needs the same recorded prompt ID on both original
   events. Its occurrence must be at or after the bridge opening and strictly
