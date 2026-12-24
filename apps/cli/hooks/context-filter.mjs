@@ -5,7 +5,10 @@ import {
   MAX_AGENT_ID,
   MAX_SESSION_ID,
 } from "../../../packages/adapters/src/claude-code/core/ids.ts";
-import { localLine } from "../../../packages/adapters/src/redact/context.ts";
+import {
+  localLine,
+  withoutContextIgnorables,
+} from "../../../packages/adapters/src/redact/context.ts";
 import { redactText } from "../../../packages/adapters/src/redact/text.ts";
 import {
   CODEX_ASYNC_EVENTS,
@@ -30,14 +33,27 @@ const MAX_ROLE_CODE_POINTS = 200;
 const timer = setTimeout(() => process.kill(process.pid, "SIGKILL"), 1000);
 let size = 0;
 
+function hasCredential(value, separator) {
+  return (
+    redactText(value).spans.length > 0 ||
+    value.split(separator).some((part) => part !== "" && redactText(part).spans.length > 0)
+  );
+}
+
+function hasContextCredential(value, separator) {
+  const visible = withoutContextIgnorables(value);
+  return (
+    hasCredential(value, separator) || (visible !== value && hasCredential(visible, separator))
+  );
+}
+
 function isSafeClaudeRole(role) {
   if (typeof role !== "string" || role.length > 2 * MAX_ROLE_CODE_POINTS) return false;
   return (
     role.trim() !== "" &&
     [...role].length <= MAX_ROLE_CODE_POINTS &&
     !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(role) &&
-    redactText(role).spans.length === 0 &&
-    !role.split(/[\s:/\\]+/u).some((part) => part !== "" && redactText(part).spans.length > 0)
+    !hasContextCredential(role, /[\s:/\\]+/u)
   );
 }
 
@@ -71,7 +87,8 @@ function project(text) {
     return;
   }
   if (!isHookId(value.session_id, MAX_SESSION_ID)) return null;
-  if (Object.hasOwn(value, "agent_id") && !isHookId(value.agent_id, MAX_AGENT_ID)) return null;
+  const helper = Object.hasOwn(value, "agent_id");
+  if (helper && !isHookId(value.agent_id, MAX_AGENT_ID)) return null;
 
   const payload = { hook_event_name: hook, session_id: value.session_id };
   const cwd = value.cwd;
@@ -85,16 +102,11 @@ function project(text) {
       return null;
     }
     if (cwd.length <= 4096) {
-      if (
-        redactText(cwd).spans.length > 0 ||
-        cwd.split("/").some((part) => part !== "" && redactText(part).spans.length > 0)
-      ) {
-        return null;
-      }
+      if (hasContextCredential(cwd, "/")) return null;
       if (absolute) payload.cwd = cwd;
     }
   }
-  if (Object.hasOwn(value, "agent_id")) payload.agent_id = value.agent_id;
+  if (helper) payload.agent_id = value.agent_id;
 
   if (legacy || hook === "SessionStart") {
     if (["startup", "resume", "clear", "compact"].includes(value.source))
@@ -106,7 +118,7 @@ function project(text) {
         : isHookId(role, MAX_ROLE_CODE_POINTS);
     if (safeRole) payload.agent_type = role;
   }
-  if (legacy) return JSON.stringify(payload);
+  if (legacy || helper) return JSON.stringify(payload);
 
   if (hook === "UserPromptSubmit") {
     if (optIn === "--prompt-line") payload.promptLine = localLine(value.prompt);
