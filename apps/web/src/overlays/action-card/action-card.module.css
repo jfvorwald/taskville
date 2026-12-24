@@ -141,6 +141,13 @@
   cursor: not-allowed;
 }
 
+.sessionHeader {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 8px;
+}
+
 .sessionOnly .title {
   flex-shrink: 0;
   overflow: hidden;
@@ -165,6 +172,19 @@
   overflow: visible;
   font-size: max(14px, 0.875rem);
   line-height: 1.35;
+}
+
+@media (max-height: 540px) {
+  .sessionHeader {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .sessionHeader .title {
+    flex-shrink: 1;
+    min-width: 0;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

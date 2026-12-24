@@ -5,7 +5,7 @@ import { stripControls, visibleControls } from "./format.ts";
 type SessionOnlyTool = "AskUserQuestion" | "ExitPlanMode";
 type Mask = Pick<MaskSpan, "start" | "end" | "kind">;
 
-const PHYSICAL_LINE_BREAK = /[\r\n\u0085\u2028\u2029]/u;
+const PHYSICAL_LINE_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/u;
 const EXCERPT_MAX_CODE_POINTS = 96;
 
 export function isSessionOnlyTool(tool: string | undefined): tool is SessionOnlyTool {

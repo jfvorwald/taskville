@@ -537,6 +537,7 @@ function CardBody({
 
   const statusText =
     state !== "open" ? STATUS_TEXT[state] : notice?.kind === "info" ? notice.text : "";
+  const title = <h2 className={styles.title}>{visibleControls(target.agentName)}</h2>;
   const actions = !readOnly && (
     <div className={styles.actions}>
       {variant === "decision" && (
@@ -573,8 +574,14 @@ function CardBody({
       data-variant={variant}
       data-readonly={readOnly ? "true" : undefined}
     >
-      <h2 className={styles.title}>{visibleControls(target.agentName)}</h2>
-      {sessionOnly && actions}
+      {sessionOnly && !readOnly ? (
+        <div className={styles.sessionHeader}>
+          {title}
+          {actions}
+        </div>
+      ) : (
+        title
+      )}
       {sessionOnly && !hideSessionDetails && (readOnly || state === "open") && (
         <SessionOnlyPreview line={recordedSessionLine(toolName, target.inputPreview)} />
       )}
