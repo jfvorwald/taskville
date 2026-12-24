@@ -103,6 +103,192 @@ function terminalAllow(emit: Emit, requestId = HOLD, ms = 6400) {
 }
 
 describe("a delayed Claude permission notice", () => {
+  describe("Codex bridge turn evidence", () => {
+    const subject = { agentId: codexSessionAgentId(SESSION), sessionId: SESSION };
+    const turn = "turn-one";
+    const nextTurn = "turn-two";
+    const unheldId = "bridge:request:unheld";
+    const nextId = "bridge:request:next-turn";
+
+    const answer = (emit: Emit, requestId: string, held: boolean) =>
+      emit(
+        "request.resolved",
+        { requestId, resolution: held ? "answered_here" : "answered_elsewhere", decision: "allow" },
+        { ...subject, sourceId: held ? ENGINE : BRIDGE, occurredAt: at(6400) },
+      );
+
+    it.each([
+      { order: "telemetry first", bridgeFirst: false },
+      { order: "bridge first", bridgeFirst: true },
+    ])("keeps a Codex unheld call open through older spool replay ($order)", ({ bridgeFirst }) => {
+      const emit = eventStream();
+      const input = { command: "printf 'codex question'" };
+      const inputPreview = JSON.stringify(input);
+      const openBridge = () =>
+        bridge(emit, {
+          id: unheldId,
+          sourceId: UNHELD,
+          subject,
+          prompt: turn,
+          ms: 2000,
+          inputPreview,
+        });
+      const earlyBridge = bridgeFirst ? openBridge() : undefined;
+      const [mapped] = mapCodexHook(
+        {
+          hook_event_name: "PermissionRequest",
+          session_id: SESSION,
+          turn_id: turn,
+          tool_name: "Bash",
+          tool_input: input,
+        },
+        { projectId: PROJECT, sourceEventId: "codex-shell", receivedAt: at(0), late: false },
+      ).events;
+      if (mapped?.type !== "request.opened") throw new Error("Expected a mapped Codex permission");
+      const telemetry = storedEnvelopeSchemas["request.opened"].parse({
+        ...emit(
+          "request.opened",
+          { requestId: mapped.payload.requestId, kind: "permission" },
+          subject,
+        ),
+        ...mapped,
+      });
+      const unheld = earlyBridge ?? openBridge();
+      const before = run(bridgeFirst ? [unheld, telemetry] : [telemetry, unheld]);
+      expect(openIds(before)).toEqual([unheldId]);
+      expect(before.requests[unheldId]).toMatchObject({
+        answerable: false,
+        openedAt: telemetry.occurredAt,
+        inputPreview,
+        mergedRequestIds: [telemetry.payload.requestId],
+      });
+      const older = emit(
+        "tool_call.finished",
+        { toolCallId: "older-shell", phase: "returned" },
+        { ...subject, sourceId: mapped.sourceId, occurredAt: at(1000), late: true },
+      );
+      const fresh = emit(
+        "tool_call.finished",
+        { toolCallId: "current-shell", phase: "returned" },
+        { ...subject, sourceId: mapped.sourceId, occurredAt: at(3000) },
+      );
+      const afterOlder = reduce(before, older);
+      expect.soft(afterOlder.requests[unheldId]).toEqual(before.requests[unheldId]);
+      const afterFresh = reduce(afterOlder, fresh);
+      expect(openIds(afterFresh)).toEqual([]);
+      expect(afterFresh.requests[unheldId]).toMatchObject({
+        state: "answered_elsewhere",
+        openedAt: telemetry.occurredAt,
+        inputPreview,
+      });
+    });
+
+    it.each([
+      { order: "unheld then held", earlierTurnFirst: true, laterTurnHeld: true },
+      { order: "held then unheld", earlierTurnFirst: false, laterTurnHeld: true },
+      { order: "two unheld, earlier turn first", earlierTurnFirst: true, laterTurnHeld: false },
+      { order: "two unheld, later turn first", earlierTurnFirst: false, laterTurnHeld: false },
+    ])(
+      "keeps Codex bridge calls in different known turns separate ($order)",
+      ({ earlierTurnFirst, laterTurnHeld }) => {
+        const emit = eventStream();
+        const earlierTurn = {
+          id: unheldId,
+          sourceId: UNHELD,
+          prompt: turn,
+          inputPreview: UNHELD_PREVIEW,
+        };
+        const laterTurn = { sourceId: laterTurnHeld ? BRIDGE : UNHELD, prompt: nextTurn, ms: 1000 };
+        const before = run(
+          (earlierTurnFirst ? [earlierTurn, laterTurn] : [laterTurn, earlierTurn]).map((fields) =>
+            bridge(emit, { ...fields, subject }),
+          ),
+        );
+        const after = reduce(before, answer(emit, HOLD, laterTurnHeld));
+        expect({ before: openIds(before), after: openIds(after) }).toEqual({
+          before: [HOLD, unheldId],
+          after: [unheldId],
+        });
+        expect(after.requests[unheldId]).toMatchObject({
+          state: "open",
+          answerable: false,
+          inputPreview: UNHELD_PREVIEW,
+          mergedRequestIds: [],
+        });
+        expect(after.requests[HOLD]).toMatchObject({
+          state: laterTurnHeld ? "answered_here" : "answered_elsewhere",
+          answerable: laterTurnHeld,
+          inputPreview: PREVIEW,
+          mergedRequestIds: [],
+        });
+      },
+    );
+
+    it.each([
+      { name: "same known turn", heldFirst: false, heldTurn: turn, unheldTurn: turn },
+      { name: "unknown unheld turn", heldFirst: true, heldTurn: turn, unheldTurn: "" },
+      { name: "unknown hold arrives last", heldFirst: false, heldTurn: "", unheldTurn: turn },
+      { name: "unknown hold arrives first", heldFirst: true, heldTurn: "", unheldTurn: turn },
+    ])(
+      "preserves Codex same or unknown turn folding ($name)",
+      ({ heldFirst, heldTurn, unheldTurn }) => {
+        const emit = eventStream();
+        const unheld = {
+          id: unheldId,
+          sourceId: UNHELD,
+          prompt: unheldTurn,
+          inputPreview: UNHELD_PREVIEW,
+        };
+        const held = { prompt: heldTurn };
+        const folded = run(
+          (heldFirst ? [held, unheld] : [unheld, held]).map((fields, index) =>
+            bridge(emit, { ...fields, subject, ms: index * 1000 }),
+          ),
+        );
+        expect(openIds(folded)).toEqual([HOLD]);
+        expect(folded.requests[HOLD]).toMatchObject({
+          answerable: true,
+          inputPreview: PREVIEW,
+          mergedRequestIds: [unheldId],
+        });
+
+        // Only the folded unheld alias records a turn when the hold's turn is absent.
+        const beforeAnswer = heldTurn
+          ? folded
+          : reduce(
+              folded,
+              bridge(emit, { id: nextId, sourceId: UNHELD, subject, prompt: nextTurn, ms: 2000 }),
+            );
+        const afterAlias = reduce(beforeAnswer, answer(emit, unheldId, false));
+        expect(afterAlias.requests).toEqual(beforeAnswer.requests);
+        const after = reduce(afterAlias, answer(emit, HOLD, true));
+        expect({ before: openIds(beforeAnswer), after: openIds(after) }).toEqual(
+          heldTurn ? { before: [HOLD], after: [] } : { before: [nextId, HOLD], after: [nextId] },
+        );
+        expect(after.requests[HOLD]).toMatchObject({
+          state: "answered_here",
+          mergedRequestIds: [unheldId],
+        });
+      },
+    );
+
+    it("keeps a Claude-shaped nameless notice separate from a Codex hold", () => {
+      const emit = eventStream();
+      const held = bridge(emit, { subject, prompt: turn });
+      const notification = storedEnvelopeSchemas["request.opened"].parse({
+        ...notice(emit, { prompt: turn, ms: 1000 }),
+        ...subject,
+      });
+      const noticeId = notification.payload.requestId;
+      const before = run([held, notification]);
+      const after = reduce(before, answer(emit, HOLD, true));
+      expect(openIds(before)).toEqual([HOLD, noticeId]);
+      expect(openIds(after)).toEqual([noticeId]);
+      expect(after.requests[noticeId]).toMatchObject({ answerable: false });
+      expect(after.requests[HOLD]?.mergedRequestIds).toEqual([]);
+    });
+  });
+
   it.each([
     { order: "telemetry first, blank preview", bridgeFirst: false },
     { order: "bridge first, blank preview", bridgeFirst: true },
