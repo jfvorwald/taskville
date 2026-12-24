@@ -43,9 +43,19 @@ export PATH="$M1109_REAL_PATH"
 exec rm "$@"
 `;
 
-function runHook(script: string, input: string, cwd: string, env: Record<string, string>) {
+function runHook(
+  script: string,
+  input: string,
+  cwd: string,
+  env: Record<string, string>,
+  args: string[],
+) {
   return new Promise<{ code: number | null; stdout: Buffer; stderr: Buffer }>((resolve, reject) => {
-    const child = spawn("/bin/sh", [script], { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn("/bin/sh", [script, ...args], {
+      cwd,
+      env,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
@@ -65,7 +75,7 @@ function fileBytes(dir: string): Buffer[] {
     .map((entry) => readFileSync(join(entry.parentPath, entry.name)));
 }
 
-async function observe(script: string, input: string, delivery: Delivery) {
+async function observe(script: string, input: string, delivery: Delivery, ...args: string[]) {
   const home = makeHome();
   const server = await startServer(delivery === "response lost" ? { kind: "hang" } : undefined);
   try {
@@ -77,13 +87,19 @@ async function observe(script: string, input: string, delivery: Delivery) {
     writeFileSync(removed, "");
     writeFileSync(join(bin, "rm"), observeRm, { mode: 0o755 });
     const env = (delivery === "engine offline" ? shimEnv : liveShimEnv)(home, server.url);
-    const run = await runHook(script, input, home.root, {
-      ...env,
-      TMPDIR: tmp,
-      PATH: `${bin}:${env.PATH}`,
-      M1109_REAL_PATH: env.PATH,
-      M1109_REMOVED_BYTES: removed,
-    });
+    const run = await runHook(
+      script,
+      input,
+      home.root,
+      {
+        ...env,
+        TMPDIR: tmp,
+        PATH: `${bin}:${env.PATH}`,
+        M1109_REAL_PATH: env.PATH,
+        M1109_REMOVED_BYTES: removed,
+      },
+      args,
+    );
     const received = [
       ...server.received,
       ...server.foreign.filter((request) => request.method === "POST"),
@@ -123,7 +139,7 @@ function expectPrivate(
 describe.each([
   { source: "claude-code", script: SHIM },
   { source: "codex", script: CODEX_SHIM },
-])("$source legacy shim local context", ({ source, script }) => {
+])("$source shim local context", ({ source, script }) => {
   it.each(deliveries)("protects unopted prompt and title bytes when %s", async (delivery) => {
     const prompt = JSON.stringify({
       ...routing,
@@ -168,31 +184,6 @@ describe.each([
   });
 
   it.each(["accepted", "engine offline"] as const)(
-    "does not attribute a legacy helper with an invalid ID to its parent when %s",
-    async (delivery) => {
-      for (const hook_event_name of ["UserPromptSubmit", "SessionStart"]) {
-        const valid = JSON.stringify({ ...routing, hook_event_name, agent_id: "valid-helper-id" });
-        const control = await observe(script, valid, delivery);
-        const records =
-          delivery === "accepted"
-            ? control.received.map(({ body }) => body)
-            : control.spool.map((bytes) => bytes.toString("utf8"));
-        expect(records).toHaveLength(1);
-        expect(JSON.parse(records[0] ?? "").payload).toMatchObject({
-          ...routing,
-          hook_event_name,
-          agent_id: "valid-helper-id",
-        });
-        const input = JSON.stringify({ ...routing, hook_event_name, agent_id: "bad:id" });
-        const observed = await observe(script, input, delivery);
-        expect(observed.run.code).toBe(0);
-        expect.soft(observed.received).toHaveLength(0);
-        expect.soft(observed.spool).toHaveLength(0);
-      }
-    },
-  );
-
-  it.each(["accepted", "engine offline"] as const)(
     "keeps malformed and oversized prompt bytes private when %s",
     async (delivery) => {
       const fields = { ...routing, hook_event_name: "UserPromptSubmit" };
@@ -215,7 +206,12 @@ describe.each([
 
   it.each(deliveries)("still delivers ordinary tool telemetry when %s", async (delivery) => {
     const tool = hookPayload(577);
-    const { run, received, spool } = await observe(script, JSON.stringify(tool), delivery);
+    const { run, received, spool } = await observe(
+      script,
+      JSON.stringify(tool),
+      delivery,
+      "--tool",
+    );
     expect(run.code).toBe(0);
     expect(run.stdout.length).toBe(0);
     expect(received).toHaveLength(delivery === "engine offline" ? 0 : 1);

@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -82,6 +83,25 @@ function spool(box: Sandbox): string[] {
   return readdirSync(dir)
     .filter((name) => name.endsWith(".jsonl"))
     .flatMap((name) => read(join(dir, name)).trimEnd().split("\n"));
+}
+
+function filesUnder(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((file) => file.isFile())
+    .map((file) => read(join(file.parentPath, file.name)));
+}
+
+function copyTestRuntime(box: Sandbox): string {
+  const runtime = join(box.root, "selected-node");
+  copyFileSync(process.execPath, runtime, constants.COPYFILE_FICLONE);
+  if (process.platform === "darwin") {
+    // Homebrew Node can load libnode from an rpath relative to the executable.
+    const library = `libnode.${process.versions.modules}.dylib`;
+    const bundled = join(dirname(dirname(process.execPath)), "lib", library);
+    if (existsSync(bundled)) symlinkSync(bundled, join(dirname(runtime), library));
+  }
+  return runtime;
 }
 
 function expectRouting(body: string[], hook: string) {
@@ -188,10 +208,14 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
     const bodies = received.map((request) => request.body);
     const records = spool(box).slice(beforeSpool);
     const removedFiles = read(captured);
-    const tempFiles = readdirSync(tmp, { recursive: true, withFileTypes: true })
-      .filter((file) => file.isFile())
-      .map((file) => read(join(file.parentPath, file.name)));
-    const visible = [run.stdout, run.stderr, removedFiles, ...tempFiles, ...bodies, ...records];
+    const visible = [
+      run.stdout,
+      run.stderr,
+      removedFiles,
+      ...filesUnder(tmp),
+      ...bodies,
+      ...filesUnder(join(box.tv, "spool")),
+    ];
     return { ...run, elapsed, bodies, records, removedFiles, visible };
   }
 
@@ -418,8 +442,7 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
   }
 
   it("skips context when the real installer-selected runtime disappears", async () => {
-    const runtime = join(box.root, "selected-node");
-    copyFileSync(process.execPath, runtime, constants.COPYFILE_FICLONE);
+    const runtime = copyTestRuntime(box);
     const command = commandWithRuntime(runtime);
     const before = await emit("UserPromptSubmit", prompt("Disposable runtime works"), { command });
     expect(expectRouting(before.bodies, "UserPromptSubmit").promptLine).toBe(
@@ -439,8 +462,7 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
   });
 
   it("prefers the installer-selected runtime for a legacy command even with system Node", async () => {
-    const runtime = join(box.root, "selected-node");
-    copyFileSync(process.execPath, runtime, constants.COPYFILE_FICLONE);
+    const runtime = copyTestRuntime(box);
     const command = commandWithRuntime(runtime);
     const shim = join(hookDir, `taskville-${source}-shim.sh`);
     const legacy = `TASKVILLE_HOME='${box.tv}' TASKVILLE_URL='${server.url}' '${shim}'`;
@@ -476,6 +498,32 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
       true,
     );
   });
+
+  it.each(["accepted", "engine offline"] as const)(
+    "does not attribute a legacy helper with an invalid ID to its parent when %s",
+    async (delivery) => {
+      const installed = await install("--yes");
+      expect(installed.code, installed.stderr).toBe(0);
+      const shim = join(hookDir, `taskville-${source}-shim.sh`);
+      const command = `TASKVILLE_HOME='${box.tv}' TASKVILLE_URL='${server.url}' '${shim}'`;
+      const offline = delivery === "engine offline";
+      if (offline) rmSync(join(box.tv, "engine.json"));
+
+      for (const event of ["UserPromptSubmit", "SessionStart"]) {
+        expect(installedCommand(event)).toBe(command + expectedTelemetryMode(event, shim));
+        const input = { ...routing, hook_event_name: event, agent_id: "valid-helper-id" };
+        const valid = await emit(event, input, { command });
+        expect(valid.bodies).toHaveLength(offline ? 0 : 1);
+        expect(valid.records).toHaveLength(offline ? 1 : 0);
+        const [record] = offline ? valid.records : valid.bodies;
+        expect(JSON.parse(record ?? "").payload).toMatchObject(input);
+
+        const invalid = await emit(event, { ...input, agent_id: "bad:id" }, { command });
+        expect.soft(invalid.bodies).toHaveLength(0);
+        expect.soft(invalid.records).toHaveLength(0);
+      }
+    },
+  );
 
   it("keeps ordinary tools working when the installed context filter is removed", async () => {
     const installed = await install("--prompt-line", "--yes");
