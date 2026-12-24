@@ -302,6 +302,9 @@ function mergeTarget(
       (candidate.answerable && incoming.answerable) ||
       (candidate.hasMergedNotice && isBridgeRequest(incoming)) ||
       promptsConflict(promptIdForMerge(candidate), promptIdForMerge(incoming)) ||
+      (incoming.toolName !== undefined &&
+        ((candidate.heuristic === true && isBridgeRequest(incoming)) ||
+          (incoming.heuristic === true && isBridgeRequest(candidate)))) ||
       // Two worker prompts (#120) are two teammates' prompts, never one.
       (candidate.heuristic === true && incoming.heuristic === true)
     ) {
