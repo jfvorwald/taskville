@@ -29,7 +29,8 @@ ProjectState
 | ToolCall | `id`, `agentId`, `sessionId?`, `toolName`, `phase`, `filePaths[]`, `summary?`, `evidenceIds[]`, `startedAt`, `finishedAt?`, `durationMs?` | Opened by `tool_call.started`, closed by `tool_call.finished`, or closed `unfinished` by a later boundary (see "Unfinished tool calls") |
 | Task | `id`, `title`, `status`, `assignedAgentIds[]`, `relatedTaskIds[]`, `updatedAt`, `transitionWarning?` | `assignedAgentIds` ordered by assignment time |
 | AgentActivity | `agentId`, `sessionId?`, `taskId?`, `activity`, `heuristic`, `since`, `latestEvidence?`, `openSessionCount` | Primary activity = most recently started open session's activity |
-| PendingRequest | `id`, `agentId`, `sessionId?`, `kind`, `toolName?`, `inputPreview?`, `reason?`, `heuristic?`, `answerable`, `unheldBridge?`, `openedAt`, `expiresAt?`, `resolvedAt?`, `state`, `late`, `permissionCorrelation?`, `noticePromptId?`, `hasMergedNotice?`, `mergedRequestIds`, `mergedBridgeRequestIds?`, `mergedBridgePromptId?`, `hasBridgeAliasWithoutPrompt?` | See "Requests and commands" |
+| PendingRequest | `id`, `agentId`, `sessionId?`, `kind`, `toolName?`, `inputPreview?`, `reason?`, `heuristic?`, `answerable`, `unheldBridge?`, `openedAt`, `expiresAt?`, `resolvedAt?`, `unheldEndedAt?`, `state`, `late`, `permissionCorrelation?`, `noticePromptId?`, `hasMergedNotice?`, `mergedRequestIds`, `mergedBridgeRequestIds?`, `mergedBridgePromptId?` | See "Requests and commands" |
+| BridgeAlias | `projectId`, `agentId`, `sessionId`, `openedAt`, `promptId?`, `closedAt?`, `retired?` | Stored by request ID in `bridgeAliases` for a folded bridge call |
 | Command | `id`, `type`, `requestId`, `payload`, `status`, `idempotencyKey`, `updatedAt` | Projection of `command.*` events; none are emitted in this feature |
 | Attention (derived, not stored) | `agentId`, `level`, `kind`, `reason?`, `since`, `requestId?`, `heuristic` | Output of the `attention(state, now)` selector; see "Attention rules" |
 
@@ -59,7 +60,10 @@ the log, not the projection. After every event, as the last step of `reduce`:
   (50), ordered by opening time then ID, are dropped. Use the original
   `permissionCorrelation.openedAt` for a correlated bridge and `openedAt`
   otherwise. An earlier notice can extend the displayed wait without making
-  a recent bridge answer fall out of the projection.
+  a recent bridge answer fall out of the projection. If a folded call is
+  still waiting when the displayed request is dropped, keep just its
+  matching evidence with `retired: true` until that wait ends. Discard
+  closed aliases with their displayed request.
 - `retired` counts what was dropped (`agents`, `tasks`, `requests`), so totals stay
   countable: totals are the kept records plus `retired`.
 
@@ -166,12 +170,17 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   The held ID and input take precedence. For a live named permission from
   the unheld bridge, `unheldBridge` preserves the engine ID and masked preview
   over ordinary same-tool telemetry. Keep the first opening time. This flag
-  never makes a request answerable. Keep aliases in `mergedRequestIds`. A second bridge call folded into a record
-  is also listed in `mergedBridgeRequestIds`. Its terminal outcome cannot
-  close the other call. A folded bridge record cannot absorb a nameless
-  notice. It can still make a match ambiguous unless all of its calls have
-  a known prompt ID different from the notice's. Keep
-  `hasBridgeAliasWithoutPrompt` when any folded call has no prompt ID.
+  never makes a request answerable. Keep aliases in `mergedRequestIds`.
+  A second bridge call folded into a record is also listed in
+  `mergedBridgeRequestIds`. Its terminal outcome cannot close the other
+  call. A folded bridge record cannot absorb a nameless notice. Each
+  compatible call active when the notice occurred can rule out a match to
+  another bridge, even if the decision is already visible when the notice
+  arrives. Compare the original project, agent, session, prompt and wait of
+  each call separately. A known conflicting prompt rules out that call.
+  A spooled completion earlier than a still-waiting unheld call cannot
+  close the group. On restart, expire each outstanding bridge alias once,
+  even when its displayed request was answered or retired.
 - A live Claude Code `permission_prompt` notice has no tool name. Recognize
   the core mapper's source and pair of event and request IDs. These fields
   describe the observation. A producer with the ingest grant can supply the
@@ -204,7 +213,9 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   after resolution needs the same recorded prompt ID on both original
   events. Its occurrence must be at or after the bridge opening and strictly
   before the resolution. Keep an inconclusive notice independently visible
-  without answer controls.
+  without answer controls. An inferred completion or expiry can supply
+  `unheldEndedAt` for an unheld Claude call. It limits the period of
+  ambiguity and cannot establish a match after closure.
 - A request closes as `answered_elsewhere` when the next event from the same
   session arrives (`tool_call.finished`, `session.turn_ended`,
   `session.turn_failed`, `session.prompt_submitted`, `session.ended`) and the
