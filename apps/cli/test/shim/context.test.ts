@@ -296,6 +296,10 @@ describe.each<{ source: Source; script: string }>([
         "assignment joined across an apostrophe",
         String.raw`MYSQL_PWD='orchid'\''indigo92' mysql app`,
       ],
+      [
+        "an eval-wrapped generic --password option",
+        String.raw`eval "example --password \"orchid indigo\" host.test"`,
+      ],
       ["SSH with bundled options", String.raw`ssh -vp 2222 host "mysql -p\"orchid indigo\" app"`],
       ["SSH with a quoted executable", String.raw`"ssh" host "mysql -p\"orchid indigo\" app"`],
     ])("protects password fragments in %s in prompts and titles", async (_name, command) => {

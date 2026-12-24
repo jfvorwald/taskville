@@ -429,6 +429,52 @@ describe("shell password options", () => {
   });
 
   it.each([
+    [
+      "eval with a generic CLI and --password=",
+      String.raw`eval "example --password=\"orchid indigo\" host.test"`,
+    ],
+    [
+      "eval with a generic CLI and --password",
+      String.raw`eval "example --password \"orchid indigo\" host.test"`,
+    ],
+    [
+      "eval with Docker and --password=",
+      String.raw`eval "docker login --password=\"orchid indigo\" host.test"`,
+    ],
+    [
+      "eval with Docker and --password",
+      String.raw`eval "docker login --password \"orchid indigo\" host.test"`,
+    ],
+    [
+      "eval with MySQL and --password=",
+      String.raw`eval "mysql --password=\"orchid indigo\" host.test"`,
+    ],
+    [
+      "eval with MySQL and --password",
+      String.raw`eval "mysql --password \"orchid indigo\" host.test"`,
+    ],
+    ["sh -c with --password=", String.raw`sh -c "example --password=\"orchid indigo\" host.test"`],
+    [
+      "SSH with --password",
+      String.raw`ssh jump.test "example --password \"orchid indigo\" host.test"`,
+    ],
+  ])("keeps the host after a wrapped password in %s", (_name, command) => {
+    const redacted = redactText(command).text;
+    const excerpt = localLine(command);
+    for (const [surface, output] of [
+      ["shared scanner", redacted],
+      ["local excerpt", excerpt ?? ""],
+    ] as const) {
+      expect.soft(output, surface).not.toContain("orchid");
+      expect.soft(output, surface).not.toContain("indigo");
+      expect.soft(output, surface).toContain(mask);
+      expect.soft(output, surface).toContain(" host.test");
+    }
+    expect.soft(redactText(redacted).text, "second shared scan").toBe(redacted);
+    expect(localLine(excerpt), "second local excerpt").toBe(excerpt);
+  });
+
+  it.each([
     ["SSH port", 'ssh "-p"2222 host'],
     ["database argument after a bare MySQL -p", `sh -c "mysql -p"' fixture'`],
     ["registry argument", 'docker login "registry."test'],
