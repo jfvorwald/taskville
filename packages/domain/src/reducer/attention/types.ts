@@ -34,11 +34,11 @@ export interface PendingRequest {
   noticePromptId?: string;
   /** A mapped notice was attached to a bridge, even if the notice had no prompt ID. */
   hasMergedNotice?: true;
-  /** Evidence for correlating a mapped Claude notice with a named bridge request. */
+  /** Original source evidence for a named bridge request or mapped Claude notice. */
   permissionCorrelation?: {
     source: "notice" | "bridge";
     projectId: string;
-    /** Prompt ID reported by the bridge itself. Required to match a resolved bridge. */
+    /** Prompt or turn ID reported by the bridge itself. Required for a resolved notice match. */
     promptId?: string;
     /** The source event's time, before combining it with another request's wait. */
     openedAt: string;
@@ -56,6 +56,8 @@ export interface PendingRequest {
   mergedBridgeRequestIds?: string[];
   /** A bridge alias's known prompt, used only to veto conflicting open merges. */
   mergedBridgePromptId?: string;
+  /** At least one folded bridge alias lacked a recorded prompt ID. */
+  hasBridgeAliasWithoutPrompt?: true;
 }
 
 /** A command relayed to a source, projected from `command.*` events. */

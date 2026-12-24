@@ -135,7 +135,12 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
     permissionTarget !== undefined || canonical.hasMergedNotice || alias.hasMergedNotice;
   const mergedBridgePromptId =
     canonical.mergedBridgePromptId ?? aliasCorrelation?.promptId ?? alias.mergedBridgePromptId;
-  const bridgeAliasIds = isBridgeRequest(alias)
+  const bridgeAlias = isBridgeRequest(alias);
+  const hasBridgeAliasWithoutPrompt =
+    canonical.hasBridgeAliasWithoutPrompt ||
+    alias.hasBridgeAliasWithoutPrompt ||
+    (bridgeAlias && aliasCorrelation?.promptId === undefined);
+  const bridgeAliasIds = bridgeAlias
     ? [...(target.mergedBridgeRequestIds ?? []), alias.id]
     : target.mergedBridgeRequestIds;
   const merged: PendingRequest = {
@@ -144,6 +149,7 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
     ...(noticePromptId === undefined ? {} : { noticePromptId }),
     ...(hasMergedNotice ? { hasMergedNotice: true } : {}),
     ...(mergedBridgePromptId === undefined ? {} : { mergedBridgePromptId }),
+    ...(hasBridgeAliasWithoutPrompt ? { hasBridgeAliasWithoutPrompt: true } : {}),
     openedAt,
     mergedRequestIds: [...target.mergedRequestIds, alias.id],
     ...(bridgeAliasIds === undefined ? {} : { mergedBridgeRequestIds: bridgeAliasIds }),
@@ -162,18 +168,20 @@ function permissionCorrelation(
     event.provenance !== "live" ||
     payload.kind !== "permission" ||
     payload.heuristic === true ||
-    sessionId === undefined ||
-    (agentId !== `claude-code:${sessionId}` && !agentId?.startsWith(`claude-code:${sessionId}:`))
+    sessionId === undefined
   )
     return undefined;
 
+  const claudeAgent =
+    agentId === `claude-code:${sessionId}` || agentId?.startsWith(`claude-code:${sessionId}:`);
   const evidence = {
     projectId: event.projectId,
     openedAt: event.occurredAt,
   };
   if (
     (sourceId === BRIDGE_SOURCE_ID || sourceId === UNHELD_BRIDGE_SOURCE_ID) &&
-    payload.toolName !== undefined
+    payload.toolName !== undefined &&
+    (claudeAgent || agentId === `codex:${sessionId}` || agentId?.startsWith(`codex:${sessionId}:`))
   ) {
     return {
       ...evidence,
@@ -187,6 +195,7 @@ function permissionCorrelation(
   const { requestId } = payload;
   const prefix = "claude-code:request:";
   if (
+    claudeAgent &&
     sourceId === "claude-code" &&
     payload.toolName === undefined &&
     payload.inputPreview === undefined &&
@@ -229,20 +238,14 @@ function compatibleBridge(notice: PendingRequest, bridge: PendingRequest): boole
   )
     return false;
 
-  const promptId = bridge.state === "open" ? promptIdForMerge(bridge) : hold.promptId;
-  if (
-    bridge.mergedBridgeRequestIds === undefined &&
-    promptsConflict(promptId, notice.noticePromptId)
-  ) {
+  const folded = bridge.mergedBridgeRequestIds !== undefined;
+  const promptId = !folded && bridge.state === "open" ? promptIdForMerge(bridge) : hold.promptId;
+  if (!bridge.hasBridgeAliasWithoutPrompt && promptsConflict(promptId, notice.noticePromptId)) {
     return false;
   }
   if (bridge.state === "open") return true;
-  // A folded bridge record can veto a match in its interval. Its canonical prompt cannot
-  // distinguish between its own tool call and the folded bridge aliases.
-  const openedAt =
-    bridge.mergedBridgeRequestIds === undefined
-      ? hold.openedAt
-      : earlierTimestamp(bridge.openedAt, hold.openedAt);
+  // A folded bridge can make the notice ambiguous over its combined wait interval.
+  const openedAt = folded ? earlierTimestamp(bridge.openedAt, hold.openedAt) : hold.openedAt;
   return (
     bridge.resolvedAt !== undefined &&
     compareTimestamps(observation.openedAt, openedAt) >= 0 &&
@@ -301,7 +304,10 @@ function mergeTarget(
       candidate.toolName !== incoming.toolName ||
       (candidate.answerable && incoming.answerable) ||
       (candidate.hasMergedNotice && isBridgeRequest(incoming)) ||
-      promptsConflict(promptIdForMerge(candidate), promptIdForMerge(incoming)) ||
+      ((incoming.toolName !== undefined ||
+        isBridgeRequest(candidate) ||
+        isBridgeRequest(incoming)) &&
+        promptsConflict(promptIdForMerge(candidate), promptIdForMerge(incoming))) ||
       (incoming.toolName !== undefined &&
         ((candidate.heuristic === true && isBridgeRequest(incoming)) ||
           (incoming.heuristic === true && isBridgeRequest(candidate)))) ||
