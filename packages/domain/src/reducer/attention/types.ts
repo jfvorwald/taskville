@@ -36,6 +36,8 @@ export interface PendingRequest {
   heldExpiredAt?: string;
   /** First known mapped notice prompt, used to reject conflicts while open. */
   noticePromptId?: string;
+  /** Known named Claude telemetry prompt, or null when grouped observations disagree. */
+  namedTelemetryPromptId?: string | null;
   /** A mapped notice was attached to a bridge, even if the notice had no prompt ID. */
   hasMergedNotice?: true;
   /** Original source evidence for a named bridge request or mapped Claude notice. */

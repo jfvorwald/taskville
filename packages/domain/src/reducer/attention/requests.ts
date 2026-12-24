@@ -90,6 +90,17 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
     ...(correlation?.source === "notice" && event.correlationId !== undefined
       ? { noticePromptId: event.correlationId }
       : {}),
+    ...(correlation === undefined &&
+    !late &&
+    event.provenance === "live" &&
+    payload.kind === "permission" &&
+    payload.toolName !== undefined &&
+    payload.heuristic !== true &&
+    sessionId !== undefined &&
+    isClaudeSessionAgent(agentId, sessionId) &&
+    event.correlationId !== undefined
+      ? { namedTelemetryPromptId: event.correlationId }
+      : {}),
     ...(payload.expiresAt === undefined ? {} : { expiresAt: payload.expiresAt }),
     state: late ? "expired" : "open",
     late,
@@ -106,7 +117,7 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
   // A bridge arriving after both observations can absorb the notice and the named record.
   const namedObservation =
     permissionTarget !== undefined && correlation?.source === "bridge"
-      ? mergeTarget(state.requests, request, true)
+      ? mergeTarget(state.requests, request, permissionTarget)
       : undefined;
 
   // Keep a held request canonical. An unheld bridge can replace ordinary telemetry, while the
@@ -157,6 +168,10 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
     };
   }
   const noticePromptId = canonical.noticePromptId ?? alias.noticePromptId;
+  const namedTelemetryPromptId = combineNamedTelemetryPrompts(
+    canonical.namedTelemetryPromptId,
+    (namedObservation ?? alias).namedTelemetryPromptId,
+  );
   const hasMergedNotice =
     permissionTarget !== undefined || canonical.hasMergedNotice || alias.hasMergedNotice;
   const mergedBridgePromptId =
@@ -168,6 +183,7 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
     ...base,
     ...(mergedCorrelation === undefined ? {} : { permissionCorrelation: mergedCorrelation }),
     ...(noticePromptId === undefined ? {} : { noticePromptId }),
+    ...(namedTelemetryPromptId === undefined ? {} : { namedTelemetryPromptId }),
     ...(hasMergedNotice ? { hasMergedNotice: true } : {}),
     ...(mergedBridgePromptId === undefined ? {} : { mergedBridgePromptId }),
     openedAt,
@@ -214,8 +230,7 @@ function permissionCorrelation(
   )
     return undefined;
 
-  const claudeAgent =
-    agentId === `claude-code:${sessionId}` || agentId?.startsWith(`claude-code:${sessionId}:`);
+  const claudeAgent = agentId !== undefined && isClaudeSessionAgent(agentId, sessionId);
   const evidence = {
     projectId: event.projectId,
     openedAt: event.occurredAt,
@@ -250,6 +265,10 @@ function permissionCorrelation(
   return undefined;
 }
 
+function isClaudeSessionAgent(agentId: string, sessionId: string): boolean {
+  return agentId === `claude-code:${sessionId}` || agentId.startsWith(`claude-code:${sessionId}:`);
+}
+
 function isBridgeRequest(request: PendingRequest): boolean {
   return request.answerable || request.unheldBridge === true;
 }
@@ -264,6 +283,29 @@ function promptIdForMerge(request: PendingRequest): string | undefined {
 
 function promptsConflict(a: string | undefined, b: string | undefined): boolean {
   return a !== undefined && b !== undefined && a !== b;
+}
+
+function combineNamedTelemetryPrompts(
+  a: PendingRequest["namedTelemetryPromptId"],
+  b: PendingRequest["namedTelemetryPromptId"],
+): PendingRequest["namedTelemetryPromptId"] {
+  if (a === undefined) return b;
+  return b === undefined || a === b ? a : null;
+}
+
+/** Named telemetry can veto a bridge merge. It does not establish a post-answer match. */
+function namedTelemetryConflicts(
+  a: PendingRequest,
+  b: PendingRequest,
+  noticePromptId?: string,
+): boolean {
+  const prompt = combineNamedTelemetryPrompts(a.namedTelemetryPromptId, b.namedTelemetryPromptId);
+  return (
+    prompt === null ||
+    promptsConflict(prompt, promptIdForMerge(a)) ||
+    promptsConflict(prompt, promptIdForMerge(b)) ||
+    promptsConflict(prompt, noticePromptId)
+  );
 }
 
 /** The project, agent and prompt evidence for a bridge that could explain a notice. */
@@ -283,8 +325,12 @@ function compatibleBridge(notice: PendingRequest, bridge: PendingRequest): boole
   const folded = bridge.mergedBridgeRequestIds !== undefined;
   const promptId = !folded && bridge.state === "open" ? promptIdForMerge(bridge) : hold.promptId;
   if (promptsConflict(promptId, notice.noticePromptId)) return false;
-  if (!folded && bridge.state === "open") return true;
-  const closedAt = bridge.resolvedAt ?? bridge.unheldEndedAt ?? bridge.heldExpiredAt;
+  if (!folded && bridge.state === "open") return !namedTelemetryConflicts(bridge, notice);
+  const { resolvedAt, unheldEndedAt, heldExpiredAt } = bridge;
+  const closedAt =
+    resolvedAt !== undefined && unheldEndedAt !== undefined
+      ? earlierTimestamp(resolvedAt, unheldEndedAt)
+      : (resolvedAt ?? unheldEndedAt ?? heldExpiredAt);
   return (
     (bridge.state === "open" || closedAt !== undefined) &&
     noticeOverlapsWait(observation, hold.openedAt, closedAt)
@@ -369,7 +415,7 @@ function noticeMergeTarget(
 function mergeTarget(
   requests: Record<string, PendingRequest>,
   incoming: PendingRequest,
-  uniqueOrdinary = false,
+  notice?: PendingRequest,
 ): PendingRequest | undefined {
   if (incoming.kind !== "permission" || incoming.sessionId === undefined) return undefined;
   let best: PendingRequest | undefined;
@@ -380,13 +426,15 @@ function mergeTarget(
       candidate.sessionId !== incoming.sessionId ||
       candidate.agentId !== incoming.agentId ||
       candidate.toolName !== incoming.toolName ||
-      (uniqueOrdinary && (isBridgeRequest(candidate) || candidate.heuristic === true)) ||
+      (notice !== undefined && (isBridgeRequest(candidate) || candidate.heuristic === true)) ||
       (candidate.answerable && incoming.answerable) ||
       (candidate.hasMergedNotice && isBridgeRequest(incoming)) ||
       ((incoming.toolName !== undefined ||
         isBridgeRequest(candidate) ||
         isBridgeRequest(incoming)) &&
         promptsConflict(promptIdForMerge(candidate), promptIdForMerge(incoming))) ||
+      ((isBridgeRequest(candidate) || isBridgeRequest(incoming)) &&
+        namedTelemetryConflicts(candidate, incoming, notice?.noticePromptId)) ||
       (incoming.toolName !== undefined &&
         ((candidate.heuristic === true && isBridgeRequest(incoming)) ||
           (incoming.heuristic === true && isBridgeRequest(candidate)))) ||
@@ -395,7 +443,7 @@ function mergeTarget(
     ) {
       continue;
     }
-    if (uniqueOrdinary && best !== undefined) return undefined;
+    if (notice !== undefined && best !== undefined) return undefined;
     if (best === undefined || earlier(candidate, best)) best = candidate;
   }
   return best;
@@ -526,6 +574,13 @@ function close(
 function closeSession(state: RequestsState, event: StoredEnvelope): RequestsState {
   let requests: Record<string, PendingRequest> | undefined;
   const aliases = state.bridgeAliases ?? {};
+  const liveBoundary =
+    event.provenance === "live" &&
+    !event.late &&
+    (event.type === "session.prompt_submitted" ||
+      event.type === "session.turn_ended" ||
+      event.type === "session.turn_failed" ||
+      event.type === "session.ended");
   for (const request of Object.values(state.requests)) {
     if (request.state !== "open" || request.sessionId !== event.sessionId) continue;
     if (!closesRequest(request, event)) continue;
@@ -549,7 +604,7 @@ function closeSession(state: RequestsState, event: StoredEnvelope): RequestsStat
       correlation?.source === "bridge" &&
       request.agentId.startsWith("claude-code:") &&
       event.provenance === "live" &&
-      compareTimestamps(event.occurredAt, correlation.openedAt) >= 0
+      (liveBoundary || compareTimestamps(event.occurredAt, correlation.openedAt) >= 0)
         ? event.occurredAt
         : undefined;
     requests ??= { ...state.requests };
@@ -575,13 +630,13 @@ function closeSession(state: RequestsState, event: StoredEnvelope): RequestsStat
       !matchesClosingAgent(alias.agentId, event)
     )
       continue;
-    // A new live Claude prompt ends the pending wait even if the wall clock stepped back.
+    // A live Claude session boundary ends the pending wait even if the clock stepped back.
     // Retention discards the resulting empty interval.
-    const liveClaudePrompt =
-      event.type === "session.prompt_submitted" &&
-      !event.late &&
-      alias.agentId.startsWith("claude-code:");
-    if (!liveClaudePrompt && compareTimestamps(event.occurredAt, alias.openedAt) < 0) continue;
+    if (
+      !(liveBoundary && alias.agentId.startsWith("claude-code:")) &&
+      compareTimestamps(event.occurredAt, alias.openedAt) < 0
+    )
+      continue;
     if (alias.retired) {
       drop.add(id);
       retired.push(closedBridgeAliasEvidence(alias, event.occurredAt));
