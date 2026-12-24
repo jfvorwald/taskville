@@ -1,6 +1,6 @@
-import { Canvas, type RootState } from "@react-three/fiber";
+import { Canvas, flushSync, type RootState } from "@react-three/fiber";
 import type { ReactNode } from "react";
-import { Color, DirectionalLight, OrthographicCamera, Vector3 } from "three";
+import { Color, DirectionalLight, OrthographicCamera, Vector3, WebGLRenderTarget } from "three";
 import { expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -8,7 +8,8 @@ import { EVERYDAY_SCORE_MS, loadMoment } from "../../../../../fixtures/moments/i
 import { type Agent, attention } from "../../data/domain.ts";
 import { cityPaletteFromTokens, resolveTokens, themeController } from "../../themes/core/index.ts";
 import { CityScene } from "../buildings/CityScene.tsx";
-import { type BuildingPart, buildingParts } from "../buildings/parts.ts";
+import { setSharedEmissiveLevel } from "../buildings/materials.ts";
+import { type BuildingPart, buildingParts, windowSites } from "../buildings/parts.ts";
 import {
   FADE_MS,
   HAND_OVER_MS,
@@ -19,6 +20,7 @@ import { doorRadius, reachOf, workSpot } from "../crew/subagents/spots.ts";
 import { createCrewTracker } from "../crew/subagents/tracker.ts";
 import { CameraDriver } from "../interaction/CameraDriver.tsx";
 import { createCameraRig } from "../interaction/cameraRig.ts";
+import { createBuildingFader } from "../interaction/fade.ts";
 import { createLightingController } from "../lighting/controller.ts";
 import { DayNightLighting } from "../lighting/DayNightLighting.tsx";
 import { DEFAULT_ACTIVITY_AREAS } from "../movement/areas.ts";
@@ -35,7 +37,6 @@ vi.mock("../../../../../apps/engine/src/sources/git/watcher.ts", async () => {
 
 const WIDTH = 1440;
 const HEIGHT = 900;
-const SIGN_FONT = "16px system-ui";
 const busy = loadMoment("busy");
 type ProjectPoint = (x: number, y: number, z: number) => { x: number; y: number };
 
@@ -212,25 +213,56 @@ function projectedPart({ position, size }: BuildingPart, project: ProjectPoint):
   );
 }
 
-function landmarks(layout: CityLayout, project: ProjectPoint) {
-  const text = document.createElement("canvas").getContext("2d");
-  if (!text) throw new Error("No canvas for measuring landmark signs");
-  text.font = SIGN_FONT;
+function landmarkReserves(layout: CityLayout, project: ProjectPoint) {
   return layout.areas.map((area) => {
     const roof = buildingParts(area)
       .filter(({ role }) => role === "roof" || role === "feature")
       .map((part) => projectedPart(part, project));
-    const { cx, cz } = area.footprint;
-    const { x } = project(cx, 0, cz);
-    const width = Math.ceil(text.measureText(area.name).width) + 16;
-    const sign = new DOMRect(
-      x - width / 2,
-      Math.min(...roof.map(({ top }) => top)) - 28,
-      width,
-      24,
-    );
-    return { id: area.id, name: area.name, sign, roof };
+    return { id: area.id, roof };
   });
+}
+
+function paintedSigns(layout: CityLayout, canvas: HTMLCanvasElement) {
+  const viewport = canvas.getBoundingClientRect();
+  return layout.areas.flatMap(({ name }) =>
+    page
+      .getByText(name, { exact: true })
+      .elements()
+      .flatMap((element) => {
+        if (!(element instanceof HTMLElement) || element.hidden) return [];
+        const { left, top, width, height } = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        if (width <= 0 || height <= 0 || style.visibility !== "visible") return [];
+        return [
+          {
+            name,
+            box: new DOMRect(left - viewport.left, top - viewport.top, width, height),
+            fontSize: Number.parseFloat(style.fontSize),
+          },
+        ];
+      }),
+  );
+}
+
+async function afterSignPaint() {
+  await document.fonts.ready;
+  // Let ResizeObserver deliver the measured border boxes and the city paint their positions.
+  await new Promise<void>((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+  );
+}
+
+function signCollisions(signs: ReturnType<typeof paintedSigns>) {
+  return signs.flatMap((sign, index) =>
+    signs
+      .slice(index + 1)
+      .filter(({ box }) => overlaps(sign.box, box))
+      .map(({ name, box }) => {
+        const width = Math.min(sign.box.right, box.right) - Math.max(sign.box.left, box.left);
+        const height = Math.min(sign.box.bottom, box.bottom) - Math.max(sign.box.top, box.top);
+        return `${sign.name} / ${name} (${width.toFixed(1)} × ${height.toFixed(1)} px)`;
+      }),
+  );
 }
 
 function overlaps(a: DOMRect, b: DOMRect) {
@@ -296,29 +328,35 @@ it.each(["day", "night"] as const)(
           },
           { timeout: 10_000 },
         );
-        const camera = sceneState?.().camera;
-        if (!camera) throw new Error("Default city camera is missing");
+        const state = sceneState?.();
+        if (!state) throw new Error("Default city camera is missing");
+        const { camera } = state;
         camera.updateMatrixWorld();
         const project: ProjectPoint = (x, y, z) => {
           const point = new Vector3(x, y, z).project(camera);
           return { x: ((point.x + 1) * WIDTH) / 2, y: ((1 - point.y) * HEIGHT) / 2 };
         };
 
-        const places = landmarks(layout, project);
-        const workshop = places.find(({ id }) => id === "workshop");
+        await afterSignPaint();
+        const signs = paintedSigns(layout, state.gl.domElement);
+        expect(signs.map(({ name }) => name)).toEqual(layout.areas.map(({ name }) => name));
+        for (const { name, box } of signs) expect(inViewport(box), name).toBe(true);
+        expect(signCollisions(signs), "desktop place signs have separate space").toEqual([]);
+
+        const roofs = landmarkReserves(layout, project);
+        const workshop = roofs.find(({ id }) => id === "workshop");
         if (!workshop) throw new Error("No Workshop landmark");
-        expect(places).toHaveLength(6);
-        for (const place of places) {
-          expect(inViewport(place.sign), place.name).toBe(true);
-          expect(
-            places.some((other) => other !== place && overlaps(place.sign, other.sign)),
-            `${place.name} sign has its own space`,
-          ).toBe(false);
-        }
-        const roofReserves = places
+        expect(roofs).toHaveLength(6);
+        const roofReserves = roofs
           .filter(({ id }) => id === "workshop" || id === "test_lab" || id === "review")
           .flatMap(({ roof }) => roof);
-        const signs = places.map(({ sign }) => sign);
+        const workSignConflicts = layout.slots.flatMap((slot) => {
+          const [body, hand] = silhouette({ ...slot, helper: false, held: true }, project);
+          return signs.flatMap(({ name, box }) => [
+            ...(overlaps(body, box) ? [`${slot.id} body / ${name}`] : []),
+            ...(overlaps(hand, box) ? [`${slot.id} raised hand / ${name}`] : []),
+          ]);
+        });
         const workshopSlots = layout.slots.filter(({ areaId }) => areaId === "workshop");
         expect(workshopSlots.length).toBeGreaterThan(0);
         const roofConflicts = workshopSlots
@@ -429,16 +467,20 @@ it.each(["day", "night"] as const)(
                 helperConflicts.set(parentPair.id, collision);
               }
             }
-            for (const place of places) {
-              if (person.boxes.some((box) => overlaps(box, place.sign))) {
-                signConflict ??= `${atMs} ms: ${person.name} / ${place.name}`;
+            for (const sign of signs) {
+              if (person.boxes.some((box) => overlaps(box, sign.box))) {
+                signConflict ??= `${atMs} ms: ${person.name} / ${sign.name}`;
               }
             }
           }
           for (const person of outlines) {
             if (!person.boxes.every(inViewport)) clippedPerson ??= `${atMs} ms: ${person.name}`;
           }
-          const occupied = [...signs, ...roofReserves, ...outlines.flatMap(({ boxes }) => boxes)];
+          const occupied = [
+            ...signs.map(({ box }) => box),
+            ...roofReserves,
+            ...outlines.flatMap(({ boxes }) => boxes),
+          ];
           const clearCards = cardSpace.filter(
             (box) => !occupied.some((other) => overlaps(box, other)),
           );
@@ -450,6 +492,9 @@ it.each(["day", "night"] as const)(
         }
         expect
           .soft(roofConflicts, "Workshop slots clear the Workshop roof with raised hands")
+          .toEqual([]);
+        expect
+          .soft(workSignConflicts, "every work slot clears the painted signs with a raised hand")
           .toEqual([]);
         expect
           .soft(personConflict, "stationary silhouettes and hands have separate space")
@@ -467,6 +512,60 @@ it.each(["day", "night"] as const)(
       }
     } finally {
       themeController.setMode(previousMode);
+      await page.viewport(viewport.width, viewport.height);
+    }
+  },
+  20_000,
+);
+
+it.each([540, 640, 768])(
+  "keeps visible compact place signs readable and separate at %i × 900",
+  async (width) => {
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const layout = buildCityLayout();
+    let sceneState: (() => RootState) | undefined;
+    await page.viewport(width, HEIGHT);
+    try {
+      const view = await render(
+        <div style={{ position: "fixed", inset: 0 }}>
+          <Canvas
+            dpr={1}
+            frameloop="demand"
+            onCreated={({ get }) => {
+              sceneState = get;
+            }}
+          >
+            <CityScene layout={layout} />
+          </Canvas>
+        </div>,
+      );
+      try {
+        await vi.waitFor(
+          () => {
+            const state = sceneState?.();
+            expect(state?.camera).toBeInstanceOf(OrthographicCamera);
+            expect(state?.size.width).toBe(width);
+            expect(state?.size.height).toBe(HEIGHT);
+            expect(state?.gl.info.render.frame ?? 0).toBeGreaterThan(0);
+          },
+          { timeout: 10_000 },
+        );
+        const canvas = sceneState?.().gl.domElement;
+        if (!canvas) throw new Error("Missing compact city canvas");
+        await afterSignPaint();
+        const signs = paintedSigns(layout, canvas);
+        for (const { name, box, fontSize } of signs) {
+          expect(fontSize, name).toBeGreaterThanOrEqual(14);
+          expect(box.left, name).toBeGreaterThanOrEqual(0);
+          expect(box.right, name).toBeLessThanOrEqual(width);
+          expect(box.top, name).toBeGreaterThanOrEqual(0);
+          expect(box.bottom, name).toBeLessThanOrEqual(HEIGHT);
+        }
+        expect(signCollisions(signs)).toEqual([]);
+      } finally {
+        await view.unmount();
+      }
+    } finally {
       await page.viewport(viewport.width, viewport.height);
     }
   },
@@ -538,5 +637,87 @@ it("keeps visible place signs inside the viewport when the city pans", async () 
     }
   } finally {
     await page.viewport(viewport.width, viewport.height);
+  }
+}, 20_000);
+
+it("keeps the rendered doorway glow responsive while the facade fades and after it returns", async () => {
+  const layout = buildCityLayout();
+  const area = layout.areas.find(({ id }) => id === "workshop");
+  const accent = area && buildingParts(area).find(({ role, glow }) => role === "trim" && glow > 0);
+  if (!area || !accent) throw new Error("Missing Workshop doorway accent");
+  const { x, y, z } = accent.position;
+  // Sample a patch inside the actual luminous trim from close range with nearby lights out of view.
+  const halfPatch = Math.min(accent.size.x, accent.size.y) / 4;
+  const probe = new OrthographicCamera(-halfPatch, halfPatch, halfPatch, -halfPatch, 0.1, 2);
+  probe.position.set(x, y, z + 1);
+  probe.lookAt(x, y, z);
+  let sceneState: (() => RootState) | undefined;
+  const view = await render(
+    <div style={{ width: 320, height: 240 }}>
+      <Canvas
+        dpr={1}
+        frameloop="demand"
+        onCreated={({ get }) => {
+          sceneState = get;
+        }}
+      >
+        <CityScene layout={layout} />
+      </Canvas>
+    </div>,
+  );
+  const fader = createBuildingFader({ sites: windowSites(layout) });
+  const target = new WebGLRenderTarget(4, 4);
+  try {
+    await vi.waitFor(
+      () => expect(sceneState?.().scene.getObjectByName("buildings")).toBeDefined(),
+      { timeout: 10_000 },
+    );
+    const state = sceneState?.();
+    const buildings = state?.scene.getObjectByName("buildings");
+    if (!state || !buildings) throw new Error("Missing rendered city buildings");
+    fader.bind(buildings);
+    const { gl, scene } = state;
+    const pixels = new Uint8Array(target.width * target.height * 4);
+    const brightnessAt = (level: number) => {
+      flushSync(() => setSharedEmissiveLevel(level));
+      const previousTarget = gl.getRenderTarget();
+      try {
+        gl.setRenderTarget(target);
+        gl.render(scene, probe);
+        gl.readRenderTargetPixels(target, 0, 0, target.width, target.height, pixels);
+      } finally {
+        gl.setRenderTarget(previousTarget);
+      }
+      return (
+        pixels.reduce((sum, value, index) => sum + (index % 4 === 3 ? 0 : value), 0) /
+        (target.width * target.height * 3)
+      );
+    };
+    const glowResponse = () => {
+      const dark = brightnessAt(0);
+      return brightnessAt(1) - dark;
+    };
+
+    const solid = glowResponse();
+    expect(solid, "solid Workshop responds to the real glow level").toBeGreaterThan(4);
+    fader.update(1, (id) => id === area.id);
+    expect(fader.opacityOf(area.id)).toBeGreaterThan(0);
+    expect(fader.opacityOf(area.id)).toBeLessThan(1);
+    const faded = glowResponse();
+    expect
+      .soft(
+        faded,
+        `faded Workshop still responds to the real glow level (solid response: ${solid.toFixed(1)})`,
+      )
+      .toBeGreaterThan(4);
+    expect.soft(faded, "the translucent facade dims the visible glow").toBeLessThan(solid);
+    fader.update(1, () => false);
+    expect(fader.opacityOf(area.id)).toBe(1);
+    expect(glowResponse(), "restored Workshop recovers the original glow").toBeCloseTo(solid);
+  } finally {
+    fader.dispose();
+    target.dispose();
+    await view.unmount();
+    setSharedEmissiveLevel(1);
   }
 }, 20_000);
