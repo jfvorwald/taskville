@@ -65,6 +65,28 @@ describe("localLine", () => {
     expect(localLine(`${assignment}${secret}`) ?? "").not.toContain(secret);
   });
 
+  describe("Bearer credentials", () => {
+    const head = "synthetic-token";
+    const tail = "-123456";
+    const token = head + tail;
+
+    it.each([
+      ["no-break space", `Authorization: Bearer\u00a0${token}`],
+      ["narrow no-break space", `Bearer\u202f${token}`],
+      ["figure space", `Bearer\u2007${token}`],
+      ["braille blank", `Bearer\u2800${token}`],
+      ["zero-width space", `Bearer\u200b${token}`],
+      ["soft hyphen", `Bearer\u00ad${token}`],
+      ["hidden delimiter and split token", `Bearer\u200b${head}\u2060${tail}`],
+      ["split scheme and token", `Bea\u2060rer\u200b${head}\u00ad${tail}`],
+    ])("protects the token with %s", (_name, input) => {
+      expect(redactText(`Authorization: Bearer ${token}`).text).not.toContain(token);
+      const excerpt = localLine(input) ?? "";
+      expect.soft(excerpt).not.toContain(head);
+      expect.soft(excerpt).not.toContain(tail);
+    });
+  });
+
   it("masks a credential recognized by a sensitive field name on the next line", () => {
     const secret = "synthetic-quiet-thing";
     const multiline = `{"value":"${secret}",\n"name":"DB_PASSWORD"}`;

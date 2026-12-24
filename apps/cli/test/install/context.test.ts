@@ -655,6 +655,41 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
         }
       });
 
+      it("protects Bearer credentials in delivered excerpts", async () => {
+        const promptToken = "abcdefghijklmnop";
+        const titleToken = "synthetic-token-123456";
+        const head = "synthetic-mixed";
+        const tail = "-654321";
+        for (const [input, markers] of [
+          [prompt(`Bearer\u200b${promptToken}\n${later}`), [promptToken]],
+          [title(`Authorization: Bearer\u00a0${titleToken}\n${later}`), [titleToken]],
+          [prompt(`Bearer\u200b${head}\u2060${tail}\n${later}`), [head, tail]],
+        ] as const) {
+          const observed = await emit(input.hook_event_name, input);
+          delivered(observed, input.hook_event_name);
+          expectNoPrivateBytes(observed.visible, [...markers, later]);
+        }
+      });
+
+      it("skips a cwd with Bearer credentials", async () => {
+        const secret = "synthetic-path-token-123456";
+        expect(redactText(`Bearer ${secret}`).text).not.toContain(secret);
+        for (const [input, separator] of [
+          [prompt(`${credential}\n${later}`), "\u200b"],
+          [title(`${credential}\n${later}`), "\u00a0"],
+        ] as const) {
+          const event = input.hook_event_name;
+          const cwd = `/synthetic/Bearer${separator}${secret}/project`;
+          for (const [mode, command] of [
+            ["registered", installedCommand(event)],
+            ["legacy", commandFor(legacyShim())],
+          ] as const) {
+            const observed = await emit(event, { ...input, cwd }, { command });
+            expectContextSkip(observed, `${mode} ${event}`, [secret, "sk-ant-", later]);
+          }
+        }
+      });
+
       it("preserves helper routing without optional context", async () => {
         const agentId = "valid-helper-id";
         for (const [event, makeInput, firstLine] of [
@@ -1085,7 +1120,7 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
           expect(redactText(role).spans.length).toBeGreaterThan(0);
           expect(redactText(component).spans.length).toBeGreaterThan(0);
           for (const [, command] of commands()) {
-            for (const input of [role, `review-tools:${component}`]) {
+            for (const input of [role, `review-tools:${component}`, `review/${component}`]) {
               const { observed } = await emitRole(input, command);
               expect(observed.removedFiles).toContain(routing.session_id);
               expectNoPrivateBytes(observed.visible, [role, "sk-ant-", component]);
