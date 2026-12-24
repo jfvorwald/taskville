@@ -62,7 +62,21 @@ function bridge(
 
 function notice(
   emit: Emit,
-  { id = "notice-one", ms = 6100, prompt = PROMPT, late = false, worker = false } = {},
+  {
+    id = "notice-one",
+    ms = 6100,
+    prompt = PROMPT,
+    late = false,
+    worker = false,
+    agentId,
+  }: {
+    id?: string;
+    ms?: number;
+    prompt?: string;
+    late?: boolean;
+    worker?: boolean;
+    agentId?: string;
+  } = {},
 ) {
   const { events } = mapClaudeCodeHook(
     {
@@ -71,6 +85,7 @@ function notice(
       notification_type: worker ? "worker_permission_prompt" : "permission_prompt",
       message: worker ? "teammate needs permission for Bash" : "Claude Code needs your permission",
       ...(prompt === "" ? {} : { prompt_id: prompt }),
+      ...(agentId === undefined ? {} : { agent_id: agentId, agent_type: "reviewer" }),
     },
     { projectId: PROJECT, sourceEventId: id, receivedAt: at(ms), late },
   );
@@ -118,6 +133,236 @@ function claudeBoundary(emit: Emit, hook: ClaudeBoundary, ms: number, late = fal
 }
 
 describe("a delayed Claude permission notice", () => {
+  describe("a plain permission notification from an in-process team", () => {
+    const teammateId = "bridge:request:reviewer-edit";
+    const teammateInput = JSON.stringify({ file_path: "/sample/notes.txt" });
+    const sourceEventId = "team-permission-notification";
+
+    it.each([
+      { order: ["lead", "teammate", "notification"] },
+      { order: ["lead", "notification", "teammate"] },
+      { order: ["teammate", "lead", "notification"] },
+      { order: ["teammate", "notification", "lead"] },
+      { order: ["notification", "lead", "teammate"] },
+      { order: ["notification", "teammate", "lead"] },
+    ] as const)("keeps an ambiguous notice through lead Allow ($order)", ({ order }) => {
+      const emit = eventStream();
+      const arrivals = {
+        lead: () => bridge(emit, { ms: 100 }),
+        teammate: () =>
+          bridge(emit, {
+            id: teammateId,
+            subject: TEAMMATE,
+            toolName: "Edit",
+            inputPreview: teammateInput,
+            ms: 200,
+          }),
+        notification: () => notice(emit, { id: sourceEventId, ms: 1500 }),
+      };
+      const events = order.map((arrival) => arrivals[arrival]());
+      const notification = events.find((event) => event.sourceId === TELEMETRY);
+      if (notification === undefined) throw new Error("Expected the mapped notice");
+      expect(notification).toMatchObject({ ...LEAD, correlationId: PROMPT, late: false });
+      expect(notification.payload.toolName).toBeUndefined();
+      const requestId = notification.payload.requestId;
+      const allowed = allow(emit, HOLD, ENGINE, 2400);
+      const prefix = events.slice(0, 2);
+      const checkpoint = JSON.parse(canonicalJson(run(prefix))) as ProjectState;
+      const beforeAllow = events.slice(2).reduce(reduce, checkpoint);
+      const afterAllow = reduce(JSON.parse(canonicalJson(beforeAllow)) as ProjectState, allowed);
+      expect(beforeAllow).toEqual(run(events));
+      expect(afterAllow).toEqual(run([...events, allowed]));
+
+      const teammate = beforeAllow.requests[teammateId];
+      expect(teammate).toMatchObject({
+        ...TEAMMATE,
+        state: "open",
+        answerable: true,
+        toolName: "Edit",
+        inputPreview: teammateInput,
+        openedAt: at(200),
+        mergedRequestIds: [],
+      });
+      expect(afterAllow.requests[teammateId]).toEqual(teammate);
+      expect({
+        before: openIds(beforeAllow),
+        after: openIds(afterAllow),
+        lead: afterAllow.requests[HOLD],
+        notification: afterAllow.requests[requestId],
+      }).toMatchObject({
+        before: [HOLD, teammateId, requestId].sort(),
+        after: [teammateId, requestId].sort(),
+        lead: {
+          ...LEAD,
+          state: "answered_here",
+          toolName: "Bash",
+          inputPreview: PREVIEW,
+          openedAt: at(100),
+          mergedRequestIds: [],
+        },
+        notification: {
+          ...LEAD,
+          state: "open",
+          answerable: false,
+          openedAt: at(1500),
+          mergedRequestIds: [],
+        },
+      });
+      expect(afterAllow.requests[requestId]).toEqual(beforeAllow.requests[requestId]);
+    });
+
+    it.each([
+      { scenario: "the lead is alone", target: "lead" },
+      {
+        scenario: "the teammate has a conflicting prompt",
+        teammate: { prompt: OTHER_PROMPT },
+        target: "lead",
+      },
+      {
+        scenario: "the teammate is in a different session",
+        teammate: { subject: { agentId: "claude-code:s-review:teammate", sessionId: "s-review" } },
+        target: "lead",
+      },
+      {
+        scenario: "only the teammate matches the prompt",
+        teammate: {},
+        leadPrompt: OTHER_PROMPT,
+        target: "independent",
+      },
+      {
+        scenario: "the notification explicitly identifies the teammate",
+        teammate: {},
+        agentId: "teammate",
+        target: "teammate",
+      },
+    ])("correlates only with an identifiable owner when $scenario", (row) => {
+      const emit = eventStream();
+      const lead = bridge(emit, { prompt: row.leadPrompt });
+      const subject = row.teammate?.subject ?? TEAMMATE;
+      const teammate =
+        row.teammate !== undefined
+          ? bridge(emit, {
+              id: teammateId,
+              subject,
+              prompt: row.teammate.prompt,
+              toolName: "Edit",
+              inputPreview: teammateInput,
+            })
+          : undefined;
+      const notification = notice(emit, {
+        id: sourceEventId,
+        ...(row.agentId === undefined ? {} : { agentId: row.agentId }),
+      });
+      expect(notification).toMatchObject(row.agentId === undefined ? LEAD : TEAMMATE);
+      expect(notification.payload.toolName).toBeUndefined();
+      const requestId = notification.payload.requestId;
+      const history =
+        teammate === undefined ? [lead, notification] : [lead, teammate, notification];
+      const beforeAllow = run(history);
+      const afterAllow = reduce(beforeAllow, allow(emit));
+      const independent = row.target === "independent";
+      expect(openIds(beforeAllow)).toEqual(
+        [HOLD, ...(teammate ? [teammateId] : []), ...(independent ? [requestId] : [])].sort(),
+      );
+      expect(openIds(afterAllow)).toEqual(
+        [...(teammate ? [teammateId] : []), ...(independent ? [requestId] : [])].sort(),
+      );
+      expect(afterAllow.requests[HOLD]).toMatchObject({
+        state: "answered_here",
+        inputPreview: PREVIEW,
+        mergedRequestIds: row.target === "lead" ? [requestId] : [],
+      });
+      if (independent) {
+        expect(afterAllow.requests[requestId]).toMatchObject({
+          ...LEAD,
+          state: "open",
+          answerable: false,
+          mergedRequestIds: [],
+        });
+      } else {
+        expect(afterAllow.requests[requestId]).toBeUndefined();
+      }
+      if (teammate !== undefined) {
+        expect(afterAllow.requests[teammateId]).toEqual(beforeAllow.requests[teammateId]);
+        expect(afterAllow.requests[teammateId]).toMatchObject({
+          ...subject,
+          state: "open",
+          answerable: true,
+          inputPreview: teammateInput,
+          mergedRequestIds: row.target === "teammate" ? [requestId] : [],
+        });
+        const teammateAllow = emit(
+          "request.resolved",
+          { requestId: teammateId, resolution: "answered_here", decision: "allow" },
+          { ...subject, sourceId: ENGINE, occurredAt: at(6500) },
+        );
+        expect(openIds(reduce(afterAllow, teammateAllow))).toEqual(independent ? [requestId] : []);
+      }
+    });
+
+    it.each([
+      { ending: "answer", noticeAt: 1500, afterLeadAllow: false, independent: true },
+      { ending: "answer", noticeAt: 1500, afterLeadAllow: true, independent: true },
+      { ending: "expiry", noticeAt: 1500, afterLeadAllow: false, independent: true },
+      { ending: "expiry", noticeAt: 1500, afterLeadAllow: true, independent: true },
+      { ending: "answer", noticeAt: 2100, afterLeadAllow: true, independent: false },
+      { ending: "expiry", noticeAt: 2000, afterLeadAllow: true, independent: false },
+    ])(
+      "checks the teammate wait ending by $ending for a notice at +$noticeAt ms (delivered after lead Allow: $afterLeadAllow)",
+      ({ ending, noticeAt, afterLeadAllow, independent }) => {
+        const emit = eventStream();
+        const lead = bridge(emit, { ms: 100 });
+        const teammate = bridge(emit, {
+          id: teammateId,
+          subject: TEAMMATE,
+          toolName: "Edit",
+          inputPreview: teammateInput,
+          ms: 200,
+        });
+        const endFields = { ...TEAMMATE, sourceId: ENGINE, occurredAt: at(2000) };
+        const end =
+          ending === "expiry"
+            ? emit("request.expired", { requestId: teammateId }, endFields)
+            : emit(
+                "request.resolved",
+                { requestId: teammateId, resolution: "answered_here", decision: "allow" },
+                endFields,
+              );
+        const history: StoredEnvelope[] = [lead, teammate, end];
+        if (afterLeadAllow) history.push(allow(emit, HOLD, ENGINE, 2400));
+        const observation = notice(emit, { id: sourceEventId, ms: noticeAt });
+        const requestId = observation.payload.requestId;
+        const remaining = afterLeadAllow
+          ? [observation]
+          : [observation, allow(emit, HOLD, ENGINE, 2400)];
+        const beforeDelivery = run(history);
+        const closed = beforeDelivery.requests[teammateId];
+        expect(closed?.state).toBe(ending === "expiry" ? "expired" : "answered_here");
+        const checkpoint = JSON.parse(canonicalJson(beforeDelivery)) as ProjectState;
+        const after = remaining.reduce(reduce, checkpoint);
+        expect(after).toEqual(run([...history, ...remaining]));
+        expect(after.requests[teammateId]).toEqual(closed);
+        expect({
+          open: openIds(after),
+          lead: after.requests[HOLD],
+          notification: after.requests[requestId],
+        }).toMatchObject({
+          open: independent ? [requestId] : [],
+          lead: { state: "answered_here", mergedRequestIds: independent ? [] : [requestId] },
+          notification: independent
+            ? {
+                ...LEAD,
+                state: "open",
+                answerable: false,
+                openedAt: at(noticeAt),
+                mergedRequestIds: [],
+              }
+            : undefined,
+        });
+      },
+    );
+  });
+
   it.each([
     { ending: "tool completion", expires: false, ms: 1000, joins: false },
     { ending: "tool completion", expires: false, ms: 2100, joins: true },
