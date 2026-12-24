@@ -327,9 +327,6 @@ close it. A closed agent raises only its `needs_you` records: no `trouble` and n
 It has no body in the city and is not counted as active; an open request keeps its own row
 in the agent list.
 
-A turn result belongs to the run it came from. Once it is older than the start of every session
-the agent has open, it raises no record.
-
 ## Storage schema (apps/engine/src/storage, SQLite)
 
 Opened with the `node:sqlite` `Database` and `Statement` classes (not the

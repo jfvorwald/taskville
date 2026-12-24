@@ -114,90 +114,6 @@ describe("a closed session", () => {
   });
 });
 
-describe("a session that starts again", () => {
-  it.each([
-    ["a failed turn", "session.turn_failed"],
-    ["an ended turn", "session.turn_ended"],
-    ["an idle prompt", "session.idle_prompt"],
-  ] as const)("leaves %s from the earlier run behind", (_, type) => {
-    const emit = eventStream();
-    const reopened = [
-      ...working(emit),
-      emit(type, {}, main),
-      emit("session.ended", {}, main),
-      emit("session.started", {}, main),
-    ];
-    expect(of(reopened)).toBe("unknown");
-    expect(attention(run(reopened), NOW)).toEqual([]);
-
-    const again = [...reopened, emit("activity.started", { activity: "implementing" }, main)];
-    expect(of(again)).toBe("working");
-
-    const failed = [...again, emit("session.turn_failed", {}, main)];
-    expect(of(failed)).toBe("failed");
-    expect(attention(run(failed), NOW).map((r) => r.kind)).toEqual(["stop_failure"]);
-  });
-
-  it("does not count a call replayed from the earlier run", () => {
-    const emit = eventStream();
-    const events = [
-      ...working(emit),
-      emit("session.ended", {}, main),
-      emit("session.started", {}, main),
-      emit(
-        "tool_call.started",
-        { toolCallId: "old", toolName: "Read" },
-        { ...main, occurredAt: "2026-10-30T10:00:04.500Z", late: true },
-      ),
-    ];
-    const state = run(events);
-    expect(state.toolCalls.old?.phase).toBe("running");
-    expect(presence(state, MAIN)).toBe("unknown");
-    expect(of([...events, call(emit, "new")])).toBe("working");
-  });
-
-  it("judges a replayed call by its own session while another stays open", () => {
-    const emit = eventStream();
-    const second = { agentId: MAIN, sessionId: "s2" };
-    const events = [
-      emit("session.started", {}, main),
-      emit("session.started", {}, second),
-      emit("session.ended", {}, second),
-      emit("session.started", {}, second),
-      emit(
-        "tool_call.started",
-        { toolCallId: "old", toolName: "Read" },
-        { ...second, occurredAt: "2026-10-30T10:00:02.500Z", late: true },
-      ),
-    ];
-    expect(of(events)).toBe("unknown");
-    expect(of([...events, call(emit, "new", second)])).toBe("working");
-  });
-
-  it("keeps a failed turn while the session it came from stays open", () => {
-    const emit = eventStream();
-    const events = [
-      ...working(emit),
-      emit("session.turn_failed", {}, main),
-      emit("session.started", {}, { agentId: MAIN, sessionId: "s2" }),
-    ];
-    expect(of(events)).toBe("failed");
-    expect(attention(run(events), NOW).map((r) => r.kind)).toEqual(["stop_failure"]);
-  });
-
-  it("still counts a helper's call from before its parent's session started again", () => {
-    const emit = eventStream();
-    const events = [
-      ...working(emit),
-      registerHelper(emit),
-      emit("session.ended", {}, main),
-      call(emit, "t1", helper),
-      emit("session.started", {}, main),
-    ];
-    expect(of(events, HELPER)).toBe("working");
-  });
-});
-
 describe("work is only what was observed", () => {
   it.each([
     "implementing",
@@ -304,6 +220,19 @@ describe("waiting, idle and failed", () => {
     expect(of(failed)).toBe("failed");
     const reopened = [...failed, emit("session.prompt_submitted", {}, main)];
     expect(of(reopened)).toBe("working");
+  });
+
+  it("keeps newer classified work ahead of a failed turn once its call has failed too", () => {
+    const emit = eventStream();
+    const events = [
+      ...working(emit),
+      emit("session.turn_failed", {}, main),
+      call(emit, "t2"),
+      emit("activity.started", { activity: "testing" }, main),
+      emit("tool_call.finished", { toolCallId: "t2", phase: "failed" }, main),
+    ];
+    expect(of(events)).toBe("working");
+    expect(of([...events, emit("session.turn_failed", {}, main)])).toBe("failed");
   });
 
   it("lets a fresh running call clear an earlier failed turn", () => {

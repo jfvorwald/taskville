@@ -60,7 +60,13 @@ function debugEnabled(): boolean {
  * The store's agents in the city: maps them to block agents, walks them with the navigator, and
  * publishes their labels (world-labels slot) and label anchors. Mounted inside the `<Canvas>`.
  */
-export function CityAgents({
+export function CityAgents(props: CityAgentsProps) {
+  // Each project gets its own: nobody walks out of one city and into the next.
+  const projectId = useData((s) => s.projectId, props.store ?? dataStore);
+  return <ProjectAgents key={projectId} {...props} />;
+}
+
+function ProjectAgents({
   store = dataStore,
   anchors = worldAnchors,
   labels = movementLabels,
@@ -157,10 +163,16 @@ export function CityAgents({
       .filter((v) => !live.has(v.id))
       .map(({ attention: _, ...v }) => {
         const open = models.closed.views.find((c) => c.id === v.id)?.attention;
-        return { ...v, atWork: false, ...(open === undefined ? {} : { attention: open }) };
+        const activity = state?.activity[v.id]?.activity ?? v.activity;
+        return {
+          ...v,
+          activity,
+          atWork: false,
+          ...(open === undefined ? {} : { attention: open }),
+        };
       });
     return [...models.views, ...leaving];
-  }, [models, pruned]);
+  }, [models, pruned, state]);
 
   const entries = useRef<readonly AgentLabelEntry[]>([]);
   const offsets = useRef(new Map<string, number>());
@@ -236,15 +248,7 @@ export function CityAgents({
   // Before paint, so the first frame already draws every bot where navigation put it.
   const placedOnce = useRef(false);
   useLayoutEffect(() => {
-    if (models === null) {
-      // Another project is loading: none of these agents are in it.
-      crewEntries.current = [];
-      crewIds.current = new Set();
-      closedEntries.current = [];
-      closedCrewIds.current = new Set();
-      publishLabels();
-      return;
-    }
+    if (models === null) return;
     nav.sync(models.intents, { place: !placedOnce.current });
     placedOnce.current = true;
     activeCrewIds.current = new Set(models.crew.map((v) => v.id));
@@ -285,7 +289,8 @@ export function CityAgents({
     publishLabels();
   }, [models, nav, publishPositions, publishLabels, anchors, state, attention, plan]);
 
-  useEffect(
+  // A layout effect, so the project being left clears its rows before the next one adds its own.
+  useLayoutEffect(
     () => () => {
       for (const id of lastViews.current.keys()) anchors.removeAnchor(agentAnchorId(id));
       labels.set([]);

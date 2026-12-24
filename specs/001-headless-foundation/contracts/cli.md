@@ -34,11 +34,10 @@ Exit code 5 covers `401` and `403` responses (missing or invalid token, bad Host
 
 Header: `<project name> · N active · M needs you · T trouble · W waiting`, where
 active counts agents observed at work: a working activity (an inferred one too) or a running
-tool, with no open request, no turn result since its last prompt or tool call, and no later
-idle or waiting report. A closed
-agent (finished, or every session it owns has ended) is not counted, and a fresh session's
-activity is `unknown` until it reports one. The other counts come from the `attention` selector
-in the snapshot.
+tool, with no open request, and no turn result, idle or waiting report later than that work.
+A closed agent (finished, or every session it owns has ended) is not counted, and a fresh
+session's activity is `unknown` until it reports one. The other counts come from the
+`attention` selector in the snapshot.
 
 Body: an indented tree, two spaces per level (FR-012 clarification):
 

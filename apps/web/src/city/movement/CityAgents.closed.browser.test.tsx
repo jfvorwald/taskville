@@ -148,6 +148,40 @@ describe("a closed agent with a decision open", () => {
     await vi.waitFor(() => expect(t.selection.getSnapshot()).toBe(null), WAIT);
   });
 
+  it.each([
+    ["at once", 0],
+    ["after a pause", 600],
+  ])("brings none of the old project's agents into a next one loaded %s", async (_, pause) => {
+    const t = await scene(false);
+    await vi.waitFor(() => expect(t.bodies("main")).toHaveLength(1), WAIT);
+    const next = eventBuilder();
+    t.store.getState().reset("p2");
+    if (pause > 0) await t.settle(pause);
+    t.store.getState().applySnapshotState(initialState("p2"));
+    for (const e of registered(next, "newcomer")) {
+      t.store.getState().applyEvent({ ...e, projectId: "p2" });
+    }
+    await vi.waitFor(() => expect(t.bodies("newcomer")).toHaveLength(1), {
+      ...WAIT,
+      interval: 10,
+    });
+    // At once: an agent of the old project must not be seen walking out of this one.
+    expect([...t.bodies("main"), ...t.bodies("other")]).toEqual([]);
+    await t.settle(300);
+    expect([...t.bodies("main"), ...t.bodies("other")]).toEqual([]);
+    expect(t.rows().map((r) => r[0])).toEqual(["newcomer"]);
+  });
+
+  it("walks out without the work it was doing", async () => {
+    const t = await scene(false);
+    await vi.waitFor(() => expect(t.bodies("main")).toHaveLength(1), WAIT);
+    const status = () => t.rows().find((r) => r[0] === "main")?.[1];
+    await vi.waitFor(() => expect(status()).toMatch(/Implementing/), WAIT);
+    t.send("main", "session.ended");
+    await vi.waitFor(() => expect(status()).not.toMatch(/Implementing/), { timeout: 1000 });
+    expect(t.bodies("main"), "still walking out").toHaveLength(1);
+  });
+
   it("walks out without the trouble its last turn left", async () => {
     const t = await scene(false);
     await vi.waitFor(() => expect(t.bodies("main")).toHaveLength(1), WAIT);
