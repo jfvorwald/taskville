@@ -27,6 +27,7 @@ const WORKSHOP_PASS_Z = WORKSHOP_STREET - 1.1;
 const WORKSHOP_ACCESS_X = [-STREET_STEP, -1.3, 1.05, 3, STREET_STEP];
 const WORKSHOP_WALK_Z = -2.2;
 const REVIEW_MERGE_X = CELL - 1;
+const TEST_LAB_EAST_ACCESS_OFFSET = 2.7;
 const HALF_GROUND = 17;
 const PLAZA_HALF = 3.85;
 const BAR_SPOT_SPACING = 1.2;
@@ -39,6 +40,8 @@ interface AreaSpec {
   halfX: number;
   halfZ: number;
   height: number;
+  /** Frontage spur for the overflow row, relative to the building center. */
+  overflow?: readonly [x: number, z: number];
   // Along and across the sidewalk, measured from the cell center. The latter is
   // the distance from the facade line's parallel street, positive away from the building.
   standing: readonly (readonly [side: "south" | "east", along: number, offset: number])[];
@@ -53,11 +56,12 @@ const AREA_SPECS: AreaSpec[] = [
     halfX: 2.1,
     halfZ: 2,
     height: 7.2,
+    overflow: [-0.9, 4.65],
     standing: [
       ["east", -2.3, -1.45],
       ["east", 1.7, -1.4],
-      ["south", -1.4, -1.1],
-      ["south", 1.1, -1.1],
+      ["south", -1.4, -1.25],
+      ["south", 1.1, -2.1],
     ],
   },
   {
@@ -87,7 +91,7 @@ const AREA_SPECS: AreaSpec[] = [
     height: 2.05,
     standing: [
       ["east", 1.4, -1],
-      ["east", 3.8, -1],
+      ["east", TEST_LAB_EAST_ACCESS_OFFSET, -1],
       ["south", 1.7, -1.55],
       ["south", -0.8, -1.55],
     ],
@@ -100,8 +104,9 @@ const AREA_SPECS: AreaSpec[] = [
     halfX: 2.25,
     halfZ: 2.05,
     height: 3.7,
+    overflow: [0.5, 3.25],
     standing: [
-      ["south", -1.85, -1.4],
+      ["south", -1.75, -1],
       ["south", 0.6, -0.45],
       ["south", 3, -0.25],
       ["east", 0.5, -1.45],
@@ -116,10 +121,10 @@ const AREA_SPECS: AreaSpec[] = [
     halfZ: 1.7,
     height: 2.65,
     standing: [
-      ["south", -2.8, -1.1],
-      ["south", -0.5, -1.1],
-      ["south", 1.8, -1.1],
-      ["south", 4.1, -1.1],
+      ["south", -2.8, -1.9],
+      ["south", -0.5, -1.9],
+      ["south", 1.8, -1.9],
+      ["south", 4.1, -1.9],
     ],
   },
   {
@@ -198,6 +203,9 @@ export function buildCityLayout(): CityLayout {
   addNode({ id: westPass, x: -STREET_STEP, z: WORKSHOP_PASS_Z, kind: "street" });
   const westWalk = streetId(-STREET_STEP, WORKSHOP_WALK_Z);
   addNode({ id: westWalk, x: -STREET_STEP, z: WORKSHOP_WALK_Z, kind: "street" });
+  const testLabAccessZ = CELL + TEST_LAB_EAST_ACCESS_OFFSET;
+  const testLabEastAccess = streetId(-STREET_STEP, testLabAccessZ);
+  addNode({ id: testLabEastAccess, x: -STREET_STEP, z: testLabAccessZ, kind: "street" });
   addNode({
     id: streetId(REVIEW_MERGE_X, WORKSHOP_STREET),
     x: REVIEW_MERGE_X,
@@ -215,6 +223,9 @@ export function buildCityLayout(): CityLayout {
         if (x === -STREET_STEP && z === WORKSHOP_STREET) {
           addEdge(streetId(x, z), westWalk);
           addEdge(westWalk, neighbor);
+        } else if (x === -STREET_STEP && z === CELL) {
+          addEdge(streetId(x, z), testLabEastAccess);
+          addEdge(testLabEastAccess, neighbor);
         } else if (nodeIndex.has(neighbor)) {
           addEdge(streetId(x, z), neighbor);
         }
@@ -263,7 +274,18 @@ export function buildCityLayout(): CityLayout {
   const rejoin = streetId(rejoinX, rejoinZ);
   addNode({ id: rejoin, x: rejoinX, z: rejoinZ, kind: "street" });
   addEdge(queuePass, rejoin);
-  addEdge(rejoin, merge);
+  // Clear the last Workshop bay before bending around Review's first workstation.
+  let reviewEntry = rejoin;
+  for (const [x, z] of [
+    [7, rejoinZ],
+    [7.5, -4.85],
+  ]) {
+    const id = streetId(x, z);
+    addNode({ id, x, z, kind: "street" });
+    addEdge(reviewEntry, id);
+    reviewEntry = id;
+  }
+  addEdge(reviewEntry, merge);
   addEdge(merge, streetId(CELL, WORKSHOP_STREET));
   const eastTurn = streetId(7.25, eastBendZ);
   addNode({ id: eastTurn, x: 7.25, z: eastBendZ, kind: "street" });
@@ -367,7 +389,17 @@ export function buildCityLayout(): CityLayout {
     };
     const { cx, cz } = footprint;
     const front = cz + STREET_STEP;
-    const anchorId = streetId(spec.id === "workshop" ? cx - STREET_STEP : cx, front);
+    let anchorId = streetId(spec.id === "workshop" ? cx - STREET_STEP : cx, front);
+    if (spec.overflow) {
+      // Keep the queue approach off the through route.
+      const [offsetX, offsetZ] = spec.overflow;
+      const x = cx + offsetX;
+      const z = cz + offsetZ;
+      const access = spec.id === "review" ? merge : anchorId;
+      anchorId = streetId(x, z);
+      addNode({ id: anchorId, x, z, kind: "street" });
+      addEdge(access, anchorId);
+    }
     const slotIds: string[] = [];
     for (const [i, [side, along, offset]] of spec.standing.entries()) {
       const east = side === "east";
@@ -375,10 +407,13 @@ export function buildCityLayout(): CityLayout {
       const x = cx + (east ? across : along);
       const z = cz + (east ? along : across);
       const corner = Math.abs(along) > STREET_STEP / 2 ? Math.sign(along) * STREET_STEP : 0;
-      const access = streetId(
-        cx + (spec.id === "workshop" ? WORKSHOP_ACCESS_X[i] : east ? STREET_STEP : corner),
-        cz + (east ? corner : STREET_STEP),
-      );
+      const access =
+        spec.id === "test_lab" && i === 1
+          ? testLabEastAccess
+          : streetId(
+              cx + (spec.id === "workshop" ? WORKSHOP_ACCESS_X[i] : east ? STREET_STEP : corner),
+              cz + (east ? corner : STREET_STEP),
+            );
       const id = `${spec.id}:${i}`;
       const nodeId = `slot:${id}`;
       addNode({ id: nodeId, x, z, kind: "slot" });
@@ -481,7 +516,7 @@ export function buildCityLayout(): CityLayout {
     { x: -6.6, z: 13.5, scale: 0.9 },
     { x: -3.25, z: 12.8, scale: 0.95 },
     { x: 13.5, z: 3.4, scale: 0.88 },
-    { x: 13.5, z: -3.5, scale: 0.95 },
+    { x: 13.5, z: -2.2, scale: 0.95 },
   ];
 
   const half = HALF_GROUND;
