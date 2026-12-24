@@ -56,9 +56,9 @@ export interface HookSource {
 export interface ClaudeCodeRouteOptions {
   /**
    * Called with the raw payload of each accepted hook (at least one `accepted` event, not
-   * `ignored`), after its events committed. M4.04 passes the permission bridge's `observeHook`.
+   * `ignored`), after its events committed. The Claude route also passes the resolved project.
    */
-  observeHook?: (payload: Record<string, unknown>) => void;
+  observeHook?: (payload: Record<string, unknown>, projectId?: string) => void;
 }
 
 function isAccepted(response: HookIngestResponse): boolean {
@@ -116,7 +116,11 @@ export function registerHooksRoute(
         // The observer is a side channel (the permission bridge closing a request): it cannot
         // fail a hook whose events are already committed.
         try {
-          options.observeHook(wrapper.payload);
+          if (path === CLAUDE_CODE_HOOKS_PATH) {
+            options.observeHook(wrapper.payload, response.projectId);
+          } else {
+            options.observeHook(wrapper.payload);
+          }
         } catch {
           // Nothing to record here: the error could echo the hook's content.
         }

@@ -11,7 +11,7 @@ import {
   RESERVED_SOURCE_PREFIX,
 } from "@taskville/protocol";
 import type { Logger } from "pino";
-import { resolveProjectId } from "../sources/claude-code/index.ts";
+import { matchProjectRoot, resolveProjectId } from "../sources/claude-code/index.ts";
 import type { Storage } from "../storage/index.ts";
 import type { StreamHub } from "../stream/index.ts";
 import { commitEngineEvent, type EngineCommitOptions } from "./commit.ts";
@@ -462,14 +462,14 @@ export class PermissionBridge {
 
   /**
    * Telemetry the bridge may use: a PostToolUse that matches exactly one PermissionRequest (same
-   * session, prompt, tool name, and input) shows the user allowed it in the terminal (decision
+   * project, session, agent, prompt, tool name, and input) shows the user allowed it in the terminal (decision
    * #116 D3), so that request closes as `answered_elsewhere` with `decision: "allow"`. Anything
    * else, a Notification and other same-session events included, closes nothing. Two requests
    * with identical correlation fields (open or already closed) are ambiguous and close nothing.
    */
-  observeHook(raw: unknown): void {
+  observeHook(raw: unknown, projectId?: string): void {
     if (this.#closed) return;
-    void this.#observeHook(raw).catch((error) => {
+    void this.#observeHook(raw, projectId).catch((error) => {
       this.#logFailure(error, "bridge telemetry outcome failed");
     });
   }
@@ -501,7 +501,7 @@ export class PermissionBridge {
     };
   }
 
-  async #observeHook(raw: unknown): Promise<void> {
+  async #observeHook(raw: unknown, projectId?: string): Promise<void> {
     if (!isRecord(raw) || own(raw, "hook_event_name") !== "PostToolUse") return;
     const sessionId = idText(own(raw, "session_id"));
     const toolName = idText(own(raw, "tool_name"));
@@ -518,28 +518,35 @@ export class PermissionBridge {
       own(raw, "tool_input"),
     );
     if (key === undefined) return;
-    const matches = [...this.#tracked].filter(([, tracked]) => tracked.key === key);
+    // The live route has already routed the hook. Resolve cwd only for older direct callers.
+    let observedRequests: Set<Tracked> | undefined;
+    if (projectId === undefined) {
+      const cwd = own(raw, "cwd");
+      const projects = this.#options.storage.projects();
+      projectId = typeof cwd === "string" ? matchProjectRoot(cwd, projects) : undefined;
+      if (projectId === undefined) {
+        // Realpath can yield to a new request. Only a tracked request present now can match.
+        observedRequests = new Set(this.#tracked.values());
+        projectId = await resolveProjectId(cwd, projects);
+        if (this.#closed || this.#lossyOverflow || this.#lossySessions.has(sessionId)) return;
+      }
+    }
+    const matches = [...this.#tracked].filter(
+      ([, tracked]) => tracked.projectId === projectId && tracked.key === key,
+    );
     const [match] = matches;
     if (matches.length !== 1 || match === undefined) return;
     const [requestId, tracked] = match;
-    if (tracked.state !== "open") return;
+    if (
+      tracked.state !== "open" ||
+      (observedRequests !== undefined && !observedRequests.has(tracked))
+    )
+      return;
     // An accepted crew hook can lack the usable ID needed to emit a tool completion.
     if (
       !isHookId(own(raw, "tool_use_id"), MAX_TOOL_USE_ID) &&
       this.#hasOpenAlias(requestId, tracked)
     ) {
-      const projectId = await resolveProjectId(own(raw, "cwd"), this.#options.storage.projects());
-      if (
-        this.#closed ||
-        projectId !== tracked.projectId ||
-        this.#lossyOverflow ||
-        this.#lossySessions.has(sessionId) ||
-        tracked.state !== "open" ||
-        this.#tracked.get(requestId) !== tracked ||
-        [...this.#tracked.values()].some((entry) => entry !== tracked && entry.key === key) ||
-        !this.#hasOpenAlias(requestId, tracked)
-      )
-        return;
       tracked.state = "closed";
       this.#commitTerminal(requestId, tracked, "allow");
       return;

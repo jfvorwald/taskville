@@ -31,8 +31,8 @@ export interface WirePermissionBridgeOptions {
 export interface WiredPermissionBridge {
   bridge: PermissionBridge;
   commands: CommandService;
-  /** Hands a telemetry hook to the bridge (`bridge.observeHook`). */
-  observeHook(payload: unknown): void;
+  /** Hands a Claude telemetry hook and its resolved project to the bridge. */
+  observeHook(payload: unknown, projectId?: string): void;
   /** Hands a Codex telemetry hook to the bridge (`bridge.observeCodexHook`). */
   observeCodexHook(payload: unknown): void;
   /** Releases every held hook response with an empty 2xx (engine shutdown). */
@@ -74,7 +74,7 @@ export function wirePermissionBridge(options: WirePermissionBridgeOptions): Wire
   return {
     bridge,
     commands,
-    observeHook: (payload) => bridge.observeHook(payload),
+    observeHook: (payload, projectId) => bridge.observeHook(payload, projectId),
     observeCodexHook: (payload) => bridge.observeCodexHook(payload),
     close: () => bridge.close(),
   };
