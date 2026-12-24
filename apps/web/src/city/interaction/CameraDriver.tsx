@@ -26,6 +26,7 @@ export function CameraDriver({ rig = cameraRig }: { rig?: CameraRig }) {
     });
   }, [rig]);
 
+  // Update before the sign layer and other screen projections, even when mounted after them.
   useFrame(({ camera }) => {
     if ((camera as OrthographicCamera).isOrthographicCamera !== true) return;
     const cam = camera as OrthographicCamera;
@@ -43,6 +44,6 @@ export function CameraDriver({ rig = cameraRig }: { rig?: CameraRig }) {
     }
 
     pose.current.apply(cam, v.azimuthOffset, v.panX, v.panZ);
-  });
+  }, -1);
   return null;
 }

@@ -6,7 +6,7 @@ import { subagentScale } from "./generation.ts";
 // parent stand close to it instead of among its neighbors.
 
 const FIRST_RADIUS = 1.5;
-const ROW_STEP = 0.55;
+const ROW_STEP = 0.51;
 
 const DOOR_RADIUS = 0.7;
 
@@ -27,17 +27,16 @@ export interface Spot {
 }
 
 const FIRST_SPOT: Spot = { angle: -1.2, radius: FIRST_RADIUS };
-// Keep paired angles around the direct-forward spot. The second helper uses the opposite
-// ray and stands far enough forward to clear the next workstation as it leaves the door.
-// The third stands farther out on the first helper's side for room in projection.
+// Pair angles around the direct-forward spot. Stagger the radii so neighboring Workshop
+// crews fit side by side, including their expanded rows.
 const ROW: readonly Spot[] = [
   FIRST_SPOT,
-  { angle: -FIRST_SPOT.angle, radius: 3.2 },
-  { angle: -0.76, radius: 2.6 },
-  { angle: 0, radius: FIRST_RADIUS },
-  { angle: 0.4, radius: FIRST_RADIUS },
-  { angle: -0.4, radius: FIRST_RADIUS },
-  { angle: 0.76, radius: FIRST_RADIUS },
+  { angle: -FIRST_SPOT.angle, radius: 3.97 },
+  { angle: -0.47, radius: 3.19 },
+  { angle: 0, radius: 4.23 },
+  { angle: 0.12, radius: 4.5 },
+  { angle: -0.12, radius: 2.62 },
+  { angle: 0.47, radius: 1.6 },
 ];
 
 /** The work spot of the `index`th bot of a family (0 first). */

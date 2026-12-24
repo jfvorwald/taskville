@@ -210,8 +210,8 @@ export function buildCityLayout(): CityLayout {
           south === WORKSHOP_STREET && nodeIndex.has(pass) ? pass : streetId(x, south);
         if (nodeIndex.has(neighbor)) addEdge(streetId(x, z), neighbor);
       }
-      const workshopFront = z === WORKSHOP_STREET && x >= -STREET_STEP && x < CELL;
-      if (!workshopFront && onLine(z) && nodeIndex.has(streetId(x + STREET_STEP, z)))
+      const routedFrontages = z === WORKSHOP_STREET && x >= -STREET_STEP && x <= CELL;
+      if (!routedFrontages && onLine(z) && nodeIndex.has(streetId(x + STREET_STEP, z)))
         addEdge(streetId(x, z), streetId(x + STREET_STEP, z));
     }
   }
@@ -230,6 +230,17 @@ export function buildCityLayout(): CityLayout {
   addEdge(streetId(WORKSHOP_TURN_X, WORKSHOP_PASS_Z), merge);
   addEdge(merge, streetId(CELL, WORKSHOP_STREET));
 
+  // The through route continues on the open side of Review's standing bays.
+  const reviewPassZ = WORKSHOP_STREET + 1.05;
+  let reviewApproach = merge;
+  for (const x of [CELL + 0.4, CELL + 3.9]) {
+    const id = streetId(x, reviewPassZ);
+    addNode({ id, x, z: reviewPassZ, kind: "street" });
+    addEdge(reviewApproach, id);
+    reviewApproach = id;
+  }
+  addEdge(reviewApproach, streetId(CELL + STREET_STEP, WORKSHOP_STREET));
+
   // Plaza: a center node and four doors, each joined to the street midpoint beside it.
   const plazaNodeId = "plaza:center";
   addNode({ id: plazaNodeId, x: 0, z: 0, kind: "plaza" });
@@ -242,7 +253,15 @@ export function buildCityLayout(): CityLayout {
   for (const [name, x, z, sx, sz] of doors) {
     addNode({ id: `plaza:${name}`, x, z, kind: "plaza" });
     addEdge(`plaza:${name}`, plazaNodeId);
-    addEdge(`plaza:${name}`, streetId(sx, sz));
+    if (name === "n") {
+      // Bend the north entrance around the Workshop door bays before joining the bypass.
+      const id = streetId(1.5, z);
+      addNode({ id, x: 1.5, z, kind: "street" });
+      addEdge(`plaza:${name}`, id);
+      addEdge(id, streetId(sx, WORKSHOP_PASS_Z));
+    } else {
+      addEdge(`plaza:${name}`, streetId(sx, sz));
+    }
   }
 
   // Sidewalk bays take overflow from the plaza's four entrances. Each is a leaf, so a
