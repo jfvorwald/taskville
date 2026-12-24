@@ -960,6 +960,85 @@ it("lights the solid doorway jambs at Dispatch and Review", async () => {
   }
 }, 20_000);
 
+it("casts doorway light onto the wall on both sides at Dispatch and Review", async () => {
+  const layout = buildCityLayout();
+  const probes = ["dispatch", "review"].flatMap((id) => {
+    const area = layout.areas.find((area) => area.id === id);
+    if (!area) throw new Error(`Missing ${id} building`);
+    const parts = buildingParts(area);
+    const door = parts.find(({ role }) => role === "door");
+    const wall = parts.find(({ role }) => role === "body");
+    if (!door || !wall) throw new Error(`Missing ${area.name} door or wall`);
+    const frame = parts.find(({ shape }) => shape === "door-frame") ?? door;
+    const wallFront = wall.position.z + wall.size.z / 2;
+    return ([-1, 1] as const).map((side) => {
+      const name = `${area.name} ${side < 0 ? "west" : "east"} wall beside the door`;
+      const outerJamb = side * (frame.position.x - door.position.x) + frame.size.x / 2;
+      const wallEdge = side * (wall.position.x - door.position.x) + wall.size.x / 2;
+      if (wallEdge <= outerJamb) throw new Error(`Missing exposed ${name}`);
+      const halfPatch = Math.min(0.04, (wallEdge - outerJamb) / 4);
+      // Review's east jamb sits close to the building corner. Fit the patch on solid wall.
+      const distance = Math.max(
+        outerJamb + 2 * halfPatch,
+        Math.min(0.75, wallEdge - 2 * halfPatch),
+      );
+      const probe = facadeProbe(
+        { ...door.position, x: door.position.x + side * distance, z: wallFront },
+        halfPatch,
+      );
+      return { id, name, wallFront, probe };
+    });
+  });
+  const previousMode = themeController.store.getState().mode;
+  const palette = cityPaletteFromTokens(resolveTokens(themeController.theme(), "day"));
+  const lighting = createLightingController({
+    theme: themeController,
+    initialSetting: "always-day",
+  });
+  let sceneState: (() => RootState) | undefined;
+  const view = await render(
+    <div style={{ width: 320, height: 240 }}>
+      <Canvas
+        dpr={1}
+        frameloop="demand"
+        onCreated={({ get }) => {
+          sceneState = get;
+        }}
+      >
+        <CityScene layout={layout} palette={palette} />
+        <DayNightLighting controller={lighting} start={false} />
+      </Canvas>
+    </div>,
+  );
+  const target = new WebGLRenderTarget(4, 4);
+  try {
+    await vi.waitFor(() => expect(sceneState?.().gl.info.render.frame ?? 0).toBeGreaterThan(0), {
+      timeout: 10_000,
+    });
+    const state = sceneState?.();
+    if (!state) throw new Error("Missing rendered city");
+    const lit = probes.map(({ id, name, probe, wallFront }) => {
+      const ray = new Raycaster(probe.position, new Vector3(0, 0, -1));
+      const [hit] = ray.intersectObject(state.scene, true);
+      expect(hit?.object.parent?.name, name).toBe(`building-${id}`);
+      expect(hit?.point.z, `${name} is exposed at the wall depth`).toBeCloseTo(wallFront, 1);
+      return { name, probe, on: renderedBrightness(state, probe, target) };
+    });
+    flushSync(() => setSharedEmissiveLevel(0));
+    for (const { name, probe, on } of lit) {
+      const off = renderedBrightness(state, probe, target);
+      expect
+        .soft(on, `${name} brightness ${off.toFixed(2)} → ${on.toFixed(2)}`)
+        .toBeGreaterThan(off);
+    }
+  } finally {
+    target.dispose();
+    await view.unmount();
+    themeController.setMode(previousMode);
+    setSharedEmissiveLevel(1);
+  }
+}, 20_000);
+
 it("gives a Workshop parent and its first three helpers distinct projected space", async () => {
   const previousViewport = { width: window.innerWidth, height: window.innerHeight };
   const layout = buildCityLayout();
