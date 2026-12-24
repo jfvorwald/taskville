@@ -53,7 +53,8 @@ function project(text) {
   if (typeof cwd === "string" && cwd.length <= 4096) {
     // A masked or omitted path would change where the event is routed.
     if (redactText(cwd).spans.length > 0) return;
-    if (cwd.startsWith("/") && !/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u.test(cwd)) {
+    if (cwd.startsWith("/")) {
+      if (/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u.test(cwd)) return;
       payload.cwd = cwd;
     }
   }

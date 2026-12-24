@@ -505,6 +505,10 @@ export async function buildRelease(options: BuildOptions): Promise<Release> {
   if (dirty && !allowDirty) {
     throw new Error("The working tree is dirty (uncommitted changes); commit or stash them first.");
   }
+  const trackedHooks = git(root, "ls-files", "--", "apps/cli/hooks").split("\n").filter(Boolean);
+  if (!trackedHooks.includes(CONTEXT_FILTER)) {
+    throw new Error(`Release files must be tracked: ${CONTEXT_FILTER}`);
+  }
   const cli = JSON.parse(readFileSync(join(root, "apps/cli/package.json"), "utf8")) as {
     version: string;
   };
@@ -538,9 +542,7 @@ export async function buildRelease(options: BuildOptions): Promise<Release> {
     chmodSync(bin, 0o755);
 
     // Only tracked scripts are shipped, never whatever else sits in the folder.
-    const tracked = git(root, "ls-files", "--", "apps/cli/hooks")
-      .split("\n")
-      .filter((path) => path !== "" && path !== CONTEXT_FILTER);
+    const tracked = trackedHooks.filter((path) => path !== CONTEXT_FILTER);
     for (const path of tracked) {
       const name = path.slice("apps/cli/hooks/".length);
       const source = join(root, path);
