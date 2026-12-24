@@ -8,7 +8,7 @@ import type {
 } from "@taskville/protocol";
 import type { PendingRequest } from "../reducer/attention/types.ts";
 import { compareTimestamps, epochMillis } from "../reducer/entities/time.ts";
-import { type ClosureInput, closureIndex, isOpenRequest } from "./presence.ts";
+import { type ClosureInput, closureIndex, earlierRunIndex, isOpenRequest } from "./presence.ts";
 
 // Attention selectors (data-model.md "Attention rules"). Attention is derived on read with an
 // injected clock and is never stored in reducer state, so it is never part of stateHash.
@@ -64,25 +64,27 @@ export function attention(
   const records = openRequestRecords(state);
   const needsYou = new Set(records.map((r) => r.agentId));
   const isClosed = closureIndex(state);
+  const earlierRun = earlierRunIndex(state);
 
   for (const agent of Object.values(state.agents)) {
     // A closed agent keeps only its open requests.
     if (isClosed(agent.id)) continue;
     const turnSince = agent.lastTurnAt ?? agent.lastSeenAt;
-    if (agent.lastTurn === "failed") {
+    const lastTurn = earlierRun(agent.id, agent.lastTurnAt) ? undefined : agent.lastTurn;
+    if (lastTurn === "failed") {
       records.push(record(agent.id, "trouble", "stop_failure", turnSince));
     }
     if (agent.consecutiveToolFailures >= TOOL_FAILURE_LIMIT) {
       records.push(record(agent.id, "trouble", "tool_failures", agent.lastSeenAt));
     }
-    const waiting = agent.lastTurn === "ended" || agent.lastTurn === "idle_prompt";
-    if (agent.lastTurn === "ended") {
+    const waiting = lastTurn === "ended" || lastTurn === "idle_prompt";
+    if (lastTurn === "ended") {
       // A teammate's turn ending means it is idle, waiting on its lead, not on you. It still
       // counts as waiting below, so an idle teammate is never reported as silent trouble.
       if (agent.kind !== "teammate") {
         records.push(record(agent.id, "waiting", "turn_ended", turnSince));
       }
-    } else if (agent.lastTurn === "idle_prompt") {
+    } else if (lastTurn === "idle_prompt") {
       records.push(record(agent.id, "waiting", "idle_prompt", turnSince));
     }
     const quietMs = now - epochMillis(agent.lastSeenAt);

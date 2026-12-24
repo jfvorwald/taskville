@@ -102,6 +102,28 @@ describe("store to agents and navigation", () => {
     expect(again.views[1]?.placement).toBe(dee?.placement);
   });
 
+  it("rests a body that waits for an answer or shows no work, whatever was recorded", () => {
+    const { views } = buildModels(
+      {
+        agents: [agent("busy"), agent("asking"), agent("fresh")],
+        activity: {
+          busy: activity("busy", "implementing"),
+          asking: activity("asking", "implementing"),
+        },
+        attention: [
+          { agentId: "asking", level: "needs_you", kind: "permission", since: T, heuristic: false },
+        ],
+      },
+      DEFAULT_ACTIVITY_AREAS,
+      pool(),
+    );
+    expect(views.map((v) => [v.id, v.activity, v.atWork])).toEqual([
+      ["busy", "implementing", true],
+      ["asking", "implementing", false],
+      ["fresh", "unknown", false],
+    ]);
+  });
+
   it("draws a subagent once: no block-agent view at any depth, intent kept", () => {
     const { views, intents } = buildModels(input, DEFAULT_ACTIVITY_AREAS, pool());
     expect(views.some((v) => v.kind === "subagent")).toBe(false);

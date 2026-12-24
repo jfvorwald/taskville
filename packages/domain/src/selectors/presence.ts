@@ -18,7 +18,9 @@ export type Presence =
 /** The slice of ProjectState that says whether an agent has left. */
 export interface ClosureInput {
   agents: Readonly<Record<string, { finishedAt?: string }>>;
-  sessions?: Readonly<Record<string, { agentId: string }>> | undefined;
+  sessions?:
+    | Readonly<Record<string, { agentId: string; startedAt?: string; endedAt?: string }>>
+    | undefined;
   activity?: Readonly<Record<string, { openSessionCount: number } | undefined>> | undefined;
 }
 
@@ -83,6 +85,30 @@ export const isClosed = (state: ClosureInput, agentId: string): boolean =>
   closureIndex(state)(agentId);
 
 /**
+ * Whether something at `at` belongs to an earlier run of the agent, before every session it has
+ * open started. A session that starts again does not take up its old turn result or running call.
+ * Never true for a helper, which owns no session, or when a start was not reported.
+ */
+export function earlierRunIndex(
+  state: ClosureInput,
+): (agentId: string, at: string | undefined) => boolean {
+  const starts = new Map<string, string | undefined>();
+  for (const { agentId, startedAt, endedAt } of Object.values(state.sessions ?? {})) {
+    if (endedAt !== undefined) continue;
+    const held = starts.get(agentId);
+    const earliest =
+      !starts.has(agentId) ||
+      startedAt === undefined ||
+      (held !== undefined && compareTimestamps(startedAt, held) < 0);
+    if (earliest) starts.set(agentId, startedAt);
+  }
+  return (agentId, at) => {
+    const start = starts.get(agentId);
+    return at !== undefined && start !== undefined && compareTimestamps(at, start) < 0;
+  };
+}
+
+/**
  * `presence` and `isClosed` for many agents, with one pass over the sessions, requests and tool
  * calls. In order: an open request, closed, the latest turn result, waiting or idle, observed
  * work, unknown. Work is a working activity or a running tool; nothing else implies it. A tool
@@ -93,6 +119,7 @@ export function presenceIndex(state: PresenceInput): {
   isClosed(agentId: string): boolean;
 } {
   const closed = closureIndex(state);
+  const earlierRun = earlierRunIndex(state);
   const asking = new Set<string>();
   for (const request of Object.values(state.requests ?? {})) {
     if (isOpenRequest(request)) asking.add(request.agentId);
@@ -100,7 +127,7 @@ export function presenceIndex(state: PresenceInput): {
   // Each agent with a running tool, and when its latest one started.
   const running = new Map<string, string | undefined>();
   for (const call of Object.values(state.toolCalls ?? {})) {
-    if (call.phase !== "running") continue;
+    if (call.phase !== "running" || earlierRun(call.agentId, call.startedAt)) continue;
     const held = running.get(call.agentId);
     const later =
       call.startedAt !== undefined &&
@@ -119,7 +146,11 @@ export function presenceIndex(state: PresenceInput): {
       const supersedes = (at: string | undefined) =>
         at !== undefined && started !== undefined && compareTimestamps(started, at) > 0;
 
-      if (agent.lastTurn !== undefined && !supersedes(agent.lastTurnAt)) {
+      if (
+        agent.lastTurn !== undefined &&
+        !earlierRun(agentId, agent.lastTurnAt) &&
+        !supersedes(agent.lastTurnAt)
+      ) {
         if (agent.lastTurn === "failed") return "failed";
         // A teammate's ended turn means idle, waiting on its lead (M2.13).
         return agent.lastTurn === "ended" && agent.kind === "teammate" ? "idle" : "waiting";

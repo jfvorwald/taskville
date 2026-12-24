@@ -135,6 +135,8 @@ export function buildModels(
     const activity = input.activity[agent.id]?.activity ?? "unknown";
     const attention = attentionView(record, input.breaks?.get(agent.id)?.activity);
     const parent = agent.parentAgentId === undefined ? undefined : byId.get(agent.parentAgentId);
+    // Only observed work rests as working (M11.06), and an open request stops the work loop.
+    const doing = index.presence(agent.id);
     const agentType = agent.kind === "subagent" ? agent.role : undefined;
     // A subagent whose parent is known is drawn by the crew layer (M5.02), so it has an intent
     // but no block-agent view. One without a recorded parent has no door to walk out of and
@@ -143,6 +145,7 @@ export function buildModels(
       id: agent.id,
       kind: agent.kind,
       activity,
+      atWork: doing === "working" && record?.level !== "needs_you",
       ...(input.activity[agent.id]?.heuristic === true ? { activityHeuristic: true } : {}),
       depth: depthOf(agent),
       placement: left ? NOWHERE : placementFor(agent.id),
@@ -159,8 +162,6 @@ export function buildModels(
       into.views.push(view);
     else into.crew.push(view);
     if (left) continue;
-    // Only observed work rests as working (M11.06).
-    const doing = index.presence(agent.id);
     const rest: RestState =
       record?.level === "waiting" || doing === "waiting"
         ? "waiting"

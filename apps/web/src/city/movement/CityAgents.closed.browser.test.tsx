@@ -4,6 +4,10 @@ import type { Object3D } from "three";
 import { describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import {
+  type EventType,
+  storedEnvelopeSchemas,
+} from "../../../../../packages/protocol/src/index.ts";
 import { eventBuilder, PROJECT, registered } from "../../../test/data/fake-engine.ts";
 import { initialState } from "../../data/domain.ts";
 import { createDataStore } from "../../data/store.ts";
@@ -40,13 +44,16 @@ async function scene() {
   });
   store.getState().reset(PROJECT);
   store.getState().applySnapshotState(initialState(PROJECT));
-  const send = (agentId: string, type: string, payload: object = {}, extra: object = {}) =>
-    store.getState().applyEvent({
-      ...emit("agent.connected", agentId),
-      type,
-      payload,
-      ...extra,
-    } as never);
+  // Parsed with the stored schema, so no event here is one the engine would refuse.
+  const send = (agentId: string, type: EventType, payload: object = {}, extra: object = {}) =>
+    store.getState().applyEvent(
+      storedEnvelopeSchemas[type].parse({
+        ...emit("agent.connected", agentId),
+        type,
+        payload,
+        ...extra,
+      }) as ReturnType<typeof emit>,
+    );
   for (const e of registered(emit, "main", "other")) store.getState().applyEvent(e);
   store.getState().applyEvent(
     emit("agent.registered", "kid", {
@@ -90,6 +97,7 @@ async function scene() {
 }
 
 const bridge = { sourceId: "taskville:bridge" };
+const engine = { sourceId: "taskville:engine" };
 
 // M11.06: a closed agent has no body, but the decision it left open keeps its row and selection.
 
@@ -116,7 +124,12 @@ describe("a closed agent with a decision open", () => {
       .toHaveAttribute("aria-selected", "true");
 
     // Answered: nothing is left to show.
-    t.send("main", "request.resolved", { requestId: "r1", resolution: "approve" }, bridge);
+    t.send(
+      "main",
+      "request.resolved",
+      { requestId: "r1", resolution: "answered_here", decision: "allow" },
+      engine,
+    );
     await vi.waitFor(() => expect(t.rows().some((r) => r[0] === "main")).toBe(false), WAIT);
     await t.settle(1500);
     expect(t.selection.getSnapshot()).toBe(null);
