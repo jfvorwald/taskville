@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ProjectState } from "@taskville/domain/reducer";
-import type { StoredEnvelope } from "@taskville/protocol";
+import { ID_MAX_LENGTH, type StoredEnvelope } from "@taskville/protocol";
 import {
   clientContentHash,
   ENGINE_SOURCE_ID,
@@ -14,8 +14,8 @@ export interface ExpiredRequest {
 }
 
 /**
- * Engine start rule (ARCHITECTURE.md 6, data-model.md): a request still `open`
- * lost its hook connection with the old process, so each one gets a
+ * Engine start rule (ARCHITECTURE.md 6, data-model.md): a request or folded
+ * bridge alias still waiting lost its hook connection with the old process, so each gets a
  * `request.expired` event from `taskville:engine`. One transaction per project
  * appends the events, applies them, and writes the projection. Run after the
  * stale-projection rebuild and before the server listens, so no subscriber
@@ -37,20 +37,30 @@ export function expireOpenRequests(
         stored && stored.reducerVersion === reducer.version && stored.head === head
           ? stored.state
           : [...tx.events(project.id)].reduce(reducer.apply, reducer.initial(project.id));
-      const open = Object.values(state.requests)
+      const openRequests = Object.values(state.requests)
         .filter((request) => request.state === "open")
-        .map((request) => request.id)
-        .sort();
+        .map((request) => request.id);
+      const openAliases = Object.entries(state.bridgeAliases ?? {})
+        .filter(([, alias]) => alias.projectId === project.id && alias.closedAt === undefined)
+        .map(([id]) => id);
+      const open = [...new Set([...openRequests, ...openAliases])].sort();
       if (open.length === 0) return;
       let sequence = head;
       for (const requestId of open) {
         sequence += 1;
+        const key = `request.expired:${requestId}`;
+        // Fall back to the ingest sequence for long or reused request IDs.
+        const sourceEventId =
+          key.length <= ID_MAX_LENGTH &&
+          tx.findEventBySourceKey(project.id, ENGINE_SOURCE_ID, key) === undefined
+            ? key
+            : `request.expired@${sequence}`;
         const event: StoredEnvelope = {
           schemaVersion: 1,
           eventId: newEventId(),
           projectId: project.id,
           sourceId: ENGINE_SOURCE_ID,
-          sourceEventId: `request.expired:${requestId}`,
+          sourceEventId,
           occurredAt: now,
           receivedAt: now,
           ingestSequence: sequence,

@@ -8,6 +8,7 @@ import {
 import { defaultExecFile, type OpenSessionExecFile } from "../commands/open-session.ts";
 import type { TaskvilleConfig } from "../config/config.ts";
 import type { AppEnv } from "../http/app.ts";
+import type { AcceptedClaudeHook } from "../sources/claude-code/route.ts";
 import type { Engine } from "../stream/index.ts";
 import { createPermissionBridge, type PermissionBridge } from "./bridge.ts";
 import { registerRequestInputRoute } from "./input-route.ts";
@@ -31,8 +32,8 @@ export interface WirePermissionBridgeOptions {
 export interface WiredPermissionBridge {
   bridge: PermissionBridge;
   commands: CommandService;
-  /** Hands a telemetry hook to the bridge (`bridge.observeHook`). */
-  observeHook(payload: unknown): void;
+  /** Hands a Claude telemetry hook and its receipt and commit positions to the bridge. */
+  observeHook(payload: unknown, accepted?: AcceptedClaudeHook): void;
   /** Hands a Codex telemetry hook to the bridge (`bridge.observeCodexHook`). */
   observeCodexHook(payload: unknown): void;
   /** Releases every held hook response with an empty 2xx (engine shutdown). */
@@ -74,7 +75,7 @@ export function wirePermissionBridge(options: WirePermissionBridgeOptions): Wire
   return {
     bridge,
     commands,
-    observeHook: (payload) => bridge.observeHook(payload),
+    observeHook: (payload, accepted) => bridge.observeHook(payload, accepted),
     observeCodexHook: (payload) => bridge.observeCodexHook(payload),
     close: () => bridge.close(),
   };
