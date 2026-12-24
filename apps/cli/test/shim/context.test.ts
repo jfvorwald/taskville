@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -24,6 +24,9 @@ const promptLine = "synthetic-human-first-line";
 const titleLine = "synthetic-title-first-line";
 const routing = { session_id: "context-test-session", cwd: "/synthetic/project" };
 const sizeLimit = 5 * 1024 * 1024 - 1024;
+const hasSystemNode = ["/usr/bin/node", "/usr/local/bin/node", "/opt/homebrew/bin/node"].some(
+  existsSync,
+);
 
 // Capture files synchronously before forwarding the removal, without depending on their
 // names or timing. The shim, file writes, cleanup, curl, and receiving server are all real.
@@ -182,6 +185,56 @@ describe.each([
       thirdLine,
     ]);
   });
+
+  it.each(["accepted", "engine offline"] as const)(
+    "drops unknown and ambiguous source legacy events when %s",
+    async (delivery) => {
+      const tool = hookPayload(577);
+      const serialized = JSON.stringify(tool);
+      if (hasSystemNode) {
+        const ordinary = await observe(script, serialized, delivery);
+        expect(ordinary.run.code).toBe(0);
+        expect(ordinary.received).toHaveLength(delivery === "accepted" ? 1 : 0);
+        expect(ordinary.spool).toHaveLength(delivery === "accepted" ? 0 : 1);
+        const [record] =
+          delivery === "accepted"
+            ? ordinary.received.map(({ body }) => body)
+            : ordinary.spool.map((bytes) => bytes.toString("utf8"));
+        expect(record).toContain(serialized);
+      }
+
+      const rawField = `${secret}\n${secondLine}\n${thirdLine}`;
+      const unknown = JSON.stringify({ ...tool, hook_event_name: "UnrecognizedHook", rawField });
+      const ambiguous =
+        JSON.stringify({ ...tool, hook_event_name: "UserPromptSubmit", rawField }).slice(0, -1) +
+        ',"\\u0068ook_event_name":"PostToolUse"}';
+      for (const [label, input] of [
+        ["unknown event", unknown],
+        ["ambiguous event", ambiguous],
+      ] as const) {
+        const observed = await observe(script, input, delivery);
+        expect.soft(observed.received, label).toHaveLength(0);
+        expect.soft(observed.spool, label).toHaveLength(0);
+        expectPrivate(label, observed, [secret, secondLine, thirdLine]);
+      }
+    },
+  );
+
+  it.each(["accepted", "engine offline"] as const)(
+    "drops credential-shaped source legacy context IDs when %s",
+    async (delivery) => {
+      for (const event of ["UserPromptSubmit", "SessionStart"]) {
+        for (const idField of ["session_id", "agent_id"]) {
+          const input = JSON.stringify({ ...routing, hook_event_name: event, [idField]: secret });
+          const label = `${event} with credential-shaped ${idField}`;
+          const observed = await observe(script, input, delivery);
+          expect.soft(observed.received, label).toHaveLength(0);
+          expect.soft(observed.spool, label).toHaveLength(0);
+          expectPrivate(label, observed, [secret]);
+        }
+      }
+    },
+  );
 
   it.each(["accepted", "engine offline"] as const)(
     "keeps malformed and oversized prompt bytes private when %s",

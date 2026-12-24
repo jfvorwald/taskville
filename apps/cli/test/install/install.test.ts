@@ -13,6 +13,7 @@ import {
   bridgeHook,
   EVENTS,
   expectedTelemetryMode,
+  expectedTelemetryPath,
   expectedTelemetryShim,
   guardRealSettings,
   isLink,
@@ -32,8 +33,11 @@ guardRealSettings();
 let sb: Sandbox;
 
 /** The command install writes for this sandbox: home and URL always explicit. */
-const commandFor = (box: Sandbox, url = "http://127.0.0.1:4807") =>
-  `TASKVILLE_HOME='${box.tv}' TASKVILLE_URL='${url}' '${box.shim}'`;
+const commandFor = (box: Sandbox, url = "http://127.0.0.1:4807", shim = box.shim) =>
+  `TASKVILLE_HOME='${box.tv}' TASKVILLE_URL='${url}' '${shim}'`;
+const telemetryFor = (event: string, box: Sandbox, url?: string) =>
+  commandFor(box, url, expectedTelemetryPath(event, box.shim)) +
+  expectedTelemetryMode(event, box.shim);
 afterEach(() => sb?.remove());
 
 const write = (path: string, text: string) => {
@@ -46,7 +50,7 @@ const ours = (path: string) =>
   Object.values(hooksOf(path))
     .flat()
     .flatMap((group) => group.hooks)
-    .filter((h) => String(h.command).includes("taskville-claude-code-shim.sh"));
+    .filter((h) => /taskville-claude-code-(shim|context)\.sh/.test(String(h.command)));
 
 describe("install --scope user", () => {
   it("adds one async command hook per telemetry event, pointing at a copied shim", async () => {
@@ -63,7 +67,7 @@ describe("install --scope user", () => {
           hooks: [
             {
               type: "command",
-              command: commandFor(sb) + expectedTelemetryMode(event, sb.shim),
+              command: telemetryFor(event, sb),
               async: true,
             },
           ],
@@ -181,8 +185,7 @@ describe("install --scope user", () => {
           hooks: [
             {
               type: "command",
-              command:
-                commandFor(sb, "http://127.0.0.1:5123") + expectedTelemetryMode(event, sb.shim),
+              command: telemetryFor(event, sb, "http://127.0.0.1:5123"),
               async: true,
             },
           ],
@@ -386,7 +389,7 @@ describe("hook command", () => {
     );
     // --url and the env both given: the flag wins. TASKVILLE_HOME from the env is the home here.
     expect(r.code, r.stderr).toBe(0);
-    const shim = join(sb.root, "other", "hooks", "taskville-claude-code-shim.sh");
+    const shim = join(sb.root, "other", "hooks", "taskville-claude-code-context.sh");
     const command = String(hooksOf(sb.userSettings).SessionStart?.[0]?.hooks[0]?.command);
     expect(command).toBe(
       `TASKVILLE_HOME='${join(sb.root, "other")}' TASKVILLE_URL='http://127.0.0.1:4807' '${shim}'` +
@@ -408,7 +411,7 @@ describe("hook command", () => {
     expect(r.code, r.stderr).toBe(0);
     const command = String(hooksOf(sb.userSettings).SessionStart?.[0]?.hooks[0]?.command);
     // Run the exact command under sh -c with the shim swapped for a probe that prints what it got.
-    const shim = join(odd, "hooks", "taskville-claude-code-shim.sh");
+    const shim = join(odd, "hooks", "taskville-claude-code-context.sh");
     writeFileSync(
       shim,
       `#!/bin/sh\nprintf '%s|' "$0" "$TASKVILLE_HOME" "\${TASKVILLE_URL-unset}" "$@"\n`,
@@ -436,7 +439,7 @@ describe("hook command", () => {
     const r = await tv(sb, ["install", "claude-code", "--scope", "user", "--yes"]);
     expect(r.code, r.stderr).toBe(0);
     expect(hooksOf(sb.userSettings).SessionStart?.[0]?.hooks[0]?.command).toBe(
-      commandFor(sb, "http://127.0.0.1:5999") + expectedTelemetryMode("SessionStart", sb.shim),
+      telemetryFor("SessionStart", sb, "http://127.0.0.1:5999"),
     );
     expect(hooksOf(sb.userSettings).PermissionRequest).toEqual([
       { hooks: [bridgeHook("http://127.0.0.1:5999")] },

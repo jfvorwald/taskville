@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -14,7 +15,15 @@ import { dirname, join } from "node:path";
 import { maskMarker } from "@taskville/adapters/redact";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { hookPayload, startServer, TOKEN, UUID } from "../shim/harness.ts";
-import { expectedTelemetryMode, json, read, type Sandbox, sandbox, tv } from "./helpers.ts";
+import {
+  expectedTelemetryMode,
+  expectedTelemetryPath,
+  json,
+  read,
+  type Sandbox,
+  sandbox,
+  tv,
+} from "./helpers.ts";
 
 const credential = ["sk", "-ant-", "synthetic-context-test-1234".repeat(6)].join("");
 const later = "private-synthetic-second-line";
@@ -169,6 +178,10 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
   const install = (...args: string[]) =>
     tv(box, ["install", source, "--scope", "project", "--url", server.url, ...args]);
 
+  const legacyShim = () => join(hookDir, `taskville-${source}-shim.sh`);
+  const commandFor = (shim: string) =>
+    `TASKVILLE_HOME='${box.tv}' TASKVILLE_URL='${server.url}' '${shim}'`;
+
   function installedCommand(event: string) {
     const handlers = (json(settings) as Settings).hooks[event]?.flatMap((group) => group.hooks);
     expect(handlers).toHaveLength(1);
@@ -261,6 +274,71 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
     },
   );
 
+  it.each([
+    { optIn: false, status: 202 },
+    { optIn: false, status: 503 },
+    { optIn: true, status: 202 },
+    { optIn: true, status: 503 },
+  ])(
+    "keeps registered context hooks working after an older scope replaces its shim (opt-in $optIn, HTTP $status)",
+    async ({ optIn, status }) => {
+      const result = await install("--yes", ...(optIn ? ["--prompt-line"] : []));
+      expect(result.code, result.stderr).toBe(0);
+      const oldShim = legacyShim();
+      const legacy = commandFor(oldShim);
+      expect(existsSync(oldShim)).toBe(true);
+      expect(installedCommand("PostToolUse")).toBe(`${legacy} --tool`);
+
+      // Model an older install in another project replacing its usual shared shim.
+      const sentinel = "synthetic older scope shim";
+      const replacement = join(box.root, "older-scope-shim");
+      writeFileSync(replacement, `#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '${sentinel}'\n`, {
+        flag: "wx",
+        mode: 0o700,
+      });
+      renameSync(replacement, oldShim);
+      for (const command of [legacy, installedCommand("PostToolUse")]) {
+        const control = await emit("PostToolUse", hookPayload(577), { command });
+        expect(control.stdout.trim()).toBe(sentinel);
+        expect(control.bodies).toEqual([]);
+        expect(control.records).toEqual([]);
+      }
+
+      server.setMode({ kind: "status", status });
+      const mask = maskMarker("anthropic-key");
+      const humanLine = "Synthetic human line";
+      for (const [event, input, projection] of [
+        [
+          "UserPromptSubmit",
+          prompt(`${humanLine} ${credential}\n${later}`),
+          optIn ? { promptLine: `${humanLine} ${mask}` } : {},
+        ],
+        ["SessionStart", title(`Review ${credential}\r\n${later}`), { title: `Review ${mask}` }],
+      ] as const) {
+        const target = expectedTelemetryPath(event, oldShim);
+        expect
+          .soft(installedCommand(event))
+          .toBe(commandFor(target) + expectedTelemetryMode(event, target, optIn));
+        const observed = await emit(event, input);
+        expectNoPrivateBytes(observed.visible, [
+          sentinel,
+          "sk-ant-",
+          later,
+          ...(!optIn ? [humanLine] : []),
+        ]);
+        expect.soft(observed.bodies, event).toHaveLength(1);
+        expect.soft(observed.records, event).toHaveLength(status === 503 ? 1 : 0);
+        if (observed.bodies.length === 1) {
+          expect(expectDelivery(observed, event, status)).toEqual({
+            ...routing,
+            hook_event_name: event,
+            ...projection,
+          });
+        }
+      }
+    },
+  );
+
   it.each([202, 503])(
     "masks a value whose sensitive field name is on line two under HTTP %i",
     async (status) => {
@@ -340,10 +418,10 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
   });
 
   it("replaces the old owned command and uninstalls mixed generations without removing an edit", async () => {
-    const shim = join(hookDir, `taskville-${source}-shim.sh`);
+    const shim = legacyShim();
     const legacy: Handler = {
       type: "command",
-      command: `TASKVILLE_HOME='${box.tv}' TASKVILLE_URL='${server.url}' '${shim}'`,
+      command: commandFor(shim),
       async: true,
     };
     const edited: Handler = { ...legacy, command: `${legacy.command} # my edited hook` };
@@ -359,7 +437,8 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
     expect(handlers).toHaveLength(2);
     expect(handlers).toContainEqual(edited);
     expect(handlers).not.toContainEqual(legacy);
-    const command = legacy.command + expectedTelemetryMode("UserPromptSubmit", shim, true);
+    const target = expectedTelemetryPath("UserPromptSubmit", shim);
+    const command = commandFor(target) + expectedTelemetryMode("UserPromptSubmit", target, true);
     expect(handlers).toContainEqual({ ...legacy, command });
     const editedNew = { ...legacy, command: `${command} # my edited context hook` };
     groups.push({ hooks: [editedNew] });
@@ -465,9 +544,10 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
   it("prefers the installer-selected runtime for a legacy command even with system Node", async () => {
     const runtime = copyTestRuntime(box);
     const command = commandWithRuntime(runtime);
-    const shim = join(hookDir, `taskville-${source}-shim.sh`);
-    const legacy = `TASKVILLE_HOME='${box.tv}' TASKVILLE_URL='${server.url}' '${shim}'`;
-    expect(command.startsWith(`${legacy} --context `)).toBe(true);
+    const shim = legacyShim();
+    const legacy = commandFor(shim);
+    const context = commandFor(expectedTelemetryPath("UserPromptSubmit", shim));
+    expect(command.startsWith(`${context} --context `)).toBe(true);
     const selectedProbe = join(box.root, "selected-node-was-run");
     const quote = (arg: string) => `'${arg.replaceAll("'", "'\\''")}'`;
     rmSync(runtime);
@@ -529,13 +609,16 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
     async (delivery) => {
       const installed = await install("--yes");
       expect(installed.code, installed.stderr).toBe(0);
-      const shim = join(hookDir, `taskville-${source}-shim.sh`);
-      const command = `TASKVILLE_HOME='${box.tv}' TASKVILLE_URL='${server.url}' '${shim}'`;
+      const shim = legacyShim();
+      const command = commandFor(shim);
       const offline = delivery === "engine offline";
       if (offline) rmSync(join(box.tv, "engine.json"));
 
       for (const event of ["UserPromptSubmit", "SessionStart"]) {
-        expect(installedCommand(event)).toBe(command + expectedTelemetryMode(event, shim));
+        const target = expectedTelemetryPath(event, shim);
+        expect(installedCommand(event)).toBe(
+          commandFor(target) + expectedTelemetryMode(event, target),
+        );
         const input = { ...routing, hook_event_name: event, agent_id: "valid-helper-id" };
         const valid = await emit(event, input, { command });
         expect(valid.bodies).toHaveLength(offline ? 0 : 1);
@@ -546,6 +629,34 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
         const invalid = await emit(event, { ...input, agent_id: "bad:id" }, { command });
         expect.soft(invalid.bodies).toHaveLength(0);
         expect.soft(invalid.records).toHaveLength(0);
+      }
+    },
+  );
+
+  it.each([202, 503])(
+    "drops unknown and ambiguous installed legacy events under HTTP %i",
+    async (status) => {
+      const result = await install("--yes");
+      expect(result.code, result.stderr).toBe(0);
+      const command = commandFor(legacyShim());
+      server.setMode({ kind: "status", status });
+      const tool = hookPayload(577);
+      const ordinary = await emit("PostToolUse", tool, { command });
+      expect(ordinary.bodies).toHaveLength(1);
+      expect(ordinary.bodies[0]).toContain(JSON.stringify(tool));
+      expect(ordinary.records).toHaveLength(status === 503 ? 1 : 0);
+      if (status === 503) expect(ordinary.records[0]).toContain(JSON.stringify(tool));
+
+      const rawField = `${credential}\n${later}`;
+      const unknown = { ...tool, hook_event_name: "UnrecognizedHook", rawField };
+      const ambiguous =
+        JSON.stringify({ ...tool, hook_event_name: "UserPromptSubmit", rawField }).slice(0, -1) +
+        ',"\\u0068ook_event_name":"PostToolUse"}';
+      for (const input of [unknown, ambiguous]) {
+        const observed = await emit("PostToolUse", input, { command });
+        expect.soft(observed.bodies).toEqual([]);
+        expect.soft(observed.records).toEqual([]);
+        expectNoPrivateBytes(observed.visible);
       }
     },
   );

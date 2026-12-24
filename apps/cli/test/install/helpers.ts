@@ -54,6 +54,12 @@ export const isLink = (path: string) => lstatSync(path).isSymbolicLink();
 
 const quoteShellWord = (arg: string) => `'${arg.replaceAll("'", "'\\''")}'`;
 
+export function expectedTelemetryPath(event: string, shim: string): string {
+  return event === "UserPromptSubmit" || event === "SessionStart"
+    ? shim.replace(/-shim\.sh$/, "-context.sh")
+    : shim;
+}
+
 export function expectedTelemetryMode(event: string, shim: string, promptLine = false): string {
   if (event !== "UserPromptSubmit" && event !== "SessionStart") return " --tool";
   const filter = join(dirname(shim), "context-filter.mjs");

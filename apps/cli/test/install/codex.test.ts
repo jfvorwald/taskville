@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   expectedTelemetryMode,
+  expectedTelemetryPath,
   expectedTelemetryShim,
   isLink,
   json,
@@ -19,8 +20,8 @@ import {
 // <repo>/.codex/hooks.json, never config.toml. Always a temporary HOME and project directory.
 //
 // Pinned shape (same group layout as the Claude Code installer, no matcher):
-// - telemetry shim: apps/cli/hooks/codex-shim.sh, copied to <taskville home>/hooks/
-//   taskville-codex-shim.sh, called with the mode and arguments for the event;
+// - telemetry shim: taskville-codex-shim.sh for ordinary and legacy commands, and
+//   taskville-codex-context.sh for SessionStart and UserPromptSubmit;
 // - permission forwarder: apps/cli/hooks/codex-permission-bridge.sh, copied to
 //   <taskville home>/hooks/taskville-codex-permission.sh, run for PermissionRequest;
 // - async telemetry events, synchronous SessionEnd and SubagentStop (timeout 1 to 3 s),
@@ -64,7 +65,8 @@ const HOOKS_DIR = join(import.meta.dirname, "../../hooks");
 const commandFor = (path: string, box: Sandbox, url = "http://127.0.0.1:4807") =>
   `TASKVILLE_HOME='${box.tv}' TASKVILLE_URL='${url}' '${path}'`;
 const telemetryFor = (event: string, box: Sandbox, url?: string) =>
-  commandFor(shimCopy(box), box, url) + expectedTelemetryMode(event, shimCopy(box));
+  commandFor(expectedTelemetryPath(event, shimCopy(box)), box, url) +
+  expectedTelemetryMode(event, shimCopy(box));
 
 const write = (path: string, text: string) => {
   mkdirSync(dirname(path), { recursive: true });
