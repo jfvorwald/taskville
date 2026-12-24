@@ -438,31 +438,44 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
     expect(JSON.parse(ordinary.bodies[0] ?? "")).toMatchObject({ payload: tool });
   });
 
-  it.skipIf(["/usr/bin/node", "/usr/local/bin/node", "/opt/homebrew/bin/node"].some(existsSync))(
-    "uses the installed runtime for a legacy command on a machine without system Node",
-    async () => {
-      const runtime = join(box.root, "selected-node");
-      copyFileSync(process.execPath, runtime, constants.COPYFILE_FICLONE);
-      const command = commandWithRuntime(runtime);
-      const shim = join(hookDir, `taskville-${source}-shim.sh`);
-      const legacy = `TASKVILLE_HOME='${box.tv}' TASKVILLE_URL='${server.url}' '${shim}'`;
-      expect(command.startsWith(`${legacy} --context `)).toBe(true);
-      const selectedProbe = join(box.root, "selected-node-was-run");
-      const quote = (arg: string) => `'${arg.replaceAll("'", "'\\''")}'`;
-      writeFileSync(
-        runtime,
-        `#!/bin/sh\n: > ${quote(selectedProbe)}\nexec ${quote(process.execPath)} "$@"\n`,
-      );
+  it("prefers the installer-selected runtime for a legacy command even with system Node", async () => {
+    const runtime = join(box.root, "selected-node");
+    copyFileSync(process.execPath, runtime, constants.COPYFILE_FICLONE);
+    const command = commandWithRuntime(runtime);
+    const shim = join(hookDir, `taskville-${source}-shim.sh`);
+    const legacy = `TASKVILLE_HOME='${box.tv}' TASKVILLE_URL='${server.url}' '${shim}'`;
+    expect(command.startsWith(`${legacy} --context `)).toBe(true);
+    const selectedProbe = join(box.root, "selected-node-was-run");
+    const quote = (arg: string) => `'${arg.replaceAll("'", "'\\''")}'`;
+    writeFileSync(
+      runtime,
+      `#!/bin/sh\n: > ${quote(selectedProbe)}\nexec ${quote(process.execPath)} "$@"\n`,
+    );
 
-      const observed = await emit("UserPromptSubmit", prompt(`${credential}\n${later}`), {
-        command: legacy,
-      });
-      expect(expectRouting(observed.bodies, "UserPromptSubmit")).not.toHaveProperty("promptLine");
-      expectNoPrivateBytes(observed.visible);
-      expect(existsSync(selectedProbe)).toBe(true);
-      expect(existsSync(nodeProbe)).toBe(false);
-    },
-  );
+    const control = await emit("UserPromptSubmit", prompt("Selected runtime control"), { command });
+    expect(expectRouting(control.bodies, "UserPromptSubmit").promptLine).toBe(
+      "Selected runtime control",
+    );
+    expect(existsSync(selectedProbe)).toBe(true);
+    rmSync(selectedProbe);
+
+    const tool = hookPayload(577);
+    const ordinary = await emit("PostToolUse", tool);
+    expect(ordinary.bodies).toHaveLength(1);
+    expect(JSON.parse(ordinary.bodies[0] ?? "")).toMatchObject({ payload: tool });
+    expect(existsSync(selectedProbe)).toBe(false);
+    expect(existsSync(nodeProbe)).toBe(false);
+
+    const observed = await emit("UserPromptSubmit", prompt(`${credential}\n${later}`), {
+      command: legacy,
+    });
+    expect(expectRouting(observed.bodies, "UserPromptSubmit")).not.toHaveProperty("promptLine");
+    expectNoPrivateBytes(observed.visible);
+    expect(existsSync(nodeProbe)).toBe(false);
+    expect(existsSync(selectedProbe), "legacy hook should run the installer-selected Node").toBe(
+      true,
+    );
+  });
 
   it("keeps ordinary tools working when the installed context filter is removed", async () => {
     const installed = await install("--prompt-line", "--yes");
