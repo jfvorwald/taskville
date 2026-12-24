@@ -56,6 +56,14 @@ export class SettingsError extends Error {
 /** Single-quotes `value` for a POSIX shell: `'` becomes `'\''`. */
 export const shellQuote = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
 
+/** Bind old no-argument commands to the Node executable used for installation. */
+export function renderTelemetryShim(source: string): string {
+  const marker = "\ninstalled_node=''\n";
+  if (!source.includes(marker))
+    throw new SettingsError("telemetry shim is missing its runtime slot");
+  return source.replace(marker, () => `\ninstalled_node=${shellQuote(process.execPath)}\n`);
+}
+
 export interface CommandParts {
   shimPath: string;
   /** Set only when it is not the default (~/.taskville). */

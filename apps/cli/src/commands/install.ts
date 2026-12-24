@@ -39,6 +39,7 @@ import {
   parseSettings,
   removeOtelSettings,
   removeTaskvilleHooks,
+  renderTelemetryShim,
   SettingsError,
   SHIM_NAME,
   serialize,
@@ -349,7 +350,7 @@ export async function install(io: Io, args: string[]): Promise<number> {
   const p = plan(io, args, INSTALL_USAGE);
   const { url, port, hookTimeoutSeconds } = engineTarget(p);
   if (!isAbsolute(p.home)) fail(`the Taskville home ${p.home} is not absolute`);
-  const shimSource = readFileSync(SHIM_SOURCE, "utf8");
+  const shimSource = renderTelemetryShim(readFileSync(SHIM_SOURCE, "utf8"));
   const shim = checkShim(p.home, SHIM_NAME, shimSource);
   const filter = await planContextFilter(p);
   // Both variables are always set: the hook runs in Claude Code's environment, where an inherited

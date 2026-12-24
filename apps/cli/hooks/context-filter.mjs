@@ -19,11 +19,23 @@ let size = 0;
 function project(text) {
   const value = JSON.parse(text);
   if (value === null || Array.isArray(value) || typeof value !== "object") return;
-  if (value.hook_event_name !== event || !isHookId(value.session_id, MAX_SESSION_ID)) return;
+  const hook = value.hook_event_name;
+  const legacy = event === "legacy";
+  if (hook !== "UserPromptSubmit" && hook !== "SessionStart") {
+    if (
+      legacy &&
+      typeof hook === "string" &&
+      !["prompt", "session_title", "promptLine", "title"].some((key) => Object.hasOwn(value, key))
+    ) {
+      return text.replace(/[\r\n]/g, "");
+    }
+    return;
+  }
+  if ((!legacy && hook !== event) || !isHookId(value.session_id, MAX_SESSION_ID)) return;
   if (duplicateKey(text) !== undefined) return;
   if (Object.hasOwn(value, "agent_id") && !isHookId(value.agent_id, MAX_AGENT_ID)) return;
 
-  const payload = { hook_event_name: event, session_id: value.session_id };
+  const payload = { hook_event_name: hook, session_id: value.session_id };
   if (
     typeof value.cwd === "string" &&
     value.cwd.startsWith("/") &&
@@ -34,7 +46,14 @@ function project(text) {
   }
   if (Object.hasOwn(value, "agent_id")) payload.agent_id = value.agent_id;
 
-  if (event === "UserPromptSubmit") {
+  if (legacy || hook === "SessionStart") {
+    if (["startup", "resume", "clear", "compact"].includes(value.source))
+      payload.source = value.source;
+    if (isHookId(value.agent_type, 200)) payload.agent_type = value.agent_type;
+  }
+  if (legacy) return JSON.stringify(payload);
+
+  if (hook === "UserPromptSubmit") {
     const prompt = value.prompt;
     if (
       source === "claude-code" &&
@@ -43,16 +62,10 @@ function project(text) {
     )
       return;
     if (optIn === "--prompt-line") payload.promptLine = localLine(prompt);
-    return JSON.stringify(payload);
-  }
-
-  if (event === "SessionStart") {
-    if (["startup", "resume", "clear", "compact"].includes(value.source))
-      payload.source = value.source;
-    if (isHookId(value.agent_type, 200)) payload.agent_type = value.agent_type;
+  } else {
     payload.title = localLine(value.session_title);
-    return JSON.stringify(payload);
   }
+  return JSON.stringify(payload);
 }
 
 function next(error, count) {

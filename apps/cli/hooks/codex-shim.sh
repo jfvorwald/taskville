@@ -19,6 +19,8 @@ umask 077
 exec 4>&2 1>/dev/null 2>&1 3<&0 || exit 0
 
 CAP=5241856
+# The installer fills this slot for legacy commands from other scopes.
+installed_node=''
 LOCK_TRIES=20
 LOCK_NAP=0.05
 
@@ -93,9 +95,13 @@ private_dir() {
   [ -z "$_loose" ]
 }
 
-# A no-argument command has no installer-provided runtime. Use a fixed system
-# location and a JSON parser in memory; this path can never emit an excerpt.
+# Legacy commands from a second scope use the same installed runtime and filter.
+# An uninstalled shim can still parse input with a fixed system Node.
 legacy_payload() {
+  if [ -n "$installed_node" ]; then
+    context_payload --context legacy "$installed_node" "$home/hooks/context-filter.mjs"
+    return
+  fi
   for node in /usr/bin/node /usr/local/bin/node /opt/homebrew/bin/node; do
     [ -x "$node" ] && break
   done
@@ -126,6 +132,9 @@ legacy_payload() {
         if (!value || Array.isArray(value) || typeof value !== "object") return;
         const event = value.hook_event_name;
         if (event === "UserPromptSubmit" || event === "SessionStart") {
+          const agent = value.agent_id;
+          if (Object.hasOwn(value, "agent_id") &&
+              (typeof agent !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$/.test(agent))) return;
           const payload = { hook_event_name: event };
           for (const key of ["session_id", "agent_id", "agent_type"]) {
             const id = value[key];
@@ -154,7 +163,7 @@ legacy_payload() {
 
 context_payload() {
   [ "$#" -eq 4 ] || [ "$#" -eq 5 ] || return 1
-  case $2 in UserPromptSubmit | SessionStart) ;; *) return 1 ;; esac
+  case $2 in UserPromptSubmit | SessionStart | legacy) ;; *) return 1 ;; esac
   case $3 in /*) ;; *) return 1 ;; esac
   case $4 in "$home"/hooks/context-filter.mjs) ;; *) return 1 ;; esac
   [ -x "$3" ] && [ -f "$3" ] || return 1

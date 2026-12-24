@@ -32,6 +32,7 @@ import {
   parseSettings,
   put,
   removeTaskvilleHooks,
+  renderTelemetryShim,
   serialize,
   type TelemetryCommand,
 } from "./install-settings.ts";
@@ -125,7 +126,7 @@ export async function installCodex(io: Io, args: string[]): Promise<number> {
   const p = plan(io, args, INSTALL_USAGE, "codex");
   const { url } = engineTarget(p);
   if (!isAbsolute(p.home)) fail(`the Taskville home ${p.home} is not absolute`);
-  const shimSource = readFileSync(SHIM_SOURCE, "utf8");
+  const shimSource = renderTelemetryShim(readFileSync(SHIM_SOURCE, "utf8"));
   const permissionSource = readFileSync(PERMISSION_SOURCE, "utf8");
   const shim = checkShim(p.home, CODEX_SHIM_NAME, shimSource);
   const permission = checkShim(p.home, CODEX_PERMISSION_NAME, permissionSource);
