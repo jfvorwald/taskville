@@ -210,3 +210,53 @@ it("walks a fifth Workshop worker to a distinct workstation while the first four
   expect(new Set(arrivals.map(({ slotId }) => slotId)).size).toBe(5);
   expect(new Set(arrivals.map(({ x, z }) => `${x},${z}`)).size).toBe(5);
 });
+
+it("walks from Review to Dispatch without passing through occupied Workshop stops", () => {
+  const workers: NavIntent[] = Array.from({ length: 5 }, (_, index) => ({
+    id: `worker-${index}`,
+    area: "workshop",
+    rest: "working",
+  }));
+  const traveler = (area: "review" | "dispatch"): NavIntent => ({
+    id: "traveler",
+    area,
+    rest: "working",
+  });
+  const navigator = createNavigator({ layout });
+  navigator.sync([...workers, traveler("review")], { place: true });
+  navigator.tick(0);
+  const occupied = workers.map(({ id }) => {
+    const person = navigator.get(id);
+    if (!person || !workshopSlots.some((slot) => slot.id === person.slotId))
+      throw new Error(`No Workshop workstation for ${id}`);
+    return { person, closest: Infinity };
+  });
+  expect(new Set(occupied.map(({ person }) => person.slotId)).size).toBe(5);
+  const walker = navigator.get("traveler");
+  if (!walker) throw new Error("Missing Review traveler");
+  const origin = layout.slots.find(({ id }) => id === walker.slotId);
+  expect(origin?.areaId).toBe("review");
+
+  navigator.sync([...workers, traveler("dispatch")]);
+  const destination = layout.slots.find(({ id }) => id === walker.slotId);
+  expect(destination?.areaId).toBe("dispatch");
+  expect(walker.onTheWay).toBe(true);
+  for (let now = 20; walker.onTheWay && now <= 60_000; now += 20) {
+    navigator.tick(now);
+    for (const stop of occupied) {
+      const { x, z } = stop.person;
+      stop.closest = Math.min(stop.closest, Math.hypot(walker.x - x, walker.z - z));
+    }
+  }
+  expect(walker).toMatchObject({
+    state: "working",
+    x: destination?.x,
+    z: destination?.z,
+  });
+  // Match the navigator's default personal spacing, including after it yields to a blocker.
+  expect(
+    occupied
+      .filter(({ closest }) => closest < 0.7)
+      .map(({ person, closest }) => `${person.slotId}: ${closest.toFixed(3)} m`),
+  ).toEqual([]);
+});

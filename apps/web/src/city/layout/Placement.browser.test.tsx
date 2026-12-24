@@ -5,6 +5,7 @@ import {
   DirectionalLight,
   Light,
   OrthographicCamera,
+  Raycaster,
   Vector3,
   WebGLRenderTarget,
 } from "three";
@@ -24,6 +25,7 @@ import {
   type SubagentPhase,
 } from "../crew/subagents/lifecycle.ts";
 import { doorRadius, reachOf, workSpot } from "../crew/subagents/spots.ts";
+import { LEAD, mount, sub, WORKING_MS } from "../crew/subagents/testScene.tsx";
 import { createCrewTracker } from "../crew/subagents/tracker.ts";
 import { CameraDriver } from "../interaction/CameraDriver.tsx";
 import { createCameraRig } from "../interaction/cameraRig.ts";
@@ -34,7 +36,14 @@ import { DAY_EMISSIVE } from "../lighting/emissive.ts";
 import { DEFAULT_ACTIVITY_AREAS } from "../movement/areas.ts";
 import { buildModels } from "../movement/models.ts";
 import { createNavigator, type NavAgent, type NavIntent } from "../movement/navigator.ts";
-import { buildCityLayout, type CityLayout } from "./index.ts";
+import {
+  buildCityLayout,
+  CITY_CAMERA,
+  type CityLayout,
+  fitZoom,
+  nodeById,
+  projectToScreen,
+} from "./index.ts";
 
 // Busy imports the Git watcher only to name one synthetic source. Keep the same ID without
 // loading the watcher's Node-only file and process APIs into Chromium.
@@ -343,6 +352,29 @@ function checkDaylightDoorSpill(state: RootState, layout: CityLayout) {
   }
 }
 
+function checkPlazaFooting({ scene }: RootState, layout: CityLayout) {
+  const ground = scene.getObjectByName("ground");
+  const center = nodeById(layout, layout.plazaNodeId);
+  const edge = layout.graph.edges.find(
+    ({ from, to }) => from === layout.plazaNodeId || to === layout.plazaNodeId,
+  );
+  const approach = edge && nodeById(layout, edge.from === layout.plazaNodeId ? edge.to : edge.from);
+  if (!ground || !center || !approach) throw new Error("Missing drawn plaza or its crossing");
+  const heightAt = (along: number) => {
+    const x = center.x + (approach.x - center.x) * along;
+    const z = center.z + (approach.z - center.z) * along;
+    const ray = new Raycaster(new Vector3(x, 2, z), new Vector3(0, -1, 0));
+    const hit = ray.intersectObject(ground, true)[0];
+    if (!hit) throw new Error("Missing rendered plaza surface");
+    return hit.point.y;
+  };
+  const paving = heightAt(0.5);
+  const raised = Math.max(heightAt(0), heightAt(0.125)) - paving;
+  expect
+    .soft(raised, `plaza safe stop and crossing rise ${raised.toFixed(3)} m above their pavement`)
+    .toBeLessThanOrEqual(0.02);
+}
+
 it.each(["day", "night"] as const)(
   "reserves Busy placement at 1440 × 900 by %s",
   async (mode) => {
@@ -403,7 +435,10 @@ it.each(["day", "night"] as const)(
             `${mode} light budget (${lights.map(({ name }) => name).join(", ")})`,
           )
           .toEqual(["DirectionalLight", "HemisphereLight"]);
-        if (mode === "day") checkDaylightDoorSpill(state, layout);
+        if (mode === "day") {
+          checkDaylightDoorSpill(state, layout);
+          checkPlazaFooting(state, layout);
+        }
 
         const { camera } = state;
         camera.updateMatrixWorld();
@@ -777,5 +812,207 @@ it("keeps the rendered doorway glow responsive while the facade fades and after 
     target.dispose();
     await view.unmount();
     setSharedEmissiveLevel(1);
+  }
+}, 20_000);
+
+it("gives the first two helpers of one Workshop parent distinct projected space", async () => {
+  const layout = buildCityLayout();
+  const parent = layout.slots.find(({ areaId }) => areaId === "workshop");
+  if (!parent) throw new Error("Missing Workshop workstation");
+  const ids = ["first-helper", "second-helper"];
+  const group = await mount([LEAD, ...ids.map((id) => sub(id, LEAD.id))], {
+    anchor: [parent.x, 0, parent.z],
+  });
+  try {
+    group.clock.now = WORKING_MS;
+    await group.frames(2);
+    const viewport = { width: WIDTH, height: HEIGHT };
+    const zoom = fitZoom(viewport, CITY_CAMERA, layout);
+    const bodies = ids.map((id) => {
+      const bot = group.bot(id);
+      if (!bot || !group.shown(id)) throw new Error(`Missing drawn helper ${id}`);
+      const { x, y, z } = group.at(bot);
+      return silhouette({ x, z, helper: true, held: false }, (px, _py, pz) =>
+        projectToScreen({ x: px, y, z: pz }, zoom, viewport, CITY_CAMERA),
+      )[0];
+    });
+    const [a, b] = bodies;
+    expect(
+      overlaps(a, b),
+      `drawn sibling feet are ${Math.abs(a.left - b.left).toFixed(1)} px apart horizontally and ${Math.abs(a.bottom - b.bottom).toFixed(1)} px vertically`,
+    ).toBe(false);
+  } finally {
+    await group.unmount();
+  }
+}, 20_000);
+
+it("moves the rendered Dispatch ground shadow as the daylight key turns", async () => {
+  const layout = buildCityLayout();
+  const footprint = layout.areas.find(({ id }) => id === "dispatch")?.footprint;
+  if (!footprint) throw new Error("Missing Dispatch footprint");
+  const at = (hour: number) => Date.UTC(2026, 0, 15, hour);
+  const previousMode = themeController.store.getState().mode;
+  const lighting = createLightingController({
+    theme: themeController,
+    now: () => at(8),
+    timeZone: "UTC",
+  });
+  let sceneState: (() => RootState) | undefined;
+  const view = await render(
+    <div style={{ width: 320, height: 240 }}>
+      <Canvas
+        dpr={1}
+        frameloop="never"
+        onCreated={({ get }) => {
+          sceneState = get;
+        }}
+      >
+        <CityScene layout={layout} />
+        <DayNightLighting controller={lighting} start={false} />
+      </Canvas>
+    </div>,
+  );
+  const target = new WebGLRenderTarget(4, 4);
+  try {
+    await vi.waitFor(
+      () => {
+        const state = sceneState?.();
+        expect(state?.scene.getObjectByName("ground-light")).toBeDefined();
+        expect(state?.scene.children.some((object) => object instanceof DirectionalLight)).toBe(
+          true,
+        );
+      },
+      { timeout: 10_000 },
+    );
+    const state = sceneState?.();
+    const groundLight = state?.scene.getObjectByName("ground-light");
+    const dispatch = state?.scene.getObjectByName("building-dispatch");
+    const sun = state?.scene.children.find((object) => object instanceof DirectionalLight);
+    if (!state || !groundLight || !dispatch || !sun) throw new Error("Missing drawn daylight city");
+
+    // Compare three patches on the paving behind the beacon, away from the door spill.
+    const { cx, cz, halfX, halfZ } = footprint;
+    const z = cz - halfZ - 1;
+    const points = {
+      west: new Vector3(cx - halfX - 0.85, 0.1, z),
+      east: new Vector3(cx + halfX + 0.85, 0.1, z),
+      north: new Vector3(cx, 0.1, z),
+    };
+    const readShadow = (point: Vector3) => {
+      const probe = new OrthographicCamera(-0.12, 0.12, 0.12, -0.12, 0.1, 2);
+      probe.up.set(0, 0, -1);
+      probe.position.set(point.x, 1, point.z);
+      probe.lookAt(point.x, 0, point.z);
+      const shaded = renderedBrightness(state, probe, target);
+      groundLight.visible = false;
+      try {
+        const bare = renderedBrightness(state, probe, target);
+        expect(bare, "probe sees the paving").toBeGreaterThan(0);
+        return (bare - shaded) / bare;
+      } finally {
+        groundLight.visible = true;
+      }
+    };
+    for (const [hour, shadedSide, clearSide] of [
+      [8, "east", "west"],
+      [12, "north", "east"],
+      [16, "west", "east"],
+    ] as const) {
+      flushSync(() => lighting.setTime(at(hour)));
+      state.advance(hour);
+      const towardSun = sun.position.clone().sub(sun.target.position).normalize();
+      for (const [side, inShadow] of [
+        [shadedSide, true],
+        [clearSide, false],
+      ] as const) {
+        const ray = new Raycaster(points[side], towardSun);
+        expect(
+          ray.intersectObject(dispatch, true).length > 0,
+          `${hour}:00 key ray from ${side}`,
+        ).toBe(inShadow);
+      }
+      const shaded = readShadow(points[shadedSide]);
+      const clear = readShadow(points[clearSide]);
+      expect
+        .soft(
+          shaded,
+          `${hour}:00 ${shadedSide} attenuation ${shaded.toFixed(3)} vs ${clearSide} ${clear.toFixed(3)}`,
+        )
+        .toBeGreaterThan(clear);
+    }
+  } finally {
+    target.dispose();
+    await view.unmount();
+    themeController.setMode(previousMode);
+    setSharedEmissiveLevel(1);
+  }
+}, 20_000);
+
+it("preserves the supplied city layout fit through driver zoom, reset and resize", async () => {
+  const previousViewport = { width: window.innerWidth, height: window.innerHeight };
+  const layout = buildCityLayout();
+  const enlargedLayout = (scale: number): CityLayout => {
+    const { minX, maxX, minZ, maxZ } = layout.bounds;
+    return {
+      ...layout,
+      bounds: { minX: minX * scale, maxX: maxX * scale, minZ: minZ * scale, maxZ: maxZ * scale },
+    };
+  };
+  const wide = enlargedLayout(2);
+  const smaller = enlargedLayout(1.5);
+  const rig = createCameraRig();
+  let sceneState: (() => RootState) | undefined;
+  const stage = (supplied: CityLayout) => (
+    <div style={{ position: "fixed", inset: 0 }}>
+      <Canvas
+        dpr={1}
+        frameloop="never"
+        onCreated={({ get }) => {
+          sceneState = get;
+        }}
+      >
+        <CityScene layout={supplied} />
+        <CameraDriver rig={rig} />
+      </Canvas>
+    </div>
+  );
+  await page.viewport(WIDTH, HEIGHT);
+  try {
+    const view = await render(stage(wide));
+    try {
+      await vi.waitFor(() => expect(sceneState?.().camera).toBeInstanceOf(OrthographicCamera), {
+        timeout: 10_000,
+      });
+      const state = sceneState?.();
+      if (!state) throw new Error("Missing custom city camera");
+      let time = 0;
+      const checkFit = (supplied: CityLayout, multiplier: number, label: string) => {
+        state.advance(++time);
+        const { camera, size } = sceneState?.() ?? state;
+        camera.updateMatrixWorld();
+        const corner = new Vector3(supplied.bounds.maxX, 0, supplied.bounds.minZ);
+        const expectedZoom = fitZoom(size, CITY_CAMERA, supplied) * multiplier;
+        const expectedX = projectToScreen(corner, expectedZoom, size, CITY_CAMERA).x;
+        const actualX = ((corner.project(camera).x + 1) * size.width) / 2;
+        expect.soft(actualX, label).toBeCloseTo(expectedX, 2);
+      };
+
+      checkFit(wide, 1, "initial custom layout right corner");
+      rig.zoomBy(1.25);
+      checkFit(wide, 1.25, "right corner after user zoom");
+      rig.reset();
+      checkFit(wide, 1, "right corner after reset");
+      await view.rerender(stage(smaller));
+      checkFit(smaller, 1, "right corner after a same-size layout change");
+      await page.viewport(1200, 800);
+      await vi.waitFor(() =>
+        expect(sceneState?.().size).toMatchObject({ width: 1200, height: 800 }),
+      );
+      checkFit(smaller, 1, "right corner after viewport resize");
+    } finally {
+      await view.unmount();
+    }
+  } finally {
+    await page.viewport(previousViewport.width, previousViewport.height);
   }
 }, 20_000);
