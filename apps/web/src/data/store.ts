@@ -110,7 +110,15 @@ export function createDataStore(options: DataStoreOptions = {}): DataStore {
     const before = prev.state;
     const agentsSame = before !== null && before.agents === next.agents;
     const agents = agentsSame ? prev.agents : Object.values(next.agents);
-    if (!force && agentsSame && before.requests === next.requests) {
+    // Attention also reads sessions, activity and tool calls, to say who left or works (M11.06).
+    if (
+      !force &&
+      agentsSame &&
+      before.requests === next.requests &&
+      before.sessions === next.sessions &&
+      before.toolCalls === next.toolCalls &&
+      before.activity === next.activity
+    ) {
       return { agents, attention: prev.attention, counts: prev.counts };
     }
     const records = attention(next, now());

@@ -8,12 +8,14 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { Group } from "three";
 import { useData } from "../../data/react.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
 import { type AnchorSource, worldAnchors } from "../../overlays/host/index.ts";
 import { debugHookRequested } from "../../testHooks.ts";
 import { AgentsLayer } from "../agents/index.ts";
 import { agentLabel } from "../agents/label.ts";
+import { buildLabelEntries } from "../agents/labelEntries.ts";
 import type { AgentLabelEntry, AgentView, Placement } from "../agents/types.ts";
 import { troubleDetail } from "../attention/detail.ts";
 import { breakSpots, useBreakPlan } from "../breaks/usePlan.ts";
@@ -24,7 +26,7 @@ import { presentationEpoch } from "../runtime/epoch.ts";
 import { rebuildPresentation } from "../runtime/rebuild.ts";
 import { agentAnchorId } from "./AgentLabels.tsx";
 import { crewLabelEntries, type LabelStore, labelRows, movementLabels } from "./labels.ts";
-import { buildModels } from "./models.ts";
+import { buildModels, listEntries } from "./models.ts";
 import { createNavigator, type Navigator, type PresentationState } from "./navigator.ts";
 import { loadActivityAreas, usePrefersReducedMotion } from "./settings.ts";
 import { wobbleOffset } from "./wobble.ts";
@@ -58,7 +60,13 @@ function debugEnabled(): boolean {
  * The store's agents in the city: maps them to block agents, walks them with the navigator, and
  * publishes their labels (world-labels slot) and label anchors. Mounted inside the `<Canvas>`.
  */
-export function CityAgents({
+export function CityAgents(props: CityAgentsProps) {
+  // Each project gets its own: nobody walks out of one city and into the next.
+  const projectId = useData((s) => s.projectId, props.store ?? dataStore);
+  return <ProjectAgents key={projectId} {...props} />;
+}
+
+function ProjectAgents({
   store = dataStore,
   anchors = worldAnchors,
   labels = movementLabels,
@@ -125,6 +133,8 @@ export function CityAgents({
               activity,
               attention,
               tasks: state.tasks,
+              sessions: state.sessions,
+              toolCalls: state.toolCalls,
               teams: state.teams,
               breaks: plan.agents,
               breakSpots: spots,
@@ -148,7 +158,18 @@ export function CityAgents({
     }
     // A subagent that gained a known parent is the crew layer's now: its old block view goes.
     for (const v of models.crew) lastViews.current.delete(v.id);
-    const leaving = [...lastViews.current.values()].filter((v) => !live.has(v.id));
+    // It keeps only a decision still open: old work and trouble do not walk out with it.
+    const leaving = [...lastViews.current.values()]
+      .filter((v) => !live.has(v.id))
+      .map(({ attention: _, ...v }) => {
+        const open = models.closed.views.find((c) => c.id === v.id)?.attention;
+        return {
+          ...v,
+          activity: "unknown" as const,
+          atWork: false,
+          ...(open === undefined ? {} : { attention: open }),
+        };
+      });
     return [...models.views, ...leaving];
   }, [models, pruned]);
 
@@ -158,6 +179,18 @@ export function CityAgents({
   // list still names them.
   const crewEntries = useRef<readonly AgentLabelEntry[]>([]);
   const crewIds = useRef<ReadonlySet<string>>(new Set());
+  // Closed agents with a decision open: listed, with no body (M11.06).
+  const closedEntries = useRef<readonly AgentLabelEntry[]>([]);
+  const closedCrewIds = useRef<ReadonlySet<string>>(new Set());
+  // Stands in the scene for the listed agents nothing draws, so selecting one holds: the
+  // interaction layer clears the selection of an agent whose object is gone. Invisible and empty,
+  // so it is never picked or marked, and the camera does not move to it.
+  const bodiless = useMemo(() => {
+    const group = new Group();
+    group.visible = false;
+    group.userData.crewAgentIds = [];
+    return group;
+  }, []);
   const activeCrewIds = useRef<ReadonlySet<string>>(new Set());
   const urgent = useRef<ReadonlySet<string>>(new Set());
   const onBreak = useRef<ReadonlySet<string>>(new Set());
@@ -165,16 +198,20 @@ export function CityAgents({
   const anchorPoint = useRef<[number, number, number]>([0, 0, 0]);
 
   const publishLabels = useCallback(() => {
+    const drawnByCrew = new Set(crewEntries.current.map((entry) => entry.id));
+    bodiless.userData.crewAgentIds = closedEntries.current
+      .map((entry) => entry.id)
+      .filter((id) => !drawnByCrew.has(id));
     labels.set(
       labelRows(
-        [...entries.current, ...crewEntries.current],
+        listEntries(entries.current, crewEntries.current, closedEntries.current),
         (id) => nav.get(id),
         urgent.current,
-        crewIds.current,
+        new Set([...crewIds.current, ...closedCrewIds.current]),
         onBreak.current,
       ),
     );
-  }, [labels, nav]);
+  }, [labels, nav, bodiless]);
 
   const publishPositions = useCallback(() => {
     const point = anchorPoint.current;
@@ -241,6 +278,8 @@ export function CityAgents({
       });
     crewEntries.current = [...crewLabelEntries(models.crew), ...retained];
     crewIds.current = new Set(crewEntries.current.map((entry) => entry.id));
+    closedEntries.current = buildLabelEntries([...models.closed.views, ...models.closed.crew]);
+    closedCrewIds.current = new Set(models.closed.crew.map((v) => v.id));
     onBreak.current = new Set(plan.agents.keys());
     urgent.current = new Set(
       attention.filter((record) => record.level === "needs_you").map((record) => record.agentId),
@@ -249,7 +288,8 @@ export function CityAgents({
     publishLabels();
   }, [models, nav, publishPositions, publishLabels, anchors, state, attention, plan]);
 
-  useEffect(
+  // A layout effect, so the project being left clears its rows before the next one adds its own.
+  useLayoutEffect(
     () => () => {
       for (const id of lastViews.current.keys()) anchors.removeAnchor(agentAnchorId(id));
       labels.set([]);
@@ -317,6 +357,7 @@ export function CityAgents({
   return (
     <>
       <AgentsLayer agents={views} reducedMotion={reduced} onLabels={onLabels} now={store.now} />
+      <primitive object={bodiless} />
       <TeamDecorations views={models?.views ?? []} store={store} reducedMotion={reduced} />
     </>
   );

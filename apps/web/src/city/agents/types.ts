@@ -62,6 +62,8 @@ export interface AgentView {
   /** Subagent generation: 0 for a top-level agent, 1 for its subagent, and so on. */
   readonly depth?: number;
   readonly activity: ActivityView;
+  /** False: the body stands still, though `activity` may name recorded work. Absent: at work. */
+  readonly atWork?: boolean;
   readonly attention?: AttentionView;
   readonly placement: Placement;
 }

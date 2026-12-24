@@ -170,6 +170,8 @@ describe("localLine", () => {
     ["a cookie header", "Cookie: sid=plumword"],
     ["an API key header", "send -H 'X-Api-Key: plumword'"],
     ["a password piped to sudo", "echo plumword | sudo -S ls"],
+    ["a password piped to sudo -Sk", "echo plumword | sudo -Sk ls"],
+    ["a password piped to sudo with other flags first", "echo plumword | sudo -k -S ls"],
     ["a password piped to chpasswd", "echo demo:plumword | chpasswd"],
     ["a password read from stdin", "cat plumword | tool --password-stdin"],
     ["a space-separated environment name", "set aws_secret_access_key plumword"],
@@ -188,8 +190,25 @@ describe("localLine", () => {
     ["a Redis password variable", "REDISCLI_AUTH=plumword redis-cli ping"],
     ["several passwords", "the passwords are plumword and orchidword"],
     ["a markup field", "<password>plumword</password>"],
+    ["a password reset code", "Password reset code: 492815"],
+    ["a password reset code in a sentence", "The password reset code is 492815"],
+    ["a bare number after a feature", "password reset 492815"],
+    ["a value after a feature name", "Password policy: plumword"],
+    ["a Redis login", "redis-cli AUTH plumword"],
+    ["a Redis login with a user", "redis-cli auth default plumword"],
+    ["a Redis login in mixed case", "redis-cli Auth plumword"],
+    ["a Redis login on its own", "AUTH default plumword"],
+    ["a Redis server password", "redis-cli CONFIG SET requirepass plumword"],
+    ["a Redis replica password", "CONFIG SET masterauth plumword"],
+    ["the sshpass variable", "export SSHPASS=plumword"],
+    ["a joined password name", "set dbpass to plumword"],
+    ["a registry login", '"auth": "ZGVtbzpwbHVtd29yZA"'],
     ["a name on a later line", "value: plumword\nname: DB_PASSWORD"],
     ["a pipe into a later login", "echo plumword |\n docker login --password-stdin r.test"],
+    ["a pipe that also carries errors", "echo plumword |&\n docker login --password-stdin r.test"],
+    ["a pipe before a comment", "echo plumword | # sign in\n docker login --password-stdin r.test"],
+    ["a pipe with errors before a comment", "echo plumword |& # go\n tool --password-stdin"],
+    ["a pipe into a group", "echo plumword | {\n docker login --password-stdin r.test\n }"],
     ["a continued command", "tool plumword \\\n --as-password"],
     ["an Oracle login string", "sqlplus demo/plumword@db"],
     ["a dotted setting name", "git config user.password plumword"],
@@ -240,16 +259,91 @@ describe("localLine", () => {
   it.each([
     ["Anthropic", credential],
     ["GitHub", ["gh", "p_", "a1B2".repeat(9)].join("")],
+    ["AWS", ["AK", "IA", "ABCD2345".repeat(2)].join("")],
   ])("shows no piece of a wrapped %s token at any break", (_name, token) => {
     for (let cut = 1; cut < token.length; cut++) {
-      for (const wrap of ["\n", "\r\n    "]) {
-        const text = `Check ${token.slice(0, cut)}${wrap}${token.slice(cut)}`;
+      for (const wrap of ["\n", "\r\n    ", "\u0085", "\u2028"]) {
+        const text = `Check ${token.slice(0, cut)}${wrap}${token.slice(cut)} and then deploy`;
         // Either nothing, or a mask that covers the whole first piece.
         expect
           .soft(localLine(text) ?? "", `cut ${cut}`)
           .toMatch(/^(?:Check \[REDACTED:[a-z-]+\])?$/);
       }
     }
+  });
+
+  it.each([
+    ["two quoted pieces", '"', '"\n"'],
+    ["single quotes", "'", "'\n  '"],
+    ["joined strings", '"', '" +\n  "'],
+    ["strings joined by a dot", '"', '" .\n  "'],
+    ["a list of strings", '["', '",\n "'],
+    ["adjacent shell strings", '"', '"\\\n"'],
+  ])("shows no piece of a token split into %s", (_name, open, split) => {
+    const token = `ghp_${"Ab3".repeat(12)}`;
+    for (let cut = 1; cut < token.length; cut++) {
+      const text = `Check ${open}${token.slice(0, cut)}${split}${token.slice(cut)}" now`;
+      expect.soft(localLine(text), `cut ${cut}`).toBeUndefined();
+    }
+  });
+
+  it.each([
+    ["plus signs", '" + "'],
+    ["commas", '", "'],
+    ["adjacent strings", "' '"],
+    ["dots", "' . '"],
+    ["shell quoting", `"'`],
+  ])("shows no piece of a token joined on one line by %s", (_name, join) => {
+    const token = `ghp_${"Ab3".repeat(12)}`;
+    const pieces = [token.slice(0, 4), token.slice(4, 16), token.slice(16, 28), token.slice(28)];
+    expect(localLine(`Check "${pieces.join(join)}" now`)).toBeUndefined();
+    expect(localLine(`Check "${pieces.join(join)}"\nthen deploy`)).toBeUndefined();
+    const [first, ...rest] = pieces;
+    expect(localLine(`Check "${first}${join}${rest[0]}" +\n "${rest.slice(1).join(join)}"`)).toBe(
+      undefined,
+    );
+  });
+
+  it.each([
+    ["a comment after the first piece", 'const parts = ["ghp_", // prefix\n "Ab3"];'],
+    ["a comment that names nothing", 'x = "sk-ant-" # first half\n "api03"'],
+    ["words after the first piece", "the token starts with ghp_ and\nthen Ab3Ab3"],
+    ["a Slack app token's first letters", 'x = ["xapp-", // app\n "1-A0"]'],
+    ["a less common access key prefix", 'id = "ABIA" // rest below\n"ABCD"'],
+    ["a web token's first letters", 'jwt = "eyJhbGci" // header\n"OiJI"'],
+    ["an access key's first letters", 'id = "AKIA" /* rest below */\n"ABCD"'],
+  ])("omits the start of a known token with %s", (_name, input) => {
+    expect(localLine(input)).toBeUndefined();
+  });
+
+  it("shows its own output again unchanged", () => {
+    const once = localLine(`Check ghp_${"Ab3".repeat(12)} now`);
+    expect(once).toBe("Check [REDACTED:github-token] now");
+    expect(localLine(once)).toBe(once);
+    expect(localLine("Check [REDACTED:github-token] password plumword")).toBeUndefined();
+  });
+
+  it.each([
+    ["dots", "."],
+    ["dashes", "-"],
+    ["underscores", "_"],
+    ["quotes", '"'],
+    ["pluses", "+ "],
+    ["a dotted word", "a."],
+    ["assignments", "a="],
+  ])("stays fast on a long run of %s", (_name, piece) => {
+    const started = performance.now();
+    localLine(`Progress${piece.repeat(240_000 / piece.length)}done`);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it("omits a flag spelled in joined strings", () => {
+    expect(localLine('run(["tool", "--pass" + "word", "plumword"])')).toBeUndefined();
+  });
+
+  it("keeps a line whose quoted token is already masked", () => {
+    const token = `ghp_${"Ab3".repeat(12)}`;
+    expect(localLine(`Check ${token}\nthen deploy`)).toBe("Check [REDACTED:github-token]");
   });
 
   it.each([
@@ -264,6 +358,9 @@ describe("localLine", () => {
     "Why does `pnpm build` fail with --force?",
     "The user can't log in after we rotate keys",
     "Use curl to check the health route",
+    "Why does sudo ask me twice?",
+    'Rename the "Save" button to "Keep"',
+    'Use "Save", "Keep" and "Close" as labels',
     "Check http://localhost:3000/health again",
     "Open a PR for git@github.com:org/repo.git",
     "Set PORT=8080 and restart",
@@ -278,6 +375,13 @@ describe("localLine", () => {
     "ssh -v -p 2222 host",
     "Check `http://localhost:3000` again",
     "Set up token refresh",
+    "Plot it with sk-learn",
+    "The auth page is slow",
+    "Fix the password reset email and its tests",
+    "redis-cli info shows too many clients",
+    "Bypass the cache and surpass the old compass overpass demo",
+    "Make the tests pass",
+    "Fix the OAuth redirect",
   ])("keeps the ordinary prompt %j", (prompt) => {
     expect(localLine(`${prompt}\nprivate synthetic tail`)).toBe(prompt);
   });
@@ -361,4 +465,20 @@ describe("localLine", () => {
     // A scan that revisits the line for each position cannot finish within the test timeout.
     expect(() => localLine(line)).not.toThrow();
   });
+});
+
+it("gives the same line when it is applied again to a clipped line", () => {
+  for (let words = 0; words < 12; words++) {
+    const line = localLine(
+      `${"word ".repeat(words)}AKIAABCDEFGHIJKLMNOP ${"then update the list of colors ".repeat(5)}`,
+    );
+    expect(line).toMatch(/…$/u);
+    expect(localLine(line)).toBe(line);
+  }
+  for (let pad = 40; pad < 96; pad++) {
+    const line = localLine(
+      `${"x".repeat(pad)} AKIAABCDEFGHIJKLMNOP and more words after it, a few`,
+    );
+    if (line !== undefined) expect(localLine(line), line).toBe(line);
+  }
 });

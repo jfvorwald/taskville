@@ -958,8 +958,10 @@ function applyMasks(input, masks) {
 }
 // packages/adapters/src/redact/context.ts
 const MAX_CODE_POINTS = 96;
-const MAX_WRAPPED = 4096;
-const ATTACHED_MASK = /[^\s(]\[REDACTED:|\[REDACTED:[a-z-]+\](?![,.;:!?)]*(?:\s|$))/u;
+const MAX_WRAPS = 8;
+const MAX_PIECE = 512;
+const WRAP = /[\s\u0085"'`\\+,;()[\]]+/u;
+const ATTACHED_MASK = /[^\s(]\[REDACTED:|\[REDACTED:[a-z-]+\](?![,.;:!?)]*(?:\s|…?$))/u;
 const LINE_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/u;
 const UNSAFE = /[\p{Cs}\uFFFD]/u;
 const CONTROLS = /[\p{Cc}\p{Bidi_Control}]/gu;
@@ -979,6 +981,13 @@ const FIXED_FORMATS = /* @__PURE__ */ new Set([
 	"jwt"
 ]);
 const QUOTING = /["'`\\]|\$\{[^{}\s]{0,64}\}|\$[@*]|\$\(\)/g;
+const BETWEEN_STRINGS = /["'`][\s\u0085\\+,;.&()[\]]*["'`]/gu;
+/** The readings of a line that a shell or a program could make by joining its pieces. */
+const readings = (line) => [
+	line,
+	line.replace(QUOTING, ""),
+	line.replace(BETWEEN_STRINGS, "").replace(QUOTING, "")
+];
 const CREDENTIAL_USE = [
 	/(?:^|[^A-Za-z0-9])(?:-[uU]|--(?:proxy-)?user)/u,
 	/(?:^|[^A-Za-z0-9])-a[\s=]{0,8}[^\s:/]{1,128}:\S/u,
@@ -986,29 +995,37 @@ const CREDENTIAL_USE = [
 	/(?:^|[^A-Za-z0-9])--?pass(?:word|wd|phrase|code)/iu,
 	/\bidentified\s+(?:by|with)\b/iu,
 	/(?<![A-Za-z$])(?:(?:pw|pwd|pass)=|(?:pw|pwd):)/iu,
-	/sqlplus|chpasswd|mkpasswd|openssl +passwd|xfreerdp|securestring|\bnet +use\b|\bsudo +-[A-Za-z]{0,8}S\b|\bsecrets? +(?:set|put)\b/iu,
+	/sqlplus|masterauth|chpasswd|mkpasswd|openssl +passwd|xfreerdp|securestring|\bnet +use\b|\bsecrets? +(?:set|put)\b/iu,
+	/(?<![A-Za-z])AUTH\s+\S/u,
+	/redis-cli(?![A-Za-z])[^\n]{0,256}\sauth\s/iu,
 	/(?<![A-Za-z])basic\s+(?=[A-Za-z0-9+/]{0,512}?[0-9+=])[A-Za-z0-9+/=]{8}/iu,
 	/:\/\/[^\s/@:[]*:(?![0-9]{1,5}(?![^\s/?#)\]>.,;"'`]))/u
 ];
-const CREDENTIAL_PROGRAM = /mysql|mariadb|sshpass|(?:curl|wget|login|redis-cli|mongo[a-z]{0,12}|sqlcmd|bcp|useradd|usermod|rdesktop|htpasswd|smbclient|ldap[a-z]{0,12}|keytool|zip|7z[a-z]?|rar|openssl|ssh-keygen)(?![A-Za-z0-9])/iu;
+const CREDENTIAL_PROGRAM = /mysql|mariadb|sshpass|(?:curl|wget|login|redis-cli|mongo[a-z]{0,12}|sqlcmd|bcp|useradd|usermod|rdesktop|htpasswd|smbclient|ldap[a-z]{0,12}|keytool|zip|7z[a-z]?|rar|openssl|ssh-keygen|sudo)(?![A-Za-z0-9])/iu;
 const ANY_FLAG = /(?:^|[^A-Za-z0-9])-[A-Za-z-]/u;
 const NAMED = /(-{1,2})?([A-Za-z_][A-Za-z0-9_.-]*)((?:\[[^\]\s]{0,32}\])?\]?\s*[+?]?[=:])?/gu;
 const PRIVATE_KEY_HEADER = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----/gu;
+const MARKER = /\[REDACTED:[a-z-]{1,32}\]/gu;
+const TOKEN_START = /(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|sk-(?!learn)|[srp]k_(?:live|test)_|(?:xox[a-z]|xapp)-|eyJ[A-Za-z0-9]|(?:AKIA|ASIA|ABIA|ACCA)(?![a-z]))/u;
 const KEY_WORDS = /(?<![A-Za-z])(api|access|private|secret|client|encryption|signing)[ -]+(?=keys?(?![A-Za-z]))/giu;
 const CREDENTIAL_WORD = /^(?:bearer|passcode|(?:.*[^A-Za-z])?(?:password|passwd|passphrase|passcode|secret|[a-z]+_key)s)$/iu;
+const JOINED_PASS = /(?<!(?:^|[^A-Za-z])(?:by|com|encom|over|sur|tres|under))(?<=[A-Za-z0-9])pass$/iu;
 const FEATURE = /\s+(?:reset|counter|count|counts|copy|page|screen|dialog|form|flow|support|handling|refresh|rotation|expiry|expiration|validation|policy|rules|strength|manager|managers|usage|budget|limit|limits|docs|bug|endpoint|storage|hashing|parser)(?=[,.;:!?)]*(?:\s|$))/iuy;
+const FEATURE_VALUE = /[^\n]{0,64}?(?:(?<![A-Za-z])(?:codes?|links?|pins?|otp|keys?|tokens?)(?![A-Za-z])|[0-9]{3}|[:=]\s{0,8}\S{1,256}\s*$)/iuy;
 const VALUE_FIELD = /(?<![A-Za-z])value["'`]?\s*[:=]/iu;
-const CONTINUATION = /[\\|]$/u;
+const CONTINUATION = /\||[\\&]$/u;
 function mentionsCredential(line) {
-	const text = line.replace(PRIVATE_KEY_HEADER, "").replace(KEY_WORDS, "$1_").replace(/(?<![A-Za-z])bearer\s+(?=token(?![A-Za-z]))/giu, "bearer_");
+	const text = line.replace(PRIVATE_KEY_HEADER, "").replace(MARKER, "").replace(KEY_WORDS, "$1_").replace(/(?<![A-Za-z])bearer\s+(?=token(?![A-Za-z]))/giu, "bearer_");
 	for (const match of text.matchAll(NAMED)) {
 		const [whole, flag, name = "", assigned] = match;
-		if (assigned && /(?:cookie|[_-]auth)$/iu.test(name)) return true;
-		const word = name.replace(/[._-]+$/u, "");
-		if (!isSensitiveName(word) && !CREDENTIAL_WORD.test(word)) continue;
+		if (assigned && /(?:cookie|(?:^|[_-])auth)$/iu.test(name)) return true;
+		const word = name.replace(/(?<![._-])[._-]+$/u, "");
+		if (!isSensitiveName(word) && !CREDENTIAL_WORD.test(word) && !JOINED_PASS.test(word)) continue;
 		if (flag || assigned || text.charAt(match.index - 1) === "<") return true;
 		FEATURE.lastIndex = match.index + whole.length;
 		if (!FEATURE.test(text)) return true;
+		FEATURE_VALUE.lastIndex = FEATURE.lastIndex;
+		if (FEATURE_VALUE.test(text)) return true;
 	}
 	return false;
 }
@@ -1032,7 +1049,7 @@ function hasUserInfo(line) {
 */
 function mayPassCredential(first) {
 	if (first.includes("$'") || first.includes("$\"")) return true;
-	return [first, first.replace(QUOTING, "")].some((line) => CREDENTIAL_USE.some((pattern) => pattern.test(line)) || CREDENTIAL_PROGRAM.test(line) && ANY_FLAG.test(line) || hasUserInfo(line) || hasBasicPair(line) || mentionsCredential(line));
+	return readings(first).some((line) => CREDENTIAL_USE.some((pattern) => pattern.test(line)) || CREDENTIAL_PROGRAM.test(line) && ANY_FLAG.test(line) || hasUserInfo(line) || hasBasicPair(line) || mentionsCredential(line));
 }
 /** True when a character could hide or create a credential boundary. */
 function hasAmbiguousContextText(value) {
@@ -1057,19 +1074,28 @@ function localLine(value) {
 	if (boundary < value.length && (VALUE_FIELD.test(plain) || CONTINUATION.test(plain.trimEnd())) || mayPassCredential(plain)) return void 0;
 	const redacted = redactText(value.replaceAll("", "\n"));
 	if (redacted.spans.some(({ start, kind }) => start < boundary && !FIXED_FORMATS.has(kind))) return;
-	const start = first.trimEnd();
-	const rest = value.slice(boundary).replace(/\s+/gu, "").slice(0, MAX_WRAPPED);
-	const masked = (from) => redacted.spans.some((span) => span.start <= from && span.end >= start.length);
-	if (rest !== "" && redactText(start + rest).spans.some((span) => span.start < start.length && span.end > start.length && !masked(span.start))) return;
+	const pieces = (text) => text.replace(BETWEEN_STRINGS, "").split(WRAP).filter((piece) => /[^.&]/u.test(piece));
+	let joined = pieces(first).at(-1)?.slice(-512) ?? "";
+	const from = first.lastIndexOf(joined);
+	const masked = from !== -1 && redacted.spans.some((span) => span.start <= from && span.end >= from + joined.length);
+	const later = value.slice(boundary, boundary + MAX_PIECE * MAX_WRAPS);
+	for (const next of masked ? [] : pieces(later).slice(0, MAX_WRAPS)) {
+		const held = joined.length;
+		joined += next.slice(0, MAX_PIECE);
+		if (redactText(joined).spans.some((span) => span.start < held)) return void 0;
+	}
 	const text = normalizeControls(maskAtBoundary(redacted, boundary)).trim();
-	const rejoined = [text, text.replace(QUOTING, "")];
 	if (ATTACHED_MASK.test(text)) return void 0;
-	if (text === "" || rejoined.some((line) => redactText(line).spans.length > 0)) return void 0;
+	if (readings(text).some((line) => TOKEN_START.test(line))) return void 0;
+	if (text === "" || readings(text).some((line) => redactText(line).spans.length > 0)) return void 0;
 	let points = 0;
 	let offset = 0;
 	let clipAt = 0;
 	for (const point of text) {
-		if (points === MAX_CODE_POINTS) return `${text.slice(0, clipAt)}…`;
+		if (points === MAX_CODE_POINTS) {
+			const cut = [...text.matchAll(MARKER)].find(({ index, 0: mask }) => index < clipAt && index + mask.length > clipAt);
+			return `${text.slice(0, cut?.index ?? clipAt).trimEnd()}…`;
+		}
 		clipAt = offset;
 		offset += point.length;
 		points += 1;

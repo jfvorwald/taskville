@@ -1,4 +1,4 @@
-import type { ActivityView } from "./types.ts";
+import type { ActivityView, AgentView } from "./types.ts";
 
 // Small work loops at the workstation (ARCHITECTURE 2.2): hammering at the Workshop, a beaker
 // at the Test Lab, flipping pages in the Archives. Pure functions of time that write into a
@@ -38,6 +38,10 @@ export function areaFor(activity: ActivityView): WorkArea | undefined {
       return undefined;
   }
 }
+
+/** The loop a body acts out: none unless the agent is at work. */
+export const workAreaOf = (view: Pick<AgentView, "activity" | "atWork">): WorkArea | undefined =>
+  view.atWork === false ? undefined : areaFor(view.activity);
 
 /** Fills `out` with the pose at `seconds` and returns it. */
 export function workPose(area: WorkArea | undefined, seconds: number, out: Pose): Pose {

@@ -1,6 +1,7 @@
 // `taskville status` rendering (contracts/cli.md "status output"), pure over a snapshot.
 
 import { type Agent, compareTimestamps, type ProjectState } from "@taskville/domain/reducer";
+import { presenceIndex } from "@taskville/domain/selectors";
 import type { Attention, StoredReason } from "@taskville/protocol";
 
 export interface StatusSnapshot {
@@ -157,13 +158,8 @@ export function renderStatus(
 ): string {
   const { state, attention } = snapshot;
   const agentsAll = Object.values(state.agents);
-  const active = agentsAll.filter((a) => {
-    if (a.finishedAt !== undefined) return false;
-    // cli.md says "neither idle nor waiting"; unknown is left out too, so an agent that has not
-    // reported an activity is not presented as active (constitution IV, quickstart's 1 active).
-    const name = state.activity[a.id]?.activity ?? "idle";
-    return name !== "idle" && name !== "waiting" && name !== "unknown";
-  }).length;
+  const index = presenceIndex(state);
+  const active = agentsAll.filter((a) => index.presence(a.id) === "working").length;
   const count = (level: Attention["level"]) =>
     new Set(attention.filter((r) => r.level === level).map((r) => r.agentId)).size;
   const header = `${options.projectName} · ${active} active · ${count("needs_you")} needs you · ${count("trouble")} trouble · ${count("waiting")} waiting`;

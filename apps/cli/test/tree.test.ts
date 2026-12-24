@@ -139,7 +139,7 @@ describe("renderStatus", () => {
   it("prints the header and an indented tree, hiding finished subagents", () => {
     expect(renderStatus(snapshot, { projectName: "Demo", all: false })).toBe(
       [
-        "Demo · 4 active · 1 needs you · 2 trouble · 2 waiting",
+        "Demo · 3 active · 1 needs you · 2 trouble · 2 waiting",
         "Ada (lead) · connected · dispatching · needs you: permission Bash - Bash wants to run: rm **** [masked]",
         "  Tess (teammate) · connected · testing (heuristic)",
         "  explorer (subagent) · connected · researching · waiting",
@@ -168,7 +168,7 @@ describe("renderStatus", () => {
       } as unknown as ProjectState,
     };
     const out = renderStatus(unknown, { projectName: "Demo", all: false });
-    expect(out.split("\n")[0]).toBe("Demo · 4 active · 1 needs you · 2 trouble · 2 waiting");
+    expect(out.split("\n")[0]).toBe("Demo · 3 active · 1 needs you · 2 trouble · 2 waiting");
     expect(out).toContain("Nell · connected · unknown");
   });
 

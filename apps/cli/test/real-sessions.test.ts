@@ -15,15 +15,16 @@ function stream(): (
   payload: object,
   agentId: string,
   sessionId: string,
+  sourceId?: string,
 ) => StoredEnvelope {
   let seq = 0;
-  return (type, payload, agentId, sessionId) => {
+  return (type, payload, agentId, sessionId, sourceId = "claude-code") => {
     seq += 1;
     const at = new Date(Date.UTC(2026, 9, 30, 10, 0, seq)).toISOString();
     return storedEnvelopeSchemas[type as StoredEnvelope["type"]].parse({
       schemaVersion: 1,
       projectId: "p1",
-      sourceId: "claude-code",
+      sourceId,
       sourceEventId: `e-${seq}`,
       occurredAt: at,
       type,
@@ -135,5 +136,91 @@ describe("status picks an agent's earliest record by instant (M2.16)", () => {
       { projectName: "Demo", all: false },
     );
     expect(out).toContain("trouble: stop_failure");
+  });
+});
+
+describe("status leaves closed sessions out of the counts (M11.06)", () => {
+  const HELPER = "claude-code:s1:h1";
+  const parent = (emit: ReturnType<typeof stream>) => [
+    emit(
+      "agent.registered",
+      { sourceAgentId: "s1", displayName: "proj", role: "main", kind: "session" },
+      LEAD,
+      "s1",
+    ),
+    emit("session.started", {}, LEAD, "s1"),
+    emit("activity.started", { activity: "implementing" }, LEAD, "s1"),
+  ];
+  const render = (events: StoredEnvelope[]) => {
+    const state = replay("p1", events);
+    return renderStatus(
+      {
+        projectId: "p1",
+        cursor: state.head,
+        stateHash: "x",
+        state,
+        attention: attention(state, Date.parse("2026-10-30T10:01:00Z")),
+      },
+      { projectName: "Demo", all: false },
+    ).split("\n");
+  };
+
+  it("counts a working helper and not its closed parent", () => {
+    const emit = stream();
+    const out = render([
+      ...parent(emit),
+      emit(
+        "agent.registered",
+        {
+          sourceAgentId: "h1",
+          displayName: "Explore",
+          role: "Explore",
+          kind: "subagent",
+          parentAgentId: LEAD,
+        },
+        HELPER,
+        "s1",
+      ),
+      emit("activity.started", { activity: "researching" }, HELPER, "s1"),
+      emit("session.turn_failed", {}, LEAD, "s1"),
+      emit("session.ended", {}, LEAD, "s1"),
+    ]);
+    expect(out.slice(0, 3)).toEqual([
+      "Demo · 1 active · 0 needs you · 0 trouble · 0 waiting",
+      "proj · unknown · idle",
+      "  Explore (subagent) · unknown · researching",
+    ]);
+  });
+
+  it("does not count a stopped and closed session as waiting", () => {
+    const emit = stream();
+    const out = render([
+      ...parent(emit),
+      emit("session.turn_ended", {}, LEAD, "s1"),
+      emit("session.ended", {}, LEAD, "s1"),
+    ]);
+    expect(out.slice(0, 2)).toEqual([
+      "Demo · 0 active · 0 needs you · 0 trouble · 0 waiting",
+      "proj · unknown · idle",
+    ]);
+  });
+
+  it("counts an open decision as needing you, never as active, open or closed", () => {
+    const emit = stream();
+    const asked = [
+      ...parent(emit),
+      // Held by the bridge, so it outlives the session.
+      emit(
+        "request.opened",
+        { requestId: "r1", kind: "permission" },
+        LEAD,
+        "s1",
+        "taskville:bridge",
+      ),
+    ];
+    const header = "Demo · 0 active · 1 needs you · 0 trouble · 0 waiting";
+    expect(render(asked)[0]).toBe(header);
+    const closed = render([...asked, emit("session.ended", {}, LEAD, "s1")]);
+    expect(closed.slice(0, 2)).toEqual([header, "proj · unknown · idle · needs you: permission"]);
   });
 });

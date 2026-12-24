@@ -4,17 +4,17 @@ import { agentCounts } from "./models.ts";
 
 /** The header's `counts` selector over the data store; same reference until the counts change. */
 export function countsSelector(store: DataStore): Selector<AgentCounts> {
-  let agents = store.getState().agents;
+  let state = store.getState().state;
   let counts = store.getState().counts;
-  let value = agentCounts(agents, counts);
+  let value = agentCounts(state, counts);
   return {
     subscribe: (listener) => store.subscribe(listener),
     getSnapshot() {
       const s = store.getState();
-      if (s.agents !== agents || s.counts !== counts) {
-        agents = s.agents;
+      if (s.state !== state || s.counts !== counts) {
+        state = s.state;
         counts = s.counts;
-        const next = agentCounts(agents, counts);
+        const next = agentCounts(state, counts);
         if (next.active !== value.active || next.needsYou !== value.needsYou) value = next;
       }
       return value;

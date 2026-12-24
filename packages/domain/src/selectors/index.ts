@@ -11,3 +11,11 @@ export {
   needsAttention,
   SILENT_THRESHOLD_MS,
 } from "./attention.ts";
+export {
+  type ClosureInput,
+  isClosed,
+  type Presence,
+  type PresenceInput,
+  presence,
+  presenceIndex,
+} from "./presence.ts";

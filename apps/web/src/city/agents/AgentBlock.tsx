@@ -10,7 +10,7 @@ import { colorMaterial, sharedGeometries } from "./resources.ts";
 import { agentScale } from "./scale.ts";
 import { advanceStride } from "./stride.ts";
 import type { AgentView } from "./types.ts";
-import { areaFor, createPose, LOOP_SECONDS, workPose } from "./workLoop.ts";
+import { createPose, LOOP_SECONDS, workAreaOf, workPose } from "./workLoop.ts";
 
 export interface AgentBlockProps {
   agent: AgentView;
@@ -64,7 +64,7 @@ export function AgentBlock({
     const v = latest.current;
     const p = v.placement;
     const seconds = reducedMotion ? LOOP_SECONDS * 0.25 : state.clock.elapsedTime;
-    const pz = workPose(areaFor(v.activity), seconds, pose.current);
+    const pz = workPose(workAreaOf(v), seconds, pose.current);
 
     g.position.set(p.x, p.y + pz.bob * scale, p.z);
     g.rotation.y = p.heading;

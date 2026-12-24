@@ -6,9 +6,18 @@ import {
   type AgentActivity,
   agentCounts,
   buildModels,
+  listEntries,
   type ModelInput,
 } from "../../../src/city/movement/models.ts";
-import { type Agent, type Attention, attention } from "../../../src/data/domain.ts";
+import {
+  type Agent,
+  type Attention,
+  attention,
+  initialState,
+  type ProjectState,
+  reduce,
+} from "../../../src/data/domain.ts";
+import { eventBuilder, PROJECT } from "../../data/fake-engine.ts";
 
 const T = "2026-10-31T10:00:00.000Z";
 
@@ -91,6 +100,28 @@ describe("store to agents and navigation", () => {
     // A second build reuses the placement objects navigation mutates.
     const again = buildModels(input, DEFAULT_ACTIVITY_AREAS, placementFor);
     expect(again.views[1]?.placement).toBe(dee?.placement);
+  });
+
+  it("rests a body that waits for an answer or shows no work, whatever was recorded", () => {
+    const { views } = buildModels(
+      {
+        agents: [agent("busy"), agent("asking"), agent("fresh")],
+        activity: {
+          busy: activity("busy", "implementing"),
+          asking: activity("asking", "implementing"),
+        },
+        attention: [
+          { agentId: "asking", level: "needs_you", kind: "permission", since: T, heuristic: false },
+        ],
+      },
+      DEFAULT_ACTIVITY_AREAS,
+      pool(),
+    );
+    expect(views.map((v) => [v.id, v.activity, v.atWork])).toEqual([
+      ["busy", "implementing", true],
+      ["asking", "implementing", false],
+      ["fresh", "unknown", false],
+    ]);
   });
 
   it("draws a subagent once: no block-agent view at any depth, intent kept", () => {
@@ -176,7 +207,8 @@ describe("store to agents and navigation", () => {
       { id: "ada", area: "dispatch", hold: false, rest: "working" },
       { id: "dee", area: "test_lab", hold: true, rest: "working" },
       { id: "sub", area: "security", hold: false, rest: "working", parentId: "ada" },
-      { id: "subsub", area: null, hold: false, rest: "working", parentId: "sub" },
+      // M11.06: nothing was observed, so it is not shown at work.
+      { id: "subsub", area: null, hold: false, rest: "idle", parentId: "sub" },
     ]);
     const waiting = buildModels(
       {
@@ -192,10 +224,20 @@ describe("store to agents and navigation", () => {
     expect(waiting.intents.map((i) => i.rest)).toEqual(["idle", "waiting"]);
   });
 
-  it("counts active agents and agents that need you for the header", () => {
-    expect(agentCounts(input.agents, { needsYou: 1, trouble: 1, waiting: 1 })).toEqual({
-      active: 4,
+  it("counts working agents and agents that need you for the header", () => {
+    // M11.06: ada, dee and sub were observed working. subsub has no evidence and gone finished.
+    const state = {
+      ...initialState("p1"),
+      agents: Object.fromEntries(input.agents.map((a) => [a.id, a])),
+      activity: input.activity,
+    } as ProjectState;
+    expect(agentCounts(state, { needsYou: 1, trouble: 1, waiting: 1 })).toEqual({
+      active: 3,
       needsYou: 1,
+    });
+    expect(agentCounts(null, { needsYou: 0, trouble: 0, waiting: 0 })).toEqual({
+      active: 0,
+      needsYou: 0,
     });
   });
 });
@@ -290,5 +332,153 @@ describe("attention wiring into the agent view", () => {
     const view = build({ ...silentRecord(SEEN_MS + 12 * MIN), since: "not a date" });
     expect(view).toBeDefined();
     expect(view).not.toHaveProperty("sinceMs");
+  });
+});
+
+// M11.06: the moving bodies follow the recorded activity's certainty and the same closure rule as
+// the CLI and the header.
+describe("presence in the moving bodies", () => {
+  it("keeps the heuristic flag of an inferred activity on the view", () => {
+    const { views } = buildModels(
+      {
+        agents: [agent("a"), agent("b")],
+        activity: {
+          a: { ...activity("a", "testing"), heuristic: true },
+          b: activity("b", "testing"),
+        },
+        attention: [],
+      },
+      DEFAULT_ACTIVITY_AREAS,
+      pool(),
+    );
+    expect(views.map((v) => (v as { activityHeuristic?: boolean }).activityHeuristic)).toEqual([
+      true,
+      undefined,
+    ]);
+  });
+
+  it("walks a closed main session out and keeps its working helper", () => {
+    const emit = eventBuilder();
+    const state = [
+      emit("agent.registered", "main"),
+      emit("agent.registered", "helper", { kind: "subagent", parentAgentId: "main" }),
+      {
+        ...emit("agent.connected", "main"),
+        type: "session.ended",
+        payload: {},
+        sessionId: "s-main",
+      } as never,
+    ].reduce(reduce, initialState(PROJECT));
+    // What `CityAgents` holds for this state.
+    const held = {
+      agents: Object.values(state.agents),
+      activity: state.activity,
+      attention: attention(state, Date.parse("2026-10-30T10:01:00Z")),
+      sessions: state.sessions,
+      toolCalls: state.toolCalls,
+    };
+    const { intents } = buildModels(held, DEFAULT_ACTIVITY_AREAS, pool());
+    expect(intents.map((i) => i.id)).toEqual(["helper"]);
+  });
+
+  const needsYou = (agentId: string): Attention => ({
+    agentId,
+    level: "needs_you",
+    kind: "permission",
+    since: T,
+    requestId: `r-${agentId}`,
+    heuristic: false,
+  });
+  const ended = (agentId: string) => ({ id: `s-${agentId}`, agentId, endedAt: T });
+  const closedActivity = (agentId: string): AgentActivity => ({
+    ...activity(agentId, "idle"),
+    openSessionCount: 0,
+  });
+
+  it("gives a closed agent with an open decision a row, and no body or intent", () => {
+    const { views, crew, intents, closed } = buildModels(
+      {
+        agents: [
+          agent("main"),
+          agent("quiet"),
+          agent("lead"),
+          agent("kid", { kind: "subagent", parentAgentId: "lead", finishedAt: T }),
+          agent("done", { kind: "subagent", parentAgentId: "lead", finishedAt: T }),
+        ],
+        activity: { main: closedActivity("main"), quiet: closedActivity("quiet") },
+        sessions: { "s-main": ended("main"), "s-quiet": ended("quiet") } as never,
+        toolCalls: {},
+        attention: [needsYou("main"), needsYou("kid")],
+      },
+      DEFAULT_ACTIVITY_AREAS,
+      pool(),
+    );
+    expect([views.map((v) => v.id), crew, intents.map((i) => i.id)]).toEqual([
+      ["lead"],
+      [],
+      ["lead"],
+    ]);
+    expect(closed.views.map((v) => [v.id, v.attention?.level])).toEqual([["main", "needs_you"]]);
+    expect(closed.crew.map((v) => [v.id, v.attention?.level])).toEqual([["kid", "needs_you"]]);
+  });
+
+  it("rests an agent as working only when work was observed", () => {
+    const running = {
+      id: "t1",
+      agentId: "tool",
+      phase: "running",
+      filePaths: [],
+      evidenceIds: [],
+      startedAt: T,
+      startSeq: 1,
+    };
+    const { intents } = buildModels(
+      {
+        agents: [
+          agent("unknown"),
+          agent("failed", { lastTurn: "failed", lastTurnAt: T }),
+          agent("stopped", { lastTurn: "ended", lastTurnAt: T }),
+          agent("tool"),
+          agent("busy"),
+        ],
+        activity: {
+          failed: activity("failed", "implementing"),
+          stopped: activity("stopped", "implementing"),
+          busy: activity("busy", "implementing"),
+        },
+        sessions: {},
+        toolCalls: { t1: running } as never,
+        attention: [],
+      },
+      DEFAULT_ACTIVITY_AREAS,
+      pool(),
+    );
+    expect(intents.map((i) => [i.id, i.rest])).toEqual([
+      ["unknown", "idle"],
+      ["failed", "idle"],
+      ["stopped", "waiting"],
+      ["tool", "working"],
+      ["busy", "working"],
+    ]);
+  });
+});
+
+describe("one agent list row per agent (M11.06)", () => {
+  const row = (id: string, status: string) => ({ id, status });
+
+  it("puts a closed agent's decision in place of the row of its departing body", () => {
+    expect(
+      listEntries(
+        [row("main", "Implementing"), row("lead", "Idle")],
+        [],
+        [row("main", "Needs you"), row("gone", "Needs you")],
+      ),
+    ).toEqual([row("lead", "Idle"), row("main", "Needs you"), row("gone", "Needs you")]);
+  });
+
+  it("keeps the crew layer's row while its bot is still drawn", () => {
+    expect(
+      listEntries([], [row("kid", "Completed; Needs you")], [row("kid", "Needs you")]),
+    ).toEqual([row("kid", "Completed; Needs you")]);
   });
 });

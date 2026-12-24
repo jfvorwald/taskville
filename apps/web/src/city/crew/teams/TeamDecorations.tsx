@@ -6,7 +6,7 @@ import type { DataStore } from "../../../data/store.ts";
 import { LabelSprite } from "../../agents/LabelSprite.tsx";
 import { colorMaterial } from "../../agents/resources.ts";
 import type { AgentView } from "../../agents/types.ts";
-import { areaFor, createPose, LOOP_SECONDS, workPose } from "../../agents/workLoop.ts";
+import { createPose, LOOP_SECONDS, workAreaOf, workPose } from "../../agents/workLoop.ts";
 import { CITY_LAYOUT } from "../../layout/index.ts";
 import { TeamAttribution } from "../attention/TeamAttribution.tsx";
 import { teamAccessories } from "./accessories.ts";
@@ -59,7 +59,7 @@ function AgentDecoration({
     if (root.current === null) return;
     const p = view.placement;
     const seconds = reducedMotion ? LOOP_SECONDS * 0.25 : frame.clock.elapsedTime;
-    const bob = workPose(areaFor(view.activity), seconds, pose.current).bob;
+    const bob = workPose(workAreaOf(view), seconds, pose.current).bob;
     root.current.position.set(p.x, p.y + bob, p.z);
     root.current.rotation.y = p.heading;
     const idle = teammateIdle(idleInput, store.now());
