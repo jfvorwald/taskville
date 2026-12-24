@@ -557,9 +557,11 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
       sequence += 1;
       const sourceEventId =
         rawId ?? `00000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`;
-      return app.request(
-        `${BASE}${CLAUDE_CODE_HOOKS_PATH}`,
-        postJson({ sourceEventId, payload }, bearer(CLI_TOKEN)),
+      return Promise.resolve(
+        app.request(
+          `${BASE}${CLAUDE_CODE_HOOKS_PATH}`,
+          postJson({ sourceEventId, payload }, bearer(CLI_TOKEN)),
+        ),
       );
     };
     return {
@@ -609,6 +611,22 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
     };
   }
 
+  function pauseRealpath(shouldPause: (path: string) => boolean) {
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    return {
+      started: started.promise,
+      resume: () => resume.resolve(),
+      async realpath(path: string) {
+        if (shouldPause(path)) {
+          started.resolve();
+          await resume.promise;
+        }
+        return realpath(path);
+      },
+    };
+  }
+
   async function foldWait(h: ReturnType<typeof bootProjects>) {
     const first = await h.open();
     expect(first.status).toBe(200);
@@ -651,6 +669,302 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
     expect(before.bridgeAliases?.[unheld.id]).toBeUndefined();
     return { requestId: unheld.id, heldId, held: before.requests[heldId], pending };
   }
+
+  it.each([
+    { prior: false, elapsed: 100 },
+    { prior: false, elapsed: 0 },
+    { prior: true, elapsed: 100 },
+    { prior: true, elapsed: 0 },
+  ])(
+    "keeps an identical hold opened during completion project lookup (prior=$prior, elapsed=$elapsed ms)",
+    async ({ prior, elapsed }) => {
+      const lookup = pauseRealpath((path): boolean => path === h.linkedRoot);
+      const h = bootProjects(0, undefined, lookup);
+      const toolInput = { command: "echo repeated" };
+      if (prior) {
+        const unheld = await within(h.open(toolInput, "Bash"));
+        expect(unheld.status).toBe(200);
+        expect(await unheld.text()).toBe("");
+      }
+      const [first] = requestsOf(h.engine);
+      if (prior) expect(first).toMatchObject({ state: "open", answerable: false });
+
+      const finish = h.complete(h.linkedRoot, {
+        tool_name: "Bash",
+        tool_input: toolInput,
+        tool_use_id: "toolu_bash_before_lookup",
+        tool_response: { stdout: "repeated\n", stderr: "", interrupted: false },
+      });
+      try {
+        await within(lookup.started);
+        expect(eventsOf(h.engine, "tool_call.finished")).toEqual([]);
+        h.shiftWallClock(elapsed);
+        h.connectViewer();
+        const pending = h.open(toolInput, "Bash");
+        const laterId = await heldRequestId(h.engine);
+        const opened = eventsOf(h.engine, "request.opened").at(-1);
+        lookup.resume();
+
+        const ack = await within(finish);
+        expect(ack.status).toBe(200);
+        const [finished] = eventsOf(h.engine, "tool_call.finished");
+        expect(finished).toMatchObject({
+          occurredAt: T0,
+          receivedAt: opened?.occurredAt,
+          payload: { toolCallId: "toolu_bash_before_lookup", phase: "succeeded" },
+        });
+        expect(finished?.ingestSequence).toBeGreaterThan(opened?.ingestSequence ?? 0);
+        expect(await ack.json()).toMatchObject({
+          projectId: PROJECT,
+          results: [{ status: "accepted", ingestSequence: finished?.ingestSequence }],
+        });
+        const outcomes = resolvedEvents(h.engine).map(({ payload }) => payload);
+        expect
+          .soft(outcomes)
+          .toEqual(
+            prior
+              ? [{ requestId: first?.id, resolution: "answered_elsewhere", decision: "allow" }]
+              : [],
+          );
+        const after = projectState(h.engine);
+        expect.soft(after.requests[laterId]).toMatchObject({ state: "open", answerable: true });
+        expect.soft(h.bridge.lookup(laterId)).toMatchObject({ toolName: "Bash", toolInput });
+        expect.soft(h.scheduler.pending).toBe(1);
+        expect(projectStateHash(replay(PROJECT, eventsOf(h.engine)))).toBe(projectStateHash(after));
+        h.bridge.close();
+        expect(await (await within(pending)).text()).toBe("");
+      } finally {
+        lookup.resume();
+        await within(finish);
+      }
+    },
+  );
+
+  it.each([
+    { wait: "lead Edit", noticeMs: 6900, remainsOpen: true },
+    { wait: "lead Edit", noticeMs: 7000, remainsOpen: false },
+    { wait: "lead Edit", noticeMs: 7100, remainsOpen: false },
+    { wait: "teammate Edit", noticeMs: 6900, remainsOpen: true },
+    { wait: "teammate Edit", noticeMs: 7100, remainsOpen: false },
+    { wait: "folded SendMessage", noticeMs: 6900, remainsOpen: true },
+    { wait: "folded SendMessage", noticeMs: 7100, remainsOpen: false },
+    { wait: "folded SendMessage across Stop", noticeMs: 7100, remainsOpen: false, stop: true },
+  ])(
+    "reconciles the $noticeMs ms notice after paired Allow and a delayed $wait outcome",
+    async ({ wait, noticeMs, remainsOpen, stop = false }) => {
+      const completionMs = 7000;
+      const boundaryMs = 7050;
+      const openingMs = 100;
+      const toolUseId = "toolu_competing_wait";
+      const ingested = Promise.withResolvers<void>();
+      const resumeObserver = Promise.withResolvers<void>();
+      const lookup = pauseRealpath((path): boolean => path === h.linkedRoot);
+      const h = bootProjects(
+        0,
+        (payload) => {
+          if (payload.tool_use_id !== toolUseId) return Promise.resolve();
+          ingested.resolve();
+          return resumeObserver.promise;
+        },
+        lookup,
+      );
+      const at = (ms: number) => new Date(Date.parse(T0) + ms).toISOString();
+      const promptId = "03dc4896-8835-47f5-a515-94a1ad4c675c";
+      const attribution =
+        wait === "teammate Edit" ? { agent_id: "reviewer", agent_type: "reviewer" } : {};
+      const agentId = wait === "teammate Edit" ? `${AGENT}:reviewer` : AGENT;
+      const folded = wait.startsWith("folded SendMessage");
+      const tool = folded ? "SendMessage" : "Edit";
+      const edit = { file_path: join(h.root, "example.txt"), old_string: "old", new_string: "new" };
+      const toolInput = folded ? message : edit;
+      if (folded) expect(await (await within(h.open(siblingInput))).text()).toBe("");
+      h.shiftWallClock(openingMs);
+      const opening = await within(
+        h.open(toolInput, tool, { ...attribution, prompt_id: promptId }),
+      );
+      expect(opening.status).toBe(200);
+      expect(await opening.text()).toBe("");
+      const [displayed] = requestsOf(h.engine);
+      if (displayed === undefined) throw new Error("Expected an unheld permission");
+      expect(displayed).toMatchObject({
+        agentId,
+        toolName: tool,
+        state: "open",
+        answerable: false,
+      });
+      const competingId = folded ? displayed.mergedRequestIds[0] : displayed.id;
+      if (competingId === undefined) throw new Error("Expected a folded SendMessage wait");
+      if (folded) {
+        const sibling = await within(h.complete(h.root, { tool_input: siblingInput }));
+        expect(sibling.status).toBe(200);
+        expect(resolvedEvents(h.engine)).toMatchObject([{ payload: { requestId: displayed.id } }]);
+        expect(projectState(h.engine).requests[displayed.id]?.state).toBe("answered_elsewhere");
+        expect(projectState(h.engine).bridgeAliases?.[competingId]).toMatchObject({
+          openedAt: at(openingMs),
+        });
+        expect(projectState(h.engine).bridgeAliases?.[competingId]?.closedAt).toBeUndefined();
+      }
+
+      h.connectViewer();
+      const bashInput = { command: "echo example" };
+      const bash = h.open(bashInput, "Bash", { prompt_id: promptId });
+      const bashId = await heldRequestId(h.engine);
+      const postNotice = (cwd: string) =>
+        h.postHook({
+          cwd,
+          session_id: SESSION,
+          prompt_id: promptId,
+          hook_event_name: "Notification",
+          notification_type: "permission_prompt",
+        });
+      const outcomesBefore = resolvedEvents(h.engine);
+      let noticeHook: Promise<Response> | undefined;
+      let completion: Promise<Response> | undefined;
+      try {
+        if (noticeMs < completionMs) {
+          // Let the notice keep its earlier time while the completion commits first.
+          h.shiftWallClock(noticeMs - openingMs);
+          noticeHook = postNotice(h.linkedRoot);
+          await within(lookup.started);
+        }
+        h.shiftWallClock(completionMs - (noticeMs < completionMs ? noticeMs : openingMs));
+        completion = h.complete(h.root, {
+          ...attribution,
+          prompt_id: promptId,
+          tool_name: tool,
+          tool_input: toolInput,
+          tool_use_id: toolUseId,
+          tool_response: { success: true },
+        });
+        await within(ingested.promise);
+        const [finished] = eventsOf(h.engine, "tool_call.finished");
+        expect(finished).toMatchObject({
+          occurredAt: at(completionMs),
+          agentId,
+          payload: { toolCallId: toolUseId, phase: "succeeded" },
+        });
+        if (stop) {
+          h.shiftWallClock(boundaryMs - completionMs);
+          const boundary = await h.postHook({
+            cwd: h.root,
+            session_id: SESSION,
+            hook_event_name: "Stop",
+          });
+          expect(boundary.status).toBe(200);
+          expect(eventsOf(h.engine, "session.turn_ended")).toMatchObject([
+            { occurredAt: at(boundaryMs) },
+          ]);
+          expect(projectState(h.engine).bridgeAliases?.[competingId]?.closedAt).toBe(
+            at(boundaryMs),
+          );
+        }
+        h.shiftWallClock(Math.max(completionMs, noticeMs) - (stop ? boundaryMs : completionMs));
+        lookup.resume();
+        const noticeAck = await within(noticeHook ?? postNotice(h.root));
+        expect(noticeAck.status).toBe(200);
+        const notice = eventsOf(h.engine, "request.opened").at(-1);
+        if (notice?.type !== "request.opened")
+          throw new Error("Expected a mapped permission notice");
+        expect(notice).toMatchObject({ sourceId: "claude-code", occurredAt: at(noticeMs) });
+        expect(notice.payload.toolName).toBeUndefined();
+        const noticeId = notice.payload.requestId;
+        expect(resolvedEvents(h.engine)).toEqual(outcomesBefore);
+        expect(h.bridge.lookup(bashId)).toMatchObject({ toolName: "Bash", toolInput: bashInput });
+        expect(h.bridge.lookup(noticeId)).toBeUndefined();
+        if (!stop) {
+          expect(projectState(h.engine).requests[noticeId]).toMatchObject({
+            state: "open",
+            answerable: false,
+          });
+        }
+
+        h.shiftWallClock(200);
+        const secret = h.pairing.exchange(h.pairing.issueCode());
+        if (secret === null) throw new Error("Expected a paired browser session");
+        const allowed = await h.app.request(
+          `${BASE}/v1/commands`,
+          postJson(
+            {
+              type: "permission.decide",
+              projectId: PROJECT,
+              requestId: bashId,
+              idempotencyKey: "allow-bash-before-observer",
+              decision: { behavior: "allow" },
+            },
+            { ...sessionHeaders(secret), Origin: ORIGIN },
+          ),
+        );
+        expect(allowed.status).toBe(200);
+        expect(await allowed.json()).toMatchObject({
+          command: { requestId: bashId, status: "delivered" },
+        });
+        expect(await (await within(bash)).json()).toEqual(ALLOW_BODY);
+        expect(h.bridge.lookup(bashId)).toBeUndefined();
+        const answer = {
+          sourceId: "taskville:engine",
+          payload: { requestId: bashId, resolution: "answered_here", decision: "allow" },
+        };
+        expect(resolvedEvents(h.engine).slice(outcomesBefore.length)).toMatchObject([answer]);
+
+        h.shiftWallClock(100);
+        resumeObserver.resolve();
+        const ack = await within(completion);
+        expect(ack.status).toBe(200);
+        expect(await ack.json()).toMatchObject({
+          projectId: PROJECT,
+          results: folded
+            ? [{ status: "accepted" }, { status: "accepted" }]
+            : [{ status: "accepted" }],
+        });
+        const outcomes = resolvedEvents(h.engine).slice(outcomesBefore.length);
+        expect(outcomes).toMatchObject(
+          stop
+            ? [answer]
+            : [
+                answer,
+                {
+                  sourceId: "taskville:bridge",
+                  projectId: PROJECT,
+                  sessionId: SESSION,
+                  agentId,
+                  occurredAt: at(completionMs),
+                  payload: {
+                    requestId: competingId,
+                    resolution: "answered_elsewhere",
+                    decision: "allow",
+                  },
+                },
+              ],
+        );
+        if (folded)
+          expect(projectState(h.engine).bridgeAliases?.[competingId]?.closedAt).toBe(
+            at(stop ? boundaryMs : completionMs),
+          );
+
+        const after = projectState(h.engine);
+        expect(after.requests[bashId]?.state).toBe("answered_here");
+        const events = eventsOf(h.engine);
+        expect(projectStateHash(replay(PROJECT, events))).toBe(projectStateHash(after));
+        const open = requestsOf(h.engine)
+          .filter(({ state }) => state === "open")
+          .map(({ id, answerable }) => ({ id, answerable }));
+        expect.soft(open).toEqual(remainsOpen ? [{ id: noticeId, answerable: false }] : []);
+
+        const restarted = h.restart();
+        expect
+          .soft(restarted.expired)
+          .toEqual(remainsOpen ? [{ projectId: PROJECT, requestId: noticeId }] : []);
+        expect(eventsOf(restarted).slice(0, events.length)).toEqual(events);
+        expect(projectStateHash(replay(PROJECT, eventsOf(restarted)))).toBe(
+          projectStateHash(projectState(restarted)),
+        );
+      } finally {
+        lookup.resume();
+        resumeObserver.resolve();
+        await within(Promise.allSettled([noticeHook, completion]));
+      }
+    },
+  );
 
   it.each([
     { outcome: "clears", timing: "after", noticeMs: 7100, remainsOpen: false },

@@ -132,11 +132,104 @@ function claudeBoundary(emit: Emit, hook: ClaudeBoundary, ms: number, late = fal
   );
 }
 
+function committedAt<T extends StoredEnvelope>(event: T, ms: number): T {
+  return { ...event, receivedAt: at(ms) };
+}
+
+function claudeCompletion(emit: Emit, toolName: string, toolInput: object, ms: number) {
+  const { events } = mapClaudeCodeHook(
+    {
+      session_id: SESSION,
+      prompt_id: PROMPT,
+      hook_event_name: "PostToolUse",
+      tool_name: toolName,
+      tool_input: toolInput,
+      tool_use_id: "toolu_terminal",
+      tool_response: { success: true },
+    },
+    { projectId: PROJECT, sourceEventId: "terminal-completion", receivedAt: at(ms), late: false },
+  );
+  if (!events.some((event) => event.type === "tool_call.finished")) {
+    throw new Error("Expected a mapped Claude tool completion");
+  }
+  return events.map((mapped) => {
+    const { eventId, ingestSequence, evidenceIds } = emit("session.turn_ended", {}, LEAD);
+    return storedEnvelopeSchema.parse({
+      ...mapped,
+      eventId,
+      ingestSequence,
+      evidenceIds,
+      receivedAt: at(ms),
+    });
+  });
+}
+
 describe("a delayed Claude permission notice", () => {
   describe("a plain permission notification from an in-process team", () => {
     const teammateId = "bridge:request:reviewer-edit";
     const teammateInput = JSON.stringify({ file_path: "/sample/notes.txt" });
     const sourceEventId = "team-permission-notification";
+
+    it.each([
+      { scenario: "the clock rolls back after the teammate opens Edit", teammateFirst: true },
+      { scenario: "the teammate opens Edit after the notice", teammateFirst: false },
+    ])("keeps the correct lead notice attribution when $scenario", ({ teammateFirst }) => {
+      const emit = eventStream();
+      const lead = committedAt(bridge(emit, { ms: 100 }), 100);
+      const teammate = () =>
+        committedAt(
+          bridge(emit, {
+            id: teammateId,
+            subject: TEAMMATE,
+            toolName: "Edit",
+            inputPreview: teammateInput,
+            ms: 300,
+          }),
+          300,
+        );
+      const notification = () => committedAt(notice(emit, { id: sourceEventId, ms: 200 }), 200);
+      const [first, second] = teammateFirst
+        ? [teammate(), notification()]
+        : [notification(), teammate()];
+      const noticeId = "claude-code:request:team-permission-notification";
+      const allowed = committedAt(allow(emit, HOLD, ENGINE, 400), 400);
+      const checkpoint = JSON.parse(canonicalJson(run([lead, first]))) as ProjectState;
+      const beforeAllow = reduce(checkpoint, second);
+      const afterAllow = reduce(beforeAllow, allowed);
+      expect(beforeAllow).toEqual(run([lead, first, second]));
+      expect(afterAllow).toEqual(run([lead, first, second, allowed]));
+      expect
+        .soft(openIds(beforeAllow))
+        .toEqual([HOLD, teammateId, ...(teammateFirst ? [noticeId] : [])].sort());
+      expect(afterAllow.requests[teammateId]).toEqual(beforeAllow.requests[teammateId]);
+      expect(afterAllow.requests[teammateId]).toMatchObject({
+        ...TEAMMATE,
+        state: "open",
+        answerable: true,
+        inputPreview: teammateInput,
+        openedAt: at(300),
+        mergedRequestIds: [],
+      });
+      expect
+        .soft(openIds(afterAllow))
+        .toEqual([teammateId, ...(teammateFirst ? [noticeId] : [])].sort());
+      expect(afterAllow.requests[HOLD]).toMatchObject({
+        ...LEAD,
+        state: "answered_here",
+        toolName: "Bash",
+        inputPreview: PREVIEW,
+        openedAt: at(100),
+        mergedRequestIds: teammateFirst ? [] : [noticeId],
+      });
+      if (teammateFirst) {
+        expect(afterAllow.requests[noticeId]).toMatchObject({
+          ...LEAD,
+          state: "open",
+          answerable: false,
+          openedAt: at(200),
+        });
+      }
+    });
 
     it.each([
       { order: ["lead", "teammate", "notification"] },
@@ -359,6 +452,267 @@ describe("a delayed Claude permission notice", () => {
               }
             : undefined,
         });
+      },
+    );
+  });
+
+  describe("a matched terminal outcome committed after a notice", () => {
+    const unheldId = "bridge:request:unheld-tool";
+    const heldEditId = "bridge:request:held-edit";
+    const teammateId = "bridge:request:teammate-edit";
+    const editInput = { file_path: "/sample/notes.txt", old_string: "draft", new_string: "final" };
+    const otherEditPreview = JSON.stringify({ ...editInput, file_path: "/sample/review.txt" });
+
+    it.each<{
+      scenario: string;
+      noticeAt?: number;
+      secondNotice?: boolean;
+      outcomeAfterAllow?: boolean;
+      toolName?: "Edit" | "SendMessage";
+      competitor?: "teammate" | "folded alias";
+      joins: boolean;
+    }>([
+      { scenario: "after Edit completes, outcome before Bash Allow", joins: true },
+      {
+        scenario: "after Edit completes, outcome after Bash Allow",
+        outcomeAfterAllow: true,
+        joins: true,
+      },
+      {
+        scenario: "after SendMessage completes, outcome after Bash Allow",
+        toolName: "SendMessage",
+        outcomeAfterAllow: true,
+        joins: true,
+      },
+      {
+        scenario: "two later notices, outcome before Bash Allow",
+        secondNotice: true,
+        joins: true,
+      },
+      {
+        scenario: "two later notices, outcome after Bash Allow",
+        secondNotice: true,
+        outcomeAfterAllow: true,
+        joins: true,
+      },
+      { scenario: "at the Edit wait's endpoint", noticeAt: 7000, joins: true },
+      {
+        scenario: "at the Edit wait's endpoint, outcome after Bash Allow",
+        noticeAt: 7000,
+        outcomeAfterAllow: true,
+        joins: true,
+      },
+      { scenario: "during the Edit wait", noticeAt: 6900, joins: false },
+      {
+        scenario: "one of two notices during the Edit wait, outcome after Bash Allow",
+        noticeAt: 6900,
+        secondNotice: true,
+        outcomeAfterAllow: true,
+        joins: false,
+      },
+      { scenario: "a teammate still waiting", competitor: "teammate", joins: false },
+      {
+        scenario: "Edit was folded into an answered hold",
+        competitor: "folded alias",
+        joins: true,
+      },
+    ])(
+      "keeps only ambiguous permission notices ($scenario)",
+      ({
+        noticeAt = 7100,
+        secondNotice = false,
+        outcomeAfterAllow = false,
+        toolName = "Edit",
+        competitor,
+        joins,
+      }) => {
+        const emit = eventStream();
+        const toolInput = toolName === "Edit" ? editInput : { to: "reviewer", message: "Ready" };
+        const inputPreview = JSON.stringify(toolInput);
+        const history: StoredEnvelope[] = [
+          committedAt(bridge(emit, { id: unheldId, sourceId: UNHELD, toolName, inputPreview }), 0),
+          committedAt(bridge(emit, { ms: 100 }), 100),
+        ];
+        if (competitor === "folded alias") {
+          history.push(
+            committedAt(
+              bridge(emit, {
+                id: heldEditId,
+                toolName: "Edit",
+                inputPreview: otherEditPreview,
+                ms: 200,
+              }),
+              200,
+            ),
+            committedAt(allow(emit, heldEditId, ENGINE, 300), 300),
+          );
+        } else if (competitor === "teammate") {
+          history.push(
+            committedAt(
+              bridge(emit, {
+                id: teammateId,
+                subject: TEAMMATE,
+                toolName: "Edit",
+                inputPreview: otherEditPreview,
+                ms: 200,
+              }),
+              200,
+            ),
+          );
+        }
+        history.push(...claudeCompletion(emit, toolName, toolInput, 7000));
+        const firstNotice = committedAt(notice(emit, { ms: noticeAt }), 7100);
+        const noticeId = firstNotice.payload.requestId;
+        history.push(firstNotice);
+        const noticeIds = [noticeId];
+        if (secondNotice) {
+          const second = committedAt(notice(emit, { id: "notice-two", ms: 7150 }), 7150);
+          history.push(second);
+          noticeIds.push(second.payload.requestId);
+        }
+        const before = run(history);
+        const originalHold = {
+          ...LEAD,
+          id: HOLD,
+          answerable: true,
+          inputPreview: PREVIEW,
+          toolName: "Bash",
+          openedAt: at(100),
+        };
+        const standaloneNotice = {
+          ...LEAD,
+          state: "open",
+          answerable: false,
+          openedAt: at(noticeAt),
+          mergedRequestIds: noticeIds.slice(1),
+        };
+        expect(before.requests[HOLD]).toMatchObject({
+          ...originalHold,
+          state: "open",
+          mergedRequestIds: [],
+        });
+        expect(before.requests[noticeId]).toMatchObject(standaloneNotice);
+        if (competitor === "folded alias") {
+          expect(before.requests[heldEditId]).toMatchObject({
+            state: "answered_here",
+            mergedRequestIds: [unheldId],
+          });
+          expect(before.bridgeAliases?.[unheldId]?.closedAt).toBeUndefined();
+        } else {
+          expect(before.requests[unheldId]).toMatchObject({
+            state: "open",
+            answerable: false,
+            toolName,
+            inputPreview,
+          });
+        }
+
+        const allowed = () => committedAt(allow(emit, HOLD, ENGINE, 7200), 7200);
+        const outcome = (ms: number) => committedAt(terminalAllow(emit, unheldId, 7000), ms);
+        const [first, second] = outcomeAfterAllow
+          ? [allowed(), outcome(7300)]
+          : [outcome(7180), allowed()];
+        const checkpoint = JSON.parse(canonicalJson(before)) as ProjectState;
+        const intermediate = reduce(checkpoint, first);
+        const resumed = JSON.parse(canonicalJson(intermediate)) as ProjectState;
+        const after = reduce(resumed, second);
+        expect(intermediate).toEqual(run([...history, first]));
+        expect(after).toEqual(run([...history, first, second]));
+
+        expect
+          .soft(intermediate.requests[noticeId]?.state)
+          .toBe(joins && !outcomeAfterAllow ? undefined : "open");
+        if (competitor === "folded alias") {
+          expect(after.requests[heldEditId]).toEqual(before.requests[heldEditId]);
+          expect(after.bridgeAliases?.[unheldId]?.closedAt).toBe(at(7000));
+        } else {
+          expect(after.requests[unheldId]).toMatchObject({
+            ...LEAD,
+            state: "answered_elsewhere",
+            answerable: false,
+            resolvedAt: at(7000),
+            inputPreview,
+          });
+        }
+        const teammateIds = competitor === "teammate" ? [teammateId] : [];
+        expect(after.requests[teammateId]).toEqual(before.requests[teammateId]);
+        expect.soft(openIds(after)).toEqual([...teammateIds, ...(joins ? [] : [noticeId])].sort());
+        expect(after.requests[HOLD]).toMatchObject({
+          ...originalHold,
+          state: "answered_here",
+          resolvedAt: at(7200),
+        });
+        expect(after.requests[HOLD]?.mergedRequestIds.toSorted()).toEqual(
+          joins ? noticeIds.toSorted() : [],
+        );
+        if (joins) expect(after.requests[noticeId]).toBeUndefined();
+        else expect(after.requests[noticeId]).toMatchObject(standaloneNotice);
+      },
+    );
+
+    it.each([
+      {
+        scenario: "after completion, before the boundary",
+        boundaryAt: 7050,
+        noticeAt: 7025,
+        joins: true,
+      },
+      { scenario: "before completion", boundaryAt: 7050, noticeAt: 6900, joins: false },
+      {
+        scenario: "after a boundary during rollback",
+        boundaryAt: 6950,
+        noticeAt: 6975,
+        joins: true,
+      },
+    ])(
+      "uses the earliest end of a folded Edit wait for a notice $scenario",
+      ({ boundaryAt, noticeAt, joins }) => {
+        const emit = eventStream();
+        const history = [
+          committedAt(
+            bridge(emit, {
+              id: unheldId,
+              sourceId: UNHELD,
+              toolName: "Edit",
+              inputPreview: JSON.stringify(editInput),
+            }),
+            0,
+          ),
+          committedAt(
+            bridge(emit, {
+              id: heldEditId,
+              toolName: "Edit",
+              inputPreview: otherEditPreview,
+              ms: 100,
+            }),
+            100,
+          ),
+          committedAt(allow(emit, heldEditId, ENGINE, 200), 200),
+          committedAt(bridge(emit, { ms: 300 }), 300),
+          ...claudeCompletion(emit, "Edit", editInput, 7000),
+          ...claudeBoundary(emit, "Stop", boundaryAt).map((event) => committedAt(event, 7050)),
+        ];
+        const inferred = run(history);
+        expect(inferred.bridgeAliases?.[unheldId]?.closedAt).toBe(at(boundaryAt));
+        const outcome = committedAt(terminalAllow(emit, unheldId, 7000), 7100);
+        // An earlier hook receipt can survive project lookup and commit after the boundary.
+        const notification = committedAt(notice(emit, { ms: noticeAt }), 7150);
+        const allowed = committedAt(allow(emit, HOLD, ENGINE, 7200), 7200);
+        const noticeId = notification.payload.requestId;
+        const checkpoint = JSON.parse(canonicalJson(inferred)) as ProjectState;
+        const tail = [outcome, notification, allowed];
+        const after = tail.reduce(reduce, checkpoint);
+        expect(after).toEqual(run([...history, ...tail]));
+        expect(after.requests[heldEditId]).toEqual(inferred.requests[heldEditId]);
+        expect.soft(after.bridgeAliases?.[unheldId]?.closedAt).toBe(at(Math.min(7000, boundaryAt)));
+        expect(openIds(after)).toEqual(joins ? [] : [noticeId]);
+        expect(after.requests[HOLD]).toMatchObject({
+          state: "answered_here",
+          inputPreview: PREVIEW,
+          openedAt: at(300),
+          mergedRequestIds: joins ? [noticeId] : [],
+        });
+        if (!joins) expect(after.requests[noticeId]?.answerable).toBe(false);
       },
     );
   });

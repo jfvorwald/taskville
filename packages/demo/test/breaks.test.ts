@@ -177,7 +177,7 @@ describe("breaks scenario source event keys (roborev 7278)", () => {
       "9847d802e97de2271ac6a4ba65bf11aa9b7b787ef0e36e6ff2f3bb7ba493f8dc",
     );
     expect(runOffline({ seed: 7, pace: CALM, durationMs: 20 * MIN }).stateHash).toBe(
-      "25:991e3d7002f261f551dd259d925f8b1f33233f03b9cda45f4efaf995e9dbe9f3",
+      "26:1b34de1454b7434cf8c1088c4845c70a0b97fdd52177ff419cd89ecb4c2f4e75",
     );
   });
 });
