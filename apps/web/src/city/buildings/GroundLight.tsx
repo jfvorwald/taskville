@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { AdditiveBlending, CanvasTexture, MeshBasicMaterial, PlaneGeometry } from "three";
 import type { CityLayout } from "../layout/index.ts";
-import { Instances } from "./Instances.tsx";
+import { Instances, type InstanceTransform } from "./Instances.tsx";
 import type { CityMaterials } from "./materials.ts";
 import { doorThreshold } from "./parts.ts";
 
@@ -46,7 +46,9 @@ export function GroundLight({
       depthWrite: false,
       blending: AdditiveBlending,
     });
-    return { map, plane, contact, spill };
+    const thresholds = spill.clone();
+    thresholds.opacity = 0.68;
+    return { map, plane, contact, spill, thresholds };
   }, []);
   useEffect(
     () => () => {
@@ -54,21 +56,40 @@ export function GroundLight({
       resources.plane.dispose();
       resources.contact.dispose();
       resources.spill.dispose();
+      resources.thresholds.dispose();
     },
     [resources],
   );
 
   const items = useMemo(() => {
-    const contacts = layout.areas.map(({ footprint }) => ({
-      x: footprint.cx + 0.62,
-      y: 0.055,
-      z: footprint.cz - 0.22,
-      scale: { x: footprint.halfX * 3.4, y: 1, z: footprint.halfZ * 3.35 },
-    }));
-    const spills = layout.areas.map((area) => {
+    const contacts: InstanceTransform[] = [];
+    const thresholds: InstanceTransform[] = [];
+    for (const area of layout.areas) {
+      const { footprint, height } = area;
+      contacts.push({
+        x: footprint.cx,
+        y: 0.051,
+        z: footprint.cz,
+        scale: { x: footprint.halfX * 2.95, y: 1, z: footprint.halfZ * 2.95 },
+      });
+      // Soft footprints stretch away from the main light. Taller forms carry
+      // a longer shadow, with grounding kept close to the base by the first stamp.
+      contacts.push({
+        x: footprint.cx + 0.39 * height,
+        y: 0.052,
+        z: footprint.cz - 0.16 * height,
+        yaw: 0.38,
+        scale: { x: footprint.halfX * 2.5 + height * 0.8, y: 1, z: footprint.halfZ * 2.4 },
+      });
       const door = doorThreshold(area);
-      return { x: door.x, y: 0.065, z: door.z + 0.5, scale: { x: 2.3, y: 1, z: 2.25 } };
-    });
+      thresholds.push({
+        x: door.x,
+        y: 0.066,
+        z: door.z + 0.58,
+        scale: { x: 2.18, y: 1, z: 2.95 },
+      });
+    }
+    const spills: InstanceTransform[] = [];
     for (const lamp of layout.props.lamps) {
       spills.push({ x: lamp.x, y: 0.065, z: lamp.z, scale: { x: 1.65, y: 1, z: 1.65 } });
     }
@@ -78,15 +99,21 @@ export function GroundLight({
       z: layout.plaza.cz,
       scale: { x: 4.8, y: 1, z: 4.8 },
     });
-    return { contacts, spills };
+    return { contacts, spills, thresholds };
   }, [layout]);
 
   // Share the lamp material's live color so the spill follows the same clock and palette.
   resources.spill.color = materials.lampGlow.color;
+  resources.thresholds.color = materials.lampGlow.color;
   return (
     <group name="ground-light" matrixAutoUpdate={false}>
       <Instances geometry={resources.plane} material={resources.contact} items={items.contacts} />
       <Instances geometry={resources.plane} material={resources.spill} items={items.spills} />
+      <Instances
+        geometry={resources.plane}
+        material={resources.thresholds}
+        items={items.thresholds}
+      />
     </group>
   );
 }

@@ -26,7 +26,7 @@ const tokens: ThemeTokens = {
   "--tv-city-plaza": "#495e7c",
   "--tv-city-plaza-mark": "#35d6ff",
   "--tv-city-lamp-pole": "#263750",
-  "--tv-city-lamp-glow": "#b8ecff",
+  "--tv-city-lamp-glow": "#86dcff",
   "--tv-city-tree-trunk": "#2b394c",
   "--tv-city-tree-crown": "#34746d",
   "--tv-city-bar-counter": "#415576",
@@ -46,7 +46,7 @@ const night: Partial<ThemeTokens> = {
   "--tv-city-street": "#445575",
   "--tv-city-plaza": "#445878",
   "--tv-city-plaza-mark": "#7df4ff",
-  "--tv-city-lamp-glow": "#9af5ff",
+  "--tv-city-lamp-glow": "#82d9ff",
   "--tv-city-window-glow": "#b6d0e7",
 };
 
@@ -63,7 +63,7 @@ export const cyberpunkTheme: ThemeDefinition = {
       tone: "neon",
       glow: true,
       x: 0,
-      y: 9.46,
+      y: 9.6,
       z: 0,
       sx: 0.16,
       sy: 0.1,

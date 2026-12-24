@@ -5,7 +5,9 @@ import { subagentScale } from "./generation.ts";
 // bot. Distances are for a full-size parent and shrink with `reach`, so the bots of a small
 // parent stand close to it instead of among its neighbors.
 
-const ARC_STEP = 0.8;
+// Keep the first work spot to the side in the city's isometric view, while
+// keeping the two rows symmetric and the door on the same return path.
+const ARC_STEP = 0.4;
 const ARC_SLOTS = 7;
 const FIRST_RADIUS = 1.5;
 const ROW_STEP = 0.55;

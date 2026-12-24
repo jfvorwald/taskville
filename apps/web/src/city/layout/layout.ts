@@ -48,7 +48,7 @@ const AREA_SPECS: AreaSpec[] = [
     height: 7.2,
     standing: [
       ["east", -2.3, -1.45],
-      ["east", 0.25, -1.4],
+      ["east", 1.7, -1.4],
       ["south", -1.4, -1.1],
       ["south", 1.1, -1.1],
     ],
@@ -194,7 +194,7 @@ export function buildCityLayout(): CityLayout {
   const plazaNodeId = "plaza:center";
   addNode({ id: plazaNodeId, x: 0, z: 0, kind: "plaza" });
   const doors: Array<[string, number, number, number, number]> = [
-    ["n", 0, -PLAZA_HALF, 0, -STREET_STEP],
+    ["n", 0, -PLAZA_HALF + 0.5, 0, -STREET_STEP],
     ["s", 0, PLAZA_HALF, 0, STREET_STEP],
     ["w", -PLAZA_HALF, 0, -STREET_STEP, 0],
     ["e", PLAZA_HALF, 0, STREET_STEP, 0],

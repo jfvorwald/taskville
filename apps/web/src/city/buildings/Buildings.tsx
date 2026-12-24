@@ -18,6 +18,8 @@ import { Instances } from "./Instances.tsx";
 import type { CityMaterials } from "./materials.ts";
 import { type BuildingPart, buildingParts, type PartShape, windowSites } from "./parts.ts";
 
+const DOME_SEGMENTS = 48;
+
 function solid(shape: PartShape): BufferGeometry {
   switch (shape) {
     case "sawtooth": {
@@ -29,7 +31,7 @@ function solid(shape: PartShape): BufferGeometry {
       return new ExtrudeGeometry(section, { depth: 1, bevelEnabled: false });
     }
     case "dome":
-      return new SphereGeometry(0.5, 20, 9, 0, Math.PI * 2, 0, Math.PI / 2);
+      return new SphereGeometry(0.5, DOME_SEGMENTS, 9, 0, Math.PI * 2, 0, Math.PI / 2);
     case "drum":
       return new CylinderGeometry(0.5, 0.5, 1, 20);
     case "dish": {
@@ -59,7 +61,7 @@ function solid(shape: PartShape): BufferGeometry {
 /** Bake procedural solids and palette colors into one draw call per landmark. */
 function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): BufferGeometry {
   const size = new Vector3();
-  const geometries = parts.map(({ position, size: dimensions, shape, tone }) => {
+  const geometries = parts.map(({ position, size: dimensions, shape, tone, glow }) => {
     const primitive = solid(shape);
     const geometry = primitive.index ? primitive.toNonIndexed() : primitive;
     if (geometry !== primitive) primitive.dispose();
@@ -71,18 +73,41 @@ function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): B
     const base = materials.lambert[tone].color;
     const glass = materials.lambert.glass.color;
     const roof = materials.lambert.roof.color;
+    const dark = materials.lambert.dark.color;
+    const glazing = roof.clone().lerp(glass, 0.26);
     const positions = geometry.getAttribute("position");
     const normals = geometry.getAttribute("normal");
     const uv = geometry.getAttribute("uv");
     const colors: number[] = [];
+    const emission = new Float32Array(positions.count);
     for (let i = 0; i < positions.count; i++) {
+      const face = i - (i % 3);
       const skylight = shape === "sawtooth" && normals.getX(i) > 0.99;
-      const dishRim = shape === "dish" && uv.getY(i) >= 0.49 && uv.getY(i) <= 0.63;
-      const color = skylight ? glass : dishRim ? roof : base;
-      const domeShade = shape === "dome" ? 0.73 + 0.27 * Math.abs(normals.getX(i)) : 1;
-      colors.push(color.r * domeShade, color.g * domeShade, color.b * domeShade);
+      let color = base;
+      let shade = 1;
+      let strength = glow;
+      if (skylight) {
+        color = glass;
+        strength = 0.43;
+      } else if (shape === "dome") {
+        // One narrow strip per meridian group makes the ribs part of the shell.
+        const u = (uv.getX(face) + uv.getX(face + 1) + uv.getX(face + 2)) / 3;
+        const segment = Math.floor(u * DOME_SEGMENTS);
+        const stride = DOME_SEGMENTS / 6;
+        color = segment % stride === 0 ? dark : glazing;
+        shade = 0.82 + 0.06 * (segment % 3);
+      } else if (shape === "dish") {
+        // The fifth ring of the lathe profile is the thin outer lip.
+        const v = (uv.getY(face) + uv.getY(face + 1) + uv.getY(face + 2)) / 3;
+        const rim = v > 0.5 && v < 0.625;
+        color = rim ? glass : roof;
+        strength = rim ? 0.48 : 0;
+      }
+      colors.push(color.r * shade, color.g * shade, color.b * shade);
+      emission[i] = strength;
     }
     geometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
+    geometry.setAttribute("cityEmission", new Float32BufferAttribute(emission, 1));
     geometry.translate(position.x, position.y, position.z);
     return geometry;
   });
@@ -97,8 +122,33 @@ function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): B
  */
 export function Buildings({ layout, materials }: { layout: CityLayout; materials: CityMaterials }) {
   const windowGeometry = useMemo(() => new BoxGeometry(0.27, 0.44, 0.055), []);
-  // White, so the vertex colors show as they are; the fade clones it per building.
-  const material = useMemo(() => new MeshLambertMaterial({ vertexColors: true }), []);
+  const material = useMemo(() => {
+    const facade = new MeshLambertMaterial({ vertexColors: true });
+    // Baked accent strength and the existing clock-driven lamp color keep the
+    // doorways and roof glazing in the same draw call as the masonry.
+    facade.onBeforeCompile = (shader) => {
+      shader.uniforms.cityGlow = { value: materials.lampGlow.color };
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          "#include <common>",
+          "#include <common>\nattribute float cityEmission;\nvarying float vCityEmission;",
+        )
+        .replace(
+          "#include <begin_vertex>",
+          "#include <begin_vertex>\nvCityEmission = cityEmission;",
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          "#include <common>",
+          "#include <common>\nuniform vec3 cityGlow;\nvarying float vCityEmission;",
+        )
+        .replace(
+          "#include <emissivemap_fragment>",
+          "#include <emissivemap_fragment>\ntotalEmissiveRadiance += cityGlow * vCityEmission;",
+        );
+    };
+    return facade;
+  }, [materials]);
   const parts = useMemo(
     () => layout.areas.map((area) => ({ id: area.id, parts: buildingParts(area) })),
     [layout],
@@ -119,13 +169,8 @@ export function Buildings({ layout, materials }: { layout: CityLayout; materials
     },
     [buildings],
   );
-  useEffect(
-    () => () => {
-      material.dispose();
-      windowGeometry.dispose();
-    },
-    [material, windowGeometry],
-  );
+  useEffect(() => () => material.dispose(), [material]);
+  useEffect(() => () => windowGeometry.dispose(), [windowGeometry]);
   const windows = useMemo(() => windowSites(layout), [layout]);
   return (
     <group name="buildings" matrixAutoUpdate={false}>

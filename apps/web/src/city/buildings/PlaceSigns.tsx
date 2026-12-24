@@ -10,14 +10,21 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
   const gl = useThree((state) => state.gl);
   const invalidate = useThree((state) => state.invalidate);
   const elements = useRef<HTMLSpanElement[]>([]);
+  const bounds = useRef(new Map<Element, ResizeObserverSize>());
   const projection = useMemo(() => new Matrix4(), []);
   const previous = useRef({ matrix: new Matrix4(), width: 0, height: 0 });
   const places = useMemo(
     () =>
-      layout.areas.map((area) => ({
-        area,
-        roof: buildingParts(area).filter(({ role }) => role === "roof" || role === "feature"),
-      })),
+      layout.areas.map((area) => {
+        const parts = buildingParts(area);
+        return {
+          area,
+          silhouette: parts.filter(
+            ({ role }) =>
+              role === "roof" || role === "feature" || (area.id === "security" && role === "body"),
+          ),
+        };
+      }),
     [layout],
   );
 
@@ -26,18 +33,32 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
     if (!parent) return;
     const layer = document.createElement("div");
     layer.className = styles.layer;
+    const sizes = bounds.current;
+    // Keep layout reads out of the frame loop. Font swaps and responsive type
+    // update the observer even when the camera itself hasn't moved.
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const border = entry.borderBoxSize[0];
+        if (border) sizes.set(entry.target, border);
+      }
+      previous.current.width = 0;
+      invalidate();
+    });
     elements.current = places.map(({ area }) => {
       const element = document.createElement("span");
       element.className = styles.sign;
       element.textContent = area.name;
       element.hidden = true;
       layer.append(element);
+      observer.observe(element, { box: "border-box" });
       return element;
     });
     parent.append(layer);
     previous.current.width = 0;
     invalidate();
     return () => {
+      observer.disconnect();
+      sizes.clear();
       layer.remove();
       elements.current = [];
     };
@@ -56,21 +77,44 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
     last.width = size.width;
     last.height = size.height;
     const m = projection.elements;
-    for (const [index, { area, roof }] of places.entries()) {
+    for (const [index, { area, silhouette }] of places.entries()) {
       const sign = elements.current[index];
-      if (!sign) continue;
+      const border = sign && bounds.current.get(sign);
+      if (!sign || !border) continue;
       const { cx, cz } = area.footprint;
       const x = m[0] * cx + m[8] * cz + m[12];
       let top = -Infinity;
-      for (const { position, size } of roof) {
+      let low = Infinity;
+      let right = -Infinity;
+      for (const { position, size } of silhouette) {
         const y = m[1] * position.x + m[5] * position.y + m[9] * position.z + m[13];
-        const reach =
+        const reachY =
           (Math.abs(m[1]) * size.x + Math.abs(m[5]) * size.y + Math.abs(m[9]) * size.z) / 2;
-        top = Math.max(top, y + reach);
+        top = Math.max(top, y + reachY);
+        low = Math.min(low, y - reachY);
+        const centerX = m[0] * position.x + m[4] * position.y + m[8] * position.z + m[12];
+        const reachX =
+          (Math.abs(m[0]) * size.x + Math.abs(m[4]) * size.y + Math.abs(m[8]) * size.z) / 2;
+        right = Math.max(right, centerX + reachX);
       }
-      const left = ((1 + x) * size.width) / 2;
-      const bottom = ((1 - top) * size.height) / 2 - 4;
-      sign.hidden = left < 0 || left > size.width || bottom < 0 || bottom > size.height;
+      let left = ((1 + x) * size.width) / 2;
+      let bottom = ((1 - top) * size.height) / 2 - 4;
+      if (area.id === "dispatch") {
+        // Keep the tall tower's name just beside its upper wall.
+        const shoulder = m[1] * cx + m[5] * (area.height - 0.58) + m[9] * cz + m[13];
+        left = ((1 + right) * size.width) / 2 + border.inlineSize / 2 + 5;
+        bottom = ((1 - shoulder) * size.height) / 2 + border.blockSize / 2;
+      } else if (area.id === "security") {
+        // The front gate leaves clear paving below its foundation.
+        bottom = ((1 - low) * size.height) / 2 + border.blockSize + 5;
+      }
+      // The compact miniature leaves landmark names off the canvas, as in Study A.
+      sign.hidden =
+        size.width < 540 ||
+        left - border.inlineSize / 2 < 0 ||
+        left + border.inlineSize / 2 > size.width ||
+        bottom - border.blockSize < 0 ||
+        bottom > size.height;
       sign.style.left = `${left}px`;
       sign.style.top = `${bottom}px`;
     }

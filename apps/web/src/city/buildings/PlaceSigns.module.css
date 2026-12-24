@@ -17,3 +17,9 @@
   background: var(--tv-surface, #18263b);
   white-space: nowrap;
 }
+
+/* Keep hidden signs measurable so they can reappear after a pan or font resize. */
+.sign[hidden] {
+  display: block;
+  visibility: hidden;
+}

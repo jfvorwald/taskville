@@ -18,6 +18,7 @@ export interface BuildingPart {
   position: Vec3;
   size: Vec3;
   shape: PartShape;
+  glow: number;
 }
 
 export const ROOF_THICKNESS = 0.25;
@@ -47,6 +48,7 @@ type Part = (
   sy: number,
   sz: number,
   shape?: PartShape,
+  glow?: number,
 ) => BuildingPart;
 
 /** One palette and one set of world-space envelopes for the six procedural landmarks. */
@@ -55,12 +57,13 @@ export function buildingParts(area: WorkAreaLayout): BuildingPart[] {
   const h = area.height;
   const w = halfX * 2;
   const d = halfZ * 2;
-  const part: Part = (role, tone, x, y, z, sx, sy, sz, shape = "box") => ({
+  const part: Part = (role, tone, x, y, z, sx, sy, sz, shape = "box", glow = 0) => ({
     role,
     tone,
     position: { x: cx + x, y, z: cz + z },
     size: { x: sx, y: sy, z: sz },
     shape,
+    glow,
   });
   if (area.id === "security") return securityGate(w, h, d, part);
 
@@ -73,7 +76,7 @@ export function buildingParts(area: WorkAreaLayout): BuildingPart[] {
     part("body", "wall", 0, (h + 0.21) / 2, 0, w - inset, h - 0.21, d - 0.14),
     part("roof", "roof", 0, h + ROOF_THICKNESS / 2, 0, w, ROOF_THICKNESS, d),
     // The wall is inset so the sill, frame and glass can stay within the plinth.
-    part("trim", "dark", doorX, 0.85, halfZ - 0.035, 1.12, 1.7, 0.12),
+    part("trim", "dark", doorX, 0.85, halfZ - 0.055, 1.12, 1.7, 0.12),
     part(
       "door",
       "door",
@@ -84,9 +87,23 @@ export function buildingParts(area: WorkAreaLayout): BuildingPart[] {
       DOOR.h,
       DOOR.d,
     ),
-    part("trim", "glass", doorX, 0.74, halfZ + 0.032, 0.07, 1.18, 0.012),
+    part("trim", "glass", doorX, 0.74, halfZ + 0.032, 0.07, 1.18, 0.012, "box", 1.15),
+    part("trim", "glass", doorX, 1.535, halfZ + 0.033, 0.88, 0.036, 0.013, "box", 0.88),
     part("trim", "accent", doorX, 1.61, halfZ - 0.09, 1.18, 0.13, 0.26),
     ...features(area.id, w, h, d, top, part),
+    ...areaWindows(area).map(({ x, y, z, yaw }) => {
+      const east = yaw !== 0;
+      return part(
+        "trim",
+        "dark",
+        x - cx - (east ? 0.016 : 0),
+        y,
+        z - cz - (east ? 0 : 0.016),
+        east ? 0.06 : 0.42,
+        0.58,
+        east ? 0.42 : 0.06,
+      );
+    }),
   ];
 }
 
@@ -104,7 +121,7 @@ function features(
         part("trim", "dark", -w / 2 + 0.38, h / 2, d / 2 - 0.05, 0.33, h - 0.58, 0.08),
         part("trim", "glass", -w / 2 + 0.38, h / 2, d / 2 + 0.012, 0.075, h - 0.8, 0.02),
         part("feature", "dark", 0, top + 0.14, 0, 2.65, 0.28, 2.6),
-        part("feature", "glass", 0, top + 0.32, 0, 1.86, 0.12, 1.86),
+        part("feature", "glass", 0, top + 0.32, 0, 1.86, 0.12, 1.86, "box", 0.52),
         part("feature", "roof", 0, top + 0.47, 0, 1.39, 0.25, 1.39),
         part("feature", "accent", 0, top + 1.25, 0, 0.09, 1.45, 0.09, "drum"),
         part("feature", "glass", 0, top + 2, 0, 0.25, 0.23, 0.24, "drum"),
@@ -142,7 +159,7 @@ function features(
     case "test_lab":
       return [
         part("feature", "dark", 0.44, top + 0.11, 0.4, 3.23, 0.22, 3.23, "drum"),
-        part("feature", "glass", 0.44, top + 0.24, 0.4, 3.12, 0.12, 3.12, "drum"),
+        part("feature", "glass", 0.44, top + 0.24, 0.4, 3.12, 0.12, 3.12, "drum", 0.45),
         part("feature", "glass", 0.44, top + 0.915, 0.4, 2.96, 1.25, 2.96, "dome"),
         part("feature", "roof", 0.44, top + 1.56, 0.4, 0.28, 0.13, 0.28, "drum"),
       ];
@@ -152,7 +169,7 @@ function features(
         part("feature", "dark", -0.22, top + 0.21, -0.36, 0.44, 0.45, 0.45),
         part("feature", "glass", -0.12, top + 1.02, -0.14, 2.85, 1.48, 2.65, "dish"),
         part("feature", "accent", -0.015, top + 1.12, 0.16, 0.11, 0.61, 0.12, "drum"),
-        part("feature", "accent", 0.015, top + 1.43, 0.18, 0.25, 0.19, 0.25, "drum"),
+        part("feature", "glass", 0.015, top + 1.43, 0.18, 0.25, 0.19, 0.25, "drum", 0.82),
       ];
     case "archives":
       return [
@@ -175,11 +192,11 @@ function securityGate(w: number, h: number, d: number, part: Part): BuildingPart
     // One roof spans the passage; taller caps pick out the two side towers.
     part("roof", "roof", 0, h - 0.74, 0, w - 0.16, 0.28, d - 0.55),
     part("door", "door", 0, 0.72, d / 2 - 0.02, DOOR.w, 0.19, 0.06),
-    part("trim", "glass", 0, 1.38, d / 2 + 0.02, 0.32, 0.13, 0.045),
+    part("trim", "glass", 0, 1.38, d / 2 + 0.02, 0.32, 0.13, 0.045, "box", 0.8),
     ...[-1.55, 1.55].flatMap((x) => [
       part("trim", "wall", x, h / 2, 0, 1.57, h, d - 0.18),
       part("feature", "roof", x, h + 0.12, 0, 1.95, 0.24, d),
-      part("trim", "glass", x, h - 0.25, d / 2 - 0.071, 1.33, 0.1, 0.065),
+      part("trim", "glass", x, h - 0.25, d / 2 - 0.071, 1.33, 0.1, 0.065, "box", 0.48),
     ]),
     ...[-0.45, 0, 0.45].map((x) => part("trim", "dark", x, 0.96, -0.08, 0.12, 1.51, 0.12)),
   ];
@@ -192,6 +209,7 @@ export interface WindowSite {
   y: number;
   z: number;
   yaw: number;
+  color: string;
 }
 
 const WINDOW_SPACING = 0.94;
@@ -204,7 +222,7 @@ function wallSites(
   areaId: AreaId,
   wallWidth: number,
   height: number,
-  place: (along: number, y: number) => WindowSite,
+  place: (along: number, y: number) => Omit<WindowSite, "areaId" | "color">,
   skip: (along: number) => boolean,
 ): WindowSite[] {
   const columns = Math.floor((wallWidth - WINDOW_MARGIN * 2) / WINDOW_SPACING) + 1;
@@ -214,43 +232,37 @@ function wallSites(
       const along = (c - (columns - 1) / 2) * WINDOW_SPACING;
       const row = Math.round((y - ROW_START) / ROW_STEP);
       if (skip(along) || (c + row * 2) % 4 === 3) continue;
-      sites.push({ ...place(along, y), areaId });
+      const site = place(along, y);
+      const shades = ["#ffffff", "#9cc8df", "#c3d3df", "#fff2d6"];
+      const color = shades[(c * 3 + row * 5 + Number(site.yaw !== 0)) % shades.length];
+      sites.push({ ...site, areaId, color });
     }
   }
   return sites;
 }
 
-/**
- * Window positions for every building, on the two walls the camera sees (south and east). The
- * scene draws all of them with one instanced mesh. The door column on the south wall stays clear.
- */
+function areaWindows(area: WorkAreaLayout): WindowSite[] {
+  if (area.id === "security") return [];
+  const { cx, cz, halfX, halfZ } = area.footprint;
+  return [
+    ...wallSites(
+      area.id,
+      halfX * 2,
+      area.height,
+      (along, y) => ({ x: cx + along, y, z: cz + halfZ - 0.042, yaw: 0 }),
+      (along) => area.id === "workshop" || Math.abs(along - doorOffset(area.id)) < DOOR.w,
+    ),
+    ...wallSites(
+      area.id,
+      halfZ * 2,
+      area.height,
+      (along, y) => ({ x: cx + halfX - 0.055, y, z: cz + along, yaw: Math.PI / 2 }),
+      () => false,
+    ),
+  ];
+}
+
+/** Keep the instanced panes in layout order so building fade can restore their transforms. */
 export function windowSites(layout: CityLayout): WindowSite[] {
-  const sites: WindowSite[] = [];
-  for (const area of layout.areas) {
-    const { cx, cz, halfX, halfZ } = area.footprint;
-    if (area.id === "security") continue;
-    sites.push(
-      ...wallSites(
-        area.id,
-        halfX * 2,
-        area.height,
-        (along, y) => ({ areaId: area.id, x: cx + along, y, z: cz + halfZ - 0.042, yaw: 0 }),
-        (along) => area.id === "workshop" || Math.abs(along - doorOffset(area.id)) < DOOR.w,
-      ),
-      ...wallSites(
-        area.id,
-        halfZ * 2,
-        area.height,
-        (along, y) => ({
-          areaId: area.id,
-          x: cx + halfX - 0.055,
-          y,
-          z: cz + along,
-          yaw: Math.PI / 2,
-        }),
-        () => false,
-      ),
-    );
-  }
-  return sites;
+  return layout.areas.flatMap(areaWindows);
 }
