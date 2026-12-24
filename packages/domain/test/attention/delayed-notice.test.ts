@@ -4,6 +4,7 @@ import {
   inputEventSchemas,
   producerPolicyViolation,
   type StoredEnvelope,
+  storedEnvelopeSchema,
   storedEnvelopeSchemas,
 } from "@taskville/protocol";
 import { describe, expect, it } from "vitest";
@@ -102,19 +103,18 @@ function terminalAllow(emit: Emit, requestId = HOLD, ms = 6400) {
   );
 }
 
-function newPrompt(emit: Emit, ms: number, late = false) {
+const CLAUDE_BOUNDARIES = ["UserPromptSubmit", "Stop", "StopFailure", "SessionEnd"] as const;
+type ClaudeBoundary = (typeof CLAUDE_BOUNDARIES)[number];
+
+function claudeBoundary(emit: Emit, hook: ClaudeBoundary, ms: number, late = false) {
   const { events } = mapClaudeCodeHook(
-    { session_id: SESSION, hook_event_name: "UserPromptSubmit" },
-    { projectId: PROJECT, sourceEventId: "new-prompt", receivedAt: at(ms), late },
+    { session_id: SESSION, hook_event_name: hook },
+    { projectId: PROJECT, sourceEventId: hook, receivedAt: at(ms), late },
   );
-  const [mapped] = events;
-  if (events.length !== 1 || mapped?.type !== "session.prompt_submitted") {
-    throw new Error("Expected one mapped Claude prompt submission");
-  }
-  return storedEnvelopeSchemas["session.prompt_submitted"].parse({
-    ...emit("session.prompt_submitted", {}, LEAD),
-    ...mapped,
-  });
+  if (events.length === 0) throw new Error(`Expected events for Claude ${hook}`);
+  return events.map((mapped) =>
+    storedEnvelopeSchema.parse({ ...emit(mapped.type, {}, LEAD), ...mapped }),
+  );
 }
 
 describe("a delayed Claude permission notice", () => {
@@ -159,6 +159,37 @@ describe("a delayed Claude permission notice", () => {
       });
     },
   );
+
+  it.each([
+    { scenario: "without a terminal answer", terminal: false },
+    { scenario: "with a delayed terminal answer", terminal: true },
+  ])("keeps the Edit wait ended at the new prompt ($scenario)", ({ terminal }) => {
+    const emit = eventStream();
+    const editId = "bridge:request:unheld-edit";
+    const history = [
+      bridge(emit, { id: editId, sourceId: UNHELD, toolName: "Edit", prompt: "", ms: 100 }),
+      ...claudeBoundary(emit, "UserPromptSubmit", 500),
+      bridge(emit, { ms: 600 }),
+      ...(terminal ? [terminalAllow(emit, editId, 900)] : []),
+    ];
+    const beforeNotice = run(history);
+    expect(openIds(beforeNotice)).toEqual([HOLD]);
+    const edit = beforeNotice.requests[editId];
+    expect(edit).toMatchObject({ state: "answered_elsewhere", unheldEndedAt: at(500) });
+    expect(edit?.resolvedAt).toBe(terminal ? at(900) : undefined);
+
+    const observation = notice(emit, { ms: 700 });
+    const tail = [observation, allow(emit, HOLD, ENGINE, 1000)];
+    const checkpoint = JSON.parse(canonicalJson(beforeNotice)) as ProjectState;
+    const after = tail.reduce(reduce, checkpoint);
+    expect(after).toEqual(run([...history, ...tail]));
+    expect(after.requests[editId]).toEqual(edit);
+    expect(openIds(after)).toEqual([]);
+    expect(after.requests[HOLD]).toMatchObject({
+      state: "answered_here",
+      mergedRequestIds: [observation.payload.requestId],
+    });
+  });
 
   it.each([
     { scenario: "during the expired wait", ms: 1000, joins: false },
@@ -1535,22 +1566,58 @@ describe("a delayed Claude permission notice", () => {
     ]);
   });
 
-  it.each([
+  it.each<{
+    order: string;
+    openings: readonly ("named" | "mapped" | "held")[];
+    namedPrompt?: string;
+  }>([
     { order: "named then notice then hold", openings: ["named", "mapped", "held"] },
     { order: "notice then named then hold", openings: ["mapped", "named", "held"] },
     { order: "named then hold then notice", openings: ["named", "held", "mapped"] },
-  ] as const)("joins both Bash observations by Allow ($order)", ({ openings }) => {
+    {
+      order: "matching named prompt first",
+      openings: ["named", "mapped", "held"],
+      namedPrompt: PROMPT,
+    },
+    {
+      order: "matching named prompt second",
+      openings: ["mapped", "named", "held"],
+      namedPrompt: PROMPT,
+    },
+    {
+      order: "conflicting named prompt first",
+      openings: ["named", "mapped", "held"],
+      namedPrompt: OTHER_PROMPT,
+    },
+    {
+      order: "conflicting named prompt second",
+      openings: ["mapped", "named", "held"],
+      namedPrompt: OTHER_PROMPT,
+    },
+  ])("joins compatible Bash observations by Allow ($order)", ({ openings, namedPrompt }) => {
     const emit = eventStream();
     const namedId = "telemetry:named-bash";
     const genericId = "telemetry:generic";
     const noticeId = "claude-code:request:notice-one";
+    const conflicting = namedPrompt === OTHER_PROMPT;
+    const openedAt = at(conflicting && openings[0] === "named" ? 200 : 100);
     const emitOpening = {
       named: (ms: number) =>
-        emit(
-          "request.opened",
-          { requestId: namedId, kind: "permission", toolName: "Bash" },
-          { ...LEAD, occurredAt: at(ms) },
-        ),
+        storedEnvelopeSchemas["request.opened"].parse({
+          ...emit(
+            "request.opened",
+            {
+              requestId: namedId,
+              kind: "permission",
+              toolName: "Bash",
+              ...(namedPrompt === undefined
+                ? {}
+                : { inputPreview: conflicting ? UNHELD_PREVIEW : PREVIEW }),
+            },
+            { ...LEAD, occurredAt: at(ms) },
+          ),
+          ...(namedPrompt === undefined ? {} : { correlationId: namedPrompt }),
+        }),
       mapped: (ms: number) => notice(emit, { ms }),
       held: (ms: number) => bridge(emit, { ms }),
     };
@@ -1566,24 +1633,29 @@ describe("a delayed Claude permission notice", () => {
     );
     const beforeAllow = [...events.slice(holdIndex), generic].reduce(reduce, observed);
     const afterAllow = reduce(beforeAllow, allow(emit, HOLD, ENGINE, 500));
-    expect(openIds(afterAllow)).toEqual([genericId]);
-    expect(openIds(beforeAllow)).toEqual([HOLD, genericId]);
+    const otherIds = conflicting ? [genericId, namedId] : [genericId];
+    expect(openIds(afterAllow)).toEqual(otherIds);
+    expect(openIds(beforeAllow)).toEqual([HOLD, ...otherIds]);
     expect(beforeAllow.requests[HOLD]).toMatchObject({
       id: HOLD,
       state: "open",
       answerable: true,
       inputPreview: PREVIEW,
-      openedAt: at(100),
+      openedAt,
     });
     expect(afterAllow.requests[HOLD]).toMatchObject({
       id: HOLD,
       state: "answered_here",
       inputPreview: PREVIEW,
-      openedAt: at(100),
+      openedAt,
     });
-    expect(afterAllow.requests[HOLD]?.mergedRequestIds.toSorted()).toEqual([noticeId, namedId]);
+    expect(afterAllow.requests[HOLD]?.mergedRequestIds.toSorted()).toEqual(
+      conflicting ? [noticeId] : [noticeId, namedId],
+    );
     expect(afterAllow.requests[noticeId]).toBeUndefined();
-    expect(afterAllow.requests[namedId]).toBeUndefined();
+    expect(afterAllow.requests[namedId]).toEqual(
+      conflicting ? observed.requests[namedId] : undefined,
+    );
     expect(afterAllow.requests[genericId]).toMatchObject({
       id: genericId,
       state: "open",
@@ -1811,40 +1883,86 @@ describe("a delayed Claude permission notice", () => {
         .map((request) => request.id)
         .sort();
 
-    it.each([
-      { scenario: "earlier live prompt", ms: 400, late: false },
-      { scenario: "same-instant live prompt", ms: 500, late: false },
-      { scenario: "earlier spooled prompt", ms: 400, late: true, pending: true },
-      { scenario: "later spooled prompt", ms: 900, late: true, closedAt: at(900) },
+    it.each<{
+      hook: ClaudeBoundary;
+      scenario: string;
+      ms: number;
+      late?: boolean;
+      pending?: boolean;
+      closedAt?: string;
+      subject?: typeof LEAD;
+      foldIntoHeld?: boolean;
+    }>([
+      ...CLAUDE_BOUNDARIES.flatMap((hook) => [
+        { hook, scenario: "clock rollback", ms: 400 },
+        { hook, scenario: "later live boundary", ms: 800, closedAt: at(800) },
+        { hook, scenario: "earlier spooled boundary", ms: 400, late: true, pending: true },
+        { hook, scenario: "later spooled boundary", ms: 900, late: true, closedAt: at(900) },
+      ]),
+      {
+        hook: "StopFailure",
+        scenario: "lead failure while teammate waits",
+        ms: 800,
+        subject: TEAMMATE,
+        pending: true,
+      },
+      ...[
+        { scenario: "rollback", ms: 400 },
+        { scenario: "same instant", ms: 500 },
+        { scenario: "earlier spool", ms: 400, late: true, pending: true },
+        { scenario: "later spool", ms: 900, late: true, closedAt: at(900) },
+      ].map((row) => ({
+        ...row,
+        hook: "UserPromptSubmit" as const,
+        scenario: `held Edit owner, ${row.scenario}`,
+        foldIntoHeld: true,
+      })),
     ])(
-      "projects a folded Edit after a prompt submission ($scenario)",
-      ({ ms, late, pending, closedAt }) => {
+      "projects folded waits after mapped $hook ($scenario)",
+      ({
+        hook,
+        ms,
+        late = false,
+        pending = false,
+        closedAt,
+        subject = LEAD,
+        foldIntoHeld = false,
+      }) => {
         const emit = eventStream();
         const editId = "bridge:request:held-edit";
-        const aliasId = "bridge:request:unheld-edit";
-        const alias = bridge(emit, { id: aliasId, sourceId: UNHELD, toolName: "Edit", ms: 500 });
-        const held = bridge(emit, { id: editId, toolName: "Edit", ms: 520 });
-        const beforePrompt = run([alias, held]);
-        expect(openIds(beforePrompt)).toEqual([editId]);
-        expect(beforePrompt.requests[editId]?.mergedRequestIds).toEqual([aliasId]);
-        expect(beforePrompt.bridgeAliases?.[aliasId]).toMatchObject({ openedAt: at(500) });
-        expect(beforePrompt.bridgeAliases?.[aliasId]?.closedAt).toBeUndefined();
+        const aliasId = "bridge:request:folded-unheld";
+        const aliasMs = foldIntoHeld ? 500 : 515;
+        const base = foldIntoHeld ? [] : [bridge(emit, { sourceId: UNHELD, subject, ms: 500 })];
+        const alias = bridge(emit, {
+          id: aliasId,
+          sourceId: UNHELD,
+          toolName: foldIntoHeld ? "Edit" : "Bash",
+          subject,
+          ms: aliasMs,
+        });
+        const held = bridge(emit, { id: editId, toolName: "Edit", ms: 530 });
+        const before = run([...base, alias, held]);
+        const ownerId = foldIntoHeld ? editId : HOLD;
+        expect(openIds(before)).toEqual(foldIntoHeld ? [editId] : [editId, HOLD]);
+        expect(before.requests[ownerId]?.mergedRequestIds).toEqual([aliasId]);
+        expect(before.bridgeAliases?.[aliasId]).toMatchObject({ openedAt: at(aliasMs) });
+        expect(before.bridgeAliases?.[aliasId]?.closedAt).toBeUndefined();
 
-        const afterPrompt = reduce(beforePrompt, newPrompt(emit, ms, late));
-        expect(openIds(afterPrompt)).toEqual([editId]);
-        expect(afterPrompt.requests[editId]).toEqual(beforePrompt.requests[editId]);
+        const after = claudeBoundary(emit, hook, ms, late).reduce(reduce, before);
+        expect(openIds(after)).toEqual(pending && !foldIntoHeld ? [editId, HOLD] : [editId]);
+        expect(after.requests[editId]).toEqual(before.requests[editId]);
         if (!pending && closedAt === undefined) {
-          expect.soft(afterPrompt.bridgeAliases?.[aliasId]).toBeUndefined();
-          expect(afterPrompt.closedBridgeAliases ?? []).toEqual([]);
+          expect(after.bridgeAliases?.[aliasId]).toBeUndefined();
+          expect(after.closedBridgeAliases ?? []).toEqual([]);
         } else {
-          expect(afterPrompt.bridgeAliases?.[aliasId]).toEqual({
-            ...beforePrompt.bridgeAliases?.[aliasId],
+          expect(after.bridgeAliases?.[aliasId]).toEqual({
+            ...before.bridgeAliases?.[aliasId],
             ...(closedAt === undefined ? {} : { closedAt }),
           });
         }
 
         // An expiry can only end a wait still present in the checkpoint.
-        const checkpoint = JSON.parse(canonicalJson(afterPrompt)) as ProjectState;
+        const checkpoint = JSON.parse(canonicalJson(after)) as ProjectState;
         const expiry = emit(
           "request.expired",
           { requestId: aliasId },
@@ -1853,11 +1971,18 @@ describe("a delayed Claude permission notice", () => {
         const afterExpiry = reduce(checkpoint, expiry);
         expect(afterExpiry.bridgeAliases?.[aliasId]?.closedAt).toBe(pending ? at(1200) : closedAt);
         if (!pending) expect(afterExpiry).toEqual({ ...checkpoint, head: expiry.ingestSequence });
-        expect(afterExpiry.requests[editId]).toEqual(beforePrompt.requests[editId]);
+        expect(afterExpiry.requests[editId]).toEqual(before.requests[editId]);
       },
     );
 
-    it.each([
+    it.each<{
+      scenario: string;
+      hook?: ClaudeBoundary;
+      ms: number;
+      prompt?: string;
+      allowFirst: boolean;
+      ambiguous: boolean;
+    }>([
       { scenario: "notice before Bash Allow", ms: 600, allowFirst: false, ambiguous: true },
       { scenario: "notice after Bash Allow", ms: 600, allowFirst: true, ambiguous: true },
       { scenario: "notice at the Edit close", ms: 900, allowFirst: true, ambiguous: false },
@@ -1868,9 +1993,16 @@ describe("a delayed Claude permission notice", () => {
         allowFirst: true,
         ambiguous: false,
       },
+      ...CLAUDE_BOUNDARIES.slice(1).map((hook) => ({
+        scenario: hook,
+        hook,
+        ms: 600,
+        allowFirst: true,
+        ambiguous: true,
+      })),
     ])(
       "preserves an exact folded Edit close across a clock rollback ($scenario)",
-      ({ ms, prompt = PROMPT, allowFirst, ambiguous }) => {
+      ({ ms, prompt = PROMPT, allowFirst, ambiguous, hook = "UserPromptSubmit" }) => {
         const emit = eventStream();
         const editId = "bridge:request:held-edit";
         const aliasId = "bridge:request:unheld-edit";
@@ -1882,7 +2014,7 @@ describe("a delayed Claude permission notice", () => {
           openedAt: at(100),
           closedAt: at(900),
         });
-        const afterPrompt = reduce(closed, newPrompt(emit, 400));
+        const afterPrompt = claudeBoundary(emit, hook, 400).reduce(reduce, closed);
         if (ambiguous) {
           expect
             .soft(afterPrompt.bridgeAliases?.[aliasId])
