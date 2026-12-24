@@ -45,6 +45,26 @@ describe("localLine", () => {
     expect(localLine(seedling.repeat(97))).toBe(`${seedling.repeat(95)}…`);
   });
 
+  it("preserves ordinary Unicode text", () => {
+    const line = "Révision 日本語 🏳️‍🌈";
+    expect(localLine(line)).toBe(line);
+  });
+
+  it.each([
+    ["zero-width space before equals", "DB_PASSWORD\u200b="],
+    ["word joiner in name", "DB_PASS\u2060WORD="],
+    ["soft hyphen in name", "DB_PASS\u00adWORD="],
+    ["zero-width no-break space in name", "DB_PASS\ufeffWORD="],
+    ["combining grapheme joiner in name", "DB_PASS\u034fWORD="],
+    ["variation selector in name", "DB_PASS\ufe0fWORD="],
+    ["tab in password", "DB_PASS\tWORD="],
+    ["tab after underscore", "DB_\tPASSWORD="],
+  ])("protects a sensitive assignment with %s", (_name, assignment) => {
+    const secret = "synthetic-quiet-thing";
+    expect(redactText(`DB_PASSWORD=${secret}`).text).not.toContain(secret);
+    expect(localLine(`${assignment}${secret}`) ?? "").not.toContain(secret);
+  });
+
   it("masks a credential recognized by a sensitive field name on the next line", () => {
     const secret = "synthetic-quiet-thing";
     const multiline = `{"value":"${secret}",\n"name":"DB_PASSWORD"}`;
@@ -52,6 +72,15 @@ describe("localLine", () => {
     const line = localLine(multiline) ?? "";
     expect(line).not.toContain(secret);
     expect(line).not.toContain("DB_PASSWORD");
+  });
+
+  it("protects an earlier value when the sensitive name has an invisible character", () => {
+    const secret = "synthetic-quiet-thing";
+    const clean = `{"value":"${secret}",\n"name":"DB_PASSWORD"}`;
+    expect(redactText(clean).text).not.toContain(secret);
+    expect(localLine(clean.replace("DB_PASSWORD", "DB_PASS\u200bWORD")) ?? "").not.toContain(
+      secret,
+    );
   });
 
   it("keeps the original first-line boundary when a sensitive span crosses it", () => {

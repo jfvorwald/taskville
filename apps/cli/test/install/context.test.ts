@@ -607,6 +607,77 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
     },
   );
 
+  describe.each(["accepted", "engine offline"] as const)(
+    "context boundaries when %s",
+    (delivery) => {
+      const offline = delivery === "engine offline";
+
+      beforeEach(async () => {
+        const installed = await install("--prompt-line", "--yes");
+        expect(installed.code, installed.stderr).toBe(0);
+        if (offline) rmSync(join(box.tv, "engine.json"));
+      });
+
+      function delivered(observed: Awaited<ReturnType<typeof emit>>, event: string) {
+        expect(observed.bodies).toHaveLength(offline ? 0 : 1);
+        expect(observed.records).toHaveLength(offline ? 1 : 0);
+        return expectRouting(offline ? observed.records : observed.bodies, event);
+      }
+
+      it("protects excerpts with a zero-width character in a sensitive assignment", async () => {
+        for (const [event, makeInput, secret] of [
+          ["UserPromptSubmit", prompt, "synthetic-prompt-value"],
+          ["SessionStart", title, "synthetic-title-value"],
+        ] as const) {
+          expect(redactText(`DB_PASSWORD=${secret}`).text).not.toContain(secret);
+          const observed = await emit(event, makeInput(`DB_PASSWORD\u200b=${secret}\n${later}`));
+          delivered(observed, event);
+          expectNoPrivateBytes(observed.visible, [secret, later]);
+        }
+      });
+
+      it("skips a cwd with a zero-width character in a sensitive assignment", async () => {
+        const secret = "synthetic-cwd-value";
+        expect(redactText(`DB_PASSWORD=${secret}`).text).not.toContain(secret);
+        const cwd = `/synthetic/DB_PASSWORD\u200b=${secret}/project`;
+
+        for (const [event, input] of [
+          ["UserPromptSubmit", prompt(`${credential}\n${later}`)],
+          ["SessionStart", title(`${credential}\n${later}`)],
+        ] as const) {
+          for (const [mode, command] of [
+            ["registered", installedCommand(event)],
+            ["legacy", commandFor(legacyShim())],
+          ] as const) {
+            const observed = await emit(event, { ...input, cwd }, { command });
+            expectContextSkip(observed, `${mode} ${event}`, [secret, "sk-ant-", later]);
+          }
+        }
+      });
+
+      it("preserves helper routing without optional context", async () => {
+        const agentId = "valid-helper-id";
+        for (const [event, makeInput, firstLine] of [
+          ["UserPromptSubmit", prompt, "Synthetic helper prompt"],
+          ["SessionStart", title, "Synthetic helper title"],
+        ] as const) {
+          const input = { ...makeInput(`${firstLine}\n${later}`), agent_id: agentId };
+          for (const [mode, command] of [
+            ["legacy", commandFor(legacyShim())],
+            ["registered", installedCommand(event)],
+          ] as const) {
+            const observed = await emit(event, input, { command });
+            const payload = delivered(observed, event);
+            expect.soft(payload, `${mode} ${event}`).toMatchObject({ agent_id: agentId });
+            expect.soft(payload, `${mode} ${event}`).not.toHaveProperty("promptLine");
+            expect.soft(payload, `${mode} ${event}`).not.toHaveProperty("title");
+            expectNoPrivateBytes(observed.visible, [firstLine, later]);
+          }
+        }
+      });
+    },
+  );
+
   it("previews without writes and defaults to routing-only human submissions", async () => {
     const preview = await install("--dry-run");
     expect(preview.code, preview.stderr).toBe(0);
