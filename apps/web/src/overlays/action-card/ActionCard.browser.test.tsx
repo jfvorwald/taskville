@@ -1,11 +1,15 @@
+import { act, type CSSProperties } from "react";
+import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, utils } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { redactText } from "../../../../../packages/adapters/src/redact/text.ts";
 import type { Attention } from "../../data/domain.ts";
 import { createDataStore, type DataStore } from "../../data/store.ts";
 import { SessionProvider } from "../../pairing/session.tsx";
 import { createAnchorSource } from "../host/anchors.ts";
 import type { OverlayMode, OverlayProps } from "../host/types.ts";
+import { getSettingsStore } from "../settings/store.ts";
 import { ActionCard, actionCardOverlay } from "./ActionCard.tsx";
 
 // M4.07 (ARCHITECTURE.md 2.4, 3, 9; decisions #116 D4 and #271): the action card, one test group
@@ -218,12 +222,19 @@ interface MountOptions {
   engine?: Engine;
   selectedId?: string | null;
   mode?: OverlayMode;
+  frameStyle?: CSSProperties;
 }
 
-function tree(store: DataStore, engine: Engine, selectedId: string | null, mode: OverlayMode) {
+function tree(
+  store: DataStore,
+  engine: Engine,
+  selectedId: string | null,
+  mode: OverlayMode,
+  frameStyle: CSSProperties = { position: "relative", width: 360, height: 640 },
+) {
   return (
     <SessionProvider value={SESSION_SECRET}>
-      <div style={{ position: "relative", width: 360, height: 640 }}>
+      <div style={frameStyle}>
         <ActionCard {...overlayProps(selectedId, mode)} store={store} fetch={engine.fetch} />
       </div>
     </SessionProvider>
@@ -235,12 +246,13 @@ async function mount(options: MountOptions = {}) {
   const engine = options.engine ?? createEngine();
   const selectedId = options.selectedId === undefined ? "a1" : options.selectedId;
   const mode = options.mode ?? "live";
-  const view = await render(tree(store, engine, selectedId, mode));
+  const view = await render(tree(store, engine, selectedId, mode, options.frameStyle));
   return {
     store,
     engine,
     view,
-    reselect: (id: string | null) => view.rerender(tree(store, engine, id, mode)),
+    reselect: (id: string | null) =>
+      view.rerender(tree(store, engine, id, mode, options.frameStyle)),
   };
 }
 
@@ -1001,6 +1013,685 @@ describe("ActionCard: open-session-only variant (not held by the bridge)", () =>
     closeRequest(store, "req-1", "answered_elsewhere");
     await vi.waitFor(() => expect(stateOf()).toBe("answered_elsewhere"));
     await expect.element(openSession()).toBeDisabled();
+  });
+});
+
+describe("M11.08 session-only recorded previews", () => {
+  const questionLine = "Choose a mock label for [REDACTED:github-token]?";
+  const planLine = "Review mock labels for [REDACTED:github-token].";
+  const questionPreview = JSON.stringify({
+    questions: [
+      {
+        question: `${questionLine} <button>Injected action</button>\nExtra question line`,
+        options: [{ label: "Mock choice label", description: "Mock choice description" }],
+      },
+      { question: "Second mock question" },
+    ],
+  });
+  const planPreview = JSON.stringify({
+    plan: `${planLine}\r\nSecond mock plan step`,
+    planFilePath: "/mock/private-plan.md",
+    description: "Mock plan description",
+  });
+  const excerpts = [
+    {
+      toolName: "AskUserQuestion",
+      preview: questionPreview,
+      line: questionLine,
+      omitted: [
+        "Extra question line",
+        "Second mock question",
+        "Mock choice label",
+        "Mock choice description",
+      ],
+    },
+    {
+      toolName: "ExitPlanMode",
+      preview: planPreview,
+      line: planLine,
+      omitted: ["Second mock plan step", "/mock/private-plan.md", "Mock plan description"],
+    },
+  ];
+
+  function sessionOnlyStore(toolName: string, inputPreview?: string) {
+    return makeStore({
+      requests: { "req-1": request({ toolName, answerable: false, inputPreview }) },
+      sessions: { "sess-1": { id: "sess-1", workingDirectory: "/work/mock" } },
+    });
+  }
+
+  async function expectOnlyOpenSession(engine: Engine) {
+    await expect.element(openSession()).toBeEnabled();
+    expect(cardEl()?.querySelectorAll("button")).toHaveLength(1);
+    expect(note().elements()).toHaveLength(0);
+    expect(engine.calls).toHaveLength(0);
+  }
+
+  afterEach(() => getSettingsStore().set("privacyMode", false));
+
+  it.each(excerpts)(
+    "shows only a masked first line for $toolName",
+    async ({ toolName, preview, line, omitted }) => {
+      const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
+      await expectOnlyOpenSession(engine);
+      const text = cardText();
+      expect(text).toContain(line);
+      await expect.element(page.getByText(line, { exact: false })).toBeVisible();
+      await expect.element(page.getByText(/\brecorded preview\b/i)).toBeVisible();
+      await expect.element(page.getByText(/\b(?:partial|first line|excerpt)\b/i)).toBeVisible();
+      expect(text).not.toContain(preview);
+      for (const hidden of omitted) expect(text).not.toContain(hidden);
+    },
+  );
+
+  it.each([
+    {
+      toolName: "AskUserQuestion",
+      shape: "clipped",
+      preview: JSON.stringify({
+        questions: [{ question: `Clipped mock question ${"x".repeat(2000)}` }],
+      }).slice(0, 2000),
+      withheld: "Clipped mock question",
+    },
+    {
+      toolName: "ExitPlanMode",
+      shape: "malformed",
+      preview: '{"plan":"ghp_synthetic_fragment <button>Injected action</button>',
+      withheld: "ghp_synthetic_fragment",
+    },
+    { toolName: "AskUserQuestion", shape: "absent" },
+    { toolName: "ExitPlanMode", shape: "absent" },
+  ])(
+    "makes $shape $toolName preview unavailability clear",
+    async ({ toolName, preview, withheld }) => {
+      const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
+      await expectOnlyOpenSession(engine);
+      if (withheld !== undefined) expect(cardEl()?.outerHTML).not.toContain(withheld);
+      expect(cardText()).toMatch(
+        /\b(?:unavailable|not available|input unknown|no (?:recorded )?(?:preview|input))\b/i,
+      );
+    },
+  );
+
+  it.each(excerpts)(
+    "conceals $toolName detail when privacy starts on or is toggled",
+    async ({ toolName, preview, line }) => {
+      const settings = getSettingsStore();
+      const excerptStart = line.replace(/ \[REDACTED:.*$/, "");
+      settings.set("privacyMode", true);
+      const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
+      await expectOnlyOpenSession(engine);
+      // Markup includes text and attributes used for accessible names.
+      expect(cardText()).not.toContain(excerptStart);
+      expect(cardEl()?.outerHTML).not.toContain(excerptStart);
+
+      await act(async () => settings.set("privacyMode", false));
+      expect(cardText()).toContain(line);
+
+      await act(async () => settings.set("privacyMode", true));
+      expect(cardText()).not.toContain(excerptStart);
+      expect(cardEl()?.outerHTML).not.toContain(excerptStart);
+      await expectOnlyOpenSession(engine);
+    },
+  );
+
+  it("keeps the similar unrelated tool open-only without rendering question detail", async () => {
+    const { engine } = await mount({
+      store: sessionOnlyStore("AskUserQuestionnaire", questionPreview),
+    });
+    await expectOnlyOpenSession(engine);
+    expect(cardText()).not.toContain(questionLine);
+    expect(page.getByText(/\brecorded preview\b/i).elements()).toHaveLength(0);
+  });
+
+  describe("M11.08 preview review regressions", () => {
+    it.each(
+      excerpts.flatMap((excerpt) => [
+        { ...excerpt, slotTop: 64, slotHeight: 280 },
+        // The production header leaves this much space for the card at 480 x 360.
+        { ...excerpt, slotTop: 217, slotHeight: 127 },
+      ]),
+    )(
+      "fits the $toolName preview and its action in a compact live card ($slotHeight px slot)",
+      async ({ toolName, line, slotTop, slotHeight }) => {
+        const viewport = { width: window.innerWidth, height: window.innerHeight };
+        await page.viewport(480, 360);
+        try {
+          const privateLine = "Private mock detail on the next line";
+          const excerptStart = line.replace(/ \[REDACTED:.*$/, "");
+          const text = `${line} ${"Compare its mock label with the sample set. ".repeat(8)}${"x".repeat(100)}\n${privateLine}`;
+          const preview = JSON.stringify(
+            toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
+          );
+          const { engine } = await mount({
+            store: sessionOnlyStore(toolName, preview),
+            frameStyle: {
+              position: "absolute",
+              top: slotTop,
+              right: 16,
+              width: 360,
+              height: slotHeight,
+            },
+          });
+          await expectOnlyOpenSession(engine);
+          const excerpt = page.getByText(excerptStart, { exact: false });
+          await expect.element(excerpt).toBeVisible();
+          await expect.element(page.getByText(/\b(?:partial|first line|excerpt)\b/i)).toBeVisible();
+          const card = cardEl();
+          const frame = card?.parentElement;
+          if (!card || !frame) throw new Error("Expected a card in the compact slot");
+          const content = excerpt.element();
+          const cardBounds = card.getBoundingClientRect();
+          const frameBounds = frame.getBoundingClientRect();
+          const nameRange = document.createRange();
+          nameRange.selectNodeContents(
+            page.getByRole("heading", { name: "Ada", exact: true }).element(),
+          );
+          const nameBounds = nameRange.getBoundingClientRect();
+          const actionBounds = openSession().element().getBoundingClientRect();
+          const top = Math.max(cardBounds.top, frameBounds.top, 0);
+          const bottom = Math.min(cardBounds.bottom, frameBounds.bottom, window.innerHeight);
+          const left = Math.max(cardBounds.left, frameBounds.left, 0);
+          const right = Math.min(cardBounds.right, frameBounds.right, window.innerWidth);
+
+          expect(card.scrollTop).toBe(0);
+          expect.soft(actionBounds.top, "Open session top").toBeGreaterThanOrEqual(top);
+          expect.soft(actionBounds.bottom, "Open session bottom").toBeLessThanOrEqual(bottom);
+          expect.soft(actionBounds.left, "Open session left").toBeGreaterThanOrEqual(left);
+          expect.soft(actionBounds.right, "Open session right").toBeLessThanOrEqual(right);
+          expect.soft(actionBounds.width, "Open session width").toBeGreaterThanOrEqual(44);
+          expect.soft(actionBounds.height, "Open session height").toBeGreaterThanOrEqual(44);
+          const overlapX =
+            Math.min(nameBounds.right, actionBounds.right) -
+            Math.max(nameBounds.left, actionBounds.left);
+          const overlapY =
+            Math.min(nameBounds.bottom, actionBounds.bottom) -
+            Math.max(nameBounds.top, actionBounds.top);
+          expect
+            .soft(Math.min(overlapX, overlapY), "agent name and Open session overlap")
+            .toBeLessThanOrEqual(0);
+          const fontPx = Number.parseFloat(getComputedStyle(content).fontSize);
+          expect.soft(fontPx, "preview font size").toBeGreaterThanOrEqual(14);
+
+          const range = document.createRange();
+          range.selectNodeContents(content);
+          const rects = Array.from(range.getClientRects()).filter(
+            (r) => r.width > 0 && r.height > 0,
+          );
+          const [first] = rects;
+          if (!first) throw new Error("Expected a rendered first preview line");
+          const firstLine = rects.filter((r) => r.top < first.bottom && r.bottom > first.top);
+          const clip = { top, bottom, left, right };
+          for (
+            let el: Element | null = content;
+            el !== frame && el !== null;
+            el = el.parentElement
+          ) {
+            const { overflowX, overflowY } = getComputedStyle(el);
+            const box = el.getBoundingClientRect();
+            if (overflowX !== "visible") {
+              const clientLeft = box.left + el.clientLeft;
+              clip.left = Math.max(clip.left, clientLeft);
+              clip.right = Math.min(clip.right, clientLeft + el.clientWidth);
+            }
+            if (overflowY !== "visible") {
+              const clientTop = box.top + el.clientTop;
+              clip.top = Math.max(clip.top, clientTop);
+              clip.bottom = Math.min(clip.bottom, clientTop + el.clientHeight);
+            }
+          }
+          const clippedText = firstLine
+            .filter(
+              (r) =>
+                r.top < clip.top ||
+                r.bottom > clip.bottom ||
+                r.left < clip.left ||
+                r.right > clip.right,
+            )
+            .map((r) => r.toJSON());
+          expect(content.scrollTop).toBe(0);
+          expect.soft(clippedText, "clipped text on the first preview line").toEqual([]);
+          expect.soft(content.scrollWidth).toBeLessThanOrEqual(content.clientWidth);
+          expect.soft(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth);
+          expect(cardText()).not.toContain(privateLine);
+
+          flushSync(() => getSettingsStore().set("privacyMode", true));
+          expect(card.outerHTML).not.toContain(excerptStart);
+          await expectOnlyOpenSession(engine);
+        } finally {
+          await page.viewport(viewport.width, viewport.height);
+        }
+      },
+    );
+
+    it.each(excerpts)(
+      "limits recorded $toolName detail in history and conceals it under privacy",
+      async ({ toolName, preview, line, omitted }) => {
+        const settings = getSettingsStore();
+        settings.set("privacyMode", true);
+        const { engine } = await mount({
+          store: sessionOnlyStore(toolName, preview),
+          mode: "history",
+        });
+        const card = page.getByTestId("action-card");
+        await expect.element(card).toHaveAttribute("data-readonly", "true");
+        const excerptStart = line.replace(/ \[REDACTED:.*$/, "");
+        const privateDetail = [excerptStart, ...omitted];
+        const present = (details: string[]) =>
+          details.filter((detail) => card.element().outerHTML.includes(detail));
+
+        expect.soft(present(privateDetail), "initial privacy in history").toEqual([]);
+        flushSync(() => settings.set("privacyMode", false));
+        expect.soft(cardText()).toContain(line);
+        expect
+          .soft(page.getByText(/\b(?:partial|first line|excerpt)\b/i).elements().length)
+          .toBeGreaterThan(0);
+        expect.soft(present(omitted), "history excerpt omissions").toEqual([]);
+
+        flushSync(() => settings.set("privacyMode", true));
+        expect.soft(present(privateDetail), "privacy toggled on in history").toEqual([]);
+        expect(card.element().querySelectorAll("button, textarea")).toHaveLength(0);
+        expect(engine.calls).toHaveLength(0);
+      },
+    );
+
+    it.each(
+      excerpts.flatMap(({ toolName, preview, line }) =>
+        (["live", "history"] as const).flatMap((mode) =>
+          (["unregistered", "named"] as const).map((agent) => ({
+            toolName,
+            preview,
+            line,
+            mode,
+            agent,
+          })),
+        ),
+      ),
+    )(
+      "conceals $agent agent identity for $toolName under privacy in $mode",
+      async ({ toolName, preview, line, mode, agent }) => {
+        const sessionId = "synthetic-private-session-id";
+        const person = "Synthetic Private Agent";
+        const settings = getSettingsStore();
+        settings.set("privacyMode", true);
+        const store = makeStore({
+          agents: agent === "named" ? { [sessionId]: { id: sessionId, displayName: person } } : {},
+          attention: [needsYou(sessionId, "req-1")],
+          requests: {
+            "req-1": request({
+              agentId: sessionId,
+              sessionId,
+              toolName,
+              inputPreview: preview,
+              answerable: false,
+            }),
+          },
+          sessions: { [sessionId]: { id: sessionId } },
+        });
+        const { engine } = await mount({ store, mode, selectedId: sessionId });
+        const card = page.getByTestId("action-card");
+        const category =
+          toolName === "AskUserQuestion"
+            ? /\b(?:AskUserQuestion|question)\b/i
+            : /\b(?:ExitPlanMode|plan)\b/i;
+        const assertPrivate = async (stage: string) => {
+          await expect.element(card.getByRole("heading")).toBeVisible();
+          await expect.element(card.getByText(category).first()).toBeVisible();
+          expect
+            .soft(
+              card.getByRole("heading", { name: new RegExp(`${sessionId}|${person}`) }).elements(),
+              `${stage}: accessible heading name`,
+            )
+            .toHaveLength(0);
+          const html = card.element().outerHTML;
+          expect.soft(html, `${stage}: session ID in card markup`).not.toContain(sessionId);
+          expect.soft(html, `${stage}: personal name in card markup`).not.toContain(person);
+          expect.soft(allow().elements(), `${stage}: Allow once`).toHaveLength(0);
+        };
+
+        await assertPrivate("privacy at mount");
+        flushSync(() => settings.set("privacyMode", false));
+        await expect.element(card.getByText(line, { exact: false })).toBeVisible();
+        expect(allow().elements()).toHaveLength(0);
+        if (agent === "named") {
+          await expect
+            .element(card.getByRole("heading", { name: person, exact: true }))
+            .toBeVisible();
+        }
+        flushSync(() => settings.set("privacyMode", true));
+        await assertPrivate("privacy toggled on");
+
+        if (mode === "live") await expectOnlyOpenSession(engine);
+        else expect(card.element().querySelectorAll("button")).toHaveLength(0);
+        expect(engine.calls).toHaveLength(0);
+      },
+    );
+
+    it("keeps a plan with a blank first physical line from exposing later markdown", async () => {
+      const preview = JSON.stringify({
+        plan: `\n# Mock heading for [REDACTED:github-token]\nPrivate markdown details`,
+      });
+      const { engine } = await mount({ store: sessionOnlyStore("ExitPlanMode", preview) });
+      await expectOnlyOpenSession(engine);
+      await expect.element(page.getByText(/recorded preview unavailable/i)).toBeVisible();
+      expect(cardEl()?.outerHTML).not.toContain("Mock heading");
+      expect(cardEl()?.outerHTML).not.toContain("Private markdown details");
+    });
+
+    it.each(
+      excerpts.flatMap(({ toolName, line }) => [
+        { toolName, line, code: "U+000B", separator: "\u000b" },
+        { toolName, line, code: "U+000C", separator: "\u000c" },
+      ]),
+    )(
+      "ends the $toolName first-line preview at $code",
+      async ({ toolName, line, code, separator }) => {
+        const secondLine = "Private mock detail after the separator";
+        const text = `${line}${separator}${secondLine}`;
+        const preview = JSON.stringify(
+          toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
+        );
+        const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
+        await expectOnlyOpenSession(engine);
+        await expect.element(page.getByText(line, { exact: false })).toBeVisible();
+        expect.soft(cardText()).not.toContain(`<${code}>`);
+        expect(cardEl()?.outerHTML).not.toContain(secondLine);
+      },
+    );
+
+    it("marks invisible characters in benign preview text and masks interrupted credentials", async () => {
+      const interrupted = `${GITHUB.slice(0, 10)}\u200b${GITHUB.slice(10)}`;
+      const preview = JSON.stringify({
+        questions: [{ question: `Use safe\u200bname with ${interrupted}` }],
+      });
+      const { engine } = await mount({ store: sessionOnlyStore("AskUserQuestion", preview) });
+      await expectOnlyOpenSession(engine);
+      expect.soft(cardText()).toContain("safe<U+200B>name");
+      expect(cardText()).toMatch(/\[REDACTED:/);
+      expect(cardEl()?.outerHTML).not.toContain("ghp_");
+      expect(cardEl()?.outerHTML).not.toContain(GITHUB.slice(10));
+    });
+
+    it.each(excerpts)(
+      "masks a tab-split synthetic key in the $toolName first line",
+      async ({ toolName }) => {
+        const keyStart = "AKIA12345678";
+        const keyEnd = "ABCDEFGH";
+        const text = `Use safe\u200bname with ${keyStart}\t${keyEnd}\nX`;
+        const preview = JSON.stringify(
+          toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
+        );
+        const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
+        await expectOnlyOpenSession(engine);
+        const excerpt = page.getByText("Use safe<U+200B>name with", { exact: false });
+        await expect.element(excerpt).toBeVisible();
+        const shown = excerpt.element().textContent ?? "";
+        expect.soft(shown).toMatch(/\[REDACTED:[a-z-]+\]/);
+        expect.soft(shown).not.toContain("AKIA");
+        expect.soft(shown).not.toContain(keyEnd);
+        expect(shown).not.toContain("X");
+      },
+    );
+
+    const keyStart = "AKIA1234";
+    const keyMiddle = "5678";
+    const keyEnd = "ABCDEFGH";
+    const interruptedRuns = [
+      { boundaries: "tabs", run: `ID\t${keyStart}${keyMiddle}\t${keyEnd}\tOK` },
+      { boundaries: "zero widths", run: `ID\u200b${keyStart}${keyMiddle}\u200b${keyEnd}\u200bOK` },
+      { boundaries: "C0 controls", run: `ID\u0001${keyStart}${keyMiddle}\t${keyEnd}\u0001OK` },
+      {
+        boundaries: "bidi overrides and two internal splits",
+        run: `ID=7\u202e${keyStart}\t${keyMiddle}\u200b${keyEnd}\u202eOK=8`,
+      },
+    ];
+
+    it.each(
+      excerpts.flatMap(({ toolName }) =>
+        interruptedRuns.map((sample) => ({ toolName, ...sample })),
+      ),
+    )(
+      "masks a delimited synthetic key for $toolName with $boundaries",
+      async ({ toolName, run }) => {
+        const text = `Keep safe\u200bname. ${run} Keep reading.\nLater mock detail.`;
+        const preview = JSON.stringify(
+          toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
+        );
+        const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
+        await expectOnlyOpenSession(engine);
+        const card = page.getByTestId("action-card");
+        await expect
+          .element(card.getByText("Keep safe<U+200B>name.", { exact: false }))
+          .toBeVisible();
+        await expect.element(card.getByText("Keep reading.", { exact: false })).toBeVisible();
+
+        const withheld = /AKIA|\b(?:1234|5678)\b|ABCDEFGH|Later mock detail/;
+        const element = card.element();
+        const accessible = utils.aria.renderAriaTree(utils.aria.generateAriaTree(element));
+        expect.soft(element.outerHTML, "card markup").not.toMatch(withheld);
+        expect(accessible, "accessible card text").not.toMatch(withheld);
+      },
+    );
+
+    const contextCredentials = [
+      {
+        kind: "Bearer",
+        clean: "Bearer 12345678ABCDEFGH",
+        interrupted: "ID\tBearer 12345678\tABCDEFGH\tOK",
+        fragments: ["12345678", "ABCDEFGH"],
+      },
+      {
+        kind: "Basic",
+        clean: "Authorization: Basic c29tZXVzZXJwYXNz",
+        interrupted: "ID\u202eAuthorization: Ba\u200bsic c29tZXVz\tZXJwYXNz\u202eOK",
+        fragments: ["c29tZXVz", "ZXJwYXNz"],
+      },
+      {
+        kind: "token assignment",
+        clean: "token = mock36test42",
+        interrupted: "ID\u0001to\u200bken = mock36\u200btest42\u0001OK",
+        fragments: ["mock36", "test42"],
+      },
+    ];
+
+    it.each(
+      excerpts.flatMap(({ toolName }) =>
+        contextCredentials.map((sample) => ({ toolName, ...sample })),
+      ),
+    )(
+      "masks an interrupted $kind credential for $toolName with adjacent fields",
+      async ({ toolName, clean, interrupted, fragments }) => {
+        const { text: cleanMasked } = redactText(clean);
+        expect(cleanMasked).toMatch(/\[REDACTED:/);
+        for (const fragment of fragments) expect(cleanMasked).not.toContain(fragment);
+
+        const later = "Later mock context.";
+        const text = `Ask safe\u200btag. ${interrupted} Done.\n${later}`;
+        const preview = JSON.stringify(
+          toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
+        );
+        const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
+        await expectOnlyOpenSession(engine);
+        const card = page.getByTestId("action-card");
+        await expect
+          .element(card.getByText("Ask safe<U+200B>tag.", { exact: false }))
+          .toBeVisible();
+        await expect.element(card.getByText("Done.", { exact: false })).toBeVisible();
+
+        const element = card.element();
+        const accessible = utils.aria.renderAriaTree(utils.aria.generateAriaTree(element));
+        for (const withheld of [...fragments, later]) {
+          expect.soft(element.outerHTML, "card markup").not.toContain(withheld);
+          expect.soft(accessible, "accessible card text").not.toContain(withheld);
+        }
+      },
+    );
+
+    const valueFragments = ["12", "34", "56", "78", "AB", "CD", "EF", "GH"];
+    const unicodeSpaces = [
+      { boundary: "a no-break space", separator: "\u00a0" },
+      { boundary: "a narrow no-break space", separator: "\u202f" },
+      { boundary: "zero width plus no-break space", separator: "\u200b\u00a0" },
+    ];
+    const bearerCases = [
+      {
+        boundary: "exactly eight value fragments",
+        text: `ID\tBearer ${valueFragments.join("\t")}`,
+        withheld: new RegExp(valueFragments.join("|")),
+      },
+      ...unicodeSpaces.map(({ boundary, separator }) => ({
+        boundary,
+        text: `Authorization: Bearer${separator}synthetic-token-123456`,
+        withheld: /synthetic|123456/,
+      })),
+    ];
+
+    it.each(
+      excerpts.flatMap(({ toolName }) => bearerCases.map((sample) => ({ toolName, ...sample }))),
+    )(
+      "withholds the $toolName Bearer credential with $boundary",
+      async ({ toolName, text, withheld }) => {
+        const preview = JSON.stringify(
+          toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
+        );
+        const writeText = stubClipboard();
+        const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
+        await expectOnlyOpenSession(engine);
+
+        const card = page.getByTestId("action-card").element();
+        const accessible = utils.aria.renderAriaTree(utils.aria.generateAriaTree(card));
+        expect.soft(card.textContent, "card text").not.toMatch(withheld);
+        expect.soft(accessible, "accessible card text").not.toMatch(withheld);
+
+        await openSession().click();
+        await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+        expect(engine.calls).toHaveLength(1);
+        expect(engine.calls[0]).toMatchObject({
+          method: "POST",
+          path: "/v1/commands",
+          body: { type: "session.open", requestId: "req-1", sessionId: "sess-1" },
+        });
+      },
+    );
+
+    const dockerPassword = "hunter42";
+    const dockerLogin = `docker login -u bob -p ${dockerPassword}`;
+    const dockerFlags = `--context dev --config cfg login -u bob -p ${dockerPassword}`;
+    const alreadyMasked = "sample987";
+    const ambiguousColumns = Array.from({ length: 24 }, (_, index) => `field${index}`);
+    const dockerCases = [
+      {
+        boundary: "no-break spaces and a split login",
+        clean: dockerLogin,
+        interrupted: `docker\u00a0lo\u200bgin\u00a0-u\u00a0bob\u00a0-p ${dockerPassword}`,
+      },
+      {
+        boundary: "a no-break space before global flags",
+        clean: `docker ${dockerFlags}`,
+        interrupted: `docker\u00a0${dockerFlags}`,
+      },
+      {
+        boundary: "zero-width field and login splits",
+        clean: dockerLogin,
+        interrupted: ["docker", "lo\u200bgin", "-u", "bob", "-p", dockerPassword].join("\u200b"),
+      },
+      {
+        boundary: "an earlier secret and many ambiguous columns",
+        clean: `TOKEN=${alreadyMasked}; docker login -p ${dockerPassword} ${ambiguousColumns.join(" ")}`,
+        interrupted: `TOKEN=${alreadyMasked}; docker\u00a0lo\u200bgin -p ${dockerPassword} ${ambiguousColumns.join("\u200b")}`,
+      },
+    ];
+
+    it.each(
+      excerpts.flatMap(({ toolName }) => dockerCases.map((sample) => ({ toolName, ...sample }))),
+    )(
+      "withholds the $toolName Docker login password with $boundary",
+      async ({ toolName, clean, interrupted }) => {
+        const withheld = /hunt|er42|sample987/;
+        const cleanMasked = redactText(clean).text;
+        expect(cleanMasked).toMatch(/\[REDACTED:/);
+        expect(cleanMasked).not.toMatch(withheld);
+
+        const preview = JSON.stringify(
+          toolName === "AskUserQuestion"
+            ? { questions: [{ question: interrupted }] }
+            : { plan: interrupted },
+        );
+        const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
+        await expectOnlyOpenSession(engine);
+
+        const card = page.getByTestId("action-card").element();
+        const accessible = utils.aria.renderAriaTree(utils.aria.generateAriaTree(card));
+        expect.soft(card.outerHTML, "card markup").not.toMatch(withheld);
+        expect(accessible, "accessible card text").not.toMatch(withheld);
+      },
+    );
+
+    it.each(excerpts)("keeps a benign $toolName first line with emoji", async ({ toolName }) => {
+      const firstLine = "Review the mock route 🧭 before lunch.";
+      const text = `${firstLine}\nLater mock context.`;
+      const preview = JSON.stringify(
+        toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
+      );
+      const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
+      await expectOnlyOpenSession(engine);
+      await expect.element(page.getByText(firstLine, { exact: false })).toBeVisible();
+      expect(cardText()).not.toContain("Later mock context.");
+    });
+
+    const nestedPasswordCases = [
+      { following: "mysql with a tab", text: "sshpass -p first123 mysql\t-phunter42" },
+      { following: "mysqldump", text: "sshpass -p first123 mysqldump -phunter42" },
+      {
+        following: "mysql with a no-break space",
+        text: "sshpass -p first123 mysql\u00a0-phunter42",
+      },
+    ];
+
+    it.each(
+      excerpts.flatMap(({ toolName }) =>
+        nestedPasswordCases.map((sample) => ({ toolName, ...sample })),
+      ),
+    )(
+      "withholds both $toolName passwords when sshpass is followed by $following",
+      async ({ toolName, text }) => {
+        const preview = JSON.stringify(
+          toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
+        );
+        const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
+        await expectOnlyOpenSession(engine);
+
+        const card = page.getByTestId("action-card").element();
+        const accessible = utils.aria.renderAriaTree(utils.aria.generateAriaTree(card));
+        for (const password of ["first123", "hunter42"]) {
+          expect.soft(card.outerHTML, "card markup").not.toContain(password);
+          expect.soft(accessible, "accessible card text").not.toContain(password);
+        }
+      },
+    );
+
+    it("keeps a benign SSH port visible after a masked sshpass password", async () => {
+      const preview = JSON.stringify({
+        questions: [{ question: "sshpass -p first123 ssh -p 2222 mock-host" }],
+      });
+      const { engine } = await mount({ store: sessionOnlyStore("AskUserQuestion", preview) });
+      await expectOnlyOpenSession(engine);
+      const card = page.getByTestId("action-card");
+      await expect.element(card.getByText(/\b2222\b/)).toBeVisible();
+      expect(card.element().outerHTML).not.toContain("first123");
+    });
+
+    it("protects a first-line value whose sensitive name appears later in the plan", async () => {
+      const secret = "mock-db-secret-never-display";
+      const preview = JSON.stringify({
+        plan: `Check {"value":"${secret}",\n"name":"DB_PASSWORD"}\nPrivate markdown details`,
+      });
+      const { engine } = await mount({ store: sessionOnlyStore("ExitPlanMode", preview) });
+      await expectOnlyOpenSession(engine);
+      expect(cardEl()?.outerHTML).not.toContain("DB_PASSWORD");
+      expect(cardEl()?.outerHTML).not.toContain("Private markdown details");
+      expect(cardEl()?.outerHTML).not.toContain("mock-db-secret");
+    });
   });
 });
 

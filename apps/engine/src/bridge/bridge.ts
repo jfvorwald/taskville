@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { attributeHook, isHookId, MAX_TOOL_USE_ID } from "@taskville/adapters/claude-code";
 import { sessionAgentId, stripNamespace, subagentAgentId } from "@taskville/adapters/codex";
-import { redactJson } from "@taskville/adapters/redact";
+import { maskMarker, redactJson, redactText } from "@taskville/adapters/redact";
 import { hashCanonical } from "@taskville/domain/hash";
 import type { ProjectState } from "@taskville/domain/reducer";
 import { BRIDGE_SOURCE_ID } from "@taskville/domain/reducer/attention";
@@ -131,7 +131,7 @@ interface OpenSpec {
   key: string | undefined;
   turnId?: string;
   holdMs: number;
-  /** False when the hook's mode means nobody could answer (Codex `bypassPermissions`). */
+  /** Whether the viewer can answer this tool in the hook's mode. */
   holdable: boolean;
   /**
    * What a closed hook connection means. Claude Code: the user answered No in the terminal.
@@ -160,6 +160,11 @@ const idText = (value: unknown): string | undefined =>
   typeof value === "string" && value.length > 0 && value.length <= ID_MAX_LENGTH
     ? value
     : undefined;
+
+/** Claude Code's question and plan review need a response from the originating session. */
+export function isSessionOnlyTool(toolName: string | undefined): boolean {
+  return toolName === "AskUserQuestion" || toolName === "ExitPlanMode";
+}
 
 /** Whether a tool input is small enough to keep in memory while its hook response is held. */
 function withinHeldInputCap(toolInput: unknown): boolean {
@@ -257,6 +262,82 @@ function inputPreview(toolInput: unknown): string | undefined {
   }
 }
 
+const SESSION_PREVIEW_LINE_BREAK = /\r\n|[\r\n\v\f\u0085\u2028\u2029]/gu;
+const SESSION_PREVIEW_AMBIGUOUS_CHAR =
+  /[^\S ]|[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/u;
+const SESSION_PREVIEW_MAX_PROJECTIONS = 81;
+const SESSION_PREVIEW_SCAN_BUDGET = 48_000;
+const SESSION_PREVIEW_MAX_RUN_CODE_UNITS = 256;
+
+/** Mask the complete field while the positions of its physical lines are still known. */
+function sessionExcerpt(text: string): string | undefined {
+  if (text.length > SESSION_PREVIEW_SCAN_BUDGET) return undefined;
+  const lines = text.toWellFormed().split(SESSION_PREVIEW_LINE_BREAK);
+  const first = lines[0]?.trimEnd();
+  // A blank first line has no excerpt. Other controls and unusual whitespace may
+  // disguise a credential and are left for the originating session.
+  if (!first?.trim() || lines.some((line) => SESSION_PREVIEW_AMBIGUOUS_CHAR.test(line))) {
+    return undefined;
+  }
+  const count = 3 ** (lines.length - 1);
+  if (
+    count > SESSION_PREVIEW_MAX_PROJECTIONS ||
+    (count + 1) * text.length > SESSION_PREVIEW_SCAN_BUDGET
+  ) {
+    return undefined;
+  }
+
+  const rest = lines.slice(1).map((line) => line.trim());
+  const joined = first + rest.join("");
+  if (joined.split(" ").some((run) => run.length > SESSION_PREVIEW_MAX_RUN_CODE_UNITS)) {
+    return undefined;
+  }
+
+  const masks = [...redactText(lines.join("\n")).spans];
+  if (rest.length > 0) {
+    // A break may end a field, stand for a space, or split a token. Check every
+    // bounded interpretation. All projections share the same first-line offsets.
+    const separators = ["", " ", "\n"];
+    for (let choice = 0; choice < count; choice++) {
+      let projected = first;
+      let remaining = choice;
+      for (const line of rest) {
+        projected += (separators[remaining % 3] ?? "") + line;
+        remaining = Math.floor(remaining / 3);
+      }
+      masks.push(...redactText(projected).spans);
+    }
+  }
+
+  let excerpt = "";
+  let cursor = 0;
+  for (const { start, end, kind } of masks.sort((a, b) => a.start - b.start)) {
+    if (start >= first.length) break;
+    if (start >= cursor) excerpt += first.slice(cursor, start) + maskMarker(kind);
+    cursor = Math.max(cursor, end);
+  }
+  return excerpt + first.slice(cursor);
+}
+
+function sessionInputPreview(toolName: string, toolInput: unknown): string | undefined {
+  if (!isRecord(toolInput)) return undefined;
+  const isPlan = toolName === "ExitPlanMode";
+  const questions = isPlan ? undefined : own(toolInput, "questions");
+  const question = Array.isArray(questions) ? questions[0] : undefined;
+  const text = isPlan
+    ? own(toolInput, "plan")
+    : isRecord(question)
+      ? own(question, "question")
+      : undefined;
+  if (typeof text !== "string") return undefined;
+  const excerpt = sessionExcerpt(text);
+  if (excerpt === undefined) return undefined;
+  const preview = JSON.stringify(
+    isPlan ? { plan: excerpt } : { questions: [{ question: excerpt }] },
+  );
+  return [...preview].length <= INPUT_PREVIEW_MAX_CHARS ? preview : undefined;
+}
+
 /**
  * The permission bridge (ARCHITECTURE.md 8.1 and 9, S-1, decision #116). It holds each
  * PermissionRequest hook response open so a paired viewer can answer it, and records how the
@@ -321,7 +402,7 @@ export class PermissionBridge {
       correlationId: promptId,
       key: correlationKey(sessionId, sourceAgentId, promptId, toolName, toolInput),
       holdMs: this.#holdWindowMs,
-      holdable: true,
+      holdable: !isSessionOnlyTool(toolName),
       onClose: "deny",
       signal,
     });
@@ -353,7 +434,7 @@ export class PermissionBridge {
       key: codexKey(sessionId, turnId, subject.sourceAgentId, toolName, toolInput),
       ...(turnId === undefined ? {} : { turnId }),
       holdMs: this.#codexHoldWindowMs,
-      holdable: own(raw, "permission_mode") !== "bypassPermissions",
+      holdable: !isSessionOnlyTool(toolName) && own(raw, "permission_mode") !== "bypassPermissions",
       onClose: "release",
       signal,
     });
@@ -376,7 +457,9 @@ export class PermissionBridge {
       this.#held.size < MAX_HELD &&
       withinHeldInputCap(toolInput);
     const requestId = (this.#options.newRequestId ?? (() => `bridge:request:${randomUUID()}`))();
-    const preview = inputPreview(toolInput);
+    const preview = isSessionOnlyTool(toolName)
+      ? sessionInputPreview(toolName, toolInput)
+      : inputPreview(toolInput);
     const opened = this.#commit({
       projectId,
       sourceId: hold ? BRIDGE_SOURCE_ID : UNHELD_SOURCE_ID,

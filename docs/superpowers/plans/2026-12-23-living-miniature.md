@@ -149,7 +149,7 @@ expect([silentAt(600000), silentAt(600001)]).toEqual([false, true])
 
 **After** M11.04. **Lane** engine. [Issue 576](https://github.com/jfvorwald/taskville/issues/576).
 
-**Owns** Create `apps/engine/test/bridge/interactive-tools.test.ts` and `docs/tasks/M11.08.md`. Modify or add only within `docs/spikes/S-6-question-plan.md`, `apps/engine/src/bridge/{bridge,wire}.ts`, `apps/engine/test/bridge/**`, `apps/engine/src/commands/service.ts`, `apps/engine/test/commands/**`.
+**Owns** Create `apps/engine/test/bridge/interactive-tools.test.ts` and `docs/tasks/M11.08.md`. Modify or add only within `docs/spikes/S-6-question-plan.md`, `apps/engine/src/bridge/{bridge,wire}.ts`, `apps/engine/test/bridge/**`, `apps/engine/src/commands/service.ts`, `apps/engine/test/commands/**`. For the existing session-only card, `apps/web/src/overlays/action-card/{ActionCard.tsx,ActionCard.browser.test.tsx,action-card.module.css}` and `apps/web/src/overlays/action-card/sessionPreview.ts` belong to this ticket before #585. Keep at most one masked, labeled line of the recorded question or plan. Mark incomplete input, hide it in privacy mode and leave the full review to the session. Never add a decision or an input lookup.
 
 **Interface** `PermissionBridge.handle and the existing command service, no new public API`.
 
