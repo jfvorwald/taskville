@@ -610,6 +610,23 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
     return { aliasId: unheld.id, heldId, held, pending };
   }
 
+  async function openStandaloneWait(h: ReturnType<typeof bootProjects>) {
+    const response = await h.open();
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("");
+    const [unheld] = requestsOf(h.engine);
+    if (unheld === undefined) throw new Error("Expected an unheld permission");
+    h.connectViewer();
+    const pending = h.open(siblingInput, "SendMessage", {
+      prompt_id: "03dc4896-8835-47f5-a515-94a1ad4c675d",
+    });
+    const heldId = await heldRequestId(h.engine);
+    const before = projectState(h.engine);
+    expect(before.requests[unheld.id]).toMatchObject({ state: "open", answerable: false });
+    expect(before.bridgeAliases?.[unheld.id]).toBeUndefined();
+    return { requestId: unheld.id, heldId, held: before.requests[heldId], pending };
+  }
+
   it("closes the alias before acknowledging an accepted SendMessage from a symlinked cwd", async () => {
     const h = bootProjects();
     const { aliasId, heldId, held, pending } = await foldWait(h);
@@ -854,6 +871,79 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
     expect(await (await within(pending)).text()).toBe("");
     expect.soft(restarted.expired).toEqual([{ projectId: PROJECT, requestId: heldId }]);
   });
+
+  it.each([
+    { wait: "folded", delivery: "same UUID", folded: true, freshId: false },
+    { wait: "standalone unheld", delivery: "same UUID", folded: false, freshId: false },
+    { wait: "standalone unheld", delivery: "fresh UUID", folded: false, freshId: true },
+  ])(
+    "recovers a $wait wait after a terminal write failure with $delivery",
+    async ({ folded, freshId }) => {
+      const h = bootProjects();
+      const wait = folded ? await foldWait(h) : await openStandaloneWait(h);
+      const requestId = "aliasId" in wait ? wait.aliasId : wait.requestId;
+      const { heldId, held, pending } = wait;
+      const completion = { tool_use_id: "toolu_retry_message" };
+      const rawId = "00000000-0000-4000-8000-000000000040";
+      // The fresh-ID case keeps storage unavailable for the first observation, including retries.
+      const restore = failAppend(h.engine.storage, "request.resolved", {
+        times: freshId ? Number.POSITIVE_INFINITY : 1,
+      });
+      try {
+        const first = await h.complete(h.root, completion, rawId);
+        expect(first.status).toBe(200);
+        expect(await first.json()).toMatchObject({
+          projectId: PROJECT,
+          results: [{ status: "accepted" }, { status: "accepted" }],
+        });
+      } finally {
+        restore();
+      }
+
+      const expectedOutcome = [
+        {
+          sourceId: "taskville:bridge",
+          sessionId: SESSION,
+          agentId: AGENT,
+          payload: { requestId, resolution: "answered_elsewhere", decision: "allow" },
+        },
+      ];
+      // Only the accepted observation may supply the outcome, even when the hook is redelivered.
+      expect.soft(resolvedEvents(h.engine)).toMatchObject(freshId ? [] : expectedOutcome);
+      const beforeDuplicate = eventsOf(h.engine);
+      const duplicate = await h.complete(h.root, completion, rawId);
+      expect(duplicate.status).toBe(200);
+      expect(await duplicate.json()).toMatchObject({
+        results: [{ status: "duplicate" }, { status: "duplicate" }],
+      });
+      expect(eventsOf(h.engine)).toEqual(beforeDuplicate);
+
+      if (freshId) {
+        const retry = await h.complete(h.root, completion);
+        expect(retry.status).toBe(200);
+        expect(await retry.json()).toMatchObject({
+          projectId: PROJECT,
+          results: [{ status: "accepted" }, { status: "accepted" }],
+        });
+        expect.soft(resolvedEvents(h.engine)).toMatchObject(expectedOutcome);
+      }
+
+      const after = projectState(h.engine);
+      if (folded) {
+        expect.soft(after.bridgeAliases?.[requestId]?.closedAt).toBeDefined();
+      } else {
+        expect.soft(after.requests[requestId]?.state).toBe("answered_elsewhere");
+      }
+      expect(after.requests[heldId]).toEqual(held);
+      expect(h.bridge.lookup(heldId)).toMatchObject({ toolInput: siblingInput });
+      expect(h.scheduler.pending).toBe(1);
+      expect(projectStateHash(replay(PROJECT, eventsOf(h.engine)))).toBe(projectStateHash(after));
+
+      const restarted = h.restart();
+      expect(await (await within(pending)).text()).toBe("");
+      expect.soft(restarted.expired).toEqual([{ projectId: PROJECT, requestId: heldId }]);
+    },
+  );
 
   it("keeps a folded wait when a partial PostToolUse has a conflicting completion", async () => {
     const h = bootProjects();
