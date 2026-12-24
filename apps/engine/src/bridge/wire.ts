@@ -32,7 +32,7 @@ export interface WirePermissionBridgeOptions {
 export interface WiredPermissionBridge {
   bridge: PermissionBridge;
   commands: CommandService;
-  /** Hands a Claude telemetry hook and its committed position to the bridge. */
+  /** Hands a Claude telemetry hook and its receipt and commit positions to the bridge. */
   observeHook(payload: unknown, accepted?: AcceptedClaudeHook): void;
   /** Hands a Codex telemetry hook to the bridge (`bridge.observeCodexHook`). */
   observeCodexHook(payload: unknown): void;

@@ -473,7 +473,7 @@ export class PermissionBridge {
    * project, session, agent, prompt, tool name, and input) shows the user allowed it in the terminal (decision
    * #116 D3), so that request closes as `answered_elsewhere` with `decision: "allow"`. Anything
    * else, a Notification and other same-session events included, closes nothing. For a completion
-   * accepted by the route, only requests opened before the completion count toward a match. Two
+   * accepted by the route, only requests already opened at receipt count toward a match. Two
    * eligible requests with identical fields (open or already closed) are ambiguous.
    */
   observeHook(raw: unknown, accepted?: AcceptedClaudeHook): void {
@@ -546,16 +546,16 @@ export class PermissionBridge {
       ([, tracked]) =>
         tracked.projectId === projectId &&
         tracked.key === key &&
-        (accepted === undefined || tracked.openedSequence < accepted.firstIngestSequence),
+        (observedRequests === undefined || observedRequests.has(tracked)) &&
+        (accepted === undefined ||
+          (accepted.projectHeadAtReceipt !== undefined &&
+            tracked.openedSequence <= accepted.projectHeadAtReceipt &&
+            tracked.openedSequence < accepted.firstIngestSequence)),
     );
     const [match] = matches;
     if (matches.length !== 1 || match === undefined) return;
     const [requestId, tracked] = match;
-    if (
-      tracked.state !== "open" ||
-      (observedRequests !== undefined && !observedRequests.has(tracked))
-    )
-      return;
+    if (tracked.state !== "open") return;
     let occurredAt: string | undefined;
     if (accepted !== undefined) {
       // All events from one hook share its occurrence time. Destructuring closes the storage

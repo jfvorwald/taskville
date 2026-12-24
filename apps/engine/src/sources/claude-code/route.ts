@@ -53,16 +53,18 @@ export interface HookSource {
   ingestHook(input: HookInput): Promise<HookIngestResponse>;
 }
 
-/** The committed position of a newly accepted Claude hook within its resolved project. */
+/** The receipt and commit positions of a newly accepted Claude hook in its resolved project. */
 export interface AcceptedClaudeHook {
   projectId: string;
   firstIngestSequence: number;
+  projectHeadAtReceipt: number | undefined;
 }
 
 export interface ClaudeCodeRouteOptions {
   /**
    * Called with the raw payload after its events committed. Claude requires every event to be
-   * newly accepted and passes their project and sequence. Codex requires at least one accepted event.
+   * newly accepted and passes the resolved project and both positions. Codex requires at least one
+   * accepted event.
    */
   observeHook?: (payload: Record<string, unknown>, accepted?: AcceptedClaudeHook) => void;
 }
@@ -114,7 +116,19 @@ export function registerHooksRoute(
           "Expected { sourceEventId: string of 1 to 170 characters, payload: object }",
         );
       }
-      const response = await source.ingestHook(wrapper);
+      let projectHeadAtReceipt: number | undefined;
+      const response = await source.ingestHook(
+        claude &&
+          options.observeHook !== undefined &&
+          wrapper.payload.hook_event_name === "PostToolUse"
+          ? {
+              ...wrapper,
+              onProjectReceipt: (head) => {
+                projectHeadAtReceipt = head;
+              },
+            }
+          : wrapper,
+      );
       if (options.observeHook !== undefined && response.ignored !== true) {
         // The observer is a side channel (the permission bridge closing a request): it cannot
         // fail a hook whose events are already committed.
@@ -125,10 +139,11 @@ export function registerHooksRoute(
               first?.status === "accepted" &&
               response.results.every((r) => r.status === "accepted")
             ) {
-              // The hook's events commit together. The first sequence bounds prior openings.
+              // Carry both the receipt and commit positions for the resolved project.
               options.observeHook(wrapper.payload, {
                 projectId: response.projectId,
                 firstIngestSequence: first.ingestSequence,
+                projectHeadAtReceipt,
               });
             }
           } else if (response.results.some((r) => r.status === "accepted")) {
