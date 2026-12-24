@@ -4,6 +4,8 @@ import {
   type CityLayout,
   findPath,
   nodeById,
+  type QueueArm,
+  type WorkAreaLayout,
   type WorkstationSlot,
 } from "../layout/index.ts";
 
@@ -155,9 +157,6 @@ interface Walker {
 
 const STEP_MS = 100;
 const LANE_FADE_M = 1;
-const QUEUE_SIDE_X = 2.6;
-const QUEUE_RANK_X = 0.8;
-const QUEUE_BACK_Z = 0.8;
 const SPAWN_RING = 8;
 const SPAWN_RADIUS = 1.75;
 /** Closer than this, even the walker with the right of way waits. */
@@ -181,7 +180,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     list.push(s);
     slotsByArea.set(s.areaId, list);
   }
-  const anchorOf = new Map(layout.areas.map((a) => [a.id, a.anchorId]));
+  const areaOf = new Map(layout.areas.map((a) => [a.id, a]));
   const barNodes = new Set(
     layout.breakSites.filter((s) => s.id === "bar").flatMap((s) => s.spots.map((p) => p.nodeId)),
   );
@@ -203,25 +202,20 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   // Slots and queues.
 
   function queueSpot(area: AreaId, index: number): Waypoint {
-    const anchor = anchorOf.get(area) as string;
-    const a = pos(anchor);
-    const side = index % 2 === 0 ? 1 : -1;
-    const rank = Math.floor(index / 2);
-    return {
-      x: a.x + side * (QUEUE_SIDE_X + rank * QUEUE_RANK_X),
-      z: a.z - QUEUE_BACK_Z,
-      node: anchor,
-      free: true,
-    };
+    const { anchorId, queue } = areaOf.get(area) as WorkAreaLayout;
+    const arm = queue[index % queue.length] as QueueArm;
+    const rank = Math.floor(index / queue.length);
+    return { x: arm.x + rank * arm.step, z: arm.z, node: anchorId, free: true };
   }
 
-  function queueApproach(spot: Waypoint, index: number): Waypoint[] {
+  /** `first`: the head of an arm, with nobody between it and the anchor. */
+  function queueApproach(spot: Waypoint, first: boolean): Waypoint[] {
     const anchor = pos(spot.node);
     const laneWidth = Math.abs(lane);
     const clearance = spacing + laneWidth;
     const aisleZ = Math.max(anchor.z, spot.z + clearance);
     const side = Math.sign(spot.x - anchor.x);
-    const turnX = index < 2 ? spot.x : spot.x + side * laneWidth;
+    const turnX = first ? spot.x : spot.x + side * laneWidth;
     const at = (x: number, z: number): Waypoint => ({ ...spot, x, z });
 
     // The lane can drift from the centerline at a bend. Check the entire
@@ -240,7 +234,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         });
       });
 
-    if (index < 2 && clearsSlots([spot])) return [spot];
+    if (first && clearsSlots([spot])) return [spot];
 
     const alongRow = (passZ: number) => {
       const turn = at(turnX, passZ);
@@ -248,14 +242,6 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     };
     const regular = alongRow(aisleZ);
     if (clearsSlots(regular)) return regular;
-
-    // A lane pointing away from the queue can use a tighter aisle. Count only
-    // half the offset toward queue clearance to leave room for easing at turns.
-    const awayFromRow = -side * lane;
-    if (awayFromRow > 0) {
-      const pass = alongRow(spot.z + spacing - awayFromRow / 2);
-      if (clearsSlots(pass)) return pass;
-    }
 
     const backZ = spot.z - clearance;
     const crossesBuilding = layout.areas.some(
@@ -372,7 +358,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       case "queue": {
         const index = Math.max(0, (queues.get(g.area) ?? []).indexOf(w.view.id));
         const spot = queueSpot(g.area, index);
-        return { node: spot.node, approach: queueApproach(spot, index) };
+        const arms = areaOf.get(g.area)?.queue.length ?? 0;
+        return { node: spot.node, approach: queueApproach(spot, index < arms) };
       }
       case "home":
         return g.node === null ? null : { node: g.node };
