@@ -1294,6 +1294,78 @@ describe("M11.08 session-only recorded previews", () => {
       },
     );
 
+    it.each(
+      excerpts.flatMap(({ toolName, preview, line }) =>
+        (["live", "history"] as const).flatMap((mode) =>
+          (["unregistered", "named"] as const).map((agent) => ({
+            toolName,
+            preview,
+            line,
+            mode,
+            agent,
+          })),
+        ),
+      ),
+    )(
+      "conceals $agent agent identity for $toolName under privacy in $mode",
+      async ({ toolName, preview, line, mode, agent }) => {
+        const sessionId = "synthetic-private-session-id";
+        const person = "Synthetic Private Agent";
+        const settings = getSettingsStore();
+        settings.set("privacyMode", true);
+        const store = makeStore({
+          agents: agent === "named" ? { [sessionId]: { id: sessionId, displayName: person } } : {},
+          attention: [needsYou(sessionId, "req-1")],
+          requests: {
+            "req-1": request({
+              agentId: sessionId,
+              sessionId,
+              toolName,
+              inputPreview: preview,
+              answerable: false,
+            }),
+          },
+          sessions: { [sessionId]: { id: sessionId } },
+        });
+        const { engine } = await mount({ store, mode, selectedId: sessionId });
+        const card = page.getByTestId("action-card");
+        const category =
+          toolName === "AskUserQuestion"
+            ? /\b(?:AskUserQuestion|question)\b/i
+            : /\b(?:ExitPlanMode|plan)\b/i;
+        const assertPrivate = async (stage: string) => {
+          await expect.element(card.getByRole("heading")).toBeVisible();
+          await expect.element(card.getByText(category).first()).toBeVisible();
+          expect
+            .soft(
+              card.getByRole("heading", { name: new RegExp(`${sessionId}|${person}`) }).elements(),
+              `${stage}: accessible heading name`,
+            )
+            .toHaveLength(0);
+          const html = card.element().outerHTML;
+          expect.soft(html, `${stage}: session ID in card markup`).not.toContain(sessionId);
+          expect.soft(html, `${stage}: personal name in card markup`).not.toContain(person);
+          expect.soft(allow().elements(), `${stage}: Allow once`).toHaveLength(0);
+        };
+
+        await assertPrivate("privacy at mount");
+        flushSync(() => settings.set("privacyMode", false));
+        await expect.element(card.getByText(line, { exact: false })).toBeVisible();
+        expect(allow().elements()).toHaveLength(0);
+        if (agent === "named") {
+          await expect
+            .element(card.getByRole("heading", { name: person, exact: true }))
+            .toBeVisible();
+        }
+        flushSync(() => settings.set("privacyMode", true));
+        await assertPrivate("privacy toggled on");
+
+        if (mode === "live") await expectOnlyOpenSession(engine);
+        else expect(card.element().querySelectorAll("button")).toHaveLength(0);
+        expect(engine.calls).toHaveLength(0);
+      },
+    );
+
     it("keeps a plan with a blank first physical line from exposing later markdown", async () => {
       const preview = JSON.stringify({
         plan: `\n# Mock heading for [REDACTED:github-token]\nPrivate markdown details`,
@@ -1338,6 +1410,27 @@ describe("M11.08 session-only recorded previews", () => {
       expect(cardEl()?.outerHTML).not.toContain("ghp_");
       expect(cardEl()?.outerHTML).not.toContain(GITHUB.slice(10));
     });
+
+    it.each(excerpts)(
+      "masks a tab-split synthetic key in the $toolName first line",
+      async ({ toolName }) => {
+        const keyStart = "AKIA12345678";
+        const keyEnd = "ABCDEFGH";
+        const text = `Use safe\u200bname with ${keyStart}\t${keyEnd}\nX`;
+        const preview = JSON.stringify(
+          toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
+        );
+        const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
+        await expectOnlyOpenSession(engine);
+        const excerpt = page.getByText("Use safe<U+200B>name with", { exact: false });
+        await expect.element(excerpt).toBeVisible();
+        const shown = excerpt.element().textContent ?? "";
+        expect.soft(shown).toMatch(/\[REDACTED:[a-z-]+\]/);
+        expect.soft(shown).not.toContain("AKIA");
+        expect.soft(shown).not.toContain(keyEnd);
+        expect(shown).not.toContain("X");
+      },
+    );
 
     it("protects a first-line value whose sensitive name appears later in the plan", async () => {
       const secret = "mock-db-secret-never-display";
