@@ -542,7 +542,7 @@ it.each(AREA_IDS)("turns back on the way into the %s line without meeting anyone
 it.each(AREA_IDS)("moves up on the way into the %s line without meeting anyone", (id) => {
   const anchor = nodeById(layout, layout.areas.find((area) => area.id === id)?.anchorId ?? "");
   if (!anchor) throw new Error(`Missing anchor for ${id}`);
-  const elsewhere = id === "dispatch" ? "security" : "dispatch";
+  const elsewhere: AreaId = id === "dispatch" ? "security" : "dispatch";
   const close: string[] = [];
   for (const leaver of [0, stations(id)]) {
     for (let ahead = 3; ahead <= 7; ahead++) {
