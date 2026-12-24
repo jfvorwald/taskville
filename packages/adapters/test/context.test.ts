@@ -197,6 +197,7 @@ describe("localLine", () => {
     ["a short auth flag with a leading digit", "http -a demo:4plumword fixture.invalid"],
     ["a secret store write", "echo plumword | gh secret set NAME"],
     ["a literal cluster secret", "kubectl create secret generic s --from-literal=db=plumword"],
+    ["a passphrase read from a file descriptor", "echo plumword | gpg --passphrase-fd 0 -d f"],
     ["an account password flag", "useradd -p plumword demo"],
     ["a positional password hash", "openssl passwd -1 plumword"],
     ["a positional password with no flag", "mkpasswd plumword"],

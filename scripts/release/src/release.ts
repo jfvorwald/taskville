@@ -312,8 +312,14 @@ function fingerprint(directory: string): FileEntry[] {
 }
 
 function resolveTools(root: string): { vite: string; rolldown: string } {
-  const fromWeb = createRequire(join(root, "apps/web/package.json"));
-  const vitePackage = fromWeb.resolve("vite/package.json");
+  // Node's own lookup would continue into the folders above a checkout with missing dependencies,
+  // where another account may be able to write. Take only this checkout's installed copy.
+  const installed = join(root, "apps/web/node_modules/vite");
+  const vite = existsSync(installed) ? realpathSync(installed) : undefined;
+  if (vite === undefined || !existsSync(join(dirname(vite), "rolldown"))) {
+    throw new Error("The build tools are not installed in this checkout. Run `pnpm install`.");
+  }
+  const vitePackage = join(vite, "package.json");
   const pkg = JSON.parse(readFileSync(vitePackage, "utf8")) as { bin: { vite: string } };
   // vite ships rolldown; resolve it from vite's own location so no new dependency is needed.
   return {

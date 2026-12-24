@@ -24,6 +24,16 @@ installed_node=''
 LOCK_TRIES=20
 LOCK_NAP=0.05
 
+mode=${1:-}
+# An installed ordinary hook finds its tools on PATH. Any other hook may carry a
+# prompt, so only fixed system tools handle it, and it is skipped without them.
+cat=/bin/cat
+find=/usr/bin/find
+if [ "$mode" = --tool ]; then
+  cat=cat
+  find=find
+fi
+
 work=
 lock_held=no
 
@@ -34,7 +44,7 @@ lock_held=no
 drain() {
   # Explicit fd: an asynchronous command in a non-interactive shell otherwise
   # gets /dev/null as its stdin (POSIX job control off).
-  /bin/cat <&3 >/dev/null 3<&- 4>&- &
+  "$cat" <&3 >/dev/null 3<&- 4>&- &
   exec 3<&-
 }
 
@@ -91,7 +101,7 @@ case $home in /*) ;; *) home=./$home ;; esac
 # answer is no.
 private_dir() {
   [ -O "$1" ] || return 1
-  _loose=$(/usr/bin/find "$1" -prune \( -perm -0020 -o -perm -0002 \) -print 2>/dev/null) || return 1
+  _loose=$("$find" "$1" -prune \( -perm -0020 -o -perm -0002 \) -print 2>/dev/null) || return 1
   [ -z "$_loose" ]
 }
 
@@ -229,7 +239,6 @@ skip_context() {
   bail
 }
 
-mode=${1:-}
 extra=
 case $mode in
   --tool) [ "$#" -eq 1 ] || bail ;;
