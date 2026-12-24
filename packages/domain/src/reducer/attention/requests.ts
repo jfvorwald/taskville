@@ -267,7 +267,10 @@ function mergeTarget(
       candidate.agentId !== incoming.agentId ||
       candidate.toolName !== incoming.toolName ||
       (candidate.answerable && incoming.answerable) ||
-      promptsConflict(candidate.noticePromptId, incoming.noticePromptId) ||
+      promptsConflict(
+        candidate.permissionCorrelation?.promptId ?? candidate.noticePromptId,
+        incoming.permissionCorrelation?.promptId ?? incoming.noticePromptId,
+      ) ||
       // Two worker prompts (#120) are two teammates' prompts, never one.
       (candidate.heuristic === true && incoming.heuristic === true)
     ) {
