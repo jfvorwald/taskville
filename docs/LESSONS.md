@@ -20,6 +20,12 @@ Entry format:
 
 ## Entries
 
+### L-254. List what is harmless, not every way to leak a password
+- **Date** 2026-12-24 · **Milestone** M11 · **Ticket** #577 · **Recorded by** lead
+- **What happened** Six review rounds each found another way to write a password that a list of known forms missed. Dropping the line unless its wording is known to be harmless ended most of that, and a generated test of 60,000 lines found no leak.
+- **Lesson** When text may hold a secret and showing it is optional, leave it out by default. Test with generated input from the start, since examples only cover the forms someone thought of.
+- **Action** The filter in #595 works this way. #601 owns the shared masker, which must still show commands.
+
 ### L-253. Start times cannot tell an old run from a new one
 - **Date** 2026-12-24 · **Milestone** M11 · **Ticket** #574 · **Recorded by** lead
 - **What happened** A rule that ignored a turn result or tool call from before its session's start was wrong in both directions. Hooks can arrive out of order, and a turn result does not say which session it belongs to.
