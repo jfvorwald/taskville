@@ -271,6 +271,22 @@ describe("waiting, idle and failed", () => {
     expect(of(events, HELPER)).toBe("working");
   });
 
+  it("clears the wait for a later call that arrives after newer evidence", () => {
+    const emit = eventStream();
+    const events = [...working(emit), emit("session.idle_prompt", {}, main)];
+    // The call was spooled, so a newer event is applied first.
+    const newer = emit("agent.connected", {}, { ...main, occurredAt: "2026-10-30T10:00:30Z" });
+    const spooled = emit(
+      "tool_call.started",
+      { toolCallId: "t2", toolName: "Read" },
+      { ...main, occurredAt: "2026-10-30T10:00:20Z", late: true },
+    );
+    const state = run([...events, newer, spooled]);
+    expect(presence(state, MAIN)).toBe("working");
+    expect(attention(state, NOW)).toEqual([]);
+    expect(attention(run(events), NOW).map((r) => r.kind)).toEqual(["idle_prompt"]);
+  });
+
   it("lets a fresh running call clear an earlier failed turn", () => {
     const emit = eventStream();
     expect(of([...working(emit), emit("session.turn_failed", {}, main), call(emit, "t2")])).toBe(

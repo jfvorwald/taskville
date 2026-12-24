@@ -96,6 +96,37 @@ describe("data store", () => {
     expect(store.getState().counts.trouble).toBe(0);
   });
 
+  it("shows the wait again when a late tool call ends without changing the agent", () => {
+    const emit = eventBuilder();
+    const store = createDataStore({ now: () => NOW });
+    store.getState().reset(PROJECT);
+    store.getState().applySnapshotState(initialState(PROJECT));
+    for (const event of registered(emit, "a1")) store.getState().applyEvent(event);
+    const idle = {
+      ...emit("agent.connected", "a1"),
+      type: "session.idle_prompt",
+      payload: {},
+    } as const;
+    const at = (ms: number) => new Date(Date.parse(idle.occurredAt) + ms).toISOString();
+    const tool = (type: string, payload: object, ms: number) =>
+      ({
+        ...emit("agent.connected", "a1"),
+        type,
+        payload: { toolCallId: "t1", ...payload },
+        occurredAt: at(ms),
+        late: true,
+      }) as never;
+    store.getState().applyEvent(idle as never);
+    store.getState().applyEvent({ ...emit("agent.connected", "a1"), occurredAt: at(30_000) });
+    expect(store.getState().counts.waiting).toBe(1);
+    store.getState().applyEvent(tool("tool_call.started", { toolName: "Read" }, 10_000));
+    expect(store.getState().counts.waiting).toBe(0);
+    const agents = store.getState().agents;
+    store.getState().applyEvent(tool("tool_call.finished", { phase: "succeeded" }, 11_000));
+    expect(store.getState().agents).toBe(agents);
+    expect(store.getState().counts.waiting).toBe(1);
+  });
+
   it("keeps the attention and counts references for an event attention does not read", () => {
     const emit = eventBuilder();
     const store = createDataStore({ now: () => NOW });
