@@ -152,7 +152,9 @@ there is no other way to change them (ARCHITECTURE.md section 6).
 - **One prompt, one signal.** In a project, ordinary permission records
   merge by session, agent and tool name, including two absent tool names.
   Requests without a session stay separate. So do two actual holds or two
-  guessed teammate prompts. Before merging, compare each bridge's prompt
+  guessed teammate prompts. A named bridge request and a guessed teammate
+  request stay separate, even if they report the same tool. An answer to the
+  bridge cannot answer the guess. Before merging, compare each bridge's prompt
   ID, falling back to the known ID of a folded bridge call in
   `mergedBridgePromptId` or the prompt ID recorded by a notice. These
   fallback IDs can veto a merge but cannot establish a match after an answer.
@@ -184,6 +186,11 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   record only with the same known prompt ID on all the notices. Apply the
   same rule when the notices fold before the bridge arrives. A bridge that
   cannot accept another notice still counts when checking for ambiguity.
+  When both a generic tool-less signal and a unique compatible bridge are
+  open, attach an incoming mapped notice to the bridge. The generic signal
+  remains independent. If the generic signal and notice already folded before
+  the bridge arrived, keep their group separate. In both cases, answering
+  the bridge leaves the generic signal visible and preserves all the IDs.
 - Only a live engine resolution supplies `resolvedAt`. A notice delivered
   after resolution needs the same recorded prompt ID on both original
   events. Its occurrence must be at or after the bridge opening and strictly
