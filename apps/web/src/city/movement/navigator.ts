@@ -266,31 +266,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         Math.min(turnX, anchor.x) - laneWidth < cx + halfX,
     );
     const behind = alongRow(backZ);
-    if (!crossesBuilding && clearsSlots(behind)) return behind;
-
-    // A frontage can have workstations between the overflow spur and the back
-    // of the queue. Turn in the gap before passing on the open side of the bays.
-    const frontage = layout.slots.filter(
-      (slot) =>
-        (slot.x - anchor.x) * side > 0 &&
-        (turnX - slot.x) * side > 0 &&
-        Math.abs(slot.z - aisleZ) < clearance,
-    );
-    if (frontage.length) {
-      const passZ = Math.max(aisleZ, ...frontage.map((slot) => slot.z + clearance));
-      const pass = alongRow(passZ);
-      if (clearsSlots(pass)) return pass;
-
-      const first = Math.min(...frontage.map((slot) => (slot.x - anchor.x) * side));
-      const entryX = anchor.x + (side * first) / 2;
-      // Give a workstation beyond the end of the line room without moving
-      // the turn so far inward that it intersects the preceding rank.
-      for (const endX of [turnX, spot.x, spot.x - side * Math.max(0, QUEUE_RANK_X - spacing)]) {
-        const detour = [at(entryX, anchor.z), at(entryX, passZ), at(endX, passZ), spot];
-        if (clearsSlots(detour)) return detour;
-      }
-    }
-    return regular;
+    return !crossesBuilding && clearsSlots(behind) ? behind : regular;
   }
 
   function releaseSlot(w: Walker) {

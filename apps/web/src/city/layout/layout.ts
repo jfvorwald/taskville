@@ -32,6 +32,8 @@ const HALF_GROUND = 17;
 const PLAZA_HALF = 3.85;
 const BAR_SPOT_SPACING = 1.2;
 
+type Offset = readonly [x: number, z: number];
+
 interface AreaSpec {
   id: AreaId;
   name: string;
@@ -40,8 +42,12 @@ interface AreaSpec {
   halfX: number;
   halfZ: number;
   height: number;
-  /** Frontage spur for the overflow row, relative to the building center. */
-  overflow?: readonly [x: number, z: number];
+  /**
+   * Off the default anchor, the queue anchor and the street node that feeds it, both relative to
+   * the building center. The navigator lines people up 0.8 m north of the anchor, 2.6 to 6.6 m
+   * to each side, so choose an anchor whose two rows no other building, stop or prop uses.
+   */
+  overflow?: { anchor: Offset; from: Offset };
   // Along and across the sidewalk, measured from the cell center. The latter is
   // the distance from the facade line's parallel street, positive away from the building.
   standing: readonly (readonly [side: "south" | "east", along: number, offset: number])[];
@@ -56,8 +62,8 @@ const AREA_SPECS: AreaSpec[] = [
     halfX: 2.1,
     halfZ: 2,
     height: 7.2,
-    // Keep the overflow row north of the neighboring Workshop queue.
-    overflow: [-0.9, 4.25],
+    // The south frontage belongs to Workshop's row, so this one waits beyond the north street.
+    overflow: { anchor: [4, -5.9], from: [STREET_STEP, -STREET_STEP] },
     standing: [
       ["east", -2.3, -1.45],
       ["east", 1.7, -1.4],
@@ -73,6 +79,8 @@ const AREA_SPECS: AreaSpec[] = [
     halfX: 3.2,
     halfZ: 2.3,
     height: 3.9,
+    // East of the corner junction, so the west row ends short of Dispatch's third workstation.
+    overflow: { anchor: [-4.1, STREET_STEP], from: [-STREET_STEP, STREET_STEP] },
     // The last two places continue along the adjoining corner, clear of the sawtooth bays.
     standing: [
       ["south", -2.7, 0.6],
@@ -105,7 +113,7 @@ const AREA_SPECS: AreaSpec[] = [
     halfX: 2.25,
     halfZ: 2.05,
     height: 3.7,
-    overflow: [0.5, 3.25],
+    overflow: { anchor: [0.5, 3.25], from: [REVIEW_MERGE_X - CELL, STREET_STEP] },
     standing: [
       ["south", -1.75, -1],
       ["south", 0.6, -0.45],
@@ -390,16 +398,15 @@ export function buildCityLayout(): CityLayout {
     };
     const { cx, cz } = footprint;
     const front = cz + STREET_STEP;
-    let anchorId = streetId(spec.id === "workshop" ? cx - STREET_STEP : cx, front);
+    let anchorId = streetId(cx, front);
     if (spec.overflow) {
-      // Keep the queue approach off the through route.
-      const [offsetX, offsetZ] = spec.overflow;
-      const x = cx + offsetX;
-      const z = cz + offsetZ;
-      const access = spec.id === "review" ? merge : anchorId;
+      // A leaf spur keeps the queue approach off the through route.
+      const { anchor, from } = spec.overflow;
+      const x = cx + anchor[0];
+      const z = cz + anchor[1];
       anchorId = streetId(x, z);
       addNode({ id: anchorId, x, z, kind: "street" });
-      addEdge(access, anchorId);
+      addEdge(streetId(cx + from[0], cz + from[1]), anchorId);
     }
     const slotIds: string[] = [];
     for (const [i, [side, along, offset]] of spec.standing.entries()) {
@@ -506,15 +513,15 @@ export function buildCityLayout(): CityLayout {
     { x: -7.4, z: 13.5 },
     { x: 3.25, z: 13.5 },
     { x: 13.5, z: 12.8 },
-    { x: 13.5, z: -6.6 },
+    { x: 13.5, z: -3.4 },
     { x: 6.6, z: -13.5 },
     { x: -3.25, z: -3.25 },
     { x: 3.25, z: 3.25 },
   ];
   const trees: Tree[] = [
     { x: -13.5, z: -3.5, scale: 0.9 },
-    { x: -13.5, z: 3.5, scale: 1 },
-    { x: -6.6, z: 13.5, scale: 0.9 },
+    { x: -13.5, z: 3, scale: 1 },
+    { x: -6.6, z: 13.3, scale: 0.9 },
     { x: -3.25, z: 12.8, scale: 0.95 },
     { x: 13.5, z: 3.4, scale: 0.88 },
     { x: 13.5, z: -2.2, scale: 0.95 },

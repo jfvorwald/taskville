@@ -254,10 +254,10 @@ describe("navigator", () => {
     nav.tick(0);
     nav.sync([work("p", "workshop"), work("s", "archives", { parentId: "p" })]);
     nav.tick(0);
-    const area = L.areas.find((a) => a.id === "workshop");
-    const anchor = area && nodeById(L, area.anchorId);
-    if (!anchor) throw new Error("no anchor");
-    expect(dist(must(nav, "s"), anchor)).toBeLessThan(1e-6);
+    // The parent's doorstep, which is no longer the node the Workshop line forms from.
+    const doorstep = nodeById(L, slot("workshop:0").anchorId);
+    if (!doorstep) throw new Error("no anchor");
+    expect(dist(must(nav, "s"), doorstep)).toBeLessThan(1e-6);
 
     // Six agents set off at once for areas on the same side; while two walk, they keep apart.
     const walkers = ["a", "b", "c", "d", "e", "f"];
