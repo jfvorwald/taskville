@@ -417,11 +417,17 @@ it.each([
 );
 
 it.each([
-  { destination: "Dispatch", workers: 6, queued: 1 },
-  { destination: "the northeast plaza", workers: 4, queued: 0 },
+  { destination: "Dispatch", workers: 6, queued: 1, eastVisitor: false },
+  { destination: "the northeast plaza", workers: 4, queued: 0, eastVisitor: false },
+  {
+    destination: "the northeast plaza with an east plaza visitor",
+    workers: 4,
+    queued: 0,
+    eastVisitor: true,
+  },
 ])(
   "walks both ways between Review and $destination clear of Workshop workers",
-  ({ destination, workers, queued }) => {
+  ({ destination, workers, queued, eastVisitor }) => {
     const crew: NavIntent[] = Array.from({ length: workers }, (_, i) => ({
       id: `worker-${i}`,
       area: "workshop",
@@ -429,10 +435,20 @@ it.each([
     }));
     const plaza = layout.graph.nodes.filter(({ kind }) => kind === "plaza");
     const ne = plaza.findIndex(({ id }) => id === "plaza:ne");
+    const east = plaza.findIndex(({ id }) => id === "plaza:e");
     const review = layout.slots.find(({ id }) => id === "review:0");
     const dispatch = layout.slots.find(({ id }) => id === "dispatch:0");
     if (!review || !dispatch || ne < 0)
       throw new Error("Missing Review, Dispatch or plaza destination");
+    if (eastVisitor) {
+      if (east < 0) throw new Error("Missing east plaza stop");
+      crew.push({
+        id: "east plaza visitor",
+        area: null,
+        rest: "idle",
+        breakSpot: { kind: "plaza", index: east },
+      });
+    }
     const traveler: NavIntent = { id: "traveler", area: "review", rest: "working" };
     const outbound: NavIntent =
       destination === "Dispatch"
@@ -446,6 +462,15 @@ it.each([
       const walker = navigator.get(traveler.id);
       if (!walker) throw new Error("Missing traveler from Review");
       expect(walker).toMatchObject({ slotId: review.id, x: review.x, z: review.z });
+      if (eastVisitor) {
+        const { x, z } = plaza[east];
+        expect(navigator.get("east plaza visitor")).toMatchObject({
+          x,
+          z,
+          state: "idle",
+          onTheWay: false,
+        });
+      }
       const blockers = crew.map(({ id }) => {
         const worker = navigator.get(id);
         if (!worker) throw new Error(`Missing Workshop ${id}`);
@@ -482,7 +507,8 @@ it.each([
         for (const [index, { worker, stop }] of blockers.entries()) {
           expect.soft(worker, trip).toMatchObject({ ...stop, onTheWay: false });
           const { distance, atMs } = closest[index];
-          const place = stop.slotId ?? `queued ${worker.id} at (${stop.x}, ${stop.z})`;
+          const place =
+            stop.slotId ?? `${stop.queued ? "queued " : ""}${worker.id} at (${stop.x}, ${stop.z})`;
           expect
             .soft(distance, `${trip}, passing ${place} at ${atMs} ms`)
             .toBeGreaterThanOrEqual(0.7);

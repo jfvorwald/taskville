@@ -16,6 +16,7 @@ import {
   fitZoom,
   projectToScreen,
 } from "../../../../src/city/layout/index.ts";
+import { createNavigator, type NavIntent } from "../../../../src/city/movement/navigator.ts";
 
 // Where a family stands around its parent (ARCHITECTURE 2.9: the bots stand in front of the
 // parent, a "+N crew" marker stands by them). In the parent's frame, +z is the front.
@@ -423,6 +424,65 @@ describe("workSpot at constrained street anchors", () => {
     expect(positions(formation, next, 900), "a backward seek rebuilds the formation").toEqual(
       fresh,
     );
+  });
+
+  it("keeps one working helper steady on an Archives arrival and departure", () => {
+    const slot = layout.slots.find(({ id }) => id === "archives:2");
+    const plaza = nodes.filter(({ kind }) => kind === "plaza");
+    const nw = plaza.findIndex(({ id }) => id === "plaza:nw");
+    if (!slot || nw < 0) throw new Error("Missing the Archives stop or northwest plaza bay");
+    const parent: NavIntent = { id: "parent", area: "archives", rest: "working" };
+    const onBreak: NavIntent = { ...parent, rest: "idle", breakSpot: { kind: "plaza", index: nw } };
+    const workers: NavIntent[] = [
+      { ...parent, id: "archives-worker-a" },
+      { ...parent, id: "archives-worker-b" },
+    ];
+    const navigator = createNavigator({ layout });
+    navigator.sync([...workers, onBreak], { place: true });
+    navigator.tick(0);
+    const walker = navigator.get(parent.id);
+    if (!walker) throw new Error("Missing Archives parent");
+    const { x, z } = plaza[nw];
+    expect(walker).toMatchObject({ x, z, slotId: slot.id, onTheWay: false });
+
+    const formation = new CrewFormation();
+    let now = 0;
+    let previousParent: Point = { x: walker.x, z: walker.z };
+    let previousHelper = worldSpot(walker, formation.at(walker, reachOf(0), 1, now)[0]);
+    for (const [name, intent, destination] of [
+      ["arrival", parent, slot],
+      ["departure", onBreak, plaza[nw]],
+    ] as const) {
+      navigator.sync([...workers, intent]);
+      expect(walker.onTheWay, name).toBe(true);
+      const deadline = now + 15_000;
+      let largestJump = { distance: 0, atMs: now, parentStep: 0 };
+      let largestStep = 0;
+      while (walker.onTheWay && now < deadline) {
+        now += 20;
+        navigator.tick(now);
+        const helper = worldSpot(walker, formation.at(walker, reachOf(0), 1, now)[0]);
+        const parentStep = gap(walker, previousParent);
+        const distance = gap(helper, {
+          x: previousHelper.x + walker.x - previousParent.x,
+          z: previousHelper.z + walker.z - previousParent.z,
+        });
+        if (distance > largestJump.distance) largestJump = { distance, parentStep, atMs: now };
+        largestStep = Math.max(largestStep, parentStep);
+        previousHelper = helper;
+        previousParent = { x: walker.x, z: walker.z };
+      }
+      expect
+        .soft(walker, name)
+        .toMatchObject({ x: destination.x, z: destination.z, onTheWay: false });
+      expect(largestStep, `${name} uses small walking steps`).toBeLessThanOrEqual(0.1);
+      expect
+        .soft(
+          largestJump.distance,
+          `${name} at ${largestJump.atMs} ms, parent stepped ${largestJump.parentStep.toFixed(3)} m`,
+        )
+        .toBeLessThanOrEqual(0.7);
+    }
   });
 
   it.each([
