@@ -1,0 +1,217 @@
+import { spawn } from "node:child_process";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  hookPayload,
+  liveShimEnv,
+  makeHome,
+  SHIM,
+  shimEnv,
+  startServer,
+  TOKEN,
+  UUID,
+} from "./harness.ts";
+
+const CODEX_SHIM = join(import.meta.dirname, "..", "..", "hooks", "codex-shim.sh");
+const deliveries = ["accepted", "engine offline", "response lost"] as const;
+type Delivery = (typeof deliveries)[number];
+
+const secret = "sk-ant-taskville-synthetic-privacy-test-123456";
+const secondLine = "synthetic-second-line-private";
+const thirdLine = "synthetic-third-line-private";
+const promptLine = "synthetic-human-first-line";
+const titleLine = "synthetic-title-first-line";
+const routing = { session_id: "context-test-session", cwd: "/synthetic/project" };
+
+// Capture files synchronously before forwarding the removal, without depending on their
+// names or timing. The shim, file writes, cleanup, curl, and receiving server are all real.
+const observeRm = `#!/bin/sh
+for path do
+  case "$path" in
+    "$TASKVILLE_HOME"/*|"$TMPDIR"/*)
+      if [ -f "$path" ]; then
+        cat "$path" >>"$M1109_REMOVED_BYTES"
+      elif [ -d "$path" ]; then
+        find "$path" -type f -exec cat {} + >>"$M1109_REMOVED_BYTES"
+      fi
+      ;;
+  esac
+done
+export PATH="$M1109_REAL_PATH"
+exec rm "$@"
+`;
+
+function runHook(script: string, input: string, cwd: string, env: Record<string, string>) {
+  return new Promise<{ code: number | null; stdout: Buffer; stderr: Buffer }>((resolve, reject) => {
+    const child = spawn("/bin/sh", [script], { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
+    child.on("error", reject);
+    child.on("close", (code) =>
+      resolve({ code, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr) }),
+    );
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
+  });
+}
+
+function fileBytes(dir: string): Buffer[] {
+  return readdirSync(dir, { withFileTypes: true, recursive: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => readFileSync(join(entry.parentPath, entry.name)));
+}
+
+async function observe(script: string, input: string, delivery: Delivery) {
+  const home = makeHome();
+  const server = await startServer(delivery === "response lost" ? { kind: "hang" } : undefined);
+  try {
+    const bin = join(home.root, "observe-bin");
+    const tmp = join(home.root, "tmp");
+    const removed = join(home.root, "removed-bytes");
+    mkdirSync(bin);
+    mkdirSync(tmp);
+    writeFileSync(removed, "");
+    writeFileSync(join(bin, "rm"), observeRm, { mode: 0o755 });
+    const env = (delivery === "engine offline" ? shimEnv : liveShimEnv)(home, server.url);
+    const run = await runHook(script, input, home.root, {
+      ...env,
+      TMPDIR: tmp,
+      PATH: `${bin}:${env.PATH}`,
+      M1109_REAL_PATH: env.PATH,
+      M1109_REMOVED_BYTES: removed,
+    });
+    const received = [
+      ...server.received,
+      ...server.foreign.filter((request) => request.method === "POST"),
+    ];
+    const spool = fileBytes(home.spoolDir);
+    return {
+      run,
+      received,
+      spool,
+      bytes: {
+        POST: received.map((request) => Buffer.from(request.body)),
+        "temporary files before removal": [readFileSync(removed)],
+        "remaining temporary files": fileBytes(tmp),
+        spool,
+        stdout: [run.stdout],
+        stderr: [run.stderr],
+      },
+    };
+  } finally {
+    await server.close();
+    home.remove();
+  }
+}
+
+function expectPrivate(
+  label: string,
+  capture: Awaited<ReturnType<typeof observe>>,
+  forbidden: readonly string[],
+) {
+  expect(capture.run.code, label).toBe(0);
+  for (const [surface, buffers] of Object.entries(capture.bytes)) {
+    const leaked = forbidden.filter((marker) => buffers.some((bytes) => bytes.includes(marker)));
+    expect.soft(leaked, `${label} / ${surface}`).toEqual([]);
+  }
+}
+
+describe.each([
+  { source: "claude-code", script: SHIM },
+  { source: "codex", script: CODEX_SHIM },
+])("$source legacy shim local context", ({ source, script }) => {
+  it.each(deliveries)("protects unopted prompt and title bytes when %s", async (delivery) => {
+    const prompt = JSON.stringify({
+      ...routing,
+      hook_event_name: "UserPromptSubmit",
+      prompt: `${promptLine} ${secret}\r\n${secondLine}\n${thirdLine}`,
+    });
+    const title = JSON.stringify({
+      ...routing,
+      hook_event_name: "SessionStart",
+      session_title: `${titleLine} ☃ ${secret}\u2028${secondLine}\u2029${thirdLine}`,
+    });
+
+    expectPrivate("UserPromptSubmit", await observe(script, prompt, delivery), [
+      promptLine,
+      secret,
+      secondLine,
+      thirdLine,
+    ]);
+    expectPrivate("SessionStart", await observe(script, title, delivery), [
+      titleLine,
+      secret,
+      secondLine,
+      thirdLine,
+    ]);
+  });
+
+  it("keeps text from duplicate and JSON-escaped prompt keys private", async () => {
+    const prefix = JSON.stringify({ ...routing, hook_event_name: "UserPromptSubmit" }).slice(0, -1);
+    const input =
+      prefix +
+      ',"prompt":' +
+      JSON.stringify(secret) +
+      ',"\\u0070rompt":' +
+      JSON.stringify(`${promptLine}\n${secondLine}\n${thirdLine}`) +
+      "}";
+    expectPrivate("ambiguous UserPromptSubmit", await observe(script, input, "accepted"), [
+      promptLine,
+      secret,
+      secondLine,
+      thirdLine,
+    ]);
+  });
+
+  it.each(deliveries)("still delivers ordinary tool telemetry when %s", async (delivery) => {
+    const tool = hookPayload(577);
+    const { run, received, spool } = await observe(script, JSON.stringify(tool), delivery);
+    expect(run.code).toBe(0);
+    expect(run.stdout.length).toBe(0);
+    expect(received).toHaveLength(delivery === "engine offline" ? 0 : 1);
+    expect(spool).toHaveLength(delivery === "accepted" ? 0 : 1);
+    if (received[0]) {
+      expect(received[0]).toMatchObject({
+        method: "POST",
+        url: `/v1/sources/${source}/hooks`,
+        headers: { authorization: `Bearer ${TOKEN}` },
+      });
+      expect(JSON.parse(received[0].body)).toMatchObject({
+        payload: tool,
+        sourceEventId: expect.stringMatching(UUID),
+      });
+    }
+    if (spool[0]) {
+      const line = JSON.parse(spool[0].toString("utf8"));
+      expect(line).toMatchObject({ payload: tool, sourceEventId: expect.stringMatching(UUID) });
+      if (received[0]) expect(line.sourceEventId).toBe(JSON.parse(received[0].body).sourceEventId);
+    }
+  });
+});
+
+describe("Claude Code legacy helper notifications", () => {
+  it.each(["nested", "parallel"])("keeps %s helper notification text private", async (fixture) => {
+    const dir = new URL("../../../../fixtures/claude-code/subagent/", import.meta.url);
+    const prompts = readFileSync(new URL(`${fixture}.jsonl`, dir), "utf8")
+      .trimEnd()
+      .split("\n")
+      .map((line) => (JSON.parse(line) as { input: { prompt?: string } }).input.prompt)
+      .filter((prompt): prompt is string => prompt?.startsWith("<task-notification>") ?? false);
+    expect(prompts.length).toBeGreaterThan(0);
+    for (const prompt of prompts) {
+      const input = JSON.stringify({
+        ...routing,
+        hook_event_name: "UserPromptSubmit",
+        prompt: ` \t${prompt}`,
+      });
+      expectPrivate(fixture, await observe(SHIM, input, "accepted"), [
+        "<task-notification>",
+        "<summary>",
+        "<result>",
+      ]);
+    }
+  });
+});
