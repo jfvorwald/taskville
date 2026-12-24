@@ -367,7 +367,7 @@ export function buildCityLayout(): CityLayout {
   // standing person never occupies a junction or blocks the route through the plaza.
   const bays: Array<[string, number, number, number, number]> = [
     ["nw", -PLAZA_HALF, -PLAZA_HALF, -5, -5],
-    ["se", 4.1, 8.6, 5, 10],
+    ["se", 3.85, 8.6, 5, 10],
     ["ne", 4, -4, 5, -5],
     ["sw", -2.5, 6.4, -5, 5],
   ];
