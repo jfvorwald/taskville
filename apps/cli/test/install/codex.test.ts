@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   expectedTelemetryMode,
+  expectedTelemetryShim,
   isLink,
   json,
   mode,
@@ -128,7 +129,7 @@ describe("install codex --scope user", () => {
   it("copies both scripts into the Taskville home, private and executable", async () => {
     sb = sandbox();
     expect((await install(sb, "user", ["--yes"])).code).toBe(0);
-    expect(read(shimCopy(sb))).toBe(read(join(HOOKS_DIR, "codex-shim.sh")));
+    expect(read(shimCopy(sb))).toBe(expectedTelemetryShim(read(join(HOOKS_DIR, "codex-shim.sh"))));
     expect(read(permissionCopy(sb))).toBe(read(join(HOOKS_DIR, "codex-permission-bridge.sh")));
     for (const copy of [shimCopy(sb), permissionCopy(sb)]) {
       expect(mode(copy)).toBe(0o755);

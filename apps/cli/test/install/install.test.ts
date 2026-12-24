@@ -13,6 +13,7 @@ import {
   bridgeHook,
   EVENTS,
   expectedTelemetryMode,
+  expectedTelemetryShim,
   guardRealSettings,
   isLink,
   json,
@@ -70,7 +71,9 @@ describe("install --scope user", () => {
       ]);
     }
     // The shim is a private copy in the Taskville home, so the path survives package moves.
-    expect(read(sb.shim)).toBe(read(join(import.meta.dirname, "../../hooks/claude-code-shim.sh")));
+    expect(read(sb.shim)).toBe(
+      expectedTelemetryShim(read(join(import.meta.dirname, "../../hooks/claude-code-shim.sh"))),
+    );
     expect(mode(sb.shim)).toBe(0o755);
     expect(mode(dirname(sb.shim))).toBe(0o700);
   });

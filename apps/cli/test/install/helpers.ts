@@ -52,12 +52,22 @@ export const json = (path: string) => JSON.parse(read(path)) as Record<string, u
 export const mode = (path: string) => statSync(path).mode & 0o777;
 export const isLink = (path: string) => lstatSync(path).isSymbolicLink();
 
+const quoteShellWord = (arg: string) => `'${arg.replaceAll("'", "'\\''")}'`;
+
 export function expectedTelemetryMode(event: string, shim: string, promptLine = false): string {
   if (event !== "UserPromptSubmit" && event !== "SessionStart") return " --tool";
-  const quote = (arg: string) => `'${arg.replaceAll("'", "'\\''")}'`;
   const filter = join(dirname(shim), "context-filter.mjs");
   const optIn = event === "UserPromptSubmit" && promptLine ? " --prompt-line" : "";
-  return ` --context ${event} ${quote(process.execPath)} ${quote(filter)}${optIn}`;
+  return ` --context ${event} ${quoteShellWord(process.execPath)} ${quoteShellWord(filter)}${optIn}`;
+}
+
+export function expectedTelemetryShim(source: string): string {
+  const placeholder = "\ninstalled_node=''\n";
+  expect(source.split(placeholder)).toHaveLength(2);
+  return source.replace(
+    placeholder,
+    () => `\ninstalled_node=${quoteShellWord(process.execPath)}\n`,
+  );
 }
 
 /** Fails the suite if the real ~/.claude/settings.json changed while it ran. */

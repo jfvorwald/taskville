@@ -531,7 +531,7 @@ describe("installing the tarball", () => {
         for (const [event, rawKey, projectedKey] of [
           ["UserPromptSubmit", "prompt", "promptLine"],
           ["SessionStart", "session_title", "title"],
-        ]) {
+        ] as const) {
           const command = only(only(settings.hooks[event] ?? []).hooks).command;
           const routing = { hook_event_name: event, session_id: "packaged-context", cwd: project };
           const child = spawn("/bin/sh", ["-c", command], {

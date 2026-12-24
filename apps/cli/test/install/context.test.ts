@@ -500,6 +500,28 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
     expect(existsSync(selectedProbe), "legacy hook should run the installer-selected Node").toBe(
       true,
     );
+    rmSync(selectedProbe);
+
+    const legacyTool = await emit("PostToolUse", tool, { command: legacy });
+    expect(legacyTool.bodies).toHaveLength(1);
+    expect(JSON.parse(legacyTool.bodies[0] ?? "").payload).toEqual(tool);
+    expect(existsSync(selectedProbe), "legacy tool should run the installer-selected Node").toBe(
+      true,
+    );
+    expect(existsSync(nodeProbe)).toBe(false);
+    rmSync(selectedProbe);
+    rmSync(runtime);
+
+    for (const [event, input] of [
+      ["UserPromptSubmit", prompt(`${credential}\n${later}`)],
+      ["PostToolUse", tool],
+    ] as const) {
+      const skipped = await emit(event, input, { command: legacy });
+      expect(skipped.bodies).toEqual([]);
+      expect(skipped.records).toEqual([]);
+      expectNoPrivateBytes(skipped.visible);
+    }
+    expect(existsSync(nodeProbe)).toBe(false);
   });
 
   it.each(["accepted", "engine offline"] as const)(
