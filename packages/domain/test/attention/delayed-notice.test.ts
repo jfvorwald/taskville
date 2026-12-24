@@ -10,6 +10,7 @@ import { canonicalJson } from "../../src/hash/index.ts";
 import {
   type ProjectState,
   projectStateHash,
+  RETAIN_CLOSED_REQUESTS,
   type RequestsState,
   reduce,
   replay,
@@ -262,6 +263,76 @@ describe("a delayed Claude permission notice", () => {
       if (!matchesBridge) expect(afterAllow.requests[firstId]).toEqual(folded.requests[firstId]);
     },
   );
+
+  describe.each([
+    { order: "hold first, no bridge prompt", holdFirst: true, bridgePrompt: "" },
+    { order: "hold between notices, no bridge prompt", holdFirst: false, bridgePrompt: "" },
+    { order: "hold first, known bridge prompt", holdFirst: true, bridgePrompt: PROMPT },
+    { order: "hold between notices, known bridge prompt", holdFirst: false, bridgePrompt: PROMPT },
+  ])("$order", ({ holdFirst, bridgePrompt }) => {
+    it.each([
+      { evidence: "known then unknown", firstPrompt: PROMPT, secondPrompt: "", bothMatch: false },
+      { evidence: "unknown then known", firstPrompt: "", secondPrompt: PROMPT, bothMatch: false },
+      { evidence: "both unknown", firstPrompt: "", secondPrompt: "", bothMatch: false },
+      { evidence: "same known prompt", firstPrompt: PROMPT, secondPrompt: PROMPT, bothMatch: true },
+    ])(
+      "uses both notices' prompt evidence before Allow ($evidence)",
+      ({ firstPrompt, secondPrompt, bothMatch }) => {
+        const emit = eventStream();
+        const earlyHold = holdFirst ? bridge(emit, { prompt: bridgePrompt }) : undefined;
+        const first = notice(emit, { prompt: firstPrompt, ms: holdFirst ? 1000 : 0 });
+        const held = earlyHold ?? bridge(emit, { prompt: bridgePrompt, ms: 1000 });
+        const firstId = first.payload.requestId;
+        const afterFirst = run(holdFirst ? [held, first] : [first, held]);
+        expect(openIds(afterFirst)).toEqual([HOLD]);
+        expect(afterFirst.requests[HOLD]?.mergedRequestIds).toEqual([firstId]);
+
+        const second = notice(emit, { id: "notice-two", prompt: secondPrompt, ms: 2000 });
+        const secondId = second.payload.requestId;
+        const beforeAllow = reduce(afterFirst, second);
+        const afterAllow = reduce(beforeAllow, allow(emit));
+        expect({ before: openIds(beforeAllow), after: openIds(afterAllow) }).toEqual(
+          bothMatch
+            ? { before: [HOLD], after: [] }
+            : { before: [HOLD, secondId], after: [secondId] },
+        );
+        expect(afterAllow.requests[HOLD]).toMatchObject({
+          state: "answered_here",
+          mergedRequestIds: bothMatch ? [firstId, secondId] : [firstId],
+        });
+        if (!bothMatch) {
+          expect(afterAllow.requests[secondId]).toMatchObject({
+            answerable: false,
+            sessionId: SESSION,
+            state: "open",
+            mergedRequestIds: [],
+          });
+          expect(afterAllow.requests[secondId]?.toolName).toBeUndefined();
+          expect(afterAllow.requests[secondId]?.inputPreview).toBeUndefined();
+        }
+      },
+    );
+  });
+
+  it("keeps folded notices independent when either of two holds could explain them", () => {
+    const emit = eventStream();
+    const held = bridge(emit, { prompt: "" });
+    const other = bridge(emit, { id: "bridge:request:two", toolName: "Edit", ms: 1000 });
+    const first = notice(emit, { ms: 2000 });
+    const second = notice(emit, { id: "notice-two", prompt: "", ms: 3000 });
+    const firstId = first.payload.requestId;
+    const otherId = other.payload.requestId;
+    const beforeAllow = run([held, other, first, second]);
+    const afterAllow = reduce(beforeAllow, allow(emit));
+    expect(openIds(beforeAllow)).toEqual([HOLD, otherId, firstId]);
+    expect(openIds(afterAllow)).toEqual([otherId, firstId]);
+    expect(afterAllow.requests[firstId]).toMatchObject({
+      answerable: false,
+      sessionId: SESSION,
+      mergedRequestIds: [second.payload.requestId],
+    });
+    expect(afterAllow.requests[otherId]?.mergedRequestIds).toEqual([]);
+  });
 
   it("keeps an unheld bridge request open on a spooled completion older than the bridge", () => {
     const emit = eventStream();
@@ -551,6 +622,57 @@ describe("a delayed Claude permission notice", () => {
       openedAt: held.occurredAt,
       mergedRequestIds: [notification.payload.requestId],
     });
+  });
+
+  it("retains a recent bridge answer when an earlier notice started its displayed wait", () => {
+    const emit = eventStream();
+    const older: StoredEnvelope[] = [];
+    const subject = { agentId: "claude-code:other-session", sessionId: "other-session" };
+    for (let index = 1; index <= RETAIN_CLOSED_REQUESTS; index += 1) {
+      const requestId = `older-request-${index}`;
+      const ms = index * 100;
+      older.push(
+        emit(
+          "request.opened",
+          { requestId, kind: "input" },
+          { ...subject, sourceId: TELEMETRY, occurredAt: at(ms) },
+        ),
+        emit(
+          "request.expired",
+          { requestId },
+          { ...subject, sourceId: ENGINE, occurredAt: at(ms + 10) },
+        ),
+      );
+    }
+    const held = bridge(emit, { ms: 6000 });
+    const earlier = notice(emit, { ms: 0 });
+    const allowed = allow(emit);
+    const delayed = notice(emit, { id: "notice-two", ms: 6200 });
+    const beforeAllow = run([...older, held, earlier]);
+    expect(Object.keys(beforeAllow.requests)).toHaveLength(RETAIN_CLOSED_REQUESTS + 1);
+    expect(beforeAllow.retired.requests).toBe(0);
+    expect(openIds(beforeAllow)).toEqual([HOLD]);
+    expect(beforeAllow.requests[HOLD]).toMatchObject({
+      openedAt: earlier.occurredAt,
+      mergedRequestIds: [earlier.payload.requestId],
+    });
+
+    const afterAllow = reduce(beforeAllow, allowed);
+    expect(Object.keys(afterAllow.requests)).toHaveLength(RETAIN_CLOSED_REQUESTS);
+    expect(afterAllow.retired.requests).toBe(1);
+    expect.soft(afterAllow.requests[HOLD]).toMatchObject({
+      state: "answered_here",
+      openedAt: earlier.occurredAt,
+      resolvedAt: allowed.occurredAt,
+    });
+
+    const afterDelivery = reduce(afterAllow, delayed);
+    expect(openIds(afterDelivery)).toEqual([]);
+    expect(Object.keys(afterDelivery.requests)).toHaveLength(RETAIN_CLOSED_REQUESTS);
+    expect(afterDelivery.requests[HOLD]?.mergedRequestIds).toEqual([
+      earlier.payload.requestId,
+      delayed.payload.requestId,
+    ]);
   });
 
   it.each([
