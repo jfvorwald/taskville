@@ -1185,7 +1185,45 @@ describe("M11.08 session-only recorded previews", () => {
           expect.soft(actionBounds.height, "Open session height").toBeGreaterThanOrEqual(44);
           const fontPx = Number.parseFloat(getComputedStyle(content).fontSize);
           expect.soft(fontPx, "preview font size").toBeGreaterThanOrEqual(14);
-          expect.soft(content.getBoundingClientRect().top + fontPx).toBeLessThanOrEqual(bottom);
+
+          const range = document.createRange();
+          range.selectNodeContents(content);
+          const rects = Array.from(range.getClientRects()).filter(
+            (r) => r.width > 0 && r.height > 0,
+          );
+          const [first] = rects;
+          if (!first) throw new Error("Expected a rendered first preview line");
+          const firstLine = rects.filter((r) => r.top < first.bottom && r.bottom > first.top);
+          const clip = { top, bottom, left, right };
+          for (
+            let el: Element | null = content;
+            el !== frame && el !== null;
+            el = el.parentElement
+          ) {
+            const { overflowX, overflowY } = getComputedStyle(el);
+            const box = el.getBoundingClientRect();
+            if (overflowX !== "visible") {
+              const clientLeft = box.left + el.clientLeft;
+              clip.left = Math.max(clip.left, clientLeft);
+              clip.right = Math.min(clip.right, clientLeft + el.clientWidth);
+            }
+            if (overflowY !== "visible") {
+              const clientTop = box.top + el.clientTop;
+              clip.top = Math.max(clip.top, clientTop);
+              clip.bottom = Math.min(clip.bottom, clientTop + el.clientHeight);
+            }
+          }
+          const clippedText = firstLine
+            .filter(
+              (r) =>
+                r.top < clip.top ||
+                r.bottom > clip.bottom ||
+                r.left < clip.left ||
+                r.right > clip.right,
+            )
+            .map((r) => r.toJSON());
+          expect(content.scrollTop).toBe(0);
+          expect.soft(clippedText, "clipped text on the first preview line").toEqual([]);
           expect.soft(content.scrollWidth).toBeLessThanOrEqual(content.clientWidth);
           expect.soft(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth);
           expect(cardText()).not.toContain(privateLine);
