@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { attributeHook, isHookId } from "@taskville/adapters/claude-code";
+import { attributeHook, isHookId, MAX_TOOL_USE_ID } from "@taskville/adapters/claude-code";
 import { sessionAgentId, stripNamespace, subagentAgentId } from "@taskville/adapters/codex";
 import { redactJson } from "@taskville/adapters/redact";
 import { hashCanonical } from "@taskville/domain/hash";
@@ -11,7 +11,12 @@ import {
   RESERVED_SOURCE_PREFIX,
 } from "@taskville/protocol";
 import type { Logger } from "pino";
-import { resolveProjectId } from "../sources/claude-code/index.ts";
+import {
+  CLAUDE_CODE_SOURCE_ID,
+  matchProjectRoot,
+  resolveProjectId,
+} from "../sources/claude-code/index.ts";
+import type { AcceptedClaudeHook } from "../sources/claude-code/route.ts";
 import type { Storage } from "../storage/index.ts";
 import type { StreamHub } from "../stream/index.ts";
 import { commitEngineEvent, type EngineCommitOptions } from "./commit.ts";
@@ -97,6 +102,8 @@ interface Tracked {
   projectId: string;
   sessionId: string;
   agentId: string;
+  /** Sequence of this request's own `request.opened`, even when the projection folds it. */
+  openedSequence: number;
   /** Session, agent, prompt, tool name, and input hash, as S-1 correlates them; undefined if unhashable. */
   key: string | undefined;
   /** `open` until the bridge records an outcome or a city decision reaches the hook. */
@@ -391,6 +398,7 @@ export class PermissionBridge {
       projectId,
       sessionId,
       agentId,
+      openedSequence: opened.ingestSequence,
       key: spec.key,
       state: "open",
       ...(spec.turnId === undefined ? {} : { turnId: spec.turnId }),
@@ -462,18 +470,17 @@ export class PermissionBridge {
 
   /**
    * Telemetry the bridge may use: a PostToolUse that matches exactly one PermissionRequest (same
-   * session, prompt, tool name, and input) shows the user allowed it in the terminal (decision
+   * project, session, agent, prompt, tool name, and input) shows the user allowed it in the terminal (decision
    * #116 D3), so that request closes as `answered_elsewhere` with `decision: "allow"`. Anything
-   * else, a Notification and other same-session events included, closes nothing. Two requests
-   * with identical correlation fields (open or already closed) are ambiguous and close nothing.
+   * else, a Notification and other same-session events included, closes nothing. For a completion
+   * accepted by the route, only requests already opened at receipt count toward a match. Two
+   * eligible requests with identical fields (open or already closed) are ambiguous.
    */
-  observeHook(raw: unknown): void {
+  observeHook(raw: unknown, accepted?: AcceptedClaudeHook): void {
     if (this.#closed) return;
-    try {
-      this.#observeHook(raw);
-    } catch (error) {
+    void this.#observeHook(raw, accepted).catch((error) => {
       this.#logFailure(error, "bridge telemetry outcome failed");
-    }
+    });
   }
 
   /**
@@ -503,7 +510,7 @@ export class PermissionBridge {
     };
   }
 
-  #observeHook(raw: unknown): void {
+  async #observeHook(raw: unknown, accepted?: AcceptedClaudeHook): Promise<void> {
     if (!isRecord(raw) || own(raw, "hook_event_name") !== "PostToolUse") return;
     const sessionId = idText(own(raw, "session_id"));
     const toolName = idText(own(raw, "tool_name"));
@@ -520,14 +527,70 @@ export class PermissionBridge {
       own(raw, "tool_input"),
     );
     if (key === undefined) return;
-    const matches = [...this.#tracked].filter(([, tracked]) => tracked.key === key);
+    const acceptedByRoute = accepted !== undefined;
+    let projectId = accepted?.projectId;
+    // The live route has already routed the hook. Resolve cwd only for older direct callers.
+    let observedRequests: Set<Tracked> | undefined;
+    if (projectId === undefined) {
+      const cwd = own(raw, "cwd");
+      const projects = this.#options.storage.projects();
+      projectId = typeof cwd === "string" ? matchProjectRoot(cwd, projects) : undefined;
+      if (projectId === undefined) {
+        // Realpath can yield to a new request. Only a tracked request present now can match.
+        observedRequests = new Set(this.#tracked.values());
+        projectId = await resolveProjectId(cwd, projects);
+        if (this.#closed || this.#lossyOverflow || this.#lossySessions.has(sessionId)) return;
+      }
+    }
+    const matches = [...this.#tracked].filter(
+      ([, tracked]) =>
+        tracked.projectId === projectId &&
+        tracked.key === key &&
+        (observedRequests === undefined || observedRequests.has(tracked)) &&
+        (accepted === undefined ||
+          (accepted.projectHeadAtReceipt !== undefined &&
+            tracked.openedSequence <= accepted.projectHeadAtReceipt &&
+            tracked.openedSequence < accepted.firstIngestSequence)),
+    );
     const [match] = matches;
     if (matches.length !== 1 || match === undefined) return;
     const [requestId, tracked] = match;
     if (tracked.state !== "open") return;
+    let occurredAt: string | undefined;
+    if (accepted !== undefined) {
+      // All events from one hook share its occurrence time. Destructuring closes the storage
+      // iterator before the outcome is appended.
+      const [event] = this.#options.storage.events(
+        accepted.projectId,
+        accepted.firstIngestSequence - 1,
+      );
+      if (
+        event?.ingestSequence !== accepted.firstIngestSequence ||
+        event.sourceId !== CLAUDE_CODE_SOURCE_ID ||
+        event.late
+      )
+        return;
+      occurredAt = event.occurredAt;
+    }
+    // The route has accepted this exact hook. A mapped completion omits the tool input, so
+    // record the matched alias outcome here even when the mapper emitted a completion.
+    if (
+      (acceptedByRoute || !isHookId(own(raw, "tool_use_id"), MAX_TOOL_USE_ID)) &&
+      this.#hasOpenAlias(requestId, tracked)
+    ) {
+      // A failed append leaves this match eligible for a later accepted observation.
+      if (this.#commitTerminal(requestId, tracked, "allow", occurredAt) !== undefined) {
+        tracked.state = "closed";
+      }
+      return;
+    }
     tracked.state = "closed";
     try {
-      this.#recordTerminal(requestId, tracked, "allow");
+      this.#recordTerminal(requestId, tracked, "allow", occurredAt);
+    } catch (error) {
+      // The hold still falls through, but a fresh accepted observation can record the outcome.
+      if (acceptedByRoute) tracked.state = "open";
+      throw error;
     } finally {
       this.#take(requestId)?.resolve(fallThrough());
     }
@@ -656,25 +719,53 @@ export class PermissionBridge {
     requestId: string,
     tracked: Tracked,
     decision: "allow" | "deny" | undefined,
+    occurredAt?: string,
   ): void {
     // A request the projection merged into another ("one prompt, one red state") has no record of
     // its own; resolving its ID would close the record it was merged into, which may be a
     // different request whose hook is still held.
     const projection = this.#options.storage.projection<ProjectState>(tracked.projectId);
     if (projection === undefined || !Object.hasOwn(projection.state.requests, requestId)) return;
-    this.#commit({
-      projectId: tracked.projectId,
-      sourceId: BRIDGE_SOURCE_ID,
-      sourceEventId: `request.resolved:${requestId}`,
-      agentId: tracked.agentId,
-      sessionId: tracked.sessionId,
-      type: "request.resolved",
-      payload: {
-        requestId,
-        resolution: "answered_elsewhere",
-        ...(decision === undefined ? {} : { decision }),
+    this.#commitTerminal(requestId, tracked, decision, occurredAt);
+  }
+
+  #hasOpenAlias(requestId: string, tracked: Tracked): boolean {
+    const aliases = this.#options.storage.projection<ProjectState>(tracked.projectId)?.state
+      .bridgeAliases;
+    const alias =
+      aliases !== undefined && Object.hasOwn(aliases, requestId) ? aliases[requestId] : undefined;
+    return (
+      alias !== undefined &&
+      alias.closedAt === undefined &&
+      alias.projectId === tracked.projectId &&
+      alias.sessionId === tracked.sessionId &&
+      alias.agentId === tracked.agentId
+    );
+  }
+
+  #commitTerminal(
+    requestId: string,
+    tracked: Tracked,
+    decision: "allow" | "deny" | undefined,
+    occurredAt?: string,
+  ) {
+    return this.#commit(
+      {
+        projectId: tracked.projectId,
+        sourceId: BRIDGE_SOURCE_ID,
+        sourceEventId: `request.resolved:${requestId}`,
+        agentId: tracked.agentId,
+        sessionId: tracked.sessionId,
+        type: "request.resolved",
+        ...(occurredAt === undefined ? {} : { occurredAt }),
+        payload: {
+          requestId,
+          resolution: "answered_elsewhere",
+          ...(decision === undefined ? {} : { decision }),
+        },
       },
-    });
+      occurredAt !== undefined, // Only a freshly accepted Claude observation can retry.
+    );
   }
 
   /** Removes a held request, stops its timer and listener, and drops its exact input. */
@@ -724,25 +815,33 @@ export class PermissionBridge {
     this.#options.logger?.error({ errName: (error as Error).name }, message);
   }
 
-  #commit(event: Record<string, unknown>) {
-    return commitEngineEvent(
-      {
-        storage: this.#options.storage,
-        hub: this.#options.hub,
-        ...(this.#options.onCommit ? { onCommit: this.#options.onCommit } : {}),
-        ...(this.#options.now ? { now: this.#options.now } : {}),
-        ...(this.#options.newEventId ? { newEventId: this.#options.newEventId } : {}),
-        ...(this.#options.logger ? { logger: this.#options.logger } : {}),
-      },
-      {
-        schemaVersion: 1,
-        occurredAt: (this.#options.now ?? (() => new Date()))().toISOString(),
-        evidenceIds: [],
-        provenance: "live",
-        late: false,
-        ...event,
-      },
-    );
+  #commit(event: Record<string, unknown>, retryOnFailure = false) {
+    const now = this.#options.now ?? (() => new Date());
+    const input = {
+      schemaVersion: 1,
+      occurredAt: now().toISOString(),
+      evidenceIds: [],
+      provenance: "live",
+      late: false,
+      ...event,
+    };
+    let receivedAt: Date | undefined;
+    let eventId: string | undefined;
+    const options: EngineCommitOptions = {
+      storage: this.#options.storage,
+      hub: this.#options.hub,
+      ...(this.#options.onCommit ? { onCommit: this.#options.onCommit } : {}),
+      ...(this.#options.logger ? { logger: this.#options.logger } : {}),
+      now: () => (receivedAt ??= now()),
+      newEventId: () => (eventId ??= (this.#options.newEventId ?? randomUUID)()),
+    };
+    try {
+      return commitEngineEvent(options, input);
+    } catch (error) {
+      if (!retryOnFailure || this.#closed) throw error;
+      // Retry the same outcome immediately after rollback, within this observation.
+      return commitEngineEvent(options, input);
+    }
   }
 }
 

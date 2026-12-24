@@ -1,8 +1,14 @@
+import { mapClaudeCodeHook } from "@taskville/adapters/claude-code";
+import { type ProjectState, projectStateHash, replay } from "@taskville/domain/reducer";
 import { describe, expect, it } from "vitest";
+import { commitEngineEvent } from "../../../src/bridge/commit.ts";
+import { IngestPipeline } from "../../../src/ingest/index.ts";
 import {
   CLAUDE_CODE_HOOKS_PATH,
+  ClaudeCodeSource,
   registerClaudeCodeRoutes,
 } from "../../../src/sources/claude-code/index.ts";
+import { StreamHub } from "../../../src/stream/index.ts";
 import {
   BRIDGE_TOKEN,
   bearer,
@@ -11,7 +17,7 @@ import {
   postJson,
   sessionHeaders,
 } from "../../http/helpers.ts";
-import { hookId, makeSource, useProjects } from "./helpers.ts";
+import { hookId, makeSource, T0, useProjects } from "./helpers.ts";
 
 // M4.04 (#61): the telemetry route passes every accepted hook to the permission bridge.
 //
@@ -140,5 +146,148 @@ describe("telemetry route -> bridge.observeHook", () => {
       postJson({ sourceEventId: hookId("o-5"), payload: postToolUse() }, bearer(CLI_TOKEN)),
     );
     expect(res.status).toBe(200);
+  });
+});
+
+describe("Claude permission notice receipt during project lookup", () => {
+  it.each([
+    {
+      scenario: "folds a same-prompt live notice received before Allow",
+      arrivalMs: 6100,
+      routedMs: 6700,
+      spooledAtMs: undefined,
+      noticeState: undefined,
+    },
+    {
+      scenario: "keeps a same-prompt live notice first received after Allow separate",
+      arrivalMs: 6500,
+      routedMs: 6500,
+      spooledAtMs: undefined,
+      noticeState: "open",
+    },
+    {
+      scenario: "retains the supplied spool receipt and late status after Allow",
+      arrivalMs: 6500,
+      routedMs: 6700,
+      spooledAtMs: 6100,
+      noticeState: "expired",
+    },
+  ])("$scenario", async ({ arrivalMs, routedMs, spooledAtMs, noticeState }) => {
+    const projectId = "repo";
+    const sessionId = "sess-1";
+    const promptId = "03dc4896-8835-47f5-a515-94a1ad4c675c";
+    const requestId = "bridge:request:original";
+    const allowMs = 6400;
+    const storage = db();
+    const at = (ms: number) => new Date(Date.parse(T0) + ms).toISOString();
+    let clockMs = 0;
+    const now = () => new Date(at(clockMs));
+    const hub = new StreamHub();
+    const commit = (fields: Record<string, unknown>) =>
+      commitEngineEvent(
+        { storage, hub, now },
+        {
+          schemaVersion: 1,
+          projectId,
+          sessionId,
+          agentId: `claude-code:${sessionId}`,
+          occurredAt: now().toISOString(),
+          provenance: "live",
+          ...fields,
+        },
+      );
+    const opened = commit({
+      type: "request.opened",
+      sourceId: "taskville:bridge",
+      sourceEventId: `request.opened:${requestId}`,
+      correlationId: promptId,
+      payload: { requestId, kind: "permission", toolName: "Bash" },
+    });
+    expect(opened).toBeDefined();
+    const recordAllow = () => {
+      clockMs = allowMs;
+      const allowed = commit({
+        type: "request.resolved",
+        sourceId: "taskville:engine",
+        sourceEventId: `request.resolved:${requestId}`,
+        payload: { requestId, resolution: "answered_here", decision: "allow" },
+      });
+      expect(allowed).toBeDefined();
+    };
+
+    const cwd = "/work/repo-link/src";
+    const lookupStarted = Promise.withResolvers<void>();
+    const resolvedCwd = Promise.withResolvers<string>();
+    const source = new ClaudeCodeSource({
+      storage,
+      pipeline: new IngestPipeline({ storage, now }),
+      mapper: mapClaudeCodeHook,
+      now,
+      realpath: async (path) => {
+        if (path === "/work/repo") return path;
+        if (path !== cwd) throw new Error(`Unexpected realpath: ${path}`);
+        lookupStarted.resolve();
+        return resolvedCwd.promise;
+      },
+    });
+
+    if (arrivalMs > allowMs) recordAllow();
+    clockMs = arrivalMs;
+    const late = spooledAtMs !== undefined;
+    const pending = source.ingestHook({
+      sourceEventId: hookId("permission-notice-routed-after-allow"),
+      payload: {
+        session_id: sessionId,
+        cwd,
+        prompt_id: promptId,
+        hook_event_name: "Notification",
+        notification_type: "permission_prompt",
+        message: "Claude Code needs your permission",
+      },
+      ...(late ? { late, receivedAt: at(spooledAtMs) } : {}),
+    });
+    try {
+      const first = await Promise.race([
+        lookupStarted.promise.then(() => "lookup started"),
+        pending.then(() => "hook ingested"),
+      ]);
+      expect(first).toBe("lookup started");
+      if (arrivalMs < allowMs) recordAllow();
+      clockMs = routedMs;
+    } finally {
+      resolvedCwd.resolve("/work/repo/src");
+    }
+    expect(await pending).toMatchObject({ projectId, results: [{ status: "accepted" }] });
+
+    const events = [...storage.events(projectId)];
+    const notice = events.at(-1);
+    if (notice?.type !== "request.opened") throw new Error("Expected a stored permission notice");
+    const noticeId = notice.payload.requestId;
+    expect(events.slice(-3).map(({ type }) => type)).toEqual([
+      "request.opened",
+      "request.resolved",
+      "request.opened",
+    ]);
+    expect(notice).toMatchObject({ late, correlationId: promptId, receivedAt: at(routedMs) });
+    expect.soft(notice.occurredAt).toBe(at(spooledAtMs ?? arrivalMs));
+
+    const state = replay(projectId, events);
+    expect(storage.projection<ProjectState>(projectId)?.stateHash).toBe(projectStateHash(state));
+    const openIds = Object.values(state.requests)
+      .filter((request) => request.state === "open")
+      .map((request) => request.id);
+    expect.soft(openIds).toEqual(noticeState === "open" ? [noticeId] : []);
+    expect.soft(state.requests[requestId]).toMatchObject({
+      state: "answered_here",
+      resolvedAt: at(allowMs),
+      mergedRequestIds: noticeState === undefined ? [noticeId] : [],
+    });
+    if (noticeState !== undefined) {
+      expect(state.requests[noticeId]).toMatchObject({
+        state: noticeState,
+        answerable: false,
+        late,
+      });
+    }
   });
 });

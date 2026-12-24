@@ -1,12 +1,15 @@
 import { DatabaseSync } from "node:sqlite";
+import { mapClaudeCodeHook } from "@taskville/adapters/claude-code";
 import {
   type ProjectState,
   projectStateHash,
   REDUCER_VERSION,
+  RETAIN_CLOSED_REQUESTS,
   replay,
 } from "@taskville/domain/reducer";
-import { storedEnvelopeSchema } from "@taskville/protocol";
+import { ID_MAX_LENGTH, storedEnvelopeSchema } from "@taskville/protocol";
 import { afterEach, describe, expect, it } from "vitest";
+import { commitEngineEvent } from "../../src/bridge/commit.ts";
 import { openStorage } from "../../src/storage/index.ts";
 import { addProject, bootInProcess, type Engine, ingest, input, useDbPath } from "./helpers.ts";
 
@@ -89,6 +92,200 @@ describe("bootEngine", () => {
     engine = bootInProcess(dbPath()).engine;
     expect(engine.expired).toEqual([]);
     expect(engine.storage.head("demo")).toBe(3);
+  });
+
+  it("expires a folded unheld wait once on restart after its displayed hold was answered", async () => {
+    const projectId = "demo";
+    const sessionId = "sess-1";
+    const subject = { sessionId, agentId: `claude-code:${sessionId}` };
+    const prompt = "prompt-one";
+    const aliasId = "bridge:request:unheld-edit";
+    const editId = "bridge:request:held-edit";
+    const bashId = "bridge:request:held-bash";
+    const at = (ms: number) => new Date(Date.UTC(2026, 9, 30, 12) + ms);
+    const bootAt = (ms: number) => bootInProcess(dbPath(), { now: () => at(ms) });
+    const commitAt = (
+      target: Engine,
+      ms: number,
+      sourceEventId: string,
+      fields: Record<string, unknown>,
+    ) => {
+      const committed = commitEngineEvent(
+        { storage: target.storage, hub: target.hub, onCommit: target.onCommit, now: () => at(ms) },
+        input(sourceEventId, { ...subject, occurredAt: at(ms).toISOString(), ...fields }),
+      );
+      expect(committed).toBeDefined();
+    };
+    const open = (target: Engine, ms: number, requestId: string, toolName: string, held: boolean) =>
+      commitAt(target, ms, `request.opened:${requestId}`, {
+        type: "request.opened",
+        sourceId: held ? "taskville:bridge" : "taskville:bridge-unheld",
+        correlationId: prompt,
+        payload: { requestId, kind: "permission", toolName },
+      });
+    const allow = (target: Engine, ms: number, requestId: string) =>
+      commitAt(target, ms, `request.resolved:${requestId}`, {
+        type: "request.resolved",
+        sourceId: "taskville:engine",
+        payload: { requestId, resolution: "answered_here", decision: "allow" },
+      });
+    const projection = (target: Engine) => {
+      const projected = target.storage.projection<ProjectState>(projectId);
+      if (projected === undefined) throw new Error("Expected a demo projection");
+      return projected;
+    };
+    const expectReplay = (target: Engine) =>
+      expect(projection(target).stateHash).toBe(
+        projectStateHash(replay(projectId, target.storage.events(projectId))),
+      );
+
+    engine = bootAt(0).engine;
+    addProject(engine.storage, projectId);
+    open(engine, 100, aliasId, "Edit", false);
+    open(engine, 300, editId, "Edit", true);
+    const folded = projection(engine).state.requests;
+    expect(Object.keys(folded)).toEqual([editId]);
+    expect(folded[editId]).toMatchObject({
+      state: "open",
+      answerable: true,
+      mergedRequestIds: [aliasId],
+    });
+    allow(engine, 500, editId);
+    const prior = projection(engine);
+    const answeredEdit = prior.state.requests[editId];
+    expect(answeredEdit).toMatchObject({
+      state: "answered_here",
+      resolvedAt: at(500).toISOString(),
+    });
+    engine.close();
+
+    engine = bootAt(1000).engine;
+    expect.soft(engine.expired).toEqual([{ projectId, requestId: aliasId }]);
+    const appended = [...engine.storage.events(projectId, prior.head)];
+    expect.soft(appended).toMatchObject([
+      {
+        type: "request.expired",
+        sourceId: "taskville:engine",
+        payload: { requestId: aliasId },
+      },
+    ]);
+    for (const event of appended) expect(storedEnvelopeSchema.parse(event)).toEqual(event);
+    expect(projection(engine).state.requests[editId]).toEqual(answeredEdit);
+    expectReplay(engine);
+    const headAfterExpiry = projection(engine).head;
+    engine.close();
+
+    const restarted = bootAt(1100);
+    engine = restarted.engine;
+    expect(engine.expired).toEqual([]);
+    expect(engine.storage.head(projectId)).toBe(headAfterExpiry);
+
+    open(engine, 1200, bashId, "Bash", true);
+    const { events } = mapClaudeCodeHook(
+      {
+        session_id: sessionId,
+        hook_event_name: "Notification",
+        notification_type: "permission_prompt",
+        message: "Claude Code needs your permission",
+        prompt_id: prompt,
+      },
+      { projectId, sourceEventId: "notice-bash", receivedAt: at(1300).toISOString(), late: false },
+    );
+    const [notice] = events;
+    if (events.length !== 1 || notice?.type !== "request.opened") {
+      throw new Error("Expected one mapped Claude permission notice");
+    }
+    await ingest(restarted.app, [notice]);
+    allow(engine, 1400, bashId);
+    const afterAllow = projection(engine).state.requests;
+    expect(afterAllow[editId]).toEqual(answeredEdit);
+    expectReplay(engine);
+    expect({
+      bash: afterAllow[bashId],
+      notice: afterAllow[notice.payload.requestId],
+    }).toMatchObject({
+      bash: { state: "answered_here", mergedRequestIds: [notice.payload.requestId] },
+      notice: undefined,
+    });
+  });
+
+  it("uses valid distinct startup expiry keys for a maximum-length ID and a retired reused ID", async () => {
+    const projectId = "demo";
+    const reusedId = "reused";
+    const longId = "x".repeat(ID_MAX_LENGTH);
+    const originalKey = `request.expired:${reusedId}`;
+    const at = (ms: number) => new Date(Date.UTC(2026, 9, 30, 12) + ms);
+    const bootAt = (ms: number) => {
+      const booted = bootInProcess(dbPath(), { now: () => at(ms) });
+      engine = booted.engine;
+      return booted;
+    };
+    const open = (sourceEventId: string, requestId: string, ms: number) =>
+      input(sourceEventId, {
+        type: "request.opened",
+        occurredAt: at(ms).toISOString(),
+        payload: { requestId, kind: "permission", toolName: "Bash" },
+      });
+
+    const first = bootAt(0);
+    addProject(first.engine.storage, projectId);
+    await ingest(first.app, [open("first-open", reusedId, 100)]);
+    first.engine.close();
+
+    const fill = bootAt(1000);
+    const [firstExpiry] = [...fill.engine.storage.events(projectId, 2)];
+    expect(firstExpiry).toMatchObject({
+      type: "request.expired",
+      sourceEventId: originalKey,
+      payload: { requestId: reusedId },
+    });
+    await ingest(
+      fill.app,
+      Array.from({ length: RETAIN_CLOSED_REQUESTS }, (_, index) =>
+        open(`filler-open-${index}`, `filler-${index}`, 1100 + index),
+      ),
+    );
+    fill.engine.close();
+
+    const reopen = bootAt(2000);
+    const retired = reopen.engine.storage.projection<ProjectState>(projectId)?.state;
+    expect(retired?.requests[reusedId]).toBeUndefined();
+    expect(retired?.retired.requests).toBe(1);
+    await ingest(reopen.app, [
+      open("reused-open", reusedId, 2100),
+      open("long-open", longId, 2200),
+    ]);
+    const before = reopen.engine.storage.projection<ProjectState>(projectId);
+    expect(before?.state.requests[reusedId]?.state).toBe("open");
+    expect(before?.state.requests[longId]?.state).toBe("open");
+    reopen.engine.close();
+
+    const restarted = bootAt(3000).engine;
+    expect(restarted.expired).toEqual([
+      { projectId, requestId: reusedId },
+      { projectId, requestId: longId },
+    ]);
+    const expiries = [...restarted.storage.events(projectId, before?.head)];
+    expect(expiries).toMatchObject(
+      [reusedId, longId].map((requestId) => ({
+        type: "request.expired",
+        sourceId: "taskville:engine",
+        payload: { requestId },
+      })),
+    );
+    for (const expiry of expiries) expect(storedEnvelopeSchema.parse(expiry)).toEqual(expiry);
+    expect(new Set([originalKey, ...expiries.map((expiry) => expiry.sourceEventId)]).size).toBe(3);
+    const projection = restarted.storage.projection<ProjectState>(projectId);
+    expect(projection?.state.requests[reusedId]?.state).toBe("expired");
+    expect(projection?.state.requests[longId]?.state).toBe("expired");
+    expect(projection?.stateHash).toBe(
+      projectStateHash(replay(projectId, restarted.storage.events(projectId))),
+    );
+    restarted.close();
+
+    const again = bootAt(4000).engine;
+    expect(again.expired).toEqual([]);
+    expect(again.storage.projection(projectId)).toEqual(projection);
   });
 
   it("reports storage health for /health", () => {

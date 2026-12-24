@@ -374,12 +374,18 @@ describe("the subset holds every event type the full-fold fallback rule reads", 
   //   registered subagents (never own a session): agent.finished, agent.registered.
   // teams, requests, toolCalls: only decide which finished agents are KEPT. The rule assumes any
   //   finished agent may be dropped, so it needs none of them.
+  // bridgeAliases: tracks request correlation during request retirement. The fallback uses
+  //   finished agents and session owners, so it needs no project-wide events for aliases.
+  // closedBridgeAliases: bounded wait history for matching delayed notices. The fallback already
+  //   accounts for differences in open requests that can keep a finished agent.
   // activity, sessions, retired: only OUTPUT of a drop; sessions is what the rule watches (an
   //   in-scope session whose owner is finished). tasks: only terminal tasks are dropped.
   const KEY_TYPES: Record<string, readonly string[]> = {
     agents: ["agent.registered", "agent.finished"],
     teams: [],
     requests: [],
+    bridgeAliases: [],
+    closedBridgeAliases: [],
     toolCalls: [],
     activity: [],
     sessions: [],
