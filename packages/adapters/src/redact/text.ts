@@ -356,8 +356,8 @@ function findFlags(input: string, ends: Ends, out: Candidate[]): void {
  * reference (`-p"$DB_PASS"`, `-p $TOKEN`).
  */
 function findPasswordFlags(input: string, out: Candidate[]): void {
-  let scannedUntil = 0;
-  let quotedUntil = 0;
+  const mysqlUntil = { plain: 0, quoted: 0 };
+  const sshpassUntil = { plain: 0, quoted: 0 };
   let dockerUntil = 0;
   let flatUntil = 0;
   for (const match of input.matchAll(PASSWORD_COMMAND)) {
@@ -376,18 +376,25 @@ function findPasswordFlags(input: string, out: Candidate[]): void {
     const basenameEnd = match.index + match[0].length;
     if (input.charAt(basenameEnd) === "/") continue; // a directory component
     const end = quotedExecutableEnd(input, match.index, basenameEnd);
-    if (end !== basenameEnd) {
-      // A loose match inside the quoted path may have already scanned past the executable.
-      if (match.index >= quotedUntil) {
-        quotedUntil = scanShortPasswordOptions(input, end, match[2] !== undefined, out);
-      }
-    } else if (match.index >= scannedUntil) {
-      scannedUntil = scanShortPasswordOptions(input, end, match[2] !== undefined, out);
+    if (end < 0) continue; // an assignment value
+    if (
+      end === basenameEnd &&
+      /[=/]/.test(input.charAt(match.index - 1)) &&
+      isCommandAssignment(input, match.index, end)
+    ) {
+      continue;
+    }
+    const sshpass = match[2] !== undefined;
+    const until = sshpass ? sshpassUntil : mysqlUntil;
+    // Loose matches may scan past a quoted executable or a command of the other kind.
+    const mode = end === basenameEnd ? "plain" : "quoted";
+    if (match.index >= until[mode]) {
+      until[mode] = scanShortPasswordOptions(input, end, sshpass, out);
     }
   }
 }
 
-/** Returns the end of a quoted executable word, or the original basename end. */
+/** Returns the quoted word end, the original basename end, or -1 for an assignment value. */
 function quotedExecutableEnd(input: string, basename: number, end: number): number {
   const quoteAt = input.charAt(end) === "\\" ? end + 1 : end;
   const quote = input.charAt(quoteAt);
@@ -395,13 +402,39 @@ function quotedExecutableEnd(input: string, basename: number, end: number): numb
   // Only visit the span since the preceding quote. Closing quotes are checked in order.
   const delimiter = input.slice(end, quoteAt + 1);
   const open = input.lastIndexOf(delimiter, basename - delimiter.length);
-  if (open >= 0 && open + delimiter.length === basename) return quoteAt + 1;
-  if (open < 0 || input.charAt(basename - 1) !== "/") return end;
+  if (open < 0) return end;
   const path = input.slice(open + delimiter.length, basename);
-  const firstSlash = path.indexOf("/");
-  // Relative directories can contain spaces. A slash after a blank or ` ./` can start
-  // a separate path argument in a quoted script, as in `sh -c 'echo /bin/mysql'`.
-  return /[\r\n]/.test(path) || /\s\.{0,2}$/.test(path.slice(0, firstSlash)) ? end : quoteAt + 1;
+  if (path !== "") {
+    if (!path.endsWith("/") || /[\r\n]/.test(path)) return end;
+    if (/\s\.{0,2}$/.test(path.slice(0, path.indexOf("/")))) {
+      // In `sh -c 'echo /bin/mysql'` the quoted word is a script with a path argument.
+      let optionEnd = open;
+      while (optionEnd > 0 && /[ \t]/.test(input.charAt(optionEnd - 1))) optionEnd--;
+      if (/^-[A-Za-z]*c$/.test(input.slice(plainWordStart(input, optionEnd), optionEnd)))
+        return end;
+    }
+  }
+  return isCommandAssignment(input, open, quoteAt + 1) ? -1 : quoteAt + 1;
+}
+
+function isCommandAssignment(input: string, from: number, end: number): boolean {
+  // Only look behind complete words, so directory-like matches cannot rescan one word.
+  const next = skipBlanks(input, end);
+  if (next === end || input.charAt(next) === "-") return false;
+  const quoteAt = input.charAt(next) === "\\" ? next + 1 : next;
+  const quote = input.charAt(quoteAt);
+  if ((quote === '"' || quote === "'") && input.charAt(quoteAt + 1) === "-") return false;
+  return /^[A-Za-z_]\w*=/.test(input.slice(plainWordStart(input, from), from));
+}
+
+function plainWordStart(input: string, end: number): number {
+  let start = end;
+  while (start > 0) {
+    const ch = input.charAt(start - 1);
+    if (UNQUOTED_STOP.has(ch) || /\s/.test(ch)) break;
+    start--;
+  }
+  return start;
 }
 
 function scanShortPasswordOptions(
@@ -420,14 +453,28 @@ function scanShortPasswordOptions(
     const optionStart = escaped ? at + 2 : quoted ? at + 1 : at;
     const option = input.charAt(optionStart) === "-";
     if (sshpass && !option) return at; // leave the nested command for the outer scan
-    const end = shellWordEnd(input, escapedEnd);
+    const flag = input.charAt(optionStart + 1);
+    const value = optionStart + 2;
+    const quoteEnd = escaped ? escapedEnd - 2 : quoted ? quotedEnd(input, optionStart, quote) : -1;
+    const attached = quoteEnd === value ? value + (escaped ? 2 : 1) : value;
+    // A leading escaped quote in the attached value may enclose spaces.
+    const attachedEnd =
+      option && flag === "p" && (quoteEnd < 0 || quoteEnd === value)
+        ? escapedQuoteEnd(input, attached, input.length)
+        : attached;
+    const escapedWord = attachedEnd > attached || escaped;
+    const end = shellWordEnd(
+      input,
+      attachedEnd > attached ? attachedEnd : escapedEnd,
+      false,
+      escapedWord,
+    );
     if (end === at) return at;
     at = end;
     if (!option) continue;
 
-    const flag = input.charAt(optionStart + 1);
-    const value = optionStart + 2;
-    const close = escaped ? escapedEnd - 2 : quoted ? quotedEnd(input, optionStart, quote) : end;
+    const closesWrapper = escapedWord && input.charAt(end) === '"';
+    const close = quoteEnd < 0 ? end : quoteEnd;
     const afterClose = escaped ? escapedEnd : Math.min(close + 1, end);
     const suffix = input.charAt(afterClose);
     const wrapperClose =
@@ -437,21 +484,25 @@ function scanShortPasswordOptions(
     if (flag === "p" && valueStart < valueEnd) {
       if (valueStart < close && close < valueEnd) {
         // Preserve the quote in `"-pSECRET"` and in words with an unquoted suffix.
-        pushPassword(input, valueStart, close, out);
-        pushPassword(input, afterClose, valueEnd, out);
+        pushPassword(input, valueStart, close, out, true);
+        pushPassword(input, afterClose, valueEnd, out, true);
       } else {
-        pushPassword(input, valueStart, valueEnd, out);
+        pushPassword(input, valueStart, valueEnd, out, true);
       }
     } else if (
       sshpass &&
+      !closesWrapper &&
       valueStart === valueEnd &&
       (flag === "p" || flag === "f" || flag === "d" || flag === "P")
     ) {
       // sshpass -p VALUE, -f FILE, -d FD and -P PROMPT take a separate argument.
       const start = skipBlanks(input, end);
-      at = shellWordEnd(input, start);
-      if (flag === "p") pushPassword(input, start, at, out);
+      const escapedArgument = input.charAt(start) === "\\" && /['"]/.test(input.charAt(start + 1));
+      at = shellWordEnd(input, escapedQuoteEnd(input, start, input.length), false, escapedArgument);
+      if (flag === "p") pushPassword(input, start, at, out, true);
+      if (escapedArgument && input.charAt(at) === '"') return at;
     }
+    if (closesWrapper) return at;
   }
 }
 
@@ -520,9 +571,9 @@ function skipBlanks(input: string, at: number): number {
  * If the value at `from` opens with an escaped quote (`\"` or `\'`, a quoted word one level
  * down inside a double-quoted `sh -c` word), the index just after the matching escaped quote;
  * otherwise `from`. The search stops at the outer double quote, a line break, or `limit`.
- * Callers without a scan cursor use the short default limit to bound repeated searches.
+ * Callers without a scan cursor include at most MAX_USER characters beyond their word.
  */
-function escapedQuoteEnd(input: string, from: number, limit = from + MAX_USER): number {
+function escapedQuoteEnd(input: string, from: number, limit: number): number {
   if (input.charAt(from) !== "\\") return from;
   const quote = input.charAt(from + 1);
   if (quote !== '"' && quote !== "'") return from;
@@ -539,16 +590,26 @@ function escapedQuoteEnd(input: string, from: number, limit = from + MAX_USER): 
 }
 
 /** Marks a shell word as a password, dropping quotes that wrap all of it. */
-function pushPassword(input: string, from: number, to: number, out: Candidate[]): void {
+function pushPassword(
+  input: string,
+  from: number,
+  to: number,
+  out: Candidate[],
+  wholeWord = false,
+): void {
   let start = from;
   let end = to;
-  const closeEnd = escapedQuoteEnd(input, start);
+  const closeEnd = escapedQuoteEnd(input, start, wholeWord ? to : from + MAX_USER);
   if (closeEnd > start) {
     // `\"hunter 2\"` inside a double-quoted `sh -c` word: mask what is between the escaped quotes.
+    if (!isPlaceholder(input, start + 2, closeEnd - 2)) {
+      out.push({ start: start + 2, end: closeEnd - 2, kind: "sensitive-value" });
+    }
+    if (!wholeWord) return;
+    start = closeEnd;
+  } else if (wholeWord && input.charAt(start) === "\\" && /['"]/.test(input.charAt(start + 1))) {
+    // Preserve an unmatched opener so the same word boundary is found on a second pass.
     start += 2;
-    end = closeEnd - 2;
-    if (!isPlaceholder(input, start, end)) out.push({ start, end, kind: "sensitive-value" });
-    return;
   }
   const first = input.charAt(start);
   if (
@@ -857,12 +918,14 @@ function userSeparator(input: string, at: number): { colon: number; quote: strin
  * End of the shell word at `at`: quoted and unquoted segments joined, complete
  * references (`$(id -u)`) taken whole, backslash escapes honored. Ends at whitespace or a
  * command separator outside quotes; an unterminated quote ends it at the line end. With `flat`
- * set, quote characters are ordinary characters and do not group words.
+ * set, quote characters are ordinary characters and do not group words. A double quote
+ * closes the surrounding shell word when scanning the argument of a nested command.
  */
-function shellWordEnd(input: string, at: number, flat = false): number {
+function shellWordEnd(input: string, at: number, flat = false, inDoubleQuotes = false): number {
   let i = at;
   while (i < input.length) {
     const ch = input.charAt(i);
+    if (inDoubleQuotes && ch === '"') return i;
     if (!flat && (ch === '"' || ch === "'")) {
       const close = quotedEnd(input, i + 1, ch);
       if (input.charAt(close) !== ch) return close;
