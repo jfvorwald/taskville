@@ -4,9 +4,10 @@ import {
   type ProjectState,
   projectStateHash,
   REDUCER_VERSION,
+  RETAIN_CLOSED_REQUESTS,
   replay,
 } from "@taskville/domain/reducer";
-import { storedEnvelopeSchema } from "@taskville/protocol";
+import { ID_MAX_LENGTH, storedEnvelopeSchema } from "@taskville/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { commitEngineEvent } from "../../src/bridge/commit.ts";
 import { openStorage } from "../../src/storage/index.ts";
@@ -206,6 +207,85 @@ describe("bootEngine", () => {
       bash: { state: "answered_here", mergedRequestIds: [notice.payload.requestId] },
       notice: undefined,
     });
+  });
+
+  it("uses valid distinct startup expiry keys for a maximum-length ID and a retired reused ID", async () => {
+    const projectId = "demo";
+    const reusedId = "reused";
+    const longId = "x".repeat(ID_MAX_LENGTH);
+    const originalKey = `request.expired:${reusedId}`;
+    const at = (ms: number) => new Date(Date.UTC(2026, 9, 30, 12) + ms);
+    const bootAt = (ms: number) => {
+      const booted = bootInProcess(dbPath(), { now: () => at(ms) });
+      engine = booted.engine;
+      return booted;
+    };
+    const open = (sourceEventId: string, requestId: string, ms: number) =>
+      input(sourceEventId, {
+        type: "request.opened",
+        occurredAt: at(ms).toISOString(),
+        payload: { requestId, kind: "permission", toolName: "Bash" },
+      });
+
+    const first = bootAt(0);
+    addProject(first.engine.storage, projectId);
+    await ingest(first.app, [open("first-open", reusedId, 100)]);
+    first.engine.close();
+
+    const fill = bootAt(1000);
+    const [firstExpiry] = [...fill.engine.storage.events(projectId, 2)];
+    expect(firstExpiry).toMatchObject({
+      type: "request.expired",
+      sourceEventId: originalKey,
+      payload: { requestId: reusedId },
+    });
+    await ingest(
+      fill.app,
+      Array.from({ length: RETAIN_CLOSED_REQUESTS }, (_, index) =>
+        open(`filler-open-${index}`, `filler-${index}`, 1100 + index),
+      ),
+    );
+    fill.engine.close();
+
+    const reopen = bootAt(2000);
+    const retired = reopen.engine.storage.projection<ProjectState>(projectId)?.state;
+    expect(retired?.requests[reusedId]).toBeUndefined();
+    expect(retired?.retired.requests).toBe(1);
+    await ingest(reopen.app, [
+      open("reused-open", reusedId, 2100),
+      open("long-open", longId, 2200),
+    ]);
+    const before = reopen.engine.storage.projection<ProjectState>(projectId);
+    expect(before?.state.requests[reusedId]?.state).toBe("open");
+    expect(before?.state.requests[longId]?.state).toBe("open");
+    reopen.engine.close();
+
+    const restarted = bootAt(3000).engine;
+    expect(restarted.expired).toEqual([
+      { projectId, requestId: reusedId },
+      { projectId, requestId: longId },
+    ]);
+    const expiries = [...restarted.storage.events(projectId, before?.head)];
+    expect(expiries).toMatchObject(
+      [reusedId, longId].map((requestId) => ({
+        type: "request.expired",
+        sourceId: "taskville:engine",
+        payload: { requestId },
+      })),
+    );
+    for (const expiry of expiries) expect(storedEnvelopeSchema.parse(expiry)).toEqual(expiry);
+    expect(new Set([originalKey, ...expiries.map((expiry) => expiry.sourceEventId)]).size).toBe(3);
+    const projection = restarted.storage.projection<ProjectState>(projectId);
+    expect(projection?.state.requests[reusedId]?.state).toBe("expired");
+    expect(projection?.state.requests[longId]?.state).toBe("expired");
+    expect(projection?.stateHash).toBe(
+      projectStateHash(replay(projectId, restarted.storage.events(projectId))),
+    );
+    restarted.close();
+
+    const again = bootAt(4000).engine;
+    expect(again.expired).toEqual([]);
+    expect(again.storage.projection(projectId)).toEqual(projection);
   });
 
   it("reports storage health for /health", () => {

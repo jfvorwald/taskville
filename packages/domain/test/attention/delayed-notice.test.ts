@@ -1694,6 +1694,84 @@ describe("a delayed Claude permission notice", () => {
       },
     );
 
+    it.each([
+      { ending: "completion", noticeTiming: "during wait", duringWait: true },
+      { ending: "terminal answer", noticeTiming: "during wait", duringWait: true },
+      { ending: "expiry", noticeTiming: "during wait", duringWait: true },
+      { ending: "completion", noticeTiming: "after wait", duringWait: false },
+      { ending: "terminal answer", noticeTiming: "after wait", duringWait: false },
+      { ending: "expiry", noticeTiming: "after wait", duringWait: false },
+      {
+        ending: "completion",
+        noticeTiming: "during wait with a conflicting prompt",
+        duringWait: true,
+        bashPrompt: OTHER_PROMPT,
+      },
+    ] as const)(
+      "checks an out-of-order notice delivered after a retired alias ends by $ending ($noticeTiming)",
+      ({ ending, duringWait, bashPrompt = PROMPT }) => {
+        const emit = eventStream();
+        const editId = "bridge:request:held-edit";
+        const aliasId = "bridge:request:unheld-edit";
+        const history = [
+          ...foldedEdit(emit, editId, aliasId, PROMPT, 0),
+          ...Array.from({ length: RETAIN_CLOSED_REQUESTS + 2 }, (_, index) => {
+            const id = `unrelated-${index}`;
+            const ms = 1000 + index * 100;
+            return [bridge(emit, { id, prompt: id, ms }), allow(emit, id, ENGINE, ms + 40)];
+          }).flat(),
+        ];
+        const retained = run(history);
+        expect(retained.requests[editId]).toBeUndefined();
+        expect(retained.retired.requests).toBe(3);
+        expect(closedIds(retained)).toHaveLength(RETAIN_CLOSED_REQUESTS);
+
+        const bashAt = 1000 + (RETAIN_CLOSED_REQUESTS + 2) * 100;
+        const endAt = bashAt + 200;
+        const bash = bridge(emit, { prompt: bashPrompt, ms: bashAt });
+        const endings = {
+          completion: () =>
+            emit(
+              "tool_call.finished",
+              { toolCallId: "edit-completion", phase: "succeeded" },
+              { ...LEAD, occurredAt: at(endAt) },
+            ),
+          "terminal answer": () => terminalAllow(emit, aliasId, endAt),
+          expiry: () =>
+            emit(
+              "request.expired",
+              { requestId: aliasId },
+              { sourceId: ENGINE, occurredAt: at(endAt) },
+            ),
+        };
+        const end = endings[ending]();
+        const beforeDelivery = reduce(reduce(retained, bash), end);
+        expect(openIds(beforeDelivery)).toEqual([HOLD]);
+
+        const observation = notice(emit, {
+          prompt: bashPrompt,
+          ms: duringWait ? bashAt + 100 : endAt + 100,
+        });
+        const noticeId = observation.payload.requestId;
+        const allowed = allow(emit, HOLD, ENGINE, endAt + 200);
+        const checkpoint = JSON.parse(canonicalJson(beforeDelivery)) as ProjectState;
+        const after = [observation, allowed].reduce(reduce, checkpoint);
+        expect(projectStateHash(after)).toBe(
+          projectStateHash(run([...history, bash, end, observation, allowed])),
+        );
+        const ambiguous = duringWait && bashPrompt === PROMPT;
+        expect({
+          open: openIds(after),
+          bash: after.requests[HOLD],
+          notice: after.requests[noticeId],
+        }).toMatchObject({
+          open: ambiguous ? [noticeId] : [],
+          bash: { state: "answered_here", mergedRequestIds: ambiguous ? [] : [noticeId] },
+          notice: ambiguous ? { state: "open", answerable: false } : undefined,
+        });
+      },
+    );
+
     it("keeps exactly the newest capped closed records when all have open aliases", () => {
       const emit = eventStream();
       const closed = Array.from(
