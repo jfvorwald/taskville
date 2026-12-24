@@ -8,6 +8,10 @@ import {
 import { CITY_LAYOUT, type Footprint } from "../../../src/city/layout/index.ts";
 
 const ordinaryAreas = CITY_LAYOUT.areas.filter(({ id }) => id !== "security");
+const cameraFacingSides = [
+  ["east", "x", "z"],
+  ["south", "z", "x"],
+] as const;
 
 function envelope({ position, size }: BuildingPart): Box3 {
   return new Box3().setFromCenterAndSize(
@@ -55,6 +59,60 @@ describe("procedural building parts", () => {
     expect(cap.max.y).toBeGreaterThan(area.height);
   });
 
+  it("raises a contrasting overhang above each Workshop sawtooth bay", () => {
+    const area = CITY_LAYOUT.areas.find(({ id }) => id === "workshop");
+    if (!area) throw new Error("Missing Workshop");
+    const parts = buildingParts(area);
+    const bays = parts.filter(({ shape }) => shape === "sawtooth");
+    expect(bays.length).toBeGreaterThan(0);
+    for (const [index, bay] of bays.entries()) {
+      const tooth = envelope(bay);
+      const hasOverhang = parts.some((part) => {
+        const cap = envelope(part);
+        return (
+          (part.tone !== bay.tone || part.glow > bay.glow) &&
+          part.size.y < Math.min(part.size.x, part.size.z) &&
+          part.position.x > tooth.min.x &&
+          part.position.x < tooth.max.x &&
+          cap.min.z < bay.position.z &&
+          cap.max.z > tooth.max.z + 1e-6 &&
+          cap.min.y <= tooth.max.y + 1e-6 &&
+          cap.max.y > tooth.max.y + 1e-6
+        );
+      });
+      expect.soft(hasOverhang, `Workshop bay ${index + 1}`).toBe(true);
+    }
+  });
+
+  it.each(["dispatch", "review"] as const)("layers contrasting bands at the %s roof rim", (id) => {
+    const area = CITY_LAYOUT.areas.find((area) => area.id === id);
+    if (!area) throw new Error(`Missing ${id}`);
+    const parts = buildingParts(area);
+    const roof = parts.find(({ role }) => role === "roof");
+    if (!roof) throw new Error(`Missing ${area.name} roof`);
+    const slab = envelope(roof);
+    for (const [face, outward, along] of cameraFacingSides) {
+      const hasBand = parts.some((part) => {
+        const band = envelope(part);
+        // An inset layer at the top or a strip along the vertical rim can show the contrast.
+        const raised =
+          band.max.y > slab.max.y + 1e-6 &&
+          band.max[outward] > roof.position[outward] + roof.size[outward] / 4;
+        const atEdge = band.max[outward] >= slab.max[outward] - 1e-6;
+        return (
+          (part.tone !== roof.tone || part.glow > roof.glow) &&
+          part.size.y < roof.size.y &&
+          band.min.y <= slab.max.y + 1e-6 &&
+          band.max.y >= slab.min.y - 1e-6 &&
+          band.min[along] < roof.position[along] &&
+          band.max[along] > roof.position[along] &&
+          (raised || atEdge)
+        );
+      });
+      expect.soft(hasBand, `${area.name} ${face} roof rim`).toBe(true);
+    }
+  });
+
   it("builds Security as two pillars and caps on a full base, with a roof spanning the gateway", () => {
     const area = CITY_LAYOUT.areas.find(({ id }) => id === "security");
     if (!area) throw new Error("Missing Security");
@@ -84,6 +142,7 @@ describe("procedural building parts", () => {
     expect(caps).toHaveLength(2);
     expect(pillars[0].max.x).toBeLessThan(passage.min.x);
     expect(pillars[1].min.x).toBeGreaterThan(passage.max.x);
+    const lights = parts.filter(({ glow }) => glow > 0).map(envelope);
     for (const [index, pillar] of pillars.entries()) {
       const cap = caps[index];
       expect(pillar.min.y).toBeCloseTo(0, 6);
@@ -94,6 +153,20 @@ describe("procedural building parts", () => {
       expect(cap.max.x).toBeGreaterThan(pillar.max.x);
       expect(cap.min.z).toBeLessThan(pillar.min.z);
       expect(cap.max.z).toBeGreaterThan(pillar.max.z);
+      for (const [face, outward, along] of cameraFacingSides) {
+        const middle = (pillar.min[along] + pillar.max[along]) / 2;
+        const hasBand = lights.some(
+          (band) =>
+            band.max.y > canopy.max.y &&
+            band.min.y <= cap.max.y &&
+            band.max[outward] > pillar.max[outward] &&
+            band.min[outward] <= cap.max[outward] &&
+            band.min[along] < middle &&
+            band.max[along] > middle &&
+            band.max[along] - band.min[along] > band.max.y - band.min.y,
+        );
+        expect.soft(hasBand, `Security cap ${index + 1} ${face} glow band`).toBe(true);
+      }
     }
   });
 
