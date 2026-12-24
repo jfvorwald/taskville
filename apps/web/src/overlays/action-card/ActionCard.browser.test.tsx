@@ -1,4 +1,5 @@
-import { act } from "react";
+import { act, type CSSProperties } from "react";
+import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -220,12 +221,19 @@ interface MountOptions {
   engine?: Engine;
   selectedId?: string | null;
   mode?: OverlayMode;
+  frameStyle?: CSSProperties;
 }
 
-function tree(store: DataStore, engine: Engine, selectedId: string | null, mode: OverlayMode) {
+function tree(
+  store: DataStore,
+  engine: Engine,
+  selectedId: string | null,
+  mode: OverlayMode,
+  frameStyle: CSSProperties = { position: "relative", width: 360, height: 640 },
+) {
   return (
     <SessionProvider value={SESSION_SECRET}>
-      <div style={{ position: "relative", width: 360, height: 640 }}>
+      <div style={frameStyle}>
         <ActionCard {...overlayProps(selectedId, mode)} store={store} fetch={engine.fetch} />
       </div>
     </SessionProvider>
@@ -237,12 +245,13 @@ async function mount(options: MountOptions = {}) {
   const engine = options.engine ?? createEngine();
   const selectedId = options.selectedId === undefined ? "a1" : options.selectedId;
   const mode = options.mode ?? "live";
-  const view = await render(tree(store, engine, selectedId, mode));
+  const view = await render(tree(store, engine, selectedId, mode, options.frameStyle));
   return {
     store,
     engine,
     view,
-    reselect: (id: string | null) => view.rerender(tree(store, engine, id, mode)),
+    reselect: (id: string | null) =>
+      view.rerender(tree(store, engine, id, mode, options.frameStyle)),
   };
 }
 
@@ -1132,6 +1141,130 @@ describe("M11.08 session-only recorded previews", () => {
     await expectOnlyOpenSession(engine);
     expect(cardText()).not.toContain(questionLine);
     expect(page.getByText(/\brecorded preview\b/i).elements()).toHaveLength(0);
+  });
+
+  describe("M11.08 preview review regressions", () => {
+    it.each(excerpts)(
+      "fits the $toolName preview and its action in a compact live card",
+      async ({ toolName, line }) => {
+        const viewport = { width: window.innerWidth, height: window.innerHeight };
+        await page.viewport(480, 360);
+        try {
+          const privateLine = "Private mock detail on the next line";
+          const excerptStart = line.replace(/ \[REDACTED:.*$/, "");
+          const text = `${line} ${"Compare its mock label with the sample set. ".repeat(8)}${"x".repeat(100)}\n${privateLine}`;
+          const preview = JSON.stringify(
+            toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
+          );
+          const { engine } = await mount({
+            store: sessionOnlyStore(toolName, preview),
+            frameStyle: { position: "absolute", top: 64, right: 16, width: 360, height: 280 },
+          });
+          await expectOnlyOpenSession(engine);
+          const excerpt = page.getByText(excerptStart, { exact: false });
+          await expect.element(excerpt).toBeVisible();
+          await expect.element(page.getByText(/\b(?:partial|first line|excerpt)\b/i)).toBeVisible();
+          const card = cardEl();
+          const frame = card?.parentElement;
+          if (!card || !frame) throw new Error("Expected a card in the compact slot");
+          const content = excerpt.element();
+          const cardBounds = card.getBoundingClientRect();
+          const frameBounds = frame.getBoundingClientRect();
+          const actionBounds = openSession().element().getBoundingClientRect();
+          const top = Math.max(cardBounds.top, frameBounds.top, 0);
+          const bottom = Math.min(cardBounds.bottom, frameBounds.bottom, window.innerHeight);
+          const left = Math.max(cardBounds.left, frameBounds.left, 0);
+          const right = Math.min(cardBounds.right, frameBounds.right, window.innerWidth);
+
+          expect(card.scrollTop).toBe(0);
+          expect.soft(actionBounds.top, "Open session top").toBeGreaterThanOrEqual(top);
+          expect.soft(actionBounds.bottom, "Open session bottom").toBeLessThanOrEqual(bottom);
+          expect.soft(actionBounds.left, "Open session left").toBeGreaterThanOrEqual(left);
+          expect.soft(actionBounds.right, "Open session right").toBeLessThanOrEqual(right);
+          expect.soft(actionBounds.width, "Open session width").toBeGreaterThanOrEqual(44);
+          expect.soft(actionBounds.height, "Open session height").toBeGreaterThanOrEqual(44);
+          const fontPx = Number.parseFloat(getComputedStyle(content).fontSize);
+          expect.soft(fontPx, "preview font size").toBeGreaterThanOrEqual(14);
+          expect.soft(content.getBoundingClientRect().top + fontPx).toBeLessThanOrEqual(bottom);
+          expect.soft(content.scrollWidth).toBeLessThanOrEqual(content.clientWidth);
+          expect.soft(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth);
+          expect(cardText()).not.toContain(privateLine);
+
+          flushSync(() => getSettingsStore().set("privacyMode", true));
+          expect(card.outerHTML).not.toContain(excerptStart);
+          await expectOnlyOpenSession(engine);
+        } finally {
+          await page.viewport(viewport.width, viewport.height);
+        }
+      },
+    );
+
+    it.each(excerpts)(
+      "limits recorded $toolName detail in history and conceals it under privacy",
+      async ({ toolName, preview, line, omitted }) => {
+        const settings = getSettingsStore();
+        settings.set("privacyMode", true);
+        const { engine } = await mount({
+          store: sessionOnlyStore(toolName, preview),
+          mode: "history",
+        });
+        const card = page.getByTestId("action-card");
+        await expect.element(card).toHaveAttribute("data-readonly", "true");
+        const excerptStart = line.replace(/ \[REDACTED:.*$/, "");
+        const privateDetail = [excerptStart, ...omitted];
+        const present = (details: string[]) =>
+          details.filter((detail) => card.element().outerHTML.includes(detail));
+
+        expect.soft(present(privateDetail), "initial privacy in history").toEqual([]);
+        flushSync(() => settings.set("privacyMode", false));
+        expect.soft(cardText()).toContain(line);
+        expect
+          .soft(page.getByText(/\b(?:partial|first line|excerpt)\b/i).elements().length)
+          .toBeGreaterThan(0);
+        expect.soft(present(omitted), "history excerpt omissions").toEqual([]);
+
+        flushSync(() => settings.set("privacyMode", true));
+        expect.soft(present(privateDetail), "privacy toggled on in history").toEqual([]);
+        expect(card.element().querySelectorAll("button, textarea")).toHaveLength(0);
+        expect(engine.calls).toHaveLength(0);
+      },
+    );
+
+    it("keeps a plan with a blank first physical line from exposing later markdown", async () => {
+      const preview = JSON.stringify({
+        plan: `\n# Mock heading for [REDACTED:github-token]\nPrivate markdown details`,
+      });
+      const { engine } = await mount({ store: sessionOnlyStore("ExitPlanMode", preview) });
+      await expectOnlyOpenSession(engine);
+      await expect.element(page.getByText(/recorded preview unavailable/i)).toBeVisible();
+      expect(cardEl()?.outerHTML).not.toContain("Mock heading");
+      expect(cardEl()?.outerHTML).not.toContain("Private markdown details");
+    });
+
+    it("marks invisible characters in benign preview text and masks interrupted credentials", async () => {
+      const interrupted = `${GITHUB.slice(0, 10)}\u200b${GITHUB.slice(10)}`;
+      const preview = JSON.stringify({
+        questions: [{ question: `Use safe\u200bname with ${interrupted}` }],
+      });
+      const { engine } = await mount({ store: sessionOnlyStore("AskUserQuestion", preview) });
+      await expectOnlyOpenSession(engine);
+      expect.soft(cardText()).toContain("safe<U+200B>name");
+      expect(cardText()).toMatch(/\[REDACTED:/);
+      expect(cardEl()?.outerHTML).not.toContain("ghp_");
+      expect(cardEl()?.outerHTML).not.toContain(GITHUB.slice(10));
+    });
+
+    it("protects a first-line value whose sensitive name appears later in the plan", async () => {
+      const secret = "mock-db-secret-never-display";
+      const preview = JSON.stringify({
+        plan: `Check {"value":"${secret}",\n"name":"DB_PASSWORD"}\nPrivate markdown details`,
+      });
+      const { engine } = await mount({ store: sessionOnlyStore("ExitPlanMode", preview) });
+      await expectOnlyOpenSession(engine);
+      expect(cardEl()?.outerHTML).not.toContain("DB_PASSWORD");
+      expect(cardEl()?.outerHTML).not.toContain("Private markdown details");
+      expect(cardEl()?.outerHTML).not.toContain("mock-db-secret");
+    });
   });
 });
 
