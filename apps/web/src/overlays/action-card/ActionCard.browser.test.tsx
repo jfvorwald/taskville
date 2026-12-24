@@ -1574,6 +1574,71 @@ describe("M11.08 session-only recorded previews", () => {
       },
     );
 
+    const dockerPassword = "hunter42";
+    const dockerLogin = `docker login -u bob -p ${dockerPassword}`;
+    const dockerFlags = `--context dev --config cfg login -u bob -p ${dockerPassword}`;
+    const alreadyMasked = "sample987";
+    const ambiguousColumns = Array.from({ length: 24 }, (_, index) => `field${index}`);
+    const dockerCases = [
+      {
+        boundary: "no-break spaces and a split login",
+        clean: dockerLogin,
+        interrupted: `docker\u00a0lo\u200bgin\u00a0-u\u00a0bob\u00a0-p ${dockerPassword}`,
+      },
+      {
+        boundary: "a no-break space before global flags",
+        clean: `docker ${dockerFlags}`,
+        interrupted: `docker\u00a0${dockerFlags}`,
+      },
+      {
+        boundary: "zero-width field and login splits",
+        clean: dockerLogin,
+        interrupted: ["docker", "lo\u200bgin", "-u", "bob", "-p", dockerPassword].join("\u200b"),
+      },
+      {
+        boundary: "an earlier secret and many ambiguous columns",
+        clean: `TOKEN=${alreadyMasked}; docker login -p ${dockerPassword} ${ambiguousColumns.join(" ")}`,
+        interrupted: `TOKEN=${alreadyMasked}; docker\u00a0lo\u200bgin -p ${dockerPassword} ${ambiguousColumns.join("\u200b")}`,
+      },
+    ];
+
+    it.each(
+      excerpts.flatMap(({ toolName }) => dockerCases.map((sample) => ({ toolName, ...sample }))),
+    )(
+      "withholds the $toolName Docker login password with $boundary",
+      async ({ toolName, clean, interrupted }) => {
+        const withheld = /hunt|er42|sample987/;
+        const cleanMasked = redactText(clean).text;
+        expect(cleanMasked).toMatch(/\[REDACTED:/);
+        expect(cleanMasked).not.toMatch(withheld);
+
+        const preview = JSON.stringify(
+          toolName === "AskUserQuestion"
+            ? { questions: [{ question: interrupted }] }
+            : { plan: interrupted },
+        );
+        const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
+        await expectOnlyOpenSession(engine);
+
+        const card = page.getByTestId("action-card").element();
+        const accessible = utils.aria.renderAriaTree(utils.aria.generateAriaTree(card));
+        expect.soft(card.outerHTML, "card markup").not.toMatch(withheld);
+        expect(accessible, "accessible card text").not.toMatch(withheld);
+      },
+    );
+
+    it.each(excerpts)("keeps a benign $toolName first line with emoji", async ({ toolName }) => {
+      const firstLine = "Review the mock route 🧭 before lunch.";
+      const text = `${firstLine}\nLater mock context.`;
+      const preview = JSON.stringify(
+        toolName === "AskUserQuestion" ? { questions: [{ question: text }] } : { plan: text },
+      );
+      const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
+      await expectOnlyOpenSession(engine);
+      await expect.element(page.getByText(firstLine, { exact: false })).toBeVisible();
+      expect(cardText()).not.toContain("Later mock context.");
+    });
+
     it("protects a first-line value whose sensitive name appears later in the plan", async () => {
       const secret = "mock-db-secret-never-display";
       const preview = JSON.stringify({
