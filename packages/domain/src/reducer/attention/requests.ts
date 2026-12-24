@@ -106,15 +106,17 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
   const canonical = promote ? request : target;
   const alias = promote ? target : request;
 
-  // The legacy tool-less merge can include generic telemetry. Only retain notice evidence
-  // when the entire record still represents mapped notices with consistent prompt IDs.
+  // A folded group can match a bridge only if every member is a mapped notice with the same
+  // known prompt. Losing correlation here makes the group ineligible after subsequent folds too.
   const { permissionCorrelation: canonicalCorrelation, ...base } = canonical;
   const aliasCorrelation = alias.permissionCorrelation;
   const keepCorrelation =
     canonicalCorrelation?.source === "bridge" ||
     (canonicalCorrelation?.source === "notice" &&
       aliasCorrelation?.source === "notice" &&
-      canonicalCorrelation.projectId === aliasCorrelation.projectId);
+      canonicalCorrelation.projectId === aliasCorrelation.projectId &&
+      canonical.noticePromptId !== undefined &&
+      canonical.noticePromptId === alias.noticePromptId);
   const noticePromptId = canonical.noticePromptId ?? alias.noticePromptId;
   const mergedBridgePromptId =
     canonical.mergedBridgePromptId ?? aliasCorrelation?.promptId ?? alias.mergedBridgePromptId;
@@ -130,9 +132,8 @@ function opened(state: RequestsState, event: StoredEnvelopeOf<"request.opened">)
     mergedRequestIds: [...target.mergedRequestIds, alias.id],
     ...(bridgeAliasIds === undefined ? {} : { mergedBridgeRequestIds: bridgeAliasIds }),
   };
-  const requests = { ...state.requests };
+  const requests = { ...state.requests, [merged.id]: merged };
   if (promote) delete requests[target.id];
-  requests[merged.id] = merged;
   return { ...state, requests };
 }
 
