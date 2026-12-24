@@ -995,7 +995,7 @@ const CREDENTIAL_USE = [
 	/(?:^|[^A-Za-z0-9])--?pass(?:word|wd|phrase|code)/iu,
 	/\bidentified\s+(?:by|with)\b/iu,
 	/(?<![A-Za-z$])(?:(?:pw|pwd|pass)=|(?:pw|pwd):)/iu,
-	/sqlplus|chpasswd|mkpasswd|openssl +passwd|xfreerdp|securestring|\bnet +use\b|\bsecrets? +(?:set|put)\b/iu,
+	/sqlplus|masterauth|chpasswd|mkpasswd|openssl +passwd|xfreerdp|securestring|\bnet +use\b|\bsecrets? +(?:set|put)\b/iu,
 	/(?<![A-Za-z])basic\s+(?=[A-Za-z0-9+/]{0,512}?[0-9+=])[A-Za-z0-9+/=]{8}/iu,
 	/:\/\/[^\s/@:[]*:(?![0-9]{1,5}(?![^\s/?#)\]>.,;"'`]))/u
 ];
@@ -1004,9 +1004,10 @@ const ANY_FLAG = /(?:^|[^A-Za-z0-9])-[A-Za-z-]/u;
 const NAMED = /(-{1,2})?([A-Za-z_][A-Za-z0-9_.-]*)((?:\[[^\]\s]{0,32}\])?\]?\s*[+?]?[=:])?/gu;
 const PRIVATE_KEY_HEADER = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----/gu;
 const MARKER = /\[REDACTED:[a-z-]{1,32}\]/gu;
-const TOKEN_START = /(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|sk-(?!learn)|[srp]k_(?:live|test)_|xox[a-z]-|(?:AKIA|ASIA)(?![a-z]))/u;
+const TOKEN_START = /(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|sk-(?!learn)|[srp]k_(?:live|test)_|(?:xox[a-z]|xapp)-|eyJ[A-Za-z0-9]|(?:AKIA|ASIA|ABIA|ACCA)(?![a-z]))/u;
 const KEY_WORDS = /(?<![A-Za-z])(api|access|private|secret|client|encryption|signing)[ -]+(?=keys?(?![A-Za-z]))/giu;
 const CREDENTIAL_WORD = /^(?:bearer|passcode|(?:.*[^A-Za-z])?(?:password|passwd|passphrase|passcode|secret|[a-z]+_key)s)$/iu;
+const JOINED_PASS = /(?<!(?:^|[^A-Za-z])(?:by|com|encom|over|sur|tres|under))(?<=[A-Za-z0-9])pass$/iu;
 const FEATURE = /\s+(?:reset|counter|count|counts|copy|page|screen|dialog|form|flow|support|handling|refresh|rotation|expiry|expiration|validation|policy|rules|strength|manager|managers|usage|budget|limit|limits|docs|bug|endpoint|storage|hashing|parser)(?=[,.;:!?)]*(?:\s|$))/iuy;
 const VALUE_FIELD = /(?<![A-Za-z])value["'`]?\s*[:=]/iu;
 const CONTINUATION = /\||[\\&]$/u;
@@ -1016,7 +1017,7 @@ function mentionsCredential(line) {
 		const [whole, flag, name = "", assigned] = match;
 		if (assigned && /(?:cookie|(?:^|[_-])auth)$/iu.test(name)) return true;
 		const word = name.replace(/(?<![._-])[._-]+$/u, "");
-		if (!isSensitiveName(word) && !CREDENTIAL_WORD.test(word)) continue;
+		if (!isSensitiveName(word) && !CREDENTIAL_WORD.test(word) && !JOINED_PASS.test(word)) continue;
 		if (flag || assigned || text.charAt(match.index - 1) === "<") return true;
 		FEATURE.lastIndex = match.index + whole.length;
 		if (!FEATURE.test(text)) return true;

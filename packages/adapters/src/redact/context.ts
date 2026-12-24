@@ -55,7 +55,7 @@ const CREDENTIAL_USE: readonly RegExp[] = [
   // Short password labels that are not sensitive names on their own.
   /(?<![A-Za-z$])(?:(?:pw|pwd|pass)=|(?:pw|pwd):)/iu,
   // Programs, commands and files that take a password with no flag that names one.
-  /sqlplus|chpasswd|mkpasswd|openssl +passwd|xfreerdp|securestring|\bnet +use\b|\bsecrets? +(?:set|put)\b/iu,
+  /sqlplus|masterauth|chpasswd|mkpasswd|openssl +passwd|xfreerdp|securestring|\bnet +use\b|\bsecrets? +(?:set|put)\b/iu,
   // A basic header without its name. `hasBasicPair` finds the ones made of letters alone.
   /(?<![A-Za-z])basic\s+(?=[A-Za-z0-9+/]{0,512}?[0-9+=])[A-Za-z0-9+/=]{8}/iu,
   // A URL whose authority has something other than a port after a colon.
@@ -73,12 +73,15 @@ const PRIVATE_KEY_HEADER = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----/gu;
 const MARKER = /\[REDACTED:[a-z-]{1,32}\]/gu;
 // A known token's first letters with no complete token: the rest may be anywhere below.
 const TOKEN_START =
-  /(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|sk-(?!learn)|[srp]k_(?:live|test)_|xox[a-z]-|(?:AKIA|ASIA)(?![a-z]))/u;
+  /(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|sk-(?!learn)|[srp]k_(?:live|test)_|(?:xox[a-z]|xapp)-|eyJ[A-Za-z0-9]|(?:AKIA|ASIA|ABIA|ACCA)(?![a-z]))/u;
 const KEY_WORDS =
   /(?<![A-Za-z])(api|access|private|secret|client|encryption|signing)[ -]+(?=keys?(?![A-Za-z]))/giu;
 // Credential words that are not sensitive names on their own. Plain `tokens` is usually a count.
 const CREDENTIAL_WORD =
   /^(?:bearer|passcode|(?:.*[^A-Za-z])?(?:password|passwd|passphrase|passcode|secret|[a-z]+_key)s)$/iu;
+// `requirepass`, `SSHPASS`, `dbpass`, and not the ordinary words that end the same way.
+const JOINED_PASS =
+  /(?<!(?:^|[^A-Za-z])(?:by|com|encom|over|sur|tres|under))(?<=[A-Za-z0-9])pass$/iu;
 // A line that mentions a credential is shown only when the next word makes it the name of a
 // feature, as in `password reset`. Listing what is harmless fails closed. Listing every way to
 // give a password away does not.
@@ -102,7 +105,7 @@ function mentionsCredential(line: string): boolean {
     if (assigned && /(?:cookie|(?:^|[_-])auth)$/iu.test(name)) return true;
     // The lookbehind keeps a long run from being tried again at each of its characters.
     const word = name.replace(/(?<![._-])[._-]+$/u, "");
-    if (!isSensitiveName(word) && !CREDENTIAL_WORD.test(word)) continue;
+    if (!isSensitiveName(word) && !CREDENTIAL_WORD.test(word) && !JOINED_PASS.test(word)) continue;
     // A leading `<` makes it a markup field.
     if (flag || assigned || text.charAt(match.index - 1) === "<") return true;
     FEATURE.lastIndex = match.index + whole.length;

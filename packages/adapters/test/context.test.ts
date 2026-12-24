@@ -190,6 +190,10 @@ describe("localLine", () => {
     ["a Redis password variable", "REDISCLI_AUTH=plumword redis-cli ping"],
     ["several passwords", "the passwords are plumword and orchidword"],
     ["a markup field", "<password>plumword</password>"],
+    ["a Redis server password", "redis-cli CONFIG SET requirepass plumword"],
+    ["a Redis replica password", "CONFIG SET masterauth plumword"],
+    ["the sshpass variable", "export SSHPASS=plumword"],
+    ["a joined password name", "set dbpass to plumword"],
     ["a registry login", '"auth": "ZGVtbzpwbHVtd29yZA"'],
     ["a name on a later line", "value: plumword\nname: DB_PASSWORD"],
     ["a pipe into a later login", "echo plumword |\n docker login --password-stdin r.test"],
@@ -296,6 +300,9 @@ describe("localLine", () => {
     ["a comment after the first piece", 'const parts = ["ghp_", // prefix\n "Ab3"];'],
     ["a comment that names nothing", 'x = "sk-ant-" # first half\n "api03"'],
     ["words after the first piece", "the token starts with ghp_ and\nthen Ab3Ab3"],
+    ["a Slack app token's first letters", 'x = ["xapp-", // app\n "1-A0"]'],
+    ["a less common access key prefix", 'id = "ABIA" // rest below\n"ABCD"'],
+    ["a web token's first letters", 'jwt = "eyJhbGci" // header\n"OiJI"'],
     ["an access key's first letters", 'id = "AKIA" /* rest below */\n"ABCD"'],
   ])("omits the start of a known token with %s", (_name, input) => {
     expect(localLine(input)).toBeUndefined();
@@ -362,6 +369,9 @@ describe("localLine", () => {
     "Set up token refresh",
     "Plot it with sk-learn",
     "The auth page is slow",
+    "Bypass the cache and surpass the old compass overpass demo",
+    "Make the tests pass",
+    "Fix the OAuth redirect",
   ])("keeps the ordinary prompt %j", (prompt) => {
     expect(localLine(`${prompt}\nprivate synthetic tail`)).toBe(prompt);
   });
