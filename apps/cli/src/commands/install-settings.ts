@@ -73,11 +73,43 @@ export function hookCommand(parts: CommandParts): string {
   return words.join(" ");
 }
 
-// Exactly the commands hookCommand produces, for any home, URL, and shim location.
+// The legacy command, or exactly one of the installed telemetry modes.
 const QUOTED = `'(?:[^']|'\\\\'')*'`;
-const MARKER = new RegExp(
-  `^(?:TASKVILLE_HOME=${QUOTED} )?(?:TASKVILLE_URL=${QUOTED} )?'(?:[^']|'\\\\'')*/${SHIM_NAME.replaceAll(".", "\\.")}'$`,
-);
+const ABSOLUTE_QUOTED = `'/(?:[^']|'\\\\'')*'`;
+
+export function commandMarker(name: string, telemetry = false): RegExp {
+  const prefix = `^(?:TASKVILLE_HOME=${QUOTED} )?(?:TASKVILLE_URL=${QUOTED} )?`;
+  const shim = `'(?:[^']|'\\\\'')*/${name.replaceAll(".", "\\.")}'`;
+  const paths = ` ${ABSOLUTE_QUOTED} '(?:[^']|'\\\\'')*/hooks/context-filter\\.mjs'`;
+  const mode = telemetry
+    ? `(?: --tool| --context SessionStart${paths}| --context UserPromptSubmit${paths}(?: --prompt-line)?)?`
+    : "";
+  return new RegExp(`${prefix}${shim}${mode}(?![\\s\\S])`);
+}
+
+const MARKER = commandMarker(SHIM_NAME, true);
+
+export type TelemetryCommand = (event: string) => string;
+
+/** Rebuild the per-event commands for an uninstall's byte-for-byte backup check. */
+export function installedTelemetryCommand(
+  settings: JsonObject,
+  isMine: (handler: unknown) => boolean,
+): TelemetryCommand {
+  const commands = new Map<string, string>();
+  if (isObject(settings.hooks)) {
+    for (const [event, groups] of Object.entries(settings.hooks)) {
+      for (const group of groups as JsonObject[]) {
+        const handler = (Array.isArray(group.hooks) ? group.hooks : []).find(isMine);
+        if (isObject(handler) && typeof handler.command === "string") {
+          commands.set(event, handler.command);
+          break;
+        }
+      }
+    }
+  }
+  return (event) => commands.get(event) ?? "";
+}
 
 // Exactly the URL the installer writes: a loopback origin and the bridge route, nothing after it.
 const BRIDGE_URL = new RegExp(`^http://(?:127\\.0\\.0\\.1|localhost):[0-9]{1,5}${BRIDGE_ROUTE}$`);
@@ -262,7 +294,7 @@ export function removeTaskvilleHooks(
  */
 export function addTaskvilleHooks(
   settings: JsonObject,
-  command: string,
+  command: TelemetryCommand,
   bridge?: JsonObject,
 ): JsonObject {
   const base = removeTaskvilleHooks(settings).settings;
@@ -271,7 +303,7 @@ export function addTaskvilleHooks(
     const existing = Object.hasOwn(hooks, event) ? (hooks[event] as Json[]) : [];
     hooks = put(hooks, event, [
       ...existing,
-      { hooks: [{ type: "command", command, async: true }] },
+      { hooks: [{ type: "command", command: command(event), async: true }] },
     ]);
   }
   if (bridge !== undefined) {

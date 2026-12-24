@@ -1,9 +1,10 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { loadConfig } from "@taskville/engine/src/config/config.ts";
 import { resolveHome } from "@taskville/engine/src/config/home.ts";
 import { type Io, parseCommand, type Values } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
+import { PACKAGE_ROOT } from "../package-root.ts";
 import { settingsDiff } from "./install-diff.ts";
 import {
   backupPath,
@@ -30,6 +31,7 @@ import {
   hasOtelSettings,
   hookCommand,
   installedOtel,
+  installedTelemetryCommand,
   isTaskvilleBridgeHook,
   isTaskvilleHook,
   type JsonObject,
@@ -41,6 +43,7 @@ import {
   SHIM_NAME,
   serialize,
   shellQuote,
+  type TelemetryCommand,
 } from "./install-settings.ts";
 
 // `taskville install claude-code` and `taskville uninstall claude-code` (#29, ARCHITECTURE.md 8.1
@@ -54,7 +57,7 @@ import {
 // reformatted, and the diff shows it before anything is written.
 
 const INSTALL_USAGE =
-  "taskville install claude-code --scope user|project [--project-dir <dir>] [--yes] [--dry-run] [--home <dir>] [--url <base>] [--otel]";
+  "taskville install claude-code --scope user|project [--project-dir <dir>] [--yes] [--dry-run] [--home <dir>] [--url <base>] [--otel] [--prompt-line]";
 const UNINSTALL_USAGE =
   "taskville uninstall claude-code --scope user|project [--project-dir <dir>] [--yes] [--dry-run] [--home <dir>]";
 
@@ -69,6 +72,8 @@ const OPTIONS = { ...CODEX_OPTIONS, otel: { type: "boolean" } } as const;
 
 const SHIM_SOURCE = new URL("../../hooks/claude-code-shim.sh", import.meta.url);
 const OTEL_HELPER_SOURCE = new URL("../../hooks/claude-code-otel-headers.sh", import.meta.url);
+const FILTER_SOURCE = new URL("../../hooks/context-filter.mjs", import.meta.url);
+const FILTER_NAME = "context-filter.mjs";
 
 const usageError = (message: string, usage: string): never => {
   throw new CliError(EXIT.failure, `${message}\nUsage: ${usage}`);
@@ -93,7 +98,15 @@ export function plan(
 ): Plan {
   const [target, ...rest] = args;
   if (target !== tool) usageError(`unknown or missing target "${target ?? ""}"`, usage);
-  const { values } = parseCommand(io, rest, tool === "codex" ? CODEX_OPTIONS : OPTIONS, usage);
+  const options = tool === "codex" ? CODEX_OPTIONS : OPTIONS;
+  const { values } = parseCommand(
+    io,
+    rest,
+    usage.startsWith("taskville install ")
+      ? { ...options, "prompt-line": { type: "boolean" } }
+      : options,
+    usage,
+  );
   const scope = values.scope;
   if (usage === INSTALL_USAGE && values.otel === true && scope !== "project") {
     usageError(
@@ -205,6 +218,43 @@ export function readSettings(target: SettingsTarget): { state: FileState; settin
 export const showPath = (t: SettingsTarget) =>
   t.shown === t.path ? t.path : `${t.shown} -> ${t.path}`;
 
+export async function planContextFilter(p: Plan) {
+  // The release already contains a self-contained filter. Development installs use the same
+  // bundler from the CLI's own checkout, before any hook runs.
+  let source: string;
+  if (existsSync(join(PACKAGE_ROOT, "release.json"))) {
+    source = readFileSync(FILTER_SOURCE, "utf8");
+  } else {
+    const root = resolve(PACKAGE_ROOT, "../..");
+    const moduleUrl = new URL("../../../../scripts/release/src/release.ts", import.meta.url).href;
+    const { bundleContextFilter } = (await import(
+      moduleUrl
+    )) as typeof import("../../../../scripts/release/src/release.ts");
+    source = await bundleContextFilter(root);
+  }
+  const filter = checkShim(p.home, FILTER_NAME, source);
+  const optIn = p.values["prompt-line"] === true;
+  return {
+    changes: filter.changes,
+    command:
+      (base: string): TelemetryCommand =>
+      (event) => {
+        if (event !== "SessionStart" && event !== "UserPromptSubmit") return `${base} --tool`;
+        const option = event === "UserPromptSubmit" && optIn ? " --prompt-line" : "";
+        return `${base} --context ${event} ${shellQuote(process.execPath)} ${shellQuote(filter.path)}${option}`;
+      },
+    preview: [
+      filter.changes
+        ? `Context filter: copy to ${filter.path} (0755)`
+        : `Context filter: ${filter.path} is current`,
+      `Prompt line: ${optIn ? "on with --prompt-line" : "off"}.`,
+      "The local event log retains masked titles and opted-in prompt lines for as long as their events. Reinstall without --prompt-line to stop capturing future prompt lines.",
+      "Context hooks skip records if the installed Node runtime or filter is unavailable.",
+    ],
+    install: () => installShim(p.home, FILTER_NAME, source),
+  };
+}
+
 /** Prints the diff, then gets a yes: --yes, an interactive answer, or a refusal. */
 export async function approve(
   p: Plan,
@@ -247,7 +297,11 @@ const matchesAll = (group: Record<string, unknown>) =>
  * under PermissionRequest, also in a group that matches every tool. A group someone narrowed with
  * a matcher does not count, so a reinstall restores full coverage (roborev 5200).
  */
-function alreadyInstalled(settings: JsonObject, command: string, bridge: JsonObject): boolean {
+function alreadyInstalled(
+  settings: JsonObject,
+  command: TelemetryCommand,
+  bridge: JsonObject,
+): boolean {
   const hooks = settings.hooks;
   if (hooks === null || typeof hooks !== "object" || Array.isArray(hooks)) return false;
   const found: { event: string; handler: Record<string, unknown>; all: boolean }[] = [];
@@ -285,7 +339,7 @@ function alreadyInstalled(settings: JsonObject, command: string, bridge: JsonObj
       (x) =>
         x.all &&
         Object.keys(x.handler).length === 3 &&
-        x.handler.command === command &&
+        x.handler.command === command(x.event) &&
         x.handler.async === true,
     )
   );
@@ -297,9 +351,10 @@ export async function install(io: Io, args: string[]): Promise<number> {
   if (!isAbsolute(p.home)) fail(`the Taskville home ${p.home} is not absolute`);
   const shimSource = readFileSync(SHIM_SOURCE, "utf8");
   const shim = checkShim(p.home, SHIM_NAME, shimSource);
+  const filter = await planContextFilter(p);
   // Both variables are always set: the hook runs in Claude Code's environment, where an inherited
   // TASKVILLE_URL or TASKVILLE_HOME would otherwise win over what was installed (roborev 5200).
-  const command = hookCommand({ shimPath: shim.path, home: p.home, url });
+  const command = filter.command(hookCommand({ shimPath: shim.path, home: p.home, url }));
 
   // Always the loopback IP, whatever host --url or $TASKVILLE_URL named: the engine listens on
   // 127.0.0.1 only, and "localhost" may resolve to ::1 (decision #284).
@@ -329,7 +384,13 @@ export async function install(io: Io, args: string[]): Promise<number> {
   const hooksDone = alreadyInstalled(settings, command, bridge);
   const otelDone = otel === undefined || hasOtelSettings(settings, port, otel.command);
   const settingsDone = hooksDone && otelDone;
-  if (settingsDone && !shim.changes && otel?.helper.changes !== true) {
+  if (
+    settingsDone &&
+    !shim.changes &&
+    !filter.changes &&
+    otel?.helper.changes !== true &&
+    p.values["dry-run"] !== true
+  ) {
     io.stdout(`Already installed in ${showPath(p.target)}; nothing to change.\n`);
     return EXIT.ok;
   }
@@ -338,8 +399,9 @@ export async function install(io: Io, args: string[]): Promise<number> {
   const next = settingsDone ? state.text : serialize(planned, detectIndent(state.text ?? ""));
   const diff = settingsDiff(p.target.shown, state.text, next);
   const extra = [
-    `Hook command: ${command}`,
+    `Hook command: ${command("PreToolUse")}`,
     shim.changes ? `Shim: copy to ${shim.path} (0755)` : `Shim: ${shim.path} is current`,
+    ...filter.preview,
   ];
   if (otel !== undefined) {
     extra.push(
@@ -353,6 +415,7 @@ export async function install(io: Io, args: string[]): Promise<number> {
   }
   unchangedSince(p, state);
 
+  filter.install();
   installShim(p.home, SHIM_NAME, shimSource);
   if (otel !== undefined) installShim(p.home, OTEL_HELPER_NAME, otel.source);
   if (!settingsDone && next !== undefined) {
@@ -380,19 +443,6 @@ export async function install(io: Io, args: string[]): Promise<number> {
     );
   }
   return EXIT.ok;
-}
-
-/** The command of the first Taskville handler in `settings`, if any. */
-function installedCommand(settings: JsonObject): string | undefined {
-  const hooks = settings.hooks;
-  if (hooks === null || typeof hooks !== "object" || Array.isArray(hooks)) return undefined;
-  for (const groups of Object.values(hooks)) {
-    for (const group of groups as Record<string, unknown>[]) {
-      const handler = (Array.isArray(group.hooks) ? group.hooks : []).find(isTaskvilleHook);
-      if (handler !== undefined) return String((handler as Record<string, unknown>).command);
-    }
-  }
-  return undefined;
 }
 
 /** The first bridge `http` handler in `settings`, if any, so a restore rebuilds what was written. */
@@ -431,17 +481,13 @@ export async function uninstall(io: Io, args: string[]): Promise<number> {
     try {
       // Only when the file is exactly what install wrote from the backup: a formatting-only edit
       // since then must survive (roborev 5210).
-      const command = installedCommand(settings);
+      const command = installedTelemetryCommand(settings, isTaskvilleHook);
       const otel = installedOtel(settings);
-      let restored =
-        command === undefined
-          ? undefined
-          : addTaskvilleHooks(parseSettings(backup), command, installedBridge(settings));
-      if (restored !== undefined && otel !== undefined) {
+      let restored = addTaskvilleHooks(parseSettings(backup), command, installedBridge(settings));
+      if (otel !== undefined) {
         restored = addOtelSettings(restored, otel.port, otel.helper);
       }
-      const written =
-        restored === undefined ? undefined : serialize(restored, detectIndent(backup));
+      const written = serialize(restored, detectIndent(backup));
       if (written === state.text) {
         next = backup;
         how = "restoring the original from the backup, byte for byte";
@@ -467,7 +513,7 @@ export async function uninstall(io: Io, args: string[]): Promise<number> {
   else writeAtomic(p.target.path, next, state.mode);
   removeFile(backupPath(p.target.path));
   io.stdout(
-    `Removed ${removed} Taskville hook entries from ${showPath(p.target)}. The shim copy in ${join(p.home, "hooks")} is left for any other scope that still uses it.\n`,
+    `Removed ${removed} Taskville hook entries from ${showPath(p.target)}. The shim and context filter in ${join(p.home, "hooks")} are kept for other scopes.\n`,
   );
   return EXIT.ok;
 }

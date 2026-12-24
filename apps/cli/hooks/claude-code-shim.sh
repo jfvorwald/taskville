@@ -1,12 +1,12 @@
 #!/bin/sh
 # Taskville telemetry shim for Claude Code async command hooks
-# (ARCHITECTURE.md section 8.1). POSIX sh plus curl; no Node, no bash-isms.
+# (ARCHITECTURE.md section 8.1). POSIX sh and curl for installed ordinary hooks. Context uses Node.
 #
 # Claude Code runs this for every telemetry hook with the hook JSON on stdin.
 # The shim posts it to the engine and, if that fails for any reason, appends it
 # to a spool file the engine ingests on its next start. It never blocks or
-# fails the agent: every wait is bounded, it always exits 0, and it prints
-# nothing (hook stdout can be interpreted by Claude Code; stderr is discarded).
+# fails the agent: waits are bounded, it exits 0, and stdout is silent.
+# A failed context filter emits a fixed notice to stderr.
 #
 # ENVIRONMENT
 #   TASKVILLE_HOME  Taskville home, as the engine resolves it (apps/engine/src/
@@ -49,17 +49,17 @@
 #     {"payload":<hook JSON>,"sourceEventId":"<uuid>"}
 #   An oversized payload (see LIMITS) is never posted: the endpoint takes only
 #   an object payload, so it goes straight to the spool as a marker line.
-#   <hook JSON> is the stdin bytes verbatim except that CR and LF are removed
-#   (in valid JSON they can only be whitespace between tokens, so the value is
-#   unchanged). The shim does not parse or redact it; the engine validates and
-#   masks at ingest. The shim's own keys come after "payload" on purpose:
+#   Ordinary installed hooks preserve the JSON value while removing CR and LF.
+#   Context hooks are filtered before any write. A legacy invocation parses the
+#   object first and retains only routing metadata for context events. The shim's
+#   own keys come after "payload" on purpose:
 #   JSON.parse keeps the last duplicate key, so text in a malformed payload can
 #   never override sourceEventId. The endpoint refuses any other key and a
 #   payload that is not an object (400). Any 2xx is success; anything else (connect
 #   error, the 1 s timeout, a redirect, 4xx, 5xx) spools the event.
 #
 # SPOOL (consumed by spool ingest, M2.07 / #28). Sensitive: holds unredacted
-# hook payloads (prompts, tool inputs and outputs).
+# ordinary tool inputs and outputs.
 #   Directory  $TASKVILLE_HOME/spool (mode 0700). Files are created 0600.
 #   Main file  claude-code.jsonl, appended under the lock below. An existing
 #              file is set to 0600 first; one owned by another user is never
@@ -135,7 +135,7 @@
 #   not posted, and the shim exits 0 silently (M2.23).
 
 umask 077
-exec 1>/dev/null 2>&1 3<&0 || exit 0
+exec 4>&2 1>/dev/null 2>&1 3<&0 || exit 0
 
 CAP=5241856
 LOCK_TRIES=20
@@ -151,7 +151,7 @@ lock_held=no
 drain() {
   # Explicit fd: an asynchronous command in a non-interactive shell otherwise
   # gets /dev/null as its stdin (POSIX job control off).
-  cat <&3 >/dev/null 3<&- &
+  /bin/cat <&3 >/dev/null 3<&- 4>&- &
   exec 3<&-
 }
 
@@ -208,9 +208,105 @@ case $home in /*) ;; *) home=./$home ;; esac
 # answer is no.
 private_dir() {
   [ -O "$1" ] || return 1
-  _loose=$(find "$1" -prune \( -perm -0020 -o -perm -0002 \) -print 2>/dev/null) || return 1
+  _loose=$(/usr/bin/find "$1" -prune \( -perm -0020 -o -perm -0002 \) -print 2>/dev/null) || return 1
   [ -z "$_loose" ]
 }
+
+# A no-argument command has no installer-provided runtime. Use a fixed system
+# location and a JSON parser in memory; this path can never emit an excerpt.
+legacy_payload() {
+  for node in /usr/bin/node /usr/local/bin/node /opt/homebrew/bin/node; do
+    [ -x "$node" ] && break
+  done
+  [ -x "$node" ] || return 1
+  /usr/bin/env -i "$node" -e '
+    const { read } = require("node:fs");
+    const cap = Number(process.argv[1]);
+    const input = Buffer.allocUnsafe(cap + 1);
+    // Normal shutdown can wait for the pending read on an open input pipe.
+    const timer = setTimeout(() => process.kill(process.pid, "SIGKILL"), 1000);
+    let size = 0;
+    function next(error, count) {
+      if (error) process.exit(1);
+      size += count;
+      if (size > cap) {
+        clearTimeout(timer);
+        process.stdout.write("oversized");
+        return;
+      }
+      if (count) {
+        read(0, input, size, input.length - size, null, next);
+        return;
+      }
+      clearTimeout(timer);
+      try {
+        const text = new TextDecoder("utf-8", { fatal: true }).decode(input.subarray(0, size));
+        const value = JSON.parse(text);
+        if (!value || Array.isArray(value) || typeof value !== "object") return;
+        const event = value.hook_event_name;
+        if (event === "UserPromptSubmit" || event === "SessionStart") {
+          const payload = { hook_event_name: event };
+          for (const key of ["session_id", "agent_id", "agent_type"]) {
+            const id = value[key];
+            if (typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9_.@-]{0,199}$/.test(id)) {
+              payload[key] = id;
+            }
+          }
+          const cwd = value.cwd;
+          if (typeof cwd === "string" && cwd.startsWith("/") && cwd.length <= 4096 &&
+              !/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u.test(cwd)) payload.cwd = cwd;
+          if (["startup", "resume", "clear", "compact"].includes(value.source)) {
+            payload.source = value.source;
+          }
+          process.stdout.write(JSON.stringify(payload));
+        } else if (typeof event === "string" &&
+                   !["prompt", "session_title", "promptLine", "title"].some((key) => Object.hasOwn(value, key))) {
+          process.stdout.write(text.replace(/[\r\n]/g, ""));
+        }
+      } catch {
+        process.exitCode = 1;
+      }
+    }
+    read(0, input, size, input.length, null, next);
+  ' "$CAP"
+}
+
+context_payload() {
+  [ "$#" -eq 4 ] || [ "$#" -eq 5 ] || return 1
+  case $2 in UserPromptSubmit | SessionStart) ;; *) return 1 ;; esac
+  case $3 in /*) ;; *) return 1 ;; esac
+  case $4 in "$home"/hooks/context-filter.mjs) ;; *) return 1 ;; esac
+  [ -x "$3" ] && [ -f "$3" ] || return 1
+  [ ! -h "$home" ] && [ -d "$home" ] && private_dir "$home" || return 1
+  hook_dir=$home/hooks
+  [ ! -h "$hook_dir" ] && [ -d "$hook_dir" ] && private_dir "$hook_dir" || return 1
+  [ ! -h "$4" ] && [ -f "$4" ] && private_dir "$4" || return 1
+  /usr/bin/env -i "$3" -- "$4" "$2" claude-code "$CAP" "${5:-}"
+}
+
+mode=${1:-}
+extra=
+case $mode in
+  --tool) [ "$#" -eq 1 ] || bail ;;
+  --context)
+    payload=$(context_payload "$@" <&3 3<&- 4>&-) || {
+      printf '%s\n' 'Taskville: context hook skipped.' >&4
+      bail
+    }
+    ;;
+  '') [ "$#" -eq 0 ] || bail; payload=$(legacy_payload <&3 3<&- 4>&-) || bail ;;
+  *) bail ;;
+esac
+if [ "$mode" != --tool ]; then
+  case $payload in
+    '') exit 0 ;;
+    oversized)
+      drain
+      extra=",\"payloadBytesAtLeast\":$((CAP + 1))"
+      payload=null
+      ;;
+  esac
+fi
 
 # A concurrent hook may create either directory first: a failed mkdir is not
 # fatal, the checks after it decide. The home is vetted before the spool is
@@ -226,22 +322,23 @@ private_dir "$spool" || bail
 work=$(mktemp -d "$spool/.claude-code.XXXXXX") || work=
 [ -n "$work" ] || bail
 
-# --- Read the hook JSON -------------------------------------------------------
-
-head -c $((CAP + 1)) >"$work/raw" || bail
-size=$(wc -c <"$work/raw" | tr -d ' ')
-case $size in '' | *[!0-9]*) bail ;; esac
-extra=
-if [ "$size" -gt "$CAP" ]; then
-  drain
-  extra=",\"payloadBytesAtLeast\":$size"
-  printf 'null' >"$work/payload"
+if [ "$mode" = --tool ]; then
+  head -c $((CAP + 1)) >"$work/raw" || bail
+  size=$(wc -c <"$work/raw" | tr -d ' ')
+  case $size in '' | *[!0-9]*) bail ;; esac
+  if [ "$size" -gt "$CAP" ]; then
+    drain
+    extra=",\"payloadBytesAtLeast\":$size"
+    printf 'null' >"$work/payload"
+  else
+    grep '[^[:space:]]' "$work/raw" >/dev/null || exit 0
+    tr -d '\r\n' <"$work/raw" >"$work/payload" || exit 0
+  fi
+  rm -f "$work/raw"
 else
-  # Nothing but whitespace: nothing to report.
-  grep '[^[:space:]]' "$work/raw" >/dev/null || exit 0
-  tr -d '\r\n' <"$work/raw" >"$work/payload" || exit 0
+  printf '%s' "$payload" >"$work/payload" || exit 0
+  unset payload
 fi
-rm -f "$work/raw"
 
 # --- sourceEventId ------------------------------------------------------------
 

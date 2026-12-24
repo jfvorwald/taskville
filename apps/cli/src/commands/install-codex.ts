@@ -7,6 +7,7 @@ import {
   engineTarget,
   fail,
   plan,
+  planContextFilter,
   readSettings,
   showPath,
   unchangedSince,
@@ -22,14 +23,17 @@ import {
   writeBackupOnce,
 } from "./install-files.ts";
 import {
+  commandMarker,
   detectIndent,
   hookCommand,
+  installedTelemetryCommand,
   type Json,
   type JsonObject,
   parseSettings,
   put,
   removeTaskvilleHooks,
   serialize,
+  type TelemetryCommand,
 } from "./install-settings.ts";
 
 // `taskville install codex` and `taskville uninstall codex` (A1.02, docs/spikes/S-5-codex.md
@@ -41,7 +45,7 @@ import {
 // created is removed once nothing else is in it).
 
 const INSTALL_USAGE =
-  "taskville install codex --scope user|project [--project-dir <dir>] [--yes] [--dry-run] [--home <dir>] [--url <base>]";
+  "taskville install codex --scope user|project [--project-dir <dir>] [--yes] [--dry-run] [--home <dir>] [--url <base>] [--prompt-line]";
 const UNINSTALL_USAGE =
   "taskville uninstall codex --scope user|project [--project-dir <dir>] [--yes] [--dry-run] [--home <dir>]";
 
@@ -72,24 +76,22 @@ export const CODEX_PERMISSION_NAME = "taskville-codex-permission.sh";
 const SHIM_SOURCE = new URL("../../hooks/codex-shim.sh", import.meta.url);
 const PERMISSION_SOURCE = new URL("../../hooks/codex-permission-bridge.sh", import.meta.url);
 
-// Exactly the commands `hookCommand` produces for either of the two copies.
-const QUOTED = `'(?:[^']|'\\\\'')*'`;
-const NAMES = [CODEX_SHIM_NAME, CODEX_PERMISSION_NAME]
-  .map((name) => name.replaceAll(".", "\\."))
-  .join("|");
-const MARKER = new RegExp(
-  `^(?:TASKVILLE_HOME=${QUOTED} )?(?:TASKVILLE_URL=${QUOTED} )?'(?:[^']|'\\\\'')*/(?:${NAMES})'$`,
-);
+const SHIM_MARKER = commandMarker(CODEX_SHIM_NAME, true);
+const PERMISSION_MARKER = commandMarker(CODEX_PERMISSION_NAME);
 
 /** True for a command handler this installer wrote. */
 export function isTaskvilleCodexHook(handler: unknown): boolean {
   if (handler === null || typeof handler !== "object" || Array.isArray(handler)) return false;
   const h = handler as Record<string, unknown>;
-  return h.type === "command" && typeof h.command === "string" && MARKER.test(h.command);
+  return (
+    h.type === "command" &&
+    typeof h.command === "string" &&
+    (SHIM_MARKER.test(h.command) || PERMISSION_MARKER.test(h.command))
+  );
 }
 
 interface Commands {
-  shim: string;
+  shim: TelemetryCommand;
   permission: string;
 }
 
@@ -106,10 +108,10 @@ export function addCodexHooks(settings: JsonObject, commands: Commands): JsonObj
     hooks = put(hooks, event, [...own(hooks, event), { hooks: [handler] }]);
   };
   for (const event of CODEX_ASYNC_EVENTS) {
-    add(event, { type: "command", command: commands.shim, async: true });
+    add(event, { type: "command", command: commands.shim(event), async: true });
   }
   for (const event of CODEX_SYNC_EVENTS) {
-    add(event, { type: "command", command: commands.shim, timeout: SYNC_TIMEOUT_SECONDS });
+    add(event, { type: "command", command: commands.shim(event), timeout: SYNC_TIMEOUT_SECONDS });
   }
   add(CODEX_PERMISSION_EVENT, {
     type: "command",
@@ -127,35 +129,44 @@ export async function installCodex(io: Io, args: string[]): Promise<number> {
   const permissionSource = readFileSync(PERMISSION_SOURCE, "utf8");
   const shim = checkShim(p.home, CODEX_SHIM_NAME, shimSource);
   const permission = checkShim(p.home, CODEX_PERMISSION_NAME, permissionSource);
+  const filter = await planContextFilter(p);
   // Both variables are always set, so an inherited TASKVILLE_URL or TASKVILLE_HOME in Codex's
   // environment cannot win over what was installed.
   const commands: Commands = {
-    shim: hookCommand({ shimPath: shim.path, home: p.home, url }),
+    shim: filter.command(hookCommand({ shimPath: shim.path, home: p.home, url })),
     permission: hookCommand({ shimPath: permission.path, home: p.home, url }),
   };
 
   const { state, settings } = readSettings(p.target);
   const planned = addCodexHooks(settings, commands);
   const settingsDone = JSON.stringify(planned) === JSON.stringify(settings);
-  if (settingsDone && !shim.changes && !permission.changes) {
+  if (
+    settingsDone &&
+    !shim.changes &&
+    !permission.changes &&
+    !filter.changes &&
+    p.values["dry-run"] !== true
+  ) {
     io.stdout(`Already installed in ${showPath(p.target)}; nothing to change.\n`);
     return EXIT.ok;
   }
   const next = settingsDone ? state.text : serialize(planned, detectIndent(state.text ?? ""));
   const diff = settingsDiff(p.target.shown, state.text, next);
   const extra = [
-    `Hook command: ${commands.shim}`,
+    `Hook command: ${commands.shim("PreToolUse")}`,
     `Permission command: ${commands.permission}`,
     shim.changes ? `Shim: copy to ${shim.path} (0755)` : `Shim: ${shim.path} is current`,
     permission.changes
       ? `Permission forwarder: copy to ${permission.path} (0755)`
       : `Permission forwarder: ${permission.path} is current`,
+    ...filter.preview,
   ];
   if (!(await approve(p, diff, extra, `Write these hooks to ${p.target.shown}?`))) {
     return p.values["dry-run"] === true ? EXIT.ok : EXIT.failure;
   }
   unchangedSince(p, state);
 
+  filter.install();
   installShim(p.home, CODEX_SHIM_NAME, shimSource);
   installShim(p.home, CODEX_PERMISSION_NAME, permissionSource);
   if (!settingsDone && next !== undefined) {
@@ -180,25 +191,6 @@ export async function installCodex(io: Io, args: string[]): Promise<number> {
   return EXIT.ok;
 }
 
-/** The shim and forwarder commands in `settings`, so a restore rebuilds what install wrote. */
-function installedCommands(settings: JsonObject): Commands | undefined {
-  const hooks = settings.hooks;
-  if (hooks === null || typeof hooks !== "object" || Array.isArray(hooks)) return undefined;
-  let shim: string | undefined;
-  let permission: string | undefined;
-  for (const groups of Object.values(hooks)) {
-    for (const group of groups as Record<string, unknown>[]) {
-      for (const handler of Array.isArray(group.hooks) ? group.hooks : []) {
-        if (!isTaskvilleCodexHook(handler)) continue;
-        const command = String((handler as Record<string, unknown>).command);
-        if (command.includes(`/${CODEX_PERMISSION_NAME}'`)) permission ??= command;
-        else shim ??= command;
-      }
-    }
-  }
-  return shim === undefined || permission === undefined ? undefined : { shim, permission };
-}
-
 export async function uninstallCodex(io: Io, args: string[]): Promise<number> {
   const p = plan(io, args, UNINSTALL_USAGE, "codex");
   const { state, settings } = readSettings(p.target);
@@ -217,11 +209,14 @@ export async function uninstallCodex(io: Io, args: string[]): Promise<number> {
   const backup = readBackup(p.target.path);
   if (backup !== undefined && backup !== "") {
     try {
-      const commands = installedCommands(settings);
-      const restored =
-        commands === undefined
-          ? undefined
-          : serialize(addCodexHooks(parseSettings(backup), commands), detectIndent(backup));
+      const command = installedTelemetryCommand(settings, isTaskvilleCodexHook);
+      const restored = serialize(
+        addCodexHooks(parseSettings(backup), {
+          shim: command,
+          permission: command(CODEX_PERMISSION_EVENT),
+        }),
+        detectIndent(backup),
+      );
       if (restored === state.text) {
         next = backup;
         how = "restoring the original from the backup, byte for byte";
@@ -247,7 +242,7 @@ export async function uninstallCodex(io: Io, args: string[]): Promise<number> {
   else writeAtomic(p.target.path, next, state.mode);
   removeFile(backupPath(p.target.path));
   io.stdout(
-    `Removed ${removed} Taskville hook entries from ${showPath(p.target)}. The script copies in ${p.home}/hooks are left for any other scope that still uses them.\n`,
+    `Removed ${removed} Taskville hook entries from ${showPath(p.target)}. The scripts and context filter in ${p.home}/hooks are kept for other scopes.\n`,
   );
   return EXIT.ok;
 }
