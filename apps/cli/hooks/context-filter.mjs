@@ -958,7 +958,9 @@ function applyMasks(input, masks) {
 }
 // packages/adapters/src/redact/context.ts
 const MAX_CODE_POINTS = 96;
-const MAX_WRAPPED = 4096;
+const MAX_WRAPS = 8;
+const MAX_PIECE = 512;
+const WRAP = /[\s\u0085]+/u;
 const ATTACHED_MASK = /[^\s(]\[REDACTED:|\[REDACTED:[a-z-]+\](?![,.;:!?)]*(?:\s|$))/u;
 const LINE_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/u;
 const UNSAFE = /[\p{Cs}\uFFFD]/u;
@@ -998,7 +1000,7 @@ const KEY_WORDS = /(?<![A-Za-z])(api|access|private|secret|client|encryption|sig
 const CREDENTIAL_WORD = /^(?:bearer|passcode|(?:.*[^A-Za-z])?(?:password|passwd|passphrase|passcode|secret|[a-z]+_key)s)$/iu;
 const FEATURE = /\s+(?:reset|counter|count|counts|copy|page|screen|dialog|form|flow|support|handling|refresh|rotation|expiry|expiration|validation|policy|rules|strength|manager|managers|usage|budget|limit|limits|docs|bug|endpoint|storage|hashing|parser)(?=[,.;:!?)]*(?:\s|$))/iuy;
 const VALUE_FIELD = /(?<![A-Za-z])value["'`]?\s*[:=]/iu;
-const CONTINUATION = /[\\|]$/u;
+const CONTINUATION = /[\\|&]$/u;
 function mentionsCredential(line) {
 	const text = line.replace(PRIVATE_KEY_HEADER, "").replace(KEY_WORDS, "$1_").replace(/(?<![A-Za-z])bearer\s+(?=token(?![A-Za-z]))/giu, "bearer_");
 	for (const match of text.matchAll(NAMED)) {
@@ -1058,9 +1060,14 @@ function localLine(value) {
 	const redacted = redactText(value.replaceAll("", "\n"));
 	if (redacted.spans.some(({ start, kind }) => start < boundary && !FIXED_FORMATS.has(kind))) return;
 	const start = first.trimEnd();
-	const rest = value.slice(boundary).replace(/\s+/gu, "").slice(0, MAX_WRAPPED);
-	const masked = (from) => redacted.spans.some((span) => span.start <= from && span.end >= start.length);
-	if (rest !== "" && redactText(start + rest).spans.some((span) => span.start < start.length && span.end > start.length && !masked(span.start))) return;
+	let joined = /\S+$/u.exec(start.slice(-512))?.[0] ?? "";
+	const from = start.length - joined.length;
+	const masked = (at) => redacted.spans.some((span) => span.start <= at && span.end >= start.length);
+	const later = value.slice(boundary, boundary + MAX_PIECE * MAX_WRAPS);
+	for (const piece of later.split(WRAP).filter(Boolean).slice(0, MAX_WRAPS)) {
+		joined += piece.slice(0, MAX_PIECE);
+		if (redactText(joined).spans.some((span) => from + span.start < start.length && from + span.end > start.length && !masked(from + span.start))) return void 0;
+	}
 	const text = normalizeControls(maskAtBoundary(redacted, boundary)).trim();
 	const rejoined = [text, text.replace(QUOTING, "")];
 	if (ATTACHED_MASK.test(text)) return void 0;

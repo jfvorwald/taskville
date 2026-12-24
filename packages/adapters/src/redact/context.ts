@@ -2,8 +2,10 @@ import { isSensitiveName, type MaskKind } from "./rules.ts";
 import { type RedactedText, redactText } from "./text.ts";
 
 const MAX_CODE_POINTS = 96;
-// How much of the later lines can complete a token that starts on the first.
-const MAX_WRAPPED = 4096;
+// Pieces of a wrapped token to join, and the longest one looked at.
+const MAX_WRAPS = 8;
+const MAX_PIECE = 512;
+const WRAP = /[\s\u0085]+/u;
 const ATTACHED_MASK = /[^\s(]\[REDACTED:|\[REDACTED:[a-z-]+\](?![,.;:!?)]*(?:\s|$))/u;
 const LINE_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/u;
 const UNSAFE = /[\p{Cs}\uFFFD]/u;
@@ -70,7 +72,7 @@ const FEATURE =
 
 // A `value:` field or a continued command can be explained by a later line.
 const VALUE_FIELD = /(?<![A-Za-z])value["'`]?\s*[:=]/iu;
-const CONTINUATION = /[\\|]$/u;
+const CONTINUATION = /[\\|&]$/u;
 
 function mentionsCredential(line: string): boolean {
   const text = line
@@ -173,16 +175,20 @@ export function localLine(value: unknown): string | undefined {
   // A token wrapped onto later lines may be recognized only once its pieces are joined. One
   // already masked up to the end of the line shows nothing.
   const start = first.trimEnd();
-  const rest = value.slice(boundary).replace(/\s+/gu, "").slice(0, MAX_WRAPPED);
-  const masked = (from: number) =>
-    redacted.spans.some((span) => span.start <= from && span.end >= start.length);
-  if (
-    rest !== "" &&
-    redactText(start + rest).spans.some(
-      (span) => span.start < start.length && span.end > start.length && !masked(span.start),
-    )
-  ) {
-    return undefined;
+  let joined = /\S+$/u.exec(start.slice(-MAX_PIECE))?.[0] ?? "";
+  const from = start.length - joined.length;
+  const masked = (at: number) =>
+    redacted.spans.some((span) => span.start <= at && span.end >= start.length);
+  const later = value.slice(boundary, boundary + MAX_PIECE * MAX_WRAPS);
+  for (const piece of later.split(WRAP).filter(Boolean).slice(0, MAX_WRAPS)) {
+    joined += piece.slice(0, MAX_PIECE);
+    const wrapped = redactText(joined).spans.some(
+      (span) =>
+        from + span.start < start.length &&
+        from + span.end > start.length &&
+        !masked(from + span.start),
+    );
+    if (wrapped) return undefined;
   }
   // A token split by controls or quoting is found only once they are gone.
   const text = normalizeControls(maskAtBoundary(redacted, boundary)).trim();

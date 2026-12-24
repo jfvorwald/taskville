@@ -190,6 +190,7 @@ describe("localLine", () => {
     ["a markup field", "<password>plumword</password>"],
     ["a name on a later line", "value: plumword\nname: DB_PASSWORD"],
     ["a pipe into a later login", "echo plumword |\n docker login --password-stdin r.test"],
+    ["a pipe that also carries errors", "echo plumword |&\n docker login --password-stdin r.test"],
     ["a continued command", "tool plumword \\\n --as-password"],
     ["an Oracle login string", "sqlplus demo/plumword@db"],
     ["a dotted setting name", "git config user.password plumword"],
@@ -240,10 +241,11 @@ describe("localLine", () => {
   it.each([
     ["Anthropic", credential],
     ["GitHub", ["gh", "p_", "a1B2".repeat(9)].join("")],
+    ["AWS", ["AK", "IA", "ABCD2345".repeat(2)].join("")],
   ])("shows no piece of a wrapped %s token at any break", (_name, token) => {
     for (let cut = 1; cut < token.length; cut++) {
-      for (const wrap of ["\n", "\r\n    "]) {
-        const text = `Check ${token.slice(0, cut)}${wrap}${token.slice(cut)}`;
+      for (const wrap of ["\n", "\r\n    ", "\u0085", "\u2028"]) {
+        const text = `Check ${token.slice(0, cut)}${wrap}${token.slice(cut)} and then deploy`;
         // Either nothing, or a mask that covers the whole first piece.
         expect
           .soft(localLine(text) ?? "", `cut ${cut}`)
