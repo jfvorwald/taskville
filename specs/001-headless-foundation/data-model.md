@@ -207,7 +207,11 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   when the notice has no prompt ID. A second bridge call then stays separate,
   even in the same turn. Additional notices can join that open
   record only with the same known prompt ID on all the notices. Apply the
-  same rule when the notices fold before the bridge arrives. Two nameless
+  same rule when the notices fold before the bridge arrives. Keep the other
+  distinct occurrence times in `permissionCorrelation.foldedNoticeTimes`
+  while a group is eligible. If any member falls within a competing wait,
+  the group remains separate. Check the individual times, since a wait can
+  fall entirely between two notices without overlapping either. Two nameless
   notices still fold together even if their prompt IDs conflict. That group
   cannot join a bridge for either prompt. A bridge that
   cannot accept another notice still counts when checking for ambiguity.
