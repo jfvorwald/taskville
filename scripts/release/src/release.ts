@@ -520,6 +520,10 @@ export async function buildRelease(options: BuildOptions): Promise<Release> {
       chmodSync(join(stage, "hooks", name), info.mode & 0o111 ? 0o755 : 0o644);
     }
     if (tracked.length === 0) throw new Error("apps/cli/hooks has no tracked scripts.");
+    // The installer copies this file, so a release without it could not install its hooks.
+    if (!tracked.includes("apps/cli/hooks/context-filter.mjs")) {
+      throw new Error("Release files must be tracked: apps/cli/hooks/context-filter.mjs");
+    }
 
     writeFileSync(
       join(stage, "package.json"),
