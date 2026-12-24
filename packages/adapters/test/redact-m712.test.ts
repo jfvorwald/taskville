@@ -150,6 +150,41 @@ describe("chained password commands", () => {
   });
 
   it.each([
+    ["double-quoted MySQL flag and value", `sshpass -e "mysql" "-p${pw}"`, "mysql"],
+    ["single-quoted MySQL flag and value", `sshpass -e "mysql" '-p${pw}'`, "mysql"],
+    [
+      "quoted flag and executable path",
+      `sshpass -e '/opt/mysql/bin/mysql' "-p${pw}"`,
+      "/opt/mysql/bin/mysql",
+    ],
+    [
+      "quoted sshpass flag with a separate value",
+      `sshpass '-p' ${pw} ssh -p 2222 host`,
+      "ssh -p 2222 host",
+    ],
+    ["quoted MySQL flag with an attached value", `mysql '-p'${pw} app`, "app"],
+    [
+      "quoted nested sshpass flag and value",
+      `sshpass -e "sshpass" "-p${pw}" ssh -p 2222 host`,
+      "ssh -p 2222 host",
+    ],
+  ])("masks a quoted password flag for %s", (_name, input, preserved) => {
+    const result = redactText(input).text;
+    expect.soft(result).not.toContain(pw);
+    expect(result).toContain(preserved);
+  });
+
+  it.each([
+    ["bare MySQL prompt", 'sshpass -e "mysql" "-p" app'],
+    ["bare mysqldump prompt", "mysqldump '-p' app"],
+    ["MySQL password reference", 'mysql "-p$DB_PASS" app'],
+    ["nested sshpass password reference", 'sshpass -e "sshpass" \'-p\' "$SSH_PW" ssh -p 2222 host'],
+    ["nested SSH port", 'sshpass -e "ssh" "-p" 2222 host'],
+  ])("keeps %s readable next to a quoted password flag", (_name, input) => {
+    expect(redactText(input).text).toBe(input);
+  });
+
+  it.each([
     ["bare mysql -p", 'sshpass -e "mysql" -p app'],
     ["bare mysqldump -p", "sshpass -e '/opt/bin/mysqldump' -p app"],
     ["mysql password reference", 'sshpass -e "mysql" -p"$DB_PASS" app'],

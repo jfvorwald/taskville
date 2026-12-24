@@ -659,6 +659,19 @@ describe.each(["claude-code", "codex"] as const)("%s installed context hooks", (
         }
       });
 
+      it("protects a quoted password flag in delivered excerpts", async () => {
+        for (const [makeInput, key, command, secret] of [
+          [prompt, "promptLine", 'sshpass -e "mysql" "-pquoted42"', "quoted42"],
+          [title, "title", "sshpass -e '/opt/bin/mysqldump' '-pdump42'", "dump42"],
+        ] as const) {
+          const input = makeInput(`Review ${command}\n${later}`);
+          const observed = await emit(input.hook_event_name, input);
+          const payload = delivered(observed, input.hook_event_name);
+          expect.soft(payload[key]).toMatch(/^Review sshpass /u);
+          expectNoPrivateBytes(observed.visible, [secret, later]);
+        }
+      });
+
       it("protects excerpts with a zero-width character in a sensitive assignment", async () => {
         for (const [event, makeInput, secret] of [
           ["UserPromptSubmit", prompt, "synthetic-prompt-value"],
