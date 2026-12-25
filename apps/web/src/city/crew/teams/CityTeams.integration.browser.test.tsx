@@ -277,15 +277,15 @@ describe("team visuals mounted through CityRoot", () => {
           expect(movementLabels.getSnapshot().find((r) => r.id === "pip")?.status).toBe("Testing"),
         WAIT,
       );
-      s.frame(0.12);
-      s.frame(0.22);
+      // A destination must last 350 ms, and the robot turns before it sets off.
+      for (let t = 0.12; t <= 1.6; t += 0.1) s.frame(t);
       const walking = world(pip);
       expect(Math.hypot(walking.x - start.x, walking.z - start.z)).toBeGreaterThan(0);
       expect(movementLabels.getSnapshot().find((r) => r.id === "pip")?.onTheWay).toBe(true);
       const anchor = worldAnchors.getAnchor(agentAnchorId("pip"));
       expect(anchor?.[0]).toBeCloseTo(walking.x);
       expect(anchor?.[2]).toBeCloseTo(walking.z);
-      for (let t = 0.32; t <= 120; t += 0.1) s.frame(t);
+      for (let t = 1.7; t <= 120; t += 0.1) s.frame(t);
       const end = world(pip);
       expect(
         CITY_LAYOUT.slots

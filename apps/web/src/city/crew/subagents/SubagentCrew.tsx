@@ -29,6 +29,7 @@ import { CITY_LAYOUT } from "../../layout/index.ts";
 import { agentAnchorId } from "../../movement/AgentLabels.tsx";
 import { collapseCrew, crewMarkerLabel, recordedWork } from "./crew.ts";
 import { crewLineage, HELPER_SCALE } from "./generation.ts";
+import { createHelperWalk, type HelperWalk } from "./helperWalk.ts";
 import { parentIsWaiting, type SubagentPhase, stillFrame } from "./lifecycle.ts";
 import {
   crewGeometries,
@@ -107,6 +108,11 @@ export function SubagentCrew({
     }
     return result;
   }, [agents, attention, lineages]);
+  // A helper with an open request stops where it is until the request is answered.
+  const asking = useMemo(
+    () => new Set(attention.filter((a) => a.level === "needs_you").map((a) => a.agentId)),
+    [attention],
+  );
   const tracker = useRef<CrewTracker | null>(null);
   tracker.current ??= createCrewTracker();
   const crew = tracker.current;
@@ -117,8 +123,8 @@ export function SubagentCrew({
   // Observing is idempotent: a repeated render never restarts a subagent's walk.
   // biome-ignore lint/correctness/useExhaustiveDependencies: lifecycleVersion reaps elapsed visits without another store event.
   const families = useMemo(
-    () => crew.sync(agents, store.now()),
-    [crew, agents, store, lifecycleVersion],
+    () => crew.sync(agents, store.now(), asking),
+    [crew, agents, asking, store, lifecycleVersion],
   );
   return (
     <>
@@ -175,6 +181,8 @@ interface BotHandle {
   fade: number;
   trouble: boolean;
   footing: { x: number; z: number; detouring: boolean } | undefined;
+  /** Where it is drawn between the places planned for it. */
+  walk: HelperWalk;
 }
 
 interface CrewFamilyViewProps {
@@ -337,6 +345,7 @@ function CrewFamilyView({
       for (const [id, bot] of bots.current) {
         bot.root.visible = false;
         bot.footing = undefined;
+        bot.walk.reset();
         const frame = tracker.frame(id, nowMs);
         const representative = representHidden(
           id,
@@ -433,6 +442,7 @@ function CrewFamilyView({
       if (found === undefined || index === undefined || !shown.has(id)) {
         bot.root.visible = false;
         bot.footing = undefined;
+        bot.walk.reset();
         const representative = representHidden(
           id,
           bot.root,
@@ -468,44 +478,61 @@ function CrewFamilyView({
       bot.footing.z = doorZ + planned.z;
       bot.footing.detouring = Math.hypot(planned.x - desired.x, planned.z - desired.z) > 1e-8;
       const { x, z } = clearOfParent(planned, family.parentGeneration, spot.radius, drawn);
-      // `input` still holds the place it was last drawn at.
-      const goneX = prior === undefined ? 0 : doorX + x - bot.input.x;
-      const goneZ = prior === undefined ? 0 : doorZ + z - bot.input.z;
-      const step = Math.hypot(goneX, goneZ);
-      bot.root.position.set(x, 0, z);
-      if (bot.root.visible) {
-        const point = anchorPoint.current;
-        point[0] = doorX + x;
-        point[1] = LABEL_HEIGHT * HELPER_SCALE;
-        point[2] = doorZ + z;
-        anchors.setAnchor(agentAnchorId(id), point);
-      } else anchors.removeAnchor(agentAnchorId(id));
-      const place = places.get(id);
-      if (place === undefined) places.set(id, { x: doorX + x, z: doorZ + z });
-      else {
-        place.x = doorX + x;
-        place.z = doorZ + z;
-        place.hidden = false;
-        place.representative = null;
-      }
+      const signal = signalsRef.current.get(id);
       // The parent can walk on while it takes the result: the helper turns to it, and backs off
       // when the parent comes after it.
       const faces = f.phase === "handing_over" ? Math.atan2(-x, -z) : undefined;
+      const asking = signal === "needs_you";
+      const at = bot.walk.step({
+        x: doorX + x,
+        z: doorZ + z,
+        parentX: doorX,
+        parentZ: doorZ,
+        heading: bot.input.heading,
+        asking,
+        still: reducedMotion,
+        backing: faces !== undefined,
+        nowMs,
+      });
+      // `input` still holds the place it was last drawn at.
+      const goneX = prior === undefined ? 0 : at.x - bot.input.x;
+      const goneZ = prior === undefined ? 0 : at.z - bot.input.z;
+      const step = Math.hypot(goneX, goneZ);
+      bot.root.position.set(at.x - doorX, 0, at.z - doorZ);
+      if (bot.root.visible) {
+        const point = anchorPoint.current;
+        point[0] = at.x;
+        point[1] = LABEL_HEIGHT * HELPER_SCALE;
+        point[2] = at.z;
+        anchors.setAnchor(agentAnchorId(id), point);
+      } else anchors.removeAnchor(agentAnchorId(id));
+      const place = places.get(id);
+      if (place === undefined) places.set(id, { x: at.x, z: at.z });
+      else {
+        place.x = at.x;
+        place.z = at.z;
+        place.hidden = false;
+        place.representative = null;
+      }
       const backs = faces !== undefined && goneX * x + goneZ * z > 0;
-      // On the way it faces where it goes, so that the standing foot does not slide.
+      // On the way it faces where it goes, so that the standing foot does not slide. Stopped by
+      // a request, it keeps the way it faced.
       bot.root.rotation.y =
-        !reducedMotion && step > STEP_EPSILON && step < MAX_STEP
-          ? Math.atan2(goneX, goneZ) + (backs ? Math.PI : 0)
-          : homeward
-            ? desired.angle + Math.PI
-            : desired.angle;
-      const signal = signalsRef.current.get(id);
+        at.turn !== undefined
+          ? at.turn
+          : asking && prior !== undefined
+            ? bot.input.heading
+            : !reducedMotion && step > STEP_EPSILON && step < MAX_STEP
+              ? Math.atan2(goneX, goneZ) + (backs ? Math.PI : 0)
+              : homeward
+                ? desired.angle + Math.PI
+                : desired.angle;
       const input = bot.input;
-      input.x = doorX + x;
-      input.z = doorZ + z;
+      input.x = at.x;
+      input.z = at.z;
       input.heading = bot.root.rotation.y;
       input.work = f.phase === "working" ? workRef.current.get(id) : undefined;
-      input.asking = signal === "needs_you";
+      input.asking = asking;
       input.carrying = f.carrying;
       input.faces = faces;
       input.viewer = viewer;
@@ -702,6 +729,7 @@ function CrewBot({ member, projectId, record, reducedMotion, now, register }: Cr
       fade: -1,
       trouble: false,
       footing: undefined,
+      walk: createHelperWalk(),
     });
     return () => register(member.id, null);
   }, [register, member.id, robot, suit, mark, collar]);
