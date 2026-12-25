@@ -189,10 +189,16 @@ export function isSessionOnlyTool(toolName: string | undefined): boolean {
   return toolName === "AskUserQuestion" || toolName === "ExitPlanMode";
 }
 
-/** Whether a tool input is small enough to keep in memory while its hook response is held. */
-function withinHeldInputCap(toolInput: unknown): boolean {
+/**
+ * Whether a tool input can be held: small enough to keep in memory meanwhile, and shown to the
+ * user as it is. A number too large to be finite would be written out as `null` (#617).
+ */
+function holdableInput(toolInput: unknown): boolean {
   try {
-    const text = JSON.stringify(toolInput);
+    const text = JSON.stringify(toolInput, (_key, value: unknown) => {
+      if (typeof value === "number" && !Number.isFinite(value)) throw new RangeError("not finite");
+      return value;
+    });
     return (text === undefined ? 0 : Buffer.byteLength(text, "utf8")) <= MAX_HELD_INPUT_BYTES;
   } catch {
     return false;
@@ -429,7 +435,7 @@ export class PermissionBridge {
       viewedBy(projectId) &&
       !this.#closed &&
       this.#held.size < MAX_HELD &&
-      withinHeldInputCap(toolInput);
+      holdableInput(toolInput);
     const requestId = (this.#options.newRequestId ?? (() => `bridge:request:${randomUUID()}`))();
     const preview = isSessionOnlyTool(toolName)
       ? sessionInputPreview(toolName, toolInput)
