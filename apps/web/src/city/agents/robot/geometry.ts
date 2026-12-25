@@ -45,7 +45,7 @@ export const BONES = [
 export type BoneName = (typeof BONES)[number];
 
 /** Material slots, in drawing order. */
-export const ROLES = ["shadow", "warning", "outline", "shell", "suit", "light"] as const;
+export const ROLES = ["shadow", "warning", "outline", "shell", "suit", "mark", "light"] as const;
 export type Role = (typeof ROLES)[number];
 
 export interface Proportions {
@@ -183,7 +183,15 @@ function normalized(source: BufferGeometry, place: Place): BufferGeometry {
 type Parts = Record<Role, BufferGeometry[]>;
 
 class Builder {
-  readonly parts: Parts = { shadow: [], warning: [], outline: [], shell: [], suit: [], light: [] };
+  readonly parts: Parts = {
+    shadow: [],
+    warning: [],
+    outline: [],
+    shell: [],
+    suit: [],
+    mark: [],
+    light: [],
+  };
 
   /** Adds a part that follows `bone`, drawn in `role`'s material tinted by `shade`. */
   add(role: Role, bone: BoneName, source: BufferGeometry, shade: Shade, place: Place = {}) {
@@ -404,7 +412,7 @@ function withShade(
   return [g, shade, place];
 }
 
-/** The project mark: a kite cut into the chest. */
+/** The project mark: a kite on the chest, and the strap of a courier. */
 const KITE = [0, 0, PI / 4] as const;
 
 function addTorso(b: Builder, pip: boolean) {
@@ -426,19 +434,20 @@ function addTorso(b: Builder, pip: boolean) {
   const top = pip ? 0.215 : 0.24;
   if (pip) {
     b.main("suit", "body", shell(PIP_CHEST, 2.9, BODY_SIDES), SUIT, upright);
-    b.add("shell", "body", box(0.055, 0.055, 0.012), INK, { at: [0, 0.13, 0.113], turn: KITE });
+    b.add("shell", "body", box(0.09, 0.09, 0.012), INK, { at: [0, 0.13, 0.113], turn: KITE });
+    b.add("mark", "body", box(0.062, 0.062, 0.012), SUIT, { at: [0, 0.13, 0.118], turn: KITE });
   } else {
     b.main("shell", "body", shell(COURIER_CHEST, 3.55, BODY_SIDES), ENAMEL, upright);
     // A diagonal courier strap disappears behind the clasp.
-    b.add("suit", "body", box(0.038, 0.274, 0.016), SUIT_FABRIC, {
+    b.add("mark", "body", box(0.038, 0.274, 0.016), SUIT, {
       at: [0, 0.135, 0.094],
       turn: [0, 0, -0.767],
     });
-    b.add("shell", "body", box(0.078, 0.078, 0.018), INK, {
+    b.add("shell", "body", box(0.088, 0.088, 0.018), INK, {
       at: [0.006, 0.138, 0.103],
       turn: KITE,
     });
-    b.add("suit", "body", box(0.046, 0.046, 0.014), SUIT_BRIGHT, {
+    b.add("mark", "body", box(0.058, 0.058, 0.014), SUIT, {
       at: [0.006, 0.138, 0.111],
       turn: KITE,
     });
@@ -657,6 +666,11 @@ export function collarGeometry(kind: RobotKind): BufferGeometry {
 /** Legs and boots in the standing pose, to point at. */
 export function legsGeometry(): BufferGeometry {
   return pooled("legs", () => normalized(box(0.3, 0.42, 0.2), { at: [0, 0.21, 0.02] }));
+}
+
+/** Around the open palm, a little larger than it: what the pointer hits while it is raised. */
+export function palmGeometry(): BufferGeometry {
+  return pooled("palm", () => normalized(box(0.19, 0.2, 0.12), { at: [0.012, -0.035, 0.008] }));
 }
 
 export function disposeRobotGeometry(): void {

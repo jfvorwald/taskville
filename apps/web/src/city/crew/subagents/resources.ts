@@ -10,6 +10,7 @@ import {
 } from "three";
 import { colorMaterial } from "../../agents/resources.ts";
 import { FADE_STEPS } from "../../agents/robot/materials.ts";
+import { BODY_SCALE } from "../../agents/robot/robot.ts";
 import { EMOTE_Y } from "../../attention/marks.ts";
 
 // Pooled GPU resources for the crew beside the robot itself: the result cube, the dot, the
@@ -21,13 +22,17 @@ interface CrewGeometries {
   dot: BufferGeometry;
 }
 
+/** Side of the result cube: 0.6 m on a full-size robot. */
+const CUBE = 0.6 / BODY_SCALE;
+
 let geometries: CrewGeometries | undefined;
 const fadeMaterials = new Map<string, MeshStandardMaterial>();
 const labelMaterials = new Map<string, SpriteMaterial>();
 
 export function crewGeometries(): CrewGeometries {
   geometries ??= {
-    cube: new BoxGeometry(0.6, 0.6, 0.6),
+    // Placed with `Robot.follow`, which scales it like the robot.
+    cube: new BoxGeometry(CUBE, CUBE, CUBE),
     dot: new SphereGeometry(0.16, 12, 8),
   };
   return geometries;

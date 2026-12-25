@@ -1,7 +1,9 @@
-import { type Bone, Sprite, Vector3 } from "three";
+import { type Bone, type BoxGeometry, Mesh, Raycaster, Sprite, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
+import { projectColor } from "../../../src/city/agents/identity.ts";
 import { LABEL_HEIGHT } from "../../../src/city/agents/labelEntries.ts";
 import { ROLES } from "../../../src/city/agents/robot/geometry.ts";
+import { robotMaterials } from "../../../src/city/agents/robot/materials.ts";
 import {
   type BoneName,
   createRobot,
@@ -11,7 +13,11 @@ import {
 import { agentScale } from "../../../src/city/agents/scale.ts";
 import { EMOTE_SIZE, placeEmote } from "../../../src/city/attention/marks.ts";
 import { HELPER_SCALE } from "../../../src/city/crew/subagents/generation.ts";
-import { PILL_SIZE, placePill } from "../../../src/city/crew/subagents/resources.ts";
+import {
+  crewGeometries,
+  PILL_SIZE,
+  placePill,
+} from "../../../src/city/crew/subagents/resources.ts";
 import {
   CITY_CAMERA,
   CITY_LAYOUT,
@@ -69,8 +75,8 @@ function vertices(robot: Robot, bones: readonly BoneName[]): Vector3[] {
   return out;
 }
 
-function extent(points: readonly Vector3[]) {
-  const seen = points.map((p) => projectToScreen(p, ZOOM, VIEW, CITY_CAMERA));
+function extent(points: readonly Vector3[], camera = CITY_CAMERA) {
+  const seen = points.map((p) => projectToScreen(p, ZOOM, VIEW, camera));
   const xs = seen.map(({ x }) => x);
   const ys = seen.map(({ y }) => y);
   return {
@@ -97,6 +103,60 @@ describe.each(KINDS)("$kind at scale $scale", ({ kind, scale }) => {
       expect(robot.bone("fingers").scale.x).toBe(0);
     },
   );
+
+  it.each([0, 90, 180, -90])("turns the palm to a viewer who orbited by %i degrees", (offset) => {
+    const robot = createRobot(kind);
+    const camera = { ...CITY_CAMERA, azimuth: CITY_CAMERA.azimuth + offset };
+    const viewer = (camera.azimuth * Math.PI) / 180;
+    pose(robot, scale, { asking: true, heading: 1.1, viewer });
+    const palm = extent(vertices(robot, ["palm"]), camera);
+    const head = extent(vertices(robot, ["head"]), camera);
+    expect(palm.left - head.right).toBeGreaterThan(0);
+    // The visor faces the viewer too.
+    const gaze = robot.bone("head").getWorldDirection(new Vector3());
+    expect(gaze.x * Math.sin(viewer) + gaze.z * Math.cos(viewer)).toBeGreaterThan(0.85);
+  });
+
+  it("can be picked by its raised palm, and only while it is raised", () => {
+    const robot = createRobot(kind);
+    const from = new Vector3(1, Math.tan((CITY_CAMERA.elevation * Math.PI) / 180) * Math.SQRT2, 1);
+    pose(robot, scale, { asking: true });
+    const points = vertices(robot, ["palm"]);
+    const middle = points.reduce((sum, p) => sum.add(p), new Vector3()).divideScalar(points.length);
+    const ray = new Raycaster(
+      middle.clone().addScaledVector(from, 10),
+      from.clone().negate().normalize(),
+    );
+    expect(ray.intersectObject(robot.root, true).length).toBeGreaterThan(0);
+    pose(robot, scale);
+    expect(ray.intersectObject(robot.root, true)).toHaveLength(0);
+  });
+
+  it("holds a result between its gloves, standing and walking", () => {
+    const robot = createRobot(kind);
+    const cube = new Mesh(crewGeometries().cube);
+    for (const x of [0, 0, 0.2, 0.4, 0.6]) {
+      pose(robot, scale, { x, heading: Math.PI / 2, carrying: true });
+      robot.follow("grip", cube);
+      cube.updateMatrix();
+      const inCube = (name: BoneName) =>
+        robot.root
+          .worldToLocal(worldOf(robot.bone(name)))
+          .applyMatrix4(cube.matrix.clone().invert());
+      const half = (crewGeometries().cube as BoxGeometry).parameters.width / 2;
+      for (const [name, side] of [
+        ["handLeft", 1],
+        ["handRight", -1],
+      ] as const) {
+        const hand = inCube(name);
+        // The middle of the glove is half a glove from the side of the cube, level with it.
+        expect(hand.x * side - half).toBeGreaterThan(0.02);
+        expect(hand.x * side - half).toBeLessThan(0.055);
+        expect(Math.abs(hand.y)).toBeLessThan(half);
+        expect(Math.abs(hand.z)).toBeLessThan(half);
+      }
+    }
+  });
 
   it("keeps the palm out of sight when nobody is asked", () => {
     const robot = createRobot(kind);
@@ -233,8 +293,38 @@ describe("shared parts", () => {
       const drawn = geometry.groups.filter((_, i) => ROLES[i] !== "warning");
       expect(drawn.reduce((sum, { count }) => sum + count / 3, 0)).toBeLessThan(6_000);
       // The block robot took nine draws.
-      expect(drawn.length).toBeLessThanOrEqual(5);
+      expect(drawn.length).toBeLessThanOrEqual(6);
     }
+  });
+
+  it("wears the color of its project on the chest, whoever it is and whatever happens", () => {
+    const mark = projectColor("kite-fen");
+    expect(projectColor("kite-fen")).toBe(mark);
+    expect(projectColor("lantern-shoal")).not.toBe(mark);
+    const at = ROLES.indexOf("mark");
+    const looks = [
+      { suit: "#6f7de0" },
+      { suit: "#5fbf83" },
+      { suit: "#6f7de0", trouble: true },
+    ].map((look) => robotMaterials({ ...look, mark })[at]);
+    expect(looks[0]).toBeDefined();
+    expect(new Set(looks).size).toBe(1);
+    expect(robotMaterials({ suit: "#6f7de0", mark: projectColor("lantern-shoal") })[at]).not.toBe(
+      looks[0],
+    );
+    for (const kind of ["courier", "pip"] as const) {
+      const { geometry } = createRobot(kind).mesh;
+      expect(geometry.groups[at]?.count).toBeGreaterThan(0);
+    }
+  });
+
+  it("keeps the visor dark in a copy that Crew view fades", () => {
+    const shell = robotMaterials({ suit: "#6f7de0" })[ROLES.indexOf("shell")];
+    if (shell === undefined) throw new Error("No shell material");
+    const copy = shell.clone();
+    expect(copy.customProgramCacheKey()).toBe(shell.customProgramCacheKey());
+    expect(copy.onBeforeCompile).toBe(shell.onBeforeCompile);
+    expect(copy.clone().onBeforeCompile).toBe(shell.onBeforeCompile);
   });
 });
 

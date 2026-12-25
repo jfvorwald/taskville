@@ -5,7 +5,7 @@ import { type Agent, type Attention, presenceIndex } from "../../../data/domain.
 import { useData } from "../../../data/react.ts";
 import { type DataStore, dataStore } from "../../../data/store.ts";
 import { type AnchorSource, worldAnchors } from "../../../overlays/host/index.ts";
-import { agentColors } from "../../agents/identity.ts";
+import { agentColors, projectColor } from "../../agents/identity.ts";
 import { LABEL_HEIGHT } from "../../agents/labelEntries.ts";
 import { colorMaterial, sharedGeometries } from "../../agents/resources.ts";
 import {
@@ -14,7 +14,15 @@ import {
   robotMaterials,
   suitColor,
 } from "../../agents/robot/materials.ts";
-import { BODY_SCALE, createRobot, type Robot, type RobotInput } from "../../agents/robot/robot.ts";
+import {
+  BODY_SCALE,
+  createRobot,
+  MAX_STEP,
+  type Robot,
+  type RobotInput,
+  STEP_EPSILON,
+  viewerOf,
+} from "../../agents/robot/robot.ts";
 import type { AgentView } from "../../agents/types.ts";
 import { areaFor, type WorkArea } from "../../agents/workLoop.ts";
 import { useAttentionMarks } from "../../attention/useAttentionMarks.ts";
@@ -41,8 +49,6 @@ export interface SubagentCrewProps {
 }
 
 const MARKER_Y = 0.8;
-/** In both hands, in front of the chest. */
-const CARRY_POSITION = [0, 1.55, 1.05] as const;
 /** Beside the helmet of a session, on the viewer's right. */
 const DOT_ASIDE = 0.6;
 const DOT_Y = 3.35;
@@ -157,6 +163,7 @@ interface BotHandle {
   scarf: Mesh;
   cube: Mesh;
   suitHex: string;
+  markHex: string;
   trimHex: string;
   input: RobotInput;
   /** The look last put on, so a frame with the same one assigns nothing. */
@@ -192,6 +199,7 @@ function CrewFamilyView({
   work,
 }: CrewFamilyViewProps) {
   const attention = useData((s) => s.attention, store);
+  const projectId = useData((s) => s.projectId, store);
   const signals = useMemo(
     () => new Map(family.members.map((m) => [m.id, crewSignal(m, attention)])),
     [family.members, attention],
@@ -292,9 +300,10 @@ function CrewFamilyView({
     fannedAtMs.current = store.now();
   }, [store]);
 
-  useFrame(() => {
+  useFrame(({ camera }) => {
     const g = root.current;
     if (g === null) return;
+    const viewer = viewerOf(camera);
     const nowMs = store.now();
     live.current.length = 0;
     phases.current.length = 0;
@@ -438,6 +447,9 @@ function CrewFamilyView({
         !reducedMotion && prior && (f.outward < 1 || prior.detouring)
           ? formation.doorStep(parentAnchor, desired, prior, reach)
           : desired;
+      const goneX = prior === undefined ? 0 : doorX + x - prior.x;
+      const goneZ = prior === undefined ? 0 : doorZ + z - prior.z;
+      const step = Math.hypot(goneX, goneZ);
       bot.footing ??= { x: 0, z: 0, detouring: false };
       bot.footing.x = doorX + x;
       bot.footing.z = doorZ + z;
@@ -458,7 +470,13 @@ function CrewFamilyView({
         place.hidden = false;
         place.representative = null;
       }
-      bot.root.rotation.y = homeward ? desired.angle + Math.PI : desired.angle;
+      // On the way it faces where it goes, so that the standing foot does not slide.
+      bot.root.rotation.y =
+        !reducedMotion && step > STEP_EPSILON && step < MAX_STEP
+          ? Math.atan2(goneX, goneZ)
+          : homeward
+            ? desired.angle + Math.PI
+            : desired.angle;
       const signal = signalsRef.current.get(id);
       const input = bot.input;
       input.x = doorX + x;
@@ -467,18 +485,22 @@ function CrewFamilyView({
       input.work = f.phase === "working" ? workRef.current.get(id) : undefined;
       input.asking = signal === "needs_you";
       input.carrying = f.carrying;
+      input.viewer = viewer;
       input.seconds = nowMs / 1000;
       input.still = reducedMotion;
       bot.robot.update(input);
       bot.robot.follow("body", bot.torso);
       bot.robot.follow("body", bot.scarf);
       bot.robot.follow("head", bot.head);
+      if (f.carrying) bot.robot.follow("grip", bot.cube);
       const fade = Math.round(f.opacity * FADE_STEPS);
       const trouble = signal === "trouble";
       if (fade !== bot.fade || trouble !== bot.trouble) {
         bot.fade = fade;
         bot.trouble = trouble;
-        bot.robot.setMaterials(robotMaterials({ suit: bot.suitHex, trouble, opacity: f.opacity }));
+        bot.robot.setMaterials(
+          robotMaterials({ suit: bot.suitHex, mark: bot.markHex, trouble, opacity: f.opacity }),
+        );
         const trim = crewMaterial(bot.trimHex, f.opacity);
         bot.scarf.material = trim;
         bot.cube.material = trim;
@@ -517,6 +539,7 @@ function CrewFamilyView({
         <CrewBot
           key={member.id}
           member={member}
+          projectId={projectId}
           record={attention.find((a) => a.agentId === member.id)}
           reducedMotion={reducedMotion}
           now={store.now}
@@ -605,6 +628,7 @@ function NeedsYouDot({
 
 interface CrewBotProps {
   member: CrewMember;
+  projectId: string | null;
   record: Attention | undefined;
   reducedMotion: boolean;
   now: () => number;
@@ -612,9 +636,10 @@ interface CrewBotProps {
 }
 
 /** One subagent: the same Pip as in `AgentBlock`, its collar in the parent's color, and a result cube. */
-function CrewBot({ member, record, reducedMotion, now, register }: CrewBotProps) {
+function CrewBot({ member, projectId, record, reducedMotion, now, register }: CrewBotProps) {
   const geo = sharedGeometries("pip");
   const { body: suit, trim } = agentColors(member.view);
+  const mark = projectId === null ? suit : projectColor(projectId);
   // The parent wears this color as its suit.
   const collar = suitColor(trim);
   const robot = useMemo(() => createRobot("pip"), []);
@@ -653,6 +678,7 @@ function CrewBot({ member, record, reducedMotion, now, register }: CrewBotProps)
       scarf: scarf.current,
       cube: cube.current,
       suitHex: suit,
+      markHex: mark,
       trimHex: collar,
       input: {
         x: 0,
@@ -669,7 +695,7 @@ function CrewBot({ member, record, reducedMotion, now, register }: CrewBotProps)
       footing: undefined,
     });
     return () => register(member.id, null);
-  }, [register, member.id, robot, suit, collar]);
+  }, [register, member.id, robot, suit, mark, collar]);
 
   return (
     <group ref={root} visible={false} scale={HELPER_SCALE} userData={{ agentId: member.id }}>
@@ -688,7 +714,6 @@ function CrewBot({ member, record, reducedMotion, now, register }: CrewBotProps)
         geometry={crewGeometries().cube}
         material={colorMaterial(collar)}
         visible={false}
-        position={CARRY_POSITION}
       />
     </group>
   );

@@ -2,19 +2,21 @@ import { useFrame } from "@react-three/fiber";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { Group, Mesh } from "three";
 import { useAttentionMarks } from "../attention/useAttentionMarks.ts";
-import { agentColors } from "./identity.ts";
+import { agentColors, projectColor } from "./identity.ts";
 import { LabelSprite } from "./LabelSprite.tsx";
 import { agentLabel } from "./label.ts";
 import { LABEL_HEIGHT } from "./labelEntries.ts";
 import { colorMaterial, sharedGeometries } from "./resources.ts";
 import { pointerMaterial, robotMaterials, suitColor } from "./robot/materials.ts";
-import { BODY_SCALE, createRobot, type RobotInput } from "./robot/robot.ts";
+import { BODY_SCALE, createRobot, type RobotInput, viewerOf } from "./robot/robot.ts";
 import { agentScale } from "./scale.ts";
 import type { AgentView } from "./types.ts";
 import { workAreaOf } from "./workLoop.ts";
 
 export interface AgentBlockProps {
   agent: AgentView;
+  /** The project the agent works in: its color is on the chest. */
+  projectId?: string | null;
   /** Stand still: no walking, no work loops (reduced motion). */
   reducedMotion?: boolean;
   /** Draw the name and status as a local sprite label. False when the world-labels slot draws them. */
@@ -29,6 +31,7 @@ export interface AgentBlockProps {
  */
 export function AgentBlock({
   agent,
+  projectId = null,
   reducedMotion = false,
   localLabel = true,
   now,
@@ -45,7 +48,11 @@ export function AgentBlock({
 
   const robot = useMemo(() => createRobot(kind), [kind]);
   useEffect(() => () => robot.dispose(), [robot]);
-  const materials = robotMaterials({ suit: colors.body, trouble });
+  const materials = robotMaterials({
+    suit: colors.body,
+    trouble,
+    ...(projectId === null ? {} : { mark: projectColor(projectId) }),
+  });
   // Only on a change: Crew view fades a bot by swapping its materials for copies (`setDim`).
   useLayoutEffect(() => robot.setMaterials(materials), [robot, materials]);
 
@@ -83,6 +90,7 @@ export function AgentBlock({
     next.heading = p.heading;
     next.work = workAreaOf(v);
     next.asking = v.attention?.level === "needs_you";
+    next.viewer = viewerOf(state.camera);
     next.seconds = state.clock.elapsedTime;
     next.still = reducedMotion;
     robot.update(next);

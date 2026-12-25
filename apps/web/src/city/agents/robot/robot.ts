@@ -3,6 +3,7 @@ import {
   Group,
   type Material,
   Matrix4,
+  Mesh,
   type Object3D,
   Quaternion,
   Skeleton,
@@ -18,11 +19,12 @@ import {
   type BoneName,
   legLength,
   PROPORTIONS,
+  palmGeometry,
   type RobotKind,
   robotGeometry,
   WRIST,
 } from "./geometry.ts";
-import { robotMaterials } from "./materials.ts";
+import { pointerMaterial, robotMaterials } from "./materials.ts";
 
 export type { BoneName, RobotKind } from "./geometry.ts";
 
@@ -35,10 +37,16 @@ export const BODY_SCALE = 3.37;
 /** Ground covered by one full walk cycle, in units of the geometry; see `footPath`. */
 const STRIDE = 0.6;
 /** Farther than this in one frame is a new place, not a step. */
-const MAX_STEP = 1.5;
-const STEP_EPSILON = 1e-4;
-/** Someone who needs you turns to the city's viewer, a little off so the visor keeps its depth. */
-const FACE_VIEWER = (CITY_CAMERA.azimuth * Math.PI) / 180 - 0.13;
+export const MAX_STEP = 1.5;
+export const STEP_EPSILON = 1e-4;
+/** Someone who needs you turns to the viewer, a little off so the visor keeps its depth. */
+const ASIDE_OF_VIEWER = -0.13;
+const DEFAULT_VIEWER = (CITY_CAMERA.azimuth * Math.PI) / 180;
+
+/** The way from the city to `camera`, as a heading. */
+export function viewerOf({ matrixWorld: { elements } }: Object3D): number {
+  return Math.atan2(elements[8], elements[10]);
+}
 
 export interface RobotInput {
   /** Where the feet are in the city; only the distance walked since the last update counts. */
@@ -47,6 +55,8 @@ export interface RobotInput {
   heading: number;
   work: WorkArea | undefined;
   asking: boolean;
+  /** Where the viewer looks from, as a heading (`viewerOf`). Default: the city's own view. */
+  viewer?: number;
   /** Both hands hold something in front, also on the way. */
   carrying?: boolean;
   /** The clock the work loops follow. */
@@ -64,8 +74,8 @@ export interface Robot {
   update(input: RobotInput): void;
   bone(name: BoneName): Bone;
   boneIndex(name: BoneName): number;
-  /** Lays `object`, a child of the same group as `root`, exactly over a bone. */
-  follow(name: "body" | "head", object: Object3D): void;
+  /** Lays `object`, a child of the same group as `root`, over a bone or between the gloves. */
+  follow(name: "body" | "head" | "grip", object: Object3D): void;
   setMaterials(materials: Material[]): void;
   dispose(): void;
 }
@@ -73,6 +83,10 @@ export interface Robot {
 const NEUTRAL = { suit: "#8d8ae0" };
 const TAU = Math.PI * 2;
 const UP = new Vector3(0, 1, 0);
+
+/** Where each glove is while it holds a result, beside the middle of the cube. */
+const GRIP = { x: 0.13, y: 0.1, z: 0.29 } as const;
+const gripMatrix = new Matrix4().makeTranslation(0, GRIP.y, GRIP.z);
 
 const shoulder = new Vector3();
 const palm = new Vector3();
@@ -189,6 +203,10 @@ export function createRobot(kind: RobotKind): Robot {
   mesh.userData.isHull = true;
   mesh.raycast = () => {};
   turn.add(mesh);
+  // The raised palm is outside those shapes. Lowered, its bone and this have no size.
+  const reach = new Mesh(palmGeometry(), pointerMaterial());
+  reach.userData.isHull = true;
+  byName.palm.add(reach);
 
   let lastX: number | undefined;
   let lastZ = 0;
@@ -210,7 +228,8 @@ export function createRobot(kind: RobotKind): Robot {
 
     const sway = walking ? Math.sin(cycle * TAU) : 0;
     const tilt = walking ? Math.cos(cycle * TAU) : 0;
-    turn.rotation.y = asking && !walking ? FACE_VIEWER - input.heading : 0;
+    turn.rotation.y =
+      asking && !walking ? (input.viewer ?? DEFAULT_VIEWER) + ASIDE_OF_VIEWER - input.heading : 0;
     const { body, head } = byName;
     body.position.set(
       0.012 * sway,
@@ -276,7 +295,8 @@ export function createRobot(kind: RobotKind): Robot {
         settle = 0;
       } else if (reading || carrying) {
         pole.set(s * 0.45, -1, 0);
-        palm.set(s * 0.168, 0.078, 0.234);
+        if (reading) palm.set(s * 0.168, 0.078, 0.234);
+        else palm.set(s * GRIP.x, GRIP.y, GRIP.z);
         hand.rotation.set(-1.68, -s * 0.4, 0);
         settle = 0.48;
       } else if (work === "workshop") {
@@ -333,7 +353,7 @@ export function createRobot(kind: RobotKind): Robot {
       if (name === "head") {
         byName.head.updateMatrix();
         composed.multiply(byName.head.matrix);
-      }
+      } else if (name === "grip") composed.multiply(gripMatrix);
       composed.decompose(object.position, object.quaternion, object.scale);
     },
     setMaterials(materials) {

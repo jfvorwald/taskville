@@ -39,6 +39,11 @@ export function agentColors(v: AgentView): AgentColors {
   return { body, trim: colorFrom(`trim:${identityKey(v)}`) };
 }
 
+/** The color a project's people carry on the chest, the same for everyone and in every state. */
+export function projectColor(projectId: string): string {
+  return colorFrom(`project:${projectId}`);
+}
+
 const HUE_MIN = 55;
 const HUE_SPAN = 285;
 

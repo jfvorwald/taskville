@@ -14,6 +14,8 @@ const OUTLINE = "#0b1426";
 export interface RobotLook {
   /** `#rrggbb` */
   readonly suit: string;
+  /** `#rrggbb` of the project, on the clasp. The suit's color without one. */
+  readonly mark?: string;
   readonly trouble?: boolean;
   /** 0 to 1. */
   readonly opacity?: number;
@@ -56,17 +58,23 @@ function hidden(): Material {
  * color otherwise.
  */
 function glowInOwnColor(m: MeshStandardMaterial): MeshStandardMaterial {
-  m.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      "#include <emissivemap_fragment>",
-      "#include <emissivemap_fragment>\n\ttotalEmissiveRadiance *= vColor.rgb;",
-    );
-  };
-  m.customProgramCacheKey = () => "robot-glow";
+  m.onBeforeCompile = tintGlow;
+  m.customProgramCacheKey = glowKey;
+  // three.js leaves both out of a copy, and Crew view fades copies.
+  m.clone = () => glowInOwnColor(new MeshStandardMaterial().copy(m));
   return m;
 }
 
-function make(role: Role, suit: string, trouble: boolean, step: number): Material {
+function tintGlow(shader: { fragmentShader: string }): void {
+  shader.fragmentShader = shader.fragmentShader.replace(
+    "#include <emissivemap_fragment>",
+    "#include <emissivemap_fragment>\n\ttotalEmissiveRadiance *= vColor.rgb;",
+  );
+}
+
+const glowKey = () => "robot-glow";
+
+function make(role: Role, suit: string, mark: string, trouble: boolean, step: number): Material {
   const solid = step >= FADE_STEPS;
   const fading = solid ? {} : { transparent: true, opacity: step / FADE_STEPS, depthWrite: false };
   switch (role) {
@@ -114,6 +122,17 @@ function make(role: Role, suit: string, trouble: boolean, step: number): Materia
           ...fading,
         });
       });
+    case "mark":
+      return sharedMaterial(`mark:${mark}:${step}`, () => {
+        const color = suitColor(mark);
+        return new MeshStandardMaterial({
+          color,
+          roughness: 0.4,
+          emissive: color,
+          emissiveIntensity: 0.25,
+          ...fading,
+        });
+      });
     case "light":
       return sharedMaterial(`light:${step}`, () => {
         return new MeshBasicMaterial({ vertexColors: true, toneMapped: false, ...fading });
@@ -122,12 +141,17 @@ function make(role: Role, suit: string, trouble: boolean, step: number): Materia
 }
 
 /** The shared materials for a look, one per group of `robotGeometry`. */
-export function robotMaterials({ suit, trouble = false, opacity = 1 }: RobotLook): Material[] {
+export function robotMaterials({
+  suit,
+  mark = suit,
+  trouble = false,
+  opacity = 1,
+}: RobotLook): Material[] {
   const step = Math.round(Math.min(1, Math.max(0, opacity)) * FADE_STEPS);
-  const key = `${suit}:${trouble}:${step}`;
+  const key = `${suit}:${mark}:${trouble}:${step}`;
   let list = lists.get(key);
   if (list === undefined) {
-    list = ROLES.map((role) => make(role, suit, trouble, step));
+    list = ROLES.map((role) => make(role, suit, mark, trouble, step));
     lists.set(key, list);
   }
   return list;
