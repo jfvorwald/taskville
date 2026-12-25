@@ -98,18 +98,17 @@ const FEATURE_VALUE =
 
 // A `value:` field or a continued command can be explained by a later line.
 const VALUE_FIELD = /(?<![A-Za-z])value["'`]?\s*[:=]/iu;
-// A name given a value, which a later line can use as a password.
-const ASSIGNMENT = /(?<![=!<>])=(?![=>~])\s{0,8}\S/u;
+// A line of prose or paths. Anything else, or a `set` command, can hand a value to a later line.
+const PLAIN = /^(?!\s*set)[\p{L}\p{N}\s.,!?'’()#*_/–—…-]*$/iu;
 // Any pipe counts: a comment or an open group can follow it on the same line.
 const CONTINUATION = /\||[\\&]$/u;
 
-// The longest token the redactor judges by its randomness.
-const MAX_TOKEN = 256;
+// A run of token characters, up to the longest one the redactor judges by its randomness.
+const TOKEN_RUN = /[A-Za-z0-9+/=_-]{20,256}/gu;
 
-/** A random-looking word. The redactor's own scan judges each side of an inner `=` alone. */
-function hasOpaqueWord(line: string): boolean {
-  return line.split(WRAP).some((word) => isHighEntropyToken(word.slice(0, MAX_TOKEN)));
-}
+/** A random-looking run. The redactor's own scan judges each side of an inner `=` alone. */
+const hasOpaqueRun = (line: string): boolean =>
+  (line.match(TOKEN_RUN) ?? []).some(isHighEntropyToken);
 
 function mentionsCredential(line: string): boolean {
   const text = line
@@ -193,6 +192,22 @@ function normalizeControls(value: string): string {
   return value.replaceAll("\t", " ").replace(CONTROLS, "");
 }
 
+const mayShowToken = (text: string): boolean =>
+  readings(text).some(
+    (line) => TOKEN_START.test(line) || hasOpaqueRun(line) || redactText(line).spans.length > 0,
+  );
+
+/** `text` with an ellipsis, less any last words that no longer read as harmless without the rest. */
+function clipWords(text: string): string | undefined {
+  let kept = text.trimEnd();
+  while (kept !== "") {
+    const line = `${kept}…`;
+    if (!mayPassCredential(line) && !mayShowToken(line)) return line;
+    kept = kept.slice(0, Math.max(0, kept.lastIndexOf(" "))).trimEnd();
+  }
+  return undefined;
+}
+
 /** An optional local excerpt: the first line, or nothing when it may pass a credential. */
 export function localLine(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -208,7 +223,7 @@ export function localLine(value: unknown): string | undefined {
     boundary < value.length &&
     (VALUE_FIELD.test(plain) ||
       CONTINUATION.test(plain.trimEnd()) ||
-      (ASSIGNMENT.test(plain) && mayPassCredential(value.slice(boundary))));
+      (!PLAIN.test(plain) && mayPassCredential(value.slice(boundary))));
   if (explainedLater || mayPassCredential(plain)) return undefined;
 
   // Give the redactor a recognized line break without moving the original boundary.
@@ -244,10 +259,7 @@ export function localLine(value: unknown): string | undefined {
   const text = normalizeControls(maskAtBoundary(redacted, boundary)).trim();
   // A mask with anything attached may cover only the start or end of what the shell would join.
   if (ATTACHED_MASK.test(text)) return undefined;
-  if (readings(text).some((line) => TOKEN_START.test(line) || hasOpaqueWord(line)))
-    return undefined;
-  if (text === "" || readings(text).some((line) => redactText(line).spans.length > 0))
-    return undefined;
+  if (text === "" || mayShowToken(text)) return undefined;
   let points = 0;
   let offset = 0;
   let clipAt = 0;
@@ -257,7 +269,7 @@ export function localLine(value: unknown): string | undefined {
       const cut = [...text.matchAll(MARKER)].find(
         ({ index, 0: mask }) => index < clipAt && index + mask.length > clipAt,
       );
-      return `${text.slice(0, cut?.index ?? clipAt).trimEnd()}…`;
+      return clipWords(text.slice(0, cut?.index ?? clipAt));
     }
     clipAt = offset;
     offset += point.length;

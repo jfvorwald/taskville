@@ -488,6 +488,12 @@ it.each([
   "export DB=plumword\nmysql -p$DB app",
   'db = "plumword"\nconnect(password=db)',
   "$db := 'plumword'\n\nthen log in with --password $db",
+  'read -r DB <<< plumword\nmysql -p"$DB" app',
+  'echo plumword | read DB\nmysql -p"$DB" app',
+  'set -x DB plumword\nmysql -p"$DB" app',
+  "DB: plumword\nlogin --password DB",
+  "printf %s plumword > db.txt\nmysql -p$(cat db.txt) app",
+  "Use `plumword` for the database\nmysql -p<that word> app",
 ])("omits a first line that assigns a value a later line uses as a credential: %j", (text) => {
   expect(localLine(text)).toBeUndefined();
 });
@@ -499,7 +505,18 @@ it("keeps a first line with an assignment when no later line passes a credential
 });
 
 it.each([
+  "Fix the login page",
+  "Plan 3, part 2 (draft): it's in src/auth/login_form.ts!".replace(":", ""),
+  "## Repair the sign-in flow",
+])("keeps a plain first line when a later line passes a credential: %j", (first) => {
+  expect(localLine(`${first}\nThen run mysql -phunter42 app`)).toBe(first);
+});
+
+it.each([
   ["alone", (token: string) => token],
+  ["in a question", (token: string) => `Is it ${token}?`],
+  ["before a colon", (token: string) => `${token}: is it still valid`],
+  ["in angle brackets", (token: string) => `Check <${token}> next`],
   ["in a sentence", (token: string) => `Check ${token} next`],
   ["in quotes", (token: string) => `Check "${token}", next`],
 ])("omits an opaque token that only its whole value shows as one, %s", (_name, place) => {
@@ -523,4 +540,27 @@ it("keeps a masked token that ends a question before a later line", () => {
   const mask = maskMarker("github-token");
   expect(localLine(`Which label suits ${token}?\nLater text`)).toBe(`Which label suits ${mask}?`);
   expect(localLine(`Check ${token.slice(0, 12)}?\n${token.slice(12)}`)).toBeUndefined();
+});
+
+it("gives every clipped line again, wherever the clip falls", () => {
+  const phrases = [
+    "password reset page and more words",
+    "token refresh endpoint and more words",
+    "sk-learn models and more words",
+    "secret rotation policy, then pass=ed tests",
+    "a Bearer token support page with basic authentication notes",
+  ];
+  const lost: string[] = [];
+  for (const phrase of phrases) {
+    for (let pad = 60; pad <= 96; pad++) {
+      const line = localLine(
+        `${"go on ".repeat(20).slice(0, pad - 1)} ${phrase} ${"etc ".repeat(20)}`,
+      );
+      if (line !== undefined && localLine(line) !== line) lost.push(line);
+    }
+  }
+  expect(lost).toEqual([]);
+  // The clip falls right after `password`, which reads as a secret without `reset`.
+  const before = `${"go on ".repeat(14)}ab`;
+  expect(localLine(`${before} password reset page`)).toBe(`${before}…`);
 });
