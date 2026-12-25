@@ -62,6 +62,8 @@ test("clock entry scrubs recorded history and Esc/H/L restore the latest live ci
   });
   await record("agent.connected", {});
   await record("activity.started", { activity: "testing" });
+  // The agent list is a drawer at desktop size (M11.18), closed at the start.
+  await page.getByRole("button", { name: /^Agents \d+$/ }).click();
   const agents = page.getByRole("grid", { name: "Agents", exact: true });
   const recorder = agents.getByRole("row", { name: /Recorder/ });
   await expect(recorder).toContainText("Testing");

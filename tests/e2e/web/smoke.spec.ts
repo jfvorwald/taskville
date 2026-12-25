@@ -30,6 +30,8 @@ test.beforeAll(async ({ browser }) => {
   const demo = await runDemo(home);
   expect(demo.code, demo.output).toBe(0);
 
+  // The agent list is a drawer at desktop size (M11.18), closed at the start.
+  await page.getByRole("button", { name: /^Agents \d+$/ }).click();
   controls = page.getByTestId("camera-controls");
   list = page
     .getByRole("grid", { name: "Agents" })

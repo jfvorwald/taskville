@@ -73,7 +73,11 @@ test("opening an archive in history, scrubbing it and returning to live", async 
   await page.goto(`/#pair=${web}`);
   await expect(page.getByTestId("scene-root")).toBeVisible();
   await expect(page.getByTestId("overlay-root")).toContainText("paired");
-  await page.getByRole("combobox", { name: "Project", exact: true }).selectOption(PROJECT);
+  // At desktop size the projects are a row of filters (M11.18), not one list.
+  await page
+    .getByRole("group", { name: "Projects" })
+    .getByRole("button", { name: "Archive e2e" })
+    .click();
 
   await page.getByRole("button", { name: /history/i }).click({ timeout: 5_000 });
   const picker = page.getByRole("combobox", { name: "Timeline", exact: true });

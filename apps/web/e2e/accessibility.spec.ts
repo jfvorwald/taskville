@@ -82,6 +82,8 @@ test.afterAll(async () => {
 });
 
 test("the agent list mirrors the scene, works by keyboard, and has no serious axe violations", async () => {
+  // The list is a drawer at desktop size (M11.18), closed at the start.
+  await page.getByRole("button", { name: /^Agents \d+$/ }).click();
   await expect(list).toBeVisible({ timeout: 20_000 });
   await expect(list).toHaveAttribute("data-testid", "agent-list");
   for (const name of CORE) {

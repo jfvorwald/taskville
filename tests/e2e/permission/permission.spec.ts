@@ -61,6 +61,8 @@ async function openCity(browser: Browser): Promise<Page> {
   await page.goto(`/#pair=${engine.pairingCode}`);
   await expect(page.getByTestId("scene-root")).toBeVisible({ timeout: 20_000 });
   await registerSession(engine, SESSION_ID);
+  // The agent list is a drawer at desktop size (M11.18), closed at the start.
+  await page.getByRole("button", { name: /^Agents \d+$/ }).click();
   await expect(agentRow(page)).toBeVisible({ timeout: 30_000 });
   return page;
 }
