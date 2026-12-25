@@ -99,9 +99,16 @@ interface Person {
   readonly inWords: (agent: ScopedAgent) => Description;
 }
 
+/** Whether two lists hold the very same things. */
+const same = (a: readonly unknown[], b: readonly unknown[]): boolean =>
+  a.length === b.length && a.every((one, i) => one === b[i]);
+
 export function createCardModel() {
   const agentsOf = new WeakMap<ProjectState, readonly ScopedAgent[]>();
   let identities: Identities | undefined;
+  let identified: readonly unknown[] = [];
+  let builtFrom: readonly unknown[] = [];
+  let built: Card[] = [];
   const numbers = new Map<string, number>();
 
   /** Everyone the projects hold, by label ID. */
@@ -114,11 +121,16 @@ export function createCardModel() {
       }
       return { project, agents };
     });
-    identities = identify(
-      parts.flatMap((part) => part.agents),
-      input.timeZone,
-      identities,
-    );
+    // Telling namesakes apart is slow, and changes only when somebody comes, goes or changes.
+    const of = [input.timeZone, ...parts.map((part) => part.agents)];
+    if (identities === undefined || !same(of, identified)) {
+      identified = of;
+      identities = identify(
+        parts.flatMap((part) => part.agents),
+        input.timeZone,
+        identities,
+      );
+    }
     const knownPaths = parts.flatMap(({ agents }) =>
       agents.flatMap((a) => a.tools.flatMap((call) => call.filePaths)),
     );
@@ -164,8 +176,7 @@ export function createCardModel() {
     }
   }
 
-  /** Every card there should be, best first. */
-  return function cards(input: ModelInput): Card[] {
+  function build(input: ModelInput): Card[] {
     const known = people(input);
     const requests: { card: Omit<Card, "request">; request: Omit<CardRequest, "number"> }[] = [];
     const others: { card: Card; rank: number }[] = [];
@@ -248,5 +259,27 @@ export function createCardModel() {
       })),
       ...others.map(({ card }) => card),
     ];
+  }
+
+  /**
+   * Every card there should be, best first. The cards are drawn again on every step of a walk, so
+   * the same list is given back until the news, a choice or the second on the clock has changed.
+   */
+  return function cards(input: ModelInput): Card[] {
+    const from = [
+      input.rows,
+      input.selectedId,
+      input.privacy,
+      input.strict,
+      input.history,
+      input.timeZone,
+      Math.floor(input.now / 1000),
+      ...input.projects,
+    ];
+    if (!same(from, builtFrom)) {
+      builtFrom = from;
+      built = build(input);
+    }
+    return built;
   };
 }
