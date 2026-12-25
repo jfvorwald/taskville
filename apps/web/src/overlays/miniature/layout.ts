@@ -77,6 +77,8 @@ const OTHER_SIDE = 150;
 const HIGH_REQUEST = 120;
 /** How far off the middle a person has to stand to be on a side. */
 const ON_A_SIDE = 40;
+/** How many orders a fresh layout tries while a line stays long. */
+const TURNS = 5;
 /** A settled card moves only for a place that much better. */
 const WORTH_MOVING = 40;
 
@@ -374,11 +376,59 @@ function run(
   };
 }
 
+/** How far the lines run past a long one, all together. */
+const excess = ({ placed }: LayoutResult): number =>
+  placed.reduce(
+    (sum, { line }) => sum + (line === undefined ? 0 : Math.max(0, lengthOf(line) - LONG)),
+    0,
+  );
+
+/**
+ * A layout that holds no places. In order of priority; then, while everybody has a card and a line
+ * is long, the one with the longest is let choose first, since they have the fewest places near
+ * them. The shortest of those is taken.
+ */
+function fresh(request: LayoutRequest, reserved: readonly Rect[]): LayoutResult {
+  const first = run(request, reserved, false);
+  let { cards } = request;
+  let best = first;
+  let found = first;
+  for (let turn = 1; turn < TURNS; turn += 1) {
+    if (found.overflow.length > 0 || excess(best) === 0) break;
+    const worst = longest(found);
+    cards = [
+      ...cards.filter((card) => card.id === worst),
+      ...cards.filter((card) => card.id !== worst),
+    ];
+    found = run({ ...request, cards }, reserved, false);
+    if (found.overflow.length === 0 && excess(found) < excess(best)) best = found;
+  }
+  if (best === first) return best;
+  const order = new Map(request.cards.map((card, index) => [card.id, index]));
+  return {
+    ...best,
+    placed: [...best.placed].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0)),
+  };
+}
+
+/** Whose line is the longest. */
+function longest({ placed }: LayoutResult): string | undefined {
+  let worst: string | undefined;
+  let length = 0;
+  for (const { id, line } of placed) {
+    if (line !== undefined && lengthOf(line) > length) {
+      worst = id;
+      length = lengthOf(line);
+    }
+  }
+  return worst;
+}
+
 function settle(request: LayoutRequest, reserved: readonly Rect[]): LayoutResult {
   // Neither holding places nor keeping cards close may be why somebody is left out.
   const tries = [
     ...(request.previous === undefined ? [] : [() => run(request, reserved, true)]),
-    () => run(request, reserved, false),
+    () => fresh(request, reserved),
     () => run(request, reserved, false, false),
   ];
   let best: LayoutResult | undefined;

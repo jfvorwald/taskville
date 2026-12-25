@@ -339,4 +339,28 @@ describe("where a card set apart goes", () => {
       expect(Math.abs((line?.x1 ?? 0) - 720)).toBeLessThanOrEqual(14);
     }
   });
+
+  it("lets whoever would be left with a long line choose first", () => {
+    // Two places for a card: one near both, one near the middle person only.
+    const reserved: Rect[] = [
+      { left: 0, top: 0, right: 1440, bottom: 296 },
+      { left: 0, top: 384, right: 1440, bottom: 900 },
+      { left: 0, top: 296, right: 296, bottom: 384 },
+      { left: 524, top: 296, right: 716, bottom: 384 },
+      { left: 944, top: 296, right: 1440, bottom: 384 },
+    ];
+    const card = (id: string, left: number): LayoutCard => ({
+      id,
+      width: 200,
+      height: 60,
+      body: { left, top: 440, right: left + 54, bottom: 534 },
+    });
+    const { placed, overflow } = layoutCards({
+      viewport: VIEW,
+      reserved,
+      cards: [card("middle", 560), card("outer", 100)],
+    });
+    expect(overflow).toEqual([]);
+    for (const each of placed) expect(length(each)).toBeLessThanOrEqual(270);
+  });
 });
