@@ -30,6 +30,7 @@ const RAISED: Box = [HALF_WIDTH, -HEIGHT - HAND / 2, HALF_WIDTH + HAND, -HEIGHT 
 const HEAD: Box = [-20, -80, 40, -30];
 const ASKER: readonly Box[] = [HEAD, [-20, -30, 20, 6], [-36, -21, 36, 21]];
 const WORKER: Box = [-20, -78, 20, 8];
+const BODY_ROOM_M = 0.8;
 const HAND_OUT: Box = [20, -80, 40, -40];
 
 /** How much of an asker somebody hides: whether its head or raised hand, and how many px. */
@@ -86,7 +87,11 @@ export function silhouettes(layout: CityLayout) {
   const clash = (a: Point, b: Point): boolean =>
     (apart(a, b)[1] > 0 ? hides(a, b, true) : hides(b, a, true)).area > 0;
 
-  return Object.assign(covers, { hides, clash });
+  /** Whether somebody standing at `at` is wholly over the ground: places nearer its edge hang. */
+  const onGround = ({ x, z }: Point): boolean =>
+    Math.min(layout.bounds.maxX - Math.abs(x), layout.bounds.maxZ - Math.abs(z)) >= BODY_ROOM_M;
+
+  return Object.assign(covers, { hides, clash, onGround });
 }
 
 /** How many places of a waiting line are ever drawn. */
@@ -112,7 +117,7 @@ export interface Waiting {
 
 /**
  * Of one waiting line in its order, those left to its count: the ordinary ones standing past the
- * drawn places, or so close that they would stand in somebody who is drawn: of this line, or
+ * drawn places or at the ground's edge, or so close that they would stand in somebody who is drawn: of this line, or
  * one of the `others` already standing in the city.
  */
 export function countedInLine(
@@ -124,7 +129,8 @@ export function countedInLine(
   const counted: string[] = [];
   for (const [place, w] of line.entries()) {
     if (w.keep || w.onTheWay) continue;
-    if (place < DRAWN_PLACES && !drawn.some((other) => covers(w, other, false))) drawn.push(w);
+    const room = place < DRAWN_PLACES && covers.onGround(w);
+    if (room && !drawn.some((other) => covers(w, other, false))) drawn.push(w);
     else counted.push(w.id);
   }
   return counted;

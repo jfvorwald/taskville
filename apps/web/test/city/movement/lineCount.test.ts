@@ -93,6 +93,17 @@ it.each(L.areas.map(({ id }) => id))(
   },
 );
 
+it.each(L.areas.map(({ id }) => id))("draws nobody ordinary of %s at the ground's edge", (id) => {
+  const { line } = lineUp(id, 25);
+  const counted = countedInLine(covers, line);
+  const hanging = line.filter(
+    (w) =>
+      !counted.includes(w.id) &&
+      Math.min(L.bounds.maxX - Math.abs(w.x), L.bounds.maxZ - Math.abs(w.z)) < 0.8,
+  );
+  expect(hanging.map((w) => line.indexOf(w) + 1)).toEqual([]);
+});
+
 it("counts nobody who is still walking to their place", () => {
   const { line } = lineUp("workshop", 9);
   expect(
