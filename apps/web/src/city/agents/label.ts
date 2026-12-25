@@ -1,4 +1,6 @@
-import type { ActivityView, AgentView } from "./types.ts";
+import { activityWords, type Description } from "../../data/describe.ts";
+import { cutUnits, shownName } from "../../data/privacy.ts";
+import type { AgentView, AttentionView } from "./types.ts";
 
 // Name and status text for the world-labels slot. Status updates the instant state changes, so
 // this is a pure function of the view. Agent-supplied names are cleaned here and still rendered
@@ -9,24 +11,25 @@ export interface AgentLabel {
   readonly status: string;
 }
 
-const NAME_MAX = 24;
-const ID_SHORT = 8;
+/** The described words for the agents in view (M11.13), looked up by label id. */
+export interface Words {
+  /** Stands even for an id `of` does not know: a recorded name is then not shown. */
+  readonly privacy: boolean;
+  of(id: string): Pick<Description, "name" | "line" | "context" | "parent"> | undefined;
+}
 
-const ACTIVITY_TEXT: Record<ActivityView, string> = {
-  idle: "Idle",
-  implementing: "Implementing",
-  testing: "Testing",
-  reviewing: "Reviewing",
-  researching: "Researching",
-  documenting: "Documenting",
-  dispatching: "Dispatching",
-  handing_off: "Handing off",
-  waiting: "Waiting",
-  unknown: "Unknown",
-};
+const ID_SHORT = 8;
 
 export function agentLabel(v: AgentView): AgentLabel {
   return { name: labelName(v), status: labelStatus(v) };
+}
+
+/** `recorded` in the described words, when they are handed in. */
+export function withWords(recorded: AgentLabel, id: string, words?: Words): AgentLabel {
+  const said = words?.of(id);
+  if (said === undefined) return words?.privacy ? { ...recorded, name: "Agent" } : recorded;
+  const { name, line, context } = said;
+  return { name, status: context === undefined ? line : `${line} · ${context}` };
 }
 
 /**
@@ -38,37 +41,22 @@ export function breakNote(status: string, onBreak: boolean): string | null {
 }
 
 function labelName(v: AgentView): string {
-  const cleaned = clean(v.displayName ?? "");
-  if (cleaned === "") return cutUnits(v.id, ID_SHORT);
-  return cleaned.length > NAME_MAX ? `${cutUnits(cleaned, NAME_MAX - 3)}...` : cleaned;
-}
-
-/** The longest prefix of at most `max` UTF-16 code units that never splits a surrogate pair. */
-function cutUnits(text: string, max: number): string {
-  let out = "";
-  for (const ch of Array.from(text)) {
-    if (out.length + ch.length > max) break;
-    out += ch;
-  }
-  return out;
+  return shownName(v.displayName) ?? cutUnits(v.id, ID_SHORT);
 }
 
 function labelStatus(v: AgentView): string {
   const a = v.attention;
-  if (a !== undefined) {
-    if (a.level === "needs_you") return "Needs you";
-    if (a.level === "waiting") return "Waiting";
-    const detail = a.detail === undefined ? "" : clean(a.detail);
-    const word = a.heuristic === true ? "Possible trouble" : "Trouble";
-    return detail === "" ? word : `${word}: ${detail}`;
-  }
-  return ACTIVITY_TEXT[v.activity];
+  if (a === undefined) return activityWords(v.activity, v.activityHeuristic === true);
+  if (a.level === "needs_you") return a.heuristic === true ? "Possibly needs you" : "Needs you";
+  if (a.level === "waiting") return "Waiting";
+  if (a.kind === "silent") return quietWords(a);
+  const detail = shownName(a.detail, 200);
+  const word = a.heuristic === true ? "Possible trouble" : "Trouble";
+  return detail === undefined ? word : `${word}: ${detail}`;
 }
 
-/** Drops control, format and bidi-override characters; collapses spaces. */
-function clean(text: string): string {
-  return text
-    .replace(/[\p{Cc}\p{Cf}]/gu, "")
-    .replace(/\s+/g, " ")
-    .trim();
+/** Silence is a guess; its minutes are the selector's ("quiet for 12 min"). */
+function quietWords(a: AttentionView): string {
+  const minutes = /\d+ min/.exec(a.detail ?? "")?.[0];
+  return minutes === undefined ? "Possibly gone quiet" : `Possibly gone quiet · ${minutes}`;
 }

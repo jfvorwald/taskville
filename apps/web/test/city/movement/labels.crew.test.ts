@@ -73,7 +73,7 @@ describe("crewLabelEntries", () => {
       view("c", { attention: { level: "waiting", kind: "turn_ended" } }),
     ]);
     expect(needs?.status).toBe("Reviewing; Needs you");
-    expect(trouble?.status).toBe("Reviewing; Possible trouble");
+    expect(trouble?.status).toBe("Reviewing; Possibly gone quiet");
     expect(waiting?.status).toBe("Reviewing; Waiting");
   });
 
