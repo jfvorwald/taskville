@@ -29,6 +29,8 @@ export interface Ids {
   sessionId?: string;
   /** Seconds after 10:00:00, for both `occurredAt` and `receivedAt`. Default 0. */
   at?: number;
+  /** The reducer closes a request only for an engine source. */
+  sourceId?: string;
 }
 
 let nextEventId = 0;
@@ -36,14 +38,18 @@ let nextEventId = 0;
 /** A stored-envelope builder for one project, with sequences from 1. */
 export function eventLog(projectId: string) {
   let seq = 0;
-  return (type: EventType, payload: Record<string, unknown> = {}, ids: Ids = {}): StoredEnvelope => {
+  return (
+    type: EventType,
+    payload: Record<string, unknown> = {},
+    ids: Ids = {},
+  ): StoredEnvelope => {
     seq += 1;
     nextEventId += 1;
     const time = at(ids.at ?? 0);
     return storedEnvelopeSchemas[type].parse({
       schemaVersion: 1,
       projectId,
-      sourceId: "test",
+      sourceId: ids.sourceId ?? "test",
       sourceEventId: `e-${seq}`,
       occurredAt: time,
       type,

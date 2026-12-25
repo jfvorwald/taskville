@@ -7,11 +7,16 @@
 
 export {
   type Agent,
+  type AgentActivity,
+  compareTimestamps,
   initialState,
+  type PendingRequest,
   type ProjectState,
   projectStateHash,
   REDUCER_VERSION,
   reduce,
+  type Session,
+  type ToolCall,
 } from "../../../../packages/domain/src/reducer/index.ts";
 export {
   type AttentionCounts,
@@ -20,11 +25,19 @@ export {
   presenceIndex,
   SILENT_THRESHOLD_MS,
 } from "../../../../packages/domain/src/selectors/index.ts";
+export { isOpenRequest } from "../../../../packages/domain/src/selectors/presence.ts";
 export {
   type Attention,
+  type CityFrame,
+  type CityProject,
+  cityFrameSchema,
+  projectsResponseSchema,
   type SnapshotResponse,
   type SseFrame,
   type StoredEnvelope,
+  type StoredEnvelopeOf,
+  type StoredPayload,
   snapshotResponseSchema,
   sseFrameSchema,
+  storedEnvelopeSchema,
 } from "../../../../packages/protocol/src/index.ts";

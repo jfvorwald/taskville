@@ -1,0 +1,97 @@
+import type { ViewerContext } from "./capabilities.ts";
+import type { CityStore } from "./city.ts";
+import type {
+  Agent,
+  AgentActivity,
+  Attention,
+  PendingRequest,
+  ProjectState,
+  Session,
+  StoredEnvelope,
+  ToolCall,
+} from "./domain.ts";
+import type { Connection, SyncError } from "./store.ts";
+import type { Sync, SyncOptions } from "./sync.ts";
+
+// The shapes of the all-project view: what `city.ts` holds and `citySync.ts` is asked to do.
+
+/** What this window says about itself on the city stream (contracts/http-api.md "Viewers"). */
+export interface CityAudience {
+  /** The project the window has selected, where it can hold a Codex request. */
+  readonly selected?: string;
+  /** True while the window cannot answer, as when it replays history. */
+  readonly observer: boolean;
+}
+
+export interface CitySyncOptions {
+  readonly store: CityStore;
+  /** The paired session secret, sent as `X-Taskville-Session` on every request. */
+  readonly secret: string;
+  /** A watch reads no timelines and keeps no events. */
+  readonly surface: ViewerContext["surface"];
+  readonly audience?: CityAudience;
+  /** The project an engine without the city view shows when none is selected. */
+  readonly fallbackProjectId: string;
+  /** Default `globalThis.fetch`. */
+  readonly fetch?: typeof fetch;
+  /** Waits `ms`, or rejects/returns early on abort. Default is an abortable timer. */
+  readonly sleep?: SyncOptions["sleep"];
+}
+
+export interface CitySync extends Sync {
+  setAudience(audience: CityAudience): void;
+}
+
+/** A project's latest events. An empty `complete` tail is a known quiet project. */
+export interface RecentEvents {
+  /** `complete` reaches sequence 1, `clipped` has older events, `unavailable` was not read. */
+  readonly status: "unavailable" | "complete" | "clipped";
+  readonly events: readonly StoredEnvelope[];
+}
+
+export interface ProjectView {
+  readonly projectId: string;
+  readonly name: string;
+  readonly builtin: boolean;
+  readonly connection: "loading" | "live" | "stale" | "failed";
+  readonly error: SyncError | null;
+  /** Ingest sequence of the last applied event or snapshot; 0 before any. */
+  readonly cursor: number;
+  /** Engine time of the last applied event or snapshot; null before. */
+  readonly observedAt: string | null;
+  /** Null until the first snapshot: nothing about the project is known then, not even zero. */
+  readonly state: ProjectState | null;
+  readonly attention: readonly Attention[];
+  readonly recent: RecentEvents;
+}
+
+export interface CitySnapshot {
+  /** `single` is an engine without the city view: one project, read the older way. */
+  readonly mode: "connecting" | "city" | "single";
+  readonly connection: Connection;
+  readonly error: SyncError | null;
+  readonly projects: ReadonlyMap<string, ProjectView>;
+  /** True while any listed project is not live. */
+  readonly partial: boolean;
+}
+
+export interface ScopedAgent {
+  /** `JSON.stringify([projectId, agentId])`. Never parsed: actions use the IDs. */
+  readonly key: string;
+  readonly projectId: string;
+  readonly agentId: string;
+  readonly agent: Agent;
+  readonly session?: Session;
+  readonly activity?: AgentActivity;
+  /** The agent's calls the state holds: the running ones and the latest finished one. */
+  readonly tools: readonly ToolCall[];
+  /** The agent's open requests. */
+  readonly requests: readonly PendingRequest[];
+}
+
+export interface ScopedRequest {
+  readonly key: string;
+  readonly projectId: string;
+  readonly requestId: string;
+  readonly request: PendingRequest;
+}

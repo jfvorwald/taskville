@@ -1,0 +1,341 @@
+import { describe, expect, it } from "vitest";
+import type { StoredEnvelope } from "../../../../packages/protocol/src/index.ts";
+import { mergeChanges, recentChanges } from "../../src/data/recent.ts";
+import { at, type Emit, eventLog, type Ids, register } from "./fake-city-engine.ts";
+
+/** A tool call's start and finish, received at `seconds`. */
+function call(
+  emit: Emit,
+  id: string,
+  toolName: string,
+  filePaths: string[],
+  seconds: number,
+  agentId = "a1",
+  phase = "succeeded",
+): StoredEnvelope[] {
+  const ids: Ids = { agentId, at: seconds };
+  return [
+    emit("tool_call.started", { toolCallId: id, toolName, filePaths }, ids),
+    emit("tool_call.finished", { toolCallId: id, phase }, ids),
+  ];
+}
+
+const edit = (emit: Emit, id: string, path: string, seconds: number, agentId = "a1") =>
+  call(emit, id, "Edit", [path], seconds, agentId);
+
+/** What the changes are, briefly. */
+const brief = (events: readonly StoredEnvelope[]) =>
+  recentChanges(events).map((c) =>
+    c.kind === "tool_call.finished" ? [c.operation, c.phase, c.paths.join()] : [c.kind],
+  );
+
+const marker = (emit: Emit, activity: string, seconds: number, agentId = "a1") =>
+  emit("activity.started", { activity }, { agentId, at: seconds });
+
+describe("changes", () => {
+  it("has none for an empty tail", () => {
+    expect(recentChanges([])).toEqual([]);
+  });
+
+  it("gives a commit its own kind, with no agent", () => {
+    const emit = eventLog("pa");
+    const commit = emit(
+      "git.commit",
+      { repo: "/work/pa", sha: "abcdef1", parents: ["1234567"], subject: "Add the door" },
+      { at: 29 },
+    );
+    expect(recentChanges([commit])).toEqual([
+      {
+        kind: "git.commit",
+        projectId: "pa",
+        eventId: commit.eventId,
+        receivedAt: at(29),
+        sequence: 1,
+        repo: "/work/pa",
+        sha: "abcdef1",
+        subject: "Add the door",
+      },
+    ]);
+  });
+
+  it("gives a finished call its operation, path and start", () => {
+    const emit = eventLog("pa");
+    const [start, finish] = [
+      emit(
+        "tool_call.started",
+        { toolCallId: "t1", toolName: "Read", filePaths: ["src/a.ts"], summary: "src/a.ts" },
+        { agentId: "a1", sessionId: "s1", at: 1 },
+      ),
+      emit(
+        "tool_call.finished",
+        { toolCallId: "t1", phase: "failed", summary: "cat: no such file" },
+        { agentId: "a1", sessionId: "s1", at: 4 },
+      ),
+    ];
+    expect(recentChanges([start, finish])).toEqual([
+      {
+        kind: "tool_call.finished",
+        projectId: "pa",
+        agentId: "a1",
+        sessionId: "s1",
+        eventId: finish.eventId,
+        receivedAt: at(4),
+        sequence: 2,
+        startedAt: at(1),
+        phase: "failed",
+        operation: "read",
+        toolName: "Read",
+        paths: ["src/a.ts"],
+        summary: "src/a.ts",
+      },
+    ]);
+  });
+
+  it("falls back to the phase when the start is missing", () => {
+    const emit = eventLog("pa");
+    const finish = emit(
+      "tool_call.finished",
+      { toolCallId: "t1", phase: "returned" },
+      { agentId: "a1" },
+    );
+    const [change] = recentChanges([finish]);
+    expect(change).toMatchObject({ kind: "tool_call.finished", phase: "returned", paths: [] });
+    expect(change).not.toHaveProperty("operation");
+    expect(change).not.toHaveProperty("toolName");
+    expect(change).not.toHaveProperty("startedAt");
+  });
+
+  it("never carries an input preview, command output or a task's text", () => {
+    const emit = eventLog("pa");
+    const changes = recentChanges([
+      emit(
+        "request.opened",
+        { requestId: "r1", kind: "permission", toolName: "Bash", inputPreview: "SECRET input" },
+        { agentId: "a1" },
+      ),
+      emit(
+        "test.result",
+        { passed: 1, failed: 0, skipped: 0, summary: "SECRET output" },
+        { agentId: "a1", at: 1 },
+      ),
+      emit(
+        "team.message",
+        { to: "lead", kind: "message", summary: "SECRET" },
+        { agentId: "a1", at: 1 },
+      ),
+      emit("request.resolved", { requestId: "r1", resolution: "answered_here" }, { at: 2 }),
+    ]);
+    expect(changes.map((c) => c.kind)).toEqual([
+      "request.opened",
+      "test.result",
+      "team.message",
+      "request.resolved",
+    ]);
+    expect(JSON.stringify(changes)).not.toContain("SECRET");
+    expect(changes[3]).toMatchObject({
+      requestId: "r1",
+      requestKind: "permission",
+      toolName: "Bash",
+      startedAt: at(0),
+    });
+  });
+
+  it("passes the prompt line and title on only when they are there", () => {
+    const emit = eventLog("pa");
+    const ids = { agentId: "a1", sessionId: "s1" };
+    const started = emit("session.started", {}, ids);
+    const prompt = emit("session.prompt_submitted", {}, ids);
+    // No schema carries these yet; a later engine adds them to the same payloads.
+    const titled = { ...started, payload: { title: "Door work" } } as StoredEnvelope;
+    const lined = { ...prompt, payload: { promptLine: "fix the door" } } as StoredEnvelope;
+
+    const bare = recentChanges([started, prompt]);
+    expect(bare[0]).not.toHaveProperty("title");
+    expect(bare[1]).not.toHaveProperty("promptLine");
+    const full = recentChanges([titled, lined]);
+    expect(full[0]).toMatchObject({ kind: "session.started", title: "Door work" });
+    expect(full[1]).toMatchObject({
+      kind: "session.prompt_submitted",
+      promptLine: "fix the door",
+    });
+  });
+
+  it("says nothing of tool starts, registrations or repeated activity markers", () => {
+    const emit = eventLog("pa");
+    const events = [
+      register(emit, "a1"),
+      marker(emit, "testing", 1),
+      emit("tool_call.started", { toolCallId: "t1", toolName: "Bash" }, { agentId: "a1", at: 1 }),
+      marker(emit, "testing", 2),
+    ];
+    expect(recentChanges(events)).toEqual([
+      expect.objectContaining({ kind: "activity.started", activity: "testing", heuristic: false }),
+    ]);
+  });
+});
+
+describe("folding file operations", () => {
+  it("folds four edits, and a failure between them ends the group", () => {
+    const emit = eventLog("pa");
+    const events = [
+      ...edit(emit, "t1", "a.ts", 1),
+      ...edit(emit, "t2", "b.ts", 2),
+      ...call(emit, "t3", "Edit", ["c.ts"], 3, "a1", "failed"),
+      ...edit(emit, "t4", "d.ts", 4),
+    ];
+    expect(brief(events)).toEqual([
+      ["edit", "succeeded", "a.ts,b.ts"],
+      ["edit", "failed", "c.ts"],
+      ["edit", "succeeded", "d.ts"],
+    ]);
+    const [group] = recentChanges(events);
+    expect(group).toMatchObject({ receivedAt: at(2), sequence: 4, startedAt: at(1) });
+  });
+
+  it("counts distinct paths through the matching starts and repeated markers", () => {
+    const emit = eventLog("pa");
+    const step = (id: string, path: string, seconds: number) => {
+      const [start, finish] = edit(emit, id, path, seconds);
+      return [start as StoredEnvelope, marker(emit, "implementing", seconds), finish];
+    };
+    const events = [
+      ...step("t1", "a.ts", 1),
+      ...step("t2", "b.ts", 2),
+      ...step("t3", "a.ts", 3),
+    ] as StoredEnvelope[];
+    // The first marker is news; the repeats are not, and none of them end the group.
+    expect(brief(events)).toEqual([["activity.started"], ["edit", "succeeded", "a.ts,b.ts"]]);
+  });
+
+  it("folds up to five seconds from the first completion", () => {
+    const emit = eventLog("pa");
+    const events = [
+      ...edit(emit, "t1", "a.ts", 1),
+      ...edit(emit, "t2", "b.ts", 4),
+      ...edit(emit, "t3", "c.ts", 6),
+      ...edit(emit, "t4", "d.ts", 7),
+    ];
+    expect(brief(events)).toEqual([
+      ["edit", "succeeded", "a.ts,b.ts,c.ts"],
+      ["edit", "succeeded", "d.ts"],
+    ]);
+  });
+
+  it.each<[string, (emit: Emit) => StoredEnvelope[]]>([
+    ["another actor", (emit) => edit(emit, "x", "x.ts", 2, "a2")],
+    ["another operation", (emit) => call(emit, "x", "Read", ["x.ts"], 2)],
+    [
+      "another tool's start",
+      (emit) => [
+        emit("tool_call.started", { toolCallId: "x", toolName: "Bash" }, { agentId: "a1", at: 2 }),
+      ],
+    ],
+    ["a commit", (emit) => [emit("git.commit", { repo: "/w", sha: "abcdef1", parents: [] })]],
+    [
+      "a request",
+      (emit) => [
+        emit("request.opened", { requestId: "r", kind: "input" }, { agentId: "a1", at: 2 }),
+      ],
+    ],
+    [
+      "a turn boundary",
+      (emit) => [emit("session.turn_ended", {}, { agentId: "a1", sessionId: "s" })],
+    ],
+    ["a helper's return", (emit) => [emit("agent.finished", {}, { agentId: "h", at: 2 })]],
+    ["anything else", (emit) => [emit("agent.connected", {}, { agentId: "a1", at: 2 })]],
+    ["a changed activity", (emit) => [marker(emit, "testing", 2)]],
+  ])("ends a group at %s", (_name, between) => {
+    const emit = eventLog("pa");
+    const events = [
+      ...edit(emit, "t1", "a.ts", 1),
+      ...between(emit),
+      ...edit(emit, "t2", "b.ts", 3),
+    ];
+    const edits = recentChanges(events).filter(
+      (c) => c.kind === "tool_call.finished" && c.operation === "edit" && c.agentId === "a1",
+    );
+    expect(edits.map((c) => c.kind === "tool_call.finished" && c.paths)).toEqual([
+      ["a.ts"],
+      ["b.ts"],
+    ]);
+  });
+
+  it("does not fold a call with no recorded path", () => {
+    const emit = eventLog("pa");
+    const events = [...call(emit, "t1", "Edit", [], 1), ...call(emit, "t2", "Edit", [], 2)];
+    expect(recentChanges(events)).toHaveLength(2);
+  });
+
+  it("gives no total for a group that may have begun before a clipped tail", () => {
+    const emit = eventLog("pa");
+    emit("agent.connected", {}, { agentId: "a1" }); // sequence 1, outside the tail
+    const clipped = [
+      ...edit(emit, "t1", "a.ts", 1),
+      ...edit(emit, "t2", "b.ts", 2),
+      emit("session.turn_ended", {}, { agentId: "a1", sessionId: "s", at: 3 }),
+      ...edit(emit, "t3", "c.ts", 4),
+      ...edit(emit, "t4", "d.ts", 5),
+    ];
+    expect(brief(clipped)).toEqual([
+      ["edit", "succeeded", "a.ts"],
+      ["edit", "succeeded", "b.ts"],
+      ["session.turn_ended"],
+      ["edit", "succeeded", "c.ts,d.ts"],
+    ]);
+  });
+});
+
+describe("order", () => {
+  it("puts the most significant change last among those received together", () => {
+    const emit = eventLog("pa");
+    const ids = { agentId: "a1", sessionId: "s1", at: 5 };
+    const events = [
+      emit("session.turn_failed", {}, ids),
+      emit("request.opened", { requestId: "r1", kind: "input" }, ids),
+      emit("agent.finished", {}, { agentId: "h", at: 5 }),
+      emit("session.turn_ended", {}, ids),
+      emit("git.commit", { repo: "/w", sha: "abcdef1", parents: [] }, { at: 5 }),
+      emit("activity.started", { activity: "testing" }, ids),
+      ...call(emit, "t1", "Read", ["a.ts"], 5),
+    ];
+    expect(recentChanges(events).map((c) => c.kind)).toEqual([
+      "tool_call.finished",
+      "activity.started",
+      "git.commit",
+      "session.turn_ended",
+      "agent.finished",
+      "request.opened",
+      "session.turn_failed",
+    ]);
+  });
+
+  it("keeps sequence order when the clock steps back", () => {
+    const emit = eventLog("pa");
+    const events = [
+      emit("session.turn_ended", {}, { agentId: "a1", sessionId: "s", at: 9 }),
+      emit("session.turn_failed", {}, { agentId: "a1", sessionId: "s", at: 2 }),
+    ];
+    expect(recentChanges(events).map((c) => c.sequence)).toEqual([1, 2]);
+  });
+
+  it("merges projects by receipt time, then project, then sequence, newest last", () => {
+    const a = eventLog("pa");
+    const b = eventLog("pb");
+    const ids = (seconds: number) => ({ agentId: "a1", sessionId: "s", at: seconds });
+    const merged = mergeChanges([
+      recentChanges([
+        b("session.turn_ended", {}, ids(1)),
+        b("session.turn_failed", {}, ids(3)),
+        b("session.turn_ended", {}, ids(5)),
+      ]),
+      recentChanges([a("session.turn_ended", {}, ids(3)), a("session.idle_prompt", {}, ids(4))]),
+    ]);
+    expect(merged.map((c) => [c.projectId, c.sequence])).toEqual([
+      ["pb", 1],
+      ["pa", 1],
+      ["pb", 2],
+      ["pa", 2],
+      ["pb", 3],
+    ]);
+  });
+});
