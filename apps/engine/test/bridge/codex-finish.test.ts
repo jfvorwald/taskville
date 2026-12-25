@@ -1,7 +1,13 @@
 import { readFileSync } from "node:fs";
 import { projectStateHash, replay } from "@taskville/domain/reducer";
 import { afterEach, describe, expect, it } from "vitest";
-import { CodexSource } from "../../src/sources/codex/index.ts";
+import { createProject } from "../../src/projects/index.ts";
+import {
+  CODEX_HOOKS_PATH,
+  CodexSource,
+  registerCodexRoutes,
+} from "../../src/sources/codex/index.ts";
+import { CLI_TOKEN } from "../http/helpers.ts";
 import {
   codexInterrupt,
   codexPermissionHook,
@@ -11,7 +17,9 @@ import {
   registerCodexAgent,
 } from "./codex-helpers.ts";
 import {
+  BASE,
   type BridgeHarness,
+  bearer,
   bootBridge,
   bootFailingBridge,
   CWD,
@@ -19,6 +27,7 @@ import {
   PROJECT,
   projectState,
   requestsOf,
+  T0,
   useDbPath,
 } from "./helpers.ts";
 
@@ -36,18 +45,26 @@ afterEach(() => {
 let hooks = 0;
 
 /** No viewer is connected, so nothing is held. Hooks go the way the telemetry route sends them. */
-function boot<H extends BridgeHarness>(h: H) {
+function boot<H extends BridgeHarness>(h: H, now: () => Date = () => new Date()) {
   harness = h;
   registerCodexAgent(h.engine);
   const source = new CodexSource({
     pipeline: h.engine.pipeline,
     storage: h.engine.storage,
+    now,
     onReceipt: () => h.bridge.hookReceived(),
+  });
+  registerCodexRoutes(h.app, source, {
+    observeHook: (raw, accepted) => h.bridge.observeCodexHook(raw, accepted),
   });
   const send = async (payload: Record<string, unknown>) => {
     const sourceEventId = `00000000-0000-4000-8000-${String(++hooks).padStart(12, "0")}`;
-    await source.ingestHook({ sourceEventId, payload });
-    h.bridge.observeCodexHook(payload);
+    const res = await h.app.request(`${BASE}${CODEX_HOOKS_PATH}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...bearer(CLI_TOKEN) },
+      body: JSON.stringify({ sourceEventId, payload }),
+    });
+    expect(res.status).toBe(200);
   };
   return { h, send, ask: (overrides = {}) => ask(h, codexPermissionHook(overrides)) };
 }
@@ -93,7 +110,9 @@ describe("an unheld Codex request while its agent runs two calls", () => {
   });
 
   it("records the finish of a command whose request shares another one's mark", async () => {
-    const { h, send, ask } = boot(bootBridge(dbPath()));
+    let nowMs = Date.parse(T0);
+    const now = () => new Date(++nowMs);
+    const { h, send, ask } = boot(bootBridge(dbPath(), { now }), now);
     await send(codexPreToolUse("call-asked"));
     await ask();
     await send(codexPreToolUse("call-other", other));
@@ -110,6 +129,22 @@ describe("an unheld Codex request while its agent runs two calls", () => {
     ]);
     expect(projectState(h.engine).bridgeAliases?.[second]?.closedAt).toBeDefined();
   });
+
+  it.each(["PreToolUse", "PostToolUse"])(
+    "is not answered by a %s that another project's telemetry accepted",
+    async (elsewhere) => {
+      const { h, send, ask } = boot(bootBridge(dbPath()));
+      const root = "/tmp/spike-s1/other";
+      const project = { id: "other", name: "other", roots: [root] };
+      createProject(h.engine.storage, project, { now: () => new Date(T0) });
+      const from = (hook: string) => (hook === elsewhere ? { cwd: root } : {});
+      await send(codexPreToolUse("call-asked", from("PreToolUse")));
+      await ask();
+      await send(codexPostToolUse("call-asked", from("PostToolUse")));
+      expect(states(h)).toEqual(["open"]);
+      expect(eventsOf(h.engine, "request.resolved")).toEqual([]);
+    },
+  );
 
   it("tries again at once when the first write of a finish rolls back", async () => {
     const { h, send, ask } = boot(bootFailingBridge(dbPath()));
