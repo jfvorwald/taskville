@@ -30,7 +30,7 @@
 #15 UserPromptSubmit
   session.prompt_submitted claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31 cf46f41b-8048-4a06-b955-b342dd0c7f31 {}
 #16 PreToolUse:Bash
-  tool_call.started claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31 cf46f41b-8048-4a06-b955-b342dd0c7f31 {"toolCallId":"toolu_015D3KiZ59VQZFu9B8NJSMfM","toolName":"Bash","summary":"Check working directory and notes.txt contents"}
+  tool_call.started claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31 cf46f41b-8048-4a06-b955-b342dd0c7f31 {"toolCallId":"toolu_015D3KiZ59VQZFu9B8NJSMfM","toolName":"Bash","summary":"Check working directory and notes.txt contents","testRun":false}
   evidence toolu_015D3KiZ59VQZFu9B8NJSMfM input
 #17 PostToolUse:Bash
   tool_call.finished claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31 cf46f41b-8048-4a06-b955-b342dd0c7f31 {"toolCallId":"toolu_015D3KiZ59VQZFu9B8NJSMfM","phase":"succeeded","durationMs":179}
@@ -70,11 +70,11 @@
   session.turn_ended claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31 cf46f41b-8048-4a06-b955-b342dd0c7f31 {}
   activity.ended claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31 cf46f41b-8048-4a06-b955-b342dd0c7f31 {}
 #30 PreToolUse:Bash
-  tool_call.started claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31:apip-5cb5e9bb3f2f1097 cf46f41b-8048-4a06-b955-b342dd0c7f31 {"toolCallId":"toolu_01LF8smXc4pqZcPF8xL8QdZW","toolName":"Bash","summary":"Create empty file perm-pip.txt in the project directory"}
+  tool_call.started claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31:apip-5cb5e9bb3f2f1097 cf46f41b-8048-4a06-b955-b342dd0c7f31 {"toolCallId":"toolu_01LF8smXc4pqZcPF8xL8QdZW","toolName":"Bash","summary":"Create empty file perm-pip.txt in the project directory","testRun":false}
   evidence toolu_01LF8smXc4pqZcPF8xL8QdZW input
 #31 PermissionRequest:Bash  (ignored: PermissionRequest belongs to the permission bridge (M4))
 #32 PreToolUse:Bash
-  tool_call.started claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31:abo-4381c522227780d5 cf46f41b-8048-4a06-b955-b342dd0c7f31 {"toolCallId":"toolu_01SseKWWV3fWVBDnsPTm5WSv","toolName":"Bash","summary":"Count lines in notes.txt"}
+  tool_call.started claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31:abo-4381c522227780d5 cf46f41b-8048-4a06-b955-b342dd0c7f31 {"toolCallId":"toolu_01SseKWWV3fWVBDnsPTm5WSv","toolName":"Bash","summary":"Count lines in notes.txt","testRun":false}
   evidence toolu_01SseKWWV3fWVBDnsPTm5WSv input
 #33 PostToolUse:Bash
   tool_call.finished claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31:abo-4381c522227780d5 cf46f41b-8048-4a06-b955-b342dd0c7f31 {"toolCallId":"toolu_01SseKWWV3fWVBDnsPTm5WSv","phase":"succeeded","durationMs":58}
@@ -113,7 +113,7 @@
 #52 SubagentStop  (ignored: SubagentStop belongs to the crew mapper (M2.04))
 #53 TeammateIdle  (ignored: TeammateIdle belongs to the crew mapper (M2.04))
 #54 PreToolUse:Bash
-  tool_call.started claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31 cf46f41b-8048-4a06-b955-b342dd0c7f31 {"toolCallId":"toolu_01YRTMvtjdECLYYmBvu3EqTH","toolName":"Bash","summary":"Verify teammates' output files"}
+  tool_call.started claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31 cf46f41b-8048-4a06-b955-b342dd0c7f31 {"toolCallId":"toolu_01YRTMvtjdECLYYmBvu3EqTH","toolName":"Bash","summary":"Verify teammates' output files","testRun":false}
   evidence toolu_01YRTMvtjdECLYYmBvu3EqTH input
 #55 PostToolUse:Bash
   tool_call.finished claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31 cf46f41b-8048-4a06-b955-b342dd0c7f31 {"toolCallId":"toolu_01YRTMvtjdECLYYmBvu3EqTH","phase":"succeeded","durationMs":53}

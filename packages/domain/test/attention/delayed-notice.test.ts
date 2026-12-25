@@ -965,7 +965,7 @@ describe("a delayed Claude permission notice", () => {
     it.each([
       { order: "telemetry first", bridgeFirst: false },
       { order: "bridge first", bridgeFirst: true },
-    ])("keeps a Codex unheld call open through older spool replay ($order)", ({ bridgeFirst }) => {
+    ])("keeps a Codex unheld call open until it is answered ($order)", ({ bridgeFirst }) => {
       const emit = eventStream();
       const input = { command: "printf 'codex question'" };
       const inputPreview = JSON.stringify(input);
@@ -1012,16 +1012,23 @@ describe("a delayed Claude permission notice", () => {
         { toolCallId: "older-shell", phase: "returned" },
         { ...subject, sourceId: mapped.sourceId, occurredAt: at(1000), late: true },
       );
-      const fresh = emit(
-        "tool_call.finished",
-        { toolCallId: "current-shell", phase: "returned" },
-        { ...subject, sourceId: mapped.sourceId, occurredAt: at(3000) },
-      );
+      const fresh = {
+        ...emit(
+          "tool_call.finished",
+          { toolCallId: "current-shell", phase: "returned" },
+          { ...subject, sourceId: mapped.sourceId, occurredAt: at(3000) },
+        ),
+        sourceEventId: "codex-shell-end:tool_call.finished",
+      };
       const afterOlder = reduce(before, older);
       expect.soft(afterOlder.requests[unheldId]).toEqual(before.requests[unheldId]);
+      // It names a call, not the request it answers (#618).
       const afterFresh = reduce(afterOlder, fresh);
-      expect(openIds(afterFresh)).toEqual([]);
-      expect(afterFresh.requests[unheldId]).toMatchObject({
+      expect.soft(afterFresh.requests[unheldId]).toEqual(before.requests[unheldId]);
+      expect.soft(openIds(reduce(afterOlder, { ...fresh, late: true }))).toEqual([]);
+      const answered = reduce(afterFresh, answer(emit, unheldId, false));
+      expect(openIds(answered)).toEqual([]);
+      expect(answered.requests[unheldId]).toMatchObject({
         state: "answered_elsewhere",
         openedAt: telemetry.occurredAt,
         inputPreview,

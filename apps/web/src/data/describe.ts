@@ -1,4 +1,4 @@
-import { activityForTool } from "../../../../packages/adapters/src/claude-code/core/activity.ts";
+import { testRunOf } from "../../../../packages/adapters/src/claude-code/core/activity.ts";
 import type { Activity } from "../../../../packages/protocol/src/index.ts";
 import { INPUT_PREVIEW_MAX_CHARS } from "../../../../packages/protocol/src/index.ts";
 import type { ScopedAgent } from "./cityTypes.ts";
@@ -259,8 +259,9 @@ function running(call: ToolCall, options: DescriptionOptions): Doing {
     if (category !== "search") return { ...working, line: `${verb} a file` };
     return { ...working, line: quote ? `${verb} ${quote}` : verb, object: quote !== undefined };
   }
-  // Read from the call's own recorded command, never from an activity of the same time.
-  if (activityForTool(call.toolName ?? "", { command: call.summary })?.activity === "testing") {
+  // Read from the call itself, never from an activity of the same time. A call recorded without
+  // the guess, as by an older source, is judged by its summary, which may be the command.
+  if (call.testRun ?? testRunOf(call.toolName ?? "", { command: call.summary })) {
     return { ...working, line: activityWords("testing", true), guessed: true, command: quote };
   }
   if (category === "command") {

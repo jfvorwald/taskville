@@ -21,7 +21,7 @@
   session.turn_ended claude-code:6effc000-24c8-436e-ae5e-33152b820f83 {}
   activity.ended claude-code:6effc000-24c8-436e-ae5e-33152b820f83 {}
 #9 PreToolUse
-  tool_call.started claude-code:6effc000-24c8-436e-ae5e-33152b820f83:a0c1bc9a2c30e80b6 {"toolCallId":"toolu_015WFqWypLHXWoXKeUEQmnfh","toolName":"Bash","summary":"Echo nested-ok test string"}
+  tool_call.started claude-code:6effc000-24c8-436e-ae5e-33152b820f83:a0c1bc9a2c30e80b6 {"toolCallId":"toolu_015WFqWypLHXWoXKeUEQmnfh","toolName":"Bash","summary":"Echo nested-ok test string","testRun":false}
 #10 PostToolUse
   tool_call.finished claude-code:6effc000-24c8-436e-ae5e-33152b820f83:a0c1bc9a2c30e80b6 {"toolCallId":"toolu_015WFqWypLHXWoXKeUEQmnfh","phase":"succeeded","durationMs":202}
 #11 SubagentStop

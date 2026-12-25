@@ -64,7 +64,7 @@ export interface ClaudeCodeRouteOptions {
   /**
    * Called with the raw payload after its events committed. Claude requires every event to be
    * newly accepted and passes the resolved project and both positions. Codex requires at least one
-   * accepted event.
+   * accepted event and has no position at receipt.
    */
   observeHook?: (payload: Record<string, unknown>, accepted?: AcceptedClaudeHook) => void;
 }
@@ -133,21 +133,17 @@ export function registerHooksRoute(
         // The observer is a side channel (the permission bridge closing a request): it cannot
         // fail a hook whose events are already committed.
         try {
-          if (claude) {
-            const first = response.results[0];
-            if (
-              first?.status === "accepted" &&
-              response.results.every((r) => r.status === "accepted")
-            ) {
-              // Carry both the receipt and commit positions for the resolved project.
-              options.observeHook(wrapper.payload, {
-                projectId: response.projectId,
-                firstIngestSequence: first.ingestSequence,
-                projectHeadAtReceipt,
-              });
-            }
-          } else if (response.results.some((r) => r.status === "accepted")) {
-            options.observeHook(wrapper.payload);
+          const first = response.results.find((r) => r.status === "accepted");
+          if (
+            first !== undefined &&
+            (!claude || response.results.every((r) => r.status === "accepted"))
+          ) {
+            // Carry both the receipt and commit positions for the resolved project.
+            options.observeHook(wrapper.payload, {
+              projectId: response.projectId,
+              firstIngestSequence: first.ingestSequence,
+              projectHeadAtReceipt,
+            });
           }
         } catch {
           // Nothing to record here: the error could echo the hook's content.

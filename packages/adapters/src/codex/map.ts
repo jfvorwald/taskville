@@ -1,6 +1,11 @@
 import { type EventType, INPUT_PREVIEW_MAX_CHARS, type InputEventWire } from "@taskville/protocol";
 import { own, ownString } from "../claude-code/core/fields.ts";
-import { activityForTool, type HookContext, type MapResult } from "../claude-code/core/index.ts";
+import {
+  activityForTool,
+  type HookContext,
+  type MapResult,
+  testRunOf,
+} from "../claude-code/core/index.ts";
 import { localContext } from "../claude-code/core/map.ts";
 import {
   cleanReason,
@@ -242,6 +247,7 @@ function toolHook(m: Mapping, hook: string): MapResult {
       toolName,
       ...(filePaths.length === 0 ? {} : { filePaths }),
       ...optional("summary", rawName === "Bash" ? commandSummary(input) : undefined),
+      ...optional("testRun", testRunOf(rawName, input)),
     }),
   ];
   const activity = activityFor(toolName, input);

@@ -1,6 +1,6 @@
 import { type EventType, INPUT_PREVIEW_MAX_CHARS, type InputEventWire } from "@taskville/protocol";
 import { localLine } from "../../redact/context.ts";
-import { activityForTool } from "./activity.ts";
+import { activityForTool, testRunOf } from "./activity.ts";
 import { attributeHook } from "./attribution.ts";
 import { isRecord, own, ownString } from "./fields.ts";
 import { isHookId, MAX_SOURCE_EVENT_ID, MAX_TOOL_USE_ID, requestIdFor, SOURCE_ID } from "./ids.ts";
@@ -230,6 +230,7 @@ function toolHook(m: Mapping): MapResult {
         toolName,
         ...optional("filePaths", filePath === undefined ? undefined : [filePath]),
         ...optional("summary", toolSummary(rawToolName, input)),
+        ...optional("testRun", testRunOf(rawToolName, input)),
       }),
     ];
     const activity = activityForTool(rawToolName, input);

@@ -35,7 +35,7 @@ export interface WiredPermissionBridge {
   /** Hands a Claude telemetry hook and its receipt and commit positions to the bridge. */
   observeHook(payload: unknown, accepted?: AcceptedClaudeHook): void;
   /** Hands a Codex telemetry hook to the bridge (`bridge.observeCodexHook`). */
-  observeCodexHook(payload: unknown): void;
+  observeCodexHook(payload: unknown, accepted?: Pick<AcceptedClaudeHook, "projectId">): void;
   /**
    * Both telemetry sources' `onReceipt` (`bridge.hookReceived`): a turn boundary closes the
    * requests whose held response was released before it arrived.
@@ -81,7 +81,7 @@ export function wirePermissionBridge(options: WirePermissionBridgeOptions): Wire
     bridge,
     commands,
     observeHook: (payload, accepted) => bridge.observeHook(payload, accepted),
-    observeCodexHook: (payload) => bridge.observeCodexHook(payload),
+    observeCodexHook: (payload, accepted) => bridge.observeCodexHook(payload, accepted),
     hookReceived: () => bridge.hookReceived(),
     close: () => bridge.close(),
   };

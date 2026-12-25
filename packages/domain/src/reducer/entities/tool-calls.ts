@@ -48,6 +48,7 @@ export function applyToolCallStarted(
           phase: closedAt === undefined ? "running" : "unfinished",
           filePaths: p.filePaths ?? [],
           ...optional("summary", p.summary),
+          ...optional("testRun", p.testRun),
           evidenceIds: appendUnique([], e.evidenceIds),
           startedAt: e.occurredAt,
           ...optional("finishedAt", closedAt),
@@ -60,6 +61,7 @@ export function applyToolCallStarted(
           toolName: p.toolName,
           filePaths: existing.filePaths.length > 0 ? existing.filePaths : (p.filePaths ?? []),
           ...optional("summary", existing.summary ?? p.summary),
+          ...optional("testRun", p.testRun),
           evidenceIds: appendUnique(e.evidenceIds, existing.evidenceIds),
           startedAt: e.occurredAt,
         };
