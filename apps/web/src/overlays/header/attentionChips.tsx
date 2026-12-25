@@ -1,3 +1,4 @@
+import { useProjectLabel } from "../project-picker/registry.ts";
 import type { OtherProjectNeedsYou } from "./attention.ts";
 import styles from "./header.module.css";
 
@@ -9,6 +10,7 @@ export interface AttentionChipsProps {
 
 /** One button per other project that needs you: `Beta: 2 need you`. Nothing when none does. */
 export function AttentionChips({ otherProjects, onSwitch }: AttentionChipsProps) {
+  const called = useProjectLabel();
   if (otherProjects.length === 0) return null;
   return (
     <>
@@ -19,7 +21,7 @@ export function AttentionChips({ otherProjects, onSwitch }: AttentionChipsProps)
           className={styles.chip}
           onClick={() => onSwitch(project.projectId)}
         >
-          {`${project.name}: ${project.needsYou} ${project.needsYou === 1 ? "needs" : "need"} you`}
+          {`${called(project.projectId, project.name)}: ${project.needsYou} ${project.needsYou === 1 ? "needs" : "need"} you`}
         </button>
       ))}
     </>

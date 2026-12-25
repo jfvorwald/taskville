@@ -5,6 +5,7 @@ import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
 import { createDataStore } from "../../data/store.ts";
 import { createAnchorSource } from "../host/anchors.ts";
 import type { OverlayMode, OverlayProps } from "../host/types.ts";
+import { getSettingsStore } from "../settings/store.ts";
 import { EMPTY_ATTENTION_FEED } from "./attention.ts";
 import { attentionStore } from "./attentionSync.ts";
 import { CountsHeader } from "./CountsHeader.tsx";
@@ -88,6 +89,20 @@ describe("CountsHeader: chips while replaying (M6.10 b)", () => {
     await render(<CountsHeader {...props("live")} />);
     await expect.element(page.getByRole("button", { name: "Beta: 2 need you" })).toBeVisible();
     await expect.element(page.getByRole("group", { name: /live/i })).not.toBeInTheDocument();
+  });
+});
+
+describe("CountsHeader under privacy (M11.18)", () => {
+  afterEach(() => getSettingsStore().set("privacyMode", false));
+
+  it("names no other project on its chips", async () => {
+    feedBeta();
+    getSettingsStore().set("privacyMode", true);
+    await render(<CountsHeader {...props("live")} />);
+    await expect
+      .element(page.getByRole("button", { name: /^Project \d+: 2 need you$/ }))
+      .toBeVisible();
+    expect(document.body.textContent).not.toContain("Beta");
   });
 });
 

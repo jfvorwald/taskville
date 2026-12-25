@@ -3,7 +3,9 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { DEFAULT_PROJECT_ID, projectSelection, selectProject } from "../../data/project.ts";
 import { SessionProvider } from "../../pairing/session.tsx";
+import { getSettingsStore } from "../settings/store.ts";
 import { ProjectPicker } from "./ProjectPicker.tsx";
+import { publishProjectNumbers } from "./registry.ts";
 
 // M7.21: the header's project picker. It reads GET /v1/projects, opens the city on the default
 // project (remembered choice, else the most recently active user project, else Unsorted), lists
@@ -129,5 +131,47 @@ describe("ProjectPicker", () => {
     (picker().element() as HTMLSelectElement).focus();
     await expect.element(page.getByRole("option", { name: "Gamma" })).toBeInTheDocument();
     expect(projectSelection.getState().projectId).toBe("beta");
+  });
+});
+
+// M11.18: under privacy no project is named: each goes by the number its cards give it.
+describe("ProjectPicker under privacy", () => {
+  afterEach(() => getSettingsStore().set("privacyMode", false));
+
+  const waiting = [{ projectId: "beta", name: "Beta", needsYou: 2 }];
+  const private_ = [
+    { id: "unsorted", name: "Unsorted", roots: [], builtin: true, head: 1 },
+    { id: "alpha", name: "Secret Alpha", roots: ["/a"], builtin: false, head: 10 },
+    { id: "beta", name: "Beta", roots: ["/b"], builtin: false, head: 40 },
+  ];
+  const everything = () =>
+    [
+      document.body.textContent,
+      ...[...document.querySelectorAll("[aria-label]")].map((e) => e.getAttribute("aria-label")),
+    ].join(" ");
+
+  it("numbers the filters and their names at once when switched on", async () => {
+    stubProjects(private_);
+    publishProjectNumbers([{ projectId: "beta", projectNumber: 1 }]);
+    await render(
+      <SessionProvider value="secret">
+        <ProjectPicker filters={waiting} />
+      </SessionProvider>,
+    );
+    await expect.element(page.getByRole("button", { name: "Beta: 2 need you" })).toBeVisible();
+    getSettingsStore().set("privacyMode", true);
+    await expect.element(page.getByRole("button", { name: "Project 1: 2 need you" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: /^Project [23]$/ })).toBeVisible();
+    expect(everything()).not.toMatch(/Alpha|Beta/);
+  });
+
+  it("numbers the list, the same numbers as the filters", async () => {
+    stubProjects(private_);
+    publishProjectNumbers([{ projectId: "beta", projectNumber: 1 }]);
+    getSettingsStore().set("privacyMode", true);
+    await mount();
+    await expect.element(page.getByRole("option", { name: "Project 1" })).toBeInTheDocument();
+    await expect.element(page.getByRole("option", { name: "Project 2" })).toBeInTheDocument();
+    expect(everything()).not.toMatch(/Alpha|Beta/);
   });
 });

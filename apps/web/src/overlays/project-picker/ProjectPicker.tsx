@@ -12,7 +12,7 @@ import type { OtherProjectNeedsYou } from "../header/attention.ts";
 import styles from "../header/header.module.css";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import { filtered, leftOut } from "./filtered.ts";
-import { projectTint, publishProjectNames } from "./registry.ts";
+import { projectTint, publishProjectNames, useProjectLabel } from "./registry.ts";
 
 const REMEMBERED_KEY = "taskville.project";
 
@@ -63,6 +63,7 @@ async function fetchProjects(
 function PairedProjectPicker({ secret, filters }: ProjectPickerProps & { secret: string }) {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const currentProjectId = useCurrentProjectId();
+  const called = useProjectLabel();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -115,7 +116,7 @@ function PairedProjectPicker({ secret, filters }: ProjectPickerProps & { secret:
     >
       {projects.map((p) => (
         <option key={p.id} value={p.id}>
-          {p.name}
+          {called(p.id, p.name)}
         </option>
       ))}
     </select>
@@ -138,6 +139,7 @@ function PairedProjectPicker({ secret, filters }: ProjectPickerProps & { secret:
     <InteractiveRegion className={styles.filters} role="group" aria-label="Projects">
       {chips.map((p) => {
         const waiting = needs.get(p.id);
+        const name = called(p.id, p.name);
         return (
           <button
             type="button"
@@ -148,13 +150,13 @@ function PairedProjectPicker({ secret, filters }: ProjectPickerProps & { secret:
             aria-label={
               waiting === undefined
                 ? undefined
-                : `${p.name}: ${waiting} need${waiting === 1 ? "s" : ""} you`
+                : `${name}: ${waiting} need${waiting === 1 ? "s" : ""} you`
             }
             onFocus={refresh}
             onClick={() => selectProject(p.id)}
           >
             <span className={styles.dot} aria-hidden="true" />
-            <bdi>{p.name}</bdi>
+            <bdi>{name}</bdi>
             {waiting !== undefined && <span className={styles.waiting}>{waiting}</span>}
           </button>
         );

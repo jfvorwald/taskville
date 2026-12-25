@@ -371,7 +371,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
    * Every card there should be, best first. The cards are drawn again on every step of a walk, so
    * the same list is given back until the news, a choice or the second on the clock has changed.
    */
-  return function cards(input: ModelInput): Card[] {
+  function cards(input: ModelInput): Card[] {
     const from = [
       input.rows,
       input.selectedId,
@@ -389,5 +389,8 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
       built = build(input);
     }
     return built;
-  };
+  }
+
+  /** Who the cards have told apart so far, with the number each project goes by under privacy. */
+  return Object.assign(cards, { identities: () => [...(identities?.values() ?? [])] });
 }

@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { projectSelection, selectProject } from "../../data/project.ts";
+import { projectLabel } from "../project-picker/registry.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import {
   type DesktopNotification,
@@ -57,7 +58,9 @@ function desktopNotificationsEnabled(): boolean {
 }
 
 function raise(notification: DesktopNotification): void {
-  const shown = new Notification(`${plainText(notification.projectName)} needs you`, {
+  const { privacyMode } = getSettingsStore().getSnapshot();
+  const name = projectLabel(notification.projectId, notification.projectName, privacyMode);
+  const shown = new Notification(`${plainText(name)} needs you`, {
     body: `${plainText(notification.agentId)} is waiting for your answer`,
     // The request that opened the entry makes the tag, so a re-entry (a new request) shows again.
     tag: notification.key,

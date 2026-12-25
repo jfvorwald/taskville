@@ -20,7 +20,7 @@ import { formatWaiting } from "../action-card/format.ts";
 import { openList } from "../agent-list/drawer.ts";
 import { isPointSource } from "../host/anchors.ts";
 import type { OverlayProps } from "../host/types.ts";
-import { named } from "../project-picker/registry.ts";
+import { named, publishProjectNumbers } from "../project-picker/registry.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import { countKey, countText } from "./counts.tsx";
 import { CardFace, CardLine, Cuts, Sentence, tinted } from "./faces.tsx";
@@ -189,6 +189,7 @@ export function Miniature({
 
   // After every render, once the DOM holds what it says and before it is shown: the city, the
   // page and the words may each have moved.
+  useEffect(() => publishProjectNumbers(model.identities()));
   useLayoutEffect(() => {
     const root = layer.current;
     const viewport = anchors.getViewport();
