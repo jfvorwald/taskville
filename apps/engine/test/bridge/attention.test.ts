@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { wirePermissionBridge } from "../../src/bridge/wire.ts";
-import { bearer, CLI_TOKEN } from "../http/helpers.ts";
+import { bearer, CLI_TOKEN, sessionHeaders } from "../http/helpers.ts";
 import { fixedNow } from "../ingest/helpers.ts";
 import {
   BASE,
@@ -17,7 +17,7 @@ const dbPath = useDbPath();
 // M4.14 (#290): a bridge commit reaches the project stream but must also update an already
 // connected global attention viewer. A fresh snapshot alone would miss the broken live path.
 it("publishes an unsorted bridge-held permission to the connected global attention feed", async () => {
-  const { app, engine } = bootInProcess(dbPath(), { now: fixedNow });
+  const { app, engine, pairing } = bootInProcess(dbPath(), { now: fixedNow });
   const scheduler = new ManualScheduler();
   const wired = wirePermissionBridge({
     app,
@@ -53,8 +53,9 @@ it("publishes an unsorted bridge-held permission to the connected global attenti
     readers.push(feed);
     expect(await feed.next()).toMatchObject({ event: "snapshot", data: { projects: [] } });
 
-    // A real project SSE subscriber makes the hook answerable and receives the red-row event.
-    const viewer = new SseReader(await streamRequest(app, "unsorted", bearer(CLI_TOKEN)));
+    // A paired window's project stream makes the hook answerable and receives the red-row event.
+    const session = pairing.exchange(pairing.issueCode()) ?? "";
+    const viewer = new SseReader(await streamRequest(app, "unsorted", sessionHeaders(session)));
     readers.push(viewer);
     await viewer.events(2); // project.created and agent.registered backlog
     pending = postPermission(app, permissionHook());

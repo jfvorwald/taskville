@@ -153,7 +153,13 @@ export function registerStreamRoutes(app: Hono<AppEnv>, options: StreamRouteOpti
           heartbeatMs,
           drainTimeoutMs,
         });
-        subscriber.onClose(hub.subscribe(projectId, subscriber));
+        // Only a paired window can answer a request, so only its stream is a viewer.
+        const leave = bySession ? hub.addViewer({ view: "project", projectId }) : undefined;
+        const unsubscribe = hub.subscribe(projectId, subscriber);
+        subscriber.onClose(() => {
+          unsubscribe();
+          leave?.();
+        });
         stream.onAbort(() => subscriber.abort());
         try {
           await subscriber.run();

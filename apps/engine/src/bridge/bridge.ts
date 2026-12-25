@@ -18,7 +18,7 @@ import {
 } from "../sources/claude-code/index.ts";
 import type { AcceptedClaudeHook } from "../sources/claude-code/route.ts";
 import type { Storage } from "../storage/index.ts";
-import type { StreamHub } from "../stream/index.ts";
+import type { AgentRuntime, StreamHub } from "../stream/index.ts";
 import { commitEngineEvent, type EngineCommitOptions } from "./commit.ts";
 
 /** Hold window default (decision #116 D1): 90 seconds, whether or not a viewer is focused. */
@@ -121,6 +121,7 @@ interface CodexCall {
 
 /** Everything `#open` needs to record and hold one permission request, whichever agent sent it. */
 interface OpenSpec {
+  runtime: AgentRuntime;
   sessionId: string;
   agentId: string;
   toolName: string;
@@ -334,6 +335,7 @@ export class PermissionBridge {
     const toolInput = own(raw, "tool_input");
     const promptId = promptIdOf(raw);
     return this.#open({
+      runtime: "claude-code",
       sessionId,
       agentId,
       toolName,
@@ -365,6 +367,7 @@ export class PermissionBridge {
     const toolInput = own(raw, "tool_input");
     const turnId = idText(own(raw, "turn_id"));
     return this.#open({
+      runtime: "codex",
       sessionId,
       agentId: subject.agentId,
       toolName,
@@ -385,14 +388,18 @@ export class PermissionBridge {
     const hookCwd = spec.rawCwd;
     const cwd = typeof hookCwd === "string" ? hookCwd : undefined;
 
-    const projectId = await resolveProjectId(spec.rawCwd, this.#options.storage.projects());
+    const projects = this.#options.storage.projects();
+    // Taken as the hook arrives, before anything yields: a window that connects or changes its
+    // filter afterwards starts no hold (#589 D1).
+    const viewedBy = this.#options.hub.captureViewers(spec.runtime, projects.length === 1);
+    const projectId = await resolveProjectId(spec.rawCwd, projects);
     if (this.#closed) return fallThrough();
-    // A viewer is a stream open on the hook's project. With none, nobody can answer: the request
-    // is still recorded (the agent turns red) but is not bridge-held, so it is not answerable.
+    // With no paired window that can answer (hub.ts), the request is still recorded (the agent
+    // turns red) but is not bridge-held, so it is not answerable.
     const hold =
       spec.holdable &&
       !signal.aborted &&
-      this.#options.hub.subscriberCount(projectId) > 0 &&
+      viewedBy(projectId) &&
       !this.#closed &&
       this.#held.size < MAX_HELD &&
       withinHeldInputCap(toolInput);
