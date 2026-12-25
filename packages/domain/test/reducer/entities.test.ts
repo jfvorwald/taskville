@@ -91,7 +91,7 @@ describe("root reducer", () => {
   it("hashes state as <reducerVersion>:<sha256 of canonical JSON>", () => {
     const state = initialState("p1");
     expect(projectStateHash(state)).toBe(stateHash(REDUCER_VERSION, state));
-    expect(projectStateHash(state)).toMatch(/^28:[0-9a-f]{64}$/);
+    expect(projectStateHash(state)).toMatch(/^29:[0-9a-f]{64}$/);
   });
 
   it("rejects an event from another project", () => {
@@ -996,6 +996,35 @@ describe("tasks", () => {
 });
 
 describe("tool calls", () => {
+  it.each([true, false])("keeps whether the command looks like a test run (%s)", (testRun) => {
+    const emit = eventStream();
+    const start = { toolCallId: "t1", toolName: "Bash", summary: "Check", testRun };
+    const begun = [
+      registered(emit, "a1", "session"),
+      emit("tool_call.started", start, { agentId: "a1" }),
+    ];
+    expect(run(begun).toolCalls.t1?.testRun).toBe(testRun);
+    const done = emit(
+      "tool_call.finished",
+      { toolCallId: "t1", phase: "succeeded" },
+      { agentId: "a1" },
+    );
+    expect(run([...begun, done]).toolCalls.t1?.testRun).toBe(testRun);
+  });
+
+  it("fills it in when the finish arrives before the start, and leaves it out when unrecorded", () => {
+    const emit = eventStream();
+    const events = [
+      registered(emit, "a1", "session"),
+      emit("tool_call.finished", { toolCallId: "t1", phase: "succeeded" }, { agentId: "a1" }),
+    ];
+    const start = { toolCallId: "t1", toolName: "Bash" };
+    const recorded = emit("tool_call.started", { ...start, testRun: true }, { agentId: "a1" });
+    const without = emit("tool_call.started", start, { agentId: "a1" });
+    expect(run([...events, recorded]).toolCalls.t1?.testRun).toBe(true);
+    expect(run([...events, without]).toolCalls.t1).not.toHaveProperty("testRun");
+  });
+
   it("opens and closes a tool call and keeps counters", () => {
     const emit = eventStream();
     const state = run([

@@ -264,6 +264,15 @@ describe("tool calls", () => {
     expect(summary("Mystery", { x: 1 })).toBeUndefined();
   });
 
+  it("records whether a Bash command looks like a test run, whatever its description says", () => {
+    const testRun = (tool: string, input: object) =>
+      only(map(pre(tool, input)), "tool_call.started").payload.testRun;
+    expect(testRun("Bash", { command: "pnpm test", description: "Check the samples" })).toBe(true);
+    expect(testRun("Bash", { command: "git status", description: "pnpm test" })).toBe(false);
+    expect(testRun("Bash", { description: "pnpm test" })).toBeUndefined();
+    expect(testRun("Read", { file_path: "/tmp/pnpm test" })).toBeUndefined();
+  });
+
   it("records file paths only from string file_path or notebook_path", () => {
     const paths = (input: object) =>
       only(map(pre("Write", input)), "tool_call.started").payload.filePaths;

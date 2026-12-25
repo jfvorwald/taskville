@@ -217,8 +217,19 @@ describe("tool calls", () => {
       toolCallId: "call_abc123",
       toolName: "Bash",
       summary: "ls && cat greet.py",
+      testRun: false,
     });
     expect(only(r, "tool_call.started").agentId).toBe(sessionAgentId(SID));
+  });
+
+  it("records a test run named after the first line", () => {
+    const r = map(pre("Bash", { command: "cd app\npnpm test" }));
+    expect(only(r, "tool_call.started").payload).toMatchObject({
+      summary: "cd app",
+      testRun: true,
+    });
+    const patch = map(pre("apply_patch", { command: "*** Begin Patch" }));
+    expect(only(patch, "tool_call.started").payload).not.toHaveProperty("testRun");
   });
 
   it("keeps the Bash command out of everything but the summary line", () => {

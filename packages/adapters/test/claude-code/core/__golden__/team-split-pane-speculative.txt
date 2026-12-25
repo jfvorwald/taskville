@@ -44,7 +44,7 @@
   agent.registered claude-code:404ff3da-af4b-4a7d-aca5-6cc063afc1e4 404ff3da-af4b-4a7d-aca5-6cc063afc1e4 {"sourceAgentId":"404ff3da-af4b-4a7d-aca5-6cc063afc1e4","displayName":"owner","role":"general-purpose","kind":"session"}
   session.started claude-code:404ff3da-af4b-4a7d-aca5-6cc063afc1e4 404ff3da-af4b-4a7d-aca5-6cc063afc1e4 {"workingDirectory":"/tmp/spike-s2/proj"}
 #15 PreToolUse:Bash
-  tool_call.started claude-code:cb581bf9-f41d-40bf-85fb-b4258ba029ec cb581bf9-f41d-40bf-85fb-b4258ba029ec {"toolCallId":"toolu_01MXcrpqx56513rdg41EtXJZ","toolName":"Bash","summary":"Create empty file perm-pip.txt in working directory"}
+  tool_call.started claude-code:cb581bf9-f41d-40bf-85fb-b4258ba029ec cb581bf9-f41d-40bf-85fb-b4258ba029ec {"toolCallId":"toolu_01MXcrpqx56513rdg41EtXJZ","toolName":"Bash","summary":"Create empty file perm-pip.txt in working directory","testRun":false}
   evidence toolu_01MXcrpqx56513rdg41EtXJZ input
 #16 MessageDisplay  (ignored: MessageDisplay belongs to the agent feed (M5))
 #17 MessageDisplay  (ignored: MessageDisplay belongs to the agent feed (M5))
@@ -78,10 +78,10 @@
   tool_call.finished claude-code:cb581bf9-f41d-40bf-85fb-b4258ba029ec cb581bf9-f41d-40bf-85fb-b4258ba029ec {"toolCallId":"toolu_012Q6f2PWqj8NYYSoTtqP2Pi","phase":"succeeded","durationMs":8}
   evidence toolu_012Q6f2PWqj8NYYSoTtqP2Pi output
 #29 PreToolUse:Bash
-  tool_call.started claude-code:404ff3da-af4b-4a7d-aca5-6cc063afc1e4 404ff3da-af4b-4a7d-aca5-6cc063afc1e4 {"toolCallId":"toolu_011JAvL8mjwoU7BLSvd67rpb","toolName":"Bash","summary":"Count lines in notes.txt"}
+  tool_call.started claude-code:404ff3da-af4b-4a7d-aca5-6cc063afc1e4 404ff3da-af4b-4a7d-aca5-6cc063afc1e4 {"toolCallId":"toolu_011JAvL8mjwoU7BLSvd67rpb","toolName":"Bash","summary":"Count lines in notes.txt","testRun":false}
   evidence toolu_011JAvL8mjwoU7BLSvd67rpb input
 #30 PreToolUse:Bash
-  tool_call.started claude-code:a127629f-0c4d-49ad-b316-3e9dc4eaa48c:a352b542cb1a1f4d5 a127629f-0c4d-49ad-b316-3e9dc4eaa48c {"toolCallId":"toolu_01CMjHCZEEgbjMYJBXx66fdB","toolName":"Bash","summary":"No-op placeholder while teammates run"}
+  tool_call.started claude-code:a127629f-0c4d-49ad-b316-3e9dc4eaa48c:a352b542cb1a1f4d5 a127629f-0c4d-49ad-b316-3e9dc4eaa48c {"toolCallId":"toolu_01CMjHCZEEgbjMYJBXx66fdB","toolName":"Bash","summary":"No-op placeholder while teammates run","testRun":false}
   evidence toolu_01CMjHCZEEgbjMYJBXx66fdB input
 #31 PostToolUse:Bash
   tool_call.finished claude-code:404ff3da-af4b-4a7d-aca5-6cc063afc1e4 404ff3da-af4b-4a7d-aca5-6cc063afc1e4 {"toolCallId":"toolu_011JAvL8mjwoU7BLSvd67rpb","phase":"succeeded","durationMs":4817}
