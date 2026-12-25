@@ -35,6 +35,8 @@ export interface LayoutRequest {
   readonly previous?: ReadonlyMap<string, { readonly left: number; readonly top: number }>;
   /** The row naming whoever does not fit, kept free when somebody does not. */
   readonly row?: { readonly width: number; readonly height: number };
+  /** Somebody is named in the row whatever fits, so its place is kept from the start. */
+  readonly listed?: boolean;
 }
 
 export interface PlacedCard {
@@ -318,8 +320,11 @@ function rowPlace(request: LayoutRequest, size: { width: number; height: number 
 }
 
 export function layoutCards(request: LayoutRequest): LayoutResult {
-  const first = settle(request, request.reserved);
-  if (first.overflow.length === 0 || request.row === undefined) return first;
+  if (request.row === undefined) return settle(request, request.reserved);
+  if (request.listed !== true) {
+    const first = settle(request, request.reserved);
+    if (first.overflow.length === 0) return first;
+  }
   const row = rowPlace(request, request.row);
   return { ...settle(request, [...request.reserved, row]), row };
 }

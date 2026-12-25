@@ -175,21 +175,13 @@ export function Miniature({
         })),
       previous: new Map(shownLayout.current.placed.map((c) => [c.id, c])),
       row: ROW,
+      listed: elsewhere.length > 0,
     });
     const left = [...next.overflow, ...elsewhere.filter((key) => !next.overflow.includes(key))];
     const result: LayoutResult = {
       placed: next.placed,
       overflow: cards.filter((card) => left.includes(card.key)).map((card) => card.key),
-      ...(left.length === 0
-        ? {}
-        : {
-            row: next.row ?? {
-              left: viewport.width - 24 - ROW.width,
-              top: viewport.height - 12 - ROW.height,
-              right: viewport.width - 24,
-              bottom: viewport.height - 12,
-            },
-          }),
+      ...(next.row === undefined ? {} : { row: next.row }),
     };
     occupied.set([
       ...page,

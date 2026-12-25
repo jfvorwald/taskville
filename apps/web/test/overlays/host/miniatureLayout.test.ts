@@ -254,4 +254,14 @@ describe("layoutCards", () => {
     expect(result.placed).toEqual([]);
     expect(result.overflow).toEqual(full.cards.map((c) => c.id));
   });
+
+  it("keeps the row's place when somebody is to be named in it from the start", () => {
+    for (let seed = 1; seed <= 15; seed++) {
+      const { request } = crowd(12, seed);
+      const result = layoutCards({ ...request, listed: true });
+      expect(result.row, `seed ${seed}`).toBeDefined();
+      // Everyone who has a card has one clear of the row.
+      expect(faults(request, result), `seed ${seed}`).toEqual([]);
+    }
+  });
 });
