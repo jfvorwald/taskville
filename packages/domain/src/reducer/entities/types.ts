@@ -101,6 +101,20 @@ export interface Session {
    */
   readonly lastLiveWorkAt?: string;
   readonly workingDirectory?: string;
+  /**
+   * The name the user gave the session, at most one masked line (M11.10). Local context: the
+   * engine leaves it out for every reader that is not a paired session.
+   */
+  readonly title?: string;
+  /** When the latest start that decided `title` happened, with a title or without. */
+  readonly titleAt?: string;
+  /**
+   * The masked first line of the latest prompt, if the user opted in (M11.10). Local context,
+   * left out as `title` is. It is the user's words, never a task assignment or a command.
+   */
+  readonly promptLine?: string;
+  /** When the latest prompt was submitted, with a line or without. */
+  readonly promptAt?: string;
   readonly activity: ActivityEntry;
 }
 

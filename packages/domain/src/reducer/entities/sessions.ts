@@ -100,10 +100,12 @@ export function applySessionStarted(
       ...(existing === undefined
         ? {}
         : {
-            ...omit(
-              existing,
-              isNewer(existing.lastLiveWorkAt) ? ["endedAt"] : ["endedAt", "lastLiveWorkAt"],
-            ),
+            ...omit(existing, [
+              "endedAt",
+              ...(isNewer(existing.lastLiveWorkAt) ? [] : (["lastLiveWorkAt"] as const)),
+              // The earlier run's prompt says nothing about this one.
+              ...(isNewer(existing.promptAt) ? [] : (["promptLine"] as const)),
+            ]),
             reopenedAt: e.occurredAt,
           }),
       id: sessionId,
@@ -134,7 +136,44 @@ export function applySessionStarted(
       ...workingDirectory,
     };
   }
-  return { ...s, sessions: put(s.sessions, sessionId, session) };
+  return { ...s, sessions: put(s.sessions, sessionId, withTitle(session, e)) };
+}
+
+/** Whether `e` happened before `at`. */
+const isBefore = (e: DomainEvent, at: string | undefined): boolean =>
+  at !== undefined && compareTimestamps(e.occurredAt, at) < 0;
+
+/** A start names the session or unnames it, unless a later start already has. */
+function withTitle(session: Session, e: DomainEvent & { type: "session.started" }): Session {
+  if (isBefore(e, session.titleAt)) return session;
+  return {
+    ...omit(session, ["title"]),
+    titleAt: e.occurredAt,
+    ...optional("title", e.payload.title),
+  };
+}
+
+/**
+ * A submission replaces the session's prompt line, or clears it when it brings none. One older
+ * than the newest submission or than the session's current run changes nothing. A late one that
+ * a later turn event has overtaken leaves no line: its words may be from the turn before.
+ */
+export function applyPromptLine(
+  s: EntitiesState,
+  e: DomainEvent & { type: "session.prompt_submitted" },
+  agentId: string,
+  sessionId: string,
+): EntitiesState {
+  const session = ownSession(s, agentId, sessionId);
+  if (session === undefined) return s;
+  if (isBefore(e, session.promptAt) || isBefore(e, session.reopenedAt)) return s;
+  const overtaken = e.late && isBefore(e, session.lastTurnEventAt);
+  const next: Session = {
+    ...omit(session, ["promptLine"]),
+    promptAt: e.occurredAt,
+    ...optional("promptLine", overtaken ? undefined : e.payload.promptLine),
+  };
+  return { ...s, sessions: put(s.sessions, sessionId, next) };
 }
 
 /**
