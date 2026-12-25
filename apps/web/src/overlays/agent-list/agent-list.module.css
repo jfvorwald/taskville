@@ -130,3 +130,47 @@
   opacity: 0.5;
   cursor: default;
 }
+
+.body {
+  display: contents;
+}
+
+/* Desktop: a drawer down the left, closed until asked for. What is open keeps its place. */
+.drawer {
+  display: block;
+  width: 320px;
+  max-height: calc(100vh - 160px);
+}
+
+.panel[hidden] {
+  display: none;
+}
+
+.head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 4px 0 14px;
+}
+
+.head h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.head button {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: var(--tv-radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 1.25rem;
+  cursor: pointer;
+}
+
+.head button:focus-visible {
+  outline: 2px solid var(--tv-focus);
+  outline-offset: -2px;
+}

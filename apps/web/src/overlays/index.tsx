@@ -1,13 +1,23 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useSoundscape } from "../audio/index.ts";
 import { fileScreenOverlay } from "../city/crew/file-screen/ConnectedFileScreen.tsx";
 import { fileScreenStore } from "../city/crew/file-screen/fileScreenStore.ts";
 import { cameraControlsOverlay, useSelection } from "../city/interaction/index.ts";
 import { selectionStore } from "../city/interaction/selection.ts";
 import { AgentLabels, agentLabelsOverlay, countsSelector } from "../city/movement/index.ts";
-import { projectSelection, useCurrentProjectId } from "../data/project.ts";
+import { compareTimestamps } from "../data/domain.ts";
+import { projectSelection, selectProject, useCurrentProjectId } from "../data/project.ts";
 import { useData, useDataSync } from "../data/react.ts";
 import { type DataStore, dataStore } from "../data/store.ts";
+import { useHistoryPresentation } from "../history/ui/HistoryProvider.tsx";
 import {
   PresentedSidebar,
   presentedActionCardOverlay,
@@ -23,14 +33,17 @@ import type { CostSource } from "./agent-panel/cost/index.ts";
 import { currentFile } from "./agent-panel/shell/facts.ts";
 import { AGENT_PANEL_ID } from "./agent-panel/shell/index.ts";
 import { attentionStore, useAttentionFeed, useAttentionReady } from "./header/attentionSync.ts";
+import { CountsHeader } from "./header/CountsHeader.tsx";
 import {
   countsHeaderOverlay,
   useAttentionSync,
   useAttentionTabTitle,
   useDesktopNotifications,
 } from "./header/index.ts";
+import { RecentLine } from "./header/RecentLine.tsx";
 import {
   createOverlayRegistry,
+  type OverlayDefinition,
   OverlayHost,
   type OverlayProps,
   type OverlaySelectors,
@@ -45,6 +58,14 @@ import {
   useKeepToggleFocus,
 } from "./settings/index.ts";
 
+/** Drawn by the root, which knows the projects (see `render`). */
+const recentLineOverlay: OverlayDefinition = {
+  id: "recent-line",
+  slot: "timeline",
+  modes: ["live"],
+  Component: () => null,
+};
+
 /**
  * Every bundled overlay. A later ticket adds its definition here (one import, one array entry)
  * and, to show it, its id to `ENABLED` until presets (Ambient, Operations, History) own that.
@@ -56,6 +77,7 @@ const registry = createOverlayRegistry([
   cameraControlsOverlay,
   themedSettingsOverlay,
   presentedAgentListOverlay,
+  recentLineOverlay,
   presentedBubblesOverlay,
   presentedAgentPanelOverlay,
   presentedActionCardOverlay,
@@ -67,6 +89,7 @@ const ENABLED = [
   "camera-controls",
   "settings-panel",
   "agent-list",
+  "recent-line",
   "bubbles",
   AGENT_PANEL_ID,
   ACTION_CARD_ID,
@@ -104,16 +127,22 @@ function CityFileScreen({ store }: { store: DataStore }) {
   return null;
 }
 
+/** History is drawn beside the layer; the header leaves it the room it takes. */
+const historyBar = (root: HTMLElement): HTMLElement | null =>
+  root.parentElement?.querySelector('button[aria-label="History"]')?.parentElement ?? null;
+
 /** Reserve space for the complete header and, when shown, the floating Settings row. */
 function placeSidebar(root: HTMLDivElement) {
   const header = root.querySelector<HTMLElement>('[data-slot="header"]');
   if (!header) return;
+  const history = historyBar(root);
+  if (history) root.style.setProperty("--tv-history-width", `${history.offsetWidth}px`);
   const floating = root.querySelector<HTMLElement>("[data-settings-floating]");
-  const toggleTop = header.getBoundingClientRect().bottom - root.getBoundingClientRect().top + 8;
-  const sidebarTop = Math.max(
-    64,
-    toggleTop + (floating ? floating.getBoundingClientRect().height + 8 : 0),
-  );
+  const { bottom } = header.getBoundingClientRect();
+  const toggleTop = bottom - root.getBoundingClientRect().top + 8;
+  // At desktop size the floating button stands in the header's own row and takes no room below.
+  const below = floating !== null && floating.getBoundingClientRect().top >= bottom;
+  const sidebarTop = Math.max(64, toggleTop + (below ? floating.offsetHeight + 8 : 0));
   root.style.setProperty("--tv-floating-settings-top", `${toggleTop}px`);
   root.style.setProperty("--tv-sidebar-top", `${sidebarTop}px`);
 }
@@ -202,6 +231,8 @@ export function OverlayRoot({
     const observer = new ResizeObserver(() => placeSidebar(root));
     observer.observe(header);
     observer.observe(root);
+    const history = historyBar(root);
+    if (history) observer.observe(history);
     if (floating) observer.observe(floating);
     return () => observer.disconnect();
   }, [sidebar]);
@@ -228,8 +259,35 @@ export function OverlayRoot({
       }
     />
   );
-  let render: RenderOverlay = (id, Overlay, props) =>
-    id === agentLabelsOverlay.id ? cards(props) : <Overlay {...props} />;
+  // "N need you" opens whoever has waited longest, in whichever project that is.
+  const history = useHistoryPresentation();
+  const openOldest = () => {
+    const { feed, ready } = attentionStore.getState();
+    const own = store.getState();
+    const known = ready
+      ? Object.values(feed).map((p) => ({ projectId: p.projectId, attention: p.attention }))
+      : [{ projectId: own.projectId ?? projectId, attention: own.attention }];
+    const oldest = known
+      .flatMap(({ projectId: of, attention }) => attention.map((record) => ({ of, record })))
+      .filter(({ record }) => record.level === "needs_you" && record.requestId !== undefined)
+      .sort((a, b) => compareTimestamps(a.record.since, b.record.since))[0];
+    if (oldest === undefined) return;
+    // A live request is answered live.
+    if (mode === "history") history.exit();
+    const { of, record } = oldest;
+    if (of !== projectSelection.getState().projectId) selectProject(of);
+    const agent = preview === null ? record.agentId : preview.sceneId(of, record.agentId);
+    selectionStore.select(agent, record.requestId);
+  };
+  // The foot's line reads the same projects as the cards.
+  const recent = <RecentLine store={store} projects={preview?.projects} />;
+  const shared = (id: string, props: OverlayProps): ReactNode | undefined => {
+    if (id === agentLabelsOverlay.id) return cards(props);
+    if (id === countsHeaderOverlay.id) return <CountsHeader {...props} onOldest={openOldest} />;
+    if (id === recentLineOverlay.id) return recent;
+    return undefined;
+  };
+  let render: RenderOverlay = (id, Overlay, props) => shared(id, props) ?? <Overlay {...props} />;
   if (preview !== null) {
     const ownSelection = live
       ? {
@@ -239,7 +297,8 @@ export function OverlayRoot({
         }
       : selection;
     render = (id, Overlay, props) => {
-      if (id === agentLabelsOverlay.id) return cards(props);
+      const own = shared(id, props);
+      if (own !== undefined) return own;
       if (id === fileScreenOverlay.id) return <CityFileScreen store={preview.scene} />;
       if (id !== ACTION_CARD_ID && id !== AGENT_PANEL_ID) return <Overlay {...props} />;
       // PresentedAgentPanel hands these on to AgentPanel.

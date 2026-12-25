@@ -89,10 +89,14 @@ export function landmarks(anchors: PointSource): Rect[] {
 
 const clear = (color: string) => color === "rgba(0, 0, 0, 0)" || color === "transparent";
 
-/** The parts of an overlay that show: a see-through wrapper stands for its children. */
+/**
+ * The parts of an overlay that show: a see-through wrapper stands for its children, unless it says
+ * its whole box is taken (the header's row, gaps and all).
+ */
 function painted(element: Element): DOMRect[] {
   const children = [...element.children];
-  if (children.length > 0 && clear(getComputedStyle(element).backgroundColor)) {
+  const open = !element.hasAttribute("data-whole");
+  if (open && children.length > 0 && clear(getComputedStyle(element).backgroundColor)) {
     return children.flatMap(painted);
   }
   return [element.getBoundingClientRect()];

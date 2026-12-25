@@ -1,0 +1,151 @@
+import { useState, useSyncExternalStore } from "react";
+import { getSoundscape } from "../../audio/index.ts";
+import { getSoundSettingsStore } from "../../audio/settings.ts";
+import { movementLabels } from "../../city/movement/labels.ts";
+import { useData } from "../../data/react.ts";
+import { type ReleaseIdentity, shortReleaseId } from "../../release/identity.ts";
+import { ReleaseBanner } from "../../release/ReleaseBadge.tsx";
+import { AGENTS_BUTTON, drawer } from "../agent-list/drawer.ts";
+import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
+import type { AgentCounts } from "../host/types.ts";
+import { ProjectPicker } from "../project-picker/ProjectPicker.tsx";
+import type { OtherProjectNeedsYou } from "./attention.ts";
+import { describeCounts, formatCounts } from "./counts.ts";
+import styles from "./header.module.css";
+
+export interface DesktopHeaderProps {
+  readonly counts: AgentCounts;
+  readonly otherProjects: readonly OtherProjectNeedsYou[];
+  readonly release: ReleaseIdentity | null;
+  /** Opens the request that has waited longest, in whichever project it is. */
+  readonly onOldest?: (() => void) | undefined;
+}
+
+/** What to say when the city may be behind. Nothing while it is live. */
+const TROUBLE: Readonly<Record<string, string>> = {
+  connecting: "Connecting to Taskville...",
+  stale: "Connection lost. This is what was last known.",
+  failed: "Taskville cannot be reached. This is what was last known.",
+};
+
+/**
+ * Sound, on or off, from the header. The same soundscape and setting as the settings panel: the
+ * first press starts audio from the click, later ones mute it.
+ */
+function SoundButton() {
+  const soundscape = getSoundscape();
+  const settings = getSoundSettingsStore();
+  const { muted } = useSyncExternalStore(
+    settings.subscribe,
+    settings.getSnapshot,
+    settings.getSnapshot,
+  );
+  const [enabled, setEnabled] = useState(soundscape.enabled);
+  const on = enabled && !muted;
+  const press = async () => {
+    if (soundscape.enabled) {
+      settings.set("muted", !settings.getSnapshot().muted);
+      return;
+    }
+    try {
+      await soundscape.enable();
+    } catch {
+      return;
+    }
+    settings.set("muted", false);
+    setEnabled(soundscape.enabled);
+  };
+  return (
+    <InteractiveRegion className={styles.sound}>
+      <button
+        type="button"
+        className={styles.action}
+        aria-label="Sound"
+        aria-pressed={on}
+        onClick={press}
+      >
+        <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 9h4l5-4v14l-5-4H4z" />
+          {on ? (
+            <path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" />
+          ) : (
+            <path d="M16 9l5 6M21 9l-5 6" />
+          )}
+        </svg>
+      </button>
+    </InteractiveRegion>
+  );
+}
+
+/**
+ * The header at desktop size: the mark and name, the projects, who needs you and how many agents
+ * there are. History, sound and settings follow at the right.
+ */
+export function DesktopHeader({ counts, otherProjects, release, onOldest }: DesktopHeaderProps) {
+  const connection = useData((s) => s.connection);
+  const agents = useSyncExternalStore(
+    movementLabels.subscribe,
+    movementLabels.getSnapshot,
+    movementLabels.getSnapshot,
+  ).length;
+  const open = useSyncExternalStore(drawer.subscribe, drawer.getSnapshot);
+  const trouble = TROUBLE[connection];
+  const { needsYou } = counts;
+  return (
+    <div className={styles.bar} data-whole="">
+      <ReleaseBanner release={release} />
+      <div className={styles.brand}>
+        <svg className={styles.mark} viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10" />
+        </svg>
+        <span>Taskville</span>
+      </div>
+      <ProjectPicker filters={otherProjects} />
+      {trouble !== undefined && (
+        <p className={styles.trouble} role="status">
+          {trouble}
+        </p>
+      )}
+      <div className={styles.actions}>
+        {/* The whole count, said when it changes; the button beside it shows what matters. */}
+        <p
+          className={styles.unseen}
+          role="status"
+          aria-label={describeCounts(counts)}
+          data-needs-you={needsYou > 0 ? "true" : undefined}
+        >
+          {formatCounts(counts)}
+        </p>
+        <InteractiveRegion className={styles.group}>
+          {needsYou > 0 && (
+            <button type="button" className={`${styles.action} ${styles.need}`} onClick={onOldest}>
+              <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z M10 21h4" />
+              </svg>
+              <strong>{needsYou}</strong> {needsYou === 1 ? "needs you" : "need you"}
+            </button>
+          )}
+          <button
+            type="button"
+            className={styles.action}
+            aria-expanded={open}
+            {...{ [AGENTS_BUTTON]: "" }}
+            onClick={drawer.toggle}
+          >
+            <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M2 21a7 7 0 0 1 14 0 M16 4a4 4 0 0 1 0 7 M18 14a6 6 0 0 1 4 7" />
+            </svg>
+            Agents <span className={styles.number}>{agents}</span>
+          </button>
+        </InteractiveRegion>
+      </div>
+      <SoundButton />
+      {release !== null && (
+        // The build is named for tests and screen readers; the header stays quiet.
+        <span className={styles.unseen} data-environment={release.environment}>
+          {release.environment} · {shortReleaseId(release.id)}
+        </span>
+      )}
+    </div>
+  );
+}

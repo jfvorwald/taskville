@@ -9,13 +9,20 @@ import { selectAttentionHeader } from "./attention.ts";
 import { AttentionChips } from "./attentionChips.tsx";
 import { useAttentionFeed, useAttentionReady } from "./attentionSync.ts";
 import { describeCounts, formatCounts } from "./counts.ts";
+import { DesktopHeader } from "./DesktopHeader.tsx";
+import { useDesktop } from "./desktop.ts";
 import styles from "./header.module.css";
 
 /**
  * The counts line at the top of the screen, `3 active · 1 needs you`, and one chip for each other
  * project that has an agent waiting on you (`Beta: 2 need you`); a chip opens that project.
  */
-export function CountsHeader({ selectors, mode }: OverlayProps) {
+export function CountsHeader({
+  selectors,
+  mode,
+  onOldest,
+}: OverlayProps & { onOldest?: (() => void) | undefined }) {
+  const desktop = useDesktop();
   const { counts } = selectors;
   const value = useSyncExternalStore(counts.subscribe, counts.getSnapshot, counts.getSnapshot);
   const feed = useAttentionFeed();
@@ -28,6 +35,16 @@ export function CountsHeader({ selectors, mode }: OverlayProps) {
   const shown = { ...value, needsYou };
   const away = currentProjectId !== DEFAULT_PROJECT_ID;
   const release = useRelease();
+  if (desktop) {
+    return (
+      <DesktopHeader
+        counts={shown}
+        otherProjects={otherProjects}
+        release={release}
+        onOldest={onOldest}
+      />
+    );
+  }
   return (
     <div className={styles.row}>
       <ReleaseBanner release={release} />

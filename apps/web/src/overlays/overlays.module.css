@@ -15,3 +15,70 @@
   color: var(--tv-text-muted);
   font-size: 0.875rem;
 }
+
+/* Desktop (M11.18): one quiet row at the top and the camera at the lower right. */
+@media (min-width: 1190px) and (min-height: 705px) {
+  /* The header says when the connection is in trouble; "paired" is nobody's news. */
+  .badge {
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  /* History, drawn beside this layer, stands in the header's row, left of sound and settings. */
+  .layer ~ :global(div:has(> button[aria-label="History"])) {
+    top: 16px;
+    right: 124px;
+    padding: 0;
+    background: transparent;
+  }
+
+  .layer ~ :global(div > button[aria-label="History"]) {
+    min-height: 44px;
+    border-color: transparent;
+    background: transparent;
+    font-size: 1rem;
+  }
+
+  /* Settings is its mark, at the top right, wherever its button is drawn from. */
+  .layer :global([data-settings-floating]) {
+    top: 16px;
+  }
+
+  .layer :global([data-settings-toggle]) {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    background: transparent;
+    font-size: 0;
+    position: relative;
+  }
+
+  .layer :global([data-settings-toggle])::before {
+    content: "";
+    position: absolute;
+    inset: 12px;
+    background: var(--tv-text);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M2 5h9M15 5h3M2 10h3M9 10h9M2 15h9M15 15h3M13 2v6M7 7v6M13 12v6' stroke='black' stroke-width='1.8' fill='none'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+
+  .layer :global([data-slot="sidebar"]) {
+    bottom: 76px;
+  }
+
+  /* Closed, the settings panel is only its button: in the header's row. */
+  .layer
+    :global([data-slot="sidebar"]:has([data-settings-toggle][aria-expanded="false"])) {
+    top: 0;
+    right: 0;
+  }
+
+  .layer :global([role="group"][aria-label="Camera"]) {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+  }
+}

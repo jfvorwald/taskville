@@ -82,7 +82,7 @@ const RANK: Record<DescriptionState, number> = {
 };
 
 /** A project's agents as the city store scopes them. */
-function scoped(state: ProjectState): readonly ScopedAgent[] {
+export function scopedAgents(state: ProjectState): readonly ScopedAgent[] {
   const city = createCityStore();
   city.getState().addProject(state.projectId, "", false);
   const recent = { status: "unavailable" as const, events: [] };
@@ -190,7 +190,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
     const parts = input.projects.map((project) => {
       let agents = agentsOf.get(project.state);
       if (agents === undefined) {
-        agents = scoped(project.state);
+        agents = scopedAgents(project.state);
         agentsOf.set(project.state, agents);
       }
       return { project, agents };

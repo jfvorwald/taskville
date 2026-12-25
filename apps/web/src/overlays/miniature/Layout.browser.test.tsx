@@ -639,3 +639,89 @@ it("keeps the Security sign clear of the people waiting in line", async () => {
     WAIT,
   );
 });
+
+const text = (selector: string) => document.querySelector(selector)?.textContent ?? "";
+const button = (name: RegExp) =>
+  [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+    (b) => shown(b) && name.test(b.getAttribute("aria-label") ?? b.textContent?.trim() ?? ""),
+  );
+const list = () => document.querySelector<HTMLElement>('[data-testid="agent-list"]');
+
+it("has the approved header: mark, projects, who needs you, agents, sound and settings", async () => {
+  const { engine, last } = askers(2);
+  const held = engine.projects.get("p");
+  if (held) held.name = "Kite Fen";
+  await appOn(engine, "p");
+  await vi.waitFor(() => expect(button(/^3 need you$|^2 need you$/u)).toBeDefined(), WAIT);
+  const header = () => text('[data-slot="header"]');
+  expect(header()).toContain("Taskville");
+  await vi.waitFor(() => expect(button(/^Kite Fen/u)).toBeDefined(), WAIT);
+  expect(button(/^Back to Unsorted$/u)).toBeUndefined();
+  for (const hidden of ["Taskville · paired"]) {
+    const found = all("p").filter((p) => p.textContent === hidden && p.clientWidth > 1);
+    expect(found, hidden).toEqual([]);
+  }
+  expect(button(/^Agents \d+$/u)).toBeDefined();
+  expect(button(/^Sound$/u)?.getAttribute("aria-pressed")).toBe("false");
+
+  // One row at the top, in order, none over another; the camera sits quietly at the lower right.
+  const names = [/need you$/u, /^Agents/u, /^History$/u, /^Sound$/u, /^Settings$/u];
+  const row = names.map((name) => (button(name) as HTMLElement).getBoundingClientRect());
+  for (const [i, box] of row.entries()) {
+    expect(box.top, String(names[i])).toBeLessThan(80);
+    expect(Math.min(box.width, box.height), String(names[i])).toBeGreaterThanOrEqual(32);
+    const before = row[i - 1];
+    if (before) expect(box.left, String(names[i])).toBeGreaterThanOrEqual(before.right - 1);
+  }
+  const zoom = (button(/^Zoom in$/u) as HTMLElement).getBoundingClientRect();
+  expect(zoom.top).toBeGreaterThan(HEIGHT - 80);
+  expect(zoom.left).toBeGreaterThan(WIDTH / 2);
+
+  // "N need you" opens the oldest request.
+  button(/need you$/u)?.click();
+  await vi.waitFor(() => expect(cardText()).toContain(`asker-1-first`), WAIT);
+  expect(selectionStore.getSnapshot()).toBe("asker-1");
+  expect(last).toBe("asker-2");
+});
+
+it("keeps the agent list in a drawer that Agents and L open", async () => {
+  const { engine } = askers(2);
+  await appOn(engine, "p");
+  await vi.waitFor(() => expect(button(/^Agents \d+$/u)).toBeDefined(), WAIT);
+  await vi.waitFor(() => expect(cards().length).toBeGreaterThan(0), WAIT);
+  const open = () => list() !== null && shown(list() as HTMLElement);
+  expect(open()).toBe(false);
+  button(/^Agents/u)?.click();
+  await vi.waitFor(() => expect(open()).toBe(true), WAIT);
+  expect(button(/^Agents/u)?.getAttribute("aria-expanded")).toBe("true");
+  // It keeps its place: nothing lies over it.
+  await pause(800);
+  const drawer = (list() as HTMLElement).getBoundingClientRect();
+  for (const card of cards()) {
+    expect(overlap(card.getBoundingClientRect(), drawer)).toBe(false);
+  }
+  await userEvent.keyboard("l");
+  await vi.waitFor(() => expect(open()).toBe(false), WAIT);
+  await userEvent.keyboard("L");
+  await vi.waitFor(() => expect(open()).toBe(true), WAIT);
+  // Escape from inside closes it and gives the keyboard back to "Agents".
+  list()?.querySelector<HTMLElement>('[role="row"]')?.focus();
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(open()).toBe(false), WAIT);
+  expect(document.activeElement).toBe(button(/^Agents/u));
+});
+
+it("tells the latest recorded change at the foot, and hides names under privacy at once", async () => {
+  const { engine } = askers(1);
+  const held = engine.projects.get("p");
+  if (held) held.name = "Kite Fen";
+  await appOn(engine, "p");
+  const foot = () => text('[data-testid="recent-line"]');
+  await vi.waitFor(() => expect(foot()).toContain("Kite Fen"), WAIT);
+  expect(foot()).toMatch(/asker-1/u);
+  expect(foot()).toMatch(/ago|now/u);
+  getSettingsStore().set("privacyMode", true);
+  await vi.waitFor(() => expect(foot()).not.toContain("Kite Fen"), WAIT);
+  expect(foot()).not.toContain("asker-1");
+  getSettingsStore().set("privacyMode", false);
+});
