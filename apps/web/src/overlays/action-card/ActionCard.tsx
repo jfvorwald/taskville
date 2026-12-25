@@ -111,7 +111,7 @@ interface Review {
   lookup: Lookup;
   revealed: ReadonlySet<number>;
   settled: boolean;
-  box: { drawn: boolean; overflow: boolean; atEnd: boolean };
+  box: { drawn: boolean; overflow: boolean; atEnd: boolean; folderCut: boolean };
   /** What opening the session came to. It can name the session and folder. */
   notice: string | null;
 }
@@ -122,7 +122,7 @@ const freshReview = (binding: string, wanted: boolean): Review => ({
   lookup: { kind: wanted ? "loading" : "none" },
   revealed: new Set(),
   settled: false,
-  box: { drawn: false, overflow: false, atEnd: false },
+  box: { drawn: false, overflow: false, atEnd: false, folderCut: false },
   notice: null,
 });
 
@@ -433,6 +433,7 @@ function CardBody({
   const generation = useRef(0);
   const mounted = useRef(true);
   const boxRef = useRef<HTMLPreElement>(null);
+  const cwdRef = useRef<HTMLParagraphElement>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);
   const focusAfterReveal = useRef<number | null>(null);
   const noteId = useId();
@@ -527,17 +528,23 @@ function CardBody({
   const unrevealed = spans.filter((_, index) => !revealed.has(index)).length;
   const lineCount = text === null ? 0 : text.split("\n").length;
 
-  // Is the input box drawn, does it overflow, and has it been scrolled to the end?
+  // Is the input box drawn, does it overflow, and has it been scrolled to the end? The folder is
+  // part of the review, so a long one must be read to its end too.
   const measure = useCallback(() => {
     const box = boxRef.current;
     if (box === null) return;
     const drawn = box.clientHeight > 0;
     const overflow = box.scrollHeight > box.clientHeight + 1;
     const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 2;
+    const cwd = cwdRef.current;
+    const folderCut = cwd !== null && cwd.scrollTop + cwd.clientHeight < cwd.scrollHeight - 2;
     setReview((r) =>
-      r.box.drawn === drawn && r.box.overflow === overflow && r.box.atEnd === atEnd
+      r.box.drawn === drawn &&
+      r.box.overflow === overflow &&
+      r.box.atEnd === atEnd &&
+      r.box.folderCut === folderCut
         ? r
-        : { ...r, box: { drawn, overflow, atEnd } },
+        : { ...r, box: { drawn, overflow, atEnd, folderCut } },
     );
   }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the box changes size when its text or reveals change
@@ -548,6 +555,7 @@ function CardBody({
     if (!hasBox || box === null || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(box);
+    if (cwdRef.current !== null) observer.observe(cwdRef.current);
     return () => observer.disconnect();
   }, [hasBox, measure]);
 
@@ -580,6 +588,7 @@ function CardBody({
     unrevealed === 0 &&
     settled &&
     review.box.drawn &&
+    !review.box.folderCut &&
     (!review.box.overflow || review.box.atEnd);
 
   /** Whether the store still holds this very request, open, in this project. */
@@ -669,7 +678,9 @@ function CardBody({
           const id = result.sessionId ?? sessionId;
           const where = result.cwd ?? cwd;
           // Privacy, pairing or the connection may have gone without a redraw yet.
+          // An answer in the terminal changes no view, but ends what this was for.
           if (!mounted.current || latest.current !== view || !ceiling().openSessions) return;
+          if (!stillShown()) return;
           try {
             await navigator.clipboard.writeText(copyOnlyText({ sessionId: id, cwd: where }));
             note("Copied the session id and working directory.");
@@ -702,7 +713,7 @@ function CardBody({
         target.reason === undefined
           ? ""
           : `The agent said: \u201c${visibleControls(target.reason)}\u201d. `;
-      const unknown = recordedOperation(requestId, target.inputPreview)
+      const unknown = recordedOperation(requestId, toolName, target.inputPreview)
         ? ""
         : "Permission needed \u00b7 Input unknown. ";
       blocked = `${said}${unknown}This prompt is not held by Taskville. Answer it in the terminal.`;
@@ -858,7 +869,13 @@ function CardBody({
       ) : (
         <>
           {lookup.kind !== "loading" && (
-            <p className={styles.cwd} data-testid="action-card-cwd" {...FOCUSABLE}>
+            <p
+              ref={cwdRef}
+              className={styles.cwd}
+              data-testid="action-card-cwd"
+              {...FOCUSABLE}
+              onScroll={measure}
+            >
               {`Working directory: ${heldCwd === undefined ? "unknown" : visibleControls(heldCwd)}`}
               {heldCwd === undefined && sessionCwd !== undefined && (
                 <span className={styles.sessionCwd}>
@@ -875,6 +892,11 @@ function CardBody({
           {review.box.overflow && text !== null && (
             <p className={styles.hint}>
               {`Input: ${lineCount} lines. Scroll to the end to enable Allow once.`}
+            </p>
+          )}
+          {review.box.folderCut && text !== null && (
+            <p className={styles.hint}>
+              Scroll the working directory to its end to enable Allow once.
             </p>
           )}
           {lookup.kind === "loading" && <p className={styles.hint}>Loading the exact input...</p>}

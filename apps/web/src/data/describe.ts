@@ -181,14 +181,16 @@ interface Doing {
  */
 const PLAIN_COMMAND_ID = "codex:request:";
 const DEMO_REQUEST_ID = /^d-?\d+b?-r[0-9a-z]+-req\d+$/;
+export const recordsPlainCommand = (requestId: string, toolName: string | undefined): boolean =>
+  requestId.startsWith(PLAIN_COMMAND_ID) ||
+  (toolName === "Bash" && DEMO_REQUEST_ID.test(requestId));
 
 /** A command or file from input that is complete and of a known shape. */
 function requestInput(request: PendingRequest, options: DescriptionOptions): string | undefined {
   const { id, kind, toolName, inputPreview } = request;
   if (kind !== "permission" || inputPreview === undefined) return undefined;
   if (Array.from(inputPreview).length >= INPUT_PREVIEW_MAX_CHARS) return undefined;
-  const plain =
-    id.startsWith(PLAIN_COMMAND_ID) || (toolName === "Bash" && DEMO_REQUEST_ID.test(id));
+  const plain = recordsPlainCommand(id, toolName);
   let input: Record<string, unknown> | undefined;
   try {
     const parsed: unknown = plain ? undefined : JSON.parse(inputPreview);

@@ -82,6 +82,7 @@ describe("inputProblem (M11.17)", () => {
 
   const NAMED = [
     ["Bash", "command"],
+    ["apply_patch", "command"],
     ["Edit", "file_path"],
     ["MultiEdit", "file_path"],
     ["Write", "file_path"],
@@ -144,8 +145,9 @@ describe("recordedOperation (M11.17)", () => {
     ["a recorded file", bridge, '{"file_path":"a.txt"}'],
     ["a recorded notebook", bridge, '{"notebook_path":"a.ipynb"}'],
     ["a Codex command", "codex:request:1", "ls -la"],
+    ["a demo command", "d7-rmk3x-req12", "pnpm lint"],
   ])("finds %s", (_name, requestId, preview) => {
-    expect(recordedOperation(requestId, preview)).toBe(true);
+    expect(recordedOperation(requestId, "Bash", preview)).toBe(true);
   });
 
   it.each([
@@ -159,6 +161,6 @@ describe("recordedOperation (M11.17)", () => {
     ["null", bridge, "null"],
     ["a command cut at the cap", "codex:request:1", "x".repeat(2000)],
   ])("finds none with %s", (_name, requestId, preview) => {
-    expect(recordedOperation(requestId, preview)).toBe(false);
+    expect(recordedOperation(requestId, "Bash", preview)).toBe(false);
   });
 });

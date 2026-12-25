@@ -1,3 +1,6 @@
+import { INPUT_PREVIEW_MAX_CHARS } from "../../../../../packages/protocol/src/index.ts";
+import { recordsPlainCommand } from "../../data/describe.ts";
+
 /**
  * The text the card shows for a held request's `toolInput`. It is the exact input and never cut:
  * a string as it is, a Bash-style `{ command }` as the command itself, anything else as
@@ -13,11 +16,10 @@ export function inputText(toolInput: unknown): string {
   return JSON.stringify(toolInput, null, 2) ?? "null";
 }
 
-import { INPUT_PREVIEW_MAX_CHARS } from "../../../../../packages/protocol/src/index.ts";
-
 /** The field that names what each tool we know would do. */
 const OPERATION_FIELD = new Map([
   ["Bash", "command"],
+  ["apply_patch", "command"],
   ["Edit", "file_path"],
   ["MultiEdit", "file_path"],
   ["Write", "file_path"],
@@ -71,14 +73,18 @@ export function inputProblem(
 
 /**
  * Whether a recorded preview names a command or a file: complete recorded input with one of those
- * fields, or the plain command the Codex hook mapping records (its request IDs say it did).
+ * fields, or a plain command from a source that records those.
  */
-export function recordedOperation(requestId: string, inputPreview: string | undefined): boolean {
+export function recordedOperation(
+  requestId: string,
+  toolName: string | undefined,
+  inputPreview: string | undefined,
+): boolean {
   // One as long as the engine's cap may have been cut.
   if (inputPreview === undefined || Array.from(inputPreview).length >= INPUT_PREVIEW_MAX_CHARS) {
     return false;
   }
-  if (requestId.startsWith("codex:request:")) return nonBlank(inputPreview);
+  if (recordsPlainCommand(requestId, toolName)) return nonBlank(inputPreview);
   let input: Record<string, unknown> | null;
   try {
     input = JSON.parse(inputPreview);

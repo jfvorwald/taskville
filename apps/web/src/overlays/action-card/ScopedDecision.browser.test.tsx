@@ -1234,6 +1234,25 @@ describe("an open or a copy that finishes after the view has changed", () => {
     });
   });
 
+  it.each([
+    ["a held", () => makeStore()],
+    ["an unheld", unheld],
+  ])("copies nothing once %s request was answered in the terminal", async (_kind, make) => {
+    const clipboard = slowClipboard();
+    const pending = deferred();
+    const engine = createEngine();
+    engine.command = () => pending.promise;
+    const store = make();
+    await mount({ store, engine });
+    await waitFor(() => expect(openSession()?.disabled).toBe(false));
+    openSession()?.click();
+    await waitFor(() => expect(posts(engine)).toHaveLength(1));
+    store.setState({ state: worldOf({ state: "answered_elsewhere" }) });
+    pending.resolve(opened("copy-only"));
+    await expectNoNotice();
+    expect(clipboard.writeText).not.toHaveBeenCalled();
+  });
+
   it("still says a copy failed when nothing has changed", async () => {
     const clipboard = slowClipboard();
     const engine = createEngine();
@@ -1494,6 +1513,19 @@ describe("the working directory beside the exact input", () => {
       );
     },
   );
+
+  it("must be read to its end when it is longer than its box", async () => {
+    const engine = createEngine();
+    const path = `/work/${"nested-folder/".repeat(40)}last`;
+    engine.input = () => json(200, held({ cwd: path }));
+    await mount({ engine });
+    await waitFor(() => expect(text()).toMatch(/scroll the working directory to its end/i));
+    // Longer than the settle delay, which must not be what keeps it off.
+    await sleep(900);
+    expect(allow()?.disabled).toBe(true);
+    cwd()?.scrollTo(0, cwd()?.scrollHeight ?? 0);
+    await reviewable();
+  });
 
   it("says unknown when the hold has none, and labels the session's", async () => {
     const engine = createEngine();
