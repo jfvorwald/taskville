@@ -92,3 +92,52 @@ it("renders nothing for a step, and the line follows", async () => {
   expect(card()?.style.transform).toBe(at);
   expect(renders).toBe(0);
 });
+
+it("places the cards afresh when the camera jumps aside", async () => {
+  await page.viewport(1440, 900);
+  const view_ = (aside: number) =>
+    [40 / 1440, 0, 0, 0, 0, 40 / 900, 0, 0, 0, -40 / 900, 0.001, 0, aside / 720, 0, 0, 1] as const;
+  const anchors = createAnchorSource();
+  anchors.setProjection([...view_(0)], { width: 1440, height: 900 });
+  anchors.setAnchor(agentAnchorId("walker"), [-6, 4.4, 0]);
+  movementLabels.set([
+    {
+      id: "walker",
+      name: "walker",
+      status: "Working",
+      onTheWay: false,
+      state: "working",
+      urgent: false,
+    },
+  ]);
+  const props = {
+    anchors,
+    mode: "live",
+    selection: { selectedId: null, select: () => {} },
+  } as unknown as OverlayProps;
+  view = await render(
+    <div data-testid="overlay-root" style={{ position: "relative", width: 1440, height: 900 }}>
+      <div data-slot="header">
+        <div style={{ position: "absolute", left: 480, top: 200, width: 480, height: 500 }} />
+      </div>
+      <AgentLabels {...props} />
+    </div>,
+  );
+  await vi.waitFor(() => expect(line()).not.toBeNull(), WAIT);
+  await rest(1200);
+  const length = () => {
+    const end = line()?.querySelector("circle");
+    const drawn = line()?.querySelector("line");
+    if (end === null || end === undefined || drawn === null || drawn === undefined) return 0;
+    return Math.hypot(
+      Number(drawn.getAttribute("x2")) - Number(drawn.getAttribute("x1")),
+      Number(drawn.getAttribute("y2")) - Number(drawn.getAttribute("y1")),
+    );
+  };
+  const before = length();
+  // The person stands left of what is in the way, then the city moves 300 px to the right:
+  // the near side is now the other one.
+  anchors.setProjection([...view_(300)], { width: 1440, height: 900 });
+  await rest(300);
+  expect(length()).toBeLessThan(before + 100);
+});

@@ -102,6 +102,11 @@ function useResized(changed: () => void) {
   return watch;
 }
 
+/** A move of the whole city between two frames that no drag or easing makes. */
+const JUMP = 100;
+const distance = (a: { x: number; y: number }, b: { x: number; y: number }) =>
+  Math.hypot(a.x - b.x, a.y - b.y);
+
 /** The size of every card drawn, by key. Read after the commit, so it is never a frame old. */
 function sizesIn(layer: HTMLElement): Map<string, Size> {
   return new Map(
@@ -208,6 +213,7 @@ export function Miniature({
   const [layout, setLayout] = useState<LayoutResult>(EMPTY);
   const shownLayout = useRef(EMPTY);
   const standing = useRef(new Map<string, Standing>());
+  const seenFrom = useRef<{ x: number; y: number } | null>(null);
   const [pointed, setPointed] = useState<string | null>(null);
   // The signs and the chrome: a line passes under them, so that their words stay readable.
   const [under, setUnder] = useState<readonly Rect[]>([]);
@@ -274,8 +280,14 @@ export function Miniature({
           settle,
         };
       });
+    // The camera jumped, as when the city makes room for the list: where the cards were says
+    // nothing any more, and they choose again.
+    const origin = anchors.projectPoint([0, 0, 0]);
+    const last = seenFrom.current;
+    const jumped = origin !== null && last !== null && distance(origin, last) > JUMP;
+    seenFrom.current = origin;
     const previous = new Map<string, { left: number; top: number }>(
-      shownLayout.current.placed.map((c) => [c.id, c]),
+      jumped ? [] : shownLayout.current.placed.map((c) => [c.id, c]),
     );
     for (const { key, size, at } of tallies) {
       previous.set(key, { left: at.x - size.width / 2, top: at.y - size.height / 2 });
