@@ -169,6 +169,34 @@ describe.each(SOURCES)("%s hooks", (name, make, replay, prefix) => {
     expectNothingPlanted();
   });
 
+  it("leaves the session's words alone while parallel and nested helpers run", async () => {
+    await post("start", start({ title: "Login work" }));
+    await post("prompt", prompt({ promptLine: "Fix the form" }));
+    const helpers = ["helper-1", "helper-2", "helper-nested"];
+    for (const agent_id of helpers) {
+      const who = { agent_id, agent_type: "general-purpose" };
+      await post(`begin-${agent_id}`, hook("SubagentStart", who));
+      await post(`prompt-${agent_id}`, prompt({ ...who, promptLine: SECOND_LINE }));
+      await post(`restart-${agent_id}`, start({ ...who, title: SECOND_LINE }));
+      // The raw form of an older installation, which names the helper too.
+      await post(`raw-${agent_id}`, prompt({ ...who, prompt: SECOND_LINE, transcript_path: "/t" }));
+    }
+    for (const agent_id of [...helpers].reverse())
+      await post(`end-${agent_id}`, hook("SubagentStop", { agent_id }));
+
+    expect(Object.keys(state()?.agents ?? {}).length).toBeGreaterThan(helpers.length);
+    expect(state()?.sessions.s1).toMatchObject({ title: "Login work", promptLine: "Fix the form" });
+    expectNothingPlanted();
+  });
+
+  it("records no line, and drops the old one, once the owner opts out", async () => {
+    await post("start", start({}));
+    await post("in", prompt({ promptLine: "Fix the form" }));
+    await post("out", prompt({}));
+    expect(events().at(-1)).toMatchObject({ type: "session.prompt_submitted", payload: {} });
+    expect(state()?.sessions.s1).not.toHaveProperty("promptLine");
+  });
+
   it("answers duplicate to a repost, and conflict to other words under the same ID", async () => {
     const first = prompt({ promptLine: "Fix the form" });
     expect(await statuses(post("p", first))).toEqual(["accepted"]);
