@@ -247,7 +247,7 @@ describe("a request stops clear of the workstations", () => {
     ["a step back off a free place", "test_lab", "archives", 5_750, null],
     ["a step aside off a free place", "workshop", "review", 10_250, null],
     ["a step aside off someone standing", "review", "workshop", 19_000, "dispatch"],
-  ] as const)("takes %s, without a turn or a jump", (_, from, to, ms, standing) => {
+  ] as const)("takes %s on its feet, without a jump", (kind, from, to, ms, standing) => {
     const others = standing === null ? [] : [work("b", standing)];
     const { nav, run } = bench([work("a", from), ...others]);
     nav.sync([work("a", to), ...others]);
@@ -260,7 +260,11 @@ describe("a request stops clear of the workstations", () => {
     run(8_000, () => {
       const now = at(nav, "a");
       worst = Math.max(worst, dist(previous, now));
-      expect(now.heading).toBeCloseTo(asked.heading);
+      // The walk cycle has no side step: it backs off as it faces, or turns and walks there.
+      const [dx, dz] = [now.x - previous.x, now.z - previous.z];
+      const sideways = dx * Math.cos(now.heading) - dz * Math.sin(now.heading);
+      expect(Math.abs(sideways)).toBeLessThan(0.02);
+      if (kind.includes("back")) expect(now.heading).toBeCloseTo(asked.heading);
       expect(inBuilding(now)).toBe(false);
       previous = now;
     });

@@ -349,7 +349,7 @@ function CrewFamilyView({
     bot.root.visible = false;
     const door = lastDoor.current;
     const holds = tracker.holds(id);
-    if ((holds || bot.walk.behind) && bot.footing !== undefined && door !== undefined) {
+    if ((holds || bot.walk.owes) && bot.footing !== undefined && door !== undefined) {
       bot.walk.step({
         x: bot.input.x,
         z: bot.input.z,

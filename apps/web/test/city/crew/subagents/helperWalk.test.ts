@@ -81,6 +81,22 @@ describe("a helper that asks", () => {
 });
 
 describe("a helper setting off", () => {
+  it("owes no catching up for a plain turn, and stands where a request finds it turning", () => {
+    const { walk, step } = bench({ x: 5, z: 6, parentX: 5, parentZ: 5 });
+    step();
+    // It turns to walk back to the door.
+    expect(step({ z: 5.98 }).turn).toBeDefined();
+    expect(walk.owes).toBe(false);
+    for (let i = 1; i <= 20; i++) step({ asking: true, x: 5 + i * 0.1, parentX: 5 + i * 0.1 });
+    expect(walk.owes).toBe(true);
+    // Answered, it follows its parent, which was never near the middle of the city.
+    let nearest = Infinity;
+    for (let i = 0; i < 80; i++)
+      nearest = Math.min(nearest, dist(step({ asking: false }), { x: 0, z: 0 }));
+    expect(nearest).toBeGreaterThan(6);
+    expect(walk.owes).toBe(false);
+  });
+
   it("turns on the spot before its first step back", () => {
     const { step } = bench();
     step();
