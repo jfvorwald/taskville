@@ -1,0 +1,174 @@
+import type { ScopedAgent } from "./cityTypes.ts";
+import { fileSuffix, localQuote, shownName } from "./privacy.ts";
+
+// The short discriminator of a name (design "Person and project", "Short discriminator"). Pure: the
+// caller keeps the last result and passes it back, so a suffix stays through departures and filters.
+// Pass every local agent, before any filter.
+
+export interface Identity {
+  readonly projectId: string;
+  /** Stable local numbers, which stand in for the names under privacy. */
+  readonly projectNumber: number;
+  readonly number: number;
+  readonly role: "Session" | "Helper" | "Agent";
+  readonly name: string;
+  /** Present when another agent has the same name. */
+  readonly suffix?: string;
+}
+
+/** By `ScopedAgent.key`, departed agents included. */
+export type Identities = ReadonlyMap<string, Identity>;
+
+export const namedAs = ({ name, suffix }: Identity): string =>
+  suffix === undefined ? name : `${name} ${suffix}`;
+
+/** Local time of a recorded instant, `HH:mm` or `HH:mm:ss`. */
+export function localTime(at: string, timeZone: string, seconds = false): string {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    hourCycle: "h23",
+    hour: "2-digit",
+    minute: "2-digit",
+    ...(seconds ? { second: "2-digit" } : {}),
+  }).format(new Date(at));
+}
+
+const roleOf = ({ agent }: ScopedAgent): Identity["role"] => {
+  if (agent.kind === "subagent") return "Helper";
+  return agent.kind === "unknown" ? "Agent" : "Session";
+};
+
+/** Start order. First sight only orders; it is never shown as a start. */
+const order = (a: ScopedAgent, b: ScopedAgent): number =>
+  Date.parse(a.session?.startedAt ?? a.agent.firstSeenAt) -
+    Date.parse(b.session?.startedAt ?? b.agent.firstSeenAt) ||
+  (a.projectId === b.projectId ? (a.session?.startSeq ?? 0) - (b.session?.startSeq ?? 0) : 0) ||
+  (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+
+const folderOf = (a: ScopedAgent): string | undefined => a.session?.workingDirectory;
+
+/** The shortest folder suffix that sets `agent` apart from `others`; none if one shares it. */
+function folder(agent: ScopedAgent, others: readonly ScopedAgent[]): string | undefined {
+  const own = folderOf(agent);
+  if (own === undefined || others.some((o) => folderOf(o) === own)) return undefined;
+  return fileSuffix(
+    own,
+    others.flatMap((o) => folderOf(o) ?? []),
+    32,
+  );
+}
+
+type Level = (agent: ScopedAgent, others: readonly ScopedAgent[]) => string | undefined;
+
+/** What can tell namesakes apart, shortest first. */
+function levels(timeZone: string): Level[] {
+  const time = (a: ScopedAgent, seconds = false) =>
+    a.session?.startedAt === undefined
+      ? undefined
+      : localTime(a.session.startedAt, timeZone, seconds);
+  return [
+    folder,
+    (a) => time(a),
+    (a, others) => {
+      const at = time(a);
+      const where = folder(
+        a,
+        others.filter((o) => time(o) === at),
+      );
+      return at === undefined || where === undefined ? undefined : `${where} ${at}`;
+    },
+    (a) => time(a, true),
+    (a) => {
+      const title = localQuote(a.session?.title);
+      if (title === undefined) return undefined;
+      return [time(a, true), title].filter((part) => part !== undefined).join(" · ");
+    },
+  ];
+}
+
+/** FNV-1a of the scoped ID: the same in every window and after a restart. */
+function hashed(key: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(36).padStart(7, "0");
+}
+
+/** Suffixes for the namesakes that have none yet. Assigned ones never change. */
+function disambiguate(
+  group: readonly ScopedAgent[],
+  identities: Map<string, Identity>,
+  taken: Set<string>,
+  timeZone: string,
+): void {
+  const give = (agent: ScopedAgent, suffix: string) => {
+    identities.set(agent.key, { ...(identities.get(agent.key) as Identity), suffix });
+    taken.add(suffix);
+  };
+  let pending = group.filter((a) => identities.get(a.key)?.suffix === undefined);
+  for (const level of levels(timeZone)) {
+    const values = group.map((a) =>
+      level(
+        a,
+        group.filter((o) => o !== a),
+      ),
+    );
+    const accepted = pending.flatMap((a) => {
+      const value = values[group.indexOf(a)];
+      const alone = values.filter((v) => v === value).length === 1;
+      return value !== undefined && alone && !taken.has(value) ? [{ a, value }] : [];
+    });
+    for (const { a, value } of accepted) give(a, value);
+    pending = pending.filter((a) => identities.get(a.key)?.suffix === undefined);
+  }
+  for (const agent of pending) {
+    const hash = hashed(agent.key);
+    let length = 3;
+    while (length < hash.length && taken.has(`#${hash.slice(-length)}`)) length++;
+    give(agent, `#${hash.slice(-length)}`);
+  }
+}
+
+/** Names and numbers for `agents`, keeping what `previous` assigned. No `previous` is a cold start. */
+export function identify(
+  agents: readonly ScopedAgent[],
+  timeZone: string,
+  previous?: Identities,
+): Identities {
+  const identities = new Map(previous);
+  const projects = new Map<string, number>();
+  let numbers = 0;
+  for (const identity of identities.values()) {
+    projects.set(identity.projectId, identity.projectNumber);
+    numbers = Math.max(numbers, identity.number);
+  }
+  const ordered = [...agents].sort(order);
+  for (const agent of ordered) {
+    const held = identities.get(agent.key);
+    const name = shownName(agent.agent.displayName) ?? "Unknown";
+    if (held?.name === name && held.role === roleOf(agent)) continue;
+    const projectNumber = projects.get(agent.projectId) ?? projects.size + 1;
+    projects.set(agent.projectId, projectNumber);
+    identities.set(agent.key, {
+      projectId: agent.projectId,
+      projectNumber,
+      number: held?.number ?? ++numbers,
+      role: roleOf(agent),
+      name,
+    });
+  }
+
+  const names = new Map<string, Identity[]>();
+  for (const identity of identities.values()) {
+    names.set(identity.name, [...(names.get(identity.name) ?? []), identity]);
+  }
+  for (const [name, namesakes] of names) {
+    if (namesakes.length < 2) continue;
+    const group = ordered.filter((a) => identities.get(a.key)?.name === name);
+    const taken = new Set(namesakes.flatMap((i) => i.suffix ?? []));
+    disambiguate(group, identities, taken, timeZone);
+  }
+  return identities;
+}

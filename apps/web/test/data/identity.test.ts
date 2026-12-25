@@ -93,8 +93,8 @@ describe("identify", () => {
       "Ada 11:52:07",
     ]);
     expect(named([ada("1", { title: "Kites" }), ada("2", { title: "Sails" })])).toEqual([
-      "Ada 11:52:00 · Kites",
-      "Ada 11:52:00 · Sails",
+      "Ada 11:52:00 · “Kites”",
+      "Ada 11:52:00 · “Sails”",
     ]);
   });
 
@@ -116,10 +116,7 @@ describe("identify", () => {
 
   it("says Unknown for a missing name, apart from each other", () => {
     expect(named([agent({ id: "1", started: "11:52:00" })])).toEqual(["Unknown"]);
-    const two = [
-      agent({ id: "1", started: "11:52:00" }),
-      agent({ id: "2", started: "11:53:00" }),
-    ];
+    const two = [agent({ id: "1", started: "11:52:00" }), agent({ id: "2", started: "11:53:00" })];
     expect(named(two)).toEqual(["Unknown 11:52", "Unknown 11:53"]);
   });
 
@@ -139,8 +136,9 @@ describe("identify", () => {
     // A newcomer that collides takes a longer one and leaves the others alone.
     const joined = [...first, ada("3", { folder: "/synthetic/shoal" })];
     expect(named(joined, one)).toEqual(["Ada 11:52", "Ada 11:53", "Ada shoal"]);
-    const sameFolder = [...first, ada("3")];
-    expect(named(sameFolder, one)).toEqual(["Ada 11:52", "Ada 11:53", "Ada 11:52:00"]);
+    const twin = named([...first, ada("3")], one);
+    expect(twin.slice(0, 2)).toEqual(["Ada 11:52", "Ada 11:53"]);
+    expect(twin[2]).toMatch(/^Ada #[0-9a-z]{3,}$/);
     // A person alone under a name gets a suffix once a second one has it.
     const alone = identify([ada("1")], "UTC");
     expect(named([ada("1"), ada("2", { started: "11:53:00" })], alone)).toEqual([
@@ -155,10 +153,10 @@ describe("identify", () => {
     expect(named([ada("1")])).toEqual(["Ada"]);
   });
 
-  it("does not take the newcomer's earlier start as a reason to rename", () => {
-    const later = identify([ada("2", { started: "11:53:00" })], "UTC");
-    const both = [ada("2", { started: "11:53:00" }), ada("1", { folder: "/synthetic/shoal" })];
-    expect(named(both, later)).toEqual(["Ada 11:53", "Ada shoal"]);
+  it("keeps a suffix where a shorter one would now do", () => {
+    const before = identify([ada("1"), ada("2", { started: "11:53:00" })], "UTC");
+    const newcomer = ada("3", { folder: "/synthetic/shoal" });
+    expect(named([ada("1"), newcomer], before)).toEqual(["Ada 11:52", "Ada shoal"]);
   });
 
   it("numbers agents and projects in start order, and keeps the numbers", () => {

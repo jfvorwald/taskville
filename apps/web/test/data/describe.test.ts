@@ -157,7 +157,8 @@ describe("an inferred test", () => {
     const label = rows.find((r) => r.id === CODEX)?.status ?? "";
     const list = agentListRows(rows).find((r) => r.id === CODEX)?.description ?? "";
     const moving =
-      labelRows(entries, walking, none, none, none, words).find((r) => r.id === CODEX)?.status ?? "";
+      labelRows(entries, walking, none, none, none, words).find((r) => r.id === CODEX)?.status ??
+      "";
     return [label, list, moving];
   };
   const qualified = (s: string) => s.includes("Possibly running tests");
@@ -236,7 +237,11 @@ describe("the Everyday score", () => {
     expect(hidden.get(main(1))?.name).toMatch(/^Session \d+$/);
     expect(hidden.get(HELPER)?.name).toMatch(/^Helper \d+$/);
     expect(hidden.get(HELPER)?.parent).toBe(`Helper of ${hidden.get(main(1))?.name}`);
-    expect(hidden.get(main(5))?.project).toBe("Project 2");
+    // Numbered in start order: the 11:51 session is in Lantern Shoal.
+    expect([main(5), main(2)].map((id) => hidden.get(id)?.project)).toEqual([
+      "Project 1",
+      "Project 2",
+    ]);
     expect(new Set([...hidden.values()].map((d) => d.name)).size).toBe(6);
   });
 });
@@ -273,7 +278,11 @@ describe("returned is not succeeded", () => {
   it("says a call with no recorded outcome as nothing", () => {
     const agent = one((e) => [
       start(e, 1, "t", "Edit", edit),
-      e("session.turn_failed", { reason: "interrupted" }, of(2)),
+      e(
+        "session.turn_failed",
+        { reason: { text: "interrupted", masked: false, truncated: false } },
+        of(2),
+      ),
       e("session.prompt_submitted", {}, of(3)),
     ]);
     expect(agent.tools[0]?.phase).toBe("unfinished");
@@ -331,7 +340,12 @@ describe("unknown and inferred work", () => {
     one((e) => [e("activity.started", { activity, heuristic }, of(1))]);
 
   it("says Unknown without evidence", () => {
-    expect(describeAgent(one(() => []), options(30))).toMatchObject({
+    expect(
+      describeAgent(
+        one(() => []),
+        options(30),
+      ),
+    ).toMatchObject({
       state: "unknown",
       line: "Unknown",
       guessed: false,
@@ -454,7 +468,11 @@ describe("turns", () => {
   it("says an interrupted turn failed, with its recorded reason", () => {
     const agent = one((e) => [
       start(e, 1, "t", "Bash", { summary: "sleep 60" }),
-      e("session.turn_failed", { reason: { text: "interrupted", masked: false, truncated: false } }, of(2)),
+      e(
+        "session.turn_failed",
+        { reason: { text: "interrupted", masked: false, truncated: false } },
+        of(2),
+      ),
     ]);
     const plain = describeAgent(agent, options(30));
     expect(plain).toMatchObject({ state: "failed", line: "Turn failed" });
@@ -576,7 +594,7 @@ describe("requests", () => {
 
   it.each([
     ["clipped", { toolName: "Bash", inputPreview: '{"command":"rm -rf /tm' }],
-    ["as long as the cap", input("Bash", { command: "x".repeat(2000) })],
+    ["as long as the cap", input("Bash", { command: "x".repeat(1986) })],
     ["of an unknown tool", input("mcp__x__y", { command: "ls" })],
     ["absent", { toolName: "Bash" }],
     ["without its field", input("Bash", { description: "List" })],
@@ -607,8 +625,8 @@ describe("requests", () => {
   it("counts the wait from the first of several requests, never below zero", () => {
     const emit = eventLog("p");
     const events = [
-      emit("request.opened", { requestId: "r2", kind: "permission" }, of(12)),
-      emit("request.opened", { requestId: "r1", kind: "permission" }, of(10)),
+      emit("request.opened", { requestId: "r2", kind: "permission", toolName: "Edit" }, of(12)),
+      emit("request.opened", { requestId: "r1", kind: "permission", toolName: "Bash" }, of(10)),
     ];
     const [agent] = scoped({ p: events }) as [ScopedAgent];
     expect(describeAgent(agent, options(20))).toMatchObject({ waitedMs: 10_000, moreRequests: 1 });
@@ -623,8 +641,8 @@ describe("hostile text", () => {
   it("removes control and bidirectional characters and keeps one line", () => {
     const agent = one(
       (e) => [
-        start(e, 1, "t", "Bash", { summary: `pnpm${BIDI} te\u0007st\nrm -rf /` }),
         e("session.prompt_submitted", { promptLine: `a${BIDI}b\u0000c` }, of(0)),
+        start(e, 1, "t", "Bash", { summary: `pnpm${BIDI} te\u0007st\nrm -rf /` }),
       ],
       `Ada${BIDI}\u0007`,
     );
@@ -806,9 +824,7 @@ describe("recent changes", () => {
   ] as const)("%s %o says %s", (type, payload, what) => {
     const event = emit(type, payload, of(10));
     const heuristic = "heuristic" in payload && type === "request.opened";
-    expect(say(event)).toBe(
-      `Kite Fen · ${heuristic ? "Possibly " : ""}Ada · ${what} · 1s ago`,
-    );
+    expect(say(event)).toBe(`Kite Fen · ${heuristic ? "Possibly " : ""}Ada · ${what} · 1s ago`);
     const hidden = say(event, { privacy: true });
     expect(hidden).toMatch(/^Project 1 · (Possibly )?Session 1 · /);
     expect(hidden).not.toMatch(/Ada|Kite|Sort|Done|“/);

@@ -1,0 +1,79 @@
+import { localLine } from "../../../../packages/adapters/src/redact/context.ts";
+import { redactText } from "../../../../packages/adapters/src/redact/text.ts";
+
+// What may be shown of recorded text (design "Recorded words", "Local evidence and privacy"). Every
+// string a source supplied passes through here before it is returned: masked, on one line, free of
+// control and bidirectional characters, and bounded. Whether it is shown at all under the privacy
+// setting is decided where the words are put together (describe.ts).
+
+const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/gu;
+const LINE_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/u;
+const NAME_MAX = 24;
+const QUOTE_MAX = 96;
+const PATH_MAX = 48;
+
+const mask = (text: string): string => redactText(text).text;
+const collapse = (text: string): string =>
+  text.replace(UNPRINTABLE, "").replace(/\s+/g, " ").trim();
+
+/** Masked again after the characters are dropped, which may have split a secret. */
+const clean = (text: string): string => mask(collapse(mask(text)));
+
+/** The longest prefix of at most `max` UTF-16 code units that never splits a surrogate pair. */
+export function cutUnits(text: string, max: number): string {
+  let out = "";
+  for (const ch of Array.from(text)) {
+    if (out.length + ch.length > max) break;
+    out += ch;
+  }
+  return out;
+}
+
+/** A recorded name as it may be shown, or nothing when none is left of it. */
+export function shownName(name: string | undefined, max = NAME_MAX): string | undefined {
+  const cleaned = clean(name ?? "");
+  if (cleaned === "") return undefined;
+  return cleaned.length > max ? `${cutUnits(cleaned, max - 3)}...` : cleaned;
+}
+
+/**
+ * The first physical line of free text, quoted. An ellipsis marks what was left out, on that line
+ * or after it. A blank first line gives nothing, never a later line.
+ */
+export function quoted(text: string | undefined): string | undefined {
+  if (text === undefined) return undefined;
+  // The whole value is masked before it is cut: a secret can run over lines.
+  const masked = mask(text);
+  const end = masked.search(LINE_BREAK);
+  const line = clean((end === -1 ? masked : masked.slice(0, end)).replaceAll("\t", " "));
+  if (line === "") return undefined;
+  const points = Array.from(line);
+  const more = end !== -1 && collapse(masked.slice(end)) !== "";
+  if (points.length <= QUOTE_MAX && !more) return `“${line}”`;
+  return `“${points.slice(0, QUOTE_MAX - 1).join("")}…”`;
+}
+
+/** A prompt line or title, held again to the rules its source applied (M11.09). */
+export const localQuote = (value: string | undefined): string | undefined =>
+  quoted(localLine(value));
+
+const segments = (path: string): string[] =>
+  collapse(mask(path))
+    .split(/[\\/]+/)
+    .filter((part) => part !== "" && part !== ".");
+
+/**
+ * The shortest end of `path` that no other known file ends with. Only the end of a very long one
+ * is kept.
+ */
+export function fileSuffix(path: string, known: readonly string[], max = PATH_MAX): string {
+  const own = segments(path);
+  if (own.length === 0) return "a file";
+  const whole = own.join("/");
+  const others = known.map(segments).filter((other) => other.join("/") !== whole);
+  let length = 1;
+  const tail = () => own.slice(-length).join("/");
+  while (length < own.length && others.some((o) => o.slice(-length).join("/") === tail())) length++;
+  const points = Array.from(tail());
+  return points.length <= max ? tail() : `…${points.slice(1 - max).join("")}`;
+}
