@@ -155,12 +155,13 @@
   font-weight: 600;
 }
 
+/* Never cut: the end of a name is often what tells it apart. It wraps beside its mark. */
 .name {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  max-width: calc(100% - 30px);
+  white-space: normal;
+  overflow-wrap: anywhere;
   font-size: 0.9375rem;
   font-weight: 650;
 }

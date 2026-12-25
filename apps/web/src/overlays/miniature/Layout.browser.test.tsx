@@ -540,3 +540,33 @@ it("keeps the request numbers when the window crosses the desktop size and back"
   await vi.waitFor(() => expect(numbers()).toHaveLength(2), WAIT);
   expect(numbers()).toEqual(kept);
 });
+
+it("shows the folder that tells two long namesakes apart", async () => {
+  const emit = eventLog("p");
+  const name = "Release preparation and regression sweep agent";
+  const events = ["harbour-lights", "harbour-masts"].flatMap((folder, i) => {
+    const ids = { agentId: `a${i + 1}`, sessionId: `s${i + 1}` };
+    return [
+      emit(
+        "agent.registered",
+        { sourceAgentId: ids.agentId, displayName: name, role: "dev", kind: "session" },
+        ids,
+      ),
+      emit("session.started", { workingDirectory: `/synthetic/worktrees/${folder}` }, ids),
+    ];
+  });
+  const engine = new FakeCityEngine();
+  engine.add("p", events);
+  await appOn(engine, "p");
+  await vi.waitFor(() => expect(cards()).toHaveLength(2), WAIT);
+  await frame();
+  for (const card of cards()) {
+    const part = card.querySelector("bdi") as HTMLElement;
+    expect(part.textContent).toMatch(/harbour-(lights|masts)$/u);
+    // All of it is on screen: nothing is clipped or swapped for an ellipsis.
+    expect(part.scrollWidth, part.textContent ?? "").toBeLessThanOrEqual(part.clientWidth + 1);
+    expect(part.getBoundingClientRect().right).toBeLessThanOrEqual(
+      card.getBoundingClientRect().right,
+    );
+  }
+});
