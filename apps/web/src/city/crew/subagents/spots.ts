@@ -311,11 +311,11 @@ function clearsGround(from: Point, target: Point, margin: number, ownStop?: Poin
     OBSTACLES.every((footprint) => !crossesFootprint(from, target, footprint, margin)) &&
     STOPS.every((stop) => {
       if (stop === ownStop) return true;
-      const clearanceSquared = stopRadius(stop, margin) ** 2;
+      // A helper that has ended up inside a stop's room may still step out of it.
+      const room = Math.min(stopRadius(stop, margin) ** 2, squaredGap(from, stop));
       return (
-        squaredGap(target, stop) >= clearanceSquared &&
-        squaredDistanceToWalk(from, target, stop) + 1e-8 >=
-          Math.min(clearanceSquared, squaredGap(from, stop))
+        squaredGap(target, stop) + 1e-8 >= room &&
+        squaredDistanceToWalk(from, target, stop) + 1e-8 >= room
       );
     })
   );

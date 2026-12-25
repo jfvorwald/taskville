@@ -486,8 +486,8 @@ describe("workSpot at constrained street anchors", () => {
     const from = streetPoint(-15, 15);
     const to = streetPoint(-10, 15);
     const anchor = (fraction: number) => ({ x: from.x + (to.x - from.x) * fraction, z: from.z });
-    const start = anchor(0.6);
-    const next = anchor(0.67);
+    const start = anchor(0.2);
+    const next = anchor(0.27);
     const worker = layout.slots.find(({ id }) => id === "test_lab:3");
     if (!worker) throw new Error("Missing Test Lab workstation beside the route");
     const formation = new CrewFormation();
@@ -611,7 +611,7 @@ describe("workSpot at constrained street anchors", () => {
     let largestStep = { id: "", distance: 0, atMs: 0, parentStep: 0 };
     navigator.sync([{ ...parent, area: "review" }]);
     expect(walker.onTheWay).toBe(true);
-    for (let atMs = 20; walker.onTheWay && atMs <= 20_000; atMs += 20) {
+    for (let atMs = 20; walker.onTheWay && atMs <= 30_000; atMs += 20) {
       navigator.tick(atMs);
       const next = visiblePositions(atMs);
       const parentStep = gap(walker, previousParent);

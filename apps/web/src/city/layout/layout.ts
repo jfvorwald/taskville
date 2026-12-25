@@ -25,6 +25,8 @@ const WORKSHOP_TURN_X = STREET_STEP + 0.6;
 const EAST_PLAZA_LANE_X = STREET_STEP + 0.125;
 const WORKSHOP_PASS_Z = WORKSHOP_STREET - 1.1;
 const WORKSHOP_ACCESS_X = [-STREET_STEP, -1.3, 1.05, 3, STREET_STEP];
+// Of those, the ones on the Workshop's own street that a workstation joins at.
+const WORKSHOP_BAY_X = [3];
 const WORKSHOP_WALK_Z = -2.2;
 const REVIEW_MERGE_X = CELL - 1;
 const TEST_LAB_EAST_ACCESS_OFFSET = 2.7;
@@ -58,9 +60,17 @@ interface AreaSpec {
    * and its step east. No other line, stop or prop may use the places it covers.
    */
   queue?: readonly { at: Offset; step: number }[];
-  // Along and across the sidewalk, measured from the cell center. The latter is
-  // the distance from the facade line's parallel street, positive away from the building.
-  standing: readonly (readonly [side: "south" | "east", along: number, offset: number])[];
+  // The workstations, in the order they are taken: along and across the sidewalk, measured from
+  // the cell center. The latter is the distance from the facade line's parallel street, positive
+  // away from the building. They keep the drawn robots clear of each other on screen (M11.16),
+  // the ones taken first most of all. `from` names the street node for a place that does not
+  // join at the usual one, as its offset from the cell center.
+  standing: readonly (readonly [
+    side: "south" | "east",
+    along: number,
+    offset: number,
+    from?: Offset,
+  ])[];
 }
 
 const AREA_SPECS: AreaSpec[] = [
@@ -76,10 +86,11 @@ const AREA_SPECS: AreaSpec[] = [
     overflow: { anchor: [2.8, 5.2], from: [STREET_STEP, STREET_STEP] },
     queue: [{ at: [1.84, 4.4], step: -ONE_WAY_RANK_X }],
     standing: [
-      ["east", -2.3, -1.45],
-      ["east", 1.7, -1.4],
-      ["south", -1.4, -1.25],
-      ["south", 1.1, -2.1],
+      ["east", -3.4, -2.6],
+      ["east", 1.6, -1.6],
+      ["south", 1, -2.2],
+      // Closer than the others on screen: the Dispatch line takes the whole front.
+      ["east", -1, -2],
     ],
   },
   {
@@ -94,13 +105,14 @@ const AREA_SPECS: AreaSpec[] = [
     // door. The first place stays clear of the street that turns north there.
     overflow: { anchor: [-STREET_STEP, STREET_STEP] },
     queue: [{ at: [-3.9, 4.15], step: ONE_WAY_RANK_X }],
-    // The last two places continue along the adjoining corner, clear of the sawtooth bays.
+    // Two on its own street, one behind the east end and two along the adjoining corner. The
+    // last, taken when the others are full, stands closer to the one before it on screen.
     standing: [
-      ["south", -2.7, 0.6],
-      ["south", -0.2, 0.8],
-      ["south", 1.9, 0.25],
-      ["south", 4.1, 0.3],
-      ["south", 6.15, 0.2],
+      ["south", -2.6, 0.6, [-STREET_STEP, STREET_STEP]],
+      ["south", 2.4, 0.4, [3, STREET_STEP]],
+      ["east", -3.2, -1.6, [STREET_STEP, -STREET_STEP]],
+      ["south", 6.15, 0.2, [STREET_STEP, STREET_STEP]],
+      ["east", 2.2, 1.2],
     ],
   },
   {
@@ -112,10 +124,10 @@ const AREA_SPECS: AreaSpec[] = [
     halfZ: 2.05,
     height: 2.05,
     standing: [
-      ["east", 1.4, -1],
-      ["east", TEST_LAB_EAST_ACCESS_OFFSET, -1],
-      ["south", 1.7, -1.55],
-      ["south", -0.8, -1.55],
+      ["east", -1.6, -1.2, [STREET_STEP, -STREET_STEP]],
+      ["east", 3, -1.2, [STREET_STEP, TEST_LAB_EAST_ACCESS_OFFSET]],
+      ["south", 1.2, -1.6],
+      ["south", -2.8, -1.8, [0, STREET_STEP]],
     ],
   },
   {
@@ -130,10 +142,10 @@ const AREA_SPECS: AreaSpec[] = [
     overflow: { anchor: [-2.7, 3.25], from: [-2.5, 5.15] },
     queue: [{ at: [-2.1, 2.45], step: QUEUE_RANK_X }],
     standing: [
-      ["south", -1.75, -1],
-      ["south", 0.6, -0.45],
-      ["south", 3, -0.25],
-      ["east", 0.5, -1.45],
+      ["east", 0.8, -1.4],
+      ["south", 3.8, 0.05],
+      ["east", -3.6, -1.4],
+      ["south", 0.2, -0.3],
     ],
   },
   {
@@ -145,10 +157,10 @@ const AREA_SPECS: AreaSpec[] = [
     halfZ: 1.7,
     height: 2.65,
     standing: [
-      ["south", -2.8, -1.9],
-      ["south", -0.5, -1.9],
-      ["south", 1.8, -1.9],
-      ["south", 4.1, -1.9],
+      ["south", -3.4, -2, [0, STREET_STEP]],
+      ["south", 0.6, -1.8],
+      ["east", 0.8, -1.6],
+      ["east", -3.6, -1.6],
     ],
   },
   {
@@ -160,10 +172,10 @@ const AREA_SPECS: AreaSpec[] = [
     halfZ: 2.15,
     height: 4,
     standing: [
-      ["east", 1.9, -1.1],
-      ["east", -0.5, -1.1],
-      ["east", -2.9, -1.1],
-      ["south", 1.5, -1.3],
+      ["east", 2.8, -1.2, [STREET_STEP, 0]],
+      ["east", -1.4, -1.2],
+      ["south", 1, -2],
+      ["south", -2.6, -1.6, [0, STREET_STEP]],
     ],
   },
 ];
@@ -342,11 +354,13 @@ export function buildCityLayout(): CityLayout {
   // or sending visitors through an occupied plaza door.
   let previousWalk = westWalk;
   for (const x of WORKSHOP_ACCESS_X.slice(1, -1)) {
-    const access = streetId(x, WORKSHOP_STREET);
     const walk = streetId(x, WORKSHOP_WALK_Z);
-    addNode({ id: access, x, z: WORKSHOP_STREET, kind: "street" });
     addNode({ id: walk, x, z: WORKSHOP_WALK_Z, kind: "street" });
-    addEdge(access, walk);
+    if (WORKSHOP_BAY_X.includes(x)) {
+      const access = streetId(x, WORKSHOP_STREET);
+      addNode({ id: access, x, z: WORKSHOP_STREET, kind: "street" });
+      addEdge(access, walk);
+    }
     addEdge(previousWalk, walk);
     previousWalk = walk;
   }
@@ -436,19 +450,15 @@ export function buildCityLayout(): CityLayout {
           step: side * QUEUE_RANK_X,
         }));
     const slotIds: string[] = [];
-    for (const [i, [side, along, offset]] of spec.standing.entries()) {
+    for (const [i, [side, along, offset, from]] of spec.standing.entries()) {
       const east = side === "east";
       const across = STREET_STEP + offset;
       const x = cx + (east ? across : along);
       const z = cz + (east ? along : across);
       const corner = Math.abs(along) > STREET_STEP / 2 ? Math.sign(along) * STREET_STEP : 0;
-      const access =
-        spec.id === "test_lab" && i === 1
-          ? testLabEastAccess
-          : streetId(
-              cx + (spec.id === "workshop" ? WORKSHOP_ACCESS_X[i] : east ? STREET_STEP : corner),
-              cz + (east ? corner : STREET_STEP),
-            );
+      const access = from
+        ? streetId(cx + from[0], cz + from[1])
+        : streetId(cx + (east ? STREET_STEP : corner), cz + (east ? corner : STREET_STEP));
       const id = `${spec.id}:${i}`;
       const nodeId = `slot:${id}`;
       addNode({ id: nodeId, x, z, kind: "slot" });
