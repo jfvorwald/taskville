@@ -17,7 +17,10 @@ const WINDOW_FRAMES = 60;
 const MOVING_MIN_RENDERS = 54;
 const IDLE_MAX_RENDERS = 22;
 const IDLE_MIN_RENDERS = 15;
-const FRAME_MS = 1000 / 60;
+/** Vitest's own clock shows a frame every 16 ms. */
+const FRAME_MS = 16;
+/** Well inside the 15 s a test may take, so that it can clean up. */
+const MOUNT_LIMIT_MS = 5000;
 const IDLE_SETTLE_MS = 1500;
 
 const WALKING = [
@@ -89,7 +92,7 @@ describe("RenderPacer frame rate", () => {
     expect(await rendersOverWindow()).toBeGreaterThanOrEqual(MOVING_MIN_RENDERS);
   });
 
-  // On a clock of its own that shows exactly 60 frames a second: beside other browser files the
+  // On a clock of its own that shows a frame every 16 ms: beside other browser files the
   // real one shows far fewer, and then says nothing about the pace (#609).
   it("renders on at most 22 of 60 animation frames after 1.5 s with nothing moving", async () => {
     vi.useFakeTimers({
@@ -114,21 +117,25 @@ describe("RenderPacer frame rate", () => {
         await turn();
       }
     };
+    const deadline = Date.now() + MOUNT_LIMIT_MS;
+    let city: Awaited<ReturnType<typeof mountCity>> | undefined;
     try {
       movementLabels.set([]);
-      const city = await mountCity();
-      const deadline = Date.now() + 15_000;
-      while (renders === 0 && Date.now() < deadline) await frames(1);
+      city = await mountCity();
+      while (renders === 0) {
+        if (Date.now() > deadline) throw new Error("The canvas drew nothing");
+        await frames(1);
+      }
       await frames(Math.ceil((IDLE_SETTLE_MS + 500) / FRAME_MS));
       const before = renders;
       await frames(WINDOW_FRAMES);
       const drawn = renders - before;
-      // R3F has one loop for every canvas: it has to run out on the clock it waits for.
-      await city.unmount();
-      await frames(10);
       expect(drawn).toBeLessThanOrEqual(IDLE_MAX_RENDERS);
       expect(drawn).toBeGreaterThanOrEqual(IDLE_MIN_RENDERS);
     } finally {
+      // R3F has one loop for every canvas: it has to run out on the clock it waits for.
+      await city?.unmount();
+      await frames(10);
       channel.port1.close();
       vi.useRealTimers();
     }
