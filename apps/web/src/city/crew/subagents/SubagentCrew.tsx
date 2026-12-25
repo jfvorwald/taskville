@@ -14,7 +14,7 @@ import { collapseCrew, crewMarkerLabel } from "./crew.ts";
 import { crewLineage, subagentScale } from "./generation.ts";
 import { parentIsWaiting, type SubagentPhase, stillFrame } from "./lifecycle.ts";
 import { crewGeometries, crewMaterial, PILL_SIZE, pillMaterial } from "./resources.ts";
-import { doorRadius, markerSpot, reachOf, workSpot } from "./spots.ts";
+import { CrewFormation, groundSpot, markerSpot, reachOf } from "./spots.ts";
 import { type CrewBotTint, crewBotTint, TINT_HEX } from "./tint.ts";
 import {
   type CrewFamily,
@@ -128,6 +128,7 @@ interface BotHandle {
   cube: Mesh;
   bodyHex: string;
   trimHex: string;
+  footing: { x: number; z: number; detouring: boolean } | undefined;
 }
 
 interface CrewFamilyViewProps {
@@ -183,6 +184,7 @@ function CrewFamilyView({
   const live = useRef<string[]>([]);
   const phases = useRef<SubagentPhase[]>([]);
   const slots = useRef(new Map<string, number>());
+  const formation = useMemo(() => new CrewFormation(), []);
   // Where this family's door last was while its parent was in sight.
   const lastDoor = useRef<Place | undefined>(undefined);
   const anchorPoint = useRef<[number, number, number]>([0, 0, 0]);
@@ -278,6 +280,7 @@ function CrewFamilyView({
       g.visible = false;
       for (const [id, bot] of bots.current) {
         bot.root.visible = false;
+        bot.footing = undefined;
         const frame = tracker.frame(id, nowMs);
         const representative = representHidden(
           id,
@@ -331,8 +334,8 @@ function CrewFamilyView({
       lastDoor.current ??= { x: CITY_LAYOUT.plaza.cx, z: CITY_LAYOUT.plaza.cz };
     }
     g.visible = true;
-    const doorX = (lastDoor.current as Place).x;
-    const doorZ = (lastDoor.current as Place).z;
+    const parentAnchor = lastDoor.current as Place;
+    const { x: doorX, z: doorZ } = parentAnchor;
     g.position.set(doorX, 0, doorZ);
     if (deeper.current !== null) {
       for (const id of family.deepIds) representHidden(id, deeper.current, deeper.current);
@@ -347,6 +350,18 @@ function CrewFamilyView({
       slots.current.set(id, i);
     });
     const shown = new Set(view.individual);
+    const courierId =
+      family.parentGeneration > 0 && ancestorIds.length > 1 ? ancestorIds.at(-1) : undefined;
+    const courier =
+      courierId === undefined ? undefined : anchors.getAnchor(agentAnchorId(courierId));
+    const workSpots = formation.at(
+      parentAnchor,
+      reach,
+      view.individual.length,
+      reducedMotion ? undefined : nowMs,
+      courier === undefined ? undefined : { x: courier[0], z: courier[2] },
+      view.individual,
+    );
     if (marker.current !== null) marker.current.visible = (view.marker?.count ?? 0) > 0;
 
     for (const [id, bot] of bots.current) {
@@ -354,6 +369,7 @@ function CrewFamilyView({
       const index = slots.current.get(id);
       if (found === undefined || index === undefined || !shown.has(id)) {
         bot.root.visible = false;
+        bot.footing = undefined;
         const representative = representHidden(
           id,
           bot.root,
@@ -373,17 +389,23 @@ function CrewFamilyView({
         continue;
       }
       const f = reducedMotion ? stillFrame(found) : found;
-      const spot = workSpot(index, reach);
-      const door = doorRadius(reach);
-      const radius = door + (spot.radius - door) * f.outward;
+      const spot = workSpots[index];
       const homeward =
         f.phase === "returning" || f.phase === "handing_over" || f.phase === "fading";
       const walking = f.phase === "walking_out" || f.phase === "returning";
       const hop = walking && !reducedMotion ? Math.abs(Math.sin(nowMs * HOP_RATE)) * HOP_HEIGHT : 0;
       bot.root.visible = f.opacity > 0;
       bot.root.userData.crewRepresentative = bot.root.visible ? bot.root : null;
-      const x = Math.sin(spot.angle) * radius;
-      const z = Math.cos(spot.angle) * radius;
+      const desired = groundSpot(spot, reach, f.outward);
+      const prior = bot.footing;
+      const { x, z } =
+        !reducedMotion && prior && (f.outward < 1 || prior.detouring)
+          ? formation.doorStep(parentAnchor, desired, prior, reach)
+          : desired;
+      bot.footing ??= { x: 0, z: 0, detouring: false };
+      bot.footing.x = doorX + x;
+      bot.footing.z = doorZ + z;
+      bot.footing.detouring = Math.hypot(x - desired.x, z - desired.z) > 1e-8;
       bot.root.position.set(x, hop, z);
       if (bot.root.visible) {
         const point = anchorPoint.current;
@@ -400,7 +422,7 @@ function CrewFamilyView({
         place.hidden = false;
         place.representative = null;
       }
-      bot.root.rotation.y = homeward ? spot.angle + Math.PI : spot.angle;
+      bot.root.rotation.y = homeward ? desired.angle + Math.PI : desired.angle;
       const tint = tintsRef.current.get(id);
       const tinted = tint === undefined ? undefined : TINT_HEX[tint.hue];
       const body = crewMaterial(tinted ?? bot.bodyHex, f.opacity);
@@ -543,6 +565,7 @@ function CrewBot({ member, register }: CrewBotProps) {
       cube: cube.current,
       bodyHex: colors.body,
       trimHex: colors.trim,
+      footing: undefined,
     });
     return () => register(member.id, null);
   }, [register, member.id, colors.body, colors.trim]);

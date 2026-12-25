@@ -20,6 +20,24 @@ Entry format:
 
 ## Entries
 
+### L-254. List what is harmless, not every way to leak a password
+- **Date** 2026-12-24 · **Milestone** M11 · **Ticket** #577 · **Recorded by** lead
+- **What happened** Six review rounds each found another way to write a password that a list of known forms missed. Dropping the line unless its wording is known to be harmless ended most of that, and a generated test of 60,000 lines found no leak.
+- **Lesson** When text may hold a secret and showing it is optional, leave it out by default. Test with generated input from the start, since examples only cover the forms someone thought of.
+- **Action** The filter in #595 works this way. #601 owns the shared masker, which must still show commands.
+
+### L-253. Start times cannot tell an old run from a new one
+- **Date** 2026-12-24 · **Milestone** M11 · **Ticket** #574 · **Recorded by** lead
+- **What happened** A rule that ignored a turn result or tool call from before its session's start was wrong in both directions. Hooks can arrive out of order, and a turn result does not say which session it belongs to.
+- **Lesson** Record which run an event belongs to when it arrives. Do not work it out later from timestamps.
+- **Action** The rule was removed in #607. #575 adds the session to each turn result.
+
+### L-252. Repeated edge cases call for a simpler rule, not another patch
+- **Date** 2026-12-24 · **Milestone** M11 · **Tickets** #573, #577 · **Recorded by** lead
+- **What happened** Two tickets went through many fix and review rounds, and each round found another case of the same problem. The notice reducer grew by about 900 lines. The shared masker grew from 969 to 1,711 lines and still let password fragments through.
+- **Lesson** After two fixes for the same kind of finding, stop and compare a simpler rule on generated input. For #577 that comparison took one prototype and showed 9,455 leaks against 0.
+- **Action** The owner chose the simpler design for #577 and a follow-up for #573 in [#600](https://github.com/jfvorwald/taskville/issues/600).
+
 ### L-251. A previously empty glob can hide a new module
 - **Date** 2026-12-23 · **Milestone** M11 · **Ticket** #572 · **Recorded by** lead
 - **What happened** Vitest reused the empty result of a glob after the implementation file appeared. The same 116 tests passed when the file-system module cache was off.

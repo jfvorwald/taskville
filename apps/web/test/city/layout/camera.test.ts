@@ -1,5 +1,6 @@
 import { OrthographicCamera, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
+import { buildingParts, type Vec3 } from "../../../src/city/buildings/parts.ts";
 import {
   CITY_CAMERA,
   CITY_LAYOUT,
@@ -7,6 +8,19 @@ import {
   fitZoom,
   projectToScreen,
 } from "../../../src/city/layout/index.ts";
+import { THEMES } from "../../../src/themes/core/index.ts";
+
+function envelopeCorners(position: Vec3, size: Vec3) {
+  return [-0.5, 0.5].flatMap((dx) =>
+    [-0.5, 0.5].flatMap((dy) =>
+      [-0.5, 0.5].map((dz) => ({
+        x: position.x + dx * size.x,
+        y: position.y + dy * size.y,
+        z: position.z + dz * size.z,
+      })),
+    ),
+  );
+}
 
 describe("fixed orthographic isometric camera", () => {
   it("looks along a true isometric direction (about 35.26 degrees down, 45 degrees around)", () => {
@@ -21,33 +35,57 @@ describe("fixed orthographic isometric camera", () => {
     expect(Math.hypot(dx, dy, dz)).toBeCloseTo(CITY_CAMERA.distance, 6);
   });
 
-  it("fits the whole ground slab and the tallest building in the viewport with a margin", () => {
+  it("fits the slab edges and every actual landmark and theme accent envelope with a margin", () => {
+    const { minX, maxX, minZ, maxZ } = CITY_LAYOUT.bounds;
+    const envelopes = [
+      {
+        label: "slab and skirt",
+        position: { x: (minX + maxX) / 2, y: -0.5, z: (minZ + maxZ) / 2 },
+        size: { x: maxX - minX, y: 1, z: maxZ - minZ },
+      },
+      ...CITY_LAYOUT.areas.flatMap((area) => [
+        ...buildingParts(area).map((part) => ({
+          label: `${area.id} ${part.role} ${part.shape}`,
+          position: part.position,
+          size: part.size,
+        })),
+        ...THEMES.flatMap((theme) =>
+          theme.accents
+            .filter(({ areas }) => areas === "all" || areas.includes(area.id))
+            .map((accent) => ({
+              label: `${area.id} ${theme.id} ${accent.id}`,
+              position: {
+                x: area.footprint.cx + accent.x,
+                y: accent.y,
+                z: area.footprint.cz + accent.z,
+              },
+              size: { x: accent.sx, y: accent.sy, z: accent.sz },
+            })),
+        ),
+      ]),
+    ];
     for (const viewport of [
-      { width: 1280, height: 720 },
-      { width: 1920, height: 1080 },
-      { width: 800, height: 800 },
+      { width: 480, height: 360 },
       { width: 390, height: 844 },
+      { width: 800, height: 800 },
+      { width: 1280, height: 720 },
+      { width: 1440, height: 900 },
+      { width: 1920, height: 1080 },
+      { width: 2560, height: 1440 },
     ]) {
       const zoom = fitZoom(viewport, CITY_CAMERA, CITY_LAYOUT);
       expect(zoom).toBeGreaterThan(0);
-      const { minX, maxX, minZ, maxZ } = CITY_LAYOUT.bounds;
-      const tallest = Math.max(...CITY_LAYOUT.areas.map((a) => a.height));
-      const corners = [
-        [minX, 0, minZ],
-        [minX, 0, maxZ],
-        [maxX, 0, minZ],
-        [maxX, 0, maxZ],
-        [minX, tallest, minZ],
-        [maxX, tallest, minZ],
-        [minX, tallest, maxZ],
-        [maxX, tallest, maxZ],
-      ] as const;
-      for (const [x, y, z] of corners) {
-        const s = projectToScreen({ x, y, z }, zoom, viewport, CITY_CAMERA);
-        expect(s.x, `${viewport.width}x${viewport.height} x`).toBeGreaterThanOrEqual(0);
-        expect(s.x).toBeLessThanOrEqual(viewport.width);
-        expect(s.y).toBeGreaterThanOrEqual(0);
-        expect(s.y).toBeLessThanOrEqual(viewport.height);
+      const marginX = (viewport.width * CITY_CAMERA.margin) / 2 - 1e-6;
+      const marginY = (viewport.height * CITY_CAMERA.margin) / 2 - 1e-6;
+      for (const { label, position, size } of envelopes) {
+        for (const corner of envelopeCorners(position, size)) {
+          const s = projectToScreen(corner, zoom, viewport, CITY_CAMERA);
+          const description = `${viewport.width}x${viewport.height} ${label}`;
+          expect(s.x, description).toBeGreaterThanOrEqual(marginX);
+          expect(s.x, description).toBeLessThanOrEqual(viewport.width - marginX);
+          expect(s.y, description).toBeGreaterThanOrEqual(marginY);
+          expect(s.y, description).toBeLessThanOrEqual(viewport.height - marginY);
+        }
       }
     }
   });

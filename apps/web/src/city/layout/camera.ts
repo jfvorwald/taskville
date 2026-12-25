@@ -28,7 +28,7 @@ export const CITY_CAMERA: CityCamera = {
   near: 0.1,
   far: 220,
   headroom: 3,
-  margin: 0.06,
+  margin: 0.11,
 };
 
 const rad = (deg: number) => (deg * Math.PI) / 180;
@@ -97,18 +97,28 @@ export function projectToScreen(
  */
 export function fitZoom(viewport: Viewport, cam: CityCamera, layout: CityLayout): number {
   const { minX, maxX, minZ, maxZ } = layout.bounds;
-  const top = Math.max(0, ...layout.areas.map((a) => a.height)) + cam.headroom;
   const { right, up } = screenAxes(cam);
   let halfW = 0;
   let halfH = 0;
+  const include = (x: number, y: number, z: number) => {
+    const d = { x: x - cam.target.x, y: y - cam.target.y, z: z - cam.target.z };
+    halfW = Math.max(halfW, Math.abs(d.x * right.x + d.y * right.y + d.z * right.z));
+    halfH = Math.max(halfH, Math.abs(d.x * up.x + d.y * up.y + d.z * up.z));
+  };
   for (const x of [minX, maxX]) {
     for (const z of [minZ, maxZ]) {
-      for (const y of [0, top]) {
-        const d = { x: x - cam.target.x, y: y - cam.target.y, z: z - cam.target.z };
-        halfW = Math.max(halfW, Math.abs(d.x * right.x + d.y * right.y + d.z * right.z));
-        halfH = Math.max(halfH, Math.abs(d.x * up.x + d.y * up.y + d.z * up.z));
-      }
+      include(x, 0, z);
+      include(x, -1, z);
     }
+  }
+  for (const {
+    footprint: { cx, cz, halfX, halfZ },
+    height,
+  } of layout.areas) {
+    for (const x of [cx - halfX, cx + halfX]) {
+      for (const z of [cz - halfZ, cz + halfZ]) include(x, height, z);
+    }
+    include(cx, height + cam.headroom, cz);
   }
   const usable = 1 - cam.margin;
   const zoom = Math.min(

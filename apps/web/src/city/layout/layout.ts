@@ -14,19 +14,31 @@ import type {
   WorkstationSlot,
 } from "./types.ts";
 
-// The city is a 3 x 3 grid of 10 m cells. The center cell is the plaza, the six work areas
-// take the other cells except the north and south middles, which hold the bar and the smoke
-// corner (M9.02). Streets run on the cell borders, so every building has a street on every side.
+// Ten-meter cells meet at the street lattice. The bar and smoke corner occupy the two
+// cells flanking the front gate, and every destination connects back to the center plaza.
 const CELL = 10;
 const STREET_WIDTH = 2;
 const STREET_LINES = [-1.5, -0.5, 0.5, 1.5].map((n) => n * CELL);
 const STREET_STEP = CELL / 2;
+const WORKSHOP_STREET = -STREET_STEP;
+const WORKSHOP_TURN_X = STREET_STEP + 0.6;
+const EAST_PLAZA_LANE_X = STREET_STEP + 0.125;
+const WORKSHOP_PASS_Z = WORKSHOP_STREET - 1.1;
+const WORKSHOP_ACCESS_X = [-STREET_STEP, -1.3, 1.05, 3, STREET_STEP];
+const WORKSHOP_WALK_Z = -2.2;
+const REVIEW_MERGE_X = CELL - 1;
+const TEST_LAB_EAST_ACCESS_OFFSET = 2.7;
 const HALF_GROUND = 17;
-const PLAZA_HALF = 3.5;
-const SLOT_COUNT = 4;
-const SLOT_SPACING = 1.2;
-const SLOT_OFFSET = 0.9;
+const PLAZA_HALF = 3.85;
 const BAR_SPOT_SPACING = 1.2;
+// The usual line: two arms, one either side of the anchor and just north of it.
+const QUEUE_SIDE_X = 2.6;
+const QUEUE_RANK_X = 0.8;
+const QUEUE_BACK_Z = 0.8;
+// A one-way line packs tighter, to fit twelve places beside its neighbors and on the ground.
+const ONE_WAY_RANK_X = 0.72;
+
+type Offset = readonly [x: number, z: number];
 
 interface AreaSpec {
   id: AreaId;
@@ -36,15 +48,124 @@ interface AreaSpec {
   halfX: number;
   halfZ: number;
   height: number;
+  /**
+   * A queue anchor other than the default, relative to the building center. `from` is the street
+   * node that feeds a new anchor; without it the anchor is an existing street node.
+   */
+  overflow?: { anchor: Offset; from?: Offset };
+  /**
+   * A line other than the usual two arms: where each arm starts, relative to the building center,
+   * and its step east. No other line, stop or prop may use the places it covers.
+   */
+  queue?: readonly { at: Offset; step: number }[];
+  // Along and across the sidewalk, measured from the cell center. The latter is
+  // the distance from the facade line's parallel street, positive away from the building.
+  standing: readonly (readonly [side: "south" | "east", along: number, offset: number])[];
 }
 
 const AREA_SPECS: AreaSpec[] = [
-  { id: "dispatch", name: "Dispatch", col: -1, row: -1, halfX: 2.4, halfZ: 2.4, height: 5.6 },
-  { id: "workshop", name: "Workshop", col: 1, row: -1, halfX: 2.8, halfZ: 2.4, height: 3.2 },
-  { id: "test_lab", name: "Test Lab", col: 1, row: 0, halfX: 2.4, halfZ: 2.4, height: 3.8 },
-  { id: "review", name: "Review", col: 1, row: 1, halfX: 2.6, halfZ: 2.6, height: 4.6 },
-  { id: "security", name: "Security", col: -1, row: 1, halfX: 2.4, halfZ: 2.8, height: 3.4 },
-  { id: "archives", name: "Archives", col: -1, row: 0, halfX: 3.0, halfZ: 2.2, height: 2.6 },
+  {
+    id: "dispatch",
+    name: "Dispatch",
+    col: -1,
+    row: -1,
+    halfX: 2.1,
+    halfZ: 2,
+    height: 7.2,
+    // One way, west along its own front, leaving the east side to Workshop's line.
+    overflow: { anchor: [2.8, 5.2], from: [STREET_STEP, STREET_STEP] },
+    queue: [{ at: [1.84, 4.4], step: -ONE_WAY_RANK_X }],
+    standing: [
+      ["east", -2.3, -1.45],
+      ["east", 1.7, -1.4],
+      ["south", -1.4, -1.25],
+      ["south", 1.1, -2.1],
+    ],
+  },
+  {
+    id: "workshop",
+    name: "Workshop",
+    col: 0,
+    row: -1,
+    halfX: 3.2,
+    halfZ: 2.3,
+    height: 3.9,
+    // One way, east along its own front from the corner junction, so nobody waits at Dispatch's
+    // door. The first place stays clear of the street that turns north there.
+    overflow: { anchor: [-STREET_STEP, STREET_STEP] },
+    queue: [{ at: [-3.9, 4.15], step: ONE_WAY_RANK_X }],
+    // The last two places continue along the adjoining corner, clear of the sawtooth bays.
+    standing: [
+      ["south", -2.7, 0.6],
+      ["south", -0.2, 0.8],
+      ["south", 1.9, 0.25],
+      ["south", 4.1, 0.3],
+      ["south", 6.15, 0.2],
+    ],
+  },
+  {
+    id: "test_lab",
+    name: "Test Lab",
+    col: -1,
+    row: 1,
+    halfX: 2.15,
+    halfZ: 2.05,
+    height: 2.05,
+    standing: [
+      ["east", 1.4, -1],
+      ["east", TEST_LAB_EAST_ACCESS_OFFSET, -1],
+      ["south", 1.7, -1.55],
+      ["south", -0.8, -1.55],
+    ],
+  },
+  {
+    id: "review",
+    name: "Review",
+    col: 1,
+    row: -1,
+    halfX: 2.25,
+    halfZ: 2.05,
+    height: 3.7,
+    // One way, east along its own front, leaving the west side to Workshop's line.
+    overflow: { anchor: [-2.7, 3.25], from: [-2.5, 5.15] },
+    queue: [{ at: [-2.1, 2.45], step: QUEUE_RANK_X }],
+    standing: [
+      ["south", -1.75, -1],
+      ["south", 0.6, -0.45],
+      ["south", 3, -0.25],
+      ["east", 0.5, -1.45],
+    ],
+  },
+  {
+    id: "security",
+    name: "Security",
+    col: 1,
+    row: 1,
+    halfX: 2.55,
+    halfZ: 1.7,
+    height: 2.65,
+    standing: [
+      ["south", -2.8, -1.9],
+      ["south", -0.5, -1.9],
+      ["south", 1.8, -1.9],
+      ["south", 4.1, -1.9],
+    ],
+  },
+  {
+    id: "archives",
+    name: "Archives",
+    col: -1,
+    row: 0,
+    halfX: 2.8,
+    halfZ: 2.15,
+    height: 4,
+    standing: [
+      ["east", 1.9, -1.1],
+      ["east", -0.5, -1.1],
+      ["east", -2.9, -1.1],
+      ["south", 1.5, -1.3],
+    ],
+  },
 ];
 
 const streetId = (x: number, z: number) => `st:${x}:${z}`;
@@ -62,7 +183,13 @@ function buildStreets(): StreetLine[] {
   const lines: StreetLine[] = [];
   for (const at of STREET_LINES) {
     lines.push({ axis: "x", at, from: -max, to: max, width: STREET_WIDTH });
-    lines.push({ axis: "z", at, from: -max, to: max, width: STREET_WIDTH });
+    lines.push({
+      axis: "z",
+      at,
+      from: -max,
+      to: max,
+      width: at === WORKSHOP_STREET ? 2.8 : STREET_WIDTH,
+    });
   }
   return lines;
 }
@@ -91,33 +218,189 @@ export function buildCityLayout(): CityLayout {
   const coords = streetCoords();
   for (const x of coords) {
     for (const z of coords) {
+      if ((x === 0 || x === STREET_STEP) && z === WORKSHOP_STREET) continue;
       if (!onLine(x) && !onLine(z)) continue;
       addNode({ id: streetId(x, z), x, z, kind: onLine(x) && onLine(z) ? "junction" : "street" });
     }
   }
+  const westPass = streetId(-STREET_STEP, WORKSHOP_PASS_Z);
+  addNode({ id: westPass, x: -STREET_STEP, z: WORKSHOP_PASS_Z, kind: "street" });
+  const westWalk = streetId(-STREET_STEP, WORKSHOP_WALK_Z);
+  addNode({ id: westWalk, x: -STREET_STEP, z: WORKSHOP_WALK_Z, kind: "street" });
+  const testLabAccessZ = CELL + TEST_LAB_EAST_ACCESS_OFFSET;
+  const testLabEastAccess = streetId(-STREET_STEP, testLabAccessZ);
+  addNode({ id: testLabEastAccess, x: -STREET_STEP, z: testLabAccessZ, kind: "street" });
+  addNode({
+    id: streetId(REVIEW_MERGE_X, WORKSHOP_STREET),
+    x: REVIEW_MERGE_X,
+    z: WORKSHOP_STREET,
+    kind: "street",
+  });
   for (const x of coords) {
     for (const z of coords) {
       if (!nodeIndex.has(streetId(x, z))) continue;
-      if (onLine(x) && nodeIndex.has(streetId(x, z + STREET_STEP)))
-        addEdge(streetId(x, z), streetId(x, z + STREET_STEP));
-      if (onLine(z) && nodeIndex.has(streetId(x + STREET_STEP, z)))
+      if (onLine(x)) {
+        const south = z + STREET_STEP;
+        const pass = streetId(x, WORKSHOP_PASS_Z);
+        const neighbor =
+          south === WORKSHOP_STREET && nodeIndex.has(pass) ? pass : streetId(x, south);
+        if (x === -STREET_STEP && z === WORKSHOP_STREET) {
+          addEdge(streetId(x, z), westWalk);
+          addEdge(westWalk, neighbor);
+        } else if (x === -STREET_STEP && z === CELL) {
+          addEdge(streetId(x, z), testLabEastAccess);
+          addEdge(testLabEastAccess, neighbor);
+        } else if (nodeIndex.has(neighbor)) {
+          addEdge(streetId(x, z), neighbor);
+        }
+      }
+      const routedFrontages = z === WORKSHOP_STREET && x >= -STREET_STEP && x <= CELL;
+      if (!routedFrontages && onLine(z) && nodeIndex.has(streetId(x + STREET_STEP, z)))
         addEdge(streetId(x, z), streetId(x + STREET_STEP, z));
     }
   }
 
+  // Keep through traffic parallel to the queue, with door access on the plaza side.
+  addEdge(streetId(-STREET_STEP, WORKSHOP_STREET), westPass);
+  const queuePassZ = WORKSHOP_PASS_Z - 0.9;
+  let queuePass = westPass;
+  for (const x of [-4.2, 0, STREET_STEP, WORKSHOP_TURN_X]) {
+    const id = streetId(x, queuePassZ);
+    addNode({ id, x, z: queuePassZ, kind: "street" });
+    addEdge(queuePass, id);
+    queuePass = id;
+  }
+  // Keep the north frontage spur off the through route.
+  const northFrontage = streetId(0, WORKSHOP_PASS_Z);
+  addNode({ id: northFrontage, x: 0, z: WORKSHOP_PASS_Z, kind: "street" });
+  addEdge(streetId(0, queuePassZ), northFrontage);
+  const frontageEnd = streetId(STREET_STEP, WORKSHOP_PASS_Z);
+  addNode({ id: frontageEnd, x: STREET_STEP, z: WORKSHOP_PASS_Z, kind: "street" });
+  addEdge(northFrontage, frontageEnd);
+  addEdge(streetId(STREET_STEP, WORKSHOP_STREET - STREET_STEP), streetId(STREET_STEP, queuePassZ));
+  // Leave the east junction for door access. The plaza route passes between the two bays.
+  const eastBendZ = WORKSHOP_STREET + 1.7;
+  const eastBend = streetId(EAST_PLAZA_LANE_X, eastBendZ);
+  addNode({ id: eastBend, x: EAST_PLAZA_LANE_X, z: eastBendZ, kind: "street" });
+  // Approach the northeast bay from the south, clear of both the Workshop
+  // bays and anyone standing at the plaza's east entrance.
+  const northeastApproach = streetId(4, -2.75);
+  addNode({ id: northeastApproach, x: 4, z: -2.75, kind: "street" });
+  addEdge(eastBend, northeastApproach);
+
+  // Turn back toward the street center between the last Workshop bay and Review's first stop.
+  const merge = streetId(REVIEW_MERGE_X, WORKSHOP_STREET);
+  const rejoinX = WORKSHOP_TURN_X + 0.5;
+  const rejoinZ =
+    WORKSHOP_PASS_Z +
+    ((rejoinX - WORKSHOP_TURN_X) / (REVIEW_MERGE_X - WORKSHOP_TURN_X)) *
+      (WORKSHOP_STREET - WORKSHOP_PASS_Z);
+  const rejoin = streetId(rejoinX, rejoinZ);
+  addNode({ id: rejoin, x: rejoinX, z: rejoinZ, kind: "street" });
+  addEdge(queuePass, rejoin);
+  // Clear the last Workshop bay before bending around Review's first workstation.
+  let reviewEntry = rejoin;
+  for (const [x, z] of [
+    [7, rejoinZ],
+    [7.5, -4.85],
+  ]) {
+    const id = streetId(x, z);
+    addNode({ id, x, z, kind: "street" });
+    addEdge(reviewEntry, id);
+    reviewEntry = id;
+  }
+  addEdge(reviewEntry, merge);
+  addEdge(merge, streetId(CELL, WORKSHOP_STREET));
+  const eastTurn = streetId(7.25, eastBendZ);
+  addNode({ id: eastTurn, x: 7.25, z: eastBendZ, kind: "street" });
+  addEdge(merge, eastTurn);
+  addEdge(eastTurn, eastBend);
+  const farAccess = streetId(STREET_STEP, WORKSHOP_STREET);
+  const farTurn = streetId(5.9, -4.4);
+  addNode({ id: farAccess, x: STREET_STEP, z: WORKSHOP_STREET, kind: "street" });
+  addNode({ id: farTurn, x: 5.9, z: -4.4, kind: "street" });
+  addEdge(eastBend, farTurn);
+  addEdge(farTurn, farAccess);
+  addEdge(eastBend, streetId(STREET_STEP, 0));
+
+  // The through route continues on the open side of Review's standing bays.
+  const reviewPassZ = WORKSHOP_STREET + 1.05;
+  let reviewApproach = merge;
+  for (const x of [CELL + 0.4, CELL + 3.9]) {
+    const id = streetId(x, reviewPassZ);
+    addNode({ id, x, z: reviewPassZ, kind: "street" });
+    addEdge(reviewApproach, id);
+    reviewApproach = id;
+  }
+  addEdge(reviewApproach, streetId(CELL + STREET_STEP, WORKSHOP_STREET));
+
   // Plaza: a center node and four doors, each joined to the street midpoint beside it.
   const plazaNodeId = "plaza:center";
   addNode({ id: plazaNodeId, x: 0, z: 0, kind: "plaza" });
+  addEdge(plazaNodeId, northeastApproach);
+  // Serve the Workshop bays from the plaza side without crossing the queue
+  // or sending visitors through an occupied plaza door.
+  let previousWalk = westWalk;
+  for (const x of WORKSHOP_ACCESS_X.slice(1, -1)) {
+    const access = streetId(x, WORKSHOP_STREET);
+    const walk = streetId(x, WORKSHOP_WALK_Z);
+    addNode({ id: access, x, z: WORKSHOP_STREET, kind: "street" });
+    addNode({ id: walk, x, z: WORKSHOP_WALK_Z, kind: "street" });
+    addEdge(access, walk);
+    addEdge(previousWalk, walk);
+    previousWalk = walk;
+  }
+  const westTurn = streetId(WORKSHOP_ACCESS_X[1], WORKSHOP_WALK_Z);
+  const middleTurn = streetId(WORKSHOP_ACCESS_X[2], WORKSHOP_WALK_Z);
+  addEdge(westTurn, plazaNodeId);
+  addEdge(middleTurn, plazaNodeId);
+  addEdge(previousWalk, northeastApproach);
+  // Connect both sides of the Workshop walk to the street outside the plaza doors.
+  const westPlazaTurn = streetId(-4.8, -1);
+  addNode({ id: westPlazaTurn, x: -4.8, z: -1, kind: "street" });
+  addEdge(streetId(-STREET_STEP, 0), westPlazaTurn);
+  addEdge(westPlazaTurn, westTurn);
+  const eastPlazaTurn = streetId(4.65, -1.2);
+  addNode({ id: eastPlazaTurn, x: 4.65, z: -1.2, kind: "street" });
+  addEdge(streetId(STREET_STEP, 0), eastPlazaTurn);
+  addEdge(eastPlazaTurn, previousWalk);
+  // The western bay can reach the southeast break bay without crossing the plaza.
+  const southwestCrossing = streetId(-4.55, 3.4);
+  addNode({ id: southwestCrossing, x: -4.55, z: 3.4, kind: "street" });
+  addEdge(streetId(-STREET_STEP, 0), southwestCrossing);
+  addEdge(southwestCrossing, streetId(0, STREET_STEP));
+
   const doors: Array<[string, number, number, number, number]> = [
-    ["n", 0, -PLAZA_HALF, 0, -STREET_STEP],
+    ["n", 0, -PLAZA_HALF + 0.5, 0, -STREET_STEP],
     ["s", 0, PLAZA_HALF, 0, STREET_STEP],
     ["w", -PLAZA_HALF, 0, -STREET_STEP, 0],
     ["e", PLAZA_HALF, 0, STREET_STEP, 0],
   ];
   for (const [name, x, z, sx, sz] of doors) {
     addNode({ id: `plaza:${name}`, x, z, kind: "plaza" });
-    addEdge(`plaza:${name}`, plazaNodeId);
-    addEdge(`plaza:${name}`, streetId(sx, sz));
+    // Break walks start across the plaza from the bar and the smoke corner. These doors are
+    // leaves, so the walk goes around the plaza, not through whoever stands here.
+    if (name === "n") {
+      addEdge(`plaza:${name}`, plazaNodeId);
+      addEdge(`plaza:${name}`, westTurn);
+      addEdge(`plaza:${name}`, middleTurn);
+    } else {
+      addEdge(`plaza:${name}`, streetId(sx, sz));
+    }
+  }
+
+  // Sidewalk bays take overflow from the plaza's four entrances. Each is a leaf, so a
+  // standing person never occupies a junction or blocks the route through the plaza.
+  const bays: Array<[string, number, number, number, number]> = [
+    ["nw", -PLAZA_HALF, -PLAZA_HALF + 0.3, -5, -5],
+    ["se", 3.85, 8.6, 5, 10],
+    ["ne", 4, -4, 5, -5],
+    ["sw", -2.5, 6.4, -5, 5],
+  ];
+  for (const [name, x, z, sx, sz] of bays) {
+    const id = `plaza:${name}`;
+    addNode({ id, x, z, kind: "plaza" });
+    addEdge(id, name === "ne" ? northeastApproach : streetId(sx, sz));
   }
 
   // Work areas and their slots.
@@ -130,16 +413,46 @@ export function buildCityLayout(): CityLayout {
       halfX: spec.halfX,
       halfZ: spec.halfZ,
     };
-    const anchorId = streetId(footprint.cx, footprint.cz + STREET_STEP);
-    if (!nodeIndex.has(anchorId)) throw new Error(`no street anchor for ${spec.id}`);
+    const { cx, cz } = footprint;
+    const front = cz + STREET_STEP;
+    let anchorId = streetId(cx, front);
+    if (spec.overflow) {
+      const { anchor, from } = spec.overflow;
+      const x = cx + anchor[0];
+      const z = cz + anchor[1];
+      anchorId = streetId(x, z);
+      if (from) {
+        // A leaf spur keeps the queue approach off the through route.
+        addNode({ id: anchorId, x, z, kind: "street" });
+        addEdge(streetId(cx + from[0], cz + from[1]), anchorId);
+      }
+    }
+    const { x: ax, z: az } = nodeIndex.get(anchorId) as NavNode;
+    const queue = spec.queue
+      ? spec.queue.map(({ at, step }) => ({ x: cx + at[0], z: cz + at[1], step }))
+      : [1, -1].map((side) => ({
+          x: ax + side * QUEUE_SIDE_X,
+          z: az - QUEUE_BACK_Z,
+          step: side * QUEUE_RANK_X,
+        }));
     const slotIds: string[] = [];
-    for (let i = 0; i < SLOT_COUNT; i++) {
-      const x = footprint.cx + (i - (SLOT_COUNT - 1) / 2) * SLOT_SPACING;
-      const z = footprint.cz + footprint.halfZ + SLOT_OFFSET;
+    for (const [i, [side, along, offset]] of spec.standing.entries()) {
+      const east = side === "east";
+      const across = STREET_STEP + offset;
+      const x = cx + (east ? across : along);
+      const z = cz + (east ? along : across);
+      const corner = Math.abs(along) > STREET_STEP / 2 ? Math.sign(along) * STREET_STEP : 0;
+      const access =
+        spec.id === "test_lab" && i === 1
+          ? testLabEastAccess
+          : streetId(
+              cx + (spec.id === "workshop" ? WORKSHOP_ACCESS_X[i] : east ? STREET_STEP : corner),
+              cz + (east ? corner : STREET_STEP),
+            );
       const id = `${spec.id}:${i}`;
       const nodeId = `slot:${id}`;
       addNode({ id: nodeId, x, z, kind: "slot" });
-      addEdge(nodeId, anchorId);
+      addEdge(nodeId, access);
       slots.push({
         id,
         areaId: spec.id,
@@ -148,7 +461,7 @@ export function buildCityLayout(): CityLayout {
         z,
         facing: Math.atan2(footprint.cx - x, footprint.cz - z),
         nodeId,
-        anchorId,
+        anchorId: access,
       });
       slotIds.push(id);
     }
@@ -158,69 +471,89 @@ export function buildCityLayout(): CityLayout {
       footprint,
       height: spec.height,
       anchorId,
+      queue,
       slotIds,
     });
   }
 
-  // Break sites: the bar in the north middle cell and the smoke corner in the south middle cell.
-  // Each spot is a dead-end leaf joined only to the street node on the plaza side of its cell, so
-  // ordinary trips never route through a break spot.
+  // Break spots are leaves, reached from the street on the plaza side of each cell.
   const breakSites: BreakSite[] = [];
   const addBreakSite = (
     id: BreakSite["id"],
+    cx: number,
     cz: number,
-    accessZ: number,
-    spotXs: number[],
-    spotZ: number,
+    accessId: string,
+    positions: ReadonlyArray<readonly [number, number]>,
     facing: number,
     props: BreakProp[],
   ) => {
-    const accessId = streetId(0, accessZ);
-    const spots: BreakSpot[] = spotXs.map((x, index) => {
+    const spots: BreakSpot[] = positions.map(([x, z], index) => {
       const nodeId = `break:${id}:${index}`;
-      addNode({ id: nodeId, x, z: spotZ, kind: "break" });
+      addNode({ id: nodeId, x, z, kind: "break" });
       addEdge(nodeId, accessId);
-      return { id: `${id}:${index}`, siteId: id, index, x, z: spotZ, facing, nodeId };
+      return { id: `${id}:${index}`, siteId: id, index, x, z, facing, nodeId };
     });
     breakSites.push({
       id,
-      cell: { cx: 0, cz, halfX: CELL / 2, halfZ: CELL / 2 },
+      cell: { cx, cz, halfX: CELL / 2, halfZ: CELL / 2 },
       spots,
       props,
     });
   };
-  const barXs = [-1.5, -0.5, 0.5, 1.5].map((n) => n * BAR_SPOT_SPACING);
-  addBreakSite("bar", -CELL, -STREET_STEP, barXs, -CELL, Math.PI, [
-    { kind: "counter", x: 0, z: -CELL - 2, halfX: 2.4, halfZ: 0.4 },
-    ...barXs.map(
-      (x): BreakProp => ({ kind: "stool", x, z: -CELL - 0.9, halfX: 0.25, halfZ: 0.25 }),
-    ),
-  ]);
-  // Smoke spots stand on the street side of the bench, facing it, so no walk edge crosses it.
-  addBreakSite("smoke", CELL, STREET_STEP, [-1.2, 0, 1.2], CELL - 3.2, 0, [
-    { kind: "bench", x: 0, z: CELL - 1.8, halfX: 1.4, halfZ: 0.3 },
-    { kind: "lamp", x: 2.8, z: CELL - 0.6, halfX: 0.15, halfZ: 0.15 },
-  ]);
+  const barZs = [-1.5, -0.5, 0.5, 1.5].map((n) => n * BAR_SPOT_SPACING);
+  addBreakSite(
+    "bar",
+    CELL,
+    0,
+    streetId(STREET_STEP, 0),
+    barZs.map((z) => [CELL, z]),
+    Math.PI / 2,
+    [
+      { kind: "counter", x: CELL + 2, z: 0, halfX: 0.4, halfZ: 2.4 },
+      ...barZs.map(
+        (z): BreakProp => ({
+          kind: "stool",
+          x: CELL + 0.9,
+          z,
+          halfX: 0.25,
+          halfZ: 0.25,
+        }),
+      ),
+    ],
+  );
+  addBreakSite(
+    "smoke",
+    0,
+    CELL,
+    streetId(0, STREET_STEP),
+    [-1.2, 0, 1.2].map((x) => [x, CELL - 3.2]),
+    0,
+    [
+      { kind: "bench", x: 0, z: CELL - 1.8, halfX: 1.4, halfZ: 0.3 },
+      { kind: "lamp", x: 2.8, z: CELL - 0.6, halfX: 0.15, halfZ: 0.15 },
+    ],
+  );
 
-  // Scenery: a lamp at the front corners of every cell and the plaza corners; a tree at the
-  // outer back corner of every cell and at the back corners of the two break cells.
-  const lamps: Lamp[] = [];
-  const trees: Tree[] = [];
-  for (const a of areas) {
-    for (const sx of [-1, 1]) lamps.push({ x: a.footprint.cx + sx * 3.6, z: a.footprint.cz + 3.6 });
-    trees.push({
-      x: a.footprint.cx + Math.sign(a.footprint.cx) * 3.4,
-      z: a.footprint.cz - 3.4,
-      scale: 1,
-    });
-  }
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) lamps.push({ x: sx * PLAZA_HALF, z: sz * PLAZA_HALF });
-  }
-  for (const z of [-CELL, CELL]) {
-    trees.push({ x: -3.4, z: z + Math.sign(z) * 3.2, scale: 1.2 });
-    trees.push({ x: 3.4, z: z + Math.sign(z) * 3.2, scale: 0.9 });
-  }
+  // Lamps mark the outside pavement and the ends of the crossings.
+  const lamps: Lamp[] = [
+    { x: -13.5, z: -6.6 },
+    { x: -13.5, z: 6.6 },
+    { x: -7.4, z: 13.5 },
+    { x: 3.25, z: 13.5 },
+    { x: 13.5, z: 12.8 },
+    { x: 13.5, z: -2.9 },
+    { x: 6.6, z: -13.5 },
+    { x: -3.25, z: -3.25 },
+    { x: 3.25, z: 3.25 },
+  ];
+  const trees: Tree[] = [
+    { x: -13.5, z: -3.5, scale: 0.9 },
+    { x: -13.5, z: 3, scale: 1 },
+    { x: -7, z: 12.45, scale: 0.9 },
+    { x: -3.25, z: 12.8, scale: 0.95 },
+    { x: 13.5, z: 3.4, scale: 0.88 },
+    { x: 13.5, z: -1.7, scale: 0.95 },
+  ];
 
   const half = HALF_GROUND;
   return {
