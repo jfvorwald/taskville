@@ -31,6 +31,8 @@ export interface Ids {
   at?: number;
   /** When it happened, if that is not when it was received. */
   occurred?: number;
+  /** Read from a spool after the fact. */
+  late?: boolean;
   /** The reducer closes a request only for an engine source. */
   sourceId?: string;
 }
@@ -58,7 +60,7 @@ export function eventLog(projectId: string) {
       payload,
       evidenceIds: [],
       provenance: "live",
-      late: false,
+      late: ids.late === true,
       eventId: `00000000-0000-4000-8000-${nextEventId.toString(16).padStart(12, "0")}`,
       receivedAt: time,
       ingestSequence: seq,

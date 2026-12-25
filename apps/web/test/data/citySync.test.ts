@@ -805,13 +805,15 @@ describe("the audience", () => {
 
   it("names a selected project once it exists", async () => {
     const { engine } = engineWith("pa");
-    const { store } = setup(engine, { audience: { selected: "pz", observer: false } });
+    const { store, delays } = setup(engine, { audience: { selected: "pz", observer: false } });
     await settled(store, { pa: 1 });
+    const waited = delays.length;
     expect(engine.cityUrls.map((url) => url.includes("selected=pz"))).toEqual([true, false]);
     engine.create("pz");
     await vi.waitFor(() => expect(engine.cityUrls).toHaveLength(3));
     await settled(store, { pa: 1, pz: 0 });
     expect(engine.cityUrls[2]).toContain("selected=pz");
+    expect(delays).toHaveLength(waited);
     expect(engine.openStreams).toBe(1);
   });
 

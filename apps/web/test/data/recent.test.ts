@@ -208,12 +208,24 @@ describe("a call ID used again", () => {
   const finish = (emit: Emit, ...times: [number, number?]) =>
     emit("tool_call.finished", { toolCallId: "t1", phase: "succeeded" }, ids(...times));
 
-  it("gives a completion received late no start from after it", () => {
+  it("gives a completion from a spool no start from after it", () => {
     const emit = eventLog("pa");
-    const events = [start(emit, "b.ts", 10), finish(emit, 11, 5), finish(emit, 12)];
-    expect(brief(events)).toEqual([
+    const spooled = emit(
+      "tool_call.finished",
+      { toolCallId: "t1", phase: "succeeded" },
+      { ...ids(11, 5), late: true },
+    );
+    const again = [start(emit, "b.ts", 10), finish(emit, 12)];
+    expect(brief([again[0], spooled, again[1]] as StoredEnvelope[])).toEqual([
       [undefined, "succeeded", ""],
       ["edit", "succeeded", "b.ts"],
+    ]);
+  });
+
+  it("keeps a live pair together when the clock steps back between", () => {
+    const emit = eventLog("pa");
+    expect(brief([start(emit, "a.ts", 10), finish(emit, 8)])).toEqual([
+      ["edit", "succeeded", "a.ts"],
     ]);
   });
 

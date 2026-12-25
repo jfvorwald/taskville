@@ -179,8 +179,8 @@ function pairCalls(events: readonly StoredEnvelope[]) {
     (start.sessionId === undefined ||
       finish.sessionId === undefined ||
       start.sessionId === finish.sessionId) &&
-    // A completion received late may be of an earlier call than the start before it.
-    compareTimestamps(start.occurredAt, finish.occurredAt) <= 0;
+    // A completion from a spool may be of an earlier call than the start before it.
+    (!finish.late || compareTimestamps(start.occurredAt, finish.occurredAt) <= 0);
   for (const e of events) {
     if (e.type !== "tool_call.started" && e.type !== "tool_call.finished") continue;
     const key = callKey(e, e.payload.toolCallId);

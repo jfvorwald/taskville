@@ -536,9 +536,11 @@ export function startCitySync(options: CitySyncOptions): CitySync {
       registered = true;
       handle(frame.data);
       if (refused !== undefined && projects.has(refused)) {
-        // The selected project exists by now: connect again, naming it.
+        // The selected project exists by now: connect again, naming it. At once when it was just
+        // created; a registry that lists what the engine refused a moment ago is not trusted so.
         refused = undefined;
-        throw new Error("selected project exists");
+        if (frame.data.event === "registry") throw new Error("selected project exists");
+        wake.abort();
       }
     }
     return false;
