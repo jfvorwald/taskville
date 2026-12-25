@@ -11,6 +11,7 @@ import { streamSSE } from "hono/streaming";
 import type { PairingStore } from "../auth/pairing.ts";
 import { type AppEnv, requireScope } from "../http/app.ts";
 import { apiError } from "../http/errors.ts";
+import { readsLocalContext, stateFor } from "../http/local-context.ts";
 import { domainReducer } from "../ingest/index.ts";
 import type { Storage } from "../storage/index.ts";
 import type { StreamHub } from "./hub.ts";
@@ -113,15 +114,16 @@ export function registerStreamRoutes(app: Hono<AppEnv>, options: StreamRouteOpti
       };
     });
     if (read === undefined) return unknownProject(c);
+    const sent = stateFor(read.state, readsLocalContext(c), read.stateHash);
     // Attention depends on the clock, so it is computed here and is not part of stateHash.
     const at = now();
     const body: SnapshotResponse = {
       projectId,
       cursor: read.head,
       reducerVersion: read.reducerVersion,
-      stateHash: read.stateHash,
-      state: read.state as unknown as Record<string, unknown>,
-      attention: attention(read.state, at.getTime()),
+      stateHash: sent.stateHash,
+      state: sent.state as unknown as Record<string, unknown>,
+      attention: attention(sent.state, at.getTime()),
       computedAt: at.toISOString(),
     };
     return c.json(body);
@@ -144,6 +146,7 @@ export function registerStreamRoutes(app: Hono<AppEnv>, options: StreamRouteOpti
       return apiError(c, 503, "too_many_streams", "Too many open event streams");
     }
     const bySession = c.get("credential") === "session";
+    const localContext = readsLocalContext(c);
 
     return streamSSE(c, async (stream) => {
       // Tracked until the transport finishes, so shutdown can abort any stream,
@@ -166,6 +169,7 @@ export function registerStreamRoutes(app: Hono<AppEnv>, options: StreamRouteOpti
           storage,
           projectId,
           after,
+          localContext,
           queueLimit,
           heartbeatMs,
           drainTimeoutMs,
