@@ -1,4 +1,4 @@
-import { Mesh, type Object3D, Sprite } from "three";
+import { Mesh, type Object3D, Sprite, Vector3 } from "three";
 import type { Emote } from "./emote.ts";
 import type { PulseState } from "./pulse.ts";
 import { emoteMaterial, pulseStep, ringGeometry, ringMaterial } from "./resources.ts";
@@ -8,7 +8,9 @@ import { emoteMaterial, pulseStep, ringGeometry, ringMaterial } from "./resource
 // Marks are created the first time they are needed and then only shown, hidden and re-materialed,
 // so a frame allocates nothing.
 
-const RING_LIFT = 0.02;
+/** World meters above the street: just over the raised plaza, where people stop to ask. */
+const RING_LIFT = 0.1;
+const worldScale = new Vector3();
 export const EMOTE_SIZE = 0.62;
 /** Beside the helmet, on the viewer's left whatever way the robot faces: the palm is on the right. */
 const EMOTE_ASIDE = 1.25;
@@ -52,7 +54,7 @@ export function createAttentionMarks(root: Object3D): AttentionMarks {
         const step = pulseStep(pulse.intensity);
         if (ring === undefined) {
           ring = decoration(new Mesh(ringGeometry(), ringMaterial(step)));
-          ring.position.y = RING_LIFT;
+          ring.position.y = RING_LIFT / root.getWorldScale(worldScale).y;
           ring.renderOrder = 5;
           root.add(ring);
         }

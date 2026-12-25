@@ -204,6 +204,8 @@ export function createRobot(kind: RobotKind): Robot {
       lifts: 0,
       // Whether it has settled already, while the other one still does.
       down: false,
+      // Whether it was in the air on the last frame of the walk.
+      flying: false,
     };
     turn.add(parts.thigh, parts.shin, parts.foot);
     return parts;
@@ -361,14 +363,14 @@ export function createRobot(kind: RobotKind): Robot {
         }
       }
       for (const l of legs) if (phaseOf(l) <= 0.5) l.fromX -= aside;
-      const flying = legs.map((l) => phaseOf(l) > 0.5);
+      for (const l of legs) l.flying = phaseOf(l) > 0.5;
       cycle = (cycle + ahead / worldStride) % 1;
-      legs.forEach((l, n) => {
+      for (const l of legs) {
         l.begun += Math.abs(ahead) / worldStride;
         // One that lands before it has made up for everything is set down where it is.
         const beside = l.begun > l.lifts && l.begun < l.lifts + STEP_OFF;
-        if (flying[n] && beside && phaseOf(l) <= 0.5) keep(l);
-      });
+        if (l.flying && beside && phaseOf(l) <= 0.5) keep(l);
+      }
     } else {
       // Hips that turn slowly leave the boots behind until those need a step.
       const twisted = settled >= 1 && legs.some((l) => Math.abs(l.yaw - l.s * TOES_OUT) > PIVOT);
