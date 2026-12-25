@@ -158,7 +158,8 @@ export function onTopOfScene(this: Sprite, raycaster: Raycaster, hits: Intersect
   const hit = hits[others];
   if (hit === undefined) return;
   // Before everything else, and two pills still in the order they are drawn in.
-  hit.distance *= 1e-6;
+  // three.js draws the nearer one last, and of two at the same depth the one with the higher id.
+  hit.distance = hit.distance * 1e-6 - this.id * 1e-15;
   // The picture is clear outside the pill, in the pixels `pillMaterial` draws.
   const x = Math.abs((hit.uv?.x ?? 0.5) - 0.5) * W - (W - H) / 2;
   const y = ((hit.uv?.y ?? 0.5) - 0.5) * H;

@@ -32,17 +32,20 @@ describe("picking the +N crew pill", () => {
 
   it("finds the pill drawn on top where two overlap, in any order", () => {
     const { camera, building, pill } = scene();
-    const nearer = pill.clone();
-    nearer.raycast = onTopOfScene;
-    nearer.position.z = -5;
-    nearer.updateMatrixWorld(true);
+    const top = pill.clone();
+    top.raycast = onTopOfScene;
     const picker = createPicker();
-    for (const order of [
-      [building, pill, nearer],
-      [nearer, pill, building],
-    ]) {
-      picker.pick(0, 0, camera, order);
-      expect(picker.control).toBe(nearer);
+    // Nearer, or as near and added later: three.js draws that one last.
+    for (const z of [-5, -6]) {
+      top.position.z = z;
+      top.updateMatrixWorld(true);
+      for (const order of [
+        [building, pill, top],
+        [building, top, pill],
+      ]) {
+        picker.pick(0, 0, camera, order);
+        expect(picker.control, `z ${z}`).toBe(top);
+      }
     }
   });
 
