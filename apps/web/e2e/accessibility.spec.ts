@@ -92,7 +92,8 @@ test("the agent list mirrors the scene, works by keyboard, and has no serious ax
   const labels = await page.getByTestId("agent-label").evaluateAll((els) =>
     els.map((el) => ({
       id: (el as HTMLElement).dataset.agentId ?? "",
-      name: el.querySelector("span")?.textContent ?? "",
+      // The small tags lead with a span, the desktop cards (M11.18) set the name off in a bdi.
+      name: (el.querySelector("bdi") ?? el.querySelector("span"))?.textContent ?? "",
     })),
   );
   expect(labels.length).toBeGreaterThanOrEqual(CORE.length);
