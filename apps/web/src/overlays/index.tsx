@@ -219,7 +219,14 @@ export function OverlayRoot({
   );
   // The cards read the drawn store beside the label rows, and in the city every project's words.
   const cards = (props: OverlayProps) => (
-    <AgentLabels {...props} store={store} projects={live ? preview?.projects : undefined} />
+    <AgentLabels
+      {...props}
+      store={store}
+      projects={live ? preview?.projects : undefined}
+      connectionOf={
+        live && preview !== null ? (id) => preview.project(id).getState().connection : undefined
+      }
+    />
   );
   let render: RenderOverlay = (id, Overlay, props) =>
     id === agentLabelsOverlay.id ? cards(props) : <Overlay {...props} />;

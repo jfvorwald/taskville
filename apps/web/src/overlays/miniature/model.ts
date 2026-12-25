@@ -1,10 +1,12 @@
 import type { MovementLabel } from "../../city/movement/labels.ts";
+import { type ViewerContext, viewerCapabilities } from "../../data/capabilities.ts";
 import { createCityStore, selectScopedAgents } from "../../data/city.ts";
 import type { ScopedAgent } from "../../data/cityTypes.ts";
 import { type Description, type DescriptionState, describeAgent } from "../../data/describe.ts";
 import { compareTimestamps, type PendingRequest, type ProjectState } from "../../data/domain.ts";
 import { type Identities, identify } from "../../data/identity.ts";
 import type { DescribedProject } from "../../wiring/agentWords.ts";
+import { isSessionOnlyTool } from "../action-card/sessionPreview.ts";
 
 // M11.18: what each card says. The name, the sentence, the walk and the parent are the label
 // rows' own words; the rest comes from the same presenter (`describeAgent`). No words are made
@@ -47,6 +49,9 @@ export interface ModelInput {
   readonly strict: boolean;
   /** A recording invites nothing. */
   readonly history: boolean;
+  /** What the review card asks before it offers anything. */
+  readonly paired: boolean;
+  readonly connectionOf: (projectId: string) => ViewerContext["connection"];
   readonly now: number;
   readonly timeZone: string;
 }
@@ -80,16 +85,31 @@ function scoped(state: ProjectState): readonly ScopedAgent[] {
 
 const TIME = /^(.+?) (\d{2}:\d{2}(?::\d{2})?)$/u;
 
+/** The review card's own rules: an offer is made only for what it would let the viewer do. */
 function offerFor(
   request: PendingRequest,
-  agent: ScopedAgent,
-  { privacy, history }: ModelInput,
+  { agent, project }: Pick<Person, "agent" | "project">,
+  { privacy, history, paired, connectionOf }: ModelInput,
 ): string | undefined {
-  if (privacy || history) return undefined;
-  if (request.kind === "permission" && request.answerable === true) {
-    return "Review here · Open session";
-  }
-  return agent.agent.sourceId === "codex" ? "Answer in terminal" : "Open session only";
+  const caps = viewerCapabilities({
+    surface: "browser",
+    mode: history ? "history" : "live",
+    paired,
+    connection: connectionOf(project.projectId),
+    privacy,
+  });
+  if (!caps.openSessions) return undefined;
+  const { kind, answerable, toolName, sessionId } = request;
+  const review =
+    caps.answerRequests &&
+    kind === "permission" &&
+    answerable === true &&
+    toolName !== undefined &&
+    sessionId !== undefined &&
+    !isSessionOnlyTool(toolName);
+  if (review) return "Review here · Open session";
+  if (agent.agent.sourceId === "codex") return "Answer in terminal";
+  return sessionId === undefined ? undefined : "Open session only";
 }
 
 interface Person {
@@ -223,7 +243,7 @@ export function createCardModel() {
         continue;
       }
       for (const request of asking) {
-        const offer = offerFor(request, person.agent, input);
+        const offer = offerFor(request, person, input);
         requests.push({
           card: {
             ...card,
@@ -273,8 +293,10 @@ export function createCardModel() {
       input.strict,
       input.history,
       input.timeZone,
+      input.paired,
       Math.floor(input.now / 1000),
       ...input.projects,
+      ...input.projects.map((project) => input.connectionOf(project.projectId)),
     ];
     if (!same(from, builtFrom)) {
       builtFrom = from;

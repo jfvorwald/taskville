@@ -378,7 +378,9 @@ function askers(count: number) {
 
 const cardText = () => document.querySelector('[data-testid="action-card"]')?.textContent ?? "";
 const requestCard = (request: string) =>
-  document.querySelector<HTMLButtonElement>(`[data-testid="agent-label"][data-request="${request}"]`);
+  document.querySelector<HTMLButtonElement>(
+    `[data-testid="agent-label"][data-request="${request}"]`,
+  );
 
 it("opens the very request whose card was clicked", async () => {
   const { engine, last } = askers(1);
@@ -398,8 +400,7 @@ it("opens the very request whose card was clicked", async () => {
 it("opens the very request picked from the overflow list", async () => {
   const { engine, last } = askers(14);
   await appOn(engine, "p", 1190, 705);
-  const row = () =>
-    document.querySelector<HTMLButtonElement>('[data-testid="miniature-overflow"]');
+  const row = () => document.querySelector<HTMLButtonElement>('[data-testid="miniature-overflow"]');
   await vi.waitFor(() => expect(row()).not.toBeNull(), WAIT);
   await vi.waitFor(() => {
     if (row()?.getAttribute("aria-expanded") !== "true") row()?.click();

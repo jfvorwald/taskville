@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import type { ViewerContext } from "../../data/capabilities.ts";
 import type { DataStore } from "../../data/store.ts";
 import { Anchored, AnchorLayer } from "../../overlays/host/index.ts";
 import type { OverlayDefinition, OverlayProps } from "../../overlays/host/types.ts";
@@ -18,6 +19,7 @@ export interface AgentLabelsProps extends OverlayProps {
   /** The store the city draws, and the projects its words are read from. For the desktop cards. */
   store?: DataStore | undefined;
   projects?: ProjectsSource | undefined;
+  connectionOf?: ((projectId: string) => ViewerContext["connection"]) | undefined;
 }
 
 /**

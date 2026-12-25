@@ -12,7 +12,9 @@ import { projectColor } from "../../city/agents/identity.ts";
 import { breakNote } from "../../city/agents/label.ts";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import { movementLabels } from "../../city/movement/labels.ts";
+import type { ViewerContext } from "../../data/capabilities.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
+import { useOptionalSession } from "../../pairing/session.tsx";
 import { type ProjectsSource, storeProjects } from "../../wiring/agentWords.ts";
 import { formatWaiting } from "../action-card/format.ts";
 import { isPointSource } from "../host/anchors.ts";
@@ -41,6 +43,8 @@ export interface MiniatureProps extends OverlayProps {
   store?: DataStore | undefined;
   /** The projects the words are read from, where `store` does not hold them as they are. */
   projects?: ProjectsSource | undefined;
+  /** How each project is connected, where `store` does not say. */
+  connectionOf?: ((projectId: string) => ViewerContext["connection"]) | undefined;
 }
 
 /** Tells when a card's size changes on its own, as when a font arrives. */
@@ -75,7 +79,9 @@ export function Miniature({
   mode,
   store = dataStore,
   projects,
+  connectionOf,
 }: MiniatureProps) {
+  const paired = (useOptionalSession() ?? "") !== "";
   const rows = useSyncExternalStore(
     movementLabels.subscribe,
     movementLabels.getSnapshot,
@@ -118,6 +124,8 @@ export function Miniature({
     privacy: privacyMode,
     strict: strictAttribution,
     history: mode === "history",
+    paired,
+    connectionOf: connectionOf ?? (() => store.getState().connection),
     now,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   });

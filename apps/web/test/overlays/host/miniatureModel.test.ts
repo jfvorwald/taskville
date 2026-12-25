@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { BRIDGE_SOURCE_ID } from "../../../../../packages/domain/src/reducer/attention/index.ts";
 import type { MovementLabel } from "../../../src/city/movement/labels.ts";
 import { initialState, reduce } from "../../../src/data/domain.ts";
 import { identify } from "../../../src/data/identity.ts";
@@ -31,6 +32,8 @@ const input = (over: Partial<ModelInput> = {}): ModelInput => ({
   privacy: false,
   strict: false,
   history: false,
+  paired: true,
+  connectionOf: () => "live",
   now: Date.parse(at(30)),
   timeZone: "UTC",
   ...over,
@@ -61,5 +64,64 @@ describe("createCardModel", () => {
 
     cards(input({ projects: [project("a", "b")] }));
     expect(vi.mocked(identify)).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("what a request card offers (the review card's own rules)", () => {
+  /** One agent with one open request, as a source told it. */
+  const asking = (request: Record<string, unknown>, sourceId = "claude-code"): DescribedProject => {
+    const emit = eventLog("p");
+    const state = [
+      register(emit, "a"),
+      emit("session.started", {}, { agentId: "a", sessionId: "s1" }),
+      emit(
+        "request.opened",
+        { requestId: "r1", kind: "permission", toolName: "Bash", ...request },
+        { agentId: "a", sessionId: "s1", sourceId: BRIDGE_SOURCE_ID },
+      ),
+    ].reduce(reduce, initialState("p"));
+    const agents = { ...state.agents };
+    const held = agents.a;
+    if (held !== undefined) agents.a = { ...held, sourceId };
+    return { projectId: "p", name: "Kite Fen", state: { ...state, agents }, attention: [] };
+  };
+  const offer = (project: DescribedProject, over: Partial<ModelInput> = {}) =>
+    createCardModel()(input({ projects: [project], ...over }))[0]?.request?.offer;
+
+  it("invites a review only where the viewer could answer", () => {
+    const project = asking({});
+    expect(offer(project)).toBe("Review here · Open session");
+    expect(offer(project, { paired: false })).toBeUndefined();
+    for (const connection of ["connecting", "stale", "failed"] as const) {
+      expect(offer(project, { connectionOf: () => connection })).toBeUndefined();
+    }
+    expect(offer(project, { privacy: true })).toBeUndefined();
+    expect(offer(project, { history: true })).toBeUndefined();
+  });
+
+  it("asks each project's own connection", () => {
+    const seen: string[] = [];
+    offer(asking({}), {
+      connectionOf: (projectId) => {
+        seen.push(projectId);
+        return "live";
+      },
+    });
+    expect(seen).toContain("p");
+  });
+
+  it("follows a connection that drops while nothing else changes", () => {
+    const cards = createCardModel();
+    const projects = [asking({})];
+    const made = cards(input({ projects }));
+    const offline = cards(input({ projects, connectionOf: () => "stale" }));
+    expect(made[0]?.request?.offer).toBeDefined();
+    expect(offline[0]?.request?.offer).toBeUndefined();
+  });
+
+  it("sends the viewer to the session where this page cannot answer", () => {
+    expect(offer(asking({ toolName: "ExitPlanMode" }))).toBe("Open session only");
+    expect(offer(asking({ kind: "input" }))).toBe("Open session only");
+    expect(offer(asking({ kind: "input" }, "codex"))).toBe("Answer in terminal");
   });
 });
