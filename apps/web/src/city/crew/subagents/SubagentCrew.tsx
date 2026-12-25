@@ -287,7 +287,7 @@ function CrewFamilyView({
     if (representative?.parent === null) representative = null;
     // The tracker retains finished bots through return/fade, including their marker fallback.
     object.userData.crewRepresentative = representative;
-    drawnHelpers(anchors).delete(id);
+    drawnHelpers(anchors).set(id, null);
     if (representative === null) anchors.removeAnchor(agentAnchorId(id));
     else {
       representative.getWorldPosition(markerPosition);
@@ -588,7 +588,7 @@ function CrewFamilyView({
         drawnHelpers(anchors).set(id, { x: at.x, z: at.z });
       } else {
         anchors.removeAnchor(agentAnchorId(id));
-        drawnHelpers(anchors).delete(id);
+        drawnHelpers(anchors).set(id, null);
       }
       const place = places.get(id);
       if (place === undefined) places.set(id, { x: at.x, z: at.z });

@@ -91,8 +91,8 @@ export interface NavigatorOptions {
   /** How long a new destination must last before the trip to it starts, ms. 0: at once. */
   confirmMs?: number;
   reducedMotion?: boolean;
-  /** Where a helper is really drawn: the crew layer draws it by its parent. */
-  drawnAt?: (id: string) => { readonly x: number; readonly z: number } | undefined;
+  /** Where the crew layer draws a helper. Null: its own, with no body drawn; undefined: not its. */
+  drawnAt?: (id: string) => { readonly x: number; readonly z: number } | null | undefined;
 }
 
 export interface SyncOptions {
@@ -645,7 +645,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
    */
   function standsAt(o: Walker): { readonly x: number; readonly z: number } | undefined {
     if (o.view.gone) return undefined;
-    if (byCrew(o)) return options.drawnAt?.(o.view.id);
+    if (byCrew(o)) return options.drawnAt?.(o.view.id) ?? undefined;
     return o.path.length === 0 ? o.view : undefined;
   }
 
@@ -879,7 +879,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
 
   /** Whether a helper has come to rest since the last look: the crew layer walks it, not `step`. */
   function helperArrived(w: Walker): boolean {
-    const at = byCrew(w) ? options.drawnAt?.(w.view.id) : undefined;
+    const at = byCrew(w) ? (options.drawnAt?.(w.view.id) ?? undefined) : undefined;
     const was = w.drawn;
     const moving = at !== undefined && (was === null || dist(was, at) > 1e-3);
     w.drawn = at === undefined ? null : { x: at.x, z: at.z, moving };

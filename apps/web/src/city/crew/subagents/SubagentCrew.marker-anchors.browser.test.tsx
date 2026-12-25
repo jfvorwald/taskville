@@ -92,16 +92,20 @@ describe("M5.18 visible crew marker ownership", () => {
         expect(drawn(id)?.z).toBeCloseTo(z, 5);
       };
       standsAt("s1");
-      // It can still be selected at the marker; no body stands there.
+      // It can still be selected at the marker; no body stands there, and it is still the crew's.
       expect(scene.anchors.getAnchor(agentAnchorId("s4"))).toBeDefined();
-      expect(drawn("s4")).toBeUndefined();
+      expect(drawn("s4")).toBeNull();
       await fanOut(scene, marker);
       standsAt("s4");
       await collapse(scene);
-      expect(drawn("s4")).toBeUndefined();
+      expect(drawn("s4")).toBeNull();
+      // Once they are gone, nobody's.
       scene.set([LEAD]);
       scene.clock.now += RETURN_MS + HAND_OVER_MS + FADE_MS + 1;
-      await vi.waitFor(() => expect(drawn("s1")).toBeUndefined(), FRAME_WAIT);
+      await vi.waitFor(() => {
+        expect(drawn("s1")).toBeUndefined();
+        expect(drawn("s4")).toBeUndefined();
+      }, FRAME_WAIT);
     } finally {
       await scene.unmount();
     }
