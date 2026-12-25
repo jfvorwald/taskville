@@ -60,6 +60,8 @@ export interface NewProjectInput {
 export interface CreateProjectOptions {
   now?: () => Date;
   newEventId?: () => string;
+  /** Called after the commit of a new project, so open streams learn of it. */
+  onCreated?: (projectId: string) => void;
 }
 
 /** Creates the project unless the ID exists. Returns whether it was created. */
@@ -73,7 +75,7 @@ export function createProject(
   const roots = [...project.roots];
   const problem = projectTextProblem(project);
   if (problem !== undefined) throw new ProjectInputError(problem);
-  return storage.transaction((tx) => {
+  const added = storage.transaction((tx) => {
     if (tx.project(project.id)) return false;
     tx.insertProject({ id: project.id, name: project.name, createdAt: now, roots, builtin: false });
     const created: StoredEnvelope = {
@@ -102,6 +104,8 @@ export function createProject(
     });
     return true;
   });
+  if (added) options.onCreated?.(project.id);
+  return added;
 }
 
 export interface ProjectRouteOptions extends CreateProjectOptions {

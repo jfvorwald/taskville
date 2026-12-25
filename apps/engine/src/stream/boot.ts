@@ -43,6 +43,8 @@ export interface Engine {
   pipeline: IngestPipeline;
   /** Broadcasts committed batches to project streams and the global attention feed. */
   onCommit(batch: CommittedBatch): void;
+  /** Tells the all-project streams that a project's creation has committed. */
+  announceProject(projectId: string): void;
   /** Projects whose projection was rebuilt at boot (missing or another reducer version). */
   rebuilt: string[];
   /** Requests that were still open and got `request.expired` at this boot. */
@@ -112,6 +114,8 @@ export function bootEngine(options: BootOptions): Engine {
     });
     registerAttentionRoute(options.app, {
       feed: attentionFeed,
+      storage,
+      now,
       hub,
       pairing: options.pairing,
       maxStreams,
@@ -129,6 +133,7 @@ export function bootEngine(options: BootOptions): Engine {
       hub,
       pipeline,
       onCommit,
+      announceProject: hub.announceProject,
       rebuilt,
       expired,
       queueLimit,

@@ -505,7 +505,8 @@ export function composeServe(
     engine = bootEngine({ app, dbPath: prepared.paths.db, logger, now, pairing });
     // Persisted pairings (#113 default): digests in the `pairings` table.
     records.attach(engine.storage.pairingRecords());
-    registerProjectRoutes(app, { storage: engine.storage, now });
+    const onCreated = engine.announceProject;
+    registerProjectRoutes(app, { storage: engine.storage, now, onCreated });
     // Claude Code telemetry (M2.02, M2.03, M2.06): hooks from the shim, tool bodies to evidence.db.
     evidence = openEvidenceStore(prepared.paths.evidenceDb, { now, logger });
     const claudeCode = new ClaudeCodeSource({
@@ -554,7 +555,7 @@ export function composeServe(
     registerImportRoutes(app, imports);
     for (const project of config.projects) {
       try {
-        if (createProject(engine.storage, project, { now })) {
+        if (createProject(engine.storage, project, { now, onCreated })) {
           logger.info({ project: project.id }, "project registered from the config file");
         }
       } catch (error) {
