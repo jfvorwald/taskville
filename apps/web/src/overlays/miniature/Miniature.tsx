@@ -1,5 +1,4 @@
 import {
-  type CSSProperties,
   useCallback,
   useEffect,
   useId,
@@ -9,7 +8,6 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { breakNote } from "../../city/agents/label.ts";
 import { shouldClearOnEscape } from "../../city/interaction/escape.ts";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import { movementLabels } from "../../city/movement/labels.ts";
@@ -20,8 +18,9 @@ import { type ProjectsSource, storeProjects } from "../../wiring/agentWords.ts";
 import { formatWaiting } from "../action-card/format.ts";
 import { isPointSource } from "../host/anchors.ts";
 import type { OverlayProps } from "../host/types.ts";
-import { named, projectTint } from "../project-picker/registry.ts";
+import { named } from "../project-picker/registry.ts";
 import { getSettingsStore } from "../settings/store.ts";
+import { CardFace, CardLine, Cuts, Sentence, tinted } from "./faces.tsx";
 import { type LayoutResult, layoutCards, type Rect } from "./layout.ts";
 import styles from "./miniature.module.css";
 import { type Card, createCardModel } from "./model.ts";
@@ -97,20 +96,6 @@ function useResized(changed: () => void) {
   useEffect(() => () => observer.current?.disconnect(), []);
   return watch;
 }
-
-/** What the card says is happening, or is asked. */
-function Sentence({ card }: { card: Card }) {
-  return (
-    <span className={styles.action}>
-      {card.need !== undefined && <span className={styles.unseen}>{card.need} · </span>}
-      {card.action}
-    </span>
-  );
-}
-
-/** The card's project colour, for its time, its mark and its line. */
-const tinted = ({ projectId }: Card): CSSProperties =>
-  projectId === undefined ? {} : ({ "--tv-project": projectTint(projectId) } as CSSProperties);
 
 /** The size of every card drawn, by key. Read after the commit, so it is never a frame old. */
 function sizesIn(layer: HTMLElement): Map<string, Size> {
@@ -288,119 +273,48 @@ export function Miniature({
     return () => window.removeEventListener("keydown", close, true);
   }, [open]);
   const lit = (card: Card) => card.key === pointed || card.agentId === selection.selectedId;
-  const pick = (card: Card) => {
+  // The same function all along, so that a card is not built again for it.
+  const select = useRef(selection.select);
+  select.current = selection.select;
+  const pick = useCallback((card: Card) => {
     setListOpen(false);
     // The host's selection names a person only; a request goes to the store beside it.
-    if (card.request === undefined) selection.select(card.agentId);
+    if (card.request === undefined) select.current(card.agentId);
     else selectionStore.select(card.agentId, card.request.id);
-  };
+  }, []);
 
   return (
     <div ref={layer} className={styles.layer}>
       <svg className={styles.lines} aria-hidden="true">
-        <mask id={cut} maskUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%">
-          <rect width="100%" height="100%" fill="white" />
-          {under.map((r) => (
-            <rect
-              key={`${r.left} ${r.top} ${r.right}`}
-              data-testid="miniature-cut"
-              x={r.left}
-              y={r.top}
-              width={r.right - r.left}
-              height={r.bottom - r.top}
-              fill="black"
-            />
-          ))}
-        </mask>
+        <Cuts id={cut} under={under} />
         <g mask={`url(#${cut})`}>
           {cards.map((card) => {
             const line = placed.get(card.key)?.line;
-            if (line === undefined) return null;
-            const to = { x1: line.x1, y1: line.y1, x2: line.x2, y2: line.y2 };
-            return (
-              <g
-                key={card.key}
-                className={card.request === undefined ? styles.line : styles.needLine}
-                style={tinted(card)}
-                data-lit={lit(card) ? "true" : undefined}
-                data-testid="miniature-line"
-                data-for={card.agentId}
-                data-x={line.x1}
-                data-y={line.y1}
-              >
-                <line className={styles.casing} {...to} />
-                <line className={styles.stroke} {...to} />
-                <circle cx={line.x1} cy={line.y1} r="2.5" />
-              </g>
+            return line === undefined ? null : (
+              <CardLine key={card.key} card={card} lit={lit(card)} {...line} />
             );
           })}
         </g>
       </svg>
       {cards.map((card) => {
-        // One with no place stays drawn and hidden, so that it can still be measured.
         const at = unplaced.has(card.key) ? undefined : placed.get(card.key);
-        const { request } = card;
-        const note = breakTime ? breakNote(card.action, card.onBreak) : null;
         return (
-          <button
-            type="button"
+          <CardFace
             key={card.key}
-            ref={watch}
-            className={request === undefined ? styles.card : `${styles.card} ${styles.need}`}
-            style={{
-              ...tinted(card),
-              transform: at === undefined ? undefined : `translate(${at.left}px, ${at.top}px)`,
-              visibility: at === undefined ? "hidden" : "visible",
-            }}
-            data-card={card.key}
-            data-testid="agent-label"
-            data-agent-id={card.agentId}
-            data-state={card.state}
-            data-urgent={card.urgent ? "true" : undefined}
-            data-request={request?.id}
-            data-lit={lit(card) ? "true" : undefined}
-            onClick={() => pick(card)}
-            onPointerEnter={() => setPointed(card.key)}
-            onPointerLeave={() => setPointed(null)}
-            onFocus={() => setPointed(card.key)}
-            onBlur={() => setPointed(null)}
-          >
-            <span className={styles.who}>
-              {request === undefined ? (
-                <span className={styles.mark} aria-hidden="true" />
-              ) : (
-                <span className={styles.number}>{request.number}</span>
-              )}
-              <bdi className={styles.name}>{card.name}</bdi>
-              {card.time !== undefined && <span className={styles.time}>{card.time}</span>}
-              <span className={styles.where}>
-                {card.project !== undefined && <bdi className={styles.project}>{card.project}</bdi>}
-                {request !== undefined && (
-                  <span className={styles.age}>
-                    {formatWaiting(now - Date.parse(request.openedAt))}
-                  </span>
-                )}
-              </span>
-            </span>
-            <Sentence card={card} />
-            {request?.offer !== undefined && <span className={styles.offer}>{request.offer}</span>}
-            {card.second.map((text) => (
-              <span key={text} className={styles.detail}>
-                {text}
-              </span>
-            ))}
-            {card.stopped !== undefined && (
-              <span className={styles.detail} data-testid="agent-label-stopped">
-                {card.stopped}
-              </span>
-            )}
-            {note !== null && (
-              <span className={styles.detail} data-testid="agent-label-on-break">
-                {note}
-              </span>
-            )}
-            {card.onTheWay && <span className={styles.detail}>on the way</span>}
-          </button>
+            card={card}
+            left={at?.left}
+            top={at?.top}
+            lit={lit(card)}
+            breakTime={breakTime}
+            age={
+              card.request === undefined
+                ? undefined
+                : formatWaiting(now - Date.parse(card.request.openedAt))
+            }
+            watch={watch}
+            onPick={pick}
+            onPoint={setPointed}
+          />
         );
       })}
       {layout.row !== undefined && rest.length > 0 && (
