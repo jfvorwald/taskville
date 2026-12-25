@@ -31,11 +31,16 @@ function isHidden(char: string): boolean {
 
 /**
  * Shows the characters that hide or reorder text as a visible `<U+XXXX>` marker. Applied to every
- * string an agent supplies before the card shows it. Newline and tab stay as they are.
+ * string an agent supplies before the card shows it. Newline and tab stay as they are. Text that
+ * is itself written like a marker has its `<` marked, so the two never look the same; `after` is
+ * what follows when `text` is a part of something longer.
  */
-export function visibleControls(text: string): string {
+export function visibleControls(text: string, after = ""): string {
+  const whole = text + after;
+  let next = 0;
   return Array.from(text, (char) => {
-    if (!isHidden(char)) return char;
+    next += char.length;
+    if (!isHidden(char) && !(char === "<" && whole.startsWith("U+", next))) return char;
     const code = char.codePointAt(0) as number;
     return `<U+${code.toString(16).toUpperCase().padStart(4, "0")}>`;
   }).join("");

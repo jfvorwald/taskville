@@ -99,6 +99,13 @@ describe("visibleControls", () => {
     expect(visibleControls("\u202eabc\u202e\u200bdef")).toBe("<U+202E>abc<U+202E><U+200B>def");
   });
 
+  it("tells typed marker text from the character it stands for", () => {
+    expect(visibleControls("/p/<U+200B>app")).toBe("/p/<U+003C>U+200B>app");
+    expect(visibleControls("/p/\u200bapp")).toBe("/p/<U+200B>app");
+    expect(visibleControls("<U+003C>U+200B>")).toBe("<U+003C>U+003C>U+200B>");
+    expect(visibleControls("a <Up> <b> < U+1")).toBe("a <Up> <b> < U+1");
+  });
+
   it("marks astral tags as one code point between ordinary astral text and layout", () => {
     expect(visibleControls("😀\u{e0061}\tco\u00adpy\n🚀")).toBe("😀<U+E0061>\tco<U+00AD>py\n🚀");
   });

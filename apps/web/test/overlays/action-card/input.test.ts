@@ -144,6 +144,7 @@ describe("recordedOperation (M11.17)", () => {
     ["a recorded command", bridge, "Bash", '{"command":"ls","description":"List"}'],
     ["a recorded patch", bridge, "apply_patch", '{"command":"*** Begin Patch"}'],
     ["a recorded file", bridge, "Edit", '{"file_path":"a.txt"}'],
+    ["a file to read", bridge, "Read", '{"file_path":"notes.txt"}'],
     ["a recorded notebook", bridge, "NotebookEdit", '{"notebook_path":"a.ipynb"}'],
     ["a Codex command", "codex:request:1", "Bash", "ls -la"],
     ["a demo command", "d7-rmk3x-req12", "Bash", "pnpm lint"],

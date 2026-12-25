@@ -871,6 +871,7 @@ function CardBody({
         !sessionOnly &&
         (fullSurface ? (
           <>
+            {!asksPermission && state === "open" && <p className={styles.reason}>Answer needed</p>}
             <p className={styles.hint}>Recorded preview</p>
             <InputBox boxRef={boxRef}>
               {visibleControls(target.inputPreview ?? "No input recorded.")}

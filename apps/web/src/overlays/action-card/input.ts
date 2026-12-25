@@ -20,6 +20,7 @@ export function inputText(toolInput: unknown): string {
 const OPERATION_FIELD = new Map([
   ["Bash", "command"],
   ["apply_patch", "command"],
+  ["Read", "file_path"],
   ["Edit", "file_path"],
   ["MultiEdit", "file_path"],
   ["Write", "file_path"],

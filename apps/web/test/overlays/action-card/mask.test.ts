@@ -377,6 +377,12 @@ describe("inputMaskSpans: every secret redactJson finds in a multi-line string i
 });
 
 describe("markControls: M4.15 code-point markers preserve mask offsets", () => {
+  it("tells typed marker text from a marker when a masked value starts inside it", () => {
+    const shown = markControls("A=<U+200B>", [{ kind: "sensitive-value", start: 3, end: 10 }]);
+    expect(shown.text).toBe("A=<U+003C>U+200B>");
+    expect(shown.text.slice(shown.spans[0]?.start, shown.spans[0]?.end)).toBe("U+200B>");
+  });
+
   it("keeps UTF-16 spans around secrets after and containing expanded invisibles", () => {
     const raw = "😀\u{e0061}\tA=one\u00adtwo\nB=three\u{e007f}four!";
     const first = raw.indexOf("one");

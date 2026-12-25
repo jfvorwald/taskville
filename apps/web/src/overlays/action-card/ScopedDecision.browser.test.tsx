@@ -1635,6 +1635,17 @@ describe("a notice that is not held", () => {
     },
   );
 
+  it("names an open answer request as one in history, and not once it was answered", async () => {
+    const store = makeStore({ answerable: false, kind: "elicitation", toolName: undefined });
+    await mount({ store, mode: "history" });
+    await waitFor(() => expect(text()).toContain("Answer needed"));
+    store.setState({
+      state: worldOf({ kind: "elicitation", toolName: undefined, state: "answered_elsewhere" }),
+    });
+    await waitFor(() => expect(text()).toContain("Answered in the terminal"));
+    expect(text()).not.toContain("Answer needed");
+  });
+
   it("does not say so when a command was recorded", async () => {
     await mount({ store: makeStore({ answerable: false, inputPreview: '{"command":"ls"}' }) });
     await waitFor(() => expect(text()).toMatch(/answer it in the terminal/i));
