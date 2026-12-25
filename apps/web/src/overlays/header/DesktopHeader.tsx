@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { getSoundscape } from "../../audio/index.ts";
 import { getSoundSettingsStore } from "../../audio/settings.ts";
 import { movementLabels } from "../../city/movement/labels.ts";
@@ -9,6 +9,7 @@ import { AGENTS_BUTTON, drawer } from "../agent-list/drawer.ts";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import type { AgentCounts } from "../host/types.ts";
 import { ProjectPicker } from "../project-picker/ProjectPicker.tsx";
+import { soundChanged, useSoundEnabled } from "../settings/soundState.ts";
 import type { OtherProjectNeedsYou } from "./attention.ts";
 import { describeCounts, formatCounts } from "./counts.ts";
 import styles from "./header.module.css";
@@ -42,8 +43,7 @@ function SoundButton() {
     settings.getSnapshot,
     settings.getSnapshot,
   );
-  const [enabled, setEnabled] = useState(soundscape.enabled);
-  const on = enabled && !muted;
+  const on = useSoundEnabled(soundscape) && !muted;
   const press = async () => {
     if (soundscape.enabled) {
       settings.set("muted", !settings.getSnapshot().muted);
@@ -55,7 +55,7 @@ function SoundButton() {
       return;
     }
     settings.set("muted", false);
-    setEnabled(soundscape.enabled);
+    soundChanged();
   };
   return (
     <InteractiveRegion className={styles.sound}>

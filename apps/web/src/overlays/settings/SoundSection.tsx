@@ -15,6 +15,7 @@ import {
   type Soundscape,
 } from "../../audio/index.ts";
 import styles from "./settings.module.css";
+import { soundChanged, useSoundEnabled } from "./soundState.ts";
 
 export interface SoundSectionProps {
   /** Default to the app-wide ones; tests pass their own. */
@@ -31,13 +32,14 @@ export function SoundSection({
   store = getSoundSettingsStore(),
 }: SoundSectionProps) {
   const values = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-  const [on, setOn] = useState(soundscape.enabled);
+  // On means heard: started and not muted, as the header's button shows it.
+  const on = useSoundEnabled(soundscape) && !values.muted;
   const [failed, setFailed] = useState(false);
 
   const toggle = async () => {
     if (on) {
       soundscape.disable();
-      setOn(false);
+      soundChanged();
       return;
     }
     // Called straight from the click, so the browser lets the audio context start.
@@ -46,11 +48,11 @@ export function SoundSection({
     } catch {
       // The browser refused to start audio: stay on "Enable sound" so the viewer can try again.
       setFailed(true);
-      setOn(false);
       return;
     }
     setFailed(false);
-    setOn(soundscape.enabled);
+    store.set("muted", false);
+    soundChanged();
   };
 
   return (
