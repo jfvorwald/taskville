@@ -277,8 +277,11 @@ function ProjectAgents({
       for (const id of counted) ids.add(id);
       standing.push(...here.filter((w) => !counted.includes(w.id)));
       if (counted.length === 0) continue;
-      // Always at the same spot, however short the line is, and clear of the names at the desks.
-      counts.push({ key: area, count: counted.length, ...lineEnd(CITY_LAYOUT, area) });
+      // One is marked where it stands. A crowd is marked where the drawn places end, however far
+      // the line has filled: nearer the desks the pill lies under their names.
+      const alone = counted.length === 1 ? here.find((w) => w.id === counted[0]) : undefined;
+      const { x, z } = alone ?? lineEnd(CITY_LAYOUT, area);
+      counts.push({ key: area, count: counted.length, x, z });
     }
     const key = JSON.stringify([[...ids], counts]);
     if (key === countedKey.current) return;
