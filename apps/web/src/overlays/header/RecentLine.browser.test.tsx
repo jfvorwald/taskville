@@ -1,3 +1,4 @@
+import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -7,6 +8,7 @@ import { createDataStore } from "../../data/store.ts";
 import { SessionProvider } from "../../pairing/session.tsx";
 import type { DescribedProject } from "../../wiring/agentWords.ts";
 import { getSettingsStore } from "../settings/store.ts";
+import { HOLD_MS } from "./pace.ts";
 import { RecentLine } from "./RecentLine.tsx";
 
 // M11.18: the sentence at the foot (design "Recent activity"). An ordinary page reads the latest of
@@ -79,6 +81,45 @@ describe("RecentLine", () => {
     await new Promise((done) => setTimeout(done, 100));
     expect(asked).not.toHaveBeenCalled();
     expect(line()).toBeNull();
+  });
+
+  it("changes when the held sentence is due, not at the tick after", async () => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
+    });
+    try {
+      let shown: readonly (typeof events)[number][] = [];
+      let tell = () => {};
+      const projects = Object.assign(
+        (): readonly DescribedProject[] => [
+          { projectId: "alpha", state, attention: [], events: shown },
+        ],
+        {
+          subscribe: (listener: () => void) => {
+            tell = listener;
+            return () => {};
+          },
+        },
+      );
+      await render(paired(<RecentLine store={createDataStore()} projects={projects} />));
+      const after = async (ms: number, next?: typeof shown) => {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+          if (next !== undefined) {
+            shown = next;
+            tell();
+          }
+        });
+      };
+      // Painted off the beat of the tick, so that its due time falls between two.
+      await after(100, events);
+      await after(100, [...events, emit("session.turn_ended", {}, ids)]);
+      expect(line()).toContain("Session started");
+      await after(HOLD_MS - 100 + 1);
+      expect(line()).toContain("Turn ended");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("names the project whose record is missing beside another's change", async () => {

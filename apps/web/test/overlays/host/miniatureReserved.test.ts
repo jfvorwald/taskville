@@ -26,8 +26,15 @@ describe("person", () => {
     expect(found?.palm?.top).toBeLessThan(VIEW.height);
   });
 
+  it("keeps what shows of anyone clear, and marks one who does not ask as out of view", () => {
+    const found = person(standing(20), "a", false);
+    expect(found?.body.top).toBeLessThan(VIEW.height);
+    expect(found?.out).toBe(true);
+    expect(person(standing(20), "a", true)?.out).toBeUndefined();
+  });
+
   it("has nothing of someone who is wholly out of view", () => {
     expect(person(standing(400), "a", true)).toBeUndefined();
-    expect(person(standing(20), "a", false)).toBeUndefined();
+    expect(person(standing(400), "a", false)).toBeUndefined();
   });
 });

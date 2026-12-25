@@ -123,12 +123,20 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
     // changes, which no camera move tells.
     const line = places.find(({ area }) => area.id === "security")?.area.queue ?? [];
     let stood = JSON.stringify(standingIn(line));
-    const look = () => {
+    // Everyone who moved in one frame has moved by the time the queued look runs.
+    let asked = false;
+    const compare = () => {
+      asked = false;
       const now = JSON.stringify(standingIn(line));
       if (now === stood) return;
       stood = now;
       previous.current.width = 0;
       invalidate();
+    };
+    const look = () => {
+      if (asked) return;
+      asked = true;
+      queueMicrotask(compare);
     };
     const offAnchors = worldAnchors.subscribe(look);
     const offRows = movementLabels.subscribe(look);

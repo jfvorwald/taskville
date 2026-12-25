@@ -22,6 +22,8 @@ export interface Person {
   readonly body: Rect;
   /** The raised hand of someone who asks. */
   readonly palm?: Rect;
+  /** Their feet are out of view and nothing is asked: named in the row, though kept clear of. */
+  readonly out?: true;
 }
 
 const around = (box: Rect, x: number, y: number, scale: number): Rect => ({
@@ -38,8 +40,8 @@ function shows(box: Rect, view: { width: number; height: number } | null): boole
 }
 
 /**
- * Where the person of that ID stands on screen; nothing for one who is not on it. One who asks
- * still has a card when their feet are out of view, so what shows of them is still theirs.
+ * Where the person of that ID stands on screen; nothing for one of whom nothing shows. A body or
+ * raised hand in view is kept clear of whether or not the feet are in it.
  */
 export function person(anchors: PointSource, id: string, asking: boolean): Person | undefined {
   const head = anchors.getAnchor(agentAnchorId(id));
@@ -47,11 +49,15 @@ export function person(anchors: PointSource, id: string, asking: boolean): Perso
   const [x, , z] = head;
   const feet = anchors.projectPoint([x, 0, z]);
   const meter = anchors.projectPoint([x, 1, z]);
-  if (feet === null || meter === null || (!asking && !feet.visible)) return undefined;
+  if (feet === null || meter === null) return undefined;
   const scale = (feet.y - meter.y) / DESKTOP_METER;
   const body = around(head[1] < HELPER_BELOW ? HELPER : SESSION, feet.x, feet.y, scale);
-  if (!feet.visible && !shows(body, anchors.getViewport())) return undefined;
-  return asking ? { body, palm: around(PALM, feet.x, feet.y, scale) } : { body };
+  const palm = asking ? around(PALM, feet.x, feet.y, scale) : undefined;
+  const view = anchors.getViewport();
+  const seen = shows(body, view) || (palm !== undefined && shows(palm, view));
+  if (!feet.visible && !seen) return undefined;
+  if (palm !== undefined) return { body, palm };
+  return feet.visible ? { body } : { body, out: true };
 }
 
 /** Each place's roof and what stands on it, which is how a building is told apart. */

@@ -144,6 +144,13 @@ function Line({ store, projects, replay = false }: RecentLineProps) {
   painted.current =
     latest === undefined ? undefined : paceChange(painted.current, latest, performance.now());
   const change = painted.current?.change;
+  // A held sentence gives way when it is due, not at the tick that follows.
+  const dueAt = painted.current?.dueAt;
+  useEffect(() => {
+    if (dueAt === undefined) return;
+    const timer = setTimeout(bump, dueAt - performance.now());
+    return () => clearTimeout(timer);
+  }, [dueAt]);
   const states = source.map((project) => project.state);
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   // Telling namesakes apart is slow and changes only with the sentence.

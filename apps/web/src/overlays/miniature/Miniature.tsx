@@ -207,8 +207,11 @@ export function Miniature({
       if (palm !== undefined) reserved.push(palm);
     }
     // Someone out of view has no card: they are named in the row. A request keeps its card.
-    const away = (card: Card) =>
-      card.request === undefined && !people.has(card.agentId) ? card.key : undefined;
+    const away = (card: Card) => {
+      const seen = people.get(card.agentId);
+      const gone = seen === undefined || seen.out === true;
+      return card.request === undefined && gone ? card.key : undefined;
+    };
     const elsewhere = cards.flatMap((card) => away(card) ?? []);
     const sizes = sizesIn(root);
     const arrived = settled(standing.current, people, performance.now());
