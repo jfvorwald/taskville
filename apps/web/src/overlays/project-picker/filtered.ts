@@ -2,6 +2,8 @@ import type { ProjectSummary } from "../../data/project.ts";
 
 /** How many projects get a filter of their own; the rest are in a list beside them. */
 const FILTERS = 4;
+/** Where the header is narrow. */
+export const FEW_FILTERS = 3;
 
 /** The built-in project holds nothing while the only event it has is its own creation. */
 const unused = (p: ProjectSummary) => p.builtin && p.head <= 1;
@@ -17,13 +19,14 @@ export function filtered(
   projects: readonly ProjectSummary[],
   current: string,
   needs: ReadonlyMap<string, number>,
+  room = FILTERS,
 ): ProjectSummary[] {
   const wanted = (p: ProjectSummary) => (p.id === current ? 2 : needs.has(p.id) ? 1 : 0);
   const chosen = new Set(
     projects
       .filter((p) => wanted(p) > 0 || !unused(p))
       .sort((a, b) => wanted(b) - wanted(a) || latest(b) - latest(a))
-      .slice(0, FILTERS),
+      .slice(0, room),
   );
   return projects.filter((p) => chosen.has(p));
 }

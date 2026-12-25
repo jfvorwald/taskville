@@ -292,6 +292,13 @@ function crew(name: string) {
   ];
 }
 
+/** Everything that can be pressed along the top of the page. */
+const controls = () =>
+  [...document.querySelectorAll<HTMLElement>("button, select")].filter((element) => {
+    const box = element.getBoundingClientRect();
+    return box.height > 0 && box.top < 70;
+  });
+
 const highlight = () =>
   (
     window as unknown as {
@@ -817,6 +824,54 @@ describe("the all-project city preview", () => {
     await expect.poll(() => card()?.getAttribute("data-readonly"), WAIT).not.toBe("true");
     expect(selectionStore.getSnapshot()).toBe(scoped);
     expect(selectionStore.getRequest()).toBe("r1");
+  });
+
+  it("fits five projects and a long name in the header at 1190 px (M11.18)", async () => {
+    await page.viewport(1190, 705);
+    const harness = appEngine();
+    const names = [
+      "Harbour Restoration and Lighthouse Maintenance Cooperative",
+      "Kite Fen",
+      "Orchard",
+      "Quartz Yard",
+      "Meadowlark",
+    ];
+    names.forEach((name, i) => {
+      const id = `p${i}`;
+      const emit = eventLog(id);
+      harness.engine.add(id, asks(emit, "lead", `r${i}`));
+      const held = harness.engine.projects.get(id);
+      if (held) held.name = name;
+    });
+    await mount(harness);
+    await expect.element(page.getByRole("button", { name: /^5 need you$/ }), WAIT).toBeVisible();
+    await expect.poll(() => controls().length, WAIT).toBeGreaterThan(6);
+    const shown = controls();
+    for (const name of document.querySelectorAll<HTMLElement>('[data-slot="header"] bdi')) {
+      // Only a long name may be shortened, and it says itself in full when pointed at.
+      if ((name.textContent ?? "").length <= 10) {
+        expect(name.scrollWidth, `${name.textContent} whole`).toBeLessThanOrEqual(name.clientWidth);
+      } else expect(name.closest("button")?.title).toBe(name.textContent);
+    }
+    for (const [i, one] of shown.entries()) {
+      const a = one.getBoundingClientRect();
+      const what = one.getAttribute("aria-label") ?? one.textContent;
+      expect(a.left, `${what} inside`).toBeGreaterThanOrEqual(0);
+      expect(a.right, `${what} inside`).toBeLessThanOrEqual(1190);
+      expect(a.width, `${what} wide`).toBeGreaterThanOrEqual(44);
+      // A filter's name may be shortened; nothing else is cut.
+      if (one.querySelector("bdi") === null) {
+        expect(one.scrollWidth, `${what} whole`).toBeLessThanOrEqual(one.clientWidth);
+      }
+      for (const two of shown.slice(i + 1)) {
+        const b = two.getBoundingClientRect();
+        const apart =
+          a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+        expect(apart, `${what} over ${two.getAttribute("aria-label") ?? two.textContent}`).toBe(
+          true,
+        );
+      }
+    }
   });
 
   it("falls back to the one-project view on an engine without the city view", async () => {

@@ -9,9 +9,10 @@ import {
 import { SESSION_HEADER } from "../../pairing/pair.ts";
 import { useOptionalSession } from "../../pairing/session.tsx";
 import type { OtherProjectNeedsYou } from "../header/attention.ts";
+import { useWide } from "../header/desktop.ts";
 import styles from "../header/header.module.css";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
-import { filtered, leftOut } from "./filtered.ts";
+import { FEW_FILTERS, filtered, leftOut } from "./filtered.ts";
 import { projectTint, publishProjectNames, useProjectLabel } from "./registry.ts";
 
 const REMEMBERED_KEY = "taskville.project";
@@ -64,6 +65,7 @@ function PairedProjectPicker({ secret, filters }: ProjectPickerProps & { secret:
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const currentProjectId = useCurrentProjectId();
   const called = useProjectLabel();
+  const wide = useWide();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -134,7 +136,7 @@ function PairedProjectPicker({ secret, filters }: ProjectPickerProps & { secret:
       .filter((other) => !known.has(other.projectId))
       .map(({ projectId, name }) => ({ id: projectId, name, roots: [], builtin: false, head: 1 })),
   ];
-  const chips = filtered(all, currentProjectId, needs);
+  const chips = filtered(all, currentProjectId, needs, wide ? undefined : FEW_FILTERS);
   return (
     <InteractiveRegion className={styles.filters} role="group" aria-label="Projects">
       {chips.map((p) => {
@@ -147,6 +149,7 @@ function PairedProjectPicker({ secret, filters }: ProjectPickerProps & { secret:
             className={styles.filter}
             style={{ "--tv-project": projectTint(p.id) } as CSSProperties}
             aria-pressed={p.id === currentProjectId}
+            title={name}
             aria-label={
               waiting === undefined
                 ? undefined
