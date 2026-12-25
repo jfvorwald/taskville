@@ -92,9 +92,11 @@ describe("RenderPacer frame rate", () => {
     expect(await rendersOverWindow()).toBeGreaterThanOrEqual(MOVING_MIN_RENDERS);
   });
 
-  // On a clock of its own that shows a frame every 16 ms: beside other browser files the
-  // real one shows far fewer, and then says nothing about the pace (#609).
-  it("renders on at most 22 of 60 animation frames after 1.5 s with nothing moving", async () => {
+  // On a clock of its own that shows a frame every 16 ms: beside other browser files the real one
+  // shows far fewer, and then says nothing about the pace (#609).
+  it("renders on at most 22 of 60 animation frames after 1.5 s with nothing moving", async ({
+    onTestFinished,
+  }) => {
     vi.useFakeTimers({
       toFake: [
         "requestAnimationFrame",
@@ -104,6 +106,20 @@ describe("RenderPacer frame rate", () => {
         "performance",
       ],
     });
+    let finished = false;
+    let city: Awaited<ReturnType<typeof mountCity>> | undefined;
+    // Also after a timeout, and before the next test starts.
+    onTestFinished(async () => {
+      finished = true;
+      try {
+        await city?.unmount();
+        // R3F has one loop for every canvas and takes one down half a second later. Both have to
+        // run out on the clock they wait for.
+        vi.advanceTimersByTime(1000);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
     // React and the canvas mount on real time, between the frames of this clock.
     const channel = new MessageChannel();
     const turn = () =>
@@ -112,33 +128,25 @@ describe("RenderPacer frame rate", () => {
         channel.port2.postMessage(null);
       });
     const frames = async (count: number) => {
-      for (let i = 0; i < count; i++) {
+      for (let i = 0; i < count && !finished; i++) {
         vi.advanceTimersByTime(FRAME_MS);
         await turn();
       }
     };
+    movementLabels.set([]);
     const deadline = Date.now() + MOUNT_LIMIT_MS;
-    let city: Awaited<ReturnType<typeof mountCity>> | undefined;
-    try {
-      movementLabels.set([]);
-      city = await mountCity();
-      while (renders === 0) {
-        if (Date.now() > deadline) throw new Error("The canvas drew nothing");
-        await frames(1);
-      }
-      await frames(Math.ceil((IDLE_SETTLE_MS + 500) / FRAME_MS));
-      const before = renders;
-      await frames(WINDOW_FRAMES);
-      const drawn = renders - before;
-      expect(drawn).toBeLessThanOrEqual(IDLE_MAX_RENDERS);
-      expect(drawn).toBeGreaterThanOrEqual(IDLE_MIN_RENDERS);
-    } finally {
-      // R3F has one loop for every canvas: it has to run out on the clock it waits for.
-      await city?.unmount();
-      await frames(10);
-      channel.port1.close();
-      vi.useRealTimers();
+    city = await mountCity();
+    while (renders === 0) {
+      if (finished || Date.now() > deadline) throw new Error("The canvas drew nothing");
+      await frames(1);
     }
+    await frames(Math.ceil((IDLE_SETTLE_MS + 500) / FRAME_MS));
+    const before = renders;
+    await frames(WINDOW_FRAMES);
+    const drawn = renders - before;
+    channel.port1.close();
+    expect(drawn).toBeLessThanOrEqual(IDLE_MAX_RENDERS);
+    expect(drawn).toBeGreaterThanOrEqual(IDLE_MIN_RENDERS);
   });
 });
 
