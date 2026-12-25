@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentLabelEntry, Placement } from "../../../src/city/agents/index.ts";
-import { DEFAULT_ACTIVITY_AREAS } from "../../../src/city/movement/areas.ts";
+import { DEFAULT_ACTIVITY_AREAS, resolveActivityAreas } from "../../../src/city/movement/areas.ts";
 import { createLabelStore, labelRows } from "../../../src/city/movement/labels.ts";
 import {
   type AgentActivity,
@@ -480,5 +480,36 @@ describe("one agent list row per agent (M11.06)", () => {
     expect(
       listEntries([], [row("kid", "Completed; Needs you")], [row("kid", "Needs you")]),
     ).toEqual([row("kid", "Completed; Needs you")]);
+  });
+});
+
+describe("a destination that was guessed (M11.16)", () => {
+  const guess = (area: AgentActivity["activity"]) => ({
+    ...activity("x", area),
+    heuristic: true,
+  });
+  const intentOf = (extra: Partial<Agent>, table: ReturnType<typeof resolveActivityAreas>) =>
+    buildModels(
+      {
+        agents: [agent("x", extra), agent("lead", { kind: "lead" })],
+        activity: { x: guess("testing") },
+        attention: [],
+      },
+      table,
+      pool(),
+    ).intents.find((i) => i.id === "x");
+  // An override that also sends the unknown activity somewhere.
+  const table = resolveActivityAreas({ activities: { unknown: "archives" } });
+
+  it("is one that an inferred activity supplied, whatever the unknown activity maps to", () => {
+    expect(intentOf({}, table)).toMatchObject({ area: "test_lab", guessed: true });
+    const worker = { kind: "subagent", parentAgentId: "lead", role: "Explore" } as const;
+    expect(intentOf(worker, table)).toMatchObject({ area: "test_lab", guessed: true });
+  });
+
+  it("is not one that a role rule supplied", () => {
+    const reviewer = { kind: "subagent", parentAgentId: "lead", role: "code-reviewer" } as const;
+    expect(intentOf(reviewer, table)?.area).toBe("review");
+    expect(intentOf(reviewer, table)?.guessed).toBeUndefined();
   });
 });
