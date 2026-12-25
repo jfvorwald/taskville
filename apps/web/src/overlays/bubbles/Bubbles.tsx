@@ -37,6 +37,8 @@ interface Shown {
 }
 
 const NONE: readonly Shown[] = [];
+const NOBODY: ReturnType<typeof crowd.getSnapshot> = [];
+const nobody = () => NOBODY;
 
 const same = (a: readonly Shown[], b: readonly Shown[]) =>
   a.length === b.length &&
@@ -174,7 +176,9 @@ export function Bubbles({
     occupied.getSnapshot,
     occupied.getSnapshot,
   );
-  const people = useSyncExternalStore(crowd.subscribe, crowd.getSnapshot, crowd.getSnapshot);
+  // People walk all the time: only a bubble that is up has to know where they are.
+  const walkers = bubbles.length === 0 ? nobody : crowd.getSnapshot;
+  const people = useSyncExternalStore(crowd.subscribe, walkers, walkers);
   const avoid = useMemo(() => [...taken, ...people], [taken, people]);
   return (
     <AnchorLayer source={anchors} gap={4} margin={ANCHOR_MARGIN} avoid={avoid}>

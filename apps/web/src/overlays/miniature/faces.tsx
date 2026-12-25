@@ -1,7 +1,7 @@
 import { type CSSProperties, memo, type RefCallback } from "react";
 import { breakNote } from "../../city/agents/label.ts";
 import { projectTint } from "../project-picker/registry.ts";
-import type { Rect, Segment } from "./layout.ts";
+import type { Rect } from "./layout.ts";
 import styles from "./miniature.module.css";
 import type { Card } from "./model.ts";
 
@@ -98,13 +98,13 @@ export const CardFace = memo(function CardFace(props: CardFaceProps) {
   );
 });
 
-export interface CardLineProps extends Segment {
+export interface CardLineProps {
   readonly card: Card;
   readonly lit: boolean;
 }
 
-export const CardLine = memo(function CardLine({ card, lit, x1, y1, x2, y2 }: CardLineProps) {
-  const to = { x1, y1, x2, y2 };
+/** One card's line. Where it runs is written by the frame (`writeLines`), not rendered. */
+export const CardLine = memo(function CardLine({ card, lit }: CardLineProps) {
   return (
     <g
       className={card.request === undefined ? styles.line : styles.needLine}
@@ -112,12 +112,11 @@ export const CardLine = memo(function CardLine({ card, lit, x1, y1, x2, y2 }: Ca
       data-lit={lit ? "true" : undefined}
       data-testid="miniature-line"
       data-for={card.agentId}
-      data-x={x1}
-      data-y={y1}
+      data-line={card.key}
     >
-      <line className={styles.casing} {...to} />
-      <line className={styles.stroke} {...to} />
-      <circle cx={x1} cy={y1} r="2.5" />
+      <line className={styles.casing} />
+      <line className={styles.stroke} />
+      <circle r="2.5" />
     </g>
   );
 });

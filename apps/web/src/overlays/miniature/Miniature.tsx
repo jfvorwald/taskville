@@ -24,6 +24,7 @@ import { named, publishProjectNumbers } from "../project-picker/registry.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import { countKey, countText } from "./counts.tsx";
 import { CardFace, CardLine, Cuts, Sentence, tinted } from "./faces.tsx";
+import { samePlaces, useFrames, viewKey, writeLines } from "./frame.ts";
 import { type LayoutResult, layoutCards, type Rect } from "./layout.ts";
 import styles from "./miniature.module.css";
 import { type Card, createCardModel } from "./model.ts";
@@ -132,13 +133,20 @@ export function Miniature({
     settings.getSnapshot,
     settings.getSnapshot,
   );
-  // The camera and every walker move the anchors.
-  useSyncExternalStore(anchors.subscribe, anchors.getVersion, anchors.getVersion);
   const [, bump] = useReducer((n: number) => n + 1, 0);
+  // The frame's work and the words, as of the last render. The camera and every walker move the
+  // anchors, which renders nothing by itself.
+  const draw = useRef(() => {});
+  const say = useRef((): string => "");
+  const said = useRef("");
   useEffect(() => {
     const unsubscribe = store.subscribe(bump);
     const other = projects?.subscribe?.(bump);
-    const timer = setInterval(bump, TICK_MS);
+    // Render for the clock only when it changes what is written.
+    const timer = setInterval(() => {
+      if (say.current() !== said.current) bump();
+      else draw.current();
+    }, TICK_MS);
     bump();
     return () => {
       unsubscribe();
@@ -162,20 +170,32 @@ export function Miniature({
     lineCounts.getSnapshot,
   );
   const counted = new Set(counts.flatMap((line) => line.ids));
-  const all = model({
-    rows,
-    projects: source(),
-    selectedId: selection.selectedId,
-    privacy: privacyMode,
-    strict: strictAttribution,
-    history: mode === "history",
-    paired,
-    connectionOf: connectionOf ?? (() => store.getState().connection),
-    now,
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-  });
+  const listed = (at: number) =>
+    model({
+      rows,
+      projects: source(),
+      selectedId: selection.selectedId,
+      privacy: privacyMode,
+      strict: strictAttribution,
+      history: mode === "history",
+      paired,
+      connectionOf: connectionOf ?? (() => store.getState().connection),
+      now: at,
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
   // Behind a number there is no card; one who asks is drawn and has one.
-  const cards = all.filter((card) => card.request !== undefined || !counted.has(card.agentId));
+  const behind = (card: Card) => card.request === undefined && counted.has(card.agentId);
+  const waited = (card: Card, at: number) =>
+    card.request === undefined ? undefined : formatWaiting(at - Date.parse(card.request.openedAt));
+  const written = (all: readonly Card[], at: number) =>
+    JSON.stringify([all, all.map((card) => waited(card, at))]);
+  const all = listed(now);
+  const cards = all.filter((card) => !behind(card));
+  say.current = () => {
+    const at = store.now();
+    return written(listed(at), at);
+  };
+  said.current = written(all, now);
 
   const layer = useRef<HTMLDivElement>(null);
   const watch = useResized(bump);
@@ -186,11 +206,13 @@ export function Miniature({
   // The signs and the chrome: a line passes under them, so that their words stay readable.
   const [under, setUnder] = useState<readonly Rect[]>([]);
   const cut = useId();
+  const measured = useFrames(anchors, layer, draw);
+  const land = useRef<{ key: string; rects: Rect[] }>({ key: "", rects: [] });
 
   // After every render, once the DOM holds what it says and before it is shown: the city, the
   // page and the words may each have moved.
   useEffect(() => publishProjectNumbers(model.identities()));
-  useLayoutEffect(() => {
+  const lay = () => {
     const root = layer.current;
     const viewport = anchors.getViewport();
     if (root === null || viewport === null || !isPointSource(anchors)) return;
@@ -199,9 +221,14 @@ export function Miniature({
       const found = person(anchors, row.id, row.urgent);
       if (found !== undefined) people.set(row.id, found);
     }
-    const page = chrome(root);
+    const held = measured.current;
+    held.chrome ??= chrome(root);
+    held.screen ??= fileScreen(root);
+    const page = held.chrome;
     if (JSON.stringify(page) !== JSON.stringify(under)) setUnder(page);
-    const reserved: Rect[] = [...page, ...fileScreen(root), ...landmarks(anchors)];
+    const view = viewKey(anchors);
+    if (land.current.key !== view) land.current = { key: view, rects: landmarks(anchors) };
+    const reserved: Rect[] = [...page, ...held.screen, ...land.current.rects];
     for (const { body, palm } of people.values()) {
       reserved.push(body);
       if (palm !== undefined) reserved.push(palm);
@@ -213,7 +240,8 @@ export function Miniature({
       return card.request === undefined && gone ? card.key : undefined;
     };
     const elsewhere = cards.flatMap((card) => away(card) ?? []);
-    const sizes = sizesIn(root);
+    held.sizes ??= sizesIn(root);
+    const { sizes } = held;
     const arrived = settled(standing.current, people, performance.now());
     // Each count is a card at its own place, after the requests and before everyone else.
     const tallies = counts.flatMap((line) => {
@@ -292,9 +320,17 @@ export function Miniature({
       })),
       ...(result.row === undefined ? [] : [result.row]),
     ]);
-    if (JSON.stringify(result) === JSON.stringify(shownLayout.current)) return;
+    writeLines(root, result);
+    const stays = samePlaces(result, shownLayout.current);
     shownLayout.current = result;
-    setLayout(result);
+    if (!stays) setLayout(result);
+  };
+  // After every render, once the DOM holds what it says and before it is shown: what was
+  // measured may no longer be so.
+  useLayoutEffect(() => {
+    measured.current = {};
+    draw.current = lay;
+    lay();
   });
   useEffect(
     () => () => {
@@ -340,21 +376,20 @@ export function Miniature({
         <Cuts id={cut} under={under} />
         <g mask={`url(#${cut})`}>
           {counts.map((count) => {
-            const line = placed.get(countKey(count))?.line;
-            if (line === undefined) return null;
+            const key = countKey(count);
+            if (placed.get(key)?.line === undefined) return null;
             return (
-              <g key={countKey(count)} className={styles.line} data-testid="count-line">
-                <line className={styles.casing} {...line} />
-                <line className={styles.stroke} {...line} />
+              <g key={key} className={styles.line} data-line={key} data-testid="count-line">
+                <line className={styles.casing} />
+                <line className={styles.stroke} />
               </g>
             );
           })}
-          {cards.map((card) => {
-            const line = placed.get(card.key)?.line;
-            return line === undefined ? null : (
-              <CardLine key={card.key} card={card} lit={lit(card)} {...line} />
-            );
-          })}
+          {cards.map((card) =>
+            placed.get(card.key)?.line === undefined ? null : (
+              <CardLine key={card.key} card={card} lit={lit(card)} />
+            ),
+          )}
         </g>
       </svg>
       {cards.map((card) => {
@@ -367,11 +402,7 @@ export function Miniature({
             top={at?.top}
             lit={lit(card)}
             breakTime={breakTime}
-            age={
-              card.request === undefined
-                ? undefined
-                : formatWaiting(now - Date.parse(card.request.openedAt))
-            }
+            age={waited(card, now)}
             watch={watch}
             onPick={pick}
             onPoint={setPointed}

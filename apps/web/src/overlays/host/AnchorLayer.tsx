@@ -50,8 +50,10 @@ export interface AnchorLayerProps {
  * positions them. Used by the world-labels and bubbles overlays.
  */
 export function AnchorLayer({ source, gap = 4, margin = 48, avoid, children }: AnchorLayerProps) {
-  const version = useSyncExternalStore(source.subscribe, source.getVersion, source.getVersion);
   const registrations = useRef(new Map<string, Registration>());
+  // A layer with nothing to place has nothing to follow, and is left alone while anchors move.
+  const moved = () => (registrations.current.size === 0 ? -1 : source.getVersion());
+  const version = useSyncExternalStore(source.subscribe, moved, moved);
   const [registrationVersion, setRegistrationVersion] = useState(0);
 
   const register = useCallback((id: string, next: Registration) => {
