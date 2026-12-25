@@ -34,6 +34,8 @@ const BODY_MARGIN = 0.2;
 // People in line stand too close together for the margin kept around other stops. This is the
 // room a helper body and a standing person need between their centres.
 const LINE_CLEARANCE = 0.52;
+/** A place this near the parent is its own. */
+const OWN_PLACE = 0.3;
 // Waiting places looked at in each area: twelve, and one more in each arm behind the last.
 const LINE_PLACES = 14;
 // Someone in line has room for doors only across the front, so helpers head for its sides first.
@@ -933,7 +935,17 @@ export class CrewFormation {
     const t = station ? 1 - distance(station.station, parent) / STATION_BLEND_DISTANCE : 0;
     const weight = t * t * (3 - 2 * t);
     const line = lineAround(parent);
+    // Standing, the family leaves every other desk and place in line to whoever may take it.
+    const theirs =
+      moved || !keepPlaces
+        ? []
+        : [...slots, ...WAITING_PLACES].filter((place) => distance(place, parent) > OWN_PLACE);
+    const leavesPlaces = (spot: Point) => {
+      const at = atWorld(parent, spot, reach);
+      return theirs.every((place) => distance(at, place) >= LINE_CLEARANCE);
+    };
     const clear = (spot: Placement) => {
+      if (!leavesPlaces(spot)) return false;
       const door = (DOOR_RADIUS * reach) / spot.radius;
       return (
         clearApproach(parent, spot, spot.radius, reach, ownStop) &&
@@ -1043,6 +1055,7 @@ export class CrewFormation {
         (parking
           ? distance(parking, spot) < 1e-8
           : (!firstRow || visible(spot)) &&
+            leavesPlaces(spot) &&
             spot.radius <= this.assignedRadii[index] + MAX_OFFSET_DRIFT &&
             clearFooting(parent, spot, reach, atWorld(previousParent, spot, reach), ownStop) &&
             clearsSiblings(index, start, spot))
