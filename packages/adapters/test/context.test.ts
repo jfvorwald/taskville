@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { localLine } from "../src/redact/context.ts";
-import { maskMarker, redactText } from "../src/redact/index.ts";
+import { maskMarker, redactJson, redactText } from "../src/redact/index.ts";
 
 const credential = ["sk", "-ant-", "synthetic-context-test-1234".repeat(6)].join("");
 const physicalBreaks = ["\n", "\r", "\r\n", "\u000b", "\u000c", "\u0085", "\u2028", "\u2029"];
@@ -481,4 +481,46 @@ it("gives the same line when it is applied again to a clipped line", () => {
     );
     if (line !== undefined) expect(localLine(line), line).toBe(line);
   }
+});
+
+it.each([
+  'DB=plumword\nmysql -p"$DB" app',
+  "export DB=plumword\nmysql -p$DB app",
+  'db = "plumword"\nconnect(password=db)',
+  "$db := 'plumword'\n\nthen log in with --password $db",
+])("omits a first line that assigns a value a later line uses as a credential: %j", (text) => {
+  expect(localLine(text)).toBeUndefined();
+});
+
+it("keeps a first line with an assignment when no later line passes a credential", () => {
+  expect(localLine("Set retries = 3 in the config\nThen run the tests")).toBe(
+    "Set retries = 3 in the config",
+  );
+});
+
+it.each([
+  ["alone", (token: string) => token],
+  ["in a sentence", (token: string) => `Check ${token} next`],
+  ["in quotes", (token: string) => `Check "${token}", next`],
+])("omits an opaque token that only its whole value shows as one, %s", (_name, place) => {
+  // Neither side of the equals sign has upper case, lower case and digits on its own.
+  const token = `${"qzxvkjwpmbtr".repeat(4)}=${"Q7Z2L9V4N8R1W6K3H5G0J".repeat(3).slice(0, 48)}`;
+  expect(token).toHaveLength(97);
+  expect(redactJson(token).value).toBe(maskMarker("high-entropy"));
+  expect(redactText(token).spans).toEqual([]);
+  expect(localLine(place(token))).toBeUndefined();
+});
+
+it("gives a clipped line that ends in a feature name again", () => {
+  const text = `${"Review the settings page and ".repeat(3).slice(0, 81)}password reset for everyone`;
+  const line = localLine(text);
+  expect(line).toMatch(/password reset…$/u);
+  expect(localLine(line)).toBe(line);
+});
+
+it("keeps a masked token that ends a question before a later line", () => {
+  const token = `ghp_${"a1B2c3D4e5F6".repeat(3)}`;
+  const mask = maskMarker("github-token");
+  expect(localLine(`Which label suits ${token}?\nLater text`)).toBe(`Which label suits ${mask}?`);
+  expect(localLine(`Check ${token.slice(0, 12)}?\n${token.slice(12)}`)).toBeUndefined();
 });

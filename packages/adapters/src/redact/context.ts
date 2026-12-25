@@ -1,4 +1,4 @@
-import { isSensitiveName, type MaskKind } from "./rules.ts";
+import { isHighEntropyToken, isSensitiveName, type MaskKind } from "./rules.ts";
 import { type RedactedText, redactText } from "./text.ts";
 
 const MAX_CODE_POINTS = 96;
@@ -89,7 +89,7 @@ const JOINED_PASS =
 // feature, as in `password reset`. Listing what is harmless fails closed. Listing every way to
 // give a password away does not.
 const FEATURE =
-  /\s+(?:reset|counter|count|counts|copy|page|screen|dialog|form|flow|support|handling|refresh|rotation|expiry|expiration|validation|policy|rules|strength|manager|managers|usage|budget|limit|limits|docs|bug|endpoint|storage|hashing|parser)(?=[,.;:!?)]*(?:\s|$))/iuy;
+  /\s+(?:reset|counter|count|counts|copy|page|screen|dialog|form|flow|support|handling|refresh|rotation|expiry|expiration|validation|policy|rules|strength|manager|managers|usage|budget|limit|limits|docs|bug|endpoint|storage|hashing|parser)(?=[,.;:!?)…]*(?:\s|$))/iuy;
 
 // What can still follow a feature name and hold a secret: a reset code or link, a number, or
 // a field with one word for its value.
@@ -98,8 +98,18 @@ const FEATURE_VALUE =
 
 // A `value:` field or a continued command can be explained by a later line.
 const VALUE_FIELD = /(?<![A-Za-z])value["'`]?\s*[:=]/iu;
+// A name given a value, which a later line can use as a password.
+const ASSIGNMENT = /(?<![=!<>])=(?![=>~])\s{0,8}\S/u;
 // Any pipe counts: a comment or an open group can follow it on the same line.
 const CONTINUATION = /\||[\\&]$/u;
+
+// The longest token the redactor judges by its randomness.
+const MAX_TOKEN = 256;
+
+/** A random-looking word. The redactor's own scan judges each side of an inner `=` alone. */
+function hasOpaqueWord(line: string): boolean {
+  return line.split(WRAP).some((word) => isHighEntropyToken(word.slice(0, MAX_TOKEN)));
+}
 
 function mentionsCredential(line: string): boolean {
   const text = line
@@ -195,7 +205,10 @@ export function localLine(value: unknown): string | undefined {
   }
   const plain = normalizeControls(first);
   const explainedLater =
-    boundary < value.length && (VALUE_FIELD.test(plain) || CONTINUATION.test(plain.trimEnd()));
+    boundary < value.length &&
+    (VALUE_FIELD.test(plain) ||
+      CONTINUATION.test(plain.trimEnd()) ||
+      (ASSIGNMENT.test(plain) && mayPassCredential(value.slice(boundary))));
   if (explainedLater || mayPassCredential(plain)) return undefined;
 
   // Give the redactor a recognized line break without moving the original boundary.
@@ -214,7 +227,13 @@ export function localLine(value: unknown): string | undefined {
   const from = first.lastIndexOf(joined);
   const masked =
     from !== -1 &&
-    redacted.spans.some((span) => span.start <= from && span.end >= from + joined.length);
+    redacted.spans.some(
+      // A token cannot go on after a question or exclamation mark.
+      (span) =>
+        span.start <= from &&
+        span.end > from &&
+        /^[?!]*$/u.test(first.slice(span.end, from + joined.length)),
+    );
   const later = value.slice(boundary, boundary + MAX_PIECE * MAX_WRAPS);
   for (const next of masked ? [] : pieces(later).slice(0, MAX_WRAPS)) {
     const held = joined.length;
@@ -225,7 +244,8 @@ export function localLine(value: unknown): string | undefined {
   const text = normalizeControls(maskAtBoundary(redacted, boundary)).trim();
   // A mask with anything attached may cover only the start or end of what the shell would join.
   if (ATTACHED_MASK.test(text)) return undefined;
-  if (readings(text).some((line) => TOKEN_START.test(line))) return undefined;
+  if (readings(text).some((line) => TOKEN_START.test(line) || hasOpaqueWord(line)))
+    return undefined;
   if (text === "" || readings(text).some((line) => redactText(line).spans.length > 0))
     return undefined;
   let points = 0;

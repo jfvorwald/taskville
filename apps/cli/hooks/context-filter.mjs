@@ -230,7 +230,7 @@ function isSchemeCredential(match) {
 }
 const PEM_BEGIN = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----/g;
 const PEM_END = /-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----/g;
-const ASSIGNMENT = /(?<![A-Za-z0-9_.$-])(["']?)([A-Za-z_][A-Za-z0-9_.-]{0,99})\1([ \t]*)(=(?![=>~])|:(?![:/]))([ \t]*)/g;
+const ASSIGNMENT$1 = /(?<![A-Za-z0-9_.$-])(["']?)([A-Za-z_][A-Za-z0-9_.-]{0,99})\1([ \t]*)(=(?![=>~])|:(?![:/]))([ \t]*)/g;
 const STANDALONE = /(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{20,256}={0,2}(?![A-Za-z0-9+/=_-])/g;
 const FLAG = /(?<![A-Za-z0-9_-])--([A-Za-z][A-Za-z0-9-]{0,63})(=|[ \t]+)/g;
 const AUTH_PARAMS = /(?<![A-Za-z0-9_])authorization["']?[ \t]*[:=][ \t]*["']?[A-Za-z][A-Za-z0-9._-]{0,31}[ \t]+(?=[A-Za-z0-9_.-]{1,64}[ \t]*=[ \t]*(?:\\?"(?![\s"]|$)|\\?"(?:[^"\\\r\n]|\\.){0,256}?\\?"[ \t]*,|[A-Za-z0-9_.~+/-]))/gi;
@@ -362,7 +362,7 @@ function readValue(input, at, ends) {
 	};
 }
 function findAssignments(input, ends, out) {
-	for (const match of input.matchAll(ASSIGNMENT)) {
+	for (const match of input.matchAll(ASSIGNMENT$1)) {
 		const name = match[2] ?? "";
 		const tight = match[3] === "" && match[4] === "=";
 		if (tight && match[5] !== "") continue;
@@ -1010,10 +1010,16 @@ const TOKEN_START = /(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|sk-(?!learn)|[srp
 const KEY_WORDS = /(?<![A-Za-z])(api|access|private|secret|client|encryption|signing)[ -]+(?=keys?(?![A-Za-z]))/giu;
 const CREDENTIAL_WORD = /^(?:bearer|passcode|(?:.*[^A-Za-z])?(?:password|passwd|passphrase|passcode|secret|[a-z]+_key)s)$/iu;
 const JOINED_PASS = /(?<!(?:^|[^A-Za-z])(?:by|com|encom|over|sur|tres|under))(?<=[A-Za-z0-9])pass$/iu;
-const FEATURE = /\s+(?:reset|counter|count|counts|copy|page|screen|dialog|form|flow|support|handling|refresh|rotation|expiry|expiration|validation|policy|rules|strength|manager|managers|usage|budget|limit|limits|docs|bug|endpoint|storage|hashing|parser)(?=[,.;:!?)]*(?:\s|$))/iuy;
+const FEATURE = /\s+(?:reset|counter|count|counts|copy|page|screen|dialog|form|flow|support|handling|refresh|rotation|expiry|expiration|validation|policy|rules|strength|manager|managers|usage|budget|limit|limits|docs|bug|endpoint|storage|hashing|parser)(?=[,.;:!?)…]*(?:\s|$))/iuy;
 const FEATURE_VALUE = /[^\n]{0,64}?(?:(?<![A-Za-z])(?:codes?|links?|pins?|otp|keys?|tokens?)(?![A-Za-z])|[0-9]{3}|[:=]\s{0,8}\S{1,256}\s*$)/iuy;
 const VALUE_FIELD = /(?<![A-Za-z])value["'`]?\s*[:=]/iu;
+const ASSIGNMENT = /(?<![=!<>])=(?![=>~])\s{0,8}\S/u;
 const CONTINUATION = /\||[\\&]$/u;
+const MAX_TOKEN = 256;
+/** A random-looking word. The redactor's own scan judges each side of an inner `=` alone. */
+function hasOpaqueWord(line) {
+	return line.split(WRAP).some((word) => isHighEntropyToken(word.slice(0, MAX_TOKEN)));
+}
 function mentionsCredential(line) {
 	const text = line.replace(PRIVATE_KEY_HEADER, "").replace(MARKER, "").replace(KEY_WORDS, "$1_").replace(/(?<![A-Za-z])bearer\s+(?=token(?![A-Za-z]))/giu, "bearer_");
 	for (const match of text.matchAll(NAMED)) {
@@ -1071,13 +1077,13 @@ function localLine(value) {
 	const first = value.slice(0, boundary);
 	if (UNSAFE.test(first) || first.trim() === "" || hasAmbiguousContextText(value)) return;
 	const plain = normalizeControls(first);
-	if (boundary < value.length && (VALUE_FIELD.test(plain) || CONTINUATION.test(plain.trimEnd())) || mayPassCredential(plain)) return void 0;
+	if (boundary < value.length && (VALUE_FIELD.test(plain) || CONTINUATION.test(plain.trimEnd()) || ASSIGNMENT.test(plain) && mayPassCredential(value.slice(boundary))) || mayPassCredential(plain)) return void 0;
 	const redacted = redactText(value.replaceAll("", "\n"));
 	if (redacted.spans.some(({ start, kind }) => start < boundary && !FIXED_FORMATS.has(kind))) return;
 	const pieces = (text) => text.replace(BETWEEN_STRINGS, "").split(WRAP).filter((piece) => /[^.&]/u.test(piece));
 	let joined = pieces(first).at(-1)?.slice(-512) ?? "";
 	const from = first.lastIndexOf(joined);
-	const masked = from !== -1 && redacted.spans.some((span) => span.start <= from && span.end >= from + joined.length);
+	const masked = from !== -1 && redacted.spans.some((span) => span.start <= from && span.end > from && /^[?!]*$/u.test(first.slice(span.end, from + joined.length)));
 	const later = value.slice(boundary, boundary + MAX_PIECE * MAX_WRAPS);
 	for (const next of masked ? [] : pieces(later).slice(0, MAX_WRAPS)) {
 		const held = joined.length;
@@ -1086,7 +1092,7 @@ function localLine(value) {
 	}
 	const text = normalizeControls(maskAtBoundary(redacted, boundary)).trim();
 	if (ATTACHED_MASK.test(text)) return void 0;
-	if (readings(text).some((line) => TOKEN_START.test(line))) return void 0;
+	if (readings(text).some((line) => TOKEN_START.test(line) || hasOpaqueWord(line))) return void 0;
 	if (text === "" || readings(text).some((line) => redactText(line).spans.length > 0)) return void 0;
 	let points = 0;
 	let offset = 0;
