@@ -74,6 +74,13 @@
     :global([data-slot="sidebar"]:has([data-settings-toggle][aria-expanded="false"])) {
     top: 0;
     right: 0;
+    bottom: auto;
+    width: max-content;
+  }
+
+  .layer
+    :global([data-slot="sidebar"]:has([data-settings-toggle][aria-expanded="false"]) > *) {
+    padding: 16px 16px 0 0;
   }
 
   .layer :global([role="group"][aria-label="Camera"]) {
