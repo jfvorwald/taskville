@@ -127,15 +127,19 @@ function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-/** Runs the feed while mounted. Mount once, under a paired app (it reads the session). */
-export function useAttentionSync(store: AttentionStore = attentionStore): void {
+/**
+ * Runs the feed while mounted. Mount once, under a paired app (it reads the session). Not
+ * `enabled` while another subscription feeds the store (the all-project city).
+ */
+export function useAttentionSync(store: AttentionStore = attentionStore, enabled = true): void {
   const secret = useSession();
   useEffect(() => {
+    if (!enabled) return;
     const sync = startAttentionSync({ store, secret });
     return () => {
       void sync.stop();
     };
-  }, [store, secret]);
+  }, [store, secret, enabled]);
 }
 
 /** The feed as the header reads it. Re-renders only when the chips or the total change. */

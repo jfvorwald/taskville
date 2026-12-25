@@ -1,8 +1,14 @@
-import { Component, type ReactNode, useMemo, useSyncExternalStore } from "react";
+import {
+  Component,
+  type ComponentType,
+  type ReactNode,
+  useMemo,
+  useSyncExternalStore,
+} from "react";
 import styles from "./host.module.css";
 import { createOverlayProps, type OverlayHostContext } from "./props.ts";
 import { type OverlayRegistry, resolveActiveOverlays } from "./registry.ts";
-import type { OverlayDefinition, OverlaySlot } from "./types.ts";
+import type { OverlayDefinition, OverlayProps, OverlaySlot } from "./types.ts";
 
 export interface OverlayHostProps extends OverlayHostContext {
   registry: OverlayRegistry;
@@ -10,7 +16,15 @@ export interface OverlayHostProps extends OverlayHostContext {
   enabled: readonly string[];
   /** Which sidebar to show when several are enabled. */
   sidebar?: string | null;
+  /** Lets the caller give one overlay other surroundings or another selection. Default: as is. */
+  render?: RenderOverlay | undefined;
 }
+
+export type RenderOverlay = (
+  id: string,
+  Overlay: ComponentType<OverlayProps>,
+  props: OverlayProps,
+) => ReactNode;
 
 /**
  * Renders the registered overlays into their slots. It owns stacking order, the single sidebar,
@@ -20,6 +34,7 @@ export interface OverlayHostProps extends OverlayHostContext {
 export function OverlayHost(props: OverlayHostProps) {
   const { registry, enabled, sidebar, mode, selectors, selection, anchors, runIntent, storage } =
     props;
+  const { render } = props;
   const definitions = useSyncExternalStore(registry.subscribe, registry.list, registry.list);
   const active = useMemo(
     () => resolveActiveOverlays(definitions, { mode, enabled, sidebar }),
@@ -38,7 +53,7 @@ export function OverlayHost(props: OverlayHostProps) {
     >
       {active[name].map((definition) => (
         <OverlayBoundary key={definition.id} id={definition.id}>
-          <Mounted definition={definition} context={context} />
+          <Mounted definition={definition} context={context} render={render} />
         </OverlayBoundary>
       ))}
     </div>
@@ -58,13 +73,15 @@ export function OverlayHost(props: OverlayHostProps) {
 function Mounted({
   definition,
   context,
+  render,
 }: {
   definition: OverlayDefinition;
   context: OverlayHostContext;
+  render: RenderOverlay | undefined;
 }) {
   const props = useMemo(() => createOverlayProps(definition.id, context), [definition.id, context]);
   const { Component: Overlay } = definition;
-  return <Overlay {...props} />;
+  return render ? render(definition.id, Overlay, props) : <Overlay {...props} />;
 }
 
 /** One overlay failing must not take the city and its neighbours down with it. */

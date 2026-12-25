@@ -6,13 +6,18 @@ import { AnchorBridge, worldAnchors } from "./overlays/host/index.ts";
 import { OverlayRoot } from "./overlays/index.tsx";
 import styles from "./SceneRoot.module.css";
 import { readCssToken } from "./themes/index.ts";
+import { useCityPreview } from "./wiring/cityPreview.ts";
 
 /**
  * The paired app: a WebGL canvas with the DOM overlay layer on top. Later tickets mount into
  * `CityRoot` (3D) and `OverlayRoot` (DOM); this file should not need to change.
  */
 export function SceneRoot() {
-  const { store, mode, time } = useHistoryPresentation();
+  const history = useHistoryPresentation();
+  const { mode, time } = history;
+  const preview = useCityPreview(mode === "history");
+  // The preview shows every project at once; a recording is still of one.
+  const store = preview !== null && mode === "live" ? preview.scene : history.store;
   return (
     <div className={styles.root} data-testid="scene-root">
       <Canvas camera={{ position: [16, 14, 16], fov: 45 }} dpr={[1, 2]} frameloop="demand">
@@ -21,7 +26,7 @@ export function SceneRoot() {
         <CityRoot store={store} mode={mode} historyTime={time} />
         <RenderPacer />
       </Canvas>
-      <OverlayRoot store={store} mode={mode} />
+      <OverlayRoot store={store} mode={mode} preview={preview} />
       <HistoryControls />
     </div>
   );

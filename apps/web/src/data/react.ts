@@ -15,15 +15,17 @@ export function useData<T>(selector: (state: DataState) => T, store: DataStore =
 /**
  * Runs the sync loop for `projectId` while mounted. Mount once, under a paired app (it reads the
  * session from `useSession`). The wiring is the lead's: `<DataSync projectId=... />` in App.
+ * Not `enabled` while another subscription feeds the store (the all-project city).
  */
-export function useDataSync(projectId: string, store: DataStore = dataStore): void {
+export function useDataSync(projectId: string, store: DataStore = dataStore, enabled = true): void {
   const secret = useSession();
   useEffect(() => {
+    if (!enabled) return;
     const sync = startSync({ store, projectId, secret });
     const timer = setInterval(() => store.getState().refreshAttention(), ATTENTION_REFRESH_MS);
     return () => {
       clearInterval(timer);
       void sync.stop();
     };
-  }, [store, projectId, secret]);
+  }, [store, projectId, secret, enabled]);
 }
