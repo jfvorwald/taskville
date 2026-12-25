@@ -27,12 +27,13 @@
   stroke-width: 1.4;
 }
 
+/* A card's line and time carry its project's colour, where the project is known. */
 .line .stroke {
-  stroke: var(--tv-text-muted);
+  stroke: var(--tv-project, var(--tv-text-muted));
 }
 
 .line circle {
-  fill: var(--tv-text-muted);
+  fill: var(--tv-project, var(--tv-text-muted));
 }
 
 .needLine .stroke {
@@ -136,7 +137,7 @@
   width: 7px;
   height: 7px;
   margin-inline: 1px;
-  background: var(--tv-text-muted);
+  background: var(--tv-project, var(--tv-text-muted));
   outline: 1px solid var(--tv-text);
   transform: rotate(45deg);
 }
@@ -170,6 +171,7 @@
   flex: none;
   font-size: 0.9375rem;
   font-weight: 650;
+  color: var(--tv-project, inherit);
 }
 
 /* The project and how long it has waited, at the far side, whichever line they land on. */
@@ -280,4 +282,9 @@
   width: 100%;
   min-height: 44px;
   padding: 6px 11px;
+}
+
+/* On amber everything is the card's ink, which is what reads there. */
+.need .time {
+  color: inherit;
 }

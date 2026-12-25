@@ -1,4 +1,5 @@
 import {
+  type CSSProperties,
   useCallback,
   useEffect,
   useId,
@@ -8,7 +9,6 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { projectColor } from "../../city/agents/identity.ts";
 import { breakNote } from "../../city/agents/label.ts";
 import { shouldClearOnEscape } from "../../city/interaction/escape.ts";
 import { selectionStore } from "../../city/interaction/selection.ts";
@@ -20,7 +20,7 @@ import { type ProjectsSource, storeProjects } from "../../wiring/agentWords.ts";
 import { formatWaiting } from "../action-card/format.ts";
 import { isPointSource } from "../host/anchors.ts";
 import type { OverlayProps } from "../host/types.ts";
-import { named } from "../project-picker/registry.ts";
+import { named, projectTint } from "../project-picker/registry.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import { type LayoutResult, layoutCards, type Rect } from "./layout.ts";
 import styles from "./miniature.module.css";
@@ -66,6 +66,10 @@ function useResized(changed: () => void) {
   useEffect(() => () => observer.current?.disconnect(), []);
   return watch;
 }
+
+/** The card's project colour, for its time, its mark and its line. */
+const tinted = ({ projectId }: Card): CSSProperties =>
+  projectId === undefined ? {} : ({ "--tv-project": projectTint(projectId) } as CSSProperties);
 
 /** The size of every card drawn, by key. Read after the commit, so it is never a frame old. */
 function sizesIn(layer: HTMLElement): Map<string, Size> {
@@ -256,6 +260,7 @@ export function Miniature({
               <g
                 key={card.key}
                 className={card.request === undefined ? styles.line : styles.needLine}
+                style={tinted(card)}
                 data-lit={lit(card) ? "true" : undefined}
                 data-testid="miniature-line"
                 data-for={card.agentId}
@@ -282,6 +287,7 @@ export function Miniature({
             ref={watch}
             className={request === undefined ? styles.card : `${styles.card} ${styles.need}`}
             style={{
+              ...tinted(card),
               transform: at === undefined ? undefined : `translate(${at.left}px, ${at.top}px)`,
               visibility: at === undefined ? "hidden" : "visible",
             }}
@@ -300,15 +306,7 @@ export function Miniature({
           >
             <span className={styles.who}>
               {request === undefined ? (
-                <span
-                  className={styles.mark}
-                  style={
-                    card.projectId === undefined
-                      ? undefined
-                      : { background: projectColor(card.projectId) }
-                  }
-                  aria-hidden="true"
-                />
+                <span className={styles.mark} aria-hidden="true" />
               ) : (
                 <span className={styles.number}>{request.number}</span>
               )}
@@ -394,6 +392,7 @@ export function Miniature({
                 className={
                   card.request === undefined ? styles.entry : `${styles.entry} ${styles.need}`
                 }
+                style={tinted(card)}
                 data-agent-id={card.agentId}
                 data-request={card.request?.id}
                 onClick={() => pick(card)}
