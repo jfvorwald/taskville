@@ -2,7 +2,12 @@ import type { MovementLabel } from "../../city/movement/labels.ts";
 import { type ViewerContext, viewerCapabilities } from "../../data/capabilities.ts";
 import { createCityStore, selectScopedAgents } from "../../data/city.ts";
 import type { ScopedAgent } from "../../data/cityTypes.ts";
-import { type Description, type DescriptionState, describeAgent } from "../../data/describe.ts";
+import {
+  type Description,
+  type DescriptionState,
+  describeAgent,
+  PAINT_MS,
+} from "../../data/describe.ts";
 import { compareTimestamps, type PendingRequest, type ProjectState } from "../../data/domain.ts";
 import { type Identities, identify } from "../../data/identity.ts";
 import type { DescribedProject } from "../../wiring/agentWords.ts";
@@ -124,6 +129,27 @@ interface Person {
   readonly inWords: (agent: ScopedAgent) => Description;
 }
 
+/** The lines under a card's sentence, and the row they were put under. */
+interface Under {
+  readonly status: string;
+  readonly lines: readonly string[];
+  /** The clock when they last changed. */
+  readonly at: number;
+}
+
+const quotes = (line: string) => line.includes("“");
+
+/** `lines` without any quoted one beyond the first, counting one already `above` them. */
+function oneQuoted(above: readonly string[], lines: readonly string[]): string[] {
+  let quoted = above.some(quotes);
+  return lines.filter((line) => {
+    if (!quotes(line)) return true;
+    if (quoted) return false;
+    quoted = true;
+    return true;
+  });
+}
+
 /** Whether two lists hold the very same things. */
 const same = (a: readonly unknown[], b: readonly unknown[]): boolean =>
   a.length === b.length && a.every((one, i) => one === b[i]);
@@ -138,6 +164,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
   let identified: readonly unknown[] = [];
   let builtFrom: readonly unknown[] = [];
   let built: Card[] = [];
+  let under = new Map<string, Under>();
 
   /** Everyone the projects hold, by label ID. */
   function people(input: ModelInput): Map<string, Person> {
@@ -206,6 +233,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
 
   function build(input: ModelInput): Card[] {
     const known = people(input);
+    const painted = new Map<string, Under>();
     const requests: { card: Omit<Card, "request">; request: Omit<CardRequest, "number"> }[] = [];
     const others: { card: Card; rank: number }[] = [];
 
@@ -218,7 +246,14 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
       const quoted = tail !== undefined && row.status.endsWith(tail);
       const runtime = RUNTIMES.get(person?.agent.agent.sourceId ?? "");
       const command = description?.command;
-      const second = [
+      const action = quoted ? row.status.slice(0, -(tail as string).length) : row.status;
+      // The row is painted at most every 650 ms. What goes under its sentence waits for it, and
+      // changes no faster.
+      const held = under.get(row.id);
+      const sameRow = held?.status === row.status;
+      const line = description?.line;
+      const inStep = line !== undefined && (action === line || action.endsWith(` · ${line}`));
+      const fresh = [
         row.parent,
         quoted ? context : undefined,
         row.parent !== undefined
@@ -228,7 +263,26 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
             : runtime === "Codex"
               ? runtime
               : undefined,
-      ].filter((line) => line !== undefined);
+      ].filter((text) => text !== undefined);
+      const next = inStep
+        ? fresh
+        : sameRow && held !== undefined
+          ? held.lines
+          : row.parent === undefined
+            ? []
+            : [row.parent];
+      const unchanged =
+        held !== undefined &&
+        next.length === held.lines.length &&
+        next.every((text, i) => text === held.lines[i]);
+      const kept =
+        held !== undefined && sameRow && (unchanged || input.now - held.at < PAINT_MS)
+          ? held
+          : { status: row.status, lines: next, at: input.now };
+      // A privacy change waits for nothing.
+      const lines = input.privacy ? fresh : kept.lines;
+      painted.set(row.id, kept);
+      const second = oneQuoted([row.name, action], lines);
       const card: Card = {
         key: row.id,
         agentId: row.id,
@@ -236,7 +290,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
         name: split?.[1] ?? row.name,
         ...(split?.[2] === undefined ? {} : { time: split[2] }),
         ...(description?.project === undefined ? {} : { project: description.project }),
-        action: quoted ? row.status.slice(0, -(tail as string).length) : row.status,
+        action,
         second,
         ...(row.stopped === undefined ? {} : { stopped: row.stopped }),
         onBreak: row.onBreak === true,
@@ -273,6 +327,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
       }
     }
 
+    under = painted;
     requests.sort(
       (a, b) =>
         compareTimestamps(a.request.openedAt, b.request.openedAt) ||

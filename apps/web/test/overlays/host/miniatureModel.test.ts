@@ -4,7 +4,8 @@ import type { MovementLabel } from "../../../src/city/movement/labels.ts";
 import { initialState, reduce } from "../../../src/data/domain.ts";
 import { identify } from "../../../src/data/identity.ts";
 import { createCardModel, type ModelInput } from "../../../src/overlays/miniature/model.ts";
-import type { DescribedProject } from "../../../src/wiring/agentWords.ts";
+import { createSettingsStore } from "../../../src/overlays/settings/store.ts";
+import { createAgentWords, type DescribedProject } from "../../../src/wiring/agentWords.ts";
 import { at, eventLog, register } from "../../data/fake-city-engine.ts";
 
 // M11.18: what the cards say. The cards are drawn again on every step of a walk and every move
@@ -123,5 +124,75 @@ describe("what a request card offers (the review card's own rules)", () => {
     expect(offer(asking({ toolName: "ExitPlanMode" }))).toBe("Open session only");
     expect(offer(asking({ kind: "input" }))).toBe("Open session only");
     expect(offer(asking({ kind: "input" }, "codex"))).toBe("Answer in terminal");
+  });
+});
+
+describe("the lines under a card's sentence", () => {
+  /** One agent whose running call is `tool`, after the user asked `asked`. */
+  const running = (toolName: string, detail: Record<string, unknown>, asked?: string) => {
+    const emit = eventLog("p");
+    const ids = { agentId: "a", sessionId: "s1" };
+    const state = [
+      register(emit, "a"),
+      emit("session.started", {}, ids),
+      ...(asked === undefined
+        ? []
+        : [emit("session.prompt_submitted", { promptLine: asked }, ids)]),
+      emit("tool_call.started", { toolCallId: "t1", toolName, ...detail }, ids),
+    ].reduce(reduce, initialState("p"));
+    return { projectId: "p", name: "Kite Fen", state, attention: [] };
+  };
+  /** The row as the city's words would paint it for that project. */
+  const rowOf = (project: DescribedProject): MovementLabel => {
+    const words = createAgentWords({
+      read: () => [project],
+      now: () => Date.parse(at(30)),
+      repaint: () => {},
+      settings: createSettingsStore(null),
+      timeZone: "UTC",
+    });
+    const described = words.words().of("a");
+    words.dispose();
+    const { line = "", context } = described ?? {};
+    const status = context === undefined ? line : `${line} · ${context}`;
+    return { ...(rows[0] as MovementLabel), status };
+  };
+
+  it("waits for the row to repaint before it changes what is under it", () => {
+    const tests = running("Bash", { summary: "pnpm test -- tide" });
+    const edit = running("Edit", { filePaths: ["/synthetic/reef.ts"] });
+    const cards = createCardModel();
+    const now = Date.parse(at(30));
+    const first = cards(input({ projects: [tests], rows: [rowOf(tests)], now }));
+    expect(first[0]?.second.join(" ")).toContain("pnpm test -- tide");
+    // The news has arrived; the row still says what it did.
+    const held = cards(input({ projects: [edit], rows: [rowOf(tests)], now: now + 1_000 }));
+    expect(held[0]?.action).toBe(first[0]?.action);
+    expect(held[0]?.second).toEqual(first[0]?.second);
+    const painted = cards(input({ projects: [edit], rows: [rowOf(edit)], now: now + 1_300 }));
+    expect(painted[0]?.second).toEqual([]);
+  });
+
+  it("changes the command under one sentence no faster than the sentence itself", () => {
+    const tide = running("Bash", { summary: "pnpm test -- tide" });
+    const reef = running("Bash", { summary: "pnpm test -- reef" });
+    expect(rowOf(reef)).toEqual(rowOf(tide));
+    const cards = createCardModel();
+    const now = Date.parse(at(30));
+    cards(input({ projects: [tide], rows: [rowOf(tide)], now: now + 900 }));
+    // The next call, a tenth of a second later, in another second on the clock.
+    const soon = cards(input({ projects: [reef], rows: [rowOf(tide)], now: now + 1_000 }));
+    expect(soon[0]?.second.join(" ")).toContain("tide");
+    const later = cards(input({ projects: [reef], rows: [rowOf(tide)], now: now + 2_000 }));
+    expect(later[0]?.second.join(" ")).toContain("reef");
+  });
+
+  it("holds at most one quoted line", () => {
+    const project = running("Bash", { summary: "pnpm test -- tide" }, "Settle the tide tables");
+    const [card] = createCardModel()(input({ projects: [project], rows: [rowOf(project)] }));
+    const quoted = [card?.name ?? "", card?.action ?? "", ...(card?.second ?? [])].filter((line) =>
+      line.includes("“"),
+    );
+    expect(quoted).toHaveLength(1);
   });
 });
