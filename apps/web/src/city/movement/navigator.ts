@@ -555,18 +555,30 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     return false;
   }
 
+  /** Whether one waiting at `at` and anyone standing or bound for the plaza would hide each other. */
+  function crowds(w: Walker, at: { x: number; z: number }): boolean {
+    for (const o of walkers.values()) {
+      if (o === w || o.view.gone) continue;
+      const node = plazaClaim(o);
+      const there = node !== null ? pos(node) : standsThere(o) ? o.view : null;
+      if (there && covers.clash(at, there)) return true;
+    }
+    return false;
+  }
+
   /** The plaza node an area-less agent walks back to: its own, held by nobody else. Null when none is free. */
   function homeNode(w: Walker): string | null {
     if (w.goal.kind === "home" && w.goal.node !== null && !heldByOther(w, w.goal.node)) {
       return w.goal.node;
     }
-    let best: { node: string; total: number } | null = null;
+    let best: { node: string; crowded: boolean; total: number } | null = null;
     for (const node of plazaNodes) {
       if (heldByOther(w, node)) continue;
       const p = cheapest(w, node);
-      if (p !== null && (best === null || p.total < best.total - 1e-9)) {
-        best = { node, total: p.total };
-      }
+      if (p === null) continue;
+      const crowded = crowds(w, pos(node));
+      const gain = best ? Number(best.crowded) - Number(crowded) || best.total - p.total : 1;
+      if (gain > 1e-9) best = { node, crowded, total: p.total };
     }
     return best?.node ?? null;
   }
@@ -664,6 +676,18 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       props.some((p) => Math.abs(x - p.x) < p.halfX && Math.abs(z - p.z) < p.halfZ),
     );
 
+  /** Requests never cover each other: whether `w` here meets another asker, or where one will stop. */
+  function meetsAsker(w: Walker, x: number, z: number): boolean {
+    const body = { x: x + w.offX, z: z + w.offZ };
+    for (const o of walkers.values()) {
+      if (o === w || o.view.gone || !o.hold) continue;
+      const end = o.path.at(-1);
+      const there = end ? { x: end.x + o.offX, z: end.z + o.offZ } : o.view;
+      if (covers.clash(body, there)) return true;
+    }
+    return false;
+  }
+
   /**
    * The nearest point ahead on the street it walks, its end included, where it can stand and
    * covers nobody and no workstation place on screen; failing that, such a point a short step
@@ -681,14 +705,19 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       ? { node: next.node, via: w.last.node }
       : { node: w.last.node, via: next.node };
     const at = (x: number, z: number): Waypoint => ({ x, z, free: true, ...ends });
-    let crowded: { stop: Waypoint; head: boolean; area: number } | undefined;
+    let crowded: { stop: Waypoint; asker: boolean; head: boolean; area: number } | undefined;
     let onAPlace: Waypoint | undefined;
     const good = (stop: Waypoint) => {
       if (!clearToStand(w, stop.x, stop.z)) return false;
-      if (inTheWay(w, stop.x, stop.z)) {
+      const asker = meetsAsker(w, stop.x, stop.z);
+      if (asker || inTheWay(w, stop.x, stop.z)) {
         const { head, area } = hiddenAt(w, stop.x, stop.z);
-        if (!crowded || (head === crowded.head ? area < crowded.area : !head))
-          crowded = { stop, head, area };
+        const gain = crowded
+          ? Number(crowded.asker) - Number(asker) ||
+            Number(crowded.head) - Number(head) ||
+            crowded.area - area
+          : 1;
+        if (gain > 0) crowded = { stop, asker, head, area };
         return false;
       }
       if (!onPlace(w, stop.x, stop.z)) return true;
@@ -791,7 +820,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
 
   // Spawning.
 
-  function spawnPoint(w: Walker, parentId: string | undefined): Waypoint {
+  function spawnPoint(w: Walker, parentId: string | undefined, asks: boolean): Waypoint {
     const taken = (at: { x: number; z: number }) => {
       for (const o of walkers.values()) {
         if (o !== w && !o.view.gone && dist(o.view, at) < spacing * 1.5) return true;
@@ -826,7 +855,10 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         cost: t === null ? i : (findPath(layout, node, t.node)?.length ?? Number.POSITIVE_INFINITY),
       }))
       .sort((a, b) => a.cost - b.cost || a.i - b.i);
-    const free = ranked.find((r) => !heldByOther(w, r.node) && !taken(pos(r.node)));
+    const open = ranked.filter((r) => !heldByOther(w, r.node) && !taken(pos(r.node)));
+    // With nowhere to go it waits here and may ask from here; one that asks already stays here.
+    const clear = t === null || asks ? open.find((r) => !crowds(w, pos(r.node))) : undefined;
+    const free = clear ?? open[0];
     if (free) return point(free.node);
     // Every plaza point is taken: a free spot on a ring inside the plaza, joined to its center.
     const c = pos(layout.plazaNodeId);
@@ -1189,7 +1221,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
           w.guessed = guessed;
           w.hold = false;
           retarget(w);
-          const spawn = spawnPoint(w, intent.parentId);
+          const spawn = spawnPoint(w, intent.parentId, hold);
           w.exitNode = spawn.node;
           moveTo(w, spawn);
           // Route from the spawn point onto the streets, not along the path planned from the plaza.

@@ -76,5 +76,9 @@ export function silhouettes(layout: CityLayout) {
     return { head: over(HEAD) > 0, area: ASKER.reduce((sum, mine) => sum + over(mine), 0) };
   };
 
-  return Object.assign(covers, { hides });
+  /** Whether two that ask, standing at `a` and `b`, hide any of each other: the nearer one does. */
+  const clash = (a: Point, b: Point): boolean =>
+    (apart(a, b)[1] > 0 ? hides(a, b, true) : hides(b, a, true)).area > 0;
+
+  return Object.assign(covers, { hides, clash });
 }

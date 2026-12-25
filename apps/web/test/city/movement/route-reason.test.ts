@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { loadMoment } from "../../../../../fixtures/moments/index.ts";
+import { planBreaks } from "../../../src/city/breaks/plan.ts";
+import { breakSpots, planInputs } from "../../../src/city/breaks/usePlan.ts";
 import { createCameraRig } from "../../../src/city/interaction/cameraRig.ts";
 import { createSelectionStore } from "../../../src/city/interaction/selection.ts";
 import { CITY_LAYOUT } from "../../../src/city/layout/index.ts";
@@ -44,11 +46,43 @@ const slot = (id: string) => {
   return s;
 };
 
+/** The breaks the city would have people on at `ms`, over every project it shows. */
+function breaksAt(ms: number, from: typeof moment) {
+  const now = Date.parse(from.startsAt) + ms;
+  const shown = from.projects.map(({ id }) => {
+    const state = from.stateAt(ms)[id];
+    if (!state) throw new Error("no project");
+    const store = createDataStore({ now: () => now });
+    store.getState().reset(id);
+    store.getState().applySnapshotState(state);
+    const { agents, attention } = store.getState();
+    return { state, agents, attention };
+  });
+  const plan = planBreaks(
+    planInputs({
+      now,
+      enabled: true,
+      night: false,
+      layout: L,
+      agents: shown.flatMap(({ agents }) => agents),
+      activity: Object.assign({}, ...shown.map(({ state }) => state.activity)),
+      attention: shown.flatMap(({ attention }) => attention),
+      sessions: Object.assign({}, ...shown.map(({ state }) => state.sessions)),
+    }),
+  );
+  return { breaks: plan.agents, breakSpots: breakSpots(plan, L) };
+}
+
 /** What the city would ask of its navigator at `ms` of the recording. */
-function intentsAt(ms: number, project = PROJECT): NavIntent[] {
-  const state = moment.stateAt(ms)[project];
+function intentsAt(
+  ms: number,
+  project = PROJECT,
+  from = moment,
+  breaks?: ReturnType<typeof breaksAt>,
+): NavIntent[] {
+  const state = from.stateAt(ms)[project];
   if (!state) throw new Error("no project");
-  const store = createDataStore({ now: () => Date.parse(moment.startsAt) + ms });
+  const store = createDataStore({ now: () => Date.parse(from.startsAt) + ms });
   store.getState().reset(project);
   store.getState().applySnapshotState(state);
   const { agents, attention } = store.getState();
@@ -61,6 +95,7 @@ function intentsAt(ms: number, project = PROJECT): NavIntent[] {
       toolCalls: state.toolCalls,
       tasks: state.tasks,
       teams: state.teams,
+      ...breaks,
     },
     DEFAULT_ACTIVITY_AREAS,
     () => ({ x: 0, y: 0, z: 0, heading: 0 }),
@@ -70,6 +105,7 @@ function intentsAt(ms: number, project = PROJECT): NavIntent[] {
 interface Recording {
   reducedMotion?: boolean;
   intents?: (ms: number) => NavIntent[];
+  from?: ReturnType<typeof loadMoment>;
 }
 
 /** The city shows every project of the recording at once. */
@@ -97,12 +133,12 @@ const ring = (() => {
 const WORK = { workshop: "workshop", test_lab: "testLab", archives: "archives" } as const;
 
 /** Plays the recording into a fresh navigator, in 50 ms frames. */
-function recording({ intents = intentsAt, ...options }: Recording = {}) {
+function recording({ intents = intentsAt, from = moment, ...options }: Recording = {}) {
   const nav = createNavigator({ confirmMs: CONFIRM_MS, ...options });
   nav.sync(intents(0), { place: true });
   nav.tick(0);
   let now = 0;
-  const changes = [...new Set(moment.events.map((e) => e.atMs))].filter((t) => t > 0);
+  const changes = [...new Set(from.events.map((e) => e.atMs))].filter((t) => t > 0);
   const to = (ms: number) => {
     while (now < ms) {
       const next = Math.min(ms, now + FRAME_MS, ...changes.filter((t) => t > now));
@@ -272,6 +308,100 @@ describe("the Everyday walk", () => {
     expect(nav.route(ID)).toBeNull();
   });
 });
+
+// A known limit (M11.24): heard of this way round, one waits where the walk to the Test Lab has to
+// stop, and nothing within reach of that walker shows both.
+const STILL_COVERED: Record<string, string[]> = {
+  "busy, the other project first": [
+    "0001 under 0005: from 24000, 920 px",
+    "0001 under 0005 (asks): from 26000, 287 px",
+  ],
+};
+
+// Requests are the one thing that must never cover each other (M11.24). The page may hear of
+// either project first, and that decides who stands where.
+describe.each([
+  ["everyday", "as recorded"],
+  ["everyday", "the other project first"],
+  ["busy", "as recorded"],
+  ["busy", "the other project first"],
+] as const)("everyone who asks in the %s minute, %s", (name, order) => {
+  it("shows its head, raised hand and ring, as drawn", { timeout: 60_000 }, () => {
+    const from = loadMoment(name);
+    const projects = order === "as recorded" ? from.projects : [...from.projects].reverse();
+    // With the breaks the app plans: the Busy minute opens with one of its askers at the bar.
+    const intents = (ms: number) => {
+      const breaks = breaksAt(ms, from);
+      return projects.flatMap(({ id }) => intentsAt(ms, id, from, breaks));
+    };
+    const { nav, to } = recording({ intents, from });
+    const covered = new Map<string, number>();
+    for (let ms = 0; ms <= 60_000; ms += 250) {
+      to(ms);
+      const holds = new Set(intents(ms).flatMap(({ id, hold }) => (hold ? [id] : [])));
+      for (const [pair, px] of askersCovered(nav, holds)) {
+        covered.set(`${pair}: from ${ms}`, covered.get(`${pair}: from ${ms}`) ?? px);
+      }
+    }
+    expect(firstOfEach(covered)).toEqual(STILL_COVERED[`${name}, ${order}`] ?? []);
+  });
+});
+
+// Whoever has no workstation waits on the plaza, and any of them may ask next.
+it.each([2, 5])("%i who ask from the plaza never cover each other", (n) => {
+  const intents = Array.from({ length: n }, (_, i): NavIntent => ({ id: `p${i}`, area: null }));
+  const { nav, run } = bench(intents);
+  nav.sync(intents.map((intent) => ({ ...intent, hold: true })));
+  run(8_000);
+  expect([...askersCovered(nav, new Set(intents.map(({ id }) => id)))]).toEqual([]);
+});
+
+/** What is hidden of each asker's head, raised hand and ring, as drawn, by whom. */
+function askersCovered(nav: Navigator, holds: ReadonlySet<string>): Map<string, number> {
+  // The head and the raised hand: everything it draws above its shoulders.
+  const upper = (heading: number) =>
+    [...pixelsOf(heading, [{ asking: true }])].filter((p) => Number(p.split(",")[1]) < -30);
+  const covered = new Map<string, number>();
+  const here = nav.list().filter((a) => !a.gone);
+  for (const asker of here.filter(({ id }) => holds.has(id))) {
+    const at = screenOf(asker.x, asker.z);
+    for (const other of here) {
+      // The crew layer draws a helper beside its parent, not where the navigator has it.
+      if (other.id === asker.id || other.id.includes(":h") || other.id.includes("scout")) continue;
+      const asks = holds.has(other.id);
+      if (!asks && (other.onTheWay || other.queued)) continue;
+      const by = screenOf(other.x, other.z);
+      const [dx, dy] = [by.x - at.x, by.y - at.y];
+      const work = WORK[other.slotId?.split(":")[0] as keyof typeof WORK];
+      const theirs = pixelsOf(
+        other.heading,
+        asks ? [{ asking: true }] : work ? [{}, { work }] : [{}],
+      );
+      // Whoever stands nearer the viewer is drawn over the other; the ring is on the ground.
+      const front = dy > 0 ? shared(new Set(upper(asker.heading)), theirs, dx, dy) : 0;
+      const under = asks
+        ? shared(new Set(ring.filter((p) => Number(p.split(",")[1]) < dy)), theirs, dx, dy)
+        : 0;
+      if (front + under === 0) continue;
+      covered.set(
+        `${asker.id.slice(-4)} under ${other.id.slice(-4)}${asks ? " (asks)" : ""}`,
+        front + under,
+      );
+    }
+  }
+  return covered;
+}
+
+/** The first moment of each pair, with how much is hidden there. */
+function firstOfEach(covered: ReadonlyMap<string, number>): string[] {
+  const seen = new Set<string>();
+  return [...covered].flatMap(([key, px]) => {
+    const pair = key.slice(0, key.indexOf(": from"));
+    if (seen.has(pair)) return [];
+    seen.add(pair);
+    return [`${key}, ${px} px`];
+  });
+}
 
 describe("a request stops clear of the workstations", () => {
   // Nobody stands at any of these places when the request arrives.
