@@ -1142,9 +1142,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
           w.hold = false;
           continue;
         }
-        // A request stops the walk under way, which keeps its own mark.
-        if (isNew || !hold) w.guessed = guessed;
         if (!isNew && !revived && hold === w.hold && area === w.area && breakNode === w.breakNode) {
+          w.guessed = guessed;
           continue;
         }
         w.returnTotal = 0;
@@ -1158,6 +1157,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
           w.view.gone = false;
         }
         if (isNew) {
+          w.guessed = guessed;
           w.hold = false;
           retarget(w);
           const spawn = spawnPoint(w, intent.parentId);
@@ -1181,6 +1181,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
           fresh.push(w);
         } else {
           retarget(w);
+          // Only now: a request that stops the walk under way reads that walk's own certainty.
+          w.guessed = guessed;
         }
       }
       for (const w of walkers.values()) {

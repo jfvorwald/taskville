@@ -277,6 +277,33 @@ describe("a request stops clear of the workstations", () => {
   });
 });
 
+describe("how sure a destination is, across a request", () => {
+  // The walk to the Archives is interrupted; the Test Lab arrives with the request or during it.
+  it.each([
+    ["an inferred Test Lab, with the request", false, true, false],
+    ["a recorded Test Lab, with the request", true, false, false],
+    ["an inferred Test Lab, during the request", false, true, true],
+    ["a recorded Test Lab, during the request", true, false, true],
+  ] as const)("keeps each walk's own: %s", (_, walkGuessed, nextGuessed, later) => {
+    const { nav, run } = bench([work("a", "workshop")]);
+    nav.sync([work("a", "archives", { guessed: walkGuessed })]);
+    run(2_000);
+    expect(at(nav, "a").walking).toBe(true);
+    const next = work("a", "test_lab", { guessed: nextGuessed, hold: true });
+    if (later) {
+      nav.sync([work("a", "archives", { guessed: walkGuessed, hold: true })]);
+      run(1_000);
+    }
+    nav.sync([next]);
+    run(3_000);
+    expect(nav.get("a")).toMatchObject({ stoppedToward: "archives", guessed: walkGuessed });
+    // Answered, with no activity that names a place.
+    nav.sync([work("a", null)]);
+    run(2_000);
+    expect(nav.get("a")).toMatchObject({ toward: "test_lab", guessed: nextGuessed });
+  });
+});
+
 describe("a new destination", () => {
   it("waits 350 ms before the trip, and merges quicker changes where the agent is", () => {
     const { nav, run } = bench([work("a", "archives")]);
