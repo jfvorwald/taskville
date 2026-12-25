@@ -13,17 +13,20 @@ export function formatWaiting(ms: number): string {
  * default-ignorable code points.
  */
 const HIDDEN =
-  /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]|\u034f|\u3164|\uffa0|[\ufe00-\ufe0f]|[\u{e0000}-\u{e007f}]|[\u115f\u1160]|[\u17b4\u17b5]|[\u180b-\u180d]|\u180f|[\u{e0100}-\u{e01ef}]/u;
+  /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]|\u034f|\u3164|\uffa0|[\ufe00-\ufe0f]|[\u{e0000}-\u{e007f}]|[\u115f\u1160]|[\u17b4\u17b5]|[\u180b-\u180d]|\u180f|[\u{e0100}-\u{e01ef}]|\p{Default_Ignorable_Code_Point}/u;
 
 /** Non-ASCII spaces: marked on the card, but real characters of a path, so kept when copying. */
 const NON_ASCII_SPACE = /[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\u2800]/u;
+
+/** Lone surrogates, private-use and unassigned code points draw as nothing or as a blank box. */
+const NO_GLYPH = /[\p{Cs}\p{Co}\p{Cn}]/u;
 
 function isInvisible(char: string): boolean {
   return char !== "\t" && char !== "\n" && HIDDEN.test(char);
 }
 
 function isHidden(char: string): boolean {
-  return isInvisible(char) || NON_ASCII_SPACE.test(char);
+  return isInvisible(char) || NON_ASCII_SPACE.test(char) || NO_GLYPH.test(char);
 }
 
 /**

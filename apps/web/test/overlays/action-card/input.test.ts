@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inputText } from "../../../src/overlays/action-card/input.ts";
+import { inputProblem, inputText } from "../../../src/overlays/action-card/input.ts";
 
 // M4.07: the text the card shows for a held request's `toolInput` (any JSON). It is the exact
 // input, never summarized or cut: a string as it is, a Bash-style `{ command }` as the command
@@ -39,5 +39,36 @@ describe("inputText", () => {
 
   it("keeps markup as plain characters (escaping is the renderer's job)", () => {
     expect(inputText("<img src=x onerror=alert(1)>")).toBe("<img src=x onerror=alert(1)>");
+  });
+});
+
+describe("inputProblem (M11.17)", () => {
+  it.each([
+    ["no input", undefined],
+    ["null", null],
+    ["an empty string", ""],
+    ["only spaces", " \n\t "],
+    ["an empty object", {}],
+    ["an empty list", []],
+    ["a blank command", { command: "  " }],
+    ["a blank command beside a description", { command: "", description: "Tidy up" }],
+  ])("calls %s empty", (_name, toolInput) => {
+    expect(inputProblem(toolInput)).toBe("empty");
+  });
+
+  it.each([
+    ["a number", 7],
+    ["a boolean", false],
+  ])("calls %s malformed", (_name, toolInput) => {
+    expect(inputProblem(toolInput)).toBe("malformed");
+  });
+
+  it.each([
+    ["a command", { command: "ls" }],
+    ["a string", "ls"],
+    ["a file write", { file_path: "a.txt", content: "" }],
+    ["a list", ["ls"]],
+  ])("accepts %s", (_name, toolInput) => {
+    expect(inputProblem(toolInput)).toBeNull();
   });
 });

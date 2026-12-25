@@ -12,3 +12,14 @@ export function inputText(toolInput: unknown): string {
   }
   return JSON.stringify(toolInput, null, 2) ?? "null";
 }
+
+/** Why a held input cannot stand for what would run, or null when it can. */
+export function inputProblem(toolInput: unknown): "empty" | "malformed" | null {
+  if (toolInput === null || toolInput === undefined) return "empty";
+  if (typeof toolInput === "string") return toolInput.trim() === "" ? "empty" : null;
+  if (typeof toolInput !== "object") return "malformed";
+  if (Object.keys(toolInput).length === 0) return "empty";
+  // A blank command is empty whatever else comes with it, a description included.
+  const { command } = toolInput as { command?: unknown };
+  return typeof command === "string" && command.trim() === "" ? "empty" : null;
+}

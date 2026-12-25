@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cardTarget } from "../../../src/overlays/action-card/target.ts";
+import { cardTarget, heldRefusal } from "../../../src/overlays/action-card/target.ts";
 
 // M4.07: which request the action card is about. The card opens for the selected agent when that
 // agent has a `needs_you` attention record that points at a request (ARCHITECTURE.md 2.4).
@@ -162,5 +162,48 @@ describe("cardTarget", () => {
       agents: {},
     });
     expect(target?.heuristic ?? false).toBe(false);
+  });
+});
+
+describe("heldRefusal (M11.17): the held input must be of the request shown", () => {
+  const live = {
+    projectId: "proj-1",
+    requestId: "req-1",
+    agentId: "a1",
+    sessionId: "sess-1",
+    toolName: "Bash",
+  };
+  const held = {
+    projectId: "proj-1",
+    requestId: "req-1",
+    sessionId: "sess-1",
+    toolName: "Bash",
+    toolInput: { command: "ls" },
+  };
+
+  it("accepts the same project, request, session and tool", () => {
+    expect(heldRefusal(held, live)).toBeNull();
+  });
+
+  it.each(["projectId", "requestId", "sessionId", "toolName"] as const)(
+    "refuses another %s",
+    (field) => {
+      expect(heldRefusal({ ...held, [field]: "other" }, live)).toBe("mismatch");
+    },
+  );
+
+  it.each([{ truncated: true }, { clipped: true }, { truncated: "yes" }])(
+    "refuses an input marked %o",
+    (mark) => {
+      expect(heldRefusal({ ...held, ...mark }, live)).toBe("clipped");
+    },
+  );
+
+  it("accepts an input marked as not cut", () => {
+    expect(heldRefusal({ ...held, truncated: false } as typeof held, live)).toBeNull();
+  });
+
+  it("refuses an empty input", () => {
+    expect(heldRefusal({ ...held, toolInput: {} as typeof held.toolInput }, live)).toBe("empty");
   });
 });
