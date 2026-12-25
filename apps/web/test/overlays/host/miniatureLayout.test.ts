@@ -186,7 +186,9 @@ describe("layoutCards", () => {
       line !== undefined &&
       ([box.left, box.right].includes(line.x2) || [box.top, box.bottom].includes(line.y2));
     expect(onEdge).toBe(true);
-    expect(line && runsThrough(line, person)).toBe(false);
+    // It starts on the figure: it may leave the person's box, never cross their torso.
+    const torso = { left: 710, top: 402, right: 730, bottom: 440 };
+    expect(line && runsThrough(line, torso)).toBe(false);
   });
 
   it("keeps a card where it was while the place is still good, though its person walks", () => {
@@ -262,6 +264,79 @@ describe("layoutCards", () => {
       expect(result.row, `seed ${seed}`).toBeDefined();
       // Everyone who has a card has one clear of the row.
       expect(faults(request, result), `seed ${seed}`).toEqual([]);
+    }
+  });
+});
+
+describe("where a card set apart goes", () => {
+  const card = { id: "a", width: 250, height: 74 };
+  const length = (c: PlacedCard | undefined) =>
+    c?.line === undefined ? 0 : Math.hypot(c.line.x2 - c.line.x1, c.line.y2 - c.line.y1);
+  const centre = (c: PlacedCard) => ({ x: c.left + c.width / 2, y: c.top + c.height / 2 });
+  /** Everything within `reach` of the person is taken. */
+  const around = (person: Rect, reach: number): Rect => ({
+    left: person.left - reach,
+    top: person.top - reach,
+    right: person.right + reach,
+    bottom: person.bottom + reach,
+  });
+  const place = (
+    person: Rect,
+    blocked: readonly Rect[],
+    over: Partial<LayoutCard> = {},
+    previous?: ReadonlyMap<string, { left: number; top: number }>,
+  ) =>
+    layoutCards({
+      viewport: VIEW,
+      reserved: [...CHROME, person, ...blocked],
+      cards: [{ ...card, body: person, ...over }],
+      ...(previous === undefined ? {} : { previous }),
+    }).placed[0];
+
+  it("stays near its person, not out in a margin", () => {
+    const person = body(720, 450);
+    const found = place(person, [around(person, 90)]);
+    expect(length(found)).toBeGreaterThan(0);
+    expect(length(found)).toBeLessThanOrEqual(270);
+  });
+
+  it("stays on its person's side of the view", () => {
+    for (const x of [500, 940]) {
+      const person = body(x, 450);
+      const found = place(person, [around(person, 60)]) as PlacedCard;
+      expect(Math.sign(centre(found).x - VIEW.width / 2), `${x}`).toBe(Math.sign(x - 720));
+    }
+  });
+
+  it("puts a request below its person rather than above", () => {
+    const person = body(720, 450);
+    const found = place(person, [around(person, 40)], { decision: true }) as PlacedCard;
+    expect(centre(found).y).toBeGreaterThan(person.bottom);
+  });
+
+  it("moves a long line's card once its person has settled, and not before", () => {
+    const person = body(1000, 450);
+    // Too long a line for a new place, short enough to stay while its person walks.
+    const previous = new Map([["a", { left: 360, top: 400 }]]);
+    expect(place(person, [], {}, previous)).toMatchObject({ left: 360, top: 400 });
+    const settled = place(person, [], { settle: true }, previous);
+    expect(settled).not.toMatchObject({ left: 360, top: 400 });
+    expect(length(settled)).toBeLessThanOrEqual(270);
+  });
+
+  it("leaves a short line's card alone when its person settles", () => {
+    const person = body(1000, 450);
+    const first = place(person, [around(person, 60)]) as PlacedCard;
+    const again = place(person, [], { settle: true }, new Map([["a", first]]));
+    expect(again).toMatchObject({ left: first.left, top: first.top });
+  });
+
+  it("starts the line on the figure, not in the street beside it", () => {
+    const person = body(720, 450);
+    for (const blocked of [around(person, 90), around(person, 200)]) {
+      const line = place(person, [blocked])?.line;
+      // The middle of the figure: its torso and the ring at its feet are drawn there.
+      expect(Math.abs((line?.x1 ?? 0) - 720)).toBeLessThanOrEqual(14);
     }
   });
 });

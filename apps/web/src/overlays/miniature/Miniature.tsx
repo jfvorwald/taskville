@@ -42,6 +42,37 @@ const EMPTY: LayoutResult = { placed: [], overflow: [] };
 const NUMBERS = { live: new Map<string, number>(), history: new Map<string, number>() };
 
 type Size = { readonly width: number; readonly height: number };
+/** How long somebody has to stand before their card may move to them. */
+const STOOD_MS = 700;
+
+/** Where somebody was last drawn, since when, and whether their card was offered a move since. */
+interface Standing {
+  readonly x: number;
+  readonly y: number;
+  readonly since: number;
+  offered: boolean;
+}
+
+/**
+ * Those whose card may move now: each has arrived and stands still, and is asked once for that
+ * arrival. `standing` remembers from one look to the next.
+ */
+function settled(
+  standing: Map<string, Standing>,
+  people: ReadonlyMap<string, Person>,
+  now: number,
+): Set<string> {
+  const found = new Set<string>();
+  for (const [id, { body }] of people) {
+    const held = standing.get(id);
+    if (held === undefined || Math.hypot(body.left - held.x, body.top - held.y) > 2) {
+      standing.set(id, { x: body.left, y: body.top, since: now, offered: false });
+    } else if (!held.offered && now - held.since >= STOOD_MS) {
+      found.add(id);
+    }
+  }
+  return found;
+}
 
 export interface MiniatureProps extends OverlayProps {
   store?: DataStore | undefined;
@@ -152,6 +183,8 @@ export function Miniature({
   const watch = useResized(bump);
   const [layout, setLayout] = useState<LayoutResult>(EMPTY);
   const shownLayout = useRef(EMPTY);
+  const standing = useRef(new Map<string, Standing>());
+  const [pointed, setPointed] = useState<string | null>(null);
   // The signs and the chrome: a line passes under them, so that their words stay readable.
   const [under, setUnder] = useState<readonly Rect[]>([]);
   const cut = useId();
@@ -179,17 +212,25 @@ export function Miniature({
       card.request === undefined && !people.has(card.agentId) ? card.key : undefined;
     const elsewhere = cards.flatMap((card) => away(card) ?? []);
     const sizes = sizesIn(root);
+    const arrived = settled(standing.current, people, performance.now());
     const next = layoutCards({
       viewport,
       reserved,
       cards: cards
         .filter((card) => away(card) === undefined && sizes.has(card.key))
-        .map((card) => ({
-          id: card.key,
-          ...(sizes.get(card.key) as Size),
-          decision: card.request !== undefined,
-          body: people.get(card.agentId)?.body,
-        })),
+        .map((card) => {
+          // A card under the pointer, in focus or selected never moves under the viewer.
+          const free = card.key !== pointed && card.agentId !== selection.selectedId;
+          const settle = free && arrived.has(card.agentId);
+          if (settle) (standing.current.get(card.agentId) as Standing).offered = true;
+          return {
+            id: card.key,
+            ...(sizes.get(card.key) as Size),
+            decision: card.request !== undefined,
+            body: people.get(card.agentId)?.body,
+            settle,
+          };
+        }),
       previous: new Map(shownLayout.current.placed.map((c) => [c.id, c])),
       row: ROW,
       listed: elsewhere.length > 0,
@@ -216,7 +257,6 @@ export function Miniature({
   });
   useEffect(() => () => occupied.clear(), []);
 
-  const [pointed, setPointed] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(false);
   const placed = new Map(layout.placed.map((c) => [c.id, c]));
   const unplaced = new Set(layout.overflow);
