@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useSoundscape } from "../audio/index.ts";
 import { fileScreenOverlay } from "../city/crew/file-screen/ConnectedFileScreen.tsx";
+import { fileScreenStore } from "../city/crew/file-screen/fileScreenStore.ts";
 import { cameraControlsOverlay, useSelection } from "../city/interaction/index.ts";
 import { selectionStore } from "../city/interaction/selection.ts";
 import { agentLabelsOverlay, countsSelector } from "../city/movement/index.ts";
@@ -18,6 +19,7 @@ import {
 import type { CityPreview } from "../wiring/cityPreview.ts";
 import { themedSettingsOverlay } from "../wiring/index.ts";
 import { ACTION_CARD_ID, useCardTarget } from "./action-card/index.ts";
+import { currentFile } from "./agent-panel/shell/facts.ts";
 import { AGENT_PANEL_ID } from "./agent-panel/shell/index.ts";
 import { attentionStore, useAttentionFeed, useAttentionReady } from "./header/attentionSync.ts";
 import {
@@ -76,6 +78,23 @@ function localStorageOrNull(): Storage | null {
   } catch {
     return null;
   }
+}
+
+/** The file screen is drawn in the city, so for the preview it reads the city's agents (M11.22). */
+function CityFileScreen({ store }: { store: DataStore }) {
+  const { selectedId } = useSelection();
+  const agents = useData((s) => s.state?.agents, store);
+  const toolCalls = useData((s) => s.state?.toolCalls, store);
+  const agentId =
+    selectedId !== null && agents !== undefined && Object.hasOwn(agents, selectedId)
+      ? selectedId
+      : null;
+  const path = agentId !== null && toolCalls ? currentFile(agentId, toolCalls) : null;
+  useEffect(() => {
+    fileScreenStore.set({ agentId, path });
+    return () => fileScreenStore.set({ agentId: null, path: null });
+  }, [agentId, path]);
+  return null;
 }
 
 /** Reserve space for the complete header and, when shown, the floating Settings row. */
@@ -181,7 +200,6 @@ export function OverlayRoot({
     const picked =
       live && selection.selectedId !== null ? preview.ref(selection.selectedId) : undefined;
     const owner = picked?.projectId ?? projectId;
-    const own = live ? preview.project(owner) : store;
     const ownSelection = live
       ? {
           selectedId: picked?.id ?? null,
@@ -189,19 +207,20 @@ export function OverlayRoot({
             selection.select(id === null ? null : preview.sceneId(owner, id)),
         }
       : selection;
-    render = (id, Overlay, props) =>
-      id === ACTION_CARD_ID || id === AGENT_PANEL_ID ? (
+    render = (id, Overlay, props) => {
+      if (id === fileScreenOverlay.id) return <CityFileScreen store={preview.scene} />;
+      if (id !== ACTION_CARD_ID && id !== AGENT_PANEL_ID) return <Overlay {...props} />;
+      return (
         <PresentedSidebar
           key={owner}
-          store={own}
+          store={live ? preview.project(owner) : store}
           recordedTarget={recordedTarget}
           liveTarget={preview.plain(liveTarget)}
         >
           <Overlay {...props} selection={ownSelection} />
         </PresentedSidebar>
-      ) : (
-        <Overlay {...props} />
       );
+    };
   }
 
   const storage = useMemo(localStorageOrNull, []);

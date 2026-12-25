@@ -1,4 +1,7 @@
 import { useEffect, useLayoutEffect, useState } from "react";
+import { envelopeFor } from "../city/crew/envelopes/envelopes.ts";
+import { feedFocus } from "../city/crew/envelopes/feedFocus.ts";
+import { highlightStore } from "../city/crew/highlight/highlightStore.ts";
 import { parseSelectionId, selectionStore } from "../city/interaction/selection.ts";
 import { type CityState, createCityStore } from "../data/city.ts";
 import { startCitySync } from "../data/citySync.ts";
@@ -164,8 +167,10 @@ function createMerge(ids: ReturnType<typeof createIds>) {
 /** A recorded event in the city's IDs. */
 function scopeEvent(event: StoredEnvelope, of: Of): StoredEnvelope {
   const at = (id: string | undefined) => (id === undefined ? undefined : of(id));
+  // A run with no agent is its project's alone, so one project's green never answers another's red.
+  const nobody = event.type === "test.result" ? JSON.stringify([event.projectId]) : undefined;
   const next = patch(event, {
-    agentId: at(event.agentId),
+    agentId: at(event.agentId) ?? nobody,
     sessionId: at(event.sessionId),
     taskId: at(event.taskId),
   });
@@ -335,6 +340,9 @@ export function createCityPreview() {
       if (pending !== undefined) {
         const { projectId, event } = pending;
         const scoped = scopeEvent(event, (id) => ids.of(projectId, id));
+        // A recipient is found by name among everyone shown; another project's is not meant.
+        const to = envelopeFor(scoped, merged?.agents ?? {}, 0)?.toAgentId;
+        if (to && ids.ref(to)?.projectId !== projectId) return;
         for (const listener of [...listeners]) listener(scoped);
       }
     };
@@ -350,6 +358,23 @@ export function createCityPreview() {
       surface: "browser",
       audience: audience(),
       fallbackProjectId: DEFAULT_PROJECT_ID,
+    });
+    // The panel writes these in its project's own IDs; the city reads them in the city's.
+    const offHighlight = highlightStore.subscribe(() => {
+      const selected = selectedAgent();
+      const projectId = selected === null || history ? undefined : ids.ref(selected)?.projectId;
+      if (projectId === undefined) return;
+      const { openAgentId, hoveredId } = highlightStore.getSnapshot();
+      const scoped = (id: string | null) => (id === null ? null : ids.known(projectId, id));
+      highlightStore.open(scoped(openAgentId));
+      highlightStore.hover(scoped(hoveredId));
+    });
+    // And the other way: a clicked envelope names its sender in the city's IDs.
+    const offFocus = feedFocus.subscribe(() => {
+      const focus = feedFocus.getSnapshot();
+      const ref = focus === null || history ? undefined : ids.ref(focus.agentId);
+      if (focus === null || ref === undefined || ref.id === focus.agentId) return;
+      feedFocus.request(ref.id, focus.eventId, focus.toolCallId);
     });
     // Choosing an agent chooses its project, so History and a held Codex request follow it.
     const offSelection = selectionStore.subscribe(() => {
@@ -381,6 +406,8 @@ export function createCityPreview() {
       running = null;
       clearInterval(timer);
       offCity();
+      offHighlight();
+      offFocus();
       offSelection();
       offProject();
       void sync.stop();

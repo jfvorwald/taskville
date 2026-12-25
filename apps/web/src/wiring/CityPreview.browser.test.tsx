@@ -9,14 +9,19 @@ import {
   REDUCER_VERSION,
   replay,
 } from "../../../../packages/domain/src/reducer/index.ts";
+import { storedEnvelopeSchemas } from "../../../../packages/protocol/src/index.ts";
 import { at, eventLog, FakeCityEngine, SECRET, sse } from "../../test/data/fake-city-engine.ts";
 import { App } from "../App.tsx";
 import { getSoundscape } from "../audio/index.ts";
+import { feedFocus } from "../city/crew/envelopes/feedFocus.ts";
+import { fileScreenStore } from "../city/crew/file-screen/fileScreenStore.ts";
 import { selectionStore } from "../city/interaction/selection.ts";
+import type { StoredEnvelope } from "../data/domain.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../data/project.ts";
 import { dataStore } from "../data/store.ts";
 import { attentionStore } from "../overlays/header/attentionSync.ts";
 import "../styles/tokens.css";
+import { createCityPreview } from "./cityPreview.ts";
 
 // M11.22: the all-project city, mounted in the test-hook build in place of the one-project view.
 // The engine is scripted; all data is synthetic.
@@ -225,6 +230,40 @@ function twins() {
   return { ...harness, projects };
 }
 
+/** A lead with a subagent, editing a file: the same IDs in every project. */
+function crew(name: string) {
+  const emit = eventLog(name);
+  const agent = (id: string, displayName: string, kind: string, parentAgentId?: string) =>
+    emit(
+      "agent.registered",
+      {
+        sourceAgentId: id,
+        displayName,
+        role: "dev",
+        kind,
+        ...(parentAgentId === undefined ? {} : { parentAgentId }),
+      },
+      { agentId: id },
+    );
+  return [
+    agent("lead", `${name} lead`, "session"),
+    agent("helper", `${name} scout`, "subagent", "lead"),
+    emit("session.started", {}, { agentId: "lead", sessionId: "s1" }),
+    emit(
+      "tool_call.started",
+      { toolCallId: "t1", toolName: "Edit", filePaths: [`/synthetic/${name}/notes.md`] },
+      { agentId: "lead", sessionId: "s1" },
+    ),
+  ];
+}
+
+const highlight = () =>
+  (
+    window as unknown as {
+      __taskvilleCrewHighlight?: () => { parentId: string; familyIds: string[] } | null;
+    }
+  ).__taskvilleCrewHighlight?.();
+
 const rows = () => [
   ...document.querySelectorAll<HTMLElement>('[data-testid="agent-list"] [data-agent-id]'),
 ];
@@ -362,7 +401,60 @@ describe("the all-project city preview", () => {
     expect(reads()).toBeGreaterThan(before);
     await expect.poll(() => document.title, WAIT).toBe("(4) Taskville");
     expect(audio.cues).toEqual(["chime"]);
+
+    // The sounds of the project in the header work as today.
+    const done = (taskId: string) =>
+      storedEnvelopeSchemas["task.status_changed"].parse({
+        ...beta.emit("agent.connected", {}, { agentId: "lead" }),
+        type: "task.status_changed",
+        payload: { status: "completed" },
+        taskId,
+      }) as StoredEnvelope;
+    act(() => harness.engine.publish(done("k1")));
+    await expect.poll(() => audio.cues, WAIT).toEqual(["chime", "tick"]);
+    const read = reads();
+    act(() => {
+      harness.engine.drop();
+      harness.engine.append(done("k2"));
+    });
+    await expect.poll(() => reads(), WAIT).toBeGreaterThan(read);
+    await expect.poll(() => dataStore.getState().state?.tasks.k2?.status, WAIT).toBe("completed");
+    expect(audio.cues).toEqual(["chime", "tick"]);
     expect(harness.peak()).toBe(1);
+  });
+
+  it("points the city's highlight, file screen and feed link at the right project", async () => {
+    const harness = appEngine();
+    harness.engine.add("alpha", crew("alpha"));
+    harness.engine.add("beta", crew("beta"));
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(4);
+    // The project that did not get the plain ID.
+    const scoped = rows().find(
+      (r) => r.dataset.agentId !== "lead" && r.textContent?.includes("lead"),
+    );
+    const sceneId = scoped?.dataset.agentId ?? "";
+    const name = scoped?.textContent?.includes("beta") ? "beta" : "alpha";
+
+    await row(new RegExp(`${name} lead`)).click();
+    await expect
+      .poll(() => fileScreenStore.getSnapshot(), WAIT)
+      .toEqual({ agentId: sceneId, path: `/synthetic/${name}/notes.md` });
+
+    await page.getByRole("tab", { name: "Crew" }).click();
+    await expect.poll(() => highlight()?.parentId, WAIT).toBe(sceneId);
+    expect(highlight()?.familyIds).toHaveLength(2);
+    for (const id of highlight()?.familyIds ?? []) expect(id).toContain(name);
+
+    // What a clicked envelope asks for, in the city's IDs.
+    act(() => feedFocus.request(sceneId, "envelope-1"));
+    await expect
+      .poll(
+        () =>
+          document.querySelector('[data-testid="agent-panel-tab-slot"]')?.getAttribute("data-tab"),
+        WAIT,
+      )
+      .toBe("live");
   });
 
   it("watches History as an observer, with no way to answer", async () => {
@@ -402,9 +494,13 @@ describe("the all-project city preview", () => {
       .poll(() => harness.urls().some((u) => u.includes("/events?after=")), WAIT)
       .toBe(true);
     await expect.poll(() => harness.urls(), WAIT).toContain("/v1/attention/events");
+    // The city was asked at mount only (twice at most: StrictMode mounts twice).
+    const asked = harness.cityUrls().length;
+    expect(asked).toBeLessThanOrEqual(2);
     await row(/lead/).click();
     await expect.element(page.getByRole("button", { name: "Allow once" }), WAIT).toBeVisible();
     expect([rows().length, harness.open()]).toEqual([1, 2]);
+    expect(harness.cityUrls()).toHaveLength(asked);
   });
 
   it("closes the stream and empties what it held on unpair", async () => {
@@ -447,5 +543,59 @@ describe("the all-project city preview", () => {
 
     await expect.poll(() => [rows().length, harness.open()], WAIT).toEqual([1, 2]);
     expect(harness.cityUrls()).toEqual([]);
+  });
+});
+
+describe("the events the city scene hears", () => {
+  it("are the live ones, and never let one project act on another's", async () => {
+    const alpha = eventLog("alpha");
+    const beta = eventLog("beta");
+    // A registered agent has a name; one only seen connecting has none.
+    const agent = (emit: typeof alpha, id: string) =>
+      emit(
+        "agent.registered",
+        { sourceAgentId: id, displayName: id, role: "dev", kind: "session" },
+        { agentId: id },
+      );
+    const unnamed = (emit: typeof alpha) => emit("agent.connected", {}, { agentId: "lead" });
+    const tests = (emit: typeof alpha, failed: number) =>
+      emit("test.result", { passed: 1, failed, skipped: 0 });
+    const say = (to: string) => alpha("team.message", { to, kind: "message" }, { agentId: "lead" });
+    const harness = appEngine();
+    harness.engine.add("alpha", [unnamed(alpha), agent(alpha, "friend")]);
+    harness.engine.add("beta", [unnamed(beta), agent(beta, "helper")]);
+    vi.stubGlobal("fetch", harness.fetch);
+
+    const preview = createCityPreview();
+    const heard: StoredEnvelope[] = [];
+    preview.scene.onEvent((event) => heard.push(event));
+    const stop = preview.start(SECRET, () => {});
+    const agents = () => Object.values(preview.scene.getState().state?.agents ?? {});
+    try {
+      await expect.poll(() => agents().length, WAIT).toBe(4);
+      expect(heard).toEqual([]);
+      // Two agents, one ID, no name: the project put in front of the ID is never shown.
+      expect(
+        agents()
+          .filter((a) => a.id.includes("lead"))
+          .map((a) => a.displayName ?? "")
+          .sort(),
+      ).toEqual(["", "lead"]);
+
+      harness.engine.publish(tests(alpha, 1));
+      harness.engine.publish(tests(beta, 0));
+      // Alpha has no helper; beta's is not who it wrote to.
+      harness.engine.publish(say("helper"));
+      harness.engine.publish(say("friend"));
+      await expect
+        .poll(() => heard.map((e) => (e.type === "team.message" ? e.payload.to : e.type)), WAIT)
+        .toEqual(["test.result", "test.result", "friend"]);
+      const [red, green] = heard;
+      expect(red?.agentId).toBeDefined();
+      expect(green?.agentId).toBeDefined();
+      expect(green?.agentId).not.toBe(red?.agentId);
+    } finally {
+      stop();
+    }
   });
 });
