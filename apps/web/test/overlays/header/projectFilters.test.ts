@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProjectSummary } from "../../../src/data/project.ts";
-import { filtered } from "../../../src/overlays/project-picker/filtered.ts";
+import { filtered, leftOut } from "../../../src/overlays/project-picker/filtered.ts";
 
 const project = (id: string, over: Partial<ProjectSummary> = {}): ProjectSummary => ({
   id,
@@ -39,5 +39,10 @@ describe("project filters", () => {
       project("f", at(6)),
     ];
     expect(ids(filtered(projects, "a", new Map([["b", 1]])))).toEqual(["a", "b", "e", "f"]);
+  });
+
+  it("offers the list only for a project that has something and got no filter", () => {
+    expect(leftOut([project("kite"), unused], [project("kite")])).toBe(false);
+    expect(leftOut([project("kite"), project("other")], [project("kite")])).toBe(true);
   });
 });

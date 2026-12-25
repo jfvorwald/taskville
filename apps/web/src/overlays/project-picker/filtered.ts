@@ -27,3 +27,12 @@ export function filtered(
   );
   return projects.filter((p) => chosen.has(p));
 }
+
+/** Whether a project with something in it got no filter, so that the list is needed too. */
+export function leftOut(
+  projects: readonly ProjectSummary[],
+  chips: readonly ProjectSummary[],
+): boolean {
+  const shown = new Set(chips.map((p) => p.id));
+  return projects.some((p) => !shown.has(p.id) && !unused(p));
+}

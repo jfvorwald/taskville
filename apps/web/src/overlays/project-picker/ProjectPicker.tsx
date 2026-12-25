@@ -11,7 +11,7 @@ import { useOptionalSession } from "../../pairing/session.tsx";
 import type { OtherProjectNeedsYou } from "../header/attention.ts";
 import styles from "../header/header.module.css";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
-import { filtered } from "./filtered.ts";
+import { filtered, leftOut } from "./filtered.ts";
 import { projectTint, publishProjectNames } from "./registry.ts";
 
 const REMEMBERED_KEY = "taskville.project";
@@ -159,7 +159,7 @@ function PairedProjectPicker({ secret, filters }: ProjectPickerProps & { secret:
           </button>
         );
       })}
-      {projects.length > chips.length && list("Project")}
+      {leftOut(projects, chips) && list("Project")}
     </InteractiveRegion>
   );
 }
