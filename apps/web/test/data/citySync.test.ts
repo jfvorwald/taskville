@@ -61,6 +61,7 @@ const settled = (store: Store, cursors: Record<string, number>) =>
         connection: "live",
         cursor,
       });
+      expect(store.getState().projects.get(projectId)?.recent.status).not.toBe("loading");
     }
   });
 
@@ -305,10 +306,49 @@ describe("the recent events", () => {
     });
     await settled(store, { pa: 1, pb: 1 });
     await vi.waitFor(() => expect(view(store, "pa").recent.status).toBe("complete"));
-    expect(seen[0]).toBe("unavailable");
+    expect([...new Set(seen)]).toEqual(["loading", "unavailable", "complete"]);
     expect(delays).toContain(500);
     expect(sequences(store, "pa")).toEqual([1]);
     expect(engine.snapshotUrls).toHaveLength(2);
+  });
+
+  it("shows every project while timelines do not answer", async () => {
+    const ids = ["pa", "pb", "pc", "pd", "pe"];
+    const { engine, emit } = engineWith(...ids);
+    const tails = engine.hold(isTimeline);
+    const { store } = setup(engine);
+    await vi.waitFor(() => {
+      for (const id of ids) {
+        expect(view(store, id)).toMatchObject({ connection: "live", cursor: 1 });
+      }
+    });
+    expect(view(store, "pa").recent).toEqual({ status: "loading", events: [] });
+    engine.publish(...filler(emit.pa, 1));
+    await vi.waitFor(() => expect(view(store, "pa").cursor).toBe(2));
+    tails.release();
+    await settled(store, { pa: 2, pb: 1, pc: 1, pd: 1, pe: 1 });
+    expect(sequences(store, "pa")).toEqual([1, 2]);
+  });
+
+  it("gives up on a read that is never answered, and asks again", async () => {
+    const limits: AbortController[] = [];
+    const spy = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+      const limit = new AbortController();
+      limits.push(limit);
+      return limit.signal;
+    });
+    try {
+      const { engine } = engineWith("pa");
+      const snapshot = engine.hold(isSnapshot);
+      const { store } = setup(engine);
+      await vi.waitFor(() => expect(snapshot.held()).toBe(1));
+      limits[0]?.abort(new DOMException("too slow", "TimeoutError"));
+      await vi.waitFor(() => expect(engine.snapshotUrls).toHaveLength(2));
+      snapshot.release();
+      await settled(store, { pa: 1 });
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("joins a tail read late with what was applied meanwhile", async () => {
@@ -606,6 +646,26 @@ describe("frames", () => {
   });
 });
 
+describe("an engine that keeps closing the stream", () => {
+  it("is asked again ever more slowly until the stream holds", async () => {
+    const { engine } = engineWith("pa");
+    const registry = sse("registry", {
+      projects: [{ id: "pa", name: "Project pa", builtin: false, head: 1 }],
+      computedAt: at(30),
+    });
+    engine.fail(isStream, () => new Response(registry), 4);
+    const { store, delays } = setup(engine);
+    await vi.waitFor(() => expect(engine.cityUrls).toHaveLength(5));
+    expect(delays).toEqual([0, 500, 1000, 2000]);
+    await settled(store, { pa: 1 });
+    engine.heartbeat();
+    await quiet();
+    engine.drop();
+    await vi.waitFor(() => expect(engine.cityUrls).toHaveLength(6));
+    expect(delays.at(-1)).toBe(0);
+  });
+});
+
 describe("failures of one project", () => {
   it.each<[string, () => Response, string]>([
     ["is not a snapshot", () => new Response("{}"), "bad_response"],
@@ -744,6 +804,7 @@ describe("a watch", () => {
     engine.heartbeat();
     await settled(store, { pa: 7 });
 
+    for (const url of engine.cityUrls) expect(url).toContain("observer=true");
     expect(engine.timelineUrls).toEqual([]);
     expect(view(store, "pa").recent).toEqual({ status: "unavailable", events: [] });
     sameState(engine, store, "pa");
@@ -795,6 +856,22 @@ describe("an engine without the city view", () => {
     ]);
     await vi.waitFor(() => expect(sequences(store, "unsorted")).toEqual(span(1, 5)));
     sameState(engine, store, "unsorted");
+  });
+
+  it("is not live before it has applied what it missed", async () => {
+    const { engine, emit } = oldEngine();
+    const { store } = setup(engine);
+    await settled(store, { unsorted: 1 });
+    miss(engine, emit.unsorted, 2);
+    const live: number[] = [];
+    engine.drop();
+    await vi.waitFor(() => expect(view(store, "unsorted").connection).toBe("stale"));
+    store.subscribe((s) => {
+      const found = s.projects.get("unsorted");
+      if (found?.connection === "live") live.push(found.cursor);
+    });
+    await settled(store, { unsorted: 3 });
+    expect(live[0]).toBe(3);
   });
 
   it("changes project with the selected one, and only then", async () => {

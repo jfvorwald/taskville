@@ -91,6 +91,26 @@ describe("changes", () => {
     ]);
   });
 
+  it("does not mix two agents' calls that share an ID", () => {
+    const emit = eventLog("pa");
+    const [startA, endA] = call(emit, "t1", "Edit", ["a.ts"], 1, "a1");
+    const [startB, endB] = call(emit, "t1", "Read", ["b.ts"], 1, "a2");
+    expect(brief([startA, startB, endA, endB] as StoredEnvelope[])).toEqual([
+      ["edit", "succeeded", "a.ts"],
+      ["read", "succeeded", "b.ts"],
+    ]);
+  });
+
+  it("says when a request's agent was guessed, also once it is resolved", () => {
+    const emit = eventLog("pa");
+    const ids = { agentId: "a1", at: 1 };
+    const events = [
+      emit("request.opened", { requestId: "r", kind: "permission", heuristic: true }, ids),
+      emit("request.resolved", { requestId: "r", resolution: "answered_elsewhere" }, ids),
+    ];
+    expect(recentChanges(events)).toMatchObject([{ heuristic: true }, { heuristic: true }]);
+  });
+
   it("falls back to the phase when the start is missing", () => {
     const emit = eventLog("pa");
     const finish = emit(
@@ -260,6 +280,41 @@ describe("folding file operations", () => {
     expect(edits.map((c) => c.kind === "tool_call.finished" && c.paths)).toEqual([
       ["a.ts"],
       ["b.ts"],
+    ]);
+  });
+
+  it("does not fold a call received before the group's first", () => {
+    const emit = eventLog("pa");
+    const events = [...edit(emit, "t1", "a.ts", 20), ...edit(emit, "t2", "b.ts", 3)];
+    expect(brief(events)).toEqual([
+      ["edit", "succeeded", "a.ts"],
+      ["edit", "succeeded", "b.ts"],
+    ]);
+  });
+
+  it("counts one file once, however its path was spelled", () => {
+    const emit = eventLog("pa");
+    const events = [
+      ...edit(emit, "t1", "/work/src/a.ts", 1),
+      ...edit(emit, "t2", "/work/src/./a.ts", 2),
+      ...edit(emit, "t3", "/work//src/a.ts", 3),
+      ...edit(emit, "t4", "/work/src/../a.ts", 4),
+    ];
+    // `..` may lead through a link, so it stays a path of its own.
+    expect(brief(events)).toEqual([["edit", "succeeded", "/work/src/a.ts,/work/src/../a.ts"]]);
+  });
+
+  it("folds after a failure close to a clipped start", () => {
+    const emit = eventLog("pa");
+    emit("agent.connected", {}, { agentId: "a1" }); // sequence 1, outside the tail
+    const clipped = [
+      ...call(emit, "t1", "Edit", ["a.ts"], 1, "a1", "failed"),
+      ...edit(emit, "t2", "b.ts", 2),
+      ...edit(emit, "t3", "c.ts", 3),
+    ];
+    expect(brief(clipped)).toEqual([
+      ["edit", "failed", "a.ts"],
+      ["edit", "succeeded", "b.ts,c.ts"],
     ]);
   });
 

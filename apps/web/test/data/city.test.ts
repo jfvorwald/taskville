@@ -54,6 +54,15 @@ describe("the city store", () => {
     expect(selectScopedRequests(state)).toEqual([]);
   });
 
+  it("gives an agent named like an object's own members nothing it does not have", () => {
+    const store = createCityStore({ now: () => NOW });
+    load(store, "pa", [register(eventLog("pa"), "constructor")]);
+    const [agent] = selectScopedAgents(store.getState());
+    expect(agent?.agentId).toBe("constructor");
+    expect(agent).not.toHaveProperty("activity");
+    expect(agent).not.toHaveProperty("session");
+  });
+
   it("is partial while any listed project is not live", () => {
     const { store } = twoProjects();
     expect(store.getState().partial).toBe(false);
