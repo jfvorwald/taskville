@@ -146,8 +146,11 @@ describe("changes", () => {
     const started = emit("session.started", {}, ids);
     const prompt = emit("session.prompt_submitted", {}, ids);
     // No schema carries these yet; a later engine adds them to the same payloads.
-    const titled = { ...started, payload: { title: "Door work" } } as StoredEnvelope;
-    const lined = { ...prompt, payload: { promptLine: "fix the door" } } as StoredEnvelope;
+    const titled = { ...started, payload: { title: "Door work" } } as unknown as StoredEnvelope;
+    const lined = {
+      ...prompt,
+      payload: { promptLine: "fix the door" },
+    } as unknown as StoredEnvelope;
 
     const bare = recentChanges([started, prompt]);
     expect(bare[0]).not.toHaveProperty("title");

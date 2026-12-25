@@ -186,7 +186,7 @@ export function recentChanges(events: readonly StoredEnvelope[]): readonly Chang
       case "tool_call.started": {
         const operation = operationOf(e.payload.toolName);
         if (group && (group.agentId !== who || group.operation !== operation)) group = undefined;
-        return;
+        break;
       }
       case "tool_call.finished": {
         const start = starts.get(e.payload.toolCallId);
@@ -203,7 +203,10 @@ export function recentChanges(events: readonly StoredEnvelope[]): readonly Chang
           operation !== undefined &&
           operation !== "other" &&
           paths.length > 0;
-        if (!foldable) return add(detail, start?.receivedAt);
+        if (!foldable) {
+          add(detail, start?.receivedAt);
+          break;
+        }
         const at = Date.parse(e.receivedAt);
         const last = changes.at(-1);
         if (
@@ -218,52 +221,59 @@ export function recentChanges(events: readonly StoredEnvelope[]): readonly Chang
             ...base,
             paths: [...new Set([...last.paths, ...paths])],
           };
-          return;
+          break;
         }
         const whole = !cut(index, who, operation);
         add(detail, start?.receivedAt);
         if (whole) group = { agentId: who, operation, firstAt: at };
-        return;
+        break;
       }
       case "activity.started": {
         const { activity, sourceValue, heuristic = false } = e.payload;
         const marker = JSON.stringify([activity, sourceValue, heuristic]);
         if (markers.get(who) === marker) {
           if (group?.agentId !== who) group = undefined;
-          return;
+          break;
         }
         markers.set(who, marker);
-        return add({ kind: e.type, activity, heuristic });
+        add({ kind: e.type, activity, heuristic });
+        break;
       }
       case "activity.ended":
         markers.delete(who);
-        return add({ kind: e.type });
+        add({ kind: e.type });
+        break;
       case "session.started":
         markers.delete(who);
-        return add({ kind: e.type, ...present({ title: optionalText(e.payload, "title") }) });
+        add({ kind: e.type, ...present({ title: optionalText(e.payload, "title") }) });
+        break;
       case "session.prompt_submitted":
         markers.delete(who);
-        return add({
+        add({
           kind: e.type,
           ...present({ promptLine: optionalText(e.payload, "promptLine") }),
         });
+        break;
       case "session.turn_failed":
         markers.delete(who);
-        return add({ kind: e.type, ...present({ reason: e.payload.reason }) });
+        add({ kind: e.type, ...present({ reason: e.payload.reason }) });
+        break;
       case "session.ended":
       case "session.turn_ended":
       case "session.idle_prompt":
         markers.delete(who);
-        return add({ kind: e.type });
+        add({ kind: e.type });
+        break;
       case "request.opened": {
         const { requestId, kind, toolName } = e.payload;
         opened.set(requestId, { ...e.payload, receivedAt: e.receivedAt });
-        return add({ kind: e.type, requestId, requestKind: kind, ...present({ toolName }) });
+        add({ kind: e.type, requestId, requestKind: kind, ...present({ toolName }) });
+        break;
       }
       case "request.resolved":
       case "request.expired": {
         const request = opened.get(e.payload.requestId);
-        return add(
+        add(
           {
             kind: e.type,
             requestId: e.payload.requestId,
@@ -274,28 +284,35 @@ export function recentChanges(events: readonly StoredEnvelope[]): readonly Chang
           },
           request?.receivedAt,
         );
+        break;
       }
       case "agent.finished":
-        return add({
+        add({
           kind: e.type,
           ...present({ outcome: e.payload.outcome, summary: e.payload.summary }),
         });
+        break;
       case "team.message":
-        return add({ kind: e.type, to: e.payload.to, messageKind: e.payload.kind });
+        add({ kind: e.type, to: e.payload.to, messageKind: e.payload.kind });
+        break;
       case "test.result": {
         const { passed, failed, skipped } = e.payload;
-        return add({ kind: e.type, passed, failed, skipped });
+        add({ kind: e.type, passed, failed, skipped });
+        break;
       }
       case "git.commit": {
         const { repo, sha, subject, files } = e.payload;
-        return add({ kind: e.type, repo, sha, ...present({ subject, files }) });
+        add({ kind: e.type, repo, sha, ...present({ subject, files }) });
+        break;
       }
       case "git.ref_moved": {
         const { repo, ref, to } = e.payload;
-        return add({ kind: e.type, repo, ref, to });
+        add({ kind: e.type, repo, ref, to });
+        break;
       }
       case "git.merge":
-        return add({ kind: e.type, repo: e.payload.repo, sha: e.payload.sha });
+        add({ kind: e.type, repo: e.payload.repo, sha: e.payload.sha });
+        break;
       default:
         // Not news of its own, but it does end a group.
         group = undefined;
