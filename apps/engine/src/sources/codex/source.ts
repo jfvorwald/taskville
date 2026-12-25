@@ -91,15 +91,20 @@ export class CodexSource {
     return mapCodexHook(payload, ctx);
   }
 
-  /** A session is known once its main agent is registered in the project's projection (it survives a restart). */
+  /**
+   * A session is known once its main agent is registered in the project's projection (it survives
+   * a restart), and while it has an open request: its end must close that even when its start was
+   * never recorded.
+   */
   #knownSession(ctx: MapContext, sessionId: string): boolean {
     const projection = this.#storage.projection<ProjectState>(ctx.projectId);
     const id = sessionAgentId(sessionId);
+    if (projection === undefined) return false;
+    const { agents, requests } = projection.state;
     // Registered, not merely present: any other hook for the session leaves a placeholder agent.
     return (
-      projection !== undefined &&
-      Object.hasOwn(projection.state.agents, id) &&
-      projection.state.agents[id]?.registered === true
+      (Object.hasOwn(agents, id) && agents[id]?.registered === true) ||
+      Object.values(requests).some((r) => r.agentId === id && r.state === "open")
     );
   }
 

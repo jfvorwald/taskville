@@ -336,6 +336,16 @@ describe("only the request's own project, session and agent", () => {
     expectCleared(h, requestId, agentId);
   });
 
+  it("Codex: quitting closes the request of a session whose start was never recorded", async () => {
+    const h = bootBridge(dbPath());
+    harness = h;
+    const requestId = await released(h, runtimes[1]);
+    await send(codexSource(h), codexHook("SessionEnd"));
+    expectCleared(h, requestId, CODEX_AGENT);
+    // Nothing is open any more, so a further end is one of an unknown session again.
+    expect((await send(codexSource(h), codexHook("SessionEnd"))).ignored).toBe(true);
+  });
+
   it.each(["Stop", "Interrupt"])(
     "Codex: an earlier turn's late %s closes nothing",
     async (name) => {
