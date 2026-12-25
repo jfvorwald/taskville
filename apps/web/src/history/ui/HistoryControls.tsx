@@ -38,6 +38,8 @@ export function HistoryControls() {
       )
         return;
       const key = event.key.toLowerCase();
+      // A list open over the city closes first (M11.18).
+      if (key === "escape" && document.querySelector("[data-escape-first]") !== null) return;
       // A dialog keeps its own Escape.
       if (
         key === "escape" &&

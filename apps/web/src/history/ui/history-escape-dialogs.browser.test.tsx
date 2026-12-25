@@ -89,6 +89,16 @@ describe("Escape in history mode respects dialogs and text fields (M6.09)", () =
     await expect.element(mode()).toHaveTextContent("history");
   });
 
+  it("leaves Escape to a list that is open over the city (M11.18)", async () => {
+    await mountInHistory();
+    const list = document.body.appendChild(document.createElement("ul"));
+    list.dataset.escapeFirst = "true";
+    cleanups.push(async () => list.remove());
+    await userEvent.keyboard("{Escape}");
+    await stillHistory();
+    await expect.element(mode()).toHaveTextContent("history");
+  });
+
   it("guard: after HistoryControls unmounts, Escape does nothing to history", async () => {
     await mountInHistory();
     await page.getByRole("button", { name: "Remove controls" }).click();

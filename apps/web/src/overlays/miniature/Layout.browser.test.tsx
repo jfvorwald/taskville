@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { loadMoment } from "../../../../../fixtures/moments/index.ts";
 import { BRIDGE_SOURCE_ID } from "../../../../../packages/domain/src/reducer/attention/index.ts";
@@ -431,4 +431,29 @@ it("names the project on a card where only one project is shown", async () => {
   await vi.waitFor(() => expect(card()).toContain("Project 1"), WAIT);
   expect(card()).not.toContain("Kite Fen");
   getSettingsStore().set("privacyMode", false);
+});
+
+it("closes the overflow list on the first Escape and lets the next one do its own work", async () => {
+  const { engine, last } = askers(14);
+  await appOn(engine, "p", { width: 1190, height: 705 });
+  const row = () =>
+    document.querySelector<HTMLButtonElement>('[data-testid="miniature-overflow"]');
+  const list = () => document.querySelector('[data-testid="miniature-overflow-list"]');
+  await vi.waitFor(() => expect(row()).not.toBeNull(), WAIT);
+  selectionStore.select(last);
+  await vi.waitFor(() => expect(cardText()).toContain(`${last}-first`), WAIT);
+
+  // From one of its entries, and from anywhere else while it is open.
+  for (const from of ["entry", "page"]) {
+    row()?.click();
+    await vi.waitFor(() => expect(list()).not.toBeNull(), WAIT);
+    if (from === "entry") list()?.querySelector("button")?.focus();
+    else (document.activeElement as HTMLElement | null)?.blur();
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(list()).toBeNull(), WAIT);
+    expect(document.activeElement, from).toBe(row());
+    expect(selectionStore.getSnapshot(), from).toBe(last);
+  }
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(selectionStore.getSnapshot()).toBeNull(), WAIT);
 });

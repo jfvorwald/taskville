@@ -10,6 +10,7 @@ import {
 } from "react";
 import { projectColor } from "../../city/agents/identity.ts";
 import { breakNote } from "../../city/agents/label.ts";
+import { shouldClearOnEscape } from "../../city/interaction/escape.ts";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import { movementLabels } from "../../city/movement/labels.ts";
 import type { ViewerContext } from "../../data/capabilities.ts";
@@ -205,6 +206,20 @@ export function Miniature({
   const unplaced = new Set(layout.overflow);
   const rest = cards.filter((card) => unplaced.has(card.key));
   const open = listOpen && rest.length > 0;
+  const restButton = useRef<HTMLButtonElement>(null);
+  // An open list takes the first Escape, before the recording, the panel and the city.
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: KeyboardEvent) => {
+      if (!shouldClearOnEscape(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setListOpen(false);
+      restButton.current?.focus();
+    };
+    window.addEventListener("keydown", close, true);
+    return () => window.removeEventListener("keydown", close, true);
+  }, [open]);
   const lit = (card: Card) => card.key === pointed || card.agentId === selection.selectedId;
   const pick = (card: Card) => {
     setListOpen(false);
@@ -330,6 +345,7 @@ export function Miniature({
       {layout.row !== undefined && rest.length > 0 && (
         <button
           type="button"
+          ref={restButton}
           className={styles.rest}
           style={{
             transform: `translate(${layout.row.left}px, ${layout.row.top}px)`,
@@ -367,11 +383,7 @@ export function Miniature({
             bottom: `calc(100% - ${layout.row.top - 8}px)`,
           }}
           data-testid="miniature-overflow-list"
-          onKeyDown={(event) => {
-            if (event.key !== "Escape") return;
-            event.stopPropagation();
-            setListOpen(false);
-          }}
+          data-escape-first="true"
         >
           {rest.map((card) => (
             <li key={card.key}>
