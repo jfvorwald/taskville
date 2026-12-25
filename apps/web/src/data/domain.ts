@@ -31,7 +31,6 @@ export {
   type CityFrame,
   type CityProject,
   cityFrameSchema,
-  projectsResponseSchema,
   type SnapshotResponse,
   type SseFrame,
   type StoredEnvelope,

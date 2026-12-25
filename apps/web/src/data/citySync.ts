@@ -6,7 +6,6 @@ import {
   type CityProject,
   cityFrameSchema,
   type ProjectState,
-  projectsResponseSchema,
   REDUCER_VERSION,
   type StoredEnvelope,
   snapshotResponseSchema,
@@ -160,8 +159,11 @@ export function startCitySync(options: CitySyncOptions): CitySync {
     return gate(signal, async () => {
       const response = await doFetch(url, { headers, signal });
       signal.throwIfAborted();
-      if (response.status === 401) throw new Unauthorized();
-      if (!response.ok) throw new Status(response.status);
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        if (response.status === 401) throw new Unauthorized();
+        throw new Status(response.status);
+      }
       // Malformed JSON is the server's fault; a body that fails to download is retried.
       const body: unknown = await response.json().catch((error: unknown) => {
         if (error instanceof SyntaxError) return undefined;
@@ -413,7 +415,6 @@ export function startCitySync(options: CitySyncOptions): CitySync {
   function registry(listed: readonly CityProject[]): void {
     const ids = new Set(listed.map((p) => p.id));
     for (const id of [...projects.keys()]) if (!ids.has(id)) remove(id);
-    store.getState().setStream({ mode: "city", connection: "live", error: null });
     unreconciled = ids.size > 0 ? new Set(ids) : undefined;
     if (ids.size === 0) attempt = 0;
     const found = listed.map((entry) => {
@@ -423,6 +424,8 @@ export function startCitySync(options: CitySyncOptions): CitySync {
       project.target = entry.head;
       return project;
     });
+    // After the projects are listed, so a live city is never an empty one by mistake.
+    store.getState().setStream({ mode: "city", connection: "live", error: null });
     for (const project of found) {
       if (project.failed) reconciled(project.id);
       else kick(project);
@@ -587,9 +590,7 @@ export function startCitySync(options: CitySyncOptions): CitySync {
           if (error instanceof Unauthorized) revoke();
           throw error;
         });
-        const found = projectsResponseSchema
-          .safeParse(body)
-          .data?.projects.find((p) => p.id === id);
+        const found = listedProject(body, id);
         if (found && !signal.aborted) store.getState().addProject(id, found.name, found.builtin);
         head = found?.head ?? Number.POSITIVE_INFINITY;
         return doFetch(input, init);
@@ -597,7 +598,7 @@ export function startCitySync(options: CitySyncOptions): CitySync {
       const response = await doFetch(input, init);
       if (!response.ok) return response;
       const text = await response.text();
-      computedAt = /"computedAt":"([^"]+)"/.exec(text)?.[1] ?? null;
+      computedAt = computedAtOf(text);
       return new Response(text, { status: response.status });
     };
     const sync = startSync({ store: data, projectId: id, secret, fetch: watched, sleep });
@@ -667,6 +668,25 @@ export function startCitySync(options: CitySyncOptions): CitySync {
 function isAttentionSnapshot(data: unknown): boolean {
   const frame = data as { projects?: unknown; computedAt?: unknown } | null | undefined;
   return Array.isArray(frame?.projects) && typeof frame.computedAt === "string";
+}
+
+/** One row of an older engine's `GET /v1/projects`, whatever else it says. */
+function listedProject(body: unknown, id: string) {
+  const rows = (body as { projects?: unknown } | undefined)?.projects;
+  if (!Array.isArray(rows)) return undefined;
+  const row = (rows as Record<string, unknown>[]).find((p) => p?.id === id);
+  if (typeof row?.name !== "string" || typeof row.head !== "number") return undefined;
+  return { name: row.name, builtin: row.builtin === true, head: row.head };
+}
+
+/** The engine's clock in a snapshot body; the sync that reads it rejects what is not one. */
+function computedAtOf(body: string): string | null {
+  try {
+    const { computedAt } = JSON.parse(body) as { computedAt?: unknown };
+    return typeof computedAt === "string" ? computedAt : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Runs at most `max` tasks at once, in the order asked. */
