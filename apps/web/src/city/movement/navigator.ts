@@ -8,6 +8,8 @@ import {
   type WorkAreaLayout,
   type WorkstationSlot,
 } from "../layout/index.ts";
+import { REBUILD_AFTER_MS } from "../runtime/rebuild.ts";
+import { turnBetween, turnMs } from "./turn.ts";
 
 // Navigation and presentation state (ARCHITECTURE.md 11). Pure TypeScript: no React, no
 // three.js, no clock of its own. The caller feeds it what the recorded state says (`sync`) and
@@ -39,8 +41,10 @@ export interface NavIntent {
   readonly area: AreaId | null;
   /** Fallback destination for a new agent only, when `area` is null. */
   readonly initialArea?: AreaId;
-  /** Needs you: stop at the nearest safe point (or stay at the workstation). */
+  /** Needs you: stop at the nearest safe point on the way (or stay where it stands). */
   readonly hold?: boolean;
+  /** The destination was inferred from what it does, not recorded. */
+  readonly guessed?: boolean;
   readonly rest?: RestState;
   /** On break: walk here from the workstation (the slot stays reserved); absent ends the break. */
   readonly breakSpot?: BreakDestination;
@@ -66,6 +70,10 @@ export interface NavAgent {
   readonly gone: boolean;
   /** Walking back from a bar break: 0 at the bar to 1 at the workstation (the wobble); else null. */
   readonly returnProgress: number | null;
+  /** The area it is walking to, only while such a trip is under way. */
+  readonly toward: AreaId | null;
+  /** That destination was inferred. */
+  readonly guessed: boolean;
 }
 
 export interface NavigatorOptions {
@@ -78,6 +86,8 @@ export interface NavigatorOptions {
   lane?: number;
   /** How long a walker waits behind another before walking on anyway, ms. */
   yieldMs?: number;
+  /** How long a new destination must last before the trip to it starts, ms. */
+  confirmMs?: number;
   reducedMotion?: boolean;
 }
 
@@ -91,6 +101,8 @@ export interface Navigator {
   sync(intents: readonly NavIntent[], options?: SyncOptions): void;
   /** Advances to `nowMs` (any monotonic clock). The first call only sets the clock. */
   tick(nowMs: number): void;
+  /** The points still ahead of a walk, ending at its destination; null when there is none to show. */
+  route(id: string): readonly { readonly x: number; readonly z: number }[] | null;
   get(id: string): NavAgent | undefined;
   /** Every agent, departing ones included, in the order they first appeared. */
   list(): readonly NavAgent[];
@@ -106,13 +118,14 @@ interface Waypoint {
   /** A graph node, or for a free point (a queue spot) the node it is reached from. */
   node: string;
   free?: boolean;
+  /** A place where a walk was stopped also leads on to this node, the other end of its street. */
+  via?: string;
 }
 
 type Goal =
   | { kind: "stay" }
   | { kind: "slot"; slot: WorkstationSlot }
   | { kind: "queue"; area: AreaId }
-  | { kind: "safe"; node: string }
   | { kind: "spot"; node: string }
   /** Walking back to the plaza with no area; `node` is null while no plaza node is free. */
   | { kind: "home"; node: string | null }
@@ -130,6 +143,8 @@ interface Walker {
     queued: boolean;
     gone: boolean;
     returnProgress: number | null;
+    toward: AreaId | null;
+    guessed: boolean;
   };
   /** Length of the walk back from a bar break when it began, or 0 when not walking back from one. */
   returnTotal: number;
@@ -145,8 +160,16 @@ interface Walker {
   progressed: number;
   goal: Goal;
   area: AreaId | null;
-  safeNode: string | null;
   hold: boolean;
+  /** A request cancelled its trip, and no new one has been taken up since. */
+  halted: boolean;
+  /** A destination that has not lasted yet: it holds where it is until then. */
+  pending: { area: AreaId | null; breakNode: string | null; since: number | undefined } | null;
+  /** Standing: its next step is the first of a trip. */
+  still: boolean;
+  /** Time left turning on the spot before it sets off. */
+  turnMs: number;
+  guessed: boolean;
   /** The break destination as a graph node, or null when not on break. */
   breakNode: string | null;
   rest: RestState;
@@ -158,6 +181,8 @@ interface Walker {
 }
 
 const STEP_MS = 100;
+/** Steps in which a stopping walker looks ahead for a place to stand, m. */
+const STOP_STEP_M = 0.1;
 const LANE_FADE_M = 1;
 const SPAWN_RING = 8;
 const SPAWN_RADIUS = 1.75;
@@ -170,6 +195,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   const spacing = options.spacing ?? 0.7;
   const lane = options.lane ?? 0.3;
   const yieldMs = options.yieldMs ?? 1500;
+  const confirmMs = options.confirmMs ?? 350;
   let reducedMotion = options.reducedMotion ?? false;
 
   const walkers = new Map<string, Walker>();
@@ -365,10 +391,6 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     w.goal = { kind: "queue", area };
   }
 
-  function releaseSafe(w: Walker) {
-    w.safeNode = null;
-  }
-
   // Planning.
 
   /** Graph nodes the walker can head for from where it stands, with the straight distance. */
@@ -381,6 +403,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     const next = w.path[0];
     if (next && !next.free) add(next.node);
     add(w.last.node);
+    if (w.last.via !== undefined) add(w.last.via);
     if (next?.free) add(next.node);
     return out;
   }
@@ -411,7 +434,6 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       }
       case "home":
         return g.node === null ? null : { node: g.node };
-      case "safe":
       case "spot":
       case "exit":
         return { node: g.node };
@@ -480,8 +502,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   }
 
   // Plaza reservations: the one source of truth for who holds a plaza node. A node is held by the
-  // agent heading to it or standing on it for any reason: a needs-you safe point, a plaza break, the
-  // walk home of an agent with no area, or an agent told to stay that stops on it. Claims follow
+  // agent heading to it or standing on it for any reason: a plaza break, the walk home of an agent
+  // with no area, or an agent told to stay or stopped by a request on it. Claims follow
   // goals, so leaving, a new goal or departing releases them. Every chooser asks `heldByOther`, and
   // `reconcile` gives a freed node to an agent that was denied one.
 
@@ -489,9 +511,10 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   function plazaClaim(w: Walker): string | null {
     if (w.departing || w.view.gone) return null;
     const g = w.goal;
-    const node = g.kind === "safe" || g.kind === "spot" || g.kind === "home" ? g.node : null;
+    // A request cancels the destination, so what counts then is where the walker stops.
+    const node = !w.halted && (g.kind === "spot" || g.kind === "home") ? g.node : null;
     if (node !== null) return plazaNodes.includes(node) ? node : null;
-    if (g.kind !== "stay" && g.kind !== "home") return null;
+    if (!w.halted && g.kind !== "stay" && g.kind !== "home") return null;
     // Told to stay: the plaza node it stops at, if it stops on one.
     const end = w.path[w.path.length - 1] ?? w.last;
     if (end.free || !plazaNodes.includes(end.node)) return null;
@@ -506,18 +529,6 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       if (o !== w && plazaClaim(o) === node) return true;
     }
     return false;
-  }
-
-  function nearestFreeSafe(w: Walker): string | null {
-    let best: { node: string; total: number } | null = null;
-    for (const node of plazaNodes) {
-      if (heldByOther(w, node)) continue;
-      const p = cheapest(w, node);
-      if (p !== null && (best === null || p.total < best.total - 1e-9)) {
-        best = { node, total: p.total };
-      }
-    }
-    return best?.node ?? null;
   }
 
   /** The plaza node an area-less agent walks back to: its own, held by nobody else. Null when none is free. */
@@ -539,12 +550,11 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   const atRest = (w: Walker) => w.path.length === 0;
 
   /**
-   * Can `w` now take a plaza node it was denied? A plaza break that yielded, a needs-you agent with
-   * no safe point, or an area-less agent with no home, once a node it may take is free.
+   * Can `w` now take a plaza node it was denied? A plaza break that yielded, or an area-less agent
+   * with no home, once a node it may take is free.
    */
   function deniedAndFree(w: Walker): boolean {
-    if (w.departing) return false;
-    if (w.hold) return w.safeNode === null && w.goal.kind === "stay" && nearestFreeSafe(w) !== null;
+    if (w.departing || w.hold || w.halted) return false;
     const node = w.breakNode;
     if (
       node !== null &&
@@ -573,9 +583,52 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     }
   }
 
+  // Stopping for a request.
+
+  /** May `w` stand at this point of its street? Its lane offset moves the body with it. */
+  function clearToStand(w: Walker, x: number, z: number): boolean {
+    const body = { x: x + w.offX, z: z + w.offZ };
+    for (const o of walkers.values()) {
+      if (o === w || o.view.gone || o.path.length > 0) continue;
+      if (dist(o.view, body) < spacing) return false;
+    }
+    return plazaNodes.every((n) => !heldByOther(w, n) || dist(pos(n), { x, z }) >= spacing);
+  }
+
+  /** The nearest point ahead on the street it walks where it can stand, or that street's end. */
+  function safeStop(w: Walker, next: Waypoint): Waypoint {
+    const length = dist({ x: w.lx, z: w.lz }, next);
+    for (let along = 0; along < length; along += STOP_STEP_M) {
+      const x = w.lx + ((next.x - w.lx) / length) * along;
+      const z = w.lz + ((next.z - w.lz) / length) * along;
+      if (!clearToStand(w, x, z)) continue;
+      // Between the two ends of its street, or on a waiting line's way in from its anchor.
+      const node = next.free ? next.node : w.last.node;
+      return { x, z, free: true, node, via: next.free ? w.last.node : next.node };
+    }
+    return next;
+  }
+
+  /** Cancels the trip: only the step to a safe place is still walked. */
+  function halt(w: Walker) {
+    w.halted = true;
+    w.pending = null;
+    w.turnMs = 0;
+    const next = w.path[0];
+    if (next === undefined) return;
+    const stop = safeStop(w, next);
+    if (dist({ x: w.lx, z: w.lz }, stop) > 1e-9) {
+      w.path = [stop];
+      w.still = false;
+      return;
+    }
+    // It stops in its tracks, and in its lane.
+    w.last = stop;
+    w.path = [];
+  }
+
   function retarget(w: Walker) {
     if (w.departing) {
-      releaseSafe(w);
       leaveQueue(w);
       releaseSlot(w);
       w.goal = { kind: "exit", node: w.exitNode };
@@ -583,51 +636,10 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       return;
     }
     if (w.hold) {
-      // Already has a safe point: it keeps it (a slot handed over meanwhile is only recorded).
-      if (w.safeNode !== null) {
-        if (w.goal.kind !== "safe") {
-          w.goal = { kind: "safe", node: w.safeNode };
-          plan(w);
-        }
-        return;
-      }
-      // Already standing at its workstation or in line: it stops right there.
-      if (atRest(w) && (w.goal.kind === "slot" || w.goal.kind === "queue")) return;
-      // Standing at a plaza break node: that is already a safe point, so it stays.
-      if (
-        atRest(w) &&
-        w.goal.kind === "spot" &&
-        plazaNodes.includes(w.goal.node) &&
-        !heldByOther(w, w.goal.node)
-      ) {
-        w.safeNode = w.goal.node;
-        w.goal = { kind: "safe", node: w.goal.node };
-        plan(w);
-        return;
-      }
-      const node = nearestFreeSafe(w);
-      const next = w.path[0];
-      if (
-        node === null &&
-        w.goal.kind === "slot" &&
-        next &&
-        !next.free &&
-        heldByOther(w, next.node)
-      ) {
-        // No safe point, and stopping would leave it on a plaza node another agent holds: it
-        // carries on to its workstation, which is where it stops.
-        return;
-      }
-      if (node === null) {
-        w.goal = { kind: "stay" };
-      } else {
-        w.safeNode = node;
-        w.goal = { kind: "safe", node };
-      }
-      plan(w);
+      // A slot handed over meanwhile is only recorded.
+      if (!w.halted) halt(w);
       return;
     }
-    releaseSafe(w);
     const area = w.area;
     if (area === null) {
       // No workstation to hold: a break goes straight to its spot, and the walk back is to the plaza.
@@ -727,6 +739,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         queued: false,
         gone: false,
         returnProgress: null,
+        toward: null,
+        guessed: false,
       },
       returnTotal: 0,
       lx: start.x,
@@ -739,8 +753,12 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       progressed: 0,
       goal: { kind: "stay" },
       area: intent.area ?? intent.initialArea ?? null,
-      safeNode: null,
       hold: false,
+      halted: false,
+      pending: null,
+      still: true,
+      turnMs: 0,
+      guessed: false,
       breakNode: null,
       rest: intent.rest ?? "working",
       departing: false,
@@ -771,12 +789,18 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   }
 
   function snap(w: Walker) {
+    // Waiting for its destination to last: it stands where it is.
+    if (w.pending !== null) return;
     const end = w.path[w.path.length - 1];
     if (end !== undefined) moveTo(w, end);
     w.path = [];
-    w.wayOut = [];
-    w.offX = 0;
-    w.offZ = 0;
+    w.turnMs = 0;
+    // One stopped by a request keeps its place in the lane, and its way out of a line.
+    if (!w.halted) {
+      w.wayOut = [];
+      w.offX = 0;
+      w.offZ = 0;
+    }
     settle(w);
   }
 
@@ -785,8 +809,12 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   function settle(w: Walker) {
     if (w.path.length > 0) return;
     w.firstTrip = false;
+    w.still = true;
     if (w.departing) w.view.gone = true;
-    if (w.goal.kind === "slot") w.view.heading = w.goal.slot.facing;
+    // Only at the workstation itself: a walk stopped by a request does not turn to it.
+    if (w.goal.kind === "slot" && dist({ x: w.lx, z: w.lz }, w.goal.slot) < 1e-6) {
+      w.view.heading = w.goal.slot.facing;
+    }
   }
 
   function remaining(w: Walker): number {
@@ -847,12 +875,22 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   }
 
   function step(w: Walker, ms: number) {
-    if (w.path.length === 0) return;
+    if (w.path.length === 0 || w.pending !== null) return;
     const dir = heading(w);
     const dx = dir?.[0] ?? 0;
     const dz = dir?.[1] ?? 0;
-    if (dir !== null) w.view.heading = Math.atan2(dx, dz);
-    const block = dir === null ? "clear" : blocked(w, dx, dz);
+    const to = dir === null ? w.view.heading : Math.atan2(dx, dz);
+    if (w.still) {
+      w.still = false;
+      w.turnMs = turnMs(turnBetween(w.view.heading, to));
+    }
+    w.view.heading = to;
+    if (w.turnMs > 0) {
+      w.turnMs -= ms;
+      return;
+    }
+    // The last step to a safe place is not held up by others: the place itself is clear.
+    const block = dir === null || w.hold ? "clear" : blocked(w, dx, dz);
     if (block !== "clear") {
       w.blockedMs += ms;
       if (w.blockedMs < yieldMs) {
@@ -881,11 +919,16 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     // Lane offset: to the walker's right, eased in and out near both ends of the walk.
     const fade = Math.max(0, Math.min(1, Math.min(w.progressed, remaining(w)) / LANE_FADE_M));
     const ease = Math.min(1, ms / 200);
-    w.offX += (dz * lane * fade - w.offX) * ease;
-    w.offZ += (-dx * lane * fade - w.offZ) * ease;
+    // Stopping for a request, it stays on its side of the street.
+    if (!w.halted) {
+      w.offX += (dz * lane * fade - w.offX) * ease;
+      w.offZ += (-dx * lane * fade - w.offZ) * ease;
+    }
     if (w.path.length === 0) {
-      w.offX = 0;
-      w.offZ = 0;
+      if (!w.halted) {
+        w.offX = 0;
+        w.offZ = 0;
+      }
       settle(w);
     }
     w.view.x = w.lx + w.offX;
@@ -909,6 +952,42 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     else if (w.noPath || w.hold) v.state = "stuck";
     else if (v.queued) v.state = "waiting";
     else v.state = w.rest;
+    const goal = underWay(w) ? w.goal : null;
+    v.toward = goal?.kind === "slot" ? goal.slot.areaId : goal?.kind === "queue" ? goal.area : null;
+    v.guessed = v.toward !== null && w.guessed;
+  }
+
+  /** A walk with a destination to show: not cancelled, not leaving, and not about to change. */
+  function underWay(w: Walker): boolean {
+    return w.path.length > 0 && !w.departing && !w.hold && !w.halted && w.pending === null;
+  }
+
+  /** Takes up a new destination. */
+  function apply(w: Walker, area: AreaId | null, breakNode: string | null) {
+    // Leaving the bar on foot starts the wobbly walk back; any other change ends it.
+    const atBar =
+      w.breakNode !== null && barNodes.has(w.breakNode) && breakNode === null && atRest(w);
+    w.returnTotal = 0;
+    w.breakNode = breakNode;
+    w.area = area;
+    w.pending = null;
+    w.halted = false;
+    retarget(w);
+    if (atBar) w.returnTotal = remaining(w);
+  }
+
+  /** Takes up the destinations that have lasted; `seen` stamps those first noticed now. */
+  function confirm(nowMs: number, seen: number) {
+    let changed = false;
+    for (const w of walkers.values()) {
+      const p = w.pending;
+      if (p === null) continue;
+      p.since ??= seen;
+      if (nowMs - p.since < confirmMs) continue;
+      apply(w, p.area, p.breakNode);
+      changed = true;
+    }
+    if (changed) reconcile();
   }
 
   /** The break spot an area change cancelled, per agent, ignored until the intent changes it. */
@@ -924,7 +1003,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         const isNew = w === undefined;
         if (w === undefined) w = create(intent);
         const hold = intent.hold === true;
-        const area = intent.area ?? w.area;
+        const area = intent.area ?? w.pending?.area ?? w.area;
+        if (intent.area !== null) w.guessed = intent.guessed === true;
         const revived = w.departing;
         w.rest = intent.rest ?? "working";
         // New work somewhere else ends the break.
@@ -940,19 +1020,36 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         if (spotKey !== undefined && area !== w.area) cancelledSpot.set(intent.id, spotKey);
         const spot = cancelledSpot.has(intent.id) ? undefined : intent.breakSpot;
         const breakNode = area === w.area ? breakNodeOf(spot) : null;
+        if (!isNew && !revived && !hold) {
+          const changed = area !== w.area || breakNode !== w.breakNode;
+          // A change back before it lasted is no change. A cancelled trip is always taken up anew.
+          if (!changed && !w.halted) w.pending = null;
+          else if (confirmMs <= 0) {
+            w.hold = false;
+            apply(w, area, breakNode);
+            continue;
+          } else if (
+            w.pending === null ||
+            w.pending.area !== area ||
+            w.pending.breakNode !== breakNode
+          ) {
+            w.pending = { area, breakNode, since: undefined };
+            w.still = true;
+          }
+          w.hold = false;
+          continue;
+        }
         if (!isNew && !revived && hold === w.hold && area === w.area && breakNode === w.breakNode) {
           continue;
         }
-        // Leaving the bar on foot starts the wobbly walk back; any other change ends it.
-        const leavingBar =
-          w.breakNode !== null && barNodes.has(w.breakNode) && breakNode === null && !isNew;
-        const atBar = leavingBar && w.path.length === 0;
         w.returnTotal = 0;
         w.breakNode = breakNode;
         w.hold = hold;
         w.area = area;
+        w.pending = null;
         if (revived) {
           w.departing = false;
+          w.halted = false;
           w.view.gone = false;
         }
         if (isNew) {
@@ -964,6 +1061,12 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
           // Route from the spawn point onto the streets, not along the path planned from the plaza.
           w.path = [];
           plan(w);
+          // It appears facing its way, so it needs no turn.
+          const way = heading(w);
+          if (way !== null) {
+            w.view.heading = Math.atan2(way[0], way[1]);
+            w.still = false;
+          }
           // Placed: a held agent was already at its workstation or in line, and stops there.
           if (hold && syncOptions.place === true) snap(w);
           w.hold = hold;
@@ -971,13 +1074,14 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
           fresh.push(w);
         } else {
           retarget(w);
-          if (atBar) w.returnTotal = remaining(w);
         }
       }
       for (const w of walkers.values()) {
         if (seen.has(w.view.id) || w.departing) continue;
         w.departing = true;
         w.hold = false;
+        w.halted = false;
+        w.pending = null;
         retarget(w);
       }
       reconcile();
@@ -990,7 +1094,10 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     tick(nowMs) {
       const dt = lastTick === undefined ? 0 : Math.max(0, nowMs - lastTick);
       lastTick = nowMs;
+      // Nobody watched a long absence, so what arrived in one has lasted it.
+      const seen = dt >= REBUILD_AFTER_MS ? nowMs - dt : nowMs;
       if (reducedMotion) {
+        confirm(nowMs, seen);
         for (const w of walkers.values()) snap(w);
       } else {
         let left = dt;
@@ -1000,11 +1107,17 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
           left -= ms;
         }
         for (const w of walkers.values()) settle(w);
+        confirm(nowMs, seen);
       }
       for (const w of walkers.values()) present(w);
     },
 
     get: (id) => walkers.get(id)?.view,
+
+    route(id) {
+      const w = walkers.get(id);
+      return w !== undefined && underWay(w) ? w.path : null;
+    },
 
     list() {
       if (listCache === null) listCache = [...walkers.values()].map((w) => w.view);

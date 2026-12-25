@@ -175,12 +175,14 @@ export function buildModels(
         ? input.teams[agent.teamId]
         : undefined;
     const area = areaFor(table, { activity, agentType, kind: agent.kind });
+    // The area came from an inferred activity, not from a team or a role.
+    const dispatched = agent.kind === "lead" && team !== undefined && team.endedAt === undefined;
+    const byRole = areaFor(table, { activity: "unknown", agentType, kind: agent.kind }) !== null;
+    const guessed = !dispatched && !byRole && input.activity[agent.id]?.heuristic === true;
     intents.push({
       id: agent.id,
-      area:
-        agent.kind === "lead" && team !== undefined && team.endedAt === undefined
-          ? "dispatch"
-          : area,
+      area: dispatched ? "dispatch" : area,
+      ...(guessed ? { guessed } : {}),
       ...(agent.kind === "teammate" && agent.teamId !== undefined && area === null
         ? { initialArea: "dispatch" as const }
         : {}),

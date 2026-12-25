@@ -1,0 +1,358 @@
+import { describe, expect, it } from "vitest";
+import { loadMoment } from "../../../../../fixtures/moments/index.ts";
+import { createCameraRig } from "../../../src/city/interaction/cameraRig.ts";
+import { createSelectionStore } from "../../../src/city/interaction/selection.ts";
+import { CITY_LAYOUT } from "../../../src/city/layout/index.ts";
+import { DEFAULT_ACTIVITY_AREAS } from "../../../src/city/movement/areas.ts";
+import { labelRows } from "../../../src/city/movement/labels.ts";
+import { buildModels } from "../../../src/city/movement/models.ts";
+import {
+  type BreakDestination,
+  createNavigator,
+  type NavIntent,
+  type Navigator,
+} from "../../../src/city/movement/navigator.ts";
+import { rebuildPresentation } from "../../../src/city/runtime/rebuild.ts";
+import { createDataStore } from "../../../src/data/store.ts";
+
+// M11.16: a walk has a visible reason, a new destination must survive 350 ms, a request stops
+// the walk where it can safely stand, and nothing moves the camera. The Everyday recording is
+// synthetic. Times are the recording's; the navigator is only ever given those clocks.
+
+const L = CITY_LAYOUT;
+const moment = loadMoment("everyday");
+const PROJECT = moment.projects[0]?.id as string;
+const ID = "claude-code:f1100000-0000-4000-8000-000000000001";
+const HELPER = `${ID}:ridge-scout`;
+const FRAME_MS = 50;
+
+type Point = { x: number; z: number };
+
+const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
+const at = (nav: Navigator, id: string) => {
+  const a = nav.get(id);
+  if (!a) throw new Error(`no agent ${id}`);
+  const walking = a.state === "walking" || a.state === "arriving" || a.state === "departing";
+  return { x: a.x, z: a.z, heading: a.heading, walking, toward: a.toward, state: a.state };
+};
+const slot = (id: string) => {
+  const s = L.slots.find((x) => x.id === id);
+  if (!s) throw new Error(`no slot ${id}`);
+  return s;
+};
+
+/** What the city would ask of its navigator at `ms` of the recording. */
+function intentsAt(ms: number): NavIntent[] {
+  const state = moment.stateAt(ms)[PROJECT];
+  if (!state) throw new Error("no project");
+  const store = createDataStore({ now: () => Date.parse(moment.startsAt) + ms });
+  store.getState().reset(PROJECT);
+  store.getState().applySnapshotState(state);
+  const { agents, attention } = store.getState();
+  return buildModels(
+    {
+      agents,
+      attention,
+      activity: state.activity,
+      sessions: state.sessions,
+      toolCalls: state.toolCalls,
+      tasks: state.tasks,
+      teams: state.teams,
+    },
+    DEFAULT_ACTIVITY_AREAS,
+    () => ({ x: 0, y: 0, z: 0, heading: 0 }),
+  ).intents;
+}
+
+/** Plays the recording into a fresh navigator, in 50 ms frames. */
+function recording(options: { reducedMotion?: boolean } = {}) {
+  const nav = createNavigator(options);
+  nav.sync(intentsAt(0), { place: true });
+  nav.tick(0);
+  let now = 0;
+  const changes = [...new Set(moment.events.map((e) => e.atMs))].filter((t) => t > 0);
+  const to = (ms: number) => {
+    while (now < ms) {
+      const next = Math.min(ms, now + FRAME_MS, ...changes.filter((t) => t > now));
+      now = next;
+      // The frame draws the walk up to now, then the events of this moment arrive.
+      nav.tick(now);
+      if (changes.includes(now)) nav.sync(intentsAt(now));
+    }
+  };
+  return { nav, to, clock: () => now };
+}
+
+/** The workstation the walker holds, which must be in `area`. */
+function own(nav: Navigator, area: string): string {
+  const id = nav.get(ID)?.slotId ?? "none";
+  expect(id.split(":")[0]).toBe(area);
+  return id;
+}
+
+/** Distance from `p` to the polyline through `points`. */
+function offLine(p: Point, points: readonly Point[]): number {
+  let best = Number.POSITIVE_INFINITY;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1] as Point;
+    const b = points[i] as Point;
+    const length = (b.x - a.x) ** 2 + (b.z - a.z) ** 2;
+    const t = length === 0 ? 0 : ((p.x - a.x) * (b.x - a.x) + (p.z - a.z) * (b.z - a.z)) / length;
+    const k = Math.max(0, Math.min(1, t));
+    best = Math.min(best, Math.hypot(a.x + (b.x - a.x) * k - p.x, a.z + (b.z - a.z) * k - p.z));
+  }
+  return best;
+}
+
+const inBuilding = (p: Point) =>
+  L.areas.some(
+    ({ footprint: f }) => Math.abs(p.x - f.cx) < f.halfX && Math.abs(p.z - f.cz) < f.halfZ,
+  );
+
+const work = (id: string, area: NavIntent["area"], extra: Partial<NavIntent> = {}): NavIntent => ({
+  id,
+  area,
+  rest: "working",
+  ...extra,
+});
+
+/** A navigator on its own clock, for the cases the recording does not hold. */
+function bench(intents: NavIntent[]) {
+  const nav = createNavigator();
+  nav.sync(intents, { place: true });
+  nav.tick(0);
+  let now = 0;
+  const run = (ms: number, each?: () => void) => {
+    const end = now + ms;
+    while (now < end) {
+      now = Math.min(end, now + FRAME_MS);
+      nav.tick(now);
+      each?.();
+    }
+  };
+  return { nav, run, clock: () => now };
+}
+
+describe("the Everyday walk", () => {
+  it("a new request stops the trip without panning the camera", () => {
+    const camera = createCameraRig();
+    const selection = createSelectionStore();
+    const viewBefore = camera.getSnapshot();
+    const { nav, to } = recording();
+
+    // 00:02: leaving Dispatch for Archives, with the reason on show.
+    to(2_000);
+    expect(at(nav, ID)).toMatchObject({ walking: true, toward: "archives" });
+    expect(nav.route(ID)?.at(-1)).toMatchObject({ x: slot(own(nav, "archives")).x });
+    // A Read was recorded; the test run is inferred from a command.
+    expect(nav.get(ID)?.guessed).toBe(false);
+    // 00:19: there, reading; the line is gone.
+    to(19_000);
+    expect(at(nav, ID)).toMatchObject({ walking: false, toward: null, state: "working" });
+    expect(nav.route(ID)).toBeNull();
+    // 00:21: the guess of a test run has not yet lasted 350 ms.
+    to(21_000);
+    expect(dist(at(nav, ID), slot(own(nav, "archives")))).toBeLessThan(1e-6);
+    // 00:24: well on the way to Test Lab when the request arrives.
+    to(23_999);
+    expect(at(nav, ID)).toMatchObject({ walking: true, toward: "test_lab" });
+    expect(nav.get(ID)?.guessed).toBe(true);
+    const planned = [at(nav, ID), ...(nav.route(ID) ?? [])];
+    to(24_000);
+    const at24 = at(nav, ID);
+    expect(at24.toward).not.toBe("test_lab");
+    expect(nav.route(ID)).toBeNull();
+    // Nobody stands on this edge, so the nearest safe point is where it is.
+    const safePoint = { x: at24.x, z: at24.z };
+    expect(offLine(safePoint, planned)).toBeLessThan(0.35);
+    expect(inBuilding(safePoint)).toBe(false);
+
+    selection.select(HELPER);
+    to(29_500);
+    const at29500 = at(nav, ID);
+    expect([at29500.walking, { x: at29500.x, z: at29500.z }, camera.getSnapshot()]).toEqual([
+      false,
+      safePoint,
+      viewBefore,
+    ]);
+  });
+
+  it("goes on from where it stands once the request is answered", () => {
+    const { nav, to, clock } = recording();
+    to(29_500);
+    const held = at(nav, ID);
+    const answered = intentsAt(29_500).map((i) => (i.id === ID ? { ...i, hold: false } : i));
+    nav.sync(answered);
+    let previous: Point = held;
+    let worst = 0;
+    for (let t = clock() + FRAME_MS; t <= 60_000; t += FRAME_MS) {
+      nav.tick(t);
+      const now = at(nav, ID);
+      worst = Math.max(worst, dist(previous, now));
+      expect(inBuilding(now)).toBe(false);
+      previous = now;
+    }
+    expect(worst).toBeLessThan((1.6 * FRAME_MS) / 1000 + 0.05);
+    expect(dist(previous, slot(own(nav, "test_lab")))).toBeLessThan(1e-6);
+  });
+
+  it("gives the same positions when the same clocks are replayed", () => {
+    const play = () => {
+      const { nav, to } = recording();
+      const seen: unknown[] = [];
+      for (const t of [2_000, 19_000, 21_000, 24_000, 29_500, 60_000]) {
+        to(t);
+        seen.push(nav.list().map((a) => ({ ...a })));
+      }
+      return seen;
+    };
+    expect(play()).toEqual(play());
+  });
+
+  it("with reduced motion stands still at the request, without a trip", () => {
+    const { nav, to } = recording({ reducedMotion: true });
+    to(19_000);
+    expect(dist(at(nav, ID), slot(own(nav, "archives")))).toBeLessThan(1e-6);
+    to(29_500);
+    expect(at(nav, ID)).toMatchObject({ walking: false, toward: null, state: "stuck" });
+    expect(nav.route(ID)).toBeNull();
+  });
+});
+
+describe("a new destination", () => {
+  it("waits 350 ms before the trip, and merges quicker changes where the agent is", () => {
+    const { nav, run } = bench([work("a", "archives")]);
+    const home = slot("archives:0");
+    for (const area of ["workshop", "review", "workshop", "test_lab"] as const) {
+      nav.sync([work("a", area)]);
+      run(300);
+      expect(dist(at(nav, "a"), home)).toBeLessThan(1e-6);
+    }
+    // The destination it stayed on has now lasted: the slot is taken and the trip starts.
+    run(100);
+    expect(nav.get("a")?.slotId).toBe("test_lab:0");
+    expect(at(nav, "a")).toMatchObject({ walking: true, toward: "test_lab" });
+  });
+
+  it("moved on the way holds at the street position, then replans from there", () => {
+    const { nav, run } = bench([work("a", "archives")]);
+    nav.sync([work("a", "workshop")]);
+    run(4_000);
+    const there = at(nav, "a");
+    expect(there.walking).toBe(true);
+    nav.sync([work("a", "test_lab")]);
+    run(300);
+    expect(dist(at(nav, "a"), there)).toBeLessThan(1e-6);
+    expect(nav.route("a")).toBeNull();
+    let previous: Point = there;
+    let worst = 0;
+    run(60_000, () => {
+      const now = at(nav, "a");
+      worst = Math.max(worst, dist(previous, now));
+      previous = now;
+    });
+    expect(worst).toBeLessThan(0.3);
+    expect(dist(previous, slot("test_lab:0"))).toBeLessThan(1e-6);
+  });
+
+  it("that flaps back at once keeps the workstation and the walk", () => {
+    const { nav, run } = bench([work("a", "workshop")]);
+    nav.sync([work("a", "archives")]);
+    nav.sync([work("a", "workshop")]);
+    nav.sync([work("a", "workshop"), work("b", "workshop")]);
+    run(1_000);
+    expect(nav.get("a")?.slotId).toBe("workshop:0");
+    expect(dist(at(nav, "a"), slot("workshop:0"))).toBeLessThan(1e-6);
+  });
+
+  it("starts with a turn on the spot", () => {
+    const { nav, run } = bench([work("a", "workshop")]);
+    const home = slot("workshop:0");
+    nav.sync([work("a", "archives")]);
+    run(600);
+    const turned = at(nav, "a");
+    expect(dist(turned, home)).toBeLessThan(1e-6);
+    // Already facing the way out, away from the Workshop.
+    const swung = turned.heading - home.facing;
+    expect(Math.abs(Math.atan2(Math.sin(swung), Math.cos(swung)))).toBeGreaterThan(1.6);
+    run(1_500);
+    expect(dist(at(nav, "a"), home)).toBeGreaterThan(0.5);
+    expect(at(nav, "a").heading).toBeCloseTo(turned.heading);
+  });
+});
+
+describe("a request on other walks", () => {
+  it("interrupts a break walk on its street, and holds it there", () => {
+    const spot = L.breakSites[0]?.spots[0];
+    if (!spot) throw new Error("no break spot");
+    const bar: BreakDestination = { kind: "site", nodeId: spot.nodeId };
+    const { nav, run } = bench([work("a", "workshop", { rest: "waiting" })]);
+    nav.sync([work("a", "workshop", { rest: "waiting", breakSpot: bar })]);
+    run(4_000);
+    const there = at(nav, "a");
+    expect(there.walking).toBe(true);
+    nav.sync([work("a", "workshop", { hold: true })]);
+    run(5_000);
+    expect(at(nav, "a")).toMatchObject({ walking: false, state: "stuck" });
+    expect(dist(at(nav, "a"), there)).toBeLessThan(1e-6);
+    // The workstation is still its own.
+    expect(nav.get("a")?.slotId).toBe("workshop:0");
+  });
+
+  it("completes the step past someone already standing there", () => {
+    const { nav, run } = bench([work("a", "dispatch"), work("b", "dispatch")]);
+    nav.sync([work("a", "workshop"), work("b", "dispatch")]);
+    run(4_000);
+    const asking = work("a", "workshop", { hold: true });
+    nav.sync([asking, work("b", "dispatch")]);
+    // b comes along the same way. Its own request arrives as it walks into a.
+    nav.sync([asking, work("b", "workshop")]);
+    let near = false;
+    for (let i = 0; i < 300 && !near; i++) {
+      run(FRAME_MS);
+      near = dist(at(nav, "a"), at(nav, "b")) < 0.5;
+    }
+    expect(near).toBe(true);
+    const there = at(nav, "b");
+    nav.sync([asking, work("b", "workshop", { hold: true })]);
+    run(3_000);
+    expect(at(nav, "b").walking).toBe(false);
+    expect(dist(at(nav, "a"), at(nav, "b"))).toBeGreaterThanOrEqual(0.69);
+    // A step, not the trip.
+    expect(dist(at(nav, "b"), there)).toBeLessThan(1.5);
+  });
+
+  it("survives a hidden tab where it stood", () => {
+    const { nav, to } = recording();
+    to(24_000);
+    const held = at(nav, ID);
+    rebuildPresentation(nav, 90_000, false, 66_000);
+    expect(at(nav, ID)).toMatchObject({ walking: false, x: held.x, z: held.z });
+  });
+
+  it("leaves no walk to replay after a hidden tab", () => {
+    const { nav, clock } = bench([work("a", "workshop")]);
+    nav.sync([work("a", "archives")]);
+    rebuildPresentation(nav, clock() + 60_000, false, 60_000);
+    expect(dist(at(nav, "a"), slot("archives:0"))).toBeLessThan(1e-6);
+  });
+});
+
+describe("the label of a walk", () => {
+  const entry = { id: "a", name: "a", status: "Researching", anchor: [0, 0, 0], offsetY: 0 };
+  const row = (toward: "archives" | null, guessed = false, crew = new Set<string>()) =>
+    labelRows(
+      [entry as never],
+      () => ({ state: "walking", onTheWay: true, toward, guessed }),
+      new Set(),
+      crew,
+    )[0]?.status;
+
+  it("says where it is heading, and that it is a guess when it is one", () => {
+    expect(row("archives")).toBe("Toward Archives · Researching");
+    expect(row("archives", true)).toBe("Possibly toward Archives · Researching");
+    expect(row(null)).toBe("Researching");
+    // The crew layer draws those where their parent is, not where navigation walks them.
+    expect(row("archives", false, new Set(["a"]))).toBe("Researching");
+  });
+});

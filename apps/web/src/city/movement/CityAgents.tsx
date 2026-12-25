@@ -27,7 +27,7 @@ import { rebuildPresentation } from "../runtime/rebuild.ts";
 import { agentAnchorId } from "./AgentLabels.tsx";
 import { crewLabelEntries, type LabelStore, labelRows, movementLabels } from "./labels.ts";
 import { buildModels, listEntries } from "./models.ts";
-import { createNavigator, type Navigator, type PresentationState } from "./navigator.ts";
+import { createNavigator, type NavAgent, type Navigator } from "./navigator.ts";
 import { loadActivityAreas, usePrefersReducedMotion } from "./settings.ts";
 import { wobbleOffset } from "./wobble.ts";
 
@@ -195,7 +195,9 @@ function ProjectAgents({
   const activeCrewIds = useRef<ReadonlySet<string>>(new Set());
   const urgent = useRef<ReadonlySet<string>>(new Set());
   const onBreak = useRef<ReadonlySet<string>>(new Set());
-  const shown = useRef(new Map<string, { state: PresentationState; onTheWay: boolean }>());
+  const shown = useRef(
+    new Map<string, Pick<NavAgent, "state" | "onTheWay" | "toward" | "guessed">>(),
+  );
   const anchorPoint = useRef<[number, number, number]>([0, 0, 0]);
 
   const publishLabels = useCallback(() => {
@@ -335,8 +337,15 @@ function ProjectAgents({
     let gone = false;
     for (const a of nav.list()) {
       const before = shown.current.get(a.id);
-      if (before === undefined || before.state !== a.state || before.onTheWay !== a.onTheWay) {
-        shown.current.set(a.id, { state: a.state, onTheWay: a.onTheWay });
+      if (
+        before === undefined ||
+        before.state !== a.state ||
+        before.onTheWay !== a.onTheWay ||
+        before.toward !== a.toward ||
+        before.guessed !== a.guessed
+      ) {
+        const { state, onTheWay, toward, guessed } = a;
+        shown.current.set(a.id, { state, onTheWay, toward, guessed });
         changed = true;
       }
       if (a.gone) gone = true;

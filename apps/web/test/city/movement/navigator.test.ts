@@ -40,7 +40,7 @@ const work = (id: string, area: NavIntent["area"], extra: Partial<NavIntent> = {
 
 describe("navigator", () => {
   it("walks a new agent from the plaza to a reserved slot, on the way until it arrives", () => {
-    const nav = createNavigator();
+    const nav = createNavigator({ confirmMs: 0 });
     const clock = { t: 0 };
     nav.sync([work("a", "workshop")]);
     nav.tick(clock.t);
@@ -60,7 +60,7 @@ describe("navigator", () => {
   });
 
   it("replans from where it is when new work interrupts a walk", () => {
-    const nav = createNavigator();
+    const nav = createNavigator({ confirmMs: 0 });
     const clock = { t: 0 };
     nav.sync([work("a", "workshop")]);
     run(nav, clock, 2_500);
@@ -94,7 +94,7 @@ describe("navigator", () => {
   });
 
   it("queues agents when an area's slots are full, then hands a freed slot to the first in line", () => {
-    const nav = createNavigator();
+    const nav = createNavigator({ confirmMs: 0 });
     const clock = { t: 0 };
     const ids = ["a", "b", "c", "d", "e", "f"];
     nav.sync(
@@ -140,7 +140,7 @@ describe("navigator", () => {
   });
 
   it("snaps to the destination with reduced motion", () => {
-    const nav = createNavigator({ reducedMotion: true });
+    const nav = createNavigator({ reducedMotion: true, confirmMs: 0 });
     nav.sync([work("a", "review")]);
     nav.tick(0);
     const a = must(nav, "a");
@@ -153,7 +153,7 @@ describe("navigator", () => {
     nav.tick(16);
     expect(dist(must(nav, "a"), slot("dispatch:0"))).toBeLessThan(1e-6);
 
-    const moving = createNavigator();
+    const moving = createNavigator({ confirmMs: 0 });
     moving.sync([work("b", "security")]);
     moving.tick(0);
     moving.tick(1_000);
@@ -164,7 +164,7 @@ describe("navigator", () => {
   });
 
   it("places agents directly at their destination for the first snapshot", () => {
-    const nav = createNavigator();
+    const nav = createNavigator({ confirmMs: 0 });
     nav.sync([work("a", "archives"), work("b", "archives")], { place: true });
     nav.tick(0);
     expect(dist(must(nav, "a"), slot("archives:0"))).toBeLessThan(1e-6);
@@ -172,20 +172,21 @@ describe("navigator", () => {
     expect(must(nav, "a").state).toBe("working");
   });
 
-  it("stops a needs-you agent at the nearest free safe point, then resumes", () => {
-    const nav = createNavigator();
+  it("stops a needs-you agent on the street it walks, then resumes", () => {
+    const nav = createNavigator({ confirmMs: 0 });
     const clock = { t: 0 };
     nav.sync([work("a", "review"), work("b", "review")]);
     run(nav, clock, 1_500);
+    const there = ["a", "b"].map((id) => ({ x: must(nav, id).x, z: must(nav, id).z }));
     nav.sync([work("a", "review", { hold: true }), work("b", "review", { hold: true })]);
     run(nav, clock, 30_000);
     const a = must(nav, "a");
     const b = must(nav, "b");
-    for (const held of [a, b]) {
+    for (const [i, held] of [a, b].entries()) {
       expect(held.state).toBe("stuck");
       expect(held.onTheWay).toBe(false);
-      const plaza = L.graph.nodes.filter((n) => n.kind === "plaza");
-      expect(plaza.some((n) => dist(n, held) < 1e-6)).toBe(true);
+      // The step to a safe place, not the trip.
+      expect(dist(held, there[i] as { x: number; z: number })).toBeLessThan(1.5);
     }
     expect(dist(a, b)).toBeGreaterThan(0.6);
     // It keeps its slot while held, and walks on when the request is answered.
@@ -197,7 +198,7 @@ describe("navigator", () => {
   });
 
   it("holds an agent that is already at its workstation where it is", () => {
-    const nav = createNavigator();
+    const nav = createNavigator({ confirmMs: 0 });
     nav.sync([work("a", "workshop")], { place: true });
     nav.tick(0);
     nav.sync([work("a", "workshop", { hold: true })]);
@@ -207,7 +208,7 @@ describe("navigator", () => {
   });
 
   it("keeps the current destination when the activity names none, and shows the rest state", () => {
-    const nav = createNavigator();
+    const nav = createNavigator({ confirmMs: 0 });
     nav.sync([work("a", "workshop")], { place: true });
     nav.tick(0);
     nav.sync([{ id: "a", area: null, rest: "waiting" }]);
@@ -231,7 +232,7 @@ describe("navigator", () => {
   });
 
   it("departs an agent that left, frees its slot, and reports it gone at the exit", () => {
-    const nav = createNavigator();
+    const nav = createNavigator({ confirmMs: 0 });
     const clock = { t: 0 };
     nav.sync([work("a", "dispatch")], { place: true });
     nav.tick(0);
@@ -249,7 +250,7 @@ describe("navigator", () => {
   });
 
   it("spawns a subagent at its parent's building and keeps spacing between walkers", () => {
-    const nav = createNavigator();
+    const nav = createNavigator({ confirmMs: 0 });
     nav.sync([work("p", "workshop")], { place: true });
     nav.tick(0);
     nav.sync([work("p", "workshop"), work("s", "archives", { parentId: "p" })]);
@@ -262,7 +263,7 @@ describe("navigator", () => {
     // Six agents set off at once for areas on the same side; while two walk, they keep apart.
     const walkers = ["a", "b", "c", "d", "e", "f"];
     const areas = ["workshop", "test_lab", "review", "workshop", "test_lab", "review"] as const;
-    const nav2 = createNavigator();
+    const nav2 = createNavigator({ confirmMs: 0 });
     const c2 = { t: 0 };
     nav2.sync(walkers.map((id, i) => work(id, areas[i] ?? null)));
     let closest = Number.POSITIVE_INFINITY;
@@ -293,6 +294,8 @@ describe("navigator", () => {
       }
       return out.join("|");
     };
-    expect(script(createNavigator())).toBe(script(createNavigator()));
+    expect(script(createNavigator({ confirmMs: 0 }))).toBe(
+      script(createNavigator({ confirmMs: 0 })),
+    );
   });
 });

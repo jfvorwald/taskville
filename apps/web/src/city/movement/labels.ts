@@ -1,10 +1,12 @@
 import { agentLabel } from "../agents/label.ts";
 import { buildLabelEntries } from "../agents/labelEntries.ts";
 import type { AgentLabelEntry, AgentView } from "../agents/types.ts";
+import { type AreaId, CITY_LAYOUT } from "../layout/index.ts";
 import type { PresentationState } from "./navigator.ts";
 
 // What the agent-labels overlay draws. The text is the recorded state (M3.05 `agentLabel`), so it
-// is right the moment an event arrives; navigation only adds the "on the way" mark.
+// is right the moment an event arrives; navigation adds the "on the way" mark and, during a walk,
+// the place it is walking to.
 
 export interface MovementLabel {
   readonly id: string;
@@ -29,6 +31,17 @@ export interface MovementLabel {
 export interface Presentation {
   readonly state: PresentationState;
   readonly onTheWay: boolean;
+  /** The area of the walk under way; null or absent when standing. */
+  readonly toward?: AreaId | null;
+  /** That destination was inferred. */
+  readonly guessed?: boolean;
+}
+
+/** "Toward Archives · Researching": only the area's own name is added to the recorded status. */
+function heading(status: string, p: Presentation | undefined): string {
+  if (p?.toward === undefined || p.toward === null) return status;
+  const name = CITY_LAYOUT.areas.find((a) => a.id === p.toward)?.name ?? p.toward;
+  return `${p.guessed === true ? "Possibly toward" : "Toward"} ${name} · ${status}`;
 }
 
 export function labelRows(
@@ -43,7 +56,7 @@ export function labelRows(
     return {
       id: e.id,
       name: e.name,
-      status: e.status,
+      status: crew.has(e.id) ? e.status : heading(e.status, p),
       onTheWay: p?.onTheWay ?? false,
       state: p?.state ?? "idle",
       urgent: urgent.has(e.id),

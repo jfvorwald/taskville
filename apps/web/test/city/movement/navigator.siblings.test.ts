@@ -25,7 +25,7 @@ const work = (id: string, area: NavIntent["area"], extra: Partial<NavIntent> = {
 
 describe("sibling subagents without a mapped destination", () => {
   it("do not stay stacked on the parent's anchor once settled", () => {
-    const nav = createNavigator();
+    const nav = createNavigator({ confirmMs: 0 });
     const clock = { t: 0 };
     nav.sync([work("p", "workshop")], { place: true });
     nav.tick(clock.t);
