@@ -343,13 +343,13 @@ function CrewFamilyView({
     [store],
   );
 
-  // Out of sight. One that is still asking, or has not yet followed its parent since it asked,
-  // keeps its place and the way its parent goes on from it, and comes back there.
+  // Out of sight. One that is still asking, or has not yet caught up since it asked, keeps its
+  // place and the way its parent goes on from it, and comes back there.
   function putAway(id: string, bot: BotHandle, nowMs: number) {
     bot.root.visible = false;
     const door = lastDoor.current;
     const holds = tracker.holds(id);
-    if ((holds || bot.walk.trailing) && bot.footing !== undefined && door !== undefined) {
+    if ((holds || bot.walk.behind) && bot.footing !== undefined && door !== undefined) {
       bot.walk.step({
         x: bot.input.x,
         z: bot.input.z,

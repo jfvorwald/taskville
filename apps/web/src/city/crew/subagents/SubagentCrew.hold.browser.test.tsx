@@ -149,43 +149,52 @@ function fanOut(scene: Scene) {
 }
 
 // Its request keeps it out of the pill. Answered, it goes behind the pill again, having been
-// left behind by its parent.
-it("follows from where it stood after being answered behind the crew pill", async () => {
-  const scene = await mount([LEAD, ...FOUR], { anchor: [0, 0, 0] });
-  try {
-    scene.root().setFrameloop("never");
-    play(scene, STEP_MS * 2);
-    scene.clock.now = WORKING_MS;
-    play(scene, 200);
-    fanOut(scene);
-    play(scene, 1_000);
-    const bot = () => {
-      const found = scene.bot("k4");
-      if (found === undefined) throw new Error("No fourth helper");
-      return found;
-    };
-    expect(scene.shown("k4")).toBe(true);
-    const there = scene.at(bot()).clone();
-    scene.set([LEAD, ...FOUR], ["k4"]);
-    await new Promise((r) => setTimeout(r, 50));
-    play(scene, 2_000, (t) => [0, 0, t * 0.003]);
-    play(scene, 3_000);
-    expect(scene.shown("k4")).toBe(true);
+// left behind by its parent: far enough to leave a way to follow, or by less than that.
+it.each([
+  ["follows from where it stood after being answered behind the crew pill", 0.003],
+  ["keeps its place behind the pill when its parent barely moved", 0.00015],
+])(
+  "%s",
+  async (_, speed) => {
+    const scene = await mount([LEAD, ...FOUR], { anchor: [0, 0, 0] });
+    try {
+      scene.root().setFrameloop("never");
+      play(scene, STEP_MS * 2);
+      scene.clock.now = WORKING_MS;
+      play(scene, 200);
+      fanOut(scene);
+      play(scene, 1_000);
+      const bot = () => {
+        const found = scene.bot("k4");
+        if (found === undefined) throw new Error("No fourth helper");
+        return found;
+      };
+      expect(scene.shown("k4")).toBe(true);
+      const there = scene.at(bot()).clone();
+      scene.set([LEAD, ...FOUR], ["k4"]);
+      await new Promise((r) => setTimeout(r, 50));
+      play(scene, 2_000, (t) => [0, 0, t * speed]);
+      play(scene, 3_000);
+      expect(scene.shown("k4")).toBe(true);
 
-    scene.set([LEAD, ...FOUR]);
-    await new Promise((r) => setTimeout(r, 50));
-    play(scene, 1_000);
-    expect(scene.shown("k4")).toBe(false);
-    fanOut(scene);
-    play(scene, STEP_MS);
-    expect(scene.shown("k4")).toBe(true);
-    expect(flatDistance(scene.at(bot()), there)).toBeLessThan(0.1);
-    play(scene, 3_500);
-    expect(flatDistance(scene.at(bot()), { x: 0, z: 6 })).toBeLessThan(2.5);
-  } finally {
-    await scene.unmount();
-  }
-}, 30_000);
+      scene.set([LEAD, ...FOUR]);
+      await new Promise((r) => setTimeout(r, 50));
+      play(scene, 1_000);
+      expect(scene.shown("k4")).toBe(false);
+      fanOut(scene);
+      play(scene, STEP_MS);
+      expect(scene.shown("k4")).toBe(true);
+      expect(flatDistance(scene.at(bot()), there)).toBeLessThan(0.1);
+      play(scene, 3_500);
+      // Its place beside the parent, where it has gone to.
+      const place = { x: there.x, z: there.z + 2_000 * speed };
+      expect(flatDistance(scene.at(bot()), place)).toBeLessThan(2.5);
+    } finally {
+      await scene.unmount();
+    }
+  },
+  30_000,
+);
 
 it("hands over at the door however far it had to catch up, and only then fades", async () => {
   const scene = await started();

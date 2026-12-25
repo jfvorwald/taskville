@@ -47,6 +47,8 @@ export interface HelperWalk {
   step(plan: HelperPlan): Readonly<HelperDrawn>;
   /** It is walking the way its parent went, not the way to its planned place. */
   readonly trailing: boolean;
+  /** It has not reached its planned place yet, with or without a way to follow. */
+  readonly behind: boolean;
   /** Out of sight: the next step draws it where it is planned. */
   reset(): void;
 }
@@ -172,6 +174,9 @@ export function createHelperWalk(): HelperWalk {
     },
     get trailing() {
       return started && behind && trail.length > 0;
+    },
+    get behind() {
+      return started && behind;
     },
     reset() {
       started = false;
