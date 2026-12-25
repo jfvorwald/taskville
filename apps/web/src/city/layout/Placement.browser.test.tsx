@@ -117,6 +117,9 @@ const returnChecks = helperStops.flatMap(({ atMs, id }) =>
   ).map(([after, phase]) => ({ id, atMs: atMs + after, after, phase })),
 );
 
+/** How long after its parent stops a helper may still be walking up to it. */
+const HELPER_CATCH_UP_MS = 500;
+
 function* busyFrames(
   layout: CityLayout,
   scene: RootState,
@@ -143,6 +146,9 @@ function* busyFrames(
   let displayedByNavigator: string[] = [];
   let families: ReturnType<typeof tracker.sync> = [];
   let decisions = 0;
+  // Where each helper was drawn a frame ago, and since when each parent has stood.
+  const helperWas = new Map<string, { x: number; z: number }>();
+  const stoodSince = new Map<string, number>();
   for (const atMs of [...frames].sort((a, b) => a - b)) {
     clock.now = startsAt + atMs;
     if (atMs >= 0) navigator.tick(atMs);
@@ -227,6 +233,8 @@ function* busyFrames(
     for (const family of families) {
       const parent = people.get(family.parentId);
       if (!parent) throw new Error(`No placement for Busy crew parent ${family.parentId}`);
+      if (!parent.stationary) stoodSince.delete(parent.id);
+      else if (!stoodSince.has(parent.id)) stoodSince.set(parent.id, atMs);
       for (const { id } of family.members) {
         const bot = drawn.get(id);
         if (!bot) continue;
@@ -234,13 +242,25 @@ function* busyFrames(
         const person = roster.get(id);
         if (!frame || !person) throw new Error(`No crew frame for ${id}`);
         const { x, z } = bot.getWorldPosition(new Vector3());
+        // Still walking up to a parent that has only just stopped: that is its walk, not a stand.
+        const was = helperWas.get(id);
+        helperWas.set(id, { x, z });
+        const since = stoodSince.get(parent.id);
+        const catchingUp =
+          since !== undefined &&
+          atMs - since < HELPER_CATCH_UP_MS &&
+          was !== undefined &&
+          Math.hypot(x - was.x, z - was.z) > 1e-3;
         people.set(id, {
           ...person,
           id,
           x,
           z,
           stationary:
-            parent.stationary && frame.phase !== "walking_out" && frame.phase !== "returning",
+            parent.stationary &&
+            !catchingUp &&
+            frame.phase !== "walking_out" &&
+            frame.phase !== "returning",
           crew: { parentId: parent.id, phase: frame.phase, bot },
         });
       }
