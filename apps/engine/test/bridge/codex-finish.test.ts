@@ -1,0 +1,121 @@
+import { readFileSync } from "node:fs";
+import { projectStateHash, replay } from "@taskville/domain/reducer";
+import { afterEach, describe, expect, it } from "vitest";
+import { CodexSource } from "../../src/sources/codex/index.ts";
+import {
+  codexInterrupt,
+  codexPermissionHook,
+  codexPostToolUse,
+  codexPreToolUse,
+  postCodexPermission,
+  registerCodexAgent,
+} from "./codex-helpers.ts";
+import {
+  type BridgeHarness,
+  bootBridge,
+  CWD,
+  eventsOf,
+  PROJECT,
+  projectState,
+  requestsOf,
+  useDbPath,
+} from "./helpers.ts";
+
+// M11.27 (#618): a Codex request Taskville does not hold stays open when another call finishes.
+// Its own finish closes it at once, and a turn boundary closes whatever is left.
+
+const dbPath = useDbPath();
+let harness: BridgeHarness | undefined;
+afterEach(() => {
+  harness?.bridge.close();
+  harness?.engine.close();
+  harness = undefined;
+});
+
+let hooks = 0;
+
+/** No viewer is connected, so nothing is held. Hooks go the way the telemetry route sends them. */
+function boot() {
+  const h = bootBridge(dbPath());
+  harness = h;
+  registerCodexAgent(h.engine);
+  const source = new CodexSource({
+    pipeline: h.engine.pipeline,
+    storage: h.engine.storage,
+    onReceipt: () => h.bridge.hookReceived(),
+  });
+  const send = async (payload: Record<string, unknown>) => {
+    const sourceEventId = `00000000-0000-4000-8000-${String(++hooks).padStart(12, "0")}`;
+    await source.ingestHook({ sourceEventId, payload });
+    h.bridge.observeCodexHook(payload);
+  };
+  return { h, send, ask: (overrides = {}) => ask(h, codexPermissionHook(overrides)) };
+}
+
+async function ask(h: BridgeHarness, hook: Record<string, unknown>): Promise<void> {
+  const res = await postCodexPermission(h.app, hook);
+  expect(await res.text()).toBe("");
+}
+
+const states = (h: BridgeHarness) => requestsOf(h.engine).map((request) => request.state);
+const other = { tool_input: { command: "sleep 1" } };
+
+describe("an unheld Codex request while its agent runs two calls", () => {
+  it("stays open when the other call finishes, and closes on its own finish", async () => {
+    const { h, send, ask } = boot();
+    await send(codexPreToolUse("call-other", other));
+    await send(codexPreToolUse("call-asked"));
+    await ask();
+
+    await send(codexPostToolUse("call-other", other));
+    expect(states(h)).toEqual(["open"]);
+
+    await send(codexPostToolUse("call-asked"));
+    expect(states(h)).toEqual(["answered_elsewhere"]);
+    expect(eventsOf(h.engine, "request.resolved")).toHaveLength(1);
+  });
+
+  it.each([
+    ["Stop", { ...codexInterrupt(), hook_event_name: "Stop" }],
+    ["Interrupt", codexInterrupt()],
+    ["UserPromptSubmit", { ...codexInterrupt(), hook_event_name: "UserPromptSubmit" }],
+    ["SessionEnd", { ...codexInterrupt(), hook_event_name: "SessionEnd" }],
+  ])("closes on %s when no finish could be matched", async (_name, boundary) => {
+    const { h, send, ask } = boot();
+    await send(codexPreToolUse("call-1"));
+    await send(codexPreToolUse("call-2"));
+    await ask();
+    // Two calls with the same command: neither finish says which one the request was for.
+    await send(codexPostToolUse("call-1"));
+    expect(states(h)).toEqual(["open"]);
+    await send(boundary);
+    expect(states(h)).toEqual(["answered_elsewhere"]);
+  });
+});
+
+describe("the recorded Codex sessions", () => {
+  it.each([
+    { file: "tui-hooks", closedBy: ["PostToolUse", "Interrupt"] },
+    { file: "tui-hold-hooks", closedBy: ["PostToolUse"] },
+  ])("$file: every request closes on its own finish or its interrupt", async (fixture) => {
+    const { h, send } = boot();
+    const recorded = readFileSync(
+      new URL(`../../../../fixtures/codex/${fixture.file}.jsonl`, import.meta.url),
+      "utf8",
+    );
+    const closedBy: string[] = [];
+    for (const line of recorded.split("\n").filter((text) => text !== "")) {
+      const { payload } = JSON.parse(line) as { payload: Record<string, unknown> };
+      const hook = { ...payload, cwd: CWD };
+      const open = states(h).filter((state) => state === "open").length;
+      if (payload.hook_event_name === "PermissionRequest") await ask(h, hook);
+      await send(hook);
+      const left = states(h).filter((state) => state === "open").length;
+      if (left < open) closedBy.push(String(payload.hook_event_name));
+    }
+    expect(closedBy).toEqual(fixture.closedBy);
+    const live = projectState(h.engine);
+    const events = [...h.engine.storage.events(PROJECT, 0)];
+    expect(projectStateHash(replay(PROJECT, events))).toBe(projectStateHash(live));
+  });
+});

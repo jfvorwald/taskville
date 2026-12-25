@@ -305,6 +305,12 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   If both writes fail, a fresh accepted observation can match again. The
   original held hook falls through without an answer. Ordinary
   telemetry notices and spooled events keep their existing rules.
+- A live Codex tool completion closes an unheld Codex bridge request no more than
+  a Claude Code one does. The bridge records `request.resolved` when a
+  `PostToolUse` matches exactly one request and one open call of the same session,
+  turn, agent, tool and input without its description. When it cannot tell, the
+  request stays open until the turn ends, a new prompt or the session's end.
+  Spooled completions keep their existing rules (M11.27).
   A later inferred session boundary cannot shorten a closed alias interval.
   A live prompt, turn end, failed turn or session end closes the corresponding
   pending unheld wait even when the clock steps back. A later engine outcome
