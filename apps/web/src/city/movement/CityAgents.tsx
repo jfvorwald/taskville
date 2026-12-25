@@ -36,6 +36,8 @@ export interface CityAgentsProps {
   store?: DataStore;
   anchors?: AnchorSource;
   labels?: LabelStore;
+  /** Where one city shows several projects: the project of each agent, for its colour. */
+  projectOf?: ((agentId: string) => string | undefined) | undefined;
   /** Overrides the system preference (the settings panel will pass its own). */
   reducedMotion?: boolean;
 }
@@ -71,6 +73,7 @@ function ProjectAgents({
   store = dataStore,
   anchors = worldAnchors,
   labels = movementLabels,
+  projectOf,
   reducedMotion,
 }: CityAgentsProps) {
   const projectId = useData((s) => s.projectId, store);
@@ -371,6 +374,7 @@ function ProjectAgents({
       <AgentsLayer
         agents={views}
         projectId={projectId}
+        projectOf={projectOf}
         reducedMotion={reduced}
         onLabels={onLabels}
         now={store.now}

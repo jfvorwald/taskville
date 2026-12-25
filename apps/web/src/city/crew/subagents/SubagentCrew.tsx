@@ -52,6 +52,8 @@ import {
 export interface SubagentCrewProps {
   store?: DataStore;
   anchors?: AnchorSource;
+  /** Where one city shows several projects: the project of each helper, for its colour. */
+  projectOf?: ((agentId: string) => string | undefined) | undefined;
   /** Freeze the walking: bots jump between the door and their spot, and vanish without fading. */
   reducedMotion?: boolean;
 }
@@ -68,6 +70,7 @@ const drawn = { x: 0, z: 0 };
 export function SubagentCrew({
   store = dataStore,
   anchors = worldAnchors,
+  projectOf,
   reducedMotion = false,
 }: SubagentCrewProps) {
   const agents = useData((s) => s.agents, store);
@@ -136,6 +139,7 @@ export function SubagentCrew({
           places={places.current}
           store={store}
           anchors={anchors}
+          projectOf={projectOf}
           reducedMotion={reducedMotion}
           onSettled={onSettled}
           byId={byId}
@@ -191,6 +195,7 @@ interface CrewFamilyViewProps {
   places: Map<string, Place>;
   store: DataStore;
   anchors: AnchorSource;
+  projectOf: SubagentCrewProps["projectOf"];
   reducedMotion: boolean;
   onSettled: () => void;
   byId: ReadonlyMap<string, Agent>;
@@ -205,6 +210,7 @@ function CrewFamilyView({
   places,
   store,
   anchors,
+  projectOf,
   reducedMotion,
   onSettled,
   byId,
@@ -590,7 +596,7 @@ function CrewFamilyView({
         <CrewBot
           key={member.id}
           member={member}
-          projectId={projectId}
+          projectId={projectOf?.(member.id) ?? projectId}
           record={attention.find((a) => a.agentId === member.id)}
           reducedMotion={reducedMotion}
           now={store.now}

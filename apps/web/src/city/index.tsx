@@ -21,10 +21,13 @@ export function CityRoot({
   store = dataStore,
   mode = "live",
   historyTime = null,
+  projectOf,
 }: {
   store?: DataStore;
   mode?: "live" | "history";
   historyTime?: number | null;
+  /** Where the city shows several projects: the project of each of its agents. */
+  projectOf?: ((agentId: string) => string | undefined) | undefined;
 }) {
   const reducedMotion = useReducedMotion();
   const presentation = useHistoryPresentation();
@@ -43,11 +46,13 @@ export function CityRoot({
       <CityAgents
         key={mode === "history" ? `history:${historySequence}` : "live"}
         store={store}
+        projectOf={projectOf}
         reducedMotion={reducedMotion}
       />
       <SubagentCrew
         key={mode === "history" ? `crew:history:${historySequence}` : "crew:live"}
         store={store}
+        projectOf={projectOf}
         reducedMotion={reducedMotion || mode === "history"}
       />
       <CrewHighlight store={store} reducedMotion={reducedMotion || mode === "history"} />
