@@ -612,13 +612,13 @@ export function startCitySync(options: CitySyncOptions): CitySync {
 
   async function followOne(): Promise<void> {
     single = true;
-    for (const id of [...projects.keys()]) remove(id);
-    store.getState().setStream({ mode: "single", connection: "connecting", error: null });
     while (!root.signal.aborted) {
+      // Before a project is dropped or listed, so a live city is never an empty one.
+      store.getState().setStream({ mode: "single", connection: "connecting", error: null });
+      for (const id of [...projects.keys()]) remove(id);
       wake = new AbortController();
       const id = audience.selected ?? fallbackProjectId;
       await mirror(id, AbortSignal.any([root.signal, wake.signal]));
-      if (!root.signal.aborted) remove(id);
     }
   }
 

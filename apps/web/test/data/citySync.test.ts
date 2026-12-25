@@ -830,6 +830,19 @@ describe("an engine without the city view", () => {
     expect(events).toEqual([["unsorted", 2, true]]);
   });
 
+  it("never shows a live city with no project while changing project", async () => {
+    const { engine } = oldEngine();
+    const { store, sync } = setup(engine, { audience: { selected: "pa", observer: false } });
+    await settled(store, { pa: 1 });
+    const seen: string[] = [];
+    store.subscribe((s) => {
+      if (s.projects.size === 0) seen.push(s.connection);
+    });
+    sync.setAudience({ observer: false });
+    await settled(store, { unsorted: 1 });
+    expect(seen).toEqual(["connecting"]);
+  });
+
   it("is live without a tail while the timeline route does not answer", async () => {
     const { engine } = oldEngine();
     engine.fail(isTimeline, failing(404), 2);
