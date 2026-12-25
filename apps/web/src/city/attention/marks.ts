@@ -9,10 +9,10 @@ import { emoteMaterial, pulseStep, ringGeometry, ringMaterial } from "./resource
 // so a frame allocates nothing.
 
 const RING_LIFT = 0.02;
-const EMOTE_SIZE = 0.62;
+export const EMOTE_SIZE = 0.62;
 /** Beside the helmet, on the viewer's left whatever way the robot faces: the palm is on the right. */
 const EMOTE_ASIDE = 1.25;
-const EMOTE_Y = 3.1;
+export const EMOTE_Y = 3.1;
 
 /** Puts an emote where a robot of `scale` wears them. */
 export function placeEmote(sprite: Sprite, scale = 1): void {

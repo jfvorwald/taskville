@@ -286,7 +286,7 @@ expect(workshopSlots.every(slot => nearestDoor(slot) === "Workshop")).toBe(true)
 
 **After** M11.14. **Lane** web-city. [Issue 582](https://github.com/jfvorwald/taskville/issues/582).
 
-**Owns** Create `apps/web/test/city/agents/robots.test.ts` and `docs/tasks/M11.15.md`. Modify or add only within `apps/web/src/city/agents/**`, `apps/web/src/city/attention/**`, `apps/web/test/city/{agents,attention}/**`, `apps/web/src/city/crew/subagents/**`, `apps/web/test/city/crew/subagents/**`.
+**Owns** Create `apps/web/test/city/agents/robots.test.ts` and `docs/tasks/M11.15.md`. Modify or add only within `apps/web/src/city/agents/**`, `apps/web/src/city/attention/**`, `apps/web/test/city/{agents,attention}/**`, `apps/web/src/city/crew/subagents/**`, `apps/web/test/city/crew/subagents/**`. Extended while building, because these place things at the height of the old head or recognized the old body's parts: `apps/web/src/city/crew/teams/{TeamDecorations,ReducedMotion.browser.test}.tsx`, `apps/web/src/city/crew/attention/TeamAttribution.tsx`, `apps/web/src/city/movement/CityAgents.tsx` (one prop), `apps/web/src/city/movement/CityAgents.{clock,strict,crew.cycles}.browser.test.tsx`, `apps/web/src/city/breaks/{harness.fixture,BreakTime.browser.test}.tsx`, `apps/web/src/city/layout/Placement.browser.test.tsx` and `apps/web/test/city/layout/miniature.test.ts`.
 
 **Interface** `AgentBlock and the current crew renderer, no new external API`.
 

@@ -50,6 +50,22 @@ function hidden(): Material {
   });
 }
 
+/**
+ * A little light of its own, in the color of each part, so that the side away from the sun still
+ * stands out from the street at night while the visor stays dark. three.js adds one flat emissive
+ * color otherwise.
+ */
+function glowInOwnColor(m: MeshStandardMaterial): MeshStandardMaterial {
+  m.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <emissivemap_fragment>",
+      "#include <emissivemap_fragment>\n\ttotalEmissiveRadiance *= vColor.rgb;",
+    );
+  };
+  m.customProgramCacheKey = () => "robot-glow";
+  return m;
+}
+
 function make(role: Role, suit: string, trouble: boolean, step: number): Material {
   const solid = step >= FADE_STEPS;
   const fading = solid ? {} : { transparent: true, opacity: step / FADE_STEPS, depthWrite: false };
@@ -72,14 +88,18 @@ function make(role: Role, suit: string, trouble: boolean, step: number): Materia
     }
     case "shell":
       return sharedMaterial(`shell:${step}`, () => {
-        return new MeshStandardMaterial({
-          vertexColors: true,
-          // A little over white: enamel stays pale at night, and the dark visor stays dark.
-          color: new Color(1.18, 1.18, 1.18),
-          roughness: 0.42,
-          metalness: 0.06,
-          ...fading,
-        });
+        return glowInOwnColor(
+          new MeshStandardMaterial({
+            vertexColors: true,
+            // A little over white: enamel stays pale at night, and the dark visor stays dark.
+            color: new Color(1.18, 1.18, 1.18),
+            roughness: 0.42,
+            metalness: 0.06,
+            emissive: "#dfe9ff",
+            emissiveIntensity: 0.3,
+            ...fading,
+          }),
+        );
       });
     case "suit":
       return sharedMaterial(`suit:${suit}:${step}`, () => {

@@ -3,7 +3,7 @@ import { agentScale } from "./scale.ts";
 import type { AgentLabelEntry, AgentView } from "./types.ts";
 
 /** Label height above the feet at full size, world meters: clear of the vane and the antenna. */
-export const LABEL_HEIGHT = 3.8;
+export const LABEL_HEIGHT = 4.4;
 
 /**
  * Label text and a world anchor for each agent: the interface to the world-labels slot (M3.03).

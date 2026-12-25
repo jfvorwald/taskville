@@ -17,14 +17,13 @@ import {
 import { BODY_SCALE, createRobot, type Robot, type RobotInput } from "../../agents/robot/robot.ts";
 import type { AgentView } from "../../agents/types.ts";
 import { areaFor, type WorkArea } from "../../agents/workLoop.ts";
-import { placeEmote } from "../../attention/marks.ts";
 import { useAttentionMarks } from "../../attention/useAttentionMarks.ts";
 import { CITY_LAYOUT } from "../../layout/index.ts";
 import { agentAnchorId } from "../../movement/AgentLabels.tsx";
 import { collapseCrew, crewMarkerLabel } from "./crew.ts";
 import { crewLineage, HELPER_SCALE } from "./generation.ts";
 import { parentIsWaiting, type SubagentPhase, stillFrame } from "./lifecycle.ts";
-import { crewGeometries, crewMaterial, PILL_SIZE, pillMaterial } from "./resources.ts";
+import { crewGeometries, crewMaterial, PILL_SIZE, pillMaterial, placePill } from "./resources.ts";
 import { CrewFormation, groundSpot, markerSpot, reachOf } from "./spots.ts";
 import { type CrewSignal, crewSignal, SIGNAL_HEX } from "./tint.ts";
 import {
@@ -47,9 +46,6 @@ const CARRY_POSITION = [0, 1.55, 1.05] as const;
 /** Beside the helmet of a session, on the viewer's right. */
 const DOT_ASIDE = 0.6;
 const DOT_Y = 3.35;
-/** The "N deeper" pill sits beside the parent's helmet, on the side the emotes leave free. */
-const DEEPER_Y = 3.1;
-const DEEPER_ASIDE = 1.55;
 
 /**
  * The subagents of every parent in the store, mounted inside the scene's `<Canvas>`: small bots
@@ -531,7 +527,7 @@ function CrewFamilyView({
         ref={waiting}
         visible={false}
         material={pillMaterial("... crew")}
-        onUpdate={(sprite) => placeEmote(sprite, parentScale)}
+        onUpdate={(sprite) => placePill(sprite, "left", parentScale)}
         renderOrder={10}
       />
       {family.deepCount > 0 && (
@@ -542,9 +538,7 @@ function CrewFamilyView({
             `${family.deepCount} deeper`,
             deepSignal === undefined ? undefined : SIGNAL_HEX[deepSignal],
           )}
-          position={[0, DEEPER_Y * parentScale, 0]}
-          center={[0.5 - (DEEPER_ASIDE * parentScale) / PILL_SIZE[0], 0.5]}
-          scale={[PILL_SIZE[0], PILL_SIZE[1], 1]}
+          onUpdate={(sprite) => placePill(sprite, "right", parentScale)}
           renderOrder={10}
         />
       )}

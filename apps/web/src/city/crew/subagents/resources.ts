@@ -4,11 +4,13 @@ import {
   CanvasTexture,
   MeshStandardMaterial,
   SphereGeometry,
+  type Sprite,
   SpriteMaterial,
   SRGBColorSpace,
 } from "three";
 import { colorMaterial } from "../../agents/resources.ts";
 import { FADE_STEPS } from "../../agents/robot/materials.ts";
+import { EMOTE_Y } from "../../attention/marks.ts";
 
 // Pooled GPU resources for the crew beside the robot itself: the result cube, the dot, the
 // stepped materials of a fading collar and the pills. Nothing is allocated per frame.
@@ -87,6 +89,23 @@ export function pillMaterial(text: string, fill?: string): SpriteMaterial {
 
 /** World size of a pill sprite. */
 export const PILL_SIZE: readonly [number, number] = [1.5, 0.5];
+
+/** Between a robot's middle and the near end of its pills, at scale 1: past the vane. */
+const PILL_ASIDE = 1.2;
+/** From the middle of an emote up to the middle of a pill, so that both can show. */
+const PILL_ABOVE_EMOTE = 0.74;
+
+/**
+ * Puts a pill beside the top of the helmet of a robot of `scale`, on the viewer's left or right:
+ * over the emote and the raised palm, under the name.
+ */
+export function placePill(sprite: Sprite, side: "left" | "right", scale: number): void {
+  const [width, height] = PILL_SIZE;
+  const aside = (PILL_ASIDE * scale) / width + 0.5;
+  sprite.scale.set(width, height, 1);
+  sprite.center.set(side === "left" ? 0.5 + aside : 0.5 - aside, 0.5);
+  sprite.position.set(0, EMOTE_Y * scale + PILL_ABOVE_EMOTE, 0);
+}
 
 /** Drops every pooled resource. For tests and a full scene teardown. */
 export function disposeCrewResources(): void {

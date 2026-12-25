@@ -1,5 +1,6 @@
-import { type Bone, Vector3 } from "three";
+import { type Bone, Sprite, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
+import { LABEL_HEIGHT } from "../../../src/city/agents/labelEntries.ts";
 import { ROLES } from "../../../src/city/agents/robot/geometry.ts";
 import {
   type BoneName,
@@ -8,7 +9,9 @@ import {
   type RobotInput,
 } from "../../../src/city/agents/robot/robot.ts";
 import { agentScale } from "../../../src/city/agents/scale.ts";
+import { EMOTE_SIZE, placeEmote } from "../../../src/city/attention/marks.ts";
 import { HELPER_SCALE } from "../../../src/city/crew/subagents/generation.ts";
+import { PILL_SIZE, placePill } from "../../../src/city/crew/subagents/resources.ts";
 import {
   CITY_CAMERA,
   CITY_LAYOUT,
@@ -231,6 +234,62 @@ describe("shared parts", () => {
       expect(drawn.reduce((sum, { count }) => sum + count / 3, 0)).toBeLessThan(6_000);
       // The block robot took nine draws.
       expect(drawn.length).toBeLessThanOrEqual(5);
+    }
+  });
+});
+
+describe("the room around the head", () => {
+  const TURNS = [0, 1, 2, 3, 4, 5, 6, 7].map((n) => (n * Math.PI) / 4);
+
+  /** Where a sprite that faces the camera is drawn, relative to the robot's feet. */
+  function spriteBox(sprite: Sprite) {
+    const { x, y } = projectToScreen(sprite.position, ZOOM, VIEW, CITY_CAMERA);
+    const left = x - sprite.center.x * sprite.scale.x * ZOOM;
+    const top = y - (1 - sprite.center.y) * sprite.scale.y * ZOOM;
+    return {
+      left,
+      right: left + sprite.scale.x * ZOOM,
+      top,
+      bottom: top + sprite.scale.y * ZOOM,
+    };
+  }
+
+  /** The label layer draws a name this far above its anchor. */
+  const LABEL_GAP = 4;
+
+  const apart = (a: ReturnType<typeof extent>, b: ReturnType<typeof extent>) =>
+    a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+
+  it.each(KINDS)("puts the name of a $kind at scale $scale just above it", ({ kind, scale }) => {
+    const robot = createRobot(kind);
+    const label = projectToScreen(new Vector3(0, LABEL_HEIGHT * scale, 0), ZOOM, VIEW, CITY_CAMERA);
+    for (const heading of TURNS) {
+      for (const asking of [false, true]) {
+        pose(robot, scale, { heading, asking });
+        const { top } = extent(vertices(robot, ["head", "palm"]));
+        expect(label.y, `heading ${heading}, asking ${asking}`).toBeLessThanOrEqual(top);
+        expect(label.y).toBeGreaterThan(top - 14);
+      }
+    }
+  });
+
+  it.each(KINDS)("keeps the crew pills of a $kind at scale $scale off its signals", (shown) => {
+    const { kind, scale } = shown;
+    const robot = createRobot(kind);
+    const emote = new Sprite();
+    placeEmote(emote, scale);
+    expect(emote.scale.x).toBe(EMOTE_SIZE);
+    const label = projectToScreen(new Vector3(0, LABEL_HEIGHT * scale, 0), ZOOM, VIEW, CITY_CAMERA);
+    for (const side of ["left", "right"] as const) {
+      const pill = new Sprite();
+      placePill(pill, side, scale);
+      expect([pill.scale.x, pill.scale.y]).toEqual(PILL_SIZE);
+      const box = spriteBox(pill);
+      expect(box.top, "below the name").toBeGreaterThanOrEqual(label.y - LABEL_GAP);
+      expect(apart(box, spriteBox(emote)), `${side} pill and emote`).toBe(true);
+      pose(robot, scale, { asking: true });
+      expect(apart(box, extent(vertices(robot, ["palm"]))), `${side} pill and palm`).toBe(true);
+      expect(apart(box, extent(vertices(robot, ["head"]))), `${side} pill and head`).toBe(true);
     }
   });
 });
