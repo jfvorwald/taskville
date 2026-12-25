@@ -256,12 +256,12 @@ describe("cardTarget (M11.18): a numbered card asks for its own request", () => 
     expect(chosen("newer")).toBe("newer");
   });
 
-  it("falls back to the first open one when none, or a gone one, is asked for", () => {
+  it("opens the first open one only when the agent was chosen, not a request", () => {
     expect(chosen(undefined)).toBe("older");
-    expect(chosen("gone")).toBe("older");
+    expect(chosen("gone")).toBeUndefined();
   });
 
   it("never takes another agent's request", () => {
-    expect(chosen("theirs")).toBe("older");
+    expect(chosen("theirs")).toBeUndefined();
   });
 });

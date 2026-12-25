@@ -90,14 +90,21 @@ function latestRetained(
  * non-late `request.opened` at or before the head (ingest sequence, not wall clock) whose request
  * the replayed state holds for that agent. A request that has not opened yet is not remembered.
  * The facts are the replayed state's own, so a closed request keeps its final state.
+ *
+ * With a `requestId`, a numbered card's choice, that request or none: never another in its place.
  */
 export function recordedCardTarget(args: {
   state: ProjectState | null;
   moments: readonly OpenedMoment[];
   selectedId: string | null;
+  requestId?: string | undefined;
 }): CardTarget | null {
-  const { state, moments, selectedId } = args;
+  const { state, moments, selectedId, requestId: asked } = args;
   if (state === null || selectedId === null) return null;
+  if (asked !== undefined) {
+    const held = askedFor(state.requests, asked);
+    return held?.agentId === selectedId ? targetOf(state, selectedId, held) : null;
+  }
   const head = state.head;
   // Moments are in ingest order. A short walk back from the head finds a recent request cheaply;
   // when it does not, the agent's retained requests are resolved through the per-array index, so
@@ -116,21 +123,32 @@ export function recordedCardTarget(args: {
     break;
   }
   if (!walked) request = latestRetained(moments, state, selectedId);
-  if (request !== undefined) {
-    return {
-      agentId: selectedId,
-      agentName: state.agents[selectedId]?.displayName ?? selectedId,
-      requestId: request.id,
-      requestKind: request.kind,
-      sessionId: request.sessionId,
-      toolName: request.toolName,
-      inputPreview: request.inputPreview,
-      reason: request.reason?.text,
-      sinceMs: Date.parse(request.openedAt),
-      answerable: false,
-      requestState: request.state,
-      ...(request.heuristic === true ? { heuristic: true } : {}),
-    };
-  }
-  return null;
+  return request === undefined ? null : targetOf(state, selectedId, request);
+}
+
+/** The request under this ID, or the one the engine folded it into. */
+function askedFor(requests: ProjectState["requests"], requestId: string) {
+  if (Object.hasOwn(requests, requestId)) return requests[requestId];
+  return Object.values(requests).find((r) => r.mergedRequestIds.includes(requestId));
+}
+
+function targetOf(
+  state: ProjectState,
+  agentId: string,
+  request: ProjectState["requests"][string],
+): CardTarget {
+  return {
+    agentId,
+    agentName: state.agents[agentId]?.displayName ?? agentId,
+    requestId: request.id,
+    requestKind: request.kind,
+    sessionId: request.sessionId,
+    toolName: request.toolName,
+    inputPreview: request.inputPreview,
+    reason: request.reason?.text,
+    sinceMs: Date.parse(request.openedAt),
+    answerable: false,
+    requestState: request.state,
+    ...(request.heuristic === true ? { heuristic: true } : {}),
+  };
 }

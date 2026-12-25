@@ -620,8 +620,13 @@ export function createCityPreview() {
       if (running !== null && selected !== null) {
         const { projectId } = projectSelection.getState();
         const ref = ids.ref(selected);
-        if (next) selectionStore.select(ref?.projectId === projectId ? ref.id : null);
-        else selectionStore.select(ids.known(projectId, selected));
+        // The request asked for goes along. Request IDs are already the project's own.
+        const asked = selectionStore.getRequest();
+        if (next) selectionStore.select(ref?.projectId === projectId ? ref.id : null, asked);
+        // Chosen from the recording for the city, it is in the city's IDs already.
+        else if (ref?.projectId !== projectId) {
+          selectionStore.select(ids.known(projectId, selected), asked);
+        }
       }
       dropLink();
       history = next;

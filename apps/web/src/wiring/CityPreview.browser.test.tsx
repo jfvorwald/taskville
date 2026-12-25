@@ -780,6 +780,45 @@ describe("the all-project city preview", () => {
     expect(harness.peak()).toBe(1);
   });
 
+  it("carries the numbered request into History and back, by its own project (M11.18)", async () => {
+    // Alpha is read first and keeps the ID both use, so beta's agent goes by project and ID.
+    const harness = appEngine();
+    const alpha = eventLog("alpha");
+    const beta = twin("beta");
+    const second = beta.emit(
+      "request.opened",
+      {
+        requestId: "r2",
+        kind: "permission",
+        toolName: "Bash",
+        inputPreview: JSON.stringify({ command: "echo second" }),
+      },
+      { ...beta.ids, sourceId: BRIDGE_SOURCE_ID },
+    );
+    harness.engine.add("alpha", [member(alpha, "lead", "alpha lead")]);
+    harness.engine.add("beta", [...beta.events, second]);
+    harness.hold("beta", "r1", "echo beta");
+    harness.hold("beta", "r2", "echo second");
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(2);
+    const scoped = JSON.stringify(["beta", "lead"]);
+    // What a numbered card's click does: the older of the two.
+    act(() => selectionStore.select(scoped, "r1"));
+    await expect.poll(() => card()?.textContent, WAIT).toContain("echo beta");
+
+    await page.getByRole("button", { name: "History", exact: true }).click();
+    await expect.poll(() => card()?.getAttribute("data-readonly"), WAIT).toBe("true");
+    expect(card()?.textContent).toContain("echo beta");
+    expect(card()?.textContent).not.toContain("echo second");
+
+    act(() => selectionStore.select(null));
+    await page.getByRole("button", { name: "Live: 1 needs you" }).click(WAIT);
+    await expect.poll(() => card()?.textContent, WAIT).toContain("echo beta");
+    await expect.poll(() => card()?.getAttribute("data-readonly"), WAIT).not.toBe("true");
+    expect(selectionStore.getSnapshot()).toBe(scoped);
+    expect(selectionStore.getRequest()).toBe("r1");
+  });
+
   it("falls back to the one-project view on an engine without the city view", async () => {
     const harness = twins();
     harness.engine.old = true;

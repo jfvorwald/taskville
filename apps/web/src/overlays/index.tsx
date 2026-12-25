@@ -13,6 +13,7 @@ import { fileScreenStore } from "../city/crew/file-screen/fileScreenStore.ts";
 import { cameraControlsOverlay, useSelection } from "../city/interaction/index.ts";
 import { selectionStore } from "../city/interaction/selection.ts";
 import { AgentLabels, agentLabelsOverlay, countsSelector } from "../city/movement/index.ts";
+import type { Attention } from "../data/domain.ts";
 import { compareTimestamps } from "../data/domain.ts";
 import { projectSelection, selectProject, useCurrentProjectId } from "../data/project.ts";
 import { useData, useDataSync } from "../data/react.ts";
@@ -201,7 +202,7 @@ export function OverlayRoot({
     asked === undefined || preview === null ? asked : preview.sceneId(askedOwner, asked),
   );
   const liveCard = liveTarget !== null;
-  const recordedTarget = useRecordedTarget(store, mode, selection.selectedId);
+  const recordedTarget = useRecordedTarget(store, mode, selection.selectedId, asked);
   // Settings opened on purpose takes the single sidebar. Otherwise needs-you takes it ahead of the
   // selected agent, and settings shows when neither applies. A request that arrives behind open
   // settings is still counted by the header.
@@ -261,14 +262,32 @@ export function OverlayRoot({
   );
   // "N need you" opens whoever has waited longest, in whichever project that is.
   const history = useHistoryPresentation();
+  // What is live, also while a recording is shown.
+  const liveStore = preview?.scene ?? (mode === "live" ? store : dataStore);
   const openOldest = () => {
     const { feed, ready } = attentionStore.getState();
-    const own = store.getState();
-    const known = ready
-      ? Object.values(feed).map((p) => ({ projectId: p.projectId, attention: p.attention }))
-      : [{ projectId: own.projectId ?? projectId, attention: own.attention }];
-    const oldest = known
-      .flatMap(({ projectId: of, attention }) => attention.map((record) => ({ of, record })))
+    const own = liveStore.getState();
+    // The city's own records are in its IDs, told back into the project's before they are used.
+    const plain = (record: Attention) => {
+      const agent = preview?.ref(record.agentId);
+      const request =
+        record.requestId === undefined ? undefined : preview?.ref(record.requestId)?.id;
+      return {
+        of: agent?.projectId ?? own.projectId ?? projectId,
+        record: {
+          ...record,
+          agentId: agent?.id ?? record.agentId,
+          requestId: request ?? record.requestId,
+        },
+      };
+    };
+    const oldest = (
+      ready
+        ? Object.values(feed).flatMap((p) =>
+            p.attention.map((record) => ({ of: p.projectId, record })),
+          )
+        : own.attention.map(plain)
+    )
       .filter(({ record }) => record.level === "needs_you" && record.requestId !== undefined)
       .sort((a, b) => compareTimestamps(a.record.since, b.record.since))[0];
     if (oldest === undefined) return;
@@ -283,7 +302,9 @@ export function OverlayRoot({
   const recent = <RecentLine store={store} projects={preview?.projects} />;
   const shared = (id: string, props: OverlayProps): ReactNode | undefined => {
     if (id === agentLabelsOverlay.id) return cards(props);
-    if (id === countsHeaderOverlay.id) return <CountsHeader {...props} onOldest={openOldest} />;
+    if (id === countsHeaderOverlay.id) {
+      return <CountsHeader {...props} onOldest={openOldest} liveStore={liveStore} />;
+    }
     if (id === recentLineOverlay.id) return recent;
     return undefined;
   };

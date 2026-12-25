@@ -77,8 +77,9 @@ export function heldRefusal(
 
 /**
  * The card opens for the selected agent when it has a `needs_you` record that points at a
- * request: the one asked for, or else the first match, as `attention` is most urgent first. A
- * request that state does not hold is never answerable: a decision is not offered on a guess.
+ * request: the one asked for, or, with none asked for, the first match, as `attention` is most
+ * urgent first. A request that state does not hold is never answerable: a decision is not offered
+ * on a guess.
  */
 export function cardTarget(args: {
   selectedId: string | null;
@@ -92,7 +93,8 @@ export function cardTarget(args: {
   const open = attention.filter(
     (r) => r.agentId === selectedId && r.level === "needs_you" && r.requestId !== undefined,
   );
-  const record = open.find((r) => r.requestId === args.requestId) ?? open[0];
+  const asked = args.requestId;
+  const record = asked === undefined ? open[0] : open.find((r) => r.requestId === asked);
   if (record?.requestId === undefined) return null;
   const request = recordOf(requests, record.requestId);
   return {
@@ -135,7 +137,11 @@ export function useCardTarget(
   });
   if (live !== null) kept.current = { projectId, target: live };
   // Another project may use the same agent and request IDs for something else.
-  else if (kept.current?.target.agentId !== selectedId || kept.current?.projectId !== projectId) {
+  else if (
+    kept.current?.target.agentId !== selectedId ||
+    kept.current?.projectId !== projectId ||
+    (requestId !== undefined && kept.current.target.requestId !== requestId)
+  ) {
     kept.current = null;
   }
   const held = kept.current?.target;

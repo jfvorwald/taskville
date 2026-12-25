@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { DEFAULT_PROJECT_ID, selectProject, useCurrentProjectId } from "../../data/project.ts";
+import { useData } from "../../data/react.ts";
+import { type DataStore, dataStore } from "../../data/store.ts";
 import { useRelease } from "../../release/identity.ts";
 import { ReleaseBadge, ReleaseBanner } from "../../release/ReleaseBadge.tsx";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
@@ -21,7 +23,12 @@ export function CountsHeader({
   selectors,
   mode,
   onOldest,
-}: OverlayProps & { onOldest?: (() => void) | undefined }) {
+  liveStore = dataStore,
+}: OverlayProps & {
+  onOldest?: (() => void) | undefined;
+  /** What is live while the header's own counts are a recording's. */
+  liveStore?: DataStore | undefined;
+}) {
   const desktop = useDesktop();
   const { counts } = selectors;
   const value = useSyncExternalStore(counts.subscribe, counts.getSnapshot, counts.getSnapshot);
@@ -29,8 +36,9 @@ export function CountsHeader({
   const currentProjectId = useCurrentProjectId();
   const ready = useAttentionReady();
   const { needsYouTotal, otherProjects } = selectAttentionHeader(feed, currentProjectId);
+  const stored = useData((s) => s.counts.needsYou, liveStore);
   // Live needs-you totals span every project once the feed is ready. History keeps its
-  // recorded count; the live feed continues separately for navigation and live alerts.
+  // recorded count as text; the way to a request stays a matter of what is live.
   const needsYou = mode === "live" && ready ? needsYouTotal : value.needsYou;
   const shown = { ...value, needsYou };
   const away = currentProjectId !== DEFAULT_PROJECT_ID;
@@ -42,6 +50,7 @@ export function CountsHeader({
         otherProjects={otherProjects}
         release={release}
         onOldest={onOldest}
+        liveNeedsYou={mode === "history" ? (ready ? needsYouTotal : stored) : undefined}
       />
     );
   }

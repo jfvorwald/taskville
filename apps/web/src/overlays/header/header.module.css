@@ -194,6 +194,18 @@
   font-variant-numeric: tabular-nums;
 }
 
+.live {
+  display: contents;
+}
+
+/* What a recording counted: words on the bar, with nothing to press. */
+.recorded {
+  align-self: center;
+  margin: 0;
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
 .sound {
   position: fixed;
   top: 16px;

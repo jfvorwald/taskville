@@ -19,6 +19,8 @@ export interface DesktopHeaderProps {
   readonly release: ReleaseIdentity | null;
   /** Opens the request that has waited longest, in whichever project it is. */
   readonly onOldest?: (() => void) | undefined;
+  /** While a recording is shown: how many need you now. `counts` are then the recording's. */
+  readonly liveNeedsYou?: number | undefined;
 }
 
 /** What to say when the city may be behind. Nothing while it is live. */
@@ -77,11 +79,14 @@ function SoundButton() {
   );
 }
 
+const LIVE_GROUP = { role: "group", "aria-label": "Live" } as const;
+
 /**
  * The header at desktop size: the mark and name, the projects, who needs you and how many agents
  * there are. History, sound and settings follow at the right.
  */
-export function DesktopHeader({ counts, otherProjects, release, onOldest }: DesktopHeaderProps) {
+export function DesktopHeader(props: DesktopHeaderProps) {
+  const { counts, otherProjects, release, onOldest, liveNeedsYou } = props;
   const connection = useData((s) => s.connection);
   const agents = useSyncExternalStore(
     movementLabels.subscribe,
@@ -91,6 +96,8 @@ export function DesktopHeader({ counts, otherProjects, release, onOldest }: Desk
   const open = useSyncExternalStore(drawer.subscribe, drawer.getSnapshot);
   const trouble = TROUBLE[connection];
   const { needsYou } = counts;
+  const recorded = liveNeedsYou !== undefined;
+  const waiting = liveNeedsYou ?? needsYou;
   return (
     <div className={styles.bar} data-whole="">
       <ReleaseBanner release={release} />
@@ -116,14 +123,26 @@ export function DesktopHeader({ counts, otherProjects, release, onOldest }: Desk
         >
           {formatCounts(counts)}
         </p>
+        {recorded && needsYou > 0 && (
+          <p className={styles.recorded} data-testid="recorded-needs" aria-hidden="true">
+            <strong>{needsYou}</strong> {needsYou === 1 ? "needs you" : "need you"}
+          </p>
+        )}
         <InteractiveRegion className={styles.group}>
-          {needsYou > 0 && (
-            <button type="button" className={`${styles.action} ${styles.need}`} onClick={onOldest}>
-              <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z M10 21h4" />
-              </svg>
-              <strong>{needsYou}</strong> {needsYou === 1 ? "needs you" : "need you"}
-            </button>
+          {waiting > 0 && (
+            <span className={styles.live} {...(recorded ? LIVE_GROUP : {})}>
+              <button
+                type="button"
+                className={`${styles.action} ${styles.need}`}
+                onClick={onOldest}
+              >
+                <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z M10 21h4" />
+                </svg>
+                {recorded && "Live: "}
+                <strong>{waiting}</strong> {waiting === 1 ? "needs you" : "need you"}
+              </button>
+            </span>
           )}
           <button
             type="button"
