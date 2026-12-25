@@ -555,6 +555,22 @@ describe("when the hold ends", () => {
     },
   );
 
+  it("drops a re-check that was asked before a decision that then failed", async () => {
+    const stale = deferred();
+    const engine = createEngine();
+    engine.command = () => refusal(500, "internal");
+    await mount({ engine });
+    await reviewable();
+    engine.input = () => stale.promise;
+    await waitFor(() => expect(gets(engine)).toHaveLength(2), RECHECK);
+    allow()?.click();
+    await waitFor(() => expect(page.getByRole("alert").elements()).toHaveLength(1));
+    stale.resolve(refusal(410, "request_expired"));
+    await sleep(100);
+    expect(inputText()).toBe("echo alpha-input");
+    expect(text()).not.toMatch(/hold ended/i);
+  });
+
   it.each(["expired", "answered_elsewhere", "answered_here"])(
     "a request recorded as %s has no answer buttons and no input",
     async (state) => {
@@ -600,11 +616,28 @@ describe("a click that lands before the card has redrawn", () => {
 });
 
 describe("a request that changes under the card", () => {
-  it("drops the input before the next paint when the request's tool changes", async () => {
+  const changes: Array<[string, (store: DataStore) => void]> = [
+    ["tool", (store) => store.setState({ state: worldOf({ toolName: "Write" }) })],
+    ["session", (store) => store.setState({ state: worldOf({ sessionId: "sess-other" }) })],
+    [
+      "request, the agent's next one",
+      (store) =>
+        store.setState({
+          attention: [needsYou("a1", "req-3")],
+          state: {
+            agents: { a1: { id: "a1", displayName: "Ada" } },
+            requests: { "req-3": requestOf({ id: "req-3" }) },
+            sessions: {},
+          } as never,
+        }),
+    ],
+  ];
+
+  it.each(changes)("drops the input before the next paint: another %s", async (_name, change) => {
     const { store, engine } = await mount();
     await reviewable();
     engine.input = () => deferred().promise;
-    flushSync(() => store.setState({ state: worldOf({ toolName: "Write" }) }));
+    flushSync(() => change(store));
     await beforePaint();
     expect(inputText()).toBeNull();
     expectNowhere("alpha-input");
@@ -612,6 +645,46 @@ describe("a request that changes under the card", () => {
     expect(allow()?.disabled).toBe(true);
     expect(deny()?.disabled).toBe(true);
     expect(posts(engine)).toHaveLength(0);
+  });
+
+  it("drops a re-check that answers about the request as it was", async () => {
+    const stale = deferred();
+    const { store, engine } = await mount();
+    await reviewable();
+    engine.input = () => stale.promise;
+    await waitFor(() => expect(gets(engine)).toHaveLength(2), RECHECK);
+    engine.input = () => json(200, held({ toolName: "Write" }));
+    flushSync(() => store.setState({ state: worldOf({ toolName: "Write" }) }));
+    await reviewable();
+    stale.resolve(refusal(410, "request_expired"));
+    await sleep(100);
+    expect(inputText()).toBe("echo alpha-input");
+    expect(allow()?.disabled).toBe(false);
+  });
+
+  it("drops what was read through another store", async () => {
+    const { engine, rerender } = await mount();
+    await reviewable();
+    engine.input = () => deferred().promise;
+    await rerender({ store: makeStore() });
+    expect(inputText()).toBeNull();
+    expectNowhere("alpha-input");
+    await waitFor(() => expect(gets(engine)).toHaveLength(2));
+  });
+
+  it.each([
+    ["request_expired", 410],
+    ["not_answerable", 409],
+  ])("clears the input when a decision is refused with %s", async (code, status) => {
+    const engine = createEngine();
+    engine.command = () => refusal(status, code);
+    await mount({ engine });
+    await reviewable();
+    allow()?.click();
+    await waitFor(() => expect(inputText()).toBeNull());
+    expectNowhere("alpha-input");
+    expect(allow()).toBeUndefined();
+    expect(posts(engine)).toHaveLength(1);
   });
 });
 
@@ -670,6 +743,17 @@ describe("the viewer's ceiling", () => {
     await waitFor(() => expect(reveal()).toBeDefined());
     expect(gets(engine)).toHaveLength(2);
     expectNowhere(TOKEN);
+  });
+
+  it("drops what one pairing loaded when the window is paired again", async () => {
+    const { engine, rerender } = await mount();
+    await reviewable();
+    engine.input = () => deferred().promise;
+    await rerender({ secret: "secret-2" });
+    expect(inputText()).toBeNull();
+    expectNowhere("alpha-input");
+    await waitFor(() => expect(gets(engine)).toHaveLength(2));
+    expect(allow()?.disabled).toBe(true);
   });
 
   it("drops a lookup that answers after the connection went stale", async () => {
