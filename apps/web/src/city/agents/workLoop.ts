@@ -22,6 +22,14 @@ export function areaFor(activity: ActivityView): WorkArea | undefined {
   }
 }
 
-/** The loop a body acts out: none unless the agent is at work. */
-export const workAreaOf = (view: Pick<AgentView, "activity" | "atWork">): WorkArea | undefined =>
-  view.atWork === false ? undefined : areaFor(view.activity);
+/**
+ * The loop a body acts out: none unless the agent is at work. A helper never acts out a guess,
+ * because nothing beside it says that it is one. The crew layer keeps the same rule.
+ */
+export const workAreaOf = (
+  view: Pick<AgentView, "activity" | "atWork" | "activityHeuristic"> &
+    Partial<Pick<AgentView, "kind">>,
+): WorkArea | undefined =>
+  view.atWork === false || (view.kind === "subagent" && view.activityHeuristic === true)
+    ? undefined
+    : areaFor(view.activity);

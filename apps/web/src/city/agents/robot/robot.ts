@@ -51,6 +51,8 @@ const SETTLE_SECONDS = 0.44;
 const PIVOT = 0.15;
 /** A turn on the spot by more than this takes two rounds, or one boot would cross the other. */
 const HALF_TURN = 1.6;
+/** The upper body turns no farther than this away from the legs. */
+const TWIST = 1.3;
 /** A longer gap between frames than this is a seek or a hidden tab. */
 const MAX_GAP_SECONDS = 0.5;
 /** Farther than this in one frame is a new place, not a step. */
@@ -79,6 +81,8 @@ export interface RobotInput {
   asking: boolean;
   /** Where the viewer looks from, as a heading (`viewerOf`). Default: the city's own view. */
   viewer?: number;
+  /** Where the upper body turns to on the way, as a heading. Default: ahead. */
+  faces?: number | undefined;
   /** Both hands hold something in front, also on the way. */
   carrying?: boolean;
   /** The clock the work loops follow. */
@@ -415,6 +419,10 @@ export function createRobot(kind: RobotKind): Robot {
     const sway = walking ? Math.sin(cycle * TAU) : 0;
     const tilt = walking ? Math.cos(cycle * TAU) : 0;
     const { body, head } = byName;
+    const aside =
+      !walking || input.faces === undefined
+        ? 0
+        : Math.max(-TWIST, Math.min(TWIST, turnBetween(input.heading, input.faces)));
     body.position.set(
       0.012 * sway,
       size.hip + (walking ? -0.018 * Math.cos(cycle * TAU * 2) : 0),
@@ -422,7 +430,7 @@ export function createRobot(kind: RobotKind): Robot {
     );
     body.rotation.set(
       asking ? 0 : walking ? 0.105 : work === undefined ? 0 : 0.044,
-      asking && walking ? toViewer : -0.102 * tilt,
+      asking && walking ? toViewer : aside - 0.102 * tilt,
       asking ? 0.045 : -sway * 0.038,
     );
     head.rotation.set(

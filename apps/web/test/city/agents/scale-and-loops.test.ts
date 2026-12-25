@@ -28,5 +28,10 @@ describe("work loops", () => {
     expect(workAreaOf({ activity: "implementing" })).toBe("workshop");
     expect(workAreaOf({ activity: "implementing", atWork: true })).toBe("workshop");
     expect(workAreaOf({ activity: "implementing", atWork: false })).toBeUndefined();
+    // Nothing beside a helper says that its work is a guess.
+    const guess = { activity: "testing", activityHeuristic: true } as const;
+    expect(workAreaOf({ ...guess, kind: "subagent" })).toBeUndefined();
+    expect(workAreaOf({ ...guess, kind: "subagent", activityHeuristic: false })).toBe("testLab");
+    expect(workAreaOf({ ...guess, kind: "session" })).toBe("testLab");
   });
 });

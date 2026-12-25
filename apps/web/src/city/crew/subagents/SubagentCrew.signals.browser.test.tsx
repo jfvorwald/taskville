@@ -205,3 +205,37 @@ it("opens one crew with a click where the pills of two overlap", async () => {
     await scene.unmount();
   }
 }, 30_000);
+
+it("holds its result out to a parent that walks on", async () => {
+  const scene = await mount([LEAD, KID], { anchor: [0, 0, 0] });
+  try {
+    await scene.frames(3);
+    scene.clock.now = WORKING_MS;
+    await scene.frames(3);
+    const bot = scene.bot("kid");
+    if (bot === undefined) throw new Error("No helper");
+    scene.set([LEAD, sub("kid", "lead", { finishedAt: T })]);
+    await scene.frames(3);
+    const { advance } = scene.root();
+    // Home, and then beside its parent along the street, square to where the parent is.
+    scene.clock.now += RETURN_MS + 100;
+    advance(scene.clock.now / 1000);
+    const door = scene.at(bot);
+    const [aheadX, aheadZ] = [door.z, -door.x];
+    const { cube } = partsOf(bot);
+    for (let i = 1; i <= 20; i++) {
+      const way = (i * 0.03) / Math.hypot(aheadX, aheadZ);
+      const parent = { x: aheadX * way, z: aheadZ * way };
+      scene.anchors.setAnchor(agentAnchorId("lead"), [parent.x, 0, parent.z]);
+      scene.clock.now += 16;
+      advance(scene.clock.now / 1000);
+      if (i < 3) continue;
+      const feet = scene.at(bot);
+      const held = scene.at(cube);
+      const gap = (from: Vector3) => Math.hypot(from.x - parent.x, from.z - parent.z);
+      expect(gap(held), `frame ${i}`).toBeLessThan(gap(feet) - 0.3);
+    }
+  } finally {
+    await scene.unmount();
+  }
+}, 30_000);

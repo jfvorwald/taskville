@@ -503,6 +503,8 @@ function CrewFamilyView({
       input.work = f.phase === "working" ? workRef.current.get(id) : undefined;
       input.asking = signal === "needs_you";
       input.carrying = f.carrying;
+      // The parent can walk on while it takes the result.
+      input.faces = f.phase === "handing_over" ? Math.atan2(-x, -z) : undefined;
       input.viewer = viewer;
       input.seconds = nowMs / 1000;
       input.still = reducedMotion;
