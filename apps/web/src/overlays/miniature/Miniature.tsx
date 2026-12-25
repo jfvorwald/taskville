@@ -259,8 +259,17 @@ export function Miniature({
       listed: elsewhere.length > 0,
     });
     const left = [...next.overflow, ...elsewhere.filter((key) => !next.overflow.includes(key))];
+    // A count with no free place stands on its own: nobody it counts may go unsaid.
+    const crowded = tallies
+      .filter(({ key }) => next.overflow.includes(key))
+      .map(({ key, size, at }) => ({
+        id: key,
+        ...size,
+        left: at.x - size.width / 2,
+        top: at.y - size.height / 2,
+      }));
     const result: LayoutResult = {
-      placed: next.placed,
+      placed: [...next.placed, ...crowded],
       overflow: cards.filter((card) => left.includes(card.key)).map((card) => card.key),
       ...(next.row === undefined ? {} : { row: next.row }),
     };

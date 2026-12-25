@@ -46,7 +46,7 @@ afterEach(async () => {
   await page.viewport(size.width, size.height);
 });
 
-async function stage(width: number, height: number) {
+async function stage(width: number, height: number, covered = false) {
   await page.viewport(width, height);
   const anchors = flat(width, height);
   // One drawn at a desk, two left to the count.
@@ -60,6 +60,11 @@ async function stage(width: number, height: number) {
   } as unknown as OverlayProps;
   view = await render(
     <div data-testid="overlay-root" style={{ position: "relative", width, height }}>
+      {covered && (
+        <div data-slot="header">
+          <div style={{ position: "absolute", inset: 0, background: "#000" }} />
+        </div>
+      )}
       <AgentLabels {...props} />
       <AgentList {...props} />
     </div>,
@@ -99,3 +104,12 @@ for (const [width, height] of [
     await vi.waitFor(() => expect(count()).toBeNull(), WAIT);
   });
 }
+
+it("shows the count at its place even where there is no free room for it", async () => {
+  const { at } = await stage(1440, 900, true);
+  await vi.waitFor(() => {
+    const box = (count() as HTMLElement).getBoundingClientRect();
+    expect(Math.abs(box.left + box.width / 2 - at.x)).toBeLessThanOrEqual(2);
+    expect(Math.abs(box.top + box.height / 2 - at.y)).toBeLessThanOrEqual(2);
+  }, WAIT);
+});
