@@ -19,6 +19,7 @@ import {
 import type { CityPreview } from "../wiring/cityPreview.ts";
 import { themedSettingsOverlay } from "../wiring/index.ts";
 import { ACTION_CARD_ID, useCardTarget } from "./action-card/index.ts";
+import type { CostSource } from "./agent-panel/cost/index.ts";
 import { currentFile } from "./agent-panel/shell/facts.ts";
 import { AGENT_PANEL_ID } from "./agent-panel/shell/index.ts";
 import { attentionStore, useAttentionFeed, useAttentionReady } from "./header/attentionSync.ts";
@@ -71,6 +72,9 @@ const ENABLED = [
 ];
 
 const noIntent = () => {};
+
+/** For an agent ID that more than one project may hold: the engine is not asked (M11.22). */
+const noCost: CostSource = async () => undefined;
 
 function localStorageOrNull(): Storage | null {
   try {
@@ -210,6 +214,15 @@ export function OverlayRoot({
     render = (id, Overlay, props) => {
       if (id === fileScreenOverlay.id) return <CityFileScreen store={preview.scene} />;
       if (id !== ACTION_CARD_ID && id !== AGENT_PANEL_ID) return <Overlay {...props} />;
+      const agentId = ownSelection.selectedId;
+      // PresentedAgentPanel hands these on to AgentPanel.
+      const forPanel =
+        id === AGENT_PANEL_ID
+          ? {
+              costSource: agentId && preview.sole(owner, agentId) ? undefined : noCost,
+              ...(live ? { feedFocus: preview.feedFocus(owner) } : {}),
+            }
+          : {};
       return (
         <PresentedSidebar
           key={owner}
@@ -217,7 +230,7 @@ export function OverlayRoot({
           recordedTarget={recordedTarget}
           liveTarget={preview.plain(liveTarget)}
         >
-          <Overlay {...props} selection={ownSelection} />
+          <Overlay {...props} {...forPanel} selection={ownSelection} />
         </PresentedSidebar>
       );
     };

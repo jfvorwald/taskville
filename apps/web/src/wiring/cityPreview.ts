@@ -1,12 +1,21 @@
 import { useEffect, useLayoutEffect, useState } from "react";
-import { envelopeFor } from "../city/crew/envelopes/envelopes.ts";
-import { feedFocus } from "../city/crew/envelopes/feedFocus.ts";
-import { highlightStore } from "../city/crew/highlight/highlightStore.ts";
+import {
+  type FeedFocus,
+  type FeedFocusRequest,
+  feedFocus,
+} from "../city/crew/envelopes/feedFocus.ts";
+import { type HighlightInputs, highlightStore } from "../city/crew/highlight/highlightStore.ts";
 import { parseSelectionId, selectionStore } from "../city/interaction/selection.ts";
 import { type CityState, createCityStore } from "../data/city.ts";
 import { startCitySync } from "../data/citySync.ts";
 import type { ProjectView } from "../data/cityTypes.ts";
-import { initialState, type ProjectState, type StoredEnvelope } from "../data/domain.ts";
+import {
+  type Attention,
+  compareTimestamps,
+  initialState,
+  type ProjectState,
+  type StoredEnvelope,
+} from "../data/domain.ts";
 import { DEFAULT_PROJECT_ID, projectSelection, selectProject } from "../data/project.ts";
 import { createDataStore, type DataStore, dataStore, type SyncError } from "../data/store.ts";
 import type { CardTarget } from "../overlays/action-card/index.ts";
@@ -29,13 +38,16 @@ export interface Ref {
 
 /**
  * The IDs of the city. Projects repeat each other's, so the first project seen with an ID keeps it
- * and another project's gets its project in front. Looked up, never taken apart.
+ * and another project's gets its project in front. An ID that starts as such a pair does is never
+ * kept as it is, so neither can be taken for the other. Looked up, never taken apart.
  */
 function createIds() {
   const owners = new Map<string, string>();
   const refs = new Map<string, Ref>();
   const known = (projectId: string, id: string): string =>
-    (owners.get(id) ?? projectId) === projectId ? id : JSON.stringify([projectId, id]);
+    !id.startsWith("[") && (owners.get(id) ?? projectId) === projectId
+      ? id
+      : JSON.stringify([projectId, id]);
   return {
     known,
     of(projectId: string, id: string): string {
@@ -163,6 +175,39 @@ function createMerge(ids: ReturnType<typeof createIds>) {
   };
 }
 
+const URGENCY = { needs_you: 0, trouble: 1, waiting: 2 } as const;
+
+/**
+ * Each project's own attention, in the city's IDs and most urgent first. A project that is behind
+ * calls nobody quiet, which the one city connection could not say.
+ */
+function attentionIn(views: readonly ProjectView[], ids: ReturnType<typeof createIds>) {
+  const records: Attention[] = views.flatMap(({ projectId, attention }) =>
+    attention.map((record) =>
+      patch(record, {
+        agentId: ids.of(projectId, record.agentId),
+        requestId: record.requestId === undefined ? undefined : ids.of(projectId, record.requestId),
+      }),
+    ),
+  );
+  records.sort(
+    (a, b) =>
+      URGENCY[a.level] - URGENCY[b.level] ||
+      compareTimestamps(a.since, b.since) ||
+      (a.agentId < b.agentId ? -1 : 1),
+  );
+  const agentsAt = (level: Attention["level"]) =>
+    new Set(records.filter((r) => r.level === level).map((r) => r.agentId)).size;
+  return {
+    attention: records,
+    counts: {
+      needsYou: agentsAt("needs_you"),
+      trouble: agentsAt("trouble"),
+      waiting: agentsAt("waiting"),
+    },
+  };
+}
+
 /** A recorded event in the city's IDs. */
 function scopeEvent(event: StoredEnvelope, of: Of): StoredEnvelope {
   const at = (id: string | undefined) => (id === undefined ? undefined : of(id));
@@ -228,13 +273,18 @@ function feedOf(projects: CityState["projects"]): AttentionFeed {
   );
 }
 
-/** `news` is a change made by a live event; anything else was there to be read. */
+/**
+ * `news` is a change made by a live event; anything else was there to be read. The feed is trusted
+ * once any project is read: a project's first snapshot is not news, so one still loading does not
+ * hold back another's live request.
+ */
 function publishAttention(city: CityState, news: boolean): void {
   const before = attentionStore.getState();
+  const views = [...city.projects.values()];
   const ready =
     before.ready ||
     (city.mode === "city" &&
-      [...city.projects.values()].every((v) => v.state !== null || v.connection === "failed"));
+      (views.length === 0 || views.some((v) => v.state !== null || v.connection === "failed")));
   const feed = feedOf(city.projects);
   if (ready === before.ready && JSON.stringify(feed) === JSON.stringify(before.feed)) return;
   // The chime and notifications compare with the last trusted feed. A feed that stops being
@@ -247,8 +297,13 @@ export type CityPreview = ReturnType<typeof createCityPreview>;
 
 export function createCityPreview() {
   const listeners = new Set<(event: StoredEnvelope) => void>();
+  /** While a message is heard: only its own project's agents, so a name means one of them. */
+  let hearing: ProjectState | null = null;
+  const base = createDataStore();
+  const read = base.getState;
   /** Every project as one, with the city's IDs. */
-  const scene: DataStore = Object.assign(createDataStore(), {
+  const scene: DataStore = Object.assign(base, {
+    getState: () => (hearing === null ? read() : { ...read(), state: hearing }),
     onEvent(listener: (event: StoredEnvelope) => void) {
       listeners.add(listener);
       return () => {
@@ -256,11 +311,50 @@ export function createCityPreview() {
       };
     },
   });
+  /** The pending feed link as each project's panel may see it. */
+  const links = new Map<string, FeedFocus>();
   /** One store per project, with its own IDs: what the card and panel act on. */
   const stores = new Map<string, { store: DataStore; show: ReturnType<typeof mirrorInto> }>();
   let ids = createIds();
   let history = false;
   let running: { city: () => CityState; audience: () => void; stop: () => void } | null = null;
+
+  /** Tells the city's listeners of a live event of one project. */
+  function tell(projectId: string, event: StoredEnvelope): void {
+    const { state } = read();
+    const scoped = scopeEvent(event, (id) => ids.of(projectId, id));
+    // The envelope layer finds a message's recipient by name among the agents it reads here.
+    if (scoped.type === "team.message" && state !== null) {
+      const own = Object.entries(state.agents).filter(
+        ([id]) => ids.ref(id)?.projectId === projectId,
+      );
+      hearing = { ...state, agents: Object.fromEntries(own) };
+    }
+    try {
+      for (const listener of [...listeners]) {
+        try {
+          listener(scoped);
+        } catch {
+          // A broken listener must not starve the others.
+        }
+      }
+    } finally {
+      hearing = null;
+    }
+  }
+
+  /** One project's store, made when first asked for. */
+  function project(projectId: string): DataStore {
+    let held = stores.get(projectId);
+    if (held === undefined) {
+      const store = createDataStore();
+      store.getState().reset(projectId);
+      held = { store, show: mirrorInto(store) };
+      stores.set(projectId, held);
+      held.show(running?.city().projects.get(projectId));
+    }
+    return held.store;
+  }
 
   const emptyScene = () => {
     scene.getState().reset("");
@@ -276,9 +370,9 @@ export function createCityPreview() {
     running?.stop();
     ids = createIds();
     const merge = createMerge(ids);
+    let restated: HighlightInputs = { openAgentId: null, hoveredId: null };
     const city = createCityStore();
     let pending: { projectId: string; event: StoredEnvelope } | undefined;
-    let shownScene: ProjectState | null = null;
     let focus = mirrorInto(dataStore);
     emptyScene();
     stores.clear();
@@ -325,25 +419,26 @@ export function createCityPreview() {
         if (view === undefined) stores.delete(projectId);
         else held.show(view);
       }
-      const merged = merge([...state.projects.values()]);
-      if (merged !== shownScene) {
-        shownScene = merged;
-        if (merged === null) emptyScene();
-        else scene.getState().applySnapshotState(merged);
-      }
+      const views = [...state.projects.values()];
+      const merged = merge(views);
+      if (merged === null && scene.getState().state !== null) emptyScene();
       connect(scene, state.connection, state.error);
+      if (merged !== null) {
+        const held = scene.getState();
+        const next = attentionIn(views, ids);
+        // Set as one, not as a snapshot: the store would read silence from the city's connection.
+        if (held.state !== merged) {
+          const agents = Object.values(merged.agents);
+          scene.setState({ state: merged, cursor: merged.head, agents, ...next });
+        } else if (JSON.stringify(held.attention) !== JSON.stringify(next.attention)) {
+          scene.setState(next);
+        }
+      }
       publishAttention(state, pending !== undefined);
       const selected = selectedAgent();
       const project = selected === null || history ? undefined : ids.ref(selected)?.projectId;
       if (project !== undefined && !state.projects.has(project)) selectionStore.select(null);
-      if (pending !== undefined) {
-        const { projectId, event } = pending;
-        const scoped = scopeEvent(event, (id) => ids.of(projectId, id));
-        // A recipient is found by name among everyone shown; another project's is not meant.
-        const to = envelopeFor(scoped, merged?.agents ?? {}, 0)?.toAgentId;
-        if (to && ids.ref(to)?.projectId !== projectId) return;
-        for (const listener of [...listeners]) listener(scoped);
-      }
+      if (pending !== undefined) tell(pending.projectId, pending.event);
     };
 
     const audience = () => ({
@@ -358,22 +453,21 @@ export function createCityPreview() {
       audience: audience(),
       fallbackProjectId: DEFAULT_PROJECT_ID,
     });
-    // The panel writes these in its project's own IDs; the city reads them in the city's.
+    // The panel writes these in its project's own IDs; the city reads them in the city's. What
+    // was last restated is kept, so it is not taken for a panel's ID and restated again.
     const offHighlight = highlightStore.subscribe(() => {
       const selected = selectedAgent();
       const projectId = selected === null || history ? undefined : ids.ref(selected)?.projectId;
       if (projectId === undefined) return;
-      const { openAgentId, hoveredId } = highlightStore.getSnapshot();
-      const scoped = (id: string | null) => (id === null ? null : ids.known(projectId, id));
-      highlightStore.open(scoped(openAgentId));
-      highlightStore.hover(scoped(hoveredId));
-    });
-    // And the other way: a clicked envelope names its sender in the city's IDs.
-    const offFocus = feedFocus.subscribe(() => {
-      const focus = feedFocus.getSnapshot();
-      const ref = focus === null || history ? undefined : ids.ref(focus.agentId);
-      if (focus === null || ref === undefined || ref.id === focus.agentId) return;
-      feedFocus.request(ref.id, focus.eventId, focus.toolCallId);
+      const now = highlightStore.getSnapshot();
+      const scoped = (id: string | null, done: string | null) =>
+        id === null || id === done ? id : ids.known(projectId, id);
+      restated = {
+        openAgentId: scoped(now.openAgentId, restated.openAgentId),
+        hoveredId: scoped(now.hoveredId, restated.hoveredId),
+      };
+      highlightStore.open(restated.openAgentId);
+      highlightStore.hover(restated.hoveredId);
     });
     // Choosing an agent chooses its project, so History and a held Codex request follow it.
     const offSelection = selectionStore.subscribe(() => {
@@ -393,7 +487,7 @@ export function createCityPreview() {
     });
     const timer = setInterval(() => {
       city.getState().refreshAttention();
-      for (const store of [scene, dataStore, ...[...stores.values()].map((held) => held.store)]) {
+      for (const store of [dataStore, ...[...stores.values()].map((held) => held.store)]) {
         store.getState().refreshAttention();
       }
     }, ATTENTION_REFRESH_MS);
@@ -406,7 +500,6 @@ export function createCityPreview() {
       clearInterval(timer);
       offCity();
       offHighlight();
-      offFocus();
       offSelection();
       offProject();
       void sync.stop();
@@ -423,6 +516,49 @@ export function createCityPreview() {
   return {
     scene,
     start,
+    project,
+
+    /**
+     * The clicked envelope waiting for a panel, as this project's panel sees it: only its own
+     * agent's, under that agent's own ID. The link itself keeps the city's ID until it is taken.
+     */
+    feedFocus(projectId: string): FeedFocus {
+      let link = links.get(projectId);
+      if (link === undefined) {
+        const shown = new WeakMap<FeedFocusRequest, FeedFocusRequest>();
+        const sent = new WeakMap<FeedFocusRequest, FeedFocusRequest>();
+        const original = (request: FeedFocusRequest) => sent.get(request) ?? request;
+        link = {
+          request: feedFocus.request,
+          subscribe: feedFocus.subscribe,
+          ageOf: (request) => feedFocus.ageOf(original(request)),
+          clear: (request) => feedFocus.clear(original(request)),
+          getSnapshot() {
+            const pending = feedFocus.getSnapshot();
+            const ref = pending === null ? undefined : ids.ref(pending.agentId);
+            if (pending === null || ref?.projectId !== projectId) return null;
+            let own = shown.get(pending);
+            if (own === undefined) {
+              own = { ...pending, agentId: ref.id };
+              shown.set(pending, own);
+              sent.set(own, pending);
+            }
+            return own;
+          },
+        };
+        links.set(projectId, link);
+      }
+      return link;
+    },
+
+    /** Whether what the engine says of this agent ID alone can only be about this project. */
+    sole(projectId: string, agentId: string): boolean {
+      const views = [...(running?.city().projects.values() ?? [])];
+      // A project not read yet may hold the ID too.
+      if (views.some((view) => view.state === null)) return false;
+      const holders = views.filter((v) => v.state && Object.hasOwn(v.state.agents, agentId));
+      return holders.length === 1 && holders[0]?.projectId === projectId;
+    },
 
     /** A recording keeps its own IDs, so the selection is restated going in and coming out. */
     setHistory(next: boolean): void {
@@ -436,6 +572,9 @@ export function createCityPreview() {
         if (next) selectionStore.select(ref?.projectId === projectId ? ref.id : null);
         else selectionStore.select(ids.known(projectId, selected));
       }
+      // A link made on one side names nothing on the other.
+      const link = feedFocus.getSnapshot();
+      if (link !== null) feedFocus.clear(link);
       history = next;
       running?.audience();
     },
@@ -447,24 +586,16 @@ export function createCityPreview() {
     plain(target: CardTarget | null): CardTarget | null {
       if (target === null) return null;
       const plain = (id: string) => ids.ref(id)?.id ?? id;
+      const owner = ids.ref(target.agentId);
+      // The name comes from the store that holds the request, never from the city's records.
+      const named = owner && project(owner.projectId).getState().state?.agents[owner.id];
       return {
         ...target,
+        agentName: named?.displayName ?? plain(target.agentId),
         agentId: plain(target.agentId),
         requestId: plain(target.requestId),
         sessionId: target.sessionId === undefined ? undefined : plain(target.sessionId),
       };
-    },
-
-    project(projectId: string): DataStore {
-      let held = stores.get(projectId);
-      if (held === undefined) {
-        const store = createDataStore();
-        store.getState().reset(projectId);
-        held = { store, show: mirrorInto(store) };
-        stores.set(projectId, held);
-        held.show(running?.city().projects.get(projectId));
-      }
-      return held.store;
     },
   };
 }

@@ -13,6 +13,7 @@ import { storedEnvelopeSchemas } from "../../../../packages/protocol/src/index.t
 import { at, eventLog, FakeCityEngine, SECRET, sse } from "../../test/data/fake-city-engine.ts";
 import { App } from "../App.tsx";
 import { getSoundscape } from "../audio/index.ts";
+import { envelopeFor } from "../city/crew/envelopes/envelopes.ts";
 import { feedFocus } from "../city/crew/envelopes/feedFocus.ts";
 import { fileScreenStore } from "../city/crew/file-screen/fileScreenStore.ts";
 import { selectionStore } from "../city/interaction/selection.ts";
@@ -88,6 +89,7 @@ function appEngine(engine = new FakeCityEngine()) {
   const feeds = new Set<AbortSignal>();
   const commands: Record<string, unknown>[] = [];
   const inputs = new Map<string, unknown>();
+  const costs: string[] = [];
   let peak = 0;
   const open = () => engine.openStreams + feeds.size;
   const fetcher = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -145,6 +147,12 @@ function appEngine(engine = new FakeCityEngine()) {
       const held = inputs.get(`${url.searchParams.get("projectId")} ${id}`);
       return held === undefined ? new Response("{}", { status: 404 }) : json(held);
     }
+    // The engine keys cost by agent ID alone.
+    if (area === "agents" && leaf === "cost") {
+      costs.push(id);
+      const tokens = { input: 1000, output: 200, cacheRead: 0, cacheCreation: 0 };
+      return json({ tokens, costUsd: 1.5 });
+    }
     if (url.pathname === "/v1/commands") {
       commands.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
       return json({ command: { id: `c${commands.length}`, status: "delivered" } });
@@ -156,6 +164,8 @@ function appEngine(engine = new FakeCityEngine()) {
   return {
     engine,
     commands,
+    /** The agent IDs whose cost was asked for. */
+    costs,
     /** What the bridge holds for a project's request. */
     hold(projectId: string, requestId: string, command: string) {
       inputs.set(`${projectId} ${requestId}`, {
@@ -229,6 +239,30 @@ function twins() {
   }
   return { ...harness, projects };
 }
+
+/** A registered session agent. */
+const member = (emit: ReturnType<typeof eventLog>, id: string, displayName: string) =>
+  emit(
+    "agent.registered",
+    { sourceAgentId: id, displayName, role: "dev", kind: "session" },
+    { agentId: id },
+  );
+
+/** A new agent that asks for permission at once. */
+const asks = (emit: ReturnType<typeof eventLog>, agentId: string, requestId: string) => [
+  member(emit, agentId, agentId),
+  emit(
+    "request.opened",
+    { requestId, kind: "permission", toolName: "Bash" },
+    { agentId, sourceId: BRIDGE_SOURCE_ID },
+  ),
+];
+
+const panelName = () =>
+  document.querySelector('[data-testid="agent-panel-name"]')?.textContent ?? null;
+const panelCost = () => document.querySelector('[data-testid="agent-panel-cost"]');
+const panelTab = () =>
+  document.querySelector('[data-testid="agent-panel-tab-slot"]')?.getAttribute("data-tab");
 
 /** A lead with a subagent, editing a file: the same IDs in every project. */
 function crew(name: string) {
@@ -368,26 +402,13 @@ describe("the all-project city preview", () => {
     await mount(harness);
     await expect.poll(() => rows().length, WAIT).toBe(2);
     await getSoundscape().enable();
-    const request = (project: typeof alpha, agentId: string, requestId: string) => [
-      project.emit(
-        "agent.registered",
-        { sourceAgentId: agentId, displayName: agentId, role: "dev", kind: "session" },
-        { agentId },
-      ),
-      project.emit(
-        "request.opened",
-        { requestId, kind: "permission", toolName: "Bash" },
-        { agentId, sourceId: BRIDGE_SOURCE_ID },
-      ),
-    ];
-
     // Reading what was already open makes no sound.
     await row(/beta lead/).click();
     await expect.poll(() => harness.cityUrls().at(-1), WAIT).toContain("selected=beta");
     await expect.poll(() => harness.open(), WAIT).toBe(1);
     expect(audio.cues).toEqual([]);
 
-    act(() => harness.engine.publish(...request(alpha, "second", "r2")));
+    act(() => harness.engine.publish(...asks(alpha.emit, "second", "r2")));
     await expect.poll(() => audio.cues, WAIT).toEqual(["chime"]);
 
     // Missed while disconnected: read from the timeline, so not announced.
@@ -395,7 +416,7 @@ describe("the all-project city preview", () => {
     const before = reads();
     act(() => {
       harness.engine.drop();
-      harness.engine.append(...request(beta, "third", "r3"));
+      harness.engine.append(...asks(beta.emit, "third", "r3"));
     });
     await expect.poll(() => rows().length, WAIT).toBe(4);
     expect(reads()).toBeGreaterThan(before);
@@ -448,13 +469,128 @@ describe("the all-project city preview", () => {
 
     // What a clicked envelope asks for, in the city's IDs.
     act(() => feedFocus.request(sceneId, "envelope-1"));
-    await expect
-      .poll(
-        () =>
-          document.querySelector('[data-testid="agent-panel-tab-slot"]')?.getAttribute("data-tab"),
-        WAIT,
-      )
-      .toBe("live");
+    await expect.poll(panelTab, WAIT).toBe("live");
+  });
+
+  it("keeps a raw ID that looks like a city ID apart, and names the holder of a request", async () => {
+    const harness = appEngine();
+    const alpha = eventLog("alpha");
+    // What the city would call beta's lead, if it did not mind.
+    const odd = JSON.stringify(["beta", "lead"]);
+    harness.engine.add("alpha", [
+      member(alpha, "lead", "alpha lead"),
+      member(alpha, odd, "impostor"),
+    ]);
+    harness.engine.add("beta", twin("beta").events);
+    harness.hold("beta", "r1", "echo exact-beta");
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(3);
+    expect(new Set(rows().map((r) => r.dataset.agentId)).size).toBe(3);
+
+    await row(/beta lead/).click();
+    await expect.poll(() => card()?.textContent, WAIT).toContain("echo exact-beta");
+    expect(card()?.textContent).toContain("beta lead");
+    expect(card()?.textContent).not.toContain("impostor");
+    const allow = page.getByRole("button", { name: "Allow once" });
+    await expect.element(allow, WAIT).toBeEnabled();
+    await allow.click();
+    await expect.poll(() => harness.commands, WAIT).toMatchObject([{ projectId: "beta" }]);
+
+    for (const name of ["impostor", "alpha lead"]) {
+      await row(new RegExp(name)).click();
+      await expect.poll(panelName, WAIT).toBe(name);
+      await expect.poll(() => harness.cityUrls().at(-1), WAIT).toContain("selected=alpha");
+    }
+  });
+
+  it("keeps a clicked envelope's feed link for its own sender", async () => {
+    const harness = appEngine();
+    const alpha = twin("alpha");
+    harness.engine.add("alpha", alpha.events);
+    harness.engine.add("beta", [member(eventLog("beta"), "lead", "beta lead")]);
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(2);
+    await row(/alpha lead/).click();
+    await expect.poll(card, WAIT).not.toBeNull();
+    const sender = selectionStore.getSnapshot() ?? "";
+
+    // The card has the sidebar, so no panel is there to take the link yet.
+    act(() => feedFocus.request(sender, "envelope-1", "call-1"));
+    await row(/beta lead/).click();
+    await expect.poll(panelName, WAIT).toBe("beta lead");
+    expect(feedFocus.getSnapshot()?.agentId).toBe(sender);
+
+    act(() =>
+      harness.engine.publish(
+        alpha.emit(
+          "request.resolved",
+          { requestId: "r1", resolution: "answered_elsewhere" },
+          { ...alpha.ids, sourceId: BRIDGE_SOURCE_ID },
+        ),
+      ),
+    );
+    await row(/alpha lead/).click();
+    await expect.poll(panelName, WAIT).toBe("alpha lead");
+    await expect.poll(() => feedFocus.getSnapshot(), WAIT).toBeNull();
+    expect(panelTab()).toBe("live");
+
+    // A link made live means nothing to a recording.
+    await page.getByRole("button", { name: "Settings" }).click();
+    act(() => feedFocus.request(sender, "envelope-2"));
+    await page.getByRole("button", { name: "History", exact: true }).click();
+    await expect.element(page.getByRole("slider", { name: "Timeline time" }), WAIT).toBeVisible();
+    expect(feedFocus.getSnapshot()).toBeNull();
+  });
+
+  it("chimes for a project that is loaded while another is still being read", async () => {
+    const harness = twins();
+    const slow = harness.engine.hold((url) => url.includes("/projects/beta/snapshot"));
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(1);
+    await getSoundscape().enable();
+    expect(audio.cues).toEqual([]);
+
+    act(() => harness.engine.publish(...asks(harness.projects.alpha.emit, "second", "r2")));
+    await expect.poll(() => audio.cues, WAIT).toEqual(["chime"]);
+
+    // What beta was already waiting for is not news.
+    act(() => slow.release());
+    await expect.poll(() => rows().length, WAIT).toBe(3);
+    await expect.poll(() => document.title, WAIT).toBe("(3) Taskville");
+    expect(audio.cues).toEqual(["chime"]);
+  });
+
+  it("shows a cost only where the agent ID is one project's", async () => {
+    const harness = appEngine();
+    const alpha = eventLog("alpha");
+    const beta = eventLog("beta");
+    harness.engine.add("alpha", [member(alpha, "lead", "alpha lead")]);
+    harness.engine.add("beta", [member(beta, "other", "beta other")]);
+    const slow = harness.engine.hold((url) => url.includes("/projects/beta/snapshot"));
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(1);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 500));
+
+    // Until every project is read, the ID may be in two of them.
+    await row(/alpha lead/).click();
+    await expect.poll(panelName, WAIT).toBe("alpha lead");
+    await settle();
+    expect(panelCost()).toBeNull();
+
+    act(() => slow.release());
+    await expect.poll(panelCost, WAIT).not.toBeNull();
+
+    act(() => harness.engine.publish(member(beta, "lead", "beta lead")));
+    await expect.poll(() => rows().length, WAIT).toBe(3);
+    await expect.poll(panelCost, WAIT).toBeNull();
+    const asked = harness.costs.length;
+    await row(/beta lead/).click();
+    await expect.poll(panelName, WAIT).toBe("beta lead");
+    await settle();
+    expect(panelCost()).toBeNull();
+    expect(harness.costs).toHaveLength(asked);
+    await row(/beta other/).click();
+    await expect.poll(panelCost, WAIT).not.toBeNull();
   });
 
   it("watches History as an observer, with no way to answer", async () => {
@@ -560,7 +696,6 @@ describe("the events the city scene hears", () => {
     const unnamed = (emit: typeof alpha) => emit("agent.connected", {}, { agentId: "lead" });
     const tests = (emit: typeof alpha, failed: number) =>
       emit("test.result", { passed: 1, failed, skipped: 0 });
-    const say = (to: string) => alpha("team.message", { to, kind: "message" }, { agentId: "lead" });
     const harness = appEngine();
     harness.engine.add("alpha", [unnamed(alpha), agent(alpha, "friend")]);
     harness.engine.add("beta", [unnamed(beta), agent(beta, "helper")]);
@@ -584,16 +719,129 @@ describe("the events the city scene hears", () => {
 
       harness.engine.publish(tests(alpha, 1));
       harness.engine.publish(tests(beta, 0));
-      // Alpha has no helper; beta's is not who it wrote to.
-      harness.engine.publish(say("helper"));
-      harness.engine.publish(say("friend"));
       await expect
-        .poll(() => heard.map((e) => (e.type === "team.message" ? e.payload.to : e.type)), WAIT)
-        .toEqual(["test.result", "test.result", "friend"]);
+        .poll(() => heard.map((e) => e.type), WAIT)
+        .toEqual(["test.result", "test.result"]);
       const [red, green] = heard;
       expect(red?.agentId).toBeDefined();
       expect(green?.agentId).toBeDefined();
       expect(green?.agentId).not.toBe(red?.agentId);
+    } finally {
+      stop();
+    }
+  });
+
+  it("lead a message to the agent its sender's own project calls by that name", async () => {
+    const alpha = eventLog("alpha");
+    const beta = eventLog("beta");
+    const harness = appEngine();
+    harness.engine.add("alpha", [member(alpha, "lead", "lead"), member(alpha, "scout", "scout")]);
+    harness.engine.add("beta", [
+      member(beta, "lead", "lead"),
+      member(beta, "scout", "scout"),
+      member(beta, "helper", "helper"),
+    ]);
+    vi.stubGlobal("fetch", harness.fetch);
+
+    const preview = createCityPreview();
+    const agents = () => preview.scene.getState().state?.agents ?? {};
+    const sent: unknown[] = [];
+    // One broken listener does not starve the others, as the store promises.
+    preview.scene.onEvent(() => {
+      throw new Error("broken listener");
+    });
+    // As the envelope layer does it: the agents are read as the event is heard.
+    preview.scene.onEvent((event) => {
+      const envelope = envelopeFor(event, agents(), 0);
+      sent.push({ from: envelope?.fromAgentId, to: envelope?.toAgentId });
+    });
+    const stop = preview.start(SECRET, () => {});
+    const say = (emit: typeof alpha, to: string) =>
+      emit("team.message", { to, kind: "message" }, { agentId: "lead" });
+    try {
+      await expect.poll(() => Object.keys(agents()).length, WAIT).toBe(5);
+      harness.engine.publish(say(alpha, "scout"));
+      harness.engine.publish(say(beta, "scout"));
+      // Alpha has no helper, and beta's is not who it wrote to.
+      harness.engine.publish(say(alpha, "helper"));
+      const inBeta = (id: string) => JSON.stringify(["beta", id]);
+      await expect
+        .poll(() => sent, WAIT)
+        .toEqual([
+          { from: "lead", to: "scout" },
+          { from: inBeta("lead"), to: inBeta("scout") },
+          { from: "lead", to: null },
+        ]);
+      expect(Object.keys(agents())).toHaveLength(5);
+    } finally {
+      stop();
+    }
+  });
+
+  it("do not call a project that is still catching up quiet", async () => {
+    const alpha = eventLog("alpha");
+    const beta = eventLog("beta");
+    const connected = (emit: typeof alpha, agentId: string) =>
+      emit("agent.connected", {}, { agentId });
+    const harness = appEngine();
+    harness.engine.add("alpha", [connected(alpha, "a1")]);
+    harness.engine.add("beta", [connected(beta, "b1")]);
+    vi.stubGlobal("fetch", harness.fetch);
+
+    const preview = createCityPreview();
+    const stop = preview.start(SECRET, () => {});
+    const silent = () =>
+      preview.scene
+        .getState()
+        .attention.filter((record) => record.kind === "silent")
+        .map((record) => record.agentId)
+        .sort();
+    try {
+      await expect.poll(silent, WAIT).toEqual(["a1", "b1"]);
+      const slow = harness.engine.hold((url) => url.includes("beta") && !url.includes("view=city"));
+      harness.engine.drop();
+      harness.engine.append(connected(beta, "b2"));
+      await expect.poll(() => slow.held(), WAIT).toBeGreaterThan(0);
+      await expect.poll(() => preview.scene.getState().connection, WAIT).toBe("live");
+      await expect.poll(silent, WAIT).toEqual(["a1"]);
+      expect(preview.scene.getState().counts.trouble).toBe(1);
+
+      slow.release();
+      await expect.poll(silent, WAIT).toEqual(["a1", "b1", "b2"]);
+      expect(preview.scene.getState().counts.trouble).toBe(3);
+    } finally {
+      stop();
+    }
+  });
+
+  it("name the requester of a card from the project that holds the request", async () => {
+    const harness = twins();
+    vi.stubGlobal("fetch", harness.fetch);
+    const preview = createCityPreview();
+    const stop = preview.start(SECRET, () => {});
+    const inBeta = (id: string) => JSON.stringify(["beta", id]);
+    try {
+      await expect
+        .poll(() => preview.scene.getState().state?.requests[inBeta("r1")]?.state, WAIT)
+        .toBe("open");
+      const target = preview.plain({
+        agentId: inBeta("lead"),
+        agentName: "someone else",
+        requestId: inBeta("r1"),
+        sessionId: inBeta("s1"),
+        toolName: "Bash",
+        inputPreview: undefined,
+        reason: undefined,
+        sinceMs: 0,
+        answerable: true,
+        requestState: "open",
+      });
+      expect(target).toMatchObject({
+        agentId: "lead",
+        agentName: "beta lead",
+        requestId: "r1",
+        sessionId: "s1",
+      });
     } finally {
       stop();
     }
