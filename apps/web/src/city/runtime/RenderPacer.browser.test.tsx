@@ -1,6 +1,6 @@
 import { Canvas, useFrame } from "@react-three/fiber";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render } from "vitest-browser-react";
+import { cleanup, render } from "vitest-browser-react";
 import { cameraRig } from "../interaction/index.ts";
 import { movementLabels } from "../movement/index.ts";
 import { RenderPacer } from "./RenderPacer.tsx";
@@ -107,12 +107,11 @@ describe("RenderPacer frame rate", () => {
       ],
     });
     let finished = false;
-    let city: Awaited<ReturnType<typeof mountCity>> | undefined;
-    // Also after a timeout, and before the next test starts.
+    // Also after a timeout, even one while the city still mounts, and before the next test starts.
     onTestFinished(async () => {
       finished = true;
       try {
-        await city?.unmount();
+        await cleanup();
         // R3F has one loop for every canvas and takes one down half a second later. Both have to
         // run out on the clock they wait for.
         vi.advanceTimersByTime(1000);
@@ -135,7 +134,7 @@ describe("RenderPacer frame rate", () => {
     };
     movementLabels.set([]);
     const deadline = Date.now() + MOUNT_LIMIT_MS;
-    city = await mountCity();
+    await mountCity();
     while (renders === 0) {
       if (finished || Date.now() > deadline) throw new Error("The canvas drew nothing");
       await frames(1);
