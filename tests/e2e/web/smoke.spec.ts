@@ -97,6 +97,8 @@ test("the list selection reaches the city controls", async () => {
 test("clicking an agent in the city selects it, and the list follows", async () => {
   // No URL hooks: an agent stands just below its label (the label is anchored at its head and is
   // pointer-events: none, so the click goes through to the canvas). Wait until it is not travelling (stuck is a standing state).
+  // Under 1190 by 705 the tags still hang above the heads; desktop cards stand beside the city.
+  await page.setViewportSize({ width: 1100, height: 700 });
   await clearSelection();
   const stillStates = /^(working|waiting|idle|stuck)$/;
   // Ada and Brook stand in the open; Dee and Eli sit behind buildings in the default view.
@@ -121,6 +123,7 @@ test("clicking an agent in the city selects it, and the list follows", async () 
     await expect(named(items, name)).toHaveAttribute("aria-selected", "true");
     await clearSelection();
   }
+  await page.setViewportSize({ width: 1280, height: 720 });
 });
 
 test("a theme switch changes the theme and keeps agents, selection and camera", async () => {
