@@ -682,6 +682,15 @@ export function armGeometry(kind: RobotKind, part: "upperArm" | "forearm"): Buff
   });
 }
 
+/** Around something held, where its bone holds it: for the pointer. */
+export function heldGeometry(prop: "book" | "hammer" | "beaker"): BufferGeometry {
+  return pooled(`held:${prop}`, () => {
+    if (prop === "book") return normalized(box(0.4, 0.11, 0.22), { at: [0, 0.0225, 0] });
+    if (prop === "hammer") return normalized(box(0.1, 0.16, 0.31), { at: [0, 0, 0.1075] });
+    return normalized(box(0.16, 0.18, 0.17), { at: [0, 0.11, 0.02] });
+  });
+}
+
 /** Around the open palm, a little larger than it: what the pointer hits while it is raised. */
 export function palmGeometry(): BufferGeometry {
   return pooled("palm", () => normalized(box(0.19, 0.2, 0.12), { at: [0.012, -0.035, 0.008] }));

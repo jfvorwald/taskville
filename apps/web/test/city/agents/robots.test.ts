@@ -1,4 +1,4 @@
-import { type Bone, type BoxGeometry, Mesh, Raycaster, Sprite, Vector3 } from "three";
+import { type Bone, Box3, type BoxGeometry, Mesh, Raycaster, Sprite, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { projectColor } from "../../../src/city/agents/identity.ts";
 import { LABEL_SIZE } from "../../../src/city/agents/LabelSprite.tsx";
@@ -8,6 +8,7 @@ import { robotMaterials } from "../../../src/city/agents/robot/materials.ts";
 import {
   type BoneName,
   createRobot,
+  DEFAULT_VIEWER,
   type Robot,
   type RobotInput,
 } from "../../../src/city/agents/robot/robot.ts";
@@ -23,6 +24,7 @@ import { HELPER_SCALE } from "../../../src/city/crew/subagents/generation.ts";
 import {
   crewGeometries,
   PILL_SIZE,
+  placeMarker,
   placePill,
 } from "../../../src/city/crew/subagents/resources.ts";
 import {
@@ -178,6 +180,89 @@ describe.each(KINDS)("$kind at scale $scale", ({ kind, scale }) => {
         expect(Math.abs(left.x - right.x)).toBeLessThan(0.15);
         expect(left.y + right.y).toBeLessThan(1e-6);
       }
+    }
+  });
+
+  it("turns to the viewer on its own two feet when it stops to ask", () => {
+    for (const heading of [Math.PI / 4 + Math.PI, 0, -Math.PI / 2]) {
+      const robot = createRobot(kind);
+      let before: Vector3[] | undefined;
+      for (let i = 0; i < 90; i++) {
+        const walked = Math.min(i, 47) * 0.02;
+        pose(robot, scale, {
+          x: walked * Math.sin(heading),
+          z: walked * Math.cos(heading),
+          heading,
+          asking: true,
+          seconds: i / 60,
+        });
+        const feet = [worldOf(robot.bone("footLeft")), worldOf(robot.bone("footRight"))];
+        feet.forEach((foot, side) => {
+          const last = before?.[side];
+          if (last !== undefined) expect(foot.distanceTo(last)).toBeLessThan(0.16);
+        });
+        before = feet;
+      }
+      // In the end the toes point to the viewer too.
+      const toes = robot.bone("footLeft").getWorldDirection(new Vector3());
+      expect((toes.x + toes.z) * Math.SQRT1_2).toBeGreaterThan(0.9);
+    }
+  });
+
+  it("sets off another way without sliding the boot it stands on or pulling a leg apart", () => {
+    for (const heading of [Math.PI / 4, Math.PI / 2, -Math.PI / 2, (3 * Math.PI) / 4, Math.PI]) {
+      const robot = createRobot(kind);
+      let before: Vector3[] | undefined;
+      let planted = 0;
+      for (let i = 0; i < 90; i++) {
+        const walked = Math.max(0, i - 5) * 0.02;
+        pose(robot, scale, {
+          x: walked * Math.sin(heading),
+          z: walked * Math.cos(heading),
+          heading: i > 5 ? heading : 0,
+          seconds: i / 60,
+        });
+        const feet = [worldOf(robot.bone("footLeft")), worldOf(robot.bone("footRight"))];
+        feet.forEach((foot, side) => {
+          const last = before?.[side];
+          if (last === undefined || foot.y > 1e-6 || last.y > 1e-6) return;
+          expect(foot.distanceTo(last), `heading ${heading}, frame ${i}`).toBeLessThan(0.006);
+          planted++;
+        });
+        before = feet;
+        for (const side of ["Left", "Right"] as const) {
+          const [thigh, shin] = [
+            vertices(robot, [`thigh${side}`]),
+            vertices(robot, [`shin${side}`]),
+          ];
+          const gap = new Box3().setFromPoints(thigh).intersectsBox(new Box3().setFromPoints(shin));
+          expect(gap, `heading ${heading}, frame ${i}`).toBe(true);
+        }
+      }
+      expect(planted).toBeGreaterThan(30);
+    }
+  });
+
+  it("can be picked by what it holds, and not once that is put away", () => {
+    for (const [work, prop] of [
+      ["workshop", "hammer"],
+      ["testLab", "beaker"],
+      ["archives", "book"],
+    ] as const) {
+      const robot = createRobot(kind);
+      pose(robot, scale, { work });
+      const held = robot.bone(prop).children.find((o) => (o as Mesh).isMesh === true) as Mesh;
+      const middle = new Vector3();
+      const box = new Box3().setFromObject(held);
+      box.getCenter(middle);
+      // Every drawn vertex is inside what the pointer hits.
+      for (const point of vertices(robot, [prop])) {
+        expect(box.clone().expandByScalar(0.001).containsPoint(point), prop).toBe(true);
+      }
+      const ray = new Raycaster(middle.clone().setY(9), new Vector3(0, -1, 0));
+      expect(ray.intersectObject(held).length).toBeGreaterThan(0);
+      pose(robot, scale, { asking: true });
+      expect(ray.intersectObject(held)).toHaveLength(0);
     }
   });
 
@@ -504,6 +589,23 @@ describe("the room around the head", () => {
       if (y !== EMOTE_Y) expect(apart(box, spriteBox(emote))).toBe(true);
     }
   });
+
+  it.each(KINDS)(
+    "keeps the +N crew pill of a $kind at scale $scale off its legs and hands",
+    (shown) => {
+      const robot = createRobot(shown.kind);
+      const pill = new Sprite();
+      placeMarker(pill, 2.4, 0.8 * shown.scale, shown.scale, DEFAULT_VIEWER);
+      pose(robot, shown.scale, { heading: 0 });
+      const body = extent(
+        vertices(robot, ["body", "shinLeft", "shinRight", "footLeft", "footRight"]),
+      );
+      expect(apart(spriteBox(pill), body)).toBe(true);
+      pose(robot, shown.scale, { asking: true });
+      const hands = extent(vertices(robot, ["shinLeft", "footLeft", "handRight", "forearmRight"]));
+      expect(apart(spriteBox(pill), hands)).toBe(true);
+    },
+  );
 
   it.each(KINDS)("keeps the crew pills of a $kind at scale $scale off its signals", (shown) => {
     const { kind, scale } = shown;

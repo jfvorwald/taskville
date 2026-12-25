@@ -84,6 +84,21 @@ export function reachOf(parentGeneration: number): number {
   return parentGeneration < 1 ? 1 : Math.max(MIN_REACH, REACH_STEP ** parentGeneration);
 }
 
+/** Between two helpers this far apart, one facing the other, all four boots have room. */
+const HELPER_HANDOVER = 0.9;
+
+/**
+ * `place` moved straight out until a helper there stands clear of a parent that is a helper too.
+ * Families shrink with their generation, but the robots do not. Around a session the places are
+ * still the ones `CrewFormation` plans.
+ */
+export function clearOfParent(place: Point, parentGeneration: number): Point {
+  const radius = Math.hypot(place.x, place.z);
+  if (parentGeneration < 1 || radius >= HELPER_HANDOVER || radius === 0) return place;
+  const out = HELPER_HANDOVER / radius;
+  return { x: place.x * out, z: place.z * out };
+}
+
 export interface Spot {
   /** Radians from the front, around the vertical axis. */
   readonly angle: number;

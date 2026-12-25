@@ -11,7 +11,7 @@ import {
 } from "three";
 import { colorMaterial } from "../../agents/resources.ts";
 import { FADE_STEPS } from "../../agents/robot/materials.ts";
-import { BODY_SCALE } from "../../agents/robot/robot.ts";
+import { BODY_SCALE, DEFAULT_VIEWER } from "../../agents/robot/robot.ts";
 import { EMOTE_Y } from "../../attention/marks.ts";
 
 // Pooled GPU resources for the crew beside the robot itself: the result cube, the dot, the
@@ -116,6 +116,24 @@ export function placePill(
   sprite.scale.set(width, height, 1);
   placeAside(sprite, side === "left" ? -aside : aside, viewer);
   sprite.position.y = EMOTE_Y * scale + PILL_ABOVE_EMOTE;
+}
+
+/**
+ * Puts the "+N crew" pill at `y` beside a robot of `scale`, `angle` from the front in the city's
+ * own view. It keeps that place in the picture after an orbit, with its near end past the hands.
+ */
+export function placeMarker(
+  sprite: Sprite,
+  angle: number,
+  y: number,
+  scale: number,
+  viewer: number,
+): void {
+  const [width, height] = PILL_SIZE;
+  const radius = PILL_ASIDE * scale + width / 2;
+  const turned = angle + viewer - DEFAULT_VIEWER;
+  sprite.scale.set(width, height, 1);
+  sprite.position.set(Math.sin(turned) * radius, y, Math.cos(turned) * radius);
 }
 
 /** Moves `object` by `aside` along the picture's horizontal, to the right of a `viewerOf` heading. */

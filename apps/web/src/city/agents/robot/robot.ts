@@ -19,6 +19,7 @@ import {
   armGeometry,
   BONES,
   type BoneName,
+  heldGeometry,
   legGeometry,
   legLength,
   PROPORTIONS,
@@ -43,6 +44,8 @@ const STRIDE = 0.6;
 const STEP_OFF = 0.2;
 /** Seconds in which the boots come together after the last step. */
 const SETTLE_SECONDS = 0.22;
+/** The hips turning by more than this at once is a turn on the spot, taken with a step. */
+const PIVOT = 0.15;
 /** A longer gap between frames than this is a seek or a hidden tab. */
 const MAX_GAP_SECONDS = 0.5;
 /** Farther than this in one frame is a new place, not a step. */
@@ -182,10 +185,14 @@ export function createRobot(kind: RobotKind): Robot {
       shin: byName[`shin${side}`],
       foot: byName[`foot${side}`],
       // Where the boot is, and where the step off or the settling began.
+      x: s * (size.legX + 0.023),
       y: 0,
       z: 0.018 * s,
+      fromX: 0,
       fromY: 0,
       fromZ: 0,
+      // Cycles after the step off until this boot leaves the ground.
+      lifts: 0,
     };
     turn.add(parts.thigh, parts.shin, parts.foot);
     return parts;
@@ -218,13 +225,15 @@ export function createRobot(kind: RobotKind): Robot {
   mesh.userData.isHull = true;
   mesh.raycast = () => {};
   turn.add(mesh);
-  // The limbs move outside those shapes, so each part carries its own. A lowered palm has no size.
+  // The limbs move outside those shapes, so each part carries its own. A lowered palm
+  // and a prop that is put away have no size.
   const reach = (bone: Bone, geometry: BufferGeometry) => {
     const hit = new Mesh(geometry, pointerMaterial());
     hit.userData.isHull = true;
     bone.add(hit);
   };
   reach(byName.palm, palmGeometry());
+  for (const prop of ["book", "hammer", "beaker"] as const) reach(byName[prop], heldGeometry(prop));
   for (const { thigh, shin, foot: boot } of legs) {
     reach(thigh, legGeometry(kind, "thigh"));
     reach(shin, legGeometry(kind, "shin"));
@@ -243,6 +252,18 @@ export function createRobot(kind: RobotKind): Robot {
   /** How far the step off (in cycles) and the settling (0 to 1) have come. */
   let begun = 0;
   let settled = 1;
+  /** Which way the hips last faced in the city. */
+  let facing: number | undefined;
+
+  /** The boots stay where they are in the city while the hips turn by `angle`. */
+  const pivot = (angle: number) => {
+    const [sin, cos] = [Math.sin(angle), Math.cos(angle)];
+    for (const l of legs) {
+      const { x, z } = l;
+      l.x = x * cos - z * sin;
+      l.z = x * sin + z * cos;
+    }
+  };
 
   /** Starts the cycle on the boot in front, where it stands, so that it stays there. */
   const stepOff = (direction: number) => {
@@ -253,8 +274,10 @@ export function createRobot(kind: RobotKind): Robot {
     cycle = phase - (standing.s === 1 ? 0.5 : 0);
     for (const l of legs) {
       footPath(cycle + (l.s === 1 ? 0.5 : 0), foot);
+      l.fromX = l.x - l.s * (size.legX + 0.023);
       l.fromY = l.y - foot.y;
       l.fromZ = l.z - foot.z;
+      l.lifts = l === standing ? (direction < 0 ? phase : 0.5 - phase) : 0;
     }
     begun = 0;
   };
@@ -270,15 +293,27 @@ export function createRobot(kind: RobotKind): Robot {
     // The cycle follows the ground covered, so the standing foot stays where it is.
     // Someone who backs off walks the same cycle the other way.
     const ahead = goneX * Math.sin(input.heading) + goneZ * Math.cos(input.heading);
+    // On the way only the body turns to the viewer; the legs keep to the path.
+    const toViewer = asking
+      ? (input.viewer ?? DEFAULT_VIEWER) + ASIDE_OF_VIEWER - input.heading
+      : 0;
+    turn.rotation.y = walking ? 0 : toViewer;
+    const hips = input.heading + turn.rotation.y;
+    const swing =
+      facing === undefined ? 0 : Math.atan2(Math.sin(hips - facing), Math.cos(hips - facing));
+    facing = hips;
+    const pivots = Math.abs(swing) > PIVOT && (!walking || !stepping);
+    if (pivots) pivot(swing);
     if (walking) {
       const direction = ahead < 0 ? -1 : 1;
       if (!stepping) stepOff(direction);
       cycle = (cycle + (direction * step) / worldStride) % 1;
       begun += step / worldStride;
     } else {
-      if (stepping) {
+      if (stepping || pivots) {
         settled = 0;
         for (const l of legs) {
+          l.fromX = l.x;
           l.fromY = l.y;
           l.fromZ = l.z;
         }
@@ -297,11 +332,6 @@ export function createRobot(kind: RobotKind): Robot {
 
     const sway = walking ? Math.sin(cycle * TAU) : 0;
     const tilt = walking ? Math.cos(cycle * TAU) : 0;
-    // On the way only the body turns to the viewer; the legs keep to the path.
-    const toViewer = asking
-      ? (input.viewer ?? DEFAULT_VIEWER) + ASIDE_OF_VIEWER - input.heading
-      : 0;
-    turn.rotation.y = walking ? 0 : toViewer;
     const { body, head } = byName;
     body.position.set(
       0.012 * sway,
@@ -336,22 +366,27 @@ export function createRobot(kind: RobotKind): Robot {
 
     for (const l of legs) {
       const rest = 0.018 * l.s;
+      const side = l.s * (size.legX + 0.023);
+      let x = side;
       if (walking) {
         footPath(cycle + (l.s === 1 ? 0.5 : 0), foot);
-        const left = Math.max(0, 1 - begun / STEP_OFF);
+        // A boot on the ground keeps its place there until it lifts.
+        const left = Math.min(1, Math.max(0, 1 - (begun - l.lifts) / STEP_OFF));
+        x += l.fromX * left;
         foot.y += l.fromY * left;
         foot.z += l.fromZ * left;
       } else if (settled < 1) {
-        const lift = Math.min(1, Math.abs(l.fromZ - rest) / 0.1) * 0.04;
+        const lift = Math.min(1, Math.hypot(l.fromX - side, l.fromZ - rest) / 0.1) * 0.04;
+        x = l.fromX + (side - l.fromX) * settled;
         foot.y = l.fromY * (1 - settled) + lift * Math.sin(Math.PI * settled);
         foot.z = l.fromZ + (rest - l.fromZ) * settled;
       } else {
         foot.y = 0;
         foot.z = rest;
       }
+      l.x = x;
       l.y = foot.y;
       l.z = foot.z;
-      const x = l.s * (size.legX + 0.023);
       ankle.set(x, 0.089 + foot.y, foot.z);
       socket.set(l.s * size.legX + 0.012 * sway, body.position.y - 0.015, 0);
       const bend = Math.sqrt(Math.max(0, leg * leg - socket.distanceToSquared(ankle) / 4));

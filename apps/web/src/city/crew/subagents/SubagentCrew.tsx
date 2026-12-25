@@ -16,7 +16,6 @@ import {
 } from "../../agents/robot/materials.ts";
 import {
   createRobot,
-  DEFAULT_VIEWER,
   MAX_STEP,
   type Robot,
   type RobotInput,
@@ -34,12 +33,12 @@ import { parentIsWaiting, type SubagentPhase, stillFrame } from "./lifecycle.ts"
 import {
   crewGeometries,
   crewMaterial,
-  PILL_SIZE,
   pillMaterial,
   placeDot,
+  placeMarker,
   placePill,
 } from "./resources.ts";
-import { CrewFormation, groundSpot, markerSpot, reachOf } from "./spots.ts";
+import { CrewFormation, clearOfParent, groundSpot, markerSpot, reachOf } from "./spots.ts";
 import { type CrewSignal, crewSignal, SIGNAL_HEX } from "./tint.ts";
 import {
   type CrewFamily,
@@ -417,10 +416,7 @@ function CrewFamilyView({
     );
     if (marker.current !== null) {
       marker.current.visible = (view.marker?.count ?? 0) > 0;
-      // The same place in the picture after an orbit, never across the parent's chest.
-      const angle = marked.angle + viewer - DEFAULT_VIEWER;
-      marker.current.position.x = Math.sin(angle) * marked.radius;
-      marker.current.position.z = Math.cos(angle) * marked.radius;
+      placeMarker(marker.current, marked.angle, MARKER_Y * reach, parentScale, viewer);
     }
 
     for (const [id, bot] of bots.current) {
@@ -455,17 +451,19 @@ function CrewFamilyView({
       bot.root.userData.crewRepresentative = bot.root.visible ? bot.root : null;
       const desired = groundSpot(spot, reach, f.outward);
       const prior = bot.footing;
-      const { x, z } =
+      const planned =
         !reducedMotion && prior && (f.outward < 1 || prior.detouring)
           ? formation.doorStep(parentAnchor, desired, prior, reach)
           : desired;
-      const goneX = prior === undefined ? 0 : doorX + x - prior.x;
-      const goneZ = prior === undefined ? 0 : doorZ + z - prior.z;
-      const step = Math.hypot(goneX, goneZ);
       bot.footing ??= { x: 0, z: 0, detouring: false };
-      bot.footing.x = doorX + x;
-      bot.footing.z = doorZ + z;
-      bot.footing.detouring = Math.hypot(x - desired.x, z - desired.z) > 1e-8;
+      bot.footing.x = doorX + planned.x;
+      bot.footing.z = doorZ + planned.z;
+      bot.footing.detouring = Math.hypot(planned.x - desired.x, planned.z - desired.z) > 1e-8;
+      const { x, z } = clearOfParent(planned, family.parentGeneration);
+      // `input` still holds the place it was last drawn at.
+      const goneX = prior === undefined ? 0 : doorX + x - bot.input.x;
+      const goneZ = prior === undefined ? 0 : doorZ + z - bot.input.z;
+      const step = Math.hypot(goneX, goneZ);
       bot.root.position.set(x, 0, z);
       if (bot.root.visible) {
         const point = anchorPoint.current;
@@ -575,12 +573,6 @@ function CrewFamilyView({
       <sprite
         ref={marker}
         visible={false}
-        position={[
-          Math.sin(marked.angle) * marked.radius,
-          MARKER_Y * reach,
-          Math.cos(marked.angle) * marked.radius,
-        ]}
-        scale={[PILL_SIZE[0], PILL_SIZE[1], 1]}
         renderOrder={10}
         onClick={onMarkerClick}
         userData={{ crewControl: true }}
