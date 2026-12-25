@@ -184,6 +184,8 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
   let builtFrom: readonly unknown[] = [];
   let built: Card[] = [];
   let under = new Map<string, Under>();
+  /** When a line held under a sentence may change. */
+  let dueAt = Number.POSITIVE_INFINITY;
 
   /** Everyone the projects hold, by label ID. */
   function people(input: ModelInput): Map<string, Person> {
@@ -252,6 +254,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
 
   function build(input: ModelInput): Card[] {
     const known = people(input);
+    dueAt = Number.POSITIVE_INFINITY;
     const painted = new Map<string, Under>();
     const requests: { card: Omit<Card, "request">; request: Omit<CardRequest, "number"> }[] = [];
     const others: { card: Card; rank: number }[] = [];
@@ -300,6 +303,9 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
           : { status: row.status, lines: next, at: input.now };
       // A privacy change waits for nothing.
       const lines = input.privacy ? fresh : kept.lines;
+      if (!input.privacy && kept === held && inStep && kept.lines.join() !== next.join()) {
+        dueAt = Math.min(dueAt, kept.at + PAINT_MS);
+      }
       painted.set(row.id, kept);
       const second = oneQuoted([row.name, action], lines);
       const card: Card = {
@@ -368,8 +374,8 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
   }
 
   /**
-   * Every card there should be, best first. The cards are drawn again on every step of a walk, so
-   * the same list is given back until the news, a choice or the second on the clock has changed.
+   * Every card there should be, best first. The cards are asked for often, so the same list is
+   * given back until the news or a choice has changed, or a held line is due.
    */
   function cards(input: ModelInput): Card[] {
     const from = [
@@ -380,11 +386,12 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
       input.history,
       input.timeZone,
       input.paired,
-      Math.floor(input.now / 1000),
+      // What is said in words moves by the minute at its finest: how long somebody is quiet.
+      Math.floor(input.now / 10_000),
       ...input.projects,
       ...input.projects.map((project) => input.connectionOf(project.projectId)),
     ];
-    if (!same(from, builtFrom)) {
+    if (!same(from, builtFrom) || input.now >= dueAt) {
       builtFrom = from;
       built = build(input);
     }

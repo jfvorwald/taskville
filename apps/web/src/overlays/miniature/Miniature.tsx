@@ -156,6 +156,7 @@ export function Miniature({
   }, [store, projects]);
 
   const [model] = useState(() => createCardModel(NUMBERS));
+  const [timeZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
   const own = useRef<ProjectsSource | null>(null);
   const ownStore = useRef(store);
   if (own.current === null || ownStore.current !== store) {
@@ -181,7 +182,7 @@ export function Miniature({
       paired,
       connectionOf: connectionOf ?? (() => store.getState().connection),
       now: at,
-      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      timeZone,
     });
   // Behind a number there is no card; one who asks is drawn and has one.
   const behind = (card: Card) => card.request === undefined && counted.has(card.agentId);
@@ -198,7 +199,12 @@ export function Miniature({
   said.current = written(all, now);
 
   const layer = useRef<HTMLDivElement>(null);
-  const watch = useResized(bump);
+  const measured = useFrames(anchors, layer, draw);
+  const resized = useCallback(() => {
+    measured.current.sizes = undefined;
+    bump();
+  }, []);
+  const watch = useResized(resized);
   const [layout, setLayout] = useState<LayoutResult>(EMPTY);
   const shownLayout = useRef(EMPTY);
   const standing = useRef(new Map<string, Standing>());
@@ -206,7 +212,6 @@ export function Miniature({
   // The signs and the chrome: a line passes under them, so that their words stay readable.
   const [under, setUnder] = useState<readonly Rect[]>([]);
   const cut = useId();
-  const measured = useFrames(anchors, layer, draw);
   const land = useRef<{ key: string; rects: Rect[] }>({ key: "", rects: [] });
 
   // After every render, once the DOM holds what it says and before it is shown: the city, the
@@ -240,7 +245,10 @@ export function Miniature({
       return card.request === undefined && gone ? card.key : undefined;
     };
     const elsewhere = cards.flatMap((card) => away(card) ?? []);
-    held.sizes ??= sizesIn(root);
+    // A card not yet measured is one that has just been drawn.
+    if (held.sizes === undefined || held.sizes.size < root.querySelectorAll("[data-card]").length) {
+      held.sizes = sizesIn(root);
+    }
     const { sizes } = held;
     const arrived = settled(standing.current, people, performance.now());
     // Each count is a card at its own place, after the requests and before everyone else.
@@ -325,10 +333,16 @@ export function Miniature({
     shownLayout.current = result;
     if (!stays) setLayout(result);
   };
-  // After every render, once the DOM holds what it says and before it is shown: what was
-  // measured may no longer be so.
+  // After every render, once the DOM holds what it says and before it is shown: the cards may
+  // be of other sizes. The page is read again only when something beside them changes.
+  // What decides a card's size; one that changes on its own is told by the observer.
+  const sizedFor = useRef("");
   useLayoutEffect(() => {
-    measured.current = {};
+    const sized = `${said.current} ${breakTime} ${counts.map((line) => line.count).join()}`;
+    if (sizedFor.current !== sized) {
+      sizedFor.current = sized;
+      measured.current.sizes = undefined;
+    }
     draw.current = lay;
     lay();
   });

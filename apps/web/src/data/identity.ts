@@ -27,15 +27,24 @@ export function namedAs({ name, suffix, plain }: Identity, quoting = false): str
   return shown === undefined ? name : `${name} ${shown}`;
 }
 
+/** Building a formatter costs far more than using one, and the words are built every second. */
+const formats = new Map<string, Intl.DateTimeFormat>();
+
 /** Local time of a recorded instant, `HH:mm` or `HH:mm:ss`. */
 export function localTime(at: string, timeZone: string, seconds = false): string {
-  return new Intl.DateTimeFormat("en-GB", {
-    timeZone,
-    hourCycle: "h23",
-    hour: "2-digit",
-    minute: "2-digit",
-    ...(seconds ? { second: "2-digit" } : {}),
-  }).format(new Date(at));
+  const key = `${timeZone} ${seconds}`;
+  let format = formats.get(key);
+  if (format === undefined) {
+    format = new Intl.DateTimeFormat("en-GB", {
+      timeZone,
+      hourCycle: "h23",
+      hour: "2-digit",
+      minute: "2-digit",
+      ...(seconds ? { second: "2-digit" } : {}),
+    });
+    formats.set(key, format);
+  }
+  return format.format(new Date(at));
 }
 
 const roleOf = ({ agent }: ScopedAgent): Identity["role"] => {

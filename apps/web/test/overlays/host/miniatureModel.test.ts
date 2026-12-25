@@ -51,8 +51,10 @@ describe("createCardModel", () => {
 
     // A step of a walk: the same rows and the same projects, a moment later.
     expect(cards(input({ projects: [first], now: now + 50 }))).toBe(made);
-    // Another second: what is said about time may have moved on.
-    expect(cards(input({ projects, now: now + 1_000 }))).not.toBe(made);
+    // Seconds pass with nothing held and nothing new: the words say no time of their own.
+    expect(cards(input({ projects, now: now + 1_000 }))).toBe(made);
+    // Later they may, as how long somebody has been quiet.
+    expect(cards(input({ projects, now: now + 10_000 }))).not.toBe(made);
     // Nobody came or went, so nobody was told apart again.
     expect(vi.mocked(identify)).toHaveBeenCalledTimes(1);
 

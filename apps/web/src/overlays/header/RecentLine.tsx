@@ -16,8 +16,8 @@ import { useDesktop } from "./desktop.ts";
 import styles from "./header.module.css";
 import { type PaintedChange, paceChange } from "./pace.ts";
 
-/** How often the age moves on and a held sentence is looked at again. */
-const TICK_MS = 250;
+/** How often the age moves on. A held sentence has its own timer. */
+const TICK_MS = 1000;
 /** The design's words for a record that holds nothing, and for one that cannot be read. */
 const NOTHING = "No recent changes";
 const UNREAD = "Recent activity unavailable";
@@ -152,7 +152,7 @@ function Line({ store, projects, replay = false }: RecentLineProps) {
     return () => clearTimeout(timer);
   }, [dueAt]);
   const states = source.map((project) => project.state);
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const [timeZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
   // Telling namesakes apart is slow and changes only with the sentence.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the states are read with the change.
   const identities = useMemo(() => {

@@ -10,7 +10,7 @@ import type { LayoutCard, LayoutResult, Rect } from "./layout.ts";
 export interface Measured {
   chrome?: Rect[];
   screen?: Rect[];
-  sizes?: Map<string, Pick<LayoutCard, "width" | "height">>;
+  sizes?: Map<string, Pick<LayoutCard, "width" | "height">> | undefined;
 }
 
 /** Changes of the camera or the view: the buildings are only measured again for one of those. */
