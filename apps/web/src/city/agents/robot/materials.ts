@@ -92,7 +92,16 @@ function make(role: Role, suit: string, mark: string, trouble: boolean, step: nu
       // Back faces show through a faded body, so a robot that leaves drops its outline first.
       if (!solid || (role === "warning" && !trouble)) return hidden();
       const color = role === "warning" ? TROUBLE : OUTLINE;
-      return sharedMaterial(role, () => new MeshBasicMaterial({ color, side: BackSide }));
+      return sharedMaterial(role, () => {
+        const m = new MeshBasicMaterial({ color, side: BackSide });
+        // Copies are what Crew view fades.
+        m.clone = () => {
+          const copy = new MeshBasicMaterial().copy(m);
+          copy.visible = false;
+          return copy;
+        };
+        return m;
+      });
     }
     case "shell":
       return sharedMaterial(`shell:${step}`, () => {

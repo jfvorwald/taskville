@@ -307,6 +307,45 @@ describe.each(KINDS)("$kind at scale $scale", ({ kind, scale }) => {
     expect(planted).toBeGreaterThan(80);
   });
 
+  it("follows a slow orbit with small steps, not by sliding its boots", () => {
+    const robot = createRobot(kind);
+    let before: { at: Vector3; toes: Vector3 }[] | undefined;
+    let lifted = 0;
+    const toViewer = (i: number) => DEFAULT_VIEWER + Math.min(i, 300) * 0.006;
+    for (let i = 0; i < 340; i++) {
+      pose(robot, scale, { asking: true, viewer: toViewer(i), seconds: i / 60 });
+      const boots = (["footLeft", "footRight"] as const).map((name) => ({
+        at: worldOf(robot.bone(name)),
+        toes: robot.bone(name).getWorldDirection(new Vector3()).setY(0).normalize(),
+      }));
+      boots.forEach((boot, side) => {
+        const last = before?.[side];
+        // It stands a little aside of the viewer, toes outward, and may lag until the next step.
+        const wanted = new Vector3(Math.sin(toViewer(i)), 0, Math.cos(toViewer(i)));
+        expect(boot.toes.angleTo(wanted), `frame ${i}`).toBeLessThan(1.15);
+        if (last === undefined) return;
+        if (boot.at.y > 1e-6 || last.at.y > 1e-6) lifted++;
+        else {
+          expect(boot.at.distanceTo(last.at), `frame ${i}`).toBeLessThan(0.002);
+          expect(boot.toes.angleTo(last.toes), `frame ${i}`).toBeLessThan(0.002);
+        }
+      });
+      before = boots;
+    }
+    expect(lifted).toBeGreaterThan(20);
+  });
+
+  it("can be picked by the front of its visor from the side", () => {
+    const robot = createRobot(kind);
+    pose(robot, scale, {});
+    const head = vertices(robot, ["head"]);
+    const end = Math.max(...head.map(({ z }) => z));
+    const front = head.filter(({ z }) => z > end - 0.03 * scale);
+    const middle = new Box3().setFromPoints(front).getCenter(new Vector3());
+    const ray = new Raycaster(middle.setX(5), new Vector3(-1, 0, 0));
+    expect(ray.intersectObject(robot.root).length).toBeGreaterThan(0);
+  });
+
   it("can be picked by the outer edge of its ear dials", () => {
     const robot = createRobot(kind);
     pose(robot, scale, {});
@@ -630,6 +669,16 @@ describe("shared parts", () => {
     expect(copy.customProgramCacheKey()).toBe(shell.customProgramCacheKey());
     expect(copy.onBeforeCompile).toBe(shell.onBeforeCompile);
     expect(copy.clone().onBeforeCompile).toBe(shell.onBeforeCompile);
+  });
+
+  it("drops the outline and the trouble hull from a copy that Crew view fades", () => {
+    const look = robotMaterials({ suit: "#6f7de0", trouble: true });
+    for (const role of ROLES) {
+      const material = look[ROLES.indexOf(role)];
+      if (material === undefined) throw new Error(`No ${role} material`);
+      expect(material.visible, role).toBe(true);
+      expect(material.clone().visible, role).toBe(role !== "outline" && role !== "warning");
+    }
   });
 });
 

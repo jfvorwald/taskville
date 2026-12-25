@@ -319,6 +319,23 @@ const PIP_CHEST: readonly Ring[] = [
   [0.228, 0.157, 0.144],
 ];
 
+const PIP_VISOR: readonly Ring[] = [
+  [0.164, 0.403, 0.281],
+  [0.175, 0.416, 0.296],
+  [0.195, 0.389, 0.27],
+  [0.219, 0.223, 0.155],
+  [0.223, 0.092, 0.073],
+];
+const COURIER_VISOR: readonly Ring[] = [
+  [0.112, 0.382, 0.151],
+  [0.133, 0.395, 0.172],
+  [0.162, 0.37, 0.16],
+  [0.189, 0.2, 0.111],
+  [0.192, 0.06, 0.06],
+];
+const visorShell = (kind: RobotKind) =>
+  kind === "pip" ? shell(PIP_VISOR, 3.25, HELMET_SIDES) : shell(COURIER_VISOR, 4.3, HELMET_SIDES);
+
 /** The dial over an ear: its middle on one side, and its radius. */
 const DIAL: Record<RobotKind, readonly [x: number, y: number, z: number, radius: number]> = {
   courier: [0.197, -0.004, -0.022, 0.077],
@@ -358,14 +375,7 @@ function addHelmet(b: Builder, pip: boolean) {
       [0.178, 0.38, 0.267],
     ];
     b.add("suit", "head", shell(rim, 3.1, HELMET_SIDES), SUIT_DEEP);
-    const visor: readonly Ring[] = [
-      [0.164, 0.403, 0.281],
-      [0.175, 0.416, 0.296],
-      [0.195, 0.389, 0.27],
-      [0.219, 0.223, 0.155],
-      [0.223, 0.092, 0.073],
-    ];
-    b.add("shell", "head", shell(visor, 3.25, HELMET_SIDES), SCREEN);
+    b.add("shell", "head", visorShell("pip"), SCREEN);
   } else {
     b.main("shell", "head", shell(COURIER_HELMET, 4.2, HELMET_SIDES), ENAMEL);
     const rim: readonly Ring[] = [
@@ -374,14 +384,7 @@ function addHelmet(b: Builder, pip: boolean) {
       [0.164, 0.324, 0.163],
     ];
     b.add("shell", "head", shell(rim, 3.55, HELMET_SIDES), INK);
-    const visor: readonly Ring[] = [
-      [0.112, 0.382, 0.151],
-      [0.133, 0.395, 0.172],
-      [0.162, 0.37, 0.16],
-      [0.189, 0.2, 0.111],
-      [0.192, 0.06, 0.06],
-    ];
-    b.add("shell", "head", shell(visor, 4.3, HELMET_SIDES), SCREEN);
+    b.add("shell", "head", visorShell("courier"), SCREEN);
   }
   const [x, y, z, r] = DIAL[pip ? "pip" : "courier"];
   for (const s of [-1, 1]) {
@@ -691,29 +694,34 @@ export function armGeometry(kind: RobotKind, part: "upperArm" | "forearm"): Buff
   });
 }
 
-/** Around the vane or the antenna on top of the helmet: for the pointer. */
-export function crestGeometry(kind: RobotKind): BufferGeometry {
-  return pooled(`crest:${kind}`, () =>
-    kind === "pip"
-      ? normalized(rod(0.045, 0.18), onAntenna(0.08))
-      : normalized(
-          // A little larger than the thin vane and its outline.
-          shell(
-            VANE.map(([along, w, h]) => [along * 1.2, w + 0.03, h + 0.03]),
-            3.4,
-            8,
+/** What stands out of the plain helmet: vane or antenna, ear dials, visor and eyes. For the pointer. */
+export function headReachGeometry(kind: RobotKind): BufferGeometry {
+  return pooled(`head:${kind}`, () => {
+    const [x, y, z, r] = DIAL[kind];
+    const parts = [
+      kind === "pip"
+        ? normalized(rod(0.045, 0.18), onAntenna(0.08))
+        : normalized(
+            // A little larger than the thin vane and its outline.
+            shell(
+              VANE.map(([along, w, h]) => [along * 1.2, w + 0.03, h + 0.03]),
+              3.4,
+              8,
+            ),
+            vanePlace(),
           ),
-          vanePlace(),
-        ),
-  );
-}
-
-/** Through the helmet from one ear dial to the other: for the pointer. */
-export function dialsGeometry(kind: RobotKind): BufferGeometry {
-  const [x, y, z, r] = DIAL[kind];
-  return pooled(`dials:${kind}`, () =>
-    normalized(rod(r + 0.01, 2 * (x + 0.065)), { at: [0, y, z], turn: SIDEWAYS }),
-  );
+      // One rod through the head, from dial to dial.
+      normalized(rod(r + 0.01, 2 * (x + 0.065)), { at: [0, y, z], turn: SIDEWAYS }),
+      normalized(visorShell(kind), {}),
+      // The eyes, just before it.
+      kind === "pip"
+        ? normalized(box(0.22, 0.12, 0.05), { at: [0, 0, 0.208] })
+        : normalized(box(0.28, 0.18, 0.05), { at: [0, 0, 0.183] }),
+    ];
+    const whole = mergeGeometries(parts);
+    for (const part of parts) part.dispose();
+    return whole;
+  });
 }
 
 /** Around something held, where its bone holds it: for the pointer. */
