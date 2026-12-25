@@ -1010,10 +1010,9 @@ const TOKEN_START = /(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|sk-(?!learn)|[srp
 const KEY_WORDS = /(?<![A-Za-z])(api|access|private|secret|client|encryption|signing)[ -]+(?=keys?(?![A-Za-z]))/giu;
 const CREDENTIAL_WORD = /^(?:bearer|passcode|(?:.*[^A-Za-z])?(?:password|passwd|passphrase|passcode|secret|[a-z]+_key)s)$/iu;
 const JOINED_PASS = /(?<!(?:^|[^A-Za-z])(?:by|com|encom|over|sur|tres|under))(?<=[A-Za-z0-9])pass$/iu;
-const FEATURE = /\s+(?:reset|counter|count|counts|copy|page|screen|dialog|form|flow|support|handling|refresh|rotation|expiry|expiration|validation|policy|rules|strength|manager|managers|usage|budget|limit|limits|docs|bug|endpoint|storage|hashing|parser)(?=[,.;:!?)…]*(?:\s|$))/iuy;
-const FEATURE_VALUE = /[^\n]{0,64}?(?:(?<![A-Za-z])(?:codes?|links?|pins?|otp|keys?|tokens?)(?![A-Za-z])|[0-9]{3}|[:=]\s{0,8}\S{1,256}\s*$)/iuy;
+const FEATURE = /\s+(?:reset|counter|count|counts|copy|page|screen|dialog|form|flow|support|handling|refresh|rotation|expiry|expiration|validation|policy|rules|strength|manager|managers|usage|budget|limit|limits|docs|bug|endpoint|storage|hashing|parser)(?=[,.;:!?)]*(?:\s|…?$))/iuy;
+const FEATURE_VALUE = /[^\n]{0,64}?(?:(?<![A-Za-z])(?:codes?|links?|pins?|otp|keys?|tokens?)(?![A-Za-z])|[0-9]{3}|:\/\/|[:=]\s{0,8}\S{1,256}\s*$)/iuy;
 const VALUE_FIELD = /(?<![A-Za-z])value["'`]?\s*[:=]/iu;
-const PLAIN = /^(?!\s*set)[\p{L}\p{N}\s.,!?'’()#*_/–—…-]*$/iu;
 const CONTINUATION = /\||[\\&]$/u;
 const TOKEN_RUN = /[A-Za-z0-9+/=_-]{20,256}/gu;
 /** A random-looking run. The redactor's own scan judges each side of an inner `=` alone. */
@@ -1073,7 +1072,7 @@ function clipWords(text) {
 	let kept = text.trimEnd();
 	while (kept !== "") {
 		const line = `${kept}…`;
-		if (!mayPassCredential(line) && !mayShowToken(line)) return line;
+		if (!mayPassCredential(line) && !mayShowToken(line) && !hasAmbiguousContextText(line)) return line;
 		kept = kept.slice(0, Math.max(0, kept.lastIndexOf(" "))).trimEnd();
 	}
 }
@@ -1085,7 +1084,7 @@ function localLine(value) {
 	const first = value.slice(0, boundary);
 	if (UNSAFE.test(first) || first.trim() === "" || hasAmbiguousContextText(value)) return;
 	const plain = normalizeControls(first);
-	if (boundary < value.length && (VALUE_FIELD.test(plain) || CONTINUATION.test(plain.trimEnd()) || !PLAIN.test(plain) && mayPassCredential(value.slice(boundary))) || mayPassCredential(plain)) return void 0;
+	if (boundary < value.length && (VALUE_FIELD.test(plain) || CONTINUATION.test(plain.trimEnd()) || mayPassCredential(value.slice(boundary))) || mayPassCredential(plain)) return void 0;
 	const redacted = redactText(value.replaceAll("", "\n"));
 	if (redacted.spans.some(({ start, kind }) => start < boundary && !FIXED_FORMATS.has(kind))) return;
 	const pieces = (text) => text.replace(BETWEEN_STRINGS, "").split(WRAP).filter((piece) => /[^.&]/u.test(piece));
@@ -1096,7 +1095,7 @@ function localLine(value) {
 	for (const next of masked ? [] : pieces(later).slice(0, MAX_WRAPS)) {
 		const held = joined.length;
 		joined += next.slice(0, MAX_PIECE);
-		if (redactText(joined).spans.some((span) => span.start < held)) return void 0;
+		if (hasOpaqueRun(joined) || redactText(joined).spans.some((span) => span.start < held)) return;
 	}
 	const text = normalizeControls(maskAtBoundary(redacted, boundary)).trim();
 	if (ATTACHED_MASK.test(text)) return void 0;

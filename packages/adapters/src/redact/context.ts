@@ -89,17 +89,15 @@ const JOINED_PASS =
 // feature, as in `password reset`. Listing what is harmless fails closed. Listing every way to
 // give a password away does not.
 const FEATURE =
-  /\s+(?:reset|counter|count|counts|copy|page|screen|dialog|form|flow|support|handling|refresh|rotation|expiry|expiration|validation|policy|rules|strength|manager|managers|usage|budget|limit|limits|docs|bug|endpoint|storage|hashing|parser)(?=[,.;:!?)…]*(?:\s|$))/iuy;
+  /\s+(?:reset|counter|count|counts|copy|page|screen|dialog|form|flow|support|handling|refresh|rotation|expiry|expiration|validation|policy|rules|strength|manager|managers|usage|budget|limit|limits|docs|bug|endpoint|storage|hashing|parser)(?=[,.;:!?)]*(?:\s|…?$))/iuy;
 
-// What can still follow a feature name and hold a secret: a reset code or link, a number, or
+// What can still follow a feature name and hold a secret: a reset code or link, a number, a URL or
 // a field with one word for its value.
 const FEATURE_VALUE =
-  /[^\n]{0,64}?(?:(?<![A-Za-z])(?:codes?|links?|pins?|otp|keys?|tokens?)(?![A-Za-z])|[0-9]{3}|[:=]\s{0,8}\S{1,256}\s*$)/iuy;
+  /[^\n]{0,64}?(?:(?<![A-Za-z])(?:codes?|links?|pins?|otp|keys?|tokens?)(?![A-Za-z])|[0-9]{3}|:\/\/|[:=]\s{0,8}\S{1,256}\s*$)/iuy;
 
 // A `value:` field or a continued command can be explained by a later line.
 const VALUE_FIELD = /(?<![A-Za-z])value["'`]?\s*[:=]/iu;
-// A line of prose or paths. Anything else, or a `set` command, can hand a value to a later line.
-const PLAIN = /^(?!\s*set)[\p{L}\p{N}\s.,!?'’()#*_/–—…-]*$/iu;
 // Any pipe counts: a comment or an open group can follow it on the same line.
 const CONTINUATION = /\||[\\&]$/u;
 
@@ -202,7 +200,10 @@ function clipWords(text: string): string | undefined {
   let kept = text.trimEnd();
   while (kept !== "") {
     const line = `${kept}…`;
-    if (!mayPassCredential(line) && !mayShowToken(line)) return line;
+    // The clip can also split an emoji and leave a hidden joiner.
+    if (!mayPassCredential(line) && !mayShowToken(line) && !hasAmbiguousContextText(line)) {
+      return line;
+    }
     kept = kept.slice(0, Math.max(0, kept.lastIndexOf(" "))).trimEnd();
   }
   return undefined;
@@ -223,7 +224,7 @@ export function localLine(value: unknown): string | undefined {
     boundary < value.length &&
     (VALUE_FIELD.test(plain) ||
       CONTINUATION.test(plain.trimEnd()) ||
-      (!PLAIN.test(plain) && mayPassCredential(value.slice(boundary))));
+      mayPassCredential(value.slice(boundary)));
   if (explainedLater || mayPassCredential(plain)) return undefined;
 
   // Give the redactor a recognized line break without moving the original boundary.
@@ -253,7 +254,9 @@ export function localLine(value: unknown): string | undefined {
   for (const next of masked ? [] : pieces(later).slice(0, MAX_WRAPS)) {
     const held = joined.length;
     joined += next.slice(0, MAX_PIECE);
-    if (redactText(joined).spans.some((span) => span.start < held)) return undefined;
+    if (hasOpaqueRun(joined) || redactText(joined).spans.some((span) => span.start < held)) {
+      return undefined;
+    }
   }
   // A token split by controls or quoting is found only once they are gone.
   const text = normalizeControls(maskAtBoundary(redacted, boundary)).trim();

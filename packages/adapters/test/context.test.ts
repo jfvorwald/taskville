@@ -135,11 +135,14 @@ describe("localLine", () => {
     );
   });
 
-  it("keeps the original first-line boundary when a sensitive span crosses it", () => {
+  it("shows nothing of a private key that crosses the first line", () => {
     const pem = "-----BEGIN PRIVATE KEY-----\nsynthetic body\n-----END PRIVATE KEY-----";
     const input = `Inspect ${pem} later visible words`;
     expect(redactText(input).text).toBe(`Inspect ${maskMarker("private-key")} later visible words`);
-    expect(localLine(input)).toBe(`Inspect ${maskMarker("private-key")}`);
+    // The later lines name a private key, so the line is omitted instead of masked (M11.08).
+    expect(localLine(input)).toBeUndefined();
+    const oneLine = `Inspect ${pem.replaceAll("\n", " ")}\nplain later words`;
+    expect(localLine(oneLine) ?? "").not.toContain("synthetic body");
     expect(localLine(` \t\n${pem}`)).toBeUndefined();
   });
 
@@ -505,11 +508,28 @@ it("keeps a first line with an assignment when no later line passes a credential
 });
 
 it.each([
-  "Fix the login page",
-  "Plan 3, part 2 (draft): it's in src/auth/login_form.ts!".replace(":", ""),
-  "## Repair the sign-in flow",
-])("keeps a plain first line when a later line passes a credential: %j", (first) => {
-  expect(localLine(`${first}\nThen run mysql -phunter42 app`)).toBe(first);
+  "plumword\nis the database password.",
+  "Fix the login page\nThen run mysql -phunter42 app",
+  "plumword\n\nSteps\n\n1. Use the word above as the API key",
+])("omits the line when any later text may pass a credential: %j", (text) => {
+  expect(localLine(text)).toBeUndefined();
+});
+
+it("keeps the line when later text only names a feature", () => {
+  expect(localLine("Settings page fixes\nThen look at the password reset page.")).toBe(
+    "Settings page fixes",
+  );
+});
+
+it("omits an opaque token that wraps before its inner equals sign", () => {
+  const half = "qzxvkjwpmbtr".repeat(4);
+  expect(localLine(`Check ${half}\n=${"Q7Z2L9V4N8R1W6K3H5G0J".repeat(2)}`)).toBeUndefined();
+});
+
+it("omits a reset link after a feature name", () => {
+  const link = "https://x.test/reset/ab12cd34-ef56-ab78-cd90-ef12ab34cd56";
+  expect(localLine(`Password reset… ${link} for the admin`)).toBeUndefined();
+  expect(localLine(`Password reset page ${link} for the admin`)).toBeUndefined();
 });
 
 it.each([
@@ -548,6 +568,7 @@ it("gives every clipped line again, wherever the clip falls", () => {
     "token refresh endpoint and more words",
     "sk-learn models and more words",
     "secret rotation policy, then pass=ed tests",
+    "👩‍💻 family 👨‍👩‍👧 and more words",
     "a Bearer token support page with basic authentication notes",
   ];
   const lost: string[] = [];
