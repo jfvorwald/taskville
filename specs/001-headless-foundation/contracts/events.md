@@ -53,8 +53,8 @@ stored event never changes. When both have the field and it differs, it is a `co
 In state, a session keeps them as `title` and `promptLine`. The newest start names the session
 or unnames it. The newest submission replaces the line or clears it; an older one changes
 nothing. A late one that a later turn event has overtaken leaves no line, and neither does a
-spooled one dated to the same second as a newer-looking one, since spooled hooks carry whole
-seconds and either could be the current one. A session that starts again after ending loses its
+late one dated to the whole second in which a newer-looking one falls, since spooled hooks carry
+whole seconds and either could be the current one. A session that starts again after ending loses its
 line, also when the earlier run's end is reported after that start. Only the session's own agent
 sets either. `titleAt` and `promptAt` are the `occurredAt` of the start and submission behind
 them; an earlier run's end reported after a resume also moves `promptAt`. Who is sent the two
