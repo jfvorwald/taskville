@@ -2,7 +2,7 @@ import type { StoredEnvelope } from "@taskville/protocol";
 import { describe, expect, it } from "vitest";
 import { replay } from "../../src/reducer/index.ts";
 import { attention, presence } from "../../src/selectors/index.ts";
-import { deepFreeze, type EnvelopeFields, eventStream } from "./envelopes.ts";
+import { deepFreeze, type Emit, type EnvelopeFields, eventStream } from "./envelopes.ts";
 
 // M11.07 (issue 575): a session that starts again leaves its earlier run behind, and a turn result
 // speaks only for the session it came from.
@@ -235,6 +235,92 @@ describe("a session that starts again", () => {
     const state = run(events);
     expect(state.toolCalls.t2?.phase).toBe("running");
     expect(state.agents[AGENT]?.lastTurn).toBe("failed");
+  });
+});
+
+describe("events around a restart that arrive out of order", () => {
+  const start = (second: number) => (emit: Emit) =>
+    emit("session.started", {}, { ...one, occurredAt: at(second) });
+  const end = (second: number) => (emit: Emit) =>
+    emit("session.ended", {}, { ...one, occurredAt: at(second) });
+  const begin =
+    (id: string, second: number, who: EnvelopeFields = one) =>
+    (emit: Emit) =>
+      emit("tool_call.started", call(id), { ...who, occurredAt: at(second) });
+  const finish =
+    (id: string, second: number, phase: "failed" | "succeeded" = "failed", who = one) =>
+    (emit: Emit) =>
+      emit("tool_call.finished", { toolCallId: id, phase }, { ...who, occurredAt: at(second) });
+  const build = (...steps: ((emit: Emit) => StoredEnvelope)[]) => {
+    const emit = eventStream();
+    return steps.map((step) => step(emit));
+  };
+
+  it("counts every failure of the new run when its start arrives after them", () => {
+    const old = [start(1), finish("a", 2), finish("b", 3), end(10)];
+    const events = build(...old, finish("c", 21), finish("d", 22), start(20));
+    expect(run(events).agents[AGENT]?.consecutiveToolFailures).toBe(2);
+    const more = build(...old, finish("c", 21), finish("d", 22), start(20), finish("e", 23));
+    expect(kinds(more)).toEqual(["tool_failures"]);
+  });
+
+  it("does not add the earlier run's failures to the new run's before its start arrives", () => {
+    const events = build(start(1), finish("a", 2), finish("b", 3), end(10), finish("c", 21));
+    expect(kinds(events)).toEqual([]);
+  });
+
+  it("keeps the new run's result over an old call that arrived after the end", () => {
+    const events = build(
+      start(1),
+      end(10),
+      begin("old", 5),
+      finish("new", 21, "succeeded"),
+      start(20),
+    );
+    expect(Object.values(run(events).toolCalls).map((c) => [c.id, c.phase])).toEqual([
+      ["new", "succeeded"],
+    ]);
+  });
+
+  it("keeps a resumed session open when the earlier run's end arrives after its start", () => {
+    const events = build(start(1), begin("old", 5), start(20), begin("new", 21), end(10));
+    const state = run(events);
+    expect(state.sessions.s1).not.toHaveProperty("endedAt");
+    expect(state.toolCalls.new?.phase).toBe("running");
+    expect(state.toolCalls.old?.phase).toBe("unfinished");
+    expect(presence(state, AGENT)).toBe("working");
+  });
+
+  it("still ends a resumed session at its own end", () => {
+    const state = run(build(start(1), start(20), end(10), end(30)));
+    expect(state.sessions.s1?.endedAt).toBe(at(30));
+  });
+
+  it("drops the earlier run's failed turn when its end arrives after the new start", () => {
+    const failed = (emit: Emit) => emit("session.turn_failed", {}, { ...one, occurredAt: at(5) });
+    expect(kinds(build(start(1), failed, start(20), end(10)))).toEqual([]);
+  });
+
+  it("does not warn about old failures of an unregistered helper after a restart", () => {
+    const helper = { ...one, agentId: "claude-code:s1:h1" };
+    const events = build(
+      start(1),
+      end(10),
+      start(20),
+      finish("a", 5, "failed", helper),
+      finish("b", 6, "failed", helper),
+      finish("c", 7, "failed", helper),
+    );
+    expect(kinds(events)).toEqual([]);
+    expect(run(events).toolCalls.c?.phase).toBe("failed");
+  });
+
+  it.each(["claude-code", "codex"])("never gives a %s helper its parent's session", (runtime) => {
+    const main = { agentId: `${runtime}:s1`, sessionId: "s1", sourceId: runtime };
+    const events = build(begin("h", 5, { ...main, agentId: `${runtime}:s1:h1` }), (emit) =>
+      emit("session.started", {}, { ...main, occurredAt: at(4) }),
+    );
+    expect(run(events).sessions.s1?.agentId).toBe(`${runtime}:s1`);
   });
 });
 

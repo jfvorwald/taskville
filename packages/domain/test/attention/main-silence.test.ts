@@ -146,6 +146,18 @@ describe("no warning without evidence of current work", () => {
     expect(silent([...started(emit), ...more(emit)], 3 * LIMIT)).toEqual([]);
   });
 
+  it("ignores a tool of an earlier turn reported after the next prompt", () => {
+    const emit = eventStream();
+    const events = [
+      ...started(emit),
+      emit("session.turn_ended", {}, { ...MAIN, occurredAt: at(1000) }),
+      emit("session.prompt_submitted", {}, { ...MAIN, occurredAt: at(2000) }),
+      tool(emit, "t1", 0),
+    ];
+    expect(silentAt(events, LIMIT * 2)).toEqual([false]);
+    expect(silentAt([...events, tool(emit, "t2", 3000)], LIMIT * 2)).toEqual([true]);
+  });
+
   it("keeps work that started after a prompt reported late", () => {
     const emit = eventStream();
     const [registered, session] = started(emit);

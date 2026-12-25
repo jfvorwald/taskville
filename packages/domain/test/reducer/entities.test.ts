@@ -684,6 +684,7 @@ describe("sessions and activity", () => {
       provenance: "live",
       firstSeenAt: "2026-10-30T10:00:01Z",
       startSeq: 1,
+      lastTurnEventAt: "2026-10-30T10:00:01Z",
       activity: { activity: "unknown", heuristic: false, since: "2026-10-30T10:00:01Z" },
     });
     expect(state.activity.a1?.openSessionCount).toBe(1);

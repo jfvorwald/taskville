@@ -75,7 +75,7 @@ function applyEvent(s0: EntitiesState, event: DomainEvent): EntitiesState {
   const e: DomainEvent = closedAt === undefined || event.late ? event : { ...event, late: true };
   const agentId = e.agentId;
   // Judged before this event widens the agent's seen times (M7.15).
-  const stale = agentId !== undefined && staleForAgent(s0, e, agentId);
+  const stale = closedAt !== undefined || (agentId !== undefined && staleForAgent(s0, e, agentId));
   // Registration decides for itself whether the event counts (an identity conflict does not).
   let s = agentId === undefined || e.type === "agent.registered" ? s0 : touchAgent(s0, e, agentId);
 
@@ -115,12 +115,14 @@ function applyEvent(s0: EntitiesState, event: DomainEvent): EntitiesState {
       if (e.type === "session.started") {
         s = applySessionStarted(s, e, agentId, sessionId);
         s = leaveEarlierRun(s0, s, e, agentId, sessionId, stale);
-      } else if (e.type === "session.ended") s = applySessionEnded(s, e, agentId, sessionId);
-      else s = applySessionSeen(s, e, agentId, sessionId);
+      } else if (e.type === "session.ended") {
+        s = applySessionEnded(s, e, agentId, sessionId);
+        s = leaveEarlierRun(s0, s, e, agentId, sessionId, stale);
+      } else s = applySessionSeen(s, e, agentId, sessionId);
       if (!stale) {
         s = updateAgent(s, agentId, (a) => turnEffect(a, e.type, e.occurredAt, sessionId));
-        if (e.type !== "session.started") s = clearLiveWork(s, e, agentId, sessionId);
       }
+      if (e.type !== "session.started") s = clearLiveWork(s, e, agentId, sessionId);
       if (CLOSES_UNFINISHED.has(e.type)) s = closeUnfinishedCalls(s, e, agentId);
       if (e.type === "session.prompt_submitted" && !stale) s = leaveIdle(s, e, agentId, sessionId);
       return refreshActivity(s, e, agentId);
@@ -201,7 +203,8 @@ const CLOSES_UNFINISHED: ReadonlySet<string> = new Set([
 /**
  * When a session starts again, its earlier run is over: the turn result it left, the failures it
  * counted and any call still running from it no longer describe the agent. A turn result of
- * another session stays, and so does anything newer than this start.
+ * another session stays, and so does anything newer than this event. The earlier run's end does
+ * the same when it arrives after the new start.
  */
 function leaveEarlierRun(
   before: EntitiesState,
@@ -212,11 +215,9 @@ function leaveEarlierRun(
   stale: boolean,
 ): EntitiesState {
   const session = getOwn(s.sessions, sessionId);
-  const reopened =
-    getOwn(before.sessions, sessionId)?.endedAt !== undefined &&
-    session?.agentId === agentId &&
-    session.endedAt === undefined;
-  if (!reopened) return s;
+  if (session?.agentId !== agentId || session.endedAt !== undefined) return s;
+  const startedAgain = getOwn(before.sessions, sessionId)?.endedAt !== undefined;
+  if (e.type !== "session.ended" && !startedAgain) return s;
   const resetsStreak = !stale && !hasOtherOpenSession(s, agentId, sessionId);
   const next = updateAgent(s, agentId, (a) => {
     const old =
@@ -225,17 +226,17 @@ function leaveEarlierRun(
       compareTimestamps(a.lastTurnAt, e.occurredAt) <= 0;
     const agent = old ? withoutTurn(a) : a;
     if (!resetsStreak) return agent;
-    // The new run's first failure can be reported before this start.
-    const failures = Object.values(s.toolCalls).filter(
+    // A result of the new run can arrive before this start. It already began a new count.
+    const counted = Object.values(s.toolCalls).some(
       (c) =>
         c.agentId === agentId &&
-        c.phase === "failed" &&
+        c.phase !== "running" &&
         c.finishedAt !== undefined &&
         compareTimestamps(c.finishedAt, e.occurredAt) > 0,
-    ).length;
-    return failures < agent.consecutiveToolFailures
-      ? { ...agent, consecutiveToolFailures: failures }
-      : agent;
+    );
+    return counted || agent.consecutiveToolFailures === 0
+      ? agent
+      : { ...agent, consecutiveToolFailures: 0 };
   });
   return closeUnfinishedCalls(next, e, agentId);
 }

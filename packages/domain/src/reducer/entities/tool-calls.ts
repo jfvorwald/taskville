@@ -1,7 +1,7 @@
 import type { StoredEnvelopeOf } from "@taskville/protocol";
 import { clearLastTurn, updateAgent } from "./agents.ts";
 import { appendUnique, getOwn, optional, put, removeKeys } from "./maps.ts";
-import { earlierRunEndedAt } from "./sessions.ts";
+import { earlierRunEndedAt, startsNewRun } from "./sessions.ts";
 import { compareTimestamps } from "./time.ts";
 import type { DomainEvent, EntitiesState, ToolCall } from "./types.ts";
 
@@ -138,13 +138,18 @@ export function applyToolCallFinished(
           finished,
         );
   if (stale) return { ...s, toolCalls };
+  // One finished call is kept per agent, so it tells when the previous result came.
+  const previous = Object.values(s.toolCalls).find(
+    (c) => c.agentId === owner && c.phase !== "running" && c.id !== finished.id,
+  )?.finishedAt;
+  const newRun = startsNewRun(s, e, owner, previous);
   return updateAgent({ ...s, toolCalls }, owner, (agent) => {
     const counted = {
       ...agent,
       // A returned call reports no outcome: it neither extends nor resets the streak.
       consecutiveToolFailures:
         p.phase === "failed"
-          ? agent.consecutiveToolFailures + 1
+          ? (newRun ? 0 : agent.consecutiveToolFailures) + 1
           : p.phase === "returned"
             ? agent.consecutiveToolFailures
             : 0,
@@ -199,7 +204,7 @@ export function callsClosedAtBoundary(
  *   only when the session starts again after an end.
  * Closed calls become `unfinished` at the event's time. No counter or turn changes. For each
  * affected agent only the latest started of its closed calls is kept as its finished call, unless
- * `e` is late and the agent already keeps a call that finished after it (M7.15): then that call
+ * `e` is late or a new start and the agent already keeps a call that finished after it (M7.15): then that call
  * stays and the closed ones leave the projection.
  */
 export function closeUnfinishedCalls(
@@ -235,8 +240,9 @@ export function closeUnfinishedCalls(
 }
 
 /**
- * For a late event only (M7.15): the agent's kept finished call when it finished after `e`, so an
- * older late result must not replace it. Live events always replace it (ARCHITECTURE.md 7.3).
+ * For a late event (M7.15) or a session's new start, which can arrive after the first results of
+ * its run: the agent's kept finished call when it finished after `e`, so an older result must not
+ * replace it. Other live events always replace it (ARCHITECTURE.md 7.3).
  */
 function newerKeptFinish(
   s: EntitiesState,
@@ -244,7 +250,7 @@ function newerKeptFinish(
   agentId: string,
   exceptId?: string,
 ): ToolCall | undefined {
-  if (!e.late) return undefined;
+  if (!e.late && e.type !== "session.started") return undefined;
   return Object.values(s.toolCalls).find(
     (c) =>
       c.agentId === agentId &&

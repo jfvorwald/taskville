@@ -97,7 +97,8 @@
         "heuristic": false,
         "since": "2026-10-30T10:00:01Z"
       },
-      "endedAt": "2026-10-30T10:00:30Z"
+      "endedAt": "2026-10-30T10:00:30Z",
+      "lastTurnEventAt": "2026-10-30T10:00:30Z"
     }
   },
   "toolCalls": {

@@ -38,8 +38,8 @@ function ownSession(s: EntitiesState, agentId: string, sessionId: string): Sessi
   return session?.agentId === agentId ? session : undefined;
 }
 
-/** Claude Code's ID for an agent running inside another agent's session (`<session>:<agent>`). */
-const NESTED_CLAUDE_CODE_AGENT = /^claude-code:[^:]+:[^:]+$/;
+/** The ID of an agent running inside another agent's session (`<runtime>:<session>:<agent>`). */
+const NESTED_AGENT = /^(?:claude-code|codex):[^:]+:[^:]+$/;
 
 /**
  * Whether `agentId` may own a session it names first (M2.13). A subagent never does, nor does
@@ -49,7 +49,7 @@ const NESTED_CLAUDE_CODE_AGENT = /^claude-code:[^:]+:[^:]+$/;
  */
 function mayOwnSession(s: EntitiesState, agentId: string): boolean {
   if (getOwn(s.agents, agentId)?.kind === "subagent") return false;
-  return !NESTED_CLAUDE_CODE_AGENT.test(agentId);
+  return !NESTED_AGENT.test(agentId);
 }
 
 /**
@@ -120,9 +120,18 @@ export function applySessionStarted(
           : unknownActivity(e.occurredAt),
     };
   } else {
-    // Already open, or a late start for an ended session: fill in what was missing.
+    // Already open, or a late start for an ended session: fill in what was missing. A second live
+    // start of an open session means its earlier run is over, and that run's end can follow.
+    const again =
+      !e.late &&
+      existing.endedAt === undefined &&
+      existing.startedAt !== undefined &&
+      compareTimestamps(e.occurredAt, existing.startedAt) > 0;
     session = {
       ...existing,
+      ...(again
+        ? { reopenedAt: laterTimestamp(existing.reopenedAt ?? e.occurredAt, e.occurredAt) }
+        : {}),
       startedAt: existing.startedAt ?? e.occurredAt,
       ...workingDirectory,
     };
@@ -154,6 +163,23 @@ export const hasOtherOpenSession = (
     (o) => o.agentId === agentId && o.id !== sessionId && o.endedAt === undefined,
   );
 
+/**
+ * Whether `e` belongs to a new run of an ended session whose start has not arrived, and is the
+ * first result of that run after one that finished at `previous`.
+ */
+export function startsNewRun(
+  s: EntitiesState,
+  e: DomainEvent,
+  agentId: string,
+  previous: string | undefined,
+): boolean {
+  if (e.sessionId === undefined) return false;
+  const endedAt = ownSession(s, agentId, e.sessionId)?.endedAt;
+  if (endedAt === undefined || compareTimestamps(e.occurredAt, endedAt) <= 0) return false;
+  if (previous !== undefined && compareTimestamps(previous, endedAt) > 0) return false;
+  return !hasOtherOpenSession(s, agentId, e.sessionId);
+}
+
 /** The hook sources. A transcript or another importer is not evidence of live work. */
 const LIVE_RUNTIMES: ReadonlySet<string> = new Set(["claude-code", "codex"]);
 
@@ -165,6 +191,8 @@ export function markLiveWork(s: EntitiesState, e: DomainEvent, agentId: string):
   const ensured = ensureSession(s, e, agentId, e.sessionId);
   const session = ownSession(ensured, agentId, e.sessionId);
   if (session === undefined) return s;
+  const turnAt = session.lastTurnEventAt;
+  if (turnAt !== undefined && compareTimestamps(e.occurredAt, turnAt) < 0) return s;
   const lastLiveWorkAt =
     session.lastLiveWorkAt === undefined
       ? e.occurredAt
@@ -183,9 +211,14 @@ export function clearLiveWork(
   sessionId: string,
 ): EntitiesState {
   const session = ownSession(s, agentId, sessionId);
-  if (session?.lastLiveWorkAt === undefined) return s;
-  if (compareTimestamps(session.lastLiveWorkAt, e.occurredAt) > 0) return s;
-  return { ...s, sessions: put(s.sessions, sessionId, omit(session, ["lastLiveWorkAt"])) };
+  if (session === undefined) return s;
+  const work = session.lastLiveWorkAt;
+  const over = work !== undefined && compareTimestamps(work, e.occurredAt) <= 0;
+  const next: Session = {
+    ...(over ? omit(session, ["lastLiveWorkAt"]) : session),
+    lastTurnEventAt: laterTimestamp(session.lastTurnEventAt ?? e.occurredAt, e.occurredAt),
+  };
+  return { ...s, sessions: put(s.sessions, sessionId, next) };
 }
 
 export function applySessionEnded(
@@ -197,6 +230,8 @@ export function applySessionEnded(
   const ensured = ensureSession(s, e, agentId, sessionId);
   const session = ownSession(ensured, agentId, sessionId);
   if (session === undefined || session.endedAt !== undefined) return ensured;
+  // The end of an earlier run can arrive after the session started again.
+  if (earlierRunEndedAt(ensured, e) !== undefined) return ensured;
   // A late end older than the session's activity is history: the session has moved on (M7.15).
   if (e.late && compareTimestamps(e.occurredAt, session.activity.since) < 0) return ensured;
   return {
