@@ -20,22 +20,6 @@ const PLACES = [
     }),
   ),
 ];
-// Still there: the rest of the way was shut to them, or a neighbor's desk is all the room there is.
-const STILL_THERE = [
-  "dispatch behind 1: 1",
-  "dispatch behind 3: 1",
-  "workshop behind 1: 1",
-  "test_lab behind 0: 1",
-  "test_lab behind 3: 2",
-  "review behind 0: 2",
-  "review behind 4: 1",
-  "review behind 12: 2",
-  "review behind 13: 1",
-  "review behind 14: 1",
-  "security behind 2: 1",
-  "archives behind 3: 1",
-];
-
 const worker = (id: string, area: NavIntent["area"]): NavIntent => ({ id, area });
 
 /** Walks a session with three helpers to `area` behind `ahead` others, until all stand. */
@@ -88,7 +72,7 @@ describe("a family walking to a desk or into a line", () => {
         farthest = Math.max(farthest, farthestStep);
       }
     }
-    expect(there).toEqual(STILL_THERE);
+    expect(there).toEqual([]);
     // A helper that has further to go walks it: no frame moves one more than a long stride.
     expect(farthest).toBeLessThan(0.7);
   });

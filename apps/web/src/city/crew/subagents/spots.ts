@@ -823,6 +823,7 @@ export class CrewFormation {
   private ownStation: WorkstationSlot | undefined;
   private following = false;
   private settling = false;
+  private stepped = false;
   private parkedTargets: readonly Placement[] = [];
   private readonly parkedPaths: (Point[] | undefined)[] = [];
   private parkedCount = 0;
@@ -885,6 +886,8 @@ export class CrewFormation {
       sameMembers &&
       !moved &&
       !courierMoved &&
+      // Arrived: what was carried along on the way is looked at where it now is.
+      !this.stepped &&
       !this.settling &&
       (continuous || !this.following)
     ) {
@@ -911,6 +914,7 @@ export class CrewFormation {
           );
         })
       : undefined;
+    this.stepped = moved && keepPlaces;
     const previousParent = { x: this.x, z: this.z };
     if (!keepPlaces) this.trail.length = 0;
     const last = this.trail.at(-1);
@@ -943,6 +947,11 @@ export class CrewFormation {
     const leavesPlaces = (spot: Point) => {
       const at = atWorld(parent, spot, reach);
       return theirs.every((place) => distance(at, place) >= LINE_CLEARANCE);
+    };
+    // A place to draw up to that is somebody else's is looked for afresh, like any other.
+    const parkingFor = (index: number) => {
+      const target = this.parkedTargets[index];
+      return target && leavesPlaces(target) ? target : undefined;
     };
     const clear = (spot: Placement) => {
       if (!leavesPlaces(spot)) return false;
@@ -1049,7 +1058,7 @@ export class CrewFormation {
       const start = this.starts[index];
       if (!spot || !start) continue;
       const firstRow = index < CREW_INDIVIDUAL_LIMIT;
-      const parking = this.parkedTargets[index];
+      const parking = parkingFor(index);
       if (
         preserveOffsets ||
         (parking
@@ -1087,7 +1096,7 @@ export class CrewFormation {
       const held = this.placements[index];
       const travel = TRAVEL_FORMATION[index];
       const target = station?.spots[index];
-      const parking = this.parkedTargets[index];
+      const parking = parkingFor(index);
       const approach = target && (travel ? towardStation(travel, target, weight) : target);
       const firstRow = index < CREW_INDIVIDUAL_LIMIT;
       const plans = planning && !held && index < DOOR_GROUP_LIMIT;
