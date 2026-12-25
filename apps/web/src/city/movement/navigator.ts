@@ -114,7 +114,7 @@ export interface Navigator {
   /** Every agent, departing ones included, in the order they first appeared. */
   list(): readonly NavAgent[];
   /** The waiting lines, each in its order. */
-  lines(): readonly (readonly string[])[];
+  lines(): readonly (readonly [AreaId, readonly string[]])[];
   /** Forgets agents that have finished departing. */
   prune(): void;
   /** On: every walk snaps to its end on the next tick. */
@@ -1307,7 +1307,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
 
     get: (id) => walkers.get(id)?.view,
 
-    lines: () => [...queues.values()],
+    lines: () => [...queues],
 
     route(id) {
       const w = walkers.get(id);

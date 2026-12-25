@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { CITY_LAYOUT as L } from "../../../src/city/layout/index.ts";
 import { createNavigator, type NavIntent } from "../../../src/city/movement/navigator.ts";
-import { countedInLine, DRAWN_PLACES, silhouettes } from "../../../src/city/movement/silhouette.ts";
+import {
+  countedInLine,
+  DRAWN_PLACES,
+  lineEnd,
+  silhouettes,
+} from "../../../src/city/movement/silhouette.ts";
 import { pixelsOf, screenOf, shared } from "../layout/drawnRobot.ts";
 
 // M11.24: a long line draws its head and a few well apart, and counts the ordinary rest.
@@ -15,7 +20,7 @@ function lineUp(area: NavIntent["area"], n: number, asking: readonly number[] = 
   );
   nav.sync(intents, { place: true });
   nav.tick(0);
-  const lines = nav.lines().map((ids) =>
+  const lines = nav.lines().map(([, ids]) =>
     ids.map((id) => {
       const at = nav.get(id);
       if (!at) throw new Error(`no walker ${id}`);
@@ -78,6 +83,15 @@ describe.each(["workshop", "test_lab"] as const)("a long line at %s", (area) => 
     expect(counted.length).toBeGreaterThan(0);
   });
 });
+
+it.each(L.areas.map(({ id }) => id))(
+  "ends the drawn places of %s where its twelfth waits",
+  (id) => {
+    const { line } = lineUp(id, 25);
+    const { x, z } = lineEnd(L, id);
+    expect(Math.hypot(x - (line[11]?.x ?? 0), z - (line[11]?.z ?? 0))).toBeLessThan(1e-6);
+  },
+);
 
 it("counts nobody who is still walking to their place", () => {
   const { line } = lineUp("workshop", 9);

@@ -1,4 +1,10 @@
-import { CITY_CAMERA, type CityLayout, fitZoom, projectToScreen } from "../layout/index.ts";
+import {
+  type AreaId,
+  CITY_CAMERA,
+  type CityLayout,
+  fitZoom,
+  projectToScreen,
+} from "../layout/index.ts";
 
 // Room on screen, in the default desktop view: a session is 36 by 70 px and a raised hand takes
 // 16 px above its right shoulder (living miniature design). Ground distance alone does not keep
@@ -85,6 +91,15 @@ export function silhouettes(layout: CityLayout) {
 
 /** How many places of a waiting line are ever drawn. */
 export const DRAWN_PLACES = 12;
+
+/** Where the drawn places of `area`'s line end: its last one, by the rule the line fills. */
+export function lineEnd(layout: CityLayout, area: AreaId): { x: number; z: number } {
+  const arms = layout.areas.find(({ id }) => id === area)?.queue ?? [];
+  const last = DRAWN_PLACES - 1;
+  const arm = arms[last % arms.length];
+  if (!arm) throw new Error(`no waiting line at ${area}`);
+  return { x: arm.x + Math.floor(last / arms.length) * arm.step, z: arm.z };
+}
 
 export interface Waiting {
   readonly id: string;

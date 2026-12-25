@@ -31,7 +31,7 @@ import { buildModels, listEntries } from "./models.ts";
 import { CONFIRM_MS, createNavigator, type NavAgent, type Navigator } from "./navigator.ts";
 import { RouteLines } from "./RouteLines.tsx";
 import { loadActivityAreas, usePrefersReducedMotion } from "./settings.ts";
-import { countedInLine, DRAWN_PLACES, silhouettes } from "./silhouette.ts";
+import { countedInLine, lineEnd, silhouettes } from "./silhouette.ts";
 import { wobbleOffset } from "./wobble.ts";
 
 const covers = silhouettes(CITY_LAYOUT);
@@ -268,7 +268,7 @@ function ProjectAgents({
       .list()
       .filter((a) => lastViews.current.has(a.id) && !a.queued && !a.onTheWay && !a.gone)
       .map(({ x, z }) => ({ x, z }));
-    for (const [index, line] of nav.lines().entries()) {
+    for (const [area, line] of nav.lines()) {
       const here = line.flatMap((id) => {
         const a = lastViews.current.has(id) ? nav.get(id) : undefined;
         return a === undefined ? [] : [{ ...a, keep: kept.current.has(id) }];
@@ -276,10 +276,9 @@ function ProjectAgents({
       const counted = countedInLine(covers, here, standing);
       for (const id of counted) ids.add(id);
       standing.push(...here.filter((w) => !counted.includes(w.id)));
-      const end = here.findLast((w) => counted.includes(w.id));
-      if (end === undefined) continue;
-      const at = here[Math.min(here.indexOf(end), DRAWN_PLACES - 1)] as NavAgent;
-      counts.push({ key: String(index), count: counted.length, x: at.x, z: at.z });
+      if (counted.length === 0) continue;
+      // Always at the same spot, however short the line is, and clear of the names at the desks.
+      counts.push({ key: area, count: counted.length, ...lineEnd(CITY_LAYOUT, area) });
     }
     const key = JSON.stringify([[...ids], counts]);
     if (key === countedKey.current) return;
