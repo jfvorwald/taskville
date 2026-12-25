@@ -201,6 +201,16 @@ describe.each(RUNTIMES)("a paired window and a %s request", (runtime) => {
     expect(await arrive(h, runtime, { tool_use_id: "toolu_second" })).toBe("held");
   });
 
+  it("holds nothing for a HEAD request, which reads no events", async () => {
+    const h = boot();
+    for (const path of [projectPath(), cityPath(PROJECT)]) {
+      const res = await h.app.request(`${BASE}${path}`, { method: "HEAD", headers: browser(h) });
+      expect(res.status).toBe(200);
+    }
+    expect(h.engine.hub.openStreams()).toBe(0);
+    expect(await arrive(h, runtime)).toBe("terminal");
+  });
+
   it("stops holding once the window is unpaired", async () => {
     const h = boot();
     await stream(h, cityPath(PROJECT), browser(h));

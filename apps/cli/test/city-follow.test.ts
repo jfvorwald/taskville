@@ -1,8 +1,11 @@
+import { constants } from "node:buffer";
+import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { Writable } from "node:stream";
-import type { StoredEnvelope } from "@taskville/protocol";
+import { fileURLToPath } from "node:url";
+import { MAX_BATCH_BYTES, type StoredEnvelope } from "@taskville/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { drained, type Io } from "../src/context.ts";
 import { run } from "../src/main.ts";
@@ -353,10 +356,89 @@ describe("taskville events follow --all", () => {
     const url = await engine.listen();
     cleanup.push(() => engine.close());
     recordEngine(url);
-    const run_ = follow(url, ["--json"], home.path, { isAlive: () => false });
+    let checks = 0;
+    const run_ = follow(url, ["--json"], home.path, { isAlive: () => checks++ === 0 });
     expect(await run_.exited).toBe(3);
     expect(engine.requests).toHaveLength(1);
   });
+
+  it.each([
+    ["no engine is recorded in the home", undefined],
+    ["the recorded pid is another user's", "EPERM"],
+    ["the recorded pid is gone", "ESRCH"],
+  ])("sends the token nowhere when %s", async (_name, code) => {
+    const engine = fakeEngine([{ frames: [registry(project("a", 4))], ending: "hold" }]);
+    const url = await engine.listen();
+    cleanup.push(() => engine.close());
+    if (code !== undefined) {
+      recordEngine(url);
+      const kill = vi.spyOn(process, "kill").mockImplementation(() => {
+        throw Object.assign(new Error(code), { code });
+      });
+      cleanup.push(async () => kill.mockRestore());
+    }
+    const run_ = follow(url);
+    expect(await run_.exited).toBe(3);
+    expect(engine.requests).toEqual([]);
+  });
+
+  it("takes localhost for the recorded 127.0.0.1, for the stream and for a gap", async () => {
+    const engine = fakeEngine([
+      {
+        frames: [
+          registry(project("a", 4)),
+          { event: "resnapshot", data: { reason: "gap", projectId: "a", head: 6 } },
+        ],
+        ending: "hold",
+      },
+    ]);
+    const url = await engine.listen();
+    cleanup.push(() => engine.close());
+    recordEngine(url);
+    const run_ = follow(url.replace("127.0.0.1", "localhost"));
+    await run_.until(2);
+    expect(run_.printed()).toEqual(["a 5", "a 6"]);
+    expect(await run_.stop()).toBe(0);
+  });
+
+  it("asks for so few events at once that the largest ones fit one JSON text", async () => {
+    const run_ = await scripted([
+      {
+        frames: [
+          registry(project("a", 4)),
+          { event: "resnapshot", data: { reason: "gap", projectId: "a", head: 5 } },
+        ],
+        ending: "hold",
+      },
+    ]);
+    await run_.until(1);
+    const asked = new URL(run_.engine.requests[1] ?? "", "http://127.0.0.1");
+    const limit = Number(asked.searchParams.get("limit"));
+    expect(limit).toBeGreaterThan(0);
+    expect(limit * MAX_BATCH_BYTES).toBeLessThan(constants.MAX_STRING_LENGTH);
+    await run_.stop();
+  });
+
+  it("ends without a stack trace when the reader of stdout goes away", async () => {
+    const engine = fakeEngine([
+      { frames: [registry(project("a", 1)), event("a", 2)], ending: "hold" },
+    ]);
+    const url = await engine.listen();
+    cleanup.push(() => engine.close());
+    recordEngine(url);
+    const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+    const args = [main, "events", "follow", "--all", "--json", "--home", home.path, "--url", url];
+    const child = spawn(process.execPath, args, { stdio: ["ignore", "pipe", "pipe"] });
+    child.stdout.destroy();
+    let stderr = "";
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    const code = await new Promise((resolve) => child.on("close", resolve));
+    expect(stderr).toMatch(/Following 1 projects/);
+    expect(stderr).not.toMatch(/EPIPE|Error/);
+    expect(code).toBe(0);
+  }, 20_000);
 
   it("reads no further while stdout is full", async () => {
     let release: () => void = () => {};

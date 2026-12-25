@@ -319,6 +319,17 @@ describe("view=city stream lifetime", () => {
     await settled(() => engine?.hub.openStreams() === 0);
   });
 
+  it("sends the registry before the cut-off when the queue fills while it is written", async () => {
+    const { app } = await setup({ queueLimit: 2 });
+    const pause = pauseFirstWrite((message) => message.event === "registry");
+    const reader = new SseReader(await cityRequest(app, bearer(CLI_TOKEN)));
+    await settled(pause.held);
+    await ingest(app, events("a", 10, 3));
+    pause.release();
+    expect((await take(reader, 2)).map((frame) => frame.event)).toEqual(["registry", "resnapshot"]);
+    expect(await reader.next()).toBeNull();
+  });
+
   it("aborts a cut-off stream that is never read", async () => {
     const { app } = await setup({ queueLimit: 5, drainTimeoutMs: 40 });
     const res = await cityRequest(app, bearer(CLI_TOKEN));
