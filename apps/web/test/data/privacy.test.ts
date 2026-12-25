@@ -71,6 +71,30 @@ describe("fileSuffix", () => {
     expect(fileSuffix("/r/./src//only.ts", known)).toBe("only.ts");
   });
 
+  it("masks a secret that only shows once unprintable characters are gone", () => {
+    const split = `${TOKEN.slice(0, 2)}\u200B${TOKEN.slice(2)}`;
+    expect(fileSuffix(`/r/${split}/a.ts`, ["/r/b/a.ts"])).not.toContain("a1B2");
+    expect(fileSuffix(`/r/${split}`, [])).not.toContain("a1B2");
+  });
+
+  it("keeps two long names apart that differ only by folder", () => {
+    const name = `${"long-report-name-".repeat(4)}.ts`;
+    const paths = [`/r/alpha/${name}`, `/r/beta/${name}`];
+    const [a, b] = paths.map((path) => fileSuffix(path, paths));
+    expect(a).not.toBe(b);
+    expect(a).toMatch(/^alpha\/….*\.ts$/);
+    for (const shown of [a, b] as string[]) expect([...shown].length).toBeLessThanOrEqual(48);
+  });
+
+  it("keeps them apart when the folders are long too", () => {
+    const name = `${"n".repeat(60)}.ts`;
+    const folder = "shared-folder-".repeat(4);
+    const paths = [`/r/${folder}one/${name}`, `/r/${folder}two/${name}`];
+    const [a, b] = paths.map((path) => fileSuffix(path, paths));
+    expect(a).not.toBe(b);
+    for (const shown of [a, b] as string[]) expect([...shown].length).toBeLessThanOrEqual(48);
+  });
+
   it("masks, cleans and bounds", () => {
     expect(fileSuffix(`/r/${TOKEN}`, [])).not.toContain("a1B2");
     expect(fileSuffix("/r/a\u202Eb\nc.ts", [])).toBe("abc.ts");

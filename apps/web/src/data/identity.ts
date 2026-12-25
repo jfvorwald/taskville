@@ -1,5 +1,5 @@
 import type { ScopedAgent } from "./cityTypes.ts";
-import { fileSuffix, localQuote, shownName } from "./privacy.ts";
+import { fileSuffix, localQuote, shortHash, shownName } from "./privacy.ts";
 
 // The short discriminator of a name (design "Person and project", "Short discriminator"). Pure: the
 // caller keeps the last result and passes it back, so a suffix stays through departures and filters.
@@ -14,13 +14,18 @@ export interface Identity {
   readonly name: string;
   /** Present when another agent has the same name. */
   readonly suffix?: string;
+  /** Stands for a `suffix` that quotes the title, beside another quoted line. */
+  readonly plain?: string;
 }
 
 /** By `ScopedAgent.key`, departed agents included. */
 export type Identities = ReadonlyMap<string, Identity>;
 
-export const namedAs = ({ name, suffix }: Identity): string =>
-  suffix === undefined ? name : `${name} ${suffix}`;
+/** The name to show; `quoting` when the words beside it already hold a quoted line. */
+export function namedAs({ name, suffix, plain }: Identity, quoting = false): string {
+  const shown = quoting ? (plain ?? suffix) : suffix;
+  return shown === undefined ? name : `${name} ${shown}`;
+}
 
 /** Local time of a recorded instant, `HH:mm` or `HH:mm:ss`. */
 export function localTime(at: string, timeZone: string, seconds = false): string {
@@ -86,14 +91,12 @@ function levels(timeZone: string): Level[] {
   ];
 }
 
-/** FNV-1a of the scoped ID: the same in every window and after a restart. */
-function hashed(key: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < key.length; i++) {
-    h ^= key.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return h.toString(36).padStart(7, "0");
+/** A short suffix from the scoped ID that no namesake has. */
+function tag(key: string, taken: ReadonlySet<string>): string {
+  const hash = shortHash(key);
+  let length = 3;
+  while (length < hash.length && taken.has(`#${hash.slice(-length)}`)) length++;
+  return `#${hash.slice(-length)}`;
 }
 
 /** Suffixes for the namesakes that have none yet. Assigned ones never change. */
@@ -104,8 +107,14 @@ function disambiguate(
   timeZone: string,
 ): void {
   const give = (agent: ScopedAgent, suffix: string) => {
-    identities.set(agent.key, { ...(identities.get(agent.key) as Identity), suffix });
+    const plain = suffix.includes("“") ? tag(agent.key, taken) : undefined;
+    identities.set(agent.key, {
+      ...(identities.get(agent.key) as Identity),
+      suffix,
+      ...(plain === undefined ? {} : { plain }),
+    });
     taken.add(suffix);
+    if (plain !== undefined) taken.add(plain);
   };
   let pending = group.filter((a) => identities.get(a.key)?.suffix === undefined);
   for (const level of levels(timeZone)) {
@@ -123,12 +132,7 @@ function disambiguate(
     for (const { a, value } of accepted) give(a, value);
     pending = pending.filter((a) => identities.get(a.key)?.suffix === undefined);
   }
-  for (const agent of pending) {
-    const hash = hashed(agent.key);
-    let length = 3;
-    while (length < hash.length && taken.has(`#${hash.slice(-length)}`)) length++;
-    give(agent, `#${hash.slice(-length)}`);
-  }
+  for (const agent of pending) give(agent, tag(agent.key, taken));
 }
 
 /** Names and numbers for `agents`, keeping what `previous` assigned. No `previous` is a cold start. */
@@ -167,7 +171,7 @@ export function identify(
   for (const [name, namesakes] of names) {
     if (namesakes.length < 2) continue;
     const group = ordered.filter((a) => identities.get(a.key)?.name === name);
-    const taken = new Set(namesakes.flatMap((i) => i.suffix ?? []));
+    const taken = new Set(namesakes.flatMap((i) => [i.suffix ?? [], i.plain ?? []].flat()));
     disambiguate(group, identities, taken, timeZone);
   }
   return identities;

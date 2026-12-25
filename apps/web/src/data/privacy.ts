@@ -11,6 +11,7 @@ const LINE_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/u;
 const NAME_MAX = 24;
 const QUOTE_MAX = 96;
 const PATH_MAX = 48;
+const FOLDER_MAX = 20;
 
 const mask = (text: string): string => redactText(text).text;
 const collapse = (text: string): string =>
@@ -58,13 +59,42 @@ export const localQuote = (value: string | undefined): string | undefined =>
   quoted(localLine(value));
 
 const segments = (path: string): string[] =>
-  collapse(mask(path))
+  clean(path)
     .split(/[\\/]+/)
     .filter((part) => part !== "" && part !== ".");
 
+/** FNV-1a in base 36: the same in every window and after a restart. */
+export function shortHash(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(36).padStart(7, "0");
+}
+
+const start = (text: string, room: number): string => {
+  const points = Array.from(text);
+  return points.length <= room ? text : `${points.slice(0, room - 1).join("")}…`;
+};
+const end = (text: string, room: number): string =>
+  `…${Array.from(text)
+    .slice(1 - room)
+    .join("")}`;
+
+/** A path end in at most `max` code points: its first folder, which tells it apart, stays. */
+function cut(parts: readonly string[], max: number): string {
+  const whole = parts.join("/");
+  if (Array.from(whole).length <= max) return whole;
+  const name = parts.at(-1) as string;
+  if (parts.length === 1) return end(name, max);
+  const folder = start(parts[0] as string, FOLDER_MAX);
+  return `${folder}/${end(name, max - Array.from(folder).length - 1)}`;
+}
+
 /**
- * The shortest end of `path` that no other known file ends with. Only the end of a very long one
- * is kept.
+ * The shortest end of `path` that no other known file ends with. A very long one is cut, and
+ * tagged when cutting would leave it reading like another.
  */
 export function fileSuffix(path: string, known: readonly string[], max = PATH_MAX): string {
   const own = segments(path);
@@ -72,8 +102,11 @@ export function fileSuffix(path: string, known: readonly string[], max = PATH_MA
   const whole = own.join("/");
   const others = known.map(segments).filter((other) => other.join("/") !== whole);
   let length = 1;
-  const tail = () => own.slice(-length).join("/");
-  while (length < own.length && others.some((o) => o.slice(-length).join("/") === tail())) length++;
-  const points = Array.from(tail());
-  return points.length <= max ? tail() : `…${points.slice(1 - max).join("")}`;
+  const shown = (parts: readonly string[]) => cut(parts.slice(-length), max);
+  const clashes = () => others.some((other) => shown(other) === shown(own));
+  while (length < own.length && clashes()) length++;
+  const cutShort = Array.from(own.slice(-length).join("/")).length > max;
+  if (!cutShort || !clashes()) return shown(own);
+  const tag = ` #${shortHash(whole).slice(-4)}`;
+  return `${cut(own.slice(-length), max - tag.length)}${tag}`;
 }

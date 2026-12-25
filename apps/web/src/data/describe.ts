@@ -34,6 +34,8 @@ export interface DescriptionOptions {
   readonly failureReason?: string;
   /** Other files in view, which a file's short name must not be confused with. */
   readonly knownPaths?: readonly string[];
+  /** When the agent's latest request opened, answered or not. */
+  readonly askedAt?: string;
 }
 
 export type DescriptionState =
@@ -165,27 +167,29 @@ interface Doing {
   readonly moreRequests?: number | undefined;
 }
 
+/**
+ * The Codex hook mapping records the command itself; its request IDs say it did (`requestIdFor` in
+ * adapters/src/codex). Every other preview is structured input, and one that does not parse is
+ * clipped or unknown.
+ */
+const PLAIN_COMMAND_ID = "codex:request:";
+
 /** A command or file from input that is complete and of a known shape. */
-function requestInput(
-  request: PendingRequest,
-  codex: boolean,
-  options: DescriptionOptions,
-): string | undefined {
-  const { kind, toolName, inputPreview } = request;
+function requestInput(request: PendingRequest, options: DescriptionOptions): string | undefined {
+  const { id, kind, toolName, inputPreview } = request;
   if (kind !== "permission" || inputPreview === undefined) return undefined;
   if (Array.from(inputPreview).length >= INPUT_PREVIEW_MAX_CHARS) return undefined;
+  const plain = id.startsWith(PLAIN_COMMAND_ID);
   let input: Record<string, unknown> | undefined;
   try {
-    const parsed: unknown = JSON.parse(inputPreview);
+    const parsed: unknown = plain ? undefined : JSON.parse(inputPreview);
     if (typeof parsed === "object" && parsed !== null) input = parsed as Record<string, unknown>;
   } catch {
-    // Clipped, or a plain command.
+    // Clipped.
   }
   const field = (name: string) => (typeof input?.[name] === "string" ? input[name] : undefined);
   const category = categoryOf(toolName);
   if (category === "command") {
-    // A Codex request carries the command itself. A clipped JSON input starts with a brace.
-    const plain = codex && input === undefined && !inputPreview.startsWith("{");
     const command = quoted(plain ? inputPreview : field("command"));
     return command === undefined ? undefined : `Run ${command}`;
   }
@@ -201,10 +205,9 @@ function asking(agent: ScopedAgent, options: DescriptionOptions): Doing {
     (a, b) => compareTimestamps(a.openedAt, b.openedAt) || (a.id < b.id ? -1 : 1),
   ) as [PendingRequest];
   const need = first.kind === "permission" ? "Permission needed" : "Answer needed";
-  const codex = (agent.session?.sourceId ?? agent.agent.sourceId) === "codex";
   const line = options.privacy
     ? need
-    : `${need} · ${requestInput(first, codex, options) ?? "Input unknown"}`;
+    : `${need} · ${requestInput(first, options) ?? "Input unknown"}`;
   const guessed = first.heuristic === true;
   return {
     state: "needs_you",
@@ -221,6 +224,16 @@ const failureWords = (reason: string | undefined, privacy: boolean): string => {
   const why = privacy ? undefined : quoted(reason);
   return why === undefined ? "Turn failed" : `Turn failed · ${why}`;
 };
+
+/** Whether the testing activity came with this call: a hook records both at one instant. */
+function testing({ activity }: ScopedAgent, call: ToolCall): boolean {
+  return (
+    activity?.activity === "testing" &&
+    call.startedAt !== undefined &&
+    compareTimestamps(activity.since, call.startedAt) === 0 &&
+    (activity.sessionId === undefined || activity.sessionId === call.sessionId)
+  );
+}
 
 function running(call: ToolCall, agent: ScopedAgent, options: DescriptionOptions): Doing {
   const { privacy } = options;
@@ -243,7 +256,7 @@ function running(call: ToolCall, agent: ScopedAgent, options: DescriptionOptions
     if (category !== "search") return { ...working, line: `${verb} a file` };
     return { ...working, line: quote ? `${verb} ${quote}` : verb, object: quote !== undefined };
   }
-  if (category === "command" && agent.activity?.activity === "testing") {
+  if (category === "command" && testing(agent, call)) {
     const line = activityWords("testing", inferred);
     return { ...working, line, guessed: inferred, command: quote };
   }
@@ -259,13 +272,17 @@ function running(call: ToolCall, agent: ScopedAgent, options: DescriptionOptions
   return { ...working, line: quote ? `${line} · ${quote}` : line, object: quote !== undefined };
 }
 
-/** The latest call that finished since the turn or the session last moved on. */
-function lastCall({ agent, session, tools }: ScopedAgent): ToolCall | undefined {
+/** The latest call that finished since the turn, the session or a request last moved on. */
+function lastCall(
+  { agent, session, tools }: ScopedAgent,
+  askedAt: string | undefined,
+): ToolCall | undefined {
   const boundaries = [
     session?.promptAt,
     session?.lastTurnEventAt,
     session?.reopenedAt,
     agent.lastTurnAt,
+    askedAt,
   ].filter((at) => at !== undefined);
   return tools
     .filter(
@@ -293,7 +310,7 @@ function doing(scoped: ScopedAgent, options: DescriptionOptions): Doing {
   const { agent, agentId, activity, tools, requests } = scoped;
   if (requests.length > 0) return asking(scoped, options);
   const presence = presenceOf(scoped);
-  if (agent.finishedAt !== undefined || presence === "closed") {
+  if (agent.finishedAt !== undefined || scoped.closed === true || presence === "closed") {
     return {
       state: "finished",
       line: agent.kind === "subagent" ? "Helper returned" : "Finished",
@@ -324,7 +341,7 @@ function doing(scoped: ScopedAgent, options: DescriptionOptions): Doing {
     .sort((a, b) => a.startSeq - b.startSeq)
     .at(-1);
   if (current !== undefined) return running(current, scoped, options);
-  const last = lastCall(scoped);
+  const last = lastCall(scoped, options.askedAt);
   if (last !== undefined) {
     const category = categoryOf(last.toolName);
     const line = outcome(
@@ -349,10 +366,10 @@ export function describeAgent(agent: ScopedAgent, options: DescriptionOptions): 
   const { agent: record, session } = agent;
   const { privacy, identities } = options;
   const helper = record.kind === "subagent";
-  const nameOf = (key: string, fallback: string | undefined): string | undefined => {
+  const nameOf = (key: string, quoting: boolean, fallback?: string): string | undefined => {
     const identity = identities?.get(key);
     if (identity === undefined) return fallback;
-    return privacy ? `${identity.role} ${identity.number}` : namedAs(identity);
+    return privacy ? `${identity.role} ${identity.number}` : namedAs(identity, quoting);
   };
   const role = helper ? "Helper" : "Session";
   const identity = identities?.get(agent.key);
@@ -363,12 +380,20 @@ export function describeAgent(agent: ScopedAgent, options: DescriptionOptions): 
   // The user's words are never a helper's, a request's or an assignment.
   const asked = privacy || helper ? undefined : localQuote(session?.promptLine);
   const unnamed = !object && command === undefined;
+  const second =
+    context ??
+    (asked !== undefined && !object && (unnamed || command !== undefined)
+      ? `You asked ${asked}`
+      : undefined);
+  const quoting = `${line} ${second ?? ""}`.includes("“");
+  const name = nameOf(
+    agent.key,
+    quoting,
+    privacy ? role : (shownName(record.displayName) ?? "Unknown"),
+  ) as string;
   return {
     state,
-    name: nameOf(
-      agent.key,
-      privacy ? role : (shownName(record.displayName) ?? "Unknown"),
-    ) as string,
+    name,
     line,
     guessed: guessed === true,
     ...(privacy ? { private: true as const } : {}),
@@ -376,11 +401,7 @@ export function describeAgent(agent: ScopedAgent, options: DescriptionOptions): 
       project: privacy
         ? identity && `Project ${identity.projectNumber}`
         : shownName(options.projectName, 48),
-      context:
-        context ??
-        (asked !== undefined && !object && (unnamed || command !== undefined)
-          ? `You asked ${asked}`
-          : undefined),
+      context: second,
       command,
       asked: asked === undefined ? undefined : `You asked ${asked}`,
       title: privacy ? undefined : localQuote(session?.title),
@@ -390,7 +411,7 @@ export function describeAgent(agent: ScopedAgent, options: DescriptionOptions): 
           ? undefined
           : (() => {
               const key = JSON.stringify([agent.projectId, record.parentAgentId]);
-              const parent = nameOf(key, undefined);
+              const parent = nameOf(key, quoting || name.includes("“"));
               return parent === undefined ? undefined : `Helper of ${parent}`;
             })(),
       folder:
@@ -448,12 +469,17 @@ function happened(change: Change, options: DescriptionOptions): string {
     case "request.opened":
       return change.requestKind === "permission" ? "Permission needed" : "Answer needed";
     case "request.resolved":
+      // Sent from here, and not yet confirmed by what the agent did (decision #116 D4).
+      if (change.resolution === "answered_here") return "Sent, unconfirmed";
       if (change.decision === "allow") return "Permission allowed";
       return change.decision === "deny" ? "Permission denied" : "Request answered";
     case "request.expired":
       return "Request expired";
-    case "agent.finished":
-      return joined("Helper returned", quote(change.summary));
+    case "agent.finished": {
+      const who = options.identities?.get(JSON.stringify([change.projectId, change.agentId]));
+      const done = who?.role === "Helper" ? "Helper returned" : "Finished";
+      return joined(done, quote(change.summary));
+    }
     case "team.message": {
       if (privacy) return "Message to an agent";
       const to = options.identities?.get(JSON.stringify([change.projectId, change.to]));
@@ -482,6 +508,7 @@ export function describeChange(change: Change, options: DescriptionOptions): str
     const known = [...(identities?.values() ?? [])].find((i) => i.projectId === change.projectId);
     return known === undefined ? "Project" : `Project ${known.projectNumber}`;
   };
+  const what = happened(change, options);
   const who = (): string | undefined => {
     if (change.agentId === undefined || change.kind.startsWith("git.")) return undefined;
     const identity = identities?.get(JSON.stringify([change.projectId, change.agentId]));
@@ -490,12 +517,12 @@ export function describeChange(change: Change, options: DescriptionOptions): str
         ? "Unknown"
         : privacy
           ? `${identity.role} ${identity.number}`
-          : namedAs(identity);
+          : namedAs(identity, what.includes("“"));
     return "heuristic" in change && change.heuristic === true && change.kind.startsWith("request.")
       ? `Possibly ${name}`
       : name;
   };
-  return joined(project(), who(), happened(change, options), age(options.now, change.receivedAt));
+  return joined(project(), who(), what, age(options.now, change.receivedAt));
 }
 
 /** The shortest time an ambient sentence stays before the next one may replace it. */

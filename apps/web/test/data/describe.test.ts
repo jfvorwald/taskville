@@ -608,18 +608,37 @@ describe("requests", () => {
     expect(asking({ kind: "input" }, {}, { privacy: true }).line).toBe("Answer needed");
   });
 
-  it("reads the plain command of a Codex request", () => {
+  const codexAsking = (requestId: string, inputPreview: string) => {
     const emit = eventLog("p");
     const events = [
       emit(
         "request.opened",
-        { requestId: "r", kind: "permission", toolName: "Bash", inputPreview: "pnpm lint" },
+        { requestId, kind: "permission", toolName: "Bash", inputPreview },
         { agentId: "c", sessionId: "s", sourceId: "codex", at: 1 },
       ),
     ];
-    expect(line(scoped({ p: events })[0] as ScopedAgent)).toBe(
-      "Permission needed · Run “pnpm lint”",
+    return line(scoped({ p: events })[0] as ScopedAgent);
+  };
+
+  it.each(["pnpm lint", "{ pwd; }", '{"command":"ls"}'])(
+    "quotes the plain command %s that the Codex hook mapping recorded",
+    (command) => {
+      expect(codexAsking("codex:request:e1", command)).toBe(`Permission needed · Run “${command}”`);
+    },
+  );
+
+  it("parses a Codex input held by the bridge, and never quotes a clipped one", () => {
+    expect(codexAsking("bridge:request:1", '{"command":"ls"}')).toBe(
+      "Permission needed · Run “ls”",
     );
+    expect(codexAsking("bridge:request:2", '{"command":"rm -rf /tm')).toBe(
+      "Permission needed · Input unknown",
+    );
+  });
+
+  it("stays cautious where nothing says the preview is a plain command", () => {
+    expect(codexAsking("r", "{ pwd; }")).toBe("Permission needed · Input unknown");
+    expect(codexAsking("r", "pnpm lint")).toBe("Permission needed · Input unknown");
   });
 
   it("counts the wait from the first of several requests, never below zero", () => {
@@ -778,6 +797,127 @@ describe("helpers, silence and trouble", () => {
   });
 });
 
+describe("an agent whose last session ended", () => {
+  it("reads as finished, not idle or waiting", () => {
+    const agent = one((e) => [e("session.ended", {}, of(2))]);
+    expect(describeAgent(agent, options(30))).toMatchObject({
+      state: "finished",
+      line: "Finished",
+    });
+  });
+
+  it("still needs you for a request it left open", () => {
+    const agent = one((e) => [
+      e("session.ended", {}, of(2)),
+      e("request.opened", { requestId: "r", kind: "permission" }, of(3)),
+    ]);
+    expect(describeAgent(agent, options(30)).state).toBe("needs_you");
+  });
+});
+
+describe("testing belongs to the call that shows it", () => {
+  const tested = (emit: Emit) => [
+    start(emit, 1, "t1", "Bash", { summary: "pnpm test" }),
+    emit("activity.started", { activity: "testing", heuristic: true }, of(1)),
+  ];
+
+  it("says so for that call", () => {
+    expect(line(one(tested))).toBe("Possibly running tests");
+  });
+
+  it("says another running command by its own summary", () => {
+    const agent = one((e) => [
+      ...tested(e),
+      finish(e, 2, "t1", "returned"),
+      start(e, 3, "t2", "Bash", { summary: "git status" }),
+    ]);
+    expect(agent.activity?.activity).toBe("testing");
+    expect(describeAgent(agent, options(30))).toMatchObject({
+      line: "Running “git status”",
+      guessed: false,
+    });
+  });
+
+  it("says another running command in general words under privacy", () => {
+    const agent = one((e) => [...tested(e), start(e, 3, "t2", "Bash", { summary: "git status" })]);
+    expect(line(agent, 30, { privacy: true })).toBe("Running a command");
+  });
+});
+
+describe("a request ends the past tense of an earlier call", () => {
+  const edited = (emit: Emit) => [
+    start(emit, 1, "t", "Edit", { filePaths: ["/synthetic/p/a.ts"] }),
+    finish(emit, 2, "t", "succeeded"),
+  ];
+  const asked = (emit: Emit, ...after: StoredEnvelope[]) => [
+    emit("request.opened", { requestId: "r", kind: "permission" }, of(3)),
+    ...after,
+  ];
+
+  it.each([
+    ["expired", "request.expired", { requestId: "r" }],
+    ["answered", "request.resolved", { requestId: "r", resolution: "answered_elsewhere" }],
+  ] as const)("does not bring the call back once it %s", (_, type, payload) => {
+    const agent = one((e) => [
+      ...edited(e),
+      ...asked(e, e(type, payload, { ...of(4), sourceId: "taskville:bridge" })),
+    ]);
+    expect(agent.requests).toEqual([]);
+    expect(line(agent, 30, { askedAt: at(3) })).not.toMatch(/Edited/);
+  });
+
+  it("keeps a call that finished after the request", () => {
+    const agent = one(edited);
+    expect(line(agent, 30, { askedAt: at(1) })).toBe("Edited a.ts");
+  });
+});
+
+describe("one quoted line", () => {
+  const quotes = (d: Description) => [d.name, d.line, d.context].join(" ").match(/“/g)?.length ?? 0;
+  /** Two namesakes that only their titles tell apart, the first running a command. */
+  const twins = () => {
+    const emit = eventLog("p");
+    const events = ["Kites", "Sails"].flatMap((title, i) => [
+      emit(
+        "agent.registered",
+        { sourceAgentId: `s${i}`, displayName: "Ada", role: "main", kind: "session" },
+        of(0, `a${i}`, `s${i}`),
+      ),
+      emit("session.started", { title, workingDirectory: "/synthetic/p" }, of(0, `a${i}`, `s${i}`)),
+    ]);
+    events.push(
+      emit(
+        "tool_call.started",
+        { toolCallId: "t", toolName: "Bash", summary: "ls" },
+        of(1, "a0", "s0"),
+      ),
+    );
+    const agents = scoped({ p: events });
+    const identities = identify(agents, "UTC");
+    return { agents, identities };
+  };
+
+  it("swaps a quoted title in the name for a stable suffix when the status quotes", () => {
+    const { agents, identities } = twins();
+    const [busy, quiet] = agents.map((a) => describeAgent(a, options(30, { identities })));
+    expect(busy?.line).toBe("Running “ls”");
+    expect(busy?.name).toMatch(/^Ada #[0-9a-z]{3,}$/);
+    expect(busy?.title).toBe("“Kites”");
+    expect(quiet?.name).toBe("Ada 10:00:00 · “Sails”");
+    for (const d of [busy, quiet] as Description[]) expect(quotes(d)).toBeLessThanOrEqual(1);
+    const again = describeAgent(agents[0] as ScopedAgent, options(40, { identities }));
+    expect(again.name).toBe(busy?.name);
+  });
+
+  it("quotes no title for the recent line beside a quote", () => {
+    const { identities } = twins();
+    const log = eventLog("p");
+    const prompt = log("session.prompt_submitted", { promptLine: "Sort" }, of(1, "a0", "s0"));
+    const said = describeChange(recentChanges([prompt])[0] as never, options(2, { identities }));
+    expect(said.match(/“/g)).toHaveLength(1);
+  });
+});
+
 describe("recent changes", () => {
   const emit = eventLog("kite-fen");
   const events = [
@@ -827,7 +967,7 @@ describe("recent changes", () => {
     ["session.prompt_submitted", { promptLine: "Sort" }, "You asked “Sort”"],
     ["session.prompt_submitted", {}, "New prompt"],
     ["activity.started", { activity: "testing", heuristic: true }, "Possibly running tests"],
-    ["agent.finished", { summary: "Done" }, "Helper returned · “Done”"],
+    ["agent.finished", { summary: "Done" }, "Finished · “Done”"],
     ["test.result", { passed: 3, failed: 1, skipped: 0 }, "Tests · 3 passed, 1 failed"],
   ] as const)("%s %o says %s", (type, payload, what) => {
     const event = emit(type, payload, of(10));
@@ -836,6 +976,30 @@ describe("recent changes", () => {
     const hidden = say(event, { privacy: true });
     expect(hidden).toMatch(/^Project 1 · (Possibly )?Session 1 · /);
     expect(hidden).not.toMatch(/Ada|Kite|Sort|Done|“/);
+  });
+
+  it.each([
+    ["answered_here", "allow", "Sent, unconfirmed"],
+    ["answered_here", "deny", "Sent, unconfirmed"],
+    ["answered_elsewhere", "allow", "Permission allowed"],
+    ["answered_elsewhere", "deny", "Permission denied"],
+  ])("says %s %s as %s", (resolution, decision, what) => {
+    const event = emit("request.resolved", { requestId: "r", resolution, decision }, of(10));
+    expect(say(event)).toBe(`Kite Fen · Ada · ${what} · 1s ago`);
+  });
+
+  it("says a helper returned only of a helper", () => {
+    const registered = emit(
+      "agent.registered",
+      { sourceAgentId: "h", displayName: "scout", role: "explore", kind: "subagent" },
+      of(0, "h"),
+    );
+    const known = identify(scoped({ "kite-fen": [...events, registered] }), "UTC");
+    const returned = emit("agent.finished", {}, of(10, "h"));
+    expect(say(returned, { identities: known })).toBe(
+      "Kite Fen · scout · Helper returned · 1s ago",
+    );
+    expect(say(returned, { identities: new Map() })).toBe("Kite Fen · Unknown · Finished · 1s ago");
   });
 
   it("says each file change, with its count when folded", () => {
