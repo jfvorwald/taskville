@@ -28,6 +28,7 @@ import { presentationEpoch } from "../runtime/epoch.ts";
 import { rebuildPresentation } from "../runtime/rebuild.ts";
 import { agentAnchorId } from "./AgentLabels.tsx";
 import { crewLabelEntries, type LabelStore, labelRows, movementLabels } from "./labels.ts";
+import { type LineCount, type LineCountStore, movementLineCounts } from "./lineCounts.ts";
 import { buildModels, listEntries } from "./models.ts";
 import { CONFIRM_MS, createNavigator, type NavAgent, type Navigator } from "./navigator.ts";
 import { RouteLines } from "./RouteLines.tsx";
@@ -41,14 +42,6 @@ const OUT_OF_SIGHT: Placement = { x: 0, y: -1000, z: 0, heading: 0 };
 /** Over the heads of those a line's count stands for. */
 const COUNT_HEIGHT = 3.4;
 
-/** A waiting line's count, where its drawn places end. */
-interface LineCount {
-  readonly key: string;
-  readonly count: number;
-  readonly x: number;
-  readonly z: number;
-}
-
 /** The list names everyone, the counted too. */
 function openList(event: ThreeEvent<MouseEvent>) {
   event.stopPropagation();
@@ -59,6 +52,7 @@ export interface CityAgentsProps {
   store?: DataStore;
   anchors?: AnchorSource;
   labels?: LabelStore;
+  lineCounts?: LineCountStore;
   /** Where one city shows several projects: the project of each agent, for its colour. */
   projectOf?: ((agentId: string) => string | undefined) | undefined;
   /** Overrides the system preference (the settings panel will pass its own). */
@@ -103,6 +97,7 @@ function ProjectAgents({
   store = dataStore,
   anchors = worldAnchors,
   labels = movementLabels,
+  lineCounts = movementLineCounts,
   projectOf,
   reducedMotion,
 }: CityAgentsProps) {
@@ -284,15 +279,17 @@ function ProjectAgents({
       // the line has filled: nearer the desks the pill lies under their names.
       const alone = counted.length === 1 ? here.find((w) => w.id === counted[0]) : undefined;
       const { x, z } = alone ?? lineEnd(CITY_LAYOUT, area);
-      counts.push({ key: area, count: counted.length, x, z });
+      counts.push({ area, count: counted.length, ids: counted, x, y: COUNT_HEIGHT, z });
     }
+    // The store drops a repeat, and takes it again after an effect has cleared it.
+    lineCounts.set(counts);
     const key = JSON.stringify([[...ids], counts]);
     if (key === countedKey.current) return;
     countedKey.current = key;
     undrawn.current = ids;
     setWaiting({ ids, counts });
     publishLabels();
-  }, [nav, publishLabels]);
+  }, [nav, publishLabels, lineCounts]);
 
   const publishPositions = useCallback(() => {
     const point = anchorPoint.current;
@@ -403,8 +400,9 @@ function ProjectAgents({
     () => () => {
       for (const id of lastViews.current.keys()) anchors.removeAnchor(agentAnchorId(id));
       labels.set([]);
+      lineCounts.set([]);
     },
-    [anchors, labels],
+    [anchors, labels, lineCounts],
   );
 
   useEffect(() => {
@@ -496,9 +494,9 @@ function ProjectAgents({
       {waiting.counts.map((line) => (
         // biome-ignore lint/a11y/noStaticElementInteractions: a three.js sprite, not a DOM element; the accessible agent list mirrors the scene (ARCHITECTURE 2.8)
         <sprite
-          key={line.key}
+          key={line.area}
           name="line-count"
-          position={[line.x, COUNT_HEIGHT, line.z]}
+          position={[line.x, line.y, line.z]}
           scale={[PILL_SIZE[0] * 1.3, PILL_SIZE[1] * 1.3, 1]}
           material={pillMaterial(`+${line.count} waiting`)}
           renderOrder={10}

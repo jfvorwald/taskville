@@ -15,6 +15,7 @@ import type { OverlayProps } from "../../overlays/host/types.ts";
 import { agentAnchorId } from "./anchorId.ts";
 import { CityAgents } from "./CityAgents.tsx";
 import { movementLabels } from "./labels.ts";
+import { movementLineCounts } from "./lineCounts.ts";
 
 const WAIT = { timeout: 10_000 };
 
@@ -46,7 +47,7 @@ async function scene(n: number, leadOfTeam?: string, activity = "testing") {
   for (const id of ids) send(id, "activity.started", { activity });
   const anchors = createAnchorSource();
   let root: RootState | undefined;
-  await render(
+  const view = await render(
     <div style={{ width: 640, height: 480 }}>
       <div style={{ width: 480, height: 320 }}>
         <Canvas
@@ -88,7 +89,7 @@ async function scene(n: number, leadOfTeam?: string, activity = "testing") {
       { requestId: `r-${id}`, kind: "permission" },
       { sourceId: "taskville:bridge" },
     );
-  return { ids, send, register, ask, named, drawn, hats };
+  return { ids, send, register, ask, named, drawn, hats, view };
 }
 
 describe.each([13, 20])("%i workers at the Test Lab", (n) => {
@@ -99,6 +100,17 @@ describe.each([13, 20])("%i workers at the Test Lab", (n) => {
     expect(t.drawn()).toHaveLength(5);
     expect(t.drawn().length - 4).toBeLessThan(n - 4);
     expect(movementLabels.getSnapshot()).toHaveLength(n);
+    // Published for the label layout: the place, the number, who, and where in the world.
+    const [published] = movementLineCounts.getSnapshot();
+    const pillAt = t.named("line-count")[0]?.position;
+    expect(published).toEqual({
+      area: "test_lab",
+      count: n - 5,
+      ids: t.ids.filter((id) => !t.drawn().includes(id)),
+      x: pillAt?.x,
+      y: pillAt?.y,
+      z: pillAt?.z,
+    });
 
     // The last in line asks: drawn as a person, and no longer counted.
     const last = t.ids.at(-1) as string;
@@ -114,6 +126,13 @@ describe.each([13, 20])("%i workers at the Test Lab", (n) => {
     // The list hands its focus to a row of its own.
     expect(document.activeElement?.closest('[data-testid="agent-list"]')).not.toBeNull();
   });
+});
+
+it("takes its counts with it when the city goes", async () => {
+  const t = await scene(13);
+  await vi.waitFor(() => expect(movementLineCounts.getSnapshot()).toHaveLength(1), WAIT);
+  await t.view.unmount();
+  expect(movementLineCounts.getSnapshot()).toEqual([]);
 });
 
 it("draws the whole chain above one who asks, past a parent already in trouble", {
