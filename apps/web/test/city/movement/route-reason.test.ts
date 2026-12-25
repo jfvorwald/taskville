@@ -435,6 +435,34 @@ describe("the direction cue of an interrupted walk", () => {
     expect(nav.get(ID)?.stoppedToward).toBeNull();
   });
 
+  it("says how sure it was of the walk it stopped, not of what arrived with the request", () => {
+    const nav = createNavigator({ confirmMs: 2_000 });
+    nav.sync([work("a", "workshop")], { place: true });
+    nav.tick(0);
+    let now = 0;
+    const run = (ms: number) => {
+      for (const end = now + ms; now < end; ) {
+        now += FRAME_MS;
+        nav.tick(now);
+      }
+    };
+    nav.sync([work("a", "test_lab", { guessed: true })], { nowMs: now });
+    run(3_000);
+    expect(nav.get("a")?.toward).toBe("test_lab");
+    // A recorded destination is still waiting to last when the request opens.
+    nav.sync([work("a", "archives")], { nowMs: now });
+    nav.sync([work("a", "archives", { hold: true })], { nowMs: now });
+    expect(nav.get("a")).toMatchObject({ stoppedToward: "test_lab", guessed: true });
+  });
+
+  it("is absent for a worker first seen while it already asks", () => {
+    const { nav, run } = bench([work("b", "archives")]);
+    nav.sync([work("b", "archives"), work("a", "test_lab", { hold: true })]);
+    expect(nav.get("a")?.stoppedToward).toBeNull();
+    run(10_000);
+    expect(nav.get("a")?.stoppedToward).toBeNull();
+  });
+
   it("is absent where no walk was interrupted", () => {
     const { nav, run } = bench([work("a", "workshop")]);
     nav.sync([work("a", "workshop", { hold: true })]);

@@ -1121,7 +1121,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
           w.hold = false;
           continue;
         }
-        w.guessed = guessed;
+        // A request stops the walk under way, which keeps its own mark.
+        if (isNew || !hold) w.guessed = guessed;
         if (!isNew && !revived && hold === w.hold && area === w.area && breakNode === w.breakNode) {
           continue;
         }
@@ -1154,6 +1155,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
           if (hold && syncOptions.place === true) snap(w);
           w.hold = hold;
           if (hold) retarget(w);
+          // It never set out, so no walk of its own was interrupted.
+          w.cut = null;
           fresh.push(w);
         } else {
           retarget(w);
