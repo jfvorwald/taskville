@@ -501,6 +501,31 @@ describe("when the hold ends", () => {
     expect(allow()?.disabled).toBe(false);
   });
 
+  it.each(["before", "during"])(
+    "leaves the outcome to a decision when a re-check started %s it finds the hold gone",
+    async (when) => {
+      const recheck = deferred();
+      const command = deferred();
+      const engine = createEngine();
+      engine.command = () => command.promise;
+      await mount({ engine });
+      await reviewable();
+      engine.input = () => recheck.promise;
+      if (when === "before") await vi.waitFor(() => expect(gets(engine)).toHaveLength(2), RECHECK);
+      allow()?.click();
+      if (when === "during") await vi.waitFor(() => expect(gets(engine)).toHaveLength(2), RECHECK);
+      // The decision takes the hold, so the engine no longer has it to show.
+      recheck.resolve(refusal(410, "request_expired"));
+      await sleep(100);
+      expect(text()).not.toMatch(/hold ended/i);
+      expect(allow()?.disabled).toBe(true);
+      command.resolve(
+        json(200, { command: { id: "c", requestId: "req-1", status: "delivered" } }),
+      );
+      await vi.waitFor(() => expect(text()).toMatch(/sent, unconfirmed/i));
+    },
+  );
+
   it.each(["expired", "answered_elsewhere", "answered_here"])(
     "a request recorded as %s has no answer buttons and no input",
     async (state) => {
@@ -522,6 +547,24 @@ describe("when the hold ends", () => {
     store.setState({ state: worldOf({ state: "answered_elsewhere" }) });
     allowed?.click();
     denied?.click();
+    await sleep(100);
+    expect(posts(engine)).toHaveLength(0);
+  });
+});
+
+describe("a click that lands before the card has redrawn", () => {
+  it.each([
+    ["another session", { sessionId: "sess-other" }, "proj-1"],
+    ["another tool", { toolName: "Write" }, "proj-1"],
+    ["another project", {}, "proj-2"],
+  ])("sends nothing once the store holds %s", async (_name, over, projectId) => {
+    const { store, engine } = await mount();
+    await reviewable();
+    const [allowed, denied, open] = [allow(), deny(), openSession()];
+    store.setState({ projectId, state: worldOf(over) });
+    allowed?.click();
+    denied?.click();
+    open?.click();
     await sleep(100);
     expect(posts(engine)).toHaveLength(0);
   });
@@ -582,6 +625,22 @@ describe("the viewer's ceiling", () => {
     await vi.waitFor(() => expect(reveal()).toBeDefined());
     expect(gets(engine)).toHaveLength(2);
     expectNowhere(TOKEN);
+  });
+
+  it("drops the answer to a lookup from before a reconnect", async () => {
+    const old = deferred();
+    const engine = createEngine();
+    engine.input = () => old.promise;
+    const { store } = await mount({ engine });
+    await vi.waitFor(() => expect(gets(engine)).toHaveLength(1));
+    flushSync(() => store.setState({ connection: "stale" }));
+    engine.input = () => json(200, held({ toolInput: { command: "echo fresh-input" } }));
+    store.setState({ connection: "live" });
+    await vi.waitFor(() => expect(inputText()).toBe("echo fresh-input"));
+    old.resolve(json(200, held({ toolInput: { command: "echo old-input" } })));
+    await sleep(100);
+    expect(inputText()).toBe("echo fresh-input");
+    expectNowhere("old-input");
   });
 
   it("sends nothing on a click that lands before the card has redrawn a lost connection", async () => {
@@ -757,6 +816,24 @@ describe("one decision, and the engine's real answer", () => {
     await vi.waitFor(() => expect(text()).toMatch(/sent, unconfirmed/i), { timeout: 700 });
     expect(posts(engine)).toHaveLength(1);
   });
+
+  it("unlocks a rebuilt card when a command that never answers runs out of time", async () => {
+    const engine = createEngine();
+    const fetch = engine.fetch;
+    engine.fetch = ((url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method !== "POST") return fetch(url, init);
+      return new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(new DOMException("", "AbortError")));
+      });
+    }) as typeof globalThis.fetch;
+    const { rerender } = await mount({ engine });
+    await reviewable();
+    allow()?.click();
+    await rerender({ mode: "history" });
+    await rerender({ mode: "live" });
+    await vi.waitFor(() => expect(allow()?.disabled).toBe(true));
+    await vi.waitFor(() => expect(allow()?.disabled).toBe(false), { timeout: 14_000 });
+  }, 20_000);
 
   it("two windows racing: one POST each, and the loser claims nothing", async () => {
     const engine = createEngine();

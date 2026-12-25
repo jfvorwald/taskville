@@ -405,7 +405,6 @@ function CardBody({
   /** Counts the lookups. An answer to any but the latest is dropped. */
   const generation = useRef(0);
   const mounted = useRef(true);
-  const commandTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const boxRef = useRef<HTMLPreElement>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);
   const focusAfterReveal = useRef<number | null>(null);
@@ -417,7 +416,6 @@ function CardBody({
     mounted.current = true;
     return () => {
       mounted.current = false;
-      clearTimeout(commandTimer.current);
     };
   }, []);
 
@@ -577,12 +575,13 @@ function CardBody({
     ledger.change({ busy: true, commands: ledger.commands + 1, error: null });
     const controller = new AbortController();
     let timedOut = false;
-    commandTimer.current = setTimeout(() => {
+    // It outlives the card: the request stays locked until the command ends.
+    const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
     }, COMMAND_TIMEOUT_MS);
     const result = await sendCommand({ fetch, secret, body: make(key), signal: controller.signal });
-    clearTimeout(commandTimer.current);
+    clearTimeout(timer);
     const code = result.ok ? null : timedOut ? "timeout" : result.code;
     // The first command may still be running (or have run), so its retry must stay a replay.
     const unreadableSuccess =
