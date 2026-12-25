@@ -383,6 +383,15 @@ describe("markControls: M4.15 code-point markers preserve mask offsets", () => {
     expect(shown.text.slice(shown.spans[0]?.start, shown.spans[0]?.end)).toBe("U+200B>");
   });
 
+  it("shows the text before a masked value the same whatever the value starts with", () => {
+    const before = ["U+", "ab"].map((value) => {
+      const span = { kind: "sensitive-value", start: 3, end: 5 };
+      const shown = markControls(`A=<${value}`, [span]);
+      return shown.text.slice(0, shown.spans[0]?.start);
+    });
+    expect(before[1]).toBe(before[0]);
+  });
+
   it("keeps UTF-16 spans around secrets after and containing expanded invisibles", () => {
     const raw = "😀\u{e0061}\tA=one\u00adtwo\nB=three\u{e007f}four!";
     const first = raw.indexOf("one");

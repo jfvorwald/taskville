@@ -157,15 +157,14 @@ export function markControls(
   raw: string,
   spans: readonly MaskSpan[],
 ): { text: string; spans: MaskSpan[] } {
-  const part = (start: number, end: number) =>
-    visibleControls(raw.slice(start, end), raw.slice(end, end + 2));
   let text = "";
   let cursor = 0;
   const moved: MaskSpan[] = [];
   for (const span of spans) {
-    text += part(cursor, span.start);
+    // As if a marker followed: the text before a hidden value must not tell how it starts.
+    text += visibleControls(raw.slice(cursor, span.start), "U+");
     const start = text.length;
-    text += part(span.start, span.end);
+    text += visibleControls(raw.slice(span.start, span.end), raw.slice(span.end, span.end + 2));
     moved.push({ kind: span.kind, start, end: text.length });
     cursor = span.end;
   }
