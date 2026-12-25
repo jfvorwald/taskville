@@ -93,16 +93,23 @@ export function handoverRadius(parentGeneration: number): number {
  * `place` moved straight out until the boots of a helper there stand clear of its parent's.
  * `CrewFormation` plans with smaller bodies, and shrinks a family with its generation although
  * the robots keep their size. Only the drawing uses this: the helper stops a little earlier on
- * the way that was planned for it.
+ * the way that was planned for it. A frame passes its own `out`, so that it allocates nothing.
  */
-export function clearOfParent(place: Point, parentGeneration: number, spotRadius: number): Point {
+export function clearOfParent(
+  place: Point,
+  parentGeneration: number,
+  spotRadius: number,
+  out: { x: number; z: number } = { x: 0, z: 0 },
+): Point {
   const radius = Math.hypot(place.x, place.z);
   const clear = handoverRadius(parentGeneration);
   if (radius >= Math.max(clear, spotRadius) || radius === 0) return place;
   const door = Math.min(doorRadius(reachOf(parentGeneration)), spotRadius);
   const way = spotRadius > door ? Math.max(0, (radius - door) / (spotRadius - door)) : 0;
-  const out = (clear + way * Math.max(0, spotRadius - clear)) / radius;
-  return { x: place.x * out, z: place.z * out };
+  const farther = (clear + way * Math.max(0, spotRadius - clear)) / radius;
+  out.x = place.x * farther;
+  out.z = place.z * farther;
+  return out;
 }
 
 export interface Spot {

@@ -2,10 +2,12 @@ import {
   BoxGeometry,
   type BufferGeometry,
   CanvasTexture,
+  type Intersection,
   MeshStandardMaterial,
   type Object3D,
+  type Raycaster,
   SphereGeometry,
-  type Sprite,
+  Sprite,
   SpriteMaterial,
   SRGBColorSpace,
 } from "three";
@@ -144,6 +146,14 @@ export function placeMarker(
     ahead += MARKER_STEP;
   sprite.scale.set(PILL_SIZE[0], PILL_SIZE[1], 1);
   sprite.position.set(Math.sin(viewer) * ahead, 0, Math.cos(viewer) * ahead);
+}
+
+/** The `raycast` of a pill that is drawn over the buildings: in front of them for the pointer too. */
+export function onTopOfScene(this: Sprite, raycaster: Raycaster, hits: Intersection[]): void {
+  if (!this.visible) return;
+  const others = hits.length;
+  Sprite.prototype.raycast.call(this, raycaster, hits);
+  for (const hit of hits.slice(others)) hit.distance = 0;
 }
 
 /** Whether a helper at one of `spots` hides a pill `ahead` of the robot's middle. */

@@ -191,7 +191,7 @@ describe.each(KINDS)("$kind at scale $scale", ({ kind, scale }) => {
     for (const heading of [Math.PI / 4 + Math.PI, 0, -Math.PI / 2]) {
       const robot = createRobot(kind);
       let before: Vector3[] | undefined;
-      for (let i = 0; i < 90; i++) {
+      for (let i = 0; i < 110; i++) {
         const walked = Math.min(i, 47) * 0.02;
         pose(robot, scale, {
           x: walked * Math.sin(heading),
@@ -349,6 +349,31 @@ describe.each(KINDS)("$kind at scale $scale", ({ kind, scale }) => {
         lifted += air.length;
       }
       expect(lifted).toBeGreaterThan(8);
+    }
+  });
+
+  it("keeps its boots apart in every turn on the spot", () => {
+    const [left, right] = [new Vector3(), new Vector3()];
+    for (let viewer = -3; viewer <= 3.2; viewer += 0.25) {
+      const robot = createRobot(kind);
+      let nearest = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < 90; i++) {
+        pose(robot, scale, { asking: i > 5, viewer, heading: 0, seconds: i / 60 });
+        left.copy(worldOf(robot.bone("footLeft")));
+        right.copy(worldOf(robot.bone("footRight")));
+        nearest = Math.min(nearest, left.setY(0).distanceTo(right.setY(0)));
+      }
+      // Side by side they are 0.6 m apart at scale 1.
+      expect(nearest, `viewer ${viewer}`).toBeGreaterThan(0.38 * scale);
+      // And it ends facing the viewer, boots included. They stay behind in a turn too small to step.
+      const rest = createRobot(kind);
+      pose(rest, scale, { asking: true, viewer, heading: 0, seconds: 0, still: true });
+      for (const name of ["footLeft", "footRight"] as const) {
+        const gap = worldOf(robot.bone(name))
+          .clone()
+          .distanceTo(worldOf(rest.bone(name)));
+        expect(gap, `${name}, viewer ${viewer}`).toBeLessThan(0.06 * scale);
+      }
     }
   });
 

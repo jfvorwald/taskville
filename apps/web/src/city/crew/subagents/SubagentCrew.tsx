@@ -33,6 +33,7 @@ import { parentIsWaiting, type SubagentPhase, stillFrame } from "./lifecycle.ts"
 import {
   crewGeometries,
   crewMaterial,
+  onTopOfScene,
   pillMaterial,
   placeDot,
   placeMarker,
@@ -53,6 +54,9 @@ export interface SubagentCrewProps {
   /** Freeze the walking: bots jump between the door and their spot, and vanish without fading. */
   reducedMotion?: boolean;
 }
+
+/** Where the bot of this step is drawn; read before the next one. */
+const drawn = { x: 0, z: 0 };
 
 /**
  * The subagents of every parent in the store, mounted inside the scene's `<Canvas>`: small bots
@@ -458,7 +462,7 @@ function CrewFamilyView({
       bot.footing.x = doorX + planned.x;
       bot.footing.z = doorZ + planned.z;
       bot.footing.detouring = Math.hypot(planned.x - desired.x, planned.z - desired.z) > 1e-8;
-      const { x, z } = clearOfParent(planned, family.parentGeneration, spot.radius);
+      const { x, z } = clearOfParent(planned, family.parentGeneration, spot.radius, drawn);
       // `input` still holds the place it was last drawn at.
       const goneX = prior === undefined ? 0 : doorX + x - bot.input.x;
       const goneZ = prior === undefined ? 0 : doorZ + z - bot.input.z;
@@ -573,6 +577,7 @@ function CrewFamilyView({
         ref={marker}
         visible={false}
         renderOrder={10}
+        raycast={onTopOfScene}
         onClick={onMarkerClick}
         userData={{ crewControl: true }}
       />

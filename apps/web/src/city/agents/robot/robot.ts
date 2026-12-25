@@ -49,6 +49,8 @@ const TOES_OUT_WALKING = 0.047;
 const SETTLE_SECONDS = 0.44;
 /** The hips turning by more than this at once, on the spot or at a corner, starts a new step. */
 const PIVOT = 0.15;
+/** A turn on the spot by more than this takes two rounds, or one boot would cross the other. */
+const HALF_TURN = 1.6;
 /** A longer gap between frames than this is a seek or a hidden tab. */
 const MAX_GAP_SECONDS = 0.5;
 /** Farther than this in one frame is a new place, not a step. */
@@ -58,6 +60,10 @@ export const STEP_EPSILON = 1e-4;
 const ASIDE_OF_VIEWER = -0.13;
 /** The way to the viewer before any orbit. */
 export const DEFAULT_VIEWER = (CITY_CAMERA.azimuth * Math.PI) / 180;
+
+/** The short way around from one heading to another. */
+const turnBetween = (from: number, to: number) =>
+  Math.atan2(Math.sin(to - from), Math.cos(to - from));
 
 /** The way from the city to `camera`, as a heading. */
 export function viewerOf({ matrixWorld: { elements } }: Object3D): number {
@@ -268,6 +274,8 @@ export function createRobot(kind: RobotKind): Robot {
   let settled = 1;
   /** The boot that settles first; the other one stands until then. */
   let first = legs[0];
+  /** How far this round of settling leaves the boots turned away from the hips. */
+  let aim = 0;
   /** Which way the hips last faced in the city. */
   let facing: number | undefined;
 
@@ -279,7 +287,7 @@ export function createRobot(kind: RobotKind): Robot {
       const { x, z } = l;
       l.x = x * cos - z * sin;
       l.z = x * sin + z * cos;
-      l.yaw = Math.atan2(Math.sin(l.yaw - angle), Math.cos(l.yaw - angle));
+      l.yaw = turnBetween(angle, l.yaw);
     }
   };
 
@@ -339,8 +347,7 @@ export function createRobot(kind: RobotKind): Robot {
       : 0;
     turn.rotation.y = walking ? 0 : toViewer;
     const hips = input.heading + turn.rotation.y;
-    const swing =
-      facing === undefined ? 0 : Math.atan2(Math.sin(hips - facing), Math.cos(hips - facing));
+    const swing = facing === undefined ? 0 : turnBetween(facing, hips);
     facing = hips;
     const pivots = Math.abs(swing) > PIVOT;
     const turns = !still && Math.abs(swing) > 1e-6;
@@ -380,16 +387,20 @@ export function createRobot(kind: RobotKind): Robot {
         settled = 0;
         // A boot in the air comes down first.
         first = legs[1].y > legs[0].y ? legs[1] : legs[0];
+        const off = turnBetween(first.s * TOES_OUT, first.yaw);
+        aim = Math.abs(off) > HALF_TURN ? off / 2 : 0;
         for (const l of legs) {
           l.fromX = l.x;
           l.fromY = l.y;
           l.fromZ = l.z;
-          l.fromYaw = l.yaw;
+          const toes = l.s * TOES_OUT + aim;
+          l.fromYaw = toes + turnBetween(toes, l.yaw);
           l.down = false;
         }
       } else if (turns && !stood) pivotStart(swing);
       const gap = input.seconds - lastSeconds;
       cut = still || step >= MAX_STEP || gap < 0 || gap > MAX_GAP_SECONDS;
+      if (cut) aim = 0;
       settled = cut ? 1 : Math.min(1, settled + gap / SETTLE_SECONDS);
       holds = stood && !cut;
     }
@@ -435,12 +446,16 @@ export function createRobot(kind: RobotKind): Robot {
     byName.hammer.scale.setScalar(work === "workshop" ? 1 : 0);
     byName.beaker.scale.setScalar(work === "testLab" ? 1 : 0);
 
+    const away = walking ? 0 : aim;
+    const sin = Math.sin(away);
+    const cos = Math.cos(away);
     for (const l of legs) {
-      const rest = 0.018 * l.s;
-      const side = l.s * (size.legX + 0.023);
+      const beside = l.s * (size.legX + 0.023);
+      const rest = 0.018 * l.s * cos - beside * sin;
+      const side = beside * cos + 0.018 * l.s * sin;
       let x = side;
       const standing = l.yaw;
-      l.yaw = l.s * (walking ? TOES_OUT_WALKING : TOES_OUT);
+      l.yaw = l.s * (walking ? TOES_OUT_WALKING : TOES_OUT) + away;
       if (walking) {
         footPath(phaseOf(l), foot);
         // A boot on the ground keeps its place there until it lifts.
@@ -448,8 +463,8 @@ export function createRobot(kind: RobotKind): Robot {
         l.yaw += l.fromYaw * left;
         x += l.fromX * left;
         // What it still has to make up for in the air is a step of its own.
-        const beside = Math.min(1, Math.hypot(l.fromX, l.fromZ) / 0.1);
-        const hop = phaseOf(l) > 0.5 ? 0.16 * beside * left * (1 - left) : 0;
+        const owed = Math.min(1, Math.hypot(l.fromX, l.fromZ) / 0.1);
+        const hop = phaseOf(l) > 0.5 ? 0.16 * owed * left * (1 - left) : 0;
         foot.y = Math.max(foot.y / 4, foot.y + l.fromY * Math.max(0, 1 - l.begun / STEP_OFF)) + hop;
         foot.z += l.fromZ * left;
       } else if (holds || (l.down && !cut)) {
