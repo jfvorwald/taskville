@@ -342,8 +342,20 @@ describe("only the request's own project, session and agent", () => {
     const requestId = await released(h, runtimes[1]);
     await send(codexSource(h), codexHook("SessionEnd"));
     expectCleared(h, requestId, CODEX_AGENT);
-    // Nothing is open any more, so a further end is one of an unknown session again.
-    expect((await send(codexSource(h), codexHook("SessionEnd"))).ignored).toBe(true);
+  });
+
+  it("Codex: an end is known by a helper's request, and its repeat is a duplicate", async () => {
+    const h = bootBridge(dbPath());
+    harness = h;
+    const requestId = await released(h, runtimes[1], { agent_id: CHILD });
+    const id = hookId();
+    const end = () => send(codexSource(h), codexHook("SessionEnd"), id);
+    expect((await end()).results.map((r) => r.status)).toEqual(["accepted"]);
+    // The lead's end says nothing of its helper's request.
+    expectStillOpen(h, requestId);
+    await send(codexSource(h), codexHook("SubagentStop", { agent_id: CHILD }));
+    expect(stateOf(h, requestId)).toBe("answered_elsewhere");
+    expect((await end()).results.map((r) => r.status)).toEqual(["duplicate"]);
   });
 
   it.each(["Stop", "Interrupt"])(

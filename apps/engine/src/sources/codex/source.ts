@@ -93,8 +93,8 @@ export class CodexSource {
 
   /**
    * A session is known once its main agent is registered in the project's projection (it survives
-   * a restart), and while it has an open request: its end must close that even when its start was
-   * never recorded.
+   * a restart), or once it or a helper of it has asked for permission: its end must close what is
+   * open even when its start was never recorded.
    */
   #knownSession(ctx: MapContext, sessionId: string): boolean {
     const projection = this.#storage.projection<ProjectState>(ctx.projectId);
@@ -104,7 +104,9 @@ export class CodexSource {
     // Registered, not merely present: any other hook for the session leaves a placeholder agent.
     return (
       (Object.hasOwn(agents, id) && agents[id]?.registered === true) ||
-      Object.values(requests).some((r) => r.agentId === id && r.state === "open")
+      Object.values(requests).some(
+        (r) => r.sessionId === sessionId && r.agentId.startsWith("codex:"),
+      )
     );
   }
 
