@@ -746,6 +746,27 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     return onAPlace ?? crowded?.stop ?? at(w.lx, w.lz);
   }
 
+  /** It waits on the plaza, and where it stands it now covers another who asks, or is covered. */
+  const crowdsAsker = (w: Walker) =>
+    w.hold && w.area === null && w.path.length === 0 && meetsAsker(w, w.lx, w.lz);
+
+  /**
+   * Asked where it would cover another who asks, or be covered: it goes to the nearest plaza
+   * point that shows both. It stays where there is none.
+   */
+  function stepClear(w: Walker) {
+    let best: { node: string; total: number } | undefined;
+    for (const node of plazaNodes) {
+      const { x, z } = pos(node);
+      if (heldByOther(w, node) || meetsAsker(w, x, z) || inTheWay(w, x, z)) continue;
+      const total = cheapest(w, node)?.total;
+      if (total !== undefined && (!best || total < best.total)) best = { node, total };
+    }
+    if (!best) return;
+    w.goal = { kind: "spot", node: best.node };
+    plan(w);
+  }
+
   /** Cancels the trip: only the step to a safe place is still walked. */
   function halt(w: Walker) {
     w.halted = true;
@@ -1244,6 +1265,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
           fresh.push(w);
         } else {
           retarget(w);
+          // One who arrived with its request already stands clear: its spawn point saw to that.
+          if (crowdsAsker(w)) stepClear(w);
           // Only now: a request that stops the walk under way reads that walk's own certainty.
           w.guessed = guessed;
         }

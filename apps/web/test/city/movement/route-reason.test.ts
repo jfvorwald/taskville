@@ -309,12 +309,13 @@ describe("the Everyday walk", () => {
   });
 });
 
-// A known limit (M11.24): heard of this way round, one waits where the walk to the Test Lab has to
-// stop, and nothing within reach of that walker shows both.
+// A known limit (M11.24): heard of this way round, the walk to the Test Lab has to stop where the
+// other one waits. That one walks clear once it asks too, and both are seen from 00:30 on.
 const STILL_COVERED: Record<string, string[]> = {
   "busy, the other project first": [
     "0001 under 0005: from 24000, 920 px",
     "0001 under 0005 (asks): from 26000, 287 px",
+    "0005 under 0001 (asks): from 27250, 19 px",
   ],
 };
 
@@ -344,6 +345,8 @@ describe.each([
       }
     }
     expect(firstOfEach(covered)).toEqual(STILL_COVERED[`${name}, ${order}`] ?? []);
+    const late = [...covered.keys()].filter((key) => Number(key.split("from ")[1]) > 30_000);
+    expect(late).toEqual([]);
   });
 });
 
@@ -355,6 +358,24 @@ it.each([2, 5])("%i who ask from the plaza never cover each other", (n) => {
   run(8_000);
   expect([...askersCovered(nav, new Set(intents.map(({ id }) => id)))]).toEqual([]);
 });
+
+// A break names a plaza point, and whoever takes it may be asked for there.
+it.each([0, 1, 2, 3, 4, 5, 6, 7, 8])(
+  "a break at plaza point %i puts nobody over or under another who waits there",
+  (index) => {
+    const intents: NavIntent[] = [
+      { id: "p0", area: null },
+      { id: "p1", area: null },
+      { id: "p2", area: null },
+      { id: "q", area: null, breakSpot: { kind: "plaza", index } },
+    ];
+    const { nav, run } = bench(intents);
+    run(20_000);
+    nav.sync(intents.map((intent) => ({ ...intent, hold: true })));
+    run(8_000);
+    expect([...askersCovered(nav, new Set(intents.map(({ id }) => id)))]).toEqual([]);
+  },
+);
 
 /** What is hidden of each asker's head, raised hand and ring, as drawn, by whom. */
 function askersCovered(nav: Navigator, holds: ReadonlySet<string>): Map<string, number> {
