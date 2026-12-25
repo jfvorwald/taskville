@@ -1305,8 +1305,14 @@ export class CrewFormation {
    */
   private assignHands(ids: readonly string[]): void {
     const taken: Point[] = [];
-    const at = (index: number, radius: number) =>
-      offset({ angle: this.spots[index].doorAngle ?? this.spots[index].angle, radius });
+    // Where it is drawn handing over: by its door, or straight out from its parent.
+    const at = (index: number, radius: number) => {
+      const { doorAngle, angle } = this.spots[index];
+      return offset({
+        angle: this.straight.has(ids[index]) ? angle : (doorAngle ?? angle),
+        radius,
+      });
+    };
     for (const [index, id] of ids.entries()) {
       if (!this.hands.has(id)) continue;
       const kept = this.hands.get(id) ?? Math.min(handoverRadius(0), this.spots[index].radius);

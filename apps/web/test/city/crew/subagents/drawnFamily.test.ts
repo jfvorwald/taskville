@@ -62,4 +62,22 @@ describe("a family as it is drawn", () => {
     }
     expect(covering).toEqual(LIMITS);
   });
+
+  // By the bar the second helper is drawn straight out, not by its door.
+  it("keeps every handover clear of one that is drawn straight out", () => {
+    const byTheBar = { x: 10.2, z: -1.8 };
+    const spots = new CrewFormation().at(byTheBar, 1, 3);
+    expect(spots.some(({ handAngle }) => handAngle !== undefined)).toBe(true);
+    const handovers = spots.map((spot) => {
+      const way = groundSpot(spot, 1, 0, spot.handAngle);
+      const at = clearOfParent(way, 0, spot.radius, undefined, spot.hand);
+      return screenOf(byTheBar.x + at.x, byTheBar.z + at.z);
+    });
+    const onTop = handovers.flatMap((a, i) =>
+      handovers.flatMap((b, j) =>
+        j > i && Math.abs(a.x - b.x) < 28 && Math.abs(a.y - b.y) < 46 ? [`${i} and ${j}`] : [],
+      ),
+    );
+    expect(onTop).toEqual([]);
+  });
 });
