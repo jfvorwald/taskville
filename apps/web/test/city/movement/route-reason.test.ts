@@ -516,6 +516,20 @@ describe("a request on a full street", () => {
   });
 });
 
+// Clear of another's body is not enough: its own legs and ring have to be seen too.
+it("stops where nobody standing hides its head, legs or ring", () => {
+  const other = work("b", "workshop");
+  const { nav, run } = bench([work("a", "dispatch"), other]);
+  nav.sync([work("a", "test_lab"), other]);
+  run(6_000);
+  expect(at(nav, "a").walking).toBe(true);
+  nav.sync([work("a", "test_lab", { hold: true }), other]);
+  run(9_000);
+  const [a, b] = [nav.get("a"), nav.get("b")];
+  if (!a || !b) throw new Error("no agents");
+  expect(silhouettes(L).hides(a, b, false)).toEqual({ head: false, area: 0 });
+});
+
 describe("how sure a destination is, across a request", () => {
   // The walk to the Archives is interrupted; the Test Lab arrives with the request or during it.
   it.each([
@@ -696,7 +710,10 @@ describe("a request on other walks", () => {
     nav.sync([...fill, head, work("q1", "dispatch")]);
     run(3_000);
     nav.sync([...fill, head, work("q1", "workshop")]);
-    run(5_500);
+    // Until it has come up to the head, wherever on the way that one stopped.
+    for (let ms = 0; ms < 12_000 && dist(at(nav, "q1"), at(nav, "q0")) >= 0.7; ms += FRAME_MS) {
+      run(FRAME_MS);
+    }
     const before = at(nav, "q1");
     expect(before.walking).toBe(true);
     expect(dist(before, at(nav, "q0"))).toBeLessThan(0.7);

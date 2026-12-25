@@ -712,8 +712,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     const good = (stop: Waypoint) => {
       if (!clearToStand(w, stop.x, stop.z)) return false;
       const asker = meetsAsker(w, stop.x, stop.z);
-      if (asker || inTheWay(w, stop.x, stop.z)) {
-        const { head, area } = hiddenAt(w, stop.x, stop.z);
+      const { head, area } = hiddenAt(w, stop.x, stop.z);
+      if (asker || area > 0 || inTheWay(w, stop.x, stop.z)) {
         const gain = crowded
           ? Number(crowded.asker) - Number(asker) ||
             Number(crowded.head) - Number(head) ||
