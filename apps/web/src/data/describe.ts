@@ -546,7 +546,8 @@ const INTERRUPTS: ReadonlySet<DescriptionState> = new Set([
 /**
  * What the ambient surfaces show at `now` (design "Between quick calls"). A new sentence is painted
  * at most once every `PAINT_MS`, so a call that starts and finishes inside that shows only its
- * outcome. A decision, a failure, a closure and a privacy change do not wait.
+ * outcome. A decision, a failure, a closure and a privacy change do not wait, and "Unknown", which
+ * is no work sentence, holds nothing back.
  */
 export function paceDescription(
   painted: Painted | undefined,
@@ -559,7 +560,10 @@ export function paceDescription(
     return { description: next, at: painted.at };
   }
   const urgent =
-    shown.private !== next.private || shown.state === "needs_you" || INTERRUPTS.has(next.state);
+    shown.private !== next.private ||
+    shown.state === "needs_you" ||
+    shown.state === "unknown" ||
+    INTERRUPTS.has(next.state);
   if (urgent || now - painted.at >= PAINT_MS) return { description: next, at: now };
   return { description: shown, at: painted.at, dueAt: painted.at + PAINT_MS };
 }

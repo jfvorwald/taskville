@@ -433,6 +433,15 @@ describe("quick calls", () => {
     expect(paceDescription(hidden, said(1), now).description.line).toBe("Read a.ts");
   });
 
+  it("does not hold Unknown over the work that follows it", () => {
+    // A new turn and its first activity arrive as two events, a moment apart.
+    const unknown: Description = { ...said(0), state: "unknown", line: "Unknown" };
+    const first = paceDescription(undefined, unknown, t0);
+    const next = paceDescription(first, said(0), t0 + 5);
+    expect(next.description.line).toBe("Reading a.ts");
+    expect(next).not.toHaveProperty("dueAt");
+  });
+
   it("does not restart the wait when only details change", () => {
     const first = paceDescription(undefined, said(0), t0);
     const same = paceDescription(first, { ...said(0), moreRequests: 1 }, t0 + 600);
