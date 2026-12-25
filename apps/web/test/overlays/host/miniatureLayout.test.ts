@@ -324,6 +324,18 @@ describe("where a card set apart goes", () => {
     expect(length(settled)).toBeLessThanOrEqual(270);
   });
 
+  it("goes to the margin rather than across the plaza, where its line stays short", () => {
+    const person = body(400, 450);
+    const placed = (x: Rect) => place(x, [around(x, 60)]) as PlacedCard;
+    expect(placed(person).left).toBe(24);
+    expect(length(placed(person))).toBeLessThanOrEqual(270);
+    // Too far from either edge for that, it stays near its person.
+    const middle = placed(body(720, 450));
+    expect(middle.left).toBeGreaterThan(24);
+    expect(middle.left + middle.width).toBeLessThan(1416);
+    expect(length(middle)).toBeLessThanOrEqual(270);
+  });
+
   it("leaves a short line's card alone when its person settles", () => {
     const person = body(1000, 450);
     const first = place(person, [around(person, 60)]) as PlacedCard;

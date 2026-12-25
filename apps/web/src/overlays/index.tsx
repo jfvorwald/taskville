@@ -309,7 +309,16 @@ export function OverlayRoot({
   const shared = (id: string, props: OverlayProps): ReactNode | undefined => {
     if (id === agentLabelsOverlay.id) return cards(props);
     if (id === countsHeaderOverlay.id) {
-      return <CountsHeader {...props} onOldest={openOldest} liveStore={liveStore} />;
+      // The preview's city holds every project; a recording is of one.
+      const everyProject = preview !== null && live;
+      return (
+        <CountsHeader
+          {...props}
+          onOldest={openOldest}
+          liveStore={liveStore}
+          everyProject={everyProject}
+        />
+      );
     }
     if (id === recentLineOverlay.id) return recent;
     return undefined;

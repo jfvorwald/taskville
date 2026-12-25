@@ -39,12 +39,15 @@ export interface ProjectPickerProps {
    * to choose from.
    */
   readonly filters?: readonly OtherProjectNeedsYou[] | undefined;
+  /** The city shows every project at once, so that no filter is the one shown. */
+  readonly everyProject?: boolean | undefined;
 }
 
 /** The header's project switcher. Renders nothing until the app is paired. */
-export function ProjectPicker({ filters }: ProjectPickerProps = {}) {
+export function ProjectPicker({ filters, everyProject }: ProjectPickerProps = {}) {
   const secret = useOptionalSession();
-  return secret === null ? null : <PairedProjectPicker secret={secret} filters={filters} />;
+  if (secret === null) return null;
+  return <PairedProjectPicker secret={secret} filters={filters} everyProject={everyProject} />;
 }
 
 async function fetchProjects(
@@ -61,7 +64,8 @@ async function fetchProjects(
   return projects;
 }
 
-function PairedProjectPicker({ secret, filters }: ProjectPickerProps & { secret: string }) {
+function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
+  const { secret, filters, everyProject = false } = props;
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const currentProjectId = useCurrentProjectId();
   const called = useProjectLabel();
@@ -148,7 +152,7 @@ function PairedProjectPicker({ secret, filters }: ProjectPickerProps & { secret:
             key={p.id}
             className={styles.filter}
             style={{ "--tv-project": projectTint(p.id) } as CSSProperties}
-            aria-pressed={p.id === currentProjectId}
+            aria-pressed={everyProject ? undefined : p.id === currentProjectId}
             title={name}
             aria-label={
               waiting === undefined

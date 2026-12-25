@@ -175,3 +175,17 @@ describe("ProjectPicker under privacy", () => {
     expect(everything()).not.toMatch(/Alpha|Beta/);
   });
 });
+
+// M11.18: a filter looks pressed only when the city shows that project alone (#587 filters).
+describe("ProjectPicker where the city shows every project", () => {
+  it("presses no filter", async () => {
+    stubProjects(projects);
+    await render(
+      <SessionProvider value="secret">
+        <ProjectPicker filters={[]} everyProject />
+      </SessionProvider>,
+    );
+    await expect.element(page.getByRole("button", { name: "Beta" })).toBeVisible();
+    expect(document.querySelectorAll("[aria-pressed]")).toHaveLength(0);
+  });
+});

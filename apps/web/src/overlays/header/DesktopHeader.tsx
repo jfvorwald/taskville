@@ -22,6 +22,8 @@ export interface DesktopHeaderProps {
   readonly onOldest?: (() => void) | undefined;
   /** While a recording is shown: how many need you now. `counts` are then the recording's. */
   readonly liveNeedsYou?: number | undefined;
+  /** The city shows every project at once. */
+  readonly everyProject?: boolean | undefined;
 }
 
 /** What to say when the city may be behind. Nothing while it is live. */
@@ -86,7 +88,7 @@ const LIVE_GROUP = { role: "group", "aria-label": "Live" } as const;
  * there are. History, sound and settings follow at the right.
  */
 export function DesktopHeader(props: DesktopHeaderProps) {
-  const { counts, otherProjects, release, onOldest, liveNeedsYou } = props;
+  const { counts, otherProjects, release, onOldest, liveNeedsYou, everyProject } = props;
   const connection = useData((s) => s.connection);
   const agents = useSyncExternalStore(
     movementLabels.subscribe,
@@ -107,7 +109,7 @@ export function DesktopHeader(props: DesktopHeaderProps) {
         </svg>
         <span>Taskville</span>
       </div>
-      <ProjectPicker filters={otherProjects} />
+      <ProjectPicker filters={otherProjects} everyProject={everyProject} />
       {trouble !== undefined && (
         <p className={styles.trouble} role="status">
           {trouble}

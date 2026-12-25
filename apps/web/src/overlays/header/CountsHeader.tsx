@@ -24,7 +24,10 @@ export function CountsHeader({
   mode,
   onOldest,
   liveStore = dataStore,
+  everyProject,
 }: OverlayProps & {
+  /** The city shows every project at once. */
+  everyProject?: boolean | undefined;
   onOldest?: (() => void) | undefined;
   /** What is live while the header's own counts are a recording's. */
   liveStore?: DataStore | undefined;
@@ -50,6 +53,7 @@ export function CountsHeader({
         otherProjects={otherProjects}
         release={release}
         onOldest={onOldest}
+        everyProject={everyProject}
         liveNeedsYou={mode === "history" ? (ready ? needsYouTotal : stored) : undefined}
       />
     );

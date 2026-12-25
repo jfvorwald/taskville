@@ -300,16 +300,19 @@ function nearby(board: Board, card: LayoutCard, body: Rect): Candidate | undefin
   return best;
 }
 
+/**
+ * Beside the person; else in a margin while its line stays short, since a card out there covers
+ * none of the city; else near them; else in a margin all the same, or anywhere.
+ */
 function place(board: Board, card: LayoutCard): Candidate | undefined {
   const { body } = card;
-  const near =
-    body === undefined
-      ? undefined
-      : (cheapest(board, card, beside(card, body)) ??
-        (board.close ? nearby(board, card, body) : undefined));
+  const next = body === undefined ? undefined : cheapest(board, card, beside(card, body));
+  if (next !== undefined) return next;
+  const edge = cheapest(board, card, margins(board.request, card));
+  if (edge !== undefined && (edge.line === undefined || lengthOf(edge.line) <= LONG)) return edge;
   return (
-    near ??
-    cheapest(board, card, margins(board.request, card)) ??
+    (body !== undefined && board.close ? nearby(board, card, body) : undefined) ??
+    edge ??
     cheapest(board, card, everywhere(board.request, card))
   );
 }
