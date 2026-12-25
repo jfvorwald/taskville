@@ -27,6 +27,7 @@ import { pixelsOf, screenOf, shared } from "../layout/drawnRobot.ts";
 const L = CITY_LAYOUT;
 const moment = loadMoment("everyday");
 const PROJECT = moment.projects[0]?.id as string;
+const AREAS = L.areas.map(({ id }) => id);
 const ID = "claude-code:f1100000-0000-4000-8000-000000000001";
 const HELPER = `${ID}:ridge-scout`;
 const FRAME_MS = 50;
@@ -409,6 +410,24 @@ it.each(L.areas.map(({ id }) => id))("one of eight at %s who asks shows its head
   expect(hidden).toEqual([]);
 });
 
+it.each(AREAS)("askers at %s who others walk up to settle, clear of each other", (area) => {
+  const all = Array.from({ length: 8 }, (_, n) => work(`w${n}`, area));
+  const early = all.map((intent, n) => (n < 4 ? intent : { ...intent, area: null }));
+  const { nav, run } = bench(early);
+  run(20_000);
+  const asked = (from: NavIntent[]) => from.map((intent, n) => ({ ...intent, hold: n < 4 }));
+  nav.sync(asked(early));
+  run(8_000);
+  nav.sync(asked(all));
+  run(40_000);
+  const place = () => nav.list().map((a) => [a.id, a.x, a.z]);
+  const settled = place();
+  run(20_000);
+  expect(place()).toEqual(settled);
+  const holds = new Set(["w0", "w1", "w2", "w3"]);
+  expect([...askersCovered(nav, holds)].filter(([pair]) => pair.includes("(asks)"))).toEqual([]);
+});
+
 // Stepping out to be seen does not give the place up.
 it("goes back to its place in line once it is answered", () => {
   const intents = Array.from({ length: 8 }, (_, n) => work(`w${n}`, "workshop"));
@@ -423,6 +442,78 @@ it("goes back to its place in line once it is answered", () => {
   run(12_000);
   expect(where()).toEqual(before);
 });
+
+/** Who standing at a desk hides the head of `id`. */
+function overHead(nav: Navigator, id: string): string[] {
+  const asker = nav.get(id);
+  if (!asker) throw new Error(`no agent ${id}`);
+  return nav
+    .list()
+    .filter((o) => o !== asker && o.slotId !== null && !o.onTheWay)
+    .filter((o) => o.x + o.z > asker.x + asker.z && silhouettes(L).hides(asker, o, false).head)
+    .map((o) => o.id);
+}
+
+/** One at every desk of the city, but for those `skip` leaves empty. */
+const everyDesk = (skip?: string) =>
+  AREAS.filter((area) => area !== skip).flatMap((area) =>
+    Array.from({ length: 3 }, (_, n) => work(`${area}${n}`, area)),
+  );
+
+// A break keeps the desk, and it may be asked for on the plaza.
+it.each([0, 1, 2, 3, 4, 5, 6, 7, 8])(
+  "a break at plaza point %i asks with its head in view, and keeps its desk",
+  (index) => {
+    const hidden: string[] = [];
+    for (const area of AREAS) {
+      const others = everyDesk(area);
+      const me = work("q", area, { rest: "waiting", breakSpot: { kind: "plaza", index } });
+      const { nav, run } = bench([...others, me]);
+      run(30_000);
+      const desk = nav.get("q")?.slotId;
+      nav.sync([...others, { ...me, hold: true }]);
+      run(8_000);
+      hidden.push(...overHead(nav, "q").map((o) => `${area}: by ${o}`));
+      expect(nav.get("q")?.slotId).toBe(desk);
+      nav.sync([...others, work("q", area)]);
+      run(30_000);
+      const back = nav.get("q");
+      const seat = slot(back?.slotId ?? "none");
+      expect(dist(back as Point, seat)).toBeLessThan(0.01);
+    }
+    expect(hidden).toEqual([]);
+  },
+);
+
+// The desk in front may still be on its way when the request comes: it arrives afterwards, and
+// nothing in the store changes then.
+describe.each([false, true])(
+  "one who asks before the others arrive, reduced motion %s",
+  (still) => {
+    it.each(AREAS)("at %s comes to show its head, and then stands still", (area) => {
+      const hidden: string[] = [];
+      for (let i = 0; i < 4; i++) {
+        const all = Array.from({ length: 6 }, (_, n) => work(`w${n}`, area));
+        const early = all.map((intent, n) => (n <= i ? intent : { ...intent, area: null }));
+        const { nav, run } = bench(early);
+        nav.setReducedMotion(still);
+        run(20_000);
+        const asked = (from: NavIntent[]) =>
+          from.map((intent, n) => ({ ...intent, hold: n === i }));
+        nav.sync(asked(early));
+        run(8_000);
+        nav.sync(asked(all));
+        run(40_000);
+        hidden.push(...overHead(nav, `w${i}`).map((o) => `${i} by ${o}`));
+        const place = () => nav.list().map((a) => [a.id, a.x, a.z]);
+        const settled = place();
+        run(20_000);
+        expect(place()).toEqual(settled);
+      }
+      expect(hidden).toEqual([]);
+    });
+  },
+);
 
 /** What is hidden of each asker's head, raised hand and ring, as drawn, by whom. */
 function askersCovered(nav: Navigator, holds: ReadonlySet<string>): Map<string, number> {

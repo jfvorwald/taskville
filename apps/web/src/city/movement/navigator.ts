@@ -780,11 +780,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   function needsRoom(w: Walker): boolean {
     if (w.path.length > 0 || w.departing || w.view.gone) return false;
     if (w.parentId !== undefined && walkers.has(w.parentId)) return false;
-    // On a plaza point the spawn point or the walk there has already chosen among them.
-    const onPlaza = plazaNodes.some((n) => dist(pos(n), { x: w.lx, z: w.lz }) < 1e-9);
-    // One with a desk to go to, asked before it set out, keeps the point it was given.
-    if (onPlaza && w.hold && w.area !== null) return false;
-    if (w.hold) return meetsAsker(w, w.lx, w.lz) || (!onPlaza && headHidden(w));
+    if (w.hold) return meetsAsker(w, w.lx, w.lz) || headHidden(w);
     return w.area === null && w.breakNode === null && meetsAsker(w, w.lx, w.lz);
   }
 
@@ -870,6 +866,16 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     w.aside ??= { ...w.last, x: w.lx, z: w.lz };
     w.path = [{ ...w.last, ...to, free: true }];
     w.still = true;
+  }
+
+  /** Steps those who need it to where they are seen, or out of the way of one who asks. */
+  function makeRoom(atOnce: (w: Walker) => boolean) {
+    // Newest first: of two, the one that came later moves.
+    for (const w of [...walkers.values()].reverse()) {
+      if (!needsRoom(w)) continue;
+      stepClear(w);
+      if (w.path.length > 0 && atOnce(w)) snap(w);
+    }
   }
 
   /** Cancels the trip: only the step to a safe place is still walked. */
@@ -1092,7 +1098,10 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     // Waiting for its destination to last: it stands where it is.
     if (w.pending !== null) return;
     const end = w.path[w.path.length - 1];
-    if (end !== undefined) moveTo(w, end);
+    if (end !== undefined) {
+      moveTo(w, end);
+      arrived = true;
+    }
     w.path = [];
     w.turnMs = 0;
     // One stopped by a request keeps its place in the lane, and its way out of a line.
@@ -1235,6 +1244,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         w.offZ = 0;
       }
       settle(w);
+      arrived = true;
     }
     w.view.x = w.lx + w.offX;
     w.view.z = w.lz + w.offZ;
@@ -1299,6 +1309,9 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     }
     if (changed) reconcile();
   }
+
+  /** Somebody finished a walk since the last look for room. */
+  let arrived = false;
 
   /** The break spot an area change cancelled, per agent, ignored until the intent changes it. */
   const cancelledSpot = new Map<string, string>();
@@ -1411,11 +1424,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       if (syncOptions.place === true) {
         for (const w of fresh) snap(w);
       }
-      for (const w of walkers.values()) {
-        if (!needsRoom(w)) continue;
-        stepClear(w);
-        if (syncOptions.place === true && fresh.includes(w)) snap(w);
-      }
+      makeRoom((w) => syncOptions.place === true && fresh.includes(w));
       for (const w of walkers.values()) present(w);
     },
 
@@ -1434,6 +1443,11 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         }
         for (const w of walkers.values()) settle(w);
         confirm(nowMs);
+      }
+      // One who has just come to rest may stand over one who asks, and no new intent says so.
+      if (arrived) {
+        arrived = false;
+        makeRoom(() => reducedMotion);
       }
       for (const w of walkers.values()) present(w);
     },
