@@ -1,0 +1,899 @@
+import { StrictMode } from "react";
+import { flushSync } from "react-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page, utils } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import type { Attention } from "../../data/domain.ts";
+import { createDataStore, type DataStore } from "../../data/store.ts";
+import { SessionProvider } from "../../pairing/session.tsx";
+import { createAnchorSource } from "../host/anchors.ts";
+import type { OverlayMode, OverlayProps } from "../host/types.ts";
+import { getSettingsStore } from "../settings/store.ts";
+import { ActionCard, type ActionCardProps } from "./ActionCard.tsx";
+
+// M11.17 (#585): a card shows the exact input of the request it would answer, or offers no answer.
+// Synthetic data only. Everything goes through the card's store, fetch, session and surface.
+
+const SINCE = new Date(Date.now() - 30_000).toISOString();
+/** Longer than the card's settle delay. */
+const SETTLE = { timeout: 4000 };
+/** Longer than one re-check of the hold. */
+const RECHECK = { timeout: 9000 };
+const TOKEN = `ghp_${"a1B2c3D4e5".repeat(4).slice(0, 36)}`;
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const refusal = (status: number, code: string) => json(status, { error: { code, message: "no" } });
+
+function deferred() {
+  let resolve!: (value: Response) => void;
+  const promise = new Promise<Response>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Resolves before the browser paints what the last change committed. */
+const beforePaint = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+
+// --- the world --------------------------------------------------------------------------------
+
+interface Over {
+  [key: string]: unknown;
+}
+
+const requestOf = (over: Over = {}) => ({
+  id: "req-1",
+  agentId: "a1",
+  sessionId: "sess-1",
+  kind: "permission",
+  toolName: "Bash",
+  answerable: true,
+  openedAt: SINCE,
+  state: "open",
+  late: false,
+  mergedRequestIds: [],
+  ...over,
+});
+
+const needsYou = (agentId: string, requestId: string): Attention => ({
+  agentId,
+  level: "needs_you",
+  kind: "permission",
+  since: SINCE,
+  requestId,
+  heuristic: false,
+});
+
+function worldOf(request: Over = {}, name = "Ada") {
+  return {
+    agents: { a1: { id: "a1", displayName: name }, a2: { id: "a2", displayName: "Bo" } },
+    requests: {
+      "req-1": requestOf(request),
+      "req-2": requestOf({ id: "req-2", agentId: "a2", sessionId: "sess-2" }),
+    },
+    sessions: { "sess-1": { id: "sess-1", sourceId: "claude-code", workingDirectory: "/work/a" } },
+  } as never;
+}
+
+function makeStore(request: Over = {}, projectId = "proj-1"): DataStore {
+  const store = createDataStore();
+  store.setState({
+    projectId,
+    connection: "live",
+    attention: [needsYou("a1", "req-1"), needsYou("a2", "req-2")],
+    state: worldOf(request),
+  });
+  return store;
+}
+
+const held = (over: Over = {}): Over => ({
+  requestId: "req-1",
+  projectId: "proj-1",
+  sessionId: "sess-1",
+  toolName: "Bash",
+  toolInput: { command: "echo alpha-input" },
+  cwd: "/work/a",
+  ...over,
+});
+
+interface Call {
+  url: string;
+  method: string;
+  body?: Record<string, unknown>;
+}
+
+function createEngine() {
+  const calls: Call[] = [];
+  const engine = {
+    calls,
+    input: (_url: string): Response | Promise<Response> => json(200, held()),
+    command: (body: Record<string, unknown>): Response | Promise<Response> =>
+      body.type === "session.open"
+        ? json(200, {
+            command: {
+              id: "c-open",
+              requestId: body.requestId,
+              status: "succeeded",
+              result: { outcome: "copy-only", sessionId: "sess-1", cwd: "/work/a" },
+            },
+          })
+        : json(200, {
+            command: { id: "c-decide", requestId: body.requestId, status: "delivered" },
+          }),
+    fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const body =
+        init?.body === undefined
+          ? undefined
+          : (JSON.parse(String(init.body)) as Record<string, unknown>);
+      calls.push({ url, method: init?.method ?? "GET", ...(body === undefined ? {} : { body }) });
+      return init?.method === "POST" ? engine.command(body ?? {}) : engine.input(url);
+    }) as typeof fetch,
+  };
+  return engine;
+}
+
+type Engine = ReturnType<typeof createEngine>;
+const posts = (engine: Engine) => engine.calls.filter((c) => c.method === "POST");
+const gets = (engine: Engine) => engine.calls.filter((c) => c.method === "GET");
+
+// --- mounting and finding ---------------------------------------------------------------------
+
+interface Options {
+  store?: DataStore;
+  engine?: Engine;
+  selectedId?: string;
+  mode?: OverlayMode;
+  secret?: string | null;
+  surface?: ActionCardProps["surface"];
+  height?: number;
+}
+
+function overlayProps(selectedId: string, mode: OverlayMode): OverlayProps {
+  return {
+    mode,
+    selectors: {
+      counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
+    },
+    selection: { selectedId, select: () => {} },
+    anchors: createAnchorSource(),
+    intents: { available: mode === "live", run: () => {} },
+    settings: { get: (_k, f) => f, set: () => {} },
+  };
+}
+
+function tree(options: Required<Pick<Options, "store" | "engine">> & Options) {
+  const { store, engine, selectedId = "a1", mode = "live", secret = "secret-1" } = options;
+  const card = (
+    <div style={{ position: "relative", width: 360, height: options.height ?? 640 }}>
+      <ActionCard
+        {...overlayProps(selectedId, mode)}
+        store={store}
+        fetch={engine.fetch}
+        {...(options.surface === undefined ? {} : { surface: options.surface })}
+      />
+    </div>
+  );
+  return secret === null ? card : <SessionProvider value={secret}>{card}</SessionProvider>;
+}
+
+async function mount(options: Options = {}) {
+  const store = options.store ?? makeStore();
+  const engine = options.engine ?? createEngine();
+  const view = await render(tree({ ...options, store, engine }));
+  return {
+    store,
+    engine,
+    view,
+    rerender: (next: Options) => view.rerender(tree({ ...options, store, engine, ...next })),
+  };
+}
+
+const card = () => document.querySelector<HTMLElement>('[data-testid="action-card"]');
+const inputText = () =>
+  document.querySelector<HTMLElement>('[data-testid="action-card-input"]')?.textContent ?? null;
+const text = () => card()?.textContent ?? "";
+const markup = () => document.body.innerHTML;
+const spoken = () => utils.aria.renderAriaTree(utils.aria.generateAriaTree(document.body));
+
+const buttons = (name: string | RegExp) =>
+  page.getByRole("button", { name, exact: typeof name === "string" }).elements();
+const button = (name: string) => buttons(name)[0] as HTMLButtonElement | undefined;
+const allow = () => button("Allow once");
+const deny = () => button("Deny");
+const openSession = () => button("Open session");
+const reveal = () => buttons(/reveal/i)[0] as HTMLButtonElement | undefined;
+
+async function reviewable() {
+  await vi.waitFor(() => expect(allow()?.disabled).toBe(false), SETTLE);
+}
+
+/** Nothing on screen, in the accessibility tree or in the markup holds `fragment`. */
+function expectNowhere(fragment: string) {
+  expect(text()).not.toContain(fragment);
+  expect(spoken()).not.toContain(fragment);
+  expect(markup()).not.toContain(fragment);
+}
+
+/** No answer can be given: the buttons are gone, and nothing was sent. */
+function expectNoDecision(engine: Engine) {
+  expect(allow()).toBeUndefined();
+  expect(deny()).toBeUndefined();
+  expect(posts(engine).filter((c) => c.body?.type === "permission.decide")).toHaveLength(0);
+}
+
+function stubClipboard() {
+  const writeText = vi.fn(async (_text: string) => {});
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  return writeText;
+}
+
+const privacy = (on: boolean) => getSettingsStore().set("privacyMode", on);
+
+beforeEach(() => privacy(false));
+afterEach(() => {
+  privacy(false);
+  Reflect.deleteProperty(navigator, "clipboard");
+});
+
+// --- the same request ID in two projects -----------------------------------------------------
+
+describe("the same request ID in another project", () => {
+  function twoProjects() {
+    const first = deferred();
+    const second = deferred();
+    const engine = createEngine();
+    engine.input = (url) => (url.endsWith("projectId=proj-1") ? first.promise : second.promise);
+    const answerFirst = () =>
+      first.resolve(json(200, held({ toolInput: { command: "echo first-project-input" } })));
+    const answerSecond = () =>
+      second.resolve(
+        json(200, held({ projectId: "proj-2", toolInput: { command: "echo second-input" } })),
+      );
+    return { engine, answerFirst, answerSecond };
+  }
+
+  /** The store switches to the other project, as choosing one in the header does. */
+  function switchTo(store: DataStore, projectId: string) {
+    store.setState({ projectId, state: worldOf({}, "Ada") });
+  }
+
+  it("drops a first lookup that answers last: not shown, not spoken, nothing sent", async () => {
+    const { engine, answerFirst, answerSecond } = twoProjects();
+    const { store } = await mount({ engine });
+    await vi.waitFor(() => expect(gets(engine)).toHaveLength(1));
+    switchTo(store, "proj-2");
+    await vi.waitFor(() => expect(gets(engine)).toHaveLength(2));
+    answerSecond();
+    await vi.waitFor(() => expect(inputText()).toBe("echo second-input"));
+    answerFirst();
+    await sleep(100);
+    expect(inputText()).toBe("echo second-input");
+    expectNowhere("first-project-input");
+    expect(posts(engine)).toHaveLength(0);
+  });
+
+  it("removes the first project's loaded input before the next paint", async () => {
+    const { engine, answerFirst } = twoProjects();
+    const { store } = await mount({ engine });
+    answerFirst();
+    await reviewable();
+    switchTo(store, "proj-2");
+    await beforePaint();
+    expectNowhere("first-project-input");
+    expect(allow()?.disabled ?? true).toBe(true);
+    expect(deny()?.disabled ?? true).toBe(true);
+    expect(posts(engine)).toHaveLength(0);
+  });
+
+  it("does not carry a typed note to the other project's request", async () => {
+    const engine = createEngine();
+    engine.input = (url) =>
+      json(200, held({ projectId: new URL(url, "http://x").searchParams.get("projectId") }));
+    const { store } = await mount({ engine });
+    await reviewable();
+    await page.getByRole("textbox", { name: /note/i }).fill("note for the first project");
+    switchTo(store, "proj-2");
+    await beforePaint();
+    await reviewable();
+    deny()?.click();
+    await vi.waitFor(() => expect(posts(engine)).toHaveLength(1));
+    expect(posts(engine)[0]?.body).toMatchObject({
+      projectId: "proj-2",
+      decision: { behavior: "deny" },
+    });
+    expect(JSON.stringify(posts(engine)[0]?.body)).not.toContain("first project");
+  });
+
+  it("does not keep a finished request's card for another project's agent", async () => {
+    const { store, engine } = await mount();
+    await reviewable();
+    store.setState({
+      projectId: "proj-2",
+      attention: [],
+      state: { agents: {}, requests: {}, sessions: {} } as never,
+    });
+    await beforePaint();
+    expect(card()).toBeNull();
+    await sleep(100);
+    expect(gets(engine).every((c) => c.url.endsWith("projectId=proj-1"))).toBe(true);
+  });
+});
+
+// --- the lookup must be of this very request --------------------------------------------------
+
+describe("a lookup that does not match the request shown", () => {
+  it.each([
+    ["project", { projectId: "proj-other" }],
+    ["session", { sessionId: "sess-other" }],
+    ["request", { requestId: "req-other" }],
+    ["tool", { toolName: "Write" }],
+  ])("another %s: no input, no answer, a plain reason and Open session", async (_name, over) => {
+    const engine = createEngine();
+    engine.input = () =>
+      json(200, held({ ...over, toolInput: { command: "echo someone-elses-input" } }));
+    await mount({ engine });
+    await vi.waitFor(() => expect(text()).toMatch(/does not match|could not load/i));
+    await sleep(700);
+    expect(inputText()).toBeNull();
+    expectNowhere("someone-elses-input");
+    expectNoDecision(engine);
+    expect(openSession()?.disabled).toBe(false);
+  });
+});
+
+describe("an input that is empty, malformed or clipped", () => {
+  const cut = JSON.stringify(held({ toolInput: { command: "echo clipped-input" } })).slice(0, -20);
+  const cases: Array<[string, () => Response]> = [
+    ["no toolInput", () => json(200, held({ toolInput: undefined }))],
+    ["a null input", () => json(200, held({ toolInput: null }))],
+    ["an empty string", () => json(200, held({ toolInput: "" }))],
+    ["only spaces", () => json(200, held({ toolInput: "  \n " }))],
+    ["an empty object", () => json(200, held({ toolInput: {} }))],
+    ["an empty list", () => json(200, held({ toolInput: [] }))],
+    ["a blank command", () => json(200, held({ toolInput: { command: " " } }))],
+    [
+      "a blank command beside a description",
+      () => json(200, held({ toolInput: { command: "", description: "clipped-input" } })),
+    ],
+    ["a bare number", () => json(200, held({ toolInput: 7 }))],
+    ["no tool name", () => json(200, held({ toolName: undefined }))],
+    ["no session", () => json(200, held({ sessionId: undefined }))],
+    ["no project", () => json(200, held({ projectId: undefined }))],
+    ["a body that is not JSON", () => new Response("<html>", { status: 200 })],
+    ["a body cut off", () => new Response(cut, { status: 200 })],
+    [
+      "a body marked truncated",
+      () => json(200, held({ truncated: true, toolInput: { command: "echo clipped-input" } })),
+    ],
+    [
+      "a body marked clipped",
+      () => json(200, held({ clipped: true, toolInput: { command: "echo clipped-input" } })),
+    ],
+    ["a server error", () => refusal(500, "internal")],
+    ["an unauthorized session", () => refusal(401, "unauthorized")],
+  ];
+
+  it.each(cases)("%s: no answer, a reason and Open session", async (_name, respond) => {
+    const engine = createEngine();
+    engine.input = respond;
+    await mount({ engine });
+    await vi.waitFor(() => expect(text()).toMatch(/cannot be answered|could not load/i));
+    await sleep(700);
+    expect(inputText()).toBeNull();
+    expectNowhere("clipped-input");
+    expectNoDecision(engine);
+    expect(openSession()?.disabled).toBe(false);
+  });
+
+  it("offers a fresh lookup after a failed one, never an approval", async () => {
+    const engine = createEngine();
+    engine.input = () => refusal(500, "internal");
+    await mount({ engine });
+    await vi.waitFor(() => expect(button("Try again")).toBeDefined());
+    expect(allow()).toBeUndefined();
+    engine.input = () => json(200, held());
+    button("Try again")?.click();
+    await reviewable();
+    expect(inputText()).toBe("echo alpha-input");
+    expect(gets(engine)).toHaveLength(2);
+  });
+});
+
+describe("a request the card cannot identify", () => {
+  it("no tool: never looked up, never answered, Open session", async () => {
+    const { engine } = await mount({ store: makeStore({ toolName: undefined }) });
+    await vi.waitFor(() => expect(text()).toMatch(/cannot be answered/i));
+    await sleep(100);
+    expect(gets(engine)).toHaveLength(0);
+    expectNoDecision(engine);
+    expect(openSession()?.disabled).toBe(false);
+  });
+
+  it("no session: never looked up, never answered, and no Open session", async () => {
+    const { engine } = await mount({ store: makeStore({ sessionId: undefined }) });
+    await vi.waitFor(() => expect(text()).toMatch(/cannot be answered/i));
+    await sleep(100);
+    expect(gets(engine)).toHaveLength(0);
+    expectNoDecision(engine);
+    expect(openSession()).toBeUndefined();
+    expect(text()).toMatch(/terminal/i);
+  });
+
+  it("no project: never looked up, never answered", async () => {
+    const store = makeStore();
+    store.setState({ projectId: null });
+    const { engine } = await mount({ store });
+    await sleep(100);
+    expect(gets(engine)).toHaveLength(0);
+    expectNoDecision(engine);
+  });
+
+  it("labels an unheld request's reason as the agent's words", async () => {
+    const store = makeStore({
+      answerable: false,
+      reason: { text: "Run the harmless cleanup", masked: false, truncated: false },
+    });
+    await mount({ store });
+    await vi.waitFor(() => expect(text()).toContain("Run the harmless cleanup"));
+    expect(text()).toMatch(/the agent said: .?Run the harmless cleanup/i);
+    expect(text()).toMatch(/terminal/i);
+    expect(inputText()).toBeNull();
+  });
+});
+
+// --- the hold -------------------------------------------------------------------------------
+
+describe("when the hold ends", () => {
+  it("a release learned at lookup: no answer buttons, the request stays", async () => {
+    const engine = createEngine();
+    engine.input = () => refusal(410, "request_expired");
+    await mount({ engine });
+    await vi.waitFor(() => expect(text()).toMatch(/hold ended/i));
+    expectNoDecision(engine);
+    expect(text()).toContain("Ada");
+    expect(text()).toMatch(/terminal|open the session/i);
+    expect(openSession()?.disabled).toBe(false);
+  });
+
+  it.each([
+    ["released", () => refusal(410, "request_expired")],
+    ["unknown to the engine", () => refusal(404, "unknown_request")],
+    ["now for another session", () => json(200, held({ sessionId: "sess-other" }))],
+    ["changed", () => json(200, held({ toolInput: { command: "echo swapped-input" } }))],
+    ["unreachable", () => refusal(500, "internal")],
+  ])(
+    "a shown request found %s loses its buttons and input without a click",
+    async (_name, then) => {
+      const engine = createEngine();
+      await mount({ engine });
+      await reviewable();
+      engine.input = then;
+      await vi.waitFor(() => expect(allow()).toBeUndefined(), RECHECK);
+      expectNoDecision(engine);
+      expect(inputText()).toBeNull();
+      expectNowhere("alpha-input");
+      expectNowhere("swapped-input");
+      expect(text()).toContain("Ada");
+      expect(openSession()?.disabled).toBe(false);
+    },
+  );
+
+  it("forgets revealed values when the hold is released", async () => {
+    const engine = createEngine();
+    engine.input = () => json(200, held({ toolInput: { command: `export T=${TOKEN}` } }));
+    await mount({ engine });
+    await vi.waitFor(() => expect(reveal()).toBeDefined());
+    reveal()?.click();
+    await vi.waitFor(() => expect(inputText()).toContain(TOKEN));
+    engine.input = () => refusal(410, "request_expired");
+    await vi.waitFor(() => expect(inputText()).toBeNull(), RECHECK);
+    expectNowhere(TOKEN);
+  });
+
+  it("keeps the buttons past a clock hint while the engine still holds", async () => {
+    const store = makeStore({ expiresAt: new Date(Date.now() - 60_000).toISOString() });
+    const { engine } = await mount({ store });
+    await reviewable();
+    await vi.waitFor(() => expect(gets(engine).length).toBeGreaterThan(1), RECHECK);
+    expect(allow()?.disabled).toBe(false);
+  });
+
+  it.each(["expired", "answered_elsewhere", "answered_here"])(
+    "a request recorded as %s has no answer buttons and no input",
+    async (state) => {
+      const { store, engine } = await mount();
+      await reviewable();
+      store.setState({ state: worldOf({ state }) });
+      await beforePaint();
+      expectNoDecision(engine);
+      expect(inputText()).toBeNull();
+      expectNowhere("alpha-input");
+      expect(text()).toContain("Ada");
+    },
+  );
+
+  it("sends nothing on a click that lands before the card has redrawn an answered request", async () => {
+    const { store, engine } = await mount();
+    await reviewable();
+    const [allowed, denied] = [allow(), deny()];
+    store.setState({ state: worldOf({ state: "answered_elsewhere" }) });
+    allowed?.click();
+    denied?.click();
+    await sleep(100);
+    expect(posts(engine)).toHaveLength(0);
+  });
+});
+
+// --- who may look and answer -----------------------------------------------------------------
+
+describe("the viewer's ceiling", () => {
+  const nothingOffered = async (engine: Engine, reason: RegExp) => {
+    await vi.waitFor(() => expect(text()).toMatch(reason));
+    await sleep(100);
+    expect(gets(engine)).toHaveLength(0);
+    expect(inputText()).toBeNull();
+    expectNoDecision(engine);
+    expect(openSession()).toBeUndefined();
+  };
+
+  it.each([
+    ["a watch", { surface: "watch" as const }, /this device/i],
+    ["an unknown surface", { surface: "tv" as never }, /this device/i],
+    ["an empty session", { secret: "" }, /not paired/i],
+    ["no session", { secret: null }, /not paired/i],
+  ])("%s gets no lookup, no answer and no Open session", async (_name, options, reason) => {
+    const { engine } = await mount(options);
+    await nothingOffered(engine, reason);
+  });
+
+  it.each(["connecting", "stale", "failed"] as const)(
+    "a %s connection gets no lookup, no answer and no Open session",
+    async (connection) => {
+      const store = makeStore();
+      store.setState({ connection });
+      const { engine } = await mount({ store });
+      await nothingOffered(engine, /connect/i);
+    },
+  );
+
+  it("a desktop surface answers like a browser", async () => {
+    await mount({ surface: "desktop" });
+    await reviewable();
+    expect(openSession()?.disabled).toBe(false);
+  });
+
+  it("clears input and reveals before the paint when the connection goes stale", async () => {
+    const engine = createEngine();
+    engine.input = () => json(200, held({ toolInput: { command: `export T=${TOKEN}` } }));
+    const { store } = await mount({ engine });
+    await vi.waitFor(() => expect(reveal()).toBeDefined());
+    reveal()?.click();
+    await vi.waitFor(() => expect(inputText()).toContain(TOKEN));
+    store.setState({ connection: "stale" });
+    await beforePaint();
+    expectNowhere(TOKEN);
+    expectNowhere("export T=");
+    expectNoDecision(engine);
+    // Back again: a new lookup, and the value is masked again.
+    store.setState({ connection: "live" });
+    await vi.waitFor(() => expect(reveal()).toBeDefined());
+    expect(gets(engine)).toHaveLength(2);
+    expectNowhere(TOKEN);
+  });
+
+  it("sends nothing on a click that lands before the card has redrawn a lost connection", async () => {
+    const { store, engine } = await mount();
+    await reviewable();
+    const [allowed, denied, open] = [allow(), deny(), openSession()];
+    store.setState({ connection: "stale" });
+    allowed?.click();
+    denied?.click();
+    open?.click();
+    await sleep(100);
+    expect(posts(engine)).toHaveLength(0);
+  });
+
+  it("clears the input before the paint when the mode changes to history", async () => {
+    const { rerender, engine } = await mount();
+    await reviewable();
+    await rerender({ mode: "history" });
+    expectNowhere("alpha-input");
+    expectNoDecision(engine);
+    expect(openSession()).toBeUndefined();
+    expect(posts(engine)).toHaveLength(0);
+  });
+
+  it("never paints one request's input beside another's name", async () => {
+    const engine = createEngine();
+    const next = deferred();
+    engine.input = (url) =>
+      url.includes("req-2") ? next.promise : Promise.resolve(json(200, held()));
+    const { rerender } = await mount({ engine });
+    await reviewable();
+    const frames: string[] = [];
+    const observer = new MutationObserver(() => frames.push(text()));
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+    await rerender({ selectedId: "a2" });
+    await vi.waitFor(() => expect(text()).toContain("Bo"));
+    observer.disconnect();
+    expect(frames.filter((f) => f.includes("Bo") && f.includes("alpha-input"))).toEqual([]);
+    expectNowhere("alpha-input");
+  });
+});
+
+// --- privacy --------------------------------------------------------------------------------
+
+describe("privacy", () => {
+  const hidden = ["Ada", "proj-1", "sess-1", "Bash", "/work/a", "alpha-input"];
+  const expectPrivate = () => {
+    for (const fragment of hidden) expectNowhere(fragment);
+    expect(card()?.querySelectorAll("button, textarea, input")).toHaveLength(0);
+    expect(text()).toMatch(/permission needed/i);
+    expect(text()).toMatch(/privacy/i);
+  };
+
+  it("on from the start: no lookup and nothing that names the request", async () => {
+    privacy(true);
+    const { engine } = await mount();
+    await sleep(100);
+    expect(gets(engine)).toHaveLength(0);
+    expectPrivate();
+  });
+
+  it("turned on during a lookup: the late answer is dropped, and leaving looks again", async () => {
+    const pending = deferred();
+    const engine = createEngine();
+    engine.input = () => pending.promise;
+    await mount({ engine });
+    await vi.waitFor(() => expect(gets(engine)).toHaveLength(1));
+    flushSync(() => privacy(true));
+    expectPrivate();
+    pending.resolve(json(200, held()));
+    await sleep(100);
+    expectPrivate();
+    engine.input = () => json(200, held({ toolInput: { command: "echo fresh-input" } }));
+    privacy(false);
+    await vi.waitFor(() => expect(inputText()).toBe("echo fresh-input"));
+    expect(gets(engine)).toHaveLength(2);
+  });
+
+  it("turned on after a reveal: hidden before the paint, masked again afterwards", async () => {
+    const engine = createEngine();
+    engine.input = () => json(200, held({ toolInput: { command: `export T=${TOKEN}` } }));
+    await mount({ engine });
+    await vi.waitFor(() => expect(reveal()).toBeDefined());
+    reveal()?.click();
+    await vi.waitFor(() => expect(inputText()).toContain(TOKEN));
+    await page.getByRole("textbox", { name: /note/i }).fill("typed-note");
+    privacy(true);
+    await beforePaint();
+    expectPrivate();
+    expectNowhere(TOKEN);
+    expectNowhere("typed-note");
+    privacy(false);
+    await vi.waitFor(() => expect(reveal()).toBeDefined());
+    expectNowhere(TOKEN);
+    expect(allow()?.disabled).toBe(true);
+  });
+
+  it("sends nothing on a click that lands before the card has redrawn", async () => {
+    const { engine } = await mount();
+    await reviewable();
+    const [allowed, denied, open] = [allow(), deny(), openSession()];
+    privacy(true);
+    allowed?.click();
+    denied?.click();
+    open?.click();
+    await sleep(100);
+    expect(posts(engine)).toHaveLength(0);
+  });
+
+  it("copies nothing when privacy came on while the session was opening", async () => {
+    const writeText = stubClipboard();
+    const pending = deferred();
+    const engine = createEngine();
+    engine.command = () => pending.promise;
+    await mount({ engine });
+    await reviewable();
+    openSession()?.click();
+    await vi.waitFor(() => expect(posts(engine)).toHaveLength(1));
+    flushSync(() => privacy(true));
+    pending.resolve(
+      json(200, {
+        command: {
+          id: "c-open",
+          status: "succeeded",
+          result: { outcome: "copy-only", sessionId: "sess-1", cwd: "/work/a" },
+        },
+      }),
+    );
+    await sleep(100);
+    expect(writeText).not.toHaveBeenCalled();
+    expectPrivate();
+  });
+
+  it("hides the recorded preview and names in history", async () => {
+    privacy(true);
+    const store = makeStore({ inputPreview: "echo alpha-input" });
+    const { engine } = await mount({ store, mode: "history" });
+    await sleep(100);
+    expectPrivate();
+    expect(gets(engine)).toHaveLength(0);
+  });
+});
+
+// --- one decision ---------------------------------------------------------------------------
+
+describe("one decision, and the engine's real answer", () => {
+  it("two clicks in one tick send one decision", async () => {
+    const { engine } = await mount();
+    await reviewable();
+    const [allowed, denied] = [allow(), deny()];
+    allowed?.click();
+    allowed?.click();
+    denied?.click();
+    await sleep(100);
+    expect(posts(engine)).toHaveLength(1);
+  });
+
+  it("does not send again from a card rebuilt while a decision is on its way", async () => {
+    const pending = deferred();
+    const engine = createEngine();
+    engine.command = () => pending.promise;
+    const { rerender } = await mount({ engine });
+    await reviewable();
+    allow()?.click();
+    await rerender({ mode: "history" });
+    await rerender({ mode: "live" });
+    await vi.waitFor(() => expect(inputText()).toBe("echo alpha-input"));
+    await sleep(700);
+    expect(allow()?.disabled).toBe(true);
+    expect(deny()?.disabled).toBe(true);
+    pending.resolve(json(200, { command: { id: "c", requestId: "req-1", status: "delivered" } }));
+    // The rebuilt card hears of the answer without any other change.
+    await vi.waitFor(() => expect(text()).toMatch(/sent, unconfirmed/i), { timeout: 700 });
+    expect(posts(engine)).toHaveLength(1);
+  });
+
+  it("two windows racing: one POST each, and the loser claims nothing", async () => {
+    const engine = createEngine();
+    let answered = false;
+    engine.command = (body) => {
+      if (answered) return refusal(409, "request_not_open");
+      answered = true;
+      return json(200, {
+        command: { id: "c", requestId: body.requestId, status: "delivered" },
+      });
+    };
+    const first = await render(tree({ store: makeStore(), engine }));
+    const second = await render(tree({ store: makeStore(), engine }));
+    const windows = [first.container, second.container] as HTMLElement[];
+    const find = (at: HTMLElement, name: string) =>
+      Array.from(at.querySelectorAll("button")).find((b) => b.textContent === name);
+    for (const window of windows) {
+      await vi.waitFor(() => expect(find(window, "Allow once")?.disabled).toBe(false), SETTLE);
+    }
+    const [one, two] = windows as [HTMLElement, HTMLElement];
+    const allowed = find(one, "Allow once");
+    const denied = find(two, "Deny");
+    allowed?.click();
+    denied?.click();
+    await vi.waitFor(() => expect(two.textContent).toMatch(/no longer open/i));
+    await vi.waitFor(() => expect(one.textContent).toMatch(/sent, unconfirmed/i));
+    expect(two.textContent).not.toMatch(/sent, unconfirmed/i);
+    expect(find(two, "Deny")).toBeUndefined();
+    expect(two.querySelector('[data-testid="action-card-input"]')).toBeNull();
+    expect(posts(engine).map((c) => c.body?.decision)).toEqual([
+      { behavior: "allow" },
+      { behavior: "deny" },
+    ]);
+  });
+
+  it.each([
+    ["no longer open", 409, "request_not_open", /no longer open/i],
+    ["expired", 410, "request_expired", /hold ended/i],
+    ["not answerable", 422, "not_answerable", /cannot be answered/i],
+    ["rejected as history", 409, "history_context_rejected", /not available/i],
+    ["failing", 500, "internal", /something went wrong/i],
+  ])(
+    "a refusal because the request is %s is shown, never as sent",
+    async (_n, status, code, say) => {
+      const engine = createEngine();
+      engine.command = () => refusal(status, code);
+      await mount({ engine });
+      await reviewable();
+      allow()?.click();
+      await vi.waitFor(() => expect(text()).toMatch(say));
+      expect(text()).not.toMatch(/sent, unconfirmed/i);
+      expect(posts(engine)).toHaveLength(1);
+    },
+  );
+
+  it("does not call a delivery of another request this one's", async () => {
+    const engine = createEngine();
+    engine.command = () =>
+      json(200, { command: { id: "c", requestId: "req-other", status: "delivered" } });
+    await mount({ engine });
+    await reviewable();
+    allow()?.click();
+    await vi.waitFor(() => expect(text()).toMatch(/something went wrong/i));
+    expect(text()).not.toMatch(/sent, unconfirmed/i);
+  });
+
+  it("still shows a refusal that arrives after the card was rebuilt", async () => {
+    const pending = deferred();
+    const engine = createEngine();
+    engine.command = () => pending.promise;
+    await mount({ engine });
+    await reviewable();
+    allow()?.click();
+    flushSync(() => privacy(true));
+    flushSync(() => privacy(false));
+    pending.resolve(refusal(409, "request_not_open"));
+    await vi.waitFor(() => expect(text()).toMatch(/no longer open/i));
+    expectNoDecision({ ...engine, calls: [] });
+  });
+});
+
+// --- full review ----------------------------------------------------------------------------
+
+describe("full review", () => {
+  it("offers no answer before the exact input has been looked up", async () => {
+    const pending = deferred();
+    const engine = createEngine();
+    engine.input = () => pending.promise;
+    await mount({ engine });
+    await vi.waitFor(() => expect(gets(engine)).toHaveLength(1));
+    expect(allow()?.disabled).toBe(true);
+    expect(deny()?.disabled).toBe(true);
+    allow()?.click();
+    deny()?.click();
+    expect(posts(engine)).toHaveLength(0);
+  });
+
+  it("works under StrictMode, which runs every effect twice", async () => {
+    const engine = createEngine();
+    await render(<StrictMode>{tree({ store: makeStore(), engine })}</StrictMode>);
+    await reviewable();
+    expect(inputText()).toBe("echo alpha-input");
+    allow()?.click();
+    await vi.waitFor(() => expect(text()).toMatch(/sent, unconfirmed/i));
+  });
+
+  it("does not enable Allow for an input box that is not drawn", async () => {
+    const engine = createEngine();
+    const { view } = await mount({ engine });
+    const hide = document.createElement("style");
+    hide.textContent = '[data-testid="action-card-input"] { display: none; }';
+    document.head.append(hide);
+    try {
+      await vi.waitFor(() => expect(inputText()).toBe("echo alpha-input"));
+      await sleep(800);
+      expect(allow()?.disabled).toBe(true);
+      hide.remove();
+      await reviewable();
+    } finally {
+      hide.remove();
+      await view.unmount();
+    }
+  });
+
+  it("shows right-to-left letters in the order the command holds them", async () => {
+    const command = "rm a \u05d0\u05d1 \u05d2 1 > b";
+    const engine = createEngine();
+    engine.input = () => json(200, held({ toolInput: { command } }));
+    await mount({ engine });
+    await vi.waitFor(() => expect(inputText()).toBe(command));
+    const node = document.querySelector('[data-testid="action-card-input"]')?.firstChild as Text;
+    const lefts = Array.from({ length: command.length }, (_, i) => {
+      const range = document.createRange();
+      range.setStart(node, i);
+      range.setEnd(node, i + 1);
+      return range.getBoundingClientRect().left;
+    });
+    expect(lefts).toEqual([...lefts].sort((a, b) => a - b));
+  });
+});

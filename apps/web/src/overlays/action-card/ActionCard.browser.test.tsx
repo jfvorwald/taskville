@@ -277,6 +277,13 @@ async function expectAllDisabled() {
   await expect.element(openSession()).toBeDisabled();
 }
 
+/** Answered or ended (M11.17): the answer buttons are gone and Open session is off. */
+async function expectEnded() {
+  await expect.element(allow()).not.toBeInTheDocument();
+  await expect.element(deny()).not.toBeInTheDocument();
+  await expect.element(openSession()).toBeDisabled();
+}
+
 function stubClipboard(impl: (text: string) => Promise<void> = async () => {}) {
   const writeText = vi.fn(impl);
   Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
@@ -433,26 +440,28 @@ describe("ActionCard: exact input", () => {
     expect((window as unknown as { __pwned?: number }).__pwned).toBeUndefined();
   });
 
-  it("keeps Allow disabled while the input is still loading, but never gates Deny", async () => {
+  it("keeps Allow and Deny off while the input is still loading, but not Open session", async () => {
     const pending = deferred<Response>();
     const engine = createEngine();
     engine.input = () => pending.promise;
     await mount({ engine });
     await expect.element(allow()).toBeDisabled();
-    await expect.element(deny()).toBeEnabled();
+    await expect.element(deny()).toBeDisabled();
     await expect.element(openSession()).toBeEnabled();
     pending.resolve(json(200, held()));
     await expect.element(allow(), { timeout: SETTLE }).toBeEnabled();
+    await expect.element(deny()).toBeEnabled();
   });
 
-  it("says so, and keeps Allow disabled, when the input cannot be loaded", async () => {
+  it("says so, and offers no answer, when the input cannot be loaded", async () => {
     const engine = createEngine();
     engine.input = () => errorResponse(500, "internal");
     await mount({ engine });
     await vi.waitFor(() => expect(cardText()).toMatch(/could not load/i));
     expect(cardText()).not.toContain(RAW);
-    await expect.element(allow()).toBeDisabled();
-    await expect.element(deny()).toBeEnabled();
+    await expect.element(allow()).not.toBeInTheDocument();
+    await expect.element(deny()).not.toBeInTheDocument();
+    await expect.element(openSession()).toBeEnabled();
     expect(stateOf()).toBe("open");
   });
 });
@@ -837,7 +846,7 @@ describe("ActionCard: after a decision", () => {
       await vi.waitFor(() => expect(stateOf()).toBe("sent"));
       expect(cardText()).toMatch(/sent, unconfirmed/i);
       expect(cardText()).not.toMatch(/\b(allowed|approved|denied|granted|rejected)\b/i);
-      await expectAllDisabled();
+      await expectEnded();
     },
   );
 
@@ -851,7 +860,7 @@ describe("ActionCard: after a decision", () => {
     expect(cardEl()).not.toBeNull();
     expect(stateOf()).toBe("sent");
     expect(cardText()).toMatch(/sent, unconfirmed/i);
-    await expectAllDisabled();
+    await expectEnded();
   });
 });
 
@@ -862,7 +871,7 @@ describe("ActionCard: states", () => {
     closeRequest(store, "req-1", "answered_elsewhere");
     await vi.waitFor(() => expect(stateOf()).toBe("answered_elsewhere"));
     expect(cardText()).toContain("Answered in the terminal, or its turn ended.");
-    await expectAllDisabled();
+    await expectEnded();
   });
 
   it("expired by an event: says expired and disables every button", async () => {
@@ -871,7 +880,7 @@ describe("ActionCard: states", () => {
     closeRequest(store, "req-1", "expired");
     await vi.waitFor(() => expect(stateOf()).toBe("expired"));
     expect(cardText()).toMatch(/expired/i);
-    await expectAllDisabled();
+    await expectEnded();
   });
 
   it("a recorded `expired` outranks everything: says expired, disables every button", async () => {
@@ -881,7 +890,7 @@ describe("ActionCard: states", () => {
     await mount({ engine, store });
     await vi.waitFor(() => expect(stateOf()).toBe("expired"));
     expect(cardText()).toMatch(/expired/i);
-    await expectAllDisabled();
+    await expectEnded();
   });
 
   it("request_not_open: says it is no longer open and disables every button", async () => {
@@ -892,7 +901,7 @@ describe("ActionCard: states", () => {
     await deny().click();
     await vi.waitFor(() => expect(stateOf()).toBe("closed"));
     expect(cardText()).toMatch(/no longer open|already/i);
-    await expectAllDisabled();
+    await expectEnded();
   });
 
   it("not_answerable: becomes the open-session-only card", async () => {
@@ -1059,6 +1068,13 @@ describe("M11.08 session-only recorded previews", () => {
     });
   }
 
+  async function expectNothingOffered(engine: Engine) {
+    await expect.element(page.getByText(/privacy mode is on/i)).toBeVisible();
+    expect(cardEl()?.querySelectorAll("button")).toHaveLength(0);
+    expect(note().elements()).toHaveLength(0);
+    expect(engine.calls).toHaveLength(0);
+  }
+
   async function expectOnlyOpenSession(engine: Engine) {
     await expect.element(openSession()).toBeEnabled();
     expect(cardEl()?.querySelectorAll("button")).toHaveLength(1);
@@ -1118,7 +1134,7 @@ describe("M11.08 session-only recorded previews", () => {
       const settings = getSettingsStore();
       settings.set("privacyMode", true);
       const { engine } = await mount({ store: sessionOnlyStore(toolName, preview) });
-      await expectOnlyOpenSession(engine);
+      await expectNothingOffered(engine);
       // Markup includes text and attributes used for accessible names.
       expect(cardText()).not.toContain(line);
       expect(cardEl()?.outerHTML).not.toContain(line);
@@ -1129,7 +1145,7 @@ describe("M11.08 session-only recorded previews", () => {
       await act(async () => settings.set("privacyMode", true));
       expect(cardText()).not.toContain(line);
       expect(cardEl()?.outerHTML).not.toContain(line);
-      await expectOnlyOpenSession(engine);
+      await expectNothingOffered(engine);
     },
   );
 
@@ -1253,8 +1269,9 @@ describe("M11.08 session-only recorded previews", () => {
           expect(cardText()).not.toContain(privateLine);
 
           flushSync(() => getSettingsStore().set("privacyMode", true));
-          expect(card.outerHTML).not.toContain(line);
-          await expectOnlyOpenSession(engine);
+          const hidden = cardEl();
+          expect(hidden?.outerHTML).not.toContain(line);
+          await expectNothingOffered(engine);
         } finally {
           await page.viewport(viewport.width, viewport.height);
         }
@@ -1357,8 +1374,7 @@ describe("M11.08 session-only recorded previews", () => {
         flushSync(() => settings.set("privacyMode", true));
         await assertPrivate("privacy toggled on");
 
-        if (mode === "live") await expectOnlyOpenSession(engine);
-        else expect(card.element().querySelectorAll("button")).toHaveLength(0);
+        expect(card.element().querySelectorAll("button")).toHaveLength(0);
         expect(engine.calls).toHaveLength(0);
       },
     );
@@ -1561,7 +1577,8 @@ function routedEngine(inputs: Record<string, unknown>) {
   const engine = createEngine();
   engine.input = () => {
     const id = (engine.calls[engine.calls.length - 1]?.path ?? "").split("/")[3] ?? "";
-    return json(200, { ...held(inputs[id]), requestId: id });
+    const sessionId = id === "req-2" ? "sess-2" : "sess-1";
+    return json(200, { ...held(inputs[id]), requestId: id, sessionId });
   };
   return engine;
 }
@@ -1741,7 +1758,13 @@ describe("ActionCard: invisible and reordering characters are shown as <U+XXXX> 
 
   it("marks them in the agent name, session id, tool name and working directory", async () => {
     const engine = createEngine();
-    engine.input = () => json(200, { ...held(), cwd: "/work/\u2066app\u200d" });
+    engine.input = () =>
+      json(200, {
+        ...held(),
+        sessionId: "sess\u200b-1",
+        toolName: "Ba\u0007sh",
+        cwd: "/work/\u2066app\u200d",
+      });
     const store = makeStore({
       agents: { a1: { id: "a1", displayName: "Ada\u202eevil" } },
       requests: {
@@ -1848,8 +1871,8 @@ describe("ActionCard: the exact input must be for this request, and Allow settle
     await vi.waitFor(() => expect(cardText()).toMatch(/could not load/i));
     expect(inputEl()).toBeNull();
     expect(cardText()).not.toContain("rm -rf");
-    await expect.element(allow()).toBeDisabled();
-    await expect.element(deny()).toBeEnabled();
+    await expect.element(allow()).not.toBeInTheDocument();
+    await expect.element(deny()).not.toBeInTheDocument();
   });
 
   it("keeps Allow off for about half a second after the input renders", async () => {
@@ -1949,7 +1972,7 @@ describe("ActionCard: same-request reload (M4.15 L-B)", () => {
       const timers = holdSettleTimers();
       try {
         await reload(trigger, mounted);
-        expect(cardEl()).toBe(card);
+        expect(cardEl() === card).toBe(trigger !== "projectId");
         expect
           .soft((allow().element() as HTMLButtonElement).disabled, "new load starts locked")
           .toBe(true);
@@ -1994,7 +2017,7 @@ describe("ActionCard: same-request reload (M4.15 L-B)", () => {
         }),
       );
       await vi.waitFor(() => expect(inputEl()?.textContent).toContain("echo replacement"));
-      expect(cardEl()).toBe(card);
+      expect(cardEl() === card).toBe(trigger !== "projectId");
       // Two stale reveal indices must not expose the single current mask or make its count negative.
       expect(reveals().elements()).toHaveLength(1);
       expect(cardEl()?.innerHTML).not.toContain("replacement-secret-line-");
@@ -2296,7 +2319,7 @@ describe("ActionCard: a request answered from another tab", () => {
     await mount({ store });
     await vi.waitFor(() => expect(stateOf()).not.toBe("open"));
     expect(cardText()).toMatch(/answered|decision|sent|no longer open/i);
-    await expectAllDisabled();
+    await expectEnded();
   });
 });
 
@@ -2486,7 +2509,7 @@ describe("ActionCard: sent means the engine delivered it", () => {
 // --- timeouts (code review 13) -----------------------------------------------------------------
 
 describe("ActionCard: a request that never answers ends with a message", () => {
-  it("a hung exact-input request ends after the timeout; Deny and Open session stay usable", async () => {
+  it("a hung exact-input request ends after the timeout; Open session stays usable", async () => {
     const engine = createEngine();
     hangOn(engine, (url) => url.startsWith("/v1/requests/"));
     const timers = holdLongTimers();
@@ -2501,8 +2524,8 @@ describe("ActionCard: a request that never answers ends with a message", () => {
     }
     await vi.waitFor(() => expect(cardText()).toMatch(/could not load|timed out|took too long/i));
     expect(cardText()).not.toMatch(/loading/i);
-    await expect.element(allow()).toBeDisabled();
-    await expect.element(deny()).toBeEnabled();
+    await expect.element(allow()).not.toBeInTheDocument();
+    await expect.element(deny()).not.toBeInTheDocument();
     await expect.element(openSession()).toBeEnabled();
   });
 

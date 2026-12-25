@@ -39,6 +39,12 @@
   overflow-wrap: anywhere;
 }
 
+.tool {
+  margin: 0;
+  color: var(--tv-text-muted);
+  overflow-wrap: anywhere;
+}
+
 .cwd {
   margin: 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -63,6 +69,10 @@
   font-size: 0.8125rem;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  /* Right-to-left letters stay in the order the input holds them, and no glyphs are joined. */
+  direction: ltr;
+  unicode-bidi: bidi-override;
+  font-variant-ligatures: none;
 }
 
 .input:focus-visible,
