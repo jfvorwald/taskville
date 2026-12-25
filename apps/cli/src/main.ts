@@ -55,6 +55,7 @@ Commands:
   status --project <id> [--all]               Agents as an indented tree
   events ingest --file <path.jsonl>           Post events from a JSONL file
   events follow --project <id> [--after N]    Stream events
+  events follow --all                         Stream every project's events
   requests [--project <id>] [--all]           List pending requests (read-only)
   import git|transcripts [--project <id>] [--root <path>]   Import history into an archive timeline
       (you start it; transcripts are read for the root from CLAUDE_CONFIG_DIR or ~/.claude and stored redacted)
