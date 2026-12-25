@@ -243,7 +243,7 @@ describe("the first load", () => {
     const { store } = setup(engine);
     const events = heard(store);
     await settled(store, { pa: 5 });
-    expect(engine.timelineUrls).toEqual([range("pa", 1, 2), range("pa", 3, 5)]);
+    expect(engine.timelineUrls).toEqual([range("pa", 3, 5), range("pa", 1, 5)]);
     expect(events).toEqual(span(3, 5).map((n) => ["pa", n, false]));
     expect(sequences(store, "pa")).toEqual(span(1, 5));
     sameState(engine, store, "pa");
@@ -653,15 +653,17 @@ describe("an engine that keeps closing the stream", () => {
       projects: [{ id: "pa", name: "Project pa", builtin: false, head: 1 }],
       computedAt: at(30),
     });
-    engine.fail(isStream, () => new Response(registry), 4);
     const { store, delays } = setup(engine);
-    await vi.waitFor(() => expect(engine.cityUrls).toHaveLength(5));
-    expect(delays).toEqual([0, 500, 1000, 2000]);
+    await settled(store, { pa: 1 });
+    engine.fail(isStream, () => new Response(registry), 4);
+    engine.drop();
+    await vi.waitFor(() => expect(engine.cityUrls).toHaveLength(6));
+    expect(delays).toEqual([0, 500, 1000, 2000, 4000]);
     await settled(store, { pa: 1 });
     engine.heartbeat();
     await quiet();
     engine.drop();
-    await vi.waitFor(() => expect(engine.cityUrls).toHaveLength(6));
+    await vi.waitFor(() => expect(engine.cityUrls).toHaveLength(7));
     expect(delays.at(-1)).toBe(0);
   });
 });
@@ -863,15 +865,15 @@ describe("an engine without the city view", () => {
     const { store } = setup(engine);
     await settled(store, { unsorted: 1 });
     miss(engine, emit.unsorted, 2);
-    const live: number[] = [];
-    engine.drop();
-    await vi.waitFor(() => expect(view(store, "unsorted").connection).toBe("stale"));
+    const seen: string[] = [];
     store.subscribe((s) => {
       const found = s.projects.get("unsorted");
-      if (found?.connection === "live") live.push(found.cursor);
+      if (found) seen.push(`${found.connection} ${found.cursor}`);
     });
+    engine.drop();
     await settled(store, { unsorted: 3 });
-    expect(live[0]).toBe(3);
+    const since = seen.slice(seen.indexOf("stale 1"));
+    expect(since.find((s) => s.startsWith("live"))).toBe("live 3");
   });
 
   it("changes project with the selected one, and only then", async () => {

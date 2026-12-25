@@ -47,6 +47,8 @@ type Detail =
       readonly requestId: string;
       readonly requestKind?: StoredPayload<"request.opened">["kind"];
       readonly toolName?: string;
+      /** True when the source guessed whose request it is. */
+      readonly heuristic?: boolean;
       readonly resolution?: StoredPayload<"request.resolved">["resolution"];
       readonly decision?: StoredPayload<"request.resolved">["decision"];
     }
@@ -118,13 +120,30 @@ const operationOf = (toolName: string): FileOperation => OPERATIONS.get(toolName
 
 const FOLD_MS = 5000;
 
-type Started = StoredPayload<"tool_call.started"> & { receivedAt: string };
+type Started = StoredPayload<"tool_call.started"> & { receivedAt: string; sessionId?: string };
 type Opened = StoredPayload<"request.opened"> & { receivedAt: string };
 
 const present = <T extends object>(fields: T) =>
   Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as {
     [K in keyof T]?: Exclude<T[K], undefined>;
   };
+
+/** Two agents may use one call ID. */
+const callKey = (e: StoredEnvelope, toolCallId: string) =>
+  JSON.stringify([e.agentId ?? "", toolCallId]);
+
+/**
+ * One spelling per file, without `.` steps and doubled slashes. `..` stays: after a link it leads
+ * elsewhere than it reads.
+ */
+const sameFile = (path: string) => path.replace(/\/(?:\.?\/)+/g, "/").replace(/^(?:\.\/)+/, "");
+
+/** The paths, each file once in its first spelling. */
+function distinct(paths: readonly string[]): string[] {
+  const files = new Map<string, string>();
+  for (const path of paths) if (!files.has(sameFile(path))) files.set(sameFile(path), path);
+  return [...files.values()];
+}
 
 /** A field a later engine adds to a payload this build's types do not have yet. */
 const optionalText = (payload: object, field: string): string | undefined => {
@@ -140,8 +159,17 @@ export function recentChanges(events: readonly StoredEnvelope[]): readonly Chang
   const starts = new Map<string, Started>();
   for (const e of events) {
     if (e.type !== "tool_call.started") continue;
-    starts.set(e.payload.toolCallId, { ...e.payload, receivedAt: e.receivedAt });
+    starts.set(callKey(e, e.payload.toolCallId), {
+      ...e.payload,
+      receivedAt: e.receivedAt,
+      ...present({ sessionId: e.sessionId }),
+    });
   }
+  const startOf = (e: StoredEnvelope, toolCallId: string): Started | undefined => {
+    const start = starts.get(callKey(e, toolCallId));
+    const other = start?.sessionId && e.sessionId && start.sessionId !== e.sessionId;
+    return other ? undefined : start;
+  };
   const opened = new Map<string, Opened>();
   const markers = new Map<string, string>();
   const changes: Change[] = [];
@@ -153,8 +181,8 @@ export function recentChanges(events: readonly StoredEnvelope[]): readonly Chang
     if (e.agentId !== agentId) return false;
     if (e.type === "activity.started") return true;
     if (e.type === "tool_call.started") return operationOf(e.payload.toolName) === operation;
-    if (e.type !== "tool_call.finished") return false;
-    const start = starts.get(e.payload.toolCallId);
+    if (e.type !== "tool_call.finished" || e.payload.phase !== "succeeded") return false;
+    const start = startOf(e, e.payload.toolCallId);
     return start === undefined || operationOf(start.toolName) === operation;
   };
   /**
@@ -189,9 +217,9 @@ export function recentChanges(events: readonly StoredEnvelope[]): readonly Chang
         break;
       }
       case "tool_call.finished": {
-        const start = starts.get(e.payload.toolCallId);
+        const start = startOf(e, e.payload.toolCallId);
         const operation = start && operationOf(start.toolName);
-        const paths = [...new Set(start?.filePaths ?? [])];
+        const paths = distinct(start?.filePaths ?? []);
         const detail = {
           kind: e.type,
           phase: e.payload.phase,
@@ -212,6 +240,7 @@ export function recentChanges(events: readonly StoredEnvelope[]): readonly Chang
         if (
           group?.agentId === who &&
           group.operation === operation &&
+          at >= group.firstAt &&
           at - group.firstAt <= FOLD_MS &&
           last?.kind === "tool_call.finished"
         ) {
@@ -219,7 +248,7 @@ export function recentChanges(events: readonly StoredEnvelope[]): readonly Chang
           changes[changes.length - 1] = {
             ...first,
             ...base,
-            paths: [...new Set([...last.paths, ...paths])],
+            paths: distinct([...last.paths, ...paths]),
           };
           break;
         }
@@ -265,9 +294,9 @@ export function recentChanges(events: readonly StoredEnvelope[]): readonly Chang
         add({ kind: e.type });
         break;
       case "request.opened": {
-        const { requestId, kind, toolName } = e.payload;
+        const { requestId, kind, toolName, heuristic } = e.payload;
         opened.set(requestId, { ...e.payload, receivedAt: e.receivedAt });
-        add({ kind: e.type, requestId, requestKind: kind, ...present({ toolName }) });
+        add({ kind: e.type, requestId, requestKind: kind, ...present({ toolName, heuristic }) });
         break;
       }
       case "request.resolved":
@@ -277,7 +306,11 @@ export function recentChanges(events: readonly StoredEnvelope[]): readonly Chang
           {
             kind: e.type,
             requestId: e.payload.requestId,
-            ...present({ requestKind: request?.kind, toolName: request?.toolName }),
+            ...present({
+              requestKind: request?.kind,
+              toolName: request?.toolName,
+              heuristic: request?.heuristic,
+            }),
             ...(e.type === "request.resolved"
               ? present({ resolution: e.payload.resolution, decision: e.payload.decision })
               : {}),

@@ -1,6 +1,12 @@
 import { SESSION_HEADER } from "../pairing/pair.ts";
-import { RECENT_LIMIT } from "./city.ts";
-import type { CityAudience, CitySync, CitySyncOptions, RecentEvents } from "./cityTypes.ts";
+import { isUnread, RECENT_LIMIT } from "./city.ts";
+import type {
+  CityAudience,
+  CitySync,
+  CitySyncOptions,
+  ProjectView,
+  RecentEvents,
+} from "./cityTypes.ts";
 import {
   type CityFrame,
   type CityProject,
@@ -17,12 +23,17 @@ import { backoffMs, startSync } from "./sync.ts";
 
 // Keeps a CityStore in step with the engine over one stream of every project
 // (`/v1/attention/events?view=city`, contracts/http-api.md). Each project has its own position:
-// snapshot at cursor N, the events up to N from its timeline for the recent line, then the
-// stream's events above N, each once. The registry that opens a stream says which projects fell
-// behind while disconnected. An engine without the view is followed one project at a time.
+// snapshot at cursor N, then the stream's events above N, each once. The events up to N, for the
+// recent line, are read from its timeline once the project is live. The registry that opens a
+// stream says which projects fell behind while disconnected. An engine without the view is
+// followed one project at a time.
 
 /** Snapshot, timeline and project reads in progress at once, across all projects. */
 const READS_AT_ONCE = 3;
+/** Of those, recent events: a timeline that does not answer leaves room for the projects. */
+const TAILS_AT_ONCE = 2;
+/** A read not answered in full by then is given up and asked again. */
+const READ_LIMIT_MS = 30_000;
 /** Stream events held for projects still being read, in all. */
 const BUFFER_LIMIT = 1000;
 
@@ -73,11 +84,17 @@ export function startCitySync(options: CitySyncOptions): CitySync {
   const headers = { [SESSION_HEADER]: secret };
   const keepsTail = options.surface !== "watch";
   const gate = limiter(READS_AT_ONCE);
+  const tails = limiter(TAILS_AT_ONCE);
   const root = new AbortController();
   const projects = new Map<string, Tracked>();
   const tasks = new Set<Promise<unknown>>();
 
-  let audience: CityAudience = options.audience ?? { observer: false };
+  const asked = ({ selected, observer }: CityAudience): CityAudience => ({
+    ...(selected === undefined ? {} : { selected }),
+    observer: observer || options.surface === "watch",
+  });
+
+  let audience = asked(options.audience ?? { observer: false });
   /** A selected project the engine said it does not have. */
   let refused: string | undefined;
   /** Aborted to reconnect at once, as for a changed audience. */
@@ -85,8 +102,7 @@ export function startCitySync(options: CitySyncOptions): CitySync {
   let single = false;
   /** The signal of the open city stream; its reads end with it. */
   let stream = AbortSignal.abort();
-  /** Projects of the latest registry not yet caught up. */
-  let unreconciled: Set<string> | undefined;
+  /** Reconnects since the stream last held: until a live event or a heartbeat. */
   let attempt = 0;
 
   store.getState().clear();
@@ -136,14 +152,6 @@ export function startCitySync(options: CitySyncOptions): CitySync {
     store.getState().removeProject(id);
   }
 
-  function reconciled(id: string): void {
-    if (!unreconciled) return;
-    unreconciled.delete(id);
-    if (unreconciled.size > 0) return;
-    unreconciled = undefined;
-    attempt = 0;
-  }
-
   /** The session is over: what was held is no longer the viewer's to see. */
   function revoke(): void {
     if (root.signal.aborted) return;
@@ -157,7 +165,8 @@ export function startCitySync(options: CitySyncOptions): CitySync {
 
   function read(url: string, signal: AbortSignal): Promise<unknown> {
     return gate(signal, async () => {
-      const response = await doFetch(url, { headers, signal });
+      const limited = AbortSignal.any([signal, AbortSignal.timeout(READ_LIMIT_MS)]);
+      const response = await doFetch(url, { headers, signal: limited });
       signal.throwIfAborted();
       if (!response.ok) {
         await response.body?.cancel().catch(() => {});
@@ -230,7 +239,12 @@ export function startCitySync(options: CitySyncOptions): CitySync {
   }
 
   const readTail = (id: string, head: number, signal: AbortSignal) =>
-    readEvents(id, Math.max(1, head - RECENT_LIMIT + 1), head, signal);
+    tails(signal, () => readEvents(id, Math.max(1, head - RECENT_LIMIT + 1), head, signal));
+
+  const unread = (id: string) => {
+    const found = view(id);
+    return keepsTail && found?.state != null && isUnread(found.recent);
+  };
 
   const asRecent = (events: readonly StoredEnvelope[]): RecentEvents => ({
     status: (events[0]?.ingestSequence ?? 1) === 1 ? "complete" : "clipped",
@@ -241,8 +255,8 @@ export function startCitySync(options: CitySyncOptions): CitySync {
 
   /** Applies the project's next event; false when the reducer refuses it. */
   function apply(project: Tracked, event: StoredEnvelope, live: boolean): boolean {
-    const unread = keepsTail && view(project.id)?.recent.status === "unavailable";
-    if (unread) project.since = [...project.since, event].slice(-RECENT_LIMIT);
+    const collecting = unread(project.id);
+    if (collecting) project.since = [...project.since, event].slice(-RECENT_LIMIT);
     try {
       store.getState().applyEvent(project.id, event, { live });
     } catch {
@@ -250,7 +264,7 @@ export function startCitySync(options: CitySyncOptions): CitySync {
     }
     if (live) attempt = 0;
     // A full run since the snapshot is a tail of its own; the older events need no read.
-    if (unread && project.since.length === RECENT_LIMIT) {
+    if (collecting && project.since.length === RECENT_LIMIT) {
       store.getState().setRecent(project.id, asRecent(project.since));
     }
     return true;
@@ -268,25 +282,23 @@ export function startCitySync(options: CitySyncOptions): CitySync {
     }
   }
 
-  /** Reads the tail again until it is read, while the project stays as it is. */
-  function retryTail(project: Tracked, stop: AbortSignal, atOnce = false): void {
-    const found = view(project.id);
-    if (!keepsTail || project.retrying || project.failed) return;
-    if (!found?.state || found.recent.status !== "unavailable") return;
+  /** Asks for the tail until it is read, while the project stays as it is. */
+  function fetchTail(project: Tracked, stop: AbortSignal): void {
+    if (project.retrying || project.failed || !unread(project.id)) return;
     project.retrying = true;
     const { generation } = project;
     const signal = AbortSignal.any([stop, generation.signal]);
     const task = async () => {
-      for (let n = atOnce ? 0 : 1; ; n += 1) {
+      for (let n = 0; ; n += 1) {
         if (n > 0) await sleep(backoffMs(n), signal);
-        if (signal.aborted || view(project.id)?.recent.status !== "unavailable") return;
+        if (signal.aborted || !unread(project.id)) return;
         const { loads } = project;
         const head = cursorOf(project.id);
         try {
           const events = await readTail(project.id, head, signal);
           if (signal.aborted) return;
           if (project.loads !== loads) continue;
-          if (view(project.id)?.recent.status !== "unavailable") return;
+          if (!unread(project.id)) return;
           const later = project.since.filter((event) => event.ingestSequence > head);
           project.since = [];
           const tail = [...events, ...later].slice(-RECENT_LIMIT);
@@ -295,6 +307,9 @@ export function startCitySync(options: CitySyncOptions): CitySync {
         } catch (error) {
           if (error instanceof Unauthorized) return revoke();
           if (signal.aborted) return;
+          if (project.loads === loads && unread(project.id)) {
+            store.getState().setRecent(project.id, { status: "unavailable", events: [] });
+          }
         }
       }
     };
@@ -307,22 +322,19 @@ export function startCitySync(options: CitySyncOptions): CitySync {
 
   async function readAll(project: Tracked, signal: AbortSignal): Promise<void> {
     const { state, computedAt } = await readSnapshot(project.id, signal);
-    let recent: RecentEvents = { status: "unavailable", events: [] };
-    if (keepsTail && state.head === 0) recent = asRecent([]);
-    else if (keepsTail) {
-      try {
-        recent = asRecent(await readTail(project.id, state.head, signal));
-      } catch (error) {
-        // The project does not wait for its tail; it is retried once the project is live.
-        if (error instanceof Unauthorized || signal.aborted) throw error;
-      }
-    }
     signal.throwIfAborted();
-    project.since = [];
-    project.loads += 1;
     project.full = false;
     project.target = Math.max(project.target, state.head);
-    store.getState().loadProject(project.id, { state, observedAt: computedAt, recent });
+    load(project, state, computedAt);
+  }
+
+  /** Puts a snapshot in the store. The project does not wait for its tail. */
+  function load(project: Tracked, state: ProjectState, observedAt: string | null): void {
+    project.since = [];
+    project.loads += 1;
+    const status = keepsTail ? "loading" : "unavailable";
+    const recent = keepsTail && state.head === 0 ? asRecent([]) : ({ status, events: [] } as const);
+    store.getState().loadProject(project.id, { state, observedAt, recent });
   }
 
   async function readRange(
@@ -345,13 +357,11 @@ export function startCitySync(options: CitySyncOptions): CitySync {
     project.failed = true;
     project.buffer = [];
     store.getState().setProjectConnection(project.id, "failed", error);
-    reconciled(project.id);
   }
 
   function live(project: Tracked): void {
     store.getState().setProjectConnection(project.id, "live");
-    reconciled(project.id);
-    retryTail(project, stream);
+    fetchTail(project, stream);
   }
 
   /** Reads until the project has everything known to exist. */
@@ -416,8 +426,6 @@ export function startCitySync(options: CitySyncOptions): CitySync {
   function registry(listed: readonly CityProject[]): void {
     const ids = new Set(listed.map((p) => p.id));
     for (const id of [...projects.keys()]) if (!ids.has(id)) remove(id);
-    unreconciled = ids.size > 0 ? new Set(ids) : undefined;
-    if (ids.size === 0) attempt = 0;
     const found = listed.map((entry) => {
       const project = list(entry);
       // A head below the cursor is another log: nothing held carries over.
@@ -427,10 +435,7 @@ export function startCitySync(options: CitySyncOptions): CitySync {
     });
     // After the projects are listed, so a live city is never an empty one by mistake.
     store.getState().setStream({ mode: "city", connection: "live", error: null });
-    for (const project of found) {
-      if (project.failed) reconciled(project.id);
-      else kick(project);
-    }
+    for (const project of found) kick(project);
   }
 
   function buffer(event: StoredEnvelope): void {
@@ -466,6 +471,7 @@ export function startCitySync(options: CitySyncOptions): CitySync {
         break;
       }
       case "heartbeat":
+        attempt = 0;
         for (const [id, head] of Object.entries(frame.data.heads)) {
           const project = projects.get(id);
           if (!project || head <= project.target) continue;
@@ -555,29 +561,29 @@ export function startCitySync(options: CitySyncOptions): CitySync {
     /** Events above this head are new; those up to it are read to catch up. */
     let head = 0;
 
+    const behind = () => Number.isFinite(head) && data.getState().cursor < head;
     const reflect = ({ connection, error }: DataState) => {
       if (signal.aborted) return;
       if (error === "unauthorized") return revoke();
       store.getState().setStream({ connection, error });
-      const shown = connection === "connecting" ? "loading" : connection;
+      let shown: ProjectView["connection"] = connection === "connecting" ? "loading" : connection;
+      if (connection === "live" && behind()) shown = "stale";
       store.getState().setProjectConnection(id, shown, error ?? undefined);
     };
-    const load = data.getState().applySnapshotState;
+    const { applySnapshotState } = data.getState();
     data.setState({
       applySnapshotState: (state) => {
-        load(state);
+        applySnapshotState(state);
         if (signal.aborted) return;
         supersede(project);
-        project.since = [];
-        project.loads += 1;
-        const recent: RecentEvents =
-          keepsTail && state.head === 0 ? asRecent([]) : { status: "unavailable", events: [] };
-        store.getState().loadProject(id, { state, observedAt: computedAt, recent });
-        retryTail(project, signal, true);
+        load(project, state, computedAt);
+        fetchTail(project, signal);
       },
     });
     data.onEvent((event) => {
-      if (!signal.aborted) apply(project, event, event.ingestSequence > head);
+      if (signal.aborted) return;
+      apply(project, event, event.ingestSequence > head);
+      if (event.ingestSequence === head) reflect(data.getState());
     });
     const unsubscribe = data.subscribe((next, prev) => {
       if (next.connection !== prev.connection) reflect(next);
@@ -654,7 +660,8 @@ export function startCitySync(options: CitySyncOptions): CitySync {
       root.abort();
       await done;
     },
-    setAudience(next) {
+    setAudience(wanted) {
+      const next = asked(wanted);
       const before = audience;
       if (next.selected === before.selected && next.observer === before.observer) return;
       audience = next;

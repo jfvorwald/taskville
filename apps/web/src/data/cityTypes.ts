@@ -27,7 +27,7 @@ export interface CitySyncOptions {
   readonly store: CityStore;
   /** The paired session secret, sent as `X-Taskville-Session` on every request. */
   readonly secret: string;
-  /** A watch reads no timelines and keeps no events. */
+  /** A watch is always an observer, reads no timelines and keeps no events. */
   readonly surface: ViewerContext["surface"];
   readonly audience?: CityAudience;
   /** The project an engine without the city view shows when none is selected. */
@@ -44,8 +44,11 @@ export interface CitySync extends Sync {
 
 /** A project's latest events. An empty `complete` tail is a known quiet project. */
 export interface RecentEvents {
-  /** `complete` reaches sequence 1, `clipped` has older events, `unavailable` was not read. */
-  readonly status: "unavailable" | "complete" | "clipped";
+  /**
+   * `complete` reaches sequence 1 and `clipped` has older events. Both others hold none: `loading`
+   * is being read for the first time, `unavailable` could not be read, or is not for this surface.
+   */
+  readonly status: "loading" | "unavailable" | "complete" | "clipped";
   readonly events: readonly StoredEnvelope[];
 }
 

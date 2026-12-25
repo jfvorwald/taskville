@@ -56,7 +56,13 @@ describe("the city store", () => {
 
   it("gives an agent named like an object's own members nothing it does not have", () => {
     const store = createCityStore({ now: () => NOW });
-    load(store, "pa", [register(eventLog("pa"), "constructor")]);
+    const events = [register(eventLog("pa"), "constructor")];
+    store.getState().addProject("pa", "Project pa", false);
+    store.getState().loadProject("pa", {
+      state: { ...replay("pa", events), activity: {} },
+      observedAt: at(30),
+      recent: { status: "complete", events },
+    });
     const [agent] = selectScopedAgents(store.getState());
     expect(agent?.agentId).toBe("constructor");
     expect(agent).not.toHaveProperty("activity");

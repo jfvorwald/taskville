@@ -73,14 +73,22 @@ export const selectScopedRequests = (state: CityState): readonly ScopedRequest[]
 
 const scopedKey = (projectId: string, id: string): string => JSON.stringify([projectId, id]);
 
+/** Whether a project's events up to now are still to be read. */
+export const isUnread = ({ status }: RecentEvents): boolean =>
+  status === "loading" || status === "unavailable";
+
 /** The recent events after `event` was added at the end. */
 function withEvent(recent: RecentEvents, event: StoredEnvelope): RecentEvents {
-  if (recent.status === "unavailable") return recent;
+  if (isUnread(recent)) return recent;
   const events = [...recent.events, event];
   return events.length <= RECENT_LIMIT
     ? { status: recent.status, events }
     : { status: "clipped", events: events.slice(-RECENT_LIMIT) };
 }
+
+/** A source may name anything `constructor`. */
+const own = <T>(record: Readonly<Record<string, T>>, id: string | undefined): T | undefined =>
+  id !== undefined && Object.hasOwn(record, id) ? record[id] : undefined;
 
 const NONE: readonly never[] = [];
 
@@ -112,9 +120,8 @@ export function createCityStore(options: { now?: () => number } = {}): CityStore
     const open = Object.values(state.requests).filter(isOpenRequest);
     const calls = Object.values(state.toolCalls).sort((a, b) => a.startSeq - b.startSeq);
     const agents = Object.values(state.agents).map((agent): ScopedAgent => {
-      const activity = state.activity[agent.id];
-      const session =
-        activity?.sessionId === undefined ? undefined : state.sessions[activity.sessionId];
+      const activity = own(state.activity, agent.id);
+      const session = own(state.sessions, activity?.sessionId);
       const tools = calls.filter((call) => call.agentId === agent.id);
       const requests = open.filter((request) => request.agentId === agent.id);
       const before = byAgent.get(agent);
