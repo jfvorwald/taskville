@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { easeCameraTo, highlightState } from "./highlightState.ts";
+import { highlightState } from "./highlightState.ts";
 
 // M5.08 (ARCHITECTURE.md 2.10 "Crew tab", issue #66): the city-side family highlight, as pure
 // functions. Plain-data in, plain-data out; no React, no three.js. (These pure tests are named
@@ -20,8 +20,6 @@ import { easeCameraTo, highlightState } from "./highlightState.ts";
 //     tethers: { from: string; to: string }[]; // dotted lines, parent -> each child, child order
 //     bounceId: string | null;    // hovered family member to bounce once, else null
 //   }
-//   easeCameraTo(view: {x, z, zoom}, target: {x, z}): {x, z, zoom}
-//     the camera target moves to the agent; zoom is returned unchanged (never zoomed on click).
 //
 // Children are the recorded links only (constitution IV): subagents by parentAgentId, teammates
 // of a lead by team. A grandchild is not in its grandparent's family.
@@ -98,15 +96,5 @@ describe("highlightState", () => {
       teams: { T: { leadAgentId: "L2" } },
     });
     expect(s.childIds).toEqual(["t2", "t1"]);
-  });
-});
-
-describe("easeCameraTo", () => {
-  it("moves the camera target and never changes zoom", () => {
-    expect(easeCameraTo({ x: 0, z: 0, zoom: 37 }, { x: 4, z: -2 })).toEqual({
-      x: 4,
-      z: -2,
-      zoom: 37,
-    });
   });
 });

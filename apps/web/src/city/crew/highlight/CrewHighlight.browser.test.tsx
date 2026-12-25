@@ -15,7 +15,7 @@ import { render } from "vitest-browser-react";
 import { PROJECT } from "../../../../test/data/fake-engine.ts";
 import { createDataStore } from "../../../data/store.ts";
 import { CameraDriver } from "../../interaction/CameraDriver.tsx";
-import { createCameraRig } from "../../interaction/cameraRig.ts";
+import { cameraRig } from "../../interaction/cameraRig.ts";
 import { selectionStore } from "../../interaction/selection.ts";
 import { agent, stateOf, sub } from "../subagents/testScene.tsx";
 import { CrewHighlight } from "./CrewHighlight.tsx";
@@ -26,16 +26,9 @@ import { createHighlightStore } from "./highlightStore.ts";
 // o (an unrelated agent, outside the family) at (-3,0,1). Each is a Group with userData.agentId.
 //
 // Interface these tests add or pin (everything else is the PR as it stands):
-//   <CrewHighlight store inputs rig? reducedMotion? />
-//     rig            the CameraRig the city's CameraDriver reads (default: the app-wide cameraRig).
-//                    A crew pick moves the camera THROUGH the rig, so an orbited camera
-//                    (azimuthOffset != 0) still ends up looking at the picked bot, with the same
-//                    zoom and the same azimuthOffset. (CameraDriver rewrites the camera pose every
-//                    frame while orbited, so moving the camera object directly is overwritten.)
-//                    The rig therefore needs a ground focus (pan) that CameraDriver applies; its
-//                    shape is the implementer's call; only the behavior below is pinned.
-//     reducedMotion  true: hovering never lifts a bot (no bounce), and a pick moves the camera in
-//                    one step (no interpolated frames in between).
+//   <CrewHighlight store inputs reducedMotion? />
+//     The highlight never moves the camera (M11.16): a pick inside the family only highlights.
+//     reducedMotion  true: hovering never lifts a bot (no bounce).
 //   Dimming: a mesh swapped back to a pooled material by another system every frame must not make
 //     fade clones pile up: live (cloned, not yet disposed) clones stay bounded, all are disposed
 //     when the tab closes, and the pooled material itself is never disposed.
@@ -53,7 +46,6 @@ interface Harness {
   groups: Record<string, Group>;
   pooled: MeshStandardMaterial;
   oMesh: Mesh;
-  rig: ReturnType<typeof createCameraRig>;
   inputs: ReturnType<typeof createHighlightStore>;
   focusLog: { x: number; z: number }[];
 }
@@ -89,7 +81,6 @@ async function mount(opts: { reducedMotion?: boolean; swap?: boolean } = {}): Pr
   const h = {
     groups: {},
     pooled: new MeshStandardMaterial({ color: 0x3366cc }),
-    rig: createCameraRig(),
     inputs: createHighlightStore(),
     focusLog: [],
   } as unknown as Harness;
@@ -119,11 +110,10 @@ async function mount(opts: { reducedMotion?: boolean; swap?: boolean } = {}): Pr
           }
         }}
       >
-        <CameraDriver rig={h.rig} />
+        <CameraDriver />
         <CrewHighlight
           store={store}
           inputs={h.inputs}
-          rig={h.rig}
           reducedMotion={opts.reducedMotion === true}
         />
         <Probe h={h} />
@@ -136,46 +126,34 @@ async function mount(opts: { reducedMotion?: boolean; swap?: boolean } = {}): Pr
   return h;
 }
 
-afterEach(() => selectionStore.select(null));
+afterEach(() => {
+  selectionStore.select(null);
+  cameraRig.reset();
+});
 
 const near = (a: { x: number; z: number }, b: { x: number; z: number }) =>
   Math.hypot(a.x - b.x, a.z - b.z);
 
-describe("camera ease on a crew pick", () => {
-  it("works while the camera is orbited: target moves, zoom and azimuth stay", async () => {
-    const h = await mount();
-    h.rig.orbitBy(90);
+describe("a crew pick and the camera", () => {
+  it.each([false, true])("highlights without moving it (reduced motion %s)", async (reduced) => {
+    const h = await mount({ reducedMotion: reduced });
+    cameraRig.orbitBy(90);
     await vi.waitFor(() => expect(h.camera.position.z).toBeCloseTo(-10, 3), FRAME);
-    const zoom = h.camera.zoom;
     h.inputs.open("L");
     await wait(100);
+    const view = cameraRig.getSnapshot();
+    const start = focusOf(h.camera);
+    h.focusLog.length = 0;
     selectionStore.select("c1");
-    await vi.waitFor(() => expect(near(focusOf(h.camera), { x: 4, z: -2 })).toBeLessThan(0.05), {
-      timeout: 4000,
+    await vi.waitFor(() => expect(h.focusLog.length).toBeGreaterThanOrEqual(30), {
+      timeout: 10_000,
     });
-    expect(h.camera.zoom).toBeCloseTo(zoom, 6);
-    expect(h.rig.getSnapshot().azimuthOffset).toBe(90);
+    expect(h.focusLog.filter((p) => near(p, start) > 0.01)).toEqual([]);
+    expect(cameraRig.getSnapshot()).toEqual(view);
   });
 });
 
 describe("reduced motion", () => {
-  it("moves the camera in one step, with no interpolated frames", async () => {
-    const h = await mount({ reducedMotion: true });
-    h.inputs.open("L");
-    await wait(100);
-    const start = focusOf(h.camera);
-    h.focusLog.length = 0;
-    selectionStore.select("c1");
-    await vi.waitFor(() => expect(near(focusOf(h.camera), { x: 4, z: -2 })).toBeLessThan(0.05), {
-      timeout: 4000,
-    });
-    await wait(100);
-    const between = h.focusLog.filter(
-      (p) => near(p, start) > 0.05 && near(p, { x: 4, z: -2 }) > 0.05,
-    );
-    expect(between).toEqual([]);
-  });
-
   // Frame-count waits allow up to 30 s each on a starved machine; the enclosing test timeout must
   // cover them, or the browser default (15 s) cuts the test off first (roborev 6645).
   it("never lifts a hovered bot", { timeout: 120_000 }, async () => {

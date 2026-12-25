@@ -53,11 +53,3 @@ export function highlightState({
     bounceId: hoveredId != null && family.has(hoveredId) ? hoveredId : null,
   };
 }
-
-/** The camera target moves to the agent; zoom is never changed by a click. */
-export function easeCameraTo(
-  view: { x: number; z: number; zoom: number },
-  target: { x: number; z: number },
-): { x: number; z: number; zoom: number } {
-  return { x: target.x, z: target.z, zoom: view.zoom };
-}
