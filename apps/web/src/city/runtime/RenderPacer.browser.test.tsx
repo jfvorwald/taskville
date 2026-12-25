@@ -15,7 +15,9 @@ import { RenderPacer } from "./RenderPacer.tsx";
 
 const WINDOW_FRAMES = 60;
 const MOVING_MIN_RENDERS = 54;
-const IDLE_MAX_RENDERS_PER_SECOND = 22;
+const IDLE_MAX_RENDERS = 22;
+const IDLE_MIN_RENDERS = 15;
+const FRAME_MS = 1000 / 60;
 const IDLE_SETTLE_MS = 1500;
 
 const WALKING = [
@@ -42,13 +44,11 @@ const nextFrame = () => new Promise<number>((resolve) => requestAnimationFrame(r
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** Renders drawn while `WINDOW_FRAMES` animation frames go by. */
-async function rendersOverWindow(): Promise<{ count: number; perSecond: number }> {
+async function rendersOverWindow(): Promise<number> {
   await nextFrame();
   const before = renders;
-  const start = performance.now();
   for (let i = 0; i < WINDOW_FRAMES; i++) await nextFrame();
-  const count = renders - before;
-  return { count, perSecond: (count * 1000) / (performance.now() - start) };
+  return renders - before;
 }
 
 /**
@@ -65,7 +65,7 @@ async function settleFromFirstRender() {
 
 async function mountCity() {
   renders = 0;
-  await render(
+  return render(
     <div style={{ width: 200, height: 200 }}>
       <Canvas frameloop="demand">
         <Probe />
@@ -86,18 +86,52 @@ describe("RenderPacer frame rate", () => {
     movementLabels.set(WALKING);
     await mountCity();
     await sleep(300); // let the first frames and the loop settle
-    expect((await rendersOverWindow()).count).toBeGreaterThanOrEqual(MOVING_MIN_RENDERS);
+    expect(await rendersOverWindow()).toBeGreaterThanOrEqual(MOVING_MIN_RENDERS);
   });
 
-  // The idle pace is in time (20 a second), so it is measured in time: beside other browser files
-  // a display frame takes longer than 1/60 s, and 60 of them hold more than 22 idle renders (#609).
-  it("renders at most 22 times a second after 1.5 s with nothing moving", async () => {
-    movementLabels.set([]);
-    await mountCity();
-    await settleFromFirstRender();
-    const { count, perSecond } = await rendersOverWindow();
-    expect(count).toBeGreaterThan(0);
-    expect(perSecond).toBeLessThanOrEqual(IDLE_MAX_RENDERS_PER_SECOND);
+  // On a clock of its own that shows exactly 60 frames a second: beside other browser files the
+  // real one shows far fewer, and then says nothing about the pace (#609).
+  it("renders on at most 22 of 60 animation frames after 1.5 s with nothing moving", async () => {
+    vi.useFakeTimers({
+      toFake: [
+        "requestAnimationFrame",
+        "cancelAnimationFrame",
+        "setTimeout",
+        "clearTimeout",
+        "performance",
+      ],
+    });
+    // React and the canvas mount on real time, between the frames of this clock.
+    const channel = new MessageChannel();
+    const turn = () =>
+      new Promise<void>((resolve) => {
+        channel.port1.onmessage = () => resolve();
+        channel.port2.postMessage(null);
+      });
+    const frames = async (count: number) => {
+      for (let i = 0; i < count; i++) {
+        vi.advanceTimersByTime(FRAME_MS);
+        await turn();
+      }
+    };
+    try {
+      movementLabels.set([]);
+      const city = await mountCity();
+      const deadline = Date.now() + 15_000;
+      while (renders === 0 && Date.now() < deadline) await frames(1);
+      await frames(Math.ceil((IDLE_SETTLE_MS + 500) / FRAME_MS));
+      const before = renders;
+      await frames(WINDOW_FRAMES);
+      const drawn = renders - before;
+      // R3F has one loop for every canvas: it has to run out on the clock it waits for.
+      await city.unmount();
+      await frames(10);
+      expect(drawn).toBeLessThanOrEqual(IDLE_MAX_RENDERS);
+      expect(drawn).toBeGreaterThanOrEqual(IDLE_MIN_RENDERS);
+    } finally {
+      channel.port1.close();
+      vi.useRealTimers();
+    }
   });
 });
 
