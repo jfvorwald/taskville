@@ -123,8 +123,19 @@ it("shows the way of a walk and names it, until the robot is there", async () =>
     });
     expect(parts).toBeGreaterThan(0);
 
+    // The dots run out as it comes near; the arrowhead stays for as long as the walk has a name.
+    let without = 0;
+    let steps = 0;
+    for (; steps < 2_400 && labels.getSnapshot()[0]?.status.startsWith("Toward"); steps++) {
+      if (heads.count !== 1) without++;
+      play(50);
+    }
+    expect(steps).toBeGreaterThan(10);
+    expect(without).toBe(0);
+
     play(120_000);
     expect(lines()?.count).toBe(0);
+    expect(heads.count).toBe(0);
     expect(labels.getSnapshot()[0]?.status).toBe("Testing");
   } finally {
     await screen.unmount();

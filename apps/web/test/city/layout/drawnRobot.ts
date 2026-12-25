@@ -58,18 +58,16 @@ function fill(into: Set<string>, a: Point, b: Point, c: Point): void {
 
 const drawnBefore = new Map<string, Pixels>();
 
-/** A robot of `kind` at `scale`, facing `heading`, over all of `poses`. */
-export function pixelsOf(
+type Corners = (a: Vector3, b: Vector3, c: Vector3) => void;
+
+/** Every visible triangle of that robot, around its feet, in meters. */
+export function eachTriangle(
   heading: number,
   poses: readonly Pose[],
-  kind: RobotKind = "courier",
-  scale = 1,
-): Pixels {
-  const key = `${heading.toFixed(3)} ${JSON.stringify(poses)} ${kind} ${scale}`;
-  const known = drawnBefore.get(key);
-  if (known) return known;
-  const pixels = new Set<string>();
-  const vertex = new Vector3();
+  kind: RobotKind,
+  scale: number,
+  visit: Corners,
+): void {
   for (const { work, asking = false } of poses) {
     // Eight points of a work loop catch the tool at both ends of its swing.
     for (let step = 0; step < (work ? 8 : 1); step++) {
@@ -82,11 +80,9 @@ export function pixelsOf(
       const names = mesh.skeleton.bones.map(({ name }) => name as Parameters<typeof bone>[0]);
       const index = geometry.index;
       if (!index) throw new Error("The robot geometry has no index");
-      const at = (i: number): Point => {
-        mesh.getVertexPosition(i, vertex).applyMatrix4(mesh.matrixWorld).multiplyScalar(scale);
-        const point = projectToScreen(vertex, ZOOM, VIEW, CITY_CAMERA);
-        return { x: point.x - ORIGIN.x, y: point.y - ORIGIN.y };
-      };
+      const [a, b, c] = [new Vector3(), new Vector3(), new Vector3()];
+      const place = (into: Vector3, i: number) =>
+        mesh.getVertexPosition(i, into).applyMatrix4(mesh.matrixWorld).multiplyScalar(scale);
       geometry.groups.forEach(({ start, count }, role) => {
         if (HIDDEN_ROLES.has(ROLES[role] as string)) return;
         for (let i = start; i < start + count; i += 3) {
@@ -96,12 +92,30 @@ export function pixelsOf(
             corners.some((v) => bone(names[skin.getX(v)] as (typeof names)[number]).scale.x === 0)
           )
             continue;
-          fill(pixels, at(corners[0]), at(corners[1]), at(corners[2]));
+          visit(place(a, corners[0]), place(b, corners[1]), place(c, corners[2]));
         }
       });
       dispose();
     }
   }
+}
+
+/** A robot of `kind` at `scale`, facing `heading`, over all of `poses`. */
+export function pixelsOf(
+  heading: number,
+  poses: readonly Pose[],
+  kind: RobotKind = "courier",
+  scale = 1,
+): Pixels {
+  const key = `${heading.toFixed(3)} ${JSON.stringify(poses)} ${kind} ${scale}`;
+  const known = drawnBefore.get(key);
+  if (known) return known;
+  const pixels = new Set<string>();
+  const at = (vertex: Vector3): Point => {
+    const point = projectToScreen(vertex, ZOOM, VIEW, CITY_CAMERA);
+    return { x: point.x - ORIGIN.x, y: point.y - ORIGIN.y };
+  };
+  eachTriangle(heading, poses, kind, scale, (a, b, c) => fill(pixels, at(a), at(b), at(c)));
   drawnBefore.set(key, pixels);
   return pixels;
 }
