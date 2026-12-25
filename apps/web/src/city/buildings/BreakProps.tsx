@@ -7,7 +7,7 @@ import type { CityMaterials } from "./materials.ts";
 const COUNTER_HEIGHT = 1.0;
 const STOOL_HEIGHT = 0.6;
 const BENCH_HEIGHT = 0.5;
-const LAMP_POLE_HEIGHT = 2.0;
+export const LAMP_POLE_HEIGHT = 2.0;
 const LAMP_HEAD_SIZE = 0.3;
 
 type Kind = BreakProp["kind"];

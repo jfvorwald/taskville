@@ -11,7 +11,7 @@ import { crewMarkerLabel, FAN_OUT_MS } from "./crew.ts";
 import { FADE_MS, HAND_OVER_MS, RETURN_MS } from "./lifecycle.ts";
 import { pillMaterial } from "./resources.ts";
 import { SubagentCrew } from "./SubagentCrew.tsx";
-import { TINT_HEX } from "./tint.ts";
+import { SIGNAL_HEX } from "./tint.ts";
 
 // The crew layer in a real R3F scene (roborev fixes for M5.02):
 //  - a crew bot carries `userData.agentId`, so picking a bot selects that agent;
@@ -174,7 +174,7 @@ describe("SubagentCrew in a scene", () => {
       const family = scene.bot("s1")?.parent;
       const marker = family?.children.find((o) => typeof clickOf(o) === "function");
       expect(marker).toBeDefined();
-      (clickOf(marker as Object3D) as () => void)();
+      (clickOf(marker as Object3D) as (event: object) => void)({ stopPropagation() {} });
       await vi.waitFor(() => expect(scene.shown("s4")).toBe(true), FRAME_WAIT);
       await vi.waitFor(() => expect(scene.shown("hiddenChild")).toBe(true), FRAME_WAIT);
     } finally {
@@ -182,7 +182,7 @@ describe("SubagentCrew in a scene", () => {
     }
   }, 30_000);
 
-  it("paints the +N marker with the red of a hidden subagent that needs you", async () => {
+  it("paints the +N marker with the amber of a hidden subagent that needs you", async () => {
     // s4 is behind the "+1 crew" marker; it has an open request, so the marker must say so.
     const scene = await mount([LEAD, sub("s1", "lead"), sub("s2", "lead"), sub("s3", "lead")]);
     try {
@@ -214,7 +214,8 @@ describe("SubagentCrew in a scene", () => {
           .bot("s1")
           ?.parent?.children.find((o): o is Sprite => typeof clickOf(o) === "function");
       await vi.waitFor(
-        () => expect(marker()?.material).toBe(pillMaterial(crewMarkerLabel(1), TINT_HEX.red)),
+        () =>
+          expect(marker()?.material).toBe(pillMaterial(crewMarkerLabel(1), SIGNAL_HEX.needs_you)),
         FRAME_WAIT,
       );
       // And not the plain pill a quiet marker gets.
@@ -304,7 +305,7 @@ describe("SubagentCrew in a scene", () => {
   const fanOut = (scene: Scene): void => {
     const marker = scene.bot("s1")?.parent?.children.find((o) => typeof clickOf(o) === "function");
     expect(marker).toBeDefined();
-    (clickOf(marker as Object3D) as () => void)();
+    (clickOf(marker as Object3D) as (event: object) => void)({ stopPropagation() {} });
   };
 
   it("takes the running crew of a bot out of sight when it goes behind the marker, and back with it on fan-out", async () => {

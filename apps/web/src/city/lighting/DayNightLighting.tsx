@@ -1,9 +1,10 @@
 import { useThree } from "@react-three/fiber";
-import { useEffect, useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo } from "react";
 import { Color } from "three";
 import { resolveTokens, tintHex } from "../../themes/core/contract.ts";
 import { themeController } from "../../themes/core/index.ts";
 import { useTheme } from "../../themes/core/react.ts";
+import { setGroundLightKey } from "../buildings/GroundLight.tsx";
 import { setSharedEmissiveLevel } from "../buildings/materials.ts";
 import type { LightingController } from "./controller.ts";
 import { emissiveLevel } from "./emissive.ts";
@@ -12,11 +13,8 @@ import { useLighting } from "./react.ts";
 import { lightRig } from "./skyColors.ts";
 
 /**
- * The city's lights and sky, driven by the lighting controller: a hemisphere light (ambient),
- * one directional light (sun by day, moon at night) and the scene background. The theme's
- * window and lamp emissives follow `themeController.setMode`, which the controller sets, so they
- * switch from the theme's night palette. No post-processing. Mount it after `ThemedCity` so the
- * sky it sets in an effect wins over the theme's own background effect.
+ * The clock drives the sky, hemisphere and sun. Window and lamp glow use the active theme
+ * palette and the same emissive level. Mount after `ThemedCity` so the clock's sky takes precedence.
  */
 export function DayNightLighting({
   controller = lightingController,
@@ -40,6 +38,11 @@ export function DayNightLighting({
     if (history) r.sky = tintHex(r.sky, theme.history.tint, theme.history.desaturate);
     return r;
   }, [state, themeId, history]);
+
+  useLayoutEffect(() => {
+    setGroundLightKey(scene, rig.sunPosition);
+  }, [scene, rig.sunPosition]);
+  useLayoutEffect(() => () => setGroundLightKey(scene), [scene]);
 
   // The window and lamp glow follow nightness through one shared level, with no per-frame work.
   useEffect(() => {

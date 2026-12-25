@@ -64,6 +64,8 @@ export interface AgentView {
   readonly activity: ActivityView;
   /** False: the body stands still, though `activity` may name recorded work. Absent: at work. */
   readonly atWork?: boolean;
+  /** The activity was inferred, not reported. */
+  readonly activityHeuristic?: boolean;
   readonly attention?: AttentionView;
   readonly placement: Placement;
 }

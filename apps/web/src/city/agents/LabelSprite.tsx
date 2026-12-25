@@ -53,11 +53,13 @@ export interface LabelSpriteProps {
   status: string;
   /** Local height of the label origin above the feet. */
   y: number;
+  /** World meters to the viewer's left of the feet; for a label beside something. Default 0. */
+  aside?: number;
   /** Counter-scale so the label stays one size whatever the agent's size. */
   inverseScale: number;
 }
 
-export function LabelSprite({ name, status, y, inverseScale }: LabelSpriteProps) {
+export function LabelSprite({ name, status, y, aside = 0, inverseScale }: LabelSpriteProps) {
   const [gpu] = useState(createGpu);
   const [tokens, setTokens] = useState(readLabelTokens);
   useEffect(
@@ -85,6 +87,7 @@ export function LabelSprite({ name, status, y, inverseScale }: LabelSpriteProps)
     <sprite
       material={gpu.material}
       position={[0, y, 0]}
+      center={[0.5 + aside / (LABEL_SIZE[0] * inverseScale), 0.5]}
       scale={[LABEL_SIZE[0] * inverseScale, LABEL_SIZE[1] * inverseScale, 1]}
       renderOrder={10}
     />

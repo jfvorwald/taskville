@@ -1,27 +1,21 @@
 import type { Attention } from "../../../data/domain.ts";
-import { attentionPulse, type PulseHue } from "../../attention/pulse.ts";
+import { TROUBLE } from "../../agents/robot/materials.ts";
+import { REQUEST } from "../../attention/resources.ts";
 
 // A subagent is drawn only as a crew bot, so the bot carries the attention signal a block agent
-// would get: red when it needs you, amber when it is in trouble, nothing for waiting. The hue is
-// the one `attentionPulse` gives a block agent, so the two cannot drift apart.
+// would get: the raised palm and ring when it needs you, the outline when it is in trouble,
+// nothing for waiting. Bots out of sight pass theirs on to the pill that stands for them.
 
-export interface CrewBotTint {
-  readonly level: "needs_you" | "trouble";
-  readonly hue: PulseHue;
-}
+export type CrewSignal = "needs_you" | "trouble";
 
-/** The same two hues the stuck rings use (`attention/resources.ts`), the body color while stuck. */
-export const TINT_HEX: Record<PulseHue, string> = { red: "#e5484d", amber: "#f5a524" };
+/** The colors of the two signals, the same as on a session's robot. */
+export const SIGNAL_HEX: Record<CrewSignal, string> = { needs_you: REQUEST, trouble: TROUBLE };
 
-const STEADY = { elapsedMs: 0, reducedMotion: true } as const;
-
-/** The tint for one subagent from the store's attention records (most urgent first). */
-export function crewBotTint(
+/** The signal for one subagent from the store's attention records (most urgent first). */
+export function crewSignal(
   agent: { id: string },
   attention: readonly Attention[],
-): CrewBotTint | undefined {
-  const record = attention.find((a) => a.agentId === agent.id);
-  if (record === undefined || record.level === "waiting") return undefined;
-  const hue = attentionPulse(record.level, STEADY).hue;
-  return hue === null ? undefined : { level: record.level, hue };
+): CrewSignal | undefined {
+  const level = attention.find((a) => a.agentId === agent.id)?.level;
+  return level === "waiting" ? undefined : level;
 }

@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { WORK_AREAS } from "../../../../engine/src/config/config.ts";
-import { AREA_IDS, CITY_LAYOUT, type Footprint } from "../../../src/city/layout/index.ts";
+import {
+  AREA_IDS,
+  CITY_LAYOUT,
+  type Footprint,
+  findPath,
+  nodeById,
+} from "../../../src/city/layout/index.ts";
 
 const L = CITY_LAYOUT;
 
@@ -107,19 +113,66 @@ describe("city layout: workstation slots", () => {
     }
   });
 
-  it("places each slot just outside its own building, facing it", () => {
+  it("connects each slot to its building's facing street or adjoining corner", () => {
     for (const slot of L.slots) {
       const area = L.areas.find((a) => a.id === slot.areaId);
-      expect(area).toBeDefined();
-      if (!area) continue;
+      const anchor = nodeById(L, slot.anchorId);
+      if (!area || !anchor) throw new Error(`Missing area or street anchor for ${slot.id}`);
+      expect(["street", "junction"], slot.id).toContain(anchor.kind);
       const f = area.footprint;
+      const approach = L.streets.find((street) => {
+        const { axis } = street;
+        const along = axis === "x" ? "z" : "x";
+        const facade = axis === "x" ? f.cx + f.halfX : f.cz + f.halfZ;
+        const center = along === "x" ? f.cx : f.cz;
+        // The first street past the east or south facade serves the bay up to either corner.
+        return (
+          anchor[axis] === street.at &&
+          street.at >= facade &&
+          anchor[along] >= street.from &&
+          anchor[along] <= street.to &&
+          !L.streets.some(
+            (other) =>
+              (other.axis === axis && other.at >= facade && other.at < street.at) ||
+              (other.axis === along &&
+                other.at > Math.min(center, anchor[along]) &&
+                other.at < Math.max(center, anchor[along])),
+          )
+        );
+      });
+      if (!approach) throw new Error(`${slot.id} is off its facing street and adjoining corners`);
+      const access = findPath(L, anchor.id, slot.nodeId);
+      expect(access, `${slot.id} reaches the street`).not.toBeNull();
+      expect(access?.length, `${slot.id} has a short access spur`).toBeLessThanOrEqual(
+        approach.width * 2,
+      );
+      expect(findPath(L, slot.nodeId, L.plazaNodeId), slot.id).not.toBeNull();
+
       const dx = Math.max(Math.abs(slot.x - f.cx) - f.halfX, 0);
       const dz = Math.max(Math.abs(slot.z - f.cz) - f.halfZ, 0);
-      expect(Math.hypot(dx, dz), slot.id).toBeLessThanOrEqual(1.5);
+      // Corner overflow can extend past the frontage by up to half a ten-meter cell.
+      expect(
+        Math.hypot(dx, dz),
+        `${slot.id} keeps its walk to the building short`,
+      ).toBeLessThanOrEqual(5);
       // facing is a yaw in radians; (sin, cos) points from the slot toward the building.
       const toward = { x: Math.sin(slot.facing), z: Math.cos(slot.facing) };
       const toCenter = { x: f.cx - slot.x, z: f.cz - slot.z };
       expect(toward.x * toCenter.x + toward.z * toCenter.z, slot.id).toBeGreaterThan(0);
+    }
+  });
+
+  it("separates independently reservable plaza stops and work slots", () => {
+    const plazaStops = L.graph.nodes.filter(({ kind }) => kind === "plaza");
+    expect(plazaStops.length).toBeGreaterThan(1);
+    for (const [index, plaza] of plazaStops.entries()) {
+      for (const other of [...plazaStops.slice(index + 1), ...L.slots]) {
+        // Default navigator personal spacing, including when both destinations are occupied.
+        expect(
+          Math.hypot(plaza.x - other.x, plaza.z - other.z),
+          `${plaza.id} / ${other.id}`,
+        ).toBeGreaterThanOrEqual(0.7);
+      }
     }
   });
 });

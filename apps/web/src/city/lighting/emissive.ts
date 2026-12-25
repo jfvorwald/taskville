@@ -6,7 +6,7 @@
  */
 
 /** The glow level in full day: at most a quarter of the night level. */
-export const DAY_EMISSIVE = 0.15;
+export const DAY_EMISSIVE = 0.24;
 
 export function emissiveLevel(nightness: number): number {
   const n = Math.min(1, Math.max(0, nightness));

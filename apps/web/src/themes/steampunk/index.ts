@@ -1,3 +1,4 @@
+import { frontRoofEdge, ROOF_THICKNESS } from "../../city/buildings/parts.ts";
 import { CITY_LAYOUT } from "../../city/layout/index.ts";
 import type { ThemeAccent, ThemeDefinition, ThemeTokens } from "../core/contract.ts";
 
@@ -56,9 +57,7 @@ const night: Partial<ThemeTokens> = {
   "--tv-city-window-glow": "#ffe0a0",
 };
 
-const ROOF_THICKNESS = 0.25;
-
-/** The tallest building carries the clock tower: a crown, a face and a belfry cap. */
+/** The tallest building carries the clock tower: a crown and cap around its roof light, and a face. */
 function clockTower(): ThemeAccent[] {
   const tallest = [...CITY_LAYOUT.areas].sort((a, b) => b.height - a.height)[0];
   if (tallest === undefined) return [];
@@ -73,10 +72,10 @@ function clockTower(): ThemeAccent[] {
       tone: "dark",
       glow: false,
       x: 0,
-      y: top + 0.35,
+      y: top + 0.1,
       z: 0,
       sx: halfX * 2 - 0.5,
-      sy: 0.7,
+      sy: 0.2,
       sz: halfZ * 2 - 0.5,
     },
     {
@@ -121,11 +120,11 @@ function clockTower(): ThemeAccent[] {
       tone: "neon",
       glow: false,
       x: 0,
-      y: top + 0.8,
+      y: top + 0.69,
       z: 0,
-      sx: halfX * 2 - 1.4,
+      sx: 1.5,
       sy: 0.2,
-      sz: halfZ * 2 - 1.4,
+      sz: 1.5,
     },
   ];
 }
@@ -134,10 +133,9 @@ function clockTower(): ThemeAccent[] {
 function chimney(): ThemeAccent[] {
   const workshop = CITY_LAYOUT.areas.find((a) => a.id === "workshop");
   if (workshop === undefined) return [];
-  const { halfX, halfZ } = workshop.footprint;
   const h = workshop.height;
-  const x = halfX - 0.8;
-  const z = -(halfZ - 0.8);
+  const x = -2.3;
+  const z = -1.4;
   return [
     {
       id: "chimney-stack",
@@ -145,11 +143,11 @@ function chimney(): ThemeAccent[] {
       tone: "neon",
       glow: false,
       x,
-      y: h + ROOF_THICKNESS + 1.3,
+      y: h + ROOF_THICKNESS + 1.22,
       z,
-      sx: 0.6,
-      sy: 2.6,
-      sz: 0.6,
+      sx: 0.69,
+      sy: 2.44,
+      sz: 0.7,
     },
     {
       id: "chimney-collar",
@@ -157,29 +155,32 @@ function chimney(): ThemeAccent[] {
       tone: "dark",
       glow: false,
       x,
-      y: h + ROOF_THICKNESS + 2.6,
+      y: h + ROOF_THICKNESS + 2.47,
       z,
-      sx: 0.8,
-      sy: 0.2,
-      sz: 0.8,
+      sx: 0.88,
+      sy: 0.21,
+      sz: 0.88,
     },
   ];
 }
 
 /** Brass trim: a thin band along each front roof edge. */
 function brassTrim(): ThemeAccent[] {
-  return CITY_LAYOUT.areas.map((area) => ({
-    id: `${area.id}-brass-band`,
-    areas: [area.id],
-    tone: "neon" as const,
-    glow: false,
-    x: 0,
-    y: area.height + ROOF_THICKNESS + 0.05,
-    z: area.footprint.halfZ - 0.06,
-    sx: area.footprint.halfX * 2 - 0.2,
-    sy: 0.1,
-    sz: 0.12,
-  }));
+  return CITY_LAYOUT.areas.map((area) => {
+    const edge = frontRoofEdge(area);
+    return {
+      id: `${area.id}-brass-band`,
+      areas: [area.id],
+      tone: "neon",
+      glow: false,
+      x: 0,
+      y: edge.y + 0.05,
+      z: edge.z - 0.06,
+      sx: area.footprint.halfX * 2 - 0.2,
+      sy: 0.1,
+      sz: 0.12,
+    };
+  });
 }
 
 export const steampunkTheme: ThemeDefinition = {

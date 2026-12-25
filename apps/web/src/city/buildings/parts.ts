@@ -2,7 +2,17 @@ import type { AreaId, CityLayout, WorkAreaLayout } from "../layout/index.ts";
 
 /** Which shared material a part uses; the palette maps tones to colors. */
 export type Tone = "wall" | "roof" | "accent" | "dark" | "glass" | "door";
-export type PartRole = "body" | "roof" | "door" | "feature";
+export type PartRole = "body" | "roof" | "door" | "feature" | "trim";
+export type PartShape =
+  | "box"
+  | "door-frame"
+  | "door-plinth"
+  | "sawtooth"
+  | "skylight-cap"
+  | "roof-light"
+  | "dome"
+  | "drum"
+  | "dish";
 
 export interface Vec3 {
   x: number;
@@ -10,55 +20,47 @@ export interface Vec3 {
   z: number;
 }
 
-/** One axis-aligned box of a building: world position of its center, and its size. */
+/** World-space envelope of a solid part, also used by hover and sign placement. */
 export interface BuildingPart {
   role: PartRole;
   tone: Tone;
   position: Vec3;
   size: Vec3;
+  shape: PartShape;
+  glow: number;
 }
 
-const ROOF_THICKNESS = 0.25;
+export const ROOF_THICKNESS = 0.25;
+const SECURITY_CANOPY = { drop: 0.74, thickness: 0.28, depthInset: 0.55 };
 const DOOR = { w: 0.9, h: 1.4, d: 0.1 };
-/** Pushes a front part's face past the body's south wall so the two never share a plane. */
-const FRONT_OFFSET = 0.02;
+const FRONT_OFFSET = 0.025;
 
-/**
- * The boxes that make one building: a body filling the footprint, a roof slab, a door on the
- * south (front) wall, and a few features that give each work area its silhouette. All parts lie
- * inside the footprint. Windows are separate (`windowSites`) because they are instanced.
- */
-export function buildingParts(area: WorkAreaLayout): BuildingPart[] {
-  const { cx, cz, halfX, halfZ } = area.footprint;
-  const h = area.height;
-  const roofY = h + ROOF_THICKNESS / 2;
-  const top = h + ROOF_THICKNESS;
-  const box = (
-    role: PartRole,
-    tone: Tone,
-    x: number,
-    y: number,
-    z: number,
-    sx: number,
-    sy: number,
-    sz: number,
-  ): BuildingPart => ({
-    role,
-    tone,
-    position: { x: cx + x, y, z: cz + z },
-    size: { x: sx, y: sy, z: sz },
-  });
-
-  const parts: BuildingPart[] = [
-    box("body", area.id === "security" ? "dark" : "wall", 0, h / 2, 0, halfX * 2, h, halfZ * 2),
-    box("roof", "roof", 0, roofY, 0, halfX * 2, ROOF_THICKNESS, halfZ * 2),
-    box("door", "door", 0, DOOR.h / 2, halfZ - DOOR.d / 2 + FRONT_OFFSET, DOOR.w, DOOR.h, DOOR.d),
-    ...features(area.id, halfX, halfZ, top, box),
-  ];
-  return parts;
+function doorOffset(id: AreaId): number {
+  if (id === "workshop") return 1.1;
+  if (id === "review") return 1.55;
+  if (id === "test_lab") return -0.65;
+  return 0;
 }
 
-type Box = (
+/** The facade threshold, aligned with the south-facing door and its pool of light. */
+export function doorThreshold(area: WorkAreaLayout): { x: number; z: number } {
+  const { cx, cz, halfZ } = area.footprint;
+  return { x: cx + doorOffset(area.id), z: cz + halfZ };
+}
+
+/** Top of the front roof edge for trim, with depth relative to the footprint center. */
+export function frontRoofEdge(area: WorkAreaLayout): { y: number; z: number } {
+  const { height, footprint } = area;
+  if (area.id === "security") {
+    return {
+      y: height - SECURITY_CANOPY.drop + SECURITY_CANOPY.thickness / 2,
+      z: footprint.halfZ - SECURITY_CANOPY.depthInset / 2,
+    };
+  }
+  return { y: height + ROOF_THICKNESS, z: footprint.halfZ };
+}
+
+type Part = (
   role: PartRole,
   tone: Tone,
   x: number,
@@ -67,50 +69,198 @@ type Box = (
   sx: number,
   sy: number,
   sz: number,
+  shape?: PartShape,
+  glow?: number,
 ) => BuildingPart;
 
-function features(id: AreaId, halfX: number, halfZ: number, top: number, box: Box): BuildingPart[] {
+/** One palette and one set of world-space envelopes for the six procedural landmarks. */
+export function buildingParts(area: WorkAreaLayout): BuildingPart[] {
+  const { cx, cz, halfX, halfZ } = area.footprint;
+  const h = area.height;
+  const w = halfX * 2;
+  const d = halfZ * 2;
+  const part: Part = (role, tone, x, y, z, sx, sy, sz, shape = "box", glow = 0) => ({
+    role,
+    tone,
+    position: { x: cx + x, y, z: cz + z },
+    size: { x: sx, y: sy, z: sz },
+    shape,
+    glow,
+  });
+  if (area.id === "security") return securityGate(w, h, d, part);
+
+  const doorX = doorOffset(area.id);
+  const top = h + ROOF_THICKNESS;
+  const inset = wallInset(area.id);
+  return [
+    part("trim", "accent", 0, 0.055, 0, w, 0.11, d, "door-plinth"),
+    part("trim", "dark", 0, 0.14, 0, w - 0.12, 0.14, d - 0.12),
+    part("body", "wall", 0, (h + 0.21) / 2, 0, w - inset, h - 0.21, d - 0.14),
+    part("roof", "roof", 0, h + ROOF_THICKNESS / 2, 0, w, ROOF_THICKNESS, d),
+    // The wall is inset so the sill, frame and glass can stay within the plinth.
+    part("trim", "dark", doorX, 0.85, halfZ - 0.055, 1.12, 1.7, 0.12, "door-frame"),
+    part(
+      "door",
+      "door",
+      doorX,
+      DOOR.h / 2,
+      halfZ - DOOR.d / 2 + FRONT_OFFSET,
+      DOOR.w,
+      DOOR.h,
+      DOOR.d,
+    ),
+    part("trim", "glass", doorX, 0.74, halfZ + 0.032, 0.07, 1.18, 0.012, "box", 1.35),
+    part("trim", "glass", doorX, 1.535, halfZ + 0.033, 0.88, 0.036, 0.013, "box", 0.88),
+    part("trim", "accent", doorX, 1.61, halfZ - 0.09, 1.18, 0.13, 0.26),
+    ...features(area.id, w, h, d, top, part),
+    ...areaWindows(area).map(({ x, y, z, yaw }) => {
+      const east = yaw !== 0;
+      return part(
+        "trim",
+        "dark",
+        x - cx - (east ? 0.026 : 0),
+        y,
+        z - cz - (east ? 0 : 0.016),
+        east ? 0.08 : 0.42,
+        0.58,
+        east ? 0.42 : 0.06,
+      );
+    }),
+  ];
+}
+
+function features(
+  id: AreaId,
+  w: number,
+  h: number,
+  d: number,
+  top: number,
+  part: Part,
+): BuildingPart[] {
   switch (id) {
     case "dispatch":
-      // A radio mast and a small relay box.
       return [
-        box("feature", "accent", 0.6, top + 1.2, -0.6, 0.2, 2.4, 0.2),
-        box("feature", "dark", -0.7, top + 0.3, 0.4, 0.9, 0.6, 0.7),
+        ...roofCourses(w, d, top, part),
+        part("trim", "dark", -w / 2 + 0.38, h / 2, d / 2 - 0.05, 0.33, h - 0.58, 0.08),
+        part(
+          "trim",
+          "glass",
+          -w / 2 + 0.38,
+          h / 2,
+          d / 2 + 0.012,
+          0.17,
+          h - 0.8,
+          0.02,
+          "box",
+          0.83,
+        ),
+        part("feature", "dark", 0, top + 0.115, 0, 2.65, 0.23, 2.6),
+        part("feature", "glass", 0, top + 0.32, 0, 1.86, 0.18, 1.86, "roof-light", 0.52),
+        part("feature", "roof", 0, top + 0.5, 0, 1.39, 0.19, 1.39),
+        part("feature", "accent", 0, top + 1.25, 0, 0.09, 1.45, 0.09, "drum"),
+        part("feature", "glass", 0, top + 2, 0, 0.25, 0.23, 0.24, "drum", 1.3),
       ];
     case "workshop":
-      // A chimney and a low sawtooth annex.
       return [
-        box("feature", "dark", halfX - 0.7, top + 0.9, -halfZ + 0.7, 0.6, 1.8, 0.6),
-        box("feature", "accent", -0.8, top + 0.35, 0, 1.6, 0.7, halfZ * 1.4),
+        ...[-1, 0, 1].flatMap((bay) => {
+          const x = (bay * w) / 3;
+          return [
+            part("feature", "roof", x, top + 0.42, 0, w / 3 - 0.09, 0.7, d - 0.48, "sawtooth"),
+            part(
+              "feature",
+              "accent",
+              x,
+              top + 0.455,
+              0,
+              w / 3 - 0.012,
+              0.84,
+              d - 0.26,
+              "skylight-cap",
+            ),
+          ];
+        }),
+        // The collar spans the gap between the stack and the cap's underside.
+        part("feature", "dark", -2.3, top + 1.105, -1.4, 0.65, 2.21, 0.66),
+        part("feature", "glass", -2.3, top + 2.29, -1.4, 0.75, 0.16, 0.75, "roof-light", 0.95),
+        part("feature", "roof", -2.3, top + 2.47, -1.4, 0.83, 0.2, 0.83),
+        ...[-1, 0, 1].flatMap((bay) =>
+          [-1.5, -0.75, 0, 0.75, 1.5].map((z) =>
+            part(
+              "trim",
+              "dark",
+              (bay * w) / 3 + (w / 3 - 0.09) / 2,
+              top + 0.41,
+              z,
+              0.045,
+              0.62,
+              0.1,
+            ),
+          ),
+        ),
+        ...[-1.8, -0.3].flatMap((x) => [
+          part("trim", "dark", x, 0.97, d / 2 - 0.045, 1.26, 1.83, 0.14),
+          part("trim", "glass", x, 1.75, d / 2 + 0.028, 1.08, 0.038, 0.024, "box", 0.57),
+          ...[0.4, 0.7, 1, 1.3, 1.6].map((y) =>
+            part("trim", y === 1.3 ? "glass" : "roof", x, y, d / 2 + 0.027, 1.11, 0.05, 0.015),
+          ),
+        ]),
       ];
     case "test_lab":
-      // A glass cube and a vent stack.
       return [
-        box("feature", "glass", 0, top + 0.6, 0, 1.4, 1.2, 1.4),
-        box("feature", "accent", -halfX + 0.6, top + 0.4, halfZ - 0.6, 0.4, 0.8, 0.4),
+        part("feature", "dark", 0.44, top + 0.11, 0.4, 3.23, 0.22, 3.23, "drum"),
+        part("feature", "glass", 0.44, top + 0.24, 0.4, 3.12, 0.12, 3.12, "drum", 0.45),
+        part("feature", "glass", 0.44, top + 0.915, 0.4, 2.96, 1.25, 2.96, "dome"),
+        part("feature", "roof", 0.44, top + 1.56, 0.4, 0.28, 0.13, 0.28, "drum"),
       ];
     case "review":
-      // A stepped tower with a lantern.
       return [
-        box("feature", "wall", 0, top + 0.7, 0, halfX * 1.1, 1.4, halfZ * 1.1),
-        box("feature", "accent", 0, top + 1.55, 0, 0.8, 0.3, 0.8),
-      ];
-    case "security":
-      // Two corner turrets.
-      return [
-        box("feature", "accent", -halfX + 0.5, top + 0.55, -halfZ + 0.5, 0.8, 1.1, 0.8),
-        box("feature", "accent", halfX - 0.5, top + 0.55, -halfZ + 0.5, 0.8, 1.1, 0.8),
+        ...roofCourses(w, d, top, part),
+        part("trim", "dark", 0, h - 0.63, 0, w - 0.14, 0.88, d - 0.09),
+        part("feature", "dark", -0.22, top + 0.21, -0.36, 0.44, 0.45, 0.45),
+        part("feature", "glass", -0.12, top + 1.02, -0.14, 2.85, 1.48, 2.65, "dish"),
+        part("feature", "accent", -0.015, top + 1.12, 0.16, 0.11, 0.61, 0.12, "drum"),
+        part("feature", "glass", 0.015, top + 1.43, 0.18, 0.25, 0.19, 0.25, "drum", 0.82),
       ];
     case "archives":
-      // Front columns under a low pediment.
       return [
-        box("feature", "accent", -halfX + 0.5, 1.1, halfZ - 0.15 + FRONT_OFFSET, 0.3, 2.2, 0.3),
-        box("feature", "accent", -halfX + 1.7, 1.1, halfZ - 0.15 + FRONT_OFFSET, 0.3, 2.2, 0.3),
-        box("feature", "accent", halfX - 1.7, 1.1, halfZ - 0.15 + FRONT_OFFSET, 0.3, 2.2, 0.3),
-        box("feature", "accent", halfX - 0.5, 1.1, halfZ - 0.15 + FRONT_OFFSET, 0.3, 2.2, 0.3),
-        box("feature", "wall", 0, top + 0.2, 0, halfX * 1.2, 0.4, halfZ * 1.2),
+        ...[1.35, 2.58].map((y) => part("trim", "accent", 0, y, 0, w, 0.12, d)),
+        ...[-2.32, -0.98, 0.98, 2.32].map((x) =>
+          part("trim", "roof", x, h / 2, d / 2 - 0.045, 0.21, h - 0.34, 0.15),
+        ),
+        part("feature", "dark", 0, top + 0.12, 0, w - 0.68, 0.24, d - 0.62),
+        part("feature", "roof", 0, top + 0.32, 0, w - 1.05, 0.21, d - 1),
+        part("feature", "accent", 0, top + 0.47, 0, w - 1.37, 0.14, d - 1.36),
       ];
+    case "security":
+      return [];
   }
+}
+
+function roofCourses(w: number, d: number, top: number, part: Part): BuildingPart[] {
+  return [
+    part("feature", "dark", 0, top + 0.03, 0, w - 0.14, 0.1, d - 0.14),
+    part("feature", "wall", 0, top + 0.101, 0, w - 0.36, 0.063, d - 0.36),
+  ];
+}
+
+function securityGate(w: number, h: number, d: number, part: Part): BuildingPart[] {
+  const { drop, thickness, depthInset } = SECURITY_CANOPY;
+  return [
+    part("body", "dark", 0, 0.105, 0, w, 0.21, d),
+    // One roof spans the passage; taller caps pick out the two side towers.
+    part("roof", "roof", 0, h - drop, 0, w - 0.16, thickness, d - depthInset),
+    part("trim", "glass", 0, h - 0.82, d / 2 - 0.26, 1.48, 0.04, 0.047, "box", 0.64),
+    part("door", "door", 0, 0.72, d / 2 - 0.02, DOOR.w, 0.19, 0.06),
+    part("trim", "glass", 0, 1.38, d / 2 + 0.02, 0.32, 0.13, 0.045, "box", 0.8),
+    ...[-1.55, 1.55].flatMap((x) => [
+      part("trim", "wall", x, h / 2, 0, 1.57, h, d - 0.18),
+      part("feature", "roof", x, h + 0.12, 0, 1.95, 0.24, d),
+      part("trim", "dark", x, h * 0.44, d / 2 - 0.095, 0.61, h * 0.53, 0.065),
+      part("trim", "glass", x, h - 0.22, d / 2 - 0.071, 1.44, 0.075, 0.065, "box", 0.7),
+      part("trim", "glass", x + 0.77, h - 0.22, 0, 0.1, 0.075, d - 0.32, "box", 0.7),
+    ]),
+    ...[-0.45, 0, 0.45].map((x) => part("trim", "dark", x, 0.96, -0.08, 0.12, 1.51, 0.12)),
+  ];
 }
 
 /** One window instance: center on the wall, yaw 0 on a south wall, a quarter turn on an east wall. */
@@ -120,20 +270,26 @@ export interface WindowSite {
   y: number;
   z: number;
   yaw: number;
+  color: string;
 }
 
-const WINDOW_SPACING = 1.2;
-const WINDOW_MARGIN = 1;
-const ROW_START = 1.5;
-const ROW_STEP = 1.3;
-const ROW_TOP_CLEARANCE = 0.7;
-const WALL_OFFSET = 0.02;
+const WINDOW_SPACING = 0.94;
+const WINDOW_MARGIN = 0.76;
+const ROW_START = 1.58;
+const ROW_STEP = 1.19;
+const ROW_TOP_CLEARANCE = 0.39;
+const PANE_COLORS = ["#fff2d6", "#9cc8df", "#e2eff6", "#25354a", "#34425b"];
+
+/** How much narrower the wall is than the footprint, both sides together. */
+function wallInset(id: AreaId): number {
+  return id === "workshop" ? 0.36 : 0.22;
+}
 
 function wallSites(
   areaId: AreaId,
   wallWidth: number,
   height: number,
-  place: (along: number, y: number) => WindowSite,
+  place: (along: number, y: number) => Omit<WindowSite, "areaId" | "color">,
   skip: (along: number) => boolean,
 ): WindowSite[] {
   const columns = Math.floor((wallWidth - WINDOW_MARGIN * 2) / WINDOW_SPACING) + 1;
@@ -141,43 +297,43 @@ function wallSites(
   for (let y = ROW_START; y <= height - ROW_TOP_CLEARANCE; y += ROW_STEP) {
     for (let c = 0; c < columns; c++) {
       const along = (c - (columns - 1) / 2) * WINDOW_SPACING;
-      if (skip(along)) continue;
-      sites.push({ ...place(along, y), areaId });
+      const row = Math.round((y - ROW_START) / ROW_STEP);
+      if (skip(along) || (c + row * 2) % 4 === 3) continue;
+      const site = place(along, y);
+      const color = PANE_COLORS[(c * 3 + row * 2 + Number(site.yaw !== 0)) % PANE_COLORS.length];
+      sites.push({ ...site, areaId, color });
     }
   }
   return sites;
 }
 
-/**
- * Window positions for every building, on the two walls the camera sees (south and east). The
- * scene draws all of them with one instanced mesh. The door column on the south wall stays clear.
- */
+function areaWindows(area: WorkAreaLayout): WindowSite[] {
+  if (area.id === "security") return [];
+  const { cx, cz, halfX, halfZ } = area.footprint;
+  return [
+    ...wallSites(
+      area.id,
+      halfX * 2,
+      area.height,
+      (along, y) => ({ x: cx + along, y, z: cz + halfZ - 0.042, yaw: 0 }),
+      (along) => area.id === "workshop" || Math.abs(along - doorOffset(area.id)) < DOOR.w,
+    ),
+    ...wallSites(
+      area.id,
+      halfZ * 2,
+      area.height,
+      (along, y) => ({
+        x: cx + halfX - wallInset(area.id) / 2 + 0.055,
+        y,
+        z: cz + along,
+        yaw: Math.PI / 2,
+      }),
+      () => false,
+    ),
+  ];
+}
+
+/** Keep the instanced panes in layout order so building fade can restore their transforms. */
 export function windowSites(layout: CityLayout): WindowSite[] {
-  const sites: WindowSite[] = [];
-  for (const area of layout.areas) {
-    const { cx, cz, halfX, halfZ } = area.footprint;
-    sites.push(
-      ...wallSites(
-        area.id,
-        halfX * 2,
-        area.height,
-        (along, y) => ({ areaId: area.id, x: cx + along, y, z: cz + halfZ + WALL_OFFSET, yaw: 0 }),
-        (along) => Math.abs(along) < DOOR.w,
-      ),
-      ...wallSites(
-        area.id,
-        halfZ * 2,
-        area.height,
-        (along, y) => ({
-          areaId: area.id,
-          x: cx + halfX + WALL_OFFSET,
-          y,
-          z: cz + along,
-          yaw: Math.PI / 2,
-        }),
-        () => false,
-      ),
-    );
-  }
-  return sites;
+  return layout.areas.flatMap(areaWindows);
 }

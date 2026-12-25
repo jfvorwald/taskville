@@ -5,6 +5,7 @@ import { eventBuilder, PROJECT, registered } from "../../../test/data/fake-engin
 import { initialState, type ProjectState, reduce } from "../../data/domain.ts";
 import { createDataStore } from "../../data/store.ts";
 import { getSettingsStore } from "../../overlays/settings/store.ts";
+import { showsTrouble } from "../agents/robot/testRobot.ts";
 import { CityAgents } from "./CityAgents.tsx";
 import { createLabelStore } from "./labels.ts";
 
@@ -157,12 +158,9 @@ describe("CityAgents keeps silence trouble under strict teammate attribution (ro
     const { row, screen, root } = await mount(false, true);
     try {
       expect(row()?.status).toMatch(/Possible trouble/);
-      // The city mark: the agent's drawing carries an attention ring (amber for trouble).
-      let ring = false;
-      root()?.scene.traverse((o) => {
-        if ((o as { geometry?: { type?: string } }).geometry?.type === "RingGeometry") ring = true;
-      });
-      expect(ring).toBe(true);
+      // The city mark: the agent's robot wears the warning outline.
+      const drawn = root()?.scene.children.filter((o) => o.userData.agentId !== undefined) ?? [];
+      expect(drawn.some(showsTrouble)).toBe(true);
     } finally {
       await screen.unmount();
     }

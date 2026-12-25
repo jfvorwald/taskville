@@ -1,6 +1,6 @@
 import type { Object3D, Sprite } from "three";
 import { describe, expect, it, vi } from "vitest";
-import { colorMaterial } from "../../agents/resources.ts";
+import { raisesPalm } from "../../agents/robot/testRobot.ts";
 import { CITY_LAYOUT } from "../../layout/index.ts";
 import { crewMarkerLabel } from "./crew.ts";
 import { pillMaterial } from "./resources.ts";
@@ -9,42 +9,41 @@ import {
   flatDistance,
   LEAD,
   mount,
-  partsOf,
   type Scene,
   sub,
   T,
   WORKING_MS,
 } from "./testScene.tsx";
-import { TINT_HEX } from "./tint.ts";
+import { SIGNAL_HEX } from "./tint.ts";
 
 // M5.02 round 5 (code review BLOCKED): "needs you" must reach every subagent of a family, however
-// it is drawn (ARCHITECTURE 2.9: "a permission request from a subagent turns that subagent red,
-// and its parent gets a small red dot so the family is easy to find").
+// it is drawn (ARCHITECTURE 2.9: "a permission request from a subagent raises its palm, and
+// its parent gets a small amber dot so the family is easy to find").
 //
 // Contract the implementer must add, because a dot has no pooled material to compare:
-//  - the red dot is a scene object with `userData.needsYouDot = <id of the agent that wears it>`,
+//  - the dot is a scene object with `userData.needsYouDot = <id of the agent that wears it>`,
 //    visible (it and every group above it) exactly while a descendant of that agent needs you;
 //  - the wearer is the nearest DRAWN ancestor (a bot that is shown, or the block agent whose
 //    anchor the crew layer follows), and the dot stands within DOT_REACH of that agent.
-// Everything else is observed through existing exports: `pillMaterial`, `colorMaterial`, the
+// Everything else is observed through existing exports: `pillMaterial`, the
 // bot's `userData.agentId`.
 
 const DOT_REACH = 1.2;
-const T_RED = TINT_HEX.red;
+const T_NEEDS = SIGNAL_HEX.needs_you;
 
 const MARKER_LABEL = crewMarkerLabel(1);
 const markerMaterials = [
   pillMaterial(MARKER_LABEL),
-  pillMaterial(MARKER_LABEL, TINT_HEX.red),
-  pillMaterial(MARKER_LABEL, TINT_HEX.amber),
+  pillMaterial(MARKER_LABEL, SIGNAL_HEX.needs_you),
+  pillMaterial(MARKER_LABEL, SIGNAL_HEX.trouble),
 ];
 const markerOf = (scene: Scene): Sprite | undefined => scene.spritesOf(markerMaterials)[0];
-/** Which pill the marker wears, as a word, so a failure reads "expected plain to be red". */
+/** Which pill the marker wears, as a word, so a failure reads "expected plain to be needs_you". */
 const markerLook = (scene: Scene): string => {
   const material = markerOf(scene)?.material;
   if (material === undefined) return "none";
   if (material === markerMaterials[0]) return "plain";
-  return material === markerMaterials[1] ? "red" : "amber";
+  return material === markerMaterials[1] ? "needs_you" : "trouble";
 };
 
 const work = async (scene: Scene, id: string) => {
@@ -53,7 +52,7 @@ const work = async (scene: Scene, id: string) => {
   await vi.waitFor(() => expect(scene.shown(id)).toBe(true), FRAME_WAIT);
 };
 
-describe("a red dot on the parent of a subagent that needs you", () => {
+describe("an amber dot on the parent of a subagent that needs you", () => {
   it("puts a dot on the block agent whose subagent needs you, and clears it when nothing does", async () => {
     const family = [LEAD, sub("s1", "lead"), sub("s2", "lead")];
     const scene = await mount(family, { needsYou: ["s2"] });
@@ -146,7 +145,7 @@ describe("a red dot on the parent of a subagent that needs you", () => {
 describe("the N deeper pill and a deep subagent that needs you", () => {
   const chain = [LEAD, sub("a", "lead"), sub("b", "a"), sub("c", "b")];
 
-  it("takes the red of a generation 3 subagent it counts, and is plain otherwise", async () => {
+  it("takes the amber of a generation 3 subagent it counts, and is plain otherwise", async () => {
     const scene = await mount(chain);
     try {
       await work(scene, "b");
@@ -154,24 +153,24 @@ describe("the N deeper pill and a deep subagent that needs you", () => {
       await vi.waitFor(() => expect(scene.spritesOf([plain])).toHaveLength(1), FRAME_WAIT);
 
       scene.set(chain, ["c"]);
-      const red = pillMaterial("1 deeper", T_RED);
-      await vi.waitFor(() => expect(scene.spritesOf([red])).toHaveLength(1), FRAME_WAIT);
+      const asking = pillMaterial("1 deeper", T_NEEDS);
+      await vi.waitFor(() => expect(scene.spritesOf([asking])).toHaveLength(1), FRAME_WAIT);
       expect(scene.spritesOf([plain])).toHaveLength(0);
 
       scene.set(chain, []);
       await vi.waitFor(() => expect(scene.spritesOf([plain])).toHaveLength(1), FRAME_WAIT);
-      expect(scene.spritesOf([red])).toHaveLength(0);
+      expect(scene.spritesOf([asking])).toHaveLength(0);
     } finally {
       await scene.unmount();
     }
   }, 30_000);
 
-  it("takes the red of a generation 4 subagent it counts", async () => {
+  it("takes the amber of a generation 4 subagent it counts", async () => {
     const scene = await mount([...chain, sub("d", "c")], { needsYou: ["d"] });
     try {
       await work(scene, "b");
       await vi.waitFor(
-        () => expect(scene.spritesOf([pillMaterial("2 deeper", T_RED)])).toHaveLength(1),
+        () => expect(scene.spritesOf([pillMaterial("2 deeper", T_NEEDS)])).toHaveLength(1),
         FRAME_WAIT,
       );
     } finally {
@@ -179,7 +178,7 @@ describe("the N deeper pill and a deep subagent that needs you", () => {
     }
   }, 30_000);
 
-  it("takes the amber of a deep subagent in trouble", async () => {
+  it("takes the warning color of a deep subagent in trouble", async () => {
     const scene = await mount([
       LEAD,
       sub("a", "lead"),
@@ -189,7 +188,8 @@ describe("the N deeper pill and a deep subagent that needs you", () => {
     try {
       await work(scene, "b");
       await vi.waitFor(
-        () => expect(scene.spritesOf([pillMaterial("1 deeper", TINT_HEX.amber)])).toHaveLength(1),
+        () =>
+          expect(scene.spritesOf([pillMaterial("1 deeper", SIGNAL_HEX.trouble)])).toHaveLength(1),
         FRAME_WAIT,
       );
     } finally {
@@ -214,34 +214,34 @@ describe("the +N crew marker and the descendants of the subagents behind it", ()
     }
   }, 30_000);
 
-  it("takes the red of a child of a hidden member that needs you", async () => {
+  it("takes the amber of a child of a hidden member that needs you", async () => {
     const scene = await mount([...FOUR, sub("c4", "s4")], { needsYou: ["c4"] });
     try {
       await work(scene, "s3");
-      await vi.waitFor(() => expect(markerLook(scene)).toBe("red"), FRAME_WAIT);
+      await vi.waitFor(() => expect(markerLook(scene)).toBe("needs_you"), FRAME_WAIT);
     } finally {
       await scene.unmount();
     }
   }, 30_000);
 
-  it("takes the red of a deeper descendant of a hidden member that needs you", async () => {
+  it("takes the amber of a deeper descendant of a hidden member that needs you", async () => {
     // s4 > c4 > g4 (generation 3): g4 is only a count on c4's family, and it still needs you.
     const scene = await mount([...FOUR, sub("c4", "s4"), sub("g4", "c4")], {
       needsYou: ["g4"],
     });
     try {
       await work(scene, "s3");
-      await vi.waitFor(() => expect(markerLook(scene)).toBe("red"), FRAME_WAIT);
+      await vi.waitFor(() => expect(markerLook(scene)).toBe("needs_you"), FRAME_WAIT);
     } finally {
       await scene.unmount();
     }
   }, 30_000);
 
-  it("takes the amber of a child of a hidden member in trouble", async () => {
+  it("takes the warning color of a child of a hidden member in trouble", async () => {
     const scene = await mount([...FOUR, sub("c4", "s4", { consecutiveToolFailures: 3 })]);
     try {
       await work(scene, "s3");
-      await vi.waitFor(() => expect(markerLook(scene)).toBe("amber"), FRAME_WAIT);
+      await vi.waitFor(() => expect(markerLook(scene)).toBe("trouble"), FRAME_WAIT);
     } finally {
       await scene.unmount();
     }
@@ -249,7 +249,7 @@ describe("the +N crew marker and the descendants of the subagents behind it", ()
 });
 
 describe("a running subagent whose family was never placed", () => {
-  it("is drawn at the plaza center when nothing above it is drawn, selectable and red when it needs you", async () => {
+  it("is drawn at the plaza center when nothing above it is drawn, selectable and asking when it needs you", async () => {
     // After a reload: the lead has no anchor yet and nothing was ever placed.
     const scene = await mount([LEAD, sub("kid", "lead")], { anchor: null, needsYou: ["kid"] });
     try {
@@ -262,9 +262,7 @@ describe("a running subagent whose family was never placed", () => {
       const plaza = { x: CITY_LAYOUT.plaza.cx, z: CITY_LAYOUT.plaza.cz };
       expect(flatDistance(scene.at(kid as Object3D), plaza)).toBeLessThan(2);
 
-      const { body, trim } = partsOf(kid as Object3D);
-      await vi.waitFor(() => expect(body.material).toBe(colorMaterial(TINT_HEX.red)), FRAME_WAIT);
-      expect(trim.material).toBe(colorMaterial(TINT_HEX.red));
+      await vi.waitFor(() => expect(raisesPalm(kid as Object3D)).toBe(true), FRAME_WAIT);
     } finally {
       await scene.unmount();
     }
