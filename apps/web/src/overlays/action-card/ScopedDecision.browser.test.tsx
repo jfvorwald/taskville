@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { flushSync } from "react-dom";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, utils } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import type { Attention } from "../../data/domain.ts";
@@ -344,6 +344,22 @@ describe("a lookup that does not match the request shown", () => {
   });
 });
 
+describe("a question or a plan", () => {
+  it.each(["AskUserQuestion", "ExitPlanMode"])(
+    "%s is never looked up or answered, even when held: Open session only",
+    async (toolName) => {
+      const engine = createEngine();
+      engine.input = () => json(200, held({ toolName }));
+      await mount({ store: makeStore({ toolName }), engine });
+      await sleep(700);
+      expect(gets(engine)).toHaveLength(0);
+      expect(inputText()).toBeNull();
+      expectNoDecision(engine);
+      expect(openSession()?.disabled).toBe(false);
+    },
+  );
+});
+
 describe("an input that is empty, malformed or clipped", () => {
   const cut = JSON.stringify(held({ toolInput: { command: "echo clipped-input" } })).slice(0, -20);
   const cases: Array<[string, () => Response]> = [
@@ -578,6 +594,20 @@ describe("a click that lands before the card has redrawn", () => {
   });
 });
 
+describe("a request that changes under the card", () => {
+  it("drops the input before the next paint when the request's tool changes", async () => {
+    const { store, engine } = await mount();
+    await reviewable();
+    engine.input = () => deferred().promise;
+    flushSync(() => store.setState({ state: worldOf({ toolName: "Write" }) }));
+    await beforePaint();
+    expect(inputText()).toBeNull();
+    expectNowhere("alpha-input");
+    await vi.waitFor(() => expect(gets(engine)).toHaveLength(2));
+    expectNoDecision(engine);
+  });
+});
+
 // --- who may look and answer -----------------------------------------------------------------
 
 describe("the viewer's ceiling", () => {
@@ -633,6 +663,20 @@ describe("the viewer's ceiling", () => {
     await vi.waitFor(() => expect(reveal()).toBeDefined());
     expect(gets(engine)).toHaveLength(2);
     expectNowhere(TOKEN);
+  });
+
+  it("drops a lookup that answers after the connection went stale", async () => {
+    const pending = deferred();
+    const engine = createEngine();
+    engine.input = () => pending.promise;
+    const { store } = await mount({ engine });
+    await vi.waitFor(() => expect(gets(engine)).toHaveLength(1));
+    flushSync(() => store.setState({ connection: "stale" }));
+    pending.resolve(json(200, held()));
+    await sleep(100);
+    expect(inputText()).toBeNull();
+    expectNowhere("alpha-input");
+    expectNoDecision(engine);
   });
 
   it("drops the answer to a lookup from before a reconnect", async () => {
@@ -966,19 +1010,24 @@ describe("full review", () => {
     }
   });
 
-  it("shows right-to-left letters in the order the command holds them", async () => {
-    const command = "rm a \u05d0\u05d1 \u05d2 1 > b";
-    const engine = createEngine();
-    engine.input = () => json(200, held({ toolInput: { command } }));
-    await mount({ engine });
-    await vi.waitFor(() => expect(inputText()).toBe(command));
-    const node = document.querySelector('[data-testid="action-card-input"]')?.firstChild as Text;
-    const lefts = Array.from({ length: command.length }, (_, i) => {
-      const range = document.createRange();
-      range.setStart(node, i);
-      range.setEnd(node, i + 1);
-      return range.getBoundingClientRect().left;
-    });
-    expect(lefts).toEqual([...lefts].sort((a, b) => a - b));
-  });
+  it.each(["ltr", "rtl"])(
+    "shows right-to-left letters in the order the command holds them, on a %s page",
+    async (dir) => {
+      document.documentElement.dir = dir;
+      onTestFinished(() => document.documentElement.removeAttribute("dir"));
+      const command = "rm a \u05d0\u05d1 \u05d2 1 > b";
+      const engine = createEngine();
+      engine.input = () => json(200, held({ toolInput: { command } }));
+      await mount({ engine });
+      await vi.waitFor(() => expect(inputText()).toBe(command));
+      const node = document.querySelector('[data-testid="action-card-input"]')?.firstChild as Text;
+      const lefts = Array.from({ length: command.length }, (_, i) => {
+        const range = document.createRange();
+        range.setStart(node, i);
+        range.setEnd(node, i + 1);
+        return range.getBoundingClientRect().left;
+      });
+      expect(lefts).toEqual([...lefts].sort((a, b) => a - b));
+    },
+  );
 });
