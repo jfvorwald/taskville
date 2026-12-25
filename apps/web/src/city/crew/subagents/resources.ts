@@ -153,7 +153,14 @@ export function onTopOfScene(this: Sprite, raycaster: Raycaster, hits: Intersect
   if (!this.visible) return;
   const others = hits.length;
   Sprite.prototype.raycast.call(this, raycaster, hits);
-  for (const hit of hits.slice(others)) hit.distance = 0;
+  const hit = hits[others];
+  if (hit === undefined) return;
+  hit.distance = 0;
+  // The corners outside the round ends are clear.
+  const [width, height] = PILL_SIZE;
+  const x = Math.abs((hit.uv?.x ?? 0.5) - 0.5) * width - (width - height) / 2;
+  const y = ((hit.uv?.y ?? 0.5) - 0.5) * height;
+  if (x > 0 && Math.hypot(x, y) > height / 2) hits.length = others;
 }
 
 /** Whether a helper at one of `spots` hides a pill `ahead` of the robot's middle. */

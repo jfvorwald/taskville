@@ -101,6 +101,8 @@ it.each(
         const footX = Math.round(((seen.x + 1) * WIDTH) / 2);
         const footY = Math.round(((seen.y + 1) * HEIGHT) / 2);
         const edges: number[] = [];
+        // The raised arm covers one side of the helmet.
+        const sides = id === "asking" ? [1] : [1, -1];
         // Across the helmet, as the approved mockup was measured: a third of the robot, and where
         // the eye finds it. The dark joints lower down have no such edge at night by design.
         for (let y = footY + Math.round(46 * scale); y < footY + Math.round(70 * scale); y++) {
@@ -110,7 +112,7 @@ it.each(
               (i) => Math.abs((drawn[at + i] as number) - (empty[at + i] as number)) > 12,
             );
           };
-          for (const step of [1, -1]) {
+          for (const step of sides) {
             let x = footX - step * Math.round(55 * scale);
             const stop = footX;
             while (x !== stop && !changed(x)) x += step;
@@ -125,7 +127,7 @@ it.each(
             edges.push(best);
           }
         }
-        expect(edges.length, `${id}: rows found`).toBeGreaterThan(40 * scale);
+        expect(edges.length, `${id}: rows found`).toBeGreaterThan(20 * scale * sides.length);
         const share = edges.filter((ratio) => ratio >= 3).length / edges.length;
         expect.soft(share, `${id}: share of the edge at 3:1`).toBeGreaterThanOrEqual(0.8);
       }

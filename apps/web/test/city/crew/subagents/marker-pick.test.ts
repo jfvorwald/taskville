@@ -1,6 +1,6 @@
 import { BoxGeometry, Group, Mesh, OrthographicCamera, Sprite } from "three";
 import { describe, expect, it } from "vitest";
-import { onTopOfScene } from "../../../../src/city/crew/subagents/resources.ts";
+import { onTopOfScene, PILL_SIZE } from "../../../../src/city/crew/subagents/resources.ts";
 import { createPicker } from "../../../../src/city/interaction/pick.ts";
 
 // The "+N crew" pill is drawn over the buildings, so a click on it means the pill.
@@ -17,6 +17,7 @@ function scene() {
   pill.raycast = onTopOfScene;
   // Behind the building.
   pill.position.z = -6;
+  pill.scale.set(...PILL_SIZE, 1);
   for (const o of [building, pill]) o.updateMatrixWorld(true);
   return { camera, building, pill };
 }
@@ -32,6 +33,9 @@ describe("picking the +N crew pill", () => {
   it("finds the building beside the pill, and where the pill is hidden", () => {
     const { camera, building, pill } = scene();
     const picker = createPicker();
+    // The clear corner outside its round end is not the pill.
+    expect(picker.pick(0.145, 0.045, camera, [building, pill])).toBe("area:workshop");
+    expect(picker.pick(0.145, 0, camera, [building, pill])).toBeNull();
     expect(picker.pick(0.3, 0, camera, [building, pill])).toBe("area:workshop");
     pill.visible = false;
     expect(picker.pick(0, 0, camera, [building, pill])).toBe("area:workshop");
