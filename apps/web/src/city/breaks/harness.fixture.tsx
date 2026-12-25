@@ -233,9 +233,6 @@ export function breakPoint(b: AgentBreak): { x: number; z: number } {
   return { x: node.x, z: node.z };
 }
 
-export const plazaPoints = () =>
-  CITY_LAYOUT.graph.nodes.filter((n) => n.kind === "plaza").map((n) => ({ x: n.x, z: n.z }));
-
 /** Overlay props for the DOM overlays, over the harness anchors. */
 export function overlayProps(
   anchors: AnchorSource,
