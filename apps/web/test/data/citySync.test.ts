@@ -43,7 +43,10 @@ const view = (store: Store, projectId: string) => {
 const settled = (store: Store, cursors: Record<string, number>) =>
   vi.waitFor(() => {
     for (const [projectId, cursor] of Object.entries(cursors)) {
-      expect(store.getState().projects.get(projectId)).toMatchObject({ connection: "live", cursor });
+      expect(store.getState().projects.get(projectId)).toMatchObject({
+        connection: "live",
+        cursor,
+      });
     }
   });
 
