@@ -20,6 +20,12 @@ Entry format:
 
 ## Entries
 
+### L-255. Give a test of a pace its own clock
+- **Date** 2026-12-24 · **Milestone** M11 · **Ticket** #609 · **Recorded by** lead
+- **What happened** The idle test counted renders in 60 frames of the real display. Beside other browser files those 60 frames took five seconds, so the test failed while the pacer was right. Counting per second instead could not see a missing limit on a slow machine.
+- **Lesson** Drive a pace test with a clock it owns, and check once that it fails without the limit.
+- **Action** Done in [#610](https://github.com/jfvorwald/taskville/pull/610).
+
 ### L-254. List what is harmless, not every way to leak a password
 - **Date** 2026-12-24 · **Milestone** M11 · **Ticket** #577 · **Recorded by** lead
 - **What happened** Six review rounds each found another way to write a password that a list of known forms missed. Dropping the line unless its wording is known to be harmless ended most of that, and a generated test of 60,000 lines found no leak.
