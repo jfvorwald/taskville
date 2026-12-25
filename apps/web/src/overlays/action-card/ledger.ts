@@ -16,6 +16,8 @@ export interface Ledger {
   closed: boolean;
   /** The engine said it no longer holds the request, or cannot answer it. */
   released: boolean;
+  /** A lookup learned that the hold ended. It cannot come back, so nothing asks again. */
+  holdEnded: boolean;
   /** The code of the last refusal or failure. */
   error: string | null;
   note: string;
@@ -29,6 +31,7 @@ const fresh = () => ({
   sent: false,
   closed: false,
   released: false,
+  holdEnded: false,
   error: null,
   note: "",
   retry: null,

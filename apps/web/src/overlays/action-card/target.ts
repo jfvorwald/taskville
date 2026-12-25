@@ -8,6 +8,7 @@ import { inputProblem } from "./input.ts";
 /** The parts of a recorded request the card reads. */
 export interface RequestLike {
   sessionId?: string | undefined;
+  kind?: string | undefined;
   toolName?: string | undefined;
   inputPreview?: string | undefined;
   reason?: { text: string } | undefined;
@@ -24,6 +25,8 @@ export interface CardTarget {
   agentId: string;
   agentName: string;
   requestId: string;
+  /** What the source asked for. Absent when state does not hold the request. */
+  requestKind?: string | undefined;
   sessionId: string | undefined;
   toolName: string | undefined;
   inputPreview: string | undefined;
@@ -94,6 +97,7 @@ export function cardTarget(args: {
     agentId: selectedId,
     agentName: recordOf(agents, selectedId)?.displayName ?? selectedId,
     requestId: record.requestId,
+    requestKind: request?.kind,
     sessionId: request?.sessionId,
     toolName: request?.toolName,
     inputPreview: request?.inputPreview,

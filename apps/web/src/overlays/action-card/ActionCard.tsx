@@ -31,7 +31,7 @@ import {
 } from "./api.ts";
 import { copyOnlyText, formatWaiting, visibleControls } from "./format.ts";
 import { inputText, recordedOperation } from "./input.ts";
-import { ledgerFor } from "./ledger.ts";
+import { type Ledger, ledgerFor } from "./ledger.ts";
 import { inputMaskSpans, type MaskSpan, markControls } from "./mask.ts";
 import { isSessionOnlyTool, recordedSessionLine } from "./sessionPreview.ts";
 import {
@@ -116,10 +116,12 @@ interface Review {
   notice: string | null;
 }
 
-const freshReview = (binding: string, wanted: boolean): Review => ({
+const HOLD_ENDED: Lookup = { kind: "refused", why: "released" };
+
+const freshReview = (binding: string, wanted: boolean, ledger: Ledger | null): Review => ({
   binding,
   token: {},
-  lookup: { kind: wanted ? "loading" : "none" },
+  lookup: !wanted ? { kind: "none" } : ledger?.holdEnded ? HOLD_ENDED : { kind: "loading" },
   revealed: new Set(),
   settled: false,
   box: { drawn: false, overflow: false, atEnd: false, folderCut: false },
@@ -177,6 +179,8 @@ function ceilingText(surface: string, paired: boolean, connection: string): stri
     ? "Connecting to Taskville. Nothing can be answered until it is connected."
     : "Not connected to Taskville. Answer in the terminal, or wait for the connection.";
 }
+
+const holdEnded = (answer: Lookup) => answer.kind === "refused" && answer.why === "released";
 
 /** One engine lookup, judged against the request the card shows. */
 async function lookUp(
@@ -360,7 +364,7 @@ function CardBody({
     settings.getSnapshot,
   );
   const paired = secret !== "";
-  /** A watch shows nothing of what was recorded (the spec's "Never"). */
+  /** A watch shows nothing of what was recorded, and no path (the spec's "Never"). */
   const fullSurface = surface === "browser" || surface === "desktop";
   /** The ceiling as it is this instant: a click can land before the card has redrawn. */
   const ceiling = () =>
@@ -417,9 +421,9 @@ function CardBody({
     idOf(fetch),
     attempt,
   ]);
-  const [held, setReview] = useState(() => freshReview(binding, wanted));
+  const [held, setReview] = useState(() => freshReview(binding, wanted, ledger));
   // Adjusted while rendering, so nothing of another binding reaches the screen for one paint.
-  const review = held.binding === binding ? held : freshReview(binding, wanted);
+  const review = held.binding === binding ? held : freshReview(binding, wanted, ledger);
   if (review !== held) setReview(review);
   const { lookup, revealed, settled } = review;
   const shownInput = lookup.kind === "ok" ? lookup.input : null;
@@ -462,14 +466,16 @@ function CardBody({
   // The lookup, once for each binding that wants one.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `binding` stands for the rest
   useEffect(() => {
-    if (lookupTarget === null) return;
+    if (lookupTarget === null || ledger?.holdEnded === true) return;
     generation.current += 1;
     const mine = generation.current;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), INPUT_TIMEOUT_MS);
     void lookUp({ fetch, secret, live: lookupTarget }, controller.signal).then((answer) => {
       clearTimeout(timer);
-      if (mine === generation.current) setReview((r) => ({ ...r, lookup: answer }));
+      if (mine !== generation.current) return;
+      if (holdEnded(answer)) ledger?.change({ holdEnded: true });
+      setReview((r) => ({ ...r, lookup: answer }));
     });
     return () => {
       generation.current += 1;
@@ -497,9 +503,10 @@ function CardBody({
       // Opening a session does not: a release learned during it counts.
       if (mine !== generation.current || ledger.deciding || ledger.decisions !== decisions) return;
       if (answer.kind === "ok" && sameInput(answer.input, shownInput)) return;
+      if (holdEnded(answer)) ledger.change({ holdEnded: true });
       const dropped: Lookup = answer.kind === "ok" ? { kind: "refused", why: "changed" } : answer;
       setReview((r) => ({
-        ...freshReview(r.binding, false),
+        ...freshReview(r.binding, false, null),
         token: r.token,
         notice: r.notice,
         lookup: dropped,
@@ -702,6 +709,8 @@ function CardBody({
     setReview((r) => ({ ...r, revealed: new Set(r.revealed).add(index) }));
   };
 
+  const asksPermission = target.requestKind === undefined || target.requestKind === "permission";
+
   // Why an open request cannot be answered here, or null when it can.
   let blocked: string | null = null;
   if (!readOnly && state === "open") {
@@ -713,9 +722,11 @@ function CardBody({
         target.reason === undefined
           ? ""
           : `The agent said: \u201c${visibleControls(target.reason)}\u201d. `;
-      const unknown = recordedOperation(requestId, toolName, target.inputPreview)
-        ? ""
-        : "Permission needed \u00b7 Input unknown. ";
+      const unknown = !asksPermission
+        ? "Answer needed. "
+        : recordedOperation(requestId, toolName, target.inputPreview)
+          ? ""
+          : "Permission needed \u00b7 Input unknown. ";
       blocked = `${said}${unknown}This prompt is not held by Taskville. Answer it in the terminal.`;
     } else if (live === null) blocked = UNKNOWN_TEXT;
     else if (ledger?.released === true) blocked = NOT_HELD_TEXT;
@@ -738,7 +749,9 @@ function CardBody({
       ? "Session question"
       : toolName === "ExitPlanMode"
         ? "Plan review"
-        : "Permission needed";
+        : asksPermission
+          ? "Permission needed"
+          : "Answer needed";
   // Only what is available now is shown; an answered or ended request keeps Open session, off.
   const actions = !readOnly && (
     <div className={styles.actions}>
@@ -868,7 +881,7 @@ function CardBody({
         ))
       ) : (
         <>
-          {lookup.kind !== "loading" && (
+          {fullSurface && lookup.kind !== "loading" && (
             <p
               ref={cwdRef}
               className={styles.cwd}

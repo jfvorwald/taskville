@@ -63,6 +63,11 @@
   font-size: 0.8125rem;
   color: var(--tv-text-muted);
   overflow-wrap: anywhere;
+  /* Two paths that differ never look the same: every space shows, in the order it is stored. */
+  white-space: break-spaces;
+  direction: ltr;
+  unicode-bidi: bidi-override;
+  font-variant-ligatures: none;
 }
 
 .sessionCwd {

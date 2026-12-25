@@ -1336,6 +1336,26 @@ describe("an ID or a code that is a name every object has", () => {
   });
 });
 
+describe("a hold known to have ended", () => {
+  it("stays ended after privacy, and is not looked up again", async () => {
+    const engine = createEngine();
+    engine.input = () => refusal(410, "request_expired");
+    await mount({ engine });
+    await waitFor(() => expect(text()).toMatch(/the hold ended/i));
+    engine.input = () => refusal(500, "internal");
+    const before = gets(engine).length;
+    privacy(true);
+    await waitFor(() => expect(text()).toMatch(/privacy mode is on/i));
+    privacy(false);
+    await waitFor(() => expect(text()).toMatch(/the hold ended/i));
+    await sleep(100);
+    expect(gets(engine)).toHaveLength(before);
+    expect(button("Try again")).toBeUndefined();
+    expect(openSession()?.disabled).toBe(false);
+    expectNoDecision(engine);
+  });
+});
+
 // --- the watch -------------------------------------------------------------------------------
 
 describe("what a watch may see of a recording", () => {
@@ -1376,6 +1396,19 @@ describe("what a watch may see of a recording", () => {
     store.setState({ connection: "connecting" });
     await mount({ store, mode: "history", secret: null });
     await waitFor(() => expect(inputText()).toContain("alpha-recorded"));
+  });
+});
+
+describe("what a watch may see of a live request", () => {
+  it.each([
+    ["held", {}],
+    ["not held", { answerable: false }],
+  ])("shows no folder of a %s one, on screen, in the markup or spoken", async (_name, request) => {
+    const { engine } = await mount({ store: makeStore(request), surface: "watch" });
+    await waitFor(() => expect(text()).toMatch(/this device/i));
+    expectNowhere("/work/a");
+    expectNowhere("directory");
+    expect(gets(engine)).toHaveLength(0);
   });
 });
 
@@ -1527,6 +1560,37 @@ describe("the working directory beside the exact input", () => {
     await reviewable();
   });
 
+  it.each([
+    ["two spaces from one", "/work/client  data"],
+    ["right-to-left names in another order", "/work/\u05d0/\u05d1"],
+  ])("tells %s", async (_name, path) => {
+    const engine = createEngine();
+    engine.input = () => json(200, held({ cwd: path }));
+    await mount({ engine });
+    await reviewable();
+    const element = cwd() as HTMLElement;
+    const node = element.firstChild as Text;
+    /** Where each character of the path is drawn. */
+    const drawn = () =>
+      Array.from(path, (_, i) => {
+        const range = document.createRange();
+        const at = node.data.indexOf(path) + i;
+        range.setStart(node, at);
+        range.setEnd(node, at + 1);
+        const { left, top, width } = range.getBoundingClientRect();
+        return { left, top, width };
+      });
+    const places = drawn();
+    for (const [i, now] of places.entries()) {
+      expect(now.width).toBeGreaterThan(0);
+      const before = places[i - 1];
+      // In the order it is stored, on this line or on the next one.
+      if (before !== undefined && before.top === now.top) {
+        expect(now.left).toBeGreaterThan(before.left);
+      }
+    }
+  });
+
   it("says unknown when the hold has none, and labels the session's", async () => {
     const engine = createEngine();
     engine.input = () => json(200, held({ cwd: undefined }));
@@ -1555,6 +1619,21 @@ describe("a notice that is not held", () => {
     await waitFor(() => expect(text()).toContain("Permission needed \u00b7 Input unknown"));
     expect(text()).toMatch(/answer it in the terminal/i);
   });
+
+  it.each(["elicitation", "input"])(
+    "asks for an answer, not a permission, for %s",
+    async (kind) => {
+      const store = makeStore({ answerable: false, kind, toolName: undefined });
+      await mount({ store });
+      await waitFor(() => expect(text()).toContain("Answer needed"));
+      expect(text()).toMatch(/answer it in the terminal/i);
+      expect(text()).not.toMatch(/permission|input unknown/i);
+      privacy(true);
+      await waitFor(() => expect(text()).toMatch(/privacy mode is on/i));
+      expect(text()).toContain("Answer needed");
+      expect(text()).not.toMatch(/permission/i);
+    },
+  );
 
   it("does not say so when a command was recorded", async () => {
     await mount({ store: makeStore({ answerable: false, inputPreview: '{"command":"ls"}' }) });

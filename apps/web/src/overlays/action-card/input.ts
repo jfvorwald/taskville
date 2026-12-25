@@ -72,8 +72,8 @@ export function inputProblem(
 }
 
 /**
- * Whether a recorded preview names a command or a file: complete recorded input with one of those
- * fields, or a plain command from a source that records those.
+ * Whether a recorded preview names what a tool we know would do: complete recorded input with
+ * that tool's own field, or a plain command from a source that records those.
  */
 export function recordedOperation(
   requestId: string,
@@ -91,5 +91,6 @@ export function recordedOperation(
   } catch {
     return false;
   }
-  return ["command", "file_path", "notebook_path"].some((name) => nonBlank(input?.[name]));
+  const field = OPERATION_FIELD.get(toolName ?? "");
+  return field !== undefined && nonBlank(input?.[field]);
 }

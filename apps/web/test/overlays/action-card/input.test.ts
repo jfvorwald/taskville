@@ -141,13 +141,22 @@ describe("recordedOperation (M11.17)", () => {
   const bridge = "bridge:request:1";
 
   it.each([
-    ["a recorded command", bridge, '{"command":"ls","description":"List"}'],
-    ["a recorded file", bridge, '{"file_path":"a.txt"}'],
-    ["a recorded notebook", bridge, '{"notebook_path":"a.ipynb"}'],
-    ["a Codex command", "codex:request:1", "ls -la"],
-    ["a demo command", "d7-rmk3x-req12", "pnpm lint"],
-  ])("finds %s", (_name, requestId, preview) => {
-    expect(recordedOperation(requestId, "Bash", preview)).toBe(true);
+    ["a recorded command", bridge, "Bash", '{"command":"ls","description":"List"}'],
+    ["a recorded patch", bridge, "apply_patch", '{"command":"*** Begin Patch"}'],
+    ["a recorded file", bridge, "Edit", '{"file_path":"a.txt"}'],
+    ["a recorded notebook", bridge, "NotebookEdit", '{"notebook_path":"a.ipynb"}'],
+    ["a Codex command", "codex:request:1", "Bash", "ls -la"],
+    ["a demo command", "d7-rmk3x-req12", "Bash", "pnpm lint"],
+  ])("finds %s", (_name, requestId, toolName, preview) => {
+    expect(recordedOperation(requestId, toolName, preview)).toBe(true);
+  });
+
+  it.each([
+    ["a tool we do not know", "mcp__shop__order"],
+    ["no tool", undefined],
+    ["a tool that names a file", "Write"],
+  ])("does not take a command field as what %s would do", (_name, toolName) => {
+    expect(recordedOperation(bridge, toolName, '{"command":"ls"}')).toBe(false);
   });
 
   it.each([
