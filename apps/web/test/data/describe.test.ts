@@ -738,6 +738,14 @@ describe("helpers, silence and trouble", () => {
     expect(spoken(describeAgent(agent, options(30, { privacy: true })))).not.toContain("Indexed");
   });
 
+  // The store gives a helper no session; this holds the rule if one is ever handed in.
+  it("never assigns the user's words to a helper", () => {
+    const main = one((e) => [e("session.prompt_submitted", { promptLine: "Parent words" }, of(0))]);
+    const handed = { ...main, agent: { ...main.agent, kind: "subagent" as const } };
+    expect(spoken(describeAgent(main, options(30)))).toContain("Parent words");
+    expect(spoken(describeAgent(handed, options(30)))).not.toContain("Parent words");
+  });
+
   it("says Possibly gone quiet only past ten minutes, from the selector's record", () => {
     const agent = one((e) => [start(e, 1, "t", "Bash", { summary: "sleep" })]);
     const quiet = (seconds: number) => {
