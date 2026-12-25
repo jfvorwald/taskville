@@ -31,16 +31,26 @@ const around = (box: Rect, x: number, y: number, scale: number): Rect => ({
   bottom: Math.ceil(y + box.bottom * scale),
 });
 
-/** Where the person of that ID stands on screen; nothing for one who is not on it. */
+/** Whether any of `box` is inside the view. */
+function shows(box: Rect, view: { width: number; height: number } | null): boolean {
+  if (view === null) return false;
+  return box.right > 0 && box.bottom > 0 && box.left < view.width && box.top < view.height;
+}
+
+/**
+ * Where the person of that ID stands on screen; nothing for one who is not on it. One who asks
+ * still has a card when their feet are out of view, so what shows of them is still theirs.
+ */
 export function person(anchors: PointSource, id: string, asking: boolean): Person | undefined {
   const head = anchors.getAnchor(agentAnchorId(id));
   if (head === undefined) return undefined;
   const [x, , z] = head;
   const feet = anchors.projectPoint([x, 0, z]);
   const meter = anchors.projectPoint([x, 1, z]);
-  if (feet === null || meter === null || !feet.visible) return undefined;
+  if (feet === null || meter === null || (!asking && !feet.visible)) return undefined;
   const scale = (feet.y - meter.y) / DESKTOP_METER;
   const body = around(head[1] < HELPER_BELOW ? HELPER : SESSION, feet.x, feet.y, scale);
+  if (!feet.visible && !shows(body, anchors.getViewport())) return undefined;
   return asking ? { body, palm: around(PALM, feet.x, feet.y, scale) } : { body };
 }
 
