@@ -337,8 +337,8 @@ describe("resource caps on held responses (roborev M1)", () => {
     expect(h.bridge.lookup(request?.id ?? "missing")).toBeUndefined();
   });
 
-  it.each(["1e400", "-1e400"])(
-    "does not hold an input with %s, which would be shown as null (#617)",
+  it.each(["1e400", "-1e400", "-0"])(
+    "neither holds nor previews an input with %s, which would be shown as something else (#617)",
     async (number) => {
       const h = bootBridge(dbPath());
       harness = h;
@@ -353,6 +353,7 @@ describe("resource caps on held responses (roborev M1)", () => {
       await expectEmpty2xx(res);
       const [request] = requestsOf(h.engine);
       expect(request).toMatchObject({ answerable: false, state: "open", toolName: "Bash" });
+      expect(request).not.toHaveProperty("inputPreview");
       expect(h.scheduler.pending).toBe(0);
       expect(h.bridge.lookup(request?.id ?? "missing")).toBeUndefined();
     },

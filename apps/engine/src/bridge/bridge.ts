@@ -190,15 +190,21 @@ export function isSessionOnlyTool(toolName: string | undefined): boolean {
 }
 
 /**
- * Whether a tool input can be held: small enough to keep in memory meanwhile, and shown to the
- * user as it is. A number too large to be finite would be written out as `null` (#617).
+ * `JSON.stringify` that throws rather than write a number as something else: one too large to be
+ * finite would become `null`, and negative zero `0` (#617).
  */
+const exactJson = (value: unknown): string | undefined =>
+  JSON.stringify(value, (_key, child: unknown) => {
+    if (typeof child === "number" && (!Number.isFinite(child) || Object.is(child, -0))) {
+      throw new RangeError("a number JSON cannot keep");
+    }
+    return child;
+  });
+
+/** Whether a tool input can be held: small enough to keep meanwhile, and shown as it is. */
 function holdableInput(toolInput: unknown): boolean {
   try {
-    const text = JSON.stringify(toolInput, (_key, value: unknown) => {
-      if (typeof value === "number" && !Number.isFinite(value)) throw new RangeError("not finite");
-      return value;
-    });
+    const text = exactJson(toolInput);
     return (text === undefined ? 0 : Buffer.byteLength(text, "utf8")) <= MAX_HELD_INPUT_BYTES;
   } catch {
     return false;
@@ -272,7 +278,7 @@ function codexKey(
       turnId ?? null,
       sourceAgentId ?? null,
       toolName,
-      input === undefined ? null : JSON.parse(JSON.stringify(input)),
+      input === undefined ? null : JSON.parse(exactJson(input) as string),
     ]);
   } catch {
     return undefined;
@@ -283,7 +289,7 @@ function codexKey(
 function inputPreview(toolInput: unknown): string | undefined {
   if (toolInput === undefined) return undefined;
   try {
-    const { value } = redactJson(JSON.parse(JSON.stringify(toolInput)));
+    const { value } = redactJson(JSON.parse(exactJson(toolInput) as string));
     const text = JSON.stringify(value);
     return text === undefined ? undefined : [...text].slice(0, INPUT_PREVIEW_MAX_CHARS).join("");
   } catch {

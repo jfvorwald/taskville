@@ -203,6 +203,19 @@ describe("a later PostToolUse resolves the request only on one unambiguous match
     expect(stateOf(h, requestId)).toBe("answered_elsewhere");
   });
 
+  it("never matches a request with an endless number to a call that sent null (#617)", async () => {
+    const h = boot();
+    const input = (n: unknown) => ({ tool_input: { command: "ls", n } });
+    observe(h, codexPreToolUse("call-1", input(null)));
+    // What the route's JSON reading makes of 1e400.
+    const request = codexPermissionHook(input(Number.POSITIVE_INFINITY));
+    const res = await h.bridge.handleCodex(request, new AbortController().signal);
+    await expectNoDecision(res as Response);
+    observe(h, codexPostToolUse("call-1", input(null)));
+    expect(resolved(h)).toEqual([]);
+    expect(Object.values(projectState(h.engine).requests)[0]?.state).toBe("open");
+  });
+
   it("matches a subagent's call by agent id", async () => {
     const h = boot();
     const sub = { agent_id: CHILD, agent_type: "default" };
