@@ -529,9 +529,7 @@ describe("when the hold ends", () => {
       await sleep(100);
       expect(text()).not.toMatch(/hold ended/i);
       expect(allow()?.disabled).toBe(true);
-      command.resolve(
-        json(200, { command: { id: "c", requestId: "req-1", status: "delivered" } }),
-      );
+      command.resolve(json(200, { command: { id: "c", requestId: "req-1", status: "delivered" } }));
       await vi.waitFor(() => expect(text()).toMatch(/sent, unconfirmed/i));
     },
   );
