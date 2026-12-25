@@ -6,11 +6,18 @@ import type { Selector } from "../../overlays/host/types.ts";
  * `Selector`, so a DOM overlay and the 3D scene read the same value.
  */
 export interface SelectionStore extends Selector<string | null> {
-  select(id: string | null): void;
+  /**
+   * `requestId` asks for one request of the agent, in its own project's IDs. Selecting the agent
+   * alone leaves what was asked, and another selection drops it.
+   */
+  select(id: string | null, requestId?: string): void;
+  /** The request asked for beside the selected agent, if one was. */
+  getRequest(): string | undefined;
 }
 
 export function createSelectionStore(initial: string | null = null): SelectionStore {
   let current = initial;
+  let request: string | undefined;
   const listeners = new Set<() => void>();
   return {
     getSnapshot: () => current,
@@ -20,9 +27,11 @@ export function createSelectionStore(initial: string | null = null): SelectionSt
         listeners.delete(listener);
       };
     },
-    select(id) {
-      if (id === current) return;
+    getRequest: () => request,
+    select(id, requestId) {
+      if (id === current && (requestId === undefined || requestId === request)) return;
       current = id;
+      request = requestId;
       for (const listener of [...listeners]) listener();
     },
   };

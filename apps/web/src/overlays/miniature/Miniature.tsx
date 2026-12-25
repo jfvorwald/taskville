@@ -10,6 +10,7 @@ import {
 } from "react";
 import { projectColor } from "../../city/agents/identity.ts";
 import { breakNote } from "../../city/agents/label.ts";
+import { selectionStore } from "../../city/interaction/selection.ts";
 import { movementLabels } from "../../city/movement/labels.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
 import { type ProjectsSource, storeProjects } from "../../wiring/agentWords.ts";
@@ -206,7 +207,9 @@ export function Miniature({
   const lit = (card: Card) => card.key === pointed || card.agentId === selection.selectedId;
   const pick = (card: Card) => {
     setListOpen(false);
-    selection.select(card.agentId);
+    // The host's selection names a person only; a request goes to the store beside it.
+    if (card.request === undefined) selection.select(card.agentId);
+    else selectionStore.select(card.agentId, card.request.id);
   };
 
   return (

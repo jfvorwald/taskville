@@ -3,8 +3,16 @@ import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { loadMoment } from "../../../../../fixtures/moments/index.ts";
-import { FakeCityEngine, SECRET, sse } from "../../../test/data/fake-city-engine.ts";
+import { BRIDGE_SOURCE_ID } from "../../../../../packages/domain/src/reducer/attention/index.ts";
+import {
+  eventLog,
+  FakeCityEngine,
+  register,
+  SECRET,
+  sse,
+} from "../../../test/data/fake-city-engine.ts";
 import { App } from "../../App.tsx";
+import { selectionStore } from "../../city/interaction/selection.ts";
 import { movementLabels } from "../../city/movement/labels.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
 import { worldAnchors } from "../host/index.ts";
@@ -57,6 +65,19 @@ function appFetch(engine: FakeCityEngine) {
         },
       });
       return new Response(body);
+    }
+    // A request made by `askers` is held with its command; the recording's inputs are not held.
+    const held = /\/v1\/requests\/((asker-\d+)-\w+)\/input$/u.exec(url.pathname);
+    if (held !== null) {
+      const [, requestId, agentId] = held;
+      return Response.json({
+        projectId: url.searchParams.get("projectId"),
+        requestId,
+        sessionId: `session-${agentId}`,
+        toolName: "Bash",
+        toolInput: { command: `echo ${requestId}` },
+        cwd: "/synthetic",
+      });
     }
     if (url.pathname.includes("/input") || url.pathname.includes("/cost")) {
       return new Response("{}", { status: 404 });
@@ -310,4 +331,83 @@ it("keeps every request and person readable through the Busy minute", async () =
   }
   expect(seenOpen).toBe(3);
   expect(found).toEqual([]);
+});
+
+/** The real app on one project's recorded events. */
+async function appOn(engine: FakeCityEngine, projectId: string, width = WIDTH, height = HEIGHT) {
+  vi.stubEnv("VITE_TV_TEST_HOOKS", "1");
+  vi.stubGlobal("fetch", appFetch(engine));
+  selectProject(projectId);
+  await page.viewport(width, height);
+  const container = document.body.appendChild(document.createElement("div"));
+  container.id = "root";
+  view = await render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+    { container },
+  );
+}
+
+/** `count` agents, the last of them with two requests, the second the newest of all. */
+function askers(count: number) {
+  const emit = eventLog("p");
+  const asks = (agentId: string, requestId: string, seconds: number) =>
+    emit(
+      "request.opened",
+      {
+        requestId,
+        kind: "permission",
+        toolName: "Bash",
+        inputPreview: JSON.stringify({ command: `echo ${requestId}` }),
+      },
+      { agentId, sessionId: `session-${agentId}`, sourceId: BRIDGE_SOURCE_ID, at: seconds },
+    );
+  const ids = Array.from({ length: count }, (_, i) => `asker-${i + 1}`);
+  const events = ids.flatMap((id, i) => [
+    register(emit, id),
+    emit("session.started", {}, { agentId: id, sessionId: `session-${id}` }),
+    asks(id, `${id}-first`, i + 1),
+  ]);
+  const last = ids[count - 1] as string;
+  events.push(asks(last, `${last}-second`, count + 1));
+  const engine = new FakeCityEngine();
+  engine.add("p", events);
+  return { engine, last };
+}
+
+const cardText = () => document.querySelector('[data-testid="action-card"]')?.textContent ?? "";
+const requestCard = (request: string) =>
+  document.querySelector<HTMLButtonElement>(`[data-testid="agent-label"][data-request="${request}"]`);
+
+it("opens the very request whose card was clicked", async () => {
+  const { engine, last } = askers(1);
+  await appOn(engine, "p");
+  await vi.waitFor(() => expect(requestCard(`${last}-second`)).not.toBeNull(), WAIT);
+
+  requestCard(`${last}-second`)?.click();
+  await vi.waitFor(() => expect(cardText()).toContain(`${last}-second`), WAIT);
+  requestCard(`${last}-first`)?.click();
+  await vi.waitFor(() => expect(cardText()).toContain(`${last}-first`), WAIT);
+  // The person alone, picked anywhere else, is their first open request.
+  selectionStore.select(null);
+  selectionStore.select(last);
+  await vi.waitFor(() => expect(cardText()).toContain(`${last}-first`), WAIT);
+});
+
+it("opens the very request picked from the overflow list", async () => {
+  const { engine, last } = askers(14);
+  await appOn(engine, "p", 1190, 705);
+  const row = () =>
+    document.querySelector<HTMLButtonElement>('[data-testid="miniature-overflow"]');
+  await vi.waitFor(() => expect(row()).not.toBeNull(), WAIT);
+  await vi.waitFor(() => {
+    if (row()?.getAttribute("aria-expanded") !== "true") row()?.click();
+    const entry = document.querySelector<HTMLButtonElement>(
+      `[data-testid="miniature-overflow-list"] [data-request="${last}-second"]`,
+    );
+    expect(entry).not.toBeNull();
+    entry?.click();
+    expect(cardText()).toContain(`${last}-second`);
+  }, WAIT);
 });

@@ -77,20 +77,22 @@ export function heldRefusal(
 
 /**
  * The card opens for the selected agent when it has a `needs_you` record that points at a
- * request. `attention` is most urgent first, so the first match is the one shown. A request that
- * state does not hold is never answerable: a decision is not offered on a guess.
+ * request: the one asked for, or else the first match, as `attention` is most urgent first. A
+ * request that state does not hold is never answerable: a decision is not offered on a guess.
  */
 export function cardTarget(args: {
   selectedId: string | null;
+  requestId?: string | undefined;
   attention: readonly Attention[];
   requests: Requests;
   agents: Agents;
 }): CardTarget | null {
   const { selectedId, attention, requests, agents } = args;
   if (selectedId === null) return null;
-  const record = attention.find(
+  const open = attention.filter(
     (r) => r.agentId === selectedId && r.level === "needs_you" && r.requestId !== undefined,
   );
+  const record = open.find((r) => r.requestId === args.requestId) ?? open[0];
   if (record?.requestId === undefined) return null;
   const request = recordOf(requests, record.requestId);
   return {
@@ -114,7 +116,11 @@ export function cardTarget(args: {
  * the card stays up showing its final state until the selection or the project changes, so a
  * "Sent, unconfirmed" is never taken away by the event that follows it.
  */
-export function useCardTarget(store: DataStore, selectedId: string | null): CardTarget | null {
+export function useCardTarget(
+  store: DataStore,
+  selectedId: string | null,
+  requestId?: string,
+): CardTarget | null {
   const projectId = useData((s) => s.projectId, store);
   const attention = useData((s) => s.attention, store);
   const requests = useData((s) => s.state?.requests, store) as Requests | undefined;
@@ -122,6 +128,7 @@ export function useCardTarget(store: DataStore, selectedId: string | null): Card
   const kept = useRef<{ projectId: string | null; target: CardTarget } | null>(null);
   const live = cardTarget({
     selectedId,
+    requestId,
     attention,
     requests: requests ?? {},
     agents: agents ?? {},

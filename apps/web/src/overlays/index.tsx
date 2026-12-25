@@ -152,6 +152,12 @@ export function OverlayRoot({
   const connection = useData((s) => s.connection);
   const selection = useSelection();
   const agents = useData((s) => s.state?.agents, store);
+  // A numbered card asks for one request of the agent, in that agent's project's IDs.
+  const asked = useSyncExternalStore(selectionStore.subscribe, selectionStore.getRequest);
+  const askedOwner =
+    mode === "history" || selection.selectedId === null
+      ? projectId
+      : (preview?.ref(selection.selectedId)?.projectId ?? projectId);
   const selectedAgent =
     selection.selectedId !== null &&
     agents !== undefined &&
@@ -163,6 +169,7 @@ export function OverlayRoot({
     preview !== null && mode === "history" && selection.selectedId !== null
       ? preview.sceneId(projectId, selection.selectedId)
       : selection.selectedId,
+    asked === undefined || preview === null ? asked : preview.sceneId(askedOwner, asked),
   );
   const liveCard = liveTarget !== null;
   const recordedTarget = useRecordedTarget(store, mode, selection.selectedId);

@@ -242,3 +242,26 @@ describe("cardTarget (M11.17): an ID that is a name every object has", () => {
     expect(target).toMatchObject({ agentName: "a1", sessionId: undefined, answerable: false });
   });
 });
+
+describe("cardTarget (M11.18): a numbered card asks for its own request", () => {
+  const attention = [
+    record("a1", { requestId: "older" }),
+    record("a1", { requestId: "newer" }),
+    record("a2", { requestId: "theirs" }),
+  ];
+  const chosen = (requestId: string | undefined) =>
+    cardTarget({ selectedId: "a1", requestId, attention, requests: {}, agents: {} })?.requestId;
+
+  it("opens the request that was asked for", () => {
+    expect(chosen("newer")).toBe("newer");
+  });
+
+  it("falls back to the first open one when none, or a gone one, is asked for", () => {
+    expect(chosen(undefined)).toBe("older");
+    expect(chosen("gone")).toBe("older");
+  });
+
+  it("never takes another agent's request", () => {
+    expect(chosen("theirs")).toBe("older");
+  });
+});
