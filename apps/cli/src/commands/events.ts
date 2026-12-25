@@ -190,6 +190,13 @@ function ownPidAlive(pid: number): boolean {
   }
 }
 
+/** A loopback engine's origin, with `localhost` as `127.0.0.1`. */
+function engineOrigin(url: string): string {
+  const parsed = new URL(url);
+  if (parsed.hostname === "localhost") parsed.hostname = "127.0.0.1";
+  return parsed.origin;
+}
+
 /**
  * A client under the live engine rule of the hook shim (apps/cli/docs/hooks-security.md): every
  * request carries the CLI token, so none is sent unless `<home>/engine.json` records a running
@@ -200,15 +207,18 @@ class LiveEngineClient extends EngineClient {
   readonly #context: Context;
 
   constructor(context: Context) {
-    const url = context.url.replace("//localhost:", "//127.0.0.1:");
-    super({ url, token: readToken(context.home), signal: context.io.signal });
+    super({
+      url: engineOrigin(context.url),
+      token: readToken(context.home),
+      signal: context.io.signal,
+    });
     this.#context = context;
   }
 
   override async send(...request: Parameters<EngineClient["send"]>): Promise<Response> {
     const { io, home } = this.#context;
     const recorded = discoverUrl({ ...io, isAlive: io.isAlive ?? ownPidAlive }, home);
-    if (recorded?.replace("//localhost:", "//127.0.0.1:") !== this.base) {
+    if (recorded === undefined || engineOrigin(recorded) !== this.base) {
       throw new CliError(
         EXIT.unreachable,
         `No running engine is recorded at ${this.base}; is \`taskville start\` running?`,

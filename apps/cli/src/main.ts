@@ -174,6 +174,8 @@ if (import.meta.main) {
     buildWeb,
   }).then((code) => {
     process.exitCode = code;
+    // Interrupted while the reader of stdout takes nothing: what it holds would keep Node alive.
+    if (controller.signal.aborted && process.stdout.writableLength > 0) process.exit(code);
   });
 }
 

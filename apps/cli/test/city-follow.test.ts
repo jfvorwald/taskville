@@ -396,7 +396,7 @@ describe("taskville events follow --all", () => {
     const url = await engine.listen();
     cleanup.push(() => engine.close());
     recordEngine(url);
-    const run_ = follow(url.replace("127.0.0.1", "localhost"));
+    const run_ = follow(url.replace("127.0.0.1", "LOCALHOST"));
     await run_.until(2);
     expect(run_.printed()).toEqual(["a 5", "a 6"]);
     expect(await run_.stop()).toBe(0);
@@ -522,6 +522,23 @@ describe("taskville events follow --all", () => {
     expect(run_.printed()).toEqual(["a 5"]);
     await run_.stop();
   });
+
+  it("ends on SIGINT while the reader of stdout takes nothing", async () => {
+    const big = event("a", 2);
+    big.data = { ...big.data, payload: { summary: "x".repeat(4_000_000) } } as StoredEnvelope;
+    const engine = fakeEngine([{ frames: [registry(project("a", 1)), big], ending: "hold" }]);
+    const url = await engine.listen();
+    cleanup.push(() => engine.close());
+    recordEngine(url);
+    const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+    const args = [main, "events", "follow", "--all", "--json", "--home", home.path, "--url", url];
+    const child = spawn(process.execPath, args, { stdio: ["ignore", "pipe", "ignore"] });
+    cleanup.push(async () => child.kill("SIGKILL"));
+    await new Promise((resolve) => child.stdout.once("readable", resolve));
+    await quiet();
+    child.kill("SIGINT");
+    expect(await new Promise((resolve) => child.on("exit", resolve))).toBe(0);
+  }, 20_000);
 
   it("exits 3 when the engine is unreachable", async () => {
     const run_ = follow(`http://127.0.0.1:${await freePort()}`);
