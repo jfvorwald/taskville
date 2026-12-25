@@ -203,9 +203,44 @@ describe("the prompt line of a session", () => {
       const state = reduce(live, emit("session.prompt_submitted", payload, spooled));
       expect(currentSession(state).promptLine).toBeUndefined();
     }
-    const older = { ...who, occurredAt: at(4), late: true };
-    const kept = reduce(live, emit("session.prompt_submitted", { promptLine: "Older" }, older));
-    expect(currentSession(kept).promptLine).toBe("Live words");
+    // Dated precisely, or to an earlier second, it is the older one.
+    for (const occurredAt of [at(4), "2026-10-30T10:00:05.000001Z"]) {
+      const older = { ...who, occurredAt, late: true };
+      const kept = reduce(live, emit("session.prompt_submitted", { promptLine: "Older" }, older));
+      expect(currentSession(kept).promptLine).toBe("Live words");
+    }
+  });
+
+  it("shows no line when a spooled submission may be newer, just after a reopening", () => {
+    const emit = eventStream();
+    const state = session([
+      emit("session.started", {}, { ...who, occurredAt: at(1) }),
+      emit("session.ended", {}, { ...who, occurredAt: at(3) }),
+      emit("session.started", {}, { ...who, occurredAt: "2026-10-30T10:00:05.200Z" }),
+      emit(
+        "session.prompt_submitted",
+        { promptLine: "Live words" },
+        { ...who, occurredAt: "2026-10-30T10:00:05.300Z" },
+      ),
+      emit("session.prompt_submitted", {}, { ...who, occurredAt: at(5), late: true }),
+    ]);
+    expect(currentSession(state).promptLine).toBeUndefined();
+  });
+
+  it("is cleared by an earlier run's spooled end from the same second", () => {
+    const emit = eventStream();
+    const state = session([
+      emit("session.started", {}, { ...who, occurredAt: at(1) }),
+      emit(
+        "session.prompt_submitted",
+        { promptLine: "Old run" },
+        { ...who, occurredAt: "2026-10-30T10:00:05.200Z" },
+      ),
+      emit("session.started", {}, { ...who, occurredAt: at(20) }),
+      emit("session.ended", {}, { ...who, occurredAt: at(5), late: true }),
+    ]);
+    expect(currentSession(state).endedAt).toBeUndefined();
+    expect(currentSession(state).promptLine).toBeUndefined();
   });
 
   it("is never set by an agent that does not own the session", () => {

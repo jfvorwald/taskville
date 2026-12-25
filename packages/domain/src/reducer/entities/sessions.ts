@@ -148,8 +148,9 @@ const isBefore = (e: DomainEvent, at: string | undefined): boolean =>
  * it: the shim dates a spooled hook to the whole second.
  */
 function mayBeNewer(e: DomainEvent, at: string): boolean {
-  const second = epochMillis(e.occurredAt) / 1000;
-  return e.late && Number.isInteger(second) && second === Math.floor(epochMillis(at) / 1000);
+  const second = (timestamp: string) => Math.floor(epochMillis(timestamp) / 1000);
+  const precise = /\.\d*[1-9]/.test(e.occurredAt);
+  return e.late && !precise && second(e.occurredAt) === second(at);
 }
 
 /** A start names the session or unnames it, unless a later start already has. */
@@ -176,11 +177,11 @@ export function applyPromptLine(
 ): EntitiesState {
   const session = ownSession(s, agentId, sessionId);
   if (session === undefined) return s;
-  if (isBefore(e, session.reopenedAt)) return s;
   if (session.promptAt !== undefined && isBefore(e, session.promptAt)) {
     if (!mayBeNewer(e, session.promptAt)) return s;
     return { ...s, sessions: put(s.sessions, sessionId, omit(session, ["promptLine"])) };
   }
+  if (isBefore(e, session.reopenedAt)) return s;
   const overtaken = e.late && isBefore(e, session.lastTurnEventAt);
   const next: Session = {
     ...omit(session, ["promptLine"]),
@@ -274,10 +275,12 @@ export function applySessionEnded(
   // An end from before the latest start is an earlier run's, reported after the resume. That
   // start could not tell whether the run was new, so the earlier run's prompt goes now.
   if (endsEarlierRun(ensured, e)) {
-    if (session.promptAt !== undefined && compareTimestamps(session.promptAt, e.occurredAt) > 0) {
-      return ensured;
-    }
-    const next: Session = { ...omit(session, ["promptLine"]), promptAt: e.occurredAt };
+    const promptAt = session.promptAt ?? e.occurredAt;
+    if (isBefore(e, promptAt) && !mayBeNewer(e, promptAt)) return ensured;
+    const next: Session = {
+      ...omit(session, ["promptLine"]),
+      promptAt: laterTimestamp(promptAt, e.occurredAt),
+    };
     return { ...ensured, sessions: put(ensured.sessions, sessionId, next) };
   }
   // A late end older than the session's activity is history: the session has moved on (M7.15).
