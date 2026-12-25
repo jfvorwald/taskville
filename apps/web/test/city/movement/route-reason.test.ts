@@ -224,7 +224,7 @@ describe("the Everyday walk", () => {
 describe("a request stops clear of the workstations", () => {
   // Nobody stands at any of these places when the request arrives.
   it.each([
-    ["workshop", "archives", 6_000],
+    ["workshop", "archives", 6_500],
     ["workshop", "dispatch", 5_000],
     ["dispatch", "review", 15_500],
   ] as const)("on the way from %s to %s leaves every place free on screen", (from, to, ms) => {
@@ -245,7 +245,7 @@ describe("a request stops clear of the workstations", () => {
   // Every point still ahead on these streets lies over someone or over a place.
   it.each([
     ["a step back off a free place", "test_lab", "archives", 5_750, null],
-    ["a step aside off a free place", "workshop", "review", 10_250, null],
+    ["a step aside off a free place", "workshop", "archives", 5_000, null],
     ["a step aside off someone standing", "review", "workshop", 19_000, "dispatch"],
   ] as const)("takes %s on its feet, without a jump", (kind, from, to, ms, standing) => {
     const others = standing === null ? [] : [work("b", standing)];

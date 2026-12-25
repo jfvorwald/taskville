@@ -26,7 +26,7 @@ const EAST_PLAZA_LANE_X = STREET_STEP + 0.125;
 const WORKSHOP_PASS_Z = WORKSHOP_STREET - 1.1;
 const WORKSHOP_ACCESS_X = [-STREET_STEP, -1.3, 1.05, 3, STREET_STEP];
 // Of those, the ones on the Workshop's own street that a workstation joins at.
-const WORKSHOP_BAY_X = [3];
+const WORKSHOP_BAY_X = [1.05, 3];
 const WORKSHOP_WALK_Z = -2.2;
 const REVIEW_MERGE_X = CELL - 1;
 const TEST_LAB_EAST_ACCESS_OFFSET = 2.7;
@@ -105,12 +105,14 @@ const AREA_SPECS: AreaSpec[] = [
     // door. The first place stays clear of the street that turns north there.
     overflow: { anchor: [-STREET_STEP, STREET_STEP] },
     queue: [{ at: [-3.9, 4.15], step: ONE_WAY_RANK_X }],
-    // Three: two on its own street and one past its east corner. No fourth beside them would be
-    // seen whole and overlap nobody, so its line takes the rest (M11.16).
+    // Three on the two sidewalks of its street, then around its east corner: one across the next
+    // street and one along its own side wall (M11.24).
     standing: [
-      ["south", -2.6, 0.6, [-STREET_STEP, STREET_STEP]],
-      ["south", 2.4, 0.4, [3, STREET_STEP]],
-      ["south", 6.15, 0.2, [STREET_STEP, STREET_STEP]],
+      ["south", -2.2, 0.4, [-STREET_STEP, STREET_STEP]],
+      ["south", 3.8, 0.2, [3, STREET_STEP]],
+      ["south", 1.8, 2, [1.05, STREET_STEP]],
+      ["south", 6.3, -0.2, [STREET_STEP, STREET_STEP]],
+      ["east", -0.3, -1.1],
     ],
   },
   {
@@ -326,11 +328,12 @@ export function buildCityLayout(): CityLayout {
   addEdge(merge, eastTurn);
   addEdge(eastTurn, eastBend);
   const farAccess = streetId(STREET_STEP, WORKSHOP_STREET);
-  const farTurn = streetId(5.9, -4.4);
   addNode({ id: farAccess, x: STREET_STEP, z: WORKSHOP_STREET, kind: "street" });
-  addNode({ id: farTurn, x: 5.9, z: -4.4, kind: "street" });
-  addEdge(eastBend, farTurn);
-  addEdge(farTurn, farAccess);
+  // Straight to the corner and on up that street: a way round would pass through the place
+  // across it.
+  addEdge(eastBend, farAccess);
+  addEdge(farAccess, frontageEnd);
+  addEdge(frontageEnd, streetId(STREET_STEP, queuePassZ));
   addEdge(eastBend, streetId(STREET_STEP, 0));
 
   // The through route continues on the open side of Review's standing bays.

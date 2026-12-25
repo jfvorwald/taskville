@@ -188,30 +188,39 @@ it("keeps walk edges clear of buildings, solid break props and unrelated break s
   }
 });
 
-// M11.16: the Workshop has three places a viewer sees whole with nobody covered, so its line takes
-// the rest.
-it("lines up a fourth Workshop worker while the first three stay at their own stations", () => {
-  const crew: NavIntent[] = ["a", "b", "c", "d"].map((id) => ({
+it("walks a fifth Workshop worker to a distinct workstation while the first four stay", () => {
+  const crew: NavIntent[] = ["a", "b", "c", "d", "e"].map((id) => ({
     id,
     area: "workshop",
     rest: "working",
   }));
   const navigator = createNavigator({ layout });
-  navigator.sync(crew.slice(0, 3), { place: true });
+  navigator.sync(crew.slice(0, 4), { place: true });
   navigator.tick(0);
   const occupants = () => navigator.list().map(({ slotId, x, z }) => ({ slotId, x, z }));
-  const firstThree = occupants();
-  expect(new Set(firstThree.map(({ slotId }) => slotId))).toEqual(
-    new Set(["workshop:0", "workshop:1", "workshop:2"]),
-  );
+  const firstFour = occupants();
+  expect(firstFour).toHaveLength(4);
+  expect(firstFour.map(({ slotId }) => slotId)).not.toContain(null);
 
   navigator.sync(crew);
-  expect(navigator.get("d")).toMatchObject({ queued: true, slotId: null, onTheWay: true });
+  const fifth = navigator.get("e");
+  const fifthSlot = workshopSlots.find((slot) => slot.id === fifth?.slotId);
+  expect(fifthSlot, `fifth worker reserved ${fifth?.slotId}`).toBeDefined();
+  expect(fifth).toMatchObject({ queued: false, onTheWay: true });
 
   for (let now = 50; now <= 60_000; now += 50) navigator.tick(now);
 
-  expect(navigator.get("d")).toMatchObject({ state: "waiting", onTheWay: false, queued: true });
-  expect(occupants().slice(0, 3)).toEqual(firstThree);
+  expect(navigator.get("e")).toMatchObject({
+    x: fifthSlot?.x,
+    z: fifthSlot?.z,
+    state: "working",
+    onTheWay: false,
+    queued: false,
+  });
+  const arrivals = occupants();
+  expect(arrivals.slice(0, 4)).toEqual(firstFour);
+  expect(new Set(arrivals.map(({ slotId }) => slotId)).size).toBe(5);
+  expect(new Set(arrivals.map(({ x, z }) => `${x},${z}`)).size).toBe(5);
 });
 
 function workersAt(area: AreaId, count: number): NavIntent[] {
@@ -662,7 +671,7 @@ it.each(reviewSlots.flatMap((slot, index) => [0, 0.3].map((lane) => ({ slot, ind
 );
 
 it("walks from Review to Dispatch without passing through occupied Workshop stops", () => {
-  const workers: NavIntent[] = Array.from({ length: workshopSlots.length }, (_, index) => ({
+  const workers: NavIntent[] = Array.from({ length: 5 }, (_, index) => ({
     id: `worker-${index}`,
     area: "workshop",
     rest: "working",
@@ -681,7 +690,7 @@ it("walks from Review to Dispatch without passing through occupied Workshop stop
       throw new Error(`No Workshop workstation for ${id}`);
     return { person, closest: Infinity };
   });
-  expect(new Set(occupied.map(({ person }) => person.slotId)).size).toBe(workshopSlots.length);
+  expect(new Set(occupied.map(({ person }) => person.slotId)).size).toBe(5);
   const walker = navigator.get("traveler");
   if (!walker) throw new Error("Missing Review traveler");
   const origin = layout.slots.find(({ id }) => id === walker.slotId);
@@ -871,6 +880,8 @@ it.each([
   { workers: 12, slot: 0 },
   { workers: 12, slot: 1 },
   { workers: 12, slot: 2 },
+  { workers: 12, slot: 3 },
+  { workers: 12, slot: 4 },
   { workers: 18, slot: 1 },
 ])(
   "returns from a plaza break to Workshop slot $slot with $workers workers",
@@ -974,27 +985,27 @@ it.each([
 );
 
 it.each([
-  { origin: "Review", destination: "Dispatch", workers: 6, queued: 3, eastVisitor: false },
-  { origin: "Review", destination: "Dispatch", workers: 12, queued: 9, eastVisitor: false },
-  { origin: "Review", destination: "Dispatch", workers: 18, queued: 15, eastVisitor: false },
+  { origin: "Review", destination: "Dispatch", workers: 6, queued: 1, eastVisitor: false },
+  { origin: "Review", destination: "Dispatch", workers: 12, queued: 7, eastVisitor: false },
+  { origin: "Review", destination: "Dispatch", workers: 18, queued: 13, eastVisitor: false },
   {
     origin: "Review",
     destination: "the northeast plaza",
-    workers: 3,
+    workers: 4,
     queued: 0,
     eastVisitor: false,
   },
   {
     origin: "Review",
     destination: "the northeast plaza with an east plaza visitor",
-    workers: 3,
+    workers: 4,
     queued: 0,
     eastVisitor: true,
   },
   {
     origin: "the plaza center",
     destination: "the northeast plaza with an east plaza visitor",
-    workers: 3,
+    workers: 4,
     queued: 0,
     eastVisitor: true,
   },
