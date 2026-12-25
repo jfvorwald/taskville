@@ -176,11 +176,11 @@ function pairCalls(events: readonly StoredEnvelope[]) {
     finishOf.set(start.ingestSequence, finish);
   };
   const fits = (start: Start, finish: Finish) =>
-    (start.sessionId === undefined ||
-      finish.sessionId === undefined ||
-      start.sessionId === finish.sessionId) &&
-    // A completion from a spool may be of an earlier call than the start before it.
-    (!finish.late || compareTimestamps(start.occurredAt, finish.occurredAt) <= 0);
+    start.sessionId === undefined ||
+    finish.sessionId === undefined ||
+    start.sessionId === finish.sessionId;
+  const inOrder = (start: Start, finish: Finish) =>
+    compareTimestamps(start.occurredAt, finish.occurredAt) <= 0;
   for (const e of events) {
     if (e.type !== "tool_call.started" && e.type !== "tool_call.finished") continue;
     const key = callKey(e, e.payload.toolCallId);
@@ -190,7 +190,11 @@ function pairCalls(events: readonly StoredEnvelope[]) {
       call.starts.push(e);
       continue;
     }
-    const at = call.starts.findLastIndex((start) => fits(start, e));
+    // Received in order, a live pair is one even when the clock stepped back between. A completion
+    // from a spool may be of an earlier call than the start before it.
+    const at = call.starts.findLastIndex(
+      (start) => fits(start, e) && (!e.late || inOrder(start, e)),
+    );
     if (at === -1) call.finishes.push(e);
     else pair(call.starts.splice(at, 1)[0] as Start, e);
   }
@@ -198,7 +202,8 @@ function pairCalls(events: readonly StoredEnvelope[]) {
     const [start] = starts;
     const [finish] = finishes;
     if (starts.length !== 1 || finishes.length !== 1 || !start || !finish) continue;
-    if (start.ingestSequence > finish.ingestSequence && fits(start, finish)) pair(start, finish);
+    if (start.ingestSequence < finish.ingestSequence) continue;
+    if (fits(start, finish) && inOrder(start, finish)) pair(start, finish);
   }
   return { startOf, finishOf };
 }

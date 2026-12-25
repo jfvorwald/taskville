@@ -222,6 +222,13 @@ describe("a call ID used again", () => {
     ]);
   });
 
+  it("gives a completion whose start was cut off no start of the next call", () => {
+    const emit = eventLog("pa");
+    expect(brief([finish(emit, 2), start(emit, "b.ts", 5)])).toEqual([
+      [undefined, "succeeded", ""],
+    ]);
+  });
+
   it("keeps a live pair together when the clock steps back between", () => {
     const emit = eventLog("pa");
     expect(brief([start(emit, "a.ts", 10), finish(emit, 8)])).toEqual([
