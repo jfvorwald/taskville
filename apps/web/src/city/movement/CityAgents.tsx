@@ -28,6 +28,7 @@ import { agentAnchorId } from "./AgentLabels.tsx";
 import { crewLabelEntries, type LabelStore, labelRows, movementLabels } from "./labels.ts";
 import { buildModels, listEntries } from "./models.ts";
 import { CONFIRM_MS, createNavigator, type NavAgent, type Navigator } from "./navigator.ts";
+import { RouteLines } from "./RouteLines.tsx";
 import { loadActivityAreas, usePrefersReducedMotion } from "./settings.ts";
 import { wobbleOffset } from "./wobble.ts";
 
@@ -195,6 +196,7 @@ function ProjectAgents({
   const activeCrewIds = useRef<ReadonlySet<string>>(new Set());
   const urgent = useRef<ReadonlySet<string>>(new Set());
   const onBreak = useRef<ReadonlySet<string>>(new Set());
+  const bodyIds = useCallback(() => lastViews.current.keys(), []);
   const shown = useRef(
     new Map<string, Pick<NavAgent, "state" | "onTheWay" | "toward" | "guessed">>(),
   );
@@ -374,6 +376,7 @@ function ProjectAgents({
         now={store.now}
       />
       <primitive object={bodiless} />
+      <RouteLines nav={nav} ids={bodyIds} />
       <TeamDecorations views={models?.views ?? []} store={store} />
     </>
   );
