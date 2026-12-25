@@ -28,7 +28,7 @@ it("looks at the line once for a frame's moved anchors, not once for each", asyn
   // The mount's own frames are over before anything is counted.
   await new Promise((done) => setTimeout(done, 300));
   const looked = vi.spyOn(movementLabels, "getSnapshot");
-  ids.forEach((id, i) => worldAnchors.setAnchor(agentAnchorId(id), [i, 4, 1]));
+  for (const [i, id] of ids.entries()) worldAnchors.setAnchor(agentAnchorId(id), [i, 4, 1]);
   await new Promise((done) => setTimeout(done, 0));
   expect(looked).toHaveBeenCalledOnce();
 });

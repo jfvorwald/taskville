@@ -115,7 +115,10 @@ describe("RecentLine", () => {
       await after(100, events);
       await after(100, [...events, emit("session.turn_ended", {}, ids)]);
       expect(line()).toContain("Session started");
-      await after(HOLD_MS - 100 + 1);
+      // Up to just before it is due, in one step of its own: a step renders as it ends.
+      await after(HOLD_MS - 100 - 1);
+      expect(line()).toContain("Session started");
+      await after(2);
       expect(line()).toContain("Turn ended");
     } finally {
       vi.useRealTimers();
