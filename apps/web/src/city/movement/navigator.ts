@@ -631,13 +631,19 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
 
   // Stopping for a request.
 
+  /** A helper the crew layer draws: by its parent, and for as long as it works once that has left. */
+  function byCrew(o: Walker): boolean {
+    if (o.parentId === undefined) return false;
+    return walkers.has(o.parentId) || options.drawnAt?.(o.view.id) !== undefined;
+  }
+
   /**
    * Where `o` stands as drawn: a helper where the crew layer has it, anyone else where it has
    * come to rest. Undefined while it walks, once gone, and for a helper drawn nowhere.
    */
   function standsAt(o: Walker): { readonly x: number; readonly z: number } | undefined {
     if (o.view.gone) return undefined;
-    if (o.parentId !== undefined && walkers.has(o.parentId)) return options.drawnAt?.(o.view.id);
+    if (byCrew(o)) return options.drawnAt?.(o.view.id);
     return o.path.length === 0 ? o.view : undefined;
   }
 
@@ -779,7 +785,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
    */
   function needsRoom(w: Walker): boolean {
     if (w.path.length > 0 || w.departing || w.view.gone) return false;
-    if (w.parentId !== undefined && walkers.has(w.parentId)) return false;
+    if (byCrew(w)) return false;
     if (w.hold) return meetsAsker(w, w.lx, w.lz) || headHidden(w);
     return w.area === null && w.breakNode === null && meetsAsker(w, w.lx, w.lz);
   }
@@ -921,7 +927,11 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     w.lx = lx;
     w.lz = lz;
     w.last = last;
-    w.path = [back, ...w.path];
+    // Somebody may have taken that place meanwhile: then it goes straight on, where it can.
+    const [next] = w.path;
+    const past =
+      next !== undefined && !clearToStand(w, back.x, back.z) && openWay(w, next.x, next.z);
+    if (!past) w.path = [back, ...w.path];
     w.still = true;
   }
 

@@ -485,6 +485,39 @@ it.each([0, 1, 2, 3, 4, 5, 6, 7, 8])(
   },
 );
 
+// It stepped aside, so the point it left is free to take.
+it("does not walk back through one who has taken its plaza point meanwhile", () => {
+  const through: string[] = [];
+  let taken = 0;
+  for (const area of AREAS) {
+    for (let index = 0; index < 9; index++) {
+      const breakSpot = { kind: "plaza", index } as const;
+      const others = everyDesk(area);
+      const me = work("q", area, { rest: "waiting", breakSpot });
+      const { nav, run } = bench([...others, me]);
+      run(30_000);
+      const left = at(nav, "q");
+      nav.sync([...others, { ...me, hold: true }]);
+      run(8_000);
+      if (dist(at(nav, "q"), left) < 0.01) continue;
+      const next = work("x", "workshop", { rest: "waiting", breakSpot });
+      nav.sync([...others, { ...me, hold: true }, next]);
+      run(40_000);
+      if (dist(at(nav, "x"), left) > 0.01) continue;
+      taken++;
+      nav.sync([...others, work("q", area), next]);
+      let nearest = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < 600; i++) {
+        run(FRAME_MS);
+        nearest = Math.min(nearest, dist(at(nav, "q"), at(nav, "x")));
+      }
+      if (nearest < 0.3) through.push(`${area} ${index}: ${nearest.toFixed(2)} m`);
+    }
+  }
+  expect(taken).toBeGreaterThan(0);
+  expect(through).toEqual([]);
+});
+
 // The desk in front may still be on its way when the request comes: it arrives afterwards, and
 // nothing in the store changes then.
 describe.each([false, true])(
@@ -669,13 +702,19 @@ it("stops where nobody standing hides its head, legs or ring", () => {
 });
 
 // The crew layer draws a helper by its parent, not where the navigator has it.
-it("stands clear of a helper where it is drawn", () => {
+it.each([
+  ["its parent is there", ["b"]],
+  ["its parent has left", []],
+])("stands clear of a helper where it is drawn, when %s", (_, parents) => {
   const stopOf = (drawn?: { x: number; z: number }) => {
     const nav = createNavigator({
       confirmMs: CONFIRM_MS,
       drawnAt: (id) => (id === "b:h" ? drawn : undefined),
     });
-    const others = [work("b", "review"), work("b:h", "review", { parentId: "b" })];
+    const others = [
+      ...parents.map((id) => work(id, "review")),
+      work("b:h", "review", { parentId: "b" }),
+    ];
     nav.sync([work("a", "dispatch"), ...others], { place: true });
     nav.tick(0);
     nav.sync([work("a", "test_lab"), ...others]);
