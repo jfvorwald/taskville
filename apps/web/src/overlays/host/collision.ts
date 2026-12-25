@@ -21,6 +21,13 @@ export interface PlacedBox {
 export interface LayoutOptions {
   /** Minimum space kept between boxes, px. Default 0. */
   gap?: number;
+  /** Places no box may lie over. One that would is hidden, not moved (M11.18). */
+  avoid?: readonly {
+    readonly left: number;
+    readonly top: number;
+    readonly right: number;
+    readonly bottom: number;
+  }[];
 }
 
 /**
@@ -53,7 +60,11 @@ export function layoutAnchored(
         blocker = findOverlap(placed, left, top, box, gap);
       }
     }
-    const inside = fits && top >= 0 && top + box.height <= bounds.height;
+    const covering = options.avoid?.some(
+      (a) =>
+        left < a.right && a.left < left + box.width && top < a.bottom && a.top < top + box.height,
+    );
+    const inside = fits && !covering && top >= 0 && top + box.height <= bounds.height;
     results.set(box.id, { id: box.id, left, top, visible: inside });
     if (inside) placed.push({ left, top, width: box.width, height: box.height });
   }

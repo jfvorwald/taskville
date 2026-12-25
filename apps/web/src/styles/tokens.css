@@ -18,6 +18,11 @@
   --tv-running: var(--tv-accent);
   --tv-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --tv-rule: color-mix(in srgb, var(--tv-text-muted) 28%, transparent);
+  /* A request, in every theme (M11.18): amber with dark ink, and its line to the person. */
+  --tv-need-bg: #ffb657;
+  --tv-need-ink: #0c192f;
+  --tv-need-edge: #ffd594;
+  --tv-need-line: color-mix(in srgb, #ffb657 72%, var(--tv-text));
 }
 
 *,

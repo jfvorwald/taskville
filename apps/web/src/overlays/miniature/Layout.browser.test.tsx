@@ -1,0 +1,271 @@
+import { StrictMode } from "react";
+import { afterEach, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import { loadMoment } from "../../../../../fixtures/moments/index.ts";
+import { FakeCityEngine, SECRET, sse } from "../../../test/data/fake-city-engine.ts";
+import { App } from "../../App.tsx";
+import { movementLabels } from "../../city/movement/labels.ts";
+import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
+import { worldAnchors } from "../host/index.ts";
+import "../../styles/tokens.css";
+
+// M11.18: the Busy recording in the real app at 1440 by 900. After every beat, nothing may lie
+// over anything else, every request must be reachable and every person named. The engine is
+// scripted; all data is synthetic.
+
+vi.mock("../../audio/backend.ts", () => ({
+  createWebAudioBackend: () => ({
+    async start() {},
+    setVolume() {},
+    playCue() {},
+    startLoop() {},
+    stopLoop() {},
+    silence() {},
+  }),
+}));
+vi.mock("../../audio/loops.ts", () => ({ loadAmbientLoop: async () => new ArrayBuffer(0) }));
+// The fixtures name their Git events with the watcher's hash, and the watcher runs git.
+vi.mock("../../../../engine/src/sources/git/watcher.ts", () => ({
+  shortHash: (text: string) => `${text.length}`,
+}));
+vi.mock("../../pairing/session.tsx", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../pairing/session.tsx")>()),
+  usePairing: () => ({ state: { status: "paired", secret: SECRET }, retry: () => {} }),
+}));
+vi.mock("../../pairing/PairingNotice.tsx", () => ({ PairingNotice: () => null }));
+
+vi.setConfig({ testTimeout: 240_000, hookTimeout: 120_000 });
+
+const WIDTH = 1440;
+const HEIGHT = 900;
+const WAIT = { timeout: 60_000 };
+const PLACES = ["Dispatch", "Workshop", "Test Lab", "Review", "Security", "Archives"];
+
+/** The routes the whole app calls beside the city engine's own. */
+function appFetch(engine: FakeCityEngine) {
+  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = new URL(String(input), location.origin);
+    if (url.pathname === "/v1/attention/events" && !url.searchParams.has("view")) {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const first = sse("snapshot", { projects: [], computedAt: new Date().toISOString() });
+          controller.enqueue(new TextEncoder().encode(first));
+          init?.signal?.addEventListener("abort", () => {
+            controller.error(new DOMException("aborted", "AbortError"));
+          });
+        },
+      });
+      return new Response(body);
+    }
+    if (url.pathname.includes("/input") || url.pathname.includes("/cost")) {
+      return new Response("{}", { status: 404 });
+    }
+    return engine.fetch(input, init);
+  };
+}
+
+interface Box {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+}
+
+const overlap = (a: Box, b: Box, slack = 1) =>
+  a.left < b.right - slack &&
+  a.right > b.left + slack &&
+  a.top < b.bottom - slack &&
+  a.bottom > b.top + slack;
+
+const shown = (element: Element) =>
+  getComputedStyle(element).visibility !== "hidden" && element.getClientRects().length > 0;
+
+const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
+const cards = () => all('[data-testid="agent-label"]').filter(shown);
+
+/** Each person on screen, measured here from their own anchor, not by the code under test. */
+function bodies(): Map<string, Box> {
+  const found = new Map<string, Box>();
+  const root = document.querySelector('[data-testid="scene-root"]') as HTMLElement;
+  const origin = root.getBoundingClientRect();
+  for (const { id } of movementLabels.getSnapshot()) {
+    const head = worldAnchors.getAnchor(`agent:${id}`);
+    if (head === undefined) continue;
+    worldAnchors.setAnchor(`test:${id}`, [head[0], 0, head[2]]);
+    const feet = worldAnchors.project(`test:${id}`);
+    worldAnchors.removeAnchor(`test:${id}`);
+    if (feet === null || !feet.visible) continue;
+    // Drawn sizes in the default view (M11.16): a session 84 px tall, a helper 58.
+    const helper = head[1] < 3.5;
+    const x = feet.x + origin.left;
+    const y = feet.y + origin.top;
+    found.set(id, {
+      left: x - (helper ? 15 : 24),
+      top: y - (helper ? 54 : 80),
+      right: x + (helper ? 15 : 24),
+      bottom: y + 4,
+    });
+  }
+  return found;
+}
+
+const signs = () =>
+  all('[data-testid="scene-root"] span').filter(
+    (span) => PLACES.includes(span.textContent ?? "") && shown(span),
+  );
+
+const chrome = () =>
+  all(
+    '[data-slot="header"] > *, [data-slot="timeline"] > *, [data-settings-floating], [data-testid="overlay-root"] > p',
+  ).filter(shown);
+
+const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** What is wrong with the screen now. */
+function faults(openRequests: number) {
+  const conflicts: string[] = [];
+  const coveredRequests: string[] = [];
+  const clippedControls: string[] = [];
+  const shownCards = cards();
+  const rects = shownCards.map((card) => ({
+    id: card.dataset.agentId ?? "",
+    card,
+    box: card.getBoundingClientRect(),
+  }));
+  const people = bodies();
+  const overflow = all("[data-overflow-id]").map((e) => e.dataset.overflowId ?? "");
+  for (const [i, { id, card, box }] of rects.entries()) {
+    for (const other of rects.slice(i + 1)) {
+      if (overlap(box, other.box)) conflicts.push(`card ${id} over card ${other.id}`);
+    }
+    for (const [person, body] of people) {
+      if (overlap(box, body)) conflicts.push(`card ${id} over person ${person}`);
+    }
+    for (const sign of signs()) {
+      if (overlap(box, sign.getBoundingClientRect())) {
+        conflicts.push(`card ${id} over sign ${sign.textContent}`);
+      }
+    }
+    for (const piece of chrome()) {
+      if (overlap(box, piece.getBoundingClientRect())) {
+        conflicts.push(`card ${id} over ${piece.textContent?.slice(0, 30)}`);
+      }
+    }
+    if (box.left < 0 || box.top < 0 || box.right > WIDTH || box.bottom > HEIGHT) {
+      clippedControls.push(`${id} leaves the view`);
+    }
+    if (box.width < 44 || box.height < 44) clippedControls.push(`${id} is under 44 px`);
+    for (const part of card.querySelectorAll<HTMLElement>("*")) {
+      const inner = part.getBoundingClientRect();
+      if (inner.width > 0 && (inner.right > box.right + 1 || inner.bottom > box.bottom + 1)) {
+        clippedControls.push(`${id}: ${part.textContent} runs out of its card`);
+      }
+    }
+  }
+  const requests = shownCards.filter((c) => c.dataset.request !== undefined);
+  if (requests.length !== openRequests) {
+    coveredRequests.push(`${requests.length} of ${openRequests} requests have a card`);
+  }
+  for (const card of requests) {
+    const box = card.getBoundingClientRect();
+    const hit = document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2);
+    if (!card.contains(hit)) coveredRequests.push(`${card.textContent} cannot be reached`);
+  }
+  for (const line of all('[data-testid="miniature-line"]')) {
+    const id = line.dataset.for ?? "";
+    const body = people.get(id);
+    const origin = line.closest("svg")?.getBoundingClientRect();
+    if (!body || !origin) {
+      conflicts.push(`line for ${id}, who is not on screen`);
+      continue;
+    }
+    const x = Number(line.dataset.x) + origin.left;
+    const y = Number(line.dataset.y) + origin.top;
+    if (x < body.left - 12 || x > body.right + 12 || y < body.top - 12 || y > body.bottom + 12) {
+      conflicts.push(`the line of ${id} does not start at its own figure`);
+    }
+  }
+  const named = new Set([...rects.map((r) => r.id), ...overflow]);
+  for (const row of movementLabels.getSnapshot()) {
+    if (!named.has(row.id)) conflicts.push(`${row.id} is missing`);
+  }
+  return [conflicts, coveredRequests, clippedControls] as const;
+}
+
+const viewport = { width: window.innerWidth, height: window.innerHeight };
+let view: Awaited<ReturnType<typeof render>> | undefined;
+
+afterEach(async () => {
+  await view?.unmount();
+  view = undefined;
+  document.getElementById("root")?.remove();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  localStorage.clear();
+  sessionStorage.clear();
+  selectProject(DEFAULT_PROJECT_ID);
+  await page.viewport(viewport.width, viewport.height);
+});
+
+it("keeps every request and person readable through the Busy minute", async () => {
+  const moment = loadMoment("busy");
+  const starts = Date.parse(moment.startsAt);
+  // The app's clock is the recording's, moving on from the last beat.
+  const real = Date.now.bind(Date);
+  let beat = 0;
+  let since = real();
+  vi.spyOn(Date, "now").mockImplementation(() => starts + beat + (real() - since));
+  const engine = new FakeCityEngine();
+  for (const project of moment.projects) {
+    engine.add(
+      project.id,
+      moment.events
+        .filter((e) => e.atMs <= 0 && e.stored.projectId === project.id)
+        .map((e) => e.stored),
+    );
+    const held = engine.projects.get(project.id);
+    if (held) held.name = project.name;
+  }
+  vi.stubEnv("VITE_TV_TEST_HOOKS", "1");
+  vi.stubGlobal("fetch", appFetch(engine));
+  selectProject(moment.projects[0]?.id ?? DEFAULT_PROJECT_ID);
+  await page.viewport(WIDTH, HEIGHT);
+  const container = document.body.appendChild(document.createElement("div"));
+  container.id = "root";
+  view = await render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+    { container },
+  );
+  await vi.waitFor(() => expect(cards().length).toBeGreaterThan(3), WAIT);
+  await document.fonts.ready;
+
+  const beats = [...new Set(moment.events.map((e) => e.atMs).filter((at) => at > 0))];
+  const found: string[] = [];
+  let open = 0;
+  let seenOpen = 0;
+  for (const at of beats) {
+    beat = at;
+    since = real();
+    const events = moment.events.filter((e) => e.atMs === at).map((e) => e.stored);
+    engine.publish(...events);
+    open += events.filter((e) => e.type === "request.opened").length;
+    open -= events.filter(
+      (e) => e.type === "request.resolved" || e.type === "request.expired",
+    ).length;
+    seenOpen = Math.max(seenOpen, open);
+    // Sampled twice: as the news lands and once walking has begun.
+    for (const wait of [250, 650]) {
+      await pause(wait);
+      await frame();
+      await frame();
+      for (const list of faults(open)) found.push(...list.map((fault) => `${at}: ${fault}`));
+    }
+  }
+  expect(seenOpen).toBe(3);
+  expect(found).toEqual([]);
+});

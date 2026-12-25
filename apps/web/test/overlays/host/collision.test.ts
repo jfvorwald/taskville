@@ -141,3 +141,28 @@ describe("layoutAnchored", () => {
     expect(r[0]?.visible).toBe(false);
   });
 });
+
+// M11.18: what a box may not lie over.
+describe("layoutAnchored with places to avoid", () => {
+  const box = (id: string, x: number) => ({
+    id,
+    x,
+    y: 200,
+    width: 100,
+    height: 40,
+    priority: 0,
+    visible: true,
+  });
+
+  it("hides a box that would lie over one, rather than move it", () => {
+    const placed = layoutAnchored(
+      [box("a", 100), box("b", 400)],
+      { width: 800, height: 600 },
+      { avoid: [{ left: 60, top: 170, right: 70, bottom: 180 }] },
+    );
+    expect(placed.map((p) => [p.id, p.visible])).toEqual([
+      ["a", false],
+      ["b", true],
+    ]);
+  });
+});

@@ -1,0 +1,275 @@
+/*
+ * The cards beside the city (M11.18). No transition and no animation: nothing slides or pulses,
+ * with or without reduced motion.
+ */
+.layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.lines {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* A casing under each line, so that it reads on pale and dark ground alike. */
+.casing {
+  stroke: var(--tv-surface);
+  stroke-width: 3.5;
+  opacity: 0.85;
+}
+
+.stroke {
+  stroke-width: 1.4;
+}
+
+.line .stroke {
+  stroke: var(--tv-text-muted);
+}
+
+.line circle {
+  fill: var(--tv-text-muted);
+}
+
+.needLine .stroke {
+  stroke: var(--tv-need-line);
+  stroke-width: 1.8;
+}
+
+.needLine circle {
+  fill: var(--tv-need-line);
+}
+
+.line[data-lit="true"] .stroke {
+  stroke: var(--tv-focus);
+  stroke-width: 2.4;
+}
+
+.card,
+.entry,
+.rest {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  margin: 0;
+  font: inherit;
+  font-size: 0.875rem;
+  line-height: 1.35;
+  text-align: start;
+  font-variant-numeric: tabular-nums;
+  color: var(--tv-text);
+  background: var(--tv-surface);
+  border: 1px solid var(--tv-text-muted);
+  border-radius: max(var(--tv-radius), 8px);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.card {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 232px;
+  max-width: 288px;
+  min-height: 44px;
+  padding: 7px 11px 8px;
+  box-shadow: 0 4px 12px rgb(8 19 38 / 20%);
+}
+
+.card:hover,
+.card[data-lit="true"],
+.entry:hover,
+.rest:hover {
+  border-color: var(--tv-focus);
+  box-shadow: 0 0 0 1px var(--tv-focus);
+}
+
+.card:focus-visible,
+.entry:focus-visible,
+.rest:focus-visible {
+  outline: 3px solid var(--tv-focus);
+  outline-offset: 2px;
+}
+
+/* Amber and dark ink in every theme; the dark edge carries the outline on a pale city. */
+.need {
+  color: var(--tv-need-ink);
+  background: var(--tv-need-bg);
+  border: 2px solid var(--tv-need-edge);
+  box-shadow: 0 0 0 1px var(--tv-need-ink);
+}
+
+.card.need {
+  min-width: 288px;
+  max-width: 332px;
+  padding: 8px 12px 9px;
+}
+
+.need:hover,
+.need[data-lit="true"] {
+  border-color: var(--tv-need-ink);
+  box-shadow:
+    0 0 0 1px var(--tv-need-ink),
+    0 0 0 3px var(--tv-focus);
+}
+
+.who {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+/* A project's mark: a diamond, beside its name. */
+.mark {
+  flex: none;
+  align-self: center;
+  width: 7px;
+  height: 7px;
+  margin-inline: 1px;
+  background: var(--tv-text-muted);
+  outline: 1px solid var(--tv-text);
+  transform: rotate(45deg);
+}
+
+.number {
+  flex: none;
+  align-self: center;
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  padding-inline: 4px;
+  border-radius: 5px;
+  color: var(--tv-need-bg);
+  background: var(--tv-need-ink);
+  font-weight: 600;
+}
+
+.name {
+  flex: 0 1 auto;
+  min-width: 3em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.9375rem;
+  font-weight: 650;
+}
+
+.time {
+  flex: none;
+  font-size: 0.9375rem;
+  font-weight: 650;
+}
+
+.project {
+  flex: 0 100 auto;
+  min-width: 3em;
+  max-width: 11em;
+  margin-inline-start: auto;
+  padding-inline-start: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--tv-text-muted);
+}
+
+.age {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.project + .age {
+  margin-inline-start: 0;
+}
+
+.need .project {
+  color: inherit;
+}
+
+/* Long words and quotes wrap, and end in an ellipsis inside the card. */
+.action,
+.detail,
+.offer {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+}
+
+.action {
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  margin-top: 2px;
+  font-size: 0.9375rem;
+}
+
+.need .action {
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+.detail {
+  color: var(--tv-text-muted);
+}
+
+.need .detail {
+  color: inherit;
+}
+
+.offer {
+  font-weight: 600;
+}
+
+.rest {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  justify-content: center;
+  min-height: 44px;
+  padding: 6px 12px;
+}
+
+.rest[data-urgent="true"] {
+  border: 2px solid var(--tv-need-bg);
+}
+
+.restCount {
+  font-weight: 650;
+}
+
+.restNames {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--tv-text-muted);
+}
+
+.list {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+  max-height: 60%;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  pointer-events: auto;
+}
+
+.entry {
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 11px;
+}

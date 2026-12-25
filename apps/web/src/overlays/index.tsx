@@ -4,7 +4,7 @@ import { fileScreenOverlay } from "../city/crew/file-screen/ConnectedFileScreen.
 import { fileScreenStore } from "../city/crew/file-screen/fileScreenStore.ts";
 import { cameraControlsOverlay, useSelection } from "../city/interaction/index.ts";
 import { selectionStore } from "../city/interaction/selection.ts";
-import { agentLabelsOverlay, countsSelector } from "../city/movement/index.ts";
+import { AgentLabels, agentLabelsOverlay, countsSelector } from "../city/movement/index.ts";
 import { projectSelection, useCurrentProjectId } from "../data/project.ts";
 import { useData, useDataSync } from "../data/react.ts";
 import { type DataStore, dataStore } from "../data/store.ts";
@@ -32,6 +32,7 @@ import {
 import {
   createOverlayRegistry,
   OverlayHost,
+  type OverlayProps,
   type OverlaySelectors,
   worldAnchors,
 } from "./host/index.ts";
@@ -209,7 +210,12 @@ export function OverlayRoot({
     preview?.subscribe ?? noSubscription,
     () => preview !== null && ownId !== null && preview.sole(owner, ownId),
   );
-  let render: RenderOverlay | undefined;
+  // The cards read the drawn store beside the label rows, and in the city every project's words.
+  const cards = (props: OverlayProps) => (
+    <AgentLabels {...props} store={store} projects={live ? preview?.projects : undefined} />
+  );
+  let render: RenderOverlay = (id, Overlay, props) =>
+    id === agentLabelsOverlay.id ? cards(props) : <Overlay {...props} />;
   if (preview !== null) {
     const ownSelection = live
       ? {
@@ -219,6 +225,7 @@ export function OverlayRoot({
         }
       : selection;
     render = (id, Overlay, props) => {
+      if (id === agentLabelsOverlay.id) return cards(props);
       if (id === fileScreenOverlay.id) return <CityFileScreen store={preview.scene} />;
       if (id !== ACTION_CARD_ID && id !== AGENT_PANEL_ID) return <Overlay {...props} />;
       // PresentedAgentPanel hands these on to AgentPanel.

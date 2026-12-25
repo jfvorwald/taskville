@@ -1,0 +1,252 @@
+import type { MovementLabel } from "../../city/movement/labels.ts";
+import { createCityStore, selectScopedAgents } from "../../data/city.ts";
+import type { ScopedAgent } from "../../data/cityTypes.ts";
+import { type Description, type DescriptionState, describeAgent } from "../../data/describe.ts";
+import { compareTimestamps, type PendingRequest, type ProjectState } from "../../data/domain.ts";
+import { type Identities, identify } from "../../data/identity.ts";
+import type { DescribedProject } from "../../wiring/agentWords.ts";
+
+// M11.18: what each card says. The name, the sentence, the walk and the parent are the label
+// rows' own words; the rest comes from the same presenter (`describeAgent`). No words are made
+// here but the invitation on a request, which the design spells out.
+
+export interface CardRequest {
+  readonly id: string;
+  /** Kept for as long as the request is open (design "Size, density and access"). */
+  readonly number: number;
+  readonly openedAt: string;
+  /** Where it can be answered, as an invitation. Never an answer in itself. */
+  readonly offer?: string;
+}
+
+export interface Card {
+  /** Stable for the person, or for the request. */
+  readonly key: string;
+  /** The label row this card is of, which is also who it points at. */
+  readonly agentId: string;
+  readonly projectId?: string;
+  readonly name: string;
+  /** The time that tells namesakes apart, set off from the name. */
+  readonly time?: string;
+  readonly project?: string;
+  readonly action: string;
+  readonly second: readonly string[];
+  readonly stopped?: string;
+  readonly onBreak: boolean;
+  readonly onTheWay: boolean;
+  readonly urgent: boolean;
+  readonly state: MovementLabel["state"];
+  readonly request?: CardRequest;
+}
+
+export interface ModelInput {
+  readonly rows: readonly MovementLabel[];
+  readonly projects: readonly DescribedProject[];
+  readonly selectedId: string | null;
+  readonly privacy: boolean;
+  readonly strict: boolean;
+  /** A recording invites nothing. */
+  readonly history: boolean;
+  readonly now: number;
+  readonly timeZone: string;
+}
+
+const RUNTIMES: ReadonlyMap<string, string> = new Map([
+  ["claude-code", "Claude Code"],
+  ["codex", "Codex"],
+]);
+
+/** Work, then trouble, then the rest. */
+const RANK: Record<DescriptionState, number> = {
+  needs_you: 0,
+  working: 2,
+  last: 2,
+  failed: 3,
+  trouble: 3,
+  waiting: 4,
+  idle: 4,
+  unknown: 4,
+  finished: 4,
+};
+
+/** A project's agents as the city store scopes them. */
+function scoped(state: ProjectState): readonly ScopedAgent[] {
+  const city = createCityStore();
+  city.getState().addProject(state.projectId, "", false);
+  const recent = { status: "unavailable" as const, events: [] };
+  city.getState().loadProject(state.projectId, { state, observedAt: null, recent });
+  return selectScopedAgents(city.getState());
+}
+
+const TIME = /^(.+?) (\d{2}:\d{2}(?::\d{2})?)$/u;
+
+function offerFor(
+  request: PendingRequest,
+  agent: ScopedAgent,
+  { privacy, history }: ModelInput,
+): string | undefined {
+  if (privacy || history) return undefined;
+  if (request.kind === "permission" && request.answerable === true) {
+    return "Review here · Open session";
+  }
+  return agent.agent.sourceId === "codex" ? "Answer in terminal" : "Open session only";
+}
+
+interface Person {
+  readonly agent: ScopedAgent;
+  readonly project: DescribedProject;
+  readonly description: Description;
+  readonly inWords: (agent: ScopedAgent) => Description;
+}
+
+export function createCardModel() {
+  const agentsOf = new WeakMap<ProjectState, readonly ScopedAgent[]>();
+  let identities: Identities | undefined;
+  const numbers = new Map<string, number>();
+
+  /** Everyone the projects hold, by label ID. */
+  function people(input: ModelInput): Map<string, Person> {
+    const parts = input.projects.map((project) => {
+      let agents = agentsOf.get(project.state);
+      if (agents === undefined) {
+        agents = scoped(project.state);
+        agentsOf.set(project.state, agents);
+      }
+      return { project, agents };
+    });
+    identities = identify(
+      parts.flatMap((part) => part.agents),
+      input.timeZone,
+      identities,
+    );
+    const knownPaths = parts.flatMap(({ agents }) =>
+      agents.flatMap((a) => a.tools.flatMap((call) => call.filePaths)),
+    );
+    const found = new Map<string, Person>();
+    for (const { project, agents } of parts) {
+      const sessions = Object.values(project.state.sessions);
+      for (const agent of agents) {
+        const requests = agent.requests.filter((r) => !(input.strict && r.heuristic === true));
+        const inWords = (one: ScopedAgent) =>
+          describeAgent(one, {
+            now: input.now,
+            timeZone: input.timeZone,
+            privacy: input.privacy,
+            identities: identities as Identities,
+            knownPaths,
+            attention: project.attention,
+            sessions: sessions.filter((session) => session.agentId === one.agentId),
+            ...(project.name === undefined ? {} : { projectName: project.name }),
+          });
+        const own = { ...agent, requests };
+        found.set(project.labelId?.(agent.agentId) ?? agent.agentId, {
+          agent: own,
+          project,
+          description: inWords(own),
+          inWords,
+        });
+      }
+    }
+    return found;
+  }
+
+  /** The lowest free number for each new request, oldest first; open ones keep theirs. */
+  function number(keys: readonly string[]): void {
+    const open = new Set(keys);
+    for (const key of numbers.keys()) if (!open.has(key)) numbers.delete(key);
+    const taken = new Set(numbers.values());
+    let next = 1;
+    for (const key of keys) {
+      if (numbers.has(key)) continue;
+      while (taken.has(next)) next++;
+      numbers.set(key, next);
+      taken.add(next);
+    }
+  }
+
+  /** Every card there should be, best first. */
+  return function cards(input: ModelInput): Card[] {
+    const known = people(input);
+    const requests: { card: Omit<Card, "request">; request: Omit<CardRequest, "number"> }[] = [];
+    const others: { card: Card; rank: number }[] = [];
+
+    for (const row of input.rows) {
+      const person = known.get(row.id);
+      const description = person?.description;
+      const split = TIME.exec(row.name);
+      const context = description?.context;
+      const tail = context === undefined ? undefined : ` · ${context}`;
+      const quoted = tail !== undefined && row.status.endsWith(tail);
+      const runtime = RUNTIMES.get(person?.agent.agent.sourceId ?? "");
+      const command = description?.command;
+      const second = [
+        row.parent,
+        quoted ? context : undefined,
+        row.parent !== undefined
+          ? undefined
+          : command !== undefined
+            ? [runtime, command].filter((part) => part !== undefined).join(" · ")
+            : runtime === "Codex"
+              ? runtime
+              : undefined,
+      ].filter((line) => line !== undefined);
+      const card: Card = {
+        key: row.id,
+        agentId: row.id,
+        ...(person === undefined ? {} : { projectId: person.project.projectId }),
+        name: split?.[1] ?? row.name,
+        ...(split?.[2] === undefined ? {} : { time: split[2] }),
+        ...(description?.project === undefined ? {} : { project: description.project }),
+        action: quoted ? row.status.slice(0, -(tail as string).length) : row.status,
+        second,
+        ...(row.stopped === undefined ? {} : { stopped: row.stopped }),
+        onBreak: row.onBreak === true,
+        onTheWay: row.onTheWay,
+        urgent: row.urgent,
+        state: row.state,
+      };
+      const asking = person?.agent.requests ?? [];
+      if (person === undefined || asking.length === 0) {
+        const rank = row.id === input.selectedId ? 1 : RANK[description?.state ?? "unknown"];
+        others.push({ card, rank });
+        continue;
+      }
+      for (const request of asking) {
+        const offer = offerFor(request, person.agent, input);
+        requests.push({
+          card: {
+            ...card,
+            key: JSON.stringify([person.project.projectId, request.id]),
+            // The first is what the row says, with the 650 ms rule and the walk.
+            action:
+              asking.length === 1
+                ? card.action
+                : person.inWords({ ...person.agent, requests: [request] }).line,
+            second: [],
+            urgent: true,
+          },
+          request: {
+            id: request.id,
+            openedAt: request.openedAt,
+            ...(offer === undefined ? {} : { offer }),
+          },
+        });
+      }
+    }
+
+    requests.sort(
+      (a, b) =>
+        compareTimestamps(a.request.openedAt, b.request.openedAt) ||
+        (a.card.key < b.card.key ? -1 : 1),
+    );
+    number(requests.map(({ card }) => card.key));
+    others.sort((a, b) => a.rank - b.rank || (a.card.key < b.card.key ? -1 : 1));
+    return [
+      ...requests.map(({ card, request }) => ({
+        ...card,
+        request: { ...request, number: numbers.get(card.key) as number },
+      })),
+      ...others.map(({ card }) => card),
+    ];
+  };
+}

@@ -10,6 +10,7 @@ import { useTheme } from "../../themes/core/react.ts";
 import { useReducedMotion } from "../../wiring/index.ts";
 import { Anchored, AnchorLayer } from "../host/index.ts";
 import type { AnchorSource, OverlayDefinition, OverlayProps } from "../host/types.ts";
+import { occupied } from "../miniature/occupied.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import styles from "./bubbles.module.css";
 import { bubbleCandidates } from "./candidates.ts";
@@ -167,8 +168,14 @@ export function Bubbles({
     plan,
     breakTime,
   );
+  // Cards, signs and requests come first: a bubble over one of them is dropped.
+  const taken = useSyncExternalStore(
+    occupied.subscribe,
+    occupied.getSnapshot,
+    occupied.getSnapshot,
+  );
   return (
-    <AnchorLayer source={anchors} gap={4} margin={ANCHOR_MARGIN}>
+    <AnchorLayer source={anchors} gap={4} margin={ANCHOR_MARGIN} avoid={taken}>
       {bubbles.map(({ key, bubble: b, elapsedMs }) => (
         <Anchored
           key={key}

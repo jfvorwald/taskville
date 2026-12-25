@@ -6,12 +6,20 @@ import {
 } from "./projection.ts";
 import type { AnchorSource, WorldPoint } from "./types.ts";
 
+/** A source that can also project a point it holds no anchor for, such as a person's feet. */
+export interface PointSource extends AnchorSource {
+  projectPoint(point: WorldPoint): ProjectedPoint | null;
+}
+
+export const isPointSource = (source: AnchorSource): source is PointSource =>
+  "projectPoint" in source;
+
 /**
  * The shared store between the city (which knows where things are in the world), the camera
  * bridge (which knows how the world maps to the screen) and the DOM overlays (which follow it).
  * Plain subscribe/version store, so it carries no React and the city can write it every frame.
  */
-export function createAnchorSource(): AnchorSource {
+export function createAnchorSource(): PointSource {
   const anchors = new Map<string, WorldPoint>();
   const listeners = new Set<() => void>();
   let matrix: number[] | null = null;
@@ -65,6 +73,9 @@ export function createAnchorSource(): AnchorSource {
       const position = anchors.get(id);
       if (!position || !matrix || !viewport) return null;
       return projectToViewport(position, matrix, viewport, options);
+    },
+    projectPoint(point) {
+      return matrix && viewport ? projectToViewport(point, matrix, viewport) : null;
     },
     getViewport: () => viewport,
     subscribe(listener) {
