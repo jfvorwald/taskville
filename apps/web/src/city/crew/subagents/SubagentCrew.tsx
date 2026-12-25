@@ -27,6 +27,7 @@ import type { WorkArea } from "../../agents/workLoop.ts";
 import { useAttentionMarks } from "../../attention/useAttentionMarks.ts";
 import { CITY_LAYOUT } from "../../layout/index.ts";
 import { agentAnchorId } from "../../movement/AgentLabels.tsx";
+import { drawnHelpers } from "./bodies.ts";
 import { collapseCrew, crewMarkerLabel, recordedWork } from "./crew.ts";
 import { crewLineage, HELPER_SCALE } from "./generation.ts";
 import { createHelperWalk, type HelperWalk } from "./helperWalk.ts";
@@ -43,7 +44,7 @@ import {
 import {
   asideOfSessions,
   CrewFormation,
-  clearOfParent,
+  drawnAside,
   groundSpot,
   reachOf,
   standsBy,
@@ -286,6 +287,7 @@ function CrewFamilyView({
     if (representative?.parent === null) representative = null;
     // The tracker retains finished bots through return/fade, including their marker fallback.
     object.userData.crewRepresentative = representative;
+    drawnHelpers(anchors).set(id, null);
     if (representative === null) anchors.removeAnchor(agentAnchorId(id));
     else {
       representative.getWorldPosition(markerPosition);
@@ -305,6 +307,7 @@ function CrewFamilyView({
         if (bot !== undefined) bot.root.userData.crewRepresentative = null;
         bots.current.delete(id);
         anchors.removeAnchor(agentAnchorId(id));
+        drawnHelpers(anchors).delete(id);
       } else bots.current.set(id, handle);
     },
     [anchors],
@@ -320,6 +323,7 @@ function CrewFamilyView({
       if (!kept.has(id)) {
         places.delete(id);
         anchors.removeAnchor(agentAnchorId(id));
+        drawnHelpers(anchors).delete(id);
       }
     }
     placed.current = ids;
@@ -329,6 +333,7 @@ function CrewFamilyView({
       for (const id of placed.current) {
         places.delete(id);
         anchors.removeAnchor(agentAnchorId(id));
+        drawnHelpers(anchors).delete(id);
       }
     },
     [places, anchors],
@@ -528,7 +533,7 @@ function CrewFamilyView({
         f.phase === "returning" || f.phase === "handing_over" || f.phase === "fading";
       bot.root.visible = f.opacity > 0;
       bot.root.userData.crewRepresentative = bot.root.visible ? bot.root : null;
-      const desired = groundSpot(spot, reach, f.outward);
+      const desired = groundSpot(spot, reach, f.outward, spot.handAngle);
       const prior = bot.footing;
       // One coming back along its parent's way has no use for a way planned on foot from where
       // it was, which a building between them can end short of the door.
@@ -540,7 +545,7 @@ function CrewFamilyView({
       bot.footing.x = doorX + planned.x;
       bot.footing.z = doorZ + planned.z;
       bot.footing.detouring = Math.hypot(planned.x - desired.x, planned.z - desired.z) > 1e-8;
-      const apart = clearOfParent(planned, family.parentGeneration, spot.radius, drawn);
+      const apart = drawnAside(planned, desired, family.parentGeneration, spot, drawn);
       const { x, z } = asideOfSessions(
         apart,
         parentAnchor,
@@ -580,7 +585,11 @@ function CrewFamilyView({
         point[1] = LABEL_HEIGHT * HELPER_SCALE;
         point[2] = at.z;
         anchors.setAnchor(agentAnchorId(id), point);
-      } else anchors.removeAnchor(agentAnchorId(id));
+        drawnHelpers(anchors).set(id, { x: at.x, z: at.z });
+      } else {
+        anchors.removeAnchor(agentAnchorId(id));
+        drawnHelpers(anchors).set(id, null);
+      }
       const place = places.get(id);
       if (place === undefined) places.set(id, { x: at.x, z: at.z });
       else {

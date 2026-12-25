@@ -47,9 +47,18 @@ describe("SubagentCrew, finishing together under reduced motion", () => {
         expect(away, bot.id).toBeGreaterThanOrEqual(handoverRadius(0) - 0.01);
         expect(away, bot.id).toBeLessThan(4);
       }
-      // The first still stands at the door.
+      // Nobody stands on the parent either (M11.24): each of several hands over a little farther
+      // out than one alone does, still within reach.
+      const parent = pixelsOf(slot.facing, [{}], "courier", 1);
+      const home = screenOf(slot.x, slot.z);
+      for (const bot of bots) {
+        const to = screenOf(bot.x, bot.z);
+        const standing = pixelsOf(bot.heading, [{}], "pip", agentScale("subagent"));
+        const px = shared(parent, standing, to.x - home.x, to.y - home.y);
+        expect(px, `${bot.id} on the parent`).toBeLessThanOrEqual(BRUSH);
+      }
       const first = bots[0] as (typeof bots)[number];
-      expect(Math.hypot(first.x - slot.x, first.z - slot.z)).toBeCloseTo(handoverRadius(0), 2);
+      expect(Math.hypot(first.x - slot.x, first.z - slot.z)).toBeLessThan(1.5);
     } finally {
       await scene.unmount();
     }

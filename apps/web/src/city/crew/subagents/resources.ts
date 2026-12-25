@@ -110,7 +110,7 @@ const MARKER_AHEAD = 1.1;
 const MARKER_AHEAD_OF_BODY = 1.6;
 /** How far it moves on when a helper stands there, and how often. */
 const MARKER_STEP = 0.8;
-const MARKER_TRIES = 3;
+const MARKER_TRIES = 6;
 /** What a meter of ground toward the viewer measures up and down the picture. */
 const GROUND_IN_PICTURE = Math.sin((CITY_CAMERA.elevation * Math.PI) / 180);
 /** The room a helper takes in the picture around the middle of its feet, in meters. */

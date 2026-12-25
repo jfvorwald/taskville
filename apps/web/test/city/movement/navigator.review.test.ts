@@ -6,6 +6,7 @@ import {
   type NavIntent,
   type Navigator,
 } from "../../../src/city/movement/navigator.ts";
+import { silhouettes } from "../../../src/city/movement/silhouette.ts";
 
 // M3.06 code-review fixes (B1, S1, S4, N1). Each test pins a behavior the review found broken in
 // the navigator; see the ticket's review notes.
@@ -235,8 +236,8 @@ describe("S4: a held, queued walker that is handed a slot", () => {
     run(nav, clock, 90_000);
     expect(dist(must(nav, "e"), slot("test_lab:3"))).toBeLessThan(1e-6);
 
-    // Nothing leaked: five other agents, held one after another, stay at five distinct plaza
-    // points (there are only five).
+    // Nothing leaked: five other agents, held one after another, stand at five distinct points,
+    // on the plaza's own while those do not lie over one another (there are only five).
     const areas = ["workshop", "review", "security", "archives", "dispatch"] as const;
     const heldIds: string[] = [];
     for (const [i] of areas.entries()) {
@@ -249,10 +250,13 @@ describe("S4: a held, queued walker that is handed a slot", () => {
       run(nav, clock, 90_000);
     }
     const spots = heldIds.map((id) => must(nav, id));
-    for (const h of spots) {
+    for (const h of spots) expect(h.state).toBe("stuck");
+    for (const h of spots.slice(0, 4)) {
       expect(onPlazaNode(h), `${h.id} at (${h.x}, ${h.z})`).toBe(true);
-      expect(h.state).toBe("stuck");
     }
+    // The last point left lies over the first on screen: whoever came last steps clear of it.
+    const [first, , , , last] = spots;
+    expect(silhouettes(L).clash(first as NavAgent, last as NavAgent)).toBe(false);
     const keys = new Set(spots.map((h) => `${h.x.toFixed(3)},${h.z.toFixed(3)}`));
     expect(keys.size).toBe(5);
   });
