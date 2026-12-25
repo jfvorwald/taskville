@@ -114,8 +114,8 @@ export function RouteLines({ nav, ids }: { nav: Navigator; ids: () => Iterable<s
       const way = nav.route(id);
       if (way === null) continue;
       const marks = routeDots(agent, way, SPACING, CLEAR, CAPACITY - count, put);
-      if (marks === 0) continue;
-      count += marks - 1;
+      // Near the end no dot is left, but the arrowhead stays until the walk is over.
+      count += Math.max(0, marks - 1);
       let end = way.length - 1;
       const to = way[end] as { x: number; z: number };
       let from = way[--end] ?? agent;

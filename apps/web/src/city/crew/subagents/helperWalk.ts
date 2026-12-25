@@ -47,6 +47,8 @@ export interface HelperWalk {
   step(plan: HelperPlan): Readonly<HelperDrawn>;
   /** It is walking the way its parent went, not the way to its planned place. */
   readonly trailing: boolean;
+  /** It has stood for a request, and has not caught up since. */
+  readonly owes: boolean;
   /** Out of sight: the next step draws it where it is planned. */
   reset(): void;
 }
@@ -61,6 +63,7 @@ export function createHelperWalk(): HelperWalk {
   const origin: Point = { x: 0, z: 0 };
   let started = false;
   let behind = false;
+  let asked = false;
   let lastMs = 0;
   let stoodMs = STOOD_MS;
   let turnUntil = 0;
@@ -84,6 +87,7 @@ export function createHelperWalk(): HelperWalk {
     at.turn = undefined;
     trail.length = 0;
     behind = false;
+    asked = false;
     stoodMs = STOOD_MS;
     turnUntil = 0;
     return at;
@@ -105,6 +109,7 @@ export function createHelperWalk(): HelperWalk {
       left -= d;
       if (trail.shift() === undefined) {
         behind = false;
+        asked = false;
         return;
       }
     }
@@ -121,12 +126,13 @@ export function createHelperWalk(): HelperWalk {
       return snap(plan);
     }
     if (plan.asking) {
-      if (!behind) {
+      if (!asked) {
         trail.length = 0;
         origin.x = before.x;
         origin.z = before.z;
       }
       behind = true;
+      asked = true;
       stoodMs = STOOD_MS;
       turnUntil = 0;
       at.turn = undefined;
@@ -142,6 +148,7 @@ export function createHelperWalk(): HelperWalk {
     if (gap(at, to.x, to.z) <= STEP_EPSILON && trail.length === 0) {
       stoodMs += dt;
       behind = false;
+      asked = false;
       return at;
     }
     if (stoodMs >= STOOD_MS && plan.backing !== true) {
@@ -172,6 +179,9 @@ export function createHelperWalk(): HelperWalk {
     },
     get trailing() {
       return started && behind && trail.length > 0;
+    },
+    get owes() {
+      return started && asked;
     },
     reset() {
       started = false;

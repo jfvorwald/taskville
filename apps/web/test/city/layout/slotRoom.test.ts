@@ -7,10 +7,6 @@ import { EVERY_POSE, type Pose, pixelsOf, STANDING, screenOf, shared } from "./d
 // M11.16: every place of one area has room for the robots as they are drawn in the default view.
 
 const { slots, areas, streets } = CITY_LAYOUT;
-// Streets, buildings and waiting lines leave the Workshop four places and Dispatch three with every
-// pose clear. Their last place, taken when the others are full, keeps the standing bodies apart.
-const TIGHT = new Set(["workshop:4", "dispatch:3"]);
-
 const FORECOURT = new Set(["dispatch", "workshop", "review"]);
 
 function overlap(a: WorkstationSlot, b: WorkstationSlot, poses: readonly Pose[]): number {
@@ -34,7 +30,6 @@ describe("room at the workstations", () => {
 
   it.each(AREA_IDS)("keeps tools and raised palms at %s clear too", { timeout: 20_000 }, (area) => {
     const covered = pairs(area)
-      .filter(([a, b]) => !TIGHT.has(a.id) && !TIGHT.has(b.id))
       .map(([a, b]) => [`${a.id} / ${b.id}`, overlap(a, b, EVERY_POSE)] as const)
       .filter(([, pixels]) => pixels > 0);
     expect(covered).toEqual([]);

@@ -63,13 +63,16 @@ const COURIER_HALF_WIDTH = 18;
 const COURIER_HEIGHT = 70;
 const HAND_SIZE = 16;
 // Another session and a helper as they are drawn in the default view, around their feet, as
-// [left, top, right, bottom]. These are the bodies and, of one that asks, its raised hand; a tool
-// may still brush. Wider boxes leave a crew among buildings and other sessions no ground at all.
-const DRAWN_SESSION = [-26, -78, 26, 7] as const;
-const DRAWN_HAND = [26, -82, 44, -44] as const;
-const DRAWN_HELPER = [-15, -52, 15, 4] as const;
+// [left, top, right, bottom], from test/city/layout/drawnRobot.ts at every heading: the bodies as
+// they stand, and of a session that asks its raised palm. A working session's tools swing further
+// and may brush a helper: keeping those clear too turns a returning helper so far that it is late
+// for its hand-over. Helpers among themselves keep their tools clear as well.
+const DRAWN_SESSION = [-27, -84, 27, 10] as const;
+const DRAWN_HAND = [14, -82, 44, -44] as const;
+const DRAWN_HELPER = [-17, -58, 17, 7] as const;
+const DRAWN_HELPER_AT_WORK = [-29, -58, 29, 7] as const;
 const ASIDE_STEPS = 36;
-const ASIDE_OUT = [0, 0.3, 0.6, 0.9, 1.2, 1.8, 2.4, 3];
+const ASIDE_OUT = [0, 0.3, 0.6, 0.9, 1.2, 1.8, 2.4, 2.9];
 
 interface Point {
   readonly x: number;
@@ -1251,7 +1254,7 @@ function clearsHelper(point: Point, other: Point): boolean {
   const z = point.z - other.z;
   const dx = x * (screenX.x - screenOrigin.x) + z * (screenZ.x - screenOrigin.x);
   const dy = x * (screenX.y - screenOrigin.y) + z * (screenZ.y - screenOrigin.y);
-  const [left, top, right, bottom] = DRAWN_HELPER;
+  const [left, top, right, bottom] = DRAWN_HELPER_AT_WORK;
   return Math.abs(dx) >= right - left || Math.abs(dy) >= bottom - top;
 }
 

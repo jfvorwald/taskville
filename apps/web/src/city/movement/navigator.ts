@@ -171,6 +171,8 @@ interface Walker {
   hold: boolean;
   /** A request cancelled its trip, and no new one has been taken up since. */
   halted: boolean;
+  /** It stops behind itself: it steps back there facing as it was. */
+  backing: boolean;
   /** A destination that has not lasted yet: it holds where it is until then. */
   pending: {
     area: AreaId | null;
@@ -625,6 +627,13 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     return false;
   }
 
+  /** Would it lie over a workstation place, free or taken, or one standing there over it? */
+  function onPlace(w: Walker, x: number, z: number): boolean {
+    const body = { x: x + w.offX, z: z + w.offZ };
+    const own = w.goal.kind === "slot" ? w.goal.slot.id : null;
+    return layout.slots.some((s) => s.id !== own && covers(body, s, true));
+  }
+
   const offLimits = (x: number, z: number) =>
     layout.areas.some(
       ({ footprint: f }) => Math.abs(x - f.cx) < f.halfX && Math.abs(z - f.cz) < f.halfZ,
@@ -635,8 +644,9 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
 
   /**
    * The nearest point ahead on the street it walks, its end included, where it can stand and
-   * covers nobody on screen, or failing that where it can stand. With nothing ahead, the same
-   * behind it or beside it; with nothing at all, where it is.
+   * covers nobody and no workstation place on screen; failing that, such a point a short step
+   * behind it or beside it. Failing both it covers a place rather than somebody, ahead rather
+   * than aside; with nowhere to stand at all, it stays where it is.
    */
   function safeStop(w: Walker, next: Waypoint): Waypoint {
     const here = { x: w.lx, z: w.lz };
@@ -649,10 +659,15 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       : { node: w.last.node, via: next.node };
     const at = (x: number, z: number): Waypoint => ({ x, z, free: true, ...ends });
     let crowded: Waypoint | undefined;
+    let onAPlace: Waypoint | undefined;
     const good = (stop: Waypoint) => {
       if (!clearToStand(w, stop.x, stop.z)) return false;
-      if (!inTheWay(w, stop.x, stop.z)) return true;
-      crowded ??= stop;
+      if (inTheWay(w, stop.x, stop.z)) {
+        crowded ??= stop;
+        return false;
+      }
+      if (!onPlace(w, stop.x, stop.z)) return true;
+      onAPlace ??= stop;
       return false;
     };
     for (let i = 0; i * STOP_STEP_M < length + STOP_STEP_M; i++) {
@@ -660,7 +675,6 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       const stop = along === length ? next : at(w.lx + dx * along, w.lz + dz * along);
       if (good(stop)) return stop;
     }
-    if (crowded !== undefined) return crowded;
     const back = dist(here, w.last);
     for (let out = STOP_STEP_M; out <= STOP_ASIDE_M; out += STOP_STEP_M) {
       const places = [at(w.lx - dz * out, w.lz + dx * out), at(w.lx + dz * out, w.lz - dx * out)];
@@ -673,7 +687,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         if (!offLimits(stop.x + w.offX, stop.z + w.offZ) && good(stop)) return stop;
       }
     }
-    return crowded ?? at(w.lx, w.lz);
+    return onAPlace ?? crowded ?? at(w.lx, w.lz);
   }
 
   /** Cancels the trip: only the step to a safe place is still walked. */
@@ -688,8 +702,11 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       w.goal.kind === "slot" ? w.goal.slot.areaId : w.goal.kind === "queue" ? w.goal.area : null;
     if (area !== null) w.cut = { area, guessed: w.guessed };
     const stop = safeStop(w, next);
+    w.backing = (stop.x - w.lx) * (next.x - w.lx) + (stop.z - w.lz) * (next.z - w.lz) < -1e-9;
     if (dist({ x: w.lx, z: w.lz }, stop) > 1e-9) {
       w.path = [stop];
+      // The walk cycle has no side step, so a way beside it is walked like a street corner. A turn
+      // on the spot would show it facing the viewer first.
       w.still = false;
       return;
     }
@@ -827,6 +844,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       area: intent.area ?? intent.initialArea ?? null,
       hold: false,
       halted: false,
+      backing: false,
       pending: null,
       cut: null,
       still: true,
@@ -957,7 +975,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       w.still = false;
       w.turnMs = turnMs(turnBetween(w.view.heading, to));
     }
-    w.view.heading = to;
+    if (!(w.halted && w.backing)) w.view.heading = to;
     if (w.turnMs > 0) {
       w.turnMs -= ms;
       return;
@@ -994,8 +1012,13 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     const ease = Math.min(1, ms / 200);
     // Stopping for a request, it stays on its side of the street.
     if (!w.halted) {
-      w.offX += (dz * lane * fade - w.offX) * ease;
-      w.offZ += (-dx * lane * fade - w.offZ) * ease;
+      const sx = (dz * lane * fade - w.offX) * ease;
+      const sz = (-dx * lane * fade - w.offZ) * ease;
+      // At a sharp corner the lane swings across: it is walked, at most half as fast again.
+      const most = (speed * ms) / 2000;
+      const share = Math.min(1, most / (Math.hypot(sx, sz) || 1));
+      w.offX += sx * share;
+      w.offZ += sz * share;
     }
     if (w.path.length === 0) {
       if (!w.halted) {
@@ -1121,8 +1144,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
           w.hold = false;
           continue;
         }
-        w.guessed = guessed;
         if (!isNew && !revived && hold === w.hold && area === w.area && breakNode === w.breakNode) {
+          w.guessed = guessed;
           continue;
         }
         w.returnTotal = 0;
@@ -1136,6 +1159,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
           w.view.gone = false;
         }
         if (isNew) {
+          w.guessed = guessed;
           w.hold = false;
           retarget(w);
           const spawn = spawnPoint(w, intent.parentId);
@@ -1154,9 +1178,13 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
           if (hold && syncOptions.place === true) snap(w);
           w.hold = hold;
           if (hold) retarget(w);
+          // It never set out, so no walk of its own was interrupted.
+          w.cut = null;
           fresh.push(w);
         } else {
           retarget(w);
+          // Only now: a request that stops the walk under way reads that walk's own certainty.
+          w.guessed = guessed;
         }
       }
       for (const w of walkers.values()) {
