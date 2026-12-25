@@ -204,8 +204,8 @@ export function callsClosedAtBoundary(
  *   only when the session starts again after an end.
  * Closed calls become `unfinished` at the event's time. No counter or turn changes. For each
  * affected agent only the latest started of its closed calls is kept as its finished call, unless
- * `e` is late or a new start and the agent already keeps a call that finished after it (M7.15): then that call
- * stays and the closed ones leave the projection.
+ * `e` is late or a new start and the agent already keeps a call that finished after it (M7.15):
+ * then that call stays and the closed ones leave the projection.
  */
 export function closeUnfinishedCalls(
   s: EntitiesState,
