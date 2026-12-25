@@ -118,7 +118,8 @@ Other subscribers are unaffected. A cut-off client that has not read the final
 above that the route answers `503 too_many_streams`. Revoking pairings
 (`POST /v1/pairing/revoke`) ends every stream opened with a browser session
 (security review #17, F1 and F5). A stream opened with a browser session is a viewer of its
-project ("Viewers and holds").
+project, unless it is opened with `observer=true` ("Viewers and holds"; any other value of
+`observer` is `400 bad_request`).
 
 ### Timelines (M6.01)
 
@@ -202,17 +203,20 @@ silence appears without an event. Frames carry no `id` and the feed is not resum
 a reconnect starts with a fresh snapshot, which replaces what the client held. A client
 that stops reading fills its 1,000 frame queue and is disconnected.
 
-### `GET /v1/attention/events?view=city&selected=<projectId>` (SSE, M11.11)
+### `GET /v1/attention/events?view=city&selected=<projectId>&observer=true` (SSE, M11.11)
 
 Every project's events on one connection, so a client that shows all projects needs no stream per
 project. Same route, credentials, 64-stream cap, revocation, heartbeat interval, and 5 s write
 timeout as the feed above. Without `view` the route is the attention feed, unchanged; any other
 value of `view` is `400 bad_request`. `selected` is optional and names the project the window has
 selected (`404 unknown_project` if there is none with that ID); a client changes it by
-reconnecting. It affects only who can hold a request ("Viewers and holds"), never what is sent.
+reconnecting. `observer=true`, also optional, says the window cannot answer now, as while it
+replays history (any other value is `400 bad_request`). Both affect only who can hold a request
+("Viewers and holds"), never what is sent.
 
 No frame has an `id`, because every project has its own sequence, and the stream is not resumable
-by cursor.
+by cursor: after a reconnect the new registry's heads tell a client which projects it is behind
+in, and it reads those events from the timeline routes.
 
 ```text
 event: registry           (first frame)
@@ -420,7 +424,8 @@ ask the bridge or run the opener again, also after its request has closed. A `GE
 ### Viewers and holds (M11.11, decision #589)
 
 A viewer is a stream that a paired browser session holds open: a project stream, or a city stream
-(`GET /v1/attention/events?view=city`). Nothing else is one: not a stream opened with the CLI
+(`GET /v1/attention/events?view=city`). Nothing else is one: not a stream opened with
+`observer=true`, which a window that is replaying history must use, not a stream opened with the CLI
 token, not an agent feed, not the attention feed without a view, and not any other read. A viewer
 stops counting when its stream closes, is cut off, or its pairing is revoked.
 

@@ -42,7 +42,11 @@ A project created while following is printed from its first event. After a dropp
 `GET /v1/timelines/live:<projectId>/events`, a page at a time, and never prints an event twice. A
 project whose log now ends below what was printed (another database) is followed from its new end.
 A stream that ends is opened again after a short pause; if the engine is then unreachable, the
-command exits 3. An engine that answers the city view with an attention `snapshot` predates it:
+command exits 3. Every request after the first carries the CLI token only to an engine that
+`<home>/engine.json` records as running at exactly this address, so nothing else that takes the
+port of an engine that ended gets the token; otherwise the command exits 3. While stdout is full
+it reads nothing more, and an engine that cuts it off for that is followed again as above. Without
+`--json`, control characters are printed as U+FFFD. An engine that answers the city view with an attention `snapshot` predates it:
 the command says to update the engine and exits 1.
 
 ## `status` output

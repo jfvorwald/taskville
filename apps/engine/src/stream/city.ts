@@ -124,10 +124,7 @@ export class CitySubscriber implements CityListener {
     }, this.#options.heartbeatMs);
     await this.#write(this.#registry);
     while (!this.#closed) {
-      if (this.#beatDue) {
-        this.#beatDue = false;
-        this.#beat();
-      }
+      if (this.#beatDue && this.#beat()) this.#beatDue = false;
       const next = this.#queue.shift();
       if (next === undefined) {
         await new Promise<void>((resolve) => {
@@ -166,27 +163,30 @@ export class CitySubscriber implements CityListener {
 
   /**
    * Queues what storage holds beyond the cursors, then the heartbeat with its heads. It only fills
-   * free places: what does not fit is found by a later beat, and a beat never cuts a client off.
+   * free places, so it never cuts a client off. Returns false when they ran out first: the beat is
+   * still due, and goes on once a frame has been written.
    */
-  #beat(): void {
+  #beat(): boolean {
     const full = () => this.#queue.length >= this.#options.queueLimit;
+    if (full()) return false;
     let projects: ProjectRecord[];
     try {
       projects = this.#options.storage.projects();
     } catch {
-      return;
+      return true; // The next interval tries again.
     }
     for (const project of projects) {
-      if (full()) return;
+      if (full()) return false;
       const cursor = this.#cursors.get(project.id);
       if (cursor === undefined) this.#announce(project);
       else if (project.head > cursor && !this.#behind.has(project.id)) {
         this.#queueRecovery(project.id);
       }
     }
-    if (full()) return;
+    if (full()) return false;
     const heads = Object.fromEntries(projects.map((project) => [project.id, project.head]));
     this.#push({ frame: { event: "heartbeat", data: { heads } } });
+    return true;
   }
 
   /**
@@ -252,7 +252,7 @@ export class CitySubscriber implements CityListener {
 
 export interface CityStreamOptions extends CitySubscriberOptions {
   hub: StreamHub;
-  /** Whether a paired browser session opened the stream. */
+  /** Whether a paired window that can answer opened the stream. */
   viewer: boolean;
   /** The project the window has selected, which is where it can hold a Codex request. */
   selected: string | undefined;

@@ -1,5 +1,7 @@
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Writable } from "node:stream";
 import { type ParseArgsConfig, parseArgs } from "node:util";
 import { resolveHome } from "@taskville/engine/src/config/home.ts";
 import { DEFAULT_URL, EngineClient, readToken } from "./client.ts";
@@ -9,6 +11,8 @@ import { CliError, EXIT } from "./errors.ts";
 export interface Io {
   stdout(text: string): void;
   stderr(text: string): void;
+  /** Resolves when stdout can take more (`events follow --all`); absent, it always can. */
+  drained?: (() => Promise<void>) | undefined;
   env: Record<string, string | undefined>;
   cwd: string;
   /** Aborted on SIGINT or SIGTERM; ends `serve` and `events follow`. */
@@ -47,6 +51,20 @@ export interface DoctorProbes {
   engineHealthy(url: string): Promise<boolean | "unauthorized">;
   onPath(command: string): boolean;
   listProjects(): Promise<{ id: string; name: string; roots: string[] }[]>;
+}
+
+/**
+ * Resolves once `out` has written enough of what it was given to take more. Rejects with an
+ * AbortError when `signal` aborts, and with a CliError when the reader has gone.
+ */
+export async function drained(out: Writable, signal?: AbortSignal): Promise<void> {
+  if (!out.writableNeedDrain) return;
+  try {
+    await once(out, "drain", signal === undefined ? {} : { signal });
+  } catch (error) {
+    if ((error as Error).name === "AbortError") throw error;
+    throw new CliError(EXIT.failure, `Cannot write to stdout: ${(error as Error).message}`);
+  }
 }
 
 function pidAlive(pid: number): boolean {

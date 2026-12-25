@@ -16,7 +16,7 @@ import { domainReducer } from "../ingest/index.ts";
 import type { Storage } from "../storage/index.ts";
 import { serveCityStream } from "./city.ts";
 import type { StreamHub } from "./hub.ts";
-import { CUTOFF_DRAIN_TIMEOUT_MS } from "./routes.ts";
+import { CUTOFF_DRAIN_TIMEOUT_MS, readObserver } from "./routes.ts";
 
 /** How often the feed recomputes attention against the clock, for silence that no event announces. */
 export const ATTENTION_TICK_MS = 30_000;
@@ -309,6 +309,8 @@ export function registerAttentionRoute(app: Hono<AppEnv>, options: AttentionRout
     if (view !== undefined && view !== "city") {
       return apiError(c, 400, "bad_request", "view must be city");
     }
+    const observer = view === "city" ? readObserver(c) : true;
+    if (observer === undefined) return apiError(c, 400, "bad_request", "observer must be true");
     const selected = view === "city" ? c.req.query("selected") : undefined;
     if (selected !== undefined && storage.head(selected) === undefined) {
       return apiError(c, 404, "unknown_project", "No project with this ID");
@@ -333,7 +335,7 @@ export function registerAttentionRoute(app: Hono<AppEnv>, options: AttentionRout
             queueLimit,
             heartbeatMs,
             drainTimeoutMs,
-            viewer: bySession,
+            viewer: bySession && !observer,
             selected,
           });
         } finally {

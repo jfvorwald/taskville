@@ -18,7 +18,7 @@ import { serve } from "./commands/serve.ts";
 import { start } from "./commands/start.ts";
 import { status } from "./commands/status.ts";
 import { unpair } from "./commands/unpair.ts";
-import type { Io } from "./context.ts";
+import { drained, type Io } from "./context.ts";
 import { CliError, EXIT } from "./errors.ts";
 import { PACKAGE_ROOT } from "./package-root.ts";
 
@@ -154,6 +154,7 @@ if (import.meta.main) {
   run(process.argv.slice(2), {
     stdout: (text) => process.stdout.write(text),
     stderr: (text) => process.stderr.write(text),
+    drained: () => drained(process.stdout, controller.signal),
     env: process.env,
     cwd: resolveCwd(process.env, process.cwd(), REPO_ROOT),
     signal: controller.signal,

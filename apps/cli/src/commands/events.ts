@@ -10,10 +10,11 @@ import {
 } from "@taskville/protocol";
 import { type EngineClient, isAbort } from "../client.ts";
 import type { Context, Io } from "../context.ts";
-import { parseCommand, printJson, required } from "../context.ts";
+import { discoverUrl, parseCommand, printJson, required } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { batches, parseJsonl } from "../jsonl.ts";
 import { readSse } from "../sse.ts";
+import { visible } from "./doctor.ts";
 import { fetchSnapshot } from "./status.ts";
 
 const INGEST = "taskville events ingest --file <path.jsonl> [--json]";
@@ -159,7 +160,7 @@ async function follow(io: Io, args: string[]): Promise<number> {
           if (context.json) io.stdout(`${JSON.stringify(envelope)}\n`);
           else
             io.stdout(
-              `${envelope.ingestSequence} ${envelope.occurredAt} ${envelope.type}${envelope.agentId === undefined ? "" : ` ${envelope.agentId}`}\n`,
+              `${visible(`${envelope.ingestSequence} ${envelope.occurredAt} ${envelope.type}${envelope.agentId === undefined ? "" : ` ${envelope.agentId}`}`)}\n`,
             );
         } else if (frame.event === "resnapshot") {
           const reason = (JSON.parse(frame.data) as { reason?: string }).reason ?? "unknown";
@@ -192,14 +193,17 @@ class CityPrinter {
   readonly #client: EngineClient;
   readonly #io: Io;
   readonly #json: boolean;
+  readonly #requireEngine: () => void;
 
-  constructor(client: EngineClient, io: Io, json: boolean) {
+  constructor(client: EngineClient, context: Context, requireEngine: () => void) {
     this.#client = client;
-    this.#io = io;
-    this.#json = json;
+    this.#io = context.io;
+    this.#json = context.json;
+    this.#requireEngine = requireEngine;
   }
 
-  print(event: StoredEnvelope): void {
+  /** Resolves when stdout can take the next line, so a paused reader pauses the stream too. */
+  async print(event: StoredEnvelope): Promise<void> {
     const { projectId, ingestSequence } = event;
     if (ingestSequence <= (this.#seen.get(projectId) ?? 0)) return;
     this.#seen.set(projectId, ingestSequence);
@@ -207,8 +211,9 @@ class CityPrinter {
     this.#io.stdout(
       this.#json
         ? `${JSON.stringify(event)}\n`
-        : `${projectId} ${ingestSequence} ${event.occurredAt} ${event.type}${agent}\n`,
+        : `${visible(`${projectId} ${ingestSequence} ${event.occurredAt} ${event.type}${agent}`)}\n`,
     );
+    await this.#io.drained?.();
   }
 
   /**
@@ -217,8 +222,8 @@ class CityPrinter {
    */
   async registry(projects: readonly { id: string; head: number }[]): Promise<void> {
     if (!this.#started) {
-      this.#started = true;
       for (const { id, head } of projects) this.#seen.set(id, head);
+      this.#started = true;
       this.#io.stderr(`Following ${projects.length} projects\n`);
       return;
     }
@@ -238,11 +243,12 @@ class CityPrinter {
     const path = `/v1/timelines/live:${encodeURIComponent(projectId)}/events?from=${from}&to=${head}&limit=${CATCH_UP_PAGE}`;
     let cursor: string | null = null;
     do {
+      this.#requireEngine();
       const page: EventsPage = await this.#client.json<EventsPage>(
         "GET",
         cursor === null ? path : `${path}&cursor=${encodeURIComponent(cursor)}`,
       );
-      for (const event of page.events) this.print(event);
+      for (const event of page.events) await this.print(event);
       cursor = page.nextCursor;
     } while (cursor !== null);
   }
@@ -270,7 +276,7 @@ async function readCity(client: EngineClient, io: Io, printer: CityPrinter): Pro
       }
       registered = true;
       if (frame.event === "registry") await printer.registry(frame.data.projects);
-      else if (frame.event === "event") printer.print(frame.data);
+      else if (frame.event === "event") await printer.print(frame.data);
       else if (frame.event === "project") await printer.catchUp(frame.data.id, frame.data.head);
       else if (frame.event === "resnapshot") {
         io.stderr(`resnapshot (${frame.data.reason}): reading what was missed\n`);
@@ -287,7 +293,17 @@ async function readCity(client: EngineClient, io: Io, printer: CityPrinter): Pro
 
 async function followAll(io: Io, context: Context): Promise<number> {
   const client = context.client();
-  const printer = new CityPrinter(client, io, context.json);
+  // Every request carries the CLI token. The engine can end while this follows and another account
+  // take its port, so each request after the first needs the engine recorded in the home to be
+  // alive at this address, as the hook shim does (ARCHITECTURE.md 13).
+  const requireEngine = () => {
+    if (discoverUrl(io, context.home) === new URL(context.url).origin) return;
+    throw new CliError(
+      EXIT.unreachable,
+      `No running engine is recorded at ${context.url}; follow again once it is started`,
+    );
+  };
+  const printer = new CityPrinter(client, context, requireEngine);
   try {
     for (;;) {
       try {
@@ -298,6 +314,7 @@ async function followAll(io: Io, context: Context): Promise<number> {
       }
       io.stderr("The stream ended; reconnecting\n");
       await sleep(RECONNECT_MS, undefined, io.signal === undefined ? {} : { signal: io.signal });
+      requireEngine();
     }
   } catch (error) {
     if (isAbort(error) || io.signal?.aborted) return EXIT.ok;
