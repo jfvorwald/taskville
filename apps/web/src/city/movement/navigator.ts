@@ -9,6 +9,7 @@ import {
   type WorkstationSlot,
 } from "../layout/index.ts";
 import { REBUILD_AFTER_MS } from "../runtime/rebuild.ts";
+import { silhouettes } from "./silhouette.ts";
 import { turnBetween, turnMs } from "./turn.ts";
 
 // Navigation and presentation state (ARCHITECTURE.md 11). Pure TypeScript: no React, no
@@ -198,6 +199,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   const lane = options.lane ?? 0.3;
   const yieldMs = options.yieldMs ?? 1500;
   const confirmMs = options.confirmMs ?? 0;
+  const covers = silhouettes(layout);
   let reducedMotion = options.reducedMotion ?? false;
 
   const walkers = new Map<string, Walker>();
@@ -597,18 +599,34 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     return plazaNodes.every((n) => !heldByOther(w, n) || dist(pos(n), { x, z }) >= spacing);
   }
 
-  /** The nearest point ahead on the street it walks where it can stand, or that street's end. */
+  /** Would its raised hand or its body lie over someone standing, or theirs over it, on screen? */
+  function inTheWay(w: Walker, x: number, z: number): boolean {
+    const body = { x: x + w.offX, z: z + w.offZ };
+    for (const o of walkers.values()) {
+      if (o === w || o.view.gone || o.path.length > 0) continue;
+      if (covers(body, o.view, o.hold)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * The nearest point ahead on the street it walks where it can stand and covers nobody on
+   * screen; failing that, the nearest where it can stand, or that street's end.
+   */
   function safeStop(w: Walker, next: Waypoint): Waypoint {
     const length = dist({ x: w.lx, z: w.lz }, next);
+    let crowded: Waypoint | undefined;
     for (let along = 0; along < length; along += STOP_STEP_M) {
       const x = w.lx + ((next.x - w.lx) / length) * along;
       const z = w.lz + ((next.z - w.lz) / length) * along;
       if (!clearToStand(w, x, z)) continue;
       // Between the two ends of its street, or on a waiting line's way in from its anchor.
       const node = next.free ? next.node : w.last.node;
-      return { x, z, free: true, node, via: next.free ? w.last.node : next.node };
+      const stop = { x, z, free: true, node, via: next.free ? w.last.node : next.node };
+      if (!inTheWay(w, x, z)) return stop;
+      crowded ??= stop;
     }
-    return next;
+    return crowded ?? next;
   }
 
   /** Cancels the trip: only the step to a safe place is still walked. */
