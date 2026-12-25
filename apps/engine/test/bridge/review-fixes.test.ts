@@ -359,6 +359,20 @@ describe("resource caps on held responses (roborev M1)", () => {
     },
   );
 
+  it("does not take a finished call with -0 for the held one with 0 (#617)", async () => {
+    const h = bootBridge(dbPath());
+    harness = h;
+    h.connectViewer();
+    const input = (n: number) => ({ tool_input: { command: "ls", n } });
+    const pending = postPermission(h.app, permissionHook(input(0)));
+    await heldRequestId(h.engine);
+    h.bridge.observeHook(postToolUseHook(input(-0)));
+    expect(resolvedEvents(h)).toEqual([]);
+    h.bridge.observeHook(postToolUseHook(input(0)));
+    expect(resolvedEvents(h)).toHaveLength(1);
+    await pending;
+  });
+
   it("still holds an input with a real null", async () => {
     const h = bootBridge(dbPath());
     harness = h;

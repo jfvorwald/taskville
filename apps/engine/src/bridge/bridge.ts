@@ -234,6 +234,7 @@ function correlationKey(
   toolInput: unknown,
 ): string | undefined {
   try {
+    exactJson(toolInput);
     return hashCanonical([
       sessionId,
       sourceAgentId ?? null,
@@ -271,6 +272,7 @@ function codexKey(
   toolInput: unknown,
 ): string | undefined {
   try {
+    exactJson(toolInput);
     const input = isRecord(toolInput) ? { ...toolInput, description: undefined } : toolInput;
     return hashCanonical([
       "codex",
@@ -278,7 +280,7 @@ function codexKey(
       turnId ?? null,
       sourceAgentId ?? null,
       toolName,
-      input === undefined ? null : JSON.parse(exactJson(input) as string),
+      input === undefined ? null : JSON.parse(JSON.stringify(input)),
     ]);
   } catch {
     return undefined;
