@@ -15,6 +15,7 @@ import {
   CrewFormation,
   clearOfParent,
   doorRadius,
+  drawnAside,
   groundSpot,
   handoverRadius,
   markerSpot,
@@ -35,7 +36,7 @@ import { standingBody } from "./robotBody.ts";
 
 const PIP_BODY = standingBody("pip");
 /**
- * The room `spots.ts` keeps free on the ground for a helper, at `reachOf` its generation: the block
+ * The room `spots.ts` keeps free on the ground for a helper, at its drawn scale: the block
  * figure it was laid out for. Pip's boots need about 0.7 m, so helpers still step into each other
  * and their parent at the door. New routes for that are M11.16 (#583).
  */
@@ -116,7 +117,7 @@ describe("workSpot (the arc)", () => {
     const { bounds, slots, graph } = buildCityLayout();
     const plaza = graph.nodes.filter(({ kind }) => kind === "plaza");
     const body = new Mesh(ROOM);
-    body.scale.setScalar(reachOf(1));
+    body.scale.setScalar(HELPER_SCALE);
     const bodyBounds = new Box3();
     const outside: string[] = [];
     const nearPlaza: string[] = [];
@@ -197,7 +198,7 @@ describe("workSpot (the arc)", () => {
       })),
     ];
     const body = new Mesh(ROOM);
-    body.scale.setScalar(reachOf(1));
+    body.scale.setScalar(HELPER_SCALE);
     const bodyBounds = new Box3();
     const minParentGap = doorRadius(reachOf(0));
     const outside: string[] = [];
@@ -864,7 +865,7 @@ describe("workSpot at constrained street anchors", () => {
     const door = doorRadius(reach);
     const siblingGap = 0.5 * reach;
     const body = new Mesh(ROOM);
-    body.scale.setScalar(reachOf(generation));
+    body.scale.setScalar(HELPER_SCALE);
     const box = new Box3();
     const outside: string[] = [];
     const insideDoor: string[] = [];
@@ -1047,11 +1048,9 @@ describe("helpers coming home to one door", () => {
     others: readonly (Point & { id: string })[] = [],
   ): string[] {
     const reach = reachOf(parentGeneration);
-    const scale = reachOf(parentGeneration + 1);
+    const scale = HELPER_SCALE;
     const parentRadius =
-      parentGeneration === 0
-        ? BLOCK_RADIUS
-        : Math.hypot(HALF_WIDTH, HALF_DEPTH) * reachOf(parentGeneration);
+      parentGeneration === 0 ? BLOCK_RADIUS : Math.hypot(HALF_WIDTH, HALF_DEPTH) * HELPER_SCALE;
     const formation = new CrewFormation();
     const visits = Array.from({ length: count }, (_, index) => ({
       id: `helper ${index + 1}`,
@@ -1081,14 +1080,19 @@ describe("helpers coming home to one door", () => {
       const drawn: (Body & { id: string; phase: SubagentPhase })[] = [];
       for (const [index, { id, frame }] of live.entries()) {
         const spot = spots[index];
-        const desired = groundSpot(spot, reach, frame.outward);
+        const desired = groundSpot(spot, reach, frame.outward, spot.handAngle);
         const prior = footings.get(id);
-        const offset =
+        const planned =
           prior && (frame.outward < 1 || prior.detouring)
             ? formation.doorStep(parent, desired, prior, reach)
             : desired;
+        footings.set(id, {
+          x: parent.x + planned.x,
+          z: parent.z + planned.z,
+          detouring: gap(planned, desired) > 1e-8,
+        });
+        const offset = drawnAside(planned, desired, parentGeneration, spot);
         const point = { x: parent.x + offset.x, z: parent.z + offset.z };
-        footings.set(id, { ...point, detouring: gap(offset, desired) > 1e-8 });
         const homeward = ["returning", "handing_over", "fading"].includes(frame.phase);
         const heading = homeward ? desired.angle + Math.PI : desired.angle;
         drawn.push({ id, phase: frame.phase, heading, scale, ...point });
@@ -1112,7 +1116,7 @@ describe("helpers coming home to one door", () => {
         }
         if (helper.phase === "handing_over" || helper.phase === "fading") {
           handedOver.add(helper.id);
-          if (fromParent > doorRadius(reach) + EPSILON)
+          if (fromParent > (spots[index]?.hand ?? handoverRadius(parentGeneration)) + EPSILON)
             fail(`${helper.id} handed over from too far (m)`, fromParent);
         }
         for (const other of drawn.slice(index + 1)) {
@@ -1201,10 +1205,9 @@ describe("reachOf", () => {
     expect(reachOf(0)).toBe(1);
   });
 
-  it("keeps the crews of helpers closer, one step for each generation", () => {
-    expect(reachOf(1)).toBeLessThan(1);
-    expect(reachOf(2)).toBeLessThan(reachOf(1));
-    expect(reachOf(2)).toBeGreaterThan(0);
+  // M11.24: helpers of helpers are as big as any helper, so their crews take as much ground.
+  it("gives the crew of a helper the same ground at every generation", () => {
+    expect([1, 2, 3].map(reachOf)).toEqual([1, 1, 1]);
   });
 });
 

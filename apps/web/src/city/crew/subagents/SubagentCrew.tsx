@@ -43,7 +43,7 @@ import {
 import {
   asideOfSessions,
   CrewFormation,
-  clearOfParent,
+  drawnAside,
   groundSpot,
   reachOf,
   standsBy,
@@ -528,7 +528,7 @@ function CrewFamilyView({
         f.phase === "returning" || f.phase === "handing_over" || f.phase === "fading";
       bot.root.visible = f.opacity > 0;
       bot.root.userData.crewRepresentative = bot.root.visible ? bot.root : null;
-      const desired = groundSpot(spot, reach, f.outward);
+      const desired = groundSpot(spot, reach, f.outward, spot.handAngle);
       const prior = bot.footing;
       // One coming back along its parent's way has no use for a way planned on foot from where
       // it was, which a building between them can end short of the door.
@@ -540,7 +540,7 @@ function CrewFamilyView({
       bot.footing.x = doorX + planned.x;
       bot.footing.z = doorZ + planned.z;
       bot.footing.detouring = Math.hypot(planned.x - desired.x, planned.z - desired.z) > 1e-8;
-      const apart = clearOfParent(planned, family.parentGeneration, spot.radius, drawn);
+      const apart = drawnAside(planned, desired, family.parentGeneration, spot, drawn);
       const { x, z } = asideOfSessions(
         apart,
         parentAnchor,
