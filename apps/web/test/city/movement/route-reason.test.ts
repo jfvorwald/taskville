@@ -257,6 +257,10 @@ describe("a request stops clear of the workstations", () => {
     nav.sync([work("a", to, { hold: true }), ...others]);
     let previous: Point = asked;
     let worst = 0;
+    // A pause before it steps would be drawn facing the viewer.
+    run(FRAME_MS);
+    previous = at(nav, "a");
+    expect(dist(asked, previous)).toBeGreaterThan(0.01);
     run(8_000, () => {
       const now = at(nav, "a");
       worst = Math.max(worst, dist(previous, now));
