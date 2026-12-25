@@ -112,6 +112,11 @@ function offerFor(
   return sessionId === undefined ? undefined : "Open session only";
 }
 
+export interface KeptNumbers {
+  readonly live: Map<string, number>;
+  readonly history: Map<string, number>;
+}
+
 interface Person {
   readonly agent: ScopedAgent;
   readonly project: DescribedProject;
@@ -123,13 +128,16 @@ interface Person {
 const same = (a: readonly unknown[], b: readonly unknown[]): boolean =>
   a.length === b.length && a.every((one, i) => one === b[i]);
 
-export function createCardModel() {
+/**
+ * `numbers` holds each open request's number, so that a caller can keep it for longer than the
+ * cards: one map for the live view and one for a recording, which opens requests of its own.
+ */
+export function createCardModel(kept = { live: new Map(), history: new Map() } as KeptNumbers) {
   const agentsOf = new WeakMap<ProjectState, readonly ScopedAgent[]>();
   let identities: Identities | undefined;
   let identified: readonly unknown[] = [];
   let builtFrom: readonly unknown[] = [];
   let built: Card[] = [];
-  const numbers = new Map<string, number>();
 
   /** Everyone the projects hold, by label ID. */
   function people(input: ModelInput): Map<string, Person> {
@@ -183,7 +191,7 @@ export function createCardModel() {
   }
 
   /** The lowest free number for each new request, oldest first; open ones keep theirs. */
-  function number(keys: readonly string[]): void {
+  function number(numbers: Map<string, number>, keys: readonly string[]): void {
     const open = new Set(keys);
     for (const key of numbers.keys()) if (!open.has(key)) numbers.delete(key);
     const taken = new Set(numbers.values());
@@ -270,7 +278,11 @@ export function createCardModel() {
         compareTimestamps(a.request.openedAt, b.request.openedAt) ||
         (a.card.key < b.card.key ? -1 : 1),
     );
-    number(requests.map(({ card }) => card.key));
+    const numbers = input.history ? kept.history : kept.live;
+    number(
+      numbers,
+      requests.map(({ card }) => card.key),
+    );
     others.sort((a, b) => a.rank - b.rank || (a.card.key < b.card.key ? -1 : 1));
     return [
       ...requests.map(({ card, request }) => ({

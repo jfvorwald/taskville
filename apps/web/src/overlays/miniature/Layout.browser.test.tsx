@@ -12,8 +12,8 @@ import {
   sse,
 } from "../../../test/data/fake-city-engine.ts";
 import { App } from "../../App.tsx";
-import { selectionStore } from "../../city/interaction/selection.ts";
 import { fileScreenStore } from "../../city/crew/file-screen/fileScreenStore.ts";
+import { selectionStore } from "../../city/interaction/selection.ts";
 import { AgentLabels, agentAnchorId } from "../../city/movement/AgentLabels.tsx";
 import { movementLabels } from "../../city/movement/labels.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
@@ -440,8 +440,7 @@ it("names the project on a card where only one project is shown", async () => {
 it("closes the overflow list on the first Escape and lets the next one do its own work", async () => {
   const { engine, last } = askers(14);
   await appOn(engine, "p", { width: 1190, height: 705 });
-  const row = () =>
-    document.querySelector<HTMLButtonElement>('[data-testid="miniature-overflow"]');
+  const row = () => document.querySelector<HTMLButtonElement>('[data-testid="miniature-overflow"]');
   const list = () => document.querySelector('[data-testid="miniature-overflow-list"]');
   await vi.waitFor(() => expect(row()).not.toBeNull(), WAIT);
   selectionStore.select(last);
@@ -469,7 +468,24 @@ it("never lays the file screen over a card", async () => {
   const anchors = createAnchorSource();
   const scale = [40 / WIDTH, 40 / HEIGHT];
   anchors.setProjection(
-    [scale[0], 0, 0, 0, 0, scale[1], 0, 0, 0, -(scale[1] as number), 0.001, 0, 0, 0, 0, 1] as number[],
+    [
+      scale[0],
+      0,
+      0,
+      0,
+      0,
+      scale[1],
+      0,
+      0,
+      0,
+      -(scale[1] as number),
+      0.001,
+      0,
+      0,
+      0,
+      0,
+      1,
+    ] as number[],
     { width: WIDTH, height: HEIGHT },
   );
   anchors.setAnchor(agentAnchorId("a1"), [28, 4.4, 0]);
@@ -493,4 +509,34 @@ it("never lays the file screen over a card", async () => {
   expect(overlap(box, (cards()[0] as HTMLElement).getBoundingClientRect())).toBe(false);
   fileScreenStore.set({ agentId: null, path: null });
   movementLabels.set([]);
+});
+
+it("keeps the request numbers when the window crosses the desktop size and back", async () => {
+  const { engine, last } = askers(2);
+  await appOn(engine, "p");
+  const numbers = () =>
+    cards()
+      .filter((card) => card.dataset.request !== undefined)
+      .map((card) => `${card.dataset.request} ${card.querySelector("span span")?.textContent}`)
+      .sort();
+  await vi.waitFor(() => expect(numbers()).toHaveLength(3), WAIT);
+  // The oldest is answered; the others keep the numbers they had.
+  const emit = eventLog("p");
+  engine.publish({
+    ...emit(
+      "request.resolved",
+      { requestId: "asker-1-first", resolution: "answered_elsewhere" },
+      { agentId: "asker-1", sourceId: BRIDGE_SOURCE_ID, at: 10 },
+    ),
+    ingestSequence: engine.log("p").length + 1,
+    sourceEventId: "answered",
+  });
+  const kept = [`${last}-first 2`, `${last}-second 3`];
+  await vi.waitFor(() => expect(numbers()).toEqual(kept), WAIT);
+
+  await page.viewport(1000, 700);
+  await vi.waitFor(() => expect(cards()[0]?.dataset.card).toBeUndefined(), WAIT);
+  await page.viewport(WIDTH, HEIGHT);
+  await vi.waitFor(() => expect(numbers()).toHaveLength(2), WAIT);
+  expect(numbers()).toEqual(kept);
 });

@@ -38,6 +38,8 @@ export const isDesktop = (viewport: { width: number; height: number } | null): b
 const TICK_MS = 250;
 const ROW = { width: 340, height: 56 };
 const EMPTY: LayoutResult = { placed: [], overflow: [] };
+/** The cards are not drawn below the desktop size; an open request keeps its number all along. */
+const NUMBERS = { live: new Map<string, number>(), history: new Map<string, number>() };
 
 type Size = { readonly width: number; readonly height: number };
 
@@ -110,7 +112,7 @@ export function Miniature({
     };
   }, [store, projects]);
 
-  const [model] = useState(createCardModel);
+  const [model] = useState(() => createCardModel(NUMBERS));
   const own = useRef<ProjectsSource | null>(null);
   const ownStore = useRef(store);
   if (own.current === null || ownStore.current !== store) {
