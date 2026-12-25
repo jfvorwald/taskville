@@ -89,8 +89,10 @@ export interface Session {
   /** Ingest sequence at which the session was opened; breaks start-time ties for primary. */
   readonly startSeq: number;
   readonly endedAt?: string;
-  /** When it last started again. Anything older belongs to an earlier run. */
+  /** When it last started again after an end. Anything older belongs to an earlier run. */
   readonly reopenedAt?: string;
+  /** The latest start reported while it was already open, as a quick resume can be. */
+  readonly lastStartAt?: string;
   /** The owner's latest turn event or end. Work from before it is not current. */
   readonly lastTurnEventAt?: string;
   /**

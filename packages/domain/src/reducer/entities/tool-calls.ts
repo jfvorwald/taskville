@@ -1,7 +1,7 @@
 import type { StoredEnvelopeOf } from "@taskville/protocol";
 import { clearLastTurn, updateAgent } from "./agents.ts";
 import { appendUnique, getOwn, optional, put, removeKeys } from "./maps.ts";
-import { earlierRunEndedAt, startsNewRun } from "./sessions.ts";
+import { earlierRunEndedAt, endsEarlierRun } from "./sessions.ts";
 import { compareTimestamps } from "./time.ts";
 import type { DomainEvent, EntitiesState, ToolCall } from "./types.ts";
 
@@ -138,18 +138,13 @@ export function applyToolCallFinished(
           finished,
         );
   if (stale) return { ...s, toolCalls };
-  // One finished call is kept per agent, so it tells when the previous result came.
-  const previous = Object.values(s.toolCalls).find(
-    (c) => c.agentId === owner && c.phase !== "running" && c.id !== finished.id,
-  )?.finishedAt;
-  const newRun = startsNewRun(s, e, owner, previous);
   return updateAgent({ ...s, toolCalls }, owner, (agent) => {
     const counted = {
       ...agent,
       // A returned call reports no outcome: it neither extends nor resets the streak.
       consecutiveToolFailures:
         p.phase === "failed"
-          ? (newRun ? 0 : agent.consecutiveToolFailures) + 1
+          ? agent.consecutiveToolFailures + 1
           : p.phase === "returned"
             ? agent.consecutiveToolFailures
             : 0,
@@ -170,7 +165,11 @@ export function callsClosedAtBoundary(
 ): ToolCall[] {
   const sessionId = e.type === "agent.finished" ? undefined : e.sessionId;
   const ownsSession = sessionId !== undefined && getOwn(s.sessions, sessionId)?.agentId === agentId;
-  const late = e.late || e.type === "session.started" || earlierRunEndedAt(s, e) !== undefined;
+  const late =
+    e.late ||
+    e.type === "session.started" ||
+    earlierRunEndedAt(s, e) !== undefined ||
+    endsEarlierRun(s, e);
   const closes = (c: ToolCall): boolean => {
     if (c.phase !== "running") return false;
     // A late boundary cannot close a call that started after it (M7.15). Nor can a session's new

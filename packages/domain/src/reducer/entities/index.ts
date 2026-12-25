@@ -17,6 +17,7 @@ import {
   applySessionStarted,
   clearLiveWork,
   earlierRunEndedAt,
+  endsEarlierRun,
   hasOtherOpenSession,
   leaveIdle,
   markLiveWork,
@@ -72,7 +73,8 @@ export function reduceEntities<S extends EntitiesState>(state: S, event: DomainE
 function applyEvent(s0: EntitiesState, event: DomainEvent): EntitiesState {
   // An event of a session's earlier run gets the rules for late events, even when it arrives live.
   const closedAt = earlierRunEndedAt(s0, event);
-  const e: DomainEvent = closedAt === undefined || event.late ? event : { ...event, late: true };
+  const earlier = closedAt !== undefined || endsEarlierRun(s0, event);
+  const e: DomainEvent = earlier && !event.late ? { ...event, late: true } : event;
   const agentId = e.agentId;
   // Judged before this event widens the agent's seen times (M7.15).
   const stale = closedAt !== undefined || (agentId !== undefined && staleForAgent(s0, e, agentId));
@@ -115,10 +117,8 @@ function applyEvent(s0: EntitiesState, event: DomainEvent): EntitiesState {
       if (e.type === "session.started") {
         s = applySessionStarted(s, e, agentId, sessionId);
         s = leaveEarlierRun(s0, s, e, agentId, sessionId, stale);
-      } else if (e.type === "session.ended") {
-        s = applySessionEnded(s, e, agentId, sessionId);
-        s = leaveEarlierRun(s0, s, e, agentId, sessionId, stale);
-      } else s = applySessionSeen(s, e, agentId, sessionId);
+      } else if (e.type === "session.ended") s = applySessionEnded(s, e, agentId, sessionId);
+      else s = applySessionSeen(s, e, agentId, sessionId);
       if (!stale) {
         s = updateAgent(s, agentId, (a) => turnEffect(a, e.type, e.occurredAt, sessionId));
       }
@@ -203,8 +203,7 @@ const CLOSES_UNFINISHED: ReadonlySet<string> = new Set([
 /**
  * When a session starts again, its earlier run is over: the turn result it left, the failures it
  * counted and any call still running from it no longer describe the agent. A turn result of
- * another session stays, and so does anything newer than this event. The earlier run's end does
- * the same when it arrives after the new start.
+ * another session stays, and so does anything newer than this start.
  */
 function leaveEarlierRun(
   before: EntitiesState,
@@ -215,9 +214,11 @@ function leaveEarlierRun(
   stale: boolean,
 ): EntitiesState {
   const session = getOwn(s.sessions, sessionId);
-  if (session?.agentId !== agentId || session.endedAt !== undefined) return s;
-  const startedAgain = getOwn(before.sessions, sessionId)?.endedAt !== undefined;
-  if (e.type !== "session.ended" && !startedAgain) return s;
+  const reopened =
+    getOwn(before.sessions, sessionId)?.endedAt !== undefined &&
+    session?.agentId === agentId &&
+    session.endedAt === undefined;
+  if (!reopened) return s;
   const resetsStreak = !stale && !hasOtherOpenSession(s, agentId, sessionId);
   const next = updateAgent(s, agentId, (a) => {
     const old =
@@ -226,17 +227,17 @@ function leaveEarlierRun(
       compareTimestamps(a.lastTurnAt, e.occurredAt) <= 0;
     const agent = old ? withoutTurn(a) : a;
     if (!resetsStreak) return agent;
-    // A result of the new run can arrive before this start. It already began a new count.
-    const counted = Object.values(s.toolCalls).some(
+    // The new run's first failure can be reported before this start.
+    const failures = Object.values(s.toolCalls).filter(
       (c) =>
         c.agentId === agentId &&
-        c.phase !== "running" &&
+        c.phase === "failed" &&
         c.finishedAt !== undefined &&
         compareTimestamps(c.finishedAt, e.occurredAt) > 0,
-    );
-    return counted || agent.consecutiveToolFailures === 0
-      ? agent
-      : { ...agent, consecutiveToolFailures: 0 };
+    ).length;
+    return failures < agent.consecutiveToolFailures
+      ? { ...agent, consecutiveToolFailures: failures }
+      : agent;
   });
   return closeUnfinishedCalls(next, e, agentId);
 }

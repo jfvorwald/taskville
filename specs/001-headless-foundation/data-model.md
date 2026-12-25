@@ -25,7 +25,7 @@ ProjectState
 | --- | --- | --- |
 | Agent | `id`, `sourceId`, `sourceAgentId`, `displayName`, `role`, `kind`, `parentAgentId?`, `teamId?`, `connection`, `lastSeenAt`, `finishedAt?`, `toolCallCount`, `consecutiveToolFailures`, `lastTurn?`, `lastTurnAt?`, `lastTurnSessionId?` | Identity key is `(sourceId, sourceAgentId)`; never merged on `displayName`. `parentAgentId` only for `subagent`; `teamId` only for `lead` and `teammate`. `finishedAt` set by `agent.finished` (finished subagents are hidden by `status` unless `--all`) |
 | Team | `id`, `leadAgentId`, `memberAgentIds[]`, `startedAt`, `endedAt?` | Members are the agents whose `teamId` equals the team ID, ordered by registration |
-| Session | `id`, `agentId`, `sourceId`, `workingDirectory?`, `startedAt`, `endedAt?`, `reopenedAt?`, `lastTurnEventAt?`, `lastLiveWorkAt?`, `provenance` | An agent may have several open sessions. Owned by the first agent that names it and may own one: a `subagent`, or an agent that runs inside another agent's session (ID form `claude-code:<session>:<agent>` or `codex:<session>:<agent>`, such as in-process teammates and helpers, M2.13), never owns a session |
+| Session | `id`, `agentId`, `sourceId`, `workingDirectory?`, `startedAt`, `endedAt?`, `reopenedAt?`, `lastStartAt?`, `lastTurnEventAt?`, `lastLiveWorkAt?`, `provenance` | An agent may have several open sessions. Owned by the first agent that names it and may own one: a `subagent`, or an agent that runs inside another agent's session (ID form `claude-code:<session>:<agent>` or `codex:<session>:<agent>`, such as in-process teammates and helpers, M2.13), never owns a session |
 | ToolCall | `id`, `agentId`, `sessionId?`, `toolName`, `phase`, `filePaths[]`, `summary?`, `evidenceIds[]`, `startedAt`, `finishedAt?`, `durationMs?` | Opened by `tool_call.started`, closed by `tool_call.finished`, or closed `unfinished` by a later boundary (see "Unfinished tool calls") |
 | Task | `id`, `title`, `status`, `assignedAgentIds[]`, `relatedTaskIds[]`, `updatedAt`, `transitionWarning?` | `assignedAgentIds` ordered by assignment time |
 | AgentActivity | `agentId`, `sessionId?`, `taskId?`, `activity`, `heuristic`, `since`, `latestEvidence?`, `openSessionCount` | Primary activity = most recently started open session's activity |
@@ -330,12 +330,12 @@ the session clears it, unless the work started later. Work from before the sessi
 event (`lastTurnEventAt`) never sets it, nor do late events, transcripts and helpers. Nothing
 infers a connection from it. The browser reports no silence while it is disconnected itself.
 
-A session starts again when `session.started` is newer than its recorded end, or than its own
-start when the end has not arrived (`reopenedAt`). The earlier run's end never closes the new run.
-Once both are known, the earlier run no longer describes the agent: its turn result and running calls go, and the
+A session starts again when `session.started` is newer than its recorded end (`reopenedAt`). Its
+earlier run then no longer describes the agent: its turn result and running calls go, and the
 failure count returns to 0 unless another session of the agent is open. An event of that session
 older than `reopenedAt` is history whenever it arrives. A turn result belongs to its session
-(`lastTurnSessionId`), so a wait in one session does not hide a tool running in another.
+(`lastTurnSessionId`), so a wait in one session does not hide a tool running in another. An end
+older than the latest start of an open session (`lastStartAt`) does not close it.
 
 An agent is closed when it has finished (`finishedAt`), or it owns sessions and its
 `openSessionCount` is 0. A helper owns no session, so its parent's session ending does not

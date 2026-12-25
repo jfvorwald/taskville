@@ -256,19 +256,6 @@ describe("events around a restart that arrive out of order", () => {
     return steps.map((step) => step(emit));
   };
 
-  it("counts every failure of the new run when its start arrives after them", () => {
-    const old = [start(1), finish("a", 2), finish("b", 3), end(10)];
-    const events = build(...old, finish("c", 21), finish("d", 22), start(20));
-    expect(run(events).agents[AGENT]?.consecutiveToolFailures).toBe(2);
-    const more = build(...old, finish("c", 21), finish("d", 22), start(20), finish("e", 23));
-    expect(kinds(more)).toEqual(["tool_failures"]);
-  });
-
-  it("does not add the earlier run's failures to the new run's before its start arrives", () => {
-    const events = build(start(1), finish("a", 2), finish("b", 3), end(10), finish("c", 21));
-    expect(kinds(events)).toEqual([]);
-  });
-
   it("keeps the new run's result over an old call that arrived after the end", () => {
     const events = build(
       start(1),
@@ -282,23 +269,14 @@ describe("events around a restart that arrive out of order", () => {
     ]);
   });
 
-  it("keeps a resumed session open when the earlier run's end arrives after its start", () => {
-    const events = build(start(1), begin("old", 5), start(20), begin("new", 21), end(10));
-    const state = run(events);
-    expect(state.sessions.s1).not.toHaveProperty("endedAt");
-    expect(state.toolCalls.new?.phase).toBe("running");
-    expect(state.toolCalls.old?.phase).toBe("unfinished");
-    expect(presence(state, AGENT)).toBe("working");
-  });
-
-  it("still ends a resumed session at its own end", () => {
-    const state = run(build(start(1), start(20), end(10), end(30)));
-    expect(state.sessions.s1?.endedAt).toBe(at(30));
-  });
-
-  it("drops the earlier run's failed turn when its end arrives after the new start", () => {
-    const failed = (emit: Emit) => emit("session.turn_failed", {}, { ...one, occurredAt: at(5) });
-    expect(kinds(build(start(1), failed, start(20), end(10)))).toEqual([]);
+  it("keeps a resumed session open when its earlier run's end arrives after the new start", () => {
+    const events = build(start(1), start(20), begin("new", 21), end(10));
+    expect(run(events).sessions.s1).not.toHaveProperty("endedAt");
+    expect(run(events).toolCalls.new?.phase).toBe("running");
+    expect(presence(run(events), AGENT)).toBe("working");
+    const ended = build(start(1), start(20), begin("new", 21), end(10), end(30));
+    expect(run(ended).sessions.s1?.endedAt).toBe(at(30));
+    expect(run(ended).toolCalls.new?.phase).toBe("unfinished");
   });
 
   it("does not warn about old failures of an unregistered helper after a restart", () => {
