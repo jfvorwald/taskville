@@ -11,6 +11,7 @@ import { useOptionalSession } from "../../pairing/session.tsx";
 import type { OtherProjectNeedsYou } from "../header/attention.ts";
 import styles from "../header/header.module.css";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
+import { filtered } from "./filtered.ts";
 import { projectTint, publishProjectNames } from "./registry.ts";
 
 const REMEMBERED_KEY = "taskville.project";
@@ -31,9 +32,6 @@ function remember(projectId: string): void {
   }
 }
 
-/** How many projects get a filter of their own; the rest are in a list beside them. */
-const FILTERS = 4;
-
 export interface ProjectPickerProps {
   /**
    * Draw the projects as filters in a row, those with someone waiting marked; without it, one list
@@ -46,27 +44,6 @@ export interface ProjectPickerProps {
 export function ProjectPicker({ filters }: ProjectPickerProps = {}) {
   const secret = useOptionalSession();
   return secret === null ? null : <PairedProjectPicker secret={secret} filters={filters} />;
-}
-
-/**
- * Which projects get a filter: the one shown, any with someone waiting, then the latest active.
- * The built-in project is left out while it holds nothing. In the registry's order, so that none
- * jumps about.
- */
-function filtered(
-  projects: readonly ProjectSummary[],
-  current: string,
-  needs: ReadonlyMap<string, number>,
-): ProjectSummary[] {
-  const wanted = (p: ProjectSummary) => (p.id === current ? 2 : needs.has(p.id) ? 1 : 0);
-  const latest = (p: ProjectSummary) => (p.lastEventAt ? Date.parse(p.lastEventAt) : p.head);
-  const chosen = new Set(
-    projects
-      .filter((p) => wanted(p) > 0 || !(p.builtin && p.head === 0))
-      .sort((a, b) => wanted(b) - wanted(a) || latest(b) - latest(a))
-      .slice(0, FILTERS),
-  );
-  return projects.filter((p) => chosen.has(p));
 }
 
 async function fetchProjects(
