@@ -24,7 +24,9 @@ function lineUp(area: NavIntent["area"], n: number, asking: readonly number[] = 
       return { id, x, z, heading, onTheWay, keep: asks };
     }),
   );
-  return { nav, line: lines.find((line) => line.length > 0) ?? [] };
+  const line = lines.find((l) => l.length > 0) ?? [];
+  const desks = nav.list().filter((a) => a.slotId !== null);
+  return { nav, line, desks };
 }
 
 const covers = silhouettes(L);
@@ -52,6 +54,20 @@ describe.each(["workshop", "test_lab"] as const)("a long line at %s", (area) => 
       }),
     );
     expect(Math.max(...touching)).toBeLessThan(BRUSH);
+  });
+
+  it("draws nobody of the line inside somebody at a desk", () => {
+    const { line, desks } = lineUp(area, 20);
+    const counted = countedInLine(covers, line, desks);
+    const drawn = line.filter(({ id }) => !counted.includes(id));
+    // Every place in the Workshop's line is behind one of its desks on screen: only the count.
+    expect(drawn).toHaveLength(area === "workshop" ? 0 : 1);
+    const inside = drawn.flatMap(({ id, x, z }) =>
+      desks
+        .filter((desk) => covers({ x, z }, desk, false))
+        .map((desk) => `${id} in ${desk.slotId}`),
+    );
+    expect(inside).toEqual([]);
   });
 
   it("always draws whoever asks, however far back", () => {

@@ -18,7 +18,7 @@ import { movementLabels } from "./labels.ts";
 
 const WAIT = { timeout: 10_000 };
 
-// M11.24: a long line draws a few well apart and counts the rest; everyone stays listed.
+// M11.24: a long line draws those who stand clear and counts the rest; everyone stays listed.
 
 async function scene(n: number) {
   const emit = eventBuilder();
@@ -36,7 +36,7 @@ async function scene(n: number) {
     );
   const ids = Array.from({ length: n }, (_, i) => `w${String(i).padStart(2, "0")}`);
   for (const e of registered(emit, ...ids)) store.getState().applyEvent(e);
-  for (const id of ids) send(id, "activity.started", { activity: "implementing" });
+  for (const id of ids) send(id, "activity.started", { activity: "testing" });
   const anchors = createAnchorSource();
   let root: RootState | undefined;
   await render(
@@ -70,14 +70,13 @@ async function scene(n: number) {
   return { ids, send, named, drawn };
 }
 
-describe.each([13, 20])("%i workers at the Workshop", (n) => {
-  it("draws a few of the line, counts the rest and lists everyone", async () => {
+describe.each([13, 20])("%i workers at the Test Lab", (n) => {
+  it("draws who stands clear, counts the rest and lists everyone", async () => {
     const t = await scene(n);
     await vi.waitFor(() => expect(t.named("line-count")).toHaveLength(1), WAIT);
-    const waiting = n - 5;
-    const inLine = t.drawn().length - 5;
-    expect(inLine).toBeGreaterThan(1);
-    expect(inLine).toBeLessThan(waiting);
+    // Four desks, and one place of the line stands clear of them.
+    expect(t.drawn()).toHaveLength(5);
+    expect(t.drawn().length - 4).toBeLessThan(n - 4);
     expect(movementLabels.getSnapshot()).toHaveLength(n);
 
     // The last in line asks: drawn as a person, and no longer counted.

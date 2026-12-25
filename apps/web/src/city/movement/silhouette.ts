@@ -97,13 +97,15 @@ export interface Waiting {
 
 /**
  * Of one waiting line in its order, those left to its count: the ordinary ones standing past the
- * drawn places, or so close that they would stand in somebody who is drawn.
+ * drawn places, or so close that they would stand in somebody who is drawn: of this line, or
+ * one of the `others` already standing in the city.
  */
 export function countedInLine(
   covers: ReturnType<typeof silhouettes>,
   line: readonly Waiting[],
+  others: readonly { readonly x: number; readonly z: number }[] = [],
 ): string[] {
-  const drawn = line.filter((w) => w.keep || w.onTheWay);
+  const drawn = [...others, ...line.filter((w) => w.keep || w.onTheWay)];
   const counted: string[] = [];
   for (const [place, w] of line.entries()) {
     if (w.keep || w.onTheWay) continue;

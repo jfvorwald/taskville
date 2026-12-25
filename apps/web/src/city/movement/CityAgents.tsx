@@ -263,13 +263,19 @@ function ProjectAgents({
   const countLines = useCallback(() => {
     const ids = new Set<string>();
     const counts: LineCount[] = [];
+    // Those already standing: the desks, then each line as it is drawn.
+    const standing = nav
+      .list()
+      .filter((a) => lastViews.current.has(a.id) && !a.queued && !a.onTheWay && !a.gone)
+      .map(({ x, z }) => ({ x, z }));
     for (const [index, line] of nav.lines().entries()) {
       const here = line.flatMap((id) => {
         const a = lastViews.current.has(id) ? nav.get(id) : undefined;
         return a === undefined ? [] : [{ ...a, keep: kept.current.has(id) }];
       });
-      const counted = countedInLine(covers, here);
+      const counted = countedInLine(covers, here, standing);
       for (const id of counted) ids.add(id);
+      standing.push(...here.filter((w) => !counted.includes(w.id)));
       const end = here.findLast((w) => counted.includes(w.id));
       if (end === undefined) continue;
       const at = here[Math.min(here.indexOf(end), DRAWN_PLACES - 1)] as NavAgent;
