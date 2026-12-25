@@ -11,15 +11,18 @@ import {
 import { shouldClearOnEscape } from "../../city/interaction/escape.ts";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import { movementLabels } from "../../city/movement/labels.ts";
+import { type LineCountStore, movementLineCounts } from "../../city/movement/lineCounts.ts";
 import type { ViewerContext } from "../../data/capabilities.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
 import { useOptionalSession } from "../../pairing/session.tsx";
 import { type ProjectsSource, storeProjects } from "../../wiring/agentWords.ts";
 import { formatWaiting } from "../action-card/format.ts";
+import { openList } from "../agent-list/drawer.ts";
 import { isPointSource } from "../host/anchors.ts";
 import type { OverlayProps } from "../host/types.ts";
 import { named } from "../project-picker/registry.ts";
 import { getSettingsStore } from "../settings/store.ts";
+import { countKey, countText } from "./counts.tsx";
 import { CardFace, CardLine, Cuts, Sentence, tinted } from "./faces.tsx";
 import { type LayoutResult, layoutCards, type Rect } from "./layout.ts";
 import styles from "./miniature.module.css";
@@ -79,6 +82,7 @@ export interface MiniatureProps extends OverlayProps {
   projects?: ProjectsSource | undefined;
   /** How each project is connected, where `store` does not say. */
   connectionOf?: ((projectId: string) => ViewerContext["connection"]) | undefined;
+  lineCounts?: LineCountStore | undefined;
 }
 
 /** Tells when a card's size changes on its own, as when a font arrives. */
@@ -114,6 +118,7 @@ export function Miniature({
   store = dataStore,
   projects,
   connectionOf,
+  lineCounts = movementLineCounts,
 }: MiniatureProps) {
   const paired = (useOptionalSession() ?? "") !== "";
   const rows = useSyncExternalStore(
@@ -151,7 +156,13 @@ export function Miniature({
   }
   const source = projects ?? own.current;
   const now = store.now();
-  const cards = model({
+  const counts = useSyncExternalStore(
+    lineCounts.subscribe,
+    lineCounts.getSnapshot,
+    lineCounts.getSnapshot,
+  );
+  const counted = new Set(counts.flatMap((line) => line.ids));
+  const all = model({
     rows,
     projects: source(),
     selectedId: selection.selectedId,
@@ -163,6 +174,8 @@ export function Miniature({
     now,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   });
+  // Behind a number there is no card; one who asks is drawn and has one.
+  const cards = all.filter((card) => card.request !== undefined || !counted.has(card.agentId));
 
   const layer = useRef<HTMLDivElement>(null);
   const watch = useResized(bump);
@@ -198,25 +211,49 @@ export function Miniature({
     const elsewhere = cards.flatMap((card) => away(card) ?? []);
     const sizes = sizesIn(root);
     const arrived = settled(standing.current, people, performance.now());
+    // Each count is a card at its own place, after the requests and before everyone else.
+    const tallies = counts.flatMap((line) => {
+      const at = anchors.projectPoint([line.x, line.y, line.z]);
+      const key = countKey(line);
+      const size = sizes.get(key);
+      if (at === null || !at.visible || size === undefined) return [];
+      return [{ key, size, at }];
+    });
+    const wanted = cards
+      .filter((card) => away(card) === undefined && sizes.has(card.key))
+      .map((card) => {
+        // A card under the pointer, in focus or selected never moves under the viewer.
+        const free = card.key !== pointed && card.agentId !== selection.selectedId;
+        const settle = free && arrived.has(card.agentId);
+        if (settle) (standing.current.get(card.agentId) as Standing).offered = true;
+        return {
+          id: card.key,
+          ...(sizes.get(card.key) as Size),
+          decision: card.request !== undefined,
+          body: people.get(card.agentId)?.body,
+          settle,
+        };
+      });
+    const previous = new Map<string, { left: number; top: number }>(
+      shownLayout.current.placed.map((c) => [c.id, c]),
+    );
+    for (const { key, size, at } of tallies) {
+      previous.set(key, { left: at.x - size.width / 2, top: at.y - size.height / 2 });
+    }
+    const decisions = wanted.filter((card) => card.decision);
     const next = layoutCards({
       viewport,
       reserved,
-      cards: cards
-        .filter((card) => away(card) === undefined && sizes.has(card.key))
-        .map((card) => {
-          // A card under the pointer, in focus or selected never moves under the viewer.
-          const free = card.key !== pointed && card.agentId !== selection.selectedId;
-          const settle = free && arrived.has(card.agentId);
-          if (settle) (standing.current.get(card.agentId) as Standing).offered = true;
-          return {
-            id: card.key,
-            ...(sizes.get(card.key) as Size),
-            decision: card.request !== undefined,
-            body: people.get(card.agentId)?.body,
-            settle,
-          };
-        }),
-      previous: new Map(shownLayout.current.placed.map((c) => [c.id, c])),
+      cards: [
+        ...decisions,
+        ...tallies.map(({ key, size, at }) => ({
+          id: key,
+          ...size,
+          body: { left: at.x - 8, top: at.y - 8, right: at.x + 8, bottom: at.y + 8 },
+        })),
+        ...wanted.filter((card) => !card.decision),
+      ],
+      previous,
       row: ROW,
       listed: elsewhere.length > 0,
     });
@@ -288,6 +325,16 @@ export function Miniature({
       <svg className={styles.lines} aria-hidden="true">
         <Cuts id={cut} under={under} />
         <g mask={`url(#${cut})`}>
+          {counts.map((count) => {
+            const line = placed.get(countKey(count))?.line;
+            if (line === undefined) return null;
+            return (
+              <g key={countKey(count)} className={styles.line} data-testid="count-line">
+                <line className={styles.casing} {...line} />
+                <line className={styles.stroke} {...line} />
+              </g>
+            );
+          })}
           {cards.map((card) => {
             const line = placed.get(card.key)?.line;
             return line === undefined ? null : (
@@ -315,6 +362,27 @@ export function Miniature({
             onPick={pick}
             onPoint={setPointed}
           />
+        );
+      })}
+      {counts.map((line) => {
+        const key = countKey(line);
+        const at = placed.get(key);
+        return (
+          <button
+            type="button"
+            key={key}
+            ref={watch}
+            className={`${styles.count} ${styles.laid}`}
+            style={{
+              transform: at === undefined ? undefined : `translate(${at.left}px, ${at.top}px)`,
+              visibility: at === undefined ? "hidden" : "visible",
+            }}
+            data-card={key}
+            data-testid="line-count"
+            onClick={openList}
+          >
+            {countText(line)}
+          </button>
         );
       })}
       {layout.row !== undefined && rest.length > 0 && (

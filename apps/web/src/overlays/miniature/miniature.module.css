@@ -298,3 +298,35 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* The waiting lines' counts: a name's plate, with a number for a name. */
+.count {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--tv-rule);
+  border-radius: var(--tv-radius);
+  background: var(--tv-surface);
+  color: var(--tv-text);
+  font: inherit;
+  font-size: 0.875rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.count:focus-visible {
+  outline: 2px solid var(--tv-focus);
+  outline-offset: 2px;
+}
+
+.laid {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: auto;
+}
+
+.pinned {
+  position: absolute;
+  transform: translate(-50%, -50%);
+}

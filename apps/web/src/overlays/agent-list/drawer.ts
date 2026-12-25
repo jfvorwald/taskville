@@ -24,3 +24,11 @@ export const drawer = {
 
 /** Marks the header's button, which takes the keyboard back when the list closes. */
 export const AGENTS_BUTTON = "data-agents-button";
+
+/** Opens the list and hands it the keyboard, once it is drawn. */
+export function openList(): void {
+  drawer.set(true);
+  requestAnimationFrame(() =>
+    document.querySelector<HTMLElement>('[data-testid="agent-list"]')?.focus(),
+  );
+}
