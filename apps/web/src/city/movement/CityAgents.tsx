@@ -8,7 +8,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Group } from "three";
+import { type Clock, Group } from "three";
 import { useData } from "../../data/react.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
 import { type AnchorSource, worldAnchors } from "../../overlays/host/index.ts";
@@ -49,6 +49,13 @@ function localStorageOrNull(): Storage | null {
     return null;
   }
 }
+
+/**
+ * The navigation clock between two frames, read without moving it: `getElapsedTime` would take
+ * the time since the last frame out of the next one's delta.
+ */
+const navNow = (clock: Clock) =>
+  (clock.elapsedTime + (clock.running ? (performance.now() - clock.oldTime) / 1000 : 0)) * 1000;
 
 /** `?debug=movement` exposes a read-only snapshot of navigation for end-to-end checks. */
 function debugEnabled(): boolean {
@@ -201,7 +208,10 @@ function ProjectAgents({
   const onBreak = useRef<ReadonlySet<string>>(new Set());
   const bodyIds = useCallback(() => lastViews.current.keys(), []);
   const shown = useRef(
-    new Map<string, Pick<NavAgent, "state" | "onTheWay" | "toward" | "guessed">>(),
+    new Map<
+      string,
+      Pick<NavAgent, "state" | "onTheWay" | "toward" | "stoppedToward" | "guessed">
+    >(),
   );
   const anchorPoint = useRef<[number, number, number]>([0, 0, 0]);
 
@@ -256,7 +266,7 @@ function ProjectAgents({
   const placedOnce = useRef(false);
   useLayoutEffect(() => {
     if (models === null) return;
-    nav.sync(models.intents, { place: !placedOnce.current });
+    nav.sync(models.intents, { place: !placedOnce.current, nowMs: navNow(clock) });
     placedOnce.current = true;
     activeCrewIds.current = new Set(models.crew.map((v) => v.id));
     // Crew owns its return/fade clock. Keep its last list row while its drawn anchor exists.
@@ -294,7 +304,7 @@ function ProjectAgents({
     );
     publishPositions();
     publishLabels();
-  }, [models, nav, publishPositions, publishLabels, anchors, state, attention, plan]);
+  }, [models, nav, clock, publishPositions, publishLabels, anchors, state, attention, plan]);
 
   // A layout effect, so the project being left clears its rows before the next one adds its own.
   useLayoutEffect(
@@ -347,10 +357,11 @@ function ProjectAgents({
         before.state !== a.state ||
         before.onTheWay !== a.onTheWay ||
         before.toward !== a.toward ||
+        before.stoppedToward !== a.stoppedToward ||
         before.guessed !== a.guessed
       ) {
-        const { state, onTheWay, toward, guessed } = a;
-        shown.current.set(a.id, { state, onTheWay, toward, guessed });
+        const { state, onTheWay, toward, stoppedToward, guessed } = a;
+        shown.current.set(a.id, { state, onTheWay, toward, stoppedToward, guessed });
         changed = true;
       }
       if (a.gone) gone = true;

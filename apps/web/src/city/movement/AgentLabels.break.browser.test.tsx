@@ -50,6 +50,28 @@ afterEach(() => {
   getSettingsStore().set("breakTime", true);
 });
 
+describe("AgentLabels of a walk a request stopped (M11.16)", () => {
+  it("adds the place it was heading to as a second line, and drops it with the row", async () => {
+    movementLabels.set([row({ id: "a1", name: "Ada", status: "Needs you", state: "stuck" })]);
+    await render(<AgentLabels {...props(anchorsFor(["a1"]))} />);
+    await expect.poll(() => label("a1")).not.toBeNull();
+    const line = () => label("a1").querySelector('[data-testid="agent-label-stopped"]');
+    expect(line()).toBeNull();
+    // Only the line differs: the store must still pass it on.
+    movementLabels.set([
+      row({
+        id: "a1",
+        name: "Ada",
+        status: "Needs you",
+        state: "stuck",
+        stopped: "Was heading to Test Lab",
+      }),
+    ]);
+    await expect.poll(() => line()?.textContent).toBe("Was heading to Test Lab");
+    expect(label("a1").textContent).not.toContain("on the way");
+  });
+});
+
 describe("AgentLabels on break", () => {
   it("keeps Waiting and adds an 'on break' note for an agent on break", async () => {
     movementLabels.set([row({ id: "a1", name: "Ada", onBreak: true })]);

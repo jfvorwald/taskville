@@ -266,6 +266,16 @@ describe("a new destination", () => {
     expect(dist(at(nav, "a"), slot("workshop:0"))).toBeLessThan(1e-6);
   });
 
+  it("is not on its way while the new destination is pending", () => {
+    const { nav, run } = bench([work("a", "archives")]);
+    nav.sync([work("a", "workshop")]);
+    run(4_000);
+    expect(nav.get("a")).toMatchObject({ state: "walking", onTheWay: true });
+    nav.sync([work("a", "test_lab")]);
+    run(100);
+    expect(nav.get("a")).toMatchObject({ state: "working", onTheWay: false });
+  });
+
   it("starts with a turn on the spot", () => {
     const { nav, run } = bench([work("a", "workshop")]);
     const home = slot("workshop:0");
@@ -333,9 +343,123 @@ describe("a request on other walks", () => {
 
   it("leaves no walk to replay after a hidden tab", () => {
     const { nav, clock } = bench([work("a", "workshop")]);
-    nav.sync([work("a", "archives")]);
+    // The destination arrives early in the absence.
+    nav.sync([work("a", "archives")], { nowMs: clock() + 100 });
     rebuildPresentation(nav, clock() + 60_000, false, 60_000);
     expect(dist(at(nav, "a"), slot("archives:0"))).toBeLessThan(1e-6);
+  });
+
+  it("does not take up a destination that arrives just before the tab is back", () => {
+    const { nav, clock } = bench([work("a", "workshop")]);
+    const back = clock() + 60_000;
+    nav.sync([work("a", "archives")], { nowMs: back - 10 });
+    rebuildPresentation(nav, back, false, 60_000);
+    expect(dist(at(nav, "a"), slot("workshop:0"))).toBeLessThan(1e-6);
+    expect(nav.get("a")?.slotId).toBe("workshop:0");
+    // Once it has lasted, it is walked like any other.
+    nav.tick(back + 340);
+    expect(at(nav, "a")).toMatchObject({ walking: true, toward: "archives" });
+  });
+
+  it("never steps onto the robot holding the head of the line", () => {
+    const fill = L.slots
+      .filter((s) => s.areaId === "workshop")
+      .map((_, i) => work(`s${i}`, "workshop"));
+    const { nav, run } = bench([...fill, work("q0", "dispatch"), work("q1", "dispatch")]);
+    nav.sync([...fill, work("q0", "workshop"), work("q1", "dispatch")]);
+    run(4_850);
+    // The head of the line stops on its way in, and the next comes up behind it.
+    const head = work("q0", "workshop", { hold: true });
+    nav.sync([...fill, head, work("q1", "dispatch")]);
+    run(3_000);
+    nav.sync([...fill, head, work("q1", "workshop")]);
+    run(4_600);
+    const before = at(nav, "q1");
+    expect(before.walking).toBe(true);
+    expect(dist(before, at(nav, "q0"))).toBeLessThan(0.7);
+    nav.sync([...fill, head, work("q1", "workshop", { hold: true })]);
+    let previous: Point = before;
+    run(6_000, () => {
+      const now = at(nav, "q1");
+      expect(dist(previous, now)).toBeLessThan(0.15);
+      expect(inBuilding(now)).toBe(false);
+      previous = now;
+    });
+    expect(at(nav, "q1").walking).toBe(false);
+    expect(dist(previous, at(nav, "q0"))).toBeGreaterThanOrEqual(0.69);
+    expect(dist(previous, before)).toBeLessThan(2);
+    // Neither has left the line.
+    expect(nav.get("q0")?.queued).toBe(true);
+    expect(nav.get("q1")?.queued).toBe(true);
+  });
+
+  it("keeps the plaza node it is turning on when asked there", () => {
+    const rest = { rest: "waiting" } as const;
+    const plaza: BreakDestination = { kind: "plaza", index: 0 };
+    const nav = createNavigator();
+    nav.sync([work("a", "workshop", rest), work("b", "workshop", rest)], { place: true });
+    nav.tick(0);
+    let now = 0;
+    const run = (ms: number) => {
+      for (const end = now + ms; now < end; ) {
+        now += FRAME_MS;
+        nav.tick(now);
+      }
+    };
+    nav.sync([work("a", "workshop", { ...rest, breakSpot: plaza }), work("b", "workshop", rest)]);
+    run(30_000);
+    const node = at(nav, "a");
+    // Break over: it turns round on the node, and the request arrives as it does.
+    nav.sync([work("a", "workshop", rest), work("b", "workshop", rest)]);
+    run(FRAME_MS);
+    expect(dist(at(nav, "a"), node)).toBeLessThan(1e-6);
+    const asking = work("a", "workshop", { ...rest, hold: true });
+    nav.sync([asking, work("b", "workshop", { ...rest, breakSpot: plaza })]);
+    run(30_000);
+    expect(dist(at(nav, "a"), node)).toBeLessThan(1e-6);
+    expect(dist(at(nav, "b"), node)).toBeGreaterThanOrEqual(0.69);
+    // It gives the node up by leaving it.
+    nav.sync([work("a", "workshop", rest), work("b", "workshop", { ...rest, breakSpot: plaza })]);
+    run(30_000);
+    expect(dist(at(nav, "b"), node)).toBeLessThan(1e-6);
+  });
+});
+
+describe("the direction cue of an interrupted walk", () => {
+  it("stays while the request is open, and goes once it is answered", () => {
+    const { nav, to } = recording();
+    to(29_500);
+    expect(nav.get(ID)).toMatchObject({ toward: null, stoppedToward: "test_lab", guessed: true });
+    expect(nav.route(ID)).toBeNull();
+    nav.sync(intentsAt(29_500).map((i) => (i.id === ID ? { ...i, hold: false } : i)));
+    expect(nav.get(ID)?.stoppedToward).toBeNull();
+  });
+
+  it("is absent where no walk was interrupted", () => {
+    const { nav, run } = bench([work("a", "workshop")]);
+    nav.sync([work("a", "workshop", { hold: true })]);
+    run(1_000);
+    expect(nav.get("a")?.stoppedToward).toBeNull();
+  });
+
+  it("is a line of its own, in the past: nobody reads it as a walk still going", () => {
+    const entry = { id: "a", name: "a", status: "Needs you", anchor: [0, 0, 0], offsetY: 0 };
+    const row = (guessed: boolean, crew = new Set<string>()) =>
+      labelRows(
+        [entry as never],
+        () => ({
+          state: "stuck",
+          onTheWay: false,
+          toward: null,
+          stoppedToward: "test_lab",
+          guessed,
+        }),
+        new Set(),
+        crew,
+      )[0];
+    expect(row(false)).toMatchObject({ status: "Needs you", stopped: "Was heading to Test Lab" });
+    expect(row(true)?.stopped).toBe("Was possibly heading to Test Lab");
+    expect(row(false, new Set(["a"]))?.stopped).toBeUndefined();
   });
 });
 
@@ -348,6 +472,20 @@ describe("the label of a walk", () => {
       new Set(),
       crew,
     )[0]?.status;
+
+  it("says on the way only where it names no destination", () => {
+    const mark = (toward: "archives" | null, crew = new Set<string>()) =>
+      labelRows(
+        [entry as never],
+        () => ({ state: "walking", onTheWay: true, toward, guessed: false }),
+        new Set(),
+        crew,
+      )[0]?.onTheWay;
+    expect(mark("archives")).toBe(false);
+    expect(mark(null)).toBe(true);
+    // A helper's row does not name the place.
+    expect(mark("archives", new Set(["a"]))).toBe(true);
+  });
 
   it("says where it is heading, and that it is a guess when it is one", () => {
     expect(row("archives")).toBe("Toward Archives · Researching");

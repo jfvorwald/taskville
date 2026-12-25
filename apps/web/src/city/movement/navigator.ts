@@ -8,7 +8,6 @@ import {
   type WorkAreaLayout,
   type WorkstationSlot,
 } from "../layout/index.ts";
-import { REBUILD_AFTER_MS } from "../runtime/rebuild.ts";
 import { silhouettes } from "./silhouette.ts";
 import { turnBetween, turnMs } from "./turn.ts";
 
@@ -73,7 +72,9 @@ export interface NavAgent {
   readonly returnProgress: number | null;
   /** The area it is walking to, only while such a trip is under way. */
   readonly toward: AreaId | null;
-  /** That destination was inferred. */
+  /** The area a request stopped it on the way to, while that request is open. */
+  readonly stoppedToward: AreaId | null;
+  /** The destination of either was inferred. */
   readonly guessed: boolean;
 }
 
@@ -95,6 +96,11 @@ export interface NavigatorOptions {
 export interface SyncOptions {
   /** Put new agents straight at their destination (the first snapshot: they were already there). */
   place?: boolean;
+  /**
+   * The clock of `tick` at this moment, so that a new destination is timed from its arrival.
+   * Without it, from the next tick.
+   */
+  nowMs?: number;
 }
 
 export interface Navigator {
@@ -145,6 +151,7 @@ interface Walker {
     gone: boolean;
     returnProgress: number | null;
     toward: AreaId | null;
+    stoppedToward: AreaId | null;
     guessed: boolean;
   };
   /** Length of the walk back from a bar break when it began, or 0 when not walking back from one. */
@@ -165,7 +172,14 @@ interface Walker {
   /** A request cancelled its trip, and no new one has been taken up since. */
   halted: boolean;
   /** A destination that has not lasted yet: it holds where it is until then. */
-  pending: { area: AreaId | null; breakNode: string | null; since: number | undefined } | null;
+  pending: {
+    area: AreaId | null;
+    breakNode: string | null;
+    guessed: boolean;
+    since: number | undefined;
+  } | null;
+  /** The walk the latest request stopped: where it was going. */
+  cut: { area: AreaId; guessed: boolean } | null;
   /** Standing: its next step is the first of a trip. */
   still: boolean;
   /** Time left turning on the spot before it sets off. */
@@ -184,6 +198,8 @@ interface Walker {
 const STEP_MS = 100;
 /** Steps in which a stopping walker looks ahead for a place to stand, m. */
 const STOP_STEP_M = 0.1;
+/** How far behind or beside itself it looks when nothing ahead will do, m. */
+const STOP_ASIDE_M = 1.5;
 const LANE_FADE_M = 1;
 const SPAWN_RING = 8;
 const SPAWN_RADIUS = 1.75;
@@ -609,24 +625,55 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     return false;
   }
 
+  const offLimits = (x: number, z: number) =>
+    layout.areas.some(
+      ({ footprint: f }) => Math.abs(x - f.cx) < f.halfX && Math.abs(z - f.cz) < f.halfZ,
+    ) ||
+    layout.breakSites.some(({ props }) =>
+      props.some((p) => Math.abs(x - p.x) < p.halfX && Math.abs(z - p.z) < p.halfZ),
+    );
+
   /**
-   * The nearest point ahead on the street it walks where it can stand and covers nobody on
-   * screen; failing that, the nearest where it can stand, or that street's end.
+   * The nearest point ahead on the street it walks, its end included, where it can stand and
+   * covers nobody on screen, or failing that where it can stand. With nothing ahead, the same
+   * behind it or beside it; with nothing at all, where it is.
    */
   function safeStop(w: Walker, next: Waypoint): Waypoint {
-    const length = dist({ x: w.lx, z: w.lz }, next);
+    const here = { x: w.lx, z: w.lz };
+    const length = dist(here, next);
+    const dx = (next.x - w.lx) / length;
+    const dz = (next.z - w.lz) / length;
+    // Between the two ends of its street, or on a waiting line's way in from its anchor.
+    const ends = next.free
+      ? { node: next.node, via: w.last.node }
+      : { node: w.last.node, via: next.node };
+    const at = (x: number, z: number): Waypoint => ({ x, z, free: true, ...ends });
     let crowded: Waypoint | undefined;
-    for (let along = 0; along < length; along += STOP_STEP_M) {
-      const x = w.lx + ((next.x - w.lx) / length) * along;
-      const z = w.lz + ((next.z - w.lz) / length) * along;
-      if (!clearToStand(w, x, z)) continue;
-      // Between the two ends of its street, or on a waiting line's way in from its anchor.
-      const node = next.free ? next.node : w.last.node;
-      const stop = { x, z, free: true, node, via: next.free ? w.last.node : next.node };
-      if (!inTheWay(w, x, z)) return stop;
+    const good = (stop: Waypoint) => {
+      if (!clearToStand(w, stop.x, stop.z)) return false;
+      if (!inTheWay(w, stop.x, stop.z)) return true;
       crowded ??= stop;
+      return false;
+    };
+    for (let i = 0; i * STOP_STEP_M < length + STOP_STEP_M; i++) {
+      const along = Math.min(length, i * STOP_STEP_M);
+      const stop = along === length ? next : at(w.lx + dx * along, w.lz + dz * along);
+      if (good(stop)) return stop;
     }
-    return crowded ?? next;
+    if (crowded !== undefined) return crowded;
+    const back = dist(here, w.last);
+    for (let out = STOP_STEP_M; out <= STOP_ASIDE_M; out += STOP_STEP_M) {
+      const places = [at(w.lx - dz * out, w.lz + dx * out), at(w.lx + dz * out, w.lz - dx * out)];
+      if (out <= back) {
+        places.unshift(
+          at(w.lx + ((w.last.x - w.lx) / back) * out, w.lz + ((w.last.z - w.lz) / back) * out),
+        );
+      }
+      for (const stop of places) {
+        if (!offLimits(stop.x + w.offX, stop.z + w.offZ) && good(stop)) return stop;
+      }
+    }
+    return crowded ?? at(w.lx, w.lz);
   }
 
   /** Cancels the trip: only the step to a safe place is still walked. */
@@ -635,15 +682,19 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     w.pending = null;
     w.turnMs = 0;
     const next = w.path[0];
+    w.cut = null;
     if (next === undefined) return;
+    const area =
+      w.goal.kind === "slot" ? w.goal.slot.areaId : w.goal.kind === "queue" ? w.goal.area : null;
+    if (area !== null) w.cut = { area, guessed: w.guessed };
     const stop = safeStop(w, next);
     if (dist({ x: w.lx, z: w.lz }, stop) > 1e-9) {
       w.path = [stop];
       w.still = false;
       return;
     }
-    // It stops in its tracks, and in its lane.
-    w.last = stop;
+    // It stops in its tracks, and in its lane. On a node it keeps the node, and so its claim.
+    if (dist({ x: w.lx, z: w.lz }, w.last) > 1e-9) w.last = stop;
     w.path = [];
   }
 
@@ -760,6 +811,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         gone: false,
         returnProgress: null,
         toward: null,
+        stoppedToward: null,
         guessed: false,
       },
       returnTotal: 0,
@@ -776,6 +828,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       hold: false,
       halted: false,
       pending: null,
+      cut: null,
       still: true,
       turnMs: 0,
       guessed: false,
@@ -959,9 +1012,10 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     const v = w.view;
     v.x = w.lx + w.offX;
     v.z = w.lz + w.offZ;
-    const moving = w.path.length > 0;
+    // Waiting for a new destination to last, it stands, though the walk it paused is still there.
+    const moving = w.path.length > 0 && w.pending === null;
     v.onTheWay = moving && !w.departing && !w.hold;
-    if (w.returnTotal > 0 && moving && !w.departing) {
+    if (w.returnTotal > 0 && w.path.length > 0 && !w.departing) {
       v.returnProgress = Math.min(1, Math.max(0, 1 - remaining(w) / w.returnTotal));
     } else {
       w.returnTotal = 0;
@@ -974,7 +1028,9 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     else v.state = w.rest;
     const goal = underWay(w) ? w.goal : null;
     v.toward = goal?.kind === "slot" ? goal.slot.areaId : goal?.kind === "queue" ? goal.area : null;
-    v.guessed = v.toward !== null && w.guessed;
+    const cut = w.hold && !w.departing ? w.cut : null;
+    v.stoppedToward = cut?.area ?? null;
+    v.guessed = cut !== null ? cut.guessed : v.toward !== null && w.guessed;
   }
 
   /** A walk with a destination to show: not cancelled, not leaving, and not about to change. */
@@ -983,7 +1039,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   }
 
   /** Takes up a new destination. */
-  function apply(w: Walker, area: AreaId | null, breakNode: string | null) {
+  function apply(w: Walker, area: AreaId | null, breakNode: string | null, guessed: boolean) {
     // Leaving the bar on foot starts the wobbly walk back; any other change ends it.
     const atBar =
       w.breakNode !== null && barNodes.has(w.breakNode) && breakNode === null && atRest(w);
@@ -992,19 +1048,21 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     w.area = area;
     w.pending = null;
     w.halted = false;
+    w.cut = null;
+    w.guessed = guessed;
     retarget(w);
     if (atBar) w.returnTotal = remaining(w);
   }
 
-  /** Takes up the destinations that have lasted; `seen` stamps those first noticed now. */
-  function confirm(nowMs: number, seen: number) {
+  /** Takes up the destinations that have lasted. */
+  function confirm(nowMs: number) {
     let changed = false;
     for (const w of walkers.values()) {
       const p = w.pending;
       if (p === null) continue;
-      p.since ??= seen;
+      p.since ??= nowMs;
       if (nowMs - p.since < confirmMs) continue;
-      apply(w, p.area, p.breakNode);
+      apply(w, p.area, p.breakNode, p.guessed);
       changed = true;
     }
     if (changed) reconcile();
@@ -1024,7 +1082,9 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         if (w === undefined) w = create(intent);
         const hold = intent.hold === true;
         const area = intent.area ?? w.pending?.area ?? w.area;
-        if (intent.area !== null) w.guessed = intent.guessed === true;
+        // Of the destination this sync names, which is not the current one while it is pending.
+        const guessed =
+          intent.area === null ? (w.pending?.guessed ?? w.guessed) : intent.guessed === true;
         const revived = w.departing;
         w.rest = intent.rest ?? "working";
         // New work somewhere else ends the break.
@@ -1043,22 +1103,25 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         if (!isNew && !revived && !hold) {
           const changed = area !== w.area || breakNode !== w.breakNode;
           // A change back before it lasted is no change. A cancelled trip is always taken up anew.
-          if (!changed && !w.halted) w.pending = null;
-          else if (confirmMs <= 0) {
+          if (!changed && !w.halted) {
+            w.pending = null;
+            w.guessed = guessed;
+          } else if (confirmMs <= 0) {
             w.hold = false;
-            apply(w, area, breakNode);
+            apply(w, area, breakNode, guessed);
             continue;
           } else if (
             w.pending === null ||
             w.pending.area !== area ||
             w.pending.breakNode !== breakNode
           ) {
-            w.pending = { area, breakNode, since: undefined };
+            w.pending = { area, breakNode, guessed, since: syncOptions.nowMs };
             w.still = true;
-          }
+          } else w.pending.guessed = guessed;
           w.hold = false;
           continue;
         }
+        w.guessed = guessed;
         if (!isNew && !revived && hold === w.hold && area === w.area && breakNode === w.breakNode) {
           continue;
         }
@@ -1114,10 +1177,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     tick(nowMs) {
       const dt = lastTick === undefined ? 0 : Math.max(0, nowMs - lastTick);
       lastTick = nowMs;
-      // Nobody watched a long absence, so what arrived in one has lasted it.
-      const seen = dt >= REBUILD_AFTER_MS ? nowMs - dt : nowMs;
       if (reducedMotion) {
-        confirm(nowMs, seen);
+        confirm(nowMs);
         for (const w of walkers.values()) snap(w);
       } else {
         let left = dt;
@@ -1127,7 +1188,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
           left -= ms;
         }
         for (const w of walkers.values()) settle(w);
-        confirm(nowMs, seen);
+        confirm(nowMs);
       }
       for (const w of walkers.values()) present(w);
     },
