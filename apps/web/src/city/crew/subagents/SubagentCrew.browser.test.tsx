@@ -122,6 +122,24 @@ async function mount(agents: readonly Agent[]): Promise<Scene> {
   };
 }
 
+/** An open request from each of `ids`. */
+const requestsOf = (...ids: string[]) =>
+  Object.fromEntries(
+    ids.map((agentId) => [
+      `r-${agentId}`,
+      {
+        id: `r-${agentId}`,
+        agentId,
+        kind: "permission",
+        answerable: false,
+        openedAt: T,
+        state: "open",
+        late: false,
+        mergedRequestIds: [],
+      },
+    ]),
+  );
+
 /** The `onClick` R3F was given for `o`, so a test can click a sprite without a pointer. */
 const clickOf = (o: Object3D): unknown =>
   (o as unknown as { __r3f?: { props?: { onClick?: unknown } } }).__r3f?.props?.onClick;
@@ -189,23 +207,9 @@ describe("SubagentCrew in a scene", () => {
       const withHidden = stateOf([LEAD, ...CREW.slice(0, 4)]);
       scene.store.getState().applySnapshotState({
         ...withHidden,
-        requests: {
-          r1: {
-            id: "r1",
-            agentId: "s4",
-            kind: "permission",
-            answerable: false,
-            openedAt: T,
-            state: "open",
-            late: false,
-            mergedRequestIds: [],
-          },
-        },
+        requests: requestsOf("s1", "s2", "s3", "s4"),
       } as unknown as ProjectState);
-      expect(scene.store.getState().attention[0]).toMatchObject({
-        agentId: "s4",
-        level: "needs_you",
-      });
+      expect(scene.store.getState().attention).toHaveLength(4);
       await scene.frames(2);
       scene.clock.now = WORKING_MS;
 
@@ -220,6 +224,33 @@ describe("SubagentCrew in a scene", () => {
       );
       // And not the plain pill a quiet marker gets.
       expect(marker()?.material).not.toBe(pillMaterial(crewMarkerLabel(1)));
+    } finally {
+      await scene.unmount();
+    }
+  }, 30_000);
+
+  it("brings one that needs you out from behind the +N marker", async () => {
+    const scene = await mount([LEAD, ...CREW.slice(0, 4)]);
+    try {
+      await scene.frames(2);
+      scene.clock.now = WORKING_MS;
+      await vi.waitFor(() => expect(scene.shown("s1")).toBe(true), FRAME_WAIT);
+      expect(scene.shown("s4")).toBe(false);
+      const withAsking = stateOf([LEAD, ...CREW.slice(0, 4)]);
+      scene.store.getState().applySnapshotState({
+        ...withAsking,
+        requests: requestsOf("s4"),
+      } as unknown as ProjectState);
+      await vi.waitFor(() => expect(scene.shown("s4")).toBe(true), FRAME_WAIT);
+      // Someone who asks for nothing makes room, and the marker is quiet again.
+      expect(["s1", "s2", "s3"].filter((id) => scene.shown(id))).toEqual(["s1", "s2"]);
+      const marker = scene
+        .bot("s1")
+        ?.parent?.children.find((o): o is Sprite => typeof clickOf(o) === "function");
+      await vi.waitFor(
+        () => expect(marker?.material).toBe(pillMaterial(crewMarkerLabel(1))),
+        FRAME_WAIT,
+      );
     } finally {
       await scene.unmount();
     }

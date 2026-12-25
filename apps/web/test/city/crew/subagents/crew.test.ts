@@ -40,6 +40,29 @@ describe("collapseCrew", () => {
     expect(many.marker?.hiddenIds).toEqual(["s4", "s5", "s6", "s7", "s8", "s9"]);
   });
 
+  it("gives the ones that ask their own bot before the rest, in input order", () => {
+    const asking = new Set(["s4", "s5"]);
+    const view = collapseCrew(ids(6), { nowMs: 0 }, (id) => (asking.has(id) ? 2 : 0));
+    expect(view.individual).toEqual(["s1", "s4", "s5"]);
+    expect(view.marker).toEqual({ count: 3, hiddenIds: ["s2", "s3", "s6"] });
+  });
+
+  it("shows one that asks itself before one whose own helper asks", () => {
+    const rank = new Map([
+      ["s4", 1],
+      ["s5", 2],
+      ["s6", 2],
+    ]);
+    const view = collapseCrew(ids(6), { nowMs: 0 }, (id) => rank.get(id) ?? 0);
+    expect(view.individual).toEqual(["s4", "s5", "s6"]);
+  });
+
+  it("counts the askers beyond the places behind the marker", () => {
+    const view = collapseCrew(ids(5), { nowMs: 0 }, () => 2);
+    expect(view.individual).toEqual(["s1", "s2", "s3"]);
+    expect(view.marker).toEqual({ count: 2, hiddenIds: ["s4", "s5"] });
+  });
+
   it("fans every bot out for a short time after a click on the marker", () => {
     const view = collapseCrew(ids(6), { fannedAtMs: 1000, nowMs: 1000 + FAN_OUT_MS - 1 });
     expect(view.individual).toEqual(ids(6));

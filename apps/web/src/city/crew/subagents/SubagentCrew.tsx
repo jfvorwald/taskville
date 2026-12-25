@@ -455,15 +455,19 @@ function CrewFamilyView({
       for (const id of family.deepIds) representHidden(id, deeper.current, deeper.current);
     }
 
-    const view = collapseCrew(live.current, {
-      nowMs,
-      ...(fannedAtMs.current === undefined ? {} : { fannedAtMs: fannedAtMs.current }),
-    });
+    // One that asks itself comes first, then one whose own crew does.
+    const view = collapseCrew(
+      live.current,
+      {
+        nowMs,
+        ...(fannedAtMs.current === undefined ? {} : { fannedAtMs: fannedAtMs.current }),
+      },
+      (id) => (asking.has(id) ? 2 : subtreeSignals.get(id) === "needs_you" ? 1 : 0),
+    );
     slots.current.clear();
-    live.current.forEach((id, i) => {
+    view.individual.forEach((id, i) => {
       slots.current.set(id, i);
     });
-    const shown = new Set(view.individual);
     const courierId =
       family.parentGeneration > 0 && ancestorIds.length > 1 ? ancestorIds.at(-1) : undefined;
     const courier =
@@ -496,15 +500,12 @@ function CrewFamilyView({
     for (const [id, bot] of bots.current) {
       const found = tracker.frame(id, nowMs);
       const index = slots.current.get(id);
-      if (found === undefined || index === undefined || !shown.has(id)) {
+      if (found === undefined || index === undefined) {
         putAway(id, bot, nowMs);
-        const representative = representHidden(
-          id,
-          bot.root,
-          found === undefined || index === undefined ? null : marker.current,
-        );
+        const gone = found === undefined || !live.current.includes(id);
+        const representative = representHidden(id, bot.root, gone ? null : marker.current);
         // Gone: its running crew stays where it last stood. Behind the marker: its crew goes with it.
-        if (found === undefined || index === undefined) places.delete(id);
+        if (gone) places.delete(id);
         else {
           const hiddenPlace = places.get(id);
           if (hiddenPlace === undefined)

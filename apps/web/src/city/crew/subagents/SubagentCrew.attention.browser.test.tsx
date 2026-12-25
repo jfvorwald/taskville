@@ -119,7 +119,8 @@ describe("an amber dot on the parent of a subagent that needs you", () => {
   }, 30_000);
 
   it("puts the dot on the nearest drawn ancestor when the subagent that needs you is behind a +N marker", async () => {
-    // s4 is behind the lead's marker, so its child c4 is out of sight too: the lead wears the dot.
+    // s4 is behind the lead's marker, the three places being taken by others who ask, so its child
+    // c4 is out of sight too: the lead wears its dot, beside theirs.
     const scene = await mount(
       [
         LEAD,
@@ -129,11 +130,11 @@ describe("an amber dot on the parent of a subagent that needs you", () => {
         sub("s4", "lead"),
         sub("c4", "s4"),
       ],
-      { needsYou: ["c4"] },
+      { needsYou: ["s1", "s2", "s3", "c4"] },
     );
     try {
       await work(scene, "s3");
-      await vi.waitFor(() => expect(scene.dotsOn("lead").length).toBeGreaterThan(0), FRAME_WAIT);
+      await vi.waitFor(() => expect(scene.dotsOn("lead")).toHaveLength(4), FRAME_WAIT);
       expect(scene.shown("c4")).toBe(false);
       expect(scene.dotsOn("s4")).toHaveLength(0);
     } finally {
@@ -214,8 +215,19 @@ describe("the +N crew marker and the descendants of the subagents behind it", ()
     }
   }, 30_000);
 
-  it("takes the amber of a child of a hidden member that needs you", async () => {
+  it("brings out a member whose child needs you, while a place is free for it", async () => {
     const scene = await mount([...FOUR, sub("c4", "s4")], { needsYou: ["c4"] });
+    try {
+      await work(scene, "c4");
+      expect(scene.shown("s4")).toBe(true);
+      await vi.waitFor(() => expect(markerLook(scene)).toBe("plain"), FRAME_WAIT);
+    } finally {
+      await scene.unmount();
+    }
+  }, 30_000);
+
+  it("takes the amber of a child of a hidden member that needs you", async () => {
+    const scene = await mount([...FOUR, sub("c4", "s4")], { needsYou: ["s1", "s2", "s3", "c4"] });
     try {
       await work(scene, "s3");
       await vi.waitFor(() => expect(markerLook(scene)).toBe("needs_you"), FRAME_WAIT);
@@ -227,7 +239,7 @@ describe("the +N crew marker and the descendants of the subagents behind it", ()
   it("takes the amber of a deeper descendant of a hidden member that needs you", async () => {
     // s4 > c4 > g4 (generation 3): g4 is only a count on c4's family, and it still needs you.
     const scene = await mount([...FOUR, sub("c4", "s4"), sub("g4", "c4")], {
-      needsYou: ["g4"],
+      needsYou: ["s1", "s2", "s3", "g4"],
     });
     try {
       await work(scene, "s3");
