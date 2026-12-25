@@ -496,6 +496,8 @@ function CrewFamilyView({
       if (standsBy(point, point.asking)) beside.push(point);
     }
     const around = workSpots.map((spot) => groundSpot(spot, reach, 1));
+    // With no walking, those that finish together all arrive at the door at once.
+    const home: { x: number; z: number }[] = [];
 
     for (const [id, bot] of bots.current) {
       const found = tracker.frame(id, nowMs);
@@ -541,10 +543,12 @@ function CrewFamilyView({
         parentAnchor,
         beside,
         around.filter((_, other) => other !== index),
-        homeward,
+        homeward && !reducedMotion,
         turned,
+        reducedMotion && homeward ? home : [],
       );
       around[index] = { x, z, angle: spot.angle };
+      if (homeward) home.push({ x, z });
       const signal = signalsRef.current.get(id);
       // The parent can walk on while it takes the result: the helper turns to it, and backs off
       // when the parent comes after it.

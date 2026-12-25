@@ -1245,6 +1245,16 @@ function clearsSession(point: Point, other: Bystander): boolean {
   );
 }
 
+/** Whether two helpers' bodies are drawn apart. */
+function clearsHelper(point: Point, other: Point): boolean {
+  const x = point.x - other.x;
+  const z = point.z - other.z;
+  const dx = x * (screenX.x - screenOrigin.x) + z * (screenZ.x - screenOrigin.x);
+  const dy = x * (screenX.y - screenOrigin.y) + z * (screenZ.y - screenOrigin.y);
+  const [left, top, right, bottom] = DRAWN_HELPER;
+  return Math.abs(dx) >= right - left || Math.abs(dy) >= bottom - top;
+}
+
 /** Whether a helper can stand at `to`, coming straight from `door`. */
 function standsOn(door: Point, to: Point, ownStop?: Point): boolean {
   return (
@@ -1272,13 +1282,17 @@ export function asideOfSessions(
   siblings: readonly Point[],
   atDoor = false,
   out: { x: number; z: number } = { x: 0, z: 0 },
+  /** Helpers already standing where this one might land, from the parent's centre. */
+  taken: readonly Point[] = [],
 ): Point {
   const beside = sessions.map(({ x, z, asking }) => ({
     x: x - parent.x,
     z: z - parent.z,
     asking: asking === true,
   }));
-  const clear = (point: Point) => beside.every((other) => clearsSession(point, other));
+  const clear = (point: Point) =>
+    beside.every((other) => clearsSession(point, other)) &&
+    taken.every((other) => clearsHelper(point, other));
   if (clear(place)) return place;
   const radius = Math.hypot(place.x, place.z);
   const angle = Math.atan2(place.x, place.z);
