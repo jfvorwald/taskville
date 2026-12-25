@@ -6,6 +6,10 @@ import {
   type Object3D,
   Vector3,
 } from "three";
+import { ConvexGeometry } from "three/examples/jsm/geometries/ConvexGeometry.js";
+import { partCorners } from "../buildings/Buildings.tsx";
+import { buildingParts } from "../buildings/parts.ts";
+import { CITY_LAYOUT } from "../layout/index.ts";
 
 export interface Size3 {
   x: number;
@@ -53,6 +57,30 @@ interface HullBox {
 }
 
 const unitBox = new BoxGeometry(1, 1, 1);
+
+const same = (a: Size3, b: Size3) => a.x === b.x && a.y === b.y && a.z === b.z;
+
+/**
+ * The outlines of the parts that are not boxes: a dome's, made to fill the unit box the other
+ * hulls are scaled from. Built on the first hover.
+ */
+let domes: (HullBox & { outline: BufferGeometry })[] | undefined;
+
+function outlineOf(box: HullBox): BufferGeometry {
+  domes ??= CITY_LAYOUT.areas
+    .flatMap(buildingParts)
+    .filter((part) => part.shape === "dome")
+    .map((part) => {
+      const { position, size } = part;
+      const corners = partCorners(part).map((corner) =>
+        corner.sub(position).set(corner.x / size.x, corner.y / size.y, corner.z / size.z),
+      );
+      return { position, size, outline: new ConvexGeometry(corners) };
+    });
+  return (
+    domes.find((d) => same(d.position, box.position) && same(d.size, box.size))?.outline ?? unitBox
+  );
+}
 
 /**
  * The glow is an inverted hull, not bloom: a slightly larger copy of each mesh, drawn back faces
@@ -108,7 +136,7 @@ export function createHullGlow(material: Material, thickness: number): HullGlow 
           mesh.getWorldScale(worldScale);
           for (const box of boxes) {
             const boxHull = take();
-            boxHull.geometry = unitBox;
+            boxHull.geometry = outlineOf(box);
             hullScale(box.size, worldScale, thickness, scaleOut);
             boxHull.scale.set(
               box.size.x * scaleOut.x,
