@@ -171,6 +171,8 @@ interface Walker {
   hold: boolean;
   /** A request cancelled its trip, and no new one has been taken up since. */
   halted: boolean;
+  /** It stops behind or beside itself: it steps there facing as it was. */
+  aside: boolean;
   /** A destination that has not lasted yet: it holds where it is until then. */
   pending: {
     area: AreaId | null;
@@ -642,9 +644,9 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
 
   /**
    * The nearest point ahead on the street it walks, its end included, where it can stand and
-   * covers nobody and no workstation place on screen; failing that, nobody; failing that, where
-   * it can stand. With nothing ahead, the same behind it or beside it; with nothing at all,
-   * where it is.
+   * covers nobody and no workstation place on screen; failing that, such a point a short step
+   * behind it or beside it. Failing both it covers a place rather than somebody, ahead rather
+   * than aside; with nowhere to stand at all, it stays where it is.
    */
   function safeStop(w: Walker, next: Waypoint): Waypoint {
     const here = { x: w.lx, z: w.lz };
@@ -673,8 +675,6 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       const stop = along === length ? next : at(w.lx + dx * along, w.lz + dz * along);
       if (good(stop)) return stop;
     }
-    const ahead = onAPlace ?? crowded;
-    if (ahead !== undefined) return ahead;
     const back = dist(here, w.last);
     for (let out = STOP_STEP_M; out <= STOP_ASIDE_M; out += STOP_STEP_M) {
       const places = [at(w.lx - dz * out, w.lz + dx * out), at(w.lx + dz * out, w.lz - dx * out)];
@@ -702,6 +702,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       w.goal.kind === "slot" ? w.goal.slot.areaId : w.goal.kind === "queue" ? w.goal.area : null;
     if (area !== null) w.cut = { area, guessed: w.guessed };
     const stop = safeStop(w, next);
+    w.aside = (stop.x - w.lx) * (next.x - w.lx) + (stop.z - w.lz) * (next.z - w.lz) < 1e-9;
     if (dist({ x: w.lx, z: w.lz }, stop) > 1e-9) {
       w.path = [stop];
       w.still = false;
@@ -841,6 +842,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       area: intent.area ?? intent.initialArea ?? null,
       hold: false,
       halted: false,
+      aside: false,
       pending: null,
       cut: null,
       still: true,
@@ -971,7 +973,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       w.still = false;
       w.turnMs = turnMs(turnBetween(w.view.heading, to));
     }
-    w.view.heading = to;
+    if (!(w.halted && w.aside)) w.view.heading = to;
     if (w.turnMs > 0) {
       w.turnMs -= ms;
       return;

@@ -241,6 +241,40 @@ describe("a request stops clear of the workstations", () => {
     const covered = L.slots.filter((s) => s.id !== stopped.slotId && covers(stopped, s, true));
     expect(covered.map((s) => s.id)).toEqual([]);
   });
+
+  // Every point still ahead on these streets lies over someone or over a place.
+  it.each([
+    ["a step back off a free place", "test_lab", "archives", 5_750, null],
+    ["a step aside off a free place", "workshop", "review", 10_250, null],
+    ["a step aside off someone standing", "review", "workshop", 19_000, "dispatch"],
+  ] as const)("takes %s, without a turn or a jump", (_, from, to, ms, standing) => {
+    const others = standing === null ? [] : [work("b", standing)];
+    const { nav, run } = bench([work("a", from), ...others]);
+    nav.sync([work("a", to), ...others]);
+    run(ms);
+    const asked = at(nav, "a");
+    expect(asked.walking).toBe(true);
+    nav.sync([work("a", to, { hold: true }), ...others]);
+    let previous: Point = asked;
+    let worst = 0;
+    run(8_000, () => {
+      const now = at(nav, "a");
+      worst = Math.max(worst, dist(previous, now));
+      expect(now.heading).toBeCloseTo(asked.heading);
+      expect(inBuilding(now)).toBe(false);
+      previous = now;
+    });
+    const stopped = nav.get("a");
+    if (!stopped) throw new Error("no agent a");
+    const covers = silhouettes(L);
+    const covered = L.slots.filter((s) => s.id !== stopped.slotId && covers(stopped, s, true));
+    expect(covered.map((s) => s.id)).toEqual([]);
+    const other = nav.get("b");
+    if (other) expect(covers(stopped, other, true)).toBe(false);
+    expect(worst).toBeLessThan(0.13);
+    expect(dist(asked, previous)).toBeLessThanOrEqual(1.5);
+    expect(at(nav, "a").walking).toBe(false);
+  });
 });
 
 describe("a new destination", () => {
@@ -336,7 +370,7 @@ describe("a request on other walks", () => {
   it("completes the step past someone already standing there", () => {
     const { nav, run } = bench([work("a", "dispatch"), work("b", "dispatch")]);
     nav.sync([work("a", "workshop"), work("b", "dispatch")]);
-    run(5_500);
+    run(5_750);
     const asking = work("a", "workshop", { hold: true });
     nav.sync([asking, work("b", "dispatch")]);
     // b comes along the same way. Its own request arrives as it walks into a.
@@ -390,7 +424,7 @@ describe("a request on other walks", () => {
       .map((_, i) => work(`s${i}`, "workshop"));
     const { nav, run } = bench([...fill, work("q0", "dispatch"), work("q1", "dispatch")]);
     nav.sync([...fill, work("q0", "workshop"), work("q1", "dispatch")]);
-    run(5_750);
+    run(6_000);
     // The head of the line stops on its way in, and the next comes up behind it.
     const head = work("q0", "workshop", { hold: true });
     nav.sync([...fill, head, work("q1", "dispatch")]);
