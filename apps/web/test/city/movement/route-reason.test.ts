@@ -309,16 +309,6 @@ describe("the Everyday walk", () => {
   });
 });
 
-// A known limit (M11.24): heard of this way round, the walk to the Test Lab has to stop where the
-// other one waits. That one walks clear once it asks too, and both are seen from 00:30 on.
-const STILL_COVERED: Record<string, string[]> = {
-  "busy, the other project first": [
-    "0001 under 0005: from 24000, 920 px",
-    "0001 under 0005 (asks): from 26000, 287 px",
-    "0005 under 0001 (asks): from 27250, 19 px",
-  ],
-};
-
 // Requests are the one thing that must never cover each other (M11.24). The page may hear of
 // either project first, and that decides who stands where.
 describe.each([
@@ -344,9 +334,7 @@ describe.each([
         covered.set(`${pair}: from ${ms}`, covered.get(`${pair}: from ${ms}`) ?? px);
       }
     }
-    expect(firstOfEach(covered)).toEqual(STILL_COVERED[`${name}, ${order}`] ?? []);
-    const late = [...covered.keys()].filter((key) => Number(key.split("from ")[1]) > 30_000);
-    expect(late).toEqual([]);
+    expect(firstOfEach(covered)).toEqual([]);
   });
 });
 
@@ -376,6 +364,65 @@ it.each([0, 1, 2, 3, 4, 5, 6, 7, 8])(
     expect([...askersCovered(nav, new Set(intents.map(({ id }) => id)))]).toEqual([]);
   },
 );
+
+// The request may come to someone who has long stood: at a desk, or anywhere in a line.
+it.each(L.areas.map(({ id }) => id))(
+  "any two of eight at %s who ask stay clear of each other",
+  (area) => {
+    const covered: string[] = [];
+    for (let i = 0; i < 8; i++) {
+      for (let j = i + 1; j < 8; j++) {
+        const intents = Array.from({ length: 8 }, (_, n) => work(`w${n}`, area));
+        const { nav, run } = bench(intents);
+        const asked = (...who: number[]) =>
+          intents.map((intent, n) => ({ ...intent, hold: who.includes(n) }));
+        nav.sync(asked(i));
+        run(8_000);
+        nav.sync(asked(i, j));
+        run(8_000);
+        const holds = new Set([`w${i}`, `w${j}`]);
+        for (const [pair, px] of askersCovered(nav, holds)) {
+          if (pair.includes("(asks)")) covered.push(`${i} then ${j}: ${pair}, ${px} px`);
+        }
+      }
+    }
+    expect(covered).toEqual([]);
+  },
+);
+
+// Nor is it left with its head behind a desk, where the line stands.
+it.each(L.areas.map(({ id }) => id))("one of eight at %s who asks shows its head", (area) => {
+  const hidden: number[] = [];
+  for (let i = 0; i < 8; i++) {
+    const intents = Array.from({ length: 8 }, (_, n) => work(`w${n}`, area));
+    const { nav, run } = bench(intents);
+    nav.sync(intents.map((intent, n) => ({ ...intent, hold: n === i })));
+    run(8_000);
+    const asker = nav.get(`w${i}`);
+    if (!asker) throw new Error("no asker");
+    const behind = nav
+      .list()
+      .filter((o) => o !== asker && o.slotId !== null && o.x + o.z > asker.x + asker.z)
+      .some((o) => silhouettes(L).hides(asker, o, false).head);
+    if (behind) hidden.push(i);
+  }
+  expect(hidden).toEqual([]);
+});
+
+// Stepping out to be seen does not give the place up.
+it("goes back to its place in line once it is answered", () => {
+  const intents = Array.from({ length: 8 }, (_, n) => work(`w${n}`, "workshop"));
+  const { nav, run } = bench(intents);
+  const where = () => nav.list().map((a) => [a.id, a.x, a.z, a.queued, a.slotId]);
+  const before = where();
+  const asked = intents.map((intent, n) => ({ ...intent, hold: n === 5 || n === 6 }));
+  nav.sync(asked);
+  run(8_000);
+  expect(where()).not.toEqual(before);
+  nav.sync(intents);
+  run(12_000);
+  expect(where()).toEqual(before);
+});
 
 /** What is hidden of each asker's head, raised hand and ring, as drawn, by whom. */
 function askersCovered(nav: Navigator, holds: ReadonlySet<string>): Map<string, number> {

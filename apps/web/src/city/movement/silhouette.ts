@@ -28,10 +28,21 @@ const RAISED: Box = [HALF_WIDTH, -HEIGHT - HAND / 2, HALF_WIDTH + HAND, -HEIGHT 
 // As drawn, head, body and boots (M11.24). Of one that asks, its head with the raised hand, its
 // legs and the ring under it have to be seen; the ring lies on the ground and hides nobody.
 const HEAD: Box = [-20, -80, 40, -30];
-const ASKER: readonly Box[] = [HEAD, [-20, -30, 20, 6], [-36, -21, 36, 21]];
+const RING: Box = [-36, -21, 36, 21];
+const ASKER: readonly Box[] = [HEAD, [-20, -30, 20, 6], RING];
 const WORKER: Box = [-20, -78, 20, 8];
 const BODY_ROOM_M = 0.8;
 const HAND_OUT: Box = [20, -80, 40, -40];
+// Two who ask may not share a pixel, so both are taken at the measured outline of one with its
+// hand up, which reaches a little past the boxes above.
+const OUTLINE: readonly Box[] = [
+  [-22, -82, 22, 8],
+  [22, -73, 44, -36],
+];
+const ABOVE_AND_UNDER: readonly Box[] = [
+  [-22, -82, 44, -30],
+  [-22, -30, 22, 6],
+];
 
 /** How much of an asker somebody hides: whether its head or raised hand, and how many px. */
 export interface Hidden {
@@ -84,14 +95,21 @@ export function silhouettes(layout: CityLayout) {
   };
 
   /** Whether two that ask, standing at `a` and `b`, hide any of each other: the nearer one does. */
-  const clash = (a: Point, b: Point): boolean =>
-    (apart(a, b)[1] > 0 ? hides(a, b, true) : hides(b, a, true)).area > 0;
+  const clash = (a: Point, b: Point): boolean => {
+    const [dx, dy] = apart(a, b)[1] > 0 ? apart(a, b) : apart(b, a);
+    return [...ABOVE_AND_UNDER, RING].some((mine) =>
+      OUTLINE.some((theirs) => shared(mine, theirs, dx, dy) > 0),
+    );
+  };
+
+  /** Whether `other` is drawn over `at` where they overlap: it stands nearer the viewer. */
+  const inFront = (at: Point, other: Point): boolean => apart(at, other)[1] > 0;
 
   /** Whether somebody standing at `at` is wholly over the ground: places nearer its edge hang. */
   const onGround = ({ x, z }: Point): boolean =>
     Math.min(layout.bounds.maxX - Math.abs(x), layout.bounds.maxZ - Math.abs(z)) >= BODY_ROOM_M;
 
-  return Object.assign(covers, { hides, clash, onGround });
+  return Object.assign(covers, { hides, clash, inFront, onGround });
 }
 
 /** How many places of a waiting line are ever drawn. */
