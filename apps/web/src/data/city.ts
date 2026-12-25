@@ -71,10 +71,10 @@ export type CityStore = StoreApi<CityState> & {
 export const selectScopedAgents = (state: CityState): readonly ScopedAgent[] => state.agents;
 export const selectScopedRequests = (state: CityState): readonly ScopedRequest[] => state.requests;
 
-export const scopedKey = (projectId: string, id: string): string => JSON.stringify([projectId, id]);
+const scopedKey = (projectId: string, id: string): string => JSON.stringify([projectId, id]);
 
 /** The recent events after `event` was added at the end. */
-export function withEvent(recent: RecentEvents, event: StoredEnvelope): RecentEvents {
+function withEvent(recent: RecentEvents, event: StoredEnvelope): RecentEvents {
   if (recent.status === "unavailable") return recent;
   const events = [...recent.events, event];
   return events.length <= RECENT_LIMIT

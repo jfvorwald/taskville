@@ -125,7 +125,7 @@ const requestsSince = (engine: Engine, from: number) =>
   engine.requests.slice(from).map((r) => r.url);
 
 const range = (projectId: string, from: number, to: number) =>
-  `/v1/timelines/live:${projectId}/events?from=${from}&to=${to}&limit=200`;
+  `/v1/timelines/live%3A${projectId}/events?from=${from}&to=${to}&limit=200`;
 
 const failing = (status: number) => () => new Response("{}", { status });
 
@@ -296,7 +296,7 @@ describe("the recent events", () => {
     ["a short range", () => new Response('{"events":[],"nextCursor":null}', { status: 200 })],
   ])("leaves the project live without them on %s, and reads them again", async (_name, respond) => {
     const { engine } = engineWith("pa", "pb");
-    engine.fail((url) => isTimeline(url) && url.includes("live:pa"), respond);
+    engine.fail((url) => isTimeline(url) && url.includes("live%3Apa"), respond);
     const { store, delays } = setup(engine);
     const seen: string[] = [];
     store.subscribe((s) => {

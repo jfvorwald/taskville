@@ -200,7 +200,8 @@ export function startCitySync(options: CitySyncOptions): CitySync {
     to: number,
     signal: AbortSignal,
   ): Promise<StoredEnvelope[]> {
-    const path = `/v1/timelines/live:${encodeURIComponent(id)}/events?from=${from}&to=${to}&limit=${RECENT_LIMIT}`;
+    const timeline = encodeURIComponent(`live:${id}`);
+    const path = `/v1/timelines/${timeline}/events?from=${from}&to=${to}&limit=${RECENT_LIMIT}`;
     const events: StoredEnvelope[] = [];
     let cursor: string | null = null;
     do {
