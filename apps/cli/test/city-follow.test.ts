@@ -97,6 +97,8 @@ function fakeEngine(connections: Connection[]) {
     requests,
     /** City connections whose response is still open. */
     streams: () => open.size,
+    /** Bytes written to city connections that the client has not taken yet. */
+    unsent: () => [...open].reduce((sum, res) => sum + res.writableLength, 0),
     async listen(): Promise<string> {
       await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
       const address = server.address();
@@ -465,6 +467,29 @@ describe("taskville events follow --all", () => {
     expect(await run_.stop()).toBe(0);
   });
 
+  it("leaves what it cannot print yet with the engine", async () => {
+    const frames = Array.from({ length: 200 }, (_, i) => {
+      const frame = event("a", i + 2);
+      const payload = { summary: "x".repeat(500_000) };
+      return { ...frame, data: { ...frame.data, payload } as unknown as StoredEnvelope };
+    });
+    let interrupt: (error: Error) => void = () => {};
+    const full = new Promise<void>((_resolve, reject) => {
+      interrupt = reject;
+    });
+    const run_ = await scripted(
+      [{ frames: [registry(project("a", 1)), ...frames], ending: "hold" }],
+      ["--json"],
+      { drained: () => full },
+    );
+    await run_.until(1);
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    // 100 MB were written; the sockets and one bounded buffer hold a small part of it.
+    expect(run_.engine.unsent()).toBeGreaterThan(80_000_000);
+    interrupt(new DOMException("stopped", "AbortError"));
+    expect(await run_.exited).toBe(0);
+  }, 20_000);
+
   it("waits for a full stream to drain, until it closes or SIGINT", async () => {
     let take: () => void = () => {};
     const out = new Writable({
@@ -540,7 +565,8 @@ describe("taskville events follow --all", () => {
       recordEngine(url);
       const seen: string[] = [];
       const proxy = createServer((req, res) => {
-        seen.push(req.url ?? "");
+        // A proxied request names its host. Tools on this machine ask new local ports for `/`.
+        if (req.url !== "/") seen.push(req.url ?? "");
         res.writeHead(502).end();
       });
       proxy.on("connect", (req, socket) => {
