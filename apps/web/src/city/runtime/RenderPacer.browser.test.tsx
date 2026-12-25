@@ -20,7 +20,7 @@ const IDLE_MIN_RENDERS = 15;
 /** Vitest's own clock shows a frame every 16 ms. */
 const FRAME_MS = 16;
 /** Well inside the 15 s a test may take, so that it can clean up. */
-const MOUNT_LIMIT_MS = 5000;
+const FIRST_DRAW_LIMIT_MS = 5000;
 const IDLE_SETTLE_MS = 1500;
 
 const WALKING = [
@@ -97,6 +97,7 @@ describe("RenderPacer frame rate", () => {
   it("renders on at most 22 of 60 animation frames after 1.5 s with nothing moving", async ({
     onTestFinished,
   }) => {
+    const realTimeout = window.setTimeout.bind(window);
     vi.useFakeTimers({
       toFake: [
         "requestAnimationFrame",
@@ -120,12 +121,7 @@ describe("RenderPacer frame rate", () => {
       }
     });
     // React and the canvas mount on real time, between the frames of this clock.
-    const channel = new MessageChannel();
-    const turn = () =>
-      new Promise<void>((resolve) => {
-        channel.port1.onmessage = () => resolve();
-        channel.port2.postMessage(null);
-      });
+    const turn = () => new Promise<void>((resolve) => realTimeout(resolve, 0));
     const frames = async (count: number) => {
       for (let i = 0; i < count && !finished; i++) {
         vi.advanceTimersByTime(FRAME_MS);
@@ -133,8 +129,8 @@ describe("RenderPacer frame rate", () => {
       }
     };
     movementLabels.set([]);
-    const deadline = Date.now() + MOUNT_LIMIT_MS;
     await mountCity();
+    const deadline = Date.now() + FIRST_DRAW_LIMIT_MS;
     while (renders === 0) {
       if (finished || Date.now() > deadline) throw new Error("The canvas drew nothing");
       await frames(1);
@@ -143,7 +139,6 @@ describe("RenderPacer frame rate", () => {
     const before = renders;
     await frames(WINDOW_FRAMES);
     const drawn = renders - before;
-    channel.port1.close();
     expect(drawn).toBeLessThanOrEqual(IDLE_MAX_RENDERS);
     expect(drawn).toBeGreaterThanOrEqual(IDLE_MIN_RENDERS);
   });
