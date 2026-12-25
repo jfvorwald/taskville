@@ -1,0 +1,182 @@
+import { describe, expect, it } from "vitest";
+import { replay } from "../../../../packages/domain/src/reducer/index.ts";
+import type { StoredEnvelope } from "../../../../packages/protocol/src/index.ts";
+import { createCityStore, selectScopedAgents, selectScopedRequests } from "../../src/data/city.ts";
+import { at, eventLog, NOW, register } from "./fake-city-engine.ts";
+
+function load(
+  store: ReturnType<typeof createCityStore>,
+  projectId: string,
+  events: readonly StoredEnvelope[],
+) {
+  store.getState().addProject(projectId, `Project ${projectId}`, false);
+  store.getState().loadProject(projectId, {
+    state: replay(projectId, events),
+    observedAt: at(30),
+    recent: { status: "complete", events },
+  });
+  store.getState().setProjectConnection(projectId, "live");
+}
+
+const view = (store: ReturnType<typeof createCityStore>, projectId: string) => {
+  const found = store.getState().projects.get(projectId);
+  if (found === undefined) throw new Error(`no view of ${projectId}`);
+  return found;
+};
+
+/** Two projects whose agents and requests share their IDs. */
+function twoProjects(now = () => NOW) {
+  const store = createCityStore({ now });
+  const a = eventLog("pa");
+  const b = eventLog("pb");
+  const events = (emit: typeof a) => [
+    register(emit, "shared"),
+    emit("session.started", {}, { agentId: "shared", sessionId: "s1" }),
+    emit(
+      "tool_call.started",
+      { toolCallId: "t1", toolName: "Read" },
+      { agentId: "shared", sessionId: "s1" },
+    ),
+    emit("request.opened", { requestId: "r1", kind: "input" }, { agentId: "shared" }),
+  ];
+  load(store, "pa", events(a));
+  load(store, "pb", events(b));
+  return { store, a, b };
+}
+
+describe("the city store", () => {
+  it("starts connecting with nothing", () => {
+    const state = createCityStore().getState();
+    expect(state).toMatchObject({ mode: "connecting", connection: "connecting", error: null });
+    expect(state.projects.size).toBe(0);
+    expect(state.partial).toBe(false);
+    expect(selectScopedAgents(state)).toEqual([]);
+    expect(selectScopedRequests(state)).toEqual([]);
+  });
+
+  it("is partial while any listed project is not live", () => {
+    const { store } = twoProjects();
+    expect(store.getState().partial).toBe(false);
+    store.getState().addProject("pc", "Project pc", false);
+    expect(store.getState().partial).toBe(true);
+    expect(view(store, "pc")).toMatchObject({ connection: "loading", state: null, cursor: 0 });
+    store.getState().removeProject("pc");
+    expect(store.getState().partial).toBe(false);
+    store.getState().setProjectConnection("pa", "stale");
+    expect(store.getState().partial).toBe(true);
+  });
+
+  it("keys agents and requests by project and original ID", () => {
+    const { store } = twoProjects();
+    const agents = selectScopedAgents(store.getState());
+    expect(agents.map((a) => [a.key, a.projectId, a.agentId])).toEqual([
+      ['["pa","shared"]', "pa", "shared"],
+      ['["pb","shared"]', "pb", "shared"],
+    ]);
+    expect(agents[0]?.session?.id).toBe("s1");
+    expect(agents[0]?.activity?.sessionId).toBe("s1");
+    expect(agents[0]?.tools.map((t) => t.id)).toEqual(["t1"]);
+    expect(agents[0]?.requests.map((r) => r.id)).toEqual(["r1"]);
+    expect(selectScopedRequests(store.getState()).map((r) => [r.key, r.requestId])).toEqual([
+      ['["pa","r1"]', "r1"],
+      ['["pb","r1"]', "r1"],
+    ]);
+    expect(view(store, "pa").attention.map((r) => r.kind)).toEqual(["input"]);
+  });
+
+  it("keeps the other project's references when one project has an event", () => {
+    const { store, b } = twoProjects();
+    const before = store.getState();
+    const [agentA] = selectScopedAgents(before);
+    const [requestA] = selectScopedRequests(before);
+    const viewA = view(store, "pa");
+
+    store
+      .getState()
+      .applyEvent(
+        "pb",
+        b("request.expired", { requestId: "r1" }, { sourceId: "taskville:bridge" }),
+        {
+          live: true,
+        },
+      );
+
+    expect(view(store, "pa")).toBe(viewA);
+    expect(selectScopedAgents(store.getState())[0]).toBe(agentA);
+    expect(selectScopedRequests(store.getState())).toEqual([requestA]);
+    expect(selectScopedRequests(store.getState())[0]).toBe(requestA);
+    expect(selectScopedAgents(store.getState())[1]?.requests).toEqual([]);
+  });
+
+  it("keeps the arrays themselves when only a connection changes", () => {
+    const { store } = twoProjects();
+    const before = store.getState();
+    store.getState().setProjectConnection("pa", "stale");
+    expect(selectScopedAgents(store.getState())).toBe(selectScopedAgents(before));
+    expect(selectScopedRequests(store.getState())).toBe(selectScopedRequests(before));
+  });
+
+  it("applies an event once to state, tail, position and time, then tells listeners", () => {
+    const { store, a } = twoProjects();
+    const seen: [string, number, boolean][] = [];
+    store.onEvent(() => {
+      throw new Error("a broken listener");
+    });
+    const off = store.onEvent((projectId, event, { live }) => {
+      expect(view(store, projectId).cursor).toBe(event.ingestSequence);
+      seen.push([projectId, event.ingestSequence, live]);
+    });
+    const event = a("agent.connected", {}, { agentId: "shared", at: 12 });
+    store.getState().applyEvent("pa", event, { live: false });
+    expect(view(store, "pa")).toMatchObject({ cursor: 5, observedAt: at(12) });
+    expect(view(store, "pa").recent.events.at(-1)).toBe(event);
+    off();
+    store.getState().applyEvent("pa", a("agent.connected", {}, { agentId: "shared" }), {
+      live: true,
+    });
+    expect(seen).toEqual([["pa", 5, false]]);
+  });
+
+  it("keeps at most 200 events of a tail, which is then clipped", () => {
+    const store = createCityStore({ now: () => NOW });
+    const emit = eventLog("pa");
+    load(store, "pa", [register(emit, "a1")]);
+    for (let i = 0; i < 200; i += 1) {
+      store.getState().applyEvent("pa", emit("agent.connected", {}, { agentId: "a1" }), {
+        live: true,
+      });
+    }
+    const { recent } = view(store, "pa");
+    expect(recent.status).toBe("clipped");
+    expect(recent.events).toHaveLength(200);
+    expect(recent.events[0]?.ingestSequence).toBe(2);
+  });
+
+  it("finds silence on refresh, but never for a stale project", () => {
+    let now = NOW;
+    const store = createCityStore({ now: () => now });
+    const emit = eventLog("pa");
+    load(store, "pa", [register(emit, "a1"), emit("agent.connected", {}, { agentId: "a1" })]);
+    const quiet = view(store, "pa");
+    store.getState().refreshAttention();
+    expect(view(store, "pa")).toBe(quiet);
+
+    now += 11 * 60_000;
+    store.getState().refreshAttention();
+    expect(view(store, "pa").attention.map((r) => r.kind)).toEqual(["silent"]);
+    store.getState().setProjectConnection("pa", "stale");
+    expect(view(store, "pa").attention).toEqual([]);
+    store.getState().refreshAttention();
+    expect(view(store, "pa").attention).toEqual([]);
+  });
+
+  it("forgets everything on clear", () => {
+    const { store } = twoProjects();
+    store.getState().setStream({ mode: "city", connection: "live" });
+    store.getState().clear();
+    expect(store.getState()).toMatchObject({ mode: "connecting", connection: "connecting" });
+    expect(store.getState().projects.size).toBe(0);
+    expect(selectScopedAgents(store.getState())).toEqual([]);
+    expect(selectScopedRequests(store.getState())).toEqual([]);
+  });
+});
