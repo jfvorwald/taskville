@@ -518,6 +518,33 @@ it("does not walk back through one who has taken its plaza point meanwhile", () 
   expect(through).toEqual([]);
 });
 
+// Stepping aside gives a plaza point up: whoever was denied it for a break takes it then, with no
+// new intent.
+it.each(["asked where it stands", "seen to be hidden on an arrival"])(
+  "gives a freed break spot to the one denied it: %s",
+  (when) => {
+    const index = 1;
+    const node = L.graph.nodes.filter((n) => n.kind === "plaza")[index] as Point;
+    const late = when !== "asked where it stands";
+    const desks = everyDesk("review");
+    const before = late ? desks.map((intent) => ({ ...intent, area: null })) : desks;
+    const onBreak = (id: string, extra: Partial<NavIntent> = {}) =>
+      work(id, "review", { rest: "waiting", breakSpot: { kind: "plaza", index }, ...extra });
+    // With the desks still on their way, only two others wait on the plaza.
+    const others = late ? before.slice(0, 0) : before;
+    const { nav, run } = bench([...others, onBreak("q"), onBreak("r")]);
+    run(30_000);
+    expect(dist(nav.get("q") as Point, node)).toBeLessThan(0.01);
+    expect(dist(nav.get("r") as Point, node)).toBeGreaterThan(1);
+    nav.sync([...others, onBreak("q", { hold: true }), onBreak("r")]);
+    run(8_000);
+    if (late) nav.sync([...desks, onBreak("q", { hold: true }), onBreak("r")]);
+    run(60_000);
+    expect(dist(nav.get("q") as Point, node)).toBeGreaterThan(0.5);
+    expect(dist(nav.get("r") as Point, node)).toBeLessThan(0.01);
+  },
+);
+
 // The desk in front may still be on its way when the request comes: it arrives afterwards, and
 // nothing in the store changes then.
 describe.each([false, true])(

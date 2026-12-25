@@ -888,12 +888,19 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
 
   /** Steps those who need it to where they are seen, or out of the way of one who asks. */
   function makeRoom(atOnce: (w: Walker) => boolean) {
+    let moved = false;
     // Newest first: of two, the one that came later moves.
     for (const w of [...walkers.values()].reverse()) {
       if (!needsRoom(w)) continue;
       stepClear(w);
-      if (w.path.length > 0 && atOnce(w)) snap(w);
+      if (w.path.length === 0) continue;
+      moved = true;
+      if (atOnce(w)) snap(w);
     }
+    // The plaza point it leaves may be the one another was denied.
+    if (!moved) return;
+    reconcile();
+    for (const w of walkers.values()) if (atOnce(w)) snap(w);
   }
 
   /** Cancels the trip: only the step to a safe place is still walked. */
