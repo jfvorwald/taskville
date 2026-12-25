@@ -58,7 +58,11 @@ describe("the prompt line of a session", () => {
   ])("ignores an older late submission %s", (_name, payload) => {
     const emit = eventStream();
     const state = session([
-      emit("session.prompt_submitted", { promptLine: "Newer words" }, { ...who, occurredAt: at(20) }),
+      emit(
+        "session.prompt_submitted",
+        { promptLine: "Newer words" },
+        { ...who, occurredAt: at(20) },
+      ),
       emit("session.prompt_submitted", payload, { ...who, occurredAt: at(10), late: true }),
     ]);
     expect(currentSession(state).promptLine).toBe("Newer words");
@@ -80,7 +84,11 @@ describe("the prompt line of a session", () => {
   it("shows nothing for a late submission that a later turn event has overtaken", () => {
     const emit = eventStream();
     const state = session([
-      emit("session.prompt_submitted", { promptLine: "First words" }, { ...who, occurredAt: at(1) }),
+      emit(
+        "session.prompt_submitted",
+        { promptLine: "First words" },
+        { ...who, occurredAt: at(1) },
+      ),
       emit("session.turn_ended", {}, { ...who, occurredAt: at(30) }),
       emit(
         "session.prompt_submitted",
