@@ -269,6 +269,20 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   closed hook (M4), `request.resolved`, or `request.expired`. `request.resolved` (engine only) closes it as
   `answered_here` or `answered_elsewhere`; `request.expired` (engine only, emitted
   for every open request at engine start) closes it as `expired`.
+- A held response that ends unanswered leaves its request open and visible. The
+  bridge marks the request released, in memory, only when it takes the response
+  away itself (its monotonic hold timer, or a fall-through back to the terminal,
+  including a request it never held), with the project's ingest head at that
+  moment. A connection the client closed is not a release, and neither `expiresAt`
+  nor wall-clock time ever is. It then appends `request.resolved` with
+  `answered_elsewhere` and no `decision` on a later turn boundary from the owning
+  telemetry source (`session.turn_ended`, `session.turn_failed`,
+  `session.prompt_submitted`, `session.ended`) that was newly accepted, not
+  `late`, received after the release, committed above that head, and names the
+  request's project, session and agent. A request still held, one folded into
+  another record, and a session that lost a tracked request are left open. A
+  boundary never stands in for another agent's: a lead's does not close its
+  helper's request. A restart forgets the mark, and startup expiry applies.
 - A live Claude Code tool completion from the core mapper carries
   the tool use ID but omits the input needed to distinguish bridge requests.
   For an unheld Claude bridge call, including one folded into a different

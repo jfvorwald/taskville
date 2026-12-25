@@ -464,7 +464,8 @@ while an eligible viewer is connected (below), for `bridge.holdWindowSeconds` (d
 - Window over, no eligible viewer, or engine shutdown: `200` with an empty body, so Claude Code
   falls through to its own dialog. With no eligible viewer the request is still recorded (the agent
   turns red) under the source `taskville:bridge-unheld`, so it is never answerable. A request that fell
-  through stays open until a matching `PostToolUse` closes it or the next engine start expires it.
+  through stays open until a matching `PostToolUse` or a later turn boundary of its agent closes it
+  (data-model.md), or the next engine start expires it.
 - Over a cap: at most 64 responses are held at once and a held request's serialized input is at
   most 256 KiB (262,144 UTF-8 bytes). A request over either cap is recorded unheld (source
   `taskville:bridge-unheld`) and answered at once with the empty `2xx`.
