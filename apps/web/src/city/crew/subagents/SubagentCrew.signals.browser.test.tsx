@@ -140,3 +140,32 @@ it("anchors a helper behind the deeper pill where that pill is, also after an or
     await scene.unmount();
   }
 }, 30_000);
+
+it("keeps the +N crew pill at the same place in the picture after an orbit", async () => {
+  const kids = ["a", "b", "c", "d"].map((id) => sub(id, "lead"));
+  const scene = await mount([LEAD, ...kids], { anchor: [0, 0, 0] });
+  try {
+    await scene.frames(3);
+    scene.clock.now = WORKING_MS;
+    await scene.frames(5);
+    const pill = scene.find((o) => o.userData.crewControl === true)[0];
+    if (pill === undefined) throw new Error("No crew pill");
+    const { camera } = scene.root();
+    const seen: number[] = [];
+    for (const angle of [0, 1, 2, 3, 4, 5]) {
+      camera.position.set(Math.sin(angle) * 6, 3, Math.cos(angle) * 6);
+      camera.lookAt(0, 0, 0);
+      await scene.frames(3);
+      expect(pill.visible).toBe(true);
+      const { x, z } = scene.at(pill);
+      const anchor = scene.anchors.getAnchor(agentAnchorId("d"));
+      expect(anchor?.[0]).toBeCloseTo(x, 5);
+      expect(anchor?.[2]).toBeCloseTo(z, 5);
+      seen.push(scene.at(pill).project(camera).x);
+    }
+    for (const x of seen) expect(x).toBeCloseTo(seen[0] as number, 3);
+    expect(Math.abs(seen[0] as number)).toBeGreaterThan(0.1);
+  } finally {
+    await scene.unmount();
+  }
+}, 30_000);

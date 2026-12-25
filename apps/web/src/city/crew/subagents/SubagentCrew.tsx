@@ -15,8 +15,8 @@ import {
   suitColor,
 } from "../../agents/robot/materials.ts";
 import {
-  BODY_SCALE,
   createRobot,
+  DEFAULT_VIEWER,
   MAX_STEP,
   type Robot,
   type RobotInput,
@@ -415,7 +415,13 @@ function CrewFamilyView({
       courier === undefined ? undefined : { x: courier[0], z: courier[2] },
       view.individual,
     );
-    if (marker.current !== null) marker.current.visible = (view.marker?.count ?? 0) > 0;
+    if (marker.current !== null) {
+      marker.current.visible = (view.marker?.count ?? 0) > 0;
+      // The same place in the picture after an orbit, never across the parent's chest.
+      const angle = marked.angle + viewer - DEFAULT_VIEWER;
+      marker.current.position.x = Math.sin(angle) * marked.radius;
+      marker.current.position.z = Math.cos(angle) * marked.radius;
+    }
 
     for (const [id, bot] of bots.current) {
       const found = tracker.frame(id, nowMs);
@@ -699,12 +705,6 @@ function CrewBot({ member, projectId, record, reducedMotion, now, register }: Cr
       <primitive object={robot.root} dispose={null} />
       <mesh ref={torso} geometry={geo.torso} material={pointerMaterial()} />
       <mesh ref={head} geometry={geo.head} material={pointerMaterial()} />
-      <mesh
-        geometry={geo.legs}
-        material={pointerMaterial()}
-        scale={BODY_SCALE}
-        userData={{ isHull: true }}
-      />
       <mesh ref={scarf} geometry={geo.scarf} material={colorMaterial(collar)} />
       <mesh
         ref={cube}

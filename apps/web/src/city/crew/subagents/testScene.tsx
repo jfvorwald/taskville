@@ -9,6 +9,7 @@ import { type Agent, initialState, type ProjectState } from "../../../data/domai
 import { createDataStore } from "../../../data/store.ts";
 import { createAnchorSource } from "../../../overlays/host/index.ts";
 import { sharedGeometries } from "../../agents/resources.ts";
+import { robotIn } from "../../agents/robot/testRobot.ts";
 import { createCameraRig } from "../../interaction/cameraRig.ts";
 import { InteractionLayer } from "../../interaction/InteractionLayer.tsx";
 import { createSelectionStore } from "../../interaction/selection.ts";
@@ -218,8 +219,8 @@ export async function mount(agents: readonly Agent[], options: MountOptions = {}
   };
 }
 
-/** The parts of a crew bot beside its robot: where it stands, its collar and its result cube. */
-export function partsOf(bot: Object3D): { boots: Mesh; collar: Mesh; cube: Mesh } {
+/** The parts of a crew bot: its boots, its collar and its result cube. */
+export function partsOf(bot: Object3D): { boots: Mesh[]; collar: Mesh; cube: Mesh } {
   const part = (geometry: BufferGeometry): Mesh => {
     const found = bot.children.find((c) => (c as Mesh).geometry === geometry);
     if (found === undefined) throw new Error("A crew bot is missing a part");
@@ -227,7 +228,9 @@ export function partsOf(bot: Object3D): { boots: Mesh; collar: Mesh; cube: Mesh 
   };
   const shapes = sharedGeometries("pip");
   return {
-    boots: part(shapes.legs),
+    boots: ["footLeft", "footRight"].flatMap(
+      (name) => (robotIn(bot).skeleton.getBoneByName(name)?.children ?? []) as Mesh[],
+    ),
     collar: part(shapes.scarf),
     cube: part(crewGeometries().cube),
   };

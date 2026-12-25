@@ -1554,7 +1554,10 @@ it("keeps the mounted crew on the ground at Review's outer workstation", async (
       expect
         .soft(position.z, `${id} uses the Review parent anchor`)
         .toBeCloseTo(parent.z + Math.cos(angle) * radius, 6);
-      const body = new Box3().setFromObject(partsOf(bot).boots, true);
+      const { boots } = partsOf(bot);
+      expect(boots).toHaveLength(2);
+      const body = new Box3();
+      for (const boot of boots) body.expandByObject(boot, true);
       const edge = Math.min(
         body.min.x - bounds.minX,
         bounds.maxX - body.max.x,

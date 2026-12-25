@@ -663,9 +663,13 @@ export function collarGeometry(kind: RobotKind): BufferGeometry {
   );
 }
 
-/** Legs and boots in the standing pose, to point at. */
-export function legsGeometry(): BufferGeometry {
-  return pooled("legs", () => normalized(box(0.3, 0.42, 0.2), { at: [0, 0.21, 0.02] }));
+/** Around one part of a leg in any pose: for the pointer. */
+export function legGeometry(kind: RobotKind, part: "thigh" | "shin" | "foot"): BufferGeometry {
+  return pooled(`${part}:${kind}`, () => {
+    if (part === "foot") return normalized(box(0.13, 0.1, 0.19), { at: [0, 0.05, 0.026] });
+    const length = legLength(PROPORTIONS[kind].hip);
+    return normalized(box(0.1, length, 0.1), { at: [0, length / 2, 0] });
+  });
 }
 
 /** Around an upper arm, or a forearm with its glove, in any pose: for the pointer. */

@@ -8,7 +8,7 @@ import { agentLabel } from "./label.ts";
 import { LABEL_HEIGHT } from "./labelEntries.ts";
 import { colorMaterial, sharedGeometries } from "./resources.ts";
 import { pointerMaterial, robotMaterials, suitColor } from "./robot/materials.ts";
-import { BODY_SCALE, createRobot, type RobotInput, viewerOf } from "./robot/robot.ts";
+import { createRobot, type RobotInput, viewerOf } from "./robot/robot.ts";
 import { agentScale } from "./scale.ts";
 import type { AgentView } from "./types.ts";
 import { workAreaOf } from "./workLoop.ts";
@@ -107,12 +107,6 @@ export function AgentBlock({
       <primitive object={robot.root} dispose={null} />
       <mesh ref={torso} geometry={geo.torso} material={pointerMaterial()} />
       <mesh ref={head} geometry={geo.head} material={pointerMaterial()} />
-      <mesh
-        geometry={geo.legs}
-        material={pointerMaterial()}
-        scale={BODY_SCALE}
-        userData={{ isHull: true }}
-      />
       <mesh ref={scarf} geometry={geo.scarf} material={colorMaterial(collar)} />
       {localLabel && (
         <LabelSprite name={name} status={status} y={LABEL_HEIGHT + 0.1} inverseScale={1 / scale} />

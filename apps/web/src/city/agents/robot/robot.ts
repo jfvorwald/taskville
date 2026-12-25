@@ -19,6 +19,7 @@ import {
   armGeometry,
   BONES,
   type BoneName,
+  legGeometry,
   legLength,
   PROPORTIONS,
   palmGeometry,
@@ -38,12 +39,19 @@ export const BODY_SCALE = 3.37;
 
 /** Ground covered by one full walk cycle, in units of the geometry; see `footPath`. */
 const STRIDE = 0.6;
+/** Part of a cycle in which the first step grows out of the standing pose. */
+const STEP_OFF = 0.2;
+/** Seconds in which the boots come together after the last step. */
+const SETTLE_SECONDS = 0.22;
+/** A longer gap between frames than this is a seek or a hidden tab. */
+const MAX_GAP_SECONDS = 0.5;
 /** Farther than this in one frame is a new place, not a step. */
 export const MAX_STEP = 1.5;
 export const STEP_EPSILON = 1e-4;
 /** Someone who needs you turns to the viewer, a little off so the visor keeps its depth. */
 const ASIDE_OF_VIEWER = -0.13;
-const DEFAULT_VIEWER = (CITY_CAMERA.azimuth * Math.PI) / 180;
+/** The way to the viewer before any orbit. */
+export const DEFAULT_VIEWER = (CITY_CAMERA.azimuth * Math.PI) / 180;
 
 /** The way from the city to `camera`, as a heading. */
 export function viewerOf({ matrixWorld: { elements } }: Object3D): number {
@@ -173,6 +181,11 @@ export function createRobot(kind: RobotKind): Robot {
       thigh: byName[`thigh${side}`],
       shin: byName[`shin${side}`],
       foot: byName[`foot${side}`],
+      // Where the boot is, and where the step off or the settling began.
+      y: 0,
+      z: 0.018 * s,
+      fromY: 0,
+      fromZ: 0,
     };
     turn.add(parts.thigh, parts.shin, parts.foot);
     return parts;
@@ -205,13 +218,18 @@ export function createRobot(kind: RobotKind): Robot {
   mesh.userData.isHull = true;
   mesh.raycast = () => {};
   turn.add(mesh);
-  // The arms move outside those shapes, so each carries its own. A lowered palm has no size.
+  // The limbs move outside those shapes, so each part carries its own. A lowered palm has no size.
   const reach = (bone: Bone, geometry: BufferGeometry) => {
     const hit = new Mesh(geometry, pointerMaterial());
     hit.userData.isHull = true;
     bone.add(hit);
   };
   reach(byName.palm, palmGeometry());
+  for (const { thigh, shin, foot: boot } of legs) {
+    reach(thigh, legGeometry(kind, "thigh"));
+    reach(shin, legGeometry(kind, "shin"));
+    reach(boot, legGeometry(kind, "foot"));
+  }
   for (const { upper, fore } of arms) {
     reach(upper, armGeometry(kind, "upperArm"));
     reach(fore, armGeometry(kind, "forearm"));
@@ -219,7 +237,27 @@ export function createRobot(kind: RobotKind): Robot {
 
   let lastX: number | undefined;
   let lastZ = 0;
+  let lastSeconds = 0;
   let cycle = 0;
+  let stepping = false;
+  /** How far the step off (in cycles) and the settling (0 to 1) have come. */
+  let begun = 0;
+  let settled = 1;
+
+  /** Starts the cycle on the boot in front, where it stands, so that it stays there. */
+  const stepOff = (direction: number) => {
+    const [left, right] = legs as [(typeof legs)[number], (typeof legs)[number]];
+    const leftFirst = left.y === right.y ? (left.z - right.z) * direction >= 0 : left.y < right.y;
+    const standing = leftFirst ? left : right;
+    const phase = Math.min(0.5, Math.max(0, (STRIDE / 4 - standing.z) / STRIDE));
+    cycle = phase - (standing.s === 1 ? 0.5 : 0);
+    for (const l of legs) {
+      footPath(cycle + (l.s === 1 ? 0.5 : 0), foot);
+      l.fromY = l.y - foot.y;
+      l.fromZ = l.z - foot.z;
+    }
+    begun = 0;
+  };
 
   const update = (input: RobotInput) => {
     const { asking, still } = input;
@@ -232,7 +270,25 @@ export function createRobot(kind: RobotKind): Robot {
     // The cycle follows the ground covered, so the standing foot stays where it is.
     // Someone who backs off walks the same cycle the other way.
     const ahead = goneX * Math.sin(input.heading) + goneZ * Math.cos(input.heading);
-    if (walking) cycle = (cycle + (ahead < 0 ? -step : step) / worldStride) % 1;
+    if (walking) {
+      const direction = ahead < 0 ? -1 : 1;
+      if (!stepping) stepOff(direction);
+      cycle = (cycle + (direction * step) / worldStride) % 1;
+      begun += step / worldStride;
+    } else {
+      if (stepping) {
+        settled = 0;
+        for (const l of legs) {
+          l.fromY = l.y;
+          l.fromZ = l.z;
+        }
+      }
+      const gap = input.seconds - lastSeconds;
+      const cut = still || step >= MAX_STEP || gap < 0 || gap > MAX_GAP_SECONDS;
+      settled = cut ? 1 : Math.min(1, settled + gap / SETTLE_SECONDS);
+    }
+    stepping = walking;
+    lastSeconds = input.seconds;
     const work = walking || asking ? undefined : input.work;
     const loop = still ? 0.25 : input.seconds / LOOP_SECONDS;
     const beat = Math.sin(loop * TAU);
@@ -279,11 +335,22 @@ export function createRobot(kind: RobotKind): Robot {
     byName.beaker.scale.setScalar(work === "testLab" ? 1 : 0);
 
     for (const l of legs) {
-      if (walking) footPath(cycle + (l.s === 1 ? 0.5 : 0), foot);
-      else {
+      const rest = 0.018 * l.s;
+      if (walking) {
+        footPath(cycle + (l.s === 1 ? 0.5 : 0), foot);
+        const left = Math.max(0, 1 - begun / STEP_OFF);
+        foot.y += l.fromY * left;
+        foot.z += l.fromZ * left;
+      } else if (settled < 1) {
+        const lift = Math.min(1, Math.abs(l.fromZ - rest) / 0.1) * 0.04;
+        foot.y = l.fromY * (1 - settled) + lift * Math.sin(Math.PI * settled);
+        foot.z = l.fromZ + (rest - l.fromZ) * settled;
+      } else {
         foot.y = 0;
-        foot.z = 0.018 * l.s;
+        foot.z = rest;
       }
+      l.y = foot.y;
+      l.z = foot.z;
       const x = l.s * (size.legX + 0.023);
       ankle.set(x, 0.089 + foot.y, foot.z);
       socket.set(l.s * size.legX + 0.012 * sway, body.position.y - 0.015, 0);
@@ -296,7 +363,7 @@ export function createRobot(kind: RobotKind): Robot {
       link(l.thigh, knee, socket);
       link(l.shin, ankle, knee);
       l.foot.position.set(x, foot.y, foot.z);
-      l.foot.rotation.set(walking ? foot.y * 2.2 : 0, l.s * (walking ? 0.047 : 0.135), 0);
+      l.foot.rotation.set(foot.y * 2.2, l.s * (walking ? 0.047 : 0.135), 0);
     }
 
     for (const { s, upper, fore, hand } of arms) {

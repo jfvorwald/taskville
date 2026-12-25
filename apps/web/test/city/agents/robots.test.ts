@@ -158,6 +158,64 @@ describe.each(KINDS)("$kind at scale $scale", ({ kind, scale }) => {
     expect(planted).toBeGreaterThan(150);
   });
 
+  it("steps off and comes to rest without a jump of either boot", () => {
+    for (const direction of [1, -1]) {
+      for (let stop = 20; stop < 130; stop += 9) {
+        const robot = createRobot(kind);
+        let before: Vector3[] | undefined;
+        for (let i = 0; i < stop + 60; i++) {
+          const walked = Math.min(Math.max(0, i - 5), stop) * 0.02 * direction;
+          pose(robot, scale, { x: walked, heading: Math.PI / 2, seconds: i / 60 });
+          const feet = [worldOf(robot.bone("footLeft")), worldOf(robot.bone("footRight"))];
+          feet.forEach((foot, side) => {
+            const last = before?.[side];
+            if (last !== undefined) expect(foot.distanceTo(last)).toBeLessThan(0.12);
+          });
+          before = feet;
+        }
+        // At rest the boots are side by side again.
+        const [left, right] = before as [Vector3, Vector3];
+        expect(Math.abs(left.x - right.x)).toBeLessThan(0.15);
+        expect(left.y + right.y).toBeLessThan(1e-6);
+      }
+    }
+  });
+
+  it("can be picked by a boot in full stride, and not where the boot no longer is", () => {
+    const robot = createRobot(kind);
+    const heading = -Math.PI / 4;
+    let widest = 0;
+    for (let i = 0; i < 80; i++) {
+      const at = i * 0.02;
+      pose(robot, scale, { x: at * Math.sin(heading), z: at * Math.cos(heading), heading });
+      const feet = [robot.bone("footLeft"), robot.bone("footRight")].map(worldOf) as [
+        Vector3,
+        Vector3,
+      ];
+      const apartBy = feet[0].distanceTo(feet[1]);
+      if (apartBy < 1.05 * scale || apartBy < widest) continue;
+      widest = apartBy;
+      const ray = new Raycaster();
+      const from = new Vector3(
+        1,
+        Math.tan((CITY_CAMERA.elevation * Math.PI) / 180) * Math.SQRT2,
+        1,
+      );
+      const hits = (p: Vector3) => {
+        ray.set(p.clone().addScaledVector(from, 10), from.clone().negate().normalize());
+        return ray.intersectObject(robot.root, true).length;
+      };
+      for (const name of ["footLeft", "footRight"] as const) {
+        const points = vertices(robot, [name]);
+        const middle = points.reduce((sum, p) => sum.add(p), new Vector3());
+        expect(hits(middle.divideScalar(points.length))).toBeGreaterThan(0);
+      }
+      // The ground between the boots.
+      expect(hits(feet[0].clone().add(feet[1]).divideScalar(2).setY(0.02))).toBe(0);
+    }
+    expect(widest).toBeGreaterThan(0);
+  });
+
   it("can be picked by its arms and gloves, standing, walking and at work", () => {
     const robot = createRobot(kind);
     const ray = new Raycaster();

@@ -4,7 +4,6 @@ import {
   collarGeometry,
   disposeRobotGeometry,
   helmetGeometry,
-  legsGeometry,
   type RobotKind,
 } from "./robot/geometry.ts";
 import { disposeRobotMaterials } from "./robot/materials.ts";
@@ -14,12 +13,11 @@ import { disposeRobotMaterials } from "./robot/materials.ts";
 
 const materials = new Map<string, MeshStandardMaterial>();
 
-/** The plain shapes beside a robot's skinned body. */
+/** The plain shapes beside a robot's skinned body. Its arms and legs carry their own. */
 export interface BodyShapes {
   /** Never drawn: what the pointer hits and the hover glow outlines. */
   readonly torso: BufferGeometry;
   readonly head: BufferGeometry;
-  readonly legs: BufferGeometry;
   /** The collar, drawn in the color of the team or the parent. */
   readonly scarf: BufferGeometry;
 }
@@ -28,7 +26,6 @@ export function sharedGeometries(kind: RobotKind = "courier"): BodyShapes {
   return {
     torso: chestGeometry(kind),
     head: helmetGeometry(kind),
-    legs: legsGeometry(),
     scarf: collarGeometry(kind),
   };
 }
