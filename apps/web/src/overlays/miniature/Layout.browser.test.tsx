@@ -164,6 +164,14 @@ function faults(openRequests: number) {
       clippedControls.push(`${id} leaves the view`);
     }
     if (box.width < 44 || box.height < 44) clippedControls.push(`${id} is under 44 px`);
+    // A name, a time and a project of everyday length share the card's first line.
+    const head = card.querySelector("bdi");
+    const project = card.querySelectorAll("bdi")[1];
+    if (head && project && !head.textContent?.includes(" ")) {
+      const a = head.getBoundingClientRect();
+      const b = project.getBoundingClientRect();
+      if (b.top >= a.bottom - 1) clippedControls.push(`${id}: the project wraps under the name`);
+    }
     // Nobody in the recording has a name or a project too long for a card: all are read whole.
     for (const part of card.querySelectorAll("bdi")) {
       if (textWidth(part) > part.getBoundingClientRect().width + 0.1) {

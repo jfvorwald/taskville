@@ -76,7 +76,7 @@
   box-sizing: border-box;
   width: max-content;
   min-width: 232px;
-  max-width: 304px;
+  max-width: 320px;
   min-height: 44px;
   padding: 7px 11px 8px;
   box-shadow: 0 4px 12px rgb(8 19 38 / 20%);
@@ -107,7 +107,7 @@
 
 .card.need {
   min-width: 288px;
-  max-width: 344px;
+  max-width: 368px;
   padding: 8px 12px 9px;
 }
 
