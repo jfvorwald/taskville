@@ -191,6 +191,16 @@ describe.each(RUNTIMES)("a paired window and a %s request", (runtime) => {
     expect(await arrive(h, runtime)).toBe("terminal");
   });
 
+  it("goes to the terminal when the only window is replaying history", async () => {
+    const h = boot();
+    await stream(h, `${projectPath()}?observer=true`, browser(h));
+    await stream(h, `${cityPath(PROJECT)}&observer=true`, browser(h));
+    expect(await arrive(h, runtime)).toBe("terminal");
+    expect(answerable(h)).toEqual([false]);
+    await stream(h, projectPath(), browser(h));
+    expect(await arrive(h, runtime, { tool_use_id: "toolu_second" })).toBe("held");
+  });
+
   it("stops holding once the window is unpaired", async () => {
     const h = boot();
     await stream(h, cityPath(PROJECT), browser(h));

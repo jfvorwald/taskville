@@ -1,8 +1,10 @@
 import { writeFileSync } from "node:fs";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
+import { Writable } from "node:stream";
 import type { StoredEnvelope } from "@taskville/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { drained, type Io } from "../src/context.ts";
 import { run } from "../src/main.ts";
 import { cli, freePort, startServe, tempDir } from "./helpers.ts";
 
@@ -116,7 +118,12 @@ afterEach(async () => {
 });
 
 /** Runs `events follow --all` in process until the test stops it. */
-function follow(url: string, flags: string[] = ["--json"], homePath = home.path) {
+function follow(
+  url: string,
+  flags: string[] = ["--json"],
+  homePath = home.path,
+  io: Partial<Io> = {},
+) {
   const controller = new AbortController();
   const out = { stdout: "", stderr: "" };
   const exited = run(["events", "follow", "--all", ...flags, "--home", homePath, "--url", url], {
@@ -129,6 +136,7 @@ function follow(url: string, flags: string[] = ["--json"], homePath = home.path)
     env: {},
     cwd: homePath,
     signal: controller.signal,
+    ...io,
   });
   const lines = () => out.stdout.split("\n").filter((line) => line !== "");
   /** `a 3`: the project and sequence of every envelope on stdout. */
@@ -155,11 +163,17 @@ function follow(url: string, flags: string[] = ["--json"], homePath = home.path)
   };
 }
 
-async function scripted(connections: Connection[], flags?: string[]) {
+async function scripted(connections: Connection[], flags?: string[], io?: Partial<Io>) {
   const engine = fakeEngine(connections);
   const url = await engine.listen();
   cleanup.push(() => engine.close());
-  return { engine, ...follow(url, flags) };
+  recordEngine(url);
+  return { engine, ...follow(url, flags, home.path, io) };
+}
+
+/** Records a live engine in the home, as `serve` does. */
+function recordEngine(url: string): void {
+  writeFileSync(join(home.path, "engine.json"), JSON.stringify({ url, pid: process.pid }));
 }
 
 /** Waits long enough for anything wrongly repeated to show up. */
@@ -306,6 +320,124 @@ describe("taskville events follow --all", () => {
     expect(run_.out.stdout).toBe("");
     // The connection is let go, so the process can end.
     await vi.waitFor(() => expect(run_.engine.streams()).toBe(0));
+  });
+
+  it("sends the token nowhere once the engine recorded in the home is gone", async () => {
+    // The first engine's process ends; something else answers on its port.
+    let alive = true;
+    const engine = fakeEngine([
+      { frames: [registry(project("a", 4))], ending: "drop" },
+      { frames: [registry(project("a", 9))], ending: "hold" },
+    ]);
+    const url = await engine.listen();
+    cleanup.push(() => engine.close());
+    recordEngine(url);
+    const run_ = follow(url, ["--json"], home.path, { isAlive: () => alive });
+    await vi.waitFor(() => expect(run_.out.stderr).toMatch(/Following 1 projects/));
+    alive = false;
+    expect(await run_.exited).toBe(3);
+    expect(engine.requests).toHaveLength(1);
+    expect(run_.out.stdout).toBe("");
+  });
+
+  it("does not read a gap from an engine that is no longer the recorded one", async () => {
+    const engine = fakeEngine([
+      {
+        frames: [
+          registry(project("a", 4)),
+          { event: "resnapshot", data: { reason: "gap", projectId: "a", head: 9 } },
+        ],
+        ending: "hold",
+      },
+    ]);
+    const url = await engine.listen();
+    cleanup.push(() => engine.close());
+    recordEngine(url);
+    const run_ = follow(url, ["--json"], home.path, { isAlive: () => false });
+    expect(await run_.exited).toBe(3);
+    expect(engine.requests).toHaveLength(1);
+  });
+
+  it("reads no further while stdout is full", async () => {
+    let release: () => void = () => {};
+    const full = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const run_ = await scripted(
+      [
+        {
+          frames: [registry(project("a", 1)), event("a", 2), event("a", 3)],
+          ending: "hold",
+        },
+      ],
+      ["--json"],
+      { drained: () => full },
+    );
+    await run_.until(1);
+    await quiet();
+    expect(run_.printed()).toEqual(["a 2"]);
+    release();
+    await run_.until(2);
+    expect(run_.printed()).toEqual(["a 2", "a 3"]);
+    expect(await run_.stop()).toBe(0);
+  });
+
+  it("waits for a full stream to drain, until it closes or SIGINT", async () => {
+    let take: () => void = () => {};
+    const out = new Writable({
+      highWaterMark: 1,
+      write: (_chunk, _encoding, done) => {
+        take = done;
+      },
+    });
+    await drained(out);
+    out.write("line\n");
+    let waited = false;
+    const wait = drained(out).then(() => {
+      waited = true;
+    });
+    await quiet();
+    expect(waited).toBe(false);
+    take();
+    await wait;
+
+    out.write("line\n");
+    const controller = new AbortController();
+    const interrupted = drained(out, controller.signal);
+    controller.abort();
+    await expect(interrupted).rejects.toMatchObject({ name: "AbortError" });
+
+    const closed = drained(out);
+    out.destroy(new Error("EPIPE"));
+    await expect(closed).rejects.toMatchObject({
+      code: 1,
+      message: expect.stringMatching(/EPIPE/),
+    });
+  });
+
+  it("prints control characters of an agent ID as placeholders without --json", async () => {
+    const frame = event("a", 2);
+    frame.data = { ...frame.data, agentId: "x\u001b]52;c;AAAA\u0007\ny" } as StoredEnvelope;
+    const run_ = await scripted(
+      [{ frames: [registry(project("a", 1)), frame], ending: "hold" }],
+      [],
+    );
+    await run_.until(1);
+    expect(run_.lines()).toEqual([
+      "a 2 2026-10-30T12:00:00.000Z agent.finished x\ufffd]52;c;AAAA\ufffd\ufffdy",
+    ]);
+    await run_.stop();
+  });
+
+  it("starts from the first registry it can read", async () => {
+    const run_ = await scripted([
+      { frames: [{ event: "registry", data: { projects: null } }], ending: "end" },
+      { frames: [registry(project("a", 4)), event("a", 5)], ending: "hold" },
+    ]);
+    await run_.until(1);
+    await quiet();
+    expect(run_.printed()).toEqual(["a 5"]);
+    await run_.stop();
   });
 
   it("exits 3 when the engine is unreachable", async () => {

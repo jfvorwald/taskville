@@ -236,6 +236,9 @@ describe("view=city frames", () => {
         error: expect.objectContaining({ code: "bad_request" }),
       });
     }
+    for (const query of ["?view=city&observer=1", "?view=city&observer="]) {
+      expect((await get(query)).status).toBe(400);
+    }
     for (const query of ["?view=city&selected=nowhere", "?view=city&selected="]) {
       const res = await get(query);
       expect(res.status).toBe(404);
@@ -465,6 +468,32 @@ describe("view=city gaps", () => {
       if (frame.event === "project") announced.add(brief(frame));
     }
     expect([...announced]).toEqual(["project c 1", "project d 1", "project e 1", "project f 1"]);
+    await reader.cancel();
+  });
+
+  it("makes a heartbeat check that found the queue full as soon as there is room", async () => {
+    const beats: (() => void)[] = [];
+    const real = globalThis.setInterval;
+    vi.spyOn(globalThis, "setInterval").mockImplementation(((fn: () => void, ms: number) => {
+      if (ms !== 54_321) return real(fn, ms);
+      beats.push(fn);
+      return real(() => {}, 1_000_000);
+    }) as typeof setInterval);
+    const { app } = await setup({ heartbeatMs: 54_321, queueLimit: 2 });
+    const reader = await open(app);
+    const pause = pauseFirstWrite((message) => message.event === "event");
+    await ingest(app, events("b", 20));
+    await settled(pause.held);
+    await ingest(app, events("b", 21, 2)); // The queue is full.
+    commitUnannounced(events("a", 10));
+    expect(beats).toHaveLength(1);
+    beats[0]?.();
+    pause.release();
+    expect((await take(reader, 5)).map(brief)).toEqual([
+      ...range("b", 7, 9),
+      "event a 2",
+      "heartbeat",
+    ]);
     await reader.cancel();
   });
 
