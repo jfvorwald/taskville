@@ -54,9 +54,18 @@ export function quoted(text: string | undefined): string | undefined {
   return `“${points.slice(0, QUOTE_MAX - 1).join("")}…”`;
 }
 
-/** A prompt line or title, held again to the rules its source applied (M11.09). */
-export const localQuote = (value: string | undefined): string | undefined =>
-  quoted(localLine(value));
+/**
+ * Free text for an ambient surface, held to the rules a local excerpt is (M11.09): nothing where
+ * the line may pass a credential. An ellipsis still marks what followed the first line.
+ */
+export function localQuote(value: string | undefined): string | undefined {
+  const line = localLine(value);
+  if (line === undefined) return undefined;
+  const text = value as string;
+  const end = text.search(LINE_BREAK);
+  const more = end !== -1 && collapse(text.slice(end)) !== "";
+  return quoted(more && !line.endsWith("…") ? `${line}\n…` : line);
+}
 
 const segments = (path: string): string[] =>
   clean(path)

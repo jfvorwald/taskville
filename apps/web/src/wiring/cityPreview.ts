@@ -354,7 +354,7 @@ export function createCityPreview() {
 
   /** Each project as the words read it, kept while the city's view of it is. */
   const described = new WeakMap<ProjectView, DescribedProject>();
-  const projects = (): readonly DescribedProject[] =>
+  const eachProject = (): readonly DescribedProject[] =>
     [...(running?.city().projects.values() ?? [])].flatMap((view) => {
       const { projectId, name, state, recent } = view;
       if (state === null) return [];
@@ -367,6 +367,13 @@ export function createCityPreview() {
       }
       return [held];
     });
+  const watch = (watcher: () => void): (() => void) => {
+    watchers.add(watcher);
+    return () => {
+      watchers.delete(watcher);
+    };
+  };
+  const projects = Object.assign(eachProject, { subscribe: watch });
 
   /** One project's store, made when first asked for. */
   function project(projectId: string): DataStore {
@@ -593,12 +600,7 @@ export function createCityPreview() {
       return link;
     },
 
-    subscribe(watcher: () => void): () => void {
-      watchers.add(watcher);
-      return () => {
-        watchers.delete(watcher);
-      };
-    },
+    subscribe: watch,
 
     /** Whether what the engine says of this agent ID alone can only be about this project. */
     sole(projectId: string, agentId: string): boolean {

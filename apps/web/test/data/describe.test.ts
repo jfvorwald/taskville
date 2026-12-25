@@ -489,7 +489,9 @@ describe("turns", () => {
     expect(line(agent, 30, { failureReason: "interrupted", privacy: true })).toBe(
       "Turn failed · interrupted",
     );
-    expect(line(agent, 30, { failureReason: "API key sk-x is bad" })).toContain("“");
+    expect(line(agent, 30, { failureReason: "Overloaded" })).toBe("Turn failed · “Overloaded”");
+    // A line that names a credential is not quoted at all.
+    expect(line(agent, 30, { failureReason: "API key sk-x is bad" })).toBe("Turn failed");
     expect(line(agent, 30, { failureReason: "Quota of Ada", privacy: true })).toBe("Turn failed");
   });
 
@@ -666,7 +668,7 @@ describe("hostile text", () => {
   const BIDI = "‮";
   const TOKEN = `ghp_${"a1B2c3D4e5".repeat(4)}`;
 
-  it("removes control and bidirectional characters and keeps one line", () => {
+  it("removes control and bidirectional characters, and quotes no text that hides them", () => {
     const agent = one(
       (e) => [
         e("session.prompt_submitted", { promptLine: `a${BIDI}b\u0000c` }, of(0)),
@@ -676,7 +678,7 @@ describe("hostile text", () => {
     );
     const said = describeAgent(agent, options(30, { projectName: `Ki${BIDI}te` }));
     expect(spoken(said)).not.toMatch(/[\p{Cc}\p{Cf}]|\\u|rm -rf/u);
-    expect(said.line).toBe("Running “pnpm test…”");
+    expect(said.line).toBe("Running a command");
     expect(said.name).toBe("Ada");
     expect(said.project).toBe("Kite");
   });
@@ -1038,5 +1040,181 @@ describe("recent changes", () => {
 
   it("never gives a negative age", () => {
     expect(say(commit, { now: 0 })).toContain("0s ago");
+  });
+});
+
+// Review job 294.
+
+describe("a command that may pass a credential", () => {
+  // Synthetic: the value stands for a password.
+  const COMMAND = "redis-cli -a synthetic-dummy ping";
+  const asking = (requestId: string, inputPreview: string) =>
+    one((e) => [
+      e("request.opened", { requestId, kind: "permission", toolName: "Bash", inputPreview }, of(1)),
+    ]);
+  const running = (toolName: string, summary: string) =>
+    one((e) => [start(e, 1, "t", toolName, { summary })]);
+
+  it.each([
+    ["a Claude", "r", JSON.stringify({ command: COMMAND })],
+    ["a Codex", "codex:request:e1", COMMAND],
+  ])("is no part of %s request that is waiting", (_, requestId, preview) => {
+    const said = describeAgent(asking(requestId, preview), options(30));
+    expect(said.line).toBe("Permission needed · Input unknown");
+    expect(spoken(said)).not.toContain("synthetic-dummy");
+  });
+
+  it("is not quoted while it runs, nor behind a testing activity", () => {
+    expect(spoken(describeAgent(running("Bash", COMMAND), options(30)))).not.toContain("dummy");
+    expect(line(running("Bash", COMMAND))).toBe("Running a command");
+    const tested = one((e) => [
+      start(e, 1, "t", "Bash", { summary: COMMAND }),
+      e("activity.started", { activity: "testing", heuristic: true }, of(1)),
+    ]);
+    expect(spoken(describeAgent(tested, options(30)))).not.toContain("dummy");
+  });
+
+  it("is not quoted as another tool's summary or a search pattern", () => {
+    expect(line(running("WebFetch", "https://ada:synthetic-dummy@host.test/x"))).toBe(
+      "Using WebFetch",
+    );
+    expect(line(running("Grep", "password=synthetic-dummy"))).toBe("Searching");
+    const searched = one((e) => [
+      start(e, 1, "t", "Grep", { summary: "password=synthetic-dummy" }),
+      finish(e, 2, "t", "succeeded"),
+    ]);
+    expect(line(searched)).toBe("Searched");
+  });
+
+  it("is kept out of every other ambient quote", () => {
+    const failed = one((e) => [e("session.turn_failed", {}, of(1))]);
+    expect(line(failed, 30, { failureReason: COMMAND })).toBe("Turn failed");
+    const done = one((e) => [e("agent.finished", { summary: COMMAND }, of(1))]);
+    expect(spoken(describeAgent(done, options(30)))).not.toContain("dummy");
+    const tasked = describeAgent(
+      one(() => []),
+      options(30, { task: COMMAND }),
+    );
+    expect(spoken(tasked)).not.toContain("dummy");
+
+    const emit = eventLog("p");
+    for (const event of [
+      emit("git.commit", { repo: "/r", sha: "aa110000", parents: [], subject: COMMAND }, of(1)),
+      emit("agent.finished", { summary: COMMAND }, of(1)),
+      emit(
+        "session.turn_failed",
+        { reason: { text: COMMAND, masked: false, truncated: false } },
+        of(1),
+      ),
+    ]) {
+      expect(describeChange(recentChanges([event])[0] as never, options(3))).not.toContain("dummy");
+    }
+  });
+
+  it("keeps a safe command's quote, marking what was left out", () => {
+    expect(line(running("Bash", "pnpm build\npnpm lint"))).toBe("Running “pnpm build…”");
+    expect(line(asking("r", JSON.stringify({ command: "pnpm lint" })))).toBe(
+      "Permission needed · Run “pnpm lint”",
+    );
+  });
+});
+
+describe("an agent with two open sessions", () => {
+  const registered = (e: Emit) =>
+    e(
+      "agent.registered",
+      { sourceAgentId: "x", displayName: "Ada", role: "main", kind: "session" },
+      of(0),
+    );
+  const emit = eventLog("p");
+  const events = [
+    registered(emit),
+    emit("session.started", {}, of(0, "a", "other")),
+    emit("session.started", {}, of(1)),
+    emit("tool_call.started", { toolCallId: "t", toolName: "Bash" }, of(2, "a", "other")),
+    emit("session.turn_ended", {}, of(3)),
+  ];
+  const state = events.reduce(reduce, initialState("p"));
+  const [agent] = scoped({ p: events }) as [ScopedAgent];
+
+  it("works while the other one runs a tool", () => {
+    expect(agent.session?.id).toBe("s");
+    expect(line(agent, 30, { sessions: Object.values(state.sessions) })).toBe("Running a command");
+  });
+});
+
+describe("the prompt of a turn that ended", () => {
+  it("does not come back on the label when a tool starts after it", () => {
+    const agent = one((e) => [
+      e("session.prompt_submitted", { promptLine: "Sort the kites" }, of(0)),
+      e("session.turn_ended", {}, of(3)),
+      start(e, 4, "t", "WebFetch"),
+    ]);
+    const said = describeAgent(agent, options(30));
+    expect(said.line).toBe("Using WebFetch");
+    expect(said).not.toHaveProperty("context");
+    expect(said.asked).toBe("You asked “Sort the kites”");
+  });
+});
+
+describe("a finish and a request of the same instant", () => {
+  const edit = (e: Emit) => start(e, 1, "t", "Edit", { filePaths: ["/p/a.ts"] });
+  const asked = (e: Emit) =>
+    e("request.opened", { requestId: "r", kind: "permission" }, { ...of(3), sourceId: CC });
+  const expired = (e: Emit) =>
+    e("request.expired", { requestId: "r" }, { ...of(4), sourceId: "taskville:bridge" });
+  const before = one((e) => [edit(e), finish(e, 3, "t", "succeeded"), asked(e), expired(e)]);
+  const after = one((e) => [edit(e), asked(e), finish(e, 3, "t", "succeeded"), expired(e)]);
+  // Sequences as the logs above number them, after the registration and the session start.
+  const askedAt = at(3);
+
+  it("leaves a finish recorded first behind the request", () => {
+    const ordered = { askedAt, askedSeq: 5, finishSeqs: new Map([["t", 4]]) };
+    expect(line(before, 30, ordered)).toBe("Unknown");
+  });
+
+  it("keeps an outcome recorded after the request opened", () => {
+    const ordered = { askedAt, askedSeq: 4, finishSeqs: new Map([["t", 5]]) };
+    expect(line(after, 30, ordered)).toBe("Edited a.ts");
+  });
+
+  it("does not guess where no order was recorded", () => {
+    expect(line(before, 30, { askedAt })).toBe("Unknown");
+  });
+
+  it("knows that a call started after the request also finished after it", () => {
+    const later = one((e) => [asked(e), expired(e), edit(e), finish(e, 3, "t", "succeeded")]);
+    expect(line(later, 30, { askedAt, askedSeq: 3 })).toBe("Edited a.ts");
+  });
+});
+
+describe("a testing activity and a later command of the same second", () => {
+  it("is not lent to the later command", () => {
+    const agent = one((e) => [
+      start(e, 1, "t1", "Bash", { summary: "pnpm test" }),
+      e("activity.started", { activity: "testing", heuristic: true }, of(1)),
+      finish(e, 1, "t1", "succeeded"),
+      start(e, 1, "t2", "Bash", { summary: "ls" }),
+    ]);
+    expect(line(agent)).toBe("Running “ls”");
+  });
+});
+
+describe("a failure inside 650 ms", () => {
+  const t0 = Date.parse(at(2));
+  const calls = (phase?: string) =>
+    describeAgent(
+      one((e) => [
+        start(e, 1, "t", "Bash", { summary: "pnpm lint" }),
+        ...(phase === undefined ? [] : [finish(e, 2, "t", phase)]),
+      ]),
+      options(2),
+    );
+
+  it("is shown at once, where a success waits", () => {
+    const first = paceDescription(undefined, calls(), t0);
+    expect(paceDescription(first, calls("failed"), t0 + 5).description.line).toBe("Command failed");
+    expect(paceDescription(first, calls("succeeded"), t0 + 5).dueAt).toBe(t0 + 650);
+    expect(paceDescription(first, calls("returned"), t0 + 5).dueAt).toBe(t0 + 650);
   });
 });

@@ -421,6 +421,31 @@ describe("the all-project city preview", () => {
     }
   });
 
+  it("adds a failed turn's reason when the recent events arrive late", async () => {
+    const harness = appEngine();
+    const emit = eventLog("alpha");
+    const ids = { agentId: "lead", sessionId: "s1" };
+    const reason = { text: "API error: overloaded", masked: false, truncated: false };
+    harness.engine.add("alpha", [
+      member(emit, "lead", "alpha lead"),
+      emit("session.started", {}, ids),
+      emit("session.turn_failed", { reason }, ids),
+    ]);
+    // The recent events are read after the snapshot, and here they wait.
+    const tail = harness.engine.hold((url) => url.includes("/timelines/"));
+    await mount(harness);
+    const heard = () =>
+      rows()
+        .map((r) => r.textContent)
+        .join("\n");
+    await expect.poll(heard, WAIT).toContain("Turn failed");
+    await expect.poll(() => tail.held(), WAIT).toBeGreaterThan(0);
+    expect(heard()).not.toContain("overloaded");
+
+    tail.release();
+    await expect.poll(heard, { timeout: 5_000 }).toContain("Turn failed · “API error: overloaded”");
+  });
+
   it("never puts live words on a recording", async () => {
     const harness = appEngine();
     const logs = ["alpha", "beta"].map((name) => ({ name, emit: eventLog(name) }));

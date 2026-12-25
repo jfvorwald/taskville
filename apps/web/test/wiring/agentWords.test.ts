@@ -113,6 +113,54 @@ describe("the city's words", () => {
     expect(setup([project(events)]).say()?.line).toBe("Editing one/index.ts");
   });
 
+  it("tells files of one name apart across the projects in view", () => {
+    const one = eventLog("p");
+    const two = eventLog("q");
+    const shown = setup([
+      project([...agent(one, "a"), edit(one, 1, "t", "/synthetic/one/index.ts")]),
+      project([...agent(two, "b", "Brook"), edit(two, 1, "u", "/synthetic/two/index.ts", "b")], {
+        projectId: "q",
+      }),
+    ]);
+    expect([shown.say("a")?.line, shown.say("b")?.line]).toEqual([
+      "Editing one/index.ts",
+      "Editing two/index.ts",
+    ]);
+  });
+
+  it("sees a tool running in an agent's other open session", () => {
+    const emit = eventLog("p");
+    const events = [
+      ...agent(emit, "a"),
+      emit("session.started", {}, of(1, "a", "s-second")),
+      emit("tool_call.started", { toolCallId: "t", toolName: "Bash" }, of(2)),
+      emit("session.turn_ended", {}, of(3, "a", "s-second")),
+    ];
+    expect(setup([project(events)]).say()?.line).toBe("Running a command");
+  });
+
+  it("orders a finish and a request of one instant by their recorded sequence", () => {
+    const emit = eventLog("p");
+    const start = [...agent(emit, "a"), edit(emit, 1, "t", "/synthetic/a/layer.ts")];
+    const finished = emit("tool_call.finished", { toolCallId: "t", phase: "succeeded" }, of(3));
+    const asked = emit("request.opened", { requestId: "r", kind: "permission" }, of(3));
+    const gone = emit(
+      "request.expired",
+      { requestId: "r" },
+      { ...of(4), sourceId: "taskville:bridge" },
+    );
+    const inOrder = [...start, finished, asked, gone];
+    expect(setup([project(inOrder)]).say()?.line).not.toMatch(/Edited/);
+    // The same two the other way round.
+    const swapped = [
+      ...start,
+      { ...asked, ingestSequence: finished.ingestSequence },
+      { ...finished, ingestSequence: asked.ingestSequence },
+      gone,
+    ];
+    expect(setup([project(swapped)]).say()?.line).toBe("Edited layer.ts");
+  });
+
   it("hides names, paths and commands as soon as privacy is on, known agent or not", () => {
     const emit = eventLog("p");
     const events = [...agent(emit, "a"), edit(emit, 1, "t", "/synthetic/a/layer.ts")];

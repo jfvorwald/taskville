@@ -6,11 +6,12 @@ import {
   compareTimestamps,
   type PendingRequest,
   presenceIndex,
+  type Session,
   SILENT_THRESHOLD_MS,
   type ToolCall,
 } from "./domain.ts";
 import { type Identities, localTime, namedAs } from "./identity.ts";
-import { fileSuffix, localQuote, quoted, shownName } from "./privacy.ts";
+import { fileSuffix, localQuote, shownName } from "./privacy.ts";
 import type { Change, FileOperation } from "./recent.ts";
 
 // The words for an agent and for a recent change (design "Recorded words"), shared by the label,
@@ -36,6 +37,12 @@ export interface DescriptionOptions {
   readonly knownPaths?: readonly string[];
   /** When the agent's latest request opened, answered or not. */
   readonly askedAt?: string;
+  /** That request's ingest sequence, where it was recorded. */
+  readonly askedSeq?: number;
+  /** The ingest sequence of each finished call whose finish is at hand, by call id. */
+  readonly finishSeqs?: ReadonlyMap<string, number>;
+  /** Every session the agent owns. Without it only `ScopedAgent.session` is known. */
+  readonly sessions?: readonly Session[];
 }
 
 export type DescriptionState =
@@ -57,6 +64,8 @@ export interface Description {
   readonly line: string;
   /** Whether anything in `line` was inferred. */
   readonly guessed: boolean;
+  /** `line` says a call failed. */
+  readonly failed?: true;
   readonly private?: true;
   readonly project?: string;
   /** A second ambient line, only when `line` names no object and quotes nothing. */
@@ -144,7 +153,7 @@ function outcome(
     if (options.privacy) return path === undefined ? "" : count(paths.length, "file");
     if (paths.length > 1) return `${paths.length} files`;
     if (path !== undefined) return fileSuffix(path, options.knownPaths ?? []);
-    return category === "search" ? (quoted(call.summary) ?? "") : "a file";
+    return category === "search" ? (localQuote(call.summary) ?? "") : "a file";
   };
   const what = object();
   if (phase === "failed") {
@@ -165,6 +174,7 @@ interface Doing {
   readonly command?: string | undefined;
   readonly waitedMs?: number;
   readonly moreRequests?: number | undefined;
+  readonly failed?: boolean;
 }
 
 /**
@@ -190,7 +200,7 @@ function requestInput(request: PendingRequest, options: DescriptionOptions): str
   const field = (name: string) => (typeof input?.[name] === "string" ? input[name] : undefined);
   const category = categoryOf(toolName);
   if (category === "command") {
-    const command = quoted(plain ? inputPreview : field("command"));
+    const command = localQuote(plain ? inputPreview : field("command"));
     return command === undefined ? undefined : `Run ${command}`;
   }
   if (category === "other" || category === "search") return undefined;
@@ -221,17 +231,23 @@ function asking(agent: ScopedAgent, options: DescriptionOptions): Doing {
 
 const failureWords = (reason: string | undefined, privacy: boolean): string => {
   if (reason === "interrupted") return "Turn failed · interrupted";
-  const why = privacy ? undefined : quoted(reason);
+  const why = privacy ? undefined : localQuote(reason);
   return why === undefined ? "Turn failed" : `Turn failed · ${why}`;
 };
 
-/** Whether the testing activity came with this call: a hook records both at one instant. */
-function testing({ activity }: ScopedAgent, call: ToolCall): boolean {
+/**
+ * Whether the testing activity came with this call: a hook records both at one instant. Where
+ * another command of the session started at that instant too, nothing says which it was.
+ */
+function testing({ activity, tools }: ScopedAgent, call: ToolCall): boolean {
+  if (activity?.activity !== "testing") return false;
+  const cameWith = (c: ToolCall) =>
+    c.startedAt !== undefined &&
+    compareTimestamps(activity.since, c.startedAt) === 0 &&
+    (activity.sessionId === undefined || activity.sessionId === c.sessionId);
   return (
-    activity?.activity === "testing" &&
-    call.startedAt !== undefined &&
-    compareTimestamps(activity.since, call.startedAt) === 0 &&
-    (activity.sessionId === undefined || activity.sessionId === call.sessionId)
+    cameWith(call) &&
+    !tools.some((c) => c.id !== call.id && categoryOf(c.toolName) === "command" && cameWith(c))
   );
 }
 
@@ -239,7 +255,7 @@ function running(call: ToolCall, agent: ScopedAgent, options: DescriptionOptions
   const { privacy } = options;
   const category = categoryOf(call.toolName);
   const inferred = agent.activity?.heuristic === true;
-  const quote = privacy ? undefined : quoted(call.summary);
+  const quote = privacy ? undefined : localQuote(call.summary);
   const working = { state: "working" as const };
   const [path] = call.filePaths;
   if (category !== "command" && category !== "other") {
@@ -272,17 +288,29 @@ function running(call: ToolCall, agent: ScopedAgent, options: DescriptionOptions
   return { ...working, line: quote ? `${line} · ${quote}` : line, object: quote !== undefined };
 }
 
+/**
+ * Whether the call finished after the latest request opened. At one instant only the recorded
+ * order says; without it the call is taken to be the earlier one.
+ */
+function finishedSince(call: ToolCall, options: DescriptionOptions): boolean {
+  const { askedAt, askedSeq, finishSeqs } = options;
+  if (askedAt === undefined) return true;
+  const order = compareTimestamps(call.finishedAt as string, askedAt);
+  if (order !== 0 || askedSeq === undefined) return order > 0;
+  // A call first heard of after the request finished after it, too.
+  return call.startSeq > askedSeq || (finishSeqs?.get(call.id) ?? 0) > askedSeq;
+}
+
 /** The latest call that finished since the turn, the session or a request last moved on. */
 function lastCall(
   { agent, session, tools }: ScopedAgent,
-  askedAt: string | undefined,
+  options: DescriptionOptions,
 ): ToolCall | undefined {
   const boundaries = [
     session?.promptAt,
     session?.lastTurnEventAt,
     session?.reopenedAt,
     agent.lastTurnAt,
-    askedAt,
   ].filter((at) => at !== undefined);
   return tools
     .filter(
@@ -291,16 +319,21 @@ function lastCall(
         // No result was recorded for it.
         c.phase !== "unfinished" &&
         c.finishedAt !== undefined &&
+        finishedSince(c, options) &&
         boundaries.every((at) => compareTimestamps(c.finishedAt as string, at) >= 0),
     )
     .sort((a, b) => compareTimestamps(a.finishedAt as string, b.finishedAt as string))
     .at(-1);
 }
 
-const presenceOf = ({ agentId, agent, session, activity, tools }: ScopedAgent) =>
+const presenceOf = (
+  { agentId, agent, session, activity, tools }: ScopedAgent,
+  sessions: readonly Session[] = session === undefined ? [] : [session],
+) =>
   presenceIndex({
     agents: { [agentId]: agent },
-    sessions: session === undefined ? {} : { [session.id]: session },
+    // Every session: a tool running in a second one outlasts a wait in the first.
+    sessions: Object.fromEntries(sessions.map((s) => [s.id, s])),
     activity: { [agentId]: activity },
     toolCalls: Object.fromEntries(tools.map((call) => [call.id, call])),
   }).presence(agentId);
@@ -309,13 +342,13 @@ const presenceOf = ({ agentId, agent, session, activity, tools }: ScopedAgent) =
 function doing(scoped: ScopedAgent, options: DescriptionOptions): Doing {
   const { agent, agentId, activity, tools, requests } = scoped;
   if (requests.length > 0) return asking(scoped, options);
-  const presence = presenceOf(scoped);
+  const presence = presenceOf(scoped, options.sessions);
   if (agent.finishedAt !== undefined || scoped.closed === true || presence === "closed") {
     return {
       state: "finished",
       line: agent.kind === "subagent" ? "Helper returned" : "Finished",
       object: true,
-      context: options.privacy ? undefined : quoted(agent.resultSummary),
+      context: options.privacy ? undefined : localQuote(agent.resultSummary),
     };
   }
   if (presence === "failed") {
@@ -341,14 +374,14 @@ function doing(scoped: ScopedAgent, options: DescriptionOptions): Doing {
     .sort((a, b) => a.startSeq - b.startSeq)
     .at(-1);
   if (current !== undefined) return running(current, scoped, options);
-  const last = lastCall(scoped, options.askedAt);
+  const last = lastCall(scoped, options);
   if (last !== undefined) {
     const category = categoryOf(last.toolName);
     const line = outcome(
       { phase: last.phase, category, paths: last.filePaths, summary: last.summary },
       options,
     );
-    return { state: "last", line, object: true };
+    return { state: "last", line, object: true, failed: last.phase === "failed" };
   }
   if (presence === "working" && activity !== undefined) {
     const line = activityWords(activity.activity, activity.heuristic);
@@ -373,16 +406,21 @@ export function describeAgent(agent: ScopedAgent, options: DescriptionOptions): 
   };
   const role = helper ? "Helper" : "Session";
   const identity = identities?.get(agent.key);
-  const { state, line, guessed, object, context, command, waitedMs, moreRequests } = doing(
+  const { state, line, guessed, failed, object, context, command, waitedMs, moreRequests } = doing(
     agent,
     options,
   );
   // The user's words are never a helper's, a request's or an assignment.
   const asked = privacy || helper ? undefined : localQuote(session?.promptLine);
+  // Beside the work only while their turn lasts. A prompt is a turn event itself.
+  const turnOver =
+    session?.promptAt !== undefined &&
+    session.lastTurnEventAt !== undefined &&
+    compareTimestamps(session.lastTurnEventAt, session.promptAt) > 0;
   const unnamed = !object && command === undefined;
   const second =
     context ??
-    (asked !== undefined && !object && (unnamed || command !== undefined)
+    (asked !== undefined && !turnOver && !object && (unnamed || command !== undefined)
       ? `You asked ${asked}`
       : undefined);
   const quoting = `${line} ${second ?? ""}`.includes("“");
@@ -396,6 +434,7 @@ export function describeAgent(agent: ScopedAgent, options: DescriptionOptions): 
     name,
     line,
     guessed: guessed === true,
+    ...(failed === true ? { failed } : {}),
     ...(privacy ? { private: true as const } : {}),
     ...present({
       project: privacy
@@ -405,7 +444,7 @@ export function describeAgent(agent: ScopedAgent, options: DescriptionOptions): 
       command,
       asked: asked === undefined ? undefined : `You asked ${asked}`,
       title: privacy ? undefined : localQuote(session?.title),
-      task: privacy ? undefined : quoted(options.task),
+      task: privacy ? undefined : localQuote(options.task),
       parent:
         record.parentAgentId === undefined
           ? undefined
@@ -440,7 +479,7 @@ const joined = (...parts: (string | undefined)[]): string =>
 
 function happened(change: Change, options: DescriptionOptions): string {
   const { privacy } = options;
-  const quote = (text: string | undefined) => (privacy ? undefined : quoted(text));
+  const quote = (text: string | undefined) => (privacy ? undefined : localQuote(text));
   switch (change.kind) {
     case "tool_call.finished": {
       const category =
@@ -492,7 +531,7 @@ function happened(change: Change, options: DescriptionOptions): string {
     case "git.commit":
       return privacy
         ? "Commit"
-        : joined(`Commit ${change.sha.slice(0, 7)}`, quoted(change.subject));
+        : joined(`Commit ${change.sha.slice(0, 7)}`, localQuote(change.subject));
     case "git.merge":
       return privacy ? "Merge" : `Merge ${change.sha.slice(0, 7)}`;
     case "git.ref_moved":
@@ -563,6 +602,7 @@ export function paceDescription(
     shown.private !== next.private ||
     shown.state === "needs_you" ||
     shown.state === "unknown" ||
+    next.failed === true ||
     INTERRUPTS.has(next.state);
   if (urgent || now - painted.at >= PAINT_MS) return { description: next, at: now };
   return { description: shown, at: painted.at, dueAt: painted.at + PAINT_MS };

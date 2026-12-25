@@ -10,6 +10,7 @@ import {
 import {
   type Attention,
   compareTimestamps,
+  type PendingRequest,
   type ProjectState,
   type StoredEnvelope,
 } from "../data/domain.ts";
@@ -33,7 +34,10 @@ export interface DescribedProject {
 }
 
 /** The projects in view. The same objects while nothing in them changed. */
-export type ProjectsSource = () => readonly DescribedProject[];
+export type ProjectsSource = (() => readonly DescribedProject[]) & {
+  /** Tells of a change that no store the city draws from shows, such as recent events read late. */
+  readonly subscribe?: (changed: () => void) => () => void;
+};
 
 /** What one project's store holds: the ordinary view, and a recording. */
 export function storeProjects(store: DataStore): ProjectsSource {
@@ -55,6 +59,39 @@ function scoped(state: ProjectState): readonly ScopedAgent[] {
   const recent = { status: "unavailable" as const, events: [] };
   city.getState().loadProject(state.projectId, { state, observedAt: null, recent });
   return selectScopedAgents(city.getState());
+}
+
+/**
+ * The agent's latest request, and what orders it against a finish of the same instant: its own
+ * recorded sequence and those of the finishes, from the events where they are at hand.
+ */
+function lastAsked(
+  { agentId, tools }: ScopedAgent,
+  requests: readonly PendingRequest[],
+  events: readonly StoredEnvelope[] = [],
+) {
+  const latest = requests
+    .filter((request) => request.agentId === agentId)
+    .sort((a, b) => compareTimestamps(a.openedAt, b.openedAt))
+    .at(-1);
+  if (latest === undefined) return {};
+  const opened = events.find(
+    (event) => event.type === "request.opened" && event.payload.requestId === latest.id,
+  );
+  const askedSeq = latest.permissionCorrelation?.ingestSequence ?? opened?.ingestSequence;
+  const ids = new Set(tools.map((call) => call.id));
+  const finishSeqs = new Map(
+    events.flatMap((event) =>
+      event.type === "tool_call.finished" && ids.has(event.payload.toolCallId)
+        ? [[event.payload.toolCallId, event.ingestSequence] as const]
+        : [],
+    ),
+  );
+  return {
+    askedAt: latest.openedAt,
+    finishSeqs,
+    ...(askedSeq === undefined ? {} : { askedSeq }),
+  };
 }
 
 /** Why the agent's failed turn failed, if its event is at hand. */
@@ -112,19 +149,18 @@ export function createAgentWords({
       identities,
     );
     const next = new Map<string, Description>();
+    // A file is told apart from every other in view, whichever project it is in.
+    const knownPaths = parts.flatMap(({ agents }) =>
+      agents.flatMap((a) => a.tools.flatMap((call) => call.filePaths)),
+    );
     const at = now();
     // Strict attribution takes a guessed request away before it gets words (M5.13).
     const counts = (request: { readonly heuristic?: boolean }) =>
       !(strict && request.heuristic === true);
     for (const { project, agents } of parts) {
       const requests = Object.values(project.state.requests).filter(counts);
-      const knownPaths = agents.flatMap((a) => a.tools.flatMap((call) => call.filePaths));
+      const sessions = Object.values(project.state.sessions);
       for (const agent of agents) {
-        const askedAt = requests
-          .filter((request) => request.agentId === agent.agentId)
-          .map((request) => request.openedAt)
-          .sort(compareTimestamps)
-          .at(-1);
         const failureReason = failureOf(project, agent);
         const description = describeAgent(
           { ...agent, requests: agent.requests.filter(counts) },
@@ -135,8 +171,9 @@ export function createAgentWords({
             identities,
             knownPaths,
             attention: project.attention,
+            sessions: sessions.filter((session) => session.agentId === agent.agentId),
             ...(project.name === undefined ? {} : { projectName: project.name }),
-            ...(askedAt === undefined ? {} : { askedAt }),
+            ...lastAsked(agent, requests, project.events),
             ...(failureReason === undefined ? {} : { failureReason }),
           },
         );

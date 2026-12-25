@@ -252,6 +252,8 @@ function ProjectAgents({
   repaint.current = publishLabels;
   // At once, not after a render: privacy must not leave a name on screen.
   useLayoutEffect(() => getSettingsStore().subscribe(publishLabels), [publishLabels]);
+  // And what the words read that the drawn store does not hold.
+  useLayoutEffect(() => wordsFrom?.subscribe?.(publishLabels), [wordsFrom, publishLabels]);
 
   const publishPositions = useCallback(() => {
     const point = anchorPoint.current;
@@ -340,7 +342,11 @@ function ProjectAgents({
   useEffect(() => {
     if (import.meta.env.VITE_TV_TEST_HOOKS !== "1" || !debugEnabled()) return;
     const w = window as unknown as { __taskvilleMovement?: () => unknown };
-    w.__taskvilleMovement = () => nav.list().map((a) => ({ ...a }));
+    // With the recorded activity, which the label now words differently.
+    w.__taskvilleMovement = () =>
+      nav
+        .list()
+        .map((a) => ({ ...a, recorded: entries.current.find((e) => e.id === a.id)?.status }));
     return () => {
       delete w.__taskvilleMovement;
     };
