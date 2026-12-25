@@ -91,6 +91,8 @@ export interface NavigatorOptions {
   /** How long a new destination must last before the trip to it starts, ms. 0: at once. */
   confirmMs?: number;
   reducedMotion?: boolean;
+  /** Where a helper is really drawn: the crew layer draws it by its parent. */
+  drawnAt?: (id: string) => { readonly x: number; readonly z: number } | undefined;
 }
 
 export interface SyncOptions {
@@ -562,7 +564,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     for (const o of walkers.values()) {
       if (o === w || o.view.gone) continue;
       const node = plazaClaim(o);
-      const there = node !== null ? pos(node) : standsThere(o) ? o.view : null;
+      const there = node !== null ? pos(node) : standsAt(o);
       if (there && covers.clash(at, there)) return true;
     }
     return false;
@@ -623,28 +625,32 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
 
   // Stopping for a request.
 
+  /**
+   * Where `o` stands as drawn: a helper where the crew layer has it, anyone else where it has
+   * come to rest. Undefined while it walks, once gone, and for a helper drawn nowhere.
+   */
+  function standsAt(o: Walker): { readonly x: number; readonly z: number } | undefined {
+    if (o.view.gone) return undefined;
+    if (o.parentId !== undefined && walkers.has(o.parentId)) return options.drawnAt?.(o.view.id);
+    return o.path.length === 0 ? o.view : undefined;
+  }
+
   /** May `w` stand at this point of its street? Its lane offset moves the body with it. */
   function clearToStand(w: Walker, x: number, z: number): boolean {
     const body = { x: x + w.offX, z: z + w.offZ };
     for (const o of walkers.values()) {
-      if (o === w || o.view.gone || o.path.length > 0) continue;
-      if (dist(o.view, body) < spacing) return false;
+      const there = o === w ? undefined : standsAt(o);
+      if (there && dist(there, body) < spacing) return false;
     }
     return plazaNodes.every((n) => !heldByOther(w, n) || dist(pos(n), { x, z }) >= spacing);
-  }
-
-  /** Is `o` standing where it is walked from here? The crew layer draws a helper by its parent. */
-  function standsThere(o: Walker): boolean {
-    if (o.view.gone || o.path.length > 0) return false;
-    return o.parentId === undefined || !walkers.has(o.parentId);
   }
 
   /** Would its raised hand or its body lie over someone standing, or theirs over it, on screen? */
   function inTheWay(w: Walker, x: number, z: number): boolean {
     const body = { x: x + w.offX, z: z + w.offZ };
     for (const o of walkers.values()) {
-      if (o === w || !standsThere(o)) continue;
-      if (covers(body, o.view, o.hold)) return true;
+      const there = o === w ? undefined : standsAt(o);
+      if (there && covers(body, there, o.hold)) return true;
     }
     return false;
   }
@@ -655,8 +661,9 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     let head = false;
     let area = 0;
     for (const o of walkers.values()) {
-      if (o === w || !standsThere(o)) continue;
-      const by = covers.hides(body, o.view, o.hold);
+      const there = o === w ? undefined : standsAt(o);
+      if (!there) continue;
+      const by = covers.hides(body, there, o.hold);
       head ||= by.head;
       area += by.area;
     }
@@ -683,9 +690,10 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     const body = { x: x + w.offX, z: z + w.offZ };
     for (const o of walkers.values()) {
       if (o === w || o.view.gone || !o.hold) continue;
+      // One that walks to its stop is judged by where that is.
       const end = o.path.at(-1);
-      const there = end ? { x: end.x + o.offX, z: end.z + o.offZ } : o.view;
-      if (covers.clash(body, there)) return true;
+      const there = standsAt(o) ?? (end && { x: end.x + o.offX, z: end.z + o.offZ });
+      if (there && covers.clash(body, there)) return true;
     }
     return false;
   }

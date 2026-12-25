@@ -530,6 +530,31 @@ it("stops where nobody standing hides its head, legs or ring", () => {
   expect(silhouettes(L).hides(a, b, false)).toEqual({ head: false, area: 0 });
 });
 
+// The crew layer draws a helper by its parent, not where the navigator has it.
+it("stands clear of a helper where it is drawn", () => {
+  const stopOf = (drawn?: { x: number; z: number }) => {
+    const nav = createNavigator({
+      confirmMs: CONFIRM_MS,
+      drawnAt: (id) => (id === "b:h" ? drawn : undefined),
+    });
+    const others = [work("b", "review"), work("b:h", "review", { parentId: "b" })];
+    nav.sync([work("a", "dispatch"), ...others], { place: true });
+    nav.tick(0);
+    nav.sync([work("a", "test_lab"), ...others]);
+    let now = 0;
+    for (; now < 3_000; now += FRAME_MS) nav.tick(now);
+    nav.sync([work("a", "test_lab", { hold: true }), ...others]);
+    for (; now < 12_000; now += FRAME_MS) nav.tick(now);
+    const a = nav.get("a");
+    if (!a) throw new Error("no agent a");
+    return { x: a.x, z: a.z };
+  };
+  const free = stopOf();
+  const stop = stopOf(free);
+  expect(dist(stop, free)).toBeGreaterThanOrEqual(0.69);
+  expect(silhouettes(L)(stop, free, false)).toBe(false);
+});
+
 describe("how sure a destination is, across a request", () => {
   // The walk to the Archives is interrupted; the Test Lab arrives with the request or during it.
   it.each([

@@ -119,7 +119,15 @@ function ProjectAgents({
   const reduced = reducedMotion ?? prefersReduced;
 
   const navRef = useRef<Navigator | null>(null);
-  if (navRef.current === null) navRef.current = createNavigator({ confirmMs: CONFIRM_MS });
+  if (navRef.current === null) {
+    navRef.current = createNavigator({
+      confirmMs: CONFIRM_MS,
+      drawnAt: (id) => {
+        const at = anchors.getAnchor(agentAnchorId(id));
+        return at && { x: at[0], z: at[2] };
+      },
+    });
+  }
   const nav = navRef.current;
   useEffect(() => nav.setReducedMotion(reduced), [nav, reduced]);
 
