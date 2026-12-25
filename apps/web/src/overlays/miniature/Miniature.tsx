@@ -203,7 +203,7 @@ export function Miniature({
   const resized = useCallback(() => {
     measured.current.sizes = undefined;
     bump();
-  }, []);
+  }, [measured]);
   const watch = useResized(resized);
   const [layout, setLayout] = useState<LayoutResult>(EMPTY);
   const shownLayout = useRef(EMPTY);
