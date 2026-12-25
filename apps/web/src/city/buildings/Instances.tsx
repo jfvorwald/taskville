@@ -1,16 +1,25 @@
 import { useCallback } from "react";
-import { type BufferGeometry, type InstancedMesh, type Material, Object3D } from "three";
+import {
+  type BufferGeometry,
+  Color,
+  type ColorRepresentation,
+  type InstancedMesh,
+  type Material,
+  Object3D,
+} from "three";
 
 export interface InstanceTransform {
   x: number;
   y: number;
   z: number;
   yaw?: number;
+  color?: ColorRepresentation;
   /** One number for a uniform scale, or per-axis sizes for a stretched unit box. */
   scale?: number | { x: number; y: number; z: number };
 }
 
 const scratch = new Object3D();
+const tint = new Color();
 
 /**
  * One instanced mesh for a repeated part (windows, lamps, trees). Transforms are written once
@@ -33,6 +42,7 @@ export function Instances({
       if (!mesh) return;
       // Static: the mesh sits at the origin, so its matrix is composed once and never again.
       mesh.updateMatrix();
+      const colored = mesh.instanceColor !== null || items.some(({ color }) => color !== undefined);
       items.forEach((item, i) => {
         scratch.position.set(item.x, item.y, item.z);
         scratch.rotation.set(0, item.yaw ?? 0, 0);
@@ -41,9 +51,11 @@ export function Instances({
         else scratch.scale.set(scale.x, scale.y, scale.z);
         scratch.updateMatrix();
         mesh.setMatrixAt(i, scratch.matrix);
+        if (colored) mesh.setColorAt(i, tint.set(item.color ?? 0xffffff));
       });
       mesh.count = items.length;
       mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.computeBoundingSphere();
     },
     [items],

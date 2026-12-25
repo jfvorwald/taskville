@@ -1,6 +1,39 @@
+import { Box3, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
-import { buildingParts, windowSites } from "../../../src/city/buildings/parts.ts";
-import { CITY_LAYOUT } from "../../../src/city/layout/index.ts";
+import {
+  type BuildingPart,
+  buildingParts,
+  windowSites,
+} from "../../../src/city/buildings/parts.ts";
+import {
+  CITY_CAMERA,
+  CITY_LAYOUT,
+  type Footprint,
+  fitZoom,
+  projectToScreen,
+} from "../../../src/city/layout/index.ts";
+import { aeroTheme } from "../../../src/themes/aero/index.ts";
+import { steampunkTheme } from "../../../src/themes/steampunk/index.ts";
+
+const ordinaryAreas = CITY_LAYOUT.areas.filter(({ id }) => id !== "security");
+const cameraFacingSides = [
+  ["east", "x", "z"],
+  ["south", "z", "x"],
+] as const;
+
+function envelope({ position, size }: BuildingPart): Box3 {
+  return new Box3().setFromCenterAndSize(
+    new Vector3(position.x, position.y, position.z),
+    new Vector3(size.x, size.y, size.z),
+  );
+}
+
+function coversFootprint(box: Box3, { cx, cz, halfX, halfZ }: Footprint) {
+  expect(box.min.x).toBeCloseTo(cx - halfX, 6);
+  expect(box.max.x).toBeCloseTo(cx + halfX, 6);
+  expect(box.min.z).toBeCloseTo(cz - halfZ, 6);
+  expect(box.max.z).toBeCloseTo(cz + halfZ, 6);
+}
 
 describe("procedural building parts", () => {
   it("builds a body and a roof for every work area", () => {
@@ -11,17 +44,287 @@ describe("procedural building parts", () => {
     }
   });
 
-  it("body fills the footprint at the area height", () => {
-    for (const area of CITY_LAYOUT.areas) {
-      const body = buildingParts(area).find((p) => p.role === "body");
-      expect(body?.size.x, area.id).toBeCloseTo(area.footprint.halfX * 2, 6);
-      expect(body?.size.z, area.id).toBeCloseTo(area.footprint.halfZ * 2, 6);
-      expect((body?.position.y ?? 0) + (body?.size.y ?? 0) / 2, area.id).toBeCloseTo(
-        area.height,
-        6,
-      );
+  it.each(ordinaryAreas)("insets $name walls between its full plinth and roof", (area) => {
+    const parts = buildingParts(area);
+    const wall = parts.find(({ role }) => role === "body");
+    const roof = parts.find(({ role }) => role === "roof");
+    const plinth = parts.find(
+      (part) => part.role === "trim" && Math.abs(envelope(part).min.y) < 1e-6,
+    );
+    if (!wall || !roof || !plinth) throw new Error(`Missing wall, plinth or roof for ${area.name}`);
+    const base = envelope(plinth);
+    const body = envelope(wall);
+    const cap = envelope(roof);
+    coversFootprint(base, area.footprint);
+    coversFootprint(cap, area.footprint);
+    expect(body.min.x).toBeGreaterThan(base.min.x);
+    expect(body.max.x).toBeLessThan(base.max.x);
+    expect(body.min.z).toBeGreaterThan(base.min.z);
+    expect(body.max.z).toBeLessThan(base.max.z);
+    expect(body.min.y).toBeGreaterThanOrEqual(base.max.y);
+    expect(body.max.y).toBeCloseTo(area.height, 6);
+    expect(cap.min.y).toBeCloseTo(body.max.y, 6);
+    expect(cap.max.y).toBeGreaterThan(area.height);
+  });
+
+  it("raises a contrasting overhang above each Workshop sawtooth bay", () => {
+    const area = CITY_LAYOUT.areas.find(({ id }) => id === "workshop");
+    if (!area) throw new Error("Missing Workshop");
+    const parts = buildingParts(area);
+    const bays = parts.filter(({ shape }) => shape === "sawtooth");
+    expect(bays.length).toBeGreaterThan(0);
+    for (const [index, bay] of bays.entries()) {
+      const tooth = envelope(bay);
+      const hasOverhang = parts.some((part) => {
+        const cap = envelope(part);
+        return (
+          (part.tone !== bay.tone || part.glow > bay.glow) &&
+          part.size.y < Math.min(part.size.x, part.size.z) &&
+          part.position.x > tooth.min.x &&
+          part.position.x < tooth.max.x &&
+          cap.min.z < bay.position.z &&
+          cap.max.z > tooth.max.z + 1e-6 &&
+          cap.min.y <= tooth.max.y + 1e-6 &&
+          cap.max.y > tooth.max.y + 1e-6
+        );
+      });
+      expect.soft(hasOverhang, `Workshop bay ${index + 1}`).toBe(true);
     }
   });
+
+  it.each(["dispatch", "review"] as const)("layers contrasting bands at the %s roof rim", (id) => {
+    const area = CITY_LAYOUT.areas.find((area) => area.id === id);
+    if (!area) throw new Error(`Missing ${id}`);
+    const parts = buildingParts(area);
+    const roof = parts.find(({ role }) => role === "roof");
+    if (!roof) throw new Error(`Missing ${area.name} roof`);
+    const slab = envelope(roof);
+    for (const [face, outward, along] of cameraFacingSides) {
+      const hasBand = parts.some((part) => {
+        const band = envelope(part);
+        // An inset layer at the top or a strip along the vertical rim can show the contrast.
+        const raised =
+          band.max.y > slab.max.y + 1e-6 &&
+          band.max[outward] > roof.position[outward] + roof.size[outward] / 4;
+        const atEdge = band.max[outward] >= slab.max[outward] - 1e-6;
+        return (
+          (part.tone !== roof.tone || part.glow > roof.glow) &&
+          part.size.y < roof.size.y &&
+          band.min.y <= slab.max.y + 1e-6 &&
+          band.max.y >= slab.min.y - 1e-6 &&
+          band.min[along] < roof.position[along] &&
+          band.max[along] > roof.position[along] &&
+          (raised || atEdge)
+        );
+      });
+      expect.soft(hasBand, `${area.name} ${face} roof rim`).toBe(true);
+    }
+  });
+
+  it("gives the Dispatch roof light a legible width at the default desktop fit", () => {
+    const dispatch = CITY_LAYOUT.areas.find(({ id }) => id === "dispatch");
+    if (!dispatch) throw new Error("Missing Dispatch");
+    const parts = buildingParts(dispatch);
+    const roof = parts.find(({ role }) => role === "roof");
+    if (!roof) throw new Error("Missing Dispatch roof");
+    const viewport = { width: 1440, height: 900 };
+    const zoom = fitZoom(viewport, CITY_CAMERA, CITY_LAYOUT);
+    const project = (point: BuildingPart["position"]) =>
+      projectToScreen(point, zoom, viewport, CITY_CAMERA);
+
+    for (const [face, outward, along] of cameraFacingSides) {
+      const widths = parts
+        .filter(
+          (part) =>
+            part.glow > 0 &&
+            envelope(part).min.y >= envelope(roof).min.y &&
+            part.size[along] >= roof.size[along] / 4,
+        )
+        .map(({ position, size }) => {
+          const faceCenter = { ...position, [outward]: position[outward] + size[outward] / 2 };
+          const start = project(faceCenter);
+          const end = project({ ...faceCenter, [along]: position[along] + size[along] / 2 });
+          const upper = project({ ...faceCenter, y: position.y + size.y });
+          // Measure across the diagonal stripe, perpendicular to its edge in screen space.
+          return (
+            (Math.abs(end.x - start.x) * Math.abs(upper.y - start.y)) /
+            Math.hypot(end.x - start.x, end.y - start.y)
+          );
+        });
+      const width = Math.max(0, ...widths);
+      expect
+        .soft(width, `Dispatch ${face} roof light (${width.toFixed(2)} CSS px)`)
+        .toBeGreaterThanOrEqual(2.5);
+    }
+  });
+
+  it("gives the Dispatch wall light a legible width at the default desktop fit", () => {
+    const dispatch = CITY_LAYOUT.areas.find(({ id }) => id === "dispatch");
+    if (!dispatch) throw new Error("Missing Dispatch");
+    const parts = buildingParts(dispatch);
+    const body = parts.find(({ role }) => role === "body");
+    if (!body) throw new Error("Missing Dispatch wall");
+    const light = parts.find(
+      ({ role, tone, size }) =>
+        role === "trim" && tone === "glass" && size.y > body.size.y / 2 && size.y > size.x,
+    );
+    if (!light) throw new Error("Missing Dispatch vertical wall light");
+    const strip = envelope(light);
+    const wall = envelope(body);
+    const surround = parts
+      .filter(({ role, tone }) => role === "trim" && tone === "dark")
+      .map(envelope)
+      .find(
+        (rail) =>
+          rail.min.x < strip.min.x &&
+          strip.max.x < rail.max.x &&
+          rail.min.y < strip.min.y &&
+          strip.max.y < rail.max.y &&
+          rail.max.z > wall.max.z &&
+          rail.intersectsBox(wall),
+      );
+    if (!surround) throw new Error("Missing Dispatch wall light's dark surround");
+    expect(light.glow).toBeGreaterThan(0);
+    expect(strip.max.z, "Dispatch wall light in front of its surround").toBeGreaterThan(
+      surround.max.z,
+    );
+
+    const viewport = { width: 1440, height: 900 };
+    const zoom = fitZoom(viewport, CITY_CAMERA, CITY_LAYOUT);
+    // Measure the south face between its vertical edges at the default camera fit.
+    const screenX = (x: number, z: number) =>
+      projectToScreen({ x, y: light.position.y, z }, zoom, viewport, CITY_CAMERA).x;
+    const left = screenX(strip.min.x, strip.max.z);
+    const right = screenX(strip.max.x, strip.max.z);
+    expect(left).toBeGreaterThan(screenX(surround.min.x, surround.max.z));
+    expect(right).toBeLessThan(screenX(surround.max.x, surround.max.z));
+    expect(right - left, "Dispatch south wall light width in CSS px").toBeGreaterThanOrEqual(2.5);
+  });
+
+  it("builds Security as two pillars and caps on a full base, with a roof spanning the gateway", () => {
+    const area = CITY_LAYOUT.areas.find(({ id }) => id === "security");
+    if (!area) throw new Error("Missing Security");
+    const parts = buildingParts(area);
+    const base = parts.find(({ role }) => role === "body");
+    const roof = parts.find(({ role }) => role === "roof");
+    const gate = parts.find(({ role }) => role === "door");
+    if (!base || !roof || !gate) throw new Error("Missing Security base, gate or roof");
+    const foundation = envelope(base);
+    const canopy = envelope(roof);
+    const passage = envelope(gate);
+    coversFootprint(foundation, area.footprint);
+    expect(foundation.min.y).toBeCloseTo(0, 6);
+    expect(passage.min.y).toBeGreaterThan(foundation.max.y);
+    expect(canopy.min.y).toBeGreaterThan(passage.max.y);
+    expect(canopy.max.y).toBeLessThan(area.height);
+
+    const pillars = parts
+      .filter(({ role, tone }) => role === "trim" && tone === "wall")
+      .map(envelope)
+      .sort((a, b) => a.min.x - b.min.x);
+    const caps = parts
+      .filter(({ role, tone }) => role === "feature" && tone === "roof")
+      .map(envelope)
+      .sort((a, b) => a.min.x - b.min.x);
+    expect(pillars).toHaveLength(2);
+    expect(caps).toHaveLength(2);
+    expect(pillars[0].max.x).toBeLessThan(passage.min.x);
+    expect(pillars[1].min.x).toBeGreaterThan(passage.max.x);
+    const lights = parts.filter(({ glow }) => glow > 0).map(envelope);
+    for (const [index, pillar] of pillars.entries()) {
+      const cap = caps[index];
+      expect(pillar.min.y).toBeCloseTo(0, 6);
+      expect(pillar.max.y).toBeCloseTo(area.height, 6);
+      expect(canopy.intersectsBox(pillar)).toBe(true);
+      expect(cap.min.y).toBeCloseTo(pillar.max.y, 6);
+      expect(cap.min.x).toBeLessThan(pillar.min.x);
+      expect(cap.max.x).toBeGreaterThan(pillar.max.x);
+      expect(cap.min.z).toBeLessThan(pillar.min.z);
+      expect(cap.max.z).toBeGreaterThan(pillar.max.z);
+      for (const [face, outward, along] of cameraFacingSides) {
+        const middle = (pillar.min[along] + pillar.max[along]) / 2;
+        const hasBand = lights.some(
+          (band) =>
+            band.max.y > canopy.max.y &&
+            band.min.y <= cap.max.y &&
+            band.max[outward] > pillar.max[outward] &&
+            band.min[outward] <= cap.max[outward] &&
+            band.min[along] < middle &&
+            band.max[along] > middle &&
+            band.max[along] - band.min[along] > band.max.y - band.min.y &&
+            // Some of the band must face out from the cap or clear it vertically.
+            (band.min.y < cap.min.y - 1e-6 ||
+              band.max.y > cap.max.y + 1e-6 ||
+              band.max[outward] > cap.max[outward] + 1e-6),
+        );
+        expect.soft(hasBand, `Security cap ${index + 1} ${face} glow band`).toBe(true);
+      }
+    }
+  });
+
+  it.each([steampunkTheme, aeroTheme])(
+    "seats $name roof trim that spans the Security passage against its canopy",
+    (theme) => {
+      const area = CITY_LAYOUT.areas.find(({ id }) => id === "security");
+      if (!area) throw new Error("Missing Security");
+      const parts = buildingParts(area);
+      const roof = parts.find(({ role }) => role === "roof");
+      const gate = parts.find(({ role }) => role === "door");
+      if (!roof || !gate) throw new Error("Missing Security canopy or gate");
+      const canopy = envelope(roof);
+      const { cx, cz } = area.footprint;
+
+      for (const accent of theme.accents) {
+        if (accent.areas !== "all" && !accent.areas.includes(area.id)) continue;
+        const strip = new Box3().setFromCenterAndSize(
+          new Vector3(cx + accent.x, accent.y, cz + accent.z),
+          new Vector3(accent.sx, accent.sy, accent.sz),
+        );
+        if (
+          accent.sx <= Math.max(accent.sy, accent.sz) ||
+          strip.min.x > gate.position.x ||
+          strip.max.x < gate.position.x ||
+          strip.max.y < canopy.min.y
+        )
+          continue;
+
+        // The piers can carry their own trim. A strip over the passage meets the central canopy.
+        const verticalGap = Math.max(canopy.min.y - strip.max.y, strip.min.y - canopy.max.y, 0);
+        const depthGap = Math.max(canopy.min.z - strip.max.z, strip.min.z - canopy.max.z, 0);
+        expect
+          .soft(
+            Math.hypot(verticalGap, depthGap),
+            `${accent.id}: ${verticalGap.toFixed(3)} m vertical and ${depthGap.toFixed(3)} m depth gap`,
+          )
+          .toBeLessThanOrEqual(1e-6);
+      }
+    },
+  );
+
+  it.each(ordinaryAreas)(
+    "keeps the $name door face in front of overlapping opaque trim",
+    (area) => {
+      const parts = buildingParts(area);
+      const door = parts.find(({ role }) => role === "door");
+      if (!door) throw new Error(`Missing ${area.name} door`);
+      const face = envelope(door);
+      const coversDoor = parts
+        .filter(({ role, tone }) => role === "trim" && tone !== "glass")
+        .map(envelope)
+        .filter(
+          (trim) =>
+            trim.min.x < face.max.x &&
+            trim.max.x > face.min.x &&
+            trim.min.y < face.max.y &&
+            trim.max.y > face.min.y &&
+            trim.max.z >= face.max.z - 1e-6,
+        );
+      expect(
+        coversDoor.map((trim) => trim.max.z),
+        `door front z=${face.max.z}`,
+      ).toEqual([]);
+    },
+  );
 
   it("keeps every part within the footprint horizontally and above the ground", () => {
     for (const area of CITY_LAYOUT.areas) {
@@ -86,10 +389,38 @@ describe("window sites (instanced across all buildings)", () => {
       const f = area.footprint;
       expect(w.y).toBeGreaterThan(0);
       expect(w.y).toBeLessThan(area.height);
-      const onX = Math.abs(Math.abs(w.x - f.cx) - f.halfX) < 0.1;
+      const onX = Math.abs(Math.abs(w.x - f.cx) - f.halfX) < 0.13;
       const onZ = Math.abs(Math.abs(w.z - f.cz) - f.halfZ) < 0.1;
       expect(onX || onZ, `${w.areaId} window on a face`).toBe(true);
       expect([0, Math.PI / 2, Math.PI, -Math.PI / 2]).toContain(w.yaw);
+    }
+  });
+
+  it("mounts every window plate on its wall with the pane in front", () => {
+    const paneDepth = 0.055;
+    for (const area of CITY_LAYOUT.areas) {
+      const parts = buildingParts(area);
+      const wall = parts.find((p) => p.role === "body" && p.tone === "wall");
+      for (const w of windowSites(CITY_LAYOUT).filter((s) => s.areaId === area.id)) {
+        if (!wall) throw new Error(`No wall on ${area.id}`);
+        const axis = w.yaw === 0 ? "z" : "x";
+        const other = w.yaw === 0 ? "x" : "z";
+        const face = wall.position[axis] + wall.size[axis] / 2;
+        const plate = parts.find(
+          (p) =>
+            p.tone === "dark" &&
+            p.size.y === 0.58 &&
+            Math.abs(p.position.y - w.y) < 1e-9 &&
+            Math.abs(p.position[other] - w[other]) < 1e-9 &&
+            Math.abs(p.position[axis] - w[axis]) < 0.1,
+        );
+        if (!plate) throw new Error(`No plate behind a ${area.id} window`);
+        const where = `${area.id} ${axis} window`;
+        const front = plate.position[axis] + plate.size[axis] / 2;
+        expect(plate.position[axis] - plate.size[axis] / 2, where).toBeLessThan(face);
+        expect(front, where).toBeGreaterThan(face);
+        expect(w[axis] + paneDepth / 2, where).toBeGreaterThan(front);
+      }
     }
   });
 

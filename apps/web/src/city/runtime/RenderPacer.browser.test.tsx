@@ -1,6 +1,6 @@
 import { Canvas, useFrame } from "@react-three/fiber";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render } from "vitest-browser-react";
+import { cleanup, render } from "vitest-browser-react";
 import { cameraRig } from "../interaction/index.ts";
 import { movementLabels } from "../movement/index.ts";
 import { RenderPacer } from "./RenderPacer.tsx";
@@ -16,6 +16,11 @@ import { RenderPacer } from "./RenderPacer.tsx";
 const WINDOW_FRAMES = 60;
 const MOVING_MIN_RENDERS = 54;
 const IDLE_MAX_RENDERS = 22;
+const IDLE_MIN_RENDERS = 15;
+/** Vitest's own clock shows a frame every 16 ms. */
+const FRAME_MS = 16;
+/** Well inside the 15 s a test may take, so that it can clean up. */
+const FIRST_DRAW_LIMIT_MS = 5000;
 const IDLE_SETTLE_MS = 1500;
 
 const WALKING = [
@@ -63,7 +68,7 @@ async function settleFromFirstRender() {
 
 async function mountCity() {
   renders = 0;
-  await render(
+  return render(
     <div style={{ width: 200, height: 200 }}>
       <Canvas frameloop="demand">
         <Probe />
@@ -87,11 +92,54 @@ describe("RenderPacer frame rate", () => {
     expect(await rendersOverWindow()).toBeGreaterThanOrEqual(MOVING_MIN_RENDERS);
   });
 
-  it("renders on at most 22 of 60 animation frames after 1.5 s with nothing moving", async () => {
+  // On a clock of its own that shows a frame every 16 ms: beside other browser files the real one
+  // shows far fewer, and then says nothing about the pace (#609).
+  it("renders on at most 22 of 60 animation frames after 1.5 s with nothing moving", async ({
+    onTestFinished,
+  }) => {
+    const realTimeout = window.setTimeout.bind(window);
+    vi.useFakeTimers({
+      toFake: [
+        "requestAnimationFrame",
+        "cancelAnimationFrame",
+        "setTimeout",
+        "clearTimeout",
+        "performance",
+      ],
+    });
+    let finished = false;
+    // Also after a timeout, even one while the city still mounts, and before the next test starts.
+    onTestFinished(async () => {
+      finished = true;
+      try {
+        await cleanup();
+        // R3F has one loop for every canvas. It has to run out on the clock it waits for.
+        vi.advanceTimersByTime(1000);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+    // React and the canvas mount on real time, between the frames of this clock.
+    const turn = () => new Promise<void>((resolve) => realTimeout(resolve, 0));
+    const frames = async (count: number) => {
+      for (let i = 0; i < count && !finished; i++) {
+        vi.advanceTimersByTime(FRAME_MS);
+        await turn();
+      }
+    };
     movementLabels.set([]);
     await mountCity();
-    await settleFromFirstRender();
-    expect(await rendersOverWindow()).toBeLessThanOrEqual(IDLE_MAX_RENDERS);
+    const deadline = Date.now() + FIRST_DRAW_LIMIT_MS;
+    while (renders === 0) {
+      if (finished || Date.now() > deadline) throw new Error("The canvas drew nothing");
+      await frames(1);
+    }
+    await frames(Math.ceil((IDLE_SETTLE_MS + 500) / FRAME_MS));
+    const before = renders;
+    await frames(WINDOW_FRAMES);
+    const drawn = renders - before;
+    expect(drawn).toBeLessThanOrEqual(IDLE_MAX_RENDERS);
+    expect(drawn).toBeGreaterThanOrEqual(IDLE_MIN_RENDERS);
   });
 });
 

@@ -8,8 +8,8 @@ import { type AttentionMarks, createAttentionMarks } from "./marks.ts";
 import { attentionPulse, type PulseInput, type PulseState } from "./pulse.ts";
 
 /**
- * Draws one agent's stuck visuals each frame: the red or amber ring and rim glow pulsing with the
- * time since the attention record began, and the emote over the head. `now` is the clock the
+ * Draws one agent's attention marks each frame: the amber ring pulsing with the time since a
+ * request began, and the emote beside the head. `now` is the clock the
  * attention selector used (the data store's `now`). A record whose start does not parse gets a
  * steady ring, not a pulse. Nothing is allocated per frame.
  */
@@ -20,7 +20,7 @@ export function useAttentionMarks(
   now: () => number = Date.now,
 ): void {
   const marks = useRef<AttentionMarks | null>(null);
-  const state = useRef<PulseState>({ intensity: 0, ring: false, hue: null, frequencyHz: 0 });
+  const state = useRef<PulseState>({ intensity: 0, ring: false, frequencyHz: 0 });
   const input = useRef<PulseInput>({ elapsedMs: 0, reducedMotion });
   // The emote follows the level and kind, which change rarely, so it is looked up on a change.
   const shown = useRef<{

@@ -1,5 +1,7 @@
+import { Box3, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_CITY_PALETTE } from "../../../src/city/buildings/index.ts";
+import { buildingParts } from "../../../src/city/buildings/parts.ts";
 import { CITY_LAYOUT } from "../../../src/city/layout/index.ts";
 import {
   applyHistoryTint,
@@ -9,6 +11,7 @@ import {
   parseHex,
   REQUIRED_TOKENS,
   resolveTokens,
+  THEMES,
   type ThemeAccent,
   validateAccents,
   validateTheme,
@@ -80,6 +83,95 @@ describe("theme contract", () => {
     expect(validateAccents(CITY_LAYOUT, cyberpunkTheme.accents)).toEqual([]);
   });
 
+  it("leaves the Cyberpunk Dispatch beacon exposed beyond the opaque mast solids", () => {
+    const dispatch = CITY_LAYOUT.areas.find(({ id }) => id === "dispatch");
+    const beacon = cyberpunkTheme.accents.find(({ id }) => id === "dispatch-beacon");
+    if (!dispatch || !beacon) throw new Error("Missing Cyberpunk Dispatch beacon");
+    expect(beacon.glow).toBe(true);
+    expect(beacon.areas).toContain(dispatch.id);
+    const x = dispatch.footprint.cx + beacon.x;
+    const z = dispatch.footprint.cz + beacon.z;
+
+    const coveringSolids = buildingParts(dispatch).filter(({ position, size, shape }) => {
+      if (Math.abs(beacon.y - position.y) + beacon.sy / 2 > size.y / 2) return false;
+      const dx = (Math.abs(x - position.x) + beacon.sx / 2) / (size.x / 2);
+      const dz = (Math.abs(z - position.z) + beacon.sz / 2) / (size.z / 2);
+      if (shape === "box") return dx <= 1 && dz <= 1;
+      // The deepest corner must also fit the drum's radial cross-section, including a small
+      // inset for the faceted circumference. The landmark mesh is opaque even in glass tones.
+      return shape === "drum" && Math.hypot(dx, dz) < 0.95;
+    });
+    expect(
+      coveringSolids.map(({ tone, shape, position }) => ({ tone, shape, y: position.y })),
+    ).toEqual([]);
+  });
+
+  it.each(THEMES)("leaves every roof light in view under the $id accents", ({ accents }) => {
+    for (const area of CITY_LAYOUT.areas) {
+      const { cx, cz } = area.footprint;
+      for (const { shape, position, size } of buildingParts(area)) {
+        if (shape !== "roof-light") continue;
+        const light = new Box3().setFromCenterAndSize(
+          new Vector3(position.x - cx, position.y, position.z - cz),
+          new Vector3(size.x, size.y, size.z),
+        );
+        for (const accent of accents.filter(({ areas }) => areas.includes(area.id))) {
+          const box = new Box3().setFromCenterAndSize(
+            new Vector3(accent.x, accent.y, accent.z),
+            new Vector3(accent.sx, accent.sy, accent.sz),
+          );
+          expect(box.containsBox(light), `${accent.id} hides a light on ${area.name}`).toBe(false);
+        }
+      }
+    }
+  });
+
+  it("exposes the Workshop chimney light on both visible faces in Cyberpunk", () => {
+    const workshop = CITY_LAYOUT.areas.find(({ id }) => id === "workshop");
+    if (!workshop) throw new Error("Missing Workshop");
+    const parts = buildingParts(workshop);
+    const accent = cyberpunkTheme.accents.find(({ id }) => id === "workshop-chimney-light");
+    // Cyberpunk may use the shared luminous collar instead of drawing a separate accent.
+    const collar = parts.find(({ position, glow }) => position.y > workshop.height && glow > 0);
+    const box = (center: Vector3, size: Vector3) => new Box3().setFromCenterAndSize(center, size);
+    const bounds = (part: (typeof parts)[number]) =>
+      box(new Vector3().copy(part.position), new Vector3().copy(part.size));
+    const light = accent
+      ? box(
+          new Vector3(workshop.footprint.cx + accent.x, accent.y, workshop.footprint.cz + accent.z),
+          new Vector3(accent.sx, accent.sy, accent.sz),
+        )
+      : collar && bounds(collar);
+    if (!light) throw new Error("Missing Workshop chimney light");
+    const solids = parts.filter((part) => accent || part !== collar).map(bounds);
+    const center = light.getCenter(new Vector3());
+
+    for (const [face, outward, along] of [
+      ["east", "x", "z"],
+      ["south", "z", "x"],
+    ] as const) {
+      const inFront = solids.filter(
+        (solid) =>
+          solid.max[outward] >= light.max[outward] - 1e-6 &&
+          solid.min[along] <= center[along] &&
+          solid.max[along] >= center[along],
+      );
+      // Split the face at every covering edge. The collar and cap can hide the light together.
+      const edges = inFront
+        .flatMap(({ min, max }) => [min.y, max.y])
+        .filter((y) => y > light.min.y && y < light.max.y);
+      const heights = [light.min.y, ...edges.sort((a, b) => a - b), light.max.y];
+      const exposed = heights.some((bottom, index) => {
+        const top = heights[index + 1];
+        const middle = (bottom + top) / 2;
+        return (
+          top - bottom > 1e-6 && inFront.every(({ min, max }) => middle < min.y || middle > max.y)
+        );
+      });
+      expect.soft(exposed, `Workshop chimney light has an exposed ${face} face`).toBe(true);
+    }
+  });
+
   it("rejects an accent that leaves the footprint or blocks a door", () => {
     const outside = validateAccents(CITY_LAYOUT, [
       {
@@ -143,13 +235,15 @@ describe("theme contract", () => {
         height: a.height,
       })),
     ).toEqual([
-      { id: "dispatch", cx: -10, cz: -10, halfX: 2.4, halfZ: 2.4, height: 5.6 },
-      { id: "workshop", cx: 10, cz: -10, halfX: 2.8, halfZ: 2.4, height: 3.2 },
-      { id: "test_lab", cx: 10, cz: 0, halfX: 2.4, halfZ: 2.4, height: 3.8 },
-      { id: "review", cx: 10, cz: 10, halfX: 2.6, halfZ: 2.6, height: 4.6 },
-      { id: "security", cx: -10, cz: 10, halfX: 2.4, halfZ: 2.8, height: 3.4 },
-      { id: "archives", cx: -10, cz: 0, halfX: 3.0, halfZ: 2.2, height: 2.6 },
+      { id: "dispatch", cx: -10, cz: -10, halfX: 2.1, halfZ: 2, height: 7.2 },
+      { id: "workshop", cx: 0, cz: -10, halfX: 3.2, halfZ: 2.3, height: 3.9 },
+      { id: "test_lab", cx: -10, cz: 10, halfX: 2.15, halfZ: 2.05, height: 2.05 },
+      { id: "review", cx: 10, cz: -10, halfX: 2.25, halfZ: 2.05, height: 3.7 },
+      { id: "security", cx: 10, cz: 10, halfX: 2.55, halfZ: 1.7, height: 2.65 },
+      { id: "archives", cx: -10, cz: 0, halfX: 2.8, halfZ: 2.15, height: 4 },
     ]);
+    for (const theme of THEMES)
+      expect(validateAccents(CITY_LAYOUT, theme.accents), theme.id).toEqual([]);
   });
 
   it("lists exactly the keys of the default city palette (CITY_PALETTE_KEYS cannot go stale)", () => {

@@ -31,6 +31,14 @@ export interface Bounds {
   maxZ: number;
 }
 
+/** One run of the people waiting for an area: its first place, then one every `step` along x. */
+export interface QueueArm {
+  x: number;
+  z: number;
+  /** Meters to the next place; negative runs west. */
+  step: number;
+}
+
 export interface WorkAreaLayout {
   id: AreaId;
   /** Display name ("Test Lab"). */
@@ -40,6 +48,8 @@ export interface WorkAreaLayout {
   height: number;
   /** Street node outside the building's front (south) side; the area's navigation anchor. */
   anchorId: string;
+  /** Where the line stands. Places are dealt to the arms in turn; one arm is a one-way line. */
+  queue: readonly QueueArm[];
   /** The area's workstation slots, in left-to-right order along the front. */
   slotIds: string[];
 }

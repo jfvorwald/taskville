@@ -83,7 +83,7 @@ const smooth = (t: number) => t * t * (3 - 2 * t);
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 export const DAY_AMBIENT = 1.15;
-export const NIGHT_AMBIENT = 1.1;
+export const NIGHT_AMBIENT = 1.02;
 export const DAY_SUN = 1.4;
 export const NIGHT_SUN = 0.9;
 

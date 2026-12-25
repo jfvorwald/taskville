@@ -16,8 +16,8 @@ export interface LightRig {
 
 const DAY_LIGHT = "#fff3de";
 const WARM_LIGHT = "#ffb06b";
-const MOON_LIGHT = "#9db4ff";
-const DAY_GROUND = "#8d93a0";
+const MOON_LIGHT = "#b7c9ea";
+const DAY_GROUND = "#8291a7";
 const SUN_DISTANCE = 14;
 const SUN_BASE_HEIGHT = 8;
 const SUN_PEAK_HEIGHT = 16;

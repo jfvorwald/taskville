@@ -4,6 +4,8 @@ import {
   type CityLayout,
   findPath,
   nodeById,
+  type QueueArm,
+  type WorkAreaLayout,
   type WorkstationSlot,
 } from "../layout/index.ts";
 
@@ -138,6 +140,8 @@ interface Walker {
   offZ: number;
   path: Waypoint[];
   last: Waypoint;
+  /** The way out of a line it has left, still to walk before the street. */
+  wayOut: Waypoint[];
   progressed: number;
   goal: Goal;
   area: AreaId | null;
@@ -155,9 +159,6 @@ interface Walker {
 
 const STEP_MS = 100;
 const LANE_FADE_M = 1;
-const QUEUE_SIDE_X = 2.6;
-const QUEUE_RANK_X = 0.8;
-const QUEUE_BACK_Z = 0.8;
 const SPAWN_RING = 8;
 const SPAWN_RADIUS = 1.75;
 /** Closer than this, even the walker with the right of way waits. */
@@ -181,7 +182,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     list.push(s);
     slotsByArea.set(s.areaId, list);
   }
-  const anchorOf = new Map(layout.areas.map((a) => [a.id, a.anchorId]));
+  const areaOf = new Map(layout.areas.map((a) => [a.id, a]));
   const barNodes = new Set(
     layout.breakSites.filter((s) => s.id === "bar").flatMap((s) => s.spots.map((p) => p.nodeId)),
   );
@@ -203,16 +204,100 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   // Slots and queues.
 
   function queueSpot(area: AreaId, index: number): Waypoint {
-    const anchor = anchorOf.get(area) as string;
-    const a = pos(anchor);
-    const side = index % 2 === 0 ? 1 : -1;
-    const rank = Math.floor(index / 2);
-    return {
-      x: a.x + side * (QUEUE_SIDE_X + rank * QUEUE_RANK_X),
-      z: a.z - QUEUE_BACK_Z,
-      node: anchor,
-      free: true,
+    const { anchorId, queue } = areaOf.get(area) as WorkAreaLayout;
+    const arm = queue[index % queue.length] as QueueArm;
+    const rank = Math.floor(index / queue.length);
+    return { x: arm.x + rank * arm.step, z: arm.z, node: anchorId, free: true };
+  }
+
+  /**
+   * The walk from the anchor to `spot`. `first`: the head of an arm, with nobody between it and
+   * the anchor. `leaving`: the walk back out, reversed. The lane is on the other side then, so
+   * its centerline moves over and the body crosses the same ground both ways.
+   */
+  function queueApproach(spot: Waypoint, first: boolean, leaving = false): Waypoint[] {
+    const anchor = pos(spot.node);
+    const laneWidth = Math.abs(lane);
+    const clearance = spacing + laneWidth;
+    const aisleZ = Math.max(anchor.z, spot.z + clearance);
+    const side = Math.sign(spot.x - anchor.x);
+    const turnX = first ? spot.x : spot.x + (leaving ? -side : side) * laneWidth;
+    const at = (x: number, z: number): Waypoint => ({ ...spot, x, z });
+
+    // The lane can drift from the centerline at a bend. Check the entire
+    // approach against the workstations with room for that drift.
+    const clearsSlots = (approach: Waypoint[]) =>
+      approach.every((to, i) => {
+        const from = i === 0 ? anchor : approach[i - 1];
+        const dx = to.x - from.x;
+        const dz = to.z - from.z;
+        const length = dx * dx + dz * dz;
+        if (length === 0) return true;
+        return layout.slots.every((slot) => {
+          const along = ((slot.x - from.x) * dx + (slot.z - from.z) * dz) / length;
+          const t = Math.max(0, Math.min(1, along));
+          return Math.hypot(from.x + dx * t - slot.x, from.z + dz * t - slot.z) >= clearance - 1e-8;
+        });
+      });
+
+    if (first && clearsSlots([spot])) return [spot];
+
+    const alongRow = (z: number) => {
+      const passZ = leaving ? z - 2 * side * laneWidth : z;
+      const turn = at(turnX, passZ);
+      return passZ === anchor.z ? [turn, spot] : [at(anchor.x, passZ), turn, spot];
     };
+    const regular = alongRow(aisleZ);
+    if (clearsSlots(regular)) return regular;
+
+    const backZ = spot.z - clearance;
+    const crossesBuilding = layout.areas.some(
+      ({ footprint: { cx, cz, halfX, halfZ } }) =>
+        anchor.z + laneWidth > cz - halfZ &&
+        backZ - laneWidth < cz + halfZ &&
+        Math.max(turnX, anchor.x) + laneWidth > cx - halfX &&
+        Math.min(turnX, anchor.x) - laneWidth < cx + halfX,
+    );
+    const behind = alongRow(backZ);
+    return !crossesBuilding && clearsSlots(behind) ? behind : regular;
+  }
+
+  /** Between the anchor and a place on the row, on the same side as `spot`. */
+  function walkingIn(w: Walker, spot: Waypoint): boolean {
+    const { x } = pos(spot.node);
+    return (
+      w.last.node === spot.node &&
+      Boolean(w.last.free || w.path[0]?.free) &&
+      Math.sign(w.lx - x) === Math.sign(spot.x - x)
+    );
+  }
+
+  /** The walk back to the anchor for a walker in line for `spot`, or still on its way in. */
+  function wayOutOf(w: Walker, spot: Waypoint): Waypoint[] {
+    // From where it stands on the row, which is between two places while the line moves up.
+    if (w.last.free && Math.abs(w.lz - spot.z) < 1e-9)
+      return queueApproach({ ...spot, x: w.lx }, false, true)
+        .slice(0, -1)
+        .reverse();
+    const anchor = pos(spot.node);
+    const side = Math.sign(spot.x - anchor.x);
+    const turn = queueApproach(spot, false).at(-2);
+    if (!walkingIn(w, spot) || !turn || (w.lx - anchor.x) * side <= Math.abs(lane)) return [];
+    // Back along the aisle it came in by, which may be behind the row. The lane is on the other
+    // side now. That is clear of the row, but where workstations line the aisle the centerline
+    // moves over, so the body crosses the same ground both ways.
+    const across = side * Math.abs(lane);
+    const beside = layout.slots.some(
+      (slot) =>
+        (slot.x - anchor.x) * (slot.x - w.lx) < 0 &&
+        Math.abs(slot.z - turn.z - across) < spacing - 1e-8,
+    );
+    const back = { ...turn, x: w.lx };
+    if (!beside) return [back, { ...turn, x: anchor.x }];
+    const z = turn.z - 2 * across;
+    // Three lanes long: shorter, and the centerline is over before the body has changed lanes.
+    const drift = Math.min(3 * Math.abs(across), Math.abs(w.lx - anchor.x));
+    return [back, { ...turn, x: w.lx - side * drift, z }, { ...turn, x: anchor.x, z }];
   }
 
   function releaseSlot(w: Walker) {
@@ -245,6 +330,9 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     for (const [area, line] of queues) {
       const i = line.indexOf(w.view.id);
       if (i < 0) continue;
+      const arms = areaOf.get(area)?.queue.length ?? 0;
+      const spot = queueSpot(area, i);
+      if (i >= arms) w.wayOut = wayOutOf(w, spot);
       line.splice(i, 1);
       refreshQueue(area);
     }
@@ -308,7 +396,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     return best;
   }
 
-  function targetOf(w: Walker): { node: string; free?: Waypoint } | null {
+  function targetOf(w: Walker): { node: string; approach?: Waypoint[] } | null {
     const g = w.goal;
     switch (g.kind) {
       case "stay":
@@ -316,9 +404,10 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       case "slot":
         return { node: g.slot.nodeId };
       case "queue": {
-        const index = (queues.get(g.area) ?? []).indexOf(w.view.id);
-        const spot = queueSpot(g.area, Math.max(0, index));
-        return { node: spot.node, free: spot };
+        const index = Math.max(0, (queues.get(g.area) ?? []).indexOf(w.view.id));
+        const spot = queueSpot(g.area, index);
+        const arms = areaOf.get(g.area)?.queue.length ?? 0;
+        return { node: spot.node, approach: queueApproach(spot, index < arms) };
       }
       case "home":
         return g.node === null ? null : { node: g.node };
@@ -329,10 +418,33 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     }
   }
 
+  /**
+   * Moving up in its own line: straight along the row, or nowhere. Still on the walk in, it
+   * carries on along the aisle to the new place. Null when it is not in that line yet.
+   */
+  function moveUp(w: Walker): Waypoint[] | null {
+    if (w.goal.kind !== "queue") return null;
+    const { area } = w.goal;
+    const index = Math.max(0, (queues.get(area) ?? []).indexOf(w.view.id));
+    const spot = queueSpot(area, index);
+    if (!walkingIn(w, spot)) return null;
+    if (w.last.free && Math.abs(w.lz - spot.z) < 1e-9)
+      return Math.abs(w.lx - spot.x) < 1e-9 ? [] : [spot];
+    const turn = queueApproach(spot, false).at(-2);
+    if (!turn) return null;
+    const first = index < (areaOf.get(area)?.queue.length ?? 0);
+    return [first ? { ...turn, x: spot.x } : turn, spot];
+  }
+
   function plan(w: Walker) {
     w.noPath = false;
     w.progressed = 0;
     w.blockedMs = 0;
+    const up = moveUp(w);
+    if (up !== null) {
+      w.path = up;
+      return;
+    }
     const t = targetOf(w);
     if (t === null) {
       // Stop where it stands: at the waypoint just reached, or the next one when mid-street,
@@ -359,8 +471,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       w.noPath = true;
       return;
     }
-    const path = best.nodeIds.map(point);
-    if (t.free) path.push(t.free);
+    const path = [...w.wayOut, ...best.nodeIds.map(point)];
+    if (t.approach) path.push(...t.approach);
     while (path.length > 0 && dist(path[0] as Waypoint, { x: w.lx, z: w.lz }) < 1e-9) {
       w.last = path.shift() as Waypoint;
     }
@@ -622,6 +734,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       offX: 0,
       offZ: 0,
       path: [],
+      wayOut: [],
       last: start,
       progressed: 0,
       goal: { kind: "stay" },
@@ -652,6 +765,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     w.lx = at.x;
     w.lz = at.z;
     w.last = at;
+    w.wayOut = at.free ? w.wayOut.filter((p) => p !== at) : [];
     w.view.x = w.lx + w.offX;
     w.view.z = w.lz + w.offZ;
   }
@@ -660,6 +774,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     const end = w.path[w.path.length - 1];
     if (end !== undefined) moveTo(w, end);
     w.path = [];
+    w.wayOut = [];
     w.offX = 0;
     w.offZ = 0;
     settle(w);

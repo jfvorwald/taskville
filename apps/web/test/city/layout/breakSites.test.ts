@@ -9,7 +9,7 @@ import {
 import { validateAccents } from "../../../src/themes/core/contract.ts";
 import { THEMES } from "../../../src/themes/core/themes.ts";
 
-// M9.02 assumed API: `layout.breakSites` is [bar, smoke]. Bar: north middle cell (center 0,-10),
+// M9.02 assumed API: `layout.breakSites` is [bar, smoke]. Bar: east middle cell (center 10,0),
 // 4 spots and props = 1 counter + 4 stools. Smoke: south middle cell (center 0,10), 3 spots and
 // props = 1 bench + 1 lamp. Spots are graph nodes of kind "break" with id `break:<site>:<index>`
 // (spot.nodeId). Break props are NOT repeated in `layout.props.lamps`/`trees`.
@@ -79,8 +79,8 @@ describe("break sites: the bar and the smoke corner", () => {
     expect(L.breakSites.map((s) => s.id)).toEqual(["bar", "smoke"]);
   });
 
-  it("puts the bar in the north middle cell and the smoke corner in the south middle cell", () => {
-    expect(site("bar").cell).toMatchObject({ cx: 0, cz: -10 });
+  it("puts the bar in the east middle cell and the smoke corner in the south middle cell", () => {
+    expect(site("bar").cell).toMatchObject({ cx: 10, cz: 0 });
     expect(site("smoke").cell).toMatchObject({ cx: 0, cz: 10 });
   });
 

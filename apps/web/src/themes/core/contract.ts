@@ -68,11 +68,9 @@ export const REQUIRED_TOKENS: readonly TokenName[] = [
   ...CITY_PALETTE_KEYS.map(cityToken),
 ];
 
-/**
- * Tokens a theme may set but need not: the panel's "succeeded" color has a default in
- * tokens.css, and a theme overrides it where the default is under 3:1 against its panel surface.
- */
-export const OPTIONAL_TOKENS: readonly TokenName[] = ["--tv-ok"];
+const ROOF_DAY_GLOW = "--tv-city-roof-day-glow";
+/** Optional colors for panel success text and the daylight tint on roof lights. */
+export const OPTIONAL_TOKENS: readonly TokenName[] = ["--tv-ok", ROOF_DAY_GLOW];
 
 /** Tokens whose value must be a `#rrggbb` color (everything but radius and font). */
 const NON_COLOR_TOKENS: ReadonlySet<string> = new Set(["--tv-radius", "--tv-font"]);
@@ -87,7 +85,7 @@ export type ThemeTokens = Record<TokenName, string>;
 export interface ThemeAccent {
   id: string;
   areas: readonly AreaId[] | "all";
-  tone: keyof CityPalette | "neon";
+  tone: keyof Omit<CityPalette, "roofDayGlow"> | "neon";
   glow: boolean;
   x: number;
   y: number;
@@ -127,6 +125,7 @@ export function resolveTokens(theme: ThemeDefinition, mode: ThemeMode): ThemeTok
 export function cityPaletteFromTokens(tokens: ThemeTokens): CityPalette {
   const palette = {} as CityPalette;
   for (const key of CITY_PALETTE_KEYS) palette[key] = tokens[cityToken(key)];
+  if (tokens[ROOF_DAY_GLOW] !== undefined) palette.roofDayGlow = tokens[ROOF_DAY_GLOW];
   return palette;
 }
 
@@ -146,6 +145,8 @@ export function applyHistoryTint(palette: CityPalette, tint: string, amount: num
   if (amount <= 0) return palette;
   const out = {} as CityPalette;
   for (const key of CITY_PALETTE_KEYS) out[key] = tintHex(palette[key], tint, amount);
+  if (palette.roofDayGlow !== undefined)
+    out.roofDayGlow = tintHex(palette.roofDayGlow, tint, amount);
   return out;
 }
 

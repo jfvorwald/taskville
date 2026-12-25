@@ -24,6 +24,7 @@ export {
   type NavNode,
   type NavNodeKind,
   type Plaza,
+  type QueueArm,
   type StreetGraph,
   type StreetLine,
   type Tree,

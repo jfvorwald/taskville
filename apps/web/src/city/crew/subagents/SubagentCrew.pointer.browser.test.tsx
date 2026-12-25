@@ -1,10 +1,10 @@
 import type { Object3D, Sprite } from "three";
 import { describe, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
-import { crewMarkerLabel } from "./crew.ts";
+import { crewMarkerLabel, FAN_OUT_MS } from "./crew.ts";
 import { pillMaterial } from "./resources.ts";
 import { FRAME_WAIT, LEAD, mount, type Scene, sub, WORKING_MS } from "./testScene.tsx";
-import { TINT_HEX } from "./tint.ts";
+import { SIGNAL_HEX } from "./tint.ts";
 
 // M5.02 round 5: the "+N crew" marker with a real pointer (ARCHITECTURE 2.9: "clicking it fans
 // the bots out briefly"). The scene has the real `InteractionLayer` next to the crew, which
@@ -18,8 +18,8 @@ import { TINT_HEX } from "./tint.ts";
 const LABEL = crewMarkerLabel(1);
 const MARKER_LOOKS = [
   pillMaterial(LABEL),
-  pillMaterial(LABEL, TINT_HEX.red),
-  pillMaterial(LABEL, TINT_HEX.amber),
+  pillMaterial(LABEL, SIGNAL_HEX.needs_you),
+  pillMaterial(LABEL, SIGNAL_HEX.trouble),
 ];
 
 const FOUR = [LEAD, sub("s1", "lead"), sub("s2", "lead"), sub("s3", "lead"), sub("s4", "lead")];
@@ -60,8 +60,11 @@ describe("the +N crew marker and a real pointer", () => {
       // The marker is not an agent: the click did not clear or change what was selected.
       expect(scene.selection.getSnapshot()).toBe("s1");
 
-      // And with nothing selected, it does not select anything either.
+      // And with nothing selected, it does not select anything either, once the crew is back.
+      scene.clock.now += FAN_OUT_MS + 1;
+      await vi.waitFor(() => expect(scene.spritesOf(MARKER_LOOKS)).toHaveLength(1), FRAME_WAIT);
       scene.selection.select(null);
+      await scene.frames(3);
       await userEvent.click(canvas, { position: onCanvas(scene, marker) });
       await scene.frames(3);
       expect(scene.selection.getSnapshot()).toBeNull();

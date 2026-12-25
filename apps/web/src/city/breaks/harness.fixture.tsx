@@ -8,6 +8,7 @@ import { type Agent, initialState, type ProjectState } from "../../data/domain.t
 import { createDataStore, type DataStore } from "../../data/store.ts";
 import { createAnchorSource } from "../../overlays/host/anchors.ts";
 import type { AnchorSource, OverlayProps } from "../../overlays/host/types.ts";
+import { raisesPalm } from "../agents/robot/testRobot.ts";
 import type { Emote } from "../attention/emote.ts";
 import { emoteMaterial } from "../attention/resources.ts";
 import { CITY_LAYOUT } from "../layout/index.ts";
@@ -109,20 +110,12 @@ export interface Harness {
   frames: (n: number) => Promise<void>;
   /** Every pooled emote the agent's drawing currently carries. */
   emotesOf: (id: string) => Emote[];
+  /** Whether the agent's robot asks for you with its open palm. */
+  asks: (id: string) => boolean;
   unmount: () => Promise<void>;
 }
 
-const EMOTES: readonly Emote[] = [
-  "!",
-  "?",
-  "...",
-  "zzz",
-  "sweat",
-  "puff",
-  "mug",
-  "sparkle",
-  "note",
-];
+const EMOTES: readonly Emote[] = ["?", "...", "zzz", "sweat", "puff", "mug", "sparkle", "note"];
 
 /** Renders the city (and `extra` DOM, such as the bubbles) over a store with a movable clock. */
 export async function mountCity(
@@ -174,6 +167,8 @@ export async function mountCity(
     const p = anchors.getAnchor(`agent:${id}`);
     return p === undefined ? undefined : { x: p[0], z: p[2] };
   };
+  const groupOf = (id: string): Object3D | undefined =>
+    root?.scene.children.find((o) => o.userData.agentId === id);
   return {
     store,
     clock,
@@ -183,10 +178,12 @@ export async function mountCity(
     at,
     apply: (state) => store.getState().applySnapshotState(state),
     frames,
+    asks: (id) => {
+      const group = groupOf(id);
+      return group !== undefined && raisesPalm(group);
+    },
     emotesOf: (id) => {
-      const group: Object3D | undefined = root?.scene.children.find(
-        (o) => o.userData.agentId === id,
-      );
+      const group = groupOf(id);
       const sprites: Sprite[] = [];
       group?.traverse((o) => {
         if ((o as Sprite).isSprite === true) sprites.push(o as Sprite);

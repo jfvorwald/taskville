@@ -5,6 +5,8 @@ import type { AgentLabelEntry, AgentView } from "./types.ts";
 
 export interface AgentsLayerProps {
   agents: readonly AgentView[];
+  /** The project these agents work in. */
+  projectId?: string | null;
   reducedMotion?: boolean;
   /**
    * Hands label text and world anchors to the world-labels slot (M3.03). Called when text or
@@ -16,7 +18,13 @@ export interface AgentsLayerProps {
 }
 
 /** All block agents, mounted inside the scene's `<Canvas>`. */
-export function AgentsLayer({ agents, reducedMotion = false, onLabels, now }: AgentsLayerProps) {
+export function AgentsLayer({
+  agents,
+  projectId = null,
+  reducedMotion = false,
+  onLabels,
+  now,
+}: AgentsLayerProps) {
   // A store update replaces every `AgentView`, usually with the same text. Keep the previous
   // entries while the text is unchanged so the slot hears about real changes only.
   const stable = useRef<readonly AgentLabelEntry[]>([]);
@@ -47,6 +55,7 @@ export function AgentsLayer({ agents, reducedMotion = false, onLabels, now }: Ag
         <AgentBlock
           key={agent.id}
           agent={agent}
+          projectId={projectId}
           reducedMotion={reducedMotion}
           localLabel={onLabels === undefined}
           {...(now === undefined ? {} : { now })}
