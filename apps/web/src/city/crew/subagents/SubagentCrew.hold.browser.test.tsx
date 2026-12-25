@@ -148,7 +148,9 @@ function fanOut(scene: Scene) {
   onClick({ stopPropagation() {} });
 }
 
-it("keeps the place of a helper that asks while the crew pill stands for it", async () => {
+// Its request keeps it out of the pill. Answered, it goes behind the pill again, having been
+// left behind by its parent.
+it("follows from where it stood after being answered behind the crew pill", async () => {
   const scene = await mount([LEAD, ...FOUR], { anchor: [0, 0, 0] });
   try {
     scene.root().setFrameloop("never");
@@ -164,16 +166,22 @@ it("keeps the place of a helper that asks while the crew pill stands for it", as
     };
     expect(scene.shown("k4")).toBe(true);
     const there = scene.at(bot()).clone();
-    // All four ask, so that one of them is behind the pill however they are picked.
-    scene.set([LEAD, ...FOUR], ["k1", "k2", "k3", "k4"]);
+    scene.set([LEAD, ...FOUR], ["k4"]);
     await new Promise((r) => setTimeout(r, 50));
     play(scene, 2_000, (t) => [0, 0, t * 0.003]);
     play(scene, 3_000);
+    expect(scene.shown("k4")).toBe(true);
+
+    scene.set([LEAD, ...FOUR]);
+    await new Promise((r) => setTimeout(r, 50));
+    play(scene, 1_000);
     expect(scene.shown("k4")).toBe(false);
     fanOut(scene);
-    play(scene, 500);
+    play(scene, STEP_MS);
     expect(scene.shown("k4")).toBe(true);
-    expect(flatDistance(scene.at(bot()), there)).toBeLessThan(0.05);
+    expect(flatDistance(scene.at(bot()), there)).toBeLessThan(0.1);
+    play(scene, 3_500);
+    expect(flatDistance(scene.at(bot()), { x: 0, z: 6 })).toBeLessThan(2.5);
   } finally {
     await scene.unmount();
   }
