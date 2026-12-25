@@ -174,7 +174,7 @@ describe("SubagentCrew in a scene", () => {
       const family = scene.bot("s1")?.parent;
       const marker = family?.children.find((o) => typeof clickOf(o) === "function");
       expect(marker).toBeDefined();
-      (clickOf(marker as Object3D) as () => void)();
+      (clickOf(marker as Object3D) as (event: object) => void)({ stopPropagation() {} });
       await vi.waitFor(() => expect(scene.shown("s4")).toBe(true), FRAME_WAIT);
       await vi.waitFor(() => expect(scene.shown("hiddenChild")).toBe(true), FRAME_WAIT);
     } finally {
@@ -305,7 +305,7 @@ describe("SubagentCrew in a scene", () => {
   const fanOut = (scene: Scene): void => {
     const marker = scene.bot("s1")?.parent?.children.find((o) => typeof clickOf(o) === "function");
     expect(marker).toBeDefined();
-    (clickOf(marker as Object3D) as () => void)();
+    (clickOf(marker as Object3D) as (event: object) => void)({ stopPropagation() {} });
   };
 
   it("takes the running crew of a bot out of sight when it goes behind the marker, and back with it on fan-out", async () => {

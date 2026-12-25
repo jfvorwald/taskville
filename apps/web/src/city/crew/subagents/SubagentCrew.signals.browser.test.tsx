@@ -7,7 +7,17 @@ import { suitColor } from "../../agents/robot/materials.ts";
 import { materialsOf, raisesPalm, robotIn } from "../../agents/robot/testRobot.ts";
 import { agentAnchorId } from "../../movement/anchorId.ts";
 import { RETURN_MS } from "./lifecycle.ts";
-import { FRAME_WAIT, LEAD, mount, partsOf, sub, T, WORKING_MS } from "./testScene.tsx";
+import {
+  agent,
+  FRAME_WAIT,
+  isShown,
+  LEAD,
+  mount,
+  partsOf,
+  sub,
+  T,
+  WORKING_MS,
+} from "./testScene.tsx";
 
 // M11.15: a helper drawn by the crew layer walks the way it goes, answers to a click on its
 // raised palm and wears its project's color.
@@ -164,6 +174,33 @@ it("keeps the +N crew pill under the feet after an orbit", async () => {
       expect(across).toBeCloseTo(0, 3);
       expect(up).toBeLessThan(-0.1);
     }
+  } finally {
+    await scene.unmount();
+  }
+}, 30_000);
+
+it("opens one crew with a click where the pills of two overlap", async () => {
+  const crew = (lead: string) => ["1", "2", "3", "4"].map((n) => sub(`${lead}${n}`, lead));
+  const scene = await mount([LEAD, agent("other"), ...crew("lead"), ...crew("other")], {
+    anchor: [0, 0, 0],
+    size: [600, 450],
+  });
+  try {
+    scene.anchors.setAnchor(agentAnchorId("other"), [0, 0, 0]);
+    await scene.frames(3);
+    scene.clock.now = WORKING_MS;
+    await scene.frames(5);
+    const pill = scene.find((o) => o.userData.crewControl === true && isShown(o))[0];
+    if (pill === undefined) throw new Error("No crew pill");
+    const { camera, gl } = scene.root();
+    const at = scene.at(pill).project(camera);
+    const { width, height } = gl.domElement.getBoundingClientRect();
+    expect([scene.shown("lead4"), scene.shown("other4")]).toEqual([false, false]);
+    await userEvent.click(gl.domElement, {
+      position: { x: ((at.x + 1) * width) / 2, y: ((1 - at.y) * height) / 2 },
+    });
+    await scene.frames(3);
+    expect([scene.shown("lead4"), scene.shown("other4")].filter(Boolean)).toHaveLength(1);
   } finally {
     await scene.unmount();
   }

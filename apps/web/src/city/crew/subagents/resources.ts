@@ -152,7 +152,7 @@ export function placeMarker(
 
 /** The `raycast` of a pill that is drawn over the buildings: in front of them for the pointer too. */
 export function onTopOfScene(this: Sprite, raycaster: Raycaster, hits: Intersection[]): void {
-  if (!this.visible) return;
+  for (let o: Object3D | null = this; o !== null; o = o.parent) if (!o.visible) return;
   const others = hits.length;
   Sprite.prototype.raycast.call(this, raycaster, hits);
   const hit = hits[others];

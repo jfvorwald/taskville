@@ -1,4 +1,4 @@
-import { useFrame } from "@react-three/fiber";
+import { type ThreeEvent, useFrame } from "@react-three/fiber";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Group, type Mesh, type Object3D, type Sprite, Vector3 } from "three";
 import { type Agent, type Attention, presenceIndex } from "../../../data/domain.ts";
@@ -300,9 +300,14 @@ function CrewFamilyView({
     [places, anchors],
   );
 
-  const onMarkerClick = useCallback(() => {
-    fannedAtMs.current = store.now();
-  }, [store]);
+  const onMarkerClick = useCallback(
+    (event: ThreeEvent<MouseEvent>) => {
+      // Where two pills overlap, the one on top gets the click.
+      event.stopPropagation();
+      fannedAtMs.current = store.now();
+    },
+    [store],
+  );
 
   useFrame(({ camera }) => {
     const g = root.current;

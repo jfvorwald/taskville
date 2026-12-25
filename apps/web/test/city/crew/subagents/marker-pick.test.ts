@@ -1,4 +1,4 @@
-import { BoxGeometry, Group, Mesh, OrthographicCamera, Sprite } from "three";
+import { BoxGeometry, Group, Mesh, OrthographicCamera, Raycaster, Sprite, Vector2 } from "three";
 import { describe, expect, it } from "vitest";
 import { onTopOfScene, PILL_SIZE } from "../../../../src/city/crew/subagents/resources.ts";
 import { createPicker } from "../../../../src/city/interaction/pick.ts";
@@ -44,6 +44,16 @@ describe("picking the +N crew pill", () => {
       picker.pick(0, 0, camera, order);
       expect(picker.control).toBe(nearer);
     }
+  });
+
+  it("lets every pointer through a pill whose crew is out of sight", () => {
+    const { camera, pill } = scene();
+    const family = new Group().add(pill);
+    const ray = new Raycaster();
+    ray.setFromCamera(new Vector2(0, 0), camera);
+    expect(ray.intersectObject(pill)).toHaveLength(1);
+    family.visible = false;
+    expect(ray.intersectObject(pill)).toHaveLength(0);
   });
 
   it("finds the building beside the pill, and where the pill is hidden", () => {
