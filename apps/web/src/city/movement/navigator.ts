@@ -175,6 +175,8 @@ interface Walker {
   hold: boolean;
   /** A request cancelled its trip, and no new one has been taken up since. */
   halted: boolean;
+  /** Where the crew layer last drew it, and whether it was moving then. */
+  drawn: { readonly x: number; readonly z: number; readonly moving: boolean } | null;
   /** It stops behind itself: it steps back there facing as it was. */
   backing: boolean;
   /** Where it stood before it stepped aside to be seen: it goes back by there. */
@@ -766,9 +768,9 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     return onAPlace ?? crowded?.stop ?? at(w.lx, w.lz);
   }
 
-  /** Is its head, standing where it is, behind somebody? */
-  function headHidden(w: Walker): boolean {
-    const body = { x: w.lx + w.offX, z: w.lz + w.offZ };
+  /** Would its head or raised hand be behind somebody here? */
+  function headHidden(w: Walker, x: number, z: number): boolean {
+    const body = { x: x + w.offX, z: z + w.offZ };
     for (const o of walkers.values()) {
       const there = o === w ? undefined : standsAt(o);
       if (there && covers.inFront(body, there) && covers.hides(body, there, o.hold).head) {
@@ -786,7 +788,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   function needsRoom(w: Walker): boolean {
     if (w.path.length > 0 || w.departing || w.view.gone) return false;
     if (byCrew(w)) return false;
-    if (w.hold) return meetsAsker(w, w.lx, w.lz) || headHidden(w);
+    if (w.hold) return meetsAsker(w, w.lx, w.lz) || headHidden(w, w.lx, w.lz);
     return w.area === null && w.breakNode === null && meetsAsker(w, w.lx, w.lz);
   }
 
@@ -823,6 +825,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     for (const node of plazaNodes) {
       const { x, z } = pos(node);
       if (heldByOther(w, node) || meetsAsker(w, x, z) || inTheWay(w, x, z)) continue;
+      if (w.hold && headHidden(w, x, z)) continue;
       if (!openWay(w, x, z)) continue;
       const crossed = crossing(w, { x, z });
       const total = dist({ x: w.lx, z: w.lz }, { x, z });
@@ -872,6 +875,15 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     w.aside ??= { ...w.last, x: w.lx, z: w.lz };
     w.path = [{ ...w.last, ...to, free: true }];
     w.still = true;
+  }
+
+  /** Whether a helper has come to rest since the last look: the crew layer walks it, not `step`. */
+  function helperArrived(w: Walker): boolean {
+    const at = byCrew(w) ? options.drawnAt?.(w.view.id) : undefined;
+    const was = w.drawn;
+    const moving = at !== undefined && (was === null || dist(was, at) > 1e-3);
+    w.drawn = at === undefined ? null : { x: at.x, z: at.z, moving };
+    return was?.moving === true && !moving;
   }
 
   /** Steps those who need it to where they are seen, or out of the way of one who asks. */
@@ -1067,6 +1079,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       area: intent.area ?? intent.initialArea ?? null,
       hold: false,
       halted: false,
+      drawn: null,
       backing: false,
       aside: null,
       pending: null,
@@ -1454,6 +1467,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         for (const w of walkers.values()) settle(w);
         confirm(nowMs);
       }
+      for (const w of walkers.values()) if (helperArrived(w)) arrived = true;
       // One who has just come to rest may stand over one who asks, and no new intent says so.
       if (arrived) {
         arrived = false;

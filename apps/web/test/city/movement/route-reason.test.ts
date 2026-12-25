@@ -732,6 +732,51 @@ it.each([
   expect(silhouettes(L)(stop, free, false)).toBe(false);
 });
 
+/** One that asks on the plaza, and a helper drawn where `helperAt` says. */
+function askerAndHelper(helperAt: (asker: Point, now: number) => Point) {
+  let drawn: Point | undefined;
+  const nav = createNavigator({
+    confirmMs: CONFIRM_MS,
+    drawnAt: (id) => (id === "b:h" ? drawn : undefined),
+  });
+  const intents = [work("a", null, { hold: true }), work("b:h", "review", { parentId: "b" })];
+  nav.sync(intents, { place: true });
+  const start = at(nav, "a");
+  const states: string[] = [];
+  for (let now = 0; now <= 20_000; now += FRAME_MS) {
+    drawn = helperAt(start, now);
+    // The store says something else now and then, but nothing after the helper has set out.
+    if (now === 1_000) nav.sync(intents);
+    nav.tick(now);
+    if (now > 15_000) states.push(at(nav, "a").state);
+  }
+  return { start, end: at(nav, "a"), helper: drawn as Point, states: [...new Set(states)] };
+}
+/** The ground point drawn `dx`, `dy` px from `from`. */
+function drawnFrom(from: Point, dx: number, dy: number): Point {
+  const [o, e, s] = [screenOf(0, 0), screenOf(1, 0), screenOf(0, 1)];
+  const [a, b, c, d] = [e.x - o.x, s.x - o.x, e.y - o.y, s.y - o.y];
+  const det = a * d - b * c;
+  return { x: from.x + (d * dx - b * dy) / det, z: from.z + (a * dy - c * dx) / det };
+}
+
+it("moves off when only its raised hand is hidden, and then stands still", () => {
+  // Too far aside to lie over its body, near enough to hide the hand.
+  const { start, end, helper, states } = askerAndHelper((asker) => drawnFrom(asker, 45, 40));
+  expect(silhouettes(L).hides(start, helper, false).head).toBe(true);
+  expect(silhouettes(L).hides(end, helper, false).head).toBe(false);
+  expect(states).toEqual(["stuck"]);
+});
+
+it("moves off when a helper comes to stand in front of it, with no new intent", () => {
+  const { start, end, helper, states } = askerAndHelper((asker, now) =>
+    drawnFrom(asker, 0, 30 + Math.max(0, 8_000 - now) / 10),
+  );
+  expect(silhouettes(L).hides(start, helper, false).head).toBe(true);
+  expect(silhouettes(L).hides(end, helper, false).head).toBe(false);
+  expect(states).toEqual(["stuck"]);
+});
+
 describe("how sure a destination is, across a request", () => {
   // The walk to the Archives is interrupted; the Test Lab arrives with the request or during it.
   it.each([
