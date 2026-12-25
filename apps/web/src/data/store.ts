@@ -106,7 +106,12 @@ export function createDataStore(options: DataStoreOptions = {}): DataStore {
   const now = options.now ?? Date.now;
 
   /** Derived fields for `next`, reusing the previous references when their inputs are unchanged. */
-  function derive(prev: DataState, next: ProjectState, force = false) {
+  function derive(
+    prev: DataState,
+    next: ProjectState,
+    force = false,
+    connection: Connection = prev.connection,
+  ) {
     const before = prev.state;
     const agentsSame = before !== null && before.agents === next.agents;
     const agents = agentsSame ? prev.agents : Object.values(next.agents);
@@ -121,8 +126,14 @@ export function createDataStore(options: DataStoreOptions = {}): DataStore {
     ) {
       return { agents, attention: prev.attention, counts: prev.counts };
     }
-    const records = attention(next, now());
-    return { agents, attention: records, counts: attentionCounts(next, now()) };
+    // While disconnected, no news says nothing about the agents, so nobody has gone quiet.
+    const offline = connection === "stale" || connection === "failed";
+    const options = offline ? { silentThresholdMs: Number.POSITIVE_INFINITY } : {};
+    return {
+      agents,
+      attention: attention(next, now(), options),
+      counts: attentionCounts(next, now(), options),
+    };
   }
 
   const listeners = new Set<(event: StoredEnvelope) => void>();
@@ -157,9 +168,19 @@ export function createDataStore(options: DataStoreOptions = {}): DataStore {
       }
     },
 
-    setConnection: (connection) => set({ connection }),
+    // After a reconnect the next event or refresh looks for silence again.
+    setConnection: (connection) =>
+      set((s) => ({
+        connection,
+        ...(connection === "stale" && s.state !== null ? derive(s, s.state, true, connection) : {}),
+      })),
 
-    fail: (error) => set({ connection: "failed", error }),
+    fail: (error) =>
+      set((s) => ({
+        connection: "failed",
+        error,
+        ...(s.state === null ? {} : derive(s, s.state, true, "failed")),
+      })),
   }));
 
   return Object.assign(store, {

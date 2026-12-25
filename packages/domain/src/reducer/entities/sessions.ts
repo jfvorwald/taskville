@@ -1,5 +1,6 @@
+import type { Activity } from "@taskville/protocol";
 import { getOwn, omit, optional, put } from "./maps.ts";
-import { compareTimestamps } from "./time.ts";
+import { compareTimestamps, laterTimestamp } from "./time.ts";
 import type {
   ActivityEntry,
   AgentActivity,
@@ -14,6 +15,17 @@ import type {
 // first reported it, and no other agent's events change it: in-process teammates share the
 // lead's session_id (S-2), so their activity is the teammate's own, not the lead's session's.
 
+/** The activities that are work, as opposed to idle, waiting or unknown. */
+export const WORKING: ReadonlySet<Activity> = new Set<Activity>([
+  "implementing",
+  "testing",
+  "reviewing",
+  "researching",
+  "documenting",
+  "dispatching",
+  "handing_off",
+]);
+
 const unknownActivity = (since: string): ActivityEntry => ({
   activity: "unknown",
   heuristic: false,
@@ -26,8 +38,8 @@ function ownSession(s: EntitiesState, agentId: string, sessionId: string): Sessi
   return session?.agentId === agentId ? session : undefined;
 }
 
-/** Claude Code's ID for an agent running inside another agent's session (`<session>:<agent>`). */
-const NESTED_CLAUDE_CODE_AGENT = /^claude-code:[^:]+:[^:]+$/;
+/** The ID of an agent running inside another agent's session (`<runtime>:<session>:<agent>`). */
+const NESTED_AGENT = /^(?:claude-code|codex):[^:]+:[^:]+$/;
 
 /**
  * Whether `agentId` may own a session it names first (M2.13). A subagent never does, nor does
@@ -37,7 +49,7 @@ const NESTED_CLAUDE_CODE_AGENT = /^claude-code:[^:]+:[^:]+$/;
  */
 function mayOwnSession(s: EntitiesState, agentId: string): boolean {
   if (getOwn(s.agents, agentId)?.kind === "subagent") return false;
-  return !NESTED_CLAUDE_CODE_AGENT.test(agentId);
+  return !NESTED_AGENT.test(agentId);
 }
 
 /**
@@ -80,9 +92,20 @@ export function applySessionStarted(
     (existing.endedAt !== undefined && compareTimestamps(e.occurredAt, existing.endedAt) > 0);
   let session: Session;
   if (reopens) {
-    // New, or reopened after it ended: it becomes the most recently started session.
+    // New, or reopened after it ended: it becomes the most recently started session. What the
+    // new run already reported before this start stays.
+    const isNewer = (at: string | undefined) =>
+      at !== undefined && compareTimestamps(at, e.occurredAt) > 0;
     session = {
-      ...(existing === undefined ? {} : omit(existing, ["endedAt"])),
+      ...(existing === undefined
+        ? {}
+        : {
+            ...omit(
+              existing,
+              isNewer(existing.lastLiveWorkAt) ? ["endedAt"] : ["endedAt", "lastLiveWorkAt"],
+            ),
+            reopenedAt: e.occurredAt,
+          }),
       id: sessionId,
       agentId,
       sourceId: existing?.sourceId ?? e.sourceId,
@@ -91,17 +114,99 @@ export function applySessionStarted(
       startedAt: e.occurredAt,
       startSeq: e.ingestSequence,
       ...workingDirectory,
-      activity: unknownActivity(e.occurredAt),
+      activity:
+        existing !== undefined && isNewer(existing.activity.since)
+          ? existing.activity
+          : unknownActivity(e.occurredAt),
     };
   } else {
     // Already open, or a late start for an ended session: fill in what was missing.
+    const again =
+      existing.endedAt === undefined &&
+      existing.startedAt !== undefined &&
+      compareTimestamps(e.occurredAt, existing.startedAt) > 0;
     session = {
       ...existing,
+      ...(again
+        ? { lastStartAt: laterTimestamp(existing.lastStartAt ?? e.occurredAt, e.occurredAt) }
+        : {}),
       startedAt: existing.startedAt ?? e.occurredAt,
       ...workingDirectory,
     };
   }
   return { ...s, sessions: put(s.sessions, sessionId, session) };
+}
+
+/**
+ * When the session of `e` started again, if `e` belongs to its run before that; otherwise
+ * undefined. Such an event is history, however it arrives. It covers the session's own agent and
+ * its unregistered helpers. A registered helper can work on across its parent's restart.
+ */
+export function earlierRunEndedAt(s: EntitiesState, e: DomainEvent): string | undefined {
+  if (e.agentId === undefined || e.sessionId === undefined) return undefined;
+  const session = getOwn(s.sessions, e.sessionId);
+  if (session?.reopenedAt === undefined) return undefined;
+  if (compareTimestamps(e.occurredAt, session.reopenedAt) >= 0) return undefined;
+  const covered = session.agentId === e.agentId || getOwn(s.agents, e.agentId)?.registered !== true;
+  return covered ? session.reopenedAt : undefined;
+}
+
+/** Whether `e` ends a run from before the session's latest start, and arrived after that start. */
+export function endsEarlierRun(s: EntitiesState, e: DomainEvent): boolean {
+  if (e.type !== "session.ended" || e.sessionId === undefined) return false;
+  const startAt = getOwn(s.sessions, e.sessionId)?.lastStartAt;
+  return startAt !== undefined && compareTimestamps(e.occurredAt, startAt) < 0;
+}
+
+/** Whether the agent has an open session other than `sessionId`. */
+export const hasOtherOpenSession = (
+  s: EntitiesState,
+  agentId: string,
+  sessionId: string,
+): boolean =>
+  Object.values(s.sessions).some(
+    (o) => o.agentId === agentId && o.id !== sessionId && o.endedAt === undefined,
+  );
+
+/** The hook sources. A transcript or another importer is not evidence of live work. */
+const LIVE_RUNTIMES: ReadonlySet<string> = new Set(["claude-code", "codex"]);
+
+/** Records a live start of work in the agent's own session (`Session.lastLiveWorkAt`). */
+export function markLiveWork(s: EntitiesState, e: DomainEvent, agentId: string): EntitiesState {
+  if (e.late || e.provenance !== "live" || !LIVE_RUNTIMES.has(e.sourceId)) return s;
+  if (e.sessionId === undefined) return s;
+  // A tool can be reported before the session's own start.
+  const ensured = ensureSession(s, e, agentId, e.sessionId);
+  const session = ownSession(ensured, agentId, e.sessionId);
+  if (session === undefined) return s;
+  const turnAt = session.lastTurnEventAt;
+  if (turnAt !== undefined && compareTimestamps(e.occurredAt, turnAt) < 0) return s;
+  const lastLiveWorkAt =
+    session.lastLiveWorkAt === undefined
+      ? e.occurredAt
+      : laterTimestamp(session.lastLiveWorkAt, e.occurredAt);
+  return {
+    ...ensured,
+    sessions: put(ensured.sessions, session.id, { ...session, lastLiveWorkAt }),
+  };
+}
+
+/** A turn event ends the work before it. Work that started after it stays. */
+export function clearLiveWork(
+  s: EntitiesState,
+  e: DomainEvent,
+  agentId: string,
+  sessionId: string,
+): EntitiesState {
+  const session = ownSession(s, agentId, sessionId);
+  if (session === undefined) return s;
+  const work = session.lastLiveWorkAt;
+  const over = work !== undefined && compareTimestamps(work, e.occurredAt) <= 0;
+  const next: Session = {
+    ...(over ? omit(session, ["lastLiveWorkAt"]) : session),
+    lastTurnEventAt: laterTimestamp(session.lastTurnEventAt ?? e.occurredAt, e.occurredAt),
+  };
+  return { ...s, sessions: put(s.sessions, sessionId, next) };
 }
 
 export function applySessionEnded(
@@ -113,6 +218,8 @@ export function applySessionEnded(
   const ensured = ensureSession(s, e, agentId, sessionId);
   const session = ownSession(ensured, agentId, sessionId);
   if (session === undefined || session.endedAt !== undefined) return ensured;
+  // An end from before the latest start is an earlier run's, reported after the resume.
+  if (endsEarlierRun(ensured, e)) return ensured;
   // A late end older than the session's activity is history: the session has moved on (M7.15).
   if (e.late && compareTimestamps(e.occurredAt, session.activity.since) < 0) return ensured;
   return {

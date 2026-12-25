@@ -1,5 +1,6 @@
 import {
   callsClosedAtBoundary,
+  earlierRunEndedAt,
   initialState,
   type ProjectState,
   RETAIN_FINISHED_AGENTS,
@@ -219,16 +220,19 @@ export class ToolCallTracker {
       if (existing?.startedAt !== undefined) return undefined;
       const filePaths = existing?.filePaths.length ? existing.filePaths : (p.filePaths ?? []);
       const summary = existing?.summary ?? p.summary;
+      // A call of the session's run before it started again cannot be running (M11.07).
+      const closedAt = earlierRunEndedAt(this.#state, event);
+      const finishedAt = existing === undefined ? closedAt : existing.finishedAt;
       const call: FeedToolCall = {
         // Its finish may have arrived first: keep the outcome, fill in what the start reports.
         toolCallId: p.toolCallId,
         agentId: event.agentId,
-        phase: existing?.phase ?? "running",
+        phase: existing?.phase ?? (closedAt === undefined ? "running" : "unfinished"),
         toolName: p.toolName,
         filePaths: [...filePaths],
         ...(summary === undefined ? {} : { summary }),
         startedAt: event.occurredAt,
-        ...(existing?.finishedAt === undefined ? {} : { finishedAt: existing.finishedAt }),
+        ...(finishedAt === undefined ? {} : { finishedAt }),
         ...(existing?.durationMs === undefined ? {} : { durationMs: existing.durationMs }),
       };
       this.#calls.set(call.toolCallId, call);

@@ -23,9 +23,9 @@ ProjectState
 
 | Entity | Fields | Rules |
 | --- | --- | --- |
-| Agent | `id`, `sourceId`, `sourceAgentId`, `displayName`, `role`, `kind`, `parentAgentId?`, `teamId?`, `connection`, `lastSeenAt`, `finishedAt?`, `toolCallCount`, `consecutiveToolFailures`, `lastTurn?` | Identity key is `(sourceId, sourceAgentId)`; never merged on `displayName`. `parentAgentId` only for `subagent`; `teamId` only for `lead` and `teammate`. `finishedAt` set by `agent.finished` (finished subagents are hidden by `status` unless `--all`) |
+| Agent | `id`, `sourceId`, `sourceAgentId`, `displayName`, `role`, `kind`, `parentAgentId?`, `teamId?`, `connection`, `lastSeenAt`, `finishedAt?`, `toolCallCount`, `consecutiveToolFailures`, `lastTurn?`, `lastTurnAt?`, `lastTurnSessionId?` | Identity key is `(sourceId, sourceAgentId)`; never merged on `displayName`. `parentAgentId` only for `subagent`; `teamId` only for `lead` and `teammate`. `finishedAt` set by `agent.finished` (finished subagents are hidden by `status` unless `--all`) |
 | Team | `id`, `leadAgentId`, `memberAgentIds[]`, `startedAt`, `endedAt?` | Members are the agents whose `teamId` equals the team ID, ordered by registration |
-| Session | `id`, `agentId`, `sourceId`, `workingDirectory?`, `startedAt`, `endedAt?`, `provenance` | An agent may have several open sessions. Owned by the first agent that names it and may own one: a `subagent`, or an agent that runs inside another agent's session (Claude Code ID form `claude-code:<session>:<agent>`, such as in-process teammates and helpers, M2.13), never owns a session |
+| Session | `id`, `agentId`, `sourceId`, `workingDirectory?`, `startedAt`, `endedAt?`, `reopenedAt?`, `lastStartAt?`, `lastTurnEventAt?`, `lastLiveWorkAt?`, `provenance` | An agent may have several open sessions. Owned by the first agent that names it and may own one: a `subagent`, or an agent that runs inside another agent's session (ID form `claude-code:<session>:<agent>` or `codex:<session>:<agent>`, such as in-process teammates and helpers, M2.13), never owns a session |
 | ToolCall | `id`, `agentId`, `sessionId?`, `toolName`, `phase`, `filePaths[]`, `summary?`, `evidenceIds[]`, `startedAt`, `finishedAt?`, `durationMs?` | Opened by `tool_call.started`, closed by `tool_call.finished`, or closed `unfinished` by a later boundary (see "Unfinished tool calls") |
 | Task | `id`, `title`, `status`, `assignedAgentIds[]`, `relatedTaskIds[]`, `updatedAt`, `transitionWarning?` | `assignedAgentIds` ordered by assignment time |
 | AgentActivity | `agentId`, `sessionId?`, `taskId?`, `activity`, `heuristic`, `since`, `latestEvidence?`, `openSessionCount` | Primary activity = most recently started open session's activity |
@@ -89,7 +89,9 @@ call is closed with phase `unfinished` (never `succeeded` or `failed`) and
 - for a call of an unregistered agent (never seen in `agent.registered`, as with
   helper agents): the same boundary events from the agent that owns the call's
   session;
-- `session.ended` of the call's session, from any agent.
+- `session.ended` of the call's session, from any agent;
+- `session.started` of the call's session when it starts again after an end, for calls that
+  started before it.
 
 A registered agent's running call is never closed by another agent's turn (a
 background subagent keeps running after its parent's Stop). Closing does not change
@@ -312,7 +314,7 @@ stored in reducer state and is not part of `stateHash`.
 | `needs_you` | request kind | An `open` PendingRequest exists for the agent; `requestId` set | The request leaves `open` | no |
 | `trouble` | `stop_failure` | `session.turn_failed` is the agent's latest turn event | A later `session.prompt_submitted` or successful `tool_call.finished` | no |
 | `trouble` | `tool_failures` | `consecutiveToolFailures >= 3` | A succeeded tool call resets the counter | no |
-| `trouble` | `silent` | The agent is connected and not finished, holds no `needs_you` or `waiting` record, and `now - lastSeenAt` exceeds the threshold (default 10 min) | Any event from the agent | yes |
+| `trouble` | `silent` | The agent is connected, or its connection is unknown and it is working with live work seen (below). It is not closed, holds no `needs_you` or `waiting` record, and `now - lastSeenAt` exceeds the threshold (default 10 min) | Any event from the agent | yes |
 | `waiting` | `turn_ended` | `session.turn_ended` is the agent's latest turn event, and the agent is not a `teammate` (a teammate's turn ending means idle, not waiting on you; M2.13) | Next prompt or tool call | no |
 | `waiting` | `idle_prompt` | `session.idle_prompt` is the agent's latest turn event | Next prompt or tool call | no |
 
@@ -320,6 +322,20 @@ An agent can hold several records; `needs_you` sorts first, then `trouble`, then
 `waiting`, each by `since` ascending. The `reason` of a `needs_you` record is the
 request's stored `reason`; a heuristic record's reason is generated text such as
 "quiet for 12 min" and is labeled heuristic.
+
+A main session never reports a connection. For one, silence needs evidence of current work: an
+open session with `lastLiveWorkAt`, the time of the latest live tool or working activity start
+that Claude Code or Codex reported for the session's own agent. A turn event or a new start of
+the session clears it, unless the work started later. Work from before the session's latest turn
+event (`lastTurnEventAt`) never sets it, nor do late events, transcripts and helpers. Nothing
+infers a connection from it. The browser reports no silence while it is disconnected itself.
+
+A session starts again when `session.started` is newer than its recorded end (`reopenedAt`). Its
+earlier run then no longer describes the agent: its turn result and running calls go, and the
+failure count returns to 0 unless another session of the agent is open. An event of that session
+older than `reopenedAt` is history whenever it arrives. A turn result belongs to its session
+(`lastTurnSessionId`), so a wait in one session does not hide a tool running in another. An end
+older than the latest start of an open session (`lastStartAt`) does not close it.
 
 An agent is closed when it has finished (`finishedAt`), or it owns sessions and its
 `openSessionCount` is 0. A helper owns no session, so its parent's session ending does not

@@ -168,4 +168,36 @@ describe("data store", () => {
     store.getState().refreshAttention();
     expect(store.getState().counts.trouble).toBe(1);
   });
+
+  it.each(["stale", "failed"] as const)("reports nobody quiet while %s", (connection) => {
+    let now = Date.parse("2026-10-30T10:05:00Z");
+    const emit = eventBuilder();
+    const store = createDataStore({ now: () => now });
+    store.getState().reset(PROJECT);
+    const events = [
+      ...registered(emit, "a1"),
+      emit("agent.connected", "a1"),
+      ...registered(emit, "a2"),
+      emit("session.turn_failed", "a2"),
+    ];
+    store.getState().applySnapshotState(events.reduce(reduce, initialState(PROJECT)));
+    store.getState().setConnection("live");
+    now += 11 * 60_000;
+    store.getState().refreshAttention();
+    const kinds = () => store.getState().attention.map((r) => r.kind);
+    expect(kinds()).toContain("silent");
+    expect(store.getState().counts.trouble).toBe(2);
+
+    if (connection === "stale") store.getState().setConnection("stale");
+    else store.getState().fail("unauthorized");
+    expect(kinds()).toEqual(["stop_failure"]);
+    now += 60_000;
+    store.getState().refreshAttention();
+    expect(kinds()).toEqual(["stop_failure"]);
+    expect(store.getState().counts.trouble).toBe(1);
+
+    store.getState().setConnection("live");
+    store.getState().refreshAttention();
+    expect(kinds()).toContain("silent");
+  });
 });

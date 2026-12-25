@@ -55,6 +55,8 @@ export interface Agent {
   /** The agent's latest turn event, until a prompt or tool call clears it. */
   readonly lastTurn?: LastTurn;
   readonly lastTurnAt?: string;
+  /** The session that reported `lastTurn`. */
+  readonly lastTurnSessionId?: string;
 }
 
 export interface Team {
@@ -87,6 +89,17 @@ export interface Session {
   /** Ingest sequence at which the session was opened; breaks start-time ties for primary. */
   readonly startSeq: number;
   readonly endedAt?: string;
+  /** When it last started again after an end. Anything older belongs to an earlier run. */
+  readonly reopenedAt?: string;
+  /** The latest start reported while it was already open, as a quick resume can be. */
+  readonly lastStartAt?: string;
+  /** The owner's latest turn event or end. Work from before it is not current. */
+  readonly lastTurnEventAt?: string;
+  /**
+   * When Claude Code or Codex last reported live that the owner started work here: a tool, or an
+   * activity that is work. Absent after a turn event or a new start, until work starts again.
+   */
+  readonly lastLiveWorkAt?: string;
   readonly workingDirectory?: string;
   readonly activity: ActivityEntry;
 }

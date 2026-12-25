@@ -27,6 +27,7 @@ export {
   applyRegistration,
   callsClosedAtBoundary,
   compareTimestamps,
+  earlierRunEndedAt,
   initialEntities,
   MAX_OPEN_TOOL_CALLS_PER_AGENT,
   reduceEntities,
@@ -39,7 +40,7 @@ export {
   type Retired,
 } from "./retention.ts";
 
-export const REDUCER_VERSION = 26;
+export const REDUCER_VERSION = 27;
 
 export interface ProjectMeta {
   readonly projectId: string;

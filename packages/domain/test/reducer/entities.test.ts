@@ -91,7 +91,7 @@ describe("root reducer", () => {
   it("hashes state as <reducerVersion>:<sha256 of canonical JSON>", () => {
     const state = initialState("p1");
     expect(projectStateHash(state)).toBe(stateHash(REDUCER_VERSION, state));
-    expect(projectStateHash(state)).toMatch(/^26:[0-9a-f]{64}$/);
+    expect(projectStateHash(state)).toMatch(/^27:[0-9a-f]{64}$/);
   });
 
   it("rejects an event from another project", () => {
@@ -684,6 +684,7 @@ describe("sessions and activity", () => {
       provenance: "live",
       firstSeenAt: "2026-10-30T10:00:01Z",
       startSeq: 1,
+      lastTurnEventAt: "2026-10-30T10:00:01Z",
       activity: { activity: "unknown", heuristic: false, since: "2026-10-30T10:00:01Z" },
     });
     expect(state.activity.a1?.openSessionCount).toBe(1);
