@@ -25,6 +25,8 @@ export interface LayoutCard {
   readonly body?: Rect | undefined;
   /** Its person has arrived and stands still: a card far off may move to a better place. */
   readonly settle?: boolean | undefined;
+  /** A count, whose place is its own: it is held there whatever else is tried. */
+  readonly pinned?: boolean | undefined;
 }
 
 export interface LayoutRequest {
@@ -364,7 +366,7 @@ function run(
       waiting = waiting.filter((card) => !held.has(card));
     }
     for (const card of waiting) {
-      const found = place(board, card);
+      const found = (card.pinned ? kept(board, card) : undefined) ?? place(board, card);
       if (found === undefined) overflow.add(card.id);
       else put(board, card, found);
     }
@@ -426,8 +428,10 @@ function longest({ placed }: LayoutResult): string | undefined {
 
 function settle(request: LayoutRequest, reserved: readonly Rect[]): LayoutResult {
   // Neither holding places nor keeping cards close may be why somebody is left out.
+  // With nobody placed before, as on the page's first pass, there is nothing to hold.
+  const held = request.cards.some((c) => c.pinned !== true && request.previous?.has(c.id));
   const tries = [
-    ...(request.previous === undefined ? [] : [() => run(request, reserved, true)]),
+    ...(held ? [() => run(request, reserved, true)] : []),
     () => fresh(request, reserved),
     () => run(request, reserved, false, false),
   ];

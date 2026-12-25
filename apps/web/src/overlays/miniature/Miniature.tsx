@@ -250,6 +250,7 @@ export function Miniature({
         ...tallies.map(({ key, size, at }) => ({
           id: key,
           ...size,
+          pinned: true,
           body: { left: at.x - 8, top: at.y - 8, right: at.x + 8, bottom: at.y + 8 },
         })),
         ...wanted.filter((card) => !card.decision),

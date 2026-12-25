@@ -340,10 +340,15 @@ describe("where a card set apart goes", () => {
     }
   });
 
-  it("lets whoever would be left with a long line choose first", () => {
+  it.each([
+    ["no previous places", undefined],
+    ["an empty map of them, as the page first gives", new Map()],
+    ["places for nothing but a count", new Map([["count", { left: 1340, top: 40 }]])],
+  ])("lets whoever would be left with a long line choose first, with %s", (_what, previous) => {
     // Two places for a card: one near both, one near the middle person only.
     const reserved: Rect[] = [
-      { left: 0, top: 0, right: 1440, bottom: 296 },
+      // Room at the far right for a count alone: too narrow for a card.
+      { left: 0, top: 0, right: 1300, bottom: 296 },
       { left: 0, top: 384, right: 1440, bottom: 900 },
       { left: 0, top: 296, right: 296, bottom: 384 },
       { left: 524, top: 296, right: 716, bottom: 384 },
@@ -358,7 +363,12 @@ describe("where a card set apart goes", () => {
     const { placed, overflow } = layoutCards({
       viewport: VIEW,
       reserved,
-      cards: [card("middle", 560), card("outer", 100)],
+      cards: [
+        card("middle", 560),
+        card("outer", 100),
+        ...(previous?.has("count") ? [{ id: "count", width: 44, height: 44, pinned: true }] : []),
+      ],
+      ...(previous === undefined ? {} : { previous }),
     });
     expect(overflow).toEqual([]);
     for (const each of placed) expect(length(each)).toBeLessThanOrEqual(270);
