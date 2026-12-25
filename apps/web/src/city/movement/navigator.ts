@@ -171,8 +171,8 @@ interface Walker {
   hold: boolean;
   /** A request cancelled its trip, and no new one has been taken up since. */
   halted: boolean;
-  /** It stops behind or beside itself: it steps there facing as it was. */
-  aside: boolean;
+  /** It stops behind itself: it steps back there facing as it was. */
+  backing: boolean;
   /** A destination that has not lasted yet: it holds where it is until then. */
   pending: {
     area: AreaId | null;
@@ -702,10 +702,12 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       w.goal.kind === "slot" ? w.goal.slot.areaId : w.goal.kind === "queue" ? w.goal.area : null;
     if (area !== null) w.cut = { area, guessed: w.guessed };
     const stop = safeStop(w, next);
-    w.aside = (stop.x - w.lx) * (next.x - w.lx) + (stop.z - w.lz) * (next.z - w.lz) < 1e-9;
+    const along = (stop.x - w.lx) * (next.x - w.lx) + (stop.z - w.lz) * (next.z - w.lz);
+    w.backing = along < -1e-9;
     if (dist({ x: w.lx, z: w.lz }, stop) > 1e-9) {
       w.path = [stop];
-      w.still = false;
+      // The walk cycle has no side step: beside itself, it turns first and walks there.
+      w.still = Math.abs(along) <= 1e-9;
       return;
     }
     // It stops in its tracks, and in its lane. On a node it keeps the node, and so its claim.
@@ -842,7 +844,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       area: intent.area ?? intent.initialArea ?? null,
       hold: false,
       halted: false,
-      aside: false,
+      backing: false,
       pending: null,
       cut: null,
       still: true,
@@ -973,7 +975,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       w.still = false;
       w.turnMs = turnMs(turnBetween(w.view.heading, to));
     }
-    if (!(w.halted && w.aside)) w.view.heading = to;
+    if (!(w.halted && w.backing)) w.view.heading = to;
     if (w.turnMs > 0) {
       w.turnMs -= ms;
       return;
