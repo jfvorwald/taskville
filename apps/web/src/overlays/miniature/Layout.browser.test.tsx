@@ -13,9 +13,13 @@ import {
 } from "../../../test/data/fake-city-engine.ts";
 import { App } from "../../App.tsx";
 import { selectionStore } from "../../city/interaction/selection.ts";
+import { fileScreenStore } from "../../city/crew/file-screen/fileScreenStore.ts";
+import { AgentLabels, agentAnchorId } from "../../city/movement/AgentLabels.tsx";
 import { movementLabels } from "../../city/movement/labels.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
+import { createAnchorSource } from "../host/anchors.ts";
 import { worldAnchors } from "../host/index.ts";
+import type { OverlayProps } from "../host/types.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import "../../styles/tokens.css";
 
@@ -456,4 +460,37 @@ it("closes the overflow list on the first Escape and lets the next one do its ow
   }
   await userEvent.keyboard("{Escape}");
   await vi.waitFor(() => expect(selectionStore.getSnapshot()).toBeNull(), WAIT);
+});
+
+it("never lays the file screen over a card", async () => {
+  await page.viewport(WIDTH, HEIGHT);
+  // A flat view, 20 px to the meter, with one worker right of the city, where a card above
+  // them would lie just where their file screen hangs.
+  const anchors = createAnchorSource();
+  const scale = [40 / WIDTH, 40 / HEIGHT];
+  anchors.setProjection(
+    [scale[0], 0, 0, 0, 0, scale[1], 0, 0, 0, -(scale[1] as number), 0.001, 0, 0, 0, 0, 1] as number[],
+    { width: WIDTH, height: HEIGHT },
+  );
+  anchors.setAnchor(agentAnchorId("a1"), [28, 4.4, 0]);
+  movementLabels.set([
+    { id: "a1", name: "A1", status: "Editing", onTheWay: false, state: "idle", urgent: false },
+  ]);
+  fileScreenStore.set({ agentId: "a1", path: "/synthetic/notes.ts" });
+  const props = { anchors, mode: "live", selection: { selectedId: null, select: () => {} } };
+  view = await render(
+    <div data-testid="overlay-root" style={{ position: "relative", width: WIDTH, height: HEIGHT }}>
+      <AgentLabels {...(props as unknown as OverlayProps)} />
+    </div>,
+  );
+  const screen = () => document.querySelector<HTMLElement>('[data-testid="file-screen"]');
+  await vi.waitFor(() => expect(cards()).toHaveLength(1), WAIT);
+  await pause(700);
+  await frame();
+  // Room is made for it: it is not simply left out.
+  expect(shown(screen() as HTMLElement)).toBe(true);
+  const box = (screen() as HTMLElement).getBoundingClientRect();
+  expect(overlap(box, (cards()[0] as HTMLElement).getBoundingClientRect())).toBe(false);
+  fileScreenStore.set({ agentId: null, path: null });
+  movementLabels.set([]);
 });

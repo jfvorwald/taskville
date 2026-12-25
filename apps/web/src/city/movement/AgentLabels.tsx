@@ -4,6 +4,7 @@ import type { DataStore } from "../../data/store.ts";
 import { Anchored, AnchorLayer } from "../../overlays/host/index.ts";
 import type { OverlayDefinition, OverlayProps } from "../../overlays/host/types.ts";
 import { isDesktop, Miniature } from "../../overlays/miniature/Miniature.tsx";
+import { occupied } from "../../overlays/miniature/occupied.ts";
 import { getSettingsStore } from "../../overlays/settings/store.ts";
 import type { ProjectsSource } from "../../wiring/agentWords.ts";
 import { breakNote } from "../agents/label.ts";
@@ -46,11 +47,17 @@ export function AgentLabels(props: AgentLabelsProps) {
     fileScreenStore.getSnapshot,
     fileScreenStore.getSnapshot,
   );
+  const taken = useSyncExternalStore(
+    occupied.subscribe,
+    occupied.getSnapshot,
+    occupied.getSnapshot,
+  );
   if (desktop) {
     return (
       <>
         <Miniature {...props} />
-        <AnchorLayer source={anchors} gap={4} margin={48}>
+        {/* The screen is left out before it lies over a card. */}
+        <AnchorLayer source={anchors} gap={4} margin={48} avoid={taken}>
           <FileScreen agentId={screen.agentId} path={screen.path} />
         </AnchorLayer>
       </>

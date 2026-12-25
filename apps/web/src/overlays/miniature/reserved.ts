@@ -100,6 +100,22 @@ function painted(element: Element): DOMRect[] {
   return [element.getBoundingClientRect()];
 }
 
+/** The selected person's file screen, which hangs beside `layer`: cards leave it its place. */
+export function fileScreen(layer: HTMLElement): Rect[] {
+  const screen = layer.parentElement?.querySelector('[data-testid="file-screen"]');
+  if (screen === null || screen === undefined) return [];
+  const origin = layer.getBoundingClientRect();
+  const r = screen.getBoundingClientRect();
+  return [
+    {
+      left: r.left - origin.left,
+      top: r.top - origin.top,
+      right: r.right - origin.left,
+      bottom: r.bottom - origin.top,
+    },
+  ];
+}
+
 /**
  * The header, the foot, an open sidebar, the history bar and the six place signs, relative to
  * `layer`. They are read from the page: the signs are the city's and the rest other overlays'.
