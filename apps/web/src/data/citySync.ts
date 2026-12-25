@@ -8,6 +8,7 @@ import type {
   RecentEvents,
 } from "./cityTypes.ts";
 import {
+  attentionSchema,
   type CityFrame,
   type CityProject,
   cityFrameSchema,
@@ -16,6 +17,7 @@ import {
   type StoredEnvelope,
   snapshotResponseSchema,
   storedEnvelopeSchema,
+  timestampSchema,
 } from "./domain.ts";
 import { readSseFrames } from "./sse.ts";
 import { createDataStore, type DataState, type SyncError } from "./store.ts";
@@ -533,6 +535,11 @@ export function startCitySync(options: CitySyncOptions): CitySync {
       }
       registered = true;
       handle(frame.data);
+      if (refused !== undefined && projects.has(refused)) {
+        // The selected project exists by now: connect again, naming it.
+        refused = undefined;
+        throw new Error("selected project exists");
+      }
     }
     return false;
   }
@@ -693,11 +700,17 @@ export function startCitySync(options: CitySyncOptions): CitySync {
 
 function isAttentionSnapshot(data: unknown): boolean {
   const frame = data as { projects?: unknown; computedAt?: unknown } | null | undefined;
-  if (!Array.isArray(frame?.projects) || typeof frame.computedAt !== "string") return false;
-  const rows = frame.projects as ({ projectId?: unknown; attention?: unknown } | null)[];
+  if (!Array.isArray(frame?.projects)) return false;
+  const rows = frame.projects as ({ [field: string]: unknown } | null)[];
   return (
-    !Number.isNaN(Date.parse(frame.computedAt)) &&
-    rows.every((row) => typeof row?.projectId === "string" && Array.isArray(row.attention))
+    timestampSchema.safeParse(frame.computedAt).success &&
+    rows.every(
+      (row) =>
+        typeof row?.projectId === "string" &&
+        typeof row.name === "string" &&
+        Array.isArray(row.attention) &&
+        row.attention.every((record) => attentionSchema.safeParse(record).success),
+    )
   );
 }
 

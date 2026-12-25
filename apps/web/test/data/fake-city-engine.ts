@@ -29,6 +29,8 @@ export interface Ids {
   sessionId?: string;
   /** Seconds after 10:00:00, for both `occurredAt` and `receivedAt`. Default 0. */
   at?: number;
+  /** When it happened, if that is not when it was received. */
+  occurred?: number;
   /** The reducer closes a request only for an engine source. */
   sourceId?: string;
 }
@@ -51,7 +53,7 @@ export function eventLog(projectId: string) {
       projectId,
       sourceId: ids.sourceId ?? "test",
       sourceEventId: `e-${seq}`,
-      occurredAt: time,
+      occurredAt: ids.occurred === undefined ? time : at(ids.occurred),
       type,
       payload,
       evidenceIds: [],

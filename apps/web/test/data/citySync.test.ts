@@ -803,6 +803,18 @@ describe("the audience", () => {
     await settled(store, { pa: 1 });
   });
 
+  it("names a selected project once it exists", async () => {
+    const { engine } = engineWith("pa");
+    const { store } = setup(engine, { audience: { selected: "pz", observer: false } });
+    await settled(store, { pa: 1 });
+    expect(engine.cityUrls.map((url) => url.includes("selected=pz"))).toEqual([true, false]);
+    engine.create("pz");
+    await vi.waitFor(() => expect(engine.cityUrls).toHaveLength(3));
+    await settled(store, { pa: 1, pz: 0 });
+    expect(engine.cityUrls[2]).toContain("selected=pz");
+    expect(engine.openStreams).toBe(1);
+  });
+
   it("connects without a selected project the engine does not have", async () => {
     const { engine } = engineWith("pa");
     const { store } = setup(engine, { audience: { selected: "gone", observer: false } });
@@ -1017,6 +1029,13 @@ describe("an engine without the city view", () => {
       "a list of projects that are none",
       () => new Response(sse("snapshot", { projects: [null], computedAt: at(30) })),
     ],
+    ...[
+      { projectId: "pa", attention: [] },
+      { projectId: "pa", name: "A", attention: [null] },
+    ].map((row): [string, () => Response] => [
+      `a project row like ${JSON.stringify(row)}`,
+      () => new Response(sse("snapshot", { projects: [row], computedAt: at(30) })),
+    ]),
     [
       "a snapshot with no time",
       () => new Response(sse("snapshot", { projects: [], computedAt: "soon" })),

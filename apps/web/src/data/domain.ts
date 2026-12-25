@@ -28,6 +28,7 @@ export {
 export { isOpenRequest } from "../../../../packages/domain/src/selectors/presence.ts";
 export {
   type Attention,
+  attentionSchema,
   type CityFrame,
   type CityProject,
   cityFrameSchema,
@@ -39,4 +40,5 @@ export {
   snapshotResponseSchema,
   sseFrameSchema,
   storedEnvelopeSchema,
+  timestampSchema,
 } from "../../../../packages/protocol/src/index.ts";

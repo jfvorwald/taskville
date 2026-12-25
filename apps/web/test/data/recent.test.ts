@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StoredEnvelope } from "../../../../packages/protocol/src/index.ts";
-import { mergeChanges, recentChanges } from "../../src/data/recent.ts";
+import { cityChanges, recentChanges } from "../../src/data/recent.ts";
 import { at, type Emit, eventLog, type Ids, register } from "./fake-city-engine.ts";
 
 /** A tool call's start and finish, received at `seconds`. */
@@ -198,15 +198,24 @@ describe("changes", () => {
 });
 
 describe("a call ID used again", () => {
-  const ids = (seconds: number) => ({ agentId: "a1", sessionId: "s1", at: seconds });
-  const start = (emit: Emit, path: string, seconds: number) =>
+  const ids = (at: number, occurred = at) => ({ agentId: "a1", sessionId: "s1", at, occurred });
+  const start = (emit: Emit, path: string, ...times: [number, number?]) =>
     emit(
       "tool_call.started",
       { toolCallId: "t1", toolName: "Edit", filePaths: [path] },
-      ids(seconds),
+      ids(...times),
     );
-  const finish = (emit: Emit, seconds: number) =>
-    emit("tool_call.finished", { toolCallId: "t1", phase: "succeeded" }, ids(seconds));
+  const finish = (emit: Emit, ...times: [number, number?]) =>
+    emit("tool_call.finished", { toolCallId: "t1", phase: "succeeded" }, ids(...times));
+
+  it("gives a completion received late no start from after it", () => {
+    const emit = eventLog("pa");
+    const events = [start(emit, "b.ts", 10), finish(emit, 11, 5), finish(emit, 12)];
+    expect(brief(events)).toEqual([
+      [undefined, "succeeded", ""],
+      ["edit", "succeeded", "b.ts"],
+    ]);
+  });
 
   it("gives each completion its own start", () => {
     const emit = eventLog("pa");
@@ -224,7 +233,7 @@ describe("a call ID used again", () => {
 
   it("pairs a start that arrived late when there is only one it can be", () => {
     const emit = eventLog("pa");
-    expect(brief([finish(emit, 2), start(emit, "a.ts", 3)])).toEqual([
+    expect(brief([finish(emit, 2), start(emit, "a.ts", 3, 1)])).toEqual([
       ["edit", "succeeded", "a.ts"],
     ]);
   });
@@ -400,6 +409,22 @@ describe("folding file operations", () => {
     ]);
   });
 
+  it("ends a group at the start of a call with no recorded path", () => {
+    const emit = eventLog("pa");
+    const ids = (seconds: number) => ({ agentId: "a1", at: seconds });
+    const events = [
+      ...edit(emit, "t1", "a.ts", 1),
+      emit("tool_call.started", { toolCallId: "x", toolName: "Edit" }, ids(2)),
+      ...edit(emit, "t2", "b.ts", 3),
+      emit("tool_call.finished", { toolCallId: "x", phase: "succeeded" }, ids(4)),
+    ];
+    expect(brief(events)).toEqual([
+      ["edit", "succeeded", "a.ts"],
+      ["edit", "succeeded", "b.ts"],
+      ["edit", "succeeded", ""],
+    ]);
+  });
+
   it("folds calls that overlap", () => {
     const emit = eventLog("pa");
     const ids = (seconds: number) => ({ agentId: "a1", at: seconds });
@@ -486,22 +511,29 @@ describe("order", () => {
     ]);
   });
 
-  it("splits a fold where another project's change falls between", () => {
+  it("folds in the order of the city, where another project's change ends a group", () => {
     const a = eventLog("pa");
     const b = eventLog("pb");
-    const edits = recentChanges([
-      ...edit(a, "t1", "a.ts", 1),
-      ...edit(a, "t2", "b.ts", 3),
-      ...edit(a, "t3", "c.ts", 4),
-    ]);
-    const commit = recentChanges([
-      b("git.commit", { repo: "/w", sha: "abcdef1", parents: [] }, { at: 2 }),
-    ]);
-    const paths = (changes: ReturnType<typeof mergeChanges>) =>
+    const edits = [1, 4, 6, 7].flatMap((n) => edit(a, `t${n}`, `${n}.ts`, n));
+    const commit = b("git.commit", { repo: "/w", sha: "abcdef1", parents: [] }, { at: 2 });
+    const paths = (changes: ReturnType<typeof cityChanges>) =>
       changes.map((c) => (c.kind === "tool_call.finished" ? c.paths.join() : c.kind));
-    expect(paths(edits)).toEqual(["a.ts,b.ts,c.ts"]);
-    expect(paths(mergeChanges([edits, commit]))).toEqual(["a.ts", "git.commit", "b.ts,c.ts"]);
-    expect(mergeChanges([edits, []])).toEqual(edits);
+    expect(paths(recentChanges(edits))).toEqual(["1.ts,4.ts,6.ts", "7.ts"]);
+    // The five seconds count from the first completion after the commit.
+    expect(paths(cityChanges([edits, [commit]]))).toEqual(["1.ts", "git.commit", "4.ts,6.ts,7.ts"]);
+    expect(cityChanges([edits, []])).toEqual(recentChanges(edits));
+  });
+
+  it("keeps a project's own group ends in the city", () => {
+    const a = eventLog("pa");
+    const b = eventLog("pb");
+    const events = [
+      ...edit(a, "t1", "a.ts", 1),
+      a("agent.connected", {}, { agentId: "a1", at: 2 }),
+      ...edit(a, "t2", "b.ts", 3),
+    ];
+    const other = edit(b, "t1", "x.ts", 0);
+    expect(cityChanges([events, other])).toHaveLength(3);
   });
 
   it("keeps sequence order when the clock steps back", () => {
@@ -517,13 +549,13 @@ describe("order", () => {
     const a = eventLog("pa");
     const b = eventLog("pb");
     const ids = (seconds: number) => ({ agentId: "a1", sessionId: "s", at: seconds });
-    const merged = mergeChanges([
-      recentChanges([
+    const merged = cityChanges([
+      [
         b("session.turn_ended", {}, ids(1)),
         b("session.turn_failed", {}, ids(3)),
         b("session.turn_ended", {}, ids(5)),
-      ]),
-      recentChanges([a("session.turn_ended", {}, ids(3)), a("session.idle_prompt", {}, ids(4))]),
+      ],
+      [a("session.turn_ended", {}, ids(3)), a("session.idle_prompt", {}, ids(4))],
     ]);
     expect(merged.map((c) => [c.projectId, c.sequence])).toEqual([
       ["pb", 1],
