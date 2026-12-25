@@ -1237,12 +1237,14 @@ describe("a failure inside 650 ms", () => {
 });
 
 describe("a demo's Bash request", () => {
-  const demo = generateDemo({ seed: 7, pace: CALM, durationMs: 40 * 60_000 })
-    .flatMap((step) => step.events)
-    .find((event) => event.type === "request.opened")?.payload as {
-    requestId: string;
-    inputPreview: string;
-  };
+  const recorded = (seed: number) =>
+    generateDemo({ seed, pace: CALM, durationMs: 40 * 60_000 })
+      .flatMap((step) => step.events)
+      .find((event) => event.type === "request.opened")?.payload as {
+      requestId: string;
+      inputPreview: string;
+    };
+  const demo = recorded(7);
   const asking = (requestId: string, toolName: string, inputPreview: string) =>
     describeAgent(
       one((e) => [
@@ -1251,9 +1253,11 @@ describe("a demo's Bash request", () => {
       options(30),
     ).line;
 
-  it("quotes the complete plain command the demo records", () => {
-    expect(asking(demo.requestId, "Bash", demo.inputPreview)).toBe(
-      `Permission needed · Run “${demo.inputPreview}”`,
+  // The CLI takes a negative seed too, and the seed is part of the ID.
+  it.each([7, -7])("quotes the complete plain command the demo records with seed %i", (seed) => {
+    const { requestId, inputPreview } = recorded(seed);
+    expect(asking(requestId, "Bash", inputPreview)).toBe(
+      `Permission needed · Run “${inputPreview}”`,
     );
   });
 

@@ -180,7 +180,7 @@ interface Doing {
  * other preview is structured input, and one that does not parse is clipped or unknown.
  */
 const PLAIN_COMMAND_ID = "codex:request:";
-const DEMO_REQUEST_ID = /^d\d+b?-r[0-9a-z]+-req\d+$/;
+const DEMO_REQUEST_ID = /^d-?\d+b?-r[0-9a-z]+-req\d+$/;
 
 /** A command or file from input that is complete and of a known shape. */
 function requestInput(request: PendingRequest, options: DescriptionOptions): string | undefined {
