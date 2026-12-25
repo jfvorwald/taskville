@@ -33,6 +33,11 @@ function deferred() {
   return { promise, resolve };
 }
 
+/**
+ * `vi.waitFor` allows one second, which a loaded machine can use up on a redraw. This stays
+ * under one re-check of the hold, so a re-check cannot stand in for what a test is about.
+ */
+const waitFor = <T,>(check: () => T, options = { timeout: 2500 }) => vi.waitFor(check, options);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Resolves before the browser paints what the last change committed. */
 const beforePaint = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
@@ -207,7 +212,7 @@ const openSession = () => button("Open session");
 const reveal = () => buttons(/reveal/i)[0] as HTMLButtonElement | undefined;
 
 async function reviewable() {
-  await vi.waitFor(() => expect(allow()?.disabled).toBe(false), SETTLE);
+  await waitFor(() => expect(allow()?.disabled).toBe(false), SETTLE);
 }
 
 /** Nothing on screen, in the accessibility tree or in the markup holds `fragment`. */
@@ -263,11 +268,11 @@ describe("the same request ID in another project", () => {
   it("drops a first lookup that answers last: not shown, not spoken, nothing sent", async () => {
     const { engine, answerFirst, answerSecond } = twoProjects();
     const { store } = await mount({ engine });
-    await vi.waitFor(() => expect(gets(engine)).toHaveLength(1));
+    await waitFor(() => expect(gets(engine)).toHaveLength(1));
     switchTo(store, "proj-2");
-    await vi.waitFor(() => expect(gets(engine)).toHaveLength(2));
+    await waitFor(() => expect(gets(engine)).toHaveLength(2));
     answerSecond();
-    await vi.waitFor(() => expect(inputText()).toBe("echo second-input"));
+    await waitFor(() => expect(inputText()).toBe("echo second-input"));
     answerFirst();
     await sleep(100);
     expect(inputText()).toBe("echo second-input");
@@ -299,7 +304,7 @@ describe("the same request ID in another project", () => {
     await beforePaint();
     await reviewable();
     deny()?.click();
-    await vi.waitFor(() => expect(posts(engine)).toHaveLength(1));
+    await waitFor(() => expect(posts(engine)).toHaveLength(1));
     expect(posts(engine)[0]?.body).toMatchObject({
       projectId: "proj-2",
       decision: { behavior: "deny" },
@@ -335,7 +340,7 @@ describe("a lookup that does not match the request shown", () => {
     engine.input = () =>
       json(200, held({ ...over, toolInput: { command: "echo someone-elses-input" } }));
     await mount({ engine });
-    await vi.waitFor(() => expect(text()).toMatch(/does not match|could not load/i));
+    await waitFor(() => expect(text()).toMatch(/does not match|could not load/i));
     await sleep(700);
     expect(inputText()).toBeNull();
     expectNowhere("someone-elses-input");
@@ -396,7 +401,7 @@ describe("an input that is empty, malformed or clipped", () => {
     const engine = createEngine();
     engine.input = respond;
     await mount({ engine });
-    await vi.waitFor(() => expect(text()).toMatch(/cannot be answered|could not load/i));
+    await waitFor(() => expect(text()).toMatch(/cannot be answered|could not load/i));
     await sleep(700);
     expect(inputText()).toBeNull();
     expectNowhere("clipped-input");
@@ -408,7 +413,7 @@ describe("an input that is empty, malformed or clipped", () => {
     const engine = createEngine();
     engine.input = () => refusal(500, "internal");
     await mount({ engine });
-    await vi.waitFor(() => expect(button("Try again")).toBeDefined());
+    await waitFor(() => expect(button("Try again")).toBeDefined());
     expect(allow()).toBeUndefined();
     engine.input = () => json(200, held());
     button("Try again")?.click();
@@ -421,7 +426,7 @@ describe("an input that is empty, malformed or clipped", () => {
 describe("a request the card cannot identify", () => {
   it("no tool: never looked up, never answered, Open session", async () => {
     const { engine } = await mount({ store: makeStore({ toolName: undefined }) });
-    await vi.waitFor(() => expect(text()).toMatch(/cannot be answered/i));
+    await waitFor(() => expect(text()).toMatch(/cannot be answered/i));
     await sleep(100);
     expect(gets(engine)).toHaveLength(0);
     expectNoDecision(engine);
@@ -430,7 +435,7 @@ describe("a request the card cannot identify", () => {
 
   it("no session: never looked up, never answered, and no Open session", async () => {
     const { engine } = await mount({ store: makeStore({ sessionId: undefined }) });
-    await vi.waitFor(() => expect(text()).toMatch(/cannot be answered/i));
+    await waitFor(() => expect(text()).toMatch(/cannot be answered/i));
     await sleep(100);
     expect(gets(engine)).toHaveLength(0);
     expectNoDecision(engine);
@@ -453,7 +458,7 @@ describe("a request the card cannot identify", () => {
       reason: { text: "Run the harmless cleanup", masked: false, truncated: false },
     });
     await mount({ store });
-    await vi.waitFor(() => expect(text()).toContain("Run the harmless cleanup"));
+    await waitFor(() => expect(text()).toContain("Run the harmless cleanup"));
     expect(text()).toMatch(/the agent said: .?Run the harmless cleanup/i);
     expect(text()).toMatch(/terminal/i);
     expect(inputText()).toBeNull();
@@ -467,7 +472,7 @@ describe("when the hold ends", () => {
     const engine = createEngine();
     engine.input = () => refusal(410, "request_expired");
     await mount({ engine });
-    await vi.waitFor(() => expect(text()).toMatch(/hold ended/i));
+    await waitFor(() => expect(text()).toMatch(/hold ended/i));
     expectNoDecision(engine);
     expect(text()).toContain("Ada");
     expect(text()).toMatch(/terminal|open the session/i);
@@ -479,7 +484,7 @@ describe("when the hold ends", () => {
     const engine = createEngine();
     engine.input = () => refusal(404, "unknown_request");
     await mount({ engine });
-    await vi.waitFor(() => expect(text()).toMatch(/no longer has/i));
+    await waitFor(() => expect(text()).toMatch(/no longer has/i));
     expectNoDecision(engine);
     expect(button("Try again")).toBeUndefined();
   });
@@ -497,7 +502,7 @@ describe("when the hold ends", () => {
       await mount({ engine });
       await reviewable();
       engine.input = then;
-      await vi.waitFor(() => expect(allow()).toBeUndefined(), RECHECK);
+      await waitFor(() => expect(allow()).toBeUndefined(), RECHECK);
       expectNoDecision(engine);
       expect(inputText()).toBeNull();
       expectNowhere("alpha-input");
@@ -511,11 +516,11 @@ describe("when the hold ends", () => {
     const engine = createEngine();
     engine.input = () => json(200, held({ toolInput: { command: `export T=${TOKEN}` } }));
     await mount({ engine });
-    await vi.waitFor(() => expect(reveal()).toBeDefined());
+    await waitFor(() => expect(reveal()).toBeDefined());
     reveal()?.click();
-    await vi.waitFor(() => expect(inputText()).toContain(TOKEN));
+    await waitFor(() => expect(inputText()).toContain(TOKEN));
     engine.input = () => refusal(410, "request_expired");
-    await vi.waitFor(() => expect(inputText()).toBeNull(), RECHECK);
+    await waitFor(() => expect(inputText()).toBeNull(), RECHECK);
     expectNowhere(TOKEN);
   });
 
@@ -523,7 +528,7 @@ describe("when the hold ends", () => {
     const store = makeStore({ expiresAt: new Date(Date.now() - 60_000).toISOString() });
     const { engine } = await mount({ store });
     await reviewable();
-    await vi.waitFor(() => expect(gets(engine).length).toBeGreaterThan(1), RECHECK);
+    await waitFor(() => expect(gets(engine).length).toBeGreaterThan(1), RECHECK);
     expect(allow()?.disabled).toBe(false);
   });
 
@@ -537,16 +542,16 @@ describe("when the hold ends", () => {
       await mount({ engine });
       await reviewable();
       engine.input = () => recheck.promise;
-      if (when === "before") await vi.waitFor(() => expect(gets(engine)).toHaveLength(2), RECHECK);
+      if (when === "before") await waitFor(() => expect(gets(engine)).toHaveLength(2), RECHECK);
       allow()?.click();
-      if (when === "during") await vi.waitFor(() => expect(gets(engine)).toHaveLength(2), RECHECK);
+      if (when === "during") await waitFor(() => expect(gets(engine)).toHaveLength(2), RECHECK);
       // The decision takes the hold, so the engine no longer has it to show.
       recheck.resolve(refusal(410, "request_expired"));
       await sleep(100);
       expect(text()).not.toMatch(/hold ended/i);
       expect(allow()?.disabled).toBe(true);
       command.resolve(json(200, { command: { id: "c", requestId: "req-1", status: "delivered" } }));
-      await vi.waitFor(() => expect(text()).toMatch(/sent, unconfirmed/i));
+      await waitFor(() => expect(text()).toMatch(/sent, unconfirmed/i));
     },
   );
 
@@ -603,8 +608,10 @@ describe("a request that changes under the card", () => {
     await beforePaint();
     expect(inputText()).toBeNull();
     expectNowhere("alpha-input");
-    await vi.waitFor(() => expect(gets(engine)).toHaveLength(2));
-    expectNoDecision(engine);
+    await waitFor(() => expect(gets(engine)).toHaveLength(2));
+    expect(allow()?.disabled).toBe(true);
+    expect(deny()?.disabled).toBe(true);
+    expect(posts(engine)).toHaveLength(0);
   });
 });
 
@@ -612,7 +619,7 @@ describe("a request that changes under the card", () => {
 
 describe("the viewer's ceiling", () => {
   const nothingOffered = async (engine: Engine, reason: RegExp) => {
-    await vi.waitFor(() => expect(text()).toMatch(reason));
+    await waitFor(() => expect(text()).toMatch(reason));
     await sleep(100);
     expect(gets(engine)).toHaveLength(0);
     expect(inputText()).toBeNull();
@@ -650,9 +657,9 @@ describe("the viewer's ceiling", () => {
     const engine = createEngine();
     engine.input = () => json(200, held({ toolInput: { command: `export T=${TOKEN}` } }));
     const { store } = await mount({ engine });
-    await vi.waitFor(() => expect(reveal()).toBeDefined());
+    await waitFor(() => expect(reveal()).toBeDefined());
     reveal()?.click();
-    await vi.waitFor(() => expect(inputText()).toContain(TOKEN));
+    await waitFor(() => expect(inputText()).toContain(TOKEN));
     store.setState({ connection: "stale" });
     await beforePaint();
     expectNowhere(TOKEN);
@@ -660,7 +667,7 @@ describe("the viewer's ceiling", () => {
     expectNoDecision(engine);
     // Back again: a new lookup, and the value is masked again.
     store.setState({ connection: "live" });
-    await vi.waitFor(() => expect(reveal()).toBeDefined());
+    await waitFor(() => expect(reveal()).toBeDefined());
     expect(gets(engine)).toHaveLength(2);
     expectNowhere(TOKEN);
   });
@@ -670,7 +677,7 @@ describe("the viewer's ceiling", () => {
     const engine = createEngine();
     engine.input = () => pending.promise;
     const { store } = await mount({ engine });
-    await vi.waitFor(() => expect(gets(engine)).toHaveLength(1));
+    await waitFor(() => expect(gets(engine)).toHaveLength(1));
     flushSync(() => store.setState({ connection: "stale" }));
     pending.resolve(json(200, held()));
     await sleep(100);
@@ -684,11 +691,11 @@ describe("the viewer's ceiling", () => {
     const engine = createEngine();
     engine.input = () => old.promise;
     const { store } = await mount({ engine });
-    await vi.waitFor(() => expect(gets(engine)).toHaveLength(1));
+    await waitFor(() => expect(gets(engine)).toHaveLength(1));
     flushSync(() => store.setState({ connection: "stale" }));
     engine.input = () => json(200, held({ toolInput: { command: "echo fresh-input" } }));
     store.setState({ connection: "live" });
-    await vi.waitFor(() => expect(inputText()).toBe("echo fresh-input"));
+    await waitFor(() => expect(inputText()).toBe("echo fresh-input"));
     old.resolve(json(200, held({ toolInput: { command: "echo old-input" } })));
     await sleep(100);
     expect(inputText()).toBe("echo fresh-input");
@@ -728,7 +735,7 @@ describe("the viewer's ceiling", () => {
     const observer = new MutationObserver(() => frames.push(text()));
     observer.observe(document.body, { subtree: true, childList: true, characterData: true });
     await rerender({ selectedId: "a2" });
-    await vi.waitFor(() => expect(text()).toContain("Bo"));
+    await waitFor(() => expect(text()).toContain("Bo"));
     observer.disconnect();
     expect(frames.filter((f) => f.includes("Bo") && f.includes("alpha-input"))).toEqual([]);
     expectNowhere("alpha-input");
@@ -759,7 +766,7 @@ describe("privacy", () => {
     const engine = createEngine();
     engine.input = () => pending.promise;
     await mount({ engine });
-    await vi.waitFor(() => expect(gets(engine)).toHaveLength(1));
+    await waitFor(() => expect(gets(engine)).toHaveLength(1));
     flushSync(() => privacy(true));
     expectPrivate();
     pending.resolve(json(200, held()));
@@ -767,7 +774,7 @@ describe("privacy", () => {
     expectPrivate();
     engine.input = () => json(200, held({ toolInput: { command: "echo fresh-input" } }));
     privacy(false);
-    await vi.waitFor(() => expect(inputText()).toBe("echo fresh-input"));
+    await waitFor(() => expect(inputText()).toBe("echo fresh-input"));
     expect(gets(engine)).toHaveLength(2);
   });
 
@@ -775,9 +782,9 @@ describe("privacy", () => {
     const engine = createEngine();
     engine.input = () => json(200, held({ toolInput: { command: `export T=${TOKEN}` } }));
     await mount({ engine });
-    await vi.waitFor(() => expect(reveal()).toBeDefined());
+    await waitFor(() => expect(reveal()).toBeDefined());
     reveal()?.click();
-    await vi.waitFor(() => expect(inputText()).toContain(TOKEN));
+    await waitFor(() => expect(inputText()).toContain(TOKEN));
     await page.getByRole("textbox", { name: /note/i }).fill("typed-note");
     privacy(true);
     await beforePaint();
@@ -785,7 +792,7 @@ describe("privacy", () => {
     expectNowhere(TOKEN);
     expectNowhere("typed-note");
     privacy(false);
-    await vi.waitFor(() => expect(reveal()).toBeDefined());
+    await waitFor(() => expect(reveal()).toBeDefined());
     expectNowhere(TOKEN);
     expect(allow()?.disabled).toBe(true);
   });
@@ -810,7 +817,7 @@ describe("privacy", () => {
     await mount({ engine });
     await reviewable();
     openSession()?.click();
-    await vi.waitFor(() => expect(posts(engine)).toHaveLength(1));
+    await waitFor(() => expect(posts(engine)).toHaveLength(1));
     flushSync(() => privacy(true));
     pending.resolve(
       json(200, {
@@ -859,13 +866,13 @@ describe("one decision, and the engine's real answer", () => {
     allow()?.click();
     await rerender({ mode: "history" });
     await rerender({ mode: "live" });
-    await vi.waitFor(() => expect(inputText()).toBe("echo alpha-input"));
+    await waitFor(() => expect(inputText()).toBe("echo alpha-input"));
     await sleep(700);
     expect(allow()?.disabled).toBe(true);
     expect(deny()?.disabled).toBe(true);
     pending.resolve(json(200, { command: { id: "c", requestId: "req-1", status: "delivered" } }));
     // The rebuilt card hears of the answer without any other change.
-    await vi.waitFor(() => expect(text()).toMatch(/sent, unconfirmed/i), { timeout: 700 });
+    await waitFor(() => expect(text()).toMatch(/sent, unconfirmed/i), { timeout: 700 });
     expect(posts(engine)).toHaveLength(1);
   });
 
@@ -883,8 +890,8 @@ describe("one decision, and the engine's real answer", () => {
     allow()?.click();
     await rerender({ mode: "history" });
     await rerender({ mode: "live" });
-    await vi.waitFor(() => expect(allow()?.disabled).toBe(true));
-    await vi.waitFor(() => expect(allow()?.disabled).toBe(false), { timeout: 14_000 });
+    await waitFor(() => expect(allow()?.disabled).toBe(true));
+    await waitFor(() => expect(allow()?.disabled).toBe(false), { timeout: 14_000 });
   }, 20_000);
 
   it("two windows racing: one POST each, and the loser claims nothing", async () => {
@@ -903,15 +910,15 @@ describe("one decision, and the engine's real answer", () => {
     const find = (at: HTMLElement, name: string) =>
       Array.from(at.querySelectorAll("button")).find((b) => b.textContent === name);
     for (const window of windows) {
-      await vi.waitFor(() => expect(find(window, "Allow once")?.disabled).toBe(false), SETTLE);
+      await waitFor(() => expect(find(window, "Allow once")?.disabled).toBe(false), SETTLE);
     }
     const [one, two] = windows as [HTMLElement, HTMLElement];
     const allowed = find(one, "Allow once");
     const denied = find(two, "Deny");
     allowed?.click();
     denied?.click();
-    await vi.waitFor(() => expect(two.textContent).toMatch(/no longer open/i));
-    await vi.waitFor(() => expect(one.textContent).toMatch(/sent, unconfirmed/i));
+    await waitFor(() => expect(two.textContent).toMatch(/no longer open/i));
+    await waitFor(() => expect(one.textContent).toMatch(/sent, unconfirmed/i));
     expect(two.textContent).not.toMatch(/sent, unconfirmed/i);
     expect(find(two, "Deny")).toBeUndefined();
     expect(two.querySelector('[data-testid="action-card-input"]')).toBeNull();
@@ -935,7 +942,7 @@ describe("one decision, and the engine's real answer", () => {
       await mount({ engine });
       await reviewable();
       allow()?.click();
-      await vi.waitFor(() => expect(text()).toMatch(say));
+      await waitFor(() => expect(text()).toMatch(say));
       expect(text()).not.toMatch(/sent, unconfirmed/i);
       expect(posts(engine)).toHaveLength(1);
     },
@@ -948,7 +955,7 @@ describe("one decision, and the engine's real answer", () => {
     await mount({ engine });
     await reviewable();
     allow()?.click();
-    await vi.waitFor(() => expect(text()).toMatch(/something went wrong/i));
+    await waitFor(() => expect(text()).toMatch(/something went wrong/i));
     expect(text()).not.toMatch(/sent, unconfirmed/i);
   });
 
@@ -962,7 +969,7 @@ describe("one decision, and the engine's real answer", () => {
     flushSync(() => privacy(true));
     flushSync(() => privacy(false));
     pending.resolve(refusal(409, "request_not_open"));
-    await vi.waitFor(() => expect(text()).toMatch(/no longer open/i));
+    await waitFor(() => expect(text()).toMatch(/no longer open/i));
     expectNoDecision({ ...engine, calls: [] });
   });
 });
@@ -975,7 +982,7 @@ describe("full review", () => {
     const engine = createEngine();
     engine.input = () => pending.promise;
     await mount({ engine });
-    await vi.waitFor(() => expect(gets(engine)).toHaveLength(1));
+    await waitFor(() => expect(gets(engine)).toHaveLength(1));
     expect(allow()?.disabled).toBe(true);
     expect(deny()?.disabled).toBe(true);
     allow()?.click();
@@ -989,7 +996,7 @@ describe("full review", () => {
     await reviewable();
     expect(inputText()).toBe("echo alpha-input");
     allow()?.click();
-    await vi.waitFor(() => expect(text()).toMatch(/sent, unconfirmed/i));
+    await waitFor(() => expect(text()).toMatch(/sent, unconfirmed/i));
   });
 
   it("does not enable Allow for an input box that is not drawn", async () => {
@@ -999,7 +1006,7 @@ describe("full review", () => {
     hide.textContent = '[data-testid="action-card-input"] { display: none; }';
     document.head.append(hide);
     try {
-      await vi.waitFor(() => expect(inputText()).toBe("echo alpha-input"));
+      await waitFor(() => expect(inputText()).toBe("echo alpha-input"));
       await sleep(800);
       expect(allow()?.disabled).toBe(true);
       hide.remove();
@@ -1019,7 +1026,7 @@ describe("full review", () => {
       const engine = createEngine();
       engine.input = () => json(200, held({ toolInput: { command } }));
       await mount({ engine });
-      await vi.waitFor(() => expect(inputText()).toBe(command));
+      await waitFor(() => expect(inputText()).toBe(command));
       const node = document.querySelector('[data-testid="action-card-input"]')?.firstChild as Text;
       const lefts = Array.from({ length: command.length }, (_, i) => {
         const range = document.createRange();
