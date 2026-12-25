@@ -69,18 +69,26 @@
     bottom: 76px;
   }
 
-  /* Closed, the settings panel is only its button: in the header's row. */
-  .layer
-    :global([data-slot="sidebar"]:has([data-settings-toggle][aria-expanded="false"])) {
+  /* The settings panel hangs from its button, which stays in the header's row. Only what it draws
+     takes the pointer: History and sound stand beside the open panel. */
+  .layer :global([data-slot="sidebar"]:has([data-settings-toggle])) {
     top: 0;
     right: 0;
-    bottom: auto;
     width: max-content;
   }
 
   .layer
-    :global([data-slot="sidebar"]:has([data-settings-toggle][aria-expanded="false"]) > *) {
+    :global([data-slot="sidebar"]:has([data-settings-toggle][aria-expanded="false"])) {
+    bottom: auto;
+  }
+
+  .layer :global([data-slot="sidebar"]:has([data-settings-toggle]) > *) {
     padding: 16px 16px 0 0;
+    pointer-events: none;
+  }
+
+  .layer :global([data-slot="sidebar"]:has([data-settings-toggle]) > * > *) {
+    pointer-events: auto;
   }
 
   .layer :global([role="group"][aria-label="Camera"]) {

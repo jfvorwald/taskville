@@ -725,3 +725,24 @@ it("tells the latest recorded change at the foot, and hides names under privacy 
   expect(foot()).not.toContain("asker-1");
   getSettingsStore().set("privacyMode", false);
 });
+
+it("opens settings under its own button, which stays put and covers nothing in the header", async () => {
+  const { engine } = askers(1);
+  await appOn(engine, "p");
+  await vi.waitFor(() => expect(button(/^Settings$/u)).toBeDefined(), WAIT);
+  const toggle = () => button(/^Settings$/u) as HTMLButtonElement;
+  const before = toggle().getBoundingClientRect();
+  toggle().click();
+  await vi.waitFor(() => expect(toggle().getAttribute("aria-expanded")).toBe("true"), WAIT);
+  await frame();
+  await frame();
+  const after = toggle().getBoundingClientRect();
+  expect([after.left, after.top]).toEqual([before.left, before.top]);
+  for (const name of [/^History$/u, /^Sound$/u]) {
+    const header = button(name) as HTMLButtonElement;
+    const box = header.getBoundingClientRect();
+    const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    expect(header.contains(top), String(name)).toBe(true);
+  }
+  toggle().click();
+});
