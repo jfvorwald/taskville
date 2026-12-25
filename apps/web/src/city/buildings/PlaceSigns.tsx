@@ -1,7 +1,10 @@
 import { useFrame, useThree } from "@react-three/fiber";
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { Matrix4, OrthographicCamera, type Vector3 } from "three";
-import { CITY_CAMERA, type CityLayout, fitZoom } from "../layout/index.ts";
+import { worldAnchors } from "../../overlays/host/index.ts";
+import { CITY_CAMERA, type CityLayout, fitZoom, type QueueArm } from "../layout/index.ts";
+import { agentAnchorId } from "../movement/anchorId.ts";
+import { movementLabels } from "../movement/labels.ts";
 import { partCorners } from "./Buildings.tsx";
 import { hullInView } from "./inView.ts";
 import styles from "./PlaceSigns.module.css";
@@ -33,6 +36,26 @@ const MIN_SIGN_VIEW = 540;
 const COURIER_WIDTH = 36;
 const COURIER_HEIGHT = 70;
 const PALM_SIZE = 16;
+/** How near a place in line, in meters, somebody has to stand to be waiting at it. */
+const AT_PLACE = 0.05;
+
+/** Whoever stands at a place of one of these lines, where they are on the ground. */
+function standingIn(queue: readonly QueueArm[]): (readonly [x: number, z: number])[] {
+  return movementLabels.getSnapshot().flatMap(({ id }) => {
+    const head = worldAnchors.getAnchor(agentAnchorId(id));
+    if (head === undefined) return [];
+    const [x, , z] = head;
+    const inLine = queue.some((arm) => {
+      const rank = Math.round((x - arm.x) / arm.step);
+      return (
+        rank >= 0 &&
+        Math.abs(z - arm.z) < AT_PLACE &&
+        Math.abs(x - arm.x - rank * arm.step) < AT_PLACE
+      );
+    });
+    return inLine ? [[x, z] as const] : [];
+  });
+}
 
 /** Project the landmark envelopes with the camera already used for the city. */
 export function PlaceSigns({ layout }: { layout: CityLayout }) {
@@ -87,6 +110,7 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
       const element = document.createElement("span");
       element.className = styles.sign;
       element.textContent = area.name;
+      element.dataset.placeSign = area.id;
       element.hidden = true;
       layer.append(element);
       observer.observe(element, { box: "border-box" });
@@ -95,7 +119,22 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
     parent.append(layer);
     previous.current.width = 0;
     invalidate();
+    // The people waiting at Security are kept clear of too: place the signs again when the line
+    // changes, which no camera move tells.
+    const line = places.find(({ area }) => area.id === "security")?.area.queue ?? [];
+    let stood = JSON.stringify(standingIn(line));
+    const look = () => {
+      const now = JSON.stringify(standingIn(line));
+      if (now === stood) return;
+      stood = now;
+      previous.current.width = 0;
+      invalidate();
+    };
+    const offAnchors = worldAnchors.subscribe(look);
+    const offRows = movementLabels.subscribe(look);
     return () => {
+      offAnchors();
+      offRows();
       observer.disconnect();
       sizes.clear();
       layer.remove();
@@ -139,6 +178,15 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
         { left: right, top: top - palm / 2, right: right + palm, bottom: top + palm / 2 },
       );
       if (slot.areaId === "security") securityFeet = Math.max(securityFeet, bottom);
+    }
+
+    let waitingFeet = 0;
+    const security = places.find(({ area }) => area.id === "security")?.area;
+    for (const [wx, wz] of standingIn(security?.queue ?? [])) {
+      const x = screenX(m[0] * wx + m[8] * wz + m[12]);
+      const bottom = screenY(m[1] * wx + m[9] * wz + m[13]);
+      occupied.push({ left: x - halfBody, top: bottom - bodyHeight, right: x + halfBody, bottom });
+      waitingFeet = Math.max(waitingFeet, bottom);
     }
 
     for (const [index, { area, parts }] of places.entries()) {
@@ -203,6 +251,7 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
         choices.unshift(
           { center, bottom: front + height + SIGN_GAP },
           { center, bottom: securityFeet + height + SIGN_GAP },
+          { center, bottom: Math.max(securityFeet, waitingFeet) + height + SIGN_GAP },
         );
       }
       const box = choices

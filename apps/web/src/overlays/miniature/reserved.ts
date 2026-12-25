@@ -87,8 +87,6 @@ export function landmarks(anchors: PointSource): Rect[] {
   });
 }
 
-const PLACE_NAMES: ReadonlySet<string> = new Set(CITY_LAYOUT.areas.map((area) => area.name));
-
 const clear = (color: string) => color === "rgba(0, 0, 0, 0)" || color === "transparent";
 
 /** The parts of an overlay that show: a see-through wrapper stands for its children. */
@@ -133,8 +131,8 @@ export function chrome(layer: HTMLElement): Rect[] {
   for (const beside of scene.children) {
     if (beside !== overlay && beside.querySelector("canvas") === null) found.push(beside);
   }
-  const signs = [...scene.querySelectorAll("span")].filter(
-    (span) => PLACE_NAMES.has(span.textContent ?? "") && !overlay.contains(span) && !span.hidden,
+  const signs = [...scene.querySelectorAll<HTMLElement>("[data-place-sign]")].filter(
+    (sign) => !sign.hidden,
   );
   return [...found.flatMap(painted), ...signs.map((sign) => sign.getBoundingClientRect())]
     .filter((r) => r.width > 0 && r.height > 0)

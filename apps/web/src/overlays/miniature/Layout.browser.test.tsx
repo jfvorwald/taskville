@@ -1,4 +1,6 @@
+import { Canvas, type RootState } from "@react-three/fiber";
 import { StrictMode } from "react";
+import { Vector3 } from "three";
 import { afterEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -12,11 +14,14 @@ import {
   sse,
 } from "../../../test/data/fake-city-engine.ts";
 import { App } from "../../App.tsx";
+import { CityScene } from "../../city/buildings/CityScene.tsx";
 import { fileScreenStore } from "../../city/crew/file-screen/fileScreenStore.ts";
 import { selectionStore } from "../../city/interaction/selection.ts";
+import { CITY_LAYOUT } from "../../city/layout/index.ts";
 import { AgentLabels, agentAnchorId } from "../../city/movement/AgentLabels.tsx";
 import { movementLabels } from "../../city/movement/labels.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
+import { cityPaletteFromTokens, resolveTokens, themeController } from "../../themes/core/index.ts";
 import { createAnchorSource } from "../host/anchors.ts";
 import { worldAnchors } from "../host/index.ts";
 import type { OverlayProps } from "../host/types.ts";
@@ -569,4 +574,62 @@ it("shows the folder that tells two long namesakes apart", async () => {
       card.getBoundingClientRect().right,
     );
   }
+});
+
+it("keeps the Security sign clear of the people waiting in line", async () => {
+  const palette = cityPaletteFromTokens(resolveTokens(themeController.theme(), "day"));
+  await page.viewport(WIDTH, HEIGHT);
+  let camera: (() => RootState) | undefined;
+  view = await render(
+    <div data-testid="scene-root" style={{ position: "fixed", inset: 0 }}>
+      <Canvas dpr={1} onCreated={({ get }) => (camera = get)}>
+        <CityScene layout={CITY_LAYOUT} palette={palette} />
+      </Canvas>
+    </div>,
+  );
+  const sign = () =>
+    document.querySelector<HTMLElement>('[data-place-sign="security"]') as HTMLElement;
+  await vi.waitFor(() => expect(sign()?.hidden).toBe(false), WAIT);
+  await pause(500);
+  const before = sign().getBoundingClientRect();
+
+  const queue = CITY_LAYOUT.areas.find((area) => area.id === "security")?.queue ?? [];
+  const line = Array.from({ length: 11 }, (_, i) => {
+    const arm = queue[i % queue.length] as (typeof queue)[number];
+    return { id: `w${i}`, x: arm.x + Math.floor(i / queue.length) * arm.step, z: arm.z };
+  });
+  movementLabels.set(
+    line.map(({ id }) => ({
+      id,
+      name: id,
+      status: "Waiting",
+      onTheWay: false,
+      state: "waiting",
+      urgent: false,
+    })),
+  );
+  for (const { id, x, z } of line) worldAnchors.setAnchor(agentAnchorId(id), [x, 4.4, z]);
+  /** Where each of them is drawn, from the camera of this canvas. */
+  const drawn = () => {
+    const current = camera?.();
+    return line.map(({ x, z }) => {
+      const point = new Vector3(x, 0, z).project((current as RootState).camera);
+      const feet = { x: ((point.x + 1) * WIDTH) / 2, y: ((1 - point.y) * HEIGHT) / 2 };
+      return { left: feet.x - 16, top: feet.y - 68, right: feet.x + 16, bottom: feet.y };
+    });
+  };
+  const covered = () =>
+    drawn().filter((body) => overlap(sign().getBoundingClientRect(), body)).length;
+  // The check means something: where the sign stood, somebody now waits.
+  expect(drawn().some((body) => overlap(before, body))).toBe(true);
+  await vi.waitFor(() => expect(covered()).toBe(0), WAIT);
+  expect(sign().hidden).toBe(false);
+
+  for (const { id } of line) worldAnchors.removeAnchor(agentAnchorId(id));
+  movementLabels.set([]);
+  // Nobody waits: it is back where it was.
+  await vi.waitFor(
+    () => expect(sign().getBoundingClientRect().top).toBeCloseTo(before.top, 0),
+    WAIT,
+  );
 });
