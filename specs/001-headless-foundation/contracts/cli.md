@@ -19,6 +19,7 @@ Human output to stdout, diagnostics to stderr. Every request sends
 | `taskville status --project <id> [--all]` | Indented tree (FR-012, below) | 0 ok, 2 unknown project, 3 unreachable, 5 auth failure |
 | `taskville events ingest --file <path.jsonl>` | Posts in batches of 1,000; prints counts `accepted / duplicate / conflict / rejected` and each rejection with line number and code (`unknown_project` included) | 0 if none rejected or conflicting, 4 otherwise, 3 unreachable, 5 auth failure |
 | `taskville events follow --project <id> [--after N]` | Streams envelopes; on `resnapshot`, takes a new snapshot and continues; prints the cursor it resumes from | 0 on SIGINT, 2 unknown project, 3 unreachable, 5 auth failure |
+| `taskville events follow --all [--json]` | M11.11. Streams every project on one connection (`view=city`), starting at each project's current head; takes neither `--project` nor `--after`. Output below | 0 on SIGINT, 1 engine too old, 3 unreachable, 5 auth failure |
 | `taskville requests [--project <id>] [--all]` | Read-only list of pending requests (FR-018), below | 0 ok, 2 unknown project, 3 unreachable, 5 auth failure |
 | `taskville unpair` | Revokes every paired browser session (`POST /v1/pairing/revoke`) and prints the count | 0 ok, 3 unreachable, 5 auth failure |
 | `taskville install claude-code --scope user\|project [--project-dir <dir>] [--yes] [--dry-run]` | M2.08. Adds one async command hook (`"async": true`) per ARCHITECTURE.md 8.1 telemetry event (not PermissionRequest, which is M4.04). Each hook points at a copy of the shim in `<home>/hooks/taskville-claude-code-shim.sh`, with `TASKVILLE_HOME` and `TASKVILLE_URL` always set in the command, so values inherited from the environment never win. User scope writes `$CLAUDE_CONFIG_DIR/settings.json` or `$HOME/.claude/settings.json`, following a symlink. Project scope writes `<dir>/.claude/settings.local.json` and refuses symlinks (decision #190). Prints the redacted diff and asks; `--yes` skips the question, and `--dry-run` writes nothing. Idempotent | 0 ok or already installed, 1 refused, declined, or invalid settings |
@@ -29,6 +30,20 @@ Human output to stdout, diagnostics to stderr. Every request sends
 | `taskville demo run --seed <n> --duration <sim-time> --offline [--pace <pace>]` | Runs the scenario through the reducer in-process without an engine and prints the final `stateHash` (determinism check) | 0 |
 
 Exit code 5 covers `401` and `403` responses (missing or invalid token, bad Host).
+
+## `events follow --all` output
+
+Events of one project come in order; there is no order between projects. With `--json`, stdout has
+one `StoredEnvelope` per line and nothing else. Without it, each line is
+`<projectId> <sequence> <occurredAt> <type> [<agentId>]`. Messages go to stderr in both.
+
+A project created while following is printed from its first event. After a dropped stream, a
+`resnapshot`, or a new registry, the command reads what each project gained from
+`GET /v1/timelines/live:<projectId>/events`, a page at a time, and never prints an event twice. A
+project whose log now ends below what was printed (another database) is followed from its new end.
+A stream that ends is opened again after a short pause; if the engine is then unreachable, the
+command exits 3. An engine that answers the city view with an attention `snapshot` predates it:
+the command says to update the engine and exits 1.
 
 ## `status` output
 
