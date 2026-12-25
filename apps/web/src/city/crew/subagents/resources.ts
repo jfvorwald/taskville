@@ -13,6 +13,7 @@ import { colorMaterial } from "../../agents/resources.ts";
 import { FADE_STEPS } from "../../agents/robot/materials.ts";
 import { BODY_SCALE } from "../../agents/robot/robot.ts";
 import { EMOTE_Y } from "../../attention/marks.ts";
+import { CITY_CAMERA } from "../../layout/index.ts";
 
 // Pooled GPU resources for the crew beside the robot itself: the result cube, the dot, the
 // stepped materials of a fading collar and the pills. Nothing is allocated per frame.
@@ -103,6 +104,13 @@ const PILL_ABOVE_EMOTE = 0.74;
 /** From a robot toward the viewer to its "+N crew" pill: this, and this much more at scale 1. */
 const MARKER_AHEAD = 1.1;
 const MARKER_AHEAD_OF_BODY = 1.6;
+/** How far it moves on when a helper stands there, and how often. */
+const MARKER_STEP = 0.8;
+const MARKER_TRIES = 3;
+/** What a meter of ground toward the viewer measures up and down the picture. */
+const GROUND_IN_PICTURE = Math.sin((CITY_CAMERA.elevation * Math.PI) / 180);
+/** The room a helper takes in the picture around the middle of its feet, in meters. */
+const HELPER_IN_PICTURE = { half: 0.76, above: 2.5, below: 0.72 } as const;
 
 /**
  * Puts a pill beside the top of the helmet of a robot of `scale`, on the viewer's left or right:
@@ -122,15 +130,31 @@ export function placePill(
 }
 
 /**
- * Puts the "+N crew" pill on the ground before a robot of `scale`, under its feet in the picture.
- * No helper that still shows beside the pill stands there around a session, and at most two places
- * in the city bring one there around a helper.
+ * Puts the "+N crew" pill on the ground before a robot of `scale`, under its feet in the picture,
+ * or a little lower where one of the helpers standing at `places` around it is in the way.
  */
-export function placeMarker(sprite: Sprite, scale: number, viewer: number): void {
+export function placeMarker(
+  sprite: Sprite,
+  scale: number,
+  viewer: number,
+  places: readonly { readonly x: number; readonly z: number }[],
+): void {
   const [width, height] = PILL_SIZE;
-  const ahead = MARKER_AHEAD + MARKER_AHEAD_OF_BODY * scale;
+  const [sin, cos] = [Math.sin(viewer), Math.cos(viewer)];
+  let ahead = MARKER_AHEAD + MARKER_AHEAD_OF_BODY * scale;
+  const covered = () =>
+    places.some(({ x, z }) => {
+      const across = x * cos - z * sin;
+      const up = (ahead - x * sin - z * cos) * GROUND_IN_PICTURE;
+      return (
+        Math.abs(across) < width / 2 + HELPER_IN_PICTURE.half &&
+        up > -height / 2 - HELPER_IN_PICTURE.above &&
+        up < height / 2 + HELPER_IN_PICTURE.below
+      );
+    });
+  for (let tries = 0; tries < MARKER_TRIES && covered(); tries++) ahead += MARKER_STEP;
   sprite.scale.set(width, height, 1);
-  sprite.position.set(Math.sin(viewer) * ahead, 0, Math.cos(viewer) * ahead);
+  sprite.position.set(sin * ahead, 0, cos * ahead);
 }
 
 /** Moves `object` by `aside` along the picture's horizontal, to the right of a `viewerOf` heading. */

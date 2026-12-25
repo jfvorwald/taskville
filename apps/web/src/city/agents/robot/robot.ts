@@ -20,6 +20,7 @@ import {
   BONES,
   type BoneName,
   crestGeometry,
+  dialsGeometry,
   heldGeometry,
   legGeometry,
   legLength,
@@ -43,6 +44,9 @@ export const BODY_SCALE = 3.37;
 const STRIDE = 0.6;
 /** Part of a cycle in which the first step grows out of the standing pose. */
 const STEP_OFF = 0.2;
+/** How far the toes point outward, standing and walking. */
+const TOES_OUT = 0.135;
+const TOES_OUT_WALKING = 0.047;
 /** Seconds in which the boots come together after the last step. */
 const SETTLE_SECONDS = 0.22;
 /** The hips turning by more than this at once, on the spot or at a corner, starts a new step. */
@@ -189,7 +193,7 @@ export function createRobot(kind: RobotKind): Robot {
       x: s * (size.legX + 0.023),
       y: 0,
       z: 0.018 * s,
-      yaw: 0,
+      yaw: s * TOES_OUT,
       // How far that is from its place in the walk or at rest, which it makes up for in the air.
       fromX: 0,
       fromY: 0,
@@ -238,6 +242,7 @@ export function createRobot(kind: RobotKind): Robot {
     bone.add(hit);
   };
   reach(byName.head, crestGeometry(kind));
+  reach(byName.head, dialsGeometry(kind));
   reach(byName.palm, palmGeometry());
   for (const prop of ["book", "hammer", "beaker"] as const) reach(byName[prop], heldGeometry(prop));
   for (const { thigh, shin, foot: boot } of legs) {
@@ -285,7 +290,7 @@ export function createRobot(kind: RobotKind): Robot {
     l.fromX = l.x - l.s * (size.legX + 0.023);
     l.fromY = l.y - foot.y;
     l.fromZ = l.z - foot.z;
-    l.fromYaw = l.yaw;
+    l.fromYaw = l.yaw - l.s * TOES_OUT_WALKING;
     l.begun = 0;
     l.lifts = phase > 0.5 ? 0 : direction < 0 ? phase : 0.5 - phase;
   };
@@ -326,16 +331,21 @@ export function createRobot(kind: RobotKind): Robot {
     if (walking) {
       const back = direction;
       direction = ahead < 0 ? -1 : 1;
+      // What it moves sideways, into its lane or out of it, is not in the cycle.
+      const local = STRIDE / worldStride;
+      const aside = (goneX * Math.cos(input.heading) - goneZ * Math.sin(input.heading)) * local;
+      const drifts = Math.abs(aside) > 1e-6;
       if (!stepping || pivots) stepOff();
       else {
         for (const l of legs) {
           // A boot that came down beside its place stays there for this step too.
           const beside = l.begun > l.lifts && l.begun < l.lifts + STEP_OFF;
-          if ((turns || direction !== back || beside) && phaseOf(l) <= 0.5) keep(l);
+          if ((turns || drifts || direction !== back || beside) && phaseOf(l) <= 0.5) keep(l);
         }
       }
-      cycle = (cycle + (direction * step) / worldStride) % 1;
-      for (const l of legs) l.begun += step / worldStride;
+      for (const l of legs) if (phaseOf(l) <= 0.5) l.fromX -= aside;
+      cycle = (cycle + ahead / worldStride) % 1;
+      for (const l of legs) l.begun += Math.abs(ahead) / worldStride;
     } else {
       if (stepping || pivots) {
         settled = 0;
@@ -396,12 +406,12 @@ export function createRobot(kind: RobotKind): Robot {
       const rest = 0.018 * l.s;
       const side = l.s * (size.legX + 0.023);
       let x = side;
-      l.yaw = 0;
+      l.yaw = l.s * (walking ? TOES_OUT_WALKING : TOES_OUT);
       if (walking) {
         footPath(phaseOf(l), foot);
         // A boot on the ground keeps its place there until it lifts.
         const left = Math.min(1, Math.max(0, 1 - (l.begun - l.lifts) / STEP_OFF));
-        l.yaw = l.fromYaw * left;
+        l.yaw += l.fromYaw * left;
         x += l.fromX * left;
         // What it still has to make up for in the air is a step of its own.
         const beside = Math.min(1, Math.hypot(l.fromX, l.fromZ) / 0.1);
@@ -411,7 +421,7 @@ export function createRobot(kind: RobotKind): Robot {
       } else if (settled < 1) {
         const lift = Math.min(1, Math.hypot(l.fromX - side, l.fromZ - rest) / 0.1) * 0.04;
         x = l.fromX + (side - l.fromX) * settled;
-        l.yaw = l.fromYaw * (1 - settled);
+        l.yaw += (l.fromYaw - l.yaw) * (1 - settled);
         foot.y = l.fromY * (1 - settled) + lift * Math.sin(Math.PI * settled);
         foot.z = l.fromZ + (rest - l.fromZ) * settled;
       } else {
@@ -432,7 +442,7 @@ export function createRobot(kind: RobotKind): Robot {
       link(l.thigh, knee, socket);
       link(l.shin, ankle, knee);
       l.foot.position.set(x, foot.y, foot.z);
-      l.foot.rotation.set(foot.y * 2.2, l.yaw + l.s * (walking ? 0.047 : 0.135), 0);
+      l.foot.rotation.set(foot.y * 2.2, l.yaw, 0);
     }
 
     for (const { s, upper, fore, hand } of arms) {

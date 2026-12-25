@@ -4,7 +4,7 @@ import { type Object3D, Vector3 } from "three";
 import { expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { createThemeController, THEMES, ThemedCity } from "../../../themes/core/index.ts";
+import { THEMES, ThemedCity, themeController } from "../../../themes/core/index.ts";
 import { createLightingController } from "../../lighting/controller.ts";
 import { DayNightLighting } from "../../lighting/index.ts";
 import { AgentsLayer } from "../AgentsLayer.tsx";
@@ -48,7 +48,9 @@ it.each(
 )(
   "stands out from the ground in $theme by $light",
   async ({ theme: themeId, hour }) => {
-    const theme = createThemeController({ themes: THEMES });
+    // The lights read the page's own controller, so the paving has to as well.
+    const theme = themeController;
+    const before = theme.theme().id;
     theme.setTheme(themeId);
     const lighting = createLightingController({
       theme,
@@ -130,7 +132,7 @@ it.each(
       }
     } finally {
       await view.unmount();
-      theme.setTheme(THEMES[0]?.id ?? themeId);
+      theme.setTheme(before);
     }
   },
   30_000,

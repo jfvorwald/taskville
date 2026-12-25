@@ -272,7 +272,7 @@ describe.each(KINDS)("$kind at scale $scale", ({ kind, scale }) => {
             if (last === undefined) return;
             const where = `corner ${corner} over ${curve} from ${start}, frame ${i}`;
             expect(boot.at.distanceTo(last.at), where).toBeLessThan(0.16);
-            if (i < 5 || boot.at.y > 1e-6 || last.at.y > 1e-6) return;
+            if (boot.at.y > 1e-6 || last.at.y > 1e-6) return;
             expect(boot.at.distanceTo(last.at), where).toBeLessThan(0.006);
             expect(boot.toes.angleTo(last.toes), where).toBeLessThan(0.02);
             planted++;
@@ -284,6 +284,41 @@ describe.each(KINDS)("$kind at scale $scale", ({ kind, scale }) => {
         const toes = robot.bone("footLeft").getWorldDirection(new Vector3());
         expect(toes.x * Math.sin(corner) + toes.z * Math.cos(corner)).toBeGreaterThan(0.9);
       }
+    }
+  });
+
+  it("eases into its lane without sliding the boot it stands on", () => {
+    const robot = createRobot(kind);
+    let before: Vector3[] | undefined;
+    let planted = 0;
+    for (let i = 0; i < 160; i++) {
+      // The street runs along z. The lane offset comes and goes, and the heading does not show it.
+      const lane = 0.38 * (0.5 - 0.5 * Math.cos((Math.PI * Math.min(i, 80)) / 40));
+      pose(robot, scale, { x: lane, z: i * 0.02, seconds: i / 60 });
+      const feet = [worldOf(robot.bone("footLeft")), worldOf(robot.bone("footRight"))];
+      feet.forEach((foot, side) => {
+        const last = before?.[side];
+        if (last === undefined || foot.y > 1e-6 || last.y > 1e-6) return;
+        expect(foot.distanceTo(last), `frame ${i}`).toBeLessThan(0.006);
+        planted++;
+      });
+      before = feet;
+    }
+    expect(planted).toBeGreaterThan(80);
+  });
+
+  it("can be picked by the outer edge of its ear dials", () => {
+    const robot = createRobot(kind);
+    pose(robot, scale, {});
+    // At the lower half of the dials nothing else on the head is as wide.
+    const { y } = worldOf(robot.bone("head"));
+    const head = vertices(robot, ["head"]).filter((v) => v.y < y && v.y > y - 0.14 * scale);
+    for (const side of [1, -1]) {
+      const end = Math.max(...head.map(({ x }) => x * side));
+      const edge = head.filter(({ x }) => x * side > end - 0.03 * scale);
+      const middle = new Box3().setFromPoints(edge).getCenter(new Vector3());
+      const ray = new Raycaster(middle.setZ(5), new Vector3(0, 0, -1));
+      expect(ray.intersectObject(robot.root).length, `side ${side}`).toBeGreaterThan(0);
     }
   });
 
@@ -651,41 +686,47 @@ describe("the room around the head", () => {
     }
   });
 
-  it("keeps the +N crew pill off its own robot and off the helpers that still show", () => {
+  it("keeps the +N crew pill off its robot and the helpers that still show, from every side", () => {
     const { slots, graph, areas } = CITY_LAYOUT;
     const lines = areas.flatMap(({ queue }) =>
       queue.flatMap(({ x, z, step }) => [0, 1, 2, 3].map((n) => ({ x: x + n * step, z }))),
     );
+    const bones = ["head", "body", "shinLeft", "shinRight", "footLeft", "footRight"] as const;
     const helper = createRobot("pip");
+    /** The picture from `viewer`, with what is drawn turned instead of the camera. */
+    const seen = (place: { x: number; z: number }, viewer: number) => {
+      const turn = DEFAULT_VIEWER - viewer;
+      return {
+        x: place.x * Math.cos(turn) + place.z * Math.sin(turn),
+        z: -place.x * Math.sin(turn) + place.z * Math.cos(turn),
+      };
+    };
     for (const generation of [0, 1, 2, 3]) {
       const { kind, scale } = generation === 0 ? KINDS[0] : KINDS[1];
-      const pill = new Sprite();
-      placeMarker(pill, scale, DEFAULT_VIEWER);
-      const box = spriteBox(pill);
       const parent = createRobot(kind);
-      for (const asking of [false, true]) {
-        pose(parent, scale, { asking });
-        const bones = ["body", "footLeft", "footRight", "palm"] as const;
-        expect(apart(box, extent(vertices(parent, bones)))).toBe(true);
-      }
       const reach = reachOf(generation);
-      let crossed = 0;
       for (const at of [...slots, ...graph.nodes, ...lines]) {
-        const spots = new CrewFormation().at(at, reach, CREW_INDIVIDUAL_LIMIT);
-        const clear = spots.every((spot) => {
-          const { x, z } = groundSpot(spot, reach, 1);
-          pose(helper, HELPER_SCALE, { x, z, heading: spot.angle });
-          const body = extent(
-            vertices(helper, ["head", "body", "shinLeft", "shinRight", "footLeft", "footRight"]),
-          );
-          return apart(box, body);
-        });
-        if (!clear) crossed++;
+        const places = new CrewFormation()
+          .at(at, reach, CREW_INDIVIDUAL_LIMIT)
+          .map((spot) => groundSpot(spot, reach, 1));
+        for (let turn = 0; turn < 8; turn++) {
+          const viewer = DEFAULT_VIEWER + (turn * Math.PI) / 4;
+          const pill = new Sprite();
+          placeMarker(pill, scale, viewer, places);
+          const flat = seen(pill.position, viewer);
+          pill.position.set(flat.x, pill.position.y, flat.z);
+          const box = spriteBox(pill);
+          const where = `generation ${generation} at ${at.x}, ${at.z} from ${turn}`;
+          pose(parent, scale, { heading: turn });
+          expect(apart(box, extent(vertices(parent, bones))), where).toBe(true);
+          for (const place of places) {
+            pose(helper, HELPER_SCALE, { ...seen(place, viewer), heading: turn });
+            expect(apart(box, extent(vertices(helper, bones))), where).toBe(true);
+          }
+        }
       }
-      // Of 171 places. A family around a helper stands closer together.
-      expect(crossed, `generation ${generation}`).toBeLessThanOrEqual(generation === 0 ? 0 : 2);
     }
-  });
+  }, 30_000);
 
   it.each(KINDS)("keeps the crew pills of a $kind at scale $scale off its signals", (shown) => {
     const { kind, scale } = shown;

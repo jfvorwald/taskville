@@ -319,6 +319,12 @@ const PIP_CHEST: readonly Ring[] = [
   [0.228, 0.157, 0.144],
 ];
 
+/** The dial over an ear: its middle on one side, and its radius. */
+const DIAL: Record<RobotKind, readonly [x: number, y: number, z: number, radius: number]> = {
+  courier: [0.197, -0.004, -0.022, 0.077],
+  pip: [0.242, -0.006, -0.029, 0.092],
+};
+
 /** The antenna leans out of the helmet; its parts sit along that line, `h` from its foot. */
 function onAntenna(h: number): Place {
   const lean = [-0.2, 0, -0.31] as const;
@@ -377,8 +383,8 @@ function addHelmet(b: Builder, pip: boolean) {
     ];
     b.add("shell", "head", shell(visor, 4.3, HELMET_SIDES), SCREEN);
   }
+  const [x, y, z, r] = DIAL[pip ? "pip" : "courier"];
   for (const s of [-1, 1]) {
-    const [x, y, z, r] = pip ? [0.242, -0.006, -0.029, 0.092] : [0.197, -0.004, -0.022, 0.077];
     const disc = (radius: number, out: number, depth: number): [BufferGeometry, Place] => [
       rod(radius, depth),
       { at: [s * (x + out), y, z], turn: SIDEWAYS },
@@ -693,12 +699,20 @@ export function crestGeometry(kind: RobotKind): BufferGeometry {
       : normalized(
           // A little larger than the thin vane and its outline.
           shell(
-            VANE.map(([along, w, h]) => [along * 1.2, w + 0.02, h + 0.02]),
+            VANE.map(([along, w, h]) => [along * 1.2, w + 0.03, h + 0.03]),
             3.4,
             8,
           ),
           vanePlace(),
         ),
+  );
+}
+
+/** Through the helmet from one ear dial to the other: for the pointer. */
+export function dialsGeometry(kind: RobotKind): BufferGeometry {
+  const [x, y, z, r] = DIAL[kind];
+  return pooled(`dials:${kind}`, () =>
+    normalized(rod(r + 0.01, 2 * (x + 0.065)), { at: [0, y, z], turn: SIDEWAYS }),
   );
 }
 

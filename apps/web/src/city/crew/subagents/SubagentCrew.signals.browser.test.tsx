@@ -141,7 +141,7 @@ it("anchors a helper behind the deeper pill where that pill is, also after an or
   }
 }, 30_000);
 
-it("keeps the +N crew pill at the same place in the picture after an orbit", async () => {
+it("keeps the +N crew pill under the feet after an orbit", async () => {
   const kids = ["a", "b", "c", "d"].map((id) => sub(id, "lead"));
   const scene = await mount([LEAD, ...kids], { anchor: [0, 0, 0] });
   try {
@@ -151,7 +151,6 @@ it("keeps the +N crew pill at the same place in the picture after an orbit", asy
     const pill = scene.find((o) => o.userData.crewControl === true)[0];
     if (pill === undefined) throw new Error("No crew pill");
     const { camera } = scene.root();
-    const seen: number[] = [];
     for (const angle of [0, 1, 2, 3, 4, 5]) {
       camera.position.set(Math.sin(angle) * 6, 3, Math.cos(angle) * 6);
       camera.lookAt(0, 0, 0);
@@ -163,11 +162,8 @@ it("keeps the +N crew pill at the same place in the picture after an orbit", asy
       expect(anchor?.[2]).toBeCloseTo(z, 5);
       const { x: across, y: up } = scene.at(pill).project(camera);
       expect(across).toBeCloseTo(0, 3);
-      seen.push(up);
+      expect(up).toBeLessThan(-0.1);
     }
-    // Under the feet, from every side.
-    for (const up of seen) expect(up).toBeCloseTo(seen[0] as number, 3);
-    expect(seen[0]).toBeLessThan(-0.1);
   } finally {
     await scene.unmount();
   }
