@@ -76,7 +76,7 @@ export function pillMaterial(text: string, fill?: string): SpriteMaterial {
       ctx.fillStyle = fill === undefined ? "#e6e9ef" : "#141821";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.font = "700 30px system-ui, sans-serif";
+      ctx.font = "700 42px system-ui, sans-serif";
       ctx.fillText(text, W / 2, H / 2 + 1, W - 24);
     }
     const texture = new CanvasTexture(canvas);

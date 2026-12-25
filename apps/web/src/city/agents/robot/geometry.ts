@@ -261,17 +261,18 @@ const block = (w: number, h: number, d: number, r: number) =>
       [d / 2, w - 1.4 * r, h - 1.4 * r],
     ],
     3.8,
-    12,
+    8,
   );
 const box = (w: number, h: number, d: number) => new BoxGeometry(w, h, d);
-const rod = (r: number, h: number) => new CylinderGeometry(r, r, h, 10);
-const ball = (r: number) => new SphereGeometry(r, 8, 6);
+const rod = (r: number, h: number) => new CylinderGeometry(r, r, h, 8);
+const ball = (r: number) => new SphereGeometry(r, 8, 4);
 /** Sections stacked upwards instead of towards the viewer. */
 const UPRIGHT = [-PI / 2, 0, 0] as const;
 const SIDEWAYS = [0, 0, PI / 2] as const;
 const FACING = [PI / 2, 0, 0] as const;
-const LIMB_SIDES = 10;
-const HELMET_SIDES = 20;
+const LIMB_SIDES = 8;
+const HELMET_SIDES = 16;
+const BODY_SIDES = 12;
 
 const COURIER_HELMET: readonly Ring[] = [
   [-0.18, 0.2, 0.13, 0.012],
@@ -414,20 +415,20 @@ function addTorso(b: Builder, pip: boolean) {
     [0.028, 0.201, 0.142],
     [0.082, 0.156, 0.127],
   ];
-  b.main("shell", "body", shell(pelvis, 3.2, 14), RUBBER, upright);
+  b.main("shell", "body", shell(pelvis, 3.2, BODY_SIDES), RUBBER, upright);
   const belt: readonly Ring[] = [
     [-0.008, 0.176, 0.13],
     [0.012, 0.217, 0.168],
     [0.035, 0.237, 0.18],
     [0.048, 0.202, 0.146],
   ];
-  b.add("suit", "body", shell(belt, 3.2, 14), SUIT_DEEP, upright);
+  b.add("suit", "body", shell(belt, 3.2, BODY_SIDES), SUIT_DEEP, upright);
   const top = pip ? 0.215 : 0.24;
   if (pip) {
-    b.main("suit", "body", shell(PIP_CHEST, 2.9, 14), SUIT, upright);
+    b.main("suit", "body", shell(PIP_CHEST, 2.9, BODY_SIDES), SUIT, upright);
     b.add("shell", "body", box(0.055, 0.055, 0.012), INK, { at: [0, 0.13, 0.113], turn: KITE });
   } else {
-    b.main("shell", "body", shell(COURIER_CHEST, 3.55, 14), ENAMEL, upright);
+    b.main("shell", "body", shell(COURIER_CHEST, 3.55, BODY_SIDES), ENAMEL, upright);
     // A diagonal courier strap disappears behind the clasp.
     b.add("suit", "body", box(0.038, 0.274, 0.016), SUIT_FABRIC, {
       at: [0, 0.135, 0.094],
