@@ -14,7 +14,8 @@ import {
 // Turns the store's agents into the families the crew layer draws, and remembers when each
 // subagent was first seen running and first seen finished (the lifecycle clock). A subagent that
 // is already finished the first time it is seen never walks: history is not replayed as a parade.
-// While a subagent has an open request its visit stands still.
+// While a subagent has an open request its visit stands still. One that finishes while it asks
+// leaves all the same, as a closed agent has no body; a request on the walk back stops it.
 
 export interface CrewMember {
   readonly id: string;
@@ -44,6 +45,8 @@ export interface CrewTracker {
   sync(agents: readonly Agent[], nowMs: number, asking?: ReadonlySet<string>): CrewFamily[];
   /** The tracked subagent's frame, or undefined when it is not tracked. */
   frame(id: string, nowMs: number): SubagentFrame | undefined;
+  /** Its visit stands still for an open request. */
+  holds(id: string): boolean;
 }
 
 const NO_POSITION = { x: 0, y: 0, z: 0, heading: 0 };
@@ -75,16 +78,8 @@ export function createCrewTracker(): CrewTracker {
   const states = new Map<string, LifecycleState>();
   // When each open request was first seen: the visit's clock stands there.
   const held = new Map<string, number>();
-
-  function frameOf(id: string, state: LifecycleState, nowMs: number): SubagentFrame {
-    const since = held.get(id);
-    if (since === undefined) return subagentFrame(state, nowMs);
-    // A finish that arrived during the request has not happened to its visit yet.
-    const { finishedAtMs, ...running } = state;
-    return finishedAtMs === undefined || finishedAtMs > since
-      ? subagentFrame(running, since)
-      : subagentFrame(state, since);
-  }
+  // Finished while asking: that request no longer stops them.
+  const leaving = new Set<string>();
 
   /** The visit goes on: what had happened before the request moves along by its length. */
   function resume(state: LifecycleState, since: number, nowMs: number): LifecycleState {
@@ -92,9 +87,7 @@ export function createCrewTracker(): CrewTracker {
     const later = nowMs - since;
     return {
       ...(startedAtMs === undefined ? {} : { startedAtMs: startedAtMs + later }),
-      ...(finishedAtMs === undefined
-        ? {}
-        : { finishedAtMs: finishedAtMs > since ? nowMs : finishedAtMs + later }),
+      ...(finishedAtMs === undefined ? {} : { finishedAtMs: finishedAtMs + later }),
     };
   }
 
@@ -124,16 +117,19 @@ export function createCrewTracker(): CrewTracker {
           const atMs = asking.has(agent.id) ? nowMs - WALK_OUT_MS : nowMs;
           state = observeSubagent(initialLifecycle(), { kind: "started", atMs });
         }
-        if (finished) state = observeSubagent(state, { kind: "finished", atMs: nowMs });
-        if (asking.has(agent.id)) {
-          if (since === undefined) held.set(agent.id, nowMs);
-        } else if (since !== undefined) {
+        const finishing = finished && state.finishedAtMs === undefined;
+        if (!asking.has(agent.id)) leaving.delete(agent.id);
+        else if (finishing) leaving.add(agent.id);
+        const stops = asking.has(agent.id) && !leaving.has(agent.id);
+        if (!stops && since !== undefined) {
           state = resume(state, since, nowMs);
           held.delete(agent.id);
         }
+        if (finished) state = observeSubagent(state, { kind: "finished", atMs: nowMs });
+        if (stops && since === undefined) held.set(agent.id, nowMs);
         // Done and faded: dropped, so history never costs a frame. Once dropped, a finished agent
         // is skipped above as one that was never seen running.
-        if (frameOf(agent.id, state, nowMs).phase === "gone") continue;
+        if (subagentFrame(state, held.get(agent.id) ?? nowMs).phase === "gone") continue;
         states.set(agent.id, state);
         present.add(agent.id);
 
@@ -153,6 +149,7 @@ export function createCrewTracker(): CrewTracker {
         if (present.has(id)) continue;
         states.delete(id);
         held.delete(id);
+        leaving.delete(id);
       }
 
       // A family is the bots of one immediate parent. Running subagents below the last bot level
@@ -189,7 +186,9 @@ export function createCrewTracker(): CrewTracker {
 
     frame(id, nowMs) {
       const state = states.get(id);
-      return state === undefined ? undefined : frameOf(id, state, nowMs);
+      return state === undefined ? undefined : subagentFrame(state, held.get(id) ?? nowMs);
     },
+
+    holds: (id) => held.has(id),
   };
 }

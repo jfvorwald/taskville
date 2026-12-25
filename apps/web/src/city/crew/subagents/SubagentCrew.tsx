@@ -489,7 +489,7 @@ function CrewFamilyView({
         parentX: doorX,
         parentZ: doorZ,
         heading: bot.input.heading,
-        asking,
+        asking: tracker.holds(id),
         still: reducedMotion,
         backing: faces !== undefined,
         nowMs,
@@ -520,7 +520,7 @@ function CrewFamilyView({
       bot.root.rotation.y =
         at.turn !== undefined
           ? at.turn
-          : asking && prior !== undefined
+          : tracker.holds(id) && prior !== undefined
             ? bot.input.heading
             : !reducedMotion && step > STEP_EPSILON && step < MAX_STEP
               ? Math.atan2(goneX, goneZ) + (backs ? Math.PI : 0)

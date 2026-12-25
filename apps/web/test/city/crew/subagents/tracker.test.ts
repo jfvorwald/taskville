@@ -154,20 +154,35 @@ describe("a helper with an open request", () => {
     expect(tracker.frame("kid", 60_000 + WALK_OUT_MS - 1_000)).toMatchObject({ phase: "working" });
   });
 
-  it("does not walk back or fade while it asks", () => {
+  it("stops its walk back when the request arrives on the way", () => {
+    const tracker = createCrewTracker();
+    tracker.sync([LEAD, KID], 0);
+    tracker.sync([LEAD, done], WALK_OUT_MS);
+    tracker.sync([LEAD, done], WALK_OUT_MS + 1_000, ASKING);
+    const held = tracker.frame("kid", WALK_OUT_MS + 1_000);
+    expect(held).toMatchObject({ phase: "returning", outward: 1 - 1_000 / RETURN_MS });
+    expect(tracker.holds("kid")).toBe(true);
+    expect(tracker.frame("kid", 100_000)).toEqual(held);
+    expect(memberIds(tracker.sync([LEAD, done], 100_000, ASKING))).toEqual(["kid"]);
+    tracker.sync([LEAD, done], 100_000);
+    expect(tracker.holds("kid")).toBe(false);
+    expect(tracker.frame("kid", 100_000)).toEqual(held);
+    expect(tracker.frame("kid", 100_000 + VISIT_MS)).toMatchObject({ phase: "gone" });
+  });
+
+  it("leaves all the same once it has finished: a closed helper has no body", () => {
     const tracker = createCrewTracker();
     tracker.sync([LEAD, KID], 0);
     tracker.sync([LEAD, KID], 1_000, ASKING);
     tracker.sync([LEAD, done], 2_000, ASKING);
-    expect(tracker.frame("kid", 100_000)).toMatchObject({ phase: "walking_out", carrying: false });
-    expect(memberIds(tracker.sync([LEAD, done], 100_000, ASKING))).toEqual(["kid"]);
-    // Answered: now it walks back, from as far as it had got.
-    tracker.sync([LEAD, done], 100_000);
-    expect(tracker.frame("kid", 100_000)).toMatchObject({
+    expect(tracker.holds("kid")).toBe(false);
+    expect(tracker.frame("kid", 2_000)).toMatchObject({
       phase: "returning",
       outward: 1_000 / WALK_OUT_MS,
     });
-    expect(tracker.frame("kid", 100_000 + VISIT_MS)).toMatchObject({ phase: "gone" });
+    // The request is still recorded at every later sync; it does not stop the walk home.
+    tracker.sync([LEAD, done], 3_000, ASKING);
+    expect(tracker.frame("kid", 2_000 + VISIT_MS)).toMatchObject({ phase: "gone" });
   });
 
   it("is at its spot when it is first seen already asking", () => {
