@@ -24,6 +24,7 @@ import {
   legGeometry,
   legLength,
   PROPORTIONS,
+  packGeometry,
   palmGeometry,
   type RobotKind,
   robotGeometry,
@@ -47,7 +48,7 @@ const STEP_OFF = 0.2;
 const TOES_OUT = 0.135;
 const TOES_OUT_WALKING = 0.047;
 /** Seconds in which the boots come together after the last step. */
-const SETTLE_SECONDS = 0.22;
+const SETTLE_SECONDS = 0.44;
 /** The hips turning by more than this at once, on the spot or at a corner, starts a new step. */
 const PIVOT = 0.15;
 /** A longer gap between frames than this is a seek or a hidden tab. */
@@ -201,6 +202,8 @@ export function createRobot(kind: RobotKind): Robot {
       // Cycles since then, and from then until this boot leaves the ground.
       begun: 0,
       lifts: 0,
+      // Whether it has settled already, while the other one still does.
+      down: false,
     };
     turn.add(parts.thigh, parts.shin, parts.foot);
     return parts;
@@ -241,6 +244,7 @@ export function createRobot(kind: RobotKind): Robot {
     bone.add(hit);
   };
   reach(byName.head, headReachGeometry(kind));
+  reach(byName.body, packGeometry(kind));
   reach(byName.palm, palmGeometry());
   for (const prop of ["book", "hammer", "beaker"] as const) reach(byName[prop], heldGeometry(prop));
   for (const { thigh, shin, foot: boot } of legs) {
@@ -262,6 +266,8 @@ export function createRobot(kind: RobotKind): Robot {
   let direction = 1;
   /** How far the settling has come, 0 to 1. */
   let settled = 1;
+  /** The boot that settles first; the other one stands until then. */
+  let first = legs[0];
   /** Which way the hips last faced in the city. */
   let facing: number | undefined;
 
@@ -273,6 +279,17 @@ export function createRobot(kind: RobotKind): Robot {
       l.x = x * cos - z * sin;
       l.z = x * sin + z * cos;
       l.yaw = Math.atan2(Math.sin(l.yaw - angle), Math.cos(l.yaw - angle));
+    }
+  };
+
+  /** The same for where the boots began to settle. */
+  const pivotStart = (angle: number) => {
+    const [sin, cos] = [Math.sin(angle), Math.cos(angle)];
+    for (const l of legs) {
+      const { fromX, fromZ } = l;
+      l.fromX = fromX * cos - fromZ * sin;
+      l.fromZ = fromX * sin + fromZ * cos;
+      l.fromYaw -= angle;
     }
   };
 
@@ -327,6 +344,7 @@ export function createRobot(kind: RobotKind): Robot {
     const turns = !still && Math.abs(swing) > 1e-6;
     if (turns) pivot(swing);
     let holds = false;
+    let cut = false;
     if (walking) {
       const back = direction;
       direction = ahead < 0 ? -1 : 1;
@@ -343,24 +361,33 @@ export function createRobot(kind: RobotKind): Robot {
         }
       }
       for (const l of legs) if (phaseOf(l) <= 0.5) l.fromX -= aside;
+      const flying = legs.map((l) => phaseOf(l) > 0.5);
       cycle = (cycle + ahead / worldStride) % 1;
-      for (const l of legs) l.begun += Math.abs(ahead) / worldStride;
+      legs.forEach((l, n) => {
+        l.begun += Math.abs(ahead) / worldStride;
+        // One that lands before it has made up for everything is set down where it is.
+        const beside = l.begun > l.lifts && l.begun < l.lifts + STEP_OFF;
+        if (flying[n] && beside && phaseOf(l) <= 0.5) keep(l);
+      });
     } else {
       // Hips that turn slowly leave the boots behind until those need a step.
       const twisted = settled >= 1 && legs.some((l) => Math.abs(l.yaw - l.s * TOES_OUT) > PIVOT);
       const settles = stepping || pivots || twisted;
       const stood = settled >= 1 && !settles;
-      if (settles) settled = 0;
-      if (settles || (turns && !stood)) {
+      if (settles) {
+        settled = 0;
+        // A boot in the air comes down first.
+        first = legs[1].y > legs[0].y ? legs[1] : legs[0];
         for (const l of legs) {
           l.fromX = l.x;
           l.fromY = l.y;
           l.fromZ = l.z;
           l.fromYaw = l.yaw;
+          l.down = false;
         }
-      }
+      } else if (turns && !stood) pivotStart(swing);
       const gap = input.seconds - lastSeconds;
-      const cut = still || step >= MAX_STEP || gap < 0 || gap > MAX_GAP_SECONDS;
+      cut = still || step >= MAX_STEP || gap < 0 || gap > MAX_GAP_SECONDS;
       settled = cut ? 1 : Math.min(1, settled + gap / SETTLE_SECONDS);
       holds = stood && !cut;
     }
@@ -423,19 +450,21 @@ export function createRobot(kind: RobotKind): Robot {
         const hop = phaseOf(l) > 0.5 ? 0.16 * beside * left * (1 - left) : 0;
         foot.y = Math.max(foot.y / 4, foot.y + l.fromY * Math.max(0, 1 - l.begun / STEP_OFF)) + hop;
         foot.z += l.fromZ * left;
-      } else if (holds) {
+      } else if (holds || (l.down && !cut)) {
         x = l.x;
         l.yaw = standing;
         foot.y = l.y;
         foot.z = l.z;
       } else if (settled < 1) {
+        const come = Math.min(1, Math.max(0, 2 * settled - (l === first ? 0 : 1)));
+        l.down = come === 1;
         const twist = Math.abs(l.fromYaw - l.yaw) / 0.3;
         const apart = Math.hypot(l.fromX - side, l.fromZ - rest) / 0.1;
         const lift = Math.min(1, apart + twist) * 0.04;
-        x = l.fromX + (side - l.fromX) * settled;
-        l.yaw += (l.fromYaw - l.yaw) * (1 - settled);
-        foot.y = l.fromY * (1 - settled) + lift * Math.sin(Math.PI * settled);
-        foot.z = l.fromZ + (rest - l.fromZ) * settled;
+        x = l.fromX + (side - l.fromX) * come;
+        l.yaw += (l.fromYaw - l.yaw) * (1 - come);
+        foot.y = l.fromY * (1 - come) + lift * Math.sin(Math.PI * come);
+        foot.z = l.fromZ + (rest - l.fromZ) * come;
       } else {
         foot.y = 0;
         foot.z = rest;

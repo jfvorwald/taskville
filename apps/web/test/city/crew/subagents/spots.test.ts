@@ -16,6 +16,7 @@ import {
   clearOfParent,
   doorRadius,
   groundSpot,
+  handoverRadius,
   markerSpot,
   reachOf,
   type Spot,
@@ -1257,7 +1258,7 @@ describe("the handover", () => {
       for (let turn = 0; turn < 72; turn++) {
         const angle = (turn * Math.PI) / 36;
         const spot = { angle, radius: 1.5 * reach };
-        const place = clearOfParent(groundSpot(spot, reach, 0), generation);
+        const place = clearOfParent(groundSpot(spot, reach, 0), generation, spot.radius);
         const clear = parent.every((boot) =>
           boots.every((other) => apart(boot, placed(other, place, angle + Math.PI))),
         );
@@ -1266,8 +1267,19 @@ describe("the handover", () => {
     }
   });
 
-  it("leaves a place that is far enough as it is", () => {
-    const far = { x: 0.9, z: 0.9 };
-    for (const generation of [0, 1]) expect(clearOfParent(far, generation)).toEqual(far);
+  it("sets off at once, arrives when the walk ends and leaves the spot itself as it is", () => {
+    const spot = { angle: 0.4, radius: 1.5 };
+    const at = (outward: number) => {
+      const { x, z } = clearOfParent(groundSpot(spot, 1, outward), 0, spot.radius);
+      return Math.hypot(x, z);
+    };
+    for (let step = 0; step < 20; step++) {
+      expect(at((step + 1) / 20) - at(step / 20), `step ${step}`).toBeGreaterThan(0.01);
+    }
+    expect(at(0)).toBeCloseTo(handoverRadius(0), 10);
+    expect(at(1)).toBeCloseTo(1.5, 10);
+    // A walk around something may lead past the spot.
+    const far = { x: 1.4, z: 1.2 };
+    for (const generation of [0, 1]) expect(clearOfParent(far, generation, 1.5)).toEqual(far);
   });
 });

@@ -424,7 +424,7 @@ function withShade(
   return [g, shade, place];
 }
 
-/** The project mark: a kite on the chest, and the strap of a courier. */
+/** The project mark: a kite on the chest and the back, and the strap of a courier. */
 const KITE = [0, 0, PI / 4] as const;
 
 function addTorso(b: Builder, pip: boolean) {
@@ -481,7 +481,12 @@ function addTorso(b: Builder, pip: boolean) {
       at: [0, 0.14, back - 0.039],
     },
   );
-  b.add("suit", "body", box(0.094, 0.023, 0.012), SUIT_DEEP, { at: [0, 0.145, back - 0.071] });
+  // The project mark once more: most people face their building and show their backs.
+  b.add("shell", "body", box(0.09, 0.09, 0.012), INK, { at: [0, 0.14, back - 0.071], turn: KITE });
+  b.add("mark", "body", box(0.066, 0.066, 0.012), SUIT, {
+    at: [0, 0.14, back - 0.076],
+    turn: KITE,
+  });
 }
 
 function addLegs(b: Builder, pip: boolean) {
@@ -692,6 +697,13 @@ export function armGeometry(kind: RobotKind, part: "upperArm" | "forearm"): Buff
     const [from, to] = part === "upperArm" ? [0, length] : [-0.11, length * (1 - WRIST)];
     return normalized(box(0.11, to - from, 0.11), { at: [0, (from + to) / 2, 0] });
   });
+}
+
+/** Around the backpack, which stands out of the plain chest. For the pointer. */
+export function packGeometry(kind: RobotKind): BufferGeometry {
+  return pooled(`pack:${kind}`, () =>
+    normalized(box(0.21, 0.18, 0.13), { at: [0, 0.138, kind === "pip" ? -0.142 : -0.123] }),
+  );
 }
 
 /** What stands out of the plain helmet: vane or antenna, ear dials, visor and eyes. For the pointer. */

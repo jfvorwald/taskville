@@ -95,11 +95,13 @@ export function handoverRadius(parentGeneration: number): number {
  * the robots keep their size. Only the drawing uses this: the helper stops a little earlier on
  * the way that was planned for it.
  */
-export function clearOfParent(place: Point, parentGeneration: number): Point {
+export function clearOfParent(place: Point, parentGeneration: number, spotRadius: number): Point {
   const radius = Math.hypot(place.x, place.z);
   const clear = handoverRadius(parentGeneration);
-  if (radius >= clear || radius === 0) return place;
-  const out = clear / radius;
+  if (radius >= Math.max(clear, spotRadius) || radius === 0) return place;
+  const door = Math.min(doorRadius(reachOf(parentGeneration)), spotRadius);
+  const way = spotRadius > door ? Math.max(0, (radius - door) / (spotRadius - door)) : 0;
+  const out = (clear + way * Math.max(0, spotRadius - clear)) / radius;
   return { x: place.x * out, z: place.z * out };
 }
 

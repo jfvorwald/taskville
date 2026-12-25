@@ -335,6 +335,50 @@ describe.each(KINDS)("$kind at scale $scale", ({ kind, scale }) => {
     expect(lifted).toBeGreaterThan(20);
   });
 
+  it("turns on the spot one boot at a time", () => {
+    for (const viewer of [1.2, 2.4, -2]) {
+      const robot = createRobot(kind);
+      let lifted = 0;
+      for (let i = 0; i < 60; i++) {
+        pose(robot, scale, { asking: i > 5, viewer, heading: 0, seconds: i / 60 });
+        const air = (["footLeft", "footRight"] as const).filter(
+          (name) => worldOf(robot.bone(name)).y > 1e-6,
+        );
+        expect(air.length, `viewer ${viewer}, frame ${i}`).toBeLessThan(2);
+        lifted += air.length;
+      }
+      expect(lifted).toBeGreaterThan(8);
+    }
+  });
+
+  it("wears its project's color on its back too", () => {
+    const robot = createRobot(kind);
+    pose(robot, scale, {});
+    const { geometry } = robot.mesh;
+    const group = geometry.groups[ROLES.indexOf("mark")];
+    if (group === undefined) throw new Error("No mark");
+    const at = new Vector3();
+    let rear = Infinity;
+    for (let n = group.start; n < group.start + group.count; n++) {
+      robot.mesh.getVertexPosition(geometry.index?.getX(n) ?? n, at);
+      rear = Math.min(rear, at.applyMatrix4(robot.mesh.matrixWorld).z);
+    }
+    // Nothing of the body is behind it but its own outline.
+    const body = Math.min(...vertices(robot, ["body"]).map(({ z }) => z));
+    expect(rear - body).toBeLessThan(0.06 * scale);
+  });
+
+  it("can be picked by the side of its backpack", () => {
+    const robot = createRobot(kind);
+    pose(robot, scale, {});
+    const body = vertices(robot, ["body"]);
+    const end = Math.min(...body.map(({ z }) => z));
+    const pack = body.filter(({ z }) => z < end + 0.1 * scale);
+    const middle = new Box3().setFromPoints(pack).getCenter(new Vector3());
+    const ray = new Raycaster(middle.setX(5), new Vector3(-1, 0, 0));
+    expect(ray.intersectObject(robot.root).length).toBeGreaterThan(0);
+  });
+
   it("can be picked by the front of its visor from the side", () => {
     const robot = createRobot(kind);
     pose(robot, scale, {});

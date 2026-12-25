@@ -121,10 +121,10 @@ describe("AgentsLayer", () => {
     expect((label?.position.y ?? 0) - (label?.scale.y ?? 0) / 2).toBeGreaterThan(
       createRobot("courier").crown,
     );
-    // For each of the two kinds the robot, its head and what stands out of it, chest and collar and the five shapes the
-    // pointer hits on its limbs; then a palm, the three things a hand can hold, and the ring
-    // around a4.
-    expect(geometries.size).toBeLessThanOrEqual(25);
+    // For each of the two kinds the robot, its head, chest and collar, what stands out of head
+    // and chest, and the five shapes the pointer hits on its limbs; then a palm, the three things
+    // a hand can hold, and the ring around a4.
+    expect(geometries.size).toBeLessThanOrEqual(27);
     expect(group("a5").scale.x).toBeCloseTo(agentScale("subagent"));
     if (CAPTURE) {
       await page
