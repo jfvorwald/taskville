@@ -702,12 +702,12 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       w.goal.kind === "slot" ? w.goal.slot.areaId : w.goal.kind === "queue" ? w.goal.area : null;
     if (area !== null) w.cut = { area, guessed: w.guessed };
     const stop = safeStop(w, next);
-    const along = (stop.x - w.lx) * (next.x - w.lx) + (stop.z - w.lz) * (next.z - w.lz);
-    w.backing = along < -1e-9;
+    w.backing = (stop.x - w.lx) * (next.x - w.lx) + (stop.z - w.lz) * (next.z - w.lz) < -1e-9;
     if (dist({ x: w.lx, z: w.lz }, stop) > 1e-9) {
       w.path = [stop];
-      // The walk cycle has no side step: beside itself, it turns first and walks there.
-      w.still = Math.abs(along) <= 1e-9;
+      // The walk cycle has no side step, so a way beside it is walked like a street corner. A turn
+      // on the spot would show it facing the viewer first.
+      w.still = false;
       return;
     }
     // It stops in its tracks, and in its lane. On a node it keeps the node, and so its claim.
