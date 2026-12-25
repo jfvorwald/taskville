@@ -57,12 +57,18 @@ export const MAX_HELD = 64;
 /** Serialized `tool_input` size in UTF-8 bytes a held request may keep; larger inputs are not held. */
 export const MAX_HELD_INPUT_BYTES = 262_144;
 
-/** The events that end a turn, and with it every wait of the agent whose turn it was. */
-const TURN_BOUNDARIES: ReadonlySet<string> = new Set([
-  "session.turn_ended",
-  "session.turn_failed",
-  "session.prompt_submitted",
-  "session.ended",
+/**
+ * The events that end a turn, and with it every wait of the agent whose turn it was. True for
+ * those that end only the turn their hook names. A helper has no session events of its own: its
+ * stop is `agent.finished`, a teammate's `activity.ended`.
+ */
+const TURN_BOUNDARIES: ReadonlyMap<string, boolean> = new Map([
+  ["session.turn_ended", true],
+  ["session.turn_failed", true],
+  ["activity.ended", true],
+  ["agent.finished", false],
+  ["session.prompt_submitted", false],
+  ["session.ended", false],
 ]);
 
 /** `request.opened` for a request the bridge is not holding: red, but never answerable. */
@@ -658,14 +664,17 @@ export class PermissionBridge {
     }
   }
 
-  #observeBoundaries({ projectId, mapped, results }: HookIngested, releasedByNow: number): void {
+  #observeBoundaries(done: HookIngested, releasedByNow: number): void {
     if (this.#closed || this.#lossyOverflow) return;
+    const { payload, projectId, mapped, results } = done;
+    const turnId = idText(own(payload, "turn_id"));
     for (const [index, result] of results.entries()) {
       if (result.status !== "accepted") continue;
       // An accepted event passed the protocol's checks, so it has this shape.
       const event = mapped.events[index] as InputEventWire;
       const { sessionId, agentId, occurredAt } = event;
-      if (!TURN_BOUNDARIES.has(event.type) || sessionId === undefined) continue;
+      const ofOneTurn = TURN_BOUNDARIES.get(event.type);
+      if (ofOneTurn === undefined || sessionId === undefined) continue;
       if (this.#lossySessions.has(sessionId)) continue;
       for (const [requestId, tracked] of this.#tracked) {
         const { released } = tracked;
@@ -676,7 +685,9 @@ export class PermissionBridge {
           released.head < result.ingestSequence &&
           tracked.projectId === projectId &&
           tracked.sessionId === sessionId &&
-          tracked.agentId === agentId
+          tracked.agentId === agentId &&
+          // An interrupt can arrive after the next turn has asked.
+          (!ofOneTurn || tracked.turnId === undefined || tracked.turnId === turnId)
         ) {
           this.#closeReleased(requestId, tracked, occurredAt);
         }
@@ -787,8 +798,12 @@ export class PermissionBridge {
     tracked.state = "closed";
     try {
       this.#recordTerminal(requestId, tracked, decision);
+    } catch (error) {
+      // The hold still falls through, but a later turn boundary can close the request.
+      tracked.state = "open";
+      throw error;
     } finally {
-      this.#take(requestId)?.resolve(fallThrough());
+      this.#release(requestId);
     }
   }
 

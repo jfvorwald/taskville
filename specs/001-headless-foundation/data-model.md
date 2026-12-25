@@ -277,9 +277,11 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   nor wall-clock time ever is. It then appends `request.resolved` with
   `answered_elsewhere` and no `decision` on a later turn boundary from the owning
   telemetry source (`session.turn_ended`, `session.turn_failed`,
-  `session.prompt_submitted`, `session.ended`) that was newly accepted, not
+  `session.prompt_submitted`, `session.ended`, and for a helper or teammate its own
+  `agent.finished` or `activity.ended`) that was newly accepted, not
   `late`, received after the release, committed above that head, and names the
-  request's project, session and agent. A request still held, one folded into
+  request's project, session and agent. The end of a Codex turn counts only for a
+  request of that turn. A request still held, one folded into
   another record, and a session that lost a tracked request are left open. A
   boundary never stands in for another agent's: a lead's does not close its
   helper's request. A restart forgets the mark, and startup expiry applies.

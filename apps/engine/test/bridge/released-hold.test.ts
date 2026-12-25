@@ -226,15 +226,16 @@ describe.each(runtimes)("$name: the hold window", (runtime) => {
     expectCleared(h, requestId, runtime.agentId);
   });
 
-  it.each(["UserPromptSubmit", runtime.failedTurn, "SessionEnd"])(
-    "closes on a later %s hook",
-    async (name) => {
-      const h = boot();
-      const requestId = await released(h, runtime);
-      await send(runtime.source(h), runtime.hook(name, { turn_id: OTHER_TURN }));
-      expectCleared(h, requestId, runtime.agentId);
-    },
-  );
+  it.each([
+    ["UserPromptSubmit", OTHER_TURN],
+    [runtime.failedTurn, TURN],
+    ["SessionEnd", OTHER_TURN],
+  ])("closes on a later %s hook", async (name, turn_id) => {
+    const h = boot();
+    const requestId = await released(h, runtime);
+    await send(runtime.source(h), runtime.hook(name, { turn_id }));
+    expectCleared(h, requestId, runtime.agentId);
+  });
 
   it("closes nothing on a tool call, which is no turn boundary", async () => {
     const h = boot();
@@ -309,9 +310,47 @@ describe("only the request's own project, session and agent", () => {
     const source = runtime.source(h);
 
     await send(source, runtime.hook("Stop"));
-    await send(source, runtime.hook("SubagentStop", { agent_id: CHILD }));
+    await send(source, runtime.hook("SubagentStop", { agent_id: "a-sibling" }));
     expectStillOpen(h, requestId);
   });
+
+  it.each(runtimes)("$name: a helper's own stop closes its request", async (runtime) => {
+    const h = boot();
+    const helper = { agent_id: CHILD, agent_type: "Explore" };
+    const requestId = await released(h, runtime, helper);
+    const agentId = projectState(h.engine).requests[requestId]?.agentId as string;
+    expect(agentId).not.toBe(runtime.agentId);
+
+    await send(runtime.source(h), runtime.hook("SubagentStop", helper));
+    expectCleared(h, requestId, agentId);
+  });
+
+  it("a teammate that goes idle closes its request", async () => {
+    const h = boot();
+    const teammate = { agent_id: CHILD, agent_type: "teammate" };
+    const requestId = await released(h, claude, teammate);
+    const agentId = projectState(h.engine).requests[requestId]?.agentId as string;
+    const idle = { ...teammate, teammate_name: "Pip", team_name: "crew" };
+
+    await send(claudeSource(h), claudeHook("TeammateIdle", idle));
+    expectCleared(h, requestId, agentId);
+  });
+
+  it.each(["Stop", "Interrupt"])(
+    "Codex: an earlier turn's late %s closes nothing",
+    async (name) => {
+      const h = boot();
+      const codex = runtimes[1];
+      const requestId = await released(h, codex);
+      const source = codexSource(h);
+
+      await send(source, codexHook(name, { turn_id: OTHER_TURN }));
+      await send(source, codexHook(name, { turn_id: undefined }));
+      expectStillOpen(h, requestId);
+      await send(source, codexHook(name));
+      expectCleared(h, requestId, CODEX_AGENT);
+    },
+  );
 });
 
 describe("only a fresh boundary, newly accepted after the release", () => {
@@ -649,6 +688,27 @@ describe("reconnect, restart, repeats and failures", () => {
     failing.state.fail = false;
     await send(source, claudeHook("Stop"));
     expectCleared(failing, requestId);
+  });
+
+  it("clears a Codex request whose terminal Yes could not be stored", async () => {
+    const failing = bootFailingBridge(dbPath());
+    harness = failing;
+    registerCodexAgent(failing.engine);
+    failing.connectViewer();
+    const pending = postCodexPermission(failing.app, codexPermissionHook());
+    const requestId = await heldRequestId(failing.engine);
+    const { tool_name, tool_input } = codexPermissionHook();
+    const call = { tool_name, tool_input, tool_use_id: "call_1" };
+    failing.bridge.observeCodexHook(codexHook("PreToolUse", call));
+
+    failing.state.fail = true;
+    failing.bridge.observeCodexHook(codexHook("PostToolUse", call));
+    await pending;
+    expectStillOpen(failing, requestId);
+
+    failing.state.fail = false;
+    await send(codexSource(failing), codexHook("Stop"));
+    expectCleared(failing, requestId, CODEX_AGENT);
   });
 
   it("retries once at once when the first write rolls back", async () => {
