@@ -1,12 +1,13 @@
-import { Vector3 } from "three";
+import { Object3D, Vector3 } from "three";
 import { expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
 import { projectColor } from "../../agents/identity.ts";
 import { ROLES } from "../../agents/robot/geometry.ts";
 import { suitColor } from "../../agents/robot/materials.ts";
-import { materialsOf, robotIn } from "../../agents/robot/testRobot.ts";
+import { materialsOf, raisesPalm, robotIn } from "../../agents/robot/testRobot.ts";
 import { agentAnchorId } from "../../movement/anchorId.ts";
-import { FRAME_WAIT, LEAD, mount, sub, WORKING_MS } from "./testScene.tsx";
+import { RETURN_MS } from "./lifecycle.ts";
+import { FRAME_WAIT, LEAD, mount, partsOf, sub, T, WORKING_MS } from "./testScene.tsx";
 
 // M11.15: a helper drawn by the crew layer walks the way it goes, answers to a click on its
 // raised palm and wears its project's color.
@@ -79,6 +80,62 @@ it("is selected by a click on its raised palm, and wears its project's color", a
       position: { x: ((p.x + 1) / 2) * box.width, y: ((1 - p.y) / 2) * box.height },
     });
     await vi.waitFor(() => expect(scene.selection.getSnapshot()).toBe("kid"), FRAME_WAIT);
+  } finally {
+    await scene.unmount();
+  }
+}, 30_000);
+
+it("shows no result cube while the hands ask for you", async () => {
+  const scene = await mount([LEAD, KID], { anchor: [0, 0, 0] });
+  try {
+    await scene.frames(3);
+    scene.clock.now = WORKING_MS;
+    await scene.frames(3);
+    const done = sub("kid", "lead", { finishedAt: T });
+    scene.set([LEAD, done]);
+    await scene.frames(3);
+    scene.clock.now += RETURN_MS / 2;
+    await scene.frames(3);
+    const { cube } = partsOf(scene.bot("kid") ?? new Object3D());
+    expect(cube.visible).toBe(true);
+    scene.set([LEAD, done], ["kid"]);
+    await scene.frames(3);
+    expect(raisesPalm(scene.bot("kid") ?? new Object3D())).toBe(true);
+    expect(cube.visible).toBe(false);
+  } finally {
+    await scene.unmount();
+  }
+}, 30_000);
+
+it("anchors a helper behind the deeper pill where that pill is, also after an orbit", async () => {
+  const scene = await mount(
+    [LEAD, KID, sub("two", "kid"), sub("three", "two"), sub("four", "three")],
+    { anchor: [0, 0, 0] },
+  );
+  try {
+    await scene.frames(3);
+    scene.clock.now = WORKING_MS;
+    await scene.frames(5);
+    const deepest = scene.find((o) => Array.isArray(o.userData.crewAgentIds))[0];
+    if (deepest === undefined) throw new Error("No deeper pill");
+    const id = (deepest.userData.crewAgentIds as string[])[0] as string;
+    const { camera } = scene.root();
+    for (const from of [
+      [0, 3, 6],
+      [6, 3, 0],
+    ] as const) {
+      camera.position.set(from[0], from[1], from[2]);
+      camera.lookAt(0, 0, 0);
+      await scene.frames(3);
+      const pill = scene.at(deepest);
+      const anchor = scene.anchors.getAnchor(agentAnchorId(id));
+      expect(anchor?.[0]).toBeCloseTo(pill.x, 5);
+      expect(anchor?.[2]).toBeCloseTo(pill.z, 5);
+      // On the viewer's right of the robot that carries it.
+      const right = pill.clone().project(camera).x;
+      const parent = scene.at(deepest.parent as Object3D).project(camera).x;
+      expect(right).toBeGreaterThan(parent);
+    }
   } finally {
     await scene.unmount();
   }

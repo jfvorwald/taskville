@@ -1,6 +1,7 @@
 import { type Bone, type BoxGeometry, Mesh, Raycaster, Sprite, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { projectColor } from "../../../src/city/agents/identity.ts";
+import { LABEL_SIZE } from "../../../src/city/agents/LabelSprite.tsx";
 import { LABEL_HEIGHT } from "../../../src/city/agents/labelEntries.ts";
 import { ROLES } from "../../../src/city/agents/robot/geometry.ts";
 import { robotMaterials } from "../../../src/city/agents/robot/materials.ts";
@@ -11,7 +12,13 @@ import {
   type RobotInput,
 } from "../../../src/city/agents/robot/robot.ts";
 import { agentScale } from "../../../src/city/agents/scale.ts";
-import { EMOTE_SIZE, placeEmote } from "../../../src/city/attention/marks.ts";
+import {
+  BADGE_ASIDE,
+  BADGE_BELOW_EMOTE_Y,
+  EMOTE_SIZE,
+  EMOTE_Y,
+  placeEmote,
+} from "../../../src/city/attention/marks.ts";
 import { HELPER_SCALE } from "../../../src/city/crew/subagents/generation.ts";
 import {
   crewGeometries,
@@ -115,6 +122,65 @@ describe.each(KINDS)("$kind at scale $scale", ({ kind, scale }) => {
     // The visor faces the viewer too.
     const gaze = robot.bone("head").getWorldDirection(new Vector3());
     expect(gaze.x * Math.sin(viewer) + gaze.z * Math.cos(viewer)).toBeGreaterThan(0.85);
+  });
+
+  it.each([0, 1.6, Math.PI, -1.6])("keeps the palm to the viewer while it walks (%f)", (way) => {
+    const robot = createRobot(kind);
+    for (let i = 0; i < 12; i++) {
+      const at = i * 0.05;
+      const input = { x: at * Math.sin(way), z: at * Math.cos(way), heading: way };
+      pose(robot, scale, { ...input, asking: true });
+      if (i === 0) continue;
+      const palm = extent(vertices(robot, ["palm"]));
+      const head = extent(vertices(robot, ["head"]));
+      expect(palm.left - head.right).toBeGreaterThan(0);
+      // The legs still go the way it walks.
+      const toes = robot.bone("footLeft").getWorldDirection(new Vector3());
+      expect(toes.x * Math.sin(way) + toes.z * Math.cos(way)).toBeGreaterThan(0.8);
+    }
+  });
+
+  it("keeps the standing foot planted while it backs off", () => {
+    const robot = createRobot(kind);
+    let before: Vector3[] | undefined;
+    let planted = 0;
+    for (let i = 0; i < 200; i++) {
+      pose(robot, scale, { x: -i * 0.02, heading: Math.PI / 2 });
+      const feet = [worldOf(robot.bone("footLeft")), worldOf(robot.bone("footRight"))];
+      feet.forEach((foot, side) => {
+        const last = before?.[side];
+        if (last === undefined || i < 3 || foot.y > 1e-6 || last.y > 1e-6) return;
+        expect(Math.abs(foot.x - last.x)).toBeLessThan(0.002);
+        planted++;
+      });
+      before = feet;
+    }
+    expect(planted).toBeGreaterThan(150);
+  });
+
+  it("can be picked by its arms and gloves, standing, walking and at work", () => {
+    const robot = createRobot(kind);
+    const ray = new Raycaster();
+    const from = new Vector3(1, Math.tan((CITY_CAMERA.elevation * Math.PI) / 180) * Math.SQRT2, 1);
+    const poses: Partial<RobotInput>[] = [
+      {},
+      { x: 0.2 },
+      { x: 0.2, work: "workshop" },
+      { x: 0.2, carrying: true },
+    ];
+    for (const over of poses) {
+      pose(robot, scale, { heading: Math.PI / 4, ...over });
+      for (const name of ["upperArm", "forearm", "hand"] as const) {
+        for (const side of ["Left", "Right"] as const) {
+          const points = vertices(robot, [`${name}${side}`]);
+          const middle = points
+            .reduce((sum, p) => sum.add(p), new Vector3())
+            .divideScalar(points.length);
+          ray.set(middle.addScaledVector(from, 10), from.clone().negate().normalize());
+          expect(ray.intersectObject(robot.root, true).length, `${name}${side}`).toBeGreaterThan(0);
+        }
+      }
+    }
   });
 
   it("can be picked by its raised palm, and only while it is raised", () => {
@@ -363,6 +429,24 @@ describe("the room around the head", () => {
     }
   });
 
+  it("keeps the small badges of a teammate beside its helmet, not over it", () => {
+    const robot = createRobot("courier");
+    const emote = new Sprite();
+    placeEmote(emote, 1);
+    for (const y of [EMOTE_Y, BADGE_BELOW_EMOTE_Y]) {
+      const badge = new Sprite();
+      badge.scale.set(LABEL_SIZE[0], LABEL_SIZE[1], 1);
+      badge.center.set(0.5 + BADGE_ASIDE / LABEL_SIZE[0], 0.5);
+      badge.position.y = y;
+      const box = spriteBox(badge);
+      for (const heading of TURNS) {
+        pose(robot, 1, { heading });
+        expect(apart(box, extent(vertices(robot, ["head"]))), `heading ${heading}`).toBe(true);
+      }
+      if (y !== EMOTE_Y) expect(apart(box, spriteBox(emote))).toBe(true);
+    }
+  });
+
   it.each(KINDS)("keeps the crew pills of a $kind at scale $scale off its signals", (shown) => {
     const { kind, scale } = shown;
     const robot = createRobot(kind);
@@ -372,7 +456,10 @@ describe("the room around the head", () => {
     const label = projectToScreen(new Vector3(0, LABEL_HEIGHT * scale, 0), ZOOM, VIEW, CITY_CAMERA);
     for (const side of ["left", "right"] as const) {
       const pill = new Sprite();
-      placePill(pill, side, scale);
+      placePill(pill, side, scale, (CITY_CAMERA.azimuth * Math.PI) / 180);
+      // Its own place, not the robot's: a bubble and the selection ring go there.
+      expect(Math.hypot(pill.position.x, pill.position.z)).toBeGreaterThan(1);
+      expect(pill.center.x).toBe(0.5);
       expect([pill.scale.x, pill.scale.y]).toEqual(PILL_SIZE);
       const box = spriteBox(pill);
       expect(box.top, "below the name").toBeGreaterThanOrEqual(label.y - LABEL_GAP);

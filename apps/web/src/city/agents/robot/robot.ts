@@ -1,5 +1,6 @@
 import {
   Bone,
+  type BufferGeometry,
   Group,
   type Material,
   Matrix4,
@@ -15,6 +16,7 @@ import { CITY_CAMERA } from "../../layout/index.ts";
 import { agentScale } from "../scale.ts";
 import { LOOP_SECONDS, type WorkArea } from "../workLoop.ts";
 import {
+  armGeometry,
   BONES,
   type BoneName,
   legLength,
@@ -203,10 +205,17 @@ export function createRobot(kind: RobotKind): Robot {
   mesh.userData.isHull = true;
   mesh.raycast = () => {};
   turn.add(mesh);
-  // The raised palm is outside those shapes. Lowered, its bone and this have no size.
-  const reach = new Mesh(palmGeometry(), pointerMaterial());
-  reach.userData.isHull = true;
-  byName.palm.add(reach);
+  // The arms move outside those shapes, so each carries its own. A lowered palm has no size.
+  const reach = (bone: Bone, geometry: BufferGeometry) => {
+    const hit = new Mesh(geometry, pointerMaterial());
+    hit.userData.isHull = true;
+    bone.add(hit);
+  };
+  reach(byName.palm, palmGeometry());
+  for (const { upper, fore } of arms) {
+    reach(upper, armGeometry(kind, "upperArm"));
+    reach(fore, armGeometry(kind, "forearm"));
+  }
 
   let lastX: number | undefined;
   let lastZ = 0;
@@ -214,12 +223,16 @@ export function createRobot(kind: RobotKind): Robot {
 
   const update = (input: RobotInput) => {
     const { asking, still } = input;
-    const step = lastX === undefined ? 0 : Math.hypot(input.x - lastX, input.z - lastZ);
+    const goneX = lastX === undefined ? 0 : input.x - lastX;
+    const goneZ = lastX === undefined ? 0 : input.z - lastZ;
+    const step = Math.hypot(goneX, goneZ);
     lastX = input.x;
     lastZ = input.z;
     const walking = !still && step > STEP_EPSILON && step < MAX_STEP;
     // The cycle follows the ground covered, so the standing foot stays where it is.
-    if (walking) cycle = (cycle + step / worldStride) % 1;
+    // Someone who backs off walks the same cycle the other way.
+    const ahead = goneX * Math.sin(input.heading) + goneZ * Math.cos(input.heading);
+    if (walking) cycle = (cycle + (ahead < 0 ? -step : step) / worldStride) % 1;
     const work = walking || asking ? undefined : input.work;
     const loop = still ? 0.25 : input.seconds / LOOP_SECONDS;
     const beat = Math.sin(loop * TAU);
@@ -228,8 +241,11 @@ export function createRobot(kind: RobotKind): Robot {
 
     const sway = walking ? Math.sin(cycle * TAU) : 0;
     const tilt = walking ? Math.cos(cycle * TAU) : 0;
-    turn.rotation.y =
-      asking && !walking ? (input.viewer ?? DEFAULT_VIEWER) + ASIDE_OF_VIEWER - input.heading : 0;
+    // On the way only the body turns to the viewer; the legs keep to the path.
+    const toViewer = asking
+      ? (input.viewer ?? DEFAULT_VIEWER) + ASIDE_OF_VIEWER - input.heading
+      : 0;
+    turn.rotation.y = walking ? 0 : toViewer;
     const { body, head } = byName;
     body.position.set(
       0.012 * sway,
@@ -237,8 +253,8 @@ export function createRobot(kind: RobotKind): Robot {
       0,
     );
     body.rotation.set(
-      walking ? 0.105 : work === undefined ? 0 : 0.044,
-      -0.102 * tilt,
+      asking ? 0 : walking ? 0.105 : work === undefined ? 0 : 0.044,
+      asking && walking ? toViewer : -0.102 * tilt,
       asking ? 0.045 : -sway * 0.038,
     );
     head.rotation.set(

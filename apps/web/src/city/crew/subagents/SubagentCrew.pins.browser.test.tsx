@@ -164,8 +164,12 @@ describe("the N deeper pill", () => {
       // Each count stands by its own owner.
       const near = (pill: Sprite, owner: string) =>
         flatDistance(scene.at(pill), scene.at(scene.bot(owner) as Object3D));
-      expect(near(scene.spritesOf([one])[0] as Sprite, "b1")).toBeLessThan(1);
-      expect(near(scene.spritesOf([two])[0] as Sprite, "b2")).toBeLessThan(1);
+      const [first, second] = [scene.spritesOf([one])[0], scene.spritesOf([two])[0]] as Sprite[];
+      if (first === undefined || second === undefined) throw new Error("A pill is missing");
+      expect(near(first, "b1")).toBeLessThan(1.6);
+      expect(near(second, "b2")).toBeLessThan(1.6);
+      expect(near(first, "b1")).toBeLessThan(near(first, "b2"));
+      expect(near(second, "b2")).toBeLessThan(near(second, "b1"));
       // None of the deep subagents has a bot of its own.
       for (const id of ["c1", "c2", "d2"]) expect(scene.bot(id), id).toBeUndefined();
     } finally {

@@ -6,6 +6,7 @@ import type { DataStore } from "../../../data/store.ts";
 import { LabelSprite } from "../../agents/LabelSprite.tsx";
 import { colorMaterial } from "../../agents/resources.ts";
 import type { AgentView } from "../../agents/types.ts";
+import { BADGE_ASIDE, EMOTE_Y } from "../../attention/marks.ts";
 import { CITY_LAYOUT } from "../../layout/index.ts";
 import { TeamAttribution } from "../attention/TeamAttribution.tsx";
 import { teamAccessories } from "./accessories.ts";
@@ -78,11 +79,18 @@ function AgentDecoration({
           />
         </group>
       )}
+      {/* Where an emote would be: these show only without one. */}
       <group ref={sleeping} visible={false}>
-        <LabelSprite name="zzz" status="Idle" y={1.6} inverseScale={1} />
+        <LabelSprite name="zzz" status="Idle" y={EMOTE_Y} aside={BADGE_ASIDE} inverseScale={1} />
       </group>
       <group ref={guessed} visible={false}>
-        <LabelSprite name="zzz" status="Quiet (heuristic)" y={1.6} inverseScale={1} />
+        <LabelSprite
+          name="zzz"
+          status="Quiet (heuristic)"
+          y={EMOTE_Y}
+          aside={BADGE_ASIDE}
+          inverseScale={1}
+        />
       </group>
     </group>
   );

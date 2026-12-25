@@ -13,6 +13,10 @@ export const EMOTE_SIZE = 0.62;
 /** Beside the helmet, on the viewer's left whatever way the robot faces: the palm is on the right. */
 const EMOTE_ASIDE = 1.25;
 export const EMOTE_Y = 3.1;
+/** The middle of a small text badge beside a full-size helmet, on the same side, past the vane. */
+export const BADGE_ASIDE = 1.8;
+/** A badge that can show together with an emote sits below it. */
+export const BADGE_BELOW_EMOTE_Y = 2.4;
 
 /** Puts an emote where a robot of `scale` wears them. */
 export function placeEmote(sprite: Sprite, scale = 1): void {

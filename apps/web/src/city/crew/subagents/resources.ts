@@ -3,6 +3,7 @@ import {
   type BufferGeometry,
   CanvasTexture,
   MeshStandardMaterial,
+  type Object3D,
   SphereGeometry,
   type Sprite,
   SpriteMaterial,
@@ -102,14 +103,34 @@ const PILL_ABOVE_EMOTE = 0.74;
 
 /**
  * Puts a pill beside the top of the helmet of a robot of `scale`, on the viewer's left or right:
- * over the emote and the raised palm, under the name.
+ * over the emote and the raised palm, under the name. `viewer` is where the viewer looks from.
  */
-export function placePill(sprite: Sprite, side: "left" | "right", scale: number): void {
+export function placePill(
+  sprite: Sprite,
+  side: "left" | "right",
+  scale: number,
+  viewer: number,
+): void {
   const [width, height] = PILL_SIZE;
-  const aside = (PILL_ASIDE * scale) / width + 0.5;
+  const aside = PILL_ASIDE * scale + width / 2;
   sprite.scale.set(width, height, 1);
-  sprite.center.set(side === "left" ? 0.5 + aside : 0.5 - aside, 0.5);
-  sprite.position.set(0, EMOTE_Y * scale + PILL_ABOVE_EMOTE, 0);
+  placeAside(sprite, side === "left" ? -aside : aside, viewer);
+  sprite.position.y = EMOTE_Y * scale + PILL_ABOVE_EMOTE;
+}
+
+/** Moves `object` by `aside` along the picture's horizontal, to the right of a `viewerOf` heading. */
+function placeAside(object: Object3D, aside: number, viewer: number, x = 0, z = 0): void {
+  object.position.x = x + Math.cos(viewer) * aside;
+  object.position.z = z - Math.sin(viewer) * aside;
+}
+
+const DOT_ASIDE = 0.85;
+const DOT_Y = 3.35;
+
+/** Puts a dot beside the helmet of a robot of `scale` at (x, z), on the viewer's right. */
+export function placeDot(dot: Object3D, x: number, z: number, scale: number, viewer: number): void {
+  placeAside(dot, DOT_ASIDE * scale, viewer, x, z);
+  dot.position.y = DOT_Y * scale;
 }
 
 /** Drops every pooled resource. For tests and a full scene teardown. */

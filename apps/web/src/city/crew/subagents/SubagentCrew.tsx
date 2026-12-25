@@ -31,7 +31,14 @@ import { agentAnchorId } from "../../movement/AgentLabels.tsx";
 import { collapseCrew, crewMarkerLabel } from "./crew.ts";
 import { crewLineage, HELPER_SCALE } from "./generation.ts";
 import { parentIsWaiting, type SubagentPhase, stillFrame } from "./lifecycle.ts";
-import { crewGeometries, crewMaterial, PILL_SIZE, pillMaterial, placePill } from "./resources.ts";
+import {
+  crewGeometries,
+  crewMaterial,
+  PILL_SIZE,
+  pillMaterial,
+  placeDot,
+  placePill,
+} from "./resources.ts";
 import { CrewFormation, groundSpot, markerSpot, reachOf } from "./spots.ts";
 import { type CrewSignal, crewSignal, SIGNAL_HEX } from "./tint.ts";
 import {
@@ -49,9 +56,6 @@ export interface SubagentCrewProps {
 }
 
 const MARKER_Y = 0.8;
-/** Beside the helmet of a session, on the viewer's right. */
-const DOT_ASIDE = 0.6;
-const DOT_Y = 3.35;
 
 /**
  * The subagents of every parent in the store, mounted inside the scene's `<Canvas>`: small bots
@@ -384,7 +388,9 @@ function CrewFamilyView({
     const parentAnchor = lastDoor.current as Place;
     const { x: doorX, z: doorZ } = parentAnchor;
     g.position.set(doorX, 0, doorZ);
+    if (waiting.current !== null) placePill(waiting.current, "left", parentScale, viewer);
     if (deeper.current !== null) {
+      placePill(deeper.current, "right", parentScale, viewer);
       for (const id of family.deepIds) representHidden(id, deeper.current, deeper.current);
     }
 
@@ -505,7 +511,8 @@ function CrewFamilyView({
         bot.scarf.material = trim;
         bot.cube.material = trim;
       }
-      bot.cube.visible = f.carrying;
+      // The hands are up while it asks: nothing holds the cube.
+      bot.cube.visible = f.carrying && !input.asking;
     }
 
     const count = view.marker?.count ?? 0;
@@ -546,13 +553,7 @@ function CrewFamilyView({
           register={register}
         />
       ))}
-      <sprite
-        ref={waiting}
-        visible={false}
-        material={pillMaterial("... crew")}
-        onUpdate={(sprite) => placePill(sprite, "left", parentScale)}
-        renderOrder={10}
-      />
+      <sprite ref={waiting} visible={false} material={pillMaterial("... crew")} renderOrder={10} />
       {family.deepCount > 0 && (
         <sprite
           ref={deeper}
@@ -561,7 +562,6 @@ function CrewFamilyView({
             `${family.deepCount} deeper`,
             deepSignal === undefined ? undefined : SIGNAL_HEX[deepSignal],
           )}
-          onUpdate={(sprite) => placePill(sprite, "right", parentScale)}
           renderOrder={10}
         />
       )}
@@ -583,11 +583,6 @@ function CrewFamilyView({
   );
 }
 
-/** Beside the helmet, along the picture's own horizontal, whatever way the robot faces. */
-function placeDot(dot: Mesh, x: number, z: number, scale: number): void {
-  dot.position.set(x + DOT_ASIDE * scale, DOT_Y * scale, z - DOT_ASIDE * scale);
-}
-
 /** Each request points at its nearest currently drawn ancestor, including after fan-out. */
 function NeedsYouDot({
   lineage,
@@ -599,17 +594,19 @@ function NeedsYouDot({
   anchors: AnchorSource;
 }) {
   const dot = useRef<Mesh>(null);
-  useFrame(() => {
+  useFrame(({ camera }) => {
     const mesh = dot.current;
     if (mesh === null) return;
+    const viewer = viewerOf(camera);
     mesh.visible = false;
     if (lineage === undefined) return;
     for (const id of lineage) {
       const place = places.get(id);
       const anchor =
         id === lineage[lineage.length - 1] ? anchors.getAnchor(agentAnchorId(id)) : undefined;
-      if (place !== undefined && !place.hidden) placeDot(mesh, place.x, place.z, HELPER_SCALE);
-      else if (anchor !== undefined) placeDot(mesh, anchor[0], anchor[2], 1);
+      if (place !== undefined && !place.hidden)
+        placeDot(mesh, place.x, place.z, HELPER_SCALE, viewer);
+      else if (anchor !== undefined) placeDot(mesh, anchor[0], anchor[2], 1, viewer);
       else continue;
       mesh.userData.needsYouDot = id;
       mesh.visible = true;

@@ -1,13 +1,15 @@
 import { useFrame } from "@react-three/fiber";
 import { useMemo, useRef } from "react";
-import type { Group } from "three";
+import type { Group, Mesh } from "three";
 import { useData } from "../../../data/react.ts";
 import type { DataStore } from "../../../data/store.ts";
 import { LabelSprite } from "../../agents/LabelSprite.tsx";
 import { colorMaterial } from "../../agents/resources.ts";
+import { viewerOf } from "../../agents/robot/robot.ts";
 import type { AgentView } from "../../agents/types.ts";
+import { BADGE_ASIDE, BADGE_BELOW_EMOTE_Y } from "../../attention/marks.ts";
 import { useAttributedView } from "../strict-attribution/index.ts";
-import { crewGeometries } from "../subagents/resources.ts";
+import { crewGeometries, placeDot } from "../subagents/resources.ts";
 import { SIGNAL_HEX } from "../subagents/tint.ts";
 import { crewAttribution, leadDotTargets } from "./attribution.ts";
 
@@ -28,22 +30,30 @@ function LeadMarks({
   label: string | undefined;
 }) {
   const root = useRef<Group>(null);
-  useFrame(() => {
+  const mark = useRef<Mesh>(null);
+  useFrame(({ camera }) => {
     const p = view.placement;
     root.current?.position.set(p.x, p.y, p.z);
+    if (mark.current !== null) placeDot(mark.current, 0, 0, 1, viewerOf(camera));
   });
   return (
     <group ref={root}>
       {dot && (
         <mesh
-          position={[0.6, 3.35, -0.6]}
+          ref={mark}
           geometry={crewGeometries().dot}
           material={colorMaterial(REQUEST)}
           userData={{ needsYouDot: view.id }}
         />
       )}
       {label !== undefined && (
-        <LabelSprite name={label} status="Guessed from text" y={2.1} inverseScale={1} />
+        <LabelSprite
+          name={label}
+          status="Guessed from text"
+          y={BADGE_BELOW_EMOTE_Y}
+          aside={BADGE_ASIDE}
+          inverseScale={1}
+        />
       )}
     </group>
   );

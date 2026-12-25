@@ -668,6 +668,16 @@ export function legsGeometry(): BufferGeometry {
   return pooled("legs", () => normalized(box(0.3, 0.42, 0.2), { at: [0, 0.21, 0.02] }));
 }
 
+/** Around an upper arm, or a forearm with its glove, in any pose: for the pointer. */
+export function armGeometry(kind: RobotKind, part: "upperArm" | "forearm"): BufferGeometry {
+  return pooled(`${part}:${kind}`, () => {
+    const length = PROPORTIONS[kind][part];
+    // A forearm starts at the wrist, and the glove hangs below that.
+    const [from, to] = part === "upperArm" ? [0, length] : [-0.11, length * (1 - WRIST)];
+    return normalized(box(0.11, to - from, 0.11), { at: [0, (from + to) / 2, 0] });
+  });
+}
+
 /** Around the open palm, a little larger than it: what the pointer hits while it is raised. */
 export function palmGeometry(): BufferGeometry {
   return pooled("palm", () => normalized(box(0.19, 0.2, 0.12), { at: [0.012, -0.035, 0.008] }));
