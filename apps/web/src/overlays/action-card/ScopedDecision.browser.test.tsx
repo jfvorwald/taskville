@@ -456,6 +456,16 @@ describe("when the hold ends", () => {
     expect(text()).toContain("Ada");
     expect(text()).toMatch(/terminal|open the session/i);
     expect(openSession()?.disabled).toBe(false);
+    expect(button("Try again")).toBeUndefined();
+  });
+
+  it("a request the engine no longer has is not offered a fresh lookup", async () => {
+    const engine = createEngine();
+    engine.input = () => refusal(404, "unknown_request");
+    await mount({ engine });
+    await vi.waitFor(() => expect(text()).toMatch(/no longer has/i));
+    expectNoDecision(engine);
+    expect(button("Try again")).toBeUndefined();
   });
 
   it.each([

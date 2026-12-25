@@ -208,7 +208,7 @@ describe("visibleControls (M11.17): nothing that draws as nothing", () => {
     ["a lone high surrogate", "a\ud800b", "a<U+D800>b"],
     ["a lone low surrogate", "a\udc00b", "a<U+DC00>b"],
     ["a private-use character", "a\ue000b", "a<U+E000>b"],
-    ["an unassigned default-ignorable", "a\ufff0b", "a<U+FFF0>b"],
+    ["a reserved default-ignorable", "a\ufff0b", "a<U+FFF0>b"],
     ["an unassigned code point", "a\u0378b", "a<U+0378>b"],
   ])("marks %s", (_name, raw, shown) => {
     expect(visibleControls(raw)).toBe(shown);
