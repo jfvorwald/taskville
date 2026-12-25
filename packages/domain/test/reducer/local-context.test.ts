@@ -152,6 +152,62 @@ describe("the prompt line of a session", () => {
     expect(currentSession(state).promptLine).toBe("Still this turn");
   });
 
+  describe("when a resume's start arrives before the earlier run's end", () => {
+    const early = (occurredAt: string, line: string, late = false) =>
+      ["session.prompt_submitted", { promptLine: line }, { ...who, occurredAt, late }] as const;
+
+    it("is cleared by that end, and a prompt from before the end cannot restore it", () => {
+      const emit = eventStream();
+      const resumed = session([
+        emit("session.started", {}, { ...who, occurredAt: at(1) }),
+        emit(...early(at(5), "Old run")),
+        emit("session.started", {}, { ...who, occurredAt: at(20) }),
+      ]);
+      const ended = reduce(resumed, emit("session.ended", {}, { ...who, occurredAt: at(10) }));
+      expect(currentSession(ended).endedAt).toBeUndefined();
+      expect(currentSession(ended).promptLine).toBeUndefined();
+
+      const late = reduce(ended, emit(...early(at(8), "Old run again", true)));
+      expect(currentSession(late).promptLine).toBeUndefined();
+      const next = reduce(late, emit(...early(at(22), "New run")));
+      expect(currentSession(next).promptLine).toBe("New run");
+    });
+
+    it.each([
+      ["before", 15],
+      ["after", 25],
+    ])("keeps what the new run sent %s its start", (_name, seconds) => {
+      const emit = eventStream();
+      const state = session([
+        emit("session.started", {}, { ...who, occurredAt: at(1) }),
+        emit(...early(at(seconds), "New run")),
+        emit("session.started", {}, { ...who, occurredAt: at(20) }),
+        emit("session.ended", {}, { ...who, occurredAt: at(10) }),
+      ]);
+      expect(currentSession(state).promptLine).toBe("New run");
+    });
+  });
+
+  // The shim dates a spooled hook to the whole second, so within one second the order is unknown.
+  it("shows no line when a spooled submission may be the newer one", () => {
+    const emit = eventStream();
+    const live = session([
+      emit(
+        "session.prompt_submitted",
+        { promptLine: "Live words" },
+        { ...who, occurredAt: "2026-10-30T10:00:05.200Z" },
+      ),
+    ]);
+    for (const payload of [{ promptLine: "Spooled words" }, {}]) {
+      const spooled = { ...who, occurredAt: at(5), late: true };
+      const state = reduce(live, emit("session.prompt_submitted", payload, spooled));
+      expect(currentSession(state).promptLine).toBeUndefined();
+    }
+    const older = { ...who, occurredAt: at(4), late: true };
+    const kept = reduce(live, emit("session.prompt_submitted", { promptLine: "Older" }, older));
+    expect(currentSession(kept).promptLine).toBe("Live words");
+  });
+
   it("is never set by an agent that does not own the session", () => {
     const emit = eventStream();
     const state = session([

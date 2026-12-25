@@ -113,7 +113,10 @@ export interface Session {
    * left out as `title` is. It is the user's words, never a task assignment or a command.
    */
   readonly promptLine?: string;
-  /** When the latest prompt was submitted, with a line or without. */
+  /**
+   * When the latest prompt was submitted, with a line or without, or the later end of an earlier
+   * run that was reported after a resume. An older prompt changes nothing.
+   */
   readonly promptAt?: string;
   readonly activity: ActivityEntry;
 }

@@ -46,14 +46,19 @@ dropped when that line is blank or may carry a credential, and is at most 96 cod
 holds on every way in: live hooks, spool replay, legacy ingress, and batches. A raw hook from
 an older installation gives no text at all, only the empty `session.prompt_submitted` it gave
 before, so a repost across an upgrade is `duplicate`. The same applies to a hook whose event
-was logged without the field: it is `duplicate`, not `conflict`.
+was logged without the field: it is `duplicate`, not `conflict`. The log does not say which
+engine version recorded an event, so this holds for every event logged without the field. The
+stored event never changes. When both have the field and it differs, it is a `conflict`.
 
 In state, a session keeps them as `title` and `promptLine`. The newest start names the session
 or unnames it. The newest submission replaces the line or clears it; an older one changes
-nothing, and a late one that a later turn event has overtaken leaves no line. A session that
-starts again after ending loses its line. Only the session's own agent sets either. `titleAt`
-and `promptAt` are the `occurredAt` of the start and submission behind them. Who is sent the
-two fields is in [http-api.md](http-api.md).
+nothing. A late one that a later turn event has overtaken leaves no line, and neither does a
+spooled one dated to the same second as a newer-looking one, since spooled hooks carry whole
+seconds and either could be the current one. A session that starts again after ending loses its
+line, also when the earlier run's end is reported after that start. Only the session's own agent
+sets either. `titleAt` and `promptAt` are the `occurredAt` of the start and submission behind
+them; an earlier run's end reported after a resume also moves `promptAt`. Who is sent the two
+fields is in [http-api.md](http-api.md).
 
 ## Event types in v1
 

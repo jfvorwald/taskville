@@ -1,6 +1,6 @@
 import type { Activity } from "@taskville/protocol";
 import { getOwn, omit, optional, put } from "./maps.ts";
-import { compareTimestamps, laterTimestamp } from "./time.ts";
+import { compareTimestamps, epochMillis, laterTimestamp } from "./time.ts";
 import type {
   ActivityEntry,
   AgentActivity,
@@ -143,6 +143,15 @@ export function applySessionStarted(
 const isBefore = (e: DomainEvent, at: string | undefined): boolean =>
   at !== undefined && compareTimestamps(e.occurredAt, at) < 0;
 
+/**
+ * Whether `e` came from the spool and may in fact be newer than `at`, although it is dated before
+ * it: the shim dates a spooled hook to the whole second.
+ */
+function mayBeNewer(e: DomainEvent, at: string): boolean {
+  const second = epochMillis(e.occurredAt) / 1000;
+  return e.late && Number.isInteger(second) && second === Math.floor(epochMillis(at) / 1000);
+}
+
 /** A start names the session or unnames it, unless a later start already has. */
 function withTitle(session: Session, e: DomainEvent & { type: "session.started" }): Session {
   if (isBefore(e, session.titleAt)) return session;
@@ -156,7 +165,8 @@ function withTitle(session: Session, e: DomainEvent & { type: "session.started" 
 /**
  * A submission replaces the session's prompt line, or clears it when it brings none. One older
  * than the newest submission or than the session's current run changes nothing. A late one that
- * a later turn event has overtaken leaves no line: its words may be from the turn before.
+ * a later turn event has overtaken leaves no line: its words may be from the turn before. Nor
+ * does a spooled one from the same second as the newest: either could be the current one.
  */
 export function applyPromptLine(
   s: EntitiesState,
@@ -166,7 +176,11 @@ export function applyPromptLine(
 ): EntitiesState {
   const session = ownSession(s, agentId, sessionId);
   if (session === undefined) return s;
-  if (isBefore(e, session.promptAt) || isBefore(e, session.reopenedAt)) return s;
+  if (isBefore(e, session.reopenedAt)) return s;
+  if (session.promptAt !== undefined && isBefore(e, session.promptAt)) {
+    if (!mayBeNewer(e, session.promptAt)) return s;
+    return { ...s, sessions: put(s.sessions, sessionId, omit(session, ["promptLine"])) };
+  }
   const overtaken = e.late && isBefore(e, session.lastTurnEventAt);
   const next: Session = {
     ...omit(session, ["promptLine"]),
@@ -257,8 +271,15 @@ export function applySessionEnded(
   const ensured = ensureSession(s, e, agentId, sessionId);
   const session = ownSession(ensured, agentId, sessionId);
   if (session === undefined || session.endedAt !== undefined) return ensured;
-  // An end from before the latest start is an earlier run's, reported after the resume.
-  if (endsEarlierRun(ensured, e)) return ensured;
+  // An end from before the latest start is an earlier run's, reported after the resume. That
+  // start could not tell whether the run was new, so the earlier run's prompt goes now.
+  if (endsEarlierRun(ensured, e)) {
+    if (session.promptAt !== undefined && compareTimestamps(session.promptAt, e.occurredAt) > 0) {
+      return ensured;
+    }
+    const next: Session = { ...omit(session, ["promptLine"]), promptAt: e.occurredAt };
+    return { ...ensured, sessions: put(ensured.sessions, sessionId, next) };
+  }
   // A late end older than the session's activity is history: the session has moved on (M7.15).
   if (e.late && compareTimestamps(e.occurredAt, session.activity.since) < 0) return ensured;
   return {
