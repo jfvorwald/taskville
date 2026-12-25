@@ -46,11 +46,19 @@ export interface LiveTarget {
   toolName: string;
 }
 
+/**
+ * What state records under an ID from the engine or an agent. Only its own entries: an ID such as
+ * `constructor` or `__proto__` is otherwise read from every object's prototype.
+ */
+export function recordOf<T>(records: Readonly<Record<string, T>> | undefined, id: string) {
+  return records !== undefined && Object.hasOwn(records, id) ? records[id] : undefined;
+}
+
 /** Why the bridge's held input cannot be shown as `live`'s, or null when it can. */
 export function heldRefusal(
   held: HeldRequest,
   live: LiveTarget,
-): "mismatch" | "clipped" | "empty" | "malformed" | null {
+): "mismatch" | "clipped" | ReturnType<typeof inputProblem> {
   if (
     held.projectId !== live.projectId ||
     held.requestId !== live.requestId ||
@@ -61,7 +69,7 @@ export function heldRefusal(
   }
   const { truncated = false, clipped = false } = held as { truncated?: unknown; clipped?: unknown };
   if (truncated !== false || clipped !== false) return "clipped";
-  return inputProblem(held.toolInput);
+  return inputProblem(held.toolName, held.toolInput);
 }
 
 /**
@@ -81,10 +89,10 @@ export function cardTarget(args: {
     (r) => r.agentId === selectedId && r.level === "needs_you" && r.requestId !== undefined,
   );
   if (record?.requestId === undefined) return null;
-  const request = requests[record.requestId];
+  const request = recordOf(requests, record.requestId);
   return {
     agentId: selectedId,
-    agentName: agents[selectedId]?.displayName ?? selectedId,
+    agentName: recordOf(agents, selectedId)?.displayName ?? selectedId,
     requestId: record.requestId,
     sessionId: request?.sessionId,
     toolName: request?.toolName,
@@ -121,6 +129,6 @@ export function useCardTarget(store: DataStore, selectedId: string | null): Card
   }
   const held = kept.current?.target;
   if (live !== null || held === undefined) return live;
-  const state = requests?.[held.requestId]?.state;
+  const state = recordOf(requests, held.requestId)?.state;
   return { ...held, requestState: state ?? held.requestState, stale: true };
 }

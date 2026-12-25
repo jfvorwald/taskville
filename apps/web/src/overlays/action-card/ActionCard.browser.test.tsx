@@ -134,7 +134,9 @@ interface Call {
   body?: Record<string, unknown>;
 }
 
-function held(toolInput: unknown = { command: COMMAND }) {
+/** A held Bash request. A bare string stands for a command on its own, which shows as itself. */
+function held(input: unknown = { command: COMMAND }) {
+  const toolInput = typeof input === "string" ? { command: input } : input;
   return {
     requestId: "req-1",
     projectId: "proj-1",
@@ -550,31 +552,35 @@ describe("ActionCard: masked values sealed whole", () => {
   }> = [
     {
       name: "a nested object under a sensitive key",
-      toolInput: { tool: "deploy", password: { value: "hunter2-nested", extra: "zz-inner-key" } },
+      toolInput: {
+        command: "deploy",
+        password: { value: "hunter2-nested", extra: "zz-inner-key" },
+      },
       hidden: ["hunter2-nested", "zz-inner-key"],
       shownAfterReveal: "hunter2-nested",
     },
     {
       name: "an array under a sensitive key",
-      toolInput: { tool: "deploy", apiToken: ["alpha-secret-one", "beta-secret-two"] },
+      toolInput: { command: "deploy", apiToken: ["alpha-secret-one", "beta-secret-two"] },
       hidden: ["alpha-secret-one", "beta-secret-two"],
       shownAfterReveal: "beta-secret-two",
     },
     {
       name: "a number under a sensitive key",
-      toolInput: { tool: "deploy", token: 918273645 },
+      toolInput: { command: "deploy", token: 918273645 },
       hidden: ["918273645"],
       shownAfterReveal: "918273645",
     },
     {
       name: "a separated name/value pair",
-      toolInput: { tool: "deploy", name: "DB_PASSWORD", other: true, value: "hunter2" },
+      toolInput: { command: "deploy", name: "DB_PASSWORD", other: true, value: "hunter2" },
       hidden: ["hunter2"],
       shownAfterReveal: "hunter2",
     },
     {
       name: "a string with JSON escapes (quote, backslash, newline, \\u0001)",
       toolInput: {
+        command: "deploy",
         'we"ird': "x",
         name: "DB_PASSWORD",
         other: true,
@@ -606,7 +612,8 @@ describe("ActionCard: masked values sealed whole", () => {
 
   it("keeps Allow off until a sealed value and a text-pass secret are both revealed", async () => {
     const engine = createEngine();
-    engine.input = () => json(200, held({ password: { v: "hunter2-nested" }, env: `A=${GITHUB}` }));
+    engine.input = () =>
+      json(200, held({ command: "deploy", password: { v: "hunter2-nested" }, env: `A=${GITHUB}` }));
     await mount({ engine });
     await expect.poll(() => reveals().elements().length).toBe(2);
     expect(cardEl()?.innerHTML).not.toContain("hunter2-nested");
@@ -1676,6 +1683,7 @@ describe("ActionCard: secrets in multi-line strings of a structured input (H1)",
     {
       name: "a written .env file with a sensitive assignment and a provider key",
       toolInput: {
+        command: "write",
         file_path: ".env",
         content: `A=1\nDB_PASSWORD=hunter2x9\nSTRIPE=${STRIPE}`,
       },
@@ -1691,17 +1699,22 @@ describe("ActionCard: secrets in multi-line strings of a structured input (H1)",
     },
     {
       name: "a provider key alone on its own line",
-      toolInput: { file_path: ".env", content: `A=1\n${STRIPE}\nB=2` },
+      toolInput: { command: "write", file_path: ".env", content: `A=1\n${STRIPE}\nB=2` },
       hidden: [STRIPE],
     },
     {
       name: "an indented, quoted assignment",
-      toolInput: { file_path: ".env", content: `A=1\n\tDB_PASSWORD="hunter2x9"\nB=2` },
+      toolInput: {
+        command: "write",
+        file_path: ".env",
+        content: `A=1\n\tDB_PASSWORD="hunter2x9"\nB=2`,
+      },
       hidden: ["hunter2x9"],
     },
     {
       name: "a PEM private key",
       toolInput: {
+        command: "write",
         file_path: "k.pem",
         content:
           "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nabcdEFGH1234\n-----END PRIVATE KEY-----",

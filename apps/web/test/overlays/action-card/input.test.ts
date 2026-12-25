@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { inputProblem, inputText } from "../../../src/overlays/action-card/input.ts";
+import {
+  inputProblem,
+  inputText,
+  recordedOperation,
+} from "../../../src/overlays/action-card/input.ts";
 
 // M4.07: the text the card shows for a held request's `toolInput` (any JSON). It is the exact
 // input, never summarized or cut: a string as it is, a Bash-style `{ command }` as the command
@@ -52,15 +56,15 @@ describe("inputProblem (M11.17)", () => {
     ["an empty list", []],
     ["a blank command", { command: "  " }],
     ["a blank command beside a description", { command: "", description: "Tidy up" }],
-  ])("calls %s empty", (_name, toolInput) => {
-    expect(inputProblem(toolInput)).toBe("empty");
+  ])("calls %s empty for a tool it does not know", (_name, toolInput) => {
+    expect(inputProblem("mcp__s__t", toolInput)).toBe("empty");
   });
 
   it.each([
     ["a number", 7],
     ["a boolean", false],
   ])("calls %s malformed", (_name, toolInput) => {
-    expect(inputProblem(toolInput)).toBe("malformed");
+    expect(inputProblem("mcp__s__t", toolInput)).toBe("malformed");
   });
 
   it.each([
@@ -68,7 +72,93 @@ describe("inputProblem (M11.17)", () => {
     ["a string", "ls"],
     ["a file write", { file_path: "a.txt", content: "" }],
     ["a list", ["ls"]],
-  ])("accepts %s", (_name, toolInput) => {
-    expect(inputProblem(toolInput)).toBeNull();
+  ])("accepts %s for a tool it does not know", (_name, toolInput) => {
+    expect(inputProblem("mcp__s__t", toolInput)).toBeNull();
+  });
+
+  it.each(["constructor", "toString", "__proto__"])("does not know a tool named %s", (tool) => {
+    expect(inputProblem(tool, { command: "ls" })).toBeNull();
+  });
+
+  const NAMED = [
+    ["Bash", "command"],
+    ["Edit", "file_path"],
+    ["MultiEdit", "file_path"],
+    ["Write", "file_path"],
+    ["NotebookEdit", "notebook_path"],
+  ] as const;
+
+  it.each(NAMED)("accepts %s with a %s", (tool, field) => {
+    expect(inputProblem(tool, { [field]: "a.txt", description: "Tidy up" })).toBeNull();
+  });
+
+  it.each(NAMED)("calls any other %s input malformed: it needs a %s", (tool, field) => {
+    for (const toolInput of [
+      undefined,
+      null,
+      "ls",
+      7,
+      ["ls"],
+      {},
+      { description: "Tidy up" },
+      { [field]: "  " },
+      { [field]: 7 },
+      { [field]: ["a.txt"] },
+    ]) {
+      expect(inputProblem(tool, toolInput), JSON.stringify(toolInput)).toBe("malformed");
+    }
+  });
+
+  it.each([
+    ["2^53", '{"command":"ls","n":9007199254740992}'],
+    ["2^53 + 1", '{"command":"ls","n":9007199254740993}'],
+    ["a negative one", '{"command":"ls","n":-9007199254740993}'],
+    ["one deep in a list", '{"command":"ls","a":[{"b":[1,12345678901234567890]}]}'],
+    ["one too large to be a number", '{"command":"ls","n":1e400}'],
+    ["a negative one too large to be a number", '{"command":"ls","n":-1e400}'],
+  ])("calls an input holding %s imprecise", (_name, raw) => {
+    expect(inputProblem("Bash", JSON.parse(raw))).toBe("imprecise");
+    expect(inputProblem("mcp__s__t", JSON.parse(raw))).toBe("imprecise");
+  });
+
+  it("accepts numbers it can show exactly", () => {
+    const toolInput = JSON.parse(
+      '{"command":"ls","n":[9007199254740991,-9007199254740991,0,1.5,0.001,"9007199254740993"]}',
+    );
+    expect(inputProblem("Bash", toolInput)).toBeNull();
+  });
+
+  it("walks a very deep input without running out of stack", () => {
+    let deep: unknown = 1;
+    for (let i = 0; i < 100_000; i += 1) deep = [deep];
+    expect(inputProblem("mcp__s__t", deep)).toBeNull();
+  });
+});
+
+// The spec's rule for a request row: a command or file from complete recorded input, else unknown.
+describe("recordedOperation (M11.17)", () => {
+  const bridge = "bridge:request:1";
+
+  it.each([
+    ["a recorded command", bridge, '{"command":"ls","description":"List"}'],
+    ["a recorded file", bridge, '{"file_path":"a.txt"}'],
+    ["a recorded notebook", bridge, '{"notebook_path":"a.ipynb"}'],
+    ["a Codex command", "codex:request:1", "ls -la"],
+  ])("finds %s", (_name, requestId, preview) => {
+    expect(recordedOperation(requestId, preview)).toBe(true);
+  });
+
+  it.each([
+    ["nothing recorded", bridge, undefined],
+    ["a blank preview", "codex:request:1", "  "],
+    ["a clipped preview", bridge, '{"command":"ls -l'],
+    ["neither field", bridge, '{"description":"List"}'],
+    ["a blank command", bridge, '{"command":" "}'],
+    ["a command that is not text", bridge, '{"command":7}'],
+    ["plain text from another source", bridge, "ls"],
+    ["null", bridge, "null"],
+    ["a command cut at the cap", "codex:request:1", "x".repeat(2000)],
+  ])("finds none with %s", (_name, requestId, preview) => {
+    expect(recordedOperation(requestId, preview)).toBe(false);
   });
 });

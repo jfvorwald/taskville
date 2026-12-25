@@ -203,7 +203,42 @@ describe("heldRefusal (M11.17): the held input must be of the request shown", ()
     expect(heldRefusal({ ...held, truncated: false } as typeof held, live)).toBeNull();
   });
 
-  it("refuses an empty input", () => {
-    expect(heldRefusal({ ...held, toolInput: {} as typeof held.toolInput }, live)).toBe("empty");
+  it("passes on what is wrong with the input, judged by its tool", () => {
+    expect(heldRefusal({ ...held, toolInput: {} as typeof held.toolInput }, live)).toBe(
+      "malformed",
+    );
+  });
+});
+
+describe("cardTarget (M11.17): an ID that is a name every object has", () => {
+  it.each(["__proto__", "constructor", "toString"])(
+    "reads a request and an agent called %s as unknown when state holds none",
+    (id) => {
+      const target = cardTarget({
+        selectedId: id,
+        attention: [record(id, { requestId: id })],
+        requests: {},
+        agents: {},
+      });
+      expect(target).toMatchObject({
+        agentName: id,
+        requestId: id,
+        sessionId: undefined,
+        toolName: undefined,
+        inputPreview: undefined,
+        answerable: false,
+        requestState: "open",
+      });
+    },
+  );
+
+  it("never reads a request or an agent that state only inherits", () => {
+    const target = cardTarget({
+      selectedId: "a1",
+      attention: [record("a1")],
+      requests: Object.create({ "req-a1": request() }),
+      agents: Object.create({ a1: { displayName: "Inherited" } }),
+    });
+    expect(target).toMatchObject({ agentName: "a1", sessionId: undefined, answerable: false });
   });
 });

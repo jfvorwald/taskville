@@ -7,8 +7,10 @@ import type { DataStore } from "../../data/store.ts";
  */
 export interface Ledger {
   busy: boolean;
-  /** How many commands this window has started for the request. */
-  commands: number;
+  /** The command on its way is a decision. */
+  deciding: boolean;
+  /** How many decisions this window has started for the request. */
+  decisions: number;
   sent: boolean;
   /** The engine said the request is no longer open. */
   closed: boolean;
@@ -37,7 +39,8 @@ function createLedger(): Ledger {
   let version = 0;
   const ledger: Ledger = {
     busy: false,
-    commands: 0,
+    deciding: false,
+    decisions: 0,
     ...fresh(),
     subscribe(listener) {
       listeners.add(listener);

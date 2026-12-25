@@ -194,5 +194,5 @@ const MESSAGES: Readonly<Record<string, string>> = {
 
 /** A short plain sentence for an error code. Never the code itself, never server text. */
 export function commandErrorMessage(code: string): string {
-  return MESSAGES[code] ?? "Something went wrong. Try again.";
+  return (Object.hasOwn(MESSAGES, code) && MESSAGES[code]) || "Something went wrong. Try again.";
 }

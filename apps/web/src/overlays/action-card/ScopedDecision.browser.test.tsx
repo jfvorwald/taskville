@@ -653,12 +653,13 @@ describe("a request that changes under the card", () => {
     await reviewable();
     engine.input = () => stale.promise;
     await waitFor(() => expect(gets(engine)).toHaveLength(2), RECHECK);
-    engine.input = () => json(200, held({ toolName: "Write" }));
+    const write = { file_path: "alpha.txt", content: "echo alpha-input" };
+    engine.input = () => json(200, held({ toolName: "Write", toolInput: write }));
     flushSync(() => store.setState({ state: worldOf({ toolName: "Write" }) }));
     await reviewable();
     stale.resolve(refusal(410, "request_expired"));
     await sleep(100);
-    expect(inputText()).toBe("echo alpha-input");
+    expect(inputText()).toContain("alpha.txt");
     expect(allow()?.disabled).toBe(false);
   });
 
@@ -1121,4 +1122,439 @@ describe("full review", () => {
       expect(lefts).toEqual([...lefts].sort((a, b) => a - b));
     },
   );
+});
+
+// --- an open or a copy that finishes late ----------------------------------------------------
+
+describe("an open or a copy that finishes after the view has changed", () => {
+  type Mounted = Awaited<ReturnType<typeof mount>>;
+  const changes: Array<[string, (at: Mounted) => unknown]> = [
+    ["privacy came on", () => flushSync(() => privacy(true))],
+    [
+      "privacy came on and went off",
+      () => {
+        flushSync(() => privacy(true));
+        flushSync(() => privacy(false));
+      },
+    ],
+    ["the window was unpaired", (at) => at.rerender({ secret: "" })],
+    ["the window was paired again", (at) => at.rerender({ secret: "secret-2" })],
+    [
+      "the connection went stale",
+      (at) => flushSync(() => at.store.setState({ connection: "stale" })),
+    ],
+    [
+      "the request moved to another session",
+      (at) => flushSync(() => at.store.setState({ state: worldOf({ sessionId: "sess-other" }) })),
+    ],
+    [
+      "the request changed tool",
+      (at) => flushSync(() => at.store.setState({ state: worldOf({ toolName: "Write" }) })),
+    ],
+  ];
+  const opened = (outcome: string) =>
+    json(200, {
+      command: {
+        id: "c-open",
+        status: "succeeded",
+        result: { outcome, sessionId: "sess-1", cwd: "/work/a" },
+      },
+    });
+  const DETAIL = /copied|could not copy|session opened|session open requested/i;
+  const statusText = () => document.querySelector('[role="status"]')?.textContent ?? "";
+
+  /** A clipboard whose one write is finished by the test. */
+  function slowClipboard() {
+    let finish!: { resolve: () => void; reject: (why: Error) => void };
+    const writeText = vi.fn(
+      (_text: string) =>
+        new Promise<void>((resolve, reject) => {
+          finish = { resolve, reject };
+        }),
+    );
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    return { writeText, finish: () => finish };
+  }
+
+  async function expectNoNotice() {
+    await sleep(100);
+    expect(statusText()).not.toMatch(DETAIL);
+    if (getSettingsStore().getSnapshot().privacyMode) {
+      expectNowhere("sess-1");
+      expectNowhere("/work/a");
+    }
+  }
+
+  // An unheld request, so that nothing but the view itself can tell these changes.
+  const unheld = () => makeStore({ answerable: false });
+
+  describe.each([
+    ["a held", () => makeStore()],
+    ["an unheld", unheld],
+  ])("%s request", (_kind, store) => {
+    it.each(changes)("a copy that fails after %s says nothing", async (_name, change) => {
+      const clipboard = slowClipboard();
+      const engine = createEngine();
+      engine.command = () => opened("copy-only");
+      const at = await mount({ store: store(), engine });
+      await waitFor(() => expect(openSession()?.disabled).toBe(false));
+      openSession()?.click();
+      await waitFor(() => expect(clipboard.writeText).toHaveBeenCalled());
+      await change(at);
+      clipboard.finish().reject(new Error("denied"));
+      await expectNoNotice();
+    });
+
+    it.each(changes)("a session opened after %s says nothing", async (_name, change) => {
+      const pending = deferred();
+      const engine = createEngine();
+      engine.command = () => pending.promise;
+      const at = await mount({ store: store(), engine });
+      await waitFor(() => expect(openSession()?.disabled).toBe(false));
+      openSession()?.click();
+      await waitFor(() => expect(posts(engine)).toHaveLength(1));
+      await change(at);
+      pending.resolve(opened("opened"));
+      await expectNoNotice();
+    });
+
+    it.each(changes)("nothing is copied once %s", async (_name, change) => {
+      const clipboard = slowClipboard();
+      const pending = deferred();
+      const engine = createEngine();
+      engine.command = () => pending.promise;
+      const at = await mount({ store: store(), engine });
+      await waitFor(() => expect(openSession()?.disabled).toBe(false));
+      openSession()?.click();
+      await waitFor(() => expect(posts(engine)).toHaveLength(1));
+      await change(at);
+      pending.resolve(opened("copy-only"));
+      await expectNoNotice();
+      expect(clipboard.writeText).not.toHaveBeenCalled();
+    });
+  });
+
+  it("still says a copy failed when nothing has changed", async () => {
+    const clipboard = slowClipboard();
+    const engine = createEngine();
+    engine.command = () => opened("copy-only");
+    await mount({ engine });
+    await reviewable();
+    openSession()?.click();
+    await waitFor(() => expect(clipboard.writeText).toHaveBeenCalled());
+    clipboard.finish().reject(new Error("denied"));
+    await waitFor(() => expect(statusText()).toMatch(/could not copy. session sess-1 in/i));
+  });
+});
+
+// --- the hold ends while a session is being opened -------------------------------------------
+
+describe("a release learned while a session is being opened", () => {
+  it("takes the answer buttons and input away, and the open still reports", async () => {
+    const pending = deferred();
+    const engine = createEngine();
+    engine.command = () => pending.promise;
+    await mount({ engine });
+    await reviewable();
+    openSession()?.click();
+    await waitFor(() => expect(posts(engine)).toHaveLength(1));
+    engine.input = () => refusal(410, "request_expired");
+    await vi.waitFor(() => expect(text()).toMatch(/hold ended/i), RECHECK);
+    expect(allow()).toBeUndefined();
+    expect(inputText()).toBeNull();
+    pending.resolve(
+      json(200, {
+        command: { id: "c-open", status: "succeeded", result: { outcome: "opened" } },
+      }),
+    );
+    await waitFor(() => expect(text()).toMatch(/session opened/i));
+  });
+});
+
+// --- names that every object has -------------------------------------------------------------
+
+describe("an ID or a code that is a name every object has", () => {
+  const NAMES = ["__proto__", "constructor", "toString"];
+
+  it.each(NAMES)("a session from a source called %s has no runtime, and renders", async (name) => {
+    const store = makeStore();
+    store.setState({
+      state: {
+        ...(worldOf() as object),
+        sessions: { "sess-1": { id: "sess-1", sourceId: name, workingDirectory: "/work/a" } },
+      } as never,
+    });
+    await mount({ store });
+    await reviewable();
+    expect(text()).toContain("Ada");
+    expect(text()).not.toContain("Runtime");
+  });
+
+  it("never reads a session that state only inherits", async () => {
+    const store = makeStore();
+    store.setState({
+      state: {
+        ...(worldOf() as object),
+        sessions: Object.create({
+          "sess-1": { id: "sess-1", sourceId: "codex", workingDirectory: "/work/inherited" },
+        }),
+      } as never,
+    });
+    await mount({ store });
+    await reviewable();
+    expect(text()).not.toContain("Runtime");
+    expectNowhere("/work/inherited");
+  });
+
+  it.each(NAMES)("a refusal with the code %s reads as an unknown failure", async (name) => {
+    const engine = createEngine();
+    engine.command = () => refusal(500, name);
+    await mount({ engine });
+    await reviewable();
+    allow()?.click();
+    await waitFor(() => expect(text()).toMatch(/something went wrong/i));
+    expect(text()).toContain("Ada");
+  });
+});
+
+// --- the watch -------------------------------------------------------------------------------
+
+describe("what a watch may see of a recording", () => {
+  const plan = JSON.stringify({ plan: "alpha-plan first line" });
+  const question = JSON.stringify({ questions: [{ question: "alpha-question?" }] });
+  const views: Array<[string, Over, OverlayMode, string]> = [
+    ["a recorded command in history", { inputPreview: "echo alpha-recorded" }, "history", "alpha-"],
+    [
+      "a recorded question in history",
+      { toolName: "AskUserQuestion", inputPreview: question },
+      "history",
+      "alpha-",
+    ],
+    [
+      "a recorded question, live",
+      { toolName: "AskUserQuestion", inputPreview: question },
+      "live",
+      "alpha-",
+    ],
+    ["a recorded plan, live", { toolName: "ExitPlanMode", inputPreview: plan }, "live", "alpha-"],
+  ];
+
+  it.each(views)(
+    "%s shows on a browser and never on a watch",
+    async (_name, request, mode, fragment) => {
+      const { rerender } = await mount({ store: makeStore(request), mode });
+      await waitFor(() => expect(text()).toContain(fragment));
+      for (const surface of ["watch", "phone" as never] as const) {
+        await rerender({ mode, surface });
+        expectNowhere(fragment);
+        expect(text()).toContain("Ada");
+      }
+    },
+  );
+
+  it("keeps a recorded preview for a local replay that is not connected or paired", async () => {
+    const store = makeStore({ inputPreview: "echo alpha-recorded" });
+    store.setState({ connection: "connecting" });
+    await mount({ store, mode: "history", secret: null });
+    await waitFor(() => expect(inputText()).toContain("alpha-recorded"));
+  });
+});
+
+// --- each tool's own field -------------------------------------------------------------------
+
+describe("a tool whose input does not name what it would do", () => {
+  it.each([
+    ["Bash", { description: "alpha-input" }],
+    ["Bash", { command: 7, description: "alpha-input" }],
+    ["Write", { content: "alpha-input" }],
+    ["Edit", { file_path: " ", new_string: "alpha-input" }],
+    ["MultiEdit", { edits: ["alpha-input"] }],
+    ["NotebookEdit", { file_path: "alpha-input" }],
+  ])("%s with %o cannot be answered", async (toolName, toolInput) => {
+    const engine = createEngine();
+    engine.input = () => json(200, held({ toolName, toolInput }));
+    await mount({ store: makeStore({ toolName }), engine });
+    await waitFor(() => expect(text()).toMatch(/cannot be answered/i));
+    expect(inputText()).toBeNull();
+    expectNowhere("alpha-input");
+    expectNoDecision(engine);
+  });
+});
+
+// --- numbers that cannot be shown exactly ----------------------------------------------------
+
+describe("an input holding a number that cannot be shown exactly", () => {
+  /** The body as text: `JSON.stringify` could not write these numbers. */
+  const raw = (number: string) =>
+    new Response(
+      JSON.stringify(held({ toolInput: { command: "echo alpha-input", n: ["#"] } })).replace(
+        '"#"',
+        number,
+      ),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+
+  it.each(["9007199254740993", "-9007199254740993", "1e400"])(
+    "%s: no Allow, no Deny, and the reason",
+    async (number) => {
+      const engine = createEngine();
+      engine.input = () => raw(number);
+      await mount({ engine });
+      await waitFor(() => expect(text()).toMatch(/number too large to show exactly/i));
+      expect(inputText()).toBeNull();
+      expectNowhere("alpha-input");
+      expectNoDecision(engine);
+      expect(openSession()?.disabled).toBe(false);
+    },
+  );
+
+  it("shows the largest number it can show exactly", async () => {
+    const engine = createEngine();
+    engine.input = () => raw("9007199254740991");
+    await mount({ engine });
+    await reviewable();
+    expect(inputText()).toContain("9007199254740991");
+  });
+});
+
+// --- the working directory -------------------------------------------------------------------
+
+describe("the working directory beside the exact input", () => {
+  const cwd = () => document.querySelector<HTMLElement>('[data-testid="action-card-cwd"]');
+  const box = () => document.querySelector<HTMLElement>('[data-testid="action-card-input"]');
+  /** `a` comes before `b` for a reader. */
+  const precedes = (a: Element | null, b: Element | null | undefined) =>
+    a !== null &&
+    b != null &&
+    (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+  const long = Array.from({ length: 80 }, (_, i) => `echo line-${i}`).join("\n");
+
+  function onScreen(element: Element | null) {
+    const outer = card()?.getBoundingClientRect();
+    const inner = element?.getBoundingClientRect();
+    if (outer === undefined || inner === undefined) return false;
+    return inner.height > 0 && inner.top >= outer.top - 1 && inner.bottom <= outer.bottom + 1;
+  }
+
+  it("comes with the input, before the decision, in reading and visual order", async () => {
+    await mount();
+    await reviewable();
+    expect(cwd()?.textContent).toBe("Working directory: /work/a");
+    expect(precedes(cwd(), box())).toBe(true);
+    expect(precedes(cwd(), allow())).toBe(true);
+    expect(cwd()?.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      box()?.getBoundingClientRect().top ?? 0,
+    );
+    expect(spoken().indexOf("Working directory")).toBeLessThan(spoken().indexOf("Allow once"));
+  });
+
+  it.each([640, 360, 260])(
+    "stays on screen on a sidebar %i tall, also once Allow is scrolled into view",
+    async (height) => {
+      const engine = createEngine();
+      engine.input = () => json(200, held({ toolInput: { command: long } }));
+      await mount({ engine, height });
+      await waitFor(() => expect(box()).not.toBeNull());
+      expect(onScreen(cwd())).toBe(true);
+      allow()?.scrollIntoView({ block: "nearest" });
+      expect(onScreen(cwd())).toBe(true);
+      deny()?.scrollIntoView({ block: "end" });
+      card()?.scrollTo(0, card()?.scrollHeight ?? 0);
+      expect(onScreen(cwd())).toBe(true);
+    },
+  );
+
+  async function mountLong(height: number) {
+    const engine = createEngine();
+    engine.input = () => json(200, held({ toolInput: { command: long } }));
+    await mount({ engine, height });
+    await waitFor(() => expect(box()).not.toBeNull());
+  }
+
+  it("stays at the top once the card is scrolled past its place", async () => {
+    await mountLong(180);
+    card()?.scrollTo(0, card()?.scrollHeight ?? 0);
+    // The input's top is above the card, so whatever sat just before it is too.
+    expect(box()?.getBoundingClientRect().top).toBeLessThan(
+      card()?.getBoundingClientRect().top ?? 0,
+    );
+    expect(onScreen(cwd())).toBe(true);
+  });
+
+  it.each([360, 260, 180])(
+    "never squeezes the input away on a sidebar %i tall: the card scrolls instead",
+    async (height) => {
+      await mountLong(height);
+      const input = box() as HTMLElement;
+      const style = getComputedStyle(input);
+      const padding = Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom);
+      // Two lines of it at the least.
+      expect(input.clientHeight - padding).toBeGreaterThanOrEqual(
+        2 * Number.parseFloat(style.fontSize),
+      );
+    },
+  );
+
+  it("says unknown when the hold has none, and labels the session's", async () => {
+    const engine = createEngine();
+    engine.input = () => json(200, held({ cwd: undefined }));
+    await mount({ engine });
+    await reviewable();
+    expect(cwd()?.textContent).toContain("Working directory: unknown");
+    expect(cwd()?.textContent).toContain("Session directory (not from the held request): /work/a");
+    expect(precedes(cwd(), box())).toBe(true);
+  });
+
+  it("labels the session's directory on a request that is not held", async () => {
+    await mount({ store: makeStore({ answerable: false }) });
+    await waitFor(() => expect(cwd()?.textContent).toContain("Session directory (not from"));
+    expect(cwd()?.textContent).not.toContain("Working directory: /work/a");
+  });
+});
+
+// --- an unheld notice ------------------------------------------------------------------------
+
+describe("a notice that is not held", () => {
+  it.each([
+    ["nothing recorded", {}],
+    ["a clipped preview", { inputPreview: '{"command":"ls' }],
+  ])("says its input is unknown with %s", async (_name, request) => {
+    await mount({ store: makeStore({ answerable: false, ...request }) });
+    await waitFor(() => expect(text()).toContain("Permission needed \u00b7 Input unknown"));
+    expect(text()).toMatch(/answer it in the terminal/i);
+  });
+
+  it("does not say so when a command was recorded", async () => {
+    await mount({ store: makeStore({ answerable: false, inputPreview: '{"command":"ls"}' }) });
+    await waitFor(() => expect(text()).toMatch(/answer it in the terminal/i));
+    expect(text()).not.toContain("Input unknown");
+  });
+});
+
+// --- the opposite decision after an unresolved one -------------------------------------------
+
+describe("a second, opposite decision after one whose answer was lost", () => {
+  it("shows the engine's refusal, never 'sent' for the one it did not take", async () => {
+    const engine = createEngine();
+    let taken: unknown;
+    engine.command = (body) => {
+      if (taken === undefined) {
+        // The engine takes the first decision, and its answer is lost on the way back.
+        taken = body.decision;
+        throw new TypeError("network");
+      }
+      return refusal(409, "request_not_open");
+    };
+    await mount({ engine });
+    await reviewable();
+    allow()?.click();
+    await waitFor(() => expect(text()).toMatch(/may have been sent/i));
+    deny()?.click();
+    await waitFor(() => expect(text()).toMatch(/no longer open/i));
+    expect(text()).not.toMatch(/sent, unconfirmed/i);
+    const [first, second] = posts(engine).map((c) => c.body);
+    expect(second?.idempotencyKey).not.toBe(first?.idempotencyKey);
+    expect(taken).toEqual({ behavior: "allow" });
+    expect(allow()).toBeUndefined();
+  });
 });

@@ -13,13 +13,77 @@ export function inputText(toolInput: unknown): string {
   return JSON.stringify(toolInput, null, 2) ?? "null";
 }
 
+import { INPUT_PREVIEW_MAX_CHARS } from "../../../../../packages/protocol/src/index.ts";
+
+/** The field that names what each tool we know would do. */
+const OPERATION_FIELD = new Map([
+  ["Bash", "command"],
+  ["Edit", "file_path"],
+  ["MultiEdit", "file_path"],
+  ["Write", "file_path"],
+  ["NotebookEdit", "notebook_path"],
+]);
+
+const nonBlank = (value: unknown): boolean => typeof value === "string" && value.trim() !== "";
+
+/**
+ * A whole number outside the safe range was rounded when it was read, so what is shown may not be
+ * what runs. One too large to be a number at all would print as `null`. Walked without recursion:
+ * the depth is the agent's.
+ */
+function imprecise(toolInput: unknown): boolean {
+  const left = [toolInput];
+  while (left.length > 0) {
+    const value = left.pop();
+    if (typeof value === "number") {
+      if (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value))) {
+        return true;
+      }
+    } else if (typeof value === "object" && value !== null) {
+      for (const child of Object.values(value)) left.push(child);
+    }
+  }
+  return false;
+}
+
 /** Why a held input cannot stand for what would run, or null when it can. */
-export function inputProblem(toolInput: unknown): "empty" | "malformed" | null {
-  if (toolInput === null || toolInput === undefined) return "empty";
-  if (typeof toolInput === "string") return toolInput.trim() === "" ? "empty" : null;
-  if (typeof toolInput !== "object") return "malformed";
-  if (Object.keys(toolInput).length === 0) return "empty";
-  // A blank command is empty whatever else comes with it, a description included.
-  const { command } = toolInput as { command?: unknown };
-  return typeof command === "string" && command.trim() === "" ? "empty" : null;
+export function inputProblem(
+  toolName: string,
+  toolInput: unknown,
+): "empty" | "malformed" | "imprecise" | null {
+  const field = OPERATION_FIELD.get(toolName);
+  if (field !== undefined) {
+    const input = toolInput as Record<string, unknown> | null | undefined;
+    if (Array.isArray(input) || typeof input !== "object" || !nonBlank(input?.[field])) {
+      return "malformed";
+    }
+  } else {
+    if (toolInput === null || toolInput === undefined) return "empty";
+    if (typeof toolInput === "string") return nonBlank(toolInput) ? null : "empty";
+    if (typeof toolInput !== "object") return imprecise(toolInput) ? "imprecise" : "malformed";
+    if (Object.keys(toolInput).length === 0) return "empty";
+    // A blank command is empty whatever else comes with it, a description included.
+    const { command } = toolInput as { command?: unknown };
+    if (typeof command === "string" && !nonBlank(command)) return "empty";
+  }
+  return imprecise(toolInput) ? "imprecise" : null;
+}
+
+/**
+ * Whether a recorded preview names a command or a file: complete recorded input with one of those
+ * fields, or the plain command the Codex hook mapping records (its request IDs say it did).
+ */
+export function recordedOperation(requestId: string, inputPreview: string | undefined): boolean {
+  // One as long as the engine's cap may have been cut.
+  if (inputPreview === undefined || Array.from(inputPreview).length >= INPUT_PREVIEW_MAX_CHARS) {
+    return false;
+  }
+  if (requestId.startsWith("codex:request:")) return nonBlank(inputPreview);
+  let input: Record<string, unknown> | null;
+  try {
+    input = JSON.parse(inputPreview);
+  } catch {
+    return false;
+  }
+  return ["command", "file_path", "notebook_path"].some((name) => nonBlank(input?.[name]));
 }

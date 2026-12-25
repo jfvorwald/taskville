@@ -45,12 +45,28 @@
   overflow-wrap: anywhere;
 }
 
+/*
+ * The folder stays at the top of a short card while the input and buttons scroll under it: the same
+ * command means something else in another one.
+ */
 .cwd {
+  position: sticky;
+  top: -16px;
+  z-index: 1;
+  flex-shrink: 0;
+  max-height: 5.5em;
+  overflow-y: auto;
+  padding-block: 2px;
+  background: var(--tv-surface);
   margin: 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.8125rem;
   color: var(--tv-text-muted);
   overflow-wrap: anywhere;
+}
+
+.sessionCwd {
+  display: block;
 }
 
 .status {
@@ -60,6 +76,8 @@
 
 .input {
   margin: 0;
+  /* A short card scrolls; it never squeezes away the input being reviewed. */
+  min-height: calc(2lh + 16px);
   max-height: 40vh;
   overflow: auto;
   padding: 8px;
@@ -75,6 +93,7 @@
   font-variant-ligatures: none;
 }
 
+.cwd:focus-visible,
 .input:focus-visible,
 .card button:focus-visible,
 .noteBox:focus-visible {
