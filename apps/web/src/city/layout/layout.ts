@@ -87,9 +87,10 @@ const AREA_SPECS: AreaSpec[] = [
     queue: [{ at: [1.84, 4.4], step: -ONE_WAY_RANK_X }],
     standing: [
       ["east", -0.9, -2.1],
-      ["east", 3.5, -1.4, [STREET_STEP, 3.9]],
       ["south", 0.5, -1.45],
       ["south", -3.8, -2.2],
+      // Taken when the others are full: nearest the Workshop's first place on screen.
+      ["east", 3.5, -1.4, [STREET_STEP, 3.9]],
     ],
   },
   {
@@ -170,8 +171,8 @@ const AREA_SPECS: AreaSpec[] = [
     height: 4,
     standing: [
       ["east", 2.4, -1.2],
-      ["east", -2, -1.2, [STREET_STEP, -2.2]],
       ["south", 1.4, -1.4],
+      ["east", -2, -1.2, [STREET_STEP, -2.2]],
       ["south", -2.6, -1.6, [0, STREET_STEP]],
     ],
   },

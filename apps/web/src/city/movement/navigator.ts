@@ -994,8 +994,13 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     const ease = Math.min(1, ms / 200);
     // Stopping for a request, it stays on its side of the street.
     if (!w.halted) {
-      w.offX += (dz * lane * fade - w.offX) * ease;
-      w.offZ += (-dx * lane * fade - w.offZ) * ease;
+      const sx = (dz * lane * fade - w.offX) * ease;
+      const sz = (-dx * lane * fade - w.offZ) * ease;
+      // At a sharp corner the lane swings across: it is walked, at most half as fast again.
+      const most = (speed * ms) / 2000;
+      const share = Math.min(1, most / (Math.hypot(sx, sz) || 1));
+      w.offX += sx * share;
+      w.offZ += sz * share;
     }
     if (w.path.length === 0) {
       if (!w.halted) {

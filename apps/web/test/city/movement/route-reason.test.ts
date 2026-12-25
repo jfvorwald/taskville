@@ -313,7 +313,7 @@ describe("a request on other walks", () => {
   it("completes the step past someone already standing there", () => {
     const { nav, run } = bench([work("a", "dispatch"), work("b", "dispatch")]);
     nav.sync([work("a", "workshop"), work("b", "dispatch")]);
-    run(5_250);
+    run(5_500);
     const asking = work("a", "workshop", { hold: true });
     nav.sync([asking, work("b", "dispatch")]);
     // b comes along the same way. Its own request arrives as it walks into a.
@@ -367,13 +367,13 @@ describe("a request on other walks", () => {
       .map((_, i) => work(`s${i}`, "workshop"));
     const { nav, run } = bench([...fill, work("q0", "dispatch"), work("q1", "dispatch")]);
     nav.sync([...fill, work("q0", "workshop"), work("q1", "dispatch")]);
-    run(5_250);
+    run(5_750);
     // The head of the line stops on its way in, and the next comes up behind it.
     const head = work("q0", "workshop", { hold: true });
     nav.sync([...fill, head, work("q1", "dispatch")]);
     run(3_000);
     nav.sync([...fill, head, work("q1", "workshop")]);
-    run(3_500);
+    run(5_500);
     const before = at(nav, "q1");
     expect(before.walking).toBe(true);
     expect(dist(before, at(nav, "q0"))).toBeLessThan(0.7);
