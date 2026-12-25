@@ -86,7 +86,7 @@ export interface NavigatorOptions {
   lane?: number;
   /** How long a walker waits behind another before walking on anyway, ms. */
   yieldMs?: number;
-  /** How long a new destination must last before the trip to it starts, ms. */
+  /** How long a new destination must last before the trip to it starts, ms. 0: at once. */
   confirmMs?: number;
   reducedMotion?: boolean;
 }
@@ -188,6 +188,8 @@ const SPAWN_RING = 8;
 const SPAWN_RADIUS = 1.75;
 /** Closer than this, even the walker with the right of way waits. */
 const HARD_RADIUS = 0.55;
+/** What the city gives `confirmMs`: faster changes of destination are one. */
+export const CONFIRM_MS = 350;
 
 export function createNavigator(options: NavigatorOptions = {}): Navigator {
   const layout = options.layout ?? CITY_LAYOUT;
@@ -195,7 +197,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   const spacing = options.spacing ?? 0.7;
   const lane = options.lane ?? 0.3;
   const yieldMs = options.yieldMs ?? 1500;
-  const confirmMs = options.confirmMs ?? 350;
+  const confirmMs = options.confirmMs ?? 0;
   let reducedMotion = options.reducedMotion ?? false;
 
   const walkers = new Map<string, Walker>();

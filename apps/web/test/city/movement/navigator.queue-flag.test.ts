@@ -54,7 +54,7 @@ function heldSlots(nav: Navigator): string[] {
 
 describe("a held, queued walker that leaves and re-enters an area's line", () => {
   it("is handed a slot in A once one is free, instead of waiting queued forever", () => {
-    const nav = createNavigator({ confirmMs: 0 });
+    const nav = createNavigator();
     const clock = { t: 0 };
     const labIds = ["a", "b", "c", "d"];
     const lab = labIds.map((id) => work(id, "test_lab"));

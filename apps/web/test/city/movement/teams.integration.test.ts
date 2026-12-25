@@ -81,7 +81,7 @@ describe("team movement integration", () => {
     // Assignment alone supplies no work destination or activity. Dispatch is initial placement.
     expect(result.intents.find((i) => i.id === "pip")?.area).toBeNull();
     expect(result.views.find((v) => v.id === "pip")?.activity).toBe("idle");
-    const nav = createNavigator({ confirmMs: 0 });
+    const nav = createNavigator();
     nav.sync(result.intents, { place: true });
     const destination = CITY_LAYOUT.slots.find((s) => s.id === nav.get("pip")?.slotId);
     expect(destination?.areaId).toBe("dispatch");
@@ -95,7 +95,7 @@ describe("team movement integration", () => {
 
   it("starts an unclaimed teammate at Dispatch and walks to its recorded work area on claim", () => {
     const scenario = teamScenario();
-    const nav = createNavigator({ confirmMs: 0 });
+    const nav = createNavigator();
     nav.sync(models(scenario.state).intents, { place: true });
     const before = { ...nav.get("pip") };
     const dispatch = CITY_LAYOUT.slots.filter((s) => s.areaId === "dispatch");
@@ -114,7 +114,7 @@ describe("team movement integration", () => {
 
   it("keeps an assignment-free teammate idle at its workstation after recorded work", () => {
     const scenario = teamScenario();
-    const nav = createNavigator({ confirmMs: 0 });
+    const nav = createNavigator();
     expect(scenario.state.activity.pip?.activity).toBe("idle");
     expect(Object.values(scenario.state.tasks).every((t) => t.assignedAgentIds.length === 0)).toBe(
       true,

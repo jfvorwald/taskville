@@ -74,7 +74,7 @@ function distToStreets(p: { x: number; z: number }): number {
 
 describe("B1: an agent that changes area while queued", () => {
   const fullLab = () => {
-    const nav = createNavigator({ confirmMs: 0 });
+    const nav = createNavigator();
     const clock = { t: 0 };
     const ids = ["a", "b", "c", "d", "e", "f"];
     nav.sync(
@@ -170,7 +170,7 @@ describe("B1: an agent that changes area while queued", () => {
 
 describe("S1: a subagent spawned at its parent's building", () => {
   it("walks the street graph from the parent's anchor, never cutting across blocks", () => {
-    const nav = createNavigator({ confirmMs: 0 });
+    const nav = createNavigator();
     const clock = { t: 0 };
     nav.sync([work("p", "workshop")], { place: true });
     nav.tick(clock.t);
@@ -198,7 +198,7 @@ describe("S1: a subagent spawned at its parent's building", () => {
 
 describe("S4: a held, queued walker that is handed a slot", () => {
   it("records a slot handed to a held walker, and walks there once answered", () => {
-    const nav = createNavigator({ confirmMs: 0 });
+    const nav = createNavigator();
     const clock = { t: 0 };
     const lab = ["a", "b", "c", "d"].map((id) => work(id, "test_lab"));
     nav.sync(lab, { place: true });
@@ -260,7 +260,7 @@ describe("S4: a held, queued walker that is handed a slot", () => {
 
 describe("N1: the first snapshot with a held agent", () => {
   it("places a needs-you agent at its workstation, not at a plaza safe node", () => {
-    const nav = createNavigator({ confirmMs: 0 });
+    const nav = createNavigator();
     nav.sync([work("a", "workshop", { hold: true })], { place: true });
     nav.tick(0);
     const a = must(nav, "a");

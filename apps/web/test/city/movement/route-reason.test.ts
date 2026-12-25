@@ -8,6 +8,7 @@ import { labelRows } from "../../../src/city/movement/labels.ts";
 import { buildModels } from "../../../src/city/movement/models.ts";
 import {
   type BreakDestination,
+  CONFIRM_MS,
   createNavigator,
   type NavIntent,
   type Navigator,
@@ -66,7 +67,7 @@ function intentsAt(ms: number): NavIntent[] {
 
 /** Plays the recording into a fresh navigator, in 50 ms frames. */
 function recording(options: { reducedMotion?: boolean } = {}) {
-  const nav = createNavigator(options);
+  const nav = createNavigator({ confirmMs: CONFIRM_MS, ...options });
   nav.sync(intentsAt(0), { place: true });
   nav.tick(0);
   let now = 0;
@@ -118,7 +119,7 @@ const work = (id: string, area: NavIntent["area"], extra: Partial<NavIntent> = {
 
 /** A navigator on its own clock, for the cases the recording does not hold. */
 function bench(intents: NavIntent[]) {
-  const nav = createNavigator();
+  const nav = createNavigator({ confirmMs: CONFIRM_MS });
   nav.sync(intents, { place: true });
   nav.tick(0);
   let now = 0;

@@ -63,7 +63,7 @@ const isWalking = (a: NavAgent) =>
 
 /** An agent seated at workshop:0, waiting, with the clock at 0. */
 function seated() {
-  const nav = createNavigator({ confirmMs: 0 });
+  const nav = createNavigator();
   const clock = { t: 0 };
   nav.sync([waiting("a", "workshop")], { place: true });
   nav.tick(clock.t);
@@ -243,7 +243,7 @@ describe("navigator break trips", () => {
   });
 
   it("places a new agent with a break destination straight at the spot (history)", () => {
-    const nav = createNavigator({ confirmMs: 0 });
+    const nav = createNavigator();
     nav.sync([waiting("a", "workshop", { breakSpot: BAR })], { place: true });
     nav.tick(0);
     const a = must(nav, "a");
@@ -253,7 +253,7 @@ describe("navigator break trips", () => {
   });
 
   it("snaps break trips under reduced motion", () => {
-    const nav = createNavigator({ reducedMotion: true, confirmMs: 0 });
+    const nav = createNavigator({ reducedMotion: true });
     nav.sync([waiting("a", "workshop")], { place: true });
     nav.tick(0);
     nav.sync([waiting("a", "workshop", { breakSpot: BAR })]);
@@ -269,7 +269,7 @@ describe("navigator break trips", () => {
   // workstation), and a needs-you agent never stops beside an agent that stands.
   describe("plaza nodes are never shared", () => {
     const twoSeated = (ids: string[]) => {
-      const nav = createNavigator({ confirmMs: 0 });
+      const nav = createNavigator();
       const clock = { t: 0 };
       nav.sync(
         ids.map((id) => waiting(id, "workshop")),
@@ -399,7 +399,7 @@ describe("area-less agents ending breaks", () => {
       rest: "waiting",
       ...extra,
     });
-    const nav = createNavigator({ confirmMs: 0 });
+    const nav = createNavigator();
     const clock = { t: 0 };
     const onBreak = () => [
       free("n", { hold: true }),
@@ -458,7 +458,7 @@ describe("plaza nodes have one reservation source", () => {
 
   it("never stops a needs-you walker beside an area-less agent on a plaza node (roborev 7351)", () => {
     for (let at = 250; at <= 6_000; at += 250) {
-      const nav = createNavigator({ confirmMs: 0 });
+      const nav = createNavigator();
       const clock = { t: 0 };
       const h = (extra: Partial<NavIntent> = {}) => waiting("h", "workshop", extra);
       nav.sync([loose("r", { breakSpot: site(barSpots[0]) }), h()], { place: true });
@@ -479,7 +479,7 @@ describe("plaza nodes have one reservation source", () => {
   });
 
   it("resumes a yielded plaza break in the sync that frees its node", () => {
-    const nav = createNavigator({ confirmMs: 0 });
+    const nav = createNavigator();
     const clock = { t: 0 };
     nav.sync([waiting("a", "workshop"), waiting("b", "workshop")], { place: true });
     nav.tick(clock.t);
@@ -504,7 +504,7 @@ describe("plaza nodes have one reservation source", () => {
   });
 
   it("walks an area-less agent home once a node frees, when none was free at first", () => {
-    const nav = createNavigator({ confirmMs: 0 });
+    const nav = createNavigator();
     const clock = { t: 0 };
     const holders = plazaNodes.map((_, i) => `p${i}`);
     nav.sync(
@@ -530,7 +530,7 @@ describe("plaza nodes have one reservation source", () => {
   });
 
   it("stops a needs-you walker short of a held plaza node when every node is held", () => {
-    const nav = createNavigator({ confirmMs: 0 });
+    const nav = createNavigator();
     const clock = { t: 0 };
     const holders = plazaNodes.map((_, i) => `p${i}`);
     const held = holders.map((id) => loose(id, { hold: true }));
@@ -604,7 +604,7 @@ describe("plaza nodes have one reservation source", () => {
           if (r < 0.78) return { ...base, breakSpot: siteOf[id] as BreakDestination };
           return base;
         };
-        const nav = createNavigator({ confirmMs: 0 });
+        const nav = createNavigator();
         const clock = { t: 0 };
         nav.sync(
           ids.map((id) => ({ id, area: areaOf[id] ?? null, rest: "waiting" as const })),
@@ -682,7 +682,7 @@ describe("a needs-you agent standing on a node that is now held by another agent
   it.each(plazaNodes.map((_, k) => k))(
     "does not share plaza node %i when every node is held",
     (k) => {
-      const nav = createNavigator({ confirmMs: 0 });
+      const nav = createNavigator();
       const clock = { t: 0 };
       const holders = plazaNodes.map((_, i) => i).filter((i) => i !== k);
       const held = () => holders.map((i) => loose(`h${i}`, { hold: true }));

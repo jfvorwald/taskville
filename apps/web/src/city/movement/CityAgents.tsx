@@ -27,7 +27,7 @@ import { rebuildPresentation } from "../runtime/rebuild.ts";
 import { agentAnchorId } from "./AgentLabels.tsx";
 import { crewLabelEntries, type LabelStore, labelRows, movementLabels } from "./labels.ts";
 import { buildModels, listEntries } from "./models.ts";
-import { createNavigator, type NavAgent, type Navigator } from "./navigator.ts";
+import { CONFIRM_MS, createNavigator, type NavAgent, type Navigator } from "./navigator.ts";
 import { loadActivityAreas, usePrefersReducedMotion } from "./settings.ts";
 import { wobbleOffset } from "./wobble.ts";
 
@@ -90,7 +90,7 @@ function ProjectAgents({
   const reduced = reducedMotion ?? prefersReduced;
 
   const navRef = useRef<Navigator | null>(null);
-  if (navRef.current === null) navRef.current = createNavigator();
+  if (navRef.current === null) navRef.current = createNavigator({ confirmMs: CONFIRM_MS });
   const nav = navRef.current;
   useEffect(() => nav.setReducedMotion(reduced), [nav, reduced]);
 
