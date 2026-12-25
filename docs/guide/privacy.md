@@ -4,10 +4,23 @@ Taskville is local and single user. It has no account, no cloud service, and no 
 
 ## What is recorded, and where
 
-- Claude Code hooks send each hook's raw JSON to the engine on `127.0.0.1`. Nothing leaves your machine.
+- Claude Code and Codex hooks send their JSON to the engine on `127.0.0.1`. The session start and prompt hooks are first cut down on your machine (see below). Nothing leaves your machine.
 - The engine stores events in a SQLite log under your Taskville home (`~/.taskville` by default). Tool inputs and outputs are kept as bounded excerpts, not whole files.
 - Credentials and sensitive environment values are stripped when the engine ingests an event, before it is written to the event log.
-- If the engine is down, the hook writes the raw event to a spool file in the home folder (readable only by your user) and the engine redacts it when it reads the spool on its next start. Until then the spool can hold unredacted secrets, so treat the home folder as private.
+- If the engine is down, the hook writes the event to a spool file in the home folder (readable only by your user) and the engine redacts it when it reads the spool on its next start. Apart from the filtered session start and prompt hooks, this is the raw event. Until then the spool can hold unredacted secrets, so treat the home folder as private.
+
+## Session names and prompt lines
+
+A filter on your machine reads the session start and prompt hooks before anything is sent or kept for retry. It passes on where the event belongs (session, folder, helper) and at most two pieces of text:
+
+- the first line of a session's name, when you gave the session one;
+- the first line of a prompt, only if you installed with `--prompt-line`.
+
+Each is masked and cut to 96 characters, and left out when it may carry a credential. The rest of a prompt is never sent or stored. Masking works on what it recognizes: ordinary private wording, or a password with no recognizable name around it, can still appear.
+
+The engine applies the same rule again before it stores anything. Hooks installed by an older version still send the whole hook, and can leave it in the spool; the engine takes no text from them. Reinstall the hooks to get the filter. Only a paired browser is sent these lines. The `taskville` commands and other programs using a token get the same events without them. They are stored unencrypted in the event log in your home folder, so anything running as your user can read them there.
+
+To stop keeping prompt lines, reinstall without `--prompt-line` in every scope that has it. The next prompt from a session using the new hooks then clears its line. Lines already recorded stay in the event log until you delete it.
 
 ## Who can reach the engine
 
