@@ -16,6 +16,7 @@ import { selectionStore } from "../../city/interaction/selection.ts";
 import { movementLabels } from "../../city/movement/labels.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
 import { worldAnchors } from "../host/index.ts";
+import { getSettingsStore } from "../settings/store.ts";
 import "../../styles/tokens.css";
 
 // M11.18: the Busy recording in the real app at 1440 by 900. After every beat, nothing may lie
@@ -334,8 +335,12 @@ it("keeps every request and person readable through the Busy minute", async () =
 });
 
 /** The real app on one project's recorded events. */
-async function appOn(engine: FakeCityEngine, projectId: string, width = WIDTH, height = HEIGHT) {
-  vi.stubEnv("VITE_TV_TEST_HOOKS", "1");
+async function appOn(
+  engine: FakeCityEngine,
+  projectId: string,
+  { width = WIDTH, height = HEIGHT, preview = true } = {},
+) {
+  if (preview) vi.stubEnv("VITE_TV_TEST_HOOKS", "1");
   vi.stubGlobal("fetch", appFetch(engine));
   selectProject(projectId);
   await page.viewport(width, height);
@@ -399,7 +404,7 @@ it("opens the very request whose card was clicked", async () => {
 
 it("opens the very request picked from the overflow list", async () => {
   const { engine, last } = askers(14);
-  await appOn(engine, "p", 1190, 705);
+  await appOn(engine, "p", { width: 1190, height: 705 });
   const row = () => document.querySelector<HTMLButtonElement>('[data-testid="miniature-overflow"]');
   await vi.waitFor(() => expect(row()).not.toBeNull(), WAIT);
   await vi.waitFor(() => {
@@ -411,4 +416,19 @@ it("opens the very request picked from the overflow list", async () => {
     entry?.click();
     expect(cardText()).toContain(`${last}-second`);
   }, WAIT);
+});
+
+it("names the project on a card where only one project is shown", async () => {
+  const { engine, last } = askers(1);
+  const held = engine.projects.get("p");
+  if (held) held.name = "Kite Fen";
+  await appOn(engine, "p", { preview: false });
+  const card = () => requestCard(`${last}-first`)?.textContent ?? "";
+  await vi.waitFor(() => expect(card()).toContain("Kite Fen"), WAIT);
+
+  // Privacy keeps the presenter's safe label, and the name leaves the card at once.
+  getSettingsStore().set("privacyMode", true);
+  await vi.waitFor(() => expect(card()).toContain("Project 1"), WAIT);
+  expect(card()).not.toContain("Kite Fen");
+  getSettingsStore().set("privacyMode", false);
 });

@@ -19,6 +19,7 @@ import { type ProjectsSource, storeProjects } from "../../wiring/agentWords.ts";
 import { formatWaiting } from "../action-card/format.ts";
 import { isPointSource } from "../host/anchors.ts";
 import type { OverlayProps } from "../host/types.ts";
+import { named } from "../project-picker/registry.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import { type LayoutResult, layoutCards, type Rect } from "./layout.ts";
 import styles from "./miniature.module.css";
@@ -112,7 +113,7 @@ export function Miniature({
   const own = useRef<ProjectsSource | null>(null);
   const ownStore = useRef(store);
   if (own.current === null || ownStore.current !== store) {
-    own.current = storeProjects(store);
+    own.current = named(storeProjects(store));
     ownStore.current = store;
   }
   const source = projects ?? own.current;

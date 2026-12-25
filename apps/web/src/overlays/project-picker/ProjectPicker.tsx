@@ -10,6 +10,7 @@ import { SESSION_HEADER } from "../../pairing/pair.ts";
 import { useOptionalSession } from "../../pairing/session.tsx";
 import styles from "../header/header.module.css";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
+import { publishProjectNames } from "./registry.ts";
 
 const REMEMBERED_KEY = "taskville.project";
 
@@ -44,7 +45,9 @@ async function fetchProjects(
     signal: signal ?? null,
   });
   if (!response.ok) return null;
-  return ((await response.json()) as { projects: ProjectSummary[] }).projects;
+  const { projects } = (await response.json()) as { projects: ProjectSummary[] };
+  publishProjectNames(projects);
+  return projects;
 }
 
 function PairedProjectPicker({ secret }: { secret: string }) {
