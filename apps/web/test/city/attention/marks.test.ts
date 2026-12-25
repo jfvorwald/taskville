@@ -16,4 +16,17 @@ describe("the amber ring", () => {
     expect(y).toBeLessThan(PLAZA_HEIGHT + 0.05);
     marks.dispose();
   });
+
+  it("stays there when the agent changes size during a request", () => {
+    const agent = new Object3D();
+    const marks = createAttentionMarks(agent);
+    for (const kind of ["session", "subagent", "session"] as const) {
+      agent.scale.setScalar(agentScale(kind));
+      marks.update({ ring: true, intensity: 1, frequencyHz: 0 }, null);
+      const { y } = (agent.children[0] as Mesh).getWorldPosition(new Vector3());
+      expect(y, kind).toBeGreaterThan(PLAZA_HEIGHT + 0.01);
+      expect(y, kind).toBeLessThan(PLAZA_HEIGHT + 0.05);
+    }
+    marks.dispose();
+  });
 });

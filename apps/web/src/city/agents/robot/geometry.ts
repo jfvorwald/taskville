@@ -12,6 +12,7 @@ import {
   Vector3,
 } from "three";
 import { mergeGeometries, mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { agentScale } from "../scale.ts";
 
 // The two robots chosen at G9, Courier for sessions and Pip for helpers, as one skinned geometry
 // each. Every part is rigid: it moves with a single bone. Parts are grouped by what colors them,
@@ -83,6 +84,8 @@ export const PROPORTIONS: Record<RobotKind, Proportions> = {
 
 /** Where the wrist sits on the way from the palm to the elbow. */
 export const WRIST = 0.224;
+/** World meters per unit of the shared geometry: a session is 70 px tall at 1440 by 900. */
+export const BODY_SCALE = 3.37;
 /** Length of a thigh and of a shin. */
 export const legLength = (hip: number) => (hip - 0.101) / 2 + 0.011;
 
@@ -327,9 +330,9 @@ const PIP_VISOR: readonly Ring[] = [
   [0.223, 0.092, 0.073],
 ];
 const COURIER_VISOR: readonly Ring[] = [
-  [0.112, 0.382, 0.151],
-  [0.133, 0.395, 0.172],
-  [0.162, 0.37, 0.16],
+  [0.112, 0.36, 0.151],
+  [0.133, 0.37, 0.17],
+  [0.162, 0.352, 0.158],
   [0.189, 0.2, 0.111],
   [0.192, 0.06, 0.06],
 ];
@@ -379,11 +382,12 @@ function addHelmet(b: Builder, pip: boolean) {
   } else {
     b.main("shell", "head", shell(COURIER_HELMET, 4.2, HELMET_SIDES), ENAMEL);
     const rim: readonly Ring[] = [
-      [0.075, 0.365, 0.15],
-      [0.126, 0.398, 0.185],
-      [0.164, 0.324, 0.163],
+      [0.075, 0.38, 0.15],
+      [0.126, 0.42, 0.193],
+      [0.15, 0.4, 0.18],
     ];
-    b.add("shell", "head", shell(rim, 3.55, HELMET_SIDES), INK);
+    // Pale, or the dark visor would end in a dark street at night.
+    b.add("shell", "head", shell(rim, 3.55, HELMET_SIDES), ENAMEL);
     b.add("shell", "head", visorShell("courier"), SCREEN);
   }
   const [x, y, z, r] = DIAL[pip ? "pip" : "courier"];
@@ -611,11 +615,11 @@ function addProps(b: Builder) {
   b.add("shell", "beaker", rod(0.026, 0.05), GLASS, { at: [0, 0.17, 0.02] });
 }
 
-/** Radius of the contact shadow, and how far above the ground it lies. */
 const SHADOW_RADIUS = 0.3;
-const SHADOW_LIFT = 0.004;
+/** World meters above the street: just over the raised plaza, and under the amber ring. */
+const SHADOW_LIFT = 0.09;
 
-function addShadow(b: Builder) {
+function addShadow(b: Builder, pip: boolean) {
   // A fan with its darkest point under the body.
   const p: number[] = [0, 0, 0];
   const index: number[] = [];
@@ -628,7 +632,9 @@ function addShadow(b: Builder) {
   fan.setAttribute("position", new Float32BufferAttribute(p, 3));
   fan.setIndex(index);
   fan.computeVertexNormals();
-  b.add("shadow", "ground", fan, BLACK, { at: [0, SHADOW_LIFT, 0] });
+  b.add("shadow", "ground", fan, BLACK, {
+    at: [0, SHADOW_LIFT / (BODY_SCALE * agentScale(pip ? "subagent" : "session")), 0],
+  });
 }
 
 const built = new Map<string, BufferGeometry>();
@@ -647,7 +653,7 @@ export function robotGeometry(kind: RobotKind): BufferGeometry {
   return pooled(kind, () => {
     const pip = kind === "pip";
     const b = new Builder();
-    addShadow(b);
+    addShadow(b, pip);
     addHelmet(b, pip);
     addTorso(b, pip);
     addLegs(b, pip);

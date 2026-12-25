@@ -414,8 +414,7 @@ function CrewFamilyView({
     if (marker.current !== null) {
       marker.current.visible = (view.marker?.count ?? 0) > 0;
       if (marker.current.visible) {
-        const places = workSpots.map((spot) => groundSpot(spot, reach, 1));
-        placeMarker(marker.current, parentScale, viewer, places);
+        placeMarker(marker.current, parentScale, viewer, workSpots);
       }
     }
 

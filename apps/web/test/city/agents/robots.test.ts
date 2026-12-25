@@ -20,6 +20,7 @@ import {
   EMOTE_Y,
   placeEmote,
 } from "../../../src/city/attention/marks.ts";
+import { PLAZA_HEIGHT } from "../../../src/city/buildings/Ground.tsx";
 import { CREW_INDIVIDUAL_LIMIT } from "../../../src/city/crew/subagents/crew.ts";
 import { HELPER_SCALE } from "../../../src/city/crew/subagents/generation.ts";
 import {
@@ -779,6 +780,17 @@ describe("the room around the head", () => {
     }
   });
 
+  it.each(KINDS)("lays the shadow of a $kind at scale $scale on the plaza too", (shown) => {
+    const robot = createRobot(shown.kind);
+    pose(robot, shown.scale);
+    const shadow = vertices(robot, ["ground"]);
+    expect(shadow.length).toBeGreaterThan(0);
+    for (const { y } of shadow) {
+      expect(y).toBeGreaterThan(PLAZA_HEIGHT + 0.005);
+      expect(y).toBeLessThan(PLAZA_HEIGHT + 0.02);
+    }
+  });
+
   it("keeps the +N crew pill off its robot and the helpers that still show, from every side", () => {
     const { slots, graph, areas } = CITY_LAYOUT;
     const lines = areas.flatMap(({ queue }) =>
@@ -801,7 +813,7 @@ describe("the room around the head", () => {
       for (const at of [...slots, ...graph.nodes, ...lines]) {
         const places = new CrewFormation()
           .at(at, reach, CREW_INDIVIDUAL_LIMIT)
-          .map((spot) => groundSpot(spot, reach, 1));
+          .map((spot) => ({ ...spot, ...groundSpot(spot, reach, 1) }));
         for (let turn = 0; turn < 8; turn++) {
           const viewer = DEFAULT_VIEWER + (turn * Math.PI) / 4;
           const pill = new Sprite();

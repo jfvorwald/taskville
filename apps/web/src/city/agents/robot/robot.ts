@@ -17,6 +17,7 @@ import { agentScale } from "../scale.ts";
 import { LOOP_SECONDS, type WorkArea } from "../workLoop.ts";
 import {
   armGeometry,
+  BODY_SCALE,
   BONES,
   type BoneName,
   headReachGeometry,
@@ -32,13 +33,10 @@ import {
 } from "./geometry.ts";
 import { pointerMaterial, robotMaterials } from "./materials.ts";
 
-export type { BoneName, RobotKind } from "./geometry.ts";
+export { BODY_SCALE, type BoneName, type RobotKind } from "./geometry.ts";
 
 // One robot: a skinned mesh over shared geometry, and the few bones that pose it. A frame writes
 // bone transforms through module scratch objects and allocates nothing.
-
-/** World meters per unit of the shared geometry: a session is 70 px tall at 1440 by 900. */
-export const BODY_SCALE = 3.37;
 
 /** Ground covered by one full walk cycle, in units of the geometry; see `footPath`. */
 const STRIDE = 0.6;
@@ -275,7 +273,8 @@ export function createRobot(kind: RobotKind): Robot {
 
   /** The boots stay where they are in the city while the hips turn by `angle`. */
   const pivot = (angle: number) => {
-    const [sin, cos] = [Math.sin(angle), Math.cos(angle)];
+    const sin = Math.sin(angle);
+    const cos = Math.cos(angle);
     for (const l of legs) {
       const { x, z } = l;
       l.x = x * cos - z * sin;
@@ -286,7 +285,8 @@ export function createRobot(kind: RobotKind): Robot {
 
   /** The same for where the boots began to settle. */
   const pivotStart = (angle: number) => {
-    const [sin, cos] = [Math.sin(angle), Math.cos(angle)];
+    const sin = Math.sin(angle);
+    const cos = Math.cos(angle);
     for (const l of legs) {
       const { fromX, fromZ } = l;
       l.fromX = fromX * cos - fromZ * sin;

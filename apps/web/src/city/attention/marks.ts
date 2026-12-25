@@ -54,7 +54,6 @@ export function createAttentionMarks(root: Object3D): AttentionMarks {
         const step = pulseStep(pulse.intensity);
         if (ring === undefined) {
           ring = decoration(new Mesh(ringGeometry(), ringMaterial(step)));
-          ring.position.y = RING_LIFT / root.getWorldScale(worldScale).y;
           ring.renderOrder = 5;
           root.add(ring);
         }
@@ -62,6 +61,8 @@ export function createAttentionMarks(root: Object3D): AttentionMarks {
           shownStep = step;
           ring.material = ringMaterial(step);
         }
+        // An agent can change size while it asks.
+        ring.position.y = RING_LIFT / root.getWorldScale(worldScale).y;
         ring.visible = true;
       } else if (ring !== undefined) ring.visible = false;
 

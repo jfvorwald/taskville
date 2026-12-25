@@ -115,10 +115,10 @@ it.each(
             const stop = footX;
             while (x !== stop && !changed(x)) x += step;
             if (x === stop) continue;
-            // The outline and the first of the body behind it.
+            // The outline and the first of the shell behind it. The eyes begin further in.
             const ground = luminance(empty, (y * WIDTH + x - step) * 4);
             let best = 0;
-            for (let i = 0; i < Math.round(14 * scale); i++) {
+            for (let i = 0; i < Math.round(7 * scale); i++) {
               const at = (y * WIDTH + x + step * i) * 4;
               best = Math.max(best, contrast(luminance(drawn, at), ground));
             }
@@ -127,7 +127,6 @@ it.each(
         }
         expect(edges.length, `${id}: rows found`).toBeGreaterThan(40 * scale);
         const share = edges.filter((ratio) => ratio >= 3).length / edges.length;
-        // The rest is the dark dial over Courier's ears.
         expect.soft(share, `${id}: share of the edge at 3:1`).toBeGreaterThanOrEqual(0.8);
       }
     } finally {

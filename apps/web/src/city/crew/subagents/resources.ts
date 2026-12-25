@@ -131,30 +131,38 @@ export function placePill(
 
 /**
  * Puts the "+N crew" pill on the ground before a robot of `scale`, under its feet in the picture,
- * or a little lower where one of the helpers standing at `places` around it is in the way.
+ * or a little lower where one of the helpers standing at `spots` around it is in the way.
  */
 export function placeMarker(
   sprite: Sprite,
   scale: number,
   viewer: number,
-  places: readonly { readonly x: number; readonly z: number }[],
+  spots: readonly { readonly angle: number; readonly radius: number }[],
 ): void {
-  const [width, height] = PILL_SIZE;
-  const [sin, cos] = [Math.sin(viewer), Math.cos(viewer)];
   let ahead = MARKER_AHEAD + MARKER_AHEAD_OF_BODY * scale;
-  const covered = () =>
-    places.some(({ x, z }) => {
-      const across = x * cos - z * sin;
-      const up = (ahead - x * sin - z * cos) * GROUND_IN_PICTURE;
-      return (
-        Math.abs(across) < width / 2 + HELPER_IN_PICTURE.half &&
-        up > -height / 2 - HELPER_IN_PICTURE.above &&
-        up < height / 2 + HELPER_IN_PICTURE.below
-      );
-    });
-  for (let tries = 0; tries < MARKER_TRIES && covered(); tries++) ahead += MARKER_STEP;
-  sprite.scale.set(width, height, 1);
-  sprite.position.set(sin * ahead, 0, cos * ahead);
+  for (let tries = 0; tries < MARKER_TRIES && markerCovered(ahead, viewer, spots); tries++)
+    ahead += MARKER_STEP;
+  sprite.scale.set(PILL_SIZE[0], PILL_SIZE[1], 1);
+  sprite.position.set(Math.sin(viewer) * ahead, 0, Math.cos(viewer) * ahead);
+}
+
+/** Whether a helper at one of `spots` hides a pill `ahead` of the robot's middle. */
+function markerCovered(
+  ahead: number,
+  viewer: number,
+  spots: Parameters<typeof placeMarker>[3],
+): boolean {
+  for (const { angle, radius } of spots) {
+    const across = Math.sin(angle - viewer) * radius;
+    const up = (ahead - Math.cos(angle - viewer) * radius) * GROUND_IN_PICTURE;
+    if (
+      Math.abs(across) < PILL_SIZE[0] / 2 + HELPER_IN_PICTURE.half &&
+      up > -PILL_SIZE[1] / 2 - HELPER_IN_PICTURE.above &&
+      up < PILL_SIZE[1] / 2 + HELPER_IN_PICTURE.below
+    )
+      return true;
+  }
+  return false;
 }
 
 /** Moves `object` by `aside` along the picture's horizontal, to the right of a `viewerOf` heading. */
