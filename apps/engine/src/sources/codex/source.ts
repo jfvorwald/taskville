@@ -5,6 +5,7 @@ import type { IngestPipeline } from "../../ingest/index.ts";
 import type { Storage } from "../../storage/index.ts";
 import {
   ClaudeCodeSource,
+  type ClaudeCodeSourceOptions,
   type HookIngested,
   type HookIngestResponse,
   type HookInput,
@@ -23,6 +24,8 @@ export interface CodexSourceOptions extends ResolveOptions {
   pipeline: IngestPipeline;
   /** Project registry and projections: read on every hook, like the Claude Code source. */
   storage: Pick<Storage, "projects" | "findEventBySourceKey" | "head" | "projection">;
+  /** As the Claude Code source's: what a live hook's arrival and outcome are told to. */
+  onReceipt?: NonNullable<ClaudeCodeSourceOptions["onReceipt"]>;
   now?: () => Date;
   logger?: Logger | undefined;
 }

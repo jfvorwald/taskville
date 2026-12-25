@@ -73,6 +73,11 @@ export interface ClaudeCodeSourceOptions extends ResolveOptions {
    * outcomes in order. A throw is logged by name and does not fail the hook.
    */
   afterIngest?: (done: HookIngested) => void;
+  /**
+   * Called as a live hook arrives, before anything is awaited, so an observer can note what had
+   * happened by then. What it returns is told the outcome, as `afterIngest` is.
+   */
+  onReceipt?: () => (done: HookIngested) => void;
   evidence?: EvidenceSink;
   now?: () => Date;
   logger?: Logger;
@@ -81,6 +86,8 @@ export interface ClaudeCodeSourceOptions extends ResolveOptions {
 /** What `afterIngest` is told: the hook, what the mapper made of it, and one result per event. */
 export interface HookIngested {
   payload: Record<string, unknown>;
+  /** The project every event of the hook was ingested into. */
+  projectId: string;
   mapped: MapResult;
   results: readonly IngestResult[];
 }
@@ -135,6 +142,8 @@ export class ClaudeCodeSource {
 
   async ingestHook(input: HookInput): Promise<HookIngestResponse> {
     const late = input.late === true;
+    // A spooled hook is old news, so nothing waits to hear of it.
+    const received = late ? undefined : this.#options.onReceipt?.();
     // A Claude notice can arrive during a hold even if the answer commits during project lookup.
     const receivedAt =
       input.receivedAt ??
@@ -160,10 +169,12 @@ export class ClaudeCodeSource {
       isPlainRecord(event) ? { ...event, projectId, sourceId: this.#sourceId, late } : event,
     );
     const { results, heads } = this.#ingestOnce(projectId, events);
-    try {
-      this.#options.afterIngest?.({ payload: input.payload, mapped, results });
-    } catch (error) {
-      this.#options.logger?.error({ errName: (error as Error).name }, "after-ingest hook failed");
+    for (const tell of [this.#options.afterIngest, received]) {
+      try {
+        tell?.({ payload: input.payload, projectId, mapped, results });
+      } catch (error) {
+        this.#options.logger?.error({ errName: (error as Error).name }, "after-ingest hook failed");
+      }
     }
     // Evidence only when this call recorded every event of the hook. A retry whose events are
     // duplicates or conflicts is not the logged hook (the events omit the bodies), so a partly
