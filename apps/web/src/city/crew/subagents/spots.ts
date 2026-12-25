@@ -62,6 +62,14 @@ const HELPER_HEIGHT = 46.8;
 const COURIER_HALF_WIDTH = 18;
 const COURIER_HEIGHT = 70;
 const HAND_SIZE = 16;
+// Another session and a helper as they are drawn in the default view, around their feet, as
+// [left, top, right, bottom]. These are the bodies and, of one that asks, its raised hand; a tool
+// may still brush. Wider boxes leave a crew among buildings and other sessions no ground at all.
+const DRAWN_SESSION = [-26, -78, 26, 7] as const;
+const DRAWN_HAND = [26, -82, 44, -44] as const;
+const DRAWN_HELPER = [-15, -52, 15, 4] as const;
+const ASIDE_STEPS = 36;
+const ASIDE_OUT = [0, 0.3, 0.6, 0.9, 1.2, 1.8, 2.4, 3];
 
 interface Point {
   readonly x: number;
@@ -110,6 +118,14 @@ export function clearOfParent(
   out.x = place.x * farther;
   out.z = place.z * farther;
   return out;
+}
+
+/**
+ * Whether helpers are to keep off a session at `point`: it asks for something, or stands at a
+ * workstation. Anyone else is passing, and helpers that made way for them would never settle.
+ */
+export function standsBy(point: Point, asking: boolean): boolean {
+  return asking || slots.some((slot) => squaredGap(slot, point) < 1e-4);
 }
 
 export interface Spot {
@@ -1207,4 +1223,95 @@ export function workSpot(index: number, reach: number, parent?: Point): Spot {
 
 export function markerSpot(reach: number): Spot {
   return { angle: 2.4, radius: FIRST_RADIUS * reach };
+}
+
+/** A session standing by; one that asks holds its hand up. */
+type Bystander = Point & { readonly asking?: boolean };
+
+/** Whether a helper at `point` and the session at `other` are drawn apart. */
+function clearsSession(point: Point, other: Bystander): boolean {
+  const x = point.x - other.x;
+  const z = point.z - other.z;
+  const dx = x * (screenX.x - screenOrigin.x) + z * (screenZ.x - screenOrigin.x);
+  const dy = x * (screenX.y - screenOrigin.y) + z * (screenZ.y - screenOrigin.y);
+  const [left, top, right, bottom] = DRAWN_HELPER;
+  const drawn = other.asking ? [DRAWN_SESSION, DRAWN_HAND] : [DRAWN_SESSION];
+  return drawn.every(
+    ([fromLeft, fromTop, fromRight, fromBottom]) =>
+      dx + left >= fromRight ||
+      dx + right <= fromLeft ||
+      dy + top >= fromBottom ||
+      dy + bottom <= fromTop,
+  );
+}
+
+/** Whether a helper can stand at `to`, coming straight from `door`. */
+function standsOn(door: Point, to: Point, ownStop?: Point): boolean {
+  return (
+    to.x >= bounds.minX + BODY_MARGIN &&
+    to.x <= bounds.maxX - BODY_MARGIN &&
+    to.z >= bounds.minZ + BODY_MARGIN &&
+    to.z <= bounds.maxZ - BODY_MARGIN &&
+    OBSTACLES.every((footprint) => !crossesFootprint(door, to, footprint, BODY_MARGIN)) &&
+    STOPS.every(
+      (stop) => stop === ownStop || squaredGap(to, stop) >= stopRadius(stop, BODY_MARGIN) ** 2,
+    )
+  );
+}
+
+/**
+ * Where a helper planned at `place`, from its parent's centre, is drawn: there, unless it would
+ * cover a session standing by. Then it is turned around the parent, keeping its distance where it
+ * can, and only turned where `atDoor`: handing over, it stands at the door. Only the drawing uses
+ * this: planned in, it would send helpers to spots they have no way to.
+ */
+export function asideOfSessions(
+  place: Point,
+  parent: Point,
+  sessions: readonly Bystander[],
+  siblings: readonly Point[],
+  atDoor = false,
+  out: { x: number; z: number } = { x: 0, z: 0 },
+): Point {
+  const beside = sessions.map(({ x, z, asking }) => ({
+    x: x - parent.x,
+    z: z - parent.z,
+    asking: asking === true,
+  }));
+  const clear = (point: Point) => beside.every((other) => clearsSession(point, other));
+  if (clear(place)) return place;
+  const radius = Math.hypot(place.x, place.z);
+  const angle = Math.atan2(place.x, place.z);
+  const ownStop = STOPS.find((stop) => distance(stop, parent) < 0.01);
+  const line = lineAround(parent);
+  for (const farther of atDoor ? [0] : ASIDE_OUT) {
+    for (let step = 0; step <= ASIDE_STEPS / 2; step++) {
+      for (const side of step % (ASIDE_STEPS / 2) === 0 ? [1] : [1, -1]) {
+        const turned = angle + (side * step * 2 * Math.PI) / ASIDE_STEPS;
+        const point = {
+          x: Math.sin(turned) * (radius + farther),
+          z: Math.cos(turned) * (radius + farther),
+        };
+        // No building on the way out from the parent's door, and nobody's stop underfoot.
+        const door = DOOR_RADIUS / (radius + farther);
+        const from = worldPoint(parent, { x: point.x * door, z: point.z * door });
+        const to = worldPoint(parent, point);
+        if (
+          clear(point) &&
+          // Handing over, it may touch its parent: that is the point of the visit.
+          (atDoor || clearsOnScreen(point, ORIGIN)) &&
+          siblings.every(
+            (near) => clearsOnScreen(point, near) && distance(point, near) >= HELPER_CLEARANCE,
+          ) &&
+          standsOn(from, to, ownStop) &&
+          clearsLine(to, to, line)
+        ) {
+          out.x = point.x;
+          out.z = point.z;
+          return out;
+        }
+      }
+    }
+  }
+  return place;
 }

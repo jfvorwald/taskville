@@ -40,7 +40,14 @@ import {
   placeMarker,
   placePill,
 } from "./resources.ts";
-import { CrewFormation, clearOfParent, groundSpot, reachOf } from "./spots.ts";
+import {
+  asideOfSessions,
+  CrewFormation,
+  clearOfParent,
+  groundSpot,
+  reachOf,
+  standsBy,
+} from "./spots.ts";
 import { type CrewSignal, crewSignal, SIGNAL_HEX } from "./tint.ts";
 import {
   type CrewFamily,
@@ -60,6 +67,7 @@ export interface SubagentCrewProps {
 
 /** Where the bot of this step is drawn; read before the next one. */
 const drawn = { x: 0, z: 0 };
+const turned = { x: 0, z: 0 };
 
 /**
  * The subagents of every parent in the store, mounted inside the scene's `<Canvas>`: small bots
@@ -116,6 +124,10 @@ export function SubagentCrew({
     () => new Set(attention.filter((a) => a.level === "needs_you").map((a) => a.agentId)),
     [attention],
   );
+  const sessions = useMemo(
+    () => agents.filter((a) => a.parentAgentId === undefined).map((a) => a.id),
+    [agents],
+  );
   const tracker = useRef<CrewTracker | null>(null);
   tracker.current ??= createCrewTracker();
   const crew = tracker.current;
@@ -145,6 +157,8 @@ export function SubagentCrew({
           byId={byId}
           subtreeSignals={subtreeSignals}
           work={work}
+          sessions={sessions}
+          asking={asking}
         />
       ))}
       {attention
@@ -202,6 +216,10 @@ interface CrewFamilyViewProps {
   subtreeSignals: ReadonlyMap<string, CrewSignal>;
   /** What each subagent at work is doing, for its pose. */
   work: ReadonlyMap<string, WorkArea>;
+  /** The agents nobody started, whose ground the helpers of others leave them. */
+  sessions: readonly string[];
+  /** Who has an open request. */
+  asking: ReadonlySet<string>;
 }
 
 function CrewFamilyView({
@@ -216,6 +234,8 @@ function CrewFamilyView({
   byId,
   subtreeSignals,
   work,
+  sessions,
+  asking,
 }: CrewFamilyViewProps) {
   const attention = useData((s) => s.attention, store);
   const projectId = useData((s) => s.projectId, store);
@@ -463,6 +483,16 @@ function CrewFamilyView({
       }
     }
 
+    // Sessions standing by, and where each of the helpers out is, or is to be.
+    const beside: { x: number; z: number; asking: boolean }[] = [];
+    for (const id of sessions) {
+      const at = id === family.parentId ? undefined : anchors.getAnchor(agentAnchorId(id));
+      if (at === undefined) continue;
+      const point = { x: at[0], z: at[2], asking: asking.has(id) };
+      if (standsBy(point, point.asking)) beside.push(point);
+    }
+    const around = workSpots.map((spot) => groundSpot(spot, reach, 1));
+
     for (const [id, bot] of bots.current) {
       const found = tracker.frame(id, nowMs);
       const index = slots.current.get(id);
@@ -504,7 +534,16 @@ function CrewFamilyView({
       bot.footing.x = doorX + planned.x;
       bot.footing.z = doorZ + planned.z;
       bot.footing.detouring = Math.hypot(planned.x - desired.x, planned.z - desired.z) > 1e-8;
-      const { x, z } = clearOfParent(planned, family.parentGeneration, spot.radius, drawn);
+      const apart = clearOfParent(planned, family.parentGeneration, spot.radius, drawn);
+      const { x, z } = asideOfSessions(
+        apart,
+        parentAnchor,
+        beside,
+        around.filter((_, other) => other !== index),
+        homeward,
+        turned,
+      );
+      around[index] = { x, z, angle: spot.angle };
       const signal = signalsRef.current.get(id);
       // The parent can walk on while it takes the result: the helper turns to it, and backs off
       // when the parent comes after it.
