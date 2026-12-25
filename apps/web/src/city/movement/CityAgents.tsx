@@ -21,6 +21,7 @@ import { troubleDetail } from "../attention/detail.ts";
 import { breakSpots, useBreakPlan } from "../breaks/usePlan.ts";
 import { crewAttribution } from "../crew/attention/attribution.ts";
 import { useAttributedView } from "../crew/strict-attribution/index.ts";
+import { drawnHelpers } from "../crew/subagents/bodies.ts";
 import { onTopOfScene, PILL_SIZE, pillMaterial } from "../crew/subagents/resources.ts";
 import { TeamDecorations } from "../crew/teams/TeamDecorations.tsx";
 import { CITY_LAYOUT } from "../layout/index.ts";
@@ -122,10 +123,7 @@ function ProjectAgents({
   if (navRef.current === null) {
     navRef.current = createNavigator({
       confirmMs: CONFIRM_MS,
-      drawnAt: (id) => {
-        const at = anchors.getAnchor(agentAnchorId(id));
-        return at && { x: at[0], z: at[2] };
-      },
+      drawnAt: (id) => drawnHelpers(anchors).get(id),
     });
   }
   const nav = navRef.current;

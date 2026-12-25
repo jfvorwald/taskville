@@ -2,6 +2,7 @@ import { type Mesh, type Object3D, RingGeometry, type Sprite } from "three";
 import { describe, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
 import { agentAnchorId } from "../../movement/AgentLabels.tsx";
+import { drawnHelpers } from "./bodies.ts";
 import { crewMarkerLabel, FAN_OUT_MS } from "./crew.ts";
 import { FADE_MS, HAND_OVER_MS, RETURN_MS } from "./lifecycle.ts";
 import { pillMaterial } from "./resources.ts";
@@ -81,6 +82,31 @@ function ringAt(scene: Scene, target: Object3D, id: string) {
 }
 
 describe("M5.18 visible crew marker ownership", () => {
+  it("counts as drawn only a helper whose robot is drawn, not one behind the marker", async () => {
+    const { scene, marker } = await collapsed();
+    try {
+      const drawn = (id: string) => drawnHelpers(scene.anchors).get(id);
+      const standsAt = (id: string) => {
+        const { x, z } = scene.at(scene.bot(id) as Object3D);
+        expect(drawn(id)?.x).toBeCloseTo(x, 5);
+        expect(drawn(id)?.z).toBeCloseTo(z, 5);
+      };
+      standsAt("s1");
+      // It can still be selected at the marker; no body stands there.
+      expect(scene.anchors.getAnchor(agentAnchorId("s4"))).toBeDefined();
+      expect(drawn("s4")).toBeUndefined();
+      await fanOut(scene, marker);
+      standsAt("s4");
+      await collapse(scene);
+      expect(drawn("s4")).toBeUndefined();
+      scene.set([LEAD]);
+      scene.clock.now += RETURN_MS + HAND_OVER_MS + FADE_MS + 1;
+      await vi.waitFor(() => expect(drawn("s1")).toBeUndefined(), FRAME_WAIT);
+    } finally {
+      await scene.unmount();
+    }
+  }, 60_000);
+
   it("keeps a running child's marker fallback when its hidden parent finishes", async () => {
     const { scene, marker } = await collapsed(true);
     try {
