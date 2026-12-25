@@ -20,7 +20,7 @@ import {
 // clock, reduced motion (walks snap), always-day lighting (so the planner's night input is false).
 // A waiting agent stays at its workstation for the seeded delay (60 to 120 s after its waiting
 // record began), then stands at the break spot the planner picked. New work ends the break; a
-// needs-you shows its "!" marker, its bubble and its label at once and stops at a plaza point.
+// needs-you raises its palm, its bubble and its label at once and stops at a plaza point.
 // Run: pnpm exec vitest run --root ../.. --project @taskville/web-browser src/city/breaks/BreakTime
 // (or from apps/web: pnpm test:browser src/city/breaks/BreakTime.browser)
 
@@ -128,7 +128,8 @@ describe("break time in the city", () => {
       .poll(() => h.labels.getSnapshot().find((r) => r.id === "a1")?.urgent, POLL)
       .toBe(true);
     expect(h.labels.getSnapshot().find((r) => r.id === "a1")?.onBreak ?? false).toBe(false);
-    await expect.poll(() => h.emotesOf("a1"), POLL).toContain("!");
+    await expect.poll(() => h.asks("a1"), POLL).toBe(true);
+    expect(h.emotesOf("a1")).toEqual([]);
     await expect
       .poll(
         () =>

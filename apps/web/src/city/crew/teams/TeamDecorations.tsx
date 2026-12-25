@@ -6,7 +6,7 @@ import type { DataStore } from "../../../data/store.ts";
 import { LabelSprite } from "../../agents/LabelSprite.tsx";
 import { colorMaterial } from "../../agents/resources.ts";
 import type { AgentView } from "../../agents/types.ts";
-import { createPose, LOOP_SECONDS, workAreaOf, workPose } from "../../agents/workLoop.ts";
+import { BADGE_ASIDE, EMOTE_Y } from "../../attention/marks.ts";
 import { CITY_LAYOUT } from "../../layout/index.ts";
 import { TeamAttribution } from "../attention/TeamAttribution.tsx";
 import { teamAccessories } from "./accessories.ts";
@@ -27,9 +27,7 @@ function AgentDecoration({
   hat,
   store,
   geometry,
-  reducedMotion,
 }: {
-  reducedMotion: boolean;
   view: AgentView;
   hat: boolean;
   store: DataStore;
@@ -38,7 +36,6 @@ function AgentDecoration({
   const root = useRef<Group>(null);
   const sleeping = useRef<Group>(null);
   const guessed = useRef<Group>(null);
-  const pose = useRef(createPose());
   const state = useData((s) => s.state, store);
   const idleInput = useMemo(() => {
     const agent = state?.agents[view.id];
@@ -55,12 +52,10 @@ function AgentDecoration({
       ...(agent === undefined ? {} : { lastEventAtMs: Date.parse(agent.lastSeenAt) }),
     };
   }, [state, view.id, view.activity]);
-  useFrame((frame) => {
+  useFrame(() => {
     if (root.current === null) return;
     const p = view.placement;
-    const seconds = reducedMotion ? LOOP_SECONDS * 0.25 : frame.clock.elapsedTime;
-    const bob = workPose(workAreaOf(view), seconds, pose.current).bob;
-    root.current.position.set(p.x, p.y + bob, p.z);
+    root.current.position.set(p.x, p.y, p.z);
     root.current.rotation.y = p.heading;
     const idle = teammateIdle(idleInput, store.now());
     const show = view.kind === "teammate" && view.attention === undefined;
@@ -70,7 +65,7 @@ function AgentDecoration({
   return (
     <group ref={root}>
       {hat && (
-        <group position={[0, 1.11, 0]} userData={{ hardHat: true }}>
+        <group position={[0, 3.34, 0]} scale={3.6} userData={{ hardHat: true }}>
           <mesh
             geometry={geometry}
             material={colorMaterial("#e4bd60")}
@@ -84,11 +79,18 @@ function AgentDecoration({
           />
         </group>
       )}
+      {/* Where an emote would be: these show only without one. */}
       <group ref={sleeping} visible={false}>
-        <LabelSprite name="zzz" status="Idle" y={1.6} inverseScale={1} />
+        <LabelSprite name="zzz" status="Idle" y={EMOTE_Y} aside={BADGE_ASIDE} inverseScale={1} />
       </group>
       <group ref={guessed} visible={false}>
-        <LabelSprite name="zzz" status="Quiet (heuristic)" y={1.6} inverseScale={1} />
+        <LabelSprite
+          name="zzz"
+          status="Quiet (heuristic)"
+          y={EMOTE_Y}
+          aside={BADGE_ASIDE}
+          inverseScale={1}
+        />
       </group>
     </group>
   );
@@ -98,9 +100,7 @@ function AgentDecoration({
 export function TeamDecorations({
   views,
   store,
-  reducedMotion = false,
 }: {
-  reducedMotion?: boolean;
   views: readonly AgentView[];
   store: DataStore;
 }) {
@@ -120,7 +120,6 @@ export function TeamDecorations({
             key={a.agentId}
             view={view}
             hat={a.hardHat}
-            reducedMotion={reducedMotion}
             store={store}
             geometry={geometry}
           />

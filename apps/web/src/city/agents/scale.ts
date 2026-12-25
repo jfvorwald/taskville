@@ -1,10 +1,9 @@
 import type { AgentKindView } from "./types.ts";
 
-const SUBAGENT_STEP = 0.6;
-const MIN_SCALE = 0.3;
+/** Helpers are 46 px tall where sessions are 70 (M11.15), whatever their generation. */
+const HELPER_SCALE = 2 / 3;
 
-/** Size of a bot. Sessions, leads and teammates are full size; each subagent generation is smaller. */
-export function agentScale(kind: AgentKindView, depth: number): number {
-  if (kind !== "subagent") return 1;
-  return Math.max(MIN_SCALE, SUBAGENT_STEP ** Math.max(1, depth));
+/** Size of a bot. Sessions, leads and teammates are full size; every subagent is one size smaller. */
+export function agentScale(kind: AgentKindView): number {
+  return kind === "subagent" ? HELPER_SCALE : 1;
 }

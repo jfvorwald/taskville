@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { sharedGeometries } from "../../../src/city/agents/resources.ts";
+import { createRobot } from "../../../src/city/agents/robot/robot.ts";
 import { agentScale } from "../../../src/city/agents/scale.ts";
 import { buildingParts } from "../../../src/city/buildings/parts.ts";
 import { CROWN_SIZE, TRUNK_HEIGHT } from "../../../src/city/buildings/Scenery.tsx";
@@ -624,11 +624,7 @@ const reviewSlots = layout.slots.filter(({ areaId }) => areaId === "review");
 it.each(reviewSlots.flatMap((slot, index) => [0, 0.3].map((lane) => ({ slot, index, lane }))))(
   "keeps the westbound walk from $slot.id to Dispatch clear of low tree crowns with lane $lane",
   ({ slot, index, lane }) => {
-    const head = sharedGeometries().head;
-    head.computeBoundingBox();
-    if (!head.boundingBox) throw new Error("Missing agent head bounds");
-    // AgentBlock centers its head at y = 0.94 in local space.
-    const headTop = (0.94 + head.boundingBox.max.y) * agentScale("session", 0);
+    const headTop = createRobot("courier").crown * agentScale("session");
     const crowns = layout.props.trees.flatMap(({ x, z, scale }) => {
       const bottom = TRUNK_HEIGHT * scale;
       if (bottom >= headTop) return [];

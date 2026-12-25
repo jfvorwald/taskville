@@ -56,7 +56,7 @@ it.each(["history", "live"] as const)(
         const position = bot.getWorldPosition(new Vector3());
         return Math.hypot(position.x - anchor[0], position.z - anchor[2]);
       };
-      const expected = mode === "history" ? 1.5 : 0.7;
+      const expected = mode === "history" ? 1.5 : 1.05;
       await vi.waitFor(() => expect(radius()).toBeCloseTo(expected, 4), { timeout: 10_000 });
       for (const head of [2, 1]) {
         store.getState().applySnapshotState(at(head));

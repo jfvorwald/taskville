@@ -1,11 +1,13 @@
 import { Canvas, type RootState } from "@react-three/fiber";
-import type { Mesh, Object3D, Scene, Sprite } from "three";
+import { type Mesh, type Object3D, type Scene, type Sprite, Vector3 } from "three";
 import { describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { emoteMaterial } from "../attention/resources.ts";
 import { AgentsLayer } from "./AgentsLayer.tsx";
-import { LABEL_HEIGHT } from "./labelEntries.ts";
+import { createRobot } from "./robot/robot.ts";
+import { raisesPalm, robotIn, showsTrouble } from "./robot/testRobot.ts";
+import { agentScale } from "./scale.ts";
 import type { AgentView } from "./types.ts";
 
 function agent(over: Partial<AgentView> & { id: string }, x: number): AgentView {
@@ -19,7 +21,15 @@ function agent(over: Partial<AgentView> & { id: string }, x: number): AgentView 
 
 const AGENTS: AgentView[] = [
   agent({ id: "a1", displayName: "Ada", activity: "implementing" }, -2.2),
-  agent({ id: "a2", displayName: "Grace", activity: "testing" }, -1.1),
+  agent(
+    {
+      id: "a2",
+      displayName: "Grace",
+      activity: "testing",
+      attention: { level: "trouble", kind: "tool_failures" },
+    },
+    -1.1,
+  ),
   agent({ id: "a3", displayName: "Linus", activity: "researching" }, 0),
   agent({ id: "a4", displayName: "Barbara", attention: { level: "needs_you" } }, 1.1),
   agent(
@@ -75,59 +85,47 @@ describe("AgentsLayer", () => {
       scene?.traverse((o) => {
         if (o.type === "Sprite") versions.push((o as Sprite).material.map?.version ?? 0);
       });
-      // Five local labels plus the one emote on the agent that needs the user.
+      // Five local labels plus the one emote on the agent in trouble.
       expect(versions).toHaveLength(6);
       expect(versions.every((v) => v >= 1)).toBe(true);
     }, FRAME_WAIT);
     const groups: Object3D[] = [];
     const geometries = new Set<string>();
-    const sprites: Object3D[] = [];
     scene?.traverse((o) => {
       if (o.userData.agentId !== undefined) groups.push(o);
-      if (o.type === "Sprite") sprites.push(o);
-      if (o.type === "Mesh") geometries.add((o as Mesh).geometry.uuid);
+      if ((o as Mesh).isMesh === true) geometries.add((o as Mesh).geometry.uuid);
     });
+    const group = (id: string) => groups.find((g) => g.userData.agentId === id) as Object3D;
     expect(groups.map((g) => g.userData.agentId)).toEqual(["a1", "a2", "a3", "a4", "a5"]);
-    expect(sprites).toHaveLength(6);
-    // Only the agent with an attention record carries an emote, and it shows "!" (needs_you).
     // The emote is the sprite marked as decoration (`isHull`); the other sprite is the label.
     const emotesOf = (id: string): Sprite[] =>
-      (groups.find((g) => g.userData.agentId === id)?.children ?? []).filter(
+      group(id).children.filter(
         (c): c is Sprite => c.type === "Sprite" && c.userData.isHull === true,
       );
-    expect(emotesOf("a4")).toHaveLength(1);
-    expect(emotesOf("a4")[0]?.visible).toBe(true);
-    expect(emotesOf("a4")[0]?.material).toBe(emoteMaterial("!"));
-    for (const id of ["a1", "a2", "a3", "a5"]) expect(emotesOf(id)).toHaveLength(0);
-    // Placement, in the agent's local space (a4 is full size, so local is also world scale): the
-    // emote's top edge stops below the label anchor and below the local fallback label's bottom
-    // edge, and its centre sits above the top of the head. The numbers come from the scene and
-    // LABEL_HEIGHT; marks.ts keeps the emote size and offset private, so only the relations are
-    // pinned.
-    const a4 = groups.find((g) => g.userData.agentId === "a4");
-    const emote = emotesOf("a4")[0];
-    const label = a4?.children.find((c) => c.type === "Sprite" && c.userData.isHull !== true);
-    expect(a4?.scale.y).toBe(1);
-    expect(emote?.parent).toBe(a4);
-    expect(label).toBeDefined();
-    const headTop = Math.max(
-      ...(a4?.children ?? [])
-        .filter((c): c is Mesh => c.type === "Mesh" && c.userData.isHull !== true)
-        .map((m) => {
-          m.geometry.computeBoundingBox();
-          return m.position.y + (m.geometry.boundingBox?.max.y ?? 0);
-        }),
+    expect(emotesOf("a2").map((s) => s.material)).toEqual([emoteMaterial("sweat")]);
+    // A request is the raised palm and nothing beside it.
+    for (const id of ["a1", "a3", "a4", "a5"]) expect(emotesOf(id)).toHaveLength(0);
+    for (const { id } of AGENTS) {
+      expect([id, raisesPalm(group(id)), showsTrouble(group(id))]).toEqual([
+        id,
+        id === "a4",
+        id === "a2",
+      ]);
+    }
+    // The emote and the label stay clear of the robot: one beside the helmet, one above it.
+    const [emote] = emotesOf("a2");
+    const label = group("a2").children.find(
+      (c) => c.type === "Sprite" && c.userData.isHull !== true,
     );
-    const emoteTop = (emote?.position.y ?? 0) + (emote?.scale.y ?? 0) / 2;
-    const labelBottom = (label?.position.y ?? 0) - (label?.scale.y ?? 0) / 2;
-    expect(emoteTop).toBeLessThan(LABEL_HEIGHT);
-    expect(emoteTop).toBeLessThanOrEqual(labelBottom);
-    expect(emote?.position.y).toBeGreaterThan(headTop);
-    // Five agents share one set of body geometries (plus the grid helper is not a Mesh), and the
-    // attention rim hulls reuse them. The one extra is the pooled ground-ring geometry that a4's
-    // needs_you ring adds (M4.05).
-    expect(geometries.size).toBeLessThanOrEqual(10);
-    expect(groups[4]?.scale.x).toBeCloseTo(0.6);
+    expect((emote?.center.x ?? 0) * (emote?.scale.x ?? 0)).toBeGreaterThan(1.2);
+    expect((label?.position.y ?? 0) - (label?.scale.y ?? 0) / 2).toBeGreaterThan(
+      createRobot("courier").crown,
+    );
+    // For each of the two kinds the robot, its head, chest and collar, what stands out of head
+    // and chest, and the five shapes the pointer hits on its limbs; then a palm, the three things
+    // a hand can hold, and the ring around a4.
+    expect(geometries.size).toBeLessThanOrEqual(27);
+    expect(group("a5").scale.x).toBeCloseTo(agentScale("subagent"));
     if (CAPTURE) {
       await page
         .getByTestId("stage")
@@ -162,20 +160,18 @@ describe("AgentsLayer", () => {
     };
     /**
      * Drives `seconds` of 20 ms frames by hand (`frameloop="never"`: `advance` sets the clock and
-     * draws), so a starved requestAnimationFrame cannot thin the samples. Records the arm swing
-     * angles (every child group of the agent root: the two shoulders) after each frame.
+     * draws), so a starved requestAnimationFrame cannot thin the samples. Records where the hand
+     * with the hammer is after each frame.
      */
-    const sampleArms = (state: RootState, seconds: number) => {
-      const body = state.scene.children.find((o) => o.userData.agentId === "w1");
-      expect(body).toBeDefined();
+    const sampleHand = (state: RootState, seconds: number) => {
+      const body = state.scene.children.find((o) => o.userData.agentId === "w1") as Object3D;
+      const hand = robotIn(body).skeleton.getBoneByName("handRight") as Object3D;
       const t0 = state.clock.elapsedTime;
       const f0 = state.gl.info.render.frame;
-      const samples: number[][] = [];
+      const samples: number[] = [];
       for (let i = 1; i <= Math.round(seconds / 0.02); i++) {
         state.advance(t0 + i * 0.02);
-        samples.push(
-          (body?.children ?? []).filter((c) => c.type === "Group").map((c) => c.rotation.x),
-        );
+        samples.push(hand.getWorldPosition(new Vector3()).y);
       }
       return {
         samples,
@@ -183,31 +179,22 @@ describe("AgentsLayer", () => {
         framesDrawn: state.gl.info.render.frame - f0,
       };
     };
-    const spread = (samples: number[][]) => {
-      const cols = samples[0]?.length ?? 0;
-      let widest = 0;
-      for (let c = 0; c < cols; c++) {
-        const col = samples.map((row) => row[c] ?? 0);
-        widest = Math.max(widest, Math.max(...col) - Math.min(...col));
-      }
-      return widest;
-    };
+    const spread = (samples: number[]) => Math.max(...samples) - Math.min(...samples);
 
     const still = await stage(true);
-    const frozen = sampleArms(still.state, 0.8);
+    const frozen = sampleHand(still.state, 0.8);
     await still.screen.unmount();
-    // The clock ran and frames were drawn, the arms are posed, and nothing moved.
+    // The clock ran and frames were drawn, and nothing moved.
     expect(frozen.clockAdvance).toBeGreaterThan(0.5);
     expect(frozen.framesDrawn).toBe(frozen.samples.length);
-    expect(frozen.samples[0]?.some((x) => Math.abs(x) > 0.5)).toBe(true);
     expect(spread(frozen.samples)).toBeLessThan(1e-9);
 
     const moving = await stage(false);
-    const live = sampleArms(moving.state, 0.8);
+    const live = sampleHand(moving.state, 0.8);
     await moving.screen.unmount();
     expect(live.clockAdvance).toBeGreaterThan(0.5);
     expect(live.framesDrawn).toBe(live.samples.length);
-    // The hammer arm swings through about 1.8 rad per loop; 0.8 s covers most of a 1.2 s loop.
+    // The hand travels about 0.9 m per loop; 0.8 s covers most of a 1.2 s loop.
     expect(spread(live.samples)).toBeGreaterThan(0.5);
   }, 30_000);
 });

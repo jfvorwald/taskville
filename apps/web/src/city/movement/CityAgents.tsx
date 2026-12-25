@@ -72,6 +72,7 @@ function ProjectAgents({
   labels = movementLabels,
   reducedMotion,
 }: CityAgentsProps) {
+  const projectId = useData((s) => s.projectId, store);
   const state = useData((s) => s.state, store);
   const agents = useData((s) => s.agents, store);
   const recordedAttention = useData((s) => s.attention, store);
@@ -356,9 +357,15 @@ function ProjectAgents({
 
   return (
     <>
-      <AgentsLayer agents={views} reducedMotion={reduced} onLabels={onLabels} now={store.now} />
+      <AgentsLayer
+        agents={views}
+        projectId={projectId}
+        reducedMotion={reduced}
+        onLabels={onLabels}
+        now={store.now}
+      />
       <primitive object={bodiless} />
-      <TeamDecorations views={models?.views ?? []} store={store} reducedMotion={reduced} />
+      <TeamDecorations views={models?.views ?? []} store={store} />
     </>
   );
 }

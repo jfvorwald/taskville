@@ -1,3 +1,6 @@
+import type { ActivityView } from "../../agents/types.ts";
+import { areaFor, type WorkArea } from "../../agents/workLoop.ts";
+
 // Crowding (ARCHITECTURE 2.9): up to three subagents per parent get their own bot; the rest stand
 // behind one "+N crew" marker. Clicking the marker fans them all out for a short while.
 
@@ -20,6 +23,16 @@ export interface CrewView {
   /** Ids that get their own bot, in input order. */
   readonly individual: string[];
   readonly marker?: CrewMarker;
+}
+
+/**
+ * The work a helper acts out. A guess has to say "Possibly" (ARCHITECTURE 2.1), and nothing beside
+ * a helper does yet, so it stands in its ordinary pose then.
+ */
+export function recordedWork(
+  entry: { readonly activity: ActivityView; readonly heuristic?: boolean | undefined } | undefined,
+): WorkArea | undefined {
+  return entry === undefined || entry.heuristic === true ? undefined : areaFor(entry.activity);
 }
 
 export function collapseCrew(ids: readonly string[], clock: CrewClock): CrewView {

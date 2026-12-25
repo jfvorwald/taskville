@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildLabelEntries, LABEL_HEIGHT } from "../../../src/city/agents/labelEntries.ts";
+import { agentScale } from "../../../src/city/agents/scale.ts";
 import type { AgentView } from "../../../src/city/agents/types.ts";
 
 function view(over: Partial<AgentView> & { id: string }): AgentView {
@@ -28,6 +29,6 @@ describe("buildLabelEntries", () => {
 
   it("lowers the label for a subagent in proportion to its size", () => {
     const [entry] = buildLabelEntries([view({ id: "s1", kind: "subagent", depth: 1 })]);
-    expect(entry?.offsetY).toBeCloseTo(LABEL_HEIGHT * 0.6);
+    expect(entry?.offsetY).toBeCloseTo(LABEL_HEIGHT * agentScale("subagent"));
   });
 });

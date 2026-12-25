@@ -5,6 +5,7 @@ import {
   Color,
   DirectionalLight,
   Light,
+  type Material,
   Mesh,
   MeshBasicMaterial,
   type Object3D,
@@ -28,6 +29,8 @@ import {
   ThemedCity,
   themeController,
 } from "../../themes/core/index.ts";
+import { ROLES } from "../agents/robot/geometry.ts";
+import { materialsOf } from "../agents/robot/testRobot.ts";
 import { CityScene } from "../buildings/CityScene.tsx";
 import { setSharedEmissiveLevel } from "../buildings/materials.ts";
 import { type BuildingPart, buildingParts, windowSites } from "../buildings/parts.ts";
@@ -38,7 +41,7 @@ import {
   type SubagentPhase,
 } from "../crew/subagents/lifecycle.ts";
 import { SubagentCrew } from "../crew/subagents/SubagentCrew.tsx";
-import { doorRadius, reachOf, workSpot } from "../crew/subagents/spots.ts";
+import { handoverRadius, reachOf, workSpot } from "../crew/subagents/spots.ts";
 import {
   isShown,
   LEAD,
@@ -589,7 +592,7 @@ it.each(["day", "night"] as const)(
         let movementOverlaps = 0;
         let firstMovementOverlap: string | undefined;
         let returnContacts = 0;
-        const door = doorRadius(reachOf(0));
+        const door = handoverRadius(0);
         const returnStart = new Map<string, number>();
         const doorDistances = new Map<string, { atMs: number; distance: number }>();
         expect(helperStops.map(({ atMs }) => atMs)).toEqual([42_000, 46_000]);
@@ -682,11 +685,8 @@ it.each(["day", "night"] as const)(
             const label = `${atMs} ms: ${helper.name} ${check.phase}`;
             const distance = Math.hypot(helper.x - parent.x, helper.z - parent.z);
             const bot = helper.crew.bot;
-            const { body, trim } = partsOf(bot);
-            const cube = bot.children.find(
-              (child) => child instanceof Mesh && child !== body && child !== trim,
-            );
-            expect(cube?.visible, `${label} result cube`).toBe(check.phase !== "fading");
+            const { collar, cube } = partsOf(bot);
+            expect(cube.visible, `${label} result cube`).toBe(check.phase !== "fading");
             if (check.phase === "returning") {
               const startDistance = returnStart.get(helper.id);
               if (startDistance === undefined) {
@@ -697,13 +697,13 @@ it.each(["day", "night"] as const)(
               }
             }
             if (check.phase === "fading") {
-              const material = body.material;
-              if (Array.isArray(material))
-                throw new Error(`Expected a single material for ${label}`);
               const expectedOpacity = 1 - (check.after - crewHome) / FADE_MS;
-              expect
-                .soft(material.opacity, `${label} body opacity`)
-                .toBeCloseTo(expectedOpacity, 1);
+              const shell = materialsOf(bot)[ROLES.indexOf("shell")];
+              for (const material of [shell, collar.material as Material]) {
+                expect
+                  .soft(material?.opacity, `${label} body opacity`)
+                  .toBeCloseTo(expectedOpacity, 1);
+              }
             }
           }
 
@@ -1554,14 +1554,17 @@ it("keeps the mounted crew on the ground at Review's outer workstation", async (
       expect
         .soft(position.z, `${id} uses the Review parent anchor`)
         .toBeCloseTo(parent.z + Math.cos(angle) * radius, 6);
-      const body = new Box3().setFromObject(partsOf(bot).body, true);
+      const { boots } = partsOf(bot);
+      expect(boots).toHaveLength(2);
+      const body = new Box3();
+      for (const boot of boots) body.expandByObject(boot, true);
       const edge = Math.min(
         body.min.x - bounds.minX,
         bounds.maxX - body.max.x,
         body.min.z - bounds.minZ,
         bounds.maxZ - body.max.z,
       );
-      expect.soft(edge, `${id} body clearance from the ground edge`).toBeGreaterThanOrEqual(0);
+      expect.soft(edge, `${id} boots clearance from the ground edge`).toBeGreaterThanOrEqual(0);
     }
   } finally {
     await crew.unmount();

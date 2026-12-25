@@ -4,9 +4,20 @@ import {
   collapseCrew,
   crewMarkerLabel,
   FAN_OUT_MS,
+  recordedWork,
 } from "../../../../src/city/crew/subagents/crew.ts";
 
 const ids = (n: number): string[] => Array.from({ length: n }, (_, i) => `s${i + 1}`);
+
+describe("recordedWork", () => {
+  it("acts out what was recorded and leaves a guess alone, which no label marks as one", () => {
+    expect(recordedWork({ activity: "testing" })).toBe("testLab");
+    expect(recordedWork({ activity: "testing", heuristic: false })).toBe("testLab");
+    expect(recordedWork({ activity: "testing", heuristic: true })).toBeUndefined();
+    expect(recordedWork({ activity: "unknown" })).toBeUndefined();
+    expect(recordedWork(undefined)).toBeUndefined();
+  });
+});
 
 describe("collapseCrew", () => {
   it("gives up to three subagents their own bot and no marker", () => {

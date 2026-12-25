@@ -6,6 +6,7 @@ import { PROJECT } from "../../../test/data/fake-engine.ts";
 import { type Agent, initialState, type ProjectState } from "../../data/domain.ts";
 import { createDataStore } from "../../data/store.ts";
 import { createAnchorSource } from "../../overlays/host/index.ts";
+import { crewGeometries } from "../crew/subagents/resources.ts";
 import { SubagentCrew } from "../crew/subagents/SubagentCrew.tsx";
 import { CityAgents } from "./CityAgents.tsx";
 
@@ -13,7 +14,7 @@ import { CityAgents } from "./CityAgents.tsx";
 //  - Subagents that name each other as parent have no door to walk out of: each is drawn once, as
 //    a block agent, never zero times (M5.02 round 5).
 //  - A crew subagent whose parent leaves the store is drawn once, as a block agent.
-// A block agent is nine meshes; a crew bot is three (body, trim, result cube).
+// Only a crew bot has a result cube to carry home.
 
 const FRAME_WAIT = { timeout: 10_000 };
 const T = "2026-10-31T10:00:00.000Z";
@@ -77,13 +78,6 @@ async function mount(agents: readonly Agent[]) {
     });
     return found;
   };
-  const meshesIn = (o: Object3D): number => {
-    let n = 0;
-    o.traverse((c) => {
-      if ((c as Mesh).isMesh === true) n++;
-    });
-    return n;
-  };
   const frames = async (n: number): Promise<void> => {
     const target = (root?.gl.info.render.frame ?? 0) + n;
     await vi.waitFor(
@@ -93,7 +87,8 @@ async function mount(agents: readonly Agent[]) {
   };
   const isBlockAgent = (id: string): boolean => {
     const [only] = drawings(id);
-    return only !== undefined && meshesIn(only) > 3;
+    const { cube } = crewGeometries();
+    return only !== undefined && !only.children.some((c) => (c as Mesh).geometry === cube);
   };
   return {
     store,

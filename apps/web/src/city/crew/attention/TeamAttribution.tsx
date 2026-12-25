@@ -1,13 +1,16 @@
 import { useFrame } from "@react-three/fiber";
 import { useMemo, useRef } from "react";
-import type { Group } from "three";
+import type { Group, Mesh } from "three";
 import { useData } from "../../../data/react.ts";
 import type { DataStore } from "../../../data/store.ts";
 import { LabelSprite } from "../../agents/LabelSprite.tsx";
 import { colorMaterial } from "../../agents/resources.ts";
+import { viewerOf } from "../../agents/robot/robot.ts";
 import type { AgentView } from "../../agents/types.ts";
+import { BADGE_ASIDE, BADGE_BELOW_EMOTE_Y } from "../../attention/marks.ts";
 import { useAttributedView } from "../strict-attribution/index.ts";
-import { crewGeometries } from "../subagents/resources.ts";
+import { crewGeometries, placeDot } from "../subagents/resources.ts";
+import { SIGNAL_HEX } from "../subagents/tint.ts";
 import { crewAttribution, leadDotTargets } from "./attribution.ts";
 
 // M5.10: what a team lead wears when someone on its team needs you (ARCHITECTURE 2.9, #120). The
@@ -15,7 +18,7 @@ import { crewAttribution, leadDotTargets } from "./attribution.ts";
 // is SubagentCrew's; this adds the lead's red dot for a stuck teammate and the "for: <teammate>"
 // label when the attribution is indirect (split-pane, heuristic).
 
-const RED = "#d9534f";
+const REQUEST = SIGNAL_HEX.needs_you;
 
 function LeadMarks({
   view,
@@ -27,22 +30,30 @@ function LeadMarks({
   label: string | undefined;
 }) {
   const root = useRef<Group>(null);
-  useFrame(() => {
+  const mark = useRef<Mesh>(null);
+  useFrame(({ camera }) => {
     const p = view.placement;
     root.current?.position.set(p.x, p.y, p.z);
+    if (mark.current !== null) placeDot(mark.current, 0, 0, 1, viewerOf(camera));
   });
   return (
     <group ref={root}>
       {dot && (
         <mesh
-          position={[0.2, 1.3, 0]}
+          ref={mark}
           geometry={crewGeometries().dot}
-          material={colorMaterial(RED)}
+          material={colorMaterial(REQUEST)}
           userData={{ needsYouDot: view.id }}
         />
       )}
       {label !== undefined && (
-        <LabelSprite name={label} status="Guessed from text" y={2.1} inverseScale={1} />
+        <LabelSprite
+          name={label}
+          status="Guessed from text"
+          y={BADGE_BELOW_EMOTE_Y}
+          aside={BADGE_ASIDE}
+          inverseScale={1}
+        />
       )}
     </group>
   );

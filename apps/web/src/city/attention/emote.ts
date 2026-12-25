@@ -4,7 +4,7 @@ import type { BreakActivity } from "../breaks/types.ts";
 // The small billboard icon over an agent's head (ARCHITECTURE.md 2.3). The level picks the
 // family and the kind picks within it.
 
-export type Emote = "!" | "?" | "..." | "zzz" | "sweat" | BreakEmote;
+export type Emote = "?" | "..." | "zzz" | "sweat" | BreakEmote;
 
 /** The icons that replace the waiting emote while an agent is on break. */
 export type BreakEmote = "puff" | "mug" | "sparkle" | "note";
@@ -32,7 +32,8 @@ export function attentionEmote(
   if (record === undefined) return null;
   switch (record.level) {
     case "needs_you":
-      return "!";
+      // The raised palm says it, and nothing else may compete with it.
+      return null;
     case "trouble":
       // Silent is a guess, so it asks a question; recorded trouble is a fact.
       return record.kind === "silent" ? "?" : "sweat";

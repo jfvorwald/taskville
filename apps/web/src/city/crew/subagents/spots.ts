@@ -8,7 +8,6 @@ import {
   type WorkstationSlot,
 } from "../../layout/index.ts";
 import { CREW_INDIVIDUAL_LIMIT } from "./crew.ts";
-import { subagentScale } from "./generation.ts";
 
 // Where a family stands around its parent (+z is the front). Distances are for a full-size
 // parent and shrink with `reach`. The "+N crew" marker has its own spot to the side.
@@ -74,9 +73,43 @@ export function doorRadius(reach: number): number {
   return DOOR_RADIUS * reach;
 }
 
-/** The distance factor for a family whose parent is of `parentGeneration` (0: not a subagent). */
+const REACH_STEP = 0.6;
+const MIN_REACH = 0.3;
+
+/**
+ * The distance factor for a family whose parent is of `parentGeneration` (0: not a subagent).
+ * Bodies keep their size at every generation; only the ground a family spreads over shrinks.
+ */
 export function reachOf(parentGeneration: number): number {
-  return parentGeneration < 1 ? 1 : subagentScale(parentGeneration);
+  return parentGeneration < 1 ? 1 : Math.max(MIN_REACH, REACH_STEP ** parentGeneration);
+}
+
+/** How far from its parent a helper is drawn at least: facing it, all four boots have room. */
+export function handoverRadius(parentGeneration: number): number {
+  return parentGeneration < 1 ? 1.05 : 0.9;
+}
+
+/**
+ * `place` moved straight out until the boots of a helper there stand clear of its parent's.
+ * `CrewFormation` plans with smaller bodies, and shrinks a family with its generation although
+ * the robots keep their size. Only the drawing uses this: the helper stops a little earlier on
+ * the way that was planned for it. A frame passes its own `out`, so that it allocates nothing.
+ */
+export function clearOfParent(
+  place: Point,
+  parentGeneration: number,
+  spotRadius: number,
+  out: { x: number; z: number } = { x: 0, z: 0 },
+): Point {
+  const radius = Math.hypot(place.x, place.z);
+  const clear = handoverRadius(parentGeneration);
+  if (radius >= Math.max(clear, spotRadius) || radius === 0) return place;
+  const door = Math.min(doorRadius(reachOf(parentGeneration)), spotRadius);
+  const way = spotRadius > door ? Math.max(0, (radius - door) / (spotRadius - door)) : 0;
+  const farther = (clear + way * Math.max(0, spotRadius - clear)) / radius;
+  out.x = place.x * farther;
+  out.z = place.z * farther;
+  return out;
 }
 
 export interface Spot {
