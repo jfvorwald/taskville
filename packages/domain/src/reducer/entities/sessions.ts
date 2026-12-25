@@ -144,13 +144,13 @@ const isBefore = (e: DomainEvent, at: string | undefined): boolean =>
   at !== undefined && compareTimestamps(e.occurredAt, at) < 0;
 
 /**
- * Whether `e` came from the spool and may in fact be newer than `at`, although it is dated before
- * it: the shim dates a spooled hook to the whole second.
+ * Whether `e`, dated before `at`, may in fact be newer: the shim dates a spooled hook to the whole
+ * second. `spooled` is the event's own `late`, not the one an earlier run's event is given.
  */
-function mayBeNewer(e: DomainEvent, at: string): boolean {
+function mayBeNewer(e: DomainEvent, at: string, spooled: boolean): boolean {
   const second = (timestamp: string) => Math.floor(epochMillis(timestamp) / 1000);
   const precise = /\.\d*[1-9]/.test(e.occurredAt);
-  return e.late && !precise && second(e.occurredAt) === second(at);
+  return spooled && !precise && second(e.occurredAt) === second(at);
 }
 
 /** A start names the session or unnames it, unless a later start already has. */
@@ -174,11 +174,12 @@ export function applyPromptLine(
   e: DomainEvent & { type: "session.prompt_submitted" },
   agentId: string,
   sessionId: string,
+  spooled: boolean,
 ): EntitiesState {
   const session = ownSession(s, agentId, sessionId);
   if (session === undefined) return s;
   if (session.promptAt !== undefined && isBefore(e, session.promptAt)) {
-    if (!mayBeNewer(e, session.promptAt)) return s;
+    if (!mayBeNewer(e, session.promptAt, spooled)) return s;
     return { ...s, sessions: put(s.sessions, sessionId, omit(session, ["promptLine"])) };
   }
   if (isBefore(e, session.reopenedAt)) return s;
@@ -268,6 +269,7 @@ export function applySessionEnded(
   e: DomainEvent,
   agentId: string,
   sessionId: string,
+  spooled: boolean,
 ): EntitiesState {
   const ensured = ensureSession(s, e, agentId, sessionId);
   const session = ownSession(ensured, agentId, sessionId);
@@ -276,7 +278,7 @@ export function applySessionEnded(
   // start could not tell whether the run was new, so the earlier run's prompt goes now.
   if (endsEarlierRun(ensured, e)) {
     const promptAt = session.promptAt ?? e.occurredAt;
-    if (isBefore(e, promptAt) && !mayBeNewer(e, promptAt)) return ensured;
+    if (isBefore(e, promptAt) && !mayBeNewer(e, promptAt, spooled)) return ensured;
     const next: Session = {
       ...omit(session, ["promptLine"]),
       promptAt: laterTimestamp(promptAt, e.occurredAt),

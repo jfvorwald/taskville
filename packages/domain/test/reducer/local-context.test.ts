@@ -227,6 +227,28 @@ describe("the prompt line of a session", () => {
     expect(currentSession(state).promptLine).toBeUndefined();
   });
 
+  // A live event is dated to the millisecond, so a whole second is exact there.
+  it.each([
+    ["prompt", "session.prompt_submitted"],
+    ["end", "session.ended"],
+  ] as const)("stays when a live %s of the earlier run arrives after it", (_name, type) => {
+    const emit = eventStream();
+    const state = session([
+      emit("session.started", {}, { ...who, occurredAt: at(1) }),
+      ...(type === "session.ended"
+        ? []
+        : [emit("session.ended", {}, { ...who, occurredAt: at(3) })]),
+      emit("session.started", {}, { ...who, occurredAt: "2026-10-30T10:00:05.100Z" }),
+      emit(
+        "session.prompt_submitted",
+        { promptLine: "New run" },
+        { ...who, occurredAt: "2026-10-30T10:00:05.200Z" },
+      ),
+      emit(type, {}, { ...who, occurredAt: "2026-10-30T10:00:05.000Z" }),
+    ]);
+    expect(currentSession(state).promptLine).toBe("New run");
+  });
+
   it("is cleared by an earlier run's spooled end from the same second", () => {
     const emit = eventStream();
     const state = session([
