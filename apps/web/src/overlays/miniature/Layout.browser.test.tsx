@@ -120,6 +120,13 @@ const chrome = () =>
     '[data-slot="header"] > *, [data-slot="timeline"] > *, [data-settings-floating], [data-testid="overlay-root"] > p',
   ).filter(shown);
 
+/** How wide the text would be if nothing cut it. */
+function textWidth(element: Element): number {
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  return range.getBoundingClientRect().width;
+}
+
 const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -157,6 +164,12 @@ function faults(openRequests: number) {
       clippedControls.push(`${id} leaves the view`);
     }
     if (box.width < 44 || box.height < 44) clippedControls.push(`${id} is under 44 px`);
+    // Nobody in the recording has a name or a project too long for a card: all are read whole.
+    for (const part of card.querySelectorAll("bdi")) {
+      if (textWidth(part) > part.getBoundingClientRect().width + 0.1) {
+        clippedControls.push(`${id}: "${part.textContent}" is cut off`);
+      }
+    }
     for (const part of card.querySelectorAll<HTMLElement>("*")) {
       const inner = part.getBoundingClientRect();
       if (inner.width > 0 && (inner.right > box.right + 1 || inner.bottom > box.bottom + 1)) {
@@ -172,6 +185,27 @@ function faults(openRequests: number) {
     const box = card.getBoundingClientRect();
     const hit = document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2);
     if (!card.contains(hit)) coveredRequests.push(`${card.textContent} cannot be reached`);
+  }
+  // A line passes under a sign, never over its name.
+  const holes = all('[data-testid="miniature-cut"]').map((hole) => ({
+    x: Number(hole.getAttribute("x")),
+    y: Number(hole.getAttribute("y")),
+    width: Number(hole.getAttribute("width")),
+    height: Number(hole.getAttribute("height")),
+  }));
+  const ground = document.querySelector('[data-testid="scene-root"]')?.getBoundingClientRect();
+  for (const sign of signs()) {
+    const box = sign.getBoundingClientRect();
+    const x = box.left - (ground?.left ?? 0);
+    const y = box.top - (ground?.top ?? 0);
+    const cut = holes.some(
+      (h) =>
+        h.x <= x + 1 &&
+        h.y <= y + 1 &&
+        h.x + h.width >= x + box.width - 1 &&
+        h.y + h.height >= y + box.height - 1,
+    );
+    if (!cut) conflicts.push(`lines are not cut around the sign ${sign.textContent}`);
   }
   for (const line of all('[data-testid="miniature-line"]')) {
     const id = line.dataset.for ?? "";

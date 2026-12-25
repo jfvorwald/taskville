@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useReducer,
   useRef,
@@ -124,6 +125,9 @@ export function Miniature({
   const watch = useResized(bump);
   const [layout, setLayout] = useState<LayoutResult>(EMPTY);
   const shownLayout = useRef(EMPTY);
+  // The signs and the chrome: a line passes under them, so that their words stay readable.
+  const [under, setUnder] = useState<readonly Rect[]>([]);
+  const cut = useId();
 
   // After every render, once the DOM holds what it says and before it is shown: the city, the
   // page and the words may each have moved.
@@ -137,6 +141,7 @@ export function Miniature({
       if (found !== undefined) people.set(row.id, found);
     }
     const page = chrome(root);
+    if (JSON.stringify(page) !== JSON.stringify(under)) setUnder(page);
     const reserved: Rect[] = [...page, ...landmarks(anchors)];
     for (const { body, palm } of people.values()) {
       reserved.push(body);
@@ -207,26 +212,42 @@ export function Miniature({
   return (
     <div ref={layer} className={styles.layer}>
       <svg className={styles.lines} aria-hidden="true">
-        {cards.map((card) => {
-          const line = placed.get(card.key)?.line;
-          if (line === undefined) return null;
-          const to = { x1: line.x1, y1: line.y1, x2: line.x2, y2: line.y2 };
-          return (
-            <g
-              key={card.key}
-              className={card.request === undefined ? styles.line : styles.needLine}
-              data-lit={lit(card) ? "true" : undefined}
-              data-testid="miniature-line"
-              data-for={card.agentId}
-              data-x={line.x1}
-              data-y={line.y1}
-            >
-              <line className={styles.casing} {...to} />
-              <line className={styles.stroke} {...to} />
-              <circle cx={line.x1} cy={line.y1} r="2.5" />
-            </g>
-          );
-        })}
+        <mask id={cut} maskUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%">
+          <rect width="100%" height="100%" fill="white" />
+          {under.map((r) => (
+            <rect
+              key={`${r.left} ${r.top} ${r.right}`}
+              data-testid="miniature-cut"
+              x={r.left}
+              y={r.top}
+              width={r.right - r.left}
+              height={r.bottom - r.top}
+              fill="black"
+            />
+          ))}
+        </mask>
+        <g mask={`url(#${cut})`}>
+          {cards.map((card) => {
+            const line = placed.get(card.key)?.line;
+            if (line === undefined) return null;
+            const to = { x1: line.x1, y1: line.y1, x2: line.x2, y2: line.y2 };
+            return (
+              <g
+                key={card.key}
+                className={card.request === undefined ? styles.line : styles.needLine}
+                data-lit={lit(card) ? "true" : undefined}
+                data-testid="miniature-line"
+                data-for={card.agentId}
+                data-x={line.x1}
+                data-y={line.y1}
+              >
+                <line className={styles.casing} {...to} />
+                <line className={styles.stroke} {...to} />
+                <circle cx={line.x1} cy={line.y1} r="2.5" />
+              </g>
+            );
+          })}
+        </g>
       </svg>
       {cards.map((card) => {
         // One with no place stays drawn and hidden, so that it can still be measured.
@@ -272,12 +293,14 @@ export function Miniature({
               )}
               <bdi className={styles.name}>{card.name}</bdi>
               {card.time !== undefined && <span className={styles.time}>{card.time}</span>}
-              {card.project !== undefined && <bdi className={styles.project}>{card.project}</bdi>}
-              {request !== undefined && (
-                <span className={styles.age}>
-                  {formatWaiting(now - Date.parse(request.openedAt))}
-                </span>
-              )}
+              <span className={styles.where}>
+                {card.project !== undefined && <bdi className={styles.project}>{card.project}</bdi>}
+                {request !== undefined && (
+                  <span className={styles.age}>
+                    {formatWaiting(now - Date.parse(request.openedAt))}
+                  </span>
+                )}
+              </span>
             </span>
             <span className={styles.action}>{card.action}</span>
             {request?.offer !== undefined && <span className={styles.offer}>{request.offer}</span>}
@@ -364,7 +387,9 @@ export function Miniature({
                   <bdi className={styles.name}>{card.name}</bdi>
                   {card.time !== undefined && <span className={styles.time}>{card.time}</span>}
                   {card.project !== undefined && (
-                    <bdi className={styles.project}>{card.project}</bdi>
+                    <span className={styles.where}>
+                      <bdi className={styles.project}>{card.project}</bdi>
+                    </span>
                   )}
                 </span>
                 <span className={styles.action}>{card.action}</span>

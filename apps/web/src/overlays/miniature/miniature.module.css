@@ -76,7 +76,7 @@
   box-sizing: border-box;
   width: max-content;
   min-width: 232px;
-  max-width: 288px;
+  max-width: 304px;
   min-height: 44px;
   padding: 7px 11px 8px;
   box-shadow: 0 4px 12px rgb(8 19 38 / 20%);
@@ -107,7 +107,7 @@
 
 .card.need {
   min-width: 288px;
-  max-width: 332px;
+  max-width: 344px;
   padding: 8px 12px 9px;
 }
 
@@ -119,10 +119,12 @@
     0 0 0 3px var(--tv-focus);
 }
 
+/* What does not fit beside the name goes under it: nothing is cut to share a line. */
 .who {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px;
+  gap: 1px 7px;
   min-width: 0;
   white-space: nowrap;
 }
@@ -155,7 +157,8 @@
 
 .name {
   flex: 0 1 auto;
-  min-width: 3em;
+  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 0.9375rem;
@@ -168,12 +171,21 @@
   font-weight: 650;
 }
 
-.project {
-  flex: 0 100 auto;
-  min-width: 3em;
-  max-width: 11em;
+/* The project and how long it has waited, at the far side, whichever line they land on. */
+.where {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
   margin-inline-start: auto;
   padding-inline-start: 6px;
+}
+
+.project {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 16em;
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--tv-text-muted);
@@ -181,11 +193,6 @@
 
 .age {
   flex: none;
-  margin-inline-start: auto;
-}
-
-.project + .age {
-  margin-inline-start: 0;
 }
 
 .need .project {
