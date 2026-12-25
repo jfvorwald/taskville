@@ -139,26 +139,34 @@ describe("the city's words", () => {
     expect(setup([project(events)]).say()?.line).toBe("Running a command");
   });
 
-  it("orders a finish and a request of one instant by their recorded sequence", () => {
+  it("shows no outcome of a call that finished at the latest request's instant", () => {
     const emit = eventLog("p");
-    const start = [...agent(emit, "a"), edit(emit, 1, "t", "/synthetic/a/layer.ts")];
-    const finished = emit("tool_call.finished", { toolCallId: "t", phase: "succeeded" }, of(3));
-    const asked = emit("request.opened", { requestId: "r", kind: "permission" }, of(3));
-    const gone = emit(
-      "request.expired",
-      { requestId: "r" },
-      { ...of(4), sourceId: "taskville:bridge" },
-    );
-    const inOrder = [...start, finished, asked, gone];
-    expect(setup([project(inOrder)]).say()?.line).not.toMatch(/Edited/);
-    // The same two the other way round.
-    const swapped = [
-      ...start,
-      { ...asked, ingestSequence: finished.ingestSequence },
-      { ...finished, ingestSequence: asked.ingestSequence },
-      gone,
+    const gone = { ...of(4), sourceId: "taskville:bridge" };
+    const events = [
+      ...agent(emit, "a"),
+      edit(emit, 1, "t", "/synthetic/a/layer.ts"),
+      emit("request.opened", { requestId: "r", kind: "permission" }, of(3)),
+      emit("tool_call.finished", { toolCallId: "t", phase: "succeeded" }, of(3)),
+      emit("request.opened", { requestId: "s", kind: "permission" }, of(3)),
+      emit("request.expired", { requestId: "r" }, gone),
+      emit("request.expired", { requestId: "s" }, gone),
     ];
-    expect(setup([project(swapped)]).say()?.line).toBe("Edited layer.ts");
+    const held = project(events);
+    const requests = Object.fromEntries(Object.entries(held.state.requests).reverse());
+    const reversed = { ...held, state: { ...held.state, requests } };
+    for (const view of [held, reversed]) expect(setup([view]).say()?.line).not.toMatch(/Edited/);
+  });
+
+  it("shows the outcome of a call that finished after the latest request", () => {
+    const emit = eventLog("p");
+    const events = [
+      ...agent(emit, "a"),
+      edit(emit, 1, "t", "/synthetic/a/layer.ts"),
+      emit("request.opened", { requestId: "r", kind: "permission" }, of(3)),
+      emit("request.expired", { requestId: "r" }, { ...of(4), sourceId: "taskville:bridge" }),
+      emit("tool_call.finished", { toolCallId: "t", phase: "succeeded" }, of(5)),
+    ];
+    expect(setup([project(events)]).say()?.line).toBe("Edited layer.ts");
   });
 
   it("hides names, paths and commands as soon as privacy is on, known agent or not", () => {

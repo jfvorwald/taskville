@@ -307,15 +307,6 @@ describe("needs-you moments are honest about what is answerable", () => {
     for (const request of closed) expect(request.state).toBe("answered_elsewhere");
   });
 
-  it("previews a Bash request as structured input, as a real Claude request does", () => {
-    const requests = Object.values(state.requests);
-    expect(requests.length).toBeGreaterThan(0);
-    for (const { toolName, inputPreview = "" } of requests) {
-      expect(toolName).toBe("Bash");
-      expect(JSON.parse(inputPreview)).toEqual({ command: expect.any(String) });
-    }
-  });
-
   it("keeps the agent red until its tool result, with nothing else on that session meanwhile", () => {
     const events = stored;
     for (const [i, event] of events.entries()) {

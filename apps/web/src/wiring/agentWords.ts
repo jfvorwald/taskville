@@ -61,38 +61,13 @@ function scoped(state: ProjectState): readonly ScopedAgent[] {
   return selectScopedAgents(city.getState());
 }
 
-/**
- * The agent's latest request, and what orders it against a finish of the same instant: its own
- * recorded sequence and those of the finishes, from the events where they are at hand.
- */
-function lastAsked(
-  { agentId, tools }: ScopedAgent,
-  requests: readonly PendingRequest[],
-  events: readonly StoredEnvelope[] = [],
-) {
-  const latest = requests
+/** When the agent's latest request opened, answered or not. */
+const lastAskedAt = (agentId: string, requests: readonly PendingRequest[]): string | undefined =>
+  requests
     .filter((request) => request.agentId === agentId)
-    .sort((a, b) => compareTimestamps(a.openedAt, b.openedAt))
+    .map((request) => request.openedAt)
+    .sort(compareTimestamps)
     .at(-1);
-  if (latest === undefined) return {};
-  const opened = events.find(
-    (event) => event.type === "request.opened" && event.payload.requestId === latest.id,
-  );
-  const askedSeq = latest.permissionCorrelation?.ingestSequence ?? opened?.ingestSequence;
-  const ids = new Set(tools.map((call) => call.id));
-  const finishSeqs = new Map(
-    events.flatMap((event) =>
-      event.type === "tool_call.finished" && ids.has(event.payload.toolCallId)
-        ? [[event.payload.toolCallId, event.ingestSequence] as const]
-        : [],
-    ),
-  );
-  return {
-    askedAt: latest.openedAt,
-    finishSeqs,
-    ...(askedSeq === undefined ? {} : { askedSeq }),
-  };
-}
 
 /** Why the agent's failed turn failed, if its event is at hand. */
 function failureOf(project: DescribedProject, { agentId, agent }: ScopedAgent): string | undefined {
@@ -162,6 +137,7 @@ export function createAgentWords({
       const sessions = Object.values(project.state.sessions);
       for (const agent of agents) {
         const failureReason = failureOf(project, agent);
+        const askedAt = lastAskedAt(agent.agentId, requests);
         const description = describeAgent(
           { ...agent, requests: agent.requests.filter(counts) },
           {
@@ -173,7 +149,7 @@ export function createAgentWords({
             attention: project.attention,
             sessions: sessions.filter((session) => session.agentId === agent.agentId),
             ...(project.name === undefined ? {} : { projectName: project.name }),
-            ...lastAsked(agent, requests, project.events),
+            ...(askedAt === undefined ? {} : { askedAt }),
             ...(failureReason === undefined ? {} : { failureReason }),
           },
         );

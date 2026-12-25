@@ -530,8 +530,7 @@ export function* demoSteps(options: DemoOptions & { durationMs?: number }): Gene
           requestId,
           kind: "permission",
           toolName: "Bash",
-          // Structured, as a real Claude Code request is.
-          inputPreview: JSON.stringify({ command }),
+          inputPreview: command,
           reason: `Bash wants to run: ${command}`,
         },
         { agent: a },

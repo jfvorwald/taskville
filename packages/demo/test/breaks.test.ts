@@ -173,16 +173,11 @@ describe("breaks scenario source event keys (roborev 7278)", () => {
       (s) => s.events,
     );
     expect(events).toHaveLength(160);
-    // A Bash request's preview has since become structured input (M11.13). Nothing else differs.
-    const pinned = JSON.stringify(events, (key, value) =>
-      key === "inputPreview" ? JSON.parse(value as string).command : value,
-    );
-    expect(createHash("sha256").update(pinned).digest("hex")).toBe(
+    expect(createHash("sha256").update(JSON.stringify(events)).digest("hex")).toBe(
       "9847d802e97de2271ac6a4ba65bf11aa9b7b787ef0e36e6ff2f3bb7ba493f8dc",
     );
-    // The state holds the preview, so its hash moved with that change.
     expect(runOffline({ seed: 7, pace: CALM, durationMs: 20 * MIN }).stateHash).toBe(
-      "28:709a700a9516b95cba306329743ef79b009d2d78e11bdceb1ae2d0d4969f8249",
+      "28:7e84e6b348c0410e63c61c8af2f776f9d5ba1802b14db8a976a0fee188f6511e",
     );
   });
 });

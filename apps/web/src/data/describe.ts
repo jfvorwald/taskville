@@ -1,3 +1,4 @@
+import { activityForTool } from "../../../../packages/adapters/src/claude-code/core/activity.ts";
 import type { Activity } from "../../../../packages/protocol/src/index.ts";
 import { INPUT_PREVIEW_MAX_CHARS } from "../../../../packages/protocol/src/index.ts";
 import type { ScopedAgent } from "./cityTypes.ts";
@@ -37,10 +38,6 @@ export interface DescriptionOptions {
   readonly knownPaths?: readonly string[];
   /** When the agent's latest request opened, answered or not. */
   readonly askedAt?: string;
-  /** That request's ingest sequence, where it was recorded. */
-  readonly askedSeq?: number;
-  /** The ingest sequence of each finished call whose finish is at hand, by call id. */
-  readonly finishSeqs?: ReadonlyMap<string, number>;
   /** Every session the agent owns. Without it only `ScopedAgent.session` is known. */
   readonly sessions?: readonly Session[];
 }
@@ -179,17 +176,19 @@ interface Doing {
 
 /**
  * The Codex hook mapping records the command itself; its request IDs say it did (`requestIdFor` in
- * adapters/src/codex). Every other preview is structured input, and one that does not parse is
- * clipped or unknown.
+ * adapters/src/codex). So does the demo, for Bash (`nextId("req")` in demo/src/scenario.ts). Every
+ * other preview is structured input, and one that does not parse is clipped or unknown.
  */
 const PLAIN_COMMAND_ID = "codex:request:";
+const DEMO_REQUEST_ID = /^d\d+b?-r[0-9a-z]+-req\d+$/;
 
 /** A command or file from input that is complete and of a known shape. */
 function requestInput(request: PendingRequest, options: DescriptionOptions): string | undefined {
   const { id, kind, toolName, inputPreview } = request;
   if (kind !== "permission" || inputPreview === undefined) return undefined;
   if (Array.from(inputPreview).length >= INPUT_PREVIEW_MAX_CHARS) return undefined;
-  const plain = id.startsWith(PLAIN_COMMAND_ID);
+  const plain =
+    id.startsWith(PLAIN_COMMAND_ID) || (toolName === "Bash" && DEMO_REQUEST_ID.test(id));
   let input: Record<string, unknown> | undefined;
   try {
     const parsed: unknown = plain ? undefined : JSON.parse(inputPreview);
@@ -235,26 +234,9 @@ const failureWords = (reason: string | undefined, privacy: boolean): string => {
   return why === undefined ? "Turn failed" : `Turn failed · ${why}`;
 };
 
-/**
- * Whether the testing activity came with this call: a hook records both at one instant. Where
- * another command of the session started at that instant too, nothing says which it was.
- */
-function testing({ activity, tools }: ScopedAgent, call: ToolCall): boolean {
-  if (activity?.activity !== "testing") return false;
-  const cameWith = (c: ToolCall) =>
-    c.startedAt !== undefined &&
-    compareTimestamps(activity.since, c.startedAt) === 0 &&
-    (activity.sessionId === undefined || activity.sessionId === c.sessionId);
-  return (
-    cameWith(call) &&
-    !tools.some((c) => c.id !== call.id && categoryOf(c.toolName) === "command" && cameWith(c))
-  );
-}
-
-function running(call: ToolCall, agent: ScopedAgent, options: DescriptionOptions): Doing {
+function running(call: ToolCall, options: DescriptionOptions): Doing {
   const { privacy } = options;
   const category = categoryOf(call.toolName);
-  const inferred = agent.activity?.heuristic === true;
   const quote = privacy ? undefined : localQuote(call.summary);
   const working = { state: "working" as const };
   const [path] = call.filePaths;
@@ -272,9 +254,9 @@ function running(call: ToolCall, agent: ScopedAgent, options: DescriptionOptions
     if (category !== "search") return { ...working, line: `${verb} a file` };
     return { ...working, line: quote ? `${verb} ${quote}` : verb, object: quote !== undefined };
   }
-  if (category === "command" && testing(agent, call)) {
-    const line = activityWords("testing", inferred);
-    return { ...working, line, guessed: inferred, command: quote };
+  // Read from the call's own recorded command, never from an activity of the same time.
+  if (activityForTool(call.toolName ?? "", { command: call.summary })?.activity === "testing") {
+    return { ...working, line: activityWords("testing", true), guessed: true, command: quote };
   }
   if (category === "command") {
     return {
@@ -288,23 +270,10 @@ function running(call: ToolCall, agent: ScopedAgent, options: DescriptionOptions
   return { ...working, line: quote ? `${line} · ${quote}` : line, object: quote !== undefined };
 }
 
-/**
- * Whether the call finished after the latest request opened. At one instant only the recorded
- * order says; without it the call is taken to be the earlier one.
- */
-function finishedSince(call: ToolCall, options: DescriptionOptions): boolean {
-  const { askedAt, askedSeq, finishSeqs } = options;
-  if (askedAt === undefined) return true;
-  const order = compareTimestamps(call.finishedAt as string, askedAt);
-  if (order !== 0 || askedSeq === undefined) return order > 0;
-  // A call first heard of after the request finished after it, too.
-  return call.startSeq > askedSeq || (finishSeqs?.get(call.id) ?? 0) > askedSeq;
-}
-
 /** The latest call that finished since the turn, the session or a request last moved on. */
 function lastCall(
   { agent, session, tools }: ScopedAgent,
-  options: DescriptionOptions,
+  { askedAt }: DescriptionOptions,
 ): ToolCall | undefined {
   const boundaries = [
     session?.promptAt,
@@ -319,7 +288,8 @@ function lastCall(
         // No result was recorded for it.
         c.phase !== "unfinished" &&
         c.finishedAt !== undefined &&
-        finishedSince(c, options) &&
+        // At one instant nothing sure says which came first, so only a later finish counts.
+        (askedAt === undefined || compareTimestamps(c.finishedAt, askedAt) > 0) &&
         boundaries.every((at) => compareTimestamps(c.finishedAt as string, at) >= 0),
     )
     .sort((a, b) => compareTimestamps(a.finishedAt as string, b.finishedAt as string))
@@ -327,8 +297,8 @@ function lastCall(
 }
 
 const presenceOf = (
-  { agentId, agent, session, activity, tools }: ScopedAgent,
-  sessions: readonly Session[] = session === undefined ? [] : [session],
+  { agentId, agent, activity, tools }: ScopedAgent,
+  sessions: readonly Session[],
 ) =>
   presenceIndex({
     agents: { [agentId]: agent },
@@ -340,9 +310,10 @@ const presenceOf = (
 
 /** The main state, in the design's order: request, closure, failure, waiting, work, Unknown. */
 function doing(scoped: ScopedAgent, options: DescriptionOptions): Doing {
-  const { agent, agentId, activity, tools, requests } = scoped;
+  const { agent, agentId, session, activity, tools, requests } = scoped;
   if (requests.length > 0) return asking(scoped, options);
-  const presence = presenceOf(scoped, options.sessions);
+  const sessions = options.sessions ?? (session === undefined ? [] : [session]);
+  const presence = presenceOf(scoped, sessions);
   if (agent.finishedAt !== undefined || scoped.closed === true || presence === "closed") {
     return {
       state: "finished",
@@ -369,11 +340,15 @@ function doing(scoped: ScopedAgent, options: DescriptionOptions): Doing {
     const line = `Possibly gone quiet · ${Math.floor(quietMs / 60_000)} min`;
     return { state: "trouble", line, guessed: true, object: true };
   }
+  // The rule presence uses: a late start can be reported for a session of theirs that ended.
+  const ended = new Set(
+    sessions.filter((s) => s.agentId === agentId && s.endedAt !== undefined).map((s) => s.id),
+  );
   const current = tools
-    .filter((call) => call.phase === "running")
+    .filter((call) => call.phase === "running" && !ended.has(call.sessionId ?? ""))
     .sort((a, b) => a.startSeq - b.startSeq)
     .at(-1);
-  if (current !== undefined) return running(current, scoped, options);
+  if (current !== undefined) return running(current, options);
   const last = lastCall(scoped, options);
   if (last !== undefined) {
     const category = categoryOf(last.toolName);

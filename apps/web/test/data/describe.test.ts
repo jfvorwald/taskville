@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EVERYDAY_SCORE_MS, loadMoment } from "../../../../fixtures/moments/index.ts";
+import { CALM, generateDemo } from "../../../../packages/demo/src/index.ts";
 import { initialState, reduce } from "../../../../packages/domain/src/reducer/index.ts";
 import { attention } from "../../../../packages/domain/src/selectors/index.ts";
 import type { StoredEnvelope } from "../../../../packages/protocol/src/index.ts";
@@ -827,31 +828,49 @@ describe("an agent whose last session ended", () => {
 });
 
 describe("testing belongs to the call that shows it", () => {
-  const tested = (emit: Emit) => [
-    start(emit, 1, "t1", "Bash", { summary: "pnpm test" }),
-    emit("activity.started", { activity: "testing", heuristic: true }, of(1)),
-  ];
+  const bash = (emit: Emit, id: string, summary?: string) =>
+    start(emit, 1, id, "Bash", summary === undefined ? {} : { summary });
+  const tested = (emit: Emit) =>
+    emit("activity.started", { activity: "testing", heuristic: true }, of(1));
 
-  it("says so for that call", () => {
-    expect(line(one(tested))).toBe("Possibly running tests");
+  it("says so for a call whose own command looks like a test", () => {
+    expect(
+      describeAgent(
+        one((e) => [bash(e, "t", "pnpm test")]),
+        options(30),
+      ),
+    ).toMatchObject({
+      line: "Possibly running tests",
+      guessed: true,
+      command: "“pnpm test”",
+    });
+    const agent = one((e) => [bash(e, "t", "pnpm test"), tested(e)]);
+    expect(line(agent, 30, { privacy: true })).toBe("Possibly running tests");
   });
 
-  it("says another running command by its own summary", () => {
-    const agent = one((e) => [
-      ...tested(e),
-      finish(e, 2, "t1", "returned"),
-      start(e, 3, "t2", "Bash", { summary: "git status" }),
-    ]);
+  it("never says so for a call whose own command does not", () => {
+    // The test call is gone, and an unrelated one that started with it is still open.
+    const agent = one((e) => [bash(e, "t2", "git status"), tested(e)]);
     expect(agent.activity?.activity).toBe("testing");
     expect(describeAgent(agent, options(30))).toMatchObject({
       line: "Running “git status”",
       guessed: false,
     });
+    expect(line(agent, 30, { privacy: true })).toBe("Running a command");
   });
 
-  it("says another running command in general words under privacy", () => {
-    const agent = one((e) => [...tested(e), start(e, 3, "t2", "Bash", { summary: "git status" })]);
-    expect(line(agent, 30, { privacy: true })).toBe("Running a command");
+  it("is not lent to a later command of the same second", () => {
+    const agent = one((e) => [
+      bash(e, "t1", "pnpm test"),
+      tested(e),
+      finish(e, 1, "t1", "succeeded"),
+      bash(e, "t2", "ls"),
+    ]);
+    expect(line(agent)).toBe("Running “ls”");
+  });
+
+  it("uses the ordinary wording for a call with no summary", () => {
+    expect(line(one((e) => [bash(e, "t"), tested(e)]))).toBe("Running a command");
   });
 });
 
@@ -1141,6 +1160,25 @@ describe("an agent with two open sessions", () => {
     expect(agent.session?.id).toBe("s");
     expect(line(agent, 30, { sessions: Object.values(state.sessions) })).toBe("Running a command");
   });
+
+  it("is not said to run what a session that ended reports late", () => {
+    const log = eventLog("p");
+    const late = [
+      registered(log),
+      log("session.started", {}, of(0, "a", "other")),
+      log("session.started", {}, of(1)),
+      log("session.started", {}, of(1, "a", "gone")),
+      log("session.ended", {}, of(2, "a", "gone")),
+      log("tool_call.started", { toolCallId: "t", toolName: "WebFetch" }, of(2, "a", "other")),
+      log("session.turn_ended", {}, of(3)),
+      log("tool_call.started", { toolCallId: "u", toolName: "Bash" }, of(2, "a", "gone")),
+    ];
+    const held = late.reduce(reduce, initialState("p"));
+    const [now] = scoped({ p: late }) as [ScopedAgent];
+    expect(now.session?.id).toBe("s");
+    expect(held.toolCalls.u?.phase).toBe("running");
+    expect(line(now, 30, { sessions: Object.values(held.sessions) })).toBe("Using WebFetch");
+  });
 });
 
 describe("the prompt of a turn that ended", () => {
@@ -1163,40 +1201,19 @@ describe("a finish and a request of the same instant", () => {
     e("request.opened", { requestId: "r", kind: "permission" }, { ...of(3), sourceId: CC });
   const expired = (e: Emit) =>
     e("request.expired", { requestId: "r" }, { ...of(4), sourceId: "taskville:bridge" });
-  const before = one((e) => [edit(e), finish(e, 3, "t", "succeeded"), asked(e), expired(e)]);
-  const after = one((e) => [edit(e), asked(e), finish(e, 3, "t", "succeeded"), expired(e)]);
-  // Sequences as the logs above number them, after the registration and the session start.
-  const askedAt = at(3);
+  const done = (e: Emit, seconds: number) => finish(e, seconds, "t", "succeeded");
 
-  it("leaves a finish recorded first behind the request", () => {
-    const ordered = { askedAt, askedSeq: 5, finishSeqs: new Map([["t", 4]]) };
-    expect(line(before, 30, ordered)).toBe("Unknown");
+  it("says nothing of the finish, whichever was recorded first", () => {
+    const before = one((e) => [edit(e), done(e, 3), asked(e), expired(e)]);
+    const after = one((e) => [edit(e), asked(e), done(e, 3), expired(e)]);
+    for (const agent of [before, after]) {
+      expect(line(agent, 30, { askedAt: at(3) })).toBe("Unknown");
+    }
   });
 
-  it("keeps an outcome recorded after the request opened", () => {
-    const ordered = { askedAt, askedSeq: 4, finishSeqs: new Map([["t", 5]]) };
-    expect(line(after, 30, ordered)).toBe("Edited a.ts");
-  });
-
-  it("does not guess where no order was recorded", () => {
-    expect(line(before, 30, { askedAt })).toBe("Unknown");
-  });
-
-  it("knows that a call started after the request also finished after it", () => {
-    const later = one((e) => [asked(e), expired(e), edit(e), finish(e, 3, "t", "succeeded")]);
-    expect(line(later, 30, { askedAt, askedSeq: 3 })).toBe("Edited a.ts");
-  });
-});
-
-describe("a testing activity and a later command of the same second", () => {
-  it("is not lent to the later command", () => {
-    const agent = one((e) => [
-      start(e, 1, "t1", "Bash", { summary: "pnpm test" }),
-      e("activity.started", { activity: "testing", heuristic: true }, of(1)),
-      finish(e, 1, "t1", "succeeded"),
-      start(e, 1, "t2", "Bash", { summary: "ls" }),
-    ]);
-    expect(line(agent)).toBe("Running “ls”");
+  it("shows a finish that is strictly later", () => {
+    const agent = one((e) => [edit(e), asked(e), expired(e), done(e, 4)]);
+    expect(line(agent, 30, { askedAt: at(3) })).toBe("Edited a.ts");
   });
 });
 
@@ -1216,5 +1233,41 @@ describe("a failure inside 650 ms", () => {
     expect(paceDescription(first, calls("failed"), t0 + 5).description.line).toBe("Command failed");
     expect(paceDescription(first, calls("succeeded"), t0 + 5).dueAt).toBe(t0 + 650);
     expect(paceDescription(first, calls("returned"), t0 + 5).dueAt).toBe(t0 + 650);
+  });
+});
+
+describe("a demo's Bash request", () => {
+  const demo = generateDemo({ seed: 7, pace: CALM, durationMs: 40 * 60_000 })
+    .flatMap((step) => step.events)
+    .find((event) => event.type === "request.opened")?.payload as {
+    requestId: string;
+    inputPreview: string;
+  };
+  const asking = (requestId: string, toolName: string, inputPreview: string) =>
+    describeAgent(
+      one((e) => [
+        e("request.opened", { requestId, kind: "permission", toolName, inputPreview }, of(1)),
+      ]),
+      options(30),
+    ).line;
+
+  it("quotes the complete plain command the demo records", () => {
+    expect(asking(demo.requestId, "Bash", demo.inputPreview)).toBe(
+      `Permission needed · Run “${demo.inputPreview}”`,
+    );
+  });
+
+  it("goes through the same check as any command", () => {
+    expect(asking(demo.requestId, "Bash", "redis-cli -a synthetic-dummy ping")).toBe(
+      "Permission needed · Input unknown",
+    );
+  });
+
+  it.each([
+    ["any other ID", "r", "Bash"],
+    ["an ID only like a demo's", `${demo.requestId}x`, "Bash"],
+    ["another tool", demo.requestId, "PowerShell"],
+  ])("gives no special reading to %s", (_, requestId, toolName) => {
+    expect(asking(requestId, toolName, "pnpm lint")).toBe("Permission needed · Input unknown");
   });
 });

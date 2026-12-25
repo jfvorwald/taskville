@@ -366,7 +366,12 @@ describe("the all-project city preview", () => {
   });
 
   it("says one set of described words on labels, rows and row names, and hides them at once", async () => {
-    await mount(everydayEngine());
+    // A walk shows only for agents who arrive after the first were placed, so one project is late.
+    const harness = everydayEngine();
+    const late = harness.engine.hold((url) => url.includes("lantern-shoal/snapshot"));
+    await mount(harness);
+    await expect.poll(() => [rows().length > 0, late.held() > 0], WAIT).toEqual([true, true]);
+    late.release();
     const list = () => rows().map((r) => r.getAttribute("aria-label") ?? r.textContent ?? "");
     const text = () =>
       [
@@ -382,7 +387,7 @@ describe("the all-project city preview", () => {
     // Start times are shown in the viewer's own time zone.
     expect(text()).toMatch(/Brindlefin \d\d:52/);
     // The fixture's times are long past, so most of them read as gone quiet.
-    expect(text()).toMatch(/Possibly toward Test Lab · Possibly gone quiet/);
+    await expect.poll(text, WAIT).toMatch(/Possibly toward Test Lab · Possibly gone quiet/);
     expect(list()).toHaveLength(6);
 
     try {
