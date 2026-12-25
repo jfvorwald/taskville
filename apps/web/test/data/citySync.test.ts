@@ -492,6 +492,30 @@ describe("frames", () => {
     sameState(engine, store, "pa");
   });
 
+  it("discards a superseded read that is answered all the same", async () => {
+    const { engine, emit } = engineWith("pa");
+    let answer: (() => void) | undefined;
+    // A first snapshot that ignores its abort and answers late, with what was true then.
+    const late: typeof fetch = async (input, init) => {
+      if (!isSnapshot(String(input)) || answer) return engine.fetch(input, init);
+      const response = await engine.fetch(input, { ...init, signal: null });
+      await new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      return response;
+    };
+    // A watch reads no tail, so nothing but the discard stands between that answer and the store.
+    const { store } = setup(engine, { fetch: late, surface: "watch" });
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    miss(engine, emit.pa, 300);
+    engine.gap("pa");
+    await settled(store, { pa: 301 });
+    const current = view(store, "pa");
+    answer?.();
+    await quiet();
+    expect(view(store, "pa")).toBe(current);
+  });
+
   it("reconnects after slow_consumer and reads what it missed", async () => {
     const { engine, emit } = engineWith("pa");
     const { store } = setup(engine);
