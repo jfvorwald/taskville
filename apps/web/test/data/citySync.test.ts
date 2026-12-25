@@ -691,6 +691,30 @@ describe("failures of one project", () => {
     expect(delays).toEqual([]);
   });
 
+  it("fails an empty project whose snapshot lacks what the store reads", async () => {
+    const { engine } = engineWith();
+    engine.add("pa");
+    engine.fail(isSnapshot, () => {
+      const state = { projectId: "pa", head: 0 };
+      return new Response(
+        JSON.stringify({
+          projectId: "pa",
+          cursor: 0,
+          reducerVersion: engine.reducerVersion,
+          stateHash: "0".repeat(64),
+          state,
+          attention: [],
+          computedAt: at(30),
+        }),
+      );
+    });
+    const { store } = setup(engine);
+    await vi.waitFor(() =>
+      expect(view(store, "pa")).toMatchObject({ connection: "failed", error: "bad_response" }),
+    );
+    expect(view(store, "pa").state).toBeNull();
+  });
+
   it("fails a project whose reducer is another version", async () => {
     const { engine } = engineWith("pa");
     engine.reducerVersion += 1;
@@ -876,6 +900,41 @@ describe("an engine without the city view", () => {
     expect(since.find((s) => s.startsWith("live"))).toBe("live 3");
   });
 
+  it("calls nothing new that was recorded before the stream was open", async () => {
+    const { engine, emit } = oldEngine();
+    const { store } = setup(engine);
+    const events = heard(store);
+    await settled(store, { unsorted: 1 });
+    const list = engine.hold((url) => url === "/v1/projects", { computeFirst: true });
+    const stream = engine.hold((url) => url.includes("/events?after="));
+    engine.drop();
+    await vi.waitFor(() => expect(list.held() + stream.held()).toBe(1));
+    list.release();
+    await vi.waitFor(() => expect(stream.held()).toBe(1));
+    miss(engine, emit.unsorted, 1);
+    stream.release();
+    await settled(store, { unsorted: 2 });
+    expect(events).toEqual([["unsorted", 2, false]]);
+  });
+
+  it("gives up on a snapshot that is never answered, and asks again", async () => {
+    const limit = vi.spyOn(AbortSignal, "timeout");
+    try {
+      const { engine } = oldEngine();
+      const late = new AbortController();
+      limit.mockReturnValueOnce(late.signal);
+      const hold = engine.hold(isSnapshot);
+      const { store } = setup(engine);
+      await vi.waitFor(() => expect(hold.held()).toBe(1));
+      late.abort(new DOMException("timed out", "TimeoutError"));
+      await vi.waitFor(() => expect(engine.snapshotUrls).toHaveLength(2));
+      hold.release();
+      await settled(store, { unsorted: 1 });
+    } finally {
+      limit.mockRestore();
+    }
+  });
+
   it("changes project with the selected one, and only then", async () => {
     const { engine } = oldEngine();
     const { store, sync } = setup(engine, { audience: { selected: "pa", observer: false } });
@@ -931,13 +990,15 @@ describe("an engine without the city view", () => {
     expect(delays).toEqual([500, 1000]);
   });
 
-  it("keeps no events for a watch", async () => {
+  it("shows a watch nothing, because the engine would hold prompts for it", async () => {
     const { engine } = oldEngine();
-    const { store } = setup(engine, { surface: "watch" });
-    await settled(store, { unsorted: 1 });
+    const { store, sync } = setup(engine, { surface: "watch" });
+    await vi.waitFor(() => expect(store.getState().connection).toBe("failed"));
+    sync.setAudience({ selected: "pa", observer: true });
     await quiet();
-    expect(engine.timelineUrls).toEqual([]);
-    expect(view(store, "unsorted").recent.status).toBe("unavailable");
+    expect(store.getState()).toMatchObject({ mode: "single", error: "bad_response" });
+    expect(engine.requests).toHaveLength(1);
+    expect(engine.openStreams).toBe(0);
   });
 
   it("clears everything when the session ends", async () => {
@@ -952,6 +1013,14 @@ describe("an engine without the city view", () => {
 
   it.each<[string, () => Response]>([
     ["an invalid first frame", () => new Response(sse("snapshot", { nonsense: true }))],
+    [
+      "a list of projects that are none",
+      () => new Response(sse("snapshot", { projects: [null], computedAt: at(30) })),
+    ],
+    [
+      "a snapshot with no time",
+      () => new Response(sse("snapshot", { projects: [], computedAt: "soon" })),
+    ],
     ["a first frame that is not JSON", () => new Response("event: snapshot\ndata: {\n\n")],
     ["a stream that ends at once", () => new Response("")],
     ["an error", failing(503)],

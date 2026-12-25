@@ -165,8 +165,7 @@ export function startCitySync(options: CitySyncOptions): CitySync {
 
   function read(url: string, signal: AbortSignal): Promise<unknown> {
     return gate(signal, async () => {
-      const limited = AbortSignal.any([signal, AbortSignal.timeout(READ_LIMIT_MS)]);
-      const response = await doFetch(url, { headers, signal: limited });
+      const response = await doFetch(url, { headers, signal: limited(signal) });
       signal.throwIfAborted();
       if (!response.ok) {
         await response.body?.cancel().catch(() => {});
@@ -323,9 +322,14 @@ export function startCitySync(options: CitySyncOptions): CitySync {
   async function readAll(project: Tracked, signal: AbortSignal): Promise<void> {
     const { state, computedAt } = await readSnapshot(project.id, signal);
     signal.throwIfAborted();
+    try {
+      load(project, state, computedAt);
+    } catch {
+      // The state lacks something the store reads.
+      throw new Fatal("bad_response");
+    }
     project.full = false;
     project.target = Math.max(project.target, state.head);
-    load(project, state, computedAt);
   }
 
   /** Puts a snapshot in the store. The project does not wait for its tail. */
@@ -592,17 +596,23 @@ export function startCitySync(options: CitySyncOptions): CitySync {
     const watched: typeof fetch = async (input, init) => {
       const url = String(input);
       if (url.includes("/events?after=")) {
-        // The project's name, and where catching up ends: read before the stream opens.
-        const body = await read("/v1/projects", init?.signal ?? signal).catch((error: unknown) => {
-          if (error instanceof Unauthorized) revoke();
-          throw error;
-        });
+        const response = await doFetch(input, init);
+        if (!response.ok) return response;
+        // The project's name, and where catching up ends: read once the stream is open, so nothing
+        // recorded before that counts as new.
+        const body = await read("/v1/projects", init?.signal ?? signal).catch(
+          async (error: unknown) => {
+            await response.body?.cancel().catch(() => {});
+            if (error instanceof Unauthorized) revoke();
+            throw error;
+          },
+        );
         const found = listedProject(body, id);
         if (found && !signal.aborted) store.getState().addProject(id, found.name, found.builtin);
         head = found?.head ?? Number.POSITIVE_INFINITY;
-        return doFetch(input, init);
+        return response;
       }
-      const response = await doFetch(input, init);
+      const response = await doFetch(input, { ...init, signal: limited(init?.signal ?? signal) });
       if (!response.ok) return response;
       const text = await response.text();
       computedAt = computedAtOf(text);
@@ -618,6 +628,14 @@ export function startCitySync(options: CitySyncOptions): CitySync {
 
   async function followOne(): Promise<void> {
     single = true;
+    if (options.surface === "watch") {
+      // Such an engine takes any stream for a window that can answer, and would hold permission
+      // prompts for one that cannot.
+      for (const id of [...projects.keys()]) remove(id);
+      const refusal = { connection: "failed", error: "bad_response" } as const;
+      store.getState().setStream({ mode: "single", ...refusal });
+      return;
+    }
     while (!root.signal.aborted) {
       // Before a project is dropped or listed, so a live city is never an empty one.
       store.getState().setStream({ mode: "single", connection: "connecting", error: null });
@@ -675,8 +693,17 @@ export function startCitySync(options: CitySyncOptions): CitySync {
 
 function isAttentionSnapshot(data: unknown): boolean {
   const frame = data as { projects?: unknown; computedAt?: unknown } | null | undefined;
-  return Array.isArray(frame?.projects) && typeof frame.computedAt === "string";
+  if (!Array.isArray(frame?.projects) || typeof frame.computedAt !== "string") return false;
+  const rows = frame.projects as ({ projectId?: unknown; attention?: unknown } | null)[];
+  return (
+    !Number.isNaN(Date.parse(frame.computedAt)) &&
+    rows.every((row) => typeof row?.projectId === "string" && Array.isArray(row.attention))
+  );
 }
+
+/** `signal`, or the end of the time one read may take. */
+const limited = (signal: AbortSignal): AbortSignal =>
+  AbortSignal.any([signal, AbortSignal.timeout(READ_LIMIT_MS)]);
 
 /** One row of an older engine's `GET /v1/projects`, whatever else it says. */
 function listedProject(body: unknown, id: string) {

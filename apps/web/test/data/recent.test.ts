@@ -197,6 +197,55 @@ describe("changes", () => {
   });
 });
 
+describe("a call ID used again", () => {
+  const ids = (seconds: number) => ({ agentId: "a1", sessionId: "s1", at: seconds });
+  const start = (emit: Emit, path: string, seconds: number) =>
+    emit(
+      "tool_call.started",
+      { toolCallId: "t1", toolName: "Edit", filePaths: [path] },
+      ids(seconds),
+    );
+  const finish = (emit: Emit, seconds: number) =>
+    emit("tool_call.finished", { toolCallId: "t1", phase: "succeeded" }, ids(seconds));
+
+  it("gives each completion its own start", () => {
+    const emit = eventLog("pa");
+    const events = [
+      start(emit, "a.ts", 1),
+      finish(emit, 2),
+      start(emit, "b.ts", 10),
+      finish(emit, 11),
+    ];
+    expect(brief(events)).toEqual([
+      ["edit", "succeeded", "a.ts"],
+      ["edit", "succeeded", "b.ts"],
+    ]);
+  });
+
+  it("pairs a start that arrived late when there is only one it can be", () => {
+    const emit = eventLog("pa");
+    expect(brief([finish(emit, 2), start(emit, "a.ts", 3)])).toEqual([
+      ["edit", "succeeded", "a.ts"],
+    ]);
+  });
+
+  it("claims no start for a completion that has none", () => {
+    const emit = eventLog("pa");
+    const events = [
+      finish(emit, 1),
+      start(emit, "a.ts", 2),
+      finish(emit, 3),
+      finish(emit, 4),
+      start(emit, "b.ts", 5),
+    ];
+    expect(brief(events)).toEqual([
+      [undefined, "succeeded", ""],
+      ["edit", "succeeded", "a.ts"],
+      [undefined, "succeeded", ""],
+    ]);
+  });
+});
+
 describe("folding file operations", () => {
   it("folds four edits, and a failure between them ends the group", () => {
     const emit = eventLog("pa");
@@ -318,6 +367,76 @@ describe("folding file operations", () => {
     ]);
   });
 
+  it("ends a group at the start of a call that does not join it", () => {
+    const emit = eventLog("pa");
+    const start = (id: string, seconds: number) =>
+      emit(
+        "tool_call.started",
+        { toolCallId: id, toolName: "Edit", filePaths: [`${id}.ts`] },
+        { agentId: "a1", at: seconds },
+      );
+    const finish = (id: string, seconds: number) =>
+      emit(
+        "tool_call.finished",
+        { toolCallId: id, phase: "succeeded" },
+        { agentId: "a1", at: seconds },
+      );
+    // `slow` is still running, or finishes too late for the group.
+    const running = [
+      start("a", 1),
+      start("b", 1),
+      finish("a", 2),
+      start("slow", 2),
+      finish("b", 3),
+    ];
+    const separate = [
+      ["edit", "succeeded", "a.ts"],
+      ["edit", "succeeded", "b.ts"],
+    ];
+    expect(brief(running)).toEqual(separate);
+    expect(brief([...running, finish("slow", 9)])).toEqual([
+      ...separate,
+      ["edit", "succeeded", "slow.ts"],
+    ]);
+  });
+
+  it("folds calls that overlap", () => {
+    const emit = eventLog("pa");
+    const ids = (seconds: number) => ({ agentId: "a1", at: seconds });
+    const start = (id: string, seconds: number) =>
+      emit(
+        "tool_call.started",
+        { toolCallId: id, toolName: "Edit", filePaths: [`${id}.ts`] },
+        ids(seconds),
+      );
+    const finish = (id: string, seconds: number) =>
+      emit("tool_call.finished", { toolCallId: id, phase: "succeeded" }, ids(seconds));
+    const events = [
+      start("a", 1),
+      finish("a", 2),
+      start("b", 2),
+      start("c", 2),
+      finish("c", 3),
+      finish("b", 4),
+    ];
+    expect(brief(events)).toEqual([["edit", "succeeded", "a.ts,c.ts,b.ts"]]);
+  });
+
+  it("folds after a changed activity close to a clipped start", () => {
+    const emit = eventLog("pa");
+    emit("agent.connected", {}, { agentId: "a1" }); // sequence 1, outside the tail
+    const tail = (...activities: string[]) => [
+      ...activities.map((activity) => marker(emit, activity, 1)),
+      ...edit(emit, "t1", "a.ts", 2),
+      ...edit(emit, "t2", "b.ts", 3),
+    ];
+    const edits = (events: StoredEnvelope[]) =>
+      brief(events).filter(([kind]) => kind === "edit").length;
+    expect(edits(tail("testing", "implementing"))).toBe(1);
+    // The first may repeat one before the cut.
+    expect(edits(tail("implementing", "implementing"))).toBe(2);
+  });
+
   it("does not fold a call with no recorded path", () => {
     const emit = eventLog("pa");
     const events = [...call(emit, "t1", "Edit", [], 1), ...call(emit, "t2", "Edit", [], 2)];
@@ -365,6 +484,24 @@ describe("order", () => {
       "request.opened",
       "session.turn_failed",
     ]);
+  });
+
+  it("splits a fold where another project's change falls between", () => {
+    const a = eventLog("pa");
+    const b = eventLog("pb");
+    const edits = recentChanges([
+      ...edit(a, "t1", "a.ts", 1),
+      ...edit(a, "t2", "b.ts", 3),
+      ...edit(a, "t3", "c.ts", 4),
+    ]);
+    const commit = recentChanges([
+      b("git.commit", { repo: "/w", sha: "abcdef1", parents: [] }, { at: 2 }),
+    ]);
+    const paths = (changes: ReturnType<typeof mergeChanges>) =>
+      changes.map((c) => (c.kind === "tool_call.finished" ? c.paths.join() : c.kind));
+    expect(paths(edits)).toEqual(["a.ts,b.ts,c.ts"]);
+    expect(paths(mergeChanges([edits, commit]))).toEqual(["a.ts", "git.commit", "b.ts,c.ts"]);
+    expect(mergeChanges([edits, []])).toEqual(edits);
   });
 
   it("keeps sequence order when the clock steps back", () => {

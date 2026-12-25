@@ -197,7 +197,7 @@ export function createCityStore(options: { now?: () => number } = {}): CityStore
     return JSON.stringify(next) === JSON.stringify(view.attention) ? view.attention : next;
   }
 
-  const store = createStore<CityState>()((set) => {
+  const store = createStore<CityState>()((set, get) => {
     /** Replaces one project's view; `change` returning the view itself changes nothing. */
     const change = (projectId: string, to: (view: ProjectView) => ProjectView) =>
       set((s) => {
@@ -276,6 +276,7 @@ export function createCityStore(options: { now?: () => number } = {}): CityStore
         }),
 
       applyEvent: (projectId, event, info) => {
+        if (!get().projects.has(projectId)) return;
         change(projectId, (view) => {
           if (view.state === null) throw new Error("applyEvent before a snapshot");
           const state = reduce(view.state, event);

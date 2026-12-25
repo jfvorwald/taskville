@@ -1,4 +1,9 @@
-import { compareTimestamps, type StoredEnvelope, type StoredPayload } from "./domain.ts";
+import {
+  compareTimestamps,
+  type StoredEnvelope,
+  type StoredEnvelopeOf,
+  type StoredPayload,
+} from "./domain.ts";
 
 // What happened lately, as structure (design "Recent activity"). Pure: no clock, no store, and no
 // sentences. A change carries names, paths, counts and recorded reasons; never an input preview,
@@ -28,6 +33,8 @@ type Detail =
       readonly paths: readonly string[];
       /** The start's one-line summary. */
       readonly summary?: string;
+      /** The single completions, when this folds several. */
+      readonly parts?: readonly Extract<Change, { kind: "tool_call.finished" }>[];
     }
   | { readonly kind: "session.started"; readonly title?: string }
   | { readonly kind: "session.prompt_submitted"; readonly promptLine?: string }
@@ -120,7 +127,6 @@ const operationOf = (toolName: string): FileOperation => OPERATIONS.get(toolName
 
 const FOLD_MS = 5000;
 
-type Started = StoredPayload<"tool_call.started"> & { receivedAt: string; sessionId?: string };
 type Opened = StoredPayload<"request.opened"> & { receivedAt: string };
 
 const present = <T extends object>(fields: T) =>
@@ -151,39 +157,91 @@ const optionalText = (payload: object, field: string): string | undefined => {
   return typeof value === "string" ? value : undefined;
 };
 
+/** What an activity marker says, to tell a repeat from a change. */
+const markerOf = ({ payload }: StoredEnvelopeOf<"activity.started">): string =>
+  JSON.stringify([payload.activity, payload.sourceValue, payload.heuristic ?? false]);
+
+type Start = StoredEnvelopeOf<"tool_call.started">;
+type Finish = StoredEnvelopeOf<"tool_call.finished">;
+
+/**
+ * Which start belongs to which completion, each way by sequence. A call ID may be used again, so
+ * a completion takes the nearest start before it, once. A start that arrived late is paired only
+ * when it is the one start and the one completion left over for that ID.
+ */
+function pairCalls(events: readonly StoredEnvelope[]) {
+  const startOf = new Map<number, Start>();
+  const finishOf = new Map<number, Finish>();
+  const calls = new Map<string, { starts: Start[]; finishes: Finish[] }>();
+  const pair = (start: Start, finish: Finish) => {
+    startOf.set(finish.ingestSequence, start);
+    finishOf.set(start.ingestSequence, finish);
+  };
+  const alike = (a: StoredEnvelope, b: StoredEnvelope) =>
+    a.sessionId === undefined || b.sessionId === undefined || a.sessionId === b.sessionId;
+  for (const e of events) {
+    if (e.type !== "tool_call.started" && e.type !== "tool_call.finished") continue;
+    const key = callKey(e, e.payload.toolCallId);
+    const call = calls.get(key) ?? { starts: [], finishes: [] };
+    calls.set(key, call);
+    if (e.type === "tool_call.started") {
+      call.starts.push(e);
+      continue;
+    }
+    const at = call.starts.findLastIndex((start) => alike(start, e));
+    if (at === -1) call.finishes.push(e);
+    else pair(call.starts.splice(at, 1)[0] as Start, e);
+  }
+  for (const { starts, finishes } of calls.values()) {
+    const [start] = starts;
+    const [finish] = finishes;
+    if (starts.length !== 1 || finishes.length !== 1 || !start || !finish) continue;
+    if (start.ingestSequence > finish.ingestSequence && alike(start, finish)) pair(start, finish);
+  }
+  return { startOf, finishOf };
+}
+
+type Completion = Extract<Change, { kind: "tool_call.finished" }>;
+
+/** `next` folded into the changes before it: the latest completion, all paths, the first start. */
+function fold(last: Completion, next: Completion): Completion {
+  const { summary: _, ...first } = last;
+  const { agentId, sessionId, eventId, receivedAt, sequence } = next;
+  return {
+    ...first,
+    ...present({ agentId, sessionId }),
+    eventId,
+    receivedAt,
+    sequence,
+    paths: distinct([...last.paths, ...next.paths]),
+    parts: [...(last.parts ?? [last]), next],
+  };
+}
+
 /**
  * The changes in one project's events, given in sequence order, newest last. Sequence decides the
  * order; only among events received at the same time does significance reorder them.
  */
 export function recentChanges(events: readonly StoredEnvelope[]): readonly Change[] {
-  const starts = new Map<string, Started>();
-  for (const e of events) {
-    if (e.type !== "tool_call.started") continue;
-    starts.set(callKey(e, e.payload.toolCallId), {
-      ...e.payload,
-      receivedAt: e.receivedAt,
-      ...present({ sessionId: e.sessionId }),
-    });
-  }
-  const startOf = (e: StoredEnvelope, toolCallId: string): Started | undefined => {
-    const start = starts.get(callKey(e, toolCallId));
-    const other = start?.sessionId && e.sessionId && start.sessionId !== e.sessionId;
-    return other ? undefined : start;
-  };
+  const { startOf, finishOf } = pairCalls(events);
   const opened = new Map<string, Opened>();
   const markers = new Map<string, string>();
   const changes: Change[] = [];
   /** The file operations the last change folds, while nothing has ended the group. */
   let group: { agentId: string; operation: FileOperation; firstAt: number } | undefined;
 
-  /** Whether `e` neither ends nor joins a group of one agent's operation. */
-  const passes = (e: StoredEnvelope, agentId: string, operation: FileOperation): boolean => {
-    if (e.agentId !== agentId) return false;
-    if (e.type === "activity.started") return true;
-    if (e.type === "tool_call.started") return operationOf(e.payload.toolName) === operation;
-    if (e.type !== "tool_call.finished" || e.payload.phase !== "succeeded") return false;
-    const start = startOf(e, e.payload.toolCallId);
-    return start === undefined || operationOf(start.toolName) === operation;
+  const within = (firstAt: number, receivedAt: string): boolean => {
+    const since = Date.parse(receivedAt) - firstAt;
+    return since >= 0 && since <= FOLD_MS;
+  };
+  /** Whether the start is of a call that can still join a group: any other start ends it. */
+  const joins = (e: Start, operation: FileOperation, firstAt: number): boolean => {
+    const finish = finishOf.get(e.ingestSequence);
+    return (
+      operationOf(e.payload.toolName) === operation &&
+      finish?.payload.phase === "succeeded" &&
+      within(firstAt, finish.receivedAt)
+    );
   };
   /**
    * Whether this call may belong to a group that began before the first event of a clipped tail:
@@ -192,9 +250,22 @@ export function recentChanges(events: readonly StoredEnvelope[]): readonly Chang
   const cut = (index: number, agentId: string, operation: FileOperation): boolean => {
     const first = events[0] as StoredEnvelope;
     if (first.ingestSequence === 1) return false;
-    const at = Date.parse((events[index] as StoredEnvelope).receivedAt);
-    if (at - Date.parse(first.receivedAt) > FOLD_MS) return false;
-    return events.slice(0, index).every((e) => passes(e, agentId, operation));
+    const firstAt = Date.parse(first.receivedAt);
+    if (Date.parse((events[index] as StoredEnvelope).receivedAt) - firstAt > FOLD_MS) return false;
+    let marker: string | undefined;
+    return events.slice(0, index).every((e) => {
+      if (e.agentId !== agentId) return false;
+      if (e.type === "activity.started") {
+        // The first may repeat one before the cut.
+        const same = marker === undefined || marker === markerOf(e);
+        marker = markerOf(e);
+        return same;
+      }
+      if (e.type === "tool_call.started") return joins(e, operation, firstAt);
+      if (e.type !== "tool_call.finished" || e.payload.phase !== "succeeded") return false;
+      const start = startOf.get(e.ingestSequence);
+      return start === undefined || operationOf(start.payload.toolName) === operation;
+    });
   };
 
   events.forEach((e, index) => {
@@ -212,19 +283,24 @@ export function recentChanges(events: readonly StoredEnvelope[]): readonly Chang
     const who = e.agentId ?? "";
     switch (e.type) {
       case "tool_call.started": {
-        const operation = operationOf(e.payload.toolName);
-        if (group && (group.agentId !== who || group.operation !== operation)) group = undefined;
+        if (group && !(group.agentId === who && joins(e, group.operation, group.firstAt))) {
+          group = undefined;
+        }
         break;
       }
       case "tool_call.finished": {
-        const start = startOf(e, e.payload.toolCallId);
-        const operation = start && operationOf(start.toolName);
-        const paths = distinct(start?.filePaths ?? []);
+        const start = startOf.get(e.ingestSequence);
+        const operation = start && operationOf(start.payload.toolName);
+        const paths = distinct(start?.payload.filePaths ?? []);
         const detail = {
           kind: e.type,
           phase: e.payload.phase,
           paths,
-          ...present({ operation, toolName: start?.toolName, summary: start?.summary }),
+          ...present({
+            operation,
+            toolName: start?.payload.toolName,
+            summary: start?.payload.summary,
+          }),
         };
         const foldable =
           e.payload.phase === "succeeded" &&
@@ -235,31 +311,29 @@ export function recentChanges(events: readonly StoredEnvelope[]): readonly Chang
           add(detail, start?.receivedAt);
           break;
         }
-        const at = Date.parse(e.receivedAt);
         const last = changes.at(-1);
         if (
           group?.agentId === who &&
           group.operation === operation &&
-          at >= group.firstAt &&
-          at - group.firstAt <= FOLD_MS &&
+          within(group.firstAt, e.receivedAt) &&
           last?.kind === "tool_call.finished"
         ) {
-          const { summary: _, ...first } = last;
-          changes[changes.length - 1] = {
-            ...first,
+          const startedAt = start?.receivedAt;
+          changes[changes.length - 1] = fold(last, {
             ...base,
-            paths: distinct([...last.paths, ...paths]),
-          };
+            ...present({ startedAt }),
+            ...detail,
+          });
           break;
         }
         const whole = !cut(index, who, operation);
         add(detail, start?.receivedAt);
-        if (whole) group = { agentId: who, operation, firstAt: at };
+        if (whole) group = { agentId: who, operation, firstAt: Date.parse(e.receivedAt) };
         break;
       }
       case "activity.started": {
-        const { activity, sourceValue, heuristic = false } = e.payload;
-        const marker = JSON.stringify([activity, sourceValue, heuristic]);
+        const { activity, heuristic = false } = e.payload;
+        const marker = markerOf(e);
         if (markers.get(who) === marker) {
           if (group?.agentId !== who) group = undefined;
           break;
@@ -374,11 +448,22 @@ function bySignificance(changes: readonly Change[]): Change[] {
 
 /**
  * Several projects' changes as one list, newest last: the next of each list is taken by receipt
- * time, then project ID. Each project keeps the order it came in.
+ * time, then project ID. Each project keeps the order it came in. Where another project's change
+ * falls between the completions a change folds, it ends the group there.
  */
-export function mergeChanges(lists: readonly (readonly Change[])[]): readonly Change[] {
+export function mergeChanges(folded: readonly (readonly Change[])[]): readonly Change[] {
+  const groupOf = new Map<Change, Change>();
+  const lists = folded.map((changes) =>
+    changes.flatMap((change): readonly Change[] => {
+      if (change.kind !== "tool_call.finished" || !change.parts) return [change];
+      for (const part of change.parts) groupOf.set(part, change);
+      return change.parts;
+    }),
+  );
   const next = lists.map(() => 0);
   const merged: Change[] = [];
+  /** The folded change the last merged part came from. */
+  let group: Change | undefined;
   for (;;) {
     let best: { list: number; change: Change } | undefined;
     for (const [list, changes] of lists.entries()) {
@@ -393,7 +478,18 @@ export function mergeChanges(lists: readonly (readonly Change[])[]): readonly Ch
       }
     }
     if (best === undefined) return merged;
-    merged.push(best.change);
+    const { change } = best;
+    const last = merged.at(-1);
+    const from = groupOf.get(change);
+    if (
+      from !== undefined &&
+      from === group &&
+      last?.kind === "tool_call.finished" &&
+      change.kind === "tool_call.finished"
+    ) {
+      merged[merged.length - 1] = fold(last, change);
+    } else merged.push(change);
+    group = from;
     next[best.list] = (next[best.list] as number) + 1;
   }
 }

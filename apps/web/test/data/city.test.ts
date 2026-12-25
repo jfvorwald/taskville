@@ -152,6 +152,18 @@ describe("the city store", () => {
     expect(seen).toEqual([["pa", 5, false]]);
   });
 
+  it("tells nobody of an event for a project that is not listed", () => {
+    const { store, a } = twoProjects();
+    let calls = 0;
+    store.onEvent(() => {
+      calls += 1;
+    });
+    store.getState().removeProject("pa");
+    const event = a("agent.connected", {}, { agentId: "shared" });
+    store.getState().applyEvent("pa", event, { live: true });
+    expect(calls).toBe(0);
+  });
+
   it("keeps at most 200 events of a tail, which is then clipped", () => {
     const store = createCityStore({ now: () => NOW });
     const emit = eventLog("pa");
