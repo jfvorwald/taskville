@@ -123,9 +123,11 @@ const AREA_SPECS: AreaSpec[] = [
     halfX: 2.15,
     halfZ: 2.05,
     height: 2.05,
+    // The place beside the Archives street comes second: its worker stands over someone who
+    // stops there (M11.24).
     standing: [
-      ["east", -1.6, -1.2, [STREET_STEP, -STREET_STEP]],
       ["east", 3, -1.2, [STREET_STEP, TEST_LAB_EAST_ACCESS_OFFSET]],
+      ["east", -1.6, -1.2, [STREET_STEP, -STREET_STEP]],
       ["south", 1.2, -1.6],
       ["south", -2.8, -1.8, [0, STREET_STEP]],
     ],

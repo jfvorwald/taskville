@@ -16,6 +16,7 @@ import {
 import { silhouettes } from "../../../src/city/movement/silhouette.ts";
 import { rebuildPresentation } from "../../../src/city/runtime/rebuild.ts";
 import { createDataStore } from "../../../src/data/store.ts";
+import { pixelsOf, screenOf, shared } from "../layout/drawnRobot.ts";
 
 // M11.16: a walk has a visible reason, a new destination must survive 350 ms, a request stops
 // the walk where it can safely stand, and nothing moves the camera. The Everyday recording is
@@ -44,11 +45,11 @@ const slot = (id: string) => {
 };
 
 /** What the city would ask of its navigator at `ms` of the recording. */
-function intentsAt(ms: number): NavIntent[] {
-  const state = moment.stateAt(ms)[PROJECT];
+function intentsAt(ms: number, project = PROJECT): NavIntent[] {
+  const state = moment.stateAt(ms)[project];
   if (!state) throw new Error("no project");
   const store = createDataStore({ now: () => Date.parse(moment.startsAt) + ms });
-  store.getState().reset(PROJECT);
+  store.getState().reset(project);
   store.getState().applySnapshotState(state);
   const { agents, attention } = store.getState();
   return buildModels(
@@ -66,10 +67,39 @@ function intentsAt(ms: number): NavIntent[] {
   ).intents;
 }
 
+interface Recording {
+  reducedMotion?: boolean;
+  intents?: (ms: number) => NavIntent[];
+}
+
+/** The city shows every project of the recording at once. */
+const everyProject = (ms: number) => moment.projects.flatMap(({ id }) => intentsAt(ms, id));
+
+// The request's ring on the ground, and the pixels of a robot that asks.
+const RING_M = [1.24, 1.42] as const;
+const ring = (() => {
+  const [origin, east, south] = [screenOf(0, 0), screenOf(1, 0), screenOf(0, 1)];
+  const [a, b] = [east.x - origin.x, south.x - origin.x];
+  const [c, d] = [east.y - origin.y, south.y - origin.y];
+  const pixels: string[] = [];
+  for (let y = -40; y <= 40; y++) {
+    for (let x = -60; x <= 60; x++) {
+      const det = a * d - b * c;
+      const r = Math.hypot(
+        (d * (x + 0.5) - b * (y + 0.5)) / det,
+        (a * (y + 0.5) - c * (x + 0.5)) / det,
+      );
+      if (r >= RING_M[0] && r <= RING_M[1]) pixels.push(`${x},${y}`);
+    }
+  }
+  return pixels;
+})();
+const WORK = { workshop: "workshop", test_lab: "testLab", archives: "archives" } as const;
+
 /** Plays the recording into a fresh navigator, in 50 ms frames. */
-function recording(options: { reducedMotion?: boolean } = {}) {
+function recording({ intents = intentsAt, ...options }: Recording = {}) {
   const nav = createNavigator({ confirmMs: CONFIRM_MS, ...options });
-  nav.sync(intentsAt(0), { place: true });
+  nav.sync(intents(0), { place: true });
   nav.tick(0);
   let now = 0;
   const changes = [...new Set(moment.events.map((e) => e.atMs))].filter((t) => t > 0);
@@ -79,7 +109,7 @@ function recording(options: { reducedMotion?: boolean } = {}) {
       now = next;
       // The frame draws the walk up to now, then the events of this moment arrive.
       nav.tick(now);
-      if (changes.includes(now)) nav.sync(intentsAt(now));
+      if (changes.includes(now)) nav.sync(intents(now));
     }
   };
   return { nav, to, clock: () => now };
@@ -179,6 +209,28 @@ describe("the Everyday walk", () => {
     ]);
   });
 
+  // Legs and ring included. Its helper is drawn by the crew layer, not from these positions.
+  it("has no standing robot over the one that asks, as drawn", () => {
+    const { nav, to } = recording({ intents: everyProject });
+    const covered: string[] = [];
+    for (let ms = 24_000; ms <= 29_500; ms += 100) {
+      to(ms);
+      const me = nav.get(ID);
+      if (!me) throw new Error("no walker");
+      const mine = new Set([...pixelsOf(me.heading, [{ asking: true }]), ...ring]);
+      const at = screenOf(me.x, me.z);
+      for (const other of nav.list()) {
+        if (other.id === ID || other.id === HELPER || other.onTheWay || other.gone) continue;
+        const work = WORK[other.slotId?.split(":")[0] as keyof typeof WORK];
+        const theirs = pixelsOf(other.heading, work ? [{}, { work }] : [{}]);
+        const to_ = screenOf(other.x, other.z);
+        const pixels = shared(mine, theirs, to_.x - at.x, to_.y - at.y);
+        if (pixels > 0) covered.push(`${ms} ${other.slotId ?? other.id} ${pixels}px`);
+      }
+    }
+    expect(covered).toEqual([]);
+  });
+
   it("goes on from where it stands once the request is answered", () => {
     const { nav, to, clock } = recording();
     to(29_500);
@@ -244,7 +296,7 @@ describe("a request stops clear of the workstations", () => {
 
   // Every point still ahead on these streets lies over someone or over a place.
   it.each([
-    ["a step back off a free place", "test_lab", "archives", 5_750, null],
+    ["a step back off a free place", "test_lab", "archives", 9_250, null],
     ["a step aside off a free place", "workshop", "archives", 5_000, null],
     ["a step aside off someone standing", "review", "workshop", 19_000, "dispatch"],
   ] as const)("takes %s on its feet, without a jump", (kind, from, to, ms, standing) => {
@@ -282,6 +334,34 @@ describe("a request stops clear of the workstations", () => {
     expect(worst).toBeLessThan(0.13);
     expect(dist(asked, previous)).toBeLessThanOrEqual(1.5);
     expect(at(nav, "a").walking).toBe(false);
+  });
+});
+
+// Every point it can reach is under somebody or on a place: the stop choice does what it can.
+describe("a request on a full street", () => {
+  // The first point ahead, which it used to take, hid more than 1,000 px above its hips.
+  it.each([8_500, 11_250])("asked %i ms into the walk past two testers, stays in view", (ms) => {
+    const testers = [work("t0", "test_lab"), work("t1", "test_lab")];
+    const { nav, run } = bench([...testers, work("a", "archives")]);
+    nav.sync([...testers, work("a", "test_lab")]);
+    run(ms);
+    expect(at(nav, "a").walking).toBe(true);
+    nav.sync([...testers, work("a", "test_lab", { hold: true })]);
+    run(8_000);
+    const me = at(nav, "a");
+    expect(me.walking).toBe(false);
+    // Above its hips: head, chest and the raised hand.
+    const upper = new Set(
+      [...pixelsOf(me.heading, [{ asking: true }])].filter((p) => Number(p.split(",")[1]) < -30),
+    );
+    const from = screenOf(me.x, me.z);
+    const hidden = testers.map(({ id }) => {
+      const other = at(nav, id);
+      const to = screenOf(other.x, other.z);
+      const theirs = pixelsOf(other.heading, [{}, { work: "testLab" }]);
+      return shared(upper, theirs, to.x - from.x, to.y - from.y);
+    });
+    expect(hidden.reduce((sum, px) => sum + px, 0)).toBeLessThan(100);
   });
 });
 

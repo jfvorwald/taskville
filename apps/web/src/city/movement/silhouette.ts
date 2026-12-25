@@ -19,6 +19,19 @@ type Box = readonly [left: number, top: number, right: number, bottom: number];
 const BODY: Box = [-HALF_WIDTH, -HEIGHT, HALF_WIDTH, 0];
 const RAISED: Box = [HALF_WIDTH, -HEIGHT - HAND / 2, HALF_WIDTH + HAND, -HEIGHT + HAND / 2];
 
+// As drawn, head, body and boots (M11.24). Of one that asks, its head with the raised hand, its
+// legs and the ring under it have to be seen; the ring lies on the ground and hides nobody.
+const HEAD: Box = [-20, -80, 40, -30];
+const ASKER: readonly Box[] = [HEAD, [-20, -30, 20, 6], [-36, -21, 36, 21]];
+const WORKER: Box = [-20, -78, 20, 8];
+const HAND_OUT: Box = [20, -80, 40, -40];
+
+/** How much of an asker somebody hides: whether its head or raised hand, and how many px. */
+export interface Hidden {
+  readonly head: boolean;
+  readonly area: number;
+}
+
 /**
  * Says whether a robot with its hand raised at `at` and one standing at `other` (with its own
  * hand up when `asks`) lie over one another.
@@ -34,15 +47,34 @@ export function silhouettes(layout: CityLayout) {
   const lies = (a: Box, b: Box, dx: number, dy: number) =>
     a[0] < b[2] + dx && b[0] + dx < a[2] && a[1] < b[3] + dy && b[1] + dy < a[3];
 
-  return (at: Point, other: Point, asks: boolean): boolean => {
+  const apart = (at: Point, other: Point): [dx: number, dy: number] => {
     const x = other.x - at.x;
     const z = other.z - at.z;
-    const dx = x * (east.x - origin.x) + z * (south.x - origin.x);
-    const dy = x * (east.y - origin.y) + z * (south.y - origin.y);
+    return [
+      x * (east.x - origin.x) + z * (south.x - origin.x),
+      x * (east.y - origin.y) + z * (south.y - origin.y),
+    ];
+  };
+  const shared = (a: Box, b: Box, dx: number, dy: number) =>
+    Math.max(0, Math.min(a[2], b[2] + dx) - Math.max(a[0], b[0] + dx)) *
+    Math.max(0, Math.min(a[3], b[3] + dy) - Math.max(a[1], b[1] + dy));
+
+  const covers = (at: Point, other: Point, asks: boolean): boolean => {
+    const [dx, dy] = apart(at, other);
     return (
       lies(BODY, BODY, dx, dy) ||
       lies(RAISED, BODY, dx, dy) ||
       (asks && (lies(BODY, RAISED, dx, dy) || lies(RAISED, RAISED, dx, dy)))
     );
   };
+
+  /** What someone standing at `other` (asking too, when `asks`) hides of an asker at `at`. */
+  const hides = (at: Point, other: Point, asks: boolean): Hidden => {
+    const [dx, dy] = apart(at, other);
+    const theirs = asks ? [WORKER, HAND_OUT] : [WORKER];
+    const over = (mine: Box) => theirs.reduce((sum, box) => sum + shared(mine, box, dx, dy), 0);
+    return { head: over(HEAD) > 0, area: ASKER.reduce((sum, mine) => sum + over(mine), 0) };
+  };
+
+  return Object.assign(covers, { hides });
 }

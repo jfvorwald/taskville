@@ -187,6 +187,8 @@ interface Walker {
   /** Time left turning on the spot before it sets off. */
   turnMs: number;
   guessed: boolean;
+  /** A helper's parent, from its latest intent. */
+  parentId: string | undefined;
   /** The break destination as a graph node, or null when not on break. */
   breakNode: string | null;
   rest: RestState;
@@ -617,14 +619,34 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     return plazaNodes.every((n) => !heldByOther(w, n) || dist(pos(n), { x, z }) >= spacing);
   }
 
+  /** Is `o` standing where it is walked from here? The crew layer draws a helper by its parent. */
+  function standsThere(o: Walker): boolean {
+    if (o.view.gone || o.path.length > 0) return false;
+    return o.parentId === undefined || !walkers.has(o.parentId);
+  }
+
   /** Would its raised hand or its body lie over someone standing, or theirs over it, on screen? */
   function inTheWay(w: Walker, x: number, z: number): boolean {
     const body = { x: x + w.offX, z: z + w.offZ };
     for (const o of walkers.values()) {
-      if (o === w || o.view.gone || o.path.length > 0) continue;
+      if (o === w || !standsThere(o)) continue;
       if (covers(body, o.view, o.hold)) return true;
     }
     return false;
+  }
+
+  /** What those standing would hide of it on screen, as drawn. */
+  function hiddenAt(w: Walker, x: number, z: number): { head: boolean; area: number } {
+    const body = { x: x + w.offX, z: z + w.offZ };
+    let head = false;
+    let area = 0;
+    for (const o of walkers.values()) {
+      if (o === w || !standsThere(o)) continue;
+      const by = covers.hides(body, o.view, o.hold);
+      head ||= by.head;
+      area += by.area;
+    }
+    return { head, area };
   }
 
   /** Would it lie over a workstation place, free or taken, or one standing there over it? */
@@ -646,7 +668,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
    * The nearest point ahead on the street it walks, its end included, where it can stand and
    * covers nobody and no workstation place on screen; failing that, such a point a short step
    * behind it or beside it. Failing both it covers a place rather than somebody, ahead rather
-   * than aside; with nowhere to stand at all, it stays where it is.
+   * than aside. With somebody over every one of these, it takes one that shows its head and
+   * raised hand, then the one least hidden; with nowhere to stand at all, it stays where it is.
    */
   function safeStop(w: Walker, next: Waypoint): Waypoint {
     const here = { x: w.lx, z: w.lz };
@@ -658,12 +681,14 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       ? { node: next.node, via: w.last.node }
       : { node: w.last.node, via: next.node };
     const at = (x: number, z: number): Waypoint => ({ x, z, free: true, ...ends });
-    let crowded: Waypoint | undefined;
+    let crowded: { stop: Waypoint; head: boolean; area: number } | undefined;
     let onAPlace: Waypoint | undefined;
     const good = (stop: Waypoint) => {
       if (!clearToStand(w, stop.x, stop.z)) return false;
       if (inTheWay(w, stop.x, stop.z)) {
-        crowded ??= stop;
+        const { head, area } = hiddenAt(w, stop.x, stop.z);
+        if (!crowded || (head === crowded.head ? area < crowded.area : !head))
+          crowded = { stop, head, area };
         return false;
       }
       if (!onPlace(w, stop.x, stop.z)) return true;
@@ -687,7 +712,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         if (!offLimits(stop.x + w.offX, stop.z + w.offZ) && good(stop)) return stop;
       }
     }
-    return onAPlace ?? crowded ?? at(w.lx, w.lz);
+    return onAPlace ?? crowded?.stop ?? at(w.lx, w.lz);
   }
 
   /** Cancels the trip: only the step to a safe place is still walked. */
@@ -850,6 +875,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       still: true,
       turnMs: 0,
       guessed: false,
+      parentId: intent.parentId,
       breakNode: null,
       rest: intent.rest ?? "working",
       departing: false,
@@ -1110,6 +1136,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
           intent.area === null ? (w.pending?.guessed ?? w.guessed) : intent.guessed === true;
         const revived = w.departing;
         w.rest = intent.rest ?? "working";
+        w.parentId = intent.parentId;
         // New work somewhere else ends the break.
         const spotKey =
           intent.breakSpot === undefined
