@@ -13,7 +13,6 @@ import type { CardTarget } from "../overlays/action-card/index.ts";
 import { type AttentionFeed, EMPTY_ATTENTION_FEED } from "../overlays/header/attention.ts";
 import { attentionStore } from "../overlays/header/attentionSync.ts";
 import { useSession } from "../pairing/session.tsx";
-import { testHooksEnabled } from "../testHooks.ts";
 
 // M11.22: the all-project city, for paired comparisons, in the test-hook build only. One city
 // stream replaces the project stream and the attention feed, and what it reads is handed to the
@@ -476,7 +475,10 @@ export function createCityPreview() {
  */
 export function useCityPreview(history: boolean): CityPreview | null {
   const secret = useSession();
-  const [preview] = useState(() => (testHooksEnabled() ? createCityPreview() : null));
+  // testHooksEnabled()'s flag, read here so an ordinary bundle carries none of the preview.
+  const [preview] = useState(() =>
+    import.meta.env.VITE_TV_TEST_HOOKS === "1" ? createCityPreview() : null,
+  );
   const [single, setSingle] = useState(false);
   // Before paint, so a restated selection is never shown against the other IDs.
   useLayoutEffect(() => preview?.setHistory(history), [preview, history]);
