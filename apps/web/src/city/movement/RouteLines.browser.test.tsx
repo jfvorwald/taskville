@@ -1,5 +1,13 @@
 import { Canvas, type RootState } from "@react-three/fiber";
-import { type InstancedMesh, Matrix4, Vector3 } from "three";
+import {
+  type Box3,
+  Color,
+  type InstancedMesh,
+  Matrix4,
+  type Mesh,
+  type MeshBasicMaterial,
+  Vector3,
+} from "three";
 import { expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { eventBuilder, PROJECT, registered } from "../../../test/data/fake-engine.ts";
@@ -66,15 +74,50 @@ it("shows the way of a walk and names it, until the robot is there", async () =>
     const walking = lines()?.count ?? 0;
     expect(walking).toBeGreaterThan(4);
     expect(labels.getSnapshot()[0]?.status).toBe("Toward Test Lab · Testing");
-    // The first dot is where it is going: a workstation of the Test Lab.
+    // The arrowhead is where it is going, a workstation of the Test Lab, and points that way.
+    const heads = root?.scene.getObjectByName("route-heads") as InstancedMesh;
+    expect(heads.count).toBe(1);
     const matrix = new Matrix4();
-    lines()?.getMatrixAt(0, matrix);
+    heads.getMatrixAt(0, matrix);
     const end = new Vector3().setFromMatrixPosition(matrix);
     expect(
       CITY_LAYOUT.slots.some(
         (s) => s.areaId === "test_lab" && Math.hypot(s.x - end.x, s.z - end.z) < 0.01,
       ),
     ).toBe(true);
+    // Its nose is +z: the dot before it lies behind it.
+    const nose = new Vector3(0, 0, 1).transformDirection(matrix);
+    lines()?.getMatrixAt(0, matrix);
+    const before = new Vector3().setFromMatrixPosition(matrix);
+    expect(before.distanceTo(end)).toBeGreaterThan(0.3);
+    expect(nose.dot(end.clone().sub(before).normalize())).toBeGreaterThan(0.7);
+
+    // Three times the size of the first dots, in cyan the renderer does not dull, over the
+    // buildings and under the robots.
+    for (const mesh of [lines() as InstancedMesh, heads]) {
+      mesh.geometry.computeBoundingBox();
+      const box = mesh.geometry.boundingBox as Box3;
+      expect(box.max.x - box.min.x).toBeGreaterThanOrEqual(0.42);
+      const material = mesh.material as MeshBasicMaterial;
+      expect(material).toMatchObject({ depthTest: false, toneMapped: false, transparent: false });
+      const colors = mesh.geometry.getAttribute("color");
+      const cyan = new Color("#35d6ff");
+      expect(
+        Array.from({ length: colors.count }).some(
+          (_, i) => Math.abs(colors.getX(i) - cyan.r) + Math.abs(colors.getZ(i) - cyan.b) < 0.01,
+        ),
+      ).toBe(true);
+    }
+    let parts = 0;
+    root?.scene.traverse((o) => {
+      if (o.userData.agentId !== "a1") return;
+      o.traverse((part) => {
+        if (!(part as Mesh).isMesh) return;
+        parts++;
+        expect(part.renderOrder).toBeGreaterThan((lines() as InstancedMesh).renderOrder);
+      });
+    });
+    expect(parts).toBeGreaterThan(0);
 
     play(120_000);
     expect(lines()?.count).toBe(0);

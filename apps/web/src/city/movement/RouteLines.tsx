@@ -1,79 +1,160 @@
 import { useFrame } from "@react-three/fiber";
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import {
+  type BufferGeometry,
   CircleGeometry,
+  Color,
   DynamicDrawUsage,
+  Float32BufferAttribute,
   type InstancedMesh,
   Matrix4,
+  type Mesh,
   MeshBasicMaterial,
+  type Object3D,
+  Shape,
+  ShapeGeometry,
 } from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Navigator } from "./navigator.ts";
 import { routeDots } from "./routeDots.ts";
 
-// The reason for a walk, on the ground: a dotted route to the place of the agent's work, shown
-// only while it walks there (living miniature design).
+// The reason for a walk, on the ground: a dotted route to the place of the agent's work, with an
+// arrowhead there, shown only while it walks to it (living miniature design). It lies over the
+// buildings, or a walk behind one would have no reason, and under the robots.
 
-const SPACING = 0.5;
+const SPACING = 0.65;
 /** No dot under the walker's own feet. */
 const CLEAR = 0.6;
 const CAPACITY = 400;
+const HEADS = 40;
 /** Above the streets, the plaza and the light that lies on them. */
 const Y = 0.11;
-const RADIUS = 0.07;
-const COLOR = "#7fd4ff";
+const COLOR = "#35d6ff";
+/** A rim around each mark, so that the cyan reads on the pale grounds too. */
+const RIM = "#0b2a3d";
+/** After the city, which leaves its render order at 0. */
+const ORDER = 1;
+
+function paint(geometry: BufferGeometry, color: string): BufferGeometry {
+  const { r, g, b } = new Color(color);
+  const colors: number[] = [];
+  for (let i = 0; i < geometry.getAttribute("position").count; i++) colors.push(r, g, b);
+  return geometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
+}
+
+/** The rim first: without a depth test, what comes later lies on top. */
+function mark(rim: BufferGeometry, fill: BufferGeometry): BufferGeometry {
+  const merged = mergeGeometries([paint(rim, RIM), paint(fill, COLOR)]);
+  rim.dispose();
+  fill.dispose();
+  return merged.rotateX(-Math.PI / 2);
+}
+
+const dot = () => mark(new CircleGeometry(0.22, 14), new CircleGeometry(0.16, 14));
+
+/** A chevron whose nose is +z once laid flat (the shape's y is -z). */
+function chevron(scale: number): BufferGeometry {
+  const at = (x: number, z: number): [number, number] => [x * scale, -(0.04 + (z - 0.04) * scale)];
+  const shape = new Shape();
+  shape.moveTo(...at(0, 0.3));
+  shape.lineTo(...at(-0.24, -0.14));
+  shape.lineTo(...at(0, -0.01));
+  shape.lineTo(...at(0.24, -0.14));
+  return new ShapeGeometry(shape);
+}
+
+const arrowhead = () => mark(chevron(1.35), chevron(1));
 
 export function RouteLines({ nav, ids }: { nav: Navigator; ids: () => Iterable<string> }) {
-  const mesh = useRef<InstancedMesh>(null);
-  const geometry = useMemo(() => new CircleGeometry(RADIUS, 10).rotateX(-Math.PI / 2), []);
+  const dotMesh = useRef<InstancedMesh>(null);
+  const headMesh = useRef<InstancedMesh>(null);
+  const geometries = useMemo(() => ({ dot: dot(), head: arrowhead() }), []);
   const material = useMemo(
     () =>
-      new MeshBasicMaterial({ color: COLOR, transparent: true, opacity: 0.9, depthWrite: false }),
+      new MeshBasicMaterial({
+        vertexColors: true,
+        depthTest: false,
+        depthWrite: false,
+        toneMapped: false,
+      }),
     [],
   );
   useEffect(
     () => () => {
-      geometry.dispose();
+      geometries.dot.dispose();
+      geometries.head.dispose();
       material.dispose();
     },
-    [geometry, material],
+    [geometries, material],
   );
   const matrix = useMemo(() => new Matrix4(), []);
+  // Everything that is part of a robot is drawn after the route, and so over it.
+  const raise = useCallback((object: Object3D) => {
+    if (object.userData.agentId === undefined) return;
+    object.traverse((part) => {
+      if ((part as Mesh).isMesh) part.renderOrder = ORDER + 1;
+    });
+  }, []);
 
   // After navigation has moved everyone (priority -1).
-  useFrame(() => {
-    const dots = mesh.current;
-    if (dots === null) return;
+  useFrame(({ scene }) => {
+    const dots = dotMesh.current;
+    const heads = headMesh.current;
+    if (dots === null || heads === null) return;
     let count = 0;
+    let ways = 0;
+    // The mark at the destination itself is the arrowhead's place.
     const put = (x: number, z: number, index: number) => {
-      dots.setMatrixAt(count + index, matrix.makeTranslation(x, Y, z));
+      if (index > 0) dots.setMatrixAt(count + index - 1, matrix.makeTranslation(x, Y, z));
     };
     for (const id of ids()) {
       const agent = nav.get(id);
       // Only a walk whose label names the place has a line.
-      if (agent === undefined || agent.toward === null) continue;
+      if (agent === undefined || agent.toward === null || ways === HEADS) continue;
       const way = nav.route(id);
       if (way === null) continue;
-      count += routeDots(agent, way, SPACING, CLEAR, CAPACITY - count, put);
+      const marks = routeDots(agent, way, SPACING, CLEAR, CAPACITY - count, put);
+      if (marks === 0) continue;
+      count += marks - 1;
+      let end = way.length - 1;
+      const to = way[end] as { x: number; z: number };
+      let from = way[--end] ?? agent;
+      while (end >= 0 && Math.hypot(to.x - from.x, to.z - from.z) < 0.05) {
+        from = way[--end] ?? agent;
+      }
+      matrix.makeRotationY(Math.atan2(to.x - from.x, to.z - from.z)).setPosition(to.x, Y, to.z);
+      heads.setMatrixAt(ways++, matrix);
     }
-    if (count === 0 && dots.count === 0) return;
+    if (ways === 0 && heads.count === 0) return;
     dots.count = count;
     dots.instanceMatrix.needsUpdate = true;
+    heads.count = ways;
+    heads.instanceMatrix.needsUpdate = true;
+    if (ways > 0) scene.traverse(raise);
   });
 
-  return (
+  const marks = (name: string, ref: typeof dotMesh, geometry: BufferGeometry, capacity: number) => (
     <instancedMesh
       ref={(m) => {
-        if (m !== null && mesh.current !== m) {
+        if (m !== null && ref.current !== m) {
           m.count = 0;
           m.instanceMatrix.setUsage(DynamicDrawUsage);
         }
-        mesh.current = m;
+        ref.current = m;
       }}
-      name="route-lines"
-      args={[geometry, material, CAPACITY]}
+      name={name}
+      args={[geometry, material, capacity]}
+      renderOrder={ORDER}
       userData={{ isHull: true }}
       frustumCulled={false}
       raycast={() => {}}
     />
+  );
+
+  return (
+    <>
+      {marks("route-lines", dotMesh, geometries.dot, CAPACITY)}
+      {marks("route-heads", headMesh, geometries.head, HEADS)}
+    </>
   );
 }
