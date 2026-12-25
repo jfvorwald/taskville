@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import { cityFrameSchema, type StoredEnvelope } from "@taskville/protocol";
 import { SSEStreamingApi } from "hono/streaming";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -207,6 +208,20 @@ describe("view=city frames", () => {
     expect(frames.map(brief)).toEqual(["event b 7", "event a 2"]);
     expect(frames.every((frame) => frame.id === undefined)).toBe(true);
     await reader.cancel();
+  });
+
+  it("opens while another connection to the database is writing", async () => {
+    const { app } = await setup();
+    const other = new DatabaseSync(dbPath());
+    try {
+      other.exec("BEGIN IMMEDIATE");
+      const from = performance.now();
+      const reader = await open(app);
+      expect(performance.now() - from).toBeLessThan(2_000);
+      await reader.cancel();
+    } finally {
+      other.close();
+    }
   });
 
   it("leaves the feed without a view as it was", async () => {

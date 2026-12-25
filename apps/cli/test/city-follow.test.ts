@@ -523,6 +523,69 @@ describe("taskville events follow --all", () => {
     await run_.stop();
   });
 
+  it.each(["127.0.0.1", "localhost"])(
+    "asks %s directly when Node uses a proxy",
+    async (host) => {
+      const engine = fakeEngine([
+        {
+          frames: [
+            registry(project("a", 1)),
+            { event: "resnapshot", data: { reason: "gap", projectId: "a", head: 3 } },
+          ],
+          ending: "hold",
+        },
+      ]);
+      const url = await engine.listen();
+      cleanup.push(() => engine.close());
+      recordEngine(url);
+      const seen: string[] = [];
+      const proxy = createServer((req, res) => {
+        seen.push(req.url ?? "");
+        res.writeHead(502).end();
+      });
+      proxy.on("connect", (req, socket) => {
+        seen.push(req.url ?? "");
+        socket.destroy();
+      });
+      await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+      cleanup.push(() => new Promise((resolve) => proxy.close(resolve)));
+      const { port } = proxy.address() as { port: number };
+      const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+      const target = url.replace("127.0.0.1", host);
+      const args = [
+        main,
+        "events",
+        "follow",
+        "--all",
+        "--json",
+        "--home",
+        home.path,
+        "--url",
+        target,
+      ];
+      const child = spawn(process.execPath, args, {
+        stdio: ["ignore", "pipe", "ignore"],
+        env: {
+          PATH: process.env.PATH,
+          NODE_USE_ENV_PROXY: "1",
+          HTTP_PROXY: `http://127.0.0.1:${port}`,
+          NO_PROXY: "",
+        },
+      });
+      cleanup.push(async () => child.kill("SIGKILL"));
+      const exited = new Promise((resolve) => child.on("exit", resolve));
+      let stdout = "";
+      child.stdout.on("data", (chunk) => {
+        stdout += chunk;
+        if (stdout.split("\n").length > 2) child.kill("SIGINT");
+      });
+      expect(await exited).toBe(0);
+      expect(seen).toEqual([]);
+      expect(stdout.trim().split("\n")).toHaveLength(2);
+    },
+    20_000,
+  );
+
   it("ends on SIGINT while the reader of stdout takes nothing", async () => {
     const big = event("a", 2);
     big.data = { ...big.data, payload: { summary: "x".repeat(4_000_000) } } as StoredEnvelope;

@@ -60,8 +60,8 @@ export class CitySubscriber implements CityListener {
   constructor(stream: SSEStreamingApi, options: CitySubscriberOptions) {
     this.#stream = stream;
     this.#options = options;
-    // Ordered by ID, and every head from the same commit.
-    const projects = options.storage.transaction((tx) => tx.projects()).map(toCity);
+    // Ordered by ID, and every head from the same commit, because it is one statement.
+    const projects = options.storage.projects().map(toCity);
     for (const project of projects) this.#cursors.set(project.id, project.head);
     this.#registry = {
       event: "registry",

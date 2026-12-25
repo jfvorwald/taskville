@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
+import { Agent, request } from "node:http";
 import { resolve } from "node:path";
+import { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   type CityFrame,
@@ -215,7 +217,7 @@ class LiveEngineClient extends EngineClient {
     this.#context = context;
   }
 
-  override async send(...request: Parameters<EngineClient["send"]>): Promise<Response> {
+  override async send(...args: Parameters<EngineClient["send"]>): Promise<Response> {
     const { io, home } = this.#context;
     const recorded = discoverUrl({ ...io, isAlive: io.isAlive ?? ownPidAlive }, home);
     if (recorded === undefined || engineOrigin(recorded) !== this.base) {
@@ -224,7 +226,26 @@ class LiveEngineClient extends EngineClient {
         `No running engine is recorded at ${this.base}; is \`taskville start\` running?`,
       );
     }
-    return super.send(...request);
+    return super.send(...args);
+  }
+
+  /** Past any proxy that the environment names, which would be given the token (`NODE_USE_ENV_PROXY`). */
+  protected override fetch(url: string, init: RequestInit): Promise<Response> {
+    const options = {
+      method: init.method ?? "GET",
+      headers: init.headers as Record<string, string>,
+      agent: new Agent(), // The global one follows the environment.
+      ...(init.signal == null ? {} : { signal: init.signal }),
+    };
+    return new Promise((resolve, reject) => {
+      const sent = request(url, options, (incoming) => {
+        const body = Readable.toWeb(incoming) as unknown as ReadableStream<Uint8Array>;
+        const { statusCode: status = 502, statusMessage: statusText = "" } = incoming;
+        resolve(new Response(body, { status, statusText }));
+      });
+      sent.on("error", reject);
+      sent.end();
+    });
   }
 }
 
