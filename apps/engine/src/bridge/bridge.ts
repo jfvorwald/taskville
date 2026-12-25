@@ -811,7 +811,9 @@ export class PermissionBridge {
   #closeCodexRequest(requestId: string, tracked: Tracked, decision: "allow" | undefined): void {
     tracked.state = "closed";
     try {
-      this.#recordTerminal(requestId, tracked, decision);
+      if (this.#ownsRecord(requestId, tracked) || this.#hasOpenAlias(requestId, tracked)) {
+        this.#commitTerminal(requestId, tracked, decision, undefined, true);
+      }
     } catch (error) {
       // The hold still falls through, but a later turn boundary can close the request.
       tracked.state = "open";
@@ -852,12 +854,18 @@ export class PermissionBridge {
     decision: "allow" | "deny" | undefined,
     occurredAt?: string,
   ): void {
-    // A request the projection merged into another ("one prompt, one red state") has no record of
-    // its own; resolving its ID would close the record it was merged into, which may be a
-    // different request whose hook is still held.
-    const projection = this.#options.storage.projection<ProjectState>(tracked.projectId);
-    if (projection === undefined || !Object.hasOwn(projection.state.requests, requestId)) return;
+    if (!this.#ownsRecord(requestId, tracked)) return;
     this.#commitTerminal(requestId, tracked, decision, occurredAt);
+  }
+
+  /**
+   * A request the projection merged into another ("one prompt, one red state") has no record of
+   * its own; resolving its ID could close the record it was merged into, which may be a different
+   * request whose hook is still held.
+   */
+  #ownsRecord(requestId: string, tracked: Tracked): boolean {
+    const projection = this.#options.storage.projection<ProjectState>(tracked.projectId);
+    return projection !== undefined && Object.hasOwn(projection.state.requests, requestId);
   }
 
   #hasOpenAlias(requestId: string, tracked: Tracked): boolean {
@@ -879,6 +887,7 @@ export class PermissionBridge {
     tracked: Tracked,
     decision: "allow" | "deny" | undefined,
     occurredAt?: string,
+    retry = occurredAt !== undefined, // Only a freshly accepted observation can retry.
   ) {
     return this.#commit(
       {
@@ -895,7 +904,7 @@ export class PermissionBridge {
           ...(decision === undefined ? {} : { decision }),
         },
       },
-      occurredAt !== undefined, // Only a freshly accepted observation can retry.
+      retry,
     );
   }
 

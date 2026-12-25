@@ -13,6 +13,7 @@ import {
 import {
   type BridgeHarness,
   bootBridge,
+  bootFailingBridge,
   CWD,
   eventsOf,
   PROJECT,
@@ -35,8 +36,7 @@ afterEach(() => {
 let hooks = 0;
 
 /** No viewer is connected, so nothing is held. Hooks go the way the telemetry route sends them. */
-function boot() {
-  const h = bootBridge(dbPath());
+function boot<H extends BridgeHarness>(h: H) {
   harness = h;
   registerCodexAgent(h.engine);
   const source = new CodexSource({
@@ -62,7 +62,7 @@ const other = { tool_input: { command: "sleep 1" } };
 
 describe("an unheld Codex request while its agent runs two calls", () => {
   it("stays open when the other call finishes, and closes on its own finish", async () => {
-    const { h, send, ask } = boot();
+    const { h, send, ask } = boot(bootBridge(dbPath()));
     await send(codexPreToolUse("call-other", other));
     await send(codexPreToolUse("call-asked"));
     await ask();
@@ -81,7 +81,7 @@ describe("an unheld Codex request while its agent runs two calls", () => {
     ["UserPromptSubmit", { ...codexInterrupt(), hook_event_name: "UserPromptSubmit" }],
     ["SessionEnd", { ...codexInterrupt(), hook_event_name: "SessionEnd" }],
   ])("closes on %s when no finish could be matched", async (_name, boundary) => {
-    const { h, send, ask } = boot();
+    const { h, send, ask } = boot(bootBridge(dbPath()));
     await send(codexPreToolUse("call-1"));
     await send(codexPreToolUse("call-2"));
     await ask();
@@ -91,6 +91,36 @@ describe("an unheld Codex request while its agent runs two calls", () => {
     await send(boundary);
     expect(states(h)).toEqual(["answered_elsewhere"]);
   });
+
+  it("records the finish of a command whose request shares another one's mark", async () => {
+    const { h, send, ask } = boot(bootBridge(dbPath()));
+    await send(codexPreToolUse("call-asked"));
+    await ask();
+    await send(codexPreToolUse("call-other", other));
+    await ask(other);
+    const [first, second] = eventsOf(h.engine, "request.opened").map(
+      (event) => (event.payload as { requestId: string }).requestId,
+    ) as [string, string];
+    expect(projectState(h.engine).requests[first]?.mergedRequestIds).toEqual([second]);
+
+    await send(codexPostToolUse("call-other", other));
+    expect(states(h)).toEqual(["open"]);
+    expect(eventsOf(h.engine, "request.resolved")).toMatchObject([
+      { payload: { requestId: second, resolution: "answered_elsewhere", decision: "allow" } },
+    ]);
+    expect(projectState(h.engine).bridgeAliases?.[second]?.closedAt).toBeDefined();
+  });
+
+  it("tries again at once when the first write of a finish rolls back", async () => {
+    const { h, send, ask } = boot(bootFailingBridge(dbPath()));
+    await send(codexPreToolUse("call-asked"));
+    await ask();
+    let failures = 1;
+    Object.defineProperty(h.state, "fail", { get: () => failures-- > 0 });
+    await send(codexPostToolUse("call-asked"));
+    expect(states(h)).toEqual(["answered_elsewhere"]);
+    expect(eventsOf(h.engine, "request.resolved")).toHaveLength(1);
+  });
 });
 
 describe("the recorded Codex sessions", () => {
@@ -98,7 +128,7 @@ describe("the recorded Codex sessions", () => {
     { file: "tui-hooks", closedBy: ["PostToolUse", "Interrupt"] },
     { file: "tui-hold-hooks", closedBy: ["PostToolUse"] },
   ])("$file: every request closes on its own finish or its interrupt", async (fixture) => {
-    const { h, send } = boot();
+    const { h, send } = boot(bootBridge(dbPath()));
     const recorded = readFileSync(
       new URL(`../../../../fixtures/codex/${fixture.file}.jsonl`, import.meta.url),
       "utf8",
