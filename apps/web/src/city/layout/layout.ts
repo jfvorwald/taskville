@@ -86,11 +86,10 @@ const AREA_SPECS: AreaSpec[] = [
     overflow: { anchor: [2.8, 5.2], from: [STREET_STEP, STREET_STEP] },
     queue: [{ at: [1.84, 4.4], step: -ONE_WAY_RANK_X }],
     standing: [
-      ["east", -3.4, -2.6],
-      ["east", 1.6, -1.6],
-      ["south", 1, -2.2],
-      // Closer than the others on screen: the Dispatch line takes the whole front.
-      ["east", -1, -2],
+      ["east", -0.9, -2.1],
+      ["east", 3.5, -1.4, [STREET_STEP, 3.9]],
+      ["south", 0.5, -1.45],
+      ["south", -3.8, -2.2],
     ],
   },
   {
@@ -105,14 +104,12 @@ const AREA_SPECS: AreaSpec[] = [
     // door. The first place stays clear of the street that turns north there.
     overflow: { anchor: [-STREET_STEP, STREET_STEP] },
     queue: [{ at: [-3.9, 4.15], step: ONE_WAY_RANK_X }],
-    // Two on its own street, one behind the east end and two along the adjoining corner. The
-    // last, taken when the others are full, stands closer to the one before it on screen.
+    // Three: two on its own street and one past its east corner. No fourth beside them would be
+    // seen whole and overlap nobody, so its line takes the rest (M11.16).
     standing: [
       ["south", -2.6, 0.6, [-STREET_STEP, STREET_STEP]],
       ["south", 2.4, 0.4, [3, STREET_STEP]],
-      ["east", -3.2, -1.6, [STREET_STEP, -STREET_STEP]],
       ["south", 6.15, 0.2, [STREET_STEP, STREET_STEP]],
-      ["east", 2.2, 1.2],
     ],
   },
   {
@@ -158,8 +155,8 @@ const AREA_SPECS: AreaSpec[] = [
     height: 2.65,
     standing: [
       ["south", -3.4, -2, [0, STREET_STEP]],
-      ["south", 0.6, -1.8],
-      ["east", 0.8, -1.6],
+      ["south", 0.8, -1.6],
+      ["south", 3.8, -1.6],
       ["east", -3.6, -1.6],
     ],
   },
@@ -172,9 +169,9 @@ const AREA_SPECS: AreaSpec[] = [
     halfZ: 2.15,
     height: 4,
     standing: [
-      ["east", 2.8, -1.2, [STREET_STEP, 0]],
-      ["east", -1.4, -1.2],
-      ["south", 1, -2],
+      ["east", 2.4, -1.2],
+      ["east", -2, -1.2, [STREET_STEP, -2.2]],
+      ["south", 1.4, -1.4],
       ["south", -2.6, -1.6, [0, STREET_STEP]],
     ],
   },
