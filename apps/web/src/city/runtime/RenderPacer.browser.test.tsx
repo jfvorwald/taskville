@@ -113,8 +113,7 @@ describe("RenderPacer frame rate", () => {
       finished = true;
       try {
         await cleanup();
-        // R3F has one loop for every canvas and takes one down half a second later. Both have to
-        // run out on the clock they wait for.
+        // R3F has one loop for every canvas. It has to run out on the clock it waits for.
         vi.advanceTimersByTime(1000);
       } finally {
         vi.useRealTimers();
