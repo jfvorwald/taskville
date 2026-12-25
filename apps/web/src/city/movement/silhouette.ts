@@ -82,3 +82,33 @@ export function silhouettes(layout: CityLayout) {
 
   return Object.assign(covers, { hides, clash });
 }
+
+/** How many places of a waiting line are ever drawn. */
+export const DRAWN_PLACES = 12;
+
+export interface Waiting {
+  readonly id: string;
+  readonly x: number;
+  readonly z: number;
+  readonly onTheWay: boolean;
+  /** It asks, leads to one who asks, or has trouble: never one of the ordinary rest. */
+  readonly keep: boolean;
+}
+
+/**
+ * Of one waiting line in its order, those left to its count: the ordinary ones standing past the
+ * drawn places, or so close that they would stand in somebody who is drawn.
+ */
+export function countedInLine(
+  covers: ReturnType<typeof silhouettes>,
+  line: readonly Waiting[],
+): string[] {
+  const drawn = line.filter((w) => w.keep || w.onTheWay);
+  const counted: string[] = [];
+  for (const [place, w] of line.entries()) {
+    if (w.keep || w.onTheWay) continue;
+    if (place < DRAWN_PLACES && !drawn.some((other) => covers(w, other, false))) drawn.push(w);
+    else counted.push(w.id);
+  }
+  return counted;
+}

@@ -1,4 +1,4 @@
-import { useFrame, useThree } from "@react-three/fiber";
+import { type ThreeEvent, useFrame, useThree } from "@react-three/fiber";
 import {
   useCallback,
   useEffect,
@@ -20,6 +20,7 @@ import type { AgentLabelEntry, AgentView, Placement } from "../agents/types.ts";
 import { troubleDetail } from "../attention/detail.ts";
 import { breakSpots, useBreakPlan } from "../breaks/usePlan.ts";
 import { useAttributedView } from "../crew/strict-attribution/index.ts";
+import { onTopOfScene, PILL_SIZE, pillMaterial } from "../crew/subagents/resources.ts";
 import { TeamDecorations } from "../crew/teams/TeamDecorations.tsx";
 import { CITY_LAYOUT } from "../layout/index.ts";
 import { presentationEpoch } from "../runtime/epoch.ts";
@@ -30,7 +31,26 @@ import { buildModels, listEntries } from "./models.ts";
 import { CONFIRM_MS, createNavigator, type NavAgent, type Navigator } from "./navigator.ts";
 import { RouteLines } from "./RouteLines.tsx";
 import { loadActivityAreas, usePrefersReducedMotion } from "./settings.ts";
+import { countedInLine, DRAWN_PLACES, silhouettes } from "./silhouette.ts";
 import { wobbleOffset } from "./wobble.ts";
+
+const covers = silhouettes(CITY_LAYOUT);
+/** Over the heads of those a line's count stands for. */
+const COUNT_HEIGHT = 3.4;
+
+/** A waiting line's count, where its drawn places end. */
+interface LineCount {
+  readonly key: string;
+  readonly count: number;
+  readonly x: number;
+  readonly z: number;
+}
+
+/** The list names everyone, the counted too. */
+function openList(event: ThreeEvent<MouseEvent>) {
+  event.stopPropagation();
+  document.querySelector<HTMLElement>('[data-testid="agent-list"]')?.focus();
+}
 
 export interface CityAgentsProps {
   store?: DataStore;
@@ -215,11 +235,20 @@ function ProjectAgents({
   );
   const anchorPoint = useRef<[number, number, number]>([0, 0, 0]);
 
+  // Who the waiting lines leave to their counts, kept as state only so that a change renders.
+  const [waiting, setWaiting] = useState<{
+    readonly ids: ReadonlySet<string>;
+    readonly counts: readonly LineCount[];
+  }>({ ids: new Set(), counts: [] });
+  const undrawn = useRef(waiting.ids);
+  const countedKey = useRef("");
+  const kept = useRef<ReadonlySet<string>>(new Set());
   const publishLabels = useCallback(() => {
     const drawnByCrew = new Set(crewEntries.current.map((entry) => entry.id));
     bodiless.userData.crewAgentIds = closedEntries.current
       .map((entry) => entry.id)
-      .filter((id) => !drawnByCrew.has(id));
+      .filter((id) => !drawnByCrew.has(id))
+      .concat([...undrawn.current]);
     labels.set(
       labelRows(
         listEntries(entries.current, crewEntries.current, closedEntries.current),
@@ -231,6 +260,29 @@ function ProjectAgents({
     );
   }, [labels, nav, bodiless]);
 
+  const countLines = useCallback(() => {
+    const ids = new Set<string>();
+    const counts: LineCount[] = [];
+    for (const [index, line] of nav.lines().entries()) {
+      const here = line.flatMap((id) => {
+        const a = lastViews.current.has(id) ? nav.get(id) : undefined;
+        return a === undefined ? [] : [{ ...a, keep: kept.current.has(id) }];
+      });
+      const counted = countedInLine(covers, here);
+      for (const id of counted) ids.add(id);
+      const end = here.findLast((w) => counted.includes(w.id));
+      if (end === undefined) continue;
+      const at = here[Math.min(here.indexOf(end), DRAWN_PLACES - 1)] as NavAgent;
+      counts.push({ key: String(index), count: counted.length, x: at.x, z: at.z });
+    }
+    const key = JSON.stringify([[...ids], counts]);
+    if (key === countedKey.current) return;
+    countedKey.current = key;
+    undrawn.current = ids;
+    setWaiting({ ids, counts });
+    publishLabels();
+  }, [nav, publishLabels]);
+
   const publishPositions = useCallback(() => {
     const point = anchorPoint.current;
     for (const a of nav.list()) {
@@ -240,6 +292,11 @@ function ProjectAgents({
       p.x = a.x;
       p.z = a.z;
       p.heading = a.heading;
+      if (undrawn.current.has(a.id)) {
+        // No body, so no name over one and nothing to point at.
+        anchors.removeAnchor(agentAnchorId(a.id));
+        continue;
+      }
       // The tipsy sway on the walk back from the bar: sideways of the heading, none when reduced.
       if (a.returnProgress !== null) {
         const sway = wobbleOffset(a.returnProgress, reduced);
@@ -302,9 +359,32 @@ function ProjectAgents({
     urgent.current = new Set(
       attention.filter((record) => record.level === "needs_you").map((record) => record.agentId),
     );
+    // Whoever asks or has trouble, and every parent of one who asks, is never counted away.
+    const keep = new Set(
+      attention.filter((record) => record.level !== "waiting").map((record) => record.agentId),
+    );
+    const parents = new Map(models.intents.map((i) => [i.id, i.parentId]));
+    for (const id of urgent.current) {
+      for (let up = parents.get(id); up !== undefined && !keep.has(up); up = parents.get(up)) {
+        keep.add(up);
+      }
+    }
+    kept.current = keep;
+    countLines();
     publishPositions();
     publishLabels();
-  }, [models, nav, clock, publishPositions, publishLabels, anchors, state, attention, plan]);
+  }, [
+    models,
+    nav,
+    clock,
+    publishPositions,
+    publishLabels,
+    anchors,
+    state,
+    attention,
+    plan,
+    countLines,
+  ]);
 
   // A layout effect, so the project being left clears its rows before the next one adds its own.
   useLayoutEffect(
@@ -327,6 +407,7 @@ function ProjectAgents({
   // Priority -1: runs before the bots' own frame callbacks read their placement.
   useFrame((frame) => {
     nav.tick(frame.clock.elapsedTime * 1000);
+    countLines();
     publishPositions();
     // A clock-only fade can remove a crew anchor without another domain event.
     let crewGone = false;
@@ -387,9 +468,24 @@ function ProjectAgents({
         projectId={projectId}
         projectOf={projectOf}
         reducedMotion={reduced}
+        undrawn={waiting.ids}
         onLabels={onLabels}
         now={store.now}
       />
+      {waiting.counts.map((line) => (
+        // biome-ignore lint/a11y/noStaticElementInteractions: a three.js sprite, not a DOM element; the accessible agent list mirrors the scene (ARCHITECTURE 2.8)
+        <sprite
+          key={line.key}
+          name="line-count"
+          position={[line.x, COUNT_HEIGHT, line.z]}
+          scale={[PILL_SIZE[0] * 1.3, PILL_SIZE[1] * 1.3, 1]}
+          material={pillMaterial(`+${line.count} waiting`)}
+          renderOrder={10}
+          raycast={onTopOfScene}
+          onClick={openList}
+          userData={{ crewControl: true }}
+        />
+      ))}
       <primitive object={bodiless} />
       <RouteLines nav={nav} ids={bodyIds} />
       <TeamDecorations views={models?.views ?? []} store={store} />
