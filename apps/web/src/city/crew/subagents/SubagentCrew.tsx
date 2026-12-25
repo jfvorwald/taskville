@@ -488,10 +488,14 @@ function CrewFamilyView({
         place.hidden = false;
         place.representative = null;
       }
+      // The parent can walk on while it takes the result: the helper turns to it, and backs off
+      // when the parent comes after it.
+      const faces = f.phase === "handing_over" ? Math.atan2(-x, -z) : undefined;
+      const backs = faces !== undefined && goneX * x + goneZ * z > 0;
       // On the way it faces where it goes, so that the standing foot does not slide.
       bot.root.rotation.y =
         !reducedMotion && step > STEP_EPSILON && step < MAX_STEP
-          ? Math.atan2(goneX, goneZ)
+          ? Math.atan2(goneX, goneZ) + (backs ? Math.PI : 0)
           : homeward
             ? desired.angle + Math.PI
             : desired.angle;
@@ -503,8 +507,7 @@ function CrewFamilyView({
       input.work = f.phase === "working" ? workRef.current.get(id) : undefined;
       input.asking = signal === "needs_you";
       input.carrying = f.carrying;
-      // The parent can walk on while it takes the result.
-      input.faces = f.phase === "handing_over" ? Math.atan2(-x, -z) : undefined;
+      input.faces = faces;
       input.viewer = viewer;
       input.seconds = nowMs / 1000;
       input.still = reducedMotion;
