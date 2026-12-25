@@ -15,7 +15,7 @@ import { RenderPacer } from "./RenderPacer.tsx";
 
 const WINDOW_FRAMES = 60;
 const MOVING_MIN_RENDERS = 54;
-const IDLE_MAX_RENDERS = 22;
+const IDLE_MAX_RENDERS_PER_SECOND = 22;
 const IDLE_SETTLE_MS = 1500;
 
 const WALKING = [
@@ -42,11 +42,13 @@ const nextFrame = () => new Promise<number>((resolve) => requestAnimationFrame(r
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** Renders drawn while `WINDOW_FRAMES` animation frames go by. */
-async function rendersOverWindow(): Promise<number> {
+async function rendersOverWindow(): Promise<{ count: number; perSecond: number }> {
   await nextFrame();
   const before = renders;
+  const start = performance.now();
   for (let i = 0; i < WINDOW_FRAMES; i++) await nextFrame();
-  return renders - before;
+  const count = renders - before;
+  return { count, perSecond: (count * 1000) / (performance.now() - start) };
 }
 
 /**
@@ -84,14 +86,18 @@ describe("RenderPacer frame rate", () => {
     movementLabels.set(WALKING);
     await mountCity();
     await sleep(300); // let the first frames and the loop settle
-    expect(await rendersOverWindow()).toBeGreaterThanOrEqual(MOVING_MIN_RENDERS);
+    expect((await rendersOverWindow()).count).toBeGreaterThanOrEqual(MOVING_MIN_RENDERS);
   });
 
-  it("renders on at most 22 of 60 animation frames after 1.5 s with nothing moving", async () => {
+  // The idle pace is in time (20 a second), so it is measured in time: beside other browser files
+  // a display frame takes longer than 1/60 s, and 60 of them hold more than 22 idle renders (#609).
+  it("renders at most 22 times a second after 1.5 s with nothing moving", async () => {
     movementLabels.set([]);
     await mountCity();
     await settleFromFirstRender();
-    expect(await rendersOverWindow()).toBeLessThanOrEqual(IDLE_MAX_RENDERS);
+    const { count, perSecond } = await rendersOverWindow();
+    expect(count).toBeGreaterThan(0);
+    expect(perSecond).toBeLessThanOrEqual(IDLE_MAX_RENDERS_PER_SECOND);
   });
 });
 
