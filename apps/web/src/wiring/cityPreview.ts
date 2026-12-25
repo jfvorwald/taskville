@@ -177,19 +177,21 @@ function createMerge(ids: ReturnType<typeof createIds>) {
 
 const URGENCY = { needs_you: 0, trouble: 1, waiting: 2 } as const;
 
-/**
- * Each project's own attention, in the city's IDs and most urgent first. A project that is behind
- * calls nobody quiet, which the one city connection could not say.
- */
+/** A project's own attention. One that is behind, or not caught up yet, calls nobody quiet. */
+const attentionOf = ({ connection, attention }: ProjectView): readonly Attention[] =>
+  connection === "live" ? attention : attention.filter((record) => record.kind !== "silent");
+
+/** Each project's own attention, in the city's IDs and most urgent first. */
 function attentionIn(views: readonly ProjectView[], ids: ReturnType<typeof createIds>) {
-  const records: Attention[] = views.flatMap(({ projectId, attention }) =>
-    attention.map((record) =>
+  const records: Attention[] = views.flatMap((view) => {
+    const of: Of = (id) => ids.of(view.projectId, id);
+    return attentionOf(view).map((record) =>
       patch(record, {
-        agentId: ids.of(projectId, record.agentId),
-        requestId: record.requestId === undefined ? undefined : ids.of(projectId, record.requestId),
+        agentId: of(record.agentId),
+        requestId: record.requestId === undefined ? undefined : of(record.requestId),
       }),
-    ),
-  );
+    );
+  });
   records.sort(
     (a, b) =>
       URGENCY[a.level] - URGENCY[b.level] ||
@@ -264,8 +266,9 @@ function mirrorInto(store: DataStore) {
 /** What the engine's attention feed would say, from the projects the city holds. */
 function feedOf(projects: CityState["projects"]): AttentionFeed {
   return Object.fromEntries(
-    [...projects.values()].flatMap(({ projectId, name, attention }) => {
-      const urgent = attention.filter((record) => record.level !== "waiting");
+    [...projects.values()].flatMap((view) => {
+      const { projectId, name } = view;
+      const urgent = attentionOf(view).filter((record) => record.level !== "waiting");
       return urgent.length === 0
         ? []
         : [[projectId, { projectId, name, attention: urgent }] as const];
@@ -311,6 +314,11 @@ export function createCityPreview() {
       };
     },
   });
+  /** Told after every change of the city, also one that shows nothing new. */
+  const watchers = new Set<() => void>();
+  const changed = () => {
+    for (const watcher of [...watchers]) watcher();
+  };
   /** The pending feed link as each project's panel may see it. */
   const links = new Map<string, FeedFocus>();
   /** One store per project, with its own IDs: what the card and panel act on. */
@@ -359,6 +367,12 @@ export function createCityPreview() {
   const emptyScene = () => {
     scene.getState().reset("");
     scene.setState({ projectId: null });
+  };
+
+  /** A link is in the IDs of the moment it was made: another view's or preview's are not its. */
+  const dropLink = () => {
+    const link = feedFocus.getSnapshot();
+    if (link !== null) feedFocus.clear(link);
   };
 
   const selectedAgent = (): string | null => {
@@ -439,6 +453,7 @@ export function createCityPreview() {
       const project = selected === null || history ? undefined : ids.ref(selected)?.projectId;
       if (project !== undefined && !state.projects.has(project)) selectionStore.select(null);
       if (pending !== undefined) tell(pending.projectId, pending.event);
+      changed();
     };
 
     const audience = () => ({
@@ -458,8 +473,15 @@ export function createCityPreview() {
     const offHighlight = highlightStore.subscribe(() => {
       const selected = selectedAgent();
       const projectId = selected === null || history ? undefined : ids.ref(selected)?.projectId;
-      if (projectId === undefined) return;
       const now = highlightStore.getSnapshot();
+      if (projectId === undefined) {
+        // A panel that closed after its agent was let go still ends what it showed.
+        restated = {
+          openAgentId: now.openAgentId === null ? null : restated.openAgentId,
+          hoveredId: now.hoveredId === null ? null : restated.hoveredId,
+        };
+        return;
+      }
       const scoped = (id: string | null, done: string | null) =>
         id === null || id === done ? id : ids.known(projectId, id);
       restated = {
@@ -504,10 +526,12 @@ export function createCityPreview() {
       offProject();
       void sync.stop();
       if (selectedAgent() !== null) selectionStore.select(null);
+      dropLink();
       emptyScene();
       stores.clear();
       dataStore.getState().reset(projectSelection.getState().projectId);
       attentionStore.setState({ feed: EMPTY_ATTENTION_FEED, ready: false });
+      changed();
     }
     running = { city: city.getState, audience: () => sync.setAudience(audience()), stop };
     return stop;
@@ -551,11 +575,18 @@ export function createCityPreview() {
       return link;
     },
 
+    subscribe(watcher: () => void): () => void {
+      watchers.add(watcher);
+      return () => {
+        watchers.delete(watcher);
+      };
+    },
+
     /** Whether what the engine says of this agent ID alone can only be about this project. */
     sole(projectId: string, agentId: string): boolean {
       const views = [...(running?.city().projects.values() ?? [])];
-      // A project not read yet may hold the ID too.
-      if (views.some((view) => view.state === null)) return false;
+      // A project not read yet, or not caught up, may hold the ID too.
+      if (views.some((view) => view.connection !== "live")) return false;
       const holders = views.filter((v) => v.state && Object.hasOwn(v.state.agents, agentId));
       return holders.length === 1 && holders[0]?.projectId === projectId;
     },
@@ -572,9 +603,7 @@ export function createCityPreview() {
         if (next) selectionStore.select(ref?.projectId === projectId ? ref.id : null);
         else selectionStore.select(ids.known(projectId, selected));
       }
-      // A link made on one side names nothing on the other.
-      const link = feedFocus.getSnapshot();
-      if (link !== null) feedFocus.clear(link);
+      dropLink();
       history = next;
       running?.audience();
     },

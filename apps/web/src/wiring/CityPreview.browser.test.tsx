@@ -472,6 +472,26 @@ describe("the all-project city preview", () => {
     await expect.poll(panelTab, WAIT).toBe("live");
   });
 
+  it("moves the crew highlight to the next project's agent of the same ID", async () => {
+    const harness = appEngine();
+    harness.engine.add("alpha", crew("alpha"));
+    harness.engine.add("beta", crew("beta"));
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(4);
+    const leads = rows().filter((r) => r.textContent?.includes("lead"));
+    const nameOf = (r: HTMLElement) => (r.textContent?.includes("beta") ? "beta" : "alpha");
+    // First the one that kept the plain ID.
+    leads.sort((r) => (r.dataset.agentId === "lead" ? -1 : 1));
+    for (const lead of leads.map((r) => ({ id: r.dataset.agentId, name: nameOf(r) }))) {
+      await row(new RegExp(`${lead.name} lead`)).click();
+      await expect.poll(panelName, WAIT).toBe(`${lead.name} lead`);
+      await page.getByRole("tab", { name: "Crew" }).click();
+      await expect.poll(() => highlight()?.parentId, WAIT).toBe(lead.id);
+      act(() => selectionStore.select(null));
+      await expect.poll(panelName, WAIT).toBeNull();
+    }
+  });
+
   it("keeps a raw ID that looks like a city ID apart, and names the holder of a request", async () => {
     const harness = appEngine();
     const alpha = eventLog("alpha");
@@ -590,6 +610,22 @@ describe("the all-project city preview", () => {
     expect(panelCost()).toBeNull();
     expect(harness.costs).toHaveLength(asked);
     await row(/beta other/).click();
+    await expect.poll(panelCost, WAIT).not.toBeNull();
+  });
+
+  it("takes a cost away while a new project that may hold the ID is read", async () => {
+    const harness = appEngine();
+    harness.engine.add("alpha", [member(eventLog("alpha"), "lead", "alpha lead")]);
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(1);
+    await row(/alpha lead/).click();
+    await expect.poll(panelCost, WAIT).not.toBeNull();
+
+    const slow = harness.engine.hold((url) => url.includes("/projects/beta/snapshot"));
+    act(() => harness.engine.create("beta", [member(eventLog("beta"), "other", "beta other")]));
+    await expect.poll(() => slow.held(), WAIT).toBeGreaterThan(0);
+    await expect.poll(panelCost, WAIT).toBeNull();
+    act(() => slow.release());
     await expect.poll(panelCost, WAIT).not.toBeNull();
   });
 
@@ -812,6 +848,47 @@ describe("the events the city scene hears", () => {
     } finally {
       stop();
     }
+  });
+
+  it("do not call a project quiet before its first catch-up ends", async () => {
+    const alpha = eventLog("alpha");
+    const beta = eventLog("beta");
+    const connected = (emit: typeof alpha, agentId: string) =>
+      emit("agent.connected", {}, { agentId });
+    const harness = appEngine();
+    harness.engine.add("alpha", [connected(alpha, "a1")]);
+    harness.engine.add("beta", [connected(beta, "b1"), connected(beta, "b2")]);
+    harness.engine.snapshotAt.set("beta", 1);
+    const slow = harness.engine.hold((url) => url.includes("/timelines/"));
+    vi.stubGlobal("fetch", harness.fetch);
+
+    const preview = createCityPreview();
+    const stop = preview.start(SECRET, () => {});
+    const { getState } = preview.scene;
+    const silent = () =>
+      getState()
+        .attention.filter((record) => record.kind === "silent")
+        .map((record) => record.agentId)
+        .sort();
+    try {
+      await expect.poll(() => slow.held(), WAIT).toBeGreaterThan(0);
+      await expect.poll(() => Object.keys(getState().state?.agents ?? {}), WAIT).toHaveLength(2);
+      await expect.poll(silent, WAIT).toEqual(["a1"]);
+      expect(Object.keys(attentionStore.getState().feed)).toEqual(["alpha"]);
+      slow.release();
+      await expect.poll(silent, WAIT).toEqual(["a1", "b1", "b2"]);
+    } finally {
+      stop();
+    }
+  });
+
+  it("leave no feed link behind when the preview stops", async () => {
+    const harness = twins();
+    vi.stubGlobal("fetch", harness.fetch);
+    const stop = createCityPreview().start(SECRET, () => {});
+    feedFocus.request("lead", "envelope-1");
+    stop();
+    expect(feedFocus.getSnapshot()).toBeNull();
   });
 
   it("name the requester of a card from the project that holds the request", async () => {

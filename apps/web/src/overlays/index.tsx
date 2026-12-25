@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useSoundscape } from "../audio/index.ts";
 import { fileScreenOverlay } from "../city/crew/file-screen/ConnectedFileScreen.tsx";
 import { fileScreenStore } from "../city/crew/file-screen/fileScreenStore.ts";
@@ -75,6 +75,8 @@ const noIntent = () => {};
 
 /** For an agent ID that more than one project may hold: the engine is not asked (M11.22). */
 const noCost: CostSource = async () => undefined;
+
+const noSubscription = () => () => {};
 
 function localStorageOrNull(): Storage | null {
   try {
@@ -198,15 +200,20 @@ export function OverlayRoot({
 
   // In the city an agent is picked among every project's. The card and panel are given that
   // project's own store and IDs, so what they ask and send goes to the project that owns it.
+  const live = mode === "live";
+  const picked =
+    live && selection.selectedId !== null ? preview?.ref(selection.selectedId) : undefined;
+  const owner = picked?.projectId ?? projectId;
+  const ownId = live ? (picked?.id ?? null) : selection.selectedId;
+  const sole = useSyncExternalStore(
+    preview?.subscribe ?? noSubscription,
+    () => preview !== null && ownId !== null && preview.sole(owner, ownId),
+  );
   let render: RenderOverlay | undefined;
   if (preview !== null) {
-    const live = mode === "live";
-    const picked =
-      live && selection.selectedId !== null ? preview.ref(selection.selectedId) : undefined;
-    const owner = picked?.projectId ?? projectId;
     const ownSelection = live
       ? {
-          selectedId: picked?.id ?? null,
+          selectedId: ownId,
           select: (id: string | null) =>
             selection.select(id === null ? null : preview.sceneId(owner, id)),
         }
@@ -214,12 +221,11 @@ export function OverlayRoot({
     render = (id, Overlay, props) => {
       if (id === fileScreenOverlay.id) return <CityFileScreen store={preview.scene} />;
       if (id !== ACTION_CARD_ID && id !== AGENT_PANEL_ID) return <Overlay {...props} />;
-      const agentId = ownSelection.selectedId;
       // PresentedAgentPanel hands these on to AgentPanel.
       const forPanel =
         id === AGENT_PANEL_ID
           ? {
-              costSource: agentId && preview.sole(owner, agentId) ? undefined : noCost,
+              costSource: sole ? undefined : noCost,
               ...(live ? { feedFocus: preview.feedFocus(owner) } : {}),
             }
           : {};
