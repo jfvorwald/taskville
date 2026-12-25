@@ -67,6 +67,16 @@ function useResized(changed: () => void) {
   return watch;
 }
 
+/** What the card says is happening, or is asked. */
+function Sentence({ card }: { card: Card }) {
+  return (
+    <span className={styles.action}>
+      {card.need !== undefined && <span className={styles.unseen}>{card.need} · </span>}
+      {card.action}
+    </span>
+  );
+}
+
 /** The card's project colour, for its time, its mark and its line. */
 const tinted = ({ projectId }: Card): CSSProperties =>
   projectId === undefined ? {} : ({ "--tv-project": projectTint(projectId) } as CSSProperties);
@@ -321,7 +331,7 @@ export function Miniature({
                 )}
               </span>
             </span>
-            <span className={styles.action}>{card.action}</span>
+            <Sentence card={card} />
             {request?.offer !== undefined && <span className={styles.offer}>{request.offer}</span>}
             {card.second.map((text) => (
               <span key={text} className={styles.detail}>
@@ -409,7 +419,7 @@ export function Miniature({
                     </span>
                   )}
                 </span>
-                <span className={styles.action}>{card.action}</span>
+                <Sentence card={card} />
               </button>
             </li>
           ))}

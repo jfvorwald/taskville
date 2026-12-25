@@ -37,6 +37,8 @@ export interface Card {
   readonly time?: string;
   readonly project?: string;
   readonly action: string;
+  /** What `action` answers to, said but not shown: an amber card is itself the need. */
+  readonly need?: string;
   readonly second: readonly string[];
   readonly stopped?: string;
   readonly onBreak: boolean;
@@ -148,6 +150,23 @@ function oneQuoted(above: readonly string[], lines: readonly string[]): string[]
     quoted = true;
     return true;
   });
+}
+
+/**
+ * The sentence of one request. `painted` is what is said of it now, perhaps after the walk that
+ * the request stopped; a known input then stands alone, with the walk under it.
+ */
+function requestSentence(
+  painted: string,
+  { line, input }: Description,
+): Pick<Card, "action" | "need" | "second"> {
+  if (input === undefined || !painted.endsWith(line)) return { action: painted, second: [] };
+  const walk = painted.slice(0, -line.length).replace(/ · $/u, "");
+  return {
+    action: input,
+    need: line.slice(0, -input.length).replace(/ · $/u, ""),
+    second: walk === "" ? [] : [walk],
+  };
 }
 
 /** Whether two lists hold the very same things. */
@@ -306,16 +325,16 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
       }
       for (const request of asking) {
         const offer = offerFor(request, person, input);
+        // The first is what the row says, with the 650 ms rule and the walk.
+        const own =
+          asking.length === 1
+            ? undefined
+            : person.inWords({ ...person.agent, requests: [request] });
         requests.push({
           card: {
             ...card,
             key: JSON.stringify([person.project.projectId, request.id]),
-            // The first is what the row says, with the 650 ms rule and the walk.
-            action:
-              asking.length === 1
-                ? card.action
-                : person.inWords({ ...person.agent, requests: [request] }).line,
-            second: [],
+            ...requestSentence(own?.line ?? card.action, own ?? person.description),
             urgent: true,
           },
           request: {

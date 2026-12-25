@@ -615,6 +615,18 @@ describe("requests", () => {
     expect(asking(payload).line).toBe("Permission needed · Input unknown");
   });
 
+  it("gives a known input on its own, for where the need goes without saying", () => {
+    const run = input("Bash", { command: "pnpm test -- canopy" });
+    expect(asking(run)).toMatchObject({
+      line: "Permission needed · Run “pnpm test -- canopy”",
+      input: "Run “pnpm test -- canopy”",
+    });
+    expect(asking({ toolName: "Bash" })).not.toHaveProperty("input");
+    expect(asking(run, {}, { privacy: true })).not.toHaveProperty("input");
+    // A guess is said in the line, so the line is shown whole.
+    expect(asking({ ...run, heuristic: true })).not.toHaveProperty("input");
+  });
+
   it("says an answer is needed for a question", () => {
     expect(asking({ kind: "elicitation" }).line).toBe("Answer needed · Input unknown");
     expect(asking({ kind: "input" }, {}, { privacy: true }).line).toBe("Answer needed");

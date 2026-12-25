@@ -196,3 +196,51 @@ describe("the lines under a card's sentence", () => {
     expect(quoted).toHaveLength(1);
   });
 });
+
+describe("the sentence of a request card", () => {
+  const asking = (payload: Record<string, unknown>) => {
+    const emit = eventLog("p");
+    const ids = { agentId: "a", sessionId: "s1" };
+    const state = [
+      register(emit, "a"),
+      emit("session.started", {}, ids),
+      emit(
+        "request.opened",
+        { requestId: "r1", kind: "permission", toolName: "Bash", ...payload },
+        { ...ids, sourceId: BRIDGE_SOURCE_ID },
+      ),
+    ].reduce(reduce, initialState("p"));
+    return { projectId: "p", name: "Kite Fen", state, attention: [] };
+  };
+  const run = { inputPreview: JSON.stringify({ command: "pnpm test -- canopy" }) };
+  const card = (project: DescribedProject, status: string) =>
+    createCardModel()(
+      input({ projects: [project], rows: [{ ...(rows[0] as MovementLabel), status }] }),
+    )[0];
+
+  it("shows a known input, and keeps the need for those who listen", () => {
+    const made = card(asking(run), "Permission needed · Run “pnpm test -- canopy”");
+    expect(made).toMatchObject({
+      need: "Permission needed",
+      action: "Run “pnpm test -- canopy”",
+      second: [],
+    });
+  });
+
+  it("sets the walk of one who asks under the input", () => {
+    const made = card(
+      asking(run),
+      "Toward Test Lab · Permission needed · Run “pnpm test -- canopy”",
+    );
+    expect(made).toMatchObject({
+      action: "Run “pnpm test -- canopy”",
+      second: ["Toward Test Lab"],
+    });
+  });
+
+  it("says the need where the input is unknown", () => {
+    const made = card(asking({}), "Permission needed · Input unknown");
+    expect(made?.action).toBe("Permission needed · Input unknown");
+    expect(made).not.toHaveProperty("need");
+  });
+});
