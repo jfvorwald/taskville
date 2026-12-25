@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { BreakPlan } from "../../city/breaks/types.ts";
 import { useBreakPlan } from "../../city/breaks/usePlan.ts";
 import { agentAnchorId } from "../../city/movement/index.ts";
@@ -10,7 +10,7 @@ import { useTheme } from "../../themes/core/react.ts";
 import { useReducedMotion } from "../../wiring/index.ts";
 import { Anchored, AnchorLayer } from "../host/index.ts";
 import type { AnchorSource, OverlayDefinition, OverlayProps } from "../host/types.ts";
-import { occupied } from "../miniature/occupied.ts";
+import { crowd, occupied } from "../miniature/occupied.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import styles from "./bubbles.module.css";
 import { bubbleCandidates } from "./candidates.ts";
@@ -168,14 +168,16 @@ export function Bubbles({
     plan,
     breakTime,
   );
-  // Cards, signs and requests come first: a bubble over one of them is dropped.
+  // Cards, signs, requests and people come first: a bubble over one of them is dropped.
   const taken = useSyncExternalStore(
     occupied.subscribe,
     occupied.getSnapshot,
     occupied.getSnapshot,
   );
+  const people = useSyncExternalStore(crowd.subscribe, crowd.getSnapshot, crowd.getSnapshot);
+  const avoid = useMemo(() => [...taken, ...people], [taken, people]);
   return (
-    <AnchorLayer source={anchors} gap={4} margin={ANCHOR_MARGIN} avoid={taken}>
+    <AnchorLayer source={anchors} gap={4} margin={ANCHOR_MARGIN} avoid={avoid}>
       {bubbles.map(({ key, bubble: b, elapsedMs }) => (
         <Anchored
           key={key}

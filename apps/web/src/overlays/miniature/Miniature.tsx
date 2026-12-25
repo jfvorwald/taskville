@@ -25,7 +25,7 @@ import { getSettingsStore } from "../settings/store.ts";
 import { type LayoutResult, layoutCards, type Rect } from "./layout.ts";
 import styles from "./miniature.module.css";
 import { type Card, createCardModel } from "./model.ts";
-import { occupied } from "./occupied.ts";
+import { crowd, occupied } from "./occupied.ts";
 import { chrome, fileScreen, landmarks, type Person, person } from "./reserved.ts";
 
 // M11.18: the cards beside the city at desktop size. A card invites a look; it answers nothing.
@@ -241,6 +241,11 @@ export function Miniature({
       overflow: cards.filter((card) => left.includes(card.key)).map((card) => card.key),
       ...(next.row === undefined ? {} : { row: next.row }),
     };
+    crowd.set(
+      [...people.values()].flatMap(({ body, palm }) =>
+        palm === undefined ? [body] : [body, palm],
+      ),
+    );
     occupied.set([
       ...page,
       ...result.placed.map((c) => ({
@@ -255,7 +260,13 @@ export function Miniature({
     shownLayout.current = result;
     setLayout(result);
   });
-  useEffect(() => () => occupied.clear(), []);
+  useEffect(
+    () => () => {
+      occupied.clear();
+      crowd.clear();
+    },
+    [],
+  );
 
   const [listOpen, setListOpen] = useState(false);
   const placed = new Map(layout.placed.map((c) => [c.id, c]));

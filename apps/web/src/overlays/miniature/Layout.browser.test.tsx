@@ -260,6 +260,12 @@ function faults(openRequests: number) {
       conflicts.push(`the line of ${id} does not start at its own figure`);
     }
   }
+  for (const bubble of all('[data-testid="quip-bubble"]').filter(shown)) {
+    const box = bubble.getBoundingClientRect();
+    for (const [person, body] of people) {
+      if (overlap(box, body)) conflicts.push(`bubble of ${bubble.dataset.agentId} over ${person}`);
+    }
+  }
   const named = new Set([...rects.map((r) => r.id), ...overflow]);
   for (const row of movementLabels.getSnapshot()) {
     if (!named.has(row.id)) conflicts.push(`${row.id} is missing`);

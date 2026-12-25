@@ -1,11 +1,9 @@
 import type { Rect } from "./layout.ts";
 
-// What the cards, the signs and the chrome take on screen, for what may not lie over them:
-// speech bubbles are dropped first (design "Size, density and access").
+// What the cards, the signs, the chrome and the people take on screen, for what may not lie over
+// them: speech bubbles are dropped first (design "Size, density and access").
 
 const NONE: readonly Rect[] = [];
-let rects = NONE;
-const listeners = new Set<() => void>();
 
 const same = (a: readonly Rect[], b: readonly Rect[]) =>
   a.length === b.length &&
@@ -14,20 +12,29 @@ const same = (a: readonly Rect[], b: readonly Rect[]) =>
     return r.left === o.left && r.top === o.top && r.right === o.right && r.bottom === o.bottom;
   });
 
-export const occupied = {
-  set(next: readonly Rect[]): void {
+/** Rectangles of the page, told to whoever must keep off them when they change. */
+function rectangles() {
+  let rects = NONE;
+  const listeners = new Set<() => void>();
+  const set = (next: readonly Rect[]): void => {
     if (same(rects, next)) return;
     rects = next;
     for (const listener of [...listeners]) listener();
-  },
-  clear(): void {
-    occupied.set(NONE);
-  },
-  subscribe(listener: () => void): () => void {
-    listeners.add(listener);
-    return () => {
-      listeners.delete(listener);
-    };
-  },
-  getSnapshot: (): readonly Rect[] => rects,
-};
+  };
+  return {
+    set,
+    clear: (): void => set(NONE),
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getSnapshot: (): readonly Rect[] => rects,
+  };
+}
+
+/** The cards, the signs and the chrome. */
+export const occupied = rectangles();
+/** Every person on screen, raised hand included: a bubble never covers one. */
+export const crowd = rectangles();
