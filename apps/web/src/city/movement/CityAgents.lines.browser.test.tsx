@@ -20,7 +20,7 @@ const WAIT = { timeout: 10_000 };
 
 // M11.24: a long line draws those who stand clear and counts the rest; everyone stays listed.
 
-async function scene(n: number) {
+async function scene(n: number, leadOfTeam?: string, activity = "testing") {
   const emit = eventBuilder();
   const store = createDataStore({ now: () => Date.parse("2026-10-30T10:01:00Z") });
   store.getState().reset(PROJECT);
@@ -35,8 +35,15 @@ async function scene(n: number) {
       }) as ReturnType<typeof emit>,
     );
   const ids = Array.from({ length: n }, (_, i) => `w${String(i).padStart(2, "0")}`);
-  for (const e of registered(emit, ...ids)) store.getState().applyEvent(e);
-  for (const id of ids) send(id, "activity.started", { activity: "testing" });
+  const register = (agentId: string, payload: object) =>
+    store
+      .getState()
+      .applyEvent(emit("agent.registered", agentId, payload as Record<string, unknown>));
+  for (const id of ids) {
+    if (id === leadOfTeam) register(id, { kind: "lead", teamId: "t1" });
+    else for (const e of registered(emit, id)) store.getState().applyEvent(e);
+  }
+  for (const id of ids) send(id, "activity.started", { activity });
   const anchors = createAnchorSource();
   let root: RootState | undefined;
   await render(
@@ -67,7 +74,21 @@ async function scene(n: number) {
     return found as Sprite[];
   };
   const drawn = () => ids.filter((id) => anchors.getAnchor(agentAnchorId(id)) !== undefined);
-  return { ids, send, named, drawn };
+  const hats = () => {
+    let found = 0;
+    root?.scene.traverse((o) => {
+      if (o.userData.hardHat === true) found++;
+    });
+    return found;
+  };
+  const ask = (id: string) =>
+    send(
+      id,
+      "request.opened",
+      { requestId: `r-${id}`, kind: "permission" },
+      { sourceId: "taskville:bridge" },
+    );
+  return { ids, send, register, ask, named, drawn, hats };
 }
 
 describe.each([13, 20])("%i workers at the Test Lab", (n) => {
@@ -82,14 +103,7 @@ describe.each([13, 20])("%i workers at the Test Lab", (n) => {
     // The last in line asks: drawn as a person, and no longer counted.
     const last = t.ids.at(-1) as string;
     expect(t.drawn()).not.toContain(last);
-    t.send(
-      last,
-      "request.opened",
-      { requestId: "r1", kind: "permission" },
-      {
-        sourceId: "taskville:bridge",
-      },
-    );
+    t.ask(last);
     await vi.waitFor(() => expect(t.drawn()).toContain(last), WAIT);
 
     // The count opens the list.
@@ -100,4 +114,32 @@ describe.each([13, 20])("%i workers at the Test Lab", (n) => {
     // The list hands its focus to a row of its own.
     expect(document.activeElement?.closest('[data-testid="agent-list"]')).not.toBeNull();
   });
+});
+
+it("draws the whole chain above one who asks, past a parent already in trouble", {
+  timeout: 30_000,
+}, async () => {
+  const t = await scene(13);
+  await vi.waitFor(() => expect(t.named("line-count")).toHaveLength(1), WAIT);
+  expect(t.drawn()).not.toContain("w12");
+  t.register("child", { kind: "subagent", parentAgentId: "w12" });
+  t.send("child", "session.turn_failed", {}, { sessionId: "s-child" });
+  t.register("grandchild", { kind: "subagent", parentAgentId: "child" });
+  t.ask("grandchild");
+  await vi.waitFor(() => expect(t.drawn()).toContain("w12"), WAIT);
+});
+
+it("shows no hard hat over a counted lead, and draws it once its teammate asks", {
+  timeout: 30_000,
+}, async () => {
+  // A lead with a live team waits at Dispatch.
+  const t = await scene(13, "w12", "dispatching");
+  t.send("w12", "team.started", { teamId: "t1", leadAgentId: "w12" });
+  await vi.waitFor(() => expect(t.named("line-count")).toHaveLength(1), WAIT);
+  expect(t.drawn()).not.toContain("w12");
+  expect(t.hats()).toBe(0);
+  t.register("mate", { kind: "teammate", teamId: "t1" });
+  t.ask("mate");
+  await vi.waitFor(() => expect(t.drawn()).toContain("w12"), WAIT);
+  expect(t.hats()).toBe(1);
 });

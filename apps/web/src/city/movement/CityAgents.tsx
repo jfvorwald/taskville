@@ -19,6 +19,7 @@ import { buildLabelEntries } from "../agents/labelEntries.ts";
 import type { AgentLabelEntry, AgentView, Placement } from "../agents/types.ts";
 import { troubleDetail } from "../attention/detail.ts";
 import { breakSpots, useBreakPlan } from "../breaks/usePlan.ts";
+import { crewAttribution } from "../crew/attention/attribution.ts";
 import { useAttributedView } from "../crew/strict-attribution/index.ts";
 import { onTopOfScene, PILL_SIZE, pillMaterial } from "../crew/subagents/resources.ts";
 import { TeamDecorations } from "../crew/teams/TeamDecorations.tsx";
@@ -35,6 +36,8 @@ import { countedInLine, lineEnd, silhouettes } from "./silhouette.ts";
 import { wobbleOffset } from "./wobble.ts";
 
 const covers = silhouettes(CITY_LAYOUT);
+/** For what is worn by one with no body. */
+const OUT_OF_SIGHT: Placement = { x: 0, y: -1000, z: 0, heading: 0 };
 /** Over the heads of those a line's count stands for. */
 const COUNT_HEIGHT = 3.4;
 
@@ -367,16 +370,17 @@ function ProjectAgents({
     urgent.current = new Set(
       attention.filter((record) => record.level === "needs_you").map((record) => record.agentId),
     );
-    // Whoever asks or has trouble, and every parent of one who asks, is never counted away.
-    const keep = new Set(
-      attention.filter((record) => record.level !== "waiting").map((record) => record.agentId),
-    );
-    const parents = new Map(models.intents.map((i) => [i.id, i.parentId]));
-    for (const id of urgent.current) {
-      for (let up = parents.get(id); up !== undefined && !keep.has(up); up = parents.get(up)) {
-        keep.add(up);
-      }
-    }
+    // Never counted away: whoever asks or has trouble, and whoever leads to one who asks, every
+    // parent up the chain and a team's lead.
+    const { dots } = crewAttribution({
+      agents: state?.agents ?? {},
+      teams: state?.teams ?? {},
+      attention,
+    });
+    const keep = new Set([
+      ...attention.filter((record) => record.level !== "waiting").map((record) => record.agentId),
+      ...Object.keys(dots),
+    ]);
     kept.current = keep;
     countLines();
     publishPositions();
@@ -469,6 +473,15 @@ function ProjectAgents({
     setPruned((n) => n + 1);
   }, -1);
 
+  // A counted one has nothing floating over it. A teammate stays in its team's queue.
+  const decorated = (models?.views ?? []).flatMap((view) =>
+    !waiting.ids.has(view.id)
+      ? [view]
+      : view.kind === "teammate"
+        ? [{ ...view, placement: OUT_OF_SIGHT }]
+        : [],
+  );
+
   return (
     <>
       <AgentsLayer
@@ -496,7 +509,7 @@ function ProjectAgents({
       ))}
       <primitive object={bodiless} />
       <RouteLines nav={nav} ids={bodyIds} />
-      <TeamDecorations views={models?.views ?? []} store={store} />
+      <TeamDecorations views={decorated} store={store} />
     </>
   );
 }
