@@ -914,6 +914,8 @@ export class CrewFormation {
           );
         })
       : undefined;
+    // The first still frame after a walk: what was carried there has not been looked at yet.
+    const arriving = this.stepped && !moved;
     this.stepped = moved && keepPlaces;
     const previousParent = { x: this.x, z: this.z };
     if (!keepPlaces) this.trail.length = 0;
@@ -1060,7 +1062,7 @@ export class CrewFormation {
       const firstRow = index < CREW_INDIVIDUAL_LIMIT;
       const parking = parkingFor(index);
       if (
-        preserveOffsets ||
+        (preserveOffsets && (!arriving || leavesPlaces(spot))) ||
         (parking
           ? distance(parking, spot) < 1e-8
           : (!firstRow || visible(spot)) &&

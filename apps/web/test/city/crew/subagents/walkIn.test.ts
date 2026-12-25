@@ -22,8 +22,13 @@ const PLACES = [
 ];
 const worker = (id: string, area: NavIntent["area"]): NavIntent => ({ id, area });
 
-/** Walks a session with three helpers to `area` behind `ahead` others, until all stand. */
-function walkIn(area: NavIntent["area"], ahead: number) {
+const THREE = ["a", "b", "c"];
+
+/**
+ * Walks a session with three helpers to `area` behind `ahead` others, until all stand. From its
+ * first still frame there its crew is `then`.
+ */
+function walkIn(area: NavIntent["area"], ahead: number, then: string[] = THREE) {
   const nav = createNavigator();
   const others = Array.from({ length: ahead }, (_, i) => worker(`o${i}`, area));
   nav.sync(others, { place: true });
@@ -32,7 +37,8 @@ function walkIn(area: NavIntent["area"], ahead: number) {
   nav.tick(50);
   nav.sync([...others, worker("me", area)]);
   const formation = new CrewFormation();
-  let helpers: { x: number; z: number }[] = [];
+  let helpers = new Map<string, { x: number; z: number }>();
+  let ids = THREE;
   let parent = { x: 0, z: 0 };
   let farthestStep = 0;
   for (let t = 100, still = 0; still < 40; t += 50) {
@@ -41,39 +47,58 @@ function walkIn(area: NavIntent["area"], ahead: number) {
     if (!me) throw new Error("no walker");
     still = me.x === parent.x && me.z === parent.z && me.state !== "walking" ? still + 1 : 0;
     parent = { x: me.x, z: me.z };
-    const next = formation.at(parent, 1, 3, t, undefined, ["a", "b", "c"]).map((spot) => {
-      const way = groundSpot(spot, 1, 1, spot.handAngle);
-      const at = clearOfParent(way, 0, spot.radius, undefined, spot.hand);
-      return { x: parent.x + at.x, z: parent.z + at.z };
-    });
+    if (still > 0) ids = then;
+    const next = new Map(
+      formation.at(parent, 1, ids.length, t, undefined, ids).map((spot, i) => {
+        const way = groundSpot(spot, 1, 1, spot.handAngle);
+        const at = clearOfParent(way, 0, spot.radius, undefined, spot.hand);
+        return [ids[i] as string, { x: parent.x + at.x, z: parent.z + at.z }];
+      }),
+    );
     if (still > 0) {
-      next.forEach((p, i) => {
-        const was = helpers[i] as { x: number; z: number };
-        farthestStep = Math.max(farthestStep, Math.hypot(p.x - was.x, p.z - was.z));
-      });
+      for (const [id, p] of next) {
+        const was = helpers.get(id);
+        if (was) farthestStep = Math.max(farthestStep, Math.hypot(p.x - was.x, p.z - was.z));
+      }
     }
     helpers = next;
   }
   const theirs = PLACES.filter((p) => Math.hypot(p.x - parent.x, p.z - parent.z) > 0.3);
-  const inPlace = helpers.filter((h) =>
+  // One that only now joins has no way here to walk: the three that came are judged.
+  const came = THREE.flatMap((id) => helpers.get(id) ?? []);
+  const inPlace = came.filter((h) =>
     theirs.some((p) => Math.hypot(h.x - p.x, h.z - p.z) < 0.5),
   ).length;
   return { inPlace, farthestStep };
 }
 
+function sweep(then?: string[]) {
+  const there: string[] = [];
+  let farthest = 0;
+  for (const { id } of L.areas) {
+    for (let ahead = 0; ahead < 5 + LINE; ahead++) {
+      const { inPlace, farthestStep } = walkIn(id, ahead, then);
+      if (inPlace > 0) there.push(`${id} behind ${ahead}: ${inPlace}`);
+      farthest = Math.max(farthest, farthestStep);
+    }
+  }
+  return { there, farthest };
+}
+
 describe("a family walking to a desk or into a line", () => {
   it("leaves the others' places free, and walks there", { timeout: 200_000 }, () => {
-    const there: string[] = [];
-    let farthest = 0;
-    for (const { id } of L.areas) {
-      for (let ahead = 0; ahead < 5 + LINE; ahead++) {
-        const { inPlace, farthestStep } = walkIn(id, ahead);
-        if (inPlace > 0) there.push(`${id} behind ${ahead}: ${inPlace}`);
-        farthest = Math.max(farthest, farthestStep);
-      }
-    }
+    const { there, farthest } = sweep();
     expect(there).toEqual([]);
     // A helper that has further to go walks it: no frame moves one more than a long stride.
+    expect(farthest).toBeLessThan(0.7);
+  });
+
+  it.each([
+    ["one joins", ["a", "b", "c", "d"]],
+    ["one leaves", ["a", "c"]],
+  ])("leaves them free when %s as it stops", { timeout: 200_000 }, (_, then) => {
+    const { there, farthest } = sweep(then);
+    expect(there).toEqual([]);
     expect(farthest).toBeLessThan(0.7);
   });
 });
