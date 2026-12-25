@@ -32,9 +32,9 @@ describe("attentionEmote on break", () => {
     expect(attentionEmote({ level: "waiting", kind: "turn_ended" }, "smoke")).toBe("puff");
   });
 
-  it("keeps needs-you and trouble emotes over any break emote", () => {
+  it("never puts a break emote on someone who needs you or is in trouble", () => {
     for (const a of ACTIVITIES) {
-      expect(attentionEmote({ level: "needs_you", kind: "permission" }, a)).toBe("!");
+      expect(attentionEmote({ level: "needs_you", kind: "permission" }, a)).toBeNull();
       expect(attentionEmote({ level: "trouble", kind: "silent" }, a)).toBe("?");
       expect(attentionEmote({ level: "trouble", kind: "stop_failure" }, a)).toBe("sweat");
     }

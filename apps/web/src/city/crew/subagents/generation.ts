@@ -23,10 +23,8 @@ export function crewLineage(agent: Agent, byId: ReadonlyMap<string, Agent>): str
 /** The deepest generation drawn as a bot. Generation 1 is a parent's own subagent. */
 export const MAX_BOT_GENERATION = 2;
 
-/** Size of a subagent bot. The same numbers the block agents use, so the crew and the city match. */
-export function subagentScale(generation: number): number {
-  return agentScale("subagent", Math.max(1, generation));
-}
+/** Size of a subagent bot, the same at every generation and in both renderers. */
+export const HELPER_SCALE = agentScale("subagent");
 
 export interface Generational {
   readonly generation: number;

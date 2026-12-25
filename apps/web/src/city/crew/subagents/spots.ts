@@ -8,7 +8,6 @@ import {
   type WorkstationSlot,
 } from "../../layout/index.ts";
 import { CREW_INDIVIDUAL_LIMIT } from "./crew.ts";
-import { subagentScale } from "./generation.ts";
 
 // Where a family stands around its parent (+z is the front). Distances are for a full-size
 // parent and shrink with `reach`. The "+N crew" marker has its own spot to the side.
@@ -74,9 +73,15 @@ export function doorRadius(reach: number): number {
   return DOOR_RADIUS * reach;
 }
 
-/** The distance factor for a family whose parent is of `parentGeneration` (0: not a subagent). */
+const REACH_STEP = 0.6;
+const MIN_REACH = 0.3;
+
+/**
+ * The distance factor for a family whose parent is of `parentGeneration` (0: not a subagent).
+ * Bodies keep their size at every generation; only the ground a family spreads over shrinks.
+ */
 export function reachOf(parentGeneration: number): number {
-  return parentGeneration < 1 ? 1 : subagentScale(parentGeneration);
+  return parentGeneration < 1 ? 1 : Math.max(MIN_REACH, REACH_STEP ** parentGeneration);
 }
 
 export interface Spot {

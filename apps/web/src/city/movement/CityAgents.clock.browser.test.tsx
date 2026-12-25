@@ -77,7 +77,7 @@ async function ringStepAt(now: number): Promise<number | undefined> {
   const material = ringOf()?.material as Material | undefined;
   await screen.unmount();
   for (let step = 0; step <= 12; step++) {
-    if (ringMaterial("red", step) === material) return step;
+    if (ringMaterial(step) === material) return step;
   }
   return undefined;
 }

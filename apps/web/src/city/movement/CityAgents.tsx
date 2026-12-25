@@ -358,7 +358,7 @@ function ProjectAgents({
     <>
       <AgentsLayer agents={views} reducedMotion={reduced} onLabels={onLabels} now={store.now} />
       <primitive object={bodiless} />
-      <TeamDecorations views={models?.views ?? []} store={store} reducedMotion={reduced} />
+      <TeamDecorations views={models?.views ?? []} store={store} />
     </>
   );
 }

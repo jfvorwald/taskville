@@ -40,9 +40,8 @@ function gaps(times: readonly number[]): number[] {
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 
 describe("attentionPulse: needs you", () => {
-  it("is a red ring whose intensity stays within 0..1", () => {
+  it("is a ring whose intensity stays within 0..1", () => {
     const first = attentionPulse("needs_you", { elapsedMs: 0, reducedMotion: false });
-    expect(first.hue).toBe("red");
     expect(first.ring).toBe(true);
     for (const v of sample("needs_you", 0, 5_000)) {
       expect(v).toBeGreaterThanOrEqual(0);
@@ -98,7 +97,6 @@ describe("attentionPulse: needs you", () => {
 
     const late = attentionPulse("needs_you", { elapsedMs: 14 * MIN, reducedMotion: false });
     expect(late.ring).toBe(true);
-    expect(late.hue).toBe("red");
     expect(late.frequencyHz).toBeGreaterThan(0);
     expect(late.frequencyHz).toBeLessThan(
       attentionPulse("needs_you", { elapsedMs: 2 * MIN, reducedMotion: false }).frequencyHz,
@@ -118,23 +116,19 @@ describe("attentionPulse: needs you", () => {
 });
 
 describe("attentionPulse: trouble", () => {
-  it("is an amber ring that pulses slower than needs-you", () => {
-    const first = attentionPulse("trouble", { elapsedMs: 0, reducedMotion: false });
-    expect(first.hue).toBe("amber");
-    expect(first.ring).toBe(true);
-    const troubleGaps = gaps(peakTimes(sample("trouble", 0, 30_000), 0));
-    const needsGaps = gaps(peakTimes(sample("needs_you", 0, 30_000), 0));
-    expect(troubleGaps.length).toBeGreaterThan(3);
-    expect(mean(troubleGaps)).toBeGreaterThanOrEqual(mean(needsGaps) * 2);
-    expect(first.frequencyHz).toBeLessThanOrEqual(0.5);
-    expect(first.frequencyHz).toBeGreaterThan(0);
+  it("has no ring and never pulses: a steady outline on the robot marks it", () => {
+    for (const reducedMotion of [false, true]) {
+      const state = attentionPulse("trouble", { elapsedMs: 1_234, reducedMotion });
+      expect(state.ring).toBe(false);
+      expect(state.frequencyHz).toBe(0);
+      expect(new Set(sample("trouble", 0, 8_000, reducedMotion)).size).toBe(1);
+    }
   });
 });
 
 describe("attentionPulse: waiting", () => {
-  it("has no hue, no ring and no pulse", () => {
+  it("has no ring and no pulse", () => {
     const state = attentionPulse("waiting", { elapsedMs: 5_000, reducedMotion: false });
-    expect(state.hue).toBeNull();
     expect(state.ring).toBe(false);
     expect(state.frequencyHz).toBe(0);
     expect(new Set(sample("waiting", 0, 5_000)).size).toBe(1);
@@ -142,7 +136,7 @@ describe("attentionPulse: waiting", () => {
 });
 
 describe("attentionPulse: reduced motion", () => {
-  it("makes needs-you a steady red ring that does not oscillate", () => {
+  it("makes needs-you a steady ring that does not oscillate", () => {
     const values = [
       ...sample("needs_you", 0, 5_000, true),
       ...sample("needs_you", 11 * MIN, 5_000, true),
@@ -151,23 +145,11 @@ describe("attentionPulse: reduced motion", () => {
     expect(values[0]).toBeGreaterThan(0);
     const state = attentionPulse("needs_you", { elapsedMs: 1_234, reducedMotion: true });
     expect(state.ring).toBe(true);
-    expect(state.hue).toBe("red");
-    expect(state.frequencyHz).toBe(0);
-  });
-
-  it("makes trouble a steady amber ring", () => {
-    const values = sample("trouble", 0, 8_000, true);
-    expect(new Set(values).size).toBe(1);
-    expect(values[0]).toBeGreaterThan(0);
-    const state = attentionPulse("trouble", { elapsedMs: 777, reducedMotion: true });
-    expect(state.ring).toBe(true);
-    expect(state.hue).toBe("amber");
     expect(state.frequencyHz).toBe(0);
   });
 
   it("leaves waiting as it was", () => {
     const state = attentionPulse("waiting", { elapsedMs: 100, reducedMotion: true });
-    expect(state.hue).toBeNull();
     expect(state.ring).toBe(false);
   });
 });

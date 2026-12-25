@@ -8,6 +8,7 @@ import { colorMaterial } from "../../agents/resources.ts";
 import type { AgentView } from "../../agents/types.ts";
 import { useAttributedView } from "../strict-attribution/index.ts";
 import { crewGeometries } from "../subagents/resources.ts";
+import { SIGNAL_HEX } from "../subagents/tint.ts";
 import { crewAttribution, leadDotTargets } from "./attribution.ts";
 
 // M5.10: what a team lead wears when someone on its team needs you (ARCHITECTURE 2.9, #120). The
@@ -15,7 +16,7 @@ import { crewAttribution, leadDotTargets } from "./attribution.ts";
 // is SubagentCrew's; this adds the lead's red dot for a stuck teammate and the "for: <teammate>"
 // label when the attribution is indirect (split-pane, heuristic).
 
-const RED = "#d9534f";
+const REQUEST = SIGNAL_HEX.needs_you;
 
 function LeadMarks({
   view,
@@ -35,9 +36,9 @@ function LeadMarks({
     <group ref={root}>
       {dot && (
         <mesh
-          position={[0.2, 1.3, 0]}
+          position={[0.6, 3.35, -0.6]}
           geometry={crewGeometries().dot}
-          material={colorMaterial(RED)}
+          material={colorMaterial(REQUEST)}
           userData={{ needsYouDot: view.id }}
         />
       )}

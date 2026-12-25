@@ -1,0 +1,349 @@
+import {
+  Bone,
+  Group,
+  type Material,
+  Matrix4,
+  type Object3D,
+  Quaternion,
+  Skeleton,
+  SkinnedMesh,
+  Sphere,
+  Vector3,
+} from "three";
+import { CITY_CAMERA } from "../../layout/index.ts";
+import { agentScale } from "../scale.ts";
+import { LOOP_SECONDS, type WorkArea } from "../workLoop.ts";
+import {
+  BONES,
+  type BoneName,
+  legLength,
+  PROPORTIONS,
+  type RobotKind,
+  robotGeometry,
+  WRIST,
+} from "./geometry.ts";
+import { robotMaterials } from "./materials.ts";
+
+export type { BoneName, RobotKind } from "./geometry.ts";
+
+// One robot: a skinned mesh over shared geometry, and the few bones that pose it. A frame writes
+// bone transforms through module scratch objects and allocates nothing.
+
+/** World meters per unit of the shared geometry: a session is 70 px tall at 1440 by 900. */
+export const BODY_SCALE = 3.37;
+
+/** Ground covered by one full walk cycle, in units of the geometry; see `footPath`. */
+const STRIDE = 0.6;
+/** Farther than this in one frame is a new place, not a step. */
+const MAX_STEP = 1.5;
+const STEP_EPSILON = 1e-4;
+/** Someone who needs you turns to the city's viewer, a little off so the visor keeps its depth. */
+const FACE_VIEWER = (CITY_CAMERA.azimuth * Math.PI) / 180 - 0.13;
+
+export interface RobotInput {
+  /** Where the feet are in the city; only the distance walked since the last update counts. */
+  x: number;
+  z: number;
+  heading: number;
+  work: WorkArea | undefined;
+  asking: boolean;
+  /** Both hands hold something in front, also on the way. */
+  carrying?: boolean;
+  /** The clock the work loops follow. */
+  seconds: number;
+  /** Reduced motion: no walking, no work loops. */
+  still: boolean;
+}
+
+export interface Robot {
+  /** Add this to the agent's group, which owns the position, the heading and the scale. */
+  readonly root: Group;
+  readonly mesh: SkinnedMesh;
+  /** Top of the helmet above the ground, in world meters at scale 1. */
+  readonly crown: number;
+  update(input: RobotInput): void;
+  bone(name: BoneName): Bone;
+  boneIndex(name: BoneName): number;
+  /** Lays `object`, a child of the same group as `root`, exactly over a bone. */
+  follow(name: "body" | "head", object: Object3D): void;
+  setMaterials(materials: Material[]): void;
+  dispose(): void;
+}
+
+const NEUTRAL = { suit: "#8d8ae0" };
+const TAU = Math.PI * 2;
+const UP = new Vector3(0, 1, 0);
+
+const shoulder = new Vector3();
+const palm = new Vector3();
+const elbow = new Vector3();
+const wrist = new Vector3();
+const pole = new Vector3();
+const span = new Vector3();
+const ankle = new Vector3();
+const socket = new Vector3();
+const knee = new Vector3();
+const foot = { y: 0, z: 0 };
+const turnTo = new Quaternion();
+const composed = new Matrix4();
+
+/** One foot over a cycle: planted while the body passes, then lifted and brought forward. */
+export function footPath(cycle: number, out: { y: number; z: number }): void {
+  const phase = cycle - Math.floor(cycle);
+  if (phase <= 0.5) {
+    out.y = 0;
+    out.z = STRIDE / 4 - STRIDE * phase;
+    return;
+  }
+  const q = 2 * phase - 1;
+  out.y = 0.078 * Math.sin(Math.PI * q) ** 2;
+  out.z = -STRIDE / 4 + (STRIDE / 2) * q - (STRIDE * Math.sin(TAU * q)) / TAU;
+}
+
+/** Stands `bone` on `from`, its length along the way to `to`. */
+function link(bone: Bone, from: Vector3, to: Vector3): void {
+  bone.position.copy(from);
+  bone.quaternion.setFromUnitVectors(UP, span.subVectors(to, from).normalize());
+}
+
+/** The elbow for a palm: `pole` picks the way it folds. */
+function bendArm(upper: number, forearm: number): void {
+  span.subVectors(palm, shoulder);
+  const distance = span.length();
+  span.divideScalar(distance);
+  const along = (distance * distance + upper * upper - forearm * forearm) / (2 * distance);
+  const bend = Math.sqrt(Math.max(0, upper * upper - along * along));
+  pole.addScaledVector(span, -span.dot(pole)).normalize();
+  elbow.copy(shoulder).addScaledVector(span, along).addScaledVector(pole, bend);
+}
+
+export function createRobot(kind: RobotKind): Robot {
+  const size = PROPORTIONS[kind];
+  const pip = kind === "pip";
+  const worldStride = STRIDE * BODY_SCALE * agentScale(pip ? "subagent" : "session");
+  const leg = legLength(size.hip);
+
+  const root = new Group();
+  const turn = new Group();
+  turn.scale.setScalar(BODY_SCALE);
+  root.add(turn);
+
+  const bones = BONES.map((name) => {
+    const bone = new Bone();
+    bone.name = name;
+    return bone;
+  });
+  const byName = Object.fromEntries(BONES.map((name, i) => [name, bones[i]])) as Record<
+    BoneName,
+    Bone
+  >;
+  turn.add(byName.ground, byName.body);
+  byName.body.add(
+    byName.head,
+    byName.book,
+    byName.upperArmLeft,
+    byName.forearmLeft,
+    byName.handLeft,
+    byName.upperArmRight,
+    byName.forearmRight,
+    byName.handRight,
+  );
+  byName.handLeft.add(byName.fingers, byName.palm);
+  byName.handRight.add(byName.hammer, byName.beaker);
+  const legs = ([1, -1] as const).map((s) => {
+    const side = s === 1 ? "Left" : "Right";
+    const parts = {
+      s,
+      thigh: byName[`thigh${side}`],
+      shin: byName[`shin${side}`],
+      foot: byName[`foot${side}`],
+    };
+    turn.add(parts.thigh, parts.shin, parts.foot);
+    return parts;
+  });
+  const arms = ([1, -1] as const).map((s) => {
+    const side = s === 1 ? "Left" : "Right";
+    return {
+      s,
+      upper: byName[`upperArm${side}`],
+      fore: byName[`forearm${side}`],
+      hand: byName[`hand${side}`],
+    };
+  });
+  byName.head.position.y = size.head;
+  byName.book.position.set(0, 0.08, 0.278);
+  byName.book.rotation.x = 0.45;
+
+  const mesh = new SkinnedMesh(robotGeometry(kind), robotMaterials(NEUTRAL));
+  // Parts are modelled around their own bone, so every inverse is the identity.
+  mesh.bind(
+    new Skeleton(
+      bones,
+      bones.map(() => new Matrix4()),
+    ),
+    new Matrix4(),
+  );
+  // three.js would measure the posed body once and keep that; this holds any pose.
+  mesh.boundingSphere = new Sphere(new Vector3(0, 0.6, 0), 1);
+  // The hover glow and the pointer use the plain shapes beside it (`AgentBlock`, `SubagentCrew`).
+  mesh.userData.isHull = true;
+  mesh.raycast = () => {};
+  turn.add(mesh);
+
+  let lastX: number | undefined;
+  let lastZ = 0;
+  let cycle = 0;
+
+  const update = (input: RobotInput) => {
+    const { asking, still } = input;
+    const step = lastX === undefined ? 0 : Math.hypot(input.x - lastX, input.z - lastZ);
+    lastX = input.x;
+    lastZ = input.z;
+    const walking = !still && step > STEP_EPSILON && step < MAX_STEP;
+    // The cycle follows the ground covered, so the standing foot stays where it is.
+    if (walking) cycle = (cycle + step / worldStride) % 1;
+    const work = walking || asking ? undefined : input.work;
+    const loop = still ? 0.25 : input.seconds / LOOP_SECONDS;
+    const beat = Math.sin(loop * TAU);
+    const reading = work === "archives";
+    const carrying = input.carrying === true && !asking;
+
+    const sway = walking ? Math.sin(cycle * TAU) : 0;
+    const tilt = walking ? Math.cos(cycle * TAU) : 0;
+    turn.rotation.y = asking && !walking ? FACE_VIEWER - input.heading : 0;
+    const { body, head } = byName;
+    body.position.set(
+      0.012 * sway,
+      size.hip + (walking ? -0.018 * Math.cos(cycle * TAU * 2) : 0),
+      0,
+    );
+    body.rotation.set(
+      walking ? 0.105 : work === undefined ? 0 : 0.044,
+      -0.102 * tilt,
+      asking ? 0.045 : -sway * 0.038,
+    );
+    head.rotation.set(
+      asking
+        ? -0.21
+        : reading
+          ? 0.241 + 0.02 * beat
+          : work !== undefined
+            ? 0.12
+            : walking
+              ? -0.148
+              : -0.16,
+      asking ? 0.07 : tilt * 0.084,
+      asking ? 0.09 : walking ? sway * 0.024 : pip ? 0.039 : -0.046,
+    );
+    head.position.z = reading ? 0.043 : 0;
+
+    byName.palm.scale.setScalar(asking ? 1.08 : 0);
+    byName.fingers.scale.setScalar(asking ? 0 : 1);
+    byName.book.scale.setScalar(reading ? 1 : 0);
+    byName.hammer.scale.setScalar(work === "workshop" ? 1 : 0);
+    byName.beaker.scale.setScalar(work === "testLab" ? 1 : 0);
+
+    for (const l of legs) {
+      if (walking) footPath(cycle + (l.s === 1 ? 0.5 : 0), foot);
+      else {
+        foot.y = 0;
+        foot.z = 0.018 * l.s;
+      }
+      const x = l.s * (size.legX + 0.023);
+      ankle.set(x, 0.089 + foot.y, foot.z);
+      socket.set(l.s * size.legX + 0.012 * sway, body.position.y - 0.015, 0);
+      const bend = Math.sqrt(Math.max(0, leg * leg - socket.distanceToSquared(ankle) / 4));
+      pole
+        .set(l.s * 0.08, (ankle.z - socket.z) / (socket.y - ankle.y), 1)
+        .normalize()
+        .multiplyScalar(bend);
+      knee.addVectors(ankle, socket).multiplyScalar(0.5).add(pole);
+      link(l.thigh, knee, socket);
+      link(l.shin, ankle, knee);
+      l.foot.position.set(x, foot.y, foot.z);
+      l.foot.rotation.set(walking ? foot.y * 2.2 : 0, l.s * (walking ? 0.047 : 0.135), 0);
+    }
+
+    for (const { s, upper, fore, hand } of arms) {
+      const raised = s === 1 && asking;
+      let settle = 0.68;
+      shoulder.set(s * size.shoulder[0], size.shoulder[1], 0.003);
+      pole.set(s * 0.12, 0, -1);
+      if (raised) {
+        pole.set(s * 0.9, -0.47, -0.24);
+        palm.set(pip ? 0.461 : 0.478, pip ? 0.475 : 0.479, -0.016);
+        hand.rotation.set(-0.29, 0.26, Math.PI - 0.13);
+        settle = 0;
+      } else if (reading || carrying) {
+        pole.set(s * 0.45, -1, 0);
+        palm.set(s * 0.168, 0.078, 0.234);
+        hand.rotation.set(-1.68, -s * 0.4, 0);
+        settle = 0.48;
+      } else if (work === "workshop") {
+        pole.set(s * 0.5, -1, -0.2);
+        if (s === -1) {
+          // Raise the hammer, strike, recover; the other hand steadies the work.
+          palm.set(-0.16, 0.2 + 0.13 * beat, 0.22);
+          hand.rotation.set(-0.35 - 0.75 * beat, 0, 0);
+        } else {
+          palm.set(0.11, -0.01, 0.23);
+          hand.rotation.set(-1.4, 0, 0);
+        }
+        settle = 0;
+      } else if (work === "testLab") {
+        pole.set(s * 0.5, -1, -0.2);
+        if (s === -1) {
+          palm.set(-0.1, 0.1, 0.24);
+          hand.rotation.set(0.1, 0, 0.3 * beat);
+        } else {
+          palm.set(0.12, 0.03, 0.22);
+          hand.rotation.set(-1.3, 0, 0);
+        }
+        settle = 0;
+      } else if (walking) {
+        palm.set(s * 0.19, -0.105 + 0.061 * tilt * s, 0.051 + 0.218 * tilt * s);
+        hand.rotation.set(-0.4 - 0.57 * tilt * s, s * 0.55, s * 0.1);
+      } else {
+        palm.set(s * 0.209, pip ? -0.124 : -0.166, 0.08);
+        hand.rotation.set(-0.23, s * 0.55, s * 0.1);
+      }
+      bendArm(size.upperArm, size.forearm);
+      hand.position.copy(palm);
+      if (settle > 0) {
+        span.subVectors(elbow, palm).normalize();
+        hand.quaternion.slerp(turnTo.setFromUnitVectors(UP, span), settle);
+      }
+      wrist.lerpVectors(palm, elbow, WRIST);
+      link(upper, elbow, shoulder);
+      link(fore, wrist, elbow);
+    }
+  };
+
+  const robot: Robot = {
+    root,
+    mesh,
+    crown: (size.hip + size.head + size.helmetTop) * BODY_SCALE,
+    update,
+    bone: (name) => byName[name],
+    boneIndex: (name) => BONES.indexOf(name),
+    follow(name, object) {
+      turn.updateMatrix();
+      byName.body.updateMatrix();
+      composed.multiplyMatrices(turn.matrix, byName.body.matrix);
+      if (name === "head") {
+        byName.head.updateMatrix();
+        composed.multiply(byName.head.matrix);
+      }
+      composed.decompose(object.position, object.quaternion, object.scale);
+    },
+    setMaterials(materials) {
+      if (mesh.material !== materials) mesh.material = materials;
+    },
+    dispose() {
+      mesh.skeleton.dispose();
+    },
+  };
+  update({ x: 0, z: 0, heading: 0, work: undefined, asking: false, seconds: 0, still: true });
+  lastX = undefined;
+  return robot;
+}

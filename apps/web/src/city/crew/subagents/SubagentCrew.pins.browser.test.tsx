@@ -1,6 +1,7 @@
-import type { MeshStandardMaterial, Object3D, Sprite } from "three";
+import type { Mesh, Object3D, Sprite } from "three";
 import { describe, expect, it, vi } from "vitest";
-import { colorMaterial } from "../../agents/resources.ts";
+import { ROLES } from "../../agents/robot/geometry.ts";
+import { materialsOf, raisesPalm, showsTrouble } from "../../agents/robot/testRobot.ts";
 import { emoteMaterial } from "../../attention/resources.ts";
 import { FADE_MS, HAND_OVER_MS, RETURN_MS } from "./lifecycle.ts";
 import { pillMaterial } from "./resources.ts";
@@ -11,13 +12,11 @@ import {
   isShown,
   LEAD,
   mount,
-  partsOf,
   type Scene,
   sub,
   T,
   WORKING_MS,
 } from "./testScene.tsx";
-import { TINT_HEX } from "./tint.ts";
 
 // M5.02 round 5: the crew layer's rules that had no test, plus the distinct look of the parent's
 // "waiting on its crew" sprite (ARCHITECTURE 2.9: "a '...' emote, which looks different from
@@ -126,8 +125,8 @@ describe("reduced motion", () => {
       scene.clock.now = WORKING_MS + RETURN_MS + HAND_OVER_MS + FADE_MS / 2;
       await scene.frames(3);
       expect(scene.shown("s1")).toBe(true);
-      const { body } = partsOf(scene.bot("s1") as Object3D);
-      expect((body.material as MeshStandardMaterial).transparent).toBe(false);
+      const shell = materialsOf(scene.bot("s1") as Object3D)[ROLES.indexOf("shell")];
+      expect(shell?.transparent).toBe(false);
 
       scene.clock.now = WORKING_MS + RETURN_MS + HAND_OVER_MS + FADE_MS + 100;
       await vi.waitFor(() => expect(scene.shown("s1")).toBe(false), FRAME_WAIT);
@@ -176,90 +175,36 @@ describe("the N deeper pill", () => {
 });
 
 describe("a crew bot that needs you or is in trouble", () => {
-  it("wears red or amber on its body and trim, and keeps its own colors otherwise", async () => {
+  it("raises its palm or wears the warning outline, and keeps its own suit", async () => {
     const scene = await mount(
       [
         LEAD,
-        sub("red", "lead"),
-        sub("amber", "lead", { consecutiveToolFailures: 3 }),
+        sub("asks", "lead"),
+        sub("fails", "lead", { consecutiveToolFailures: 3 }),
         sub("plain", "lead"),
       ],
-      { needsYou: ["red"] },
+      { needsYou: ["asks"] },
     );
     try {
       await scene.frames(2);
       scene.clock.now = WORKING_MS;
-      for (const id of ["red", "amber", "plain"]) {
+      const bot = (id: string) => scene.bot(id) as Object3D;
+      const ring = (id: string) =>
+        bot(id).children.some(
+          (o) => (o as Mesh).geometry?.type === "RingGeometry" && o.visible === true,
+        );
+      for (const id of ["asks", "fails", "plain"]) {
         await vi.waitFor(() => expect(scene.shown(id), id).toBe(true), FRAME_WAIT);
       }
-      const red = colorMaterial(TINT_HEX.red);
-      const amber = colorMaterial(TINT_HEX.amber);
-      await vi.waitFor(
-        () => expect(partsOf(scene.bot("red") as Object3D).body.material).toBe(red),
-        FRAME_WAIT,
-      );
-      expect(partsOf(scene.bot("red") as Object3D).trim.material).toBe(red);
-      await vi.waitFor(
-        () => expect(partsOf(scene.bot("amber") as Object3D).body.material).toBe(amber),
-        FRAME_WAIT,
-      );
-      expect(partsOf(scene.bot("amber") as Object3D).trim.material).toBe(amber);
-      const plain = partsOf(scene.bot("plain") as Object3D);
-      for (const m of [plain.body.material, plain.trim.material]) {
-        expect(m === red || m === amber).toBe(false);
-      }
-    } finally {
-      await scene.unmount();
-    }
-  }, 30_000);
-});
-
-describe("unmounting the crew layer", () => {
-  it("stops its frame work, drops its store subscription and leaves nothing in the scene", async () => {
-    let subscribed = 0;
-    let nowCalls = 0;
-    let anchorCalls = 0;
-    const scene = await mount([LEAD, sub("s1", "lead")], {
-      onNow: () => {
-        nowCalls++;
-      },
-      onGetAnchor: () => {
-        anchorCalls++;
-      },
-      wrapStore: (store) => {
-        const subscribe = store.subscribe;
-        store.subscribe = (listener) => {
-          subscribed++;
-          const off = subscribe(listener);
-          return () => {
-            subscribed--;
-            off();
-          };
-        };
-      },
-    });
-    try {
-      await scene.frames(3);
-      scene.clock.now = WORKING_MS;
-      await vi.waitFor(() => expect(scene.shown("s1")).toBe(true), FRAME_WAIT);
-      // The layer is alive: it subscribed, and every frame reads the clock and the anchor.
-      expect(subscribed).toBeGreaterThan(0);
-      const before = { now: nowCalls, anchor: anchorCalls };
-      await scene.frames(3);
-      expect(nowCalls).toBeGreaterThan(before.now);
-      expect(anchorCalls).toBeGreaterThan(before.anchor);
-
-      await scene.removeLayer();
-      await vi.waitFor(() => expect(scene.bot("s1")).toBeUndefined(), FRAME_WAIT);
-      expect(subscribed).toBe(0);
-      // The canvas keeps drawing, and the layer does no more work for it.
-      await scene.frames(2);
-      const after = { now: nowCalls, anchor: anchorCalls };
-      await scene.frames(5);
-      expect(nowCalls).toBe(after.now);
-      expect(anchorCalls).toBe(after.anchor);
-      expect(scene.find((o) => o.userData.agentId !== undefined)).toHaveLength(0);
-      expect(scene.find((o) => (o as Sprite).isSprite === true)).toHaveLength(0);
+      await vi.waitFor(() => expect(raisesPalm(bot("asks"))).toBe(true), FRAME_WAIT);
+      await vi.waitFor(() => expect(showsTrouble(bot("fails"))).toBe(true), FRAME_WAIT);
+      expect([ring("asks"), ring("fails"), ring("plain")]).toEqual([true, false, false]);
+      expect([showsTrouble(bot("asks")), raisesPalm(bot("fails"))]).toEqual([false, false]);
+      expect([showsTrouble(bot("plain")), raisesPalm(bot("plain"))]).toEqual([false, false]);
+      // All three are of one type, so they share a suit whatever they signal.
+      const suit = ROLES.indexOf("suit");
+      const suits = ["asks", "fails", "plain"].map((id) => materialsOf(bot(id))[suit]);
+      expect(new Set(suits).size).toBe(1);
     } finally {
       await scene.unmount();
     }

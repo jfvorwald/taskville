@@ -1,21 +1,32 @@
 import { useFrame } from "@react-three/fiber";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Group, type Mesh, type Object3D, type Sprite, Vector3 } from "three";
-import type { Agent } from "../../../data/domain.ts";
+import { type Agent, type Attention, presenceIndex } from "../../../data/domain.ts";
 import { useData } from "../../../data/react.ts";
 import { type DataStore, dataStore } from "../../../data/store.ts";
 import { type AnchorSource, worldAnchors } from "../../../overlays/host/index.ts";
 import { agentColors } from "../../agents/identity.ts";
 import { LABEL_HEIGHT } from "../../agents/labelEntries.ts";
-import { colorMaterial } from "../../agents/resources.ts";
+import { colorMaterial, sharedGeometries } from "../../agents/resources.ts";
+import {
+  FADE_STEPS,
+  pointerMaterial,
+  robotMaterials,
+  suitColor,
+} from "../../agents/robot/materials.ts";
+import { BODY_SCALE, createRobot, type Robot, type RobotInput } from "../../agents/robot/robot.ts";
+import type { AgentView } from "../../agents/types.ts";
+import { areaFor, type WorkArea } from "../../agents/workLoop.ts";
+import { placeEmote } from "../../attention/marks.ts";
+import { useAttentionMarks } from "../../attention/useAttentionMarks.ts";
 import { CITY_LAYOUT } from "../../layout/index.ts";
 import { agentAnchorId } from "../../movement/AgentLabels.tsx";
 import { collapseCrew, crewMarkerLabel } from "./crew.ts";
-import { crewLineage, subagentScale } from "./generation.ts";
+import { crewLineage, HELPER_SCALE } from "./generation.ts";
 import { parentIsWaiting, type SubagentPhase, stillFrame } from "./lifecycle.ts";
 import { crewGeometries, crewMaterial, PILL_SIZE, pillMaterial } from "./resources.ts";
 import { CrewFormation, groundSpot, markerSpot, reachOf } from "./spots.ts";
-import { type CrewBotTint, crewBotTint, TINT_HEX } from "./tint.ts";
+import { type CrewSignal, crewSignal, SIGNAL_HEX } from "./tint.ts";
 import {
   type CrewFamily,
   type CrewMember,
@@ -30,13 +41,15 @@ export interface SubagentCrewProps {
   reducedMotion?: boolean;
 }
 
-// Same spot as the attention emote, so the parent's "..." sits where its other emotes do.
-const EMOTE_SIZE = 0.2;
-const EMOTE_Y = LABEL_HEIGHT - 0.05 - EMOTE_SIZE / 2;
-const MARKER_Y = 0.5;
-const CARRY_POSITION = [0, 0.6, 0.22] as const;
-const HOP_HEIGHT = 0.05;
-const HOP_RATE = 0.012;
+const MARKER_Y = 0.8;
+/** In both hands, in front of the chest. */
+const CARRY_POSITION = [0, 1.55, 1.05] as const;
+/** Beside the helmet of a session, on the viewer's right. */
+const DOT_ASIDE = 0.6;
+const DOT_Y = 3.35;
+/** The "N deeper" pill sits beside the parent's helmet, on the side the emotes leave free. */
+const DEEPER_Y = 3.1;
+const DEEPER_ASIDE = 1.55;
 
 /**
  * The subagents of every parent in the store, mounted inside the scene's `<Canvas>`: small bots
@@ -51,20 +64,38 @@ export function SubagentCrew({
 }: SubagentCrewProps) {
   const agents = useData((s) => s.agents, store);
   const attention = useData((s) => s.attention, store);
+  const state = useData((s) => s.state, store);
   const byId = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
+  // Only observed work is acted out, as for the sessions (`buildModels`).
+  const work = useMemo(() => {
+    const areas = new Map<string, WorkArea>();
+    if (state === null) return areas;
+    const { activity, sessions, toolCalls } = state;
+    const index = presenceIndex({
+      agents: Object.fromEntries(byId),
+      activity,
+      sessions,
+      toolCalls,
+    });
+    for (const id of byId.keys()) {
+      const area = areaFor(activity[id]?.activity ?? "unknown");
+      if (area !== undefined && index.presence(id) === "working") areas.set(id, area);
+    }
+    return areas;
+  }, [state, byId]);
   const lineages = useMemo(
     () => new Map(agents.map((a) => [a.id, crewLineage(a, byId)])),
     [agents, byId],
   );
   // Hidden members carry the urgency of their whole subtree, including counted descendants.
-  const subtreeTints = useMemo(() => {
-    const result = new Map<string, CrewBotTint>();
+  const subtreeSignals = useMemo(() => {
+    const result = new Map<string, CrewSignal>();
     for (const agent of agents) {
       if (agent.finishedAt !== undefined) continue;
-      const tint = crewBotTint(agent, attention);
-      if (tint === undefined) continue;
+      const signal = crewSignal(agent, attention);
+      if (signal === undefined) continue;
       for (const id of [agent.id, ...(lineages.get(agent.id) ?? [])]) {
-        if (result.get(id)?.hue !== "red") result.set(id, tint);
+        if (result.get(id) !== "needs_you") result.set(id, signal);
       }
     }
     return result;
@@ -95,7 +126,8 @@ export function SubagentCrew({
           reducedMotion={reducedMotion}
           onSettled={onSettled}
           byId={byId}
-          subtreeTints={subtreeTints}
+          subtreeSignals={subtreeSignals}
+          work={work}
         />
       ))}
       {attention
@@ -123,11 +155,17 @@ interface Place {
 
 interface BotHandle {
   root: Group;
-  body: Mesh;
-  trim: Mesh;
+  robot: Robot;
+  torso: Mesh;
+  head: Mesh;
+  scarf: Mesh;
   cube: Mesh;
-  bodyHex: string;
+  suitHex: string;
   trimHex: string;
+  input: RobotInput;
+  /** The look last put on, so a frame with the same one assigns nothing. */
+  fade: number;
+  trouble: boolean;
   footing: { x: number; z: number; detouring: boolean } | undefined;
 }
 
@@ -140,7 +178,9 @@ interface CrewFamilyViewProps {
   reducedMotion: boolean;
   onSettled: () => void;
   byId: ReadonlyMap<string, Agent>;
-  subtreeTints: ReadonlyMap<string, CrewBotTint>;
+  subtreeSignals: ReadonlyMap<string, CrewSignal>;
+  /** What each subagent at work is doing, for its pose. */
+  work: ReadonlyMap<string, WorkArea>;
 }
 
 function CrewFamilyView({
@@ -152,27 +192,29 @@ function CrewFamilyView({
   reducedMotion,
   onSettled,
   byId,
-  subtreeTints,
+  subtreeSignals,
+  work,
 }: CrewFamilyViewProps) {
   const attention = useData((s) => s.attention, store);
-  // A subagent that needs you is still red, though it is no longer a block agent with a ring.
-  const tints = useMemo(
-    () => new Map(family.members.map((m) => [m.id, crewBotTint(m, attention)])),
+  const signals = useMemo(
+    () => new Map(family.members.map((m) => [m.id, crewSignal(m, attention)])),
     [family.members, attention],
   );
-  const tintsRef = useRef<ReadonlyMap<string, CrewBotTint | undefined>>(tints);
-  tintsRef.current = tints;
+  const signalsRef = useRef<ReadonlyMap<string, CrewSignal | undefined>>(signals);
+  signalsRef.current = signals;
+  const workRef = useRef(work);
+  workRef.current = work;
   const reach = reachOf(family.parentGeneration);
   const ancestorIds = useMemo(() => {
     const parent = byId.get(family.parentId);
     return [family.parentId, ...(parent === undefined ? [] : (crewLineage(parent, byId) ?? []))];
   }, [family.parentId, byId]);
-  const deepTint = family.deepIds.reduce<CrewBotTint | undefined>((tint, id) => {
-    const next = crewBotTint({ id }, attention);
-    return tint?.hue === "red" ? tint : (next ?? tint);
-  }, undefined);
+  const deepSignal = family.deepIds.reduce<CrewSignal | undefined>(
+    (signal, id) => (signal === "needs_you" ? signal : (crewSignal({ id }, attention) ?? signal)),
+    undefined,
+  );
   const marked = markerSpot(reach);
-  const emoteY = EMOTE_Y * reach + (1 - reach) * 0.4;
+  const parentScale = family.parentGeneration === 0 ? 1 : HELPER_SCALE;
   const root = useRef<Group>(null);
   const waiting = useRef<Sprite>(null);
   const marker = useRef<Sprite>(null);
@@ -180,7 +222,7 @@ function CrewFamilyView({
   const bots = useRef(new Map<string, BotHandle>());
   const fannedAtMs = useRef<number | undefined>(undefined);
   const markerCount = useRef(0);
-  const markerHue = useRef<CrewBotTint["hue"] | undefined>(undefined);
+  const markerSignal = useRef<CrewSignal | undefined>(undefined);
   const live = useRef<string[]>([]);
   const phases = useRef<SubagentPhase[]>([]);
   const slots = useRef(new Map<string, number>());
@@ -392,8 +434,6 @@ function CrewFamilyView({
       const spot = workSpots[index];
       const homeward =
         f.phase === "returning" || f.phase === "handing_over" || f.phase === "fading";
-      const walking = f.phase === "walking_out" || f.phase === "returning";
-      const hop = walking && !reducedMotion ? Math.abs(Math.sin(nowMs * HOP_RATE)) * HOP_HEIGHT : 0;
       bot.root.visible = f.opacity > 0;
       bot.root.userData.crewRepresentative = bot.root.visible ? bot.root : null;
       const desired = groundSpot(spot, reach, f.outward);
@@ -406,11 +446,11 @@ function CrewFamilyView({
       bot.footing.x = doorX + x;
       bot.footing.z = doorZ + z;
       bot.footing.detouring = Math.hypot(x - desired.x, z - desired.z) > 1e-8;
-      bot.root.position.set(x, hop, z);
+      bot.root.position.set(x, 0, z);
       if (bot.root.visible) {
         const point = anchorPoint.current;
         point[0] = doorX + x;
-        point[1] = hop + LABEL_HEIGHT * bot.root.scale.y;
+        point[1] = LABEL_HEIGHT * HELPER_SCALE;
         point[2] = doorZ + z;
         anchors.setAnchor(agentAnchorId(id), point);
       } else anchors.removeAnchor(agentAnchorId(id));
@@ -423,34 +463,50 @@ function CrewFamilyView({
         place.representative = null;
       }
       bot.root.rotation.y = homeward ? desired.angle + Math.PI : desired.angle;
-      const tint = tintsRef.current.get(id);
-      const tinted = tint === undefined ? undefined : TINT_HEX[tint.hue];
-      const body = crewMaterial(tinted ?? bot.bodyHex, f.opacity);
-      if (bot.body.material !== body) bot.body.material = body;
-      const trim = crewMaterial(tinted ?? bot.trimHex, f.opacity);
-      if (bot.trim.material !== trim) bot.trim.material = trim;
-      if (bot.cube.material !== trim) bot.cube.material = trim;
+      const signal = signalsRef.current.get(id);
+      const input = bot.input;
+      input.x = doorX + x;
+      input.z = doorZ + z;
+      input.heading = bot.root.rotation.y;
+      input.work = f.phase === "working" ? workRef.current.get(id) : undefined;
+      input.asking = signal === "needs_you";
+      input.carrying = f.carrying;
+      input.seconds = nowMs / 1000;
+      input.still = reducedMotion;
+      bot.robot.update(input);
+      bot.robot.follow("body", bot.torso);
+      bot.robot.follow("body", bot.scarf);
+      bot.robot.follow("head", bot.head);
+      const fade = Math.round(f.opacity * FADE_STEPS);
+      const trouble = signal === "trouble";
+      if (fade !== bot.fade || trouble !== bot.trouble) {
+        bot.fade = fade;
+        bot.trouble = trouble;
+        bot.robot.setMaterials(robotMaterials({ suit: bot.suitHex, trouble, opacity: f.opacity }));
+        const trim = crewMaterial(bot.trimHex, f.opacity);
+        bot.scarf.material = trim;
+        bot.cube.material = trim;
+      }
       bot.cube.visible = f.carrying;
     }
 
     const count = view.marker?.count ?? 0;
     if (marker.current !== null) {
       marker.current.visible = count > 0;
-      // A hidden bot that needs you must still show: the marker takes the most urgent hue.
-      let urgent: CrewBotTint["hue"] | undefined;
+      // A hidden bot that needs you must still show: the marker takes the most urgent signal.
+      let urgent: CrewSignal | undefined;
       for (const id of view.marker?.hiddenIds ?? []) {
-        const hue = subtreeTints.get(id)?.hue;
-        if (hue === "red") urgent = "red";
-        else if (hue !== undefined && urgent === undefined) urgent = hue;
+        const signal = subtreeSignals.get(id);
+        if (urgent !== "needs_you" && signal !== undefined) urgent = signal;
       }
-      if (count > 0 && (count !== markerCount.current || urgent !== markerHue.current)) {
+      if (count > 0 && (count !== markerCount.current || urgent !== markerSignal.current)) {
         marker.current.material = pillMaterial(
           crewMarkerLabel(count),
-          urgent === undefined ? undefined : TINT_HEX[urgent],
+          urgent === undefined ? undefined : SIGNAL_HEX[urgent],
         );
       }
       markerCount.current = count;
-      markerHue.current = urgent;
+      markerSignal.current = urgent;
     }
     if (waiting.current !== null) {
       waiting.current.visible =
@@ -462,14 +518,20 @@ function CrewFamilyView({
   return (
     <group ref={root} visible={false}>
       {family.members.map((member) => (
-        <CrewBot key={member.id} member={member} register={register} />
+        <CrewBot
+          key={member.id}
+          member={member}
+          record={attention.find((a) => a.agentId === member.id)}
+          reducedMotion={reducedMotion}
+          now={store.now}
+          register={register}
+        />
       ))}
       <sprite
         ref={waiting}
         visible={false}
         material={pillMaterial("... crew")}
-        position={[0, emoteY, 0]}
-        scale={[EMOTE_SIZE, EMOTE_SIZE, 1]}
+        onUpdate={(sprite) => placeEmote(sprite, parentScale)}
         renderOrder={10}
       />
       {family.deepCount > 0 && (
@@ -478,9 +540,10 @@ function CrewFamilyView({
           userData={{ crewAgentIds: family.deepIds }}
           material={pillMaterial(
             `${family.deepCount} deeper`,
-            deepTint === undefined ? undefined : TINT_HEX[deepTint.hue],
+            deepSignal === undefined ? undefined : SIGNAL_HEX[deepSignal],
           )}
-          position={[0.4, emoteY, 0]}
+          position={[0, DEEPER_Y * parentScale, 0]}
+          center={[0.5 - (DEEPER_ASIDE * parentScale) / PILL_SIZE[0], 0.5]}
           scale={[PILL_SIZE[0], PILL_SIZE[1], 1]}
           renderOrder={10}
         />
@@ -503,6 +566,11 @@ function CrewFamilyView({
   );
 }
 
+/** Beside the helmet, along the picture's own horizontal, whatever way the robot faces. */
+function placeDot(dot: Mesh, x: number, z: number, scale: number): void {
+  dot.position.set(x + DOT_ASIDE * scale, DOT_Y * scale, z - DOT_ASIDE * scale);
+}
+
 /** Each request points at its nearest currently drawn ancestor, including after fan-out. */
 function NeedsYouDot({
   lineage,
@@ -523,8 +591,8 @@ function NeedsYouDot({
       const place = places.get(id);
       const anchor =
         id === lineage[lineage.length - 1] ? anchors.getAnchor(agentAnchorId(id)) : undefined;
-      if (place !== undefined && !place.hidden) mesh.position.set(place.x + 0.2, 1, place.z);
-      else if (anchor !== undefined) mesh.position.set(anchor[0] + 0.2, 1.3, anchor[2]);
+      if (place !== undefined && !place.hidden) placeDot(mesh, place.x, place.z, HELPER_SCALE);
+      else if (anchor !== undefined) placeDot(mesh, anchor[0], anchor[2], 1);
       else continue;
       mesh.userData.needsYouDot = id;
       mesh.visible = true;
@@ -536,53 +604,95 @@ function NeedsYouDot({
       ref={dot}
       visible={false}
       geometry={crewGeometries().dot}
-      material={colorMaterial(TINT_HEX.red)}
+      material={colorMaterial(SIGNAL_HEX.needs_you)}
     />
   );
 }
 
 interface CrewBotProps {
   member: CrewMember;
+  record: Attention | undefined;
+  reducedMotion: boolean;
+  now: () => number;
   register: (id: string, handle: BotHandle | null) => void;
 }
 
-/** One subagent bot: a body mesh and a trim mesh from pooled geometry, and a result cube. */
-function CrewBot({ member, register }: CrewBotProps) {
-  const geo = crewGeometries();
-  const colors = agentColors(member.view);
+/** One subagent: the same Pip as in `AgentBlock`, its collar in the parent's color, and a result cube. */
+function CrewBot({ member, record, reducedMotion, now, register }: CrewBotProps) {
+  const geo = sharedGeometries("pip");
+  const { body: suit, trim } = agentColors(member.view);
+  // The parent wears this color as its suit.
+  const collar = suitColor(trim);
+  const robot = useMemo(() => createRobot("pip"), []);
+  useEffect(() => () => robot.dispose(), [robot]);
   const root = useRef<Group>(null);
-  const body = useRef<Mesh>(null);
-  const trim = useRef<Mesh>(null);
+  const torso = useRef<Mesh>(null);
+  const head = useRef<Mesh>(null);
+  const scarf = useRef<Mesh>(null);
   const cube = useRef<Mesh>(null);
 
+  // A waiting subagent waits for its parent, not for you, so it gets no emote.
+  const view = useMemo((): AgentView => {
+    if (record === undefined || record.level === "waiting") return member.view;
+    const sinceMs = Date.parse(record.since);
+    return {
+      ...member.view,
+      attention: {
+        level: record.level,
+        kind: record.kind,
+        ...(Number.isNaN(sinceMs) ? {} : { sinceMs }),
+      },
+    };
+  }, [member.view, record]);
+  const latest = useRef(view);
+  latest.current = view;
+  useAttentionMarks(root, latest, reducedMotion, now);
+
   useLayoutEffect(() => {
-    if (root.current === null || body.current === null) return;
-    if (trim.current === null || cube.current === null) return;
+    if (root.current === null || torso.current === null || head.current === null) return;
+    if (scarf.current === null || cube.current === null) return;
     register(member.id, {
       root: root.current,
-      body: body.current,
-      trim: trim.current,
+      robot,
+      torso: torso.current,
+      head: head.current,
+      scarf: scarf.current,
       cube: cube.current,
-      bodyHex: colors.body,
-      trimHex: colors.trim,
+      suitHex: suit,
+      trimHex: collar,
+      input: {
+        x: 0,
+        z: 0,
+        heading: 0,
+        work: undefined,
+        asking: false,
+        carrying: false,
+        seconds: 0,
+        still: false,
+      },
+      fade: -1,
+      trouble: false,
       footing: undefined,
     });
     return () => register(member.id, null);
-  }, [register, member.id, colors.body, colors.trim]);
+  }, [register, member.id, robot, suit, collar]);
 
   return (
-    <group
-      ref={root}
-      visible={false}
-      scale={subagentScale(member.generation)}
-      userData={{ agentId: member.id }}
-    >
-      <mesh ref={body} geometry={geo.body} material={colorMaterial(colors.body)} />
-      <mesh ref={trim} geometry={geo.trim} material={colorMaterial(colors.trim)} />
+    <group ref={root} visible={false} scale={HELPER_SCALE} userData={{ agentId: member.id }}>
+      <primitive object={robot.root} dispose={null} />
+      <mesh ref={torso} geometry={geo.torso} material={pointerMaterial()} />
+      <mesh ref={head} geometry={geo.head} material={pointerMaterial()} />
+      <mesh
+        geometry={geo.legs}
+        material={pointerMaterial()}
+        scale={BODY_SCALE}
+        userData={{ isHull: true }}
+      />
+      <mesh ref={scarf} geometry={geo.scarf} material={colorMaterial(collar)} />
       <mesh
         ref={cube}
-        geometry={geo.cube}
-        material={colorMaterial(colors.trim)}
+        geometry={crewGeometries().cube}
+        material={colorMaterial(collar)}
         visible={false}
         position={CARRY_POSITION}
       />

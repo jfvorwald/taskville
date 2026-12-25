@@ -2,8 +2,8 @@ import { agentLabel } from "./label.ts";
 import { agentScale } from "./scale.ts";
 import type { AgentLabelEntry, AgentView } from "./types.ts";
 
-/** Label height above the feet at full size, world units. Matches the rig in `resources.ts`. */
-export const LABEL_HEIGHT = 1.25;
+/** Label height above the feet at full size, world meters: clear of the vane and the antenna. */
+export const LABEL_HEIGHT = 3.8;
 
 /**
  * Label text and a world anchor for each agent: the interface to the world-labels slot (M3.03).
@@ -18,7 +18,7 @@ export function buildLabelEntries(agents: readonly AgentView[]): AgentLabelEntry
       name,
       status,
       anchor: v.placement,
-      offsetY: LABEL_HEIGHT * agentScale(v.kind, v.depth ?? 0),
+      offsetY: LABEL_HEIGHT * agentScale(v.kind),
     };
   });
 }

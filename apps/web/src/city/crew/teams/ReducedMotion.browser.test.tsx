@@ -5,6 +5,7 @@ import { render } from "vitest-browser-react";
 import { AT, PROJECT, teamScenario } from "../../../../test/city/crew/teams/integration.fixture.ts";
 import { createDataStore } from "../../../data/store.ts";
 import { sharedGeometries } from "../../agents/resources.ts";
+import { robotIn } from "../../agents/robot/testRobot.ts";
 import { CityAgents } from "../../movement/CityAgents.tsx";
 
 function world(object: Object3D) {
@@ -71,6 +72,8 @@ it("keeps an implementing lead's body pose and hat offset stationary under CityA
     const mountedAt = root.clock.elapsedTime;
     root.advance(mountedAt + 0.02);
     root.advance(mountedAt + 0.04);
+    const { skeleton } = robotIn(body);
+    const hands = ["handLeft", "handRight"].map((name) => skeleton.getBoneByName(name) as Object3D);
     const samples: { pose: number[]; offset: number[] }[] = [];
     const start = root.clock.elapsedTime;
     const frames = root.gl.info.render.frame;
@@ -80,19 +83,15 @@ it("keeps an implementing lead's body pose and hat offset stationary under CityA
         pose: [
           ...world(body).toArray(),
           ...(body.rotation.toArray().slice(0, 3) as number[]),
-          ...body.children
-            .filter((child) => child.type === "Group")
-            .map((child) => child.rotation.x),
+          ...hands.flatMap((hand) => world(hand).toArray()),
         ],
         offset: world(hardHat).sub(world(head)).toArray(),
       });
     }
     expect(root.clock.elapsedTime - start).toBeCloseTo(1.2);
     expect(root.gl.info.render.frame - frames).toBe(60);
-    expect(
-      samples[0]?.pose.slice(-2),
-      "implementing work pose holds the left arm steady and the hammer arm raised",
-    ).toEqual([-0.5, -2.2]);
+    const [steady, hammer] = hands.map((hand) => world(hand).y) as [number, number];
+    expect(hammer, "the hammer is raised over the steady hand").toBeGreaterThan(steady + 0.5);
     for (const sample of samples) {
       expect(sample.pose, "body and arms stay stationary as the frame clock advances").toEqual(
         samples[0]?.pose,

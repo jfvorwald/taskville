@@ -4,7 +4,7 @@ import { userEvent } from "vitest/browser";
 import { crewMarkerLabel } from "./crew.ts";
 import { pillMaterial } from "./resources.ts";
 import { FRAME_WAIT, LEAD, mount, type Scene, sub, WORKING_MS } from "./testScene.tsx";
-import { TINT_HEX } from "./tint.ts";
+import { SIGNAL_HEX } from "./tint.ts";
 
 // M5.02 round 5: the "+N crew" marker with a real pointer (ARCHITECTURE 2.9: "clicking it fans
 // the bots out briefly"). The scene has the real `InteractionLayer` next to the crew, which
@@ -18,8 +18,8 @@ import { TINT_HEX } from "./tint.ts";
 const LABEL = crewMarkerLabel(1);
 const MARKER_LOOKS = [
   pillMaterial(LABEL),
-  pillMaterial(LABEL, TINT_HEX.red),
-  pillMaterial(LABEL, TINT_HEX.amber),
+  pillMaterial(LABEL, SIGNAL_HEX.needs_you),
+  pillMaterial(LABEL, SIGNAL_HEX.trouble),
 ];
 
 const FOUR = [LEAD, sub("s1", "lead"), sub("s2", "lead"), sub("s3", "lead"), sub("s4", "lead")];

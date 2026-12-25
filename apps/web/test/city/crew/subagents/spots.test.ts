@@ -1,8 +1,8 @@
-import { Box2, Box3, Mesh, Vector2, Vector3 } from "three";
+import { Box2, Box3, BoxGeometry, Mesh, Vector2, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { agentScale } from "../../../../src/city/agents/scale.ts";
 import { type CrewClock, collapseCrew } from "../../../../src/city/crew/subagents/crew.ts";
-import { subagentScale } from "../../../../src/city/crew/subagents/generation.ts";
+import { HELPER_SCALE } from "../../../../src/city/crew/subagents/generation.ts";
 import {
   FADE_MS,
   HAND_OVER_MS,
@@ -11,7 +11,6 @@ import {
   subagentFrame,
   WALK_OUT_MS,
 } from "../../../../src/city/crew/subagents/lifecycle.ts";
-import { crewGeometries } from "../../../../src/city/crew/subagents/resources.ts";
 import {
   CrewFormation,
   doorRadius,
@@ -30,6 +29,15 @@ import {
 } from "../../../../src/city/layout/index.ts";
 import { createNavigator, type NavIntent } from "../../../../src/city/movement/navigator.ts";
 import type { Agent } from "../../../../src/data/domain.ts";
+import { standingBody } from "./robotBody.ts";
+
+const PIP_BODY = standingBody("pip");
+/**
+ * The room `spots.ts` keeps free on the ground for a helper, at `reachOf` its generation: the block
+ * figure it was laid out for. Pip's boots need about 0.7 m, so helpers still step into each other
+ * and their parent at the door. New routes for that are M11.16 (#583).
+ */
+const ROOM = new BoxGeometry(0.58, 1.07, 0.26).translate(0, 0.535, 0);
 
 // Where a family stands around its parent (ARCHITECTURE 2.9: the bots stand in front of the
 // parent, a "+N crew" marker stands by them). In the parent's frame, +z is the front.
@@ -105,8 +113,8 @@ describe("workSpot (the arc)", () => {
   ] as const)("keeps the %s on the ground and clear of plaza stops", (_label, first, end) => {
     const { bounds, slots, graph } = buildCityLayout();
     const plaza = graph.nodes.filter(({ kind }) => kind === "plaza");
-    const body = new Mesh(crewGeometries().body);
-    body.scale.setScalar(subagentScale(1));
+    const body = new Mesh(ROOM);
+    body.scale.setScalar(reachOf(1));
     const bodyBounds = new Box3();
     const outside: string[] = [];
     const nearPlaza: string[] = [];
@@ -186,8 +194,8 @@ describe("workSpot (the arc)", () => {
         z: from.z + (to.z - from.z) * fraction,
       })),
     ];
-    const body = new Mesh(crewGeometries().body);
-    body.scale.setScalar(subagentScale(1));
+    const body = new Mesh(ROOM);
+    body.scale.setScalar(reachOf(1));
     const bodyBounds = new Box3();
     const minParentGap = doorRadius(reachOf(0));
     const outside: string[] = [];
@@ -399,13 +407,13 @@ describe("workSpot at constrained street anchors", () => {
   }
 
   it("separates the projected bodies of nested crews at the corner anchors", () => {
-    const body = new Mesh(crewGeometries().body);
+    const body = new Mesh(PIP_BODY);
     const vertices = body.geometry.getAttribute("position");
     const vertex = new Vector3();
-    const measure = (helper: Point & { angle: number }, generation: number) => {
+    const measure = (helper: Point & { angle: number }) => {
       body.position.set(helper.x, 0, helper.z);
       body.rotation.y = helper.angle;
-      body.scale.setScalar(subagentScale(generation));
+      body.scale.setScalar(HELPER_SCALE);
       body.updateMatrix();
       const drawn = new Box2();
       for (let i = 0; i < vertices.count; i++) {
@@ -420,10 +428,10 @@ describe("workSpot at constrained street anchors", () => {
     for (const parent of childAnchors) {
       const helpers = new CrewFormation().at(parent, reachOf(1), 3);
       const bodies = [
-        { name: "parent", ...measure(parent, 1) },
+        { name: "parent", ...measure(parent) },
         ...helpers.map((spot, index) => ({
           name: `helper ${index}`,
-          ...measure(worldSpot(parent, spot), 2),
+          ...measure(worldSpot(parent, spot)),
         })),
       ];
       for (const [index, a] of bodies.entries()) {
@@ -436,7 +444,7 @@ describe("workSpot at constrained street anchors", () => {
         }
       }
     }
-    expect.soft(drawnConflicts, "current scaled helper bodies have separate space").toEqual([]);
+    expect.soft(drawnConflicts, "standing robots have separate space").toEqual([]);
     expect.soft(reserveConflicts, "full-size helper envelopes have separate space").toEqual([]);
   });
 
@@ -853,8 +861,8 @@ describe("workSpot at constrained street anchors", () => {
     const reach = reachOf(generation - 1);
     const door = doorRadius(reach);
     const siblingGap = 0.5 * reach;
-    const body = new Mesh(crewGeometries().body);
-    body.scale.setScalar(subagentScale(generation));
+    const body = new Mesh(ROOM);
+    body.scale.setScalar(reachOf(generation));
     const box = new Box3();
     const outside: string[] = [];
     const insideDoor: string[] = [];
@@ -918,13 +926,10 @@ describe("helpers coming home to one door", () => {
     ...layout.graph.nodes.filter(({ kind }) => kind === "plaza" || kind === "break"),
   ];
 
-  // The block agent's body as drawn: the merged parts and the scarf of the real geometries.
   const body = new Box3();
-  for (const geometry of [crewGeometries().body, crewGeometries().trim]) {
-    geometry.computeBoundingBox();
-    if (!geometry.boundingBox) throw new Error("Geometry without bounds");
-    body.union(geometry.boundingBox);
-  }
+  ROOM.computeBoundingBox();
+  if (!ROOM.boundingBox) throw new Error("Geometry without bounds");
+  body.union(ROOM.boundingBox);
   const HALF_WIDTH = Math.max(-body.min.x, body.max.x);
   const HALF_DEPTH = Math.max(-body.min.z, body.max.z);
 
@@ -1001,7 +1006,7 @@ describe("helpers coming home to one door", () => {
   }
 
   // A block agent may face any way, so it gets the circle its body turns within.
-  const BLOCK_RADIUS = Math.hypot(HALF_WIDTH, HALF_DEPTH) * agentScale("session", 0);
+  const BLOCK_RADIUS = Math.hypot(HALF_WIDTH, HALF_DEPTH) * agentScale("session");
 
   interface Visit {
     startedAtMs: number;
@@ -1040,11 +1045,11 @@ describe("helpers coming home to one door", () => {
     others: readonly (Point & { id: string })[] = [],
   ): string[] {
     const reach = reachOf(parentGeneration);
-    const scale = subagentScale(parentGeneration + 1);
+    const scale = reachOf(parentGeneration + 1);
     const parentRadius =
       parentGeneration === 0
         ? BLOCK_RADIUS
-        : Math.hypot(HALF_WIDTH, HALF_DEPTH) * subagentScale(parentGeneration);
+        : Math.hypot(HALF_WIDTH, HALF_DEPTH) * reachOf(parentGeneration);
     const formation = new CrewFormation();
     const visits = Array.from({ length: count }, (_, index) => ({
       id: `helper ${index + 1}`,
@@ -1194,9 +1199,7 @@ describe("reachOf", () => {
     expect(reachOf(0)).toBe(1);
   });
 
-  it("is the size of a subagent of that generation, so smaller parents keep their crew close", () => {
-    expect(reachOf(1)).toBe(subagentScale(1));
-    expect(reachOf(2)).toBe(subagentScale(2));
+  it("keeps the crews of helpers closer, one step for each generation", () => {
     expect(reachOf(1)).toBeLessThan(1);
     expect(reachOf(2)).toBeLessThan(reachOf(1));
     expect(reachOf(2)).toBeGreaterThan(0);

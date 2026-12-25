@@ -1,6 +1,6 @@
 import { Canvas, type RootState } from "@react-three/fiber";
 import type { ReactNode } from "react";
-import type { Mesh, Object3D, Sprite, SpriteMaterial } from "three";
+import type { BufferGeometry, Mesh, Object3D, Sprite, SpriteMaterial } from "three";
 import { Vector3 } from "three";
 import { expect, vi } from "vitest";
 import { render } from "vitest-browser-react";
@@ -8,10 +8,12 @@ import { PROJECT } from "../../../../test/data/fake-engine.ts";
 import { type Agent, initialState, type ProjectState } from "../../../data/domain.ts";
 import { createDataStore } from "../../../data/store.ts";
 import { createAnchorSource } from "../../../overlays/host/index.ts";
+import { sharedGeometries } from "../../agents/resources.ts";
 import { createCameraRig } from "../../interaction/cameraRig.ts";
 import { InteractionLayer } from "../../interaction/InteractionLayer.tsx";
 import { createSelectionStore } from "../../interaction/selection.ts";
 import { agentAnchorId } from "../../movement/AgentLabels.tsx";
+import { crewGeometries } from "./resources.ts";
 import { SubagentCrew } from "./SubagentCrew.tsx";
 
 // A shared harness for the M5.02 browser tests: the crew layer in a real R3F scene over a store
@@ -216,10 +218,19 @@ export async function mount(agents: readonly Agent[], options: MountOptions = {}
   };
 }
 
-/** The body mesh of a crew bot (the first mesh in its group), and its trim. */
-export function partsOf(bot: Object3D): { body: Mesh; trim: Mesh } {
-  const meshes = bot.children.filter((c): c is Mesh => (c as Mesh).isMesh === true);
-  return { body: meshes[0] as Mesh, trim: meshes[1] as Mesh };
+/** The parts of a crew bot beside its robot: where it stands, its collar and its result cube. */
+export function partsOf(bot: Object3D): { boots: Mesh; collar: Mesh; cube: Mesh } {
+  const part = (geometry: BufferGeometry): Mesh => {
+    const found = bot.children.find((c) => (c as Mesh).geometry === geometry);
+    if (found === undefined) throw new Error("A crew bot is missing a part");
+    return found as Mesh;
+  };
+  const shapes = sharedGeometries("pip");
+  return {
+    boots: part(shapes.legs),
+    collar: part(shapes.scarf),
+    cube: part(crewGeometries().cube),
+  };
 }
 
 /** Horizontal distance between two world points. */

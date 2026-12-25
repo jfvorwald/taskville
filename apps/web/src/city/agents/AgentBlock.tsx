@@ -1,5 +1,5 @@
 import { useFrame } from "@react-three/fiber";
-import { useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { Group, Mesh } from "three";
 import { useAttentionMarks } from "../attention/useAttentionMarks.ts";
 import { agentColors } from "./identity.ts";
@@ -7,14 +7,15 @@ import { LabelSprite } from "./LabelSprite.tsx";
 import { agentLabel } from "./label.ts";
 import { LABEL_HEIGHT } from "./labelEntries.ts";
 import { colorMaterial, sharedGeometries } from "./resources.ts";
+import { pointerMaterial, robotMaterials, suitColor } from "./robot/materials.ts";
+import { BODY_SCALE, createRobot, type RobotInput } from "./robot/robot.ts";
 import { agentScale } from "./scale.ts";
-import { advanceStride } from "./stride.ts";
 import type { AgentView } from "./types.ts";
-import { createPose, LOOP_SECONDS, workAreaOf, workPose } from "./workLoop.ts";
+import { workAreaOf } from "./workLoop.ts";
 
 export interface AgentBlockProps {
   agent: AgentView;
-  /** Freeze the work loop on a still pose (reduced motion). */
+  /** Stand still: no walking, no work loops (reduced motion). */
   reducedMotion?: boolean;
   /** Draw the name and status as a local sprite label. False when the world-labels slot draws them. */
   localLabel?: boolean;
@@ -22,11 +23,9 @@ export interface AgentBlockProps {
   now?: () => number;
 }
 
-const STEP_EPSILON = 1e-4;
-
 /**
- * One block humanoid, built from pooled geometry. The position comes from `agent.placement`
- * (navigation owns it); the frame loop only writes transforms and flips prop visibility.
+ * One robot: Courier for a session, Pip for a helper. The position comes from `agent.placement`
+ * (navigation owns it); the frame loop only writes transforms.
  */
 export function AgentBlock({
   agent,
@@ -34,22 +33,35 @@ export function AgentBlock({
   localLabel = true,
   now,
 }: AgentBlockProps) {
-  const geo = sharedGeometries();
+  const kind = agent.kind === "subagent" ? "pip" : "courier";
+  const geo = sharedGeometries(kind);
   const colors = agentColors(agent);
-  const body = colorMaterial(colors.body);
-  const trim = colorMaterial(colors.trim);
-  const scale = agentScale(agent.kind, agent.depth ?? 0);
+  // The collar shows the team or the parent. A session on its own has neither.
+  const collar = suitColor(
+    agent.kind === "subagent" || agent.teamId !== undefined ? colors.trim : colors.body,
+  );
+  const scale = agentScale(agent.kind);
+  const trouble = agent.attention?.level === "trouble";
+
+  const robot = useMemo(() => createRobot(kind), [kind]);
+  useEffect(() => () => robot.dispose(), [robot]);
+  const materials = robotMaterials({ suit: colors.body, trouble });
+  // Only on a change: Crew view fades a bot by swapping its materials for copies (`setDim`).
+  useLayoutEffect(() => robot.setMaterials(materials), [robot, materials]);
 
   const root = useRef<Group>(null);
-  const rightArm = useRef<Group>(null);
-  const leftArm = useRef<Group>(null);
-  const rightLeg = useRef<Mesh>(null);
-  const leftLeg = useRef<Mesh>(null);
-  const hammer = useRef<Group>(null);
-  const beaker = useRef<Mesh>(null);
-  const pages = useRef<Mesh>(null);
-  const pose = useRef(createPose());
-  const last = useRef({ x: agent.placement.x, z: agent.placement.z, stride: 0 });
+  const torso = useRef<Mesh>(null);
+  const head = useRef<Mesh>(null);
+  const scarf = useRef<Mesh>(null);
+  const input = useRef<RobotInput>({
+    x: 0,
+    z: 0,
+    heading: 0,
+    work: undefined,
+    asking: false,
+    seconds: 0,
+    still: false,
+  });
 
   // `agent` is a new object on every store update, but the view's `placement` is stable, so the
   // frame loop reads the latest props through a ref instead of re-subscribing.
@@ -58,33 +70,25 @@ export function AgentBlock({
 
   useAttentionMarks(root, latest, reducedMotion, now);
 
-  useFrame((state, delta) => {
+  useFrame((state) => {
     const g = root.current;
     if (g === null) return;
     const v = latest.current;
     const p = v.placement;
-    const seconds = reducedMotion ? LOOP_SECONDS * 0.25 : state.clock.elapsedTime;
-    const pz = workPose(workAreaOf(v), seconds, pose.current);
-
-    g.position.set(p.x, p.y + pz.bob * scale, p.z);
+    g.position.set(p.x, p.y, p.z);
     g.rotation.y = p.heading;
-
-    const l = last.current;
-    const moved = Math.abs(p.x - l.x) + Math.abs(p.z - l.z) > STEP_EPSILON;
-    l.x = p.x;
-    l.z = p.z;
-    if (moved && !reducedMotion) l.stride = advanceStride(l.stride, delta);
-    const swing = moved ? Math.sin(l.stride) * 0.6 : 0;
-
-    if (rightLeg.current !== null) rightLeg.current.rotation.x = swing;
-    if (leftLeg.current !== null) leftLeg.current.rotation.x = -swing;
-    if (rightArm.current !== null) rightArm.current.rotation.x = moved ? -swing : pz.rightArm;
-    if (leftArm.current !== null) leftArm.current.rotation.x = moved ? swing : pz.leftArm;
-
-    const showProp = !moved;
-    if (hammer.current !== null) hammer.current.visible = showProp && pz.prop === "hammer";
-    if (beaker.current !== null) beaker.current.visible = showProp && pz.prop === "beaker";
-    if (pages.current !== null) pages.current.visible = showProp && pz.prop === "pages";
+    const next = input.current;
+    next.x = p.x;
+    next.z = p.z;
+    next.heading = p.heading;
+    next.work = workAreaOf(v);
+    next.asking = v.attention?.level === "needs_you";
+    next.seconds = state.clock.elapsedTime;
+    next.still = reducedMotion;
+    robot.update(next);
+    if (torso.current !== null) robot.follow("body", torso.current);
+    if (scarf.current !== null) robot.follow("body", scarf.current);
+    if (head.current !== null) robot.follow("head", head.current);
   });
 
   // Strings, not the label object: the sprite redraws only when the text really changes.
@@ -92,35 +96,16 @@ export function AgentBlock({
 
   return (
     <group ref={root} scale={scale} userData={{ agentId: agent.id }}>
-      <mesh ref={leftLeg} geometry={geo.leg} material={body} position={[-0.1, 0.175, 0]} />
-      <mesh ref={rightLeg} geometry={geo.leg} material={body} position={[0.1, 0.175, 0]} />
-      <mesh geometry={geo.torso} material={body} position={[0, 0.55, 0]} />
-      <mesh geometry={geo.scarf} material={trim} position={[0, 0.78, 0]} />
-      <mesh geometry={geo.head} material={body} position={[0, 0.94, 0]} />
-      <group ref={leftArm} position={[-0.24, 0.72, 0]}>
-        <mesh geometry={geo.limb} material={body} position={[0, -0.17, 0]} />
-      </group>
-      <group ref={rightArm} position={[0.24, 0.72, 0]}>
-        <mesh geometry={geo.limb} material={body} position={[0, -0.17, 0]} />
-        <group ref={hammer} visible={false} position={[0, -0.34, 0]}>
-          <mesh geometry={geo.hammerHandle} material={trim} position={[0, -0.1, 0]} />
-          <mesh geometry={geo.hammerHead} material={trim} position={[0, -0.24, 0]} />
-        </group>
-        <mesh
-          ref={beaker}
-          geometry={geo.beaker}
-          material={trim}
-          visible={false}
-          position={[0, -0.4, 0]}
-        />
-        <mesh
-          ref={pages}
-          geometry={geo.pages}
-          material={trim}
-          visible={false}
-          position={[0, -0.36, 0.06]}
-        />
-      </group>
+      <primitive object={robot.root} dispose={null} />
+      <mesh ref={torso} geometry={geo.torso} material={pointerMaterial()} />
+      <mesh ref={head} geometry={geo.head} material={pointerMaterial()} />
+      <mesh
+        geometry={geo.legs}
+        material={pointerMaterial()}
+        scale={BODY_SCALE}
+        userData={{ isHull: true }}
+      />
+      <mesh ref={scarf} geometry={geo.scarf} material={colorMaterial(collar)} />
       {localLabel && (
         <LabelSprite name={name} status={status} y={LABEL_HEIGHT + 0.1} inverseScale={1 / scale} />
       )}

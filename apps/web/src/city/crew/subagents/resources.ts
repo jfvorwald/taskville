@@ -7,21 +7,13 @@ import {
   SpriteMaterial,
   SRGBColorSpace,
 } from "three";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { colorMaterial, sharedGeometries } from "../../agents/resources.ts";
+import { colorMaterial } from "../../agents/resources.ts";
+import { FADE_STEPS } from "../../agents/robot/materials.ts";
 
-// Pooled GPU resources for the crew. A subagent bot is the block agent's own parts merged into one
-// body mesh and one trim mesh (two draw calls where a full block agent takes nine), and a fade is
-// a few stepped-opacity materials shared by every bot, so nothing is allocated per frame.
-
-/** Number of opacity steps between invisible and opaque. */
-export const FADE_STEPS = 8;
+// Pooled GPU resources for the crew beside the robot itself: the result cube, the dot, the
+// stepped materials of a fading collar and the pills. Nothing is allocated per frame.
 
 interface CrewGeometries {
-  /** Legs, torso, head and arms in one geometry, in the block agent's coordinates. */
-  body: BufferGeometry;
-  /** The scarf: the parent's trim color. */
-  trim: BufferGeometry;
   /** The result cube a returning bot carries. */
   cube: BufferGeometry;
   dot: BufferGeometry;
@@ -31,34 +23,15 @@ let geometries: CrewGeometries | undefined;
 const fadeMaterials = new Map<string, MeshStandardMaterial>();
 const labelMaterials = new Map<string, SpriteMaterial>();
 
-function placed(source: BufferGeometry, x: number, y: number, z: number): BufferGeometry {
-  return source.clone().translate(x, y, z);
-}
-
 export function crewGeometries(): CrewGeometries {
-  if (geometries === undefined) {
-    const geo = sharedGeometries();
-    const parts = [
-      placed(geo.leg, -0.1, 0.175, 0),
-      placed(geo.leg, 0.1, 0.175, 0),
-      placed(geo.torso, 0, 0.55, 0),
-      placed(geo.head, 0, 0.94, 0),
-      placed(geo.limb, -0.24, 0.55, 0),
-      placed(geo.limb, 0.24, 0.55, 0),
-    ];
-    const body = mergeGeometries(parts);
-    for (const p of parts) p.dispose();
-    geometries = {
-      body,
-      trim: placed(geo.scarf, 0, 0.78, 0),
-      cube: new BoxGeometry(0.18, 0.18, 0.18),
-      dot: new SphereGeometry(0.06, 8, 6),
-    };
-  }
+  geometries ??= {
+    cube: new BoxGeometry(0.6, 0.6, 0.6),
+    dot: new SphereGeometry(0.16, 12, 8),
+  };
   return geometries;
 }
 
-/** The bot's material at `opacity`: the shared opaque one when solid, a stepped one while fading. */
+/** The collar's material at `opacity`: the shared opaque one when solid, a stepped one while fading. */
 export function crewMaterial(hex: string, opacity: number): MeshStandardMaterial {
   const step = Math.round(Math.min(1, Math.max(0, opacity)) * FADE_STEPS);
   if (step >= FADE_STEPS) return colorMaterial(hex);
@@ -113,7 +86,7 @@ export function pillMaterial(text: string, fill?: string): SpriteMaterial {
 }
 
 /** World size of a pill sprite. */
-export const PILL_SIZE: readonly [number, number] = [0.6, 0.2];
+export const PILL_SIZE: readonly [number, number] = [1.5, 0.5];
 
 /** Drops every pooled resource. For tests and a full scene teardown. */
 export function disposeCrewResources(): void {
