@@ -8,7 +8,7 @@ import {
   MAX_BATCH_BYTES,
   type StoredEnvelope,
 } from "@taskville/protocol";
-import { type EngineClient, isAbort } from "../client.ts";
+import { EngineClient, isAbort, readToken } from "../client.ts";
 import type { Context, Io } from "../context.ts";
 import { discoverUrl, parseCommand, printJson, required } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
@@ -21,8 +21,11 @@ const INGEST = "taskville events ingest --file <path.jsonl> [--json]";
 const FOLLOW = "taskville events follow --project <id> [--after N] [--json]";
 const FOLLOW_ALL = "taskville events follow --all [--json]";
 const FOLLOW_USAGE = `${FOLLOW}\n       ${FOLLOW_ALL}`;
-/** Events asked of the read routes at once when `--all` reads what it missed. */
-const CATCH_UP_PAGE = 500;
+/**
+ * Events asked of the read routes at once when `--all` reads what it missed. A page of the largest
+ * events ingest accepts (`MAX_BATCH_BYTES`) still fits in one JavaScript string.
+ */
+const CATCH_UP_PAGE = 100;
 /** The pause before `--all` opens a new stream after one ended. */
 const RECONNECT_MS = 250;
 /** contracts/cli.md: batches of 1,000; also kept under the engine's 5 MB body limit. */
@@ -177,6 +180,44 @@ async function follow(io: Io, args: string[]): Promise<number> {
   }
 }
 
+/** Whether a process is alive and this user's: another user's answers EPERM. */
+function ownPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A client under the live engine rule of the hook shim (apps/cli/docs/hooks-security.md): every
+ * request carries the CLI token, so none is sent unless `<home>/engine.json` records a running
+ * engine at this address. `--all` keeps asking for as long as it runs, and the engine can end and
+ * its port be taken meanwhile.
+ */
+class LiveEngineClient extends EngineClient {
+  readonly #context: Context;
+
+  constructor(context: Context) {
+    const url = context.url.replace("//localhost:", "//127.0.0.1:");
+    super({ url, token: readToken(context.home), signal: context.io.signal });
+    this.#context = context;
+  }
+
+  override async send(...request: Parameters<EngineClient["send"]>): Promise<Response> {
+    const { io, home } = this.#context;
+    const recorded = discoverUrl({ ...io, isAlive: io.isAlive ?? ownPidAlive }, home);
+    if (recorded?.replace("//localhost:", "//127.0.0.1:") !== this.base) {
+      throw new CliError(
+        EXIT.unreachable,
+        `No running engine is recorded at ${this.base}; is \`taskville start\` running?`,
+      );
+    }
+    return super.send(...request);
+  }
+}
+
 /** A page of `GET /v1/timelines/:id/events`. */
 interface EventsPage {
   events: StoredEnvelope[];
@@ -193,13 +234,11 @@ class CityPrinter {
   readonly #client: EngineClient;
   readonly #io: Io;
   readonly #json: boolean;
-  readonly #requireEngine: () => void;
 
-  constructor(client: EngineClient, context: Context, requireEngine: () => void) {
+  constructor(client: EngineClient, io: Io, json: boolean) {
     this.#client = client;
-    this.#io = context.io;
-    this.#json = context.json;
-    this.#requireEngine = requireEngine;
+    this.#io = io;
+    this.#json = json;
   }
 
   /** Resolves when stdout can take the next line, so a paused reader pauses the stream too. */
@@ -243,7 +282,6 @@ class CityPrinter {
     const path = `/v1/timelines/live:${encodeURIComponent(projectId)}/events?from=${from}&to=${head}&limit=${CATCH_UP_PAGE}`;
     let cursor: string | null = null;
     do {
-      this.#requireEngine();
       const page: EventsPage = await this.#client.json<EventsPage>(
         "GET",
         cursor === null ? path : `${path}&cursor=${encodeURIComponent(cursor)}`,
@@ -292,18 +330,8 @@ async function readCity(client: EngineClient, io: Io, printer: CityPrinter): Pro
 }
 
 async function followAll(io: Io, context: Context): Promise<number> {
-  const client = context.client();
-  // Every request carries the CLI token. The engine can end while this follows and another account
-  // take its port, so each request after the first needs the engine recorded in the home to be
-  // alive at this address, as the hook shim does (ARCHITECTURE.md 13).
-  const requireEngine = () => {
-    if (discoverUrl(io, context.home) === new URL(context.url).origin) return;
-    throw new CliError(
-      EXIT.unreachable,
-      `No running engine is recorded at ${context.url}; follow again once it is started`,
-    );
-  };
-  const printer = new CityPrinter(client, context, requireEngine);
+  const client = new LiveEngineClient(context);
+  const printer = new CityPrinter(client, io, context.json);
   try {
     for (;;) {
       try {
@@ -314,7 +342,6 @@ async function followAll(io: Io, context: Context): Promise<number> {
       }
       io.stderr("The stream ended; reconnecting\n");
       await sleep(RECONNECT_MS, undefined, io.signal === undefined ? {} : { signal: io.signal });
-      requireEngine();
     }
   } catch (error) {
     if (isAbort(error) || io.signal?.aborted) return EXIT.ok;

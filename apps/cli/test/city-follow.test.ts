@@ -1,7 +1,8 @@
 import { constants } from "node:buffer";
 import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type ServerResponse } from "node:http";
+import { connect } from "node:net";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -577,5 +578,34 @@ describe("taskville events follow --all", () => {
     await quiet();
     expect(await run_.stop()).toBe(0);
     expect(run_.printed()).toEqual(["a 3", "c 1", "c 2"]);
+  });
+
+  it("has no engine recorded by the time a stopping engine gives up its port", async () => {
+    const engineHome = tempDir();
+    const port = await freePort();
+    const serve = await startServe(engineHome.path, port, () => new Date("2026-10-30T12:00:00Z"));
+    cleanup.push(async () => engineHome.remove());
+    const record = join(engineHome.path, "engine.json");
+    expect(existsSync(record)).toBe(true);
+    // An unfinished request keeps the server closing after it stopped listening.
+    const socket = connect(port, "127.0.0.1");
+    cleanup.push(async () => socket.destroy());
+    socket.on("error", () => {});
+    socket.write("GET /health HTTP/1.1\r\n");
+    await quiet();
+    const stopped = serve.stop();
+    const refused = () =>
+      new Promise<boolean>((resolve) => {
+        const probe = connect(port, "127.0.0.1");
+        probe.on("connect", () => {
+          probe.destroy();
+          resolve(false);
+        });
+        probe.on("error", () => resolve(true));
+      });
+    await vi.waitFor(async () => expect(await refused()).toBe(true), 5_000);
+    expect(existsSync(record)).toBe(false);
+    socket.destroy();
+    await stopped;
   });
 });

@@ -16,7 +16,7 @@ import { domainReducer } from "../ingest/index.ts";
 import type { Storage } from "../storage/index.ts";
 import { serveCityStream } from "./city.ts";
 import type { StreamHub } from "./hub.ts";
-import { CUTOFF_DRAIN_TIMEOUT_MS, readObserver } from "./routes.ts";
+import { CUTOFF_DRAIN_TIMEOUT_MS, readObserver, SSE_HEAD } from "./routes.ts";
 
 /** How often the feed recomputes attention against the clock, for silence that no event announces. */
 export const ATTENTION_TICK_MS = 30_000;
@@ -315,6 +315,8 @@ export function registerAttentionRoute(app: Hono<AppEnv>, options: AttentionRout
     if (selected !== undefined && storage.head(selected) === undefined) {
       return apiError(c, 404, "unknown_project", "No project with this ID");
     }
+    // Hono runs this handler for HEAD and drops the body: open no stream that nothing reads.
+    if (c.req.raw.method === "HEAD") return c.body(null, 200, SSE_HEAD);
     // Checked and tracked in the same tick, as for the project streams, so the cap cannot be overshot.
     if (hub.openStreams() >= maxStreams) {
       return apiError(c, 503, "too_many_streams", "Too many open event streams");

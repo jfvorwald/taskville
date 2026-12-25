@@ -750,8 +750,9 @@ export async function runEngine(
     await parts.close();
     const listening = server;
     server = undefined;
-    await listening.close();
+    // Before the port is free: whoever takes it next must not find a record that vouches for it.
     removeRuntimeInfo(home);
+    await listening.close();
     release();
     removePage();
     io.stdout("Taskville engine stopped\n");
@@ -764,8 +765,8 @@ export async function runEngine(
     await draining;
     await parts?.close();
     // A failure after listening (a closed terminal, say) must not leave the port open.
-    await server?.close().catch(() => {});
     if (wroteRuntime) removeRuntimeInfo(home);
+    await server?.close().catch(() => {});
     removePage();
     if (error instanceof CliError) throw error;
     throw new CliError(EXIT.failure, `Cannot start the engine: ${(error as Error).message}`);

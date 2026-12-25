@@ -44,6 +44,9 @@ function readCursor(c: Context<AppEnv>): number | undefined {
   return Number.isSafeInteger(value) ? value : undefined;
 }
 
+/** The headers of the answer to `HEAD` on an event stream. */
+export const SSE_HEAD = { "Content-Type": "text/event-stream" };
+
 /**
  * Whether the stream's window says it cannot answer, as while it replays history: `true` with
  * `observer=true`, `undefined` for any other value of it.
@@ -133,6 +136,8 @@ export function registerStreamRoutes(app: Hono<AppEnv>, options: StreamRouteOpti
     const observer = readObserver(c);
     if (observer === undefined) return apiError(c, 400, "bad_request", "observer must be true");
     if (storage.head(projectId) === undefined) return unknownProject(c);
+    // Hono runs this handler for HEAD and drops the body: open no stream that nothing reads.
+    if (c.req.raw.method === "HEAD") return c.body(null, 200, SSE_HEAD);
     // Checked and tracked in the same tick (streamSSE runs the callback up to its
     // first await synchronously), so concurrent requests cannot overshoot the cap.
     if (hub.openStreams() >= maxStreams) {

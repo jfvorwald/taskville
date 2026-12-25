@@ -53,6 +53,8 @@ export class CitySubscriber implements CityListener {
   #wake: (() => void) | undefined;
   #detach: (() => void) | undefined;
   #timer: NodeJS.Timeout | undefined;
+  /** The latest frame's write, which may still be on its way to the stream. */
+  #writing: Promise<unknown> = Promise.resolve();
   #finalWrite: Promise<unknown> | undefined;
 
   constructor(stream: SSEStreamingApi, options: CitySubscriberOptions) {
@@ -220,12 +222,13 @@ export class CitySubscriber implements CityListener {
   }
 
   async #write({ event, data }: CityFrame): Promise<void> {
-    const written = await writeWithin(
+    const write = writeWithin(
       this.#stream,
       { event, data: JSON.stringify(data) },
       this.#options.drainTimeoutMs,
     );
-    if (!written) this.abort();
+    this.#writing = write;
+    if (!(await write)) this.abort();
   }
 
   #close(): void {
@@ -239,10 +242,13 @@ export class CitySubscriber implements CityListener {
 
   #cutOff(): void {
     this.#close();
-    // As in `StreamSubscriber`: `write` queues behind any frame in flight, and the route lets
-    // streamSSE close after `drained()`, so a disconnect while it waits still aborts the writes.
-    this.#finalWrite = this.#stream.write(
-      `event: resnapshot\ndata: ${JSON.stringify({ reason: "slow_consumer" })}\n\n`,
+    // After the frame in flight, which may be the registry a client needs first. As in
+    // `StreamSubscriber` the route lets streamSSE close after `drained()`, so a disconnect while
+    // it waits still aborts the writes.
+    this.#finalWrite = this.#writing.then(() =>
+      this.#stream.write(
+        `event: resnapshot\ndata: ${JSON.stringify({ reason: "slow_consumer" })}\n\n`,
+      ),
     );
     const timer = setTimeout(() => this.#stream.abort(), this.#options.drainTimeoutMs);
     timer.unref();
