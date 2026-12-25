@@ -23,11 +23,11 @@ import {
   viewerOf,
 } from "../../agents/robot/robot.ts";
 import type { AgentView } from "../../agents/types.ts";
-import { areaFor, type WorkArea } from "../../agents/workLoop.ts";
+import type { WorkArea } from "../../agents/workLoop.ts";
 import { useAttentionMarks } from "../../attention/useAttentionMarks.ts";
 import { CITY_LAYOUT } from "../../layout/index.ts";
 import { agentAnchorId } from "../../movement/AgentLabels.tsx";
-import { collapseCrew, crewMarkerLabel } from "./crew.ts";
+import { collapseCrew, crewMarkerLabel, recordedWork } from "./crew.ts";
 import { crewLineage, HELPER_SCALE } from "./generation.ts";
 import { parentIsWaiting, type SubagentPhase, stillFrame } from "./lifecycle.ts";
 import {
@@ -85,7 +85,7 @@ export function SubagentCrew({
       toolCalls,
     });
     for (const id of byId.keys()) {
-      const area = areaFor(activity[id]?.activity ?? "unknown");
+      const area = recordedWork(activity[id]);
       if (area !== undefined && index.presence(id) === "working") areas.set(id, area);
     }
     return areas;

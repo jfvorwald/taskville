@@ -64,6 +64,8 @@ export function crewMaterial(hex: string, opacity: number): MeshStandardMaterial
 
 const W = 192;
 const H = 64;
+/** Clear pixels around the pill. */
+const EDGE = 2;
 
 /**
  * A small dark pill with `text` on it, one shared material per distinct text and fill. `fill`
@@ -80,7 +82,7 @@ export function pillMaterial(text: string, fill?: string): SpriteMaterial {
     if (ctx !== null) {
       ctx.fillStyle = fill ?? "rgba(20, 24, 33, 0.82)";
       ctx.beginPath();
-      ctx.roundRect(2, 2, W - 4, H - 4, H / 2 - 2);
+      ctx.roundRect(EDGE, EDGE, W - 2 * EDGE, H - 2 * EDGE, H / 2 - EDGE);
       ctx.fill();
       ctx.fillStyle = fill === undefined ? "#e6e9ef" : "#141821";
       ctx.textAlign = "center";
@@ -155,12 +157,12 @@ export function onTopOfScene(this: Sprite, raycaster: Raycaster, hits: Intersect
   Sprite.prototype.raycast.call(this, raycaster, hits);
   const hit = hits[others];
   if (hit === undefined) return;
-  hit.distance = 0;
-  // The corners outside the round ends are clear.
-  const [width, height] = PILL_SIZE;
-  const x = Math.abs((hit.uv?.x ?? 0.5) - 0.5) * width - (width - height) / 2;
-  const y = ((hit.uv?.y ?? 0.5) - 0.5) * height;
-  if (x > 0 && Math.hypot(x, y) > height / 2) hits.length = others;
+  // Before everything else, and two pills still in the order they are drawn in.
+  hit.distance *= 1e-6;
+  // The picture is clear outside the pill, in the pixels `pillMaterial` draws.
+  const x = Math.abs((hit.uv?.x ?? 0.5) - 0.5) * W - (W - H) / 2;
+  const y = ((hit.uv?.y ?? 0.5) - 0.5) * H;
+  if (Math.hypot(Math.max(0, x), y) > H / 2 - EDGE) hits.length = others;
 }
 
 /** Whether a helper at one of `spots` hides a pill `ahead` of the robot's middle. */

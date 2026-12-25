@@ -30,12 +30,30 @@ describe("picking the +N crew pill", () => {
     expect(picker.control).toBe(pill);
   });
 
+  it("finds the pill drawn on top where two overlap, in any order", () => {
+    const { camera, building, pill } = scene();
+    const nearer = pill.clone();
+    nearer.raycast = onTopOfScene;
+    nearer.position.z = -5;
+    nearer.updateMatrixWorld(true);
+    const picker = createPicker();
+    for (const order of [
+      [building, pill, nearer],
+      [nearer, pill, building],
+    ]) {
+      picker.pick(0, 0, camera, order);
+      expect(picker.control).toBe(nearer);
+    }
+  });
+
   it("finds the building beside the pill, and where the pill is hidden", () => {
     const { camera, building, pill } = scene();
     const picker = createPicker();
     // The clear corner outside its round end is not the pill.
     expect(picker.pick(0.145, 0.045, camera, [building, pill])).toBe("area:workshop");
     expect(picker.pick(0.145, 0, camera, [building, pill])).toBeNull();
+    // Nor is the clear edge around it.
+    expect(picker.pick(0, 0.0485, camera, [building, pill])).toBe("area:workshop");
     expect(picker.pick(0.3, 0, camera, [building, pill])).toBe("area:workshop");
     pill.visible = false;
     expect(picker.pick(0, 0, camera, [building, pill])).toBe("area:workshop");
