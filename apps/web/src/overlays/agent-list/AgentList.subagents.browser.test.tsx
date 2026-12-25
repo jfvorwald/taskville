@@ -122,7 +122,7 @@ describe("AgentList with crew subagents", () => {
         if (needsYou) {
           await expect
             .element(page.getByRole("row", { name: /KID/ }))
-            .toMatchTextContent("Needs you");
+            .toMatchTextContent("Permission needed");
         }
         clock.now = 10_000;
         await frames(5);
@@ -141,7 +141,7 @@ describe("AgentList with crew subagents", () => {
         expect(bot()).toBe(true);
         const rows = page.getByRole("row", { name: /KID/ }).elements();
         expect.soft(rows).toHaveLength(1);
-        expect.soft(rows[0]?.textContent).not.toMatch(/Needs you/);
+        expect.soft(rows[0]?.textContent).not.toMatch(/Permission needed/);
         if (rows[0] !== undefined) {
           (rows[0] as HTMLElement).focus();
           await userEvent.keyboard("{Enter}");
@@ -161,6 +161,8 @@ describe("AgentList with crew subagents", () => {
   );
 
   it("lists a subagent with a known parent by name, kind and status, and selects it on Enter", async () => {
+    // At the time of the recorded activity, so nobody reads as gone quiet.
+    const now = vi.spyOn(dataStore, "now").mockImplementation(() => Date.parse(T));
     dataStore.getState().reset(PROJECT);
     dataStore
       .getState()
@@ -186,7 +188,7 @@ describe("AgentList with crew subagents", () => {
     );
     try {
       // The lead is a block agent: the control that proves the list is fed by the city.
-      await expect.element(page.getByRole("row", { name: /BOSS/ }), WAIT).toBeInTheDocument();
+      await expect.element(page.getByRole("row", { name: /^BOSS,/ }), WAIT).toBeInTheDocument();
 
       // The crew subagent has no block-agent view, and is still in the list.
       const row = page.getByRole("row", { name: /KID/ });
@@ -202,6 +204,7 @@ describe("AgentList with crew subagents", () => {
       await vi.waitFor(() => expect(dataStore.getState().selectedAgentId).toBe("kid"), WAIT);
     } finally {
       await screen.unmount();
+      now.mockRestore();
     }
   }, 30_000);
 });

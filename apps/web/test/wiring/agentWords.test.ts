@@ -1,0 +1,211 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { attention } from "../../../../packages/domain/src/selectors/index.ts";
+import {
+  initialState,
+  type ProjectState,
+  reduce,
+  type StoredEnvelope,
+} from "../../src/data/domain.ts";
+import { createSettingsStore } from "../../src/overlays/settings/store.ts";
+import { createAgentWords, type DescribedProject } from "../../src/wiring/agentWords.ts";
+import { at, type Emit, eventLog } from "../data/fake-city-engine.ts";
+
+// M11.13: the one place that builds the words the labels and the agent list say.
+
+const CC = "claude-code";
+const of = (seconds: number, agentId = "a", sessionId = `s-${agentId}`) => ({
+  agentId,
+  sessionId,
+  sourceId: CC,
+  at: seconds,
+});
+
+const agent = (emit: Emit, id: string, name = "Ada", folder = `/synthetic/${id}`) => [
+  emit(
+    "agent.registered",
+    { sourceAgentId: id, displayName: name, role: "main", kind: "session" },
+    of(0, id),
+  ),
+  emit("session.started", { workingDirectory: folder }, of(0, id)),
+];
+
+const edit = (emit: Emit, seconds: number, call: string, path: string, id = "a") =>
+  emit(
+    "tool_call.started",
+    { toolCallId: call, toolName: "Edit", filePaths: [path] },
+    of(seconds, id),
+  );
+
+const project = (
+  events: readonly StoredEnvelope[],
+  over: Partial<DescribedProject> = {},
+): DescribedProject => {
+  const state: ProjectState = events.reduce(reduce, initialState(over.projectId ?? "p"));
+  return {
+    projectId: "p",
+    state,
+    attention: attention(state, Date.parse(at(30))),
+    events,
+    ...over,
+  };
+};
+
+function setup(first: readonly DescribedProject[]) {
+  let held = first;
+  const settings = createSettingsStore(null);
+  const repaint = vi.fn();
+  const painter = createAgentWords({
+    read: () => held,
+    now: () => Date.parse(at(30)),
+    repaint,
+    settings,
+    timeZone: "UTC",
+  });
+  return {
+    painter,
+    repaint,
+    settings,
+    show(next: readonly DescribedProject[]) {
+      held = next;
+    },
+    say: (id = "a") => painter.words().of(id),
+  };
+}
+
+beforeEach(() => vi.useFakeTimers({ now: 0 }));
+afterEach(() => vi.useRealTimers());
+
+describe("the city's words", () => {
+  it("describes each agent under the id its label has", () => {
+    const emit = eventLog("p");
+    const events = [...agent(emit, "a"), edit(emit, 1, "t", "/synthetic/a/layer.ts")];
+    const plain = setup([project(events)]);
+    expect(plain.say()?.line).toBe("Editing layer.ts");
+    const renamed = setup([project(events, { labelId: (id) => `p/${id}` })]);
+    expect(renamed.say("p/a")?.line).toBe("Editing layer.ts");
+    expect(renamed.say("a")).toBeUndefined();
+  });
+
+  it("tells namesakes of different projects apart", () => {
+    const one = eventLog("p");
+    const two = eventLog("q");
+    const shown = setup([project(agent(one, "a")), project(agent(two, "b"), { projectId: "q" })]);
+    expect([shown.say("a")?.name, shown.say("b")?.name]).toEqual(["Ada a", "Ada b"]);
+  });
+
+  it("keeps a suffix once given, after the namesake is gone", () => {
+    const emit = eventLog("p");
+    const one = agent(emit, "a");
+    const shown = setup([project([...one, ...agent(emit, "b")])]);
+    expect(shown.say()?.name).toBe("Ada a");
+    shown.show([project(one)]);
+    expect(shown.say()?.name).toBe("Ada a");
+  });
+
+  it("keeps a file's short name apart from a namesake another agent has open", () => {
+    const emit = eventLog("p");
+    const events = [
+      ...agent(emit, "a", "Ada"),
+      ...agent(emit, "b", "Brook"),
+      edit(emit, 1, "t", "/synthetic/one/index.ts"),
+      edit(emit, 1, "u", "/synthetic/two/index.ts", "b"),
+    ];
+    expect(setup([project(events)]).say()?.line).toBe("Editing one/index.ts");
+  });
+
+  it("hides names, paths and commands as soon as privacy is on, known agent or not", () => {
+    const emit = eventLog("p");
+    const events = [...agent(emit, "a"), edit(emit, 1, "t", "/synthetic/a/layer.ts")];
+    const shown = setup([project(events)]);
+    shown.say();
+    shown.settings.set("privacyMode", true);
+    const words = shown.painter.words();
+    expect(words.privacy).toBe(true);
+    expect(words.of("a")).toMatchObject({ name: "Session 1", line: "Editing a file" });
+    expect(words.of("nobody")).toBeUndefined();
+    expect(JSON.stringify(words.of("a"))).not.toMatch(/Ada|layer|synthetic/);
+  });
+
+  it("gives a guessed request no words under strict attribution", () => {
+    const emit = eventLog("p");
+    const events = [
+      ...agent(emit, "a"),
+      emit("request.opened", { requestId: "r", kind: "permission", heuristic: true }, of(2)),
+    ];
+    const shown = setup([project(events)]);
+    expect(shown.say()?.line).toBe("Possibly needs you · Permission needed · Input unknown");
+    shown.settings.set("strictAttribution", true);
+    expect(shown.say()?.line).toBe("Unknown");
+  });
+
+  it("does not bring an earlier call back after a request closed", () => {
+    const emit = eventLog("p");
+    const events = [
+      ...agent(emit, "a"),
+      edit(emit, 1, "t", "/synthetic/a/layer.ts"),
+      emit("tool_call.finished", { toolCallId: "t", phase: "succeeded" }, of(2)),
+    ];
+    expect(setup([project(events)]).say()?.line).toBe("Edited layer.ts");
+    const asked = [
+      ...events,
+      emit("request.opened", { requestId: "r", kind: "permission" }, of(3)),
+      emit("request.expired", { requestId: "r" }, { ...of(4), sourceId: "taskville:bridge" }),
+    ];
+    expect(setup([project(asked)]).say()?.line).not.toMatch(/Edited/);
+  });
+
+  it("says why a turn failed where the events are kept", () => {
+    const emit = eventLog("p");
+    const events = [
+      ...agent(emit, "a"),
+      emit(
+        "session.turn_failed",
+        { reason: { text: "interrupted", masked: false, truncated: false } },
+        of(2),
+      ),
+    ];
+    expect(setup([project(events)]).say()?.line).toBe("Turn failed · interrupted");
+    expect(setup([project(events, { events: [] })]).say()?.line).toBe("Turn failed");
+  });
+});
+
+describe("quick calls", () => {
+  const emit = eventLog("p");
+  const base = [...agent(emit, "a")];
+  const first = [...base, edit(emit, 1, "t", "/synthetic/a/one.ts")];
+  const second = [...first, edit(emit, 2, "u", "/synthetic/a/two.ts")];
+  const third = [...second, edit(emit, 3, "v", "/synthetic/a/three.ts")];
+
+  it("paints at most every 650 ms, with one timer for the latest words", () => {
+    const shown = setup([project(first)]);
+    expect(shown.say()?.line).toBe("Editing one.ts");
+    vi.advanceTimersByTime(5);
+    shown.show([project(second)]);
+    expect(shown.say()?.line).toBe("Editing one.ts");
+    shown.show([project(third)]);
+    expect(shown.say()?.line).toBe("Editing one.ts");
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(645);
+    expect(shown.repaint).toHaveBeenCalledTimes(1);
+    expect(shown.say()?.line).toBe("Editing three.ts");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("runs nothing while nothing changes", () => {
+    const shown = setup([project(first)]);
+    const said = shown.say();
+    vi.advanceTimersByTime(10_000);
+    expect(shown.say()).toBe(said);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(shown.repaint).not.toHaveBeenCalled();
+  });
+
+  it("clears its timer when disposed", () => {
+    const shown = setup([project(first)]);
+    shown.say();
+    shown.show([project(second)]);
+    shown.say();
+    shown.painter.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

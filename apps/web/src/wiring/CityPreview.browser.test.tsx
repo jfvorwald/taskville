@@ -21,6 +21,7 @@ import type { StoredEnvelope } from "../data/domain.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../data/project.ts";
 import { dataStore } from "../data/store.ts";
 import { attentionStore } from "../overlays/header/attentionSync.ts";
+import { getSettingsStore } from "../overlays/settings/store.ts";
 import "../styles/tokens.css";
 import { createCityPreview } from "./cityPreview.ts";
 
@@ -304,6 +305,8 @@ const rows = () => [
 const projectsShown = () =>
   new Set(rows().flatMap((row) => projectOfAgent.get(row.dataset.agentId ?? "") ?? [])).size;
 const card = () => document.querySelector('[data-testid="action-card"]');
+/** The row's own name: a helper's row also names its parent. */
+const rowName = (r: HTMLElement) => r.querySelector("span")?.textContent ?? "";
 const row = (name: RegExp) => page.getByRole("row", { name });
 
 let view: Awaited<ReturnType<typeof render>> | undefined;
@@ -360,6 +363,98 @@ describe("the all-project city preview", () => {
       .element(page.getByRole("status", { name: /agents? active, 2 need you/ }), WAIT)
       .toBeVisible();
     expect(document.title).toBe("(2) Taskville");
+  });
+
+  it("says one set of described words on labels, rows and row names, and hides them at once", async () => {
+    await mount(everydayEngine());
+    const list = () => rows().map((r) => r.getAttribute("aria-label") ?? r.textContent ?? "");
+    const text = () =>
+      [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-testid="agent-label"], [data-testid="agent-list"] [role="row"]',
+        ),
+      ]
+        .map((el) => `${el.getAttribute("aria-label") ?? ""} ${el.textContent}`)
+        .join("\n");
+    await expect.poll(projectsShown, WAIT).toBe(2);
+    // Namesakes of both projects are told apart, and a guess stays a guess.
+    await expect.poll(text, WAIT).toMatch(/Permission needed · Run “pnpm test -- canopy”/);
+    // Start times are shown in the viewer's own time zone.
+    expect(text()).toMatch(/Brindlefin \d\d:52/);
+    // The fixture's times are long past, so most of them read as gone quiet.
+    expect(text()).toMatch(/Possibly toward Test Lab · Possibly gone quiet/);
+    expect(list()).toHaveLength(6);
+
+    try {
+      act(() => getSettingsStore().set("privacyMode", true));
+      const panel = () =>
+        [...document.querySelectorAll('[data-testid="agent-list"] [data-agent-id]')]
+          .map((el) => el.textContent)
+          .join("\n") +
+        [...document.querySelectorAll('[data-testid="agent-label"]')]
+          .map((el) => el.textContent)
+          .join("\n");
+      expect(panel()).toMatch(/Session \d/);
+      expect(panel()).not.toMatch(/Brindlefin|index-scout|canopy|ridge|tidepool|windward|“/);
+      await expect.element(row(/Session \d, Permission needed/).first(), WAIT).toBeVisible();
+    } finally {
+      act(() => getSettingsStore().set("privacyMode", false));
+    }
+    await expect.poll(text, WAIT).toMatch(/Brindlefin \d\d:52/);
+  });
+
+  it("keeps names hidden in History under privacy", async () => {
+    await mount(everydayEngine());
+    await expect.poll(projectsShown, WAIT).toBe(2);
+    try {
+      act(() => getSettingsStore().set("privacyMode", true));
+      await page.getByRole("button", { name: "History", exact: true }).click();
+      await expect.poll(() => rows().length, WAIT).toBeGreaterThan(0);
+      const heard = () =>
+        rows()
+          .map((r) => r.textContent)
+          .join("\n");
+      await expect.poll(heard, WAIT).toMatch(/Session \d/);
+      expect(heard()).not.toMatch(/Brindlefin|index-scout|canopy|ridge|tidepool|windward|“/);
+    } finally {
+      act(() => getSettingsStore().set("privacyMode", false));
+    }
+  });
+
+  it("never puts live words on a recording", async () => {
+    const harness = appEngine();
+    const logs = ["alpha", "beta"].map((name) => ({ name, emit: eventLog(name) }));
+    for (const { name } of logs) harness.engine.add(name, crew(name));
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(4);
+    const heard = () =>
+      rows()
+        .map((r) => r.textContent)
+        .join("\n");
+    await page.getByRole("button", { name: "History", exact: true }).click();
+    await expect.poll(heard, WAIT).toMatch(/notes\.md/);
+
+    // Something new happens live, in both projects, while the recording is on screen.
+    act(() => {
+      for (const { name, emit } of logs) {
+        // The log's numbering goes on from the events the engine holds.
+        for (const _ of crew(name)) emit("agent.connected", {}, { agentId: "lead" });
+        harness.engine.publish(
+          emit(
+            "tool_call.started",
+            { toolCallId: "t2", toolName: "Edit", filePaths: [`/synthetic/${name}/later.ts`] },
+            { agentId: "lead", sessionId: "s1" },
+          ),
+          ...asks(emit, "new", "r9"),
+        );
+      }
+    });
+    await expect.poll(() => document.title, WAIT).toBe("(2) Taskville");
+    // A privacy change says every label's words again.
+    act(() => getSettingsStore().set("privacyMode", true));
+    act(() => getSettingsStore().set("privacyMode", false));
+    expect(heard()).toMatch(/notes\.md/);
+    expect(heard()).not.toMatch(/later\.ts/);
   });
 
   it("selects and answers by project and ID when every ID repeats", async () => {
@@ -451,13 +546,11 @@ describe("the all-project city preview", () => {
     await mount(harness);
     await expect.poll(() => rows().length, WAIT).toBe(4);
     // The project that did not get the plain ID.
-    const scoped = rows().find(
-      (r) => r.dataset.agentId !== "lead" && r.textContent?.includes("lead"),
-    );
+    const scoped = rows().find((r) => r.dataset.agentId !== "lead" && rowName(r).includes("lead"));
     const sceneId = scoped?.dataset.agentId ?? "";
-    const name = scoped?.textContent?.includes("beta") ? "beta" : "alpha";
+    const name = scoped && rowName(scoped).includes("beta") ? "beta" : "alpha";
 
-    await row(new RegExp(`${name} lead`)).click();
+    await row(new RegExp(`^${name} lead,`)).click();
     await expect
       .poll(() => fileScreenStore.getSnapshot(), WAIT)
       .toEqual({ agentId: sceneId, path: `/synthetic/${name}/notes.md` });
@@ -478,12 +571,12 @@ describe("the all-project city preview", () => {
     harness.engine.add("beta", crew("beta"));
     await mount(harness);
     await expect.poll(() => rows().length, WAIT).toBe(4);
-    const leads = rows().filter((r) => r.textContent?.includes("lead"));
-    const nameOf = (r: HTMLElement) => (r.textContent?.includes("beta") ? "beta" : "alpha");
+    const leads = rows().filter((r) => rowName(r).includes("lead"));
+    const nameOf = (r: HTMLElement) => (rowName(r).includes("beta") ? "beta" : "alpha");
     // First the one that kept the plain ID.
     leads.sort((r) => (r.dataset.agentId === "lead" ? -1 : 1));
     for (const lead of leads.map((r) => ({ id: r.dataset.agentId, name: nameOf(r) }))) {
-      await row(new RegExp(`${lead.name} lead`)).click();
+      await row(new RegExp(`^${lead.name} lead,`)).click();
       await expect.poll(panelName, WAIT).toBe(`${lead.name} lead`);
       await page.getByRole("tab", { name: "Crew" }).click();
       await expect.poll(() => highlight()?.parentId, WAIT).toBe(lead.id);

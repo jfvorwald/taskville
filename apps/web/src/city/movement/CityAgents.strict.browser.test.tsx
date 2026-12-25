@@ -111,7 +111,7 @@ describe("CityAgents under strict teammate attribution", () => {
     const { row, screen } = await mount(true);
     try {
       expect(row()?.urgent).toBe(false);
-      expect(row()?.status).not.toMatch(/needs you/i);
+      expect(row()?.status).not.toMatch(/needs you|Permission needed/i);
     } finally {
       await screen.unmount();
     }
@@ -135,7 +135,7 @@ describe("CityAgents under strict teammate attribution", () => {
     const { row, screen } = await mount(false);
     try {
       expect(row()?.urgent).toBe(true);
-      expect(row()?.status).toMatch(/Needs you/);
+      expect(row()?.status).toMatch(/^Permission needed/);
     } finally {
       await screen.unmount();
     }

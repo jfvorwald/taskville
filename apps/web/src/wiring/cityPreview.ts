@@ -22,6 +22,7 @@ import type { CardTarget } from "../overlays/action-card/index.ts";
 import { type AttentionFeed, EMPTY_ATTENTION_FEED } from "../overlays/header/attention.ts";
 import { attentionStore } from "../overlays/header/attentionSync.ts";
 import { useSession } from "../pairing/session.tsx";
+import type { DescribedProject } from "./agentWords.ts";
 
 // M11.22: the all-project city, for paired comparisons, in the test-hook build only. One city
 // stream replaces the project stream and the attention feed, and what it reads is handed to the
@@ -351,6 +352,22 @@ export function createCityPreview() {
     }
   }
 
+  /** Each project as the words read it, kept while the city's view of it is. */
+  const described = new WeakMap<ProjectView, DescribedProject>();
+  const projects = (): readonly DescribedProject[] =>
+    [...(running?.city().projects.values() ?? [])].flatMap((view) => {
+      const { projectId, name, state, recent } = view;
+      if (state === null) return [];
+      let held = described.get(view);
+      if (held === undefined) {
+        const labelId = (agentId: string) => ids.known(projectId, agentId);
+        const attention = attentionOf(view);
+        held = { projectId, name, state, attention, events: recent.events, labelId };
+        described.set(view, held);
+      }
+      return [held];
+    });
+
   /** One project's store, made when first asked for. */
   function project(projectId: string): DataStore {
     let held = stores.get(projectId);
@@ -541,6 +558,7 @@ export function createCityPreview() {
     scene,
     start,
     project,
+    projects,
 
     /**
      * The clicked envelope waiting for a panel, as this project's panel sees it: only its own
