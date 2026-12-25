@@ -38,7 +38,7 @@ import {
   placeMarker,
   placePill,
 } from "./resources.ts";
-import { CrewFormation, clearOfParent, groundSpot, markerSpot, reachOf } from "./spots.ts";
+import { CrewFormation, clearOfParent, groundSpot, reachOf } from "./spots.ts";
 import { type CrewSignal, crewSignal, SIGNAL_HEX } from "./tint.ts";
 import {
   type CrewFamily,
@@ -53,8 +53,6 @@ export interface SubagentCrewProps {
   /** Freeze the walking: bots jump between the door and their spot, and vanish without fading. */
   reducedMotion?: boolean;
 }
-
-const MARKER_Y = 0.8;
 
 /**
  * The subagents of every parent in the store, mounted inside the scene's `<Canvas>`: small bots
@@ -220,7 +218,6 @@ function CrewFamilyView({
     (signal, id) => (signal === "needs_you" ? signal : (crewSignal({ id }, attention) ?? signal)),
     undefined,
   );
-  const marked = markerSpot(reach);
   const parentScale = family.parentGeneration === 0 ? 1 : HELPER_SCALE;
   const root = useRef<Group>(null);
   const waiting = useRef<Sprite>(null);
@@ -416,7 +413,7 @@ function CrewFamilyView({
     );
     if (marker.current !== null) {
       marker.current.visible = (view.marker?.count ?? 0) > 0;
-      placeMarker(marker.current, marked.angle, MARKER_Y * reach, parentScale, viewer);
+      placeMarker(marker.current, parentScale, viewer);
     }
 
     for (const [id, bot] of bots.current) {

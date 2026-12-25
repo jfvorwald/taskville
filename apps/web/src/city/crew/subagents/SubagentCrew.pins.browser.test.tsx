@@ -5,7 +5,7 @@ import { materialsOf, raisesPalm, showsTrouble } from "../../agents/robot/testRo
 import { emoteMaterial } from "../../attention/resources.ts";
 import { FADE_MS, HAND_OVER_MS, RETURN_MS } from "./lifecycle.ts";
 import { pillMaterial } from "./resources.ts";
-import { doorRadius, workSpot } from "./spots.ts";
+import { handoverRadius, workSpot } from "./spots.ts";
 import {
   FRAME_WAIT,
   flatDistance,
@@ -115,7 +115,7 @@ describe("reduced motion", () => {
       scene.clock.now = WORKING_MS + 1000; // 40% of the way home
       await scene.frames(3);
       const spot = workSpot(0, 1);
-      const door = doorRadius(1);
+      const door = handoverRadius(0);
       const at = scene.bot("s1")?.position;
       expect(at?.y).toBe(0);
       expect(at?.x).toBeCloseTo(Math.sin(spot.angle) * door, 5);

@@ -161,10 +161,13 @@ it("keeps the +N crew pill at the same place in the picture after an orbit", asy
       const anchor = scene.anchors.getAnchor(agentAnchorId("d"));
       expect(anchor?.[0]).toBeCloseTo(x, 5);
       expect(anchor?.[2]).toBeCloseTo(z, 5);
-      seen.push(scene.at(pill).project(camera).x);
+      const { x: across, y: up } = scene.at(pill).project(camera);
+      expect(across).toBeCloseTo(0, 3);
+      seen.push(up);
     }
-    for (const x of seen) expect(x).toBeCloseTo(seen[0] as number, 3);
-    expect(Math.abs(seen[0] as number)).toBeGreaterThan(0.1);
+    // Under the feet, from every side.
+    for (const up of seen) expect(up).toBeCloseTo(seen[0] as number, 3);
+    expect(seen[0]).toBeLessThan(-0.1);
   } finally {
     await scene.unmount();
   }

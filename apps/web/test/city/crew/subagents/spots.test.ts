@@ -1219,20 +1219,21 @@ describe("doorRadius", () => {
   });
 });
 
-describe("the handover between two helpers", () => {
-  // The drawn boots of a Pip on the ground, in its own frame: one on each side.
-  const boots = (() => {
-    const p = PIP_BODY.getAttribute("position");
+describe("the handover", () => {
+  // The drawn boots on the ground, in the robot's own frame: one on each side.
+  const bootsOf = (body: typeof PIP_BODY, scale: number) => {
+    const p = body.getAttribute("position");
     const sides: [Point[], Point[]] = [[], []];
     for (let i = 0; i < p.count; i++) {
       if (p.getY(i) > 0.25) continue;
       sides[p.getX(i) < 0 ? 0 : 1].push({
-        x: p.getX(i) * HELPER_SCALE,
-        z: p.getZ(i) * HELPER_SCALE,
+        x: p.getX(i) * scale,
+        z: p.getZ(i) * scale,
       });
     }
     return sides;
-  })();
+  };
+  const boots = bootsOf(PIP_BODY, HELPER_SCALE);
   const placed = (boot: Point[], place: Point, heading: number): Point[] =>
     boot.map(({ x, z }) => ({
       x: place.x + x * Math.cos(heading) + z * Math.sin(heading),
@@ -1250,13 +1251,14 @@ describe("the handover between two helpers", () => {
 
   it("keeps the drawn boots apart from every side and at every depth", () => {
     for (const boot of boots) expect(boot.length).toBeGreaterThan(20);
-    for (const generation of [1, 2, 3]) {
+    for (const generation of [0, 1, 2, 3]) {
+      const parent = generation === 0 ? bootsOf(standingBody("courier"), 1) : boots;
       const reach = reachOf(generation);
       for (let turn = 0; turn < 72; turn++) {
         const angle = (turn * Math.PI) / 36;
         const spot = { angle, radius: 1.5 * reach };
         const place = clearOfParent(groundSpot(spot, reach, 0), generation);
-        const clear = boots.every((boot) =>
+        const clear = parent.every((boot) =>
           boots.every((other) => apart(boot, placed(other, place, angle + Math.PI))),
         );
         expect(clear, `generation ${generation}, angle ${angle}`).toBe(true);
@@ -1264,10 +1266,8 @@ describe("the handover between two helpers", () => {
     }
   });
 
-  it("leaves a place that is far enough, and every place around a session, as it is", () => {
-    const far = { x: 0.9, z: 0.5 };
-    expect(clearOfParent(far, 1)).toEqual(far);
-    const near = { x: 0.3, z: 0.4 };
-    expect(clearOfParent(near, 0)).toEqual(near);
+  it("leaves a place that is far enough as it is", () => {
+    const far = { x: 0.9, z: 0.9 };
+    for (const generation of [0, 1]) expect(clearOfParent(far, generation)).toEqual(far);
   });
 });

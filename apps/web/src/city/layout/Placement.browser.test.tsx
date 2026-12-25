@@ -41,7 +41,7 @@ import {
   type SubagentPhase,
 } from "../crew/subagents/lifecycle.ts";
 import { SubagentCrew } from "../crew/subagents/SubagentCrew.tsx";
-import { doorRadius, reachOf, workSpot } from "../crew/subagents/spots.ts";
+import { handoverRadius, reachOf, workSpot } from "../crew/subagents/spots.ts";
 import {
   isShown,
   LEAD,
@@ -592,7 +592,7 @@ it.each(["day", "night"] as const)(
         let movementOverlaps = 0;
         let firstMovementOverlap: string | undefined;
         let returnContacts = 0;
-        const door = doorRadius(reachOf(0));
+        const door = handoverRadius(0);
         const returnStart = new Map<string, number>();
         const doorDistances = new Map<string, { atMs: number; distance: number }>();
         expect(helperStops.map(({ atMs }) => atMs)).toEqual([42_000, 46_000]);

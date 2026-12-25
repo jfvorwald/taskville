@@ -319,6 +319,30 @@ const PIP_CHEST: readonly Ring[] = [
   [0.228, 0.157, 0.144],
 ];
 
+/** The antenna leans out of the helmet; its parts sit along that line, `h` from its foot. */
+function onAntenna(h: number): Place {
+  const lean = [-0.2, 0, -0.31] as const;
+  const tip = new Vector3(0, h, 0).applyEuler(new Euler(...lean));
+  return { at: [0.114 + tip.x, 0.164 + tip.y, -0.058 + tip.z], turn: lean };
+}
+
+/** The short swept vane is on one side only, like the tail of a dispatch envelope. */
+const VANE: readonly Ring[] = [
+  [0, 0.036, 0.05],
+  [0.07, 0.05, 0.078],
+  [0.208, 0.033, 0.037],
+  [0.22, 0.016, 0.012],
+];
+
+function vanePlace(): Place {
+  const turn = new Euler().setFromQuaternion(
+    new Quaternion()
+      .setFromEuler(new Euler(-0.79, 0, 0))
+      .multiply(new Quaternion().setFromEuler(new Euler(...UPRIGHT))),
+  );
+  return { at: [0.205, 0.015, -0.055], turn: [turn.x, turn.y, turn.z] };
+}
+
 function addHelmet(b: Builder, pip: boolean) {
   if (pip) {
     b.main("shell", "head", shell(PIP_HELMET, 3.2, HELMET_SIDES), PEARL);
@@ -364,32 +388,11 @@ function addHelmet(b: Builder, pip: boolean) {
     b.add("suit", "head", ...withShade(disc(r * 0.28, 0.037, 0.006), SUIT_BRIGHT));
   }
   if (pip) {
-    const lean = [-0.2, 0, -0.31] as const;
-    // The antenna leans out of the helmet; its parts sit along that line.
-    const along = (h: number): Place => {
-      const tip = new Vector3(0, h, 0).applyEuler(new Euler(...lean));
-      return { at: [0.114 + tip.x, 0.164 + tip.y, -0.058 + tip.z], turn: lean };
-    };
-    b.add("suit", "head", rod(0.034, 0.045), SUIT_DEEP, along(0.014));
-    b.add("shell", "head", rod(0.013, 0.092), NICKEL, along(0.07));
-    b.main("suit", "head", ball(0.04), SUIT, along(0.124));
+    b.add("suit", "head", rod(0.034, 0.045), SUIT_DEEP, onAntenna(0.014));
+    b.add("shell", "head", rod(0.013, 0.092), NICKEL, onAntenna(0.07));
+    b.main("suit", "head", ball(0.04), SUIT, onAntenna(0.124));
   } else {
-    // The short swept vane is on one side only, like the tail of a dispatch envelope.
-    const vane: readonly Ring[] = [
-      [0, 0.036, 0.05],
-      [0.07, 0.05, 0.078],
-      [0.208, 0.033, 0.037],
-      [0.22, 0.016, 0.012],
-    ];
-    const turn = new Euler().setFromQuaternion(
-      new Quaternion()
-        .setFromEuler(new Euler(-0.79, 0, 0))
-        .multiply(new Quaternion().setFromEuler(new Euler(...UPRIGHT))),
-    );
-    b.main("suit", "head", shell(vane, 3.4, 8), SUIT, {
-      at: [0.205, 0.015, -0.055],
-      turn: [turn.x, turn.y, turn.z],
-    });
+    b.main("suit", "head", shell(VANE, 3.4, 8), SUIT, vanePlace());
   }
   const [w, h, eyeX, eyeZ] = pip ? [0.05, 0.1, 0.077, 0.219] : [0.042, 0.075, 0.068, 0.1885];
   const eye: readonly Ring[] = [
@@ -680,6 +683,23 @@ export function armGeometry(kind: RobotKind, part: "upperArm" | "forearm"): Buff
     const [from, to] = part === "upperArm" ? [0, length] : [-0.11, length * (1 - WRIST)];
     return normalized(box(0.11, to - from, 0.11), { at: [0, (from + to) / 2, 0] });
   });
+}
+
+/** Around the vane or the antenna on top of the helmet: for the pointer. */
+export function crestGeometry(kind: RobotKind): BufferGeometry {
+  return pooled(`crest:${kind}`, () =>
+    kind === "pip"
+      ? normalized(rod(0.045, 0.18), onAntenna(0.08))
+      : normalized(
+          // A little larger than the thin vane and its outline.
+          shell(
+            VANE.map(([along, w, h]) => [along * 1.2, w + 0.02, h + 0.02]),
+            3.4,
+            8,
+          ),
+          vanePlace(),
+        ),
+  );
 }
 
 /** Around something held, where its bone holds it: for the pointer. */

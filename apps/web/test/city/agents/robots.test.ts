@@ -20,6 +20,7 @@ import {
   EMOTE_Y,
   placeEmote,
 } from "../../../src/city/attention/marks.ts";
+import { CREW_INDIVIDUAL_LIMIT } from "../../../src/city/crew/subagents/crew.ts";
 import { HELPER_SCALE } from "../../../src/city/crew/subagents/generation.ts";
 import {
   crewGeometries,
@@ -27,6 +28,7 @@ import {
   placeMarker,
   placePill,
 } from "../../../src/city/crew/subagents/resources.ts";
+import { CrewFormation, groundSpot, reachOf } from "../../../src/city/crew/subagents/spots.ts";
 import {
   CITY_CAMERA,
   CITY_LAYOUT,
@@ -128,7 +130,7 @@ describe.each(KINDS)("$kind at scale $scale", ({ kind, scale }) => {
 
   it.each([0, 1.6, Math.PI, -1.6])("keeps the palm to the viewer while it walks (%f)", (way) => {
     const robot = createRobot(kind);
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 48; i++) {
       const at = i * 0.05;
       const input = { x: at * Math.sin(way), z: at * Math.cos(way), heading: way };
       pose(robot, scale, { ...input, asking: true });
@@ -136,7 +138,8 @@ describe.each(KINDS)("$kind at scale $scale", ({ kind, scale }) => {
       const palm = extent(vertices(robot, ["palm"]));
       const head = extent(vertices(robot, ["head"]));
       expect(palm.left - head.right).toBeGreaterThan(0);
-      // The legs still go the way it walks.
+      // The legs still go the way it walks, once each boot has been lifted.
+      if (i < 24) continue;
       const toes = robot.bone("footLeft").getWorldDirection(new Vector3());
       expect(toes.x * Math.sin(way) + toes.z * Math.cos(way)).toBeGreaterThan(0.8);
     }
@@ -240,6 +243,64 @@ describe.each(KINDS)("$kind at scale $scale", ({ kind, scale }) => {
         }
       }
       expect(planted).toBeGreaterThan(30);
+    }
+  });
+
+  it("rounds a corner on the boot it stands on, sharp or in a curve", () => {
+    for (const [corner, curve] of [
+      [Math.PI / 2, 1],
+      [-Math.PI / 2, 1],
+      [Math.PI / 2, 40],
+    ] as const) {
+      // Anywhere in the stride, the way a street bends does not wait for a step.
+      for (let start = 20; start < 60; start += 7) {
+        const robot = createRobot(kind);
+        const place = { x: 0, z: 0 };
+        let before: { at: Vector3; toes: Vector3 }[] | undefined;
+        let planted = 0;
+        for (let i = 0; i < 140; i++) {
+          const heading = corner * Math.min(1, Math.max(0, (i - start) / curve));
+          place.x += 0.02 * Math.sin(heading);
+          place.z += 0.02 * Math.cos(heading);
+          pose(robot, scale, { ...place, heading, seconds: i / 60 });
+          const boots = (["footLeft", "footRight"] as const).map((name) => ({
+            at: worldOf(robot.bone(name)),
+            toes: robot.bone(name).getWorldDirection(new Vector3()).setY(0).normalize(),
+          }));
+          boots.forEach((boot, side) => {
+            const last = before?.[side];
+            if (last === undefined) return;
+            const where = `corner ${corner} over ${curve} from ${start}, frame ${i}`;
+            expect(boot.at.distanceTo(last.at), where).toBeLessThan(0.16);
+            if (i < 5 || boot.at.y > 1e-6 || last.at.y > 1e-6) return;
+            expect(boot.at.distanceTo(last.at), where).toBeLessThan(0.006);
+            expect(boot.toes.angleTo(last.toes), where).toBeLessThan(0.02);
+            planted++;
+          });
+          before = boots;
+        }
+        expect(planted).toBeGreaterThan(60);
+        // The boots point along the new street again.
+        const toes = robot.bone("footLeft").getWorldDirection(new Vector3());
+        expect(toes.x * Math.sin(corner) + toes.z * Math.cos(corner)).toBeGreaterThan(0.9);
+      }
+    }
+  });
+
+  it("can be picked by the tip of its vane or antenna", () => {
+    const robot = createRobot(kind);
+    for (const heading of [0, 2]) {
+      pose(robot, scale, { heading });
+      // The antenna is the highest part of Pip, the vane the rearmost of Courier's helmet.
+      const back = new Vector3(-Math.sin(heading), 0, -Math.cos(heading));
+      const out = kind === "pip" ? new Vector3(0, 1, 0) : back;
+      const head = vertices(robot, ["head"]);
+      const end = Math.max(...head.map((v) => v.dot(out)));
+      const tip = head.filter((v) => v.dot(out) > end - 0.04 * scale);
+      const middle = new Box3().setFromPoints(tip).getCenter(new Vector3());
+      const toCity = new Vector3(-1, -1, -1).normalize();
+      const ray = new Raycaster(middle.addScaledVector(toCity, -5), toCity);
+      expect(ray.intersectObject(robot.root).length).toBeGreaterThan(0);
     }
   });
 
@@ -590,22 +651,41 @@ describe("the room around the head", () => {
     }
   });
 
-  it.each(KINDS)(
-    "keeps the +N crew pill of a $kind at scale $scale off its legs and hands",
-    (shown) => {
-      const robot = createRobot(shown.kind);
+  it("keeps the +N crew pill off its own robot and off the helpers that still show", () => {
+    const { slots, graph, areas } = CITY_LAYOUT;
+    const lines = areas.flatMap(({ queue }) =>
+      queue.flatMap(({ x, z, step }) => [0, 1, 2, 3].map((n) => ({ x: x + n * step, z }))),
+    );
+    const helper = createRobot("pip");
+    for (const generation of [0, 1, 2, 3]) {
+      const { kind, scale } = generation === 0 ? KINDS[0] : KINDS[1];
       const pill = new Sprite();
-      placeMarker(pill, 2.4, 0.8 * shown.scale, shown.scale, DEFAULT_VIEWER);
-      pose(robot, shown.scale, { heading: 0 });
-      const body = extent(
-        vertices(robot, ["body", "shinLeft", "shinRight", "footLeft", "footRight"]),
-      );
-      expect(apart(spriteBox(pill), body)).toBe(true);
-      pose(robot, shown.scale, { asking: true });
-      const hands = extent(vertices(robot, ["shinLeft", "footLeft", "handRight", "forearmRight"]));
-      expect(apart(spriteBox(pill), hands)).toBe(true);
-    },
-  );
+      placeMarker(pill, scale, DEFAULT_VIEWER);
+      const box = spriteBox(pill);
+      const parent = createRobot(kind);
+      for (const asking of [false, true]) {
+        pose(parent, scale, { asking });
+        const bones = ["body", "footLeft", "footRight", "palm"] as const;
+        expect(apart(box, extent(vertices(parent, bones)))).toBe(true);
+      }
+      const reach = reachOf(generation);
+      let crossed = 0;
+      for (const at of [...slots, ...graph.nodes, ...lines]) {
+        const spots = new CrewFormation().at(at, reach, CREW_INDIVIDUAL_LIMIT);
+        const clear = spots.every((spot) => {
+          const { x, z } = groundSpot(spot, reach, 1);
+          pose(helper, HELPER_SCALE, { x, z, heading: spot.angle });
+          const body = extent(
+            vertices(helper, ["head", "body", "shinLeft", "shinRight", "footLeft", "footRight"]),
+          );
+          return apart(box, body);
+        });
+        if (!clear) crossed++;
+      }
+      // Of 171 places. A family around a helper stands closer together.
+      expect(crossed, `generation ${generation}`).toBeLessThanOrEqual(generation === 0 ? 0 : 2);
+    }
+  });
 
   it.each(KINDS)("keeps the crew pills of a $kind at scale $scale off its signals", (shown) => {
     const { kind, scale } = shown;
