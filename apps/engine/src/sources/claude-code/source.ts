@@ -2,6 +2,7 @@ import { userInfo } from "node:os";
 import { type EventBatchResponse, type IngestResult, parseInputEvent } from "@taskville/protocol";
 import type { Logger } from "pino";
 import { type IngestPipeline, normalizePayload } from "../../ingest/index.ts";
+import { LOCAL_CONTEXT_FIELDS } from "../../ingest/normalize.ts";
 import { textProblem } from "../../ingest/text-check.ts";
 import {
   clientContentHash,
@@ -238,9 +239,11 @@ export class ClaudeCodeSource {
 /**
  * The pipeline's dedupe hash (ingest `#ingestOne`: parse, mask, then
  * `clientContentHash`) of `event` with the logged event's `occurredAt` and
- * `late` put in, so only those two transport fields are ignored. Equal to the
- * logged hash means the same content: `duplicate`. Anything else, including an
- * event that no longer parses, is a `conflict`.
+ * `late` put in, so only those two transport fields are ignored. A `title` or
+ * `promptLine` is also ignored when the logged event has none, as one recorded
+ * before the engine kept them does not (M11.10). Equal to the logged hash means
+ * the same content: `duplicate`. Anything else, including an event that no
+ * longer parses, is a `conflict`.
  */
 function compareWithLogged(
   sourceEventId: string,
@@ -255,8 +258,15 @@ function compareWithLogged(
   // Text the pipeline would reject (a lone surrogate) cannot be hashed (L-31): it differs.
   if (parsed.ok && textProblem(parsed.event) === undefined) {
     const { hashed } = normalizePayload(parsed.event);
-    const hash = clientContentHash({ ...parsed.event, payload: hashed });
-    if (hash === logged.contentHash) {
+    const matches = (payload: Record<string, unknown>) =>
+      clientContentHash({ ...parsed.event, payload }) === logged.contentHash;
+    const field = LOCAL_CONTEXT_FIELDS[parsed.event.type];
+    let same = matches(hashed);
+    if (!same && field !== undefined && !Object.hasOwn(logged.envelope.payload, field)) {
+      const { [field]: _unlogged, ...rest } = hashed;
+      same = matches(rest);
+    }
+    if (same) {
       return {
         sourceEventId,
         status: "duplicate",
