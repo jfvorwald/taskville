@@ -13,6 +13,7 @@ import {
   type NavIntent,
   type Navigator,
 } from "../../../src/city/movement/navigator.ts";
+import { silhouettes } from "../../../src/city/movement/silhouette.ts";
 import { rebuildPresentation } from "../../../src/city/runtime/rebuild.ts";
 import { createDataStore } from "../../../src/data/store.ts";
 
@@ -217,6 +218,28 @@ describe("the Everyday walk", () => {
     to(29_500);
     expect(at(nav, ID)).toMatchObject({ walking: false, toward: null, state: "stuck" });
     expect(nav.route(ID)).toBeNull();
+  });
+});
+
+describe("a request stops clear of the workstations", () => {
+  // Nobody stands at any of these places when the request arrives.
+  it.each([
+    ["workshop", "archives", 6_000],
+    ["workshop", "dispatch", 5_000],
+    ["dispatch", "review", 15_500],
+  ] as const)("on the way from %s to %s leaves every place free on screen", (from, to, ms) => {
+    const { nav, run } = bench([work("a", from)]);
+    nav.sync([work("a", to)]);
+    run(ms);
+    expect(at(nav, "a").walking).toBe(true);
+    nav.sync([work("a", to, { hold: true })]);
+    run(8_000);
+    const stopped = nav.get("a");
+    if (!stopped) throw new Error("no agent a");
+    expect(at(nav, "a").walking).toBe(false);
+    const covers = silhouettes(L);
+    const covered = L.slots.filter((s) => s.id !== stopped.slotId && covers(stopped, s, true));
+    expect(covered.map((s) => s.id)).toEqual([]);
   });
 });
 

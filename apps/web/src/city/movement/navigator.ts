@@ -625,6 +625,13 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     return false;
   }
 
+  /** Would it lie over a workstation place, free or taken, or one standing there over it? */
+  function onPlace(w: Walker, x: number, z: number): boolean {
+    const body = { x: x + w.offX, z: z + w.offZ };
+    const own = w.goal.kind === "slot" ? w.goal.slot.id : null;
+    return layout.slots.some((s) => s.id !== own && covers(body, s, true));
+  }
+
   const offLimits = (x: number, z: number) =>
     layout.areas.some(
       ({ footprint: f }) => Math.abs(x - f.cx) < f.halfX && Math.abs(z - f.cz) < f.halfZ,
@@ -635,8 +642,9 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
 
   /**
    * The nearest point ahead on the street it walks, its end included, where it can stand and
-   * covers nobody on screen, or failing that where it can stand. With nothing ahead, the same
-   * behind it or beside it; with nothing at all, where it is.
+   * covers nobody and no workstation place on screen; failing that, nobody; failing that, where
+   * it can stand. With nothing ahead, the same behind it or beside it; with nothing at all,
+   * where it is.
    */
   function safeStop(w: Walker, next: Waypoint): Waypoint {
     const here = { x: w.lx, z: w.lz };
@@ -649,10 +657,15 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       : { node: w.last.node, via: next.node };
     const at = (x: number, z: number): Waypoint => ({ x, z, free: true, ...ends });
     let crowded: Waypoint | undefined;
+    let onAPlace: Waypoint | undefined;
     const good = (stop: Waypoint) => {
       if (!clearToStand(w, stop.x, stop.z)) return false;
-      if (!inTheWay(w, stop.x, stop.z)) return true;
-      crowded ??= stop;
+      if (inTheWay(w, stop.x, stop.z)) {
+        crowded ??= stop;
+        return false;
+      }
+      if (!onPlace(w, stop.x, stop.z)) return true;
+      onAPlace ??= stop;
       return false;
     };
     for (let i = 0; i * STOP_STEP_M < length + STOP_STEP_M; i++) {
@@ -660,7 +673,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       const stop = along === length ? next : at(w.lx + dx * along, w.lz + dz * along);
       if (good(stop)) return stop;
     }
-    if (crowded !== undefined) return crowded;
+    const ahead = onAPlace ?? crowded;
+    if (ahead !== undefined) return ahead;
     const back = dist(here, w.last);
     for (let out = STOP_STEP_M; out <= STOP_ASIDE_M; out += STOP_STEP_M) {
       const places = [at(w.lx - dz * out, w.lz + dx * out), at(w.lx + dz * out, w.lz - dx * out)];
@@ -673,7 +687,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         if (!offLimits(stop.x + w.offX, stop.z + w.offZ) && good(stop)) return stop;
       }
     }
-    return crowded ?? at(w.lx, w.lz);
+    return onAPlace ?? crowded ?? at(w.lx, w.lz);
   }
 
   /** Cancels the trip: only the step to a safe place is still walked. */
