@@ -191,3 +191,38 @@ describe("a helper with an open request", () => {
     expect(tracker.frame("kid", 5_000)).toMatchObject({ phase: "working", outward: 1 });
   });
 });
+
+describe("a finished helper still on its way to the door (M11.16)", () => {
+  const LEAD = agent("lead", { kind: "lead" });
+  const KID = sub("kid", "lead");
+  const done = sub("kid", "lead", { finishedAt: T });
+  const home = () => {
+    const tracker = createCrewTracker();
+    tracker.sync([LEAD, KID], 0);
+    tracker.sync([LEAD, done], WALK_OUT_MS);
+    return tracker;
+  };
+
+  it("hands over once it is there, and fades after that", () => {
+    const tracker = home();
+    let t = WALK_OUT_MS;
+    for (; t < WALK_OUT_MS + 9_000; t += 100) {
+      expect(tracker.frame("kid", t)).toMatchObject({ phase: "returning" });
+      tracker.lag("kid", true, t);
+    }
+    // Still tracked at a later sync, though the visit would be over by now.
+    expect(memberIds(tracker.sync([LEAD, done], t))).toEqual(["kid"]);
+    tracker.lag("kid", false, t);
+    expect(tracker.frame("kid", t + 100)).toMatchObject({ phase: "handing_over" });
+    expect(tracker.frame("kid", t + 100 + HAND_OVER_MS)).toMatchObject({ phase: "fading" });
+    expect(tracker.frame("kid", t + 100 + HAND_OVER_MS + FADE_MS)).toMatchObject({
+      phase: "gone",
+    });
+  });
+
+  it("does not wait through an absence nobody watched", () => {
+    const tracker = home();
+    tracker.lag("kid", true, WALK_OUT_MS + 100);
+    expect(tracker.frame("kid", WALK_OUT_MS + 60_000)).toMatchObject({ phase: "gone" });
+  });
+});

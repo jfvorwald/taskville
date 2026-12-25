@@ -281,7 +281,10 @@ describe("team visuals mounted through CityRoot", () => {
       for (let t = 0.12; t <= 1.6; t += 0.1) s.frame(t);
       const walking = world(pip);
       expect(Math.hypot(walking.x - start.x, walking.z - start.z)).toBeGreaterThan(0);
-      expect(movementLabels.getSnapshot().find((r) => r.id === "pip")?.onTheWay).toBe(true);
+      // The label names where it is going, which is its "on the way".
+      expect(movementLabels.getSnapshot().find((r) => r.id === "pip")?.status).toBe(
+        "Toward Test Lab · Testing",
+      );
       const anchor = worldAnchors.getAnchor(agentAnchorId("pip"));
       expect(anchor?.[0]).toBeCloseTo(walking.x);
       expect(anchor?.[2]).toBeCloseTo(walking.z);

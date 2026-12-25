@@ -8,7 +8,7 @@ import { turnBetween, turnMs } from "../../movement/turn.ts";
 /** Speed of a helper that is behind its planned place, in m/s. */
 const CATCH_UP = 3;
 /** A longer gap between frames is a hidden tab or a seek: nothing is walked. */
-const GAP_MS = 500;
+export const GAP_MS = 500;
 /** Still for this long, it has stopped: the next step is a new trip. */
 const STOOD_MS = 200;
 const TRAIL_SPACING_M = 0.4;
@@ -38,11 +38,15 @@ export interface HelperPlan {
 export interface HelperDrawn extends Point {
   /** Set while it turns on the spot: the way it turns to. */
   turn: number | undefined;
+  /** It has not reached its planned place yet. */
+  behind: boolean;
 }
 
 export interface HelperWalk {
   /** The place to draw it this frame. The returned object is reused. */
   step(plan: HelperPlan): Readonly<HelperDrawn>;
+  /** It is walking the way its parent went, not the way to its planned place. */
+  readonly trailing: boolean;
   /** Out of sight: the next step draws it where it is planned. */
   reset(): void;
 }
@@ -50,7 +54,7 @@ export interface HelperWalk {
 const gap = (a: Point, x: number, z: number) => Math.hypot(a.x - x, a.z - z);
 
 export function createHelperWalk(): HelperWalk {
-  const at: HelperDrawn = { x: 0, z: 0, turn: undefined };
+  const at: HelperDrawn = { x: 0, z: 0, turn: undefined, behind: false };
   const parent: Point = { x: 0, z: 0 };
   // Where the parent has been since the request, oldest first: the way back to it.
   const trail: Point[] = [];
@@ -106,59 +110,68 @@ export function createHelperWalk(): HelperWalk {
     }
   }
 
+  function move(plan: HelperPlan): HelperDrawn {
+    const dt = plan.nowMs - lastMs;
+    lastMs = plan.nowMs;
+    const before = { x: parent.x, z: parent.z };
+    parent.x = plan.parentX;
+    parent.z = plan.parentZ;
+    if (!started) {
+      started = true;
+      return snap(plan);
+    }
+    if (plan.asking) {
+      if (!behind) {
+        trail.length = 0;
+        origin.x = before.x;
+        origin.z = before.z;
+      }
+      behind = true;
+      stoodMs = STOOD_MS;
+      turnUntil = 0;
+      at.turn = undefined;
+      remember(parent.x, parent.z);
+      return at;
+    }
+    if (behind && trail.length > 0) remember(parent.x, parent.z);
+    const jumped = !behind && gap(at, plan.x, plan.z) > MAX_STEP;
+    if (plan.still || dt < 0 || dt > GAP_MS || jumped) return snap(plan);
+    if (plan.nowMs < turnUntil) return at;
+    at.turn = undefined;
+    const to = trail[0] ?? plan;
+    if (gap(at, to.x, to.z) <= STEP_EPSILON && trail.length === 0) {
+      stoodMs += dt;
+      behind = false;
+      return at;
+    }
+    if (stoodMs >= STOOD_MS && plan.backing !== true) {
+      const way = Math.atan2(to.x - at.x, to.z - at.z);
+      const ms = turnMs(turnBetween(plan.heading, way));
+      if (ms > 0) {
+        stoodMs = 0;
+        behind = true;
+        turnUntil = plan.nowMs + ms;
+        at.turn = way;
+        return at;
+      }
+    }
+    stoodMs = 0;
+    if (behind) advance(plan, (CATCH_UP * dt) / 1000);
+    else {
+      at.x = plan.x;
+      at.z = plan.z;
+    }
+    return at;
+  }
+
   return {
     step(plan) {
-      const dt = plan.nowMs - lastMs;
-      lastMs = plan.nowMs;
-      const before = { x: parent.x, z: parent.z };
-      parent.x = plan.parentX;
-      parent.z = plan.parentZ;
-      if (!started) {
-        started = true;
-        return snap(plan);
-      }
-      if (plan.asking) {
-        if (!behind) {
-          trail.length = 0;
-          origin.x = before.x;
-          origin.z = before.z;
-        }
-        behind = true;
-        stoodMs = STOOD_MS;
-        turnUntil = 0;
-        at.turn = undefined;
-        remember(parent.x, parent.z);
-        return at;
-      }
-      if (behind && trail.length > 0) remember(parent.x, parent.z);
-      const jumped = !behind && gap(at, plan.x, plan.z) > MAX_STEP;
-      if (plan.still || dt < 0 || dt > GAP_MS || jumped) return snap(plan);
-      if (plan.nowMs < turnUntil) return at;
-      at.turn = undefined;
-      const to = trail[0] ?? plan;
-      if (gap(at, to.x, to.z) <= STEP_EPSILON && trail.length === 0) {
-        stoodMs += dt;
-        behind = false;
-        return at;
-      }
-      if (stoodMs >= STOOD_MS && plan.backing !== true) {
-        const way = Math.atan2(to.x - at.x, to.z - at.z);
-        const ms = turnMs(turnBetween(plan.heading, way));
-        if (ms > 0) {
-          stoodMs = 0;
-          behind = true;
-          turnUntil = plan.nowMs + ms;
-          at.turn = way;
-          return at;
-        }
-      }
-      stoodMs = 0;
-      if (behind) advance(plan, (CATCH_UP * dt) / 1000);
-      else {
-        at.x = plan.x;
-        at.z = plan.z;
-      }
-      return at;
+      const drawn = move(plan);
+      drawn.behind = behind;
+      return drawn;
+    },
+    get trailing() {
+      return started && behind && trail.length > 0;
     },
     reset() {
       started = false;

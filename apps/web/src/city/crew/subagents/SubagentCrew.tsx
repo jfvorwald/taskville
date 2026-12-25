@@ -323,6 +323,29 @@ function CrewFamilyView({
     [store],
   );
 
+  // Out of sight. One that is still asking keeps its place and the way its parent goes on from
+  // it, and comes back there.
+  function putAway(id: string, bot: BotHandle, nowMs: number) {
+    bot.root.visible = false;
+    const door = lastDoor.current;
+    if (tracker.holds(id) && bot.footing !== undefined && door !== undefined) {
+      bot.walk.step({
+        x: bot.input.x,
+        z: bot.input.z,
+        parentX: door.x,
+        parentZ: door.z,
+        heading: bot.input.heading,
+        asking: true,
+        still: reducedMotion,
+        nowMs,
+      });
+      return;
+    }
+    bot.footing = undefined;
+    bot.walk.reset();
+    tracker.lag(id, false, nowMs);
+  }
+
   useFrame(({ camera }) => {
     const g = root.current;
     if (g === null) return;
@@ -349,9 +372,7 @@ function CrewFamilyView({
       // way down.
       g.visible = false;
       for (const [id, bot] of bots.current) {
-        bot.root.visible = false;
-        bot.footing = undefined;
-        bot.walk.reset();
+        putAway(id, bot, nowMs);
         const frame = tracker.frame(id, nowMs);
         const representative = representHidden(
           id,
@@ -446,9 +467,7 @@ function CrewFamilyView({
       const found = tracker.frame(id, nowMs);
       const index = slots.current.get(id);
       if (found === undefined || index === undefined || !shown.has(id)) {
-        bot.root.visible = false;
-        bot.footing = undefined;
-        bot.walk.reset();
+        putAway(id, bot, nowMs);
         const representative = representHidden(
           id,
           bot.root,
@@ -475,8 +494,10 @@ function CrewFamilyView({
       bot.root.userData.crewRepresentative = bot.root.visible ? bot.root : null;
       const desired = groundSpot(spot, reach, f.outward);
       const prior = bot.footing;
+      // One coming back along its parent's way has no use for a way planned on foot from where
+      // it was, which a building between them can end short of the door.
       const planned =
-        !reducedMotion && prior && (f.outward < 1 || prior.detouring)
+        !reducedMotion && prior && !bot.walk.trailing && (f.outward < 1 || prior.detouring)
           ? formation.doorStep(parentAnchor, desired, prior, reach)
           : desired;
       bot.footing ??= { x: 0, z: 0, detouring: false };
@@ -500,6 +521,7 @@ function CrewFamilyView({
         backing: faces !== undefined,
         nowMs,
       });
+      tracker.lag(id, at.behind, nowMs);
       // `input` still holds the place it was last drawn at.
       const goneX = prior === undefined ? 0 : at.x - bot.input.x;
       const goneZ = prior === undefined ? 0 : at.z - bot.input.z;

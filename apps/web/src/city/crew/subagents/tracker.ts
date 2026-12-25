@@ -2,10 +2,12 @@ import type { Agent } from "../../../data/domain.ts";
 import type { AgentView } from "../../agents/types.ts";
 import { identityOf } from "../../movement/models.ts";
 import { crewLineage, MAX_BOT_GENERATION, splitByGeneration } from "./generation.ts";
+import { GAP_MS } from "./helperWalk.ts";
 import {
   initialLifecycle,
   type LifecycleState,
   observeSubagent,
+  RETURN_MS,
   type SubagentFrame,
   subagentFrame,
   WALK_OUT_MS,
@@ -47,6 +49,11 @@ export interface CrewTracker {
   frame(id: string, nowMs: number): SubagentFrame | undefined;
   /** Its visit stands still for an open request. */
   holds(id: string): boolean;
+  /**
+   * Says whether the helper drawn at `nowMs` was still behind its place. A finished one that is
+   * does not hand over yet: that starts once it has reached the door.
+   */
+  lag(id: string, behind: boolean, nowMs: number): void;
 }
 
 const NO_POSITION = { x: 0, y: 0, z: 0, heading: 0 };
@@ -80,6 +87,20 @@ export function createCrewTracker(): CrewTracker {
   const held = new Map<string, number>();
   // Finished while asking: that request no longer stops them.
   const leaving = new Set<string>();
+  // When each helper drawn behind its place was last reported there.
+  const late = new Map<string, number>();
+
+  /** The visit of `id`, whose walk home lasts as long as the helper has not arrived. */
+  function visit(id: string, nowMs: number): LifecycleState | undefined {
+    const state = states.get(id);
+    const seen = late.get(id);
+    if (state?.finishedAtMs === undefined || seen === undefined) return state;
+    // A report older than a gap in the frames is from a tab nobody watched.
+    if (nowMs - seen > GAP_MS || nowMs - state.finishedAtMs < RETURN_MS) return state;
+    const waiting = { ...state, finishedAtMs: nowMs - RETURN_MS + 1 };
+    states.set(id, waiting);
+    return waiting;
+  }
 
   /** The visit goes on: what had happened before the request moves along by its length. */
   function resume(state: LifecycleState, since: number, nowMs: number): LifecycleState {
@@ -108,7 +129,7 @@ export function createCrewTracker(): CrewTracker {
         const generation = lineage.length;
         // Counted-only descendants have no bot or return animation to retain after finishing.
         if (finished && generation > MAX_BOT_GENERATION) continue;
-        let state = states.get(agent.id);
+        let state = visit(agent.id, nowMs);
         const since = held.get(agent.id);
         if (state === undefined) {
           // Never seen running: nothing to walk out or back.
@@ -150,6 +171,7 @@ export function createCrewTracker(): CrewTracker {
         states.delete(id);
         held.delete(id);
         leaving.delete(id);
+        late.delete(id);
       }
 
       // A family is the bots of one immediate parent. Running subagents below the last bot level
@@ -185,10 +207,16 @@ export function createCrewTracker(): CrewTracker {
     },
 
     frame(id, nowMs) {
-      const state = states.get(id);
-      return state === undefined ? undefined : subagentFrame(state, held.get(id) ?? nowMs);
+      const at = held.get(id) ?? nowMs;
+      const state = visit(id, at);
+      return state === undefined ? undefined : subagentFrame(state, at);
     },
 
     holds: (id) => held.has(id),
+
+    lag(id, behind, nowMs) {
+      if (behind) late.set(id, nowMs);
+      else late.delete(id);
+    },
   };
 }

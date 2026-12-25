@@ -136,3 +136,73 @@ it("keeps an unrelated parent's state out of it", async () => {
     await scene.unmount();
   }
 }, 30_000);
+
+const FOUR = ["k1", "k2", "k3", "k4"].map((id) => sub(id, "lead"));
+/** A click on the "+N crew" pill: every helper comes out for a few seconds. */
+function fanOut(scene: Scene) {
+  const [pill] = scene.find((o) => o.userData.crewControl === true);
+  const onClick = (
+    pill as unknown as { __r3f?: { props?: { onClick?: (e: unknown) => void } } } | undefined
+  )?.__r3f?.props?.onClick;
+  if (onClick === undefined) throw new Error("No crew pill");
+  onClick({ stopPropagation() {} });
+}
+
+it("keeps the place of a helper that asks while the crew pill stands for it", async () => {
+  const scene = await mount([LEAD, ...FOUR], { anchor: [0, 0, 0] });
+  try {
+    scene.root().setFrameloop("never");
+    play(scene, STEP_MS * 2);
+    scene.clock.now = WORKING_MS;
+    play(scene, 200);
+    fanOut(scene);
+    play(scene, 1_000);
+    const bot = () => {
+      const found = scene.bot("k4");
+      if (found === undefined) throw new Error("No fourth helper");
+      return found;
+    };
+    expect(scene.shown("k4")).toBe(true);
+    const there = scene.at(bot()).clone();
+    // All four ask, so that one of them is behind the pill however they are picked.
+    scene.set([LEAD, ...FOUR], ["k1", "k2", "k3", "k4"]);
+    await new Promise((r) => setTimeout(r, 50));
+    play(scene, 2_000, (t) => [0, 0, t * 0.003]);
+    play(scene, 3_000);
+    expect(scene.shown("k4")).toBe(false);
+    fanOut(scene);
+    play(scene, 500);
+    expect(scene.shown("k4")).toBe(true);
+    expect(flatDistance(scene.at(bot()), there)).toBeLessThan(0.05);
+  } finally {
+    await scene.unmount();
+  }
+}, 30_000);
+
+it("hands over at the door however far it had to catch up, and only then fades", async () => {
+  const scene = await started();
+  try {
+    scene.clock.now = WORKING_MS;
+    play(scene, 500);
+    scene.set([LEAD, KID], ["kid"]);
+    await new Promise((r) => setTimeout(r, 50));
+    // The parent walks 14 m on while the helper waits for its answer.
+    play(scene, 6_000, (t) => [0, 0, t * 0.0024]);
+    scene.set([LEAD, DONE]);
+    await new Promise((r) => setTimeout(r, 50));
+    // The last known door holds once the parent has left the city.
+    scene.anchors.removeAnchor(agentAnchorId("lead"));
+    const door = { x: 0, z: 14.4 };
+    let last = Number.POSITIVE_INFINITY;
+    let ms = 0;
+    while (ms < 20_000 && scene.shown("kid")) {
+      last = flatDistance(scene.at(helper(scene)), door);
+      play(scene, STEP_MS);
+      ms += STEP_MS;
+    }
+    expect(scene.shown("kid")).toBe(false);
+    expect(last).toBeLessThan(1.5);
+  } finally {
+    await scene.unmount();
+  }
+}, 30_000);
