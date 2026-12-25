@@ -362,7 +362,9 @@ export function createCityPreview() {
       if (held === undefined) {
         const labelId = (agentId: string) => ids.known(projectId, agentId);
         const attention = attentionOf(view);
-        held = { projectId, name, state, attention, events: recent.events, labelId };
+        const { status } = recent;
+        const read = status === "loading" || status === "unavailable" ? status : "read";
+        held = { projectId, name, state, attention, events: recent.events, labelId, recent: read };
         described.set(view, held);
       }
       return [held];

@@ -299,7 +299,13 @@ export function OverlayRoot({
     selectionStore.select(agent, record.requestId);
   };
   // The foot's line reads the same projects as the cards.
-  const recent = <RecentLine store={store} projects={preview?.projects} />;
+  const recent = (
+    <RecentLine
+      store={store}
+      projects={live ? preview?.projects : undefined}
+      replay={mode === "history"}
+    />
+  );
   const shared = (id: string, props: OverlayProps): ReactNode | undefined => {
     if (id === agentLabelsOverlay.id) return cards(props);
     if (id === countsHeaderOverlay.id) {
