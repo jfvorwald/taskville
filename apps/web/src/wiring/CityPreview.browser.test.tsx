@@ -323,6 +323,8 @@ async function mount(harness: { fetch: typeof fetch }) {
     </StrictMode>,
     { container },
   );
+  // The agent list is a drawer at this size (M11.18), closed until asked for.
+  await page.getByRole("button", { name: /^Agents \d+$/ }).click(WAIT);
 }
 
 beforeEach(async () => {
