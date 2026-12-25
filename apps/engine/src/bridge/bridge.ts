@@ -18,7 +18,8 @@ import {
 } from "../sources/claude-code/index.ts";
 import type { AcceptedClaudeHook } from "../sources/claude-code/route.ts";
 import type { Storage } from "../storage/index.ts";
-import type { AgentRuntime, StreamHub } from "../stream/index.ts";
+import type { AgentRuntime } from "../stream/hub.ts";
+import type { StreamHub } from "../stream/index.ts";
 import { commitEngineEvent, type EngineCommitOptions } from "./commit.ts";
 
 /** Hold window default (decision #116 D1): 90 seconds, whether or not a viewer is focused. */
