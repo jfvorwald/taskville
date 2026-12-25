@@ -856,12 +856,12 @@ describe("ActionCard: after a decision", () => {
 });
 
 describe("ActionCard: states", () => {
-  it("answered elsewhere: says it was answered in the terminal and disables every button", async () => {
+  it("answered elsewhere: claims no answer nobody recorded and disables every button", async () => {
     const { store } = await mount();
     await loaded();
     closeRequest(store, "req-1", "answered_elsewhere");
     await vi.waitFor(() => expect(stateOf()).toBe("answered_elsewhere"));
-    expect(cardText()).toMatch(/answered in the terminal/i);
+    expect(cardText()).toContain("Answered in the terminal, or its turn ended.");
     await expectAllDisabled();
   });
 

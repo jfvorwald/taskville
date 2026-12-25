@@ -1,9 +1,10 @@
-import { type ProjectState, projectStateHash, REDUCER_VERSION } from "@taskville/domain/reducer";
+import { type ProjectState, REDUCER_VERSION } from "@taskville/domain/reducer";
 import { attention } from "@taskville/domain/selectors";
 import type { StoredEnvelope } from "@taskville/protocol";
 import type { Context, Hono } from "hono";
 import { type AppEnv, requireScope } from "../http/app.ts";
 import { apiError } from "../http/errors.ts";
+import { eventFor, readsLocalContext, stateFor } from "../http/local-context.ts";
 import type { UpkeepLogger } from "../storage/checkpoints.ts";
 import type { Storage } from "../storage/index.ts";
 import { ArchiveStates } from "./archive-state.ts";
@@ -230,13 +231,14 @@ export function registerTimelineRoutes(app: Hono<AppEnv>, options: TimelineRoute
       // The nearest archive checkpoint plus the events after it; no attention for history.
       const state = await archiveStates.stateAt(archiveId, projectId, head, at);
       if (!state) return apiError(c, 404, "not_found", "No timeline with this ID");
+      const sent = stateFor(state, readsLocalContext(c));
       return c.json({
         timelineId,
         at,
         cursor: at,
         reducerVersion: state.reducerVersion,
-        stateHash: projectStateHash(state),
-        state,
+        stateHash: sent.stateHash,
+        state: sent.state,
         attention: [],
         computedAt: now().toISOString(),
       });
@@ -249,15 +251,16 @@ export function registerTimelineRoutes(app: Hono<AppEnv>, options: TimelineRoute
     const state = reuse
       ? stored.state
       : stateAtSequence(storage, projectId, at, options.logger ? { logger: options.logger } : {});
+    const sent = stateFor(state, readsLocalContext(c), reuse ? stored.stateHash : undefined);
     return c.json({
       timelineId,
       at,
       cursor: at,
       reducerVersion: state.reducerVersion,
-      stateHash: reuse ? stored.stateHash : projectStateHash(state),
-      state,
+      stateHash: sent.stateHash,
+      state: sent.state,
       // Attention is a function of the clock; history asks what it looked like then.
-      attention: attention(state, replayClock),
+      attention: attention(sent.state, replayClock),
       computedAt: now().toISOString(),
     });
   });
@@ -319,6 +322,8 @@ export function registerTimelineRoutes(app: Hono<AppEnv>, options: TimelineRoute
       lastSent !== undefined && lastSent < last
         ? encodeCursor(timelineId, { next: lastSent + 1, until: last })
         : null;
-    return c.json({ timelineId, events, nextCursor });
+    const localContext = readsLocalContext(c);
+    const sent = events.map((event) => eventFor(event, localContext));
+    return c.json({ timelineId, events: sent, nextCursor });
   });
 }

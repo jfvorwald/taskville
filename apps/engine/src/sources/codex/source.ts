@@ -5,6 +5,7 @@ import type { IngestPipeline } from "../../ingest/index.ts";
 import type { Storage } from "../../storage/index.ts";
 import {
   ClaudeCodeSource,
+  type ClaudeCodeSourceOptions,
   type HookIngested,
   type HookIngestResponse,
   type HookInput,
@@ -23,6 +24,8 @@ export interface CodexSourceOptions extends ResolveOptions {
   pipeline: IngestPipeline;
   /** Project registry and projections: read on every hook, like the Claude Code source. */
   storage: Pick<Storage, "projects" | "findEventBySourceKey" | "head" | "projection">;
+  /** As the Claude Code source's: what a live hook's arrival and outcome are told to. */
+  onReceipt?: NonNullable<ClaudeCodeSourceOptions["onReceipt"]>;
   now?: () => Date;
   logger?: Logger | undefined;
 }
@@ -88,15 +91,22 @@ export class CodexSource {
     return mapCodexHook(payload, ctx);
   }
 
-  /** A session is known once its main agent is registered in the project's projection (it survives a restart). */
+  /**
+   * A session is known once its main agent is registered in the project's projection (it survives
+   * a restart), or once it or a helper of it has asked for permission: its end must close what is
+   * open even when its start was never recorded.
+   */
   #knownSession(ctx: MapContext, sessionId: string): boolean {
     const projection = this.#storage.projection<ProjectState>(ctx.projectId);
     const id = sessionAgentId(sessionId);
+    if (projection === undefined) return false;
+    const { agents, requests } = projection.state;
     // Registered, not merely present: any other hook for the session leaves a placeholder agent.
     return (
-      projection !== undefined &&
-      Object.hasOwn(projection.state.agents, id) &&
-      projection.state.agents[id]?.registered === true
+      (Object.hasOwn(agents, id) && agents[id]?.registered === true) ||
+      Object.values(requests).some(
+        (r) => r.sessionId === sessionId && r.agentId.startsWith("codex:"),
+      )
     );
   }
 

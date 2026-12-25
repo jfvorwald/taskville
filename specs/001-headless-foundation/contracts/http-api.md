@@ -44,6 +44,16 @@ The CLI, shim, and bridge tokens can never authorize a command (ARCHITECTURE.md
 section 9.2): the supervised agent runs as the same OS user and can read the token
 files.
 
+## Local context (M11.10)
+
+A session's `title` and `promptLine` ([events.md](events.md)) are sent to a paired browser
+session and to no other reader. For every other credential they are left out of the event
+payloads and of `state.sessions` on the project snapshot, the project stream (backlog and
+live), the city stream, the timeline state and the timeline events. `stateHash` is always the
+hash of the state actually sent, so two readers can see different hashes at one cursor. Stored
+events, projections, event IDs and sequences do not differ by reader. `titleAt` and `promptAt`
+are timestamps and are sent to everyone.
+
 ## Endpoints
 
 ### `POST /v1/pairing`
@@ -87,7 +97,7 @@ built-in `unsorted` project is always listed.
 
 Response: `{ "projectId", "cursor": number, "reducerVersion", "stateHash", "state": ProjectState, "attention": Attention[], "computedAt" }`.
 `cursor` equals the `head` the state was computed at. `state` and `stateHash` are
-the stored projection. `attention` is the output of the `attention(state, now)`
+the stored projection, less local context for a reader that is not a paired session. `attention` is the output of the `attention(state, now)`
 selector at `computedAt` (engine clock); it is not part of `stateHash`.
 `404 unknown_project`.
 
@@ -151,7 +161,8 @@ timeline's clock is each event's `receivedAt`.
 `200 { "timelineId", "at", "cursor", "reducerVersion", "stateHash", "state", "attention",
 "computedAt" }`. A sequence is that sequence; a timestamp is the greatest sequence received at or
 before it. `at` in the response is the resolved sequence and `cursor` equals it. `state` and
-`stateHash` equal a full replay of events 1 to `at`. `attention` is evaluated at the `receivedAt`
+`stateHash` equal a full replay of events 1 to `at`, less local context for a reader that is
+not a paired session. `attention` is evaluated at the `receivedAt`
 of event `at` (the engine clock for position 0), not at the engine clock, so history never calls
 an agent silent because time has passed since; `computedAt` is the engine clock. Sequence 0 or a
 timestamp before the first event is the empty state at 0; a position past the head resolves to the
@@ -464,7 +475,8 @@ while an eligible viewer is connected (below), for `bridge.holdWindowSeconds` (d
 - Window over, no eligible viewer, or engine shutdown: `200` with an empty body, so Claude Code
   falls through to its own dialog. With no eligible viewer the request is still recorded (the agent
   turns red) under the source `taskville:bridge-unheld`, so it is never answerable. A request that fell
-  through stays open until a matching `PostToolUse` closes it or the next engine start expires it.
+  through stays open until a matching `PostToolUse` or a later turn boundary of its agent closes it
+  (data-model.md), or the next engine start expires it.
 - Over a cap: at most 64 responses are held at once and a held request's serialized input is at
   most 256 KiB (262,144 UTF-8 bytes). A request over either cap is recorded unheld (source
   `taskville:bridge-unheld`) and answered at once with the empty `2xx`.

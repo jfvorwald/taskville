@@ -38,6 +38,7 @@ import {
 import { type FileHandle, open } from "node:fs/promises";
 import { join } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
+import { localLine } from "@taskville/adapters/redact";
 import { compareTimestamps } from "@taskville/domain/reducer";
 import { timestampSchema } from "@taskville/protocol";
 import type { Logger } from "pino";
@@ -546,13 +547,29 @@ function writeOffset(dir: string, path: string, cut: number, names: SpoolNames):
 
 // --- Poison hooks ---------------------------------------------------------------------------
 
+/** The local-context field of each hook that has one (M11.10). Other hooks' `title` is not ours. */
+const LOCAL_FIELDS: ReadonlyMap<unknown, "title" | "promptLine"> = new Map([
+  ["SessionStart", "title"],
+  ["UserPromptSubmit", "promptLine"],
+]);
+
+/** The hook with its local context reduced by `localLine` again: the poison file keeps it. */
+function masked(payload: Record<string, unknown>): Record<string, unknown> {
+  const field = LOCAL_FIELDS.get(payload.hook_event_name);
+  if (field === undefined || !Object.hasOwn(payload, field)) return payload;
+  const line = localLine(payload[field]);
+  if (line !== undefined) return { ...payload, [field]: line };
+  const { [field]: _withheld, ...rest } = payload;
+  return rest;
+}
+
 /**
  * Appends the hook, re-serialized in the shim's line format, to the poison file
  * (0600, never through a symlink, only a regular file of this user's). False if
  * that fails, so the caller keeps the hook in the spool instead of dropping it.
  */
 function quarantine(dir: string, entry: Entry, names: SpoolNames): boolean {
-  const text = `{"payload":${JSON.stringify(entry.payload)},"sourceEventId":${JSON.stringify(entry.sourceEventId)},"spooledAt":${JSON.stringify(entry.spooledAt)}}\n`;
+  const text = `{"payload":${JSON.stringify(masked(entry.payload))},"sourceEventId":${JSON.stringify(entry.sourceEventId)},"spooledAt":${JSON.stringify(entry.spooledAt)}}\n`;
   let fd: number | undefined;
   try {
     fd = openSync(

@@ -1,6 +1,7 @@
 import type { CityFrame, CityProject, StoredEnvelope } from "@taskville/protocol";
 import type { SSEStreamingApi } from "hono/streaming";
 import { writeWithin } from "../feed/subscriber.ts";
+import { eventFor } from "../http/local-context.ts";
 import type { ProjectRecord, Storage } from "../storage/index.ts";
 import type { CityListener, StreamHub } from "./hub.ts";
 
@@ -9,6 +10,8 @@ export const CITY_GAP_LIMIT = 256;
 
 export interface CitySubscriberOptions {
   storage: Storage;
+  /** Whether the reader is a paired session, which alone gets `title` and `promptLine`. */
+  localContext: boolean;
   /** Engine clock for the registry's `computedAt`. */
   now: () => Date;
   queueLimit: number;
@@ -221,10 +224,13 @@ export class CitySubscriber implements CityListener {
     }
   }
 
-  async #write({ event, data }: CityFrame): Promise<void> {
+  async #write(frame: CityFrame): Promise<void> {
+    // Every event leaves here, whether it was offered live or read back from storage.
+    const data =
+      frame.event === "event" ? eventFor(frame.data, this.#options.localContext) : frame.data;
     const write = writeWithin(
       this.#stream,
-      { event, data: JSON.stringify(data) },
+      { event: frame.event, data: JSON.stringify(data) },
       this.#options.drainTimeoutMs,
     );
     this.#writing = write;
