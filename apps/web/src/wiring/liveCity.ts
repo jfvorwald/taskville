@@ -847,6 +847,19 @@ export function createLiveCity(surface: Surface) {
 
     subscribe: watch,
 
+    /**
+     * Whether a count over every project may be short or out of date: the city's stream or one
+     * of its projects is not up to date, or not read yet.
+     */
+    behind(): boolean {
+      const state = running?.city();
+      return (
+        state !== undefined &&
+        (state.connection !== "live" ||
+          [...state.projects.values()].some((view) => view.connection !== "live"))
+      );
+    },
+
     /** Whether what the engine says of this agent ID alone can only be about this project. */
     sole(projectId: string, agentId: string): boolean {
       const views = [...(running?.city().projects.values() ?? [])];

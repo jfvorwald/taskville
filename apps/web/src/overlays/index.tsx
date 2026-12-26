@@ -356,6 +356,11 @@ export function OverlayRoot({
       }
     />
   );
+  // The header's counts are of every project, so one behind makes them partial.
+  const partial = useSyncExternalStore(
+    city?.subscribe ?? noSubscription,
+    () => city?.behind() ?? false,
+  );
   // "N need you" opens whoever has waited longest, in whichever project that is.
   const history = useHistoryPresentation();
   // What is live, also while a recording is shown.
@@ -490,6 +495,7 @@ export function OverlayRoot({
           small={size !== "desktop"}
           liveStore={liveStore}
           everyProject={everyProject}
+          partial={partial}
           city={city !== null}
         />
       );

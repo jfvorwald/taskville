@@ -355,6 +355,37 @@ describe("review 396 and the small sizes", () => {
     }
   });
 
+  // Breaks if a count over every project is shown as whole while one of them, or the city's own
+  // stream, is behind or not read yet (review 477).
+  it("marks the header's totals partial while any project is behind or still loading", async () => {
+    const harness = neighbours();
+    const partial = () => page.getByRole("img", { name: "Totals are partial" }).elements().length;
+    const beta = harness.engine.hold((url) => url.includes("/projects/beta/snapshot"));
+    await mount(harness, { list: false });
+    await expect.poll(() => beta.held(), WAIT).toBe(1);
+    await expect.poll(partial, WAIT).toBe(1);
+    beta.release();
+    await expect.poll(partial, WAIT).toBe(0);
+
+    // One project behind, also while the filter shows a live one: the counts are of them all.
+    const alpha = harness.engine.hold((url) => url.includes("/projects/alpha/snapshot"));
+    act(() => harness.engine.gap("alpha"));
+    await expect.poll(partial, WAIT).toBe(1);
+    await filterButton("beta").click(WAIT);
+    await expect.poll(() => told(harness), WAIT).toBe("beta");
+    expect(partial()).toBe(1);
+    alpha.release();
+    await expect.poll(partial, WAIT).toBe(0);
+
+    // And the city's own stream.
+    await expect.poll(() => harness.engine.openStreams, WAIT).toBe(1);
+    const stream = harness.engine.hold((url) => url.includes("view=city"));
+    act(() => harness.engine.drop());
+    await expect.poll(partial, WAIT).toBe(1);
+    stream.release();
+    await expect.poll(partial, WAIT).toBe(0);
+  });
+
   it("keeps the live row of whoever a filter still draws, one row each", async () => {
     const harness = neighbours();
     await mount(harness);

@@ -28,6 +28,8 @@ export interface DesktopHeaderProps {
   readonly liveNeedsYou?: number | undefined;
   /** The city shows every project at once. */
   readonly everyProject?: boolean | undefined;
+  /** A project the counts include is behind or not read yet. */
+  readonly partial?: boolean | undefined;
   /** Under the desktop size: the same counts as marks, each named for a screen reader. */
   readonly small?: boolean | undefined;
   /** Under the desktop size, one project at a time: the others that wait on you. */
@@ -159,6 +161,17 @@ export function DesktopHeader(props: DesktopHeaderProps) {
           <p className={styles.recorded} data-testid="recorded-needs" aria-hidden="true">
             Recorded: <strong>{needsYou}</strong> {needsYou === 1 ? "needs you" : "need you"}
           </p>
+        )}
+        {props.partial && (
+          <span
+            className={styles.partial}
+            role="img"
+            aria-label="Totals are partial"
+            title="Totals are partial: not every project is up to date"
+          >
+            {/* A sign where the row has no room for the word. */}
+            {small ? "≈" : "partial"}
+          </span>
         )}
         <InteractiveRegion className={styles.group}>
           {waiting > 0 && (
