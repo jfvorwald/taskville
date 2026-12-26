@@ -444,9 +444,11 @@ it.each(BUSY)(
     };
     /** Whether a fault is only that someone walks under a card which has not yet moved. */
     const underfoot = (fault: string) =>
-      movementLabels
-        .getSnapshot()
-        .some((row) => row.onTheWay && fault.endsWith(`over person ${row.id}`));
+      movementLabels.getSnapshot().some(
+        // Walking with or without somewhere to be: either way the card was placed a step ago.
+        (row) =>
+          (row.onTheWay || row.state === "walking") && fault.endsWith(`over person ${row.id}`),
+      );
     let passing = 0;
     let open = 0;
     let seenOpen = 0;
