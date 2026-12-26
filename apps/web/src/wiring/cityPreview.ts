@@ -308,6 +308,11 @@ export function createCityPreview() {
   /** Every project as one, with the city's IDs. */
   const scene: DataStore = Object.assign(base, {
     getState: () => (hearing === null ? read() : { ...read(), state: hearing }),
+    // What a break is seeded from: the IDs as their project records them (M11.18).
+    seedOf: (agentId: string, eventId: string) => ({
+      agentId: ids.ref(agentId)?.id ?? agentId,
+      eventId: ids.ref(eventId)?.id ?? eventId,
+    }),
     onEvent(listener: (event: StoredEnvelope) => void) {
       listeners.add(listener);
       return () => {

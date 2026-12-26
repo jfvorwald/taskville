@@ -10,7 +10,7 @@ import { computeLighting, localMinutes } from "../lighting/phase.ts";
 import { useLighting } from "../lighting/react.ts";
 import type { BreakDestination } from "../movement/navigator.ts";
 import { planBreaks } from "./plan.ts";
-import type { BreakAgentInput, BreakPlan, BreakPlanInput, BreakRest } from "./types.ts";
+import type { BreakAgentInput, BreakPlan, BreakPlanInput, BreakRest, BreakSeed } from "./types.ts";
 
 /** What the pure builder reads: the data store's slices plus the clock, setting and layout. */
 export interface PlanSource {
@@ -28,7 +28,11 @@ export interface PlanSource {
   attention: readonly Attention[];
   /** The store's `state.sessions`; an agent has a live session when one of its sessions has no `endedAt`. */
   sessions: Readonly<Record<string, { agentId: string; endedAt?: string } | undefined>>;
+  /** Given where the store's IDs are not the ones its projects record: the city of all of them. */
+  seedOf?: SeedOf | undefined;
 }
+
+type SeedOf = (agentId: string, eventId: string) => BreakSeed;
 
 /** The same rest the navigator reads (`models.ts`): a waiting record or activity, idle, else working. */
 function restOf(level: Attention["level"] | null, activity: string | undefined): BreakRest {
@@ -67,18 +71,22 @@ export function planInputs(source: PlanSource): BreakPlanInput {
     // An idle agent with no waiting record is seeded from the activity's own `since`.
     const seed = record?.level !== "waiting" && rest === "idle" ? entry?.since : undefined;
     const since = Date.parse(record?.level === "waiting" ? record.since : (seed ?? ""));
+    const waitingEventId =
+      record?.level === "waiting"
+        ? (record.requestId ?? `${record.kind}@${record.since}`)
+        : seed === undefined
+          ? null
+          : `activity@${seed}`;
     agents.push({
       id: agent.id,
       rest,
       level,
-      waitingEventId:
-        record?.level === "waiting"
-          ? (record.requestId ?? `${record.kind}@${record.since}`)
-          : seed === undefined
-            ? null
-            : `activity@${seed}`,
+      waitingEventId,
       waitingSince: Number.isNaN(since) ? null : since,
       liveSession: live.has(agent.id),
+      ...(source.seedOf === undefined
+        ? {}
+        : { seed: source.seedOf(agent.id, waitingEventId ?? "") }),
     });
   }
   return {
@@ -184,6 +192,8 @@ export function useBreakPlan({
         activity: state?.activity ?? {},
         attention: plannerAttention(attention, strictAttribution),
         sessions: state?.sessions ?? {},
+        // The city of every project says which IDs are its own making.
+        seedOf: (store as DataStore & { readonly seedOf?: SeedOf }).seedOf,
       }),
     );
   const latest = useRef(build);

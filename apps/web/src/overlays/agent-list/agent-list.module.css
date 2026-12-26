@@ -211,10 +211,14 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  /* A long name without a space wraps inside its row. */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .project::before {
   content: "";
+  flex: none;
   width: 8px;
   height: 8px;
   border-radius: 2px;

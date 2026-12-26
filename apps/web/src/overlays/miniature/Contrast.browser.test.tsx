@@ -349,3 +349,54 @@ it.each([
   }
   expect([...new Set(found)]).toEqual([]);
 });
+
+it("gives the sound and notification switches a box that shows on or off, in every theme", async () => {
+  vi.stubEnv("VITE_TV_TEST_HOOKS", "1");
+  vi.stubGlobal("fetch", appFetch(five()));
+  selectProject("p0");
+  await page.viewport(1440, 900);
+  const container = document.body.appendChild(document.createElement("div"));
+  container.id = "root";
+  view = await render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+    { container },
+  );
+  await vi.waitFor(() => expect(movementLabels.getSnapshot()).toHaveLength(5), WAIT);
+  all("[data-settings-toggle]")[0]?.click();
+  const named = (name: string) =>
+    all("#settings-panel-body label").find((l) => l.textContent === name) as HTMLElement;
+  await vi.waitFor(() => expect(named("Mute")).toBeDefined(), WAIT);
+  const switches = ["Mute", "Chime only", "Desktop notifications"];
+  const box = (name: string) => getComputedStyle(named(name), "::before");
+  for (const theme of THEMES) {
+    for (const mode of MODES) {
+      getSettingsStore().set("theme", theme);
+      getSettingsStore().set("dayNight", mode);
+      await new Promise((done) => setTimeout(done, 250));
+      for (const name of switches) {
+        const panel = behind(named(name));
+        const at = `${theme} ${mode} ${name}`;
+        expect(Number.parseFloat(box(name).width), at).toBeGreaterThanOrEqual(14);
+        expect(box(name).borderStyle, at).toBe("solid");
+        const edge = ratio(rgba(box(name).borderTopColor), panel);
+        expect(edge, `${at} edge`).toBeGreaterThanOrEqual(3);
+      }
+    }
+  }
+  // On is a tick in the box, not only a colour; the keyboard is seen on it.
+  for (const name of switches) expect(box(name).backgroundImage, name).toBe("none");
+  const mute = named("Mute").querySelector("input") as HTMLInputElement;
+  const tick = () => getComputedStyle(named("Mute"), "::after");
+  expect(tick().content).toBe("none");
+  mute.focus();
+  await userEvent.keyboard(" ");
+  await vi.waitFor(() => expect(named("Mute").dataset.selected).toBe("true"), WAIT);
+  expect(tick().content).not.toBe("none");
+  expect(
+    ratio(rgba(tick().borderRightColor), rgba(box("Mute").backgroundColor)),
+  ).toBeGreaterThanOrEqual(3);
+  expect(named("Mute").dataset.focusVisible).toBe("true");
+  expect(getComputedStyle(named("Mute")).outlineStyle).toBe("solid");
+});

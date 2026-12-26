@@ -54,7 +54,8 @@ function segmentsOf(agent: BreakAgentInput, now: number): Segment[] {
   const since = agent.waitingSince as number;
   // Like quips: a state a day old or more shows no break, which bounds the walk.
   if (now - since >= QUIP_MAX_AGE_MS) return [];
-  const random = seededRandom(hash32(agent.id, agent.waitingEventId ?? ""));
+  const seed = agent.seed ?? { agentId: agent.id, eventId: agent.waitingEventId ?? "" };
+  const random = seededRandom(hash32(seed.agentId, seed.eventId));
   const draw = (min: number, max: number) => min + Math.floor(random() * (max - min + 1));
   const out: Segment[] = [];
   let startedAt = since + draw(MIN_BREAK_DELAY_MS, MAX_BREAK_DELAY_MS);
