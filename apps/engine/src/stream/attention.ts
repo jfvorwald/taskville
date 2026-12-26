@@ -11,6 +11,7 @@ import type { Logger } from "pino";
 import type { PairingStore } from "../auth/pairing.ts";
 import { type AppEnv, requireScope } from "../http/app.ts";
 import { apiError } from "../http/errors.ts";
+import { readsLocalContext } from "../http/local-context.ts";
 import type { CommittedBatch } from "../ingest/index.ts";
 import { domainReducer } from "../ingest/index.ts";
 import type { Storage } from "../storage/index.ts";
@@ -322,6 +323,7 @@ export function registerAttentionRoute(app: Hono<AppEnv>, options: AttentionRout
       return apiError(c, 503, "too_many_streams", "Too many open event streams");
     }
     const bySession = c.get("credential") === "session";
+    const localContext = readsLocalContext(c);
 
     return streamSSE(c, async (stream) => {
       const untrack = hub.track(() => stream.abort());
@@ -332,6 +334,7 @@ export function registerAttentionRoute(app: Hono<AppEnv>, options: AttentionRout
         try {
           await serveCityStream(stream, {
             storage,
+            localContext,
             hub,
             now,
             queueLimit,

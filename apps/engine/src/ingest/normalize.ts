@@ -1,4 +1,4 @@
-import { type JsonPath, type JsonValue, redactJson } from "@taskville/adapters/redact";
+import { type JsonPath, type JsonValue, localLine, redactJson } from "@taskville/adapters/redact";
 import {
   type EventType,
   ID_MAX_LENGTH,
@@ -11,7 +11,8 @@ import {
 // research R-13): every payload string except IDs, enums, and timestamps has
 // control characters stripped, then secrets masked. The content hash is taken
 // over that masked, untruncated form. Only then is `reason` cut to 280 code
-// points and stored as { text, masked, truncated }.
+// points and stored as { text, masked, truncated }. The local-context fields are
+// first reduced to one masked line, from the text as sent (M11.10).
 
 /**
  * Top-level payload fields left as sent, per type, because their schema type is
@@ -54,6 +55,27 @@ const CAPPED_FIELDS: Readonly<Record<string, { max: number; unit: "codePoints" |
   inputPreview: { max: INPUT_PREVIEW_MAX_CHARS, unit: "codePoints" },
   sourceValue: { max: ID_MAX_LENGTH, unit: "utf16" },
 };
+
+/**
+ * The local-context field of each event type that has one (M11.10). `task.created` also has a
+ * `title`, which is not local context, so the type matters.
+ */
+export const LOCAL_CONTEXT_FIELDS: Partial<Record<EventType, "title" | "promptLine">> = {
+  "session.started": "title",
+  "session.prompt_submitted": "promptLine",
+};
+
+/**
+ * The payload with its local-context field reduced by `localLine`, or without it. This comes
+ * before control characters are stripped: stripping a carriage return would join two lines.
+ */
+function withLocalLine(type: EventType, payload: Record<string, unknown>): Record<string, unknown> {
+  const field = LOCAL_CONTEXT_FIELDS[type];
+  if (field === undefined || !Object.hasOwn(payload, field)) return payload;
+  const { [field]: sent, ...rest } = payload;
+  const line = localLine(sent);
+  return line === undefined ? rest : { ...rest, [field]: line };
+}
 
 /**
  * Removes C0 and C1 control characters and DEL, keeping tab and line feed so
@@ -128,7 +150,8 @@ export interface NormalizedPayload {
 export function normalizePayload(event: InputEvent): NormalizedPayload {
   const unmasked = new Set(UNMASKED_FIELDS[event.type] ?? []);
   const skip = (path: JsonPath) => typeof path[0] === "string" && unmasked.has(path[0]);
-  const stripped = mapStrings(event.payload as JsonValue, skip, stripControlCharacters);
+  const payload = withLocalLine(event.type, event.payload as Record<string, unknown>);
+  const stripped = mapStrings(payload as JsonValue, skip, stripControlCharacters);
   const { value, masks } = redactJson(stripped, { skip });
   const hashed = value as Record<string, unknown>;
 

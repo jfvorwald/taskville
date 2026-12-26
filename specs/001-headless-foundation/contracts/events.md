@@ -38,6 +38,28 @@ is additionally cut to 280 characters after masking and stored as
 `{ "text", "masked": boolean, "truncated": boolean }` (FR-017). The unmasked input
 is never stored.
 
+**Local context** (M11.10). `title` on `session.started` and `promptLine` on
+`session.prompt_submitted` are the only fields that carry a person's words about their own
+session. Before the masking above, and before control characters are stripped (stripping a
+line break would join two lines), the engine keeps only the masked first line: the field is
+dropped when that line is blank or may carry a credential, and is at most 96 code points. This
+holds on every way in: live hooks, spool replay, legacy ingress, and batches. A raw hook from
+an older installation gives no text at all, only the empty `session.prompt_submitted` it gave
+before, so a repost across an upgrade is `duplicate`. The same applies to a hook whose event
+was logged without the field: it is `duplicate`, not `conflict`. The log does not say which
+engine version recorded an event, so this holds for every event logged without the field. The
+stored event never changes. When both have the field and it differs, it is a `conflict`.
+
+In state, a session keeps them as `title` and `promptLine`. The newest start names the session
+or unnames it. The newest submission replaces the line or clears it; an older one changes
+nothing. A late one that a later turn event has overtaken leaves no line, and neither does a
+late one dated to the whole second in which a newer-looking one falls, since spooled hooks carry
+whole seconds and either could be the current one. A session that starts again after ending loses its
+line, also when the earlier run's end is reported after that start. Only the session's own agent
+sets either. `titleAt` and `promptAt` are the `occurredAt` of the start and submission behind
+them; an earlier run's end reported after a resume also moves `promptAt`. Who is sent the two
+fields is in [http-api.md](http-api.md).
+
 ## Event types in v1
 
 "Sender" says who may emit the type. **Any** means any producer through
@@ -54,9 +76,9 @@ is never stored.
 | `team.started` | `{ teamId, leadAgentId, name? }` | Creates the team | Any |
 | `team.ended` | `{ teamId }` | Sets `endedAt` | Any |
 | `team.message` | `{ to, kind: "message" \| "shutdown_request" \| "shutdown_response" \| "unknown", summary? }` (uses `agentId` = the sender) | Recorded; a message between agents, drawn as an envelope in M5. `to` is the recipient name as written. The body is not in the event; it stays in the tool-call evidence (decision #178) | Any |
-| `session.started` | `{ workingDirectory? }` (uses `agentId`, `sessionId`) | Opens a session | Any |
+| `session.started` | `{ workingDirectory?, title? }` (uses `agentId`, `sessionId`) | Opens a session | Any |
 | `session.ended` | `{ outcome? }` | Closes the session | Any |
-| `session.prompt_submitted` | `{}` | User sent a prompt; clears `waiting` and `stop_failure` | Any |
+| `session.prompt_submitted` | `{ promptLine? }` | User sent a prompt; clears `waiting` and `stop_failure` | Any |
 | `session.turn_ended` | `{}` | Turn ended (`Stop`); `waiting` / `turn_ended` | Any |
 | `session.turn_failed` | `{ reason? }` | Turn failed (`StopFailure`); `trouble` / `stop_failure` | Any |
 | `session.idle_prompt` | `{}` | Idle notification; `waiting` / `idle_prompt` | Any |
