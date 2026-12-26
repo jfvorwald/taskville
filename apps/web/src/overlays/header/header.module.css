@@ -78,14 +78,14 @@
   flex: none;
   align-items: center;
   gap: 10px;
-  font-size: 1.375rem;
+  font-size: calc(22 * var(--tv-u, 1px));
   font-weight: 700;
 }
 
 .mark,
 .icon {
-  width: 20px;
-  height: 20px;
+  width: calc(20 * var(--tv-u, 1px));
+  height: calc(20 * var(--tv-u, 1px));
   flex: none;
   fill: none;
   stroke: currentcolor;
@@ -95,8 +95,8 @@
 }
 
 .mark {
-  width: 28px;
-  height: 28px;
+  width: calc(28 * var(--tv-u, 1px));
+  height: calc(28 * var(--tv-u, 1px));
   stroke: var(--tv-accent);
 }
 
@@ -133,7 +133,7 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 1rem;
+  font-size: calc(16 * var(--tv-u, 1px));
   cursor: pointer;
 }
 
@@ -223,6 +223,10 @@
   white-space: nowrap;
 }
 
+.under {
+  display: contents;
+}
+
 .sound {
   position: fixed;
   top: 16px;
@@ -243,10 +247,10 @@
   align-items: center;
   gap: 10px;
   width: fit-content;
-  max-width: min(720px, 50vw);
+  max-width: min(calc(720 * var(--tv-u, 1px)), 50vw);
   margin: 8px 0 0 8px;
   color: var(--tv-text);
-  font-size: 1rem;
+  font-size: calc(16 * var(--tv-u, 1px));
 }
 
 .recent .icon {
@@ -276,5 +280,93 @@
 
   .filter bdi {
     max-width: 10ch;
+  }
+}
+
+/* Under the desktop size: the mark, then marks with their numbers; History and settings follow. */
+.bar.small {
+  gap: 4px;
+  min-height: var(--tv-head, 56px);
+  padding-inline: 12px;
+}
+
+.bar.small .brand {
+  font-size: 1.125rem;
+}
+
+.bar.small {
+  flex-wrap: wrap;
+}
+
+/* A row of its own, part of the header, so that what stands under the header makes room. */
+.bar.small .under {
+  order: 1;
+  display: flex;
+  flex: 1 0 100%;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  white-space: normal;
+  /* The chips stand over the camera at the foot of the short city. */
+  position: relative;
+  z-index: 1;
+}
+
+.bar.small .under:empty {
+  display: none;
+}
+
+.bar.small .under > * {
+  max-width: 100%;
+}
+
+.bar.small .under .chip {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.bar.small .under .chips {
+  justify-content: center;
+}
+
+.bar.small .actions {
+  margin-inline-end: 96px;
+}
+
+/* The name gives way to a list of projects, or to a very narrow window. */
+@media (max-width: 439px) {
+  .bar.small:has(select) .brand span {
+    display: none;
+  }
+}
+
+@media (max-width: 359px) {
+  .bar.small .brand span {
+    display: none;
+  }
+}
+
+/* A compact header is one row of 44 px. */
+@media (max-height: 539px) {
+  .bar.small .action {
+    min-height: 44px;
+    height: 44px;
+  }
+}
+
+@media (max-width: 1189px), (max-height: 704px) {
+  .recent {
+    width: auto;
+    max-width: 100%;
+    margin: 0;
+    font-size: 0.875rem;
+  }
+
+  .recent span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }

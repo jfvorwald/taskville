@@ -25,7 +25,10 @@ export function CountsHeader({
   onOldest,
   liveStore = dataStore,
   everyProject,
+  small = false,
 }: OverlayProps & {
+  /** The app asks for the header of marks where the window is under the desktop size. */
+  small?: boolean | undefined;
   /** The city shows every project at once. */
   everyProject?: boolean | undefined;
   onOldest?: (() => void) | undefined;
@@ -46,9 +49,30 @@ export function CountsHeader({
   const shown = { ...value, needsYou };
   const away = currentProjectId !== DEFAULT_PROJECT_ID;
   const release = useRelease();
-  if (desktop) {
+  const others =
+    otherProjects.length > 0 || away ? (
+      <InteractiveRegion
+        className={styles.chips}
+        {...(mode === "history" ? { role: "group", "aria-label": "Live" } : {})}
+      >
+        <AttentionChips otherProjects={otherProjects} onSwitch={selectProject} />
+        {away ? (
+          // Kept alongside the picker: one click home, and the only way back when unpaired.
+          <button
+            type="button"
+            className={styles.chip}
+            onClick={() => selectProject(DEFAULT_PROJECT_ID)}
+          >
+            Back to Unsorted
+          </button>
+        ) : null}
+      </InteractiveRegion>
+    ) : null;
+  if (desktop || small) {
     return (
       <DesktopHeader
+        small={!desktop}
+        others={everyProject ? null : others}
         counts={shown}
         otherProjects={otherProjects}
         release={release}
@@ -70,24 +94,7 @@ export function CountsHeader({
         {formatCounts(shown)}
       </p>
       <ProjectPicker />
-      {otherProjects.length > 0 || away ? (
-        <InteractiveRegion
-          className={styles.chips}
-          {...(mode === "history" ? { role: "group", "aria-label": "Live" } : {})}
-        >
-          <AttentionChips otherProjects={otherProjects} onSwitch={selectProject} />
-          {away ? (
-            // Kept alongside the picker: one click home, and the only way back when unpaired.
-            <button
-              type="button"
-              className={styles.chip}
-              onClick={() => selectProject(DEFAULT_PROJECT_ID)}
-            >
-              Back to Unsorted
-            </button>
-          ) : null}
-        </InteractiveRegion>
-      ) : null}
+      {others}
       <ReleaseBadge release={release} />
     </div>
   );

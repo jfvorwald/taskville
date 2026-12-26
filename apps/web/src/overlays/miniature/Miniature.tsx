@@ -14,20 +14,17 @@ import { movementLabels } from "../../city/movement/labels.ts";
 import { type LineCountStore, movementLineCounts } from "../../city/movement/lineCounts.ts";
 import type { ViewerContext } from "../../data/capabilities.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
-import { useOptionalSession } from "../../pairing/session.tsx";
-import { type ProjectsSource, storeProjects } from "../../wiring/agentWords.ts";
-import { formatWaiting } from "../action-card/format.ts";
+import type { ProjectsSource } from "../../wiring/agentWords.ts";
 import { openList } from "../agent-list/drawer.ts";
 import { isPointSource } from "../host/anchors.ts";
 import type { OverlayProps } from "../host/types.ts";
-import { named } from "../project-picker/registry.ts";
-import { getSettingsStore } from "../settings/store.ts";
 import { countKey, countText } from "./counts.tsx";
 import { CardFace, CardLine, Cuts, Sentence, tinted } from "./faces.tsx";
 import { samePlaces, useFrames, viewKey, writeLines } from "./frame.ts";
 import { type LayoutResult, layoutCards, lineBetween, type Rect } from "./layout.ts";
+import { useCardList, waited } from "./list.ts";
 import styles from "./miniature.module.css";
-import { type Card, createCardModel } from "./model.ts";
+import type { Card } from "./model.ts";
 import { crowd, occupied } from "./occupied.ts";
 import { chrome, fileScreen, landmarks, type Person, person } from "./reserved.ts";
 
@@ -41,8 +38,11 @@ export const isDesktop = (viewport: { width: number; height: number } | null): b
 const TICK_MS = 250;
 const ROW = { width: 340, height: 56 };
 const EMPTY: LayoutResult = { placed: [], overflow: [] };
-/** The cards are not drawn below the desktop size; an open request keeps its number all along. */
-const NUMBERS = { live: new Map<string, number>(), history: new Map<string, number>() };
+
+function rowFor({ width, height }: { width: number; height: number }) {
+  const scale = Math.min(Math.max(1, Math.min(width / 1440, height / 900)), 1.7);
+  return { width: Math.round(ROW.width * scale), height: Math.round(ROW.height * scale) };
+}
 
 type Size = { readonly width: number; readonly height: number };
 /** How long somebody has to stand before their card may move to them. */
@@ -156,18 +156,13 @@ export function Miniature({
   connectionOf,
   lineCounts = movementLineCounts,
 }: MiniatureProps) {
-  const paired = (useOptionalSession() ?? "") !== "";
-  const rows = useSyncExternalStore(
-    movementLabels.subscribe,
-    movementLabels.getSnapshot,
-    movementLabels.getSnapshot,
-  );
-  const settings = getSettingsStore();
-  const { privacyMode, strictAttribution, breakTime } = useSyncExternalStore(
-    settings.subscribe,
-    settings.getSnapshot,
-    settings.getSnapshot,
-  );
+  const { rows, privacyMode, breakTime, listed } = useCardList({
+    store,
+    projects,
+    connectionOf,
+    selectedId: selection.selectedId,
+    mode,
+  });
   const [, bump] = useReducer((n: number) => n + 1, 0);
   // The frame's work and the words, as of the last render. The camera and every walker move the
   // anchors, which renders nothing by itself.
@@ -190,15 +185,6 @@ export function Miniature({
     };
   }, [store, projects]);
 
-  const [model] = useState(() => createCardModel(NUMBERS));
-  const [timeZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
-  const own = useRef<ProjectsSource | null>(null);
-  const ownStore = useRef(store);
-  if (own.current === null || ownStore.current !== store) {
-    own.current = named(storeProjects(store));
-    ownStore.current = store;
-  }
-  const source = projects ?? own.current;
   const now = store.now();
   const counts = useSyncExternalStore(
     lineCounts.subscribe,
@@ -206,23 +192,8 @@ export function Miniature({
     lineCounts.getSnapshot,
   );
   const counted = new Set(counts.flatMap((line) => line.ids));
-  const listed = (at: number) =>
-    model({
-      rows,
-      projects: source(),
-      selectedId: selection.selectedId,
-      privacy: privacyMode,
-      strict: strictAttribution,
-      history: mode === "history",
-      paired,
-      connectionOf: connectionOf ?? (() => store.getState().connection),
-      now: at,
-      timeZone,
-    });
   // Behind a number there is no card; one who asks is drawn and has one.
   const behind = (card: Card) => card.request === undefined && counted.has(card.agentId);
-  const waited = (card: Card, at: number) =>
-    card.request === undefined ? undefined : formatWaiting(at - Date.parse(card.request.openedAt));
   const written = (all: readonly Card[], at: number) =>
     JSON.stringify([all, all.map((card) => waited(card, at))]);
   const all = listed(now);
@@ -367,7 +338,8 @@ export function Miniature({
         ...wanted.filter((card) => !card.decision),
       ],
       previous,
-      row: ROW,
+      // The row's words grow with the window, as the cards' do.
+      row: rowFor(viewport),
       listed: elsewhere.length > 0,
     });
     const left = [...next.overflow, ...elsewhere.filter((key) => !next.overflow.includes(key))];
@@ -520,8 +492,8 @@ export function Miniature({
           className={styles.rest}
           style={{
             transform: `translate(${layout.row.left}px, ${layout.row.top}px)`,
-            width: ROW.width,
-            height: ROW.height,
+            width: layout.row.right - layout.row.left,
+            height: layout.row.bottom - layout.row.top,
           }}
           data-testid="miniature-overflow"
           data-urgent={rest.some((card) => card.request !== undefined) ? "true" : undefined}

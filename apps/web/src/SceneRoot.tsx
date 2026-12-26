@@ -1,12 +1,14 @@
 import { Canvas } from "@react-three/fiber";
-import { useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { CityRoot } from "./city/index.tsx";
 import { RenderPacer } from "./city/runtime/index.ts";
 import { HistoryControls, useHistoryPresentation } from "./history/index.ts";
 import { AnchorBridge, worldAnchors } from "./overlays/host/index.ts";
 import { OverlayRoot } from "./overlays/index.tsx";
+import { canDraw, drawing, watchDrawing } from "./overlays/miniature/drawing.ts";
+import { UndrawnRows } from "./overlays/miniature/UndrawnRows.tsx";
 import styles from "./SceneRoot.module.css";
-import { readCssToken } from "./themes/index.ts";
+import { readCssToken, themeController } from "./themes/index.ts";
 import { useCityPreview } from "./wiring/cityPreview.ts";
 
 /**
@@ -27,20 +29,43 @@ export function SceneRoot() {
         : undefined,
     [preview, mode],
   );
+  // Without WebGL 2 there is no canvas to make; while a canvas has lost its drawing it is kept,
+  // out of sight, to get it back.
+  const [able] = useState(() => canDraw());
+  useEffect(() => {
+    drawing.set(able);
+    return () => drawing.set(true);
+  }, [able]);
+  // The city gives the page its theme; with no city, that is done here.
+  useLayoutEffect(
+    () => (able ? undefined : themeController.attach(document.documentElement)),
+    [able],
+  );
+  const drawn = useSyncExternalStore(drawing.subscribe, drawing.getSnapshot) && able;
   return (
     <div className={styles.root} data-testid="scene-root">
-      <Canvas camera={{ position: [16, 14, 16], fov: 45 }} dpr={[1, 2]} frameloop="demand">
-        <color attach="background" args={[readCssToken("--tv-scene-bg", "#11141a")]} />
-        <AnchorBridge source={worldAnchors} />
-        <CityRoot
-          store={store}
-          mode={mode}
-          historyTime={time}
-          projectOf={projectOf}
-          wordsFrom={wordsFrom}
-        />
-        <RenderPacer />
-      </Canvas>
+      {able && (
+        <div className={styles.city} style={drawn ? undefined : { visibility: "hidden" }}>
+          <Canvas
+            camera={{ position: [16, 14, 16], fov: 45 }}
+            dpr={[1, 2]}
+            frameloop="demand"
+            onCreated={({ gl }) => watchDrawing(gl.domElement)}
+          >
+            <color attach="background" args={[readCssToken("--tv-scene-bg", "#11141a")]} />
+            <AnchorBridge source={worldAnchors} />
+            <CityRoot
+              store={store}
+              mode={mode}
+              historyTime={time}
+              projectOf={projectOf}
+              wordsFrom={wordsFrom}
+            />
+            <RenderPacer />
+          </Canvas>
+        </div>
+      )}
+      {!able && <UndrawnRows store={store} projects={wordsFrom} />}
       <OverlayRoot store={store} mode={mode} preview={preview} />
       <HistoryControls />
     </div>

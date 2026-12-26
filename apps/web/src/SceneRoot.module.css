@@ -4,3 +4,18 @@
   height: 100%;
   overflow: hidden;
 }
+
+/* In the flow, so that the page keeps a height of its own wherever nothing else gives it one. */
+.city {
+  width: 100%;
+  height: 100%;
+}
+
+/* Under the desktop size the city is short, under the header and over what is read. */
+@media (max-width: 1189px), (max-height: 704px) {
+  .city {
+    position: relative;
+    top: var(--tv-head, 56px);
+    height: var(--tv-city, 34vh);
+  }
+}

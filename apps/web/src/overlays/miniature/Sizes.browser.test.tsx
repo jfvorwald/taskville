@@ -1,0 +1,266 @@
+import { StrictMode } from "react";
+import { afterEach, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import { BRIDGE_SOURCE_ID } from "../../../../../packages/domain/src/reducer/attention/index.ts";
+import {
+  eventLog,
+  FakeCityEngine,
+  register,
+  SECRET,
+  sse,
+} from "../../../test/data/fake-city-engine.ts";
+import { App } from "../../App.tsx";
+import { selectionStore } from "../../city/interaction/selection.ts";
+import { movementLabels } from "../../city/movement/labels.ts";
+import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
+import { getSettingsStore } from "../settings/store.ts";
+import "../../styles/tokens.css";
+
+// M11.18: the sizes under the one city, and no city at all. The same requests with the same
+// numbers, the same words, and nothing answered from a row. All data is synthetic.
+
+vi.mock("../../audio/backend.ts", () => ({
+  createWebAudioBackend: () => ({
+    async start() {},
+    setVolume() {},
+    playCue() {},
+    startLoop() {},
+    stopLoop() {},
+    silence() {},
+  }),
+}));
+vi.mock("../../audio/loops.ts", () => ({ loadAmbientLoop: async () => new ArrayBuffer(0) }));
+// The fixtures name their Git events with the watcher's hash, and the watcher runs git.
+vi.mock("../../../../engine/src/sources/git/watcher.ts", () => ({
+  shortHash: (text: string) => `${text.length}`,
+}));
+vi.mock("../../pairing/session.tsx", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../pairing/session.tsx")>()),
+  usePairing: () => ({ state: { status: "paired", secret: SECRET }, retry: () => {} }),
+}));
+vi.mock("../../pairing/PairingNotice.tsx", () => ({ PairingNotice: () => null }));
+
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
+const WAIT = { timeout: 60_000 };
+
+/** The routes the whole app calls beside the city engine's own. */
+function appFetch(engine: FakeCityEngine) {
+  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = new URL(String(input), location.origin);
+    if (url.pathname === "/v1/attention/events" && !url.searchParams.has("view")) {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const first = sse("snapshot", { projects: [], computedAt: new Date().toISOString() });
+          controller.enqueue(new TextEncoder().encode(first));
+          init?.signal?.addEventListener("abort", () => {
+            controller.error(new DOMException("aborted", "AbortError"));
+          });
+        },
+      });
+      return new Response(body);
+    }
+    // A request made by `askers` is held with its command; the recording's inputs are not held.
+    const held = /\/v1\/requests\/((asker-\d+)-\w+)\/input$/u.exec(url.pathname);
+    if (held !== null) {
+      const [, requestId, agentId] = held;
+      return Response.json({
+        projectId: url.searchParams.get("projectId"),
+        requestId,
+        sessionId: `session-${agentId}`,
+        toolName: "Bash",
+        toolInput: { command: `echo ${requestId}` },
+        cwd: "/synthetic",
+      });
+    }
+    if (url.pathname.includes("/input") || url.pathname.includes("/cost")) {
+      return new Response("{}", { status: 404 });
+    }
+    return engine.fetch(input, init);
+  };
+}
+
+async function appOn(
+  engine: FakeCityEngine,
+  projectId: string,
+  { width, height }: { width: number; height: number },
+) {
+  vi.stubEnv("VITE_TV_TEST_HOOKS", "1");
+  vi.stubGlobal("fetch", appFetch(engine));
+  selectProject(projectId);
+  await page.viewport(width, height);
+  const container = document.body.appendChild(document.createElement("div"));
+  container.id = "root";
+  view = await render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+    { container },
+  );
+}
+
+/** `count` agents, the last of them with two requests, the second the newest of all. */
+function askers(count: number) {
+  const emit = eventLog("p");
+  const asks = (agentId: string, requestId: string, seconds: number) =>
+    emit(
+      "request.opened",
+      {
+        requestId,
+        kind: "permission",
+        toolName: "Bash",
+        inputPreview: JSON.stringify({ command: `echo ${requestId}` }),
+      },
+      { agentId, sessionId: `session-${agentId}`, sourceId: BRIDGE_SOURCE_ID, at: seconds },
+    );
+  const ids = Array.from({ length: count }, (_, i) => `asker-${i + 1}`);
+  const events = ids.flatMap((id, i) => [
+    register(emit, id),
+    emit("session.started", {}, { agentId: id, sessionId: `session-${id}` }),
+    asks(id, `${id}-first`, i + 1),
+  ]);
+  const last = ids[count - 1] as string;
+  events.push(asks(last, `${last}-second`, count + 1));
+  const engine = new FakeCityEngine();
+  engine.add("p", events);
+  return { engine, last };
+}
+
+const cardText = () => document.querySelector('[data-testid="action-card"]')?.textContent ?? "";
+const all = (selector: string, root: ParentNode = document) => [
+  ...root.querySelectorAll<HTMLElement>(selector),
+];
+const one = (testid: string) => document.querySelector<HTMLElement>(`[data-testid="${testid}"]`);
+const rows = (root: ParentNode = document) => all('[data-testid="agent-label"]', root);
+/** Each request's number with the request it stands for, in the order drawn. */
+const numbered = (root: ParentNode = document) =>
+  rows(root)
+    .filter((row) => row.dataset.request !== undefined)
+    .map((row) => `${row.querySelector("span span")?.textContent} ${row.dataset.request}`);
+const button = (name: RegExp) =>
+  all("button").find((b) => name.test(b.getAttribute("aria-label") ?? b.textContent ?? ""));
+
+/** Controls on screen that are smaller than a finger. */
+const small = () =>
+  all('button, select, [role="button"]')
+    .filter((el) => {
+      const box = el.getBoundingClientRect();
+      return box.width > 1 && getComputedStyle(el).visibility !== "hidden";
+    })
+    .filter((el) => {
+      const box = el.getBoundingClientRect();
+      return box.width < 43.5 || box.height < 43.5;
+    })
+    .map((el) => el.getAttribute("aria-label") ?? el.textContent ?? el.tagName);
+
+const viewport = { width: window.innerWidth, height: window.innerHeight };
+let view: Awaited<ReturnType<typeof render>> | undefined;
+
+afterEach(async () => {
+  await view?.unmount();
+  view = undefined;
+  document.getElementById("root")?.remove();
+  getSettingsStore().set("privacyMode", false);
+  selectionStore.select(null);
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  localStorage.clear();
+  sessionStorage.clear();
+  selectProject(DEFAULT_PROJECT_ID);
+  await page.viewport(viewport.width, viewport.height);
+});
+
+const PHONE = { width: 390, height: 844 };
+const COMPACT = { width: 480, height: 360 };
+
+it("lists every request first on a phone, and opens its card from the row", async () => {
+  const { engine, last } = askers(2);
+  await appOn(engine, "p", PHONE);
+  const wanted = ["1 asker-1-first", `2 ${last}-first`, `3 ${last}-second`];
+  await vi.waitFor(() => expect(numbered()).toEqual(wanted), WAIT);
+  const list = one("reading-list") as HTMLElement;
+  const drawn = rows(list);
+  expect(drawn.slice(0, 3).every((row) => row.dataset.request !== undefined)).toBe(true);
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(PHONE.width);
+  // The header keeps the count of people who need you and the ways in, as marks with names.
+  expect(button(/^2 need you$/u)).toBeDefined();
+  expect(button(/^Agents \d+$/u)).toBeDefined();
+  expect(button(/History/u)).toBeDefined();
+  expect(small()).toEqual([]);
+  // A row asks nothing to be answered.
+  expect(list.textContent).not.toMatch(/Allow once|Deny/u);
+
+  drawn[1]?.click();
+  await vi.waitFor(() => expect(cardText()).toContain(`${last}-first`), WAIT);
+  selectionStore.select(null);
+  await vi.waitFor(() => expect(document.activeElement).toBe(rows(list)[1]), WAIT);
+
+  getSettingsStore().set("privacyMode", true);
+  await vi.waitFor(() => expect(list.textContent).not.toContain("echo "), WAIT);
+});
+
+it("holds the two oldest requests in two slots, and counts the rest behind one button", async () => {
+  const { engine, last } = askers(2);
+  await appOn(engine, "p", COMPACT);
+  const slots = () => one("compact-slots") as HTMLElement;
+  await vi.waitFor(
+    () => expect(numbered(slots())).toEqual(["1 asker-1-first", `2 ${last}-first`]),
+    WAIT,
+  );
+  // Nothing in a slot is cut off below.
+  for (const slot of rows(slots())) {
+    const box = slot.getBoundingClientRect();
+    for (const part of all("*", slot)) {
+      const inner = part.getBoundingClientRect();
+      if (inner.height > 0)
+        expect(inner.bottom, part.textContent ?? "").toBeLessThanOrEqual(box.bottom + 1);
+    }
+  }
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(COMPACT.width);
+  expect(small()).toEqual([]);
+  expect(slots().textContent).not.toMatch(/Allow once|Deny/u);
+  const more = button(/^1 more request: open request 3$/u);
+  expect(more).toBeDefined();
+  more?.click();
+  await vi.waitFor(() => expect(cardText()).toContain(`${last}-second`), WAIT);
+});
+
+it("keeps the requests and the list where there is no WebGL 2, and says so", async () => {
+  const real = HTMLCanvasElement.prototype.getContext;
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (
+    this: HTMLCanvasElement,
+    ...args: Parameters<typeof real>
+  ) {
+    return args[0] === "webgl2" ? null : real.apply(this, args);
+  } as typeof real);
+  const { engine, last } = askers(2);
+  await appOn(engine, "p", { width: 1440, height: 900 });
+  await vi.waitFor(() => expect(numbered()).toHaveLength(3), WAIT);
+  expect(document.querySelector("canvas")).toBeNull();
+  expect(one("reading-list")?.textContent).toContain("The city cannot be drawn.");
+  // Everyone is counted without a city to stand in.
+  await vi.waitFor(() => expect(movementLabels.getSnapshot()).toHaveLength(2), WAIT);
+  expect(button(/^Agents 2$/u)).toBeDefined();
+  rows()[2]?.click();
+  await vi.waitFor(() => expect(cardText()).toContain(`${last}-second`), WAIT);
+});
+
+it("shows the list while the drawing is lost, and keeps the selection when it returns", async () => {
+  const { engine, last } = askers(1);
+  await appOn(engine, "p", { width: 1440, height: 900 });
+  await vi.waitFor(() => expect(numbered()).toHaveLength(2), WAIT);
+  const canvas = document.querySelector("canvas") as HTMLCanvasElement;
+  expect(one("reading-list")).toBeNull();
+  selectionStore.select(last);
+
+  canvas.dispatchEvent(new Event("webglcontextlost"));
+  await vi.waitFor(() => expect(one("reading-list")).not.toBeNull(), WAIT);
+  expect(one("reading-list")?.textContent).toContain("The city cannot be drawn.");
+  expect(getComputedStyle(canvas).visibility).toBe("hidden");
+
+  canvas.dispatchEvent(new Event("webglcontextrestored"));
+  await vi.waitFor(() => expect(one("reading-list")).toBeNull(), WAIT);
+  expect(selectionStore.getSnapshot()).toBe(last);
+  expect(getComputedStyle(canvas).visibility).toBe("visible");
+});

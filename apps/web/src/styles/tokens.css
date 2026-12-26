@@ -25,6 +25,25 @@
   --tv-need-line: color-mix(in srgb, #ffb657 72%, var(--tv-text));
 }
 
+/* A design pixel (M11.18): one at 1440 by 900 and under, and larger with a larger window, up to
+   1.7, so that type and cards grow on a monitor. */
+:root {
+  --tv-u: clamp(1px, min(100vw / 1440, 100vh / 900), 1.7px);
+}
+
+/* Under the desktop size (M11.18): the header's height, and the short city's. */
+:root {
+  --tv-head: 56px;
+  --tv-city: clamp(180px, 31vh, 420px);
+}
+
+@media (max-height: 539px) {
+  :root {
+    --tv-head: 44px;
+    --tv-city: max(80px, calc(100vh - 44px - 44px - 148px));
+  }
+}
+
 *,
 *::before,
 *::after {

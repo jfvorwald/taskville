@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { act, useSyncExternalStore } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -15,6 +15,7 @@ import { dispatchQueue } from "../../city/crew/teams/queue.ts";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
 import { dataStore } from "../../data/store.ts";
+import { drawer } from "../../overlays/agent-list/drawer.ts";
 import { OverlayRoot } from "../../overlays/index.tsx";
 import { SessionProvider } from "../../pairing/session.tsx";
 import { HistoryControls } from "./HistoryControls.tsx";
@@ -69,6 +70,8 @@ async function mount() {
   cleanups.push(() => view.unmount());
   await position(5, "live");
   await expect.poll(() => dataStore.getState().connection).toBe("live");
+  // The list opens on demand (M11.18).
+  act(() => drawer.set(true));
   await expect.element(task(LIVE_ONLY)).toBeVisible();
   await userEvent.keyboard("h");
   await position(4);

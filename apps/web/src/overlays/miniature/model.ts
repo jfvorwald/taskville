@@ -215,7 +215,8 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
     );
     const found = new Map<string, Person>();
     for (const { project, agents } of parts) {
-      const sessions = Object.values(project.state.sessions);
+      // A state still loading may hold none yet.
+      const sessions = Object.values(project.state.sessions ?? {});
       for (const agent of agents) {
         const requests = agent.requests.filter((r) => !(input.strict && r.heuristic === true));
         const inWords = (one: ScopedAgent) =>
@@ -395,8 +396,9 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
       ...input.projects.map((project) => input.connectionOf(project.projectId)),
     ];
     if (!same(from, builtFrom) || input.now >= dueAt) {
-      builtFrom = from;
       built = build(input);
+      // Only now: a build that threw is tried again, not answered with the cards of before.
+      builtFrom = from;
     }
     return built;
   }

@@ -1,5 +1,6 @@
 import {
   type KeyboardEvent as ReactKeyboardEvent,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -14,7 +15,7 @@ import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import type { OverlayDefinition, OverlayProps } from "../host/types.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import styles from "./agent-list.module.css";
-import { AGENTS_BUTTON, drawer } from "./drawer.ts";
+import { AGENTS_BUTTON, DrawerHost, drawer } from "./drawer.ts";
 import { agentListRows } from "./rows.ts";
 
 /** Whether a key press here is nobody's typing. */
@@ -65,7 +66,9 @@ function EmptyGuidance() {
  * between rows, Enter selects the agent in the city, and the selected row is aria-selected. It reads the same rows as the world labels.
  */
 export function AgentList({ mode, selection, store }: OverlayProps & { store?: DataStore }) {
-  const desktop = useDesktop();
+  const wide = useDesktop();
+  const hosted = useContext(DrawerHost);
+  const desktop = wide || hosted;
   const open = useSyncExternalStore(drawer.subscribe, drawer.getSnapshot);
   const list = useRef<HTMLDivElement>(null);
   // Closed at the start, and again for whoever mounts it next.

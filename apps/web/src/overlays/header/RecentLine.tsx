@@ -31,6 +31,8 @@ const NOTHING = "No recent changes";
 const UNREAD = "Recent activity unavailable";
 
 export interface RecentLineProps {
+  /** Under the desktop size the line stands in the list under the city. */
+  readonly everySize?: boolean | undefined;
   readonly store: DataStore;
   /** Every project in view with its recent events, where the city keeps them. */
   readonly projects?: ProjectsSource | undefined;
@@ -44,7 +46,8 @@ export interface RecentLineProps {
  * sees happen.
  */
 export function RecentLine(props: RecentLineProps) {
-  return useDesktop() ? <Line {...props} /> : null;
+  const desktop = useDesktop();
+  return desktop || props.everySize === true ? <Line {...props} /> : null;
 }
 
 interface Tail {

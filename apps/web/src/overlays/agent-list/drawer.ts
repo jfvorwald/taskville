@@ -1,5 +1,13 @@
+import { createContext } from "react";
+
 // M11.18: whether the agent list is open. The header's "Agents" button, the L key and the list
 // itself all move it.
+
+/**
+ * The list is a drawer at desktop size, and wherever the page around it has an "Agents" button to
+ * open it: the whole app at every size.
+ */
+export const DrawerHost = createContext(false);
 
 let open = false;
 const listeners = new Set<() => void>();

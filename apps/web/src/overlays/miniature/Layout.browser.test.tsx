@@ -546,8 +546,13 @@ it("keeps the request numbers when the window crosses the desktop size and back"
   const kept = [`${last}-first 2`, `${last}-second 3`];
   await vi.waitFor(() => expect(numbers()).toEqual(kept), WAIT);
 
+  // Under the desktop size the same cards stand in a list, with the same numbers.
   await page.viewport(1000, 700);
-  await vi.waitFor(() => expect(cards()[0]?.dataset.card).toBeUndefined(), WAIT);
+  await vi.waitFor(
+    () => expect(document.querySelector('[data-testid="reading-list"]')).not.toBeNull(),
+    WAIT,
+  );
+  await vi.waitFor(() => expect(numbers()).toEqual(kept), WAIT);
   await page.viewport(WIDTH, HEIGHT);
   await vi.waitFor(() => expect(numbers()).toHaveLength(2), WAIT);
   expect(numbers()).toEqual(kept);

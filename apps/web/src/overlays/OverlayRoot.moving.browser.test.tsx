@@ -73,7 +73,7 @@ describe("OverlayRoot while agents walk", () => {
         </Profiler>
       </SessionProvider>,
     );
-    await expect.element(page.getByRole("status")).toBeVisible();
+    await expect.element(page.getByRole("status", { name: /need/ })).toBeVisible();
     const header = document.querySelector<HTMLElement>('[data-slot="header"]');
     expect(header).not.toBeNull();
     if (!header) return;

@@ -174,3 +174,17 @@
   outline: 2px solid var(--tv-focus);
   outline-offset: -2px;
 }
+
+/* Under the desktop size the list is a sheet over the reading area. */
+@media (max-width: 1189px), (max-height: 704px) {
+  .drawer {
+    position: fixed;
+    top: var(--tv-head, 56px);
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: auto;
+    max-height: none;
+    border-radius: 0;
+  }
+}

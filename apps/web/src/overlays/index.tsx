@@ -30,11 +30,13 @@ import {
 import type { CityPreview } from "../wiring/cityPreview.ts";
 import { themedSettingsOverlay } from "../wiring/index.ts";
 import { ACTION_CARD_ID, useCardTarget } from "./action-card/index.ts";
+import { DrawerHost } from "./agent-list/drawer.ts";
 import type { CostSource } from "./agent-panel/cost/index.ts";
 import { currentFile } from "./agent-panel/shell/facts.ts";
 import { AGENT_PANEL_ID } from "./agent-panel/shell/index.ts";
 import { attentionStore, useAttentionFeed, useAttentionReady } from "./header/attentionSync.ts";
 import { CountsHeader } from "./header/CountsHeader.tsx";
+import { useSize } from "./header/desktop.ts";
 import {
   countsHeaderOverlay,
   useAttentionSync,
@@ -51,6 +53,8 @@ import {
   worldAnchors,
 } from "./host/index.ts";
 import type { RenderOverlay } from "./host/OverlayHost.tsx";
+import { drawing } from "./miniature/drawing.ts";
+import { Reading } from "./miniature/Reading.tsx";
 import styles from "./overlays.module.css";
 import {
   SETTINGS_OVERLAY_ID,
@@ -306,15 +310,39 @@ export function OverlayRoot({
     const agent = preview === null ? record.agentId : preview.sceneId(of, record.agentId);
     selectionStore.select(agent, record.requestId);
   };
+  // Under the desktop size, and wherever the city cannot be drawn, the cards are a list or two
+  // slots under it, with the foot's line among them.
+  const size = useSize();
+  const drawable = useSyncExternalStore(drawing.subscribe, drawing.getSnapshot);
+  const listing = size !== "desktop" || !drawable;
   // The foot's line reads the same projects as the cards.
   const recent = (
     <RecentLine
       store={store}
       projects={live ? preview?.projects : undefined}
       replay={mode === "history"}
+      everySize={listing}
     />
   );
   const shared = (id: string, props: OverlayProps): ReactNode | undefined => {
+    if (id === agentLabelsOverlay.id && listing) {
+      return (
+        <Reading
+          size={size === "compact" ? "compact" : "reading"}
+          alone={!drawable}
+          store={store}
+          projects={live ? preview?.projects : undefined}
+          connectionOf={
+            live && preview !== null
+              ? (projectId) => preview.project(projectId).getState().connection
+              : undefined
+          }
+          selection={selection}
+          mode={mode}
+          recent={recent}
+        />
+      );
+    }
     if (id === agentLabelsOverlay.id) return cards(props);
     if (id === countsHeaderOverlay.id) {
       // The preview's city holds every project; a recording is of one.
@@ -323,12 +351,13 @@ export function OverlayRoot({
         <CountsHeader
           {...props}
           onOldest={openOldest}
+          small={size !== "desktop"}
           liveStore={liveStore}
           everyProject={everyProject}
         />
       );
     }
-    if (id === recentLineOverlay.id) return recent;
+    if (id === recentLineOverlay.id) return listing ? null : recent;
     return undefined;
   };
   let render: RenderOverlay = (id, Overlay, props) => shared(id, props) ?? <Overlay {...props} />;
@@ -368,24 +397,30 @@ export function OverlayRoot({
 
   const storage = useMemo(localStorageOrNull, []);
   return (
-    <div ref={layer} className={styles.layer} data-testid="overlay-root">
-      <SettingsOpenContext.Provider value={settingsOpen}>
-        <PresentedSidebar store={store} recordedTarget={recordedTarget} liveTarget={liveTarget}>
-          <OverlayHost
-            registry={registry}
-            enabled={ENABLED}
-            sidebar={sidebar}
-            mode={mode}
-            selectors={selectors}
-            selection={selection}
-            anchors={worldAnchors}
-            runIntent={noIntent}
-            storage={storage}
-            render={render}
-          />
-        </PresentedSidebar>
-        {sidebar === SETTINGS_OVERLAY_ID ? null : <SettingsToggle />}
-      </SettingsOpenContext.Provider>
+    <div
+      ref={layer}
+      className={drawable ? styles.layer : `${styles.layer} ${styles.undrawn}`}
+      data-testid="overlay-root"
+    >
+      <DrawerHost.Provider value={true}>
+        <SettingsOpenContext.Provider value={settingsOpen}>
+          <PresentedSidebar store={store} recordedTarget={recordedTarget} liveTarget={liveTarget}>
+            <OverlayHost
+              registry={registry}
+              enabled={ENABLED}
+              sidebar={sidebar}
+              mode={mode}
+              selectors={selectors}
+              selection={selection}
+              anchors={worldAnchors}
+              runIntent={noIntent}
+              storage={storage}
+              render={render}
+            />
+          </PresentedSidebar>
+          {sidebar === SETTINGS_OVERLAY_ID ? null : <SettingsToggle />}
+        </SettingsOpenContext.Provider>
+      </DrawerHost.Provider>
       <p className={styles.badge}>
         {connection === "stale" ? "Taskville · stale" : "Taskville · paired"}
       </p>

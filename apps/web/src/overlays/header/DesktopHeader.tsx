@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { type ReactNode, useSyncExternalStore } from "react";
 import { getSoundscape } from "../../audio/index.ts";
 import { getSoundSettingsStore } from "../../audio/settings.ts";
 import { movementLabels } from "../../city/movement/labels.ts";
@@ -24,6 +24,10 @@ export interface DesktopHeaderProps {
   readonly liveNeedsYou?: number | undefined;
   /** The city shows every project at once. */
   readonly everyProject?: boolean | undefined;
+  /** Under the desktop size: the same counts as marks, each named for a screen reader. */
+  readonly small?: boolean | undefined;
+  /** Under the desktop size, one project at a time: the others that wait on you. */
+  readonly others?: ReactNode;
 }
 
 /** What to say when the city may be behind. Nothing while it is live. */
@@ -88,7 +92,8 @@ const LIVE_GROUP = { role: "group", "aria-label": "Live" } as const;
  * there are. History, sound and settings follow at the right.
  */
 export function DesktopHeader(props: DesktopHeaderProps) {
-  const { counts, otherProjects, release, onOldest, liveNeedsYou, everyProject } = props;
+  const { counts, otherProjects, release, onOldest, liveNeedsYou, everyProject, small } = props;
+  const { others } = props;
   const connection = useData((s) => s.connection);
   const agents = useSyncExternalStore(
     movementLabels.subscribe,
@@ -101,7 +106,7 @@ export function DesktopHeader(props: DesktopHeaderProps) {
   const recorded = liveNeedsYou !== undefined;
   const waiting = liveNeedsYou ?? needsYou;
   return (
-    <div className={styles.bar} data-whole="">
+    <div className={small ? `${styles.bar} ${styles.small}` : styles.bar} data-whole="">
       <ReleaseBanner release={release} />
       <div className={styles.brand}>
         <svg className={styles.mark} viewBox="0 0 24 24" aria-hidden="true">
@@ -109,12 +114,20 @@ export function DesktopHeader(props: DesktopHeaderProps) {
         </svg>
         <span>Taskville</span>
       </div>
-      <ProjectPicker filters={otherProjects} everyProject={everyProject} crowded={recorded} />
-      {trouble !== undefined && (
-        <p className={styles.trouble} role="status">
-          {trouble}
-        </p>
+      {!small && (
+        <ProjectPicker filters={otherProjects} everyProject={everyProject} crowded={recorded} />
       )}
+      {/* One project at a time needs a way to the others; the whole city has none to offer. */}
+      {small && !everyProject && <ProjectPicker />}
+      {/* Under the row where it is short; in it at desktop size. */}
+      <div className={styles.under}>
+        {trouble !== undefined && (
+          <p className={styles.trouble} role="status">
+            {trouble}
+          </p>
+        )}
+        {small && others}
+      </div>
       <div className={styles.actions}>
         {/* The whole count, said when it changes; the button beside it shows what matters. */}
         <p
@@ -125,7 +138,7 @@ export function DesktopHeader(props: DesktopHeaderProps) {
         >
           {formatCounts(counts)}
         </p>
-        {recorded && needsYou > 0 && (
+        {recorded && needsYou > 0 && !small && (
           <p className={styles.recorded} data-testid="recorded-needs" aria-hidden="true">
             <strong>{needsYou}</strong> {needsYou === 1 ? "needs you" : "need you"}
           </p>
@@ -136,13 +149,19 @@ export function DesktopHeader(props: DesktopHeaderProps) {
               <button
                 type="button"
                 className={`${styles.action} ${styles.need}`}
+                aria-label={
+                  small
+                    ? `${recorded ? "Live: " : ""}${waiting} ${waiting === 1 ? "needs you" : "need you"}`
+                    : undefined
+                }
                 onClick={onOldest}
               >
                 <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z M10 21h4" />
                 </svg>
-                {recorded && "Live: "}
-                <strong>{waiting}</strong> {waiting === 1 ? "needs you" : "need you"}
+                {recorded && !small && "Live: "}
+                <strong>{waiting}</strong>
+                {!small && ` ${waiting === 1 ? "needs you" : "need you"}`}
               </button>
             </span>
           )}
@@ -150,17 +169,20 @@ export function DesktopHeader(props: DesktopHeaderProps) {
             type="button"
             className={styles.action}
             aria-expanded={open}
+            aria-label={small ? `Agents ${agents}` : undefined}
             {...{ [AGENTS_BUTTON]: "" }}
             onClick={drawer.toggle}
           >
             <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">
               <path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M2 21a7 7 0 0 1 14 0 M16 4a4 4 0 0 1 0 7 M18 14a6 6 0 0 1 4 7" />
             </svg>
-            Agents <span className={styles.number}>{agents}</span>
+            {!small && "Agents "}
+            <span className={styles.number}>{agents}</span>
           </button>
         </InteractiveRegion>
       </div>
-      <SoundButton />
+      {/* Where there is little room, sound is in settings. */}
+      {!small && <SoundButton />}
       {release !== null && (
         // The build is named for tests and screen readers; the header stays quiet.
         <span className={styles.unseen} data-environment={release.environment}>

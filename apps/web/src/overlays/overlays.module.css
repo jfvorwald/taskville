@@ -39,7 +39,7 @@
     min-height: 44px;
     border-color: transparent;
     background: transparent;
-    font-size: 1rem;
+    font-size: calc(16 * var(--tv-u, 1px));
   }
 
   /* In History the time and the recording choice stand on a row of their own, under the way back:
@@ -96,10 +96,14 @@
   .layer :global([data-settings-toggle])::before {
     content: "";
     position: absolute;
-    inset: 12px;
+    inset: calc(22px - 10 * var(--tv-u, 1px));
     background: var(--tv-text);
     mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M2 5h9M15 5h3M2 10h3M9 10h9M2 15h9M15 15h3M13 2v6M7 7v6M13 12v6' stroke='black' stroke-width='1.8' fill='none'/%3E%3C/svg%3E")
       center / contain no-repeat;
+  }
+
+  .layer :global([role="group"][aria-label="Camera"] button) {
+    font-size: calc(14 * var(--tv-u, 1px));
   }
 
   .layer :global([data-slot="sidebar"]) {
@@ -133,4 +137,171 @@
     right: 16px;
     bottom: 16px;
   }
+}
+
+/* Under the desktop size (M11.18): History and settings are marks at the header's right, and what
+   is opened is a sheet over the reading area. */
+@media (max-width: 1189px), (max-height: 704px) {
+  .badge {
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  /* The header stands at the very top of its own height. */
+  .layer :global([data-slot="header"]) {
+    top: 0;
+  }
+
+  .layer ~ :global(div:has(> button[aria-label="History"])) {
+    top: calc((var(--tv-head, 56px) - 44px) / 2);
+    left: 8px;
+    right: 56px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    padding: 0;
+    background: transparent;
+    pointer-events: none;
+  }
+
+  .layer ~ :global(div:has(> button[aria-label="History"]) > *) {
+    pointer-events: auto;
+  }
+
+  .layer ~ :global(div > button[aria-label="History"]) {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+    font-size: 0;
+  }
+
+  /* A clock turned back. */
+  .layer ~ :global(div > button[aria-label="History"])::before {
+    content: "";
+    display: block;
+    width: 20px;
+    height: 20px;
+    margin: auto;
+    background: var(--tv-text);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M3.5 10a6.5 6.5 0 1 0 1.9-4.6M3 3.5v3.8h3.8M10 6.5V10l2.6 1.6' stroke='black' stroke-width='1.8' fill='none'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+
+  /* In History the time and the recording stand on a row under the header. */
+  .layer
+    ~ :global(div:has(> button[aria-label="History"]):has(> span[title^="HISTORY"]))::after {
+    content: "";
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .layer ~ :global(div:has(> button[aria-label="History"]) > :not(button)) {
+    order: 2;
+    max-width: 100%;
+    background: var(--tv-surface);
+  }
+
+  .layer :global([data-settings-floating]) {
+    top: calc((var(--tv-head, 56px) - 44px) / 2);
+    right: 8px;
+  }
+
+  .layer :global([data-settings-toggle]) {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    background: transparent;
+    font-size: 0;
+    position: relative;
+  }
+
+  .layer :global([data-settings-toggle])::before {
+    content: "";
+    position: absolute;
+    inset: 12px;
+    background: var(--tv-text);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M2 5h9M15 5h3M2 10h3M9 10h9M2 15h9M15 15h3M13 2v6M7 7v6M13 12v6' stroke='black' stroke-width='1.8' fill='none'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+
+  .layer :global([data-slot="sidebar"]) {
+    top: var(--tv-head, 56px);
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: auto;
+  }
+
+  .layer :global([data-slot="sidebar"] > *) {
+    max-height: 100%;
+    overflow-y: auto;
+  }
+
+  /* Speech is placed on the city's drawing, which starts under the header here. */
+  .layer :global([data-slot="bubbles"]) {
+    top: var(--tv-head, 56px);
+    bottom: auto;
+    height: var(--tv-city, 34vh);
+  }
+
+  /* The camera stands in the short city's two empty top corners: the city is a diamond. */
+  .layer :global([role="group"][aria-label="Camera"]) {
+    position: fixed;
+    top: var(--tv-head, 56px);
+    right: 4px;
+    left: 4px;
+    gap: 0;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    pointer-events: none;
+  }
+
+  .layer :global([role="group"][aria-label="Camera"] button) {
+    pointer-events: auto;
+  }
+
+  .layer :global([role="group"][aria-label="Camera"] button:nth-child(3)) {
+    margin-inline-start: auto;
+  }
+
+  /* Over a sheet the camera has nothing to show. */
+  .layer:has(:global([data-slot="sidebar"]:is([data-overlays~="action-card"],
+          [data-overlays~="agent-panel"])))
+    :global([role="group"][aria-label="Camera"]) {
+    display: none;
+  }
+
+  /* The settings panel hangs from its button, which stays in the header's row. */
+  .layer :global([data-slot="sidebar"]:has([data-settings-toggle])) {
+    top: 0;
+    left: auto;
+    bottom: auto;
+    width: max-content;
+  }
+
+  .layer :global([data-slot="sidebar"]:has([data-settings-toggle]) > *) {
+    padding: calc((var(--tv-head, 56px) - 44px) / 2) 8px 0 0;
+    pointer-events: none;
+  }
+
+  .layer :global([data-slot="sidebar"]:has([data-settings-toggle]) > * > *) {
+    pointer-events: auto;
+  }
+}
+
+/* A compact city is too short to stand controls on. */
+@media (max-height: 539px) {
+  .layer :global([role="group"][aria-label="Camera"]) {
+    display: none;
+  }
+}
+
+/* With nothing to draw, what reads stands alone and History keeps the header's row. */
+.undrawn :global([role="group"][aria-label="Camera"]) {
+  display: none;
 }

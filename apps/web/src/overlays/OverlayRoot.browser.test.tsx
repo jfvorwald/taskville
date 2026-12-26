@@ -12,7 +12,7 @@ describe("OverlayRoot", () => {
         <OverlayRoot />
       </SessionProvider>,
     );
-    const status = page.getByRole("status");
+    const status = page.getByRole("status", { name: /need/ });
     await expect.element(status).toBeVisible();
     await expect.element(status).toHaveTextContent("0 active · 0 need you");
     await expect.element(page.getByText("Taskville · paired")).toBeVisible();
