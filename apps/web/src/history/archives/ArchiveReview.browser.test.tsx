@@ -374,6 +374,10 @@ describe("read-only archives", () => {
     await expect.element(card).toMatchTextContent("Archived preview");
     expect(page.getByRole("button", { name: /^(allow|deny)/i }).elements()).toHaveLength(0);
     expect(card.element().querySelectorAll("button, textarea, input")).toHaveLength(0);
+    // Escape closes the card first (M11.18), and only then leaves the recording.
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => card.elements().length).toBe(0);
+    expect(read().mode).toBe("history");
     await userEvent.keyboard("{Escape}");
     await expect.poll(() => read().mode).toBe("live");
     // Every request either stub saw, live and archive, while archives were involved.

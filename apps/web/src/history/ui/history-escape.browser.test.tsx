@@ -18,12 +18,9 @@ import { SessionProvider } from "../../pairing/session.tsx";
 import { HistoryControls } from "./HistoryControls.tsx";
 import { HistoryProvider, useHistoryPresentation } from "./HistoryProvider.tsx";
 
-// M6.09 (#311): Escape in history mode returns to live and keeps the selection and the open
-// panel. Real composition: the real history controls, the real agent panel and the real city
+// M6.09 (#311), as changed by M11.18: in history mode Escape closes the open panel first, and
+// only then returns to live. Real composition: the real history controls, the real agent panel and the real city
 // InteractionLayer all listen on the window, as in the app.
-//
-// Intended RED today: the history handler exits to live, but the panel's and the city's Escape
-// listeners also run and clear the selection (a1), so the panel closes.
 
 // Full-scene tests on software WebGL: the work is real rendering, 1 to 3 s idle and 3 to 12 s at 24
 // busy processes on 8 cores, against the browser project's 15 s test default and the 1 s default
@@ -123,16 +120,18 @@ async function enterHistory() {
 const settle = () => new Promise((r) => setTimeout(r, 900));
 
 describe("Escape in history mode (M6.09)", () => {
-  it("returns to live and keeps the agent selected with the panel open", async () => {
+  // M11.18: Escape closes what is on top first; History is left from its top level.
+  it("closes the panel first, and returns to live with the next press", async () => {
     await mount();
     await selectAda();
     await enterHistory(); // the history listener registers last: the worst order for the bug
     await settle();
     await userEvent.keyboard("{Escape}");
+    await expect.element(selected(), WAIT).toHaveTextContent("none");
+    expect(panel().elements()).toHaveLength(0);
+    await expect.element(mode(), WAIT).toHaveTextContent("history");
+    await userEvent.keyboard("{Escape}");
     await expect.element(mode(), WAIT).toHaveTextContent("live");
-    expect(selectionStore.getSnapshot()).toBe("a1");
-    await expect.element(selected(), WAIT).toHaveTextContent("a1");
-    await expect.element(panel(), WAIT).toBeVisible();
   });
 
   it("does the same when focus is inside the panel", async () => {
@@ -144,9 +143,10 @@ describe("Escape in history mode (M6.09)", () => {
     (tab.element() as HTMLElement).focus();
     expect(panel().element().contains(document.activeElement)).toBe(true);
     await userEvent.keyboard("{Escape}");
+    await expect.element(selected(), WAIT).toHaveTextContent("none");
+    await expect.element(mode(), WAIT).toHaveTextContent("history");
+    await userEvent.keyboard("{Escape}");
     await expect.element(mode(), WAIT).toHaveTextContent("live");
-    expect(selectionStore.getSnapshot()).toBe("a1");
-    await expect.element(panel(), WAIT).toBeVisible();
   });
 
   it("guard: in live mode Escape still clears the selection and closes the panel", async () => {

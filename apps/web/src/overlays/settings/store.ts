@@ -29,6 +29,8 @@ export interface SettingsValues {
   strictAttribution: boolean;
   /** Show the "on break" note on a Waiting agent whose break plan says it is on a break (M9.04). */
   breakTime: boolean;
+  /** The single-key shortcuts: digits, letters and brackets (M11.18). */
+  singleKeys: boolean;
 }
 
 export const DEFAULT_SETTINGS: SettingsValues = {
@@ -39,6 +41,7 @@ export const DEFAULT_SETTINGS: SettingsValues = {
   privacyMode: false,
   strictAttribution: false,
   breakTime: true,
+  singleKeys: true,
 };
 
 export interface SettingsStore extends Selector<SettingsValues> {
@@ -63,6 +66,7 @@ const VALID: Validators = {
   privacyMode: (value): value is boolean => typeof value === "boolean",
   strictAttribution: (value): value is boolean => typeof value === "boolean",
   breakTime: (value): value is boolean => typeof value === "boolean",
+  singleKeys: (value): value is boolean => typeof value === "boolean",
 };
 
 const KEYS = Object.keys(DEFAULT_SETTINGS) as (keyof SettingsValues)[];

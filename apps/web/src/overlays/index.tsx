@@ -32,6 +32,7 @@ import type { CityPreview } from "../wiring/cityPreview.ts";
 import { themedSettingsOverlay } from "../wiring/index.ts";
 import { ACTION_CARD_ID, useCardTarget } from "./action-card/index.ts";
 import { DrawerHost } from "./agent-list/drawer.ts";
+import { ListSource } from "./agent-list/source.ts";
 import type { CostSource } from "./agent-panel/cost/index.ts";
 import { currentFile } from "./agent-panel/shell/facts.ts";
 import { AGENT_PANEL_ID } from "./agent-panel/shell/index.ts";
@@ -45,6 +46,7 @@ import {
   useDesktopNotifications,
 } from "./header/index.ts";
 import { RecentLine } from "./header/RecentLine.tsx";
+import { Shortcuts } from "./header/Shortcuts.tsx";
 import {
   createOverlayRegistry,
   type OverlayDefinition,
@@ -55,6 +57,7 @@ import {
 } from "./host/index.ts";
 import type { RenderOverlay } from "./host/OverlayHost.tsx";
 import { drawing } from "./miniature/drawing.ts";
+import type { Card } from "./miniature/model.ts";
 import { Reading } from "./miniature/Reading.tsx";
 import { SheetClose } from "./miniature/SheetClose.tsx";
 import styles from "./overlays.module.css";
@@ -278,6 +281,13 @@ export function OverlayRoot({
   const history = useHistoryPresentation();
   // What is live, also while a recording is shown.
   const liveStore = preview?.scene ?? (mode === "live" ? store : dataStore);
+  const openLive = (of: string, agentId: string, requestId: string | undefined) => {
+    // A live request is answered live.
+    if (mode === "history") history.exit();
+    if (of !== projectSelection.getState().projectId) selectProject(of);
+    const agent = preview === null ? agentId : preview.sceneId(of, agentId);
+    selectionStore.select(agent, requestId);
+  };
   const openOldest = () => {
     const { feed, ready } = attentionStore.getState();
     const own = liveStore.getState();
@@ -305,12 +315,7 @@ export function OverlayRoot({
       .filter(({ record }) => record.level === "needs_you" && record.requestId !== undefined)
       .sort((a, b) => compareTimestamps(a.record.since, b.record.since))[0];
     if (oldest === undefined) return;
-    // A live request is answered live.
-    if (mode === "history") history.exit();
-    const { of, record } = oldest;
-    if (of !== projectSelection.getState().projectId) selectProject(of);
-    const agent = preview === null ? record.agentId : preview.sceneId(of, record.agentId);
-    selectionStore.select(agent, record.requestId);
+    openLive(oldest.of, oldest.record.agentId, oldest.record.requestId);
   };
   const closeSheet = useCallback(() => selectionStore.select(null), []);
   // Under the desktop size, and wherever the city cannot be drawn, the cards are a list or two
@@ -318,6 +323,15 @@ export function OverlayRoot({
   const size = useSize();
   const drawable = useSyncExternalStore(drawing.subscribe, drawing.getSnapshot);
   const listing = size !== "desktop" || !drawable;
+  // The cards' words, for whatever else opens or lists them.
+  const words = {
+    store,
+    projects: live ? preview?.projects : undefined,
+    connectionOf:
+      live && preview !== null
+        ? (id: string) => preview.project(id).getState().connection
+        : undefined,
+  };
   // The foot's line reads the same projects as the cards.
   const recent = (
     <RecentLine
@@ -420,20 +434,31 @@ export function OverlayRoot({
       <DrawerHost.Provider value={true}>
         <SettingsOpenContext.Provider value={settingsOpen}>
           <PresentedSidebar store={store} recordedTarget={recordedTarget} liveTarget={liveTarget}>
-            <OverlayHost
-              registry={registry}
-              enabled={ENABLED}
-              sidebar={sidebar}
-              mode={mode}
-              selectors={selectors}
-              selection={selection}
-              anchors={worldAnchors}
-              runIntent={noIntent}
-              storage={storage}
-              render={render}
-            />
+            <ListSource.Provider value={words}>
+              <OverlayHost
+                registry={registry}
+                enabled={ENABLED}
+                sidebar={sidebar}
+                mode={mode}
+                selectors={selectors}
+                selection={selection}
+                anchors={worldAnchors}
+                runIntent={noIntent}
+                storage={storage}
+                render={render}
+              />
+            </ListSource.Provider>
           </PresentedSidebar>
           {sidebar === SETTINGS_OVERLAY_ID ? null : <SettingsToggle />}
+          <Shortcuts
+            {...words}
+            selectedId={selection.selectedId}
+            mode={mode}
+            openOldest={openOldest}
+            openRecorded={(card: Card) =>
+              openLive(card.projectId ?? projectId, card.agentId, card.request?.id)
+            }
+          />
         </SettingsOpenContext.Provider>
       </DrawerHost.Provider>
       <p className={styles.badge}>

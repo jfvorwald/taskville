@@ -1,6 +1,7 @@
-import { type CSSProperties, memo, type RefCallback } from "react";
+import { type CSSProperties, memo, type RefCallback, useSyncExternalStore } from "react";
 import { breakNote } from "../../city/agents/label.ts";
 import { projectTint } from "../project-picker/registry.ts";
+import { getSettingsStore } from "../settings/store.ts";
 import type { Rect } from "./layout.ts";
 import styles from "./miniature.module.css";
 import type { Card } from "./model.ts";
@@ -39,6 +40,13 @@ export interface CardFaceProps {
 export const CardFace = memo(function CardFace(props: CardFaceProps) {
   const { card, left, top, lit, breakTime, age, watch, onPick, onPoint } = props;
   const { request } = card;
+  const settings = getSettingsStore();
+  const { singleKeys } = useSyncExternalStore(
+    settings.subscribe,
+    settings.getSnapshot,
+    settings.getSnapshot,
+  );
+  const key = singleKeys && request !== undefined && request.number <= 9 ? request.number : null;
   const note = breakTime ? breakNote(card.action, card.onBreak) : null;
   return (
     <button
@@ -56,6 +64,7 @@ export const CardFace = memo(function CardFace(props: CardFaceProps) {
       data-state={card.state}
       data-urgent={card.urgent ? "true" : undefined}
       data-request={request?.id}
+      aria-keyshortcuts={key === null ? undefined : String(key)}
       data-lit={lit ? "true" : undefined}
       onClick={() => onPick(card)}
       onPointerEnter={() => onPoint(card.key)}

@@ -212,11 +212,13 @@ describe("returning to live from an archive", () => {
     await live();
   });
 
-  it("L returns to live", async () => {
+  // M11.18: L lists the agents; a recording is left by its controls and by Escape.
+  it("L leaves the recording be", async () => {
     await openGit();
     (document.activeElement as HTMLElement | null)?.blur();
     await userEvent.keyboard("l");
-    await live();
+    await new Promise((done) => setTimeout(done, 300));
+    expect(read().mode).toBe("history");
   });
 
   it("Escape returns to live", async () => {

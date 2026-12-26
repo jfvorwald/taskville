@@ -1,5 +1,8 @@
-import { useEffect } from "react";
-import { OWN_ESCAPE_SELECTOR } from "../../city/interaction/escape.ts";
+import { useEffect, useSyncExternalStore } from "react";
+import { selectionStore } from "../../city/interaction/selection.ts";
+import { drawer } from "../../overlays/agent-list/drawer.ts";
+import { singleKey, typing } from "../../overlays/header/keys.ts";
+import { getSettingsStore } from "../../overlays/settings/store.ts";
 import archiveStyles from "../archives/archives.module.css";
 import { TimelinePicker } from "../archives/TimelinePicker.tsx";
 import type { ReplayRate } from "../state/store.ts";
@@ -7,15 +10,6 @@ import { BackToLive } from "./back-to-live.tsx";
 import { useHistoryPresentation } from "./HistoryProvider.tsx";
 import { HistoryTimeline } from "./HistoryTimeline.tsx";
 import styles from "./history.module.css";
-
-function editing(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable || target.closest('textarea, select, [role="textbox"]')) return true;
-  return (
-    target instanceof HTMLInputElement &&
-    !["range", "button", "checkbox", "radio", "submit", "reset"].includes(target.type)
-  );
-}
 
 export function HistoryControls() {
   const history = useHistoryPresentation();
@@ -26,38 +20,28 @@ export function HistoryControls() {
       : `HISTORY · ${new Date(history.time).toLocaleString()}${
           history.timeline?.kind === "archive" ? ` · ${history.timeline.label}` : ""
         }`;
+  const settings = getSettingsStore();
+  const { singleKeys } = useSyncExternalStore(
+    settings.subscribe,
+    settings.getSnapshot,
+    settings.getSnapshot,
+  );
   useEffect(() => {
     function keydown(event: KeyboardEvent) {
-      if (
-        event.defaultPrevented ||
-        event.repeat ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.altKey ||
-        editing(event.target)
-      )
-        return;
-      const key = event.key.toLowerCase();
-      // A list open over the city closes first (M11.18).
-      if (key === "escape" && document.querySelector("[data-escape-first]") !== null) return;
-      // A dialog keeps its own Escape.
-      if (
-        key === "escape" &&
-        event.target instanceof HTMLElement &&
-        event.target.closest(OWN_ESCAPE_SELECTOR) !== null
-      )
-        return;
-      if (key === "h" && history.mode === "live") {
+      if (event.key === "Escape") {
+        if (event.defaultPrevented || event.repeat || typing(event.target)) return;
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        if (history.mode !== "history" && !history.pending) return;
+        // What stands on top closes first (M11.18): a list, the settings, a sheet or a card.
+        if (drawer.getSnapshot() || selectionStore.getSnapshot() !== null) return;
+        if (document.querySelector("[data-escape-first], #settings-panel-body") !== null) return;
+        event.preventDefault();
+        // Escape only returns to live: nothing under the recording is to take it too.
+        event.stopPropagation();
+        history.exit();
+      } else if (singleKey(event) === "h" && history.mode === "live") {
         event.preventDefault();
         history.enter();
-      } else if (
-        (key === "escape" || key === "l") &&
-        (history.mode === "history" || history.pending)
-      ) {
-        event.preventDefault();
-        // Escape only returns to live: stop it before the panel and city listeners clear the selection.
-        if (key === "escape") event.stopPropagation();
-        history.exit();
       }
     }
     window.addEventListener("keydown", keydown, true);
@@ -72,6 +56,7 @@ export function HistoryControls() {
           onClick={history.enter}
           disabled={history.pending || history.mode === "history"}
           aria-label="History"
+          aria-keyshortcuts={singleKeys ? "H" : undefined}
         >
           {/* A clock turned back: the same mark at every size, drawn as the header draws its own. */}
           <svg className={styles.mark} viewBox="0 0 24 24" aria-hidden="true">

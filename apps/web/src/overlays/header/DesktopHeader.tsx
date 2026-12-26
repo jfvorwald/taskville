@@ -10,6 +10,7 @@ import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import type { AgentCounts } from "../host/types.ts";
 import { ProjectPicker } from "../project-picker/ProjectPicker.tsx";
 import { soundChanged, useSoundEnabled } from "../settings/soundState.ts";
+import { getSettingsStore } from "../settings/store.ts";
 import type { OtherProjectNeedsYou } from "./attention.ts";
 import { describeCounts, formatCounts } from "./counts.ts";
 import styles from "./header.module.css";
@@ -101,6 +102,12 @@ export function DesktopHeader(props: DesktopHeaderProps) {
     movementLabels.getSnapshot,
   ).length;
   const open = useSyncExternalStore(drawer.subscribe, drawer.getSnapshot);
+  const settings = getSettingsStore();
+  const { singleKeys } = useSyncExternalStore(
+    settings.subscribe,
+    settings.getSnapshot,
+    settings.getSnapshot,
+  );
   const trouble = TROUBLE[connection];
   const { needsYou } = counts;
   const recorded = liveNeedsYou !== undefined;
@@ -156,6 +163,7 @@ export function DesktopHeader(props: DesktopHeaderProps) {
                     : undefined
                 }
                 onClick={onOldest}
+                aria-keyshortcuts={singleKeys ? "N Alt+Shift+N" : "Alt+Shift+N"}
               >
                 <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z M10 21h4" />
@@ -170,6 +178,7 @@ export function DesktopHeader(props: DesktopHeaderProps) {
             type="button"
             className={styles.action}
             aria-expanded={open}
+            aria-keyshortcuts={singleKeys ? "L" : undefined}
             aria-label={small ? `Agents ${agents}` : undefined}
             {...{ [AGENTS_BUTTON]: "" }}
             onClick={drawer.toggle}

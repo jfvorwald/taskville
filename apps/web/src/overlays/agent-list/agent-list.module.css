@@ -21,9 +21,9 @@
 }
 
 .row {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 16px;
   padding: 6px 10px;
   border-radius: calc(var(--tv-radius) - 2px);
   cursor: pointer;
@@ -53,6 +53,7 @@
 
 .status {
   color: var(--tv-text-muted);
+  justify-self: end;
 }
 
 .empty {
@@ -194,4 +195,28 @@
   .drawer {
     top: var(--tv-head, 56px);
   }
+}
+
+/* M11.18: the project, with its mark, and where a request can be answered. */
+.where {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  color: var(--tv-text-muted);
+  font-size: 0.875rem;
+}
+
+.project {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.project::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--tv-project, var(--tv-text-muted));
 }

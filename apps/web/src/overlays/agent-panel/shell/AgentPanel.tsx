@@ -180,6 +180,7 @@ export function AgentPanel({
         return;
       }
       if ((event.key !== "[" && event.key !== "]") || !isFree(event)) return;
+      if (!getSettingsStore().getSnapshot().singleKeys) return;
       // Browser and system shortcuts (Cmd+[ is back) and a held key are not a request to step.
       if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
       const next = stepFamily(selectedId, agents, event.key === "]" ? 1 : -1, teams);

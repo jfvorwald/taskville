@@ -73,6 +73,7 @@
   white-space: nowrap;
 }
 
+
 .brand {
   display: flex;
   flex: none;
@@ -117,6 +118,14 @@
   width: 7.5rem;
   min-height: 44px;
   text-overflow: ellipsis;
+}
+
+/* At the narrowest desktop widths the list beside the filters gives up some of its width, so
+   that the projects and who needs you do not meet. */
+@media (max-width: 1279px) {
+  .filters > .picker {
+    width: 6rem;
+  }
 }
 
 .filter,

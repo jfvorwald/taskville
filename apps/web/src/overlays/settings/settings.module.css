@@ -169,3 +169,25 @@
   align-items: center;
   gap: 8px;
 }
+
+.keys {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.keys > div {
+  display: flex;
+  gap: 8px;
+}
+
+.keys dt {
+  flex: 0 0 4.5rem;
+  font-weight: 600;
+}
+
+.keys dd {
+  margin: 0;
+  color: var(--tv-text-muted);
+}

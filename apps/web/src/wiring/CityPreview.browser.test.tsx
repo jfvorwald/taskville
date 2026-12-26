@@ -1,6 +1,6 @@
 import { act, StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { loadMoment } from "../../../../fixtures/moments/index.ts";
 import { BRIDGE_SOURCE_ID } from "../../../../packages/domain/src/reducer/attention/index.ts";
@@ -902,6 +902,40 @@ describe("the all-project city preview", () => {
       expect(slot.contains(hit), slot.textContent ?? "").toBe(true);
     }
     expect(timeline.getBoundingClientRect().bottom).toBeLessThanOrEqual(360);
+  });
+
+  it("leaves the recording for a number, and closes what is on top before it returns live (M11.18)", async () => {
+    await page.viewport(1440, 900);
+    const harness = appEngine();
+    // A request its card can open: it names its tool, and the bridge holds it.
+    harness.engine.add("alpha", twin("alpha").events);
+    harness.hold("alpha", "r1", "echo one");
+    await mount(harness);
+    await page.getByRole("button", { name: "Close the agent list" }).click();
+    const recording = () => document.querySelector('[title^="HISTORY"]');
+    const listed = () =>
+      document.querySelector('[data-testid="agent-list"]')?.getClientRects().length ?? 0;
+    const request = () => document.querySelector('[data-testid="agent-label"][data-request]');
+    await expect.poll(request, WAIT).not.toBeNull();
+
+    await userEvent.keyboard("h");
+    await expect.poll(recording, WAIT).not.toBeNull();
+    await userEvent.keyboard("l");
+    await expect.poll(listed, WAIT).toBeGreaterThan(0);
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(listed, WAIT).toBe(0);
+    expect(recording()).not.toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(recording, WAIT).toBeNull();
+
+    await userEvent.keyboard("h");
+    await expect.poll(recording, WAIT).not.toBeNull();
+    await expect.poll(request, WAIT).not.toBeNull();
+    await userEvent.keyboard("1");
+    // Out of the recording, and the request looked up as it is now.
+    await expect.poll(recording, WAIT).toBeNull();
+    await expect.poll(() => card()?.textContent, WAIT).toContain("echo one");
+    expect(card()?.getAttribute("data-readonly")).not.toBe("true");
   });
 
   it("fits five projects and a long name in the header at 1190 px (M11.18)", async () => {

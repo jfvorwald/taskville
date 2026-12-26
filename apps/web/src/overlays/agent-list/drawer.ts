@@ -40,3 +40,27 @@ export function openList(): void {
     document.querySelector<HTMLElement>('[data-testid="agent-list"]')?.focus(),
   );
 }
+
+const onScreen = (node: Element | null): node is HTMLElement =>
+  node instanceof HTMLElement && node.getClientRects().length > 0;
+
+/**
+ * Gives the keyboard back when the list closes: to what it was on when the list opened, or else
+ * to the "Agents" button. It stays where it is if the viewer has since moved it elsewhere.
+ */
+export function returnFocus(panel: () => Element | null): () => void {
+  let opener: Element | null = null;
+  return drawer.subscribe(() => {
+    const active = document.activeElement;
+    if (drawer.getSnapshot()) {
+      opener = active;
+      return;
+    }
+    if (active !== null && active !== document.body && panel()?.contains(active) !== true) return;
+    const back =
+      opener !== document.body && onScreen(opener)
+        ? opener
+        : document.querySelector<HTMLElement>(`[${AGENTS_BUTTON}]`);
+    back?.focus();
+  });
+}

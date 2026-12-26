@@ -108,7 +108,8 @@ describe("team task queue in the sidebar agent list follows the replay head", ()
     press("Previous moment");
     await position(3);
     await expect.poll(() => task(LATE).elements().length).toBe(0);
-    await userEvent.keyboard("l");
+    // The drawer stands over the timeline here, so the control is pressed where it is.
+    (page.getByRole("button", { name: "Return live" }).element() as HTMLElement).click();
     await position(5, "live");
     for (const title of [EARLY, LATE, LIVE_ONLY]) await expect.element(task(title)).toBeVisible();
   });
