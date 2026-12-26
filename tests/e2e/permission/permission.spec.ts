@@ -171,13 +171,13 @@ test("with no viewer connected the hook gets the empty 2xx and nothing is decide
   expect(eventsOfType(engine.home, "command.delivered")).toHaveLength(0);
 });
 
-test("a viewer that never answers lets the hook fall through, and the next click finds out", {
+test("a viewer that never answers lets the hook fall through, and the card drops its answers", {
   tag: SHORT_HOLD,
 }, async ({ browser }) => {
   const page = await openCity(browser);
   const hook = raiseRequest();
   await openCard(page);
-  await expect(allow(page)).toBeEnabled();
+  await expect(page.getByTestId("action-card-input")).toContainText(COMMAND_TEXT);
 
   const answer = await settled(hook.answer, (HOLD_WINDOW_SECONDS + 10) * 1000);
   expect(answer.status).toBeGreaterThanOrEqual(200);
@@ -189,19 +189,19 @@ test("a viewer that never answers lets the hook fall through, and the next click
   expect(eventsOfType(engine.home, "request.resolved")).toHaveLength(0);
   expect(eventsOfType(engine.home, "command.delivered")).toHaveLength(0);
 
-  // No event flips an open card, so it still offers Allow. It learns the hold ended on its next
-  // call to the engine: the late Allow fails as expired (410 request_expired) and the card
-  // becomes the open-session-only variant (#271 D2).
-  await allow(page).click();
+  // No event says the hold ended. The card asks again and, without a click, takes its answer
+  // buttons and the input away while the request stays (#271 D2, M11.17).
   await expect(card(page)).toHaveAttribute("data-variant", "open-only", { timeout: 10_000 });
+  await expect(card(page)).toHaveAttribute("data-state", "open");
   await expect(card(page)).toContainText(/ended/i);
   await expect(card(page)).toContainText(/terminal/i);
   await expect(allow(page)).toHaveCount(0);
   await expect(deny(page)).toHaveCount(0);
+  await expect(page.getByTestId("action-card-input")).toHaveCount(0);
   await expect(openSession(page)).toBeEnabled();
 
-  // No second response reached the hook, and no decision was delivered or recorded.
-  await page.waitForTimeout(500);
+  // No second response reached the hook, and no decision was asked for or recorded.
+  expect(eventsOfType(engine.home, "command.requested")).toHaveLength(0);
   expect(eventsOfType(engine.home, "command.delivered")).toHaveLength(0);
   expect(eventsOfType(engine.home, "request.resolved")).toHaveLength(0);
 });

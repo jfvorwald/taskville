@@ -121,6 +121,7 @@ export function recordedCardTarget(args: {
       agentId: selectedId,
       agentName: state.agents[selectedId]?.displayName ?? selectedId,
       requestId: request.id,
+      requestKind: request.kind,
       sessionId: request.sessionId,
       toolName: request.toolName,
       inputPreview: request.inputPreview,

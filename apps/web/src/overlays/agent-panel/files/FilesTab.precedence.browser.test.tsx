@@ -137,6 +137,7 @@ describe("M5.07 production sidebar precedence", () => {
       .toBe(true);
     const baseline = projectState();
     dataStore.getState().applySnapshotState(baseline);
+    dataStore.getState().setConnection("live");
     expect(dataStore.getState().attention).toEqual([]);
     await expect.element(settings()).toBeVisible();
     expect(sidebar()?.contains(settings().element())).toBe(true);
@@ -223,8 +224,10 @@ describe("M5.07 production sidebar precedence", () => {
     expect(sidebar()?.contains(page.getByTestId("action-card").element())).toBe(true);
     await expect
       .element(page.getByRole("button", { name: "Allow once", exact: true }))
-      .toBeDisabled();
-    await expect.element(page.getByRole("button", { name: "Deny", exact: true })).toBeDisabled();
+      .not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: "Deny", exact: true }))
+      .not.toBeInTheDocument();
     await expect
       .element(page.getByRole("button", { name: "Open session", exact: true }))
       .toBeDisabled();
