@@ -196,6 +196,12 @@ function Line({ store, projects, replay = false, only = null }: RecentLineProps)
     kept.current.latest = cityChanges(tails.map((tail) => unbroken(tail ?? []))).at(-1);
   }
   const painted = useRef<PaintedChange<Change> | undefined>(undefined);
+  // Another filter is another line: the sentence held of the last one is let go at once.
+  const of = useRef(only);
+  if (of.current !== only) {
+    of.current = only;
+    painted.current = undefined;
+  }
   const { latest } = kept.current;
   painted.current =
     latest === undefined ? undefined : paceChange(painted.current, latest, performance.now());

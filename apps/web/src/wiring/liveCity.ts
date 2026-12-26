@@ -357,7 +357,7 @@ export function createLiveCity() {
   const scene = heard.store;
   /** What the city draws and its cards say: `scene`, limited as the header's filter says. */
   const shown = createHeard(seedOf);
-  const drawn = shown.store;
+  const drawn = Object.assign(shown.store, { pagesOf: scene });
   /** Told after every change of the city, also one that shows nothing new. */
   const watchers = new Set<() => void>();
   const changed = () => {
@@ -448,12 +448,12 @@ export function createLiveCity() {
     return new Set(records.filter((r) => asksYou(r, strictAttribution)).map((r) => r.agentId));
   };
 
-  /** The last limited state, kept while who it holds does not change. */
+  /** The last limited state, kept while what it holds does not change. */
   let limited: { from: ProjectState; who: string; state: ProjectState } | undefined;
 
   /**
-   * Puts the scene in the drawn store. Under a filter only its project's people are drawn, with
-   * whoever asks for the viewer in any other, and whoever is open.
+   * Puts the scene in the drawn store. Under a filter only its project's people and team queues are
+   * drawn, with whoever asks for the viewer in any other, and whoever is open.
    */
   function showDrawn(): void {
     const all = scene.getState();
@@ -465,9 +465,14 @@ export function createLiveCity() {
       const kept = Object.entries(state.agents).filter(
         ([id]) => ids.ref(id)?.projectId === filter || waiting.has(id) || id === open,
       );
-      const who = JSON.stringify(kept.map(([id]) => id));
+      const who = JSON.stringify([filter, kept.map(([id]) => id)]);
       if (limited?.from !== state || limited.who !== who) {
-        limited = { from: state, who, state: { ...state, agents: Object.fromEntries(kept) } };
+        const own = Object.entries(state.teams).filter(([id]) => ids.ref(id)?.projectId === filter);
+        limited = {
+          from: state,
+          who,
+          state: { ...state, agents: Object.fromEntries(kept), teams: Object.fromEntries(own) },
+        };
       }
       state = limited.state;
       const held = state.agents;

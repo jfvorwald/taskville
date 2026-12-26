@@ -16,11 +16,13 @@ import { getSoundscape } from "../audio/index.ts";
 import { envelopeFor } from "../city/crew/envelopes/envelopes.ts";
 import { feedFocus } from "../city/crew/envelopes/feedFocus.ts";
 import { fileScreenStore } from "../city/crew/file-screen/fileScreenStore.ts";
+import { useQueuePage } from "../city/crew/teams/pages.ts";
+import { dispatchQueue } from "../city/crew/teams/queue.ts";
 import { selectionStore } from "../city/interaction/selection.ts";
 import { movementLabels } from "../city/movement/labels.ts";
 import type { StoredEnvelope } from "../data/domain.ts";
 import { DEFAULT_PROJECT_ID, filterProject, selectProject } from "../data/project.ts";
-import { dataStore } from "../data/store.ts";
+import { type DataStore, dataStore } from "../data/store.ts";
 import { attentionStore } from "../overlays/header/attentionSync.ts";
 import { getSettingsStore } from "../overlays/settings/store.ts";
 import { pickQuip } from "../quips/index.ts";
@@ -330,6 +332,53 @@ const row = (name: RegExp) => page.getByRole("row", { name });
 
 let view: Awaited<ReturnType<typeof render>> | undefined;
 const viewport = { width: window.innerWidth, height: window.innerHeight };
+
+/** A lead with one teammate and `count` tasks of their own, every title naming its project. */
+function team(name: string, count: number) {
+  const emit = eventLog(name);
+  const teamId = "crew";
+  const registered = (id: string, kind: "lead" | "teammate") =>
+    emit(
+      "agent.registered",
+      { sourceAgentId: id, displayName: `${name} ${id}`, role: "dev", kind, teamId },
+      { agentId: id },
+    );
+  const events = [
+    registered("lead", "lead"),
+    registered("mate", "teammate"),
+    emit("team.started", { teamId, leadAgentId: "lead", name: `${name} harbour squad` }),
+  ];
+  for (let i = 1; i <= count; i++) {
+    const taskId = `task-${String(i).padStart(2, "0")}`;
+    const title = `${name} secret errand ${i}`;
+    events.push(emit("task.created", { title }, { agentId: "lead", taskId, at: i }));
+    events.push(emit("task.assigned", { agentIds: ["mate"] }, { agentId: "lead", taskId }));
+  }
+  return events;
+}
+
+/** A team page of the list or of the city, by the store it reads. */
+function Pager({ store, id, name }: { store: DataStore; id: string; name: string }) {
+  const { page: at, move } = useQueuePage(store, id);
+  return (
+    <button type="button" onClick={() => move(1)}>
+      {name} {at}
+    </button>
+  );
+}
+
+const projectList = () => page.getByRole("combobox", { name: "Project" });
+
+/** What the select would need to show its chosen option whole, against what it has. */
+function optionFits(select: HTMLSelectElement): { needs: number; has: number } {
+  const probe = select.cloneNode(false) as HTMLSelectElement;
+  probe.append(new Option(select.selectedOptions[0]?.textContent ?? ""));
+  Object.assign(probe.style, { position: "fixed", width: "auto", maxWidth: "none", flex: "none" });
+  select.parentElement?.append(probe);
+  const needs = probe.offsetWidth;
+  probe.remove();
+  return { needs, has: select.offsetWidth };
+}
 
 const ARCHIVE = "archive:5f0d0000-0000-4000-8000-000000000001";
 const ARCHIVE_LABEL =
@@ -1387,7 +1436,7 @@ function neighbours() {
     ),
   ]);
   harness.hold("beta", "r1", "echo exact-beta");
-  return harness;
+  return Object.assign(harness, { alpha });
 }
 
 const cardsAsking = (asking: boolean) =>
@@ -1554,33 +1603,19 @@ describe("the project filter", () => {
     await expect.poll(drawnCards, WAIT).toEqual(EVERYONE);
     const list = page.getByRole("combobox", { name: "Project" });
     await expect.element(list, WAIT).toHaveValue("");
-    expect(allProjects().elements()).toEqual([]);
 
     await userEvent.selectOptions(list, "alpha");
     await expect.poll(drawnCards, WAIT).toEqual(ALPHA_ONLY);
     await expect.poll(() => told(harness), WAIT).toBe("alpha");
-    // The way back covers no control of the camera under it.
-    const back = allProjects().element().getBoundingClientRect();
-    const camera = [...document.querySelectorAll('[aria-label="Camera"] button')];
-    expect(camera.length).toBeGreaterThan(3);
-    for (const button of camera) {
-      const box = button.getBoundingClientRect();
-      const apart =
-        box.right <= back.left ||
-        back.right <= box.left ||
-        box.bottom <= back.top ||
-        back.bottom <= box.top;
-      expect(apart, `All projects over ${button.textContent}`).toBe(true);
-    }
     // Every list of rows the city writes while it goes back.
     const written: string[][] = [];
     const off = movementLabels.subscribe(() =>
       written.push(movementLabels.getSnapshot().map((row) => row.name)),
     );
-    await allProjects().click();
+    // The list's first choice is the way back.
+    await userEvent.selectOptions(list, "");
     await expect.poll(drawnCards, WAIT).toEqual(EVERYONE);
     off();
-    await expect.element(list, WAIT).toHaveValue("");
     // The city that was taken away says nothing after the one that replaced it.
     const since = written.findIndex((names) => names.includes("beta scout"));
     expect(since).toBeGreaterThanOrEqual(0);
@@ -1614,6 +1649,184 @@ describe("the project filter", () => {
     } finally {
       vi.restoreAllMocks();
     }
+  });
+});
+
+describe("review 396 and the small sizes", () => {
+  it.each([
+    [1440, 900],
+    [390, 844],
+  ])("offers a project made while the page is open at once, at %i x %i", async (width, height) => {
+    await page.viewport(width, height);
+    const harness = appEngine();
+    // Nothing but the unused built-in project: no filter and no list yet.
+    harness.engine.add("unsorted", [], true);
+    await mount(harness, { list: false });
+    await expect.poll(() => harness.open(), WAIT).toBe(1);
+    await expect
+      .element(page.getByRole("status", { name: /agents? active/ }), WAIT)
+      .toBeInTheDocument();
+    act(() => harness.engine.create("alpha", [member(eventLog("alpha"), "lead", "alpha lead")]));
+    if (width >= 1190) {
+      await filterButton("alpha").click(WAIT);
+    } else {
+      await expect.element(projectList(), WAIT).toBeVisible();
+      await userEvent.selectOptions(projectList(), "alpha");
+    }
+    await expect.poll(() => told(harness), WAIT).toBe("alpha");
+  });
+
+  it("gives the city's task queue to the filtered project, one page with the list", async () => {
+    const harness = appEngine();
+    harness.engine.add("alpha", team("alpha", 8));
+    harness.engine.add("beta", team("beta", 8));
+    vi.stubGlobal("fetch", harness.fetch);
+    const city = createLiveCity();
+    const stop = city.start(SECRET, () => {});
+    const queues = (store: DataStore) => {
+      const state = store.getState().state;
+      return Object.keys(state?.teams ?? {}).map(
+        (id) => state && dispatchQueue(state, id)[0]?.title,
+      );
+    };
+    try {
+      await expect
+        .poll(() => queues(city.scene), WAIT)
+        .toEqual(["alpha secret errand 1", "beta secret errand 1"]);
+      await expect.poll(() => queues(city.drawn), WAIT).toEqual(queues(city.scene));
+      filterProject("beta");
+      expect(queues(city.drawn)).toEqual(["beta secret errand 1"]);
+      expect(queues(city.scene)).toHaveLength(2);
+
+      const id = Object.keys(city.drawn.getState().state?.teams ?? {})[0] ?? "";
+      const pagers = await render(
+        <>
+          <Pager store={city.scene} id={id} name="list" />
+          <Pager store={city.drawn} id={id} name="city" />
+        </>,
+      );
+      await page.getByRole("button", { name: "list 0" }).click();
+      await expect.element(page.getByRole("button", { name: "city 1" }), WAIT).toBeVisible();
+      await pagers.unmount();
+    } finally {
+      stop();
+    }
+  });
+
+  it("keeps the live row of whoever a filter still draws, one row each", async () => {
+    const harness = neighbours();
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(5);
+    await closeList();
+    await filterButton("alpha").click();
+    await expect.poll(drawnCards, WAIT).toEqual(ALPHA_ONLY);
+    await openList();
+    await expect.poll(() => rows().length, WAIT).toBe(5);
+    // A walk is told by the drawn city alone.
+    // Someone who arrives now walks in: only the drawn city can say so.
+    const arrives = [
+      member(harness.alpha, "late", "late tester"),
+      harness.alpha("activity.started", { activity: "testing" }, { agentId: "late" }),
+    ];
+    act(() => harness.engine.publish(...arrives));
+    const late = () => rows().find((r) => rowName(r) === "late tester")?.textContent ?? "";
+    await expect.poll(late, WAIT).toMatch(/Toward Test Lab/);
+    const ids = rows().map((r) => r.dataset.agentId);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toHaveLength(6);
+  });
+
+  it("starts the recent line afresh when the filter changes", async () => {
+    const harness = appEngine();
+    const alpha = eventLog("alpha");
+    const beta = eventLog("beta");
+    const tested = (emit: typeof alpha, at = 5) =>
+      emit("test.result", { passed: 1, failed: 0, skipped: 0 }, { agentId: "lead", at });
+    harness.engine.add("alpha", [member(alpha, "lead", "alpha lead")]);
+    harness.engine.add("beta", [member(beta, "lead", "beta lead"), tested(beta)]);
+    await mount(harness, { list: false });
+    await expect.poll(footLine, WAIT).toContain("Project beta");
+
+    // What was said while the sentence was held must not stand under another filter.
+    const said: string[] = [];
+    const watch = new MutationObserver(() => said.push(footLine()));
+    act(() => harness.engine.publish(tested(alpha, 9)));
+    await expect.poll(footLine, WAIT).toContain("Project alpha");
+    watch.observe(document.body, { subtree: true, childList: true, characterData: true });
+    await filterButton("beta").click();
+    await expect.poll(footLine, WAIT).toContain("Project beta");
+    watch.disconnect();
+    expect(footLine()).not.toContain("alpha");
+    expect(said.filter((text) => text.includes("alpha"))).toEqual([]);
+  });
+
+  it("shows no task title or team name in the list's queues under privacy", async () => {
+    const harness = appEngine();
+    harness.engine.add("alpha", team("alpha", 8));
+    await mount(harness);
+    const queue = () => page.getByRole("region", { name: /^Team tasks/ });
+    await expect.poll(() => queue().element().textContent, WAIT).toContain("alpha secret errand 1");
+    act(() => getSettingsStore().set("privacyMode", true));
+    try {
+      const told = () =>
+        [queue().element(), ...queue().element().querySelectorAll("*")]
+          .map(
+            (el) =>
+              `${el.textContent} ${el.getAttribute("aria-label")} ${el.getAttribute("title")}`,
+          )
+          .join("\n");
+      await expect.poll(told, WAIT).not.toContain("secret errand");
+      expect(told()).not.toContain("harbour squad");
+      expect(told()).not.toContain("task-0");
+      // Status, count and paging stay.
+      expect(queue().element().textContent).toContain("(claimed)");
+      expect(queue().element().textContent).toContain("Page 1 of 2");
+      await queue().getByRole("button", { name: "Next" }).click();
+      expect(queue().element().textContent).toContain("Page 2 of 2");
+      expect(told()).not.toContain("secret errand");
+    } finally {
+      getSettingsStore().set("privacyMode", false);
+    }
+  });
+
+  it.each([
+    [390, 844],
+    [320, 640],
+  ])("says the filter in the phone's list alone, %i x %i", async (width, height) => {
+    await page.viewport(width, height);
+    const harness = neighbours();
+    await mount(harness, { list: false });
+    await expect.poll(drawnCards, WAIT).toEqual(EVERYONE);
+    const camera = () => [...document.querySelectorAll('[aria-label="Camera"] button')];
+    await expect.poll(() => camera().length, WAIT).toBeGreaterThan(3);
+    const tops = () => Math.min(...camera().map((b) => b.getBoundingClientRect().top));
+    const before = tops();
+    const list = () => projectList().element() as HTMLSelectElement;
+    // The first choice is all of them, readable in full.
+    expect(list().options[0]?.textContent).toBe(width >= 390 ? "All projects" : "All");
+    const fit = optionFits(list());
+    expect(fit.has, "all projects readable").toBeGreaterThanOrEqual(fit.needs);
+
+    await userEvent.selectOptions(projectList(), "alpha");
+    await expect.poll(drawnCards, WAIT).toEqual(ALPHA_ONLY);
+    await expect.element(projectList(), WAIT).toHaveValue("alpha");
+    // No button over the city, and the camera keeps its corners.
+    expect(allProjects().elements()).toEqual([]);
+    expect(tops()).toBe(before);
+
+    // With the connection lost the header says so, and the camera stands clear of it.
+    act(() => {
+      harness.engine.down = true;
+      harness.engine.drop();
+    });
+    const banner = page.getByText(/^Connection lost|^Taskville cannot be reached/);
+    await expect.element(banner, WAIT).toBeVisible();
+    await expect
+      .poll(() => tops() - banner.element().getBoundingClientRect().bottom, WAIT)
+      .toBeGreaterThanOrEqual(0);
+
+    await userEvent.selectOptions(projectList(), "");
+    await expect.poll(drawnCards, WAIT).toEqual(EVERYONE);
   });
 });
 

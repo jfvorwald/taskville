@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useState } from "react";
+import { type CSSProperties, useContext, useEffect, useState, useSyncExternalStore } from "react";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import {
   filterProject,
@@ -12,8 +12,9 @@ import {
 } from "../../data/project.ts";
 import { SESSION_HEADER } from "../../pairing/pair.ts";
 import { useOptionalSession } from "../../pairing/session.tsx";
+import { ListSource } from "../agent-list/source.ts";
 import type { OtherProjectNeedsYou } from "../header/attention.ts";
-import { useWide } from "../header/desktop.ts";
+import { useNarrow, useWide } from "../header/desktop.ts";
 import styles from "../header/header.module.css";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import { FEW_FILTERS, filtered, leftOut } from "./filtered.ts";
@@ -65,6 +66,16 @@ export function AllProjects() {
   );
 }
 
+const unfollowed = () => () => {};
+
+/** The IDs of the city's projects, as one string so that only a change of them renders. */
+function useListed(): string {
+  const listed = useContext(ListSource)?.listed;
+  return useSyncExternalStore(listed?.subscribe ?? unfollowed, () =>
+    (listed?.() ?? []).map((project) => project.projectId).join("\n"),
+  );
+}
+
 /** The header's project filter. Renders nothing until the app is paired. */
 export function ProjectPicker(props: ProjectPickerProps = {}) {
   const secret = useOptionalSession();
@@ -95,6 +106,13 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
   const chosen = everyProject ? filter : currentProjectId;
   const called = useProjectLabel();
   const wide = useWide();
+  const narrow = useNarrow();
+  const listed = useListed();
+  /** Projects the city holds that the list read from the engine does not: it is read again. */
+  const missing = listed
+    .split("\n")
+    .filter((id) => id !== "" && !projects.some((p) => p.id === id))
+    .join("\n");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -137,6 +155,12 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
       .catch(() => {});
   };
 
+  // A project made while the page is open can be chosen at once, also where there was no picker.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `refresh` reads only the session.
+  useEffect(() => {
+    if (missing !== "") refresh();
+  }, [missing]);
+
   const choose = (projectId: string) => {
     if (!everyProject) selectProject(projectId);
     else filterProject(projectId === "" || projectId === filter ? null : projectId);
@@ -150,7 +174,8 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
       onFocus={refresh}
       onChange={(event) => choose(event.target.value)}
     >
-      {everyProject && <option value="">All projects</option>}
+      {/* Said short where the row has no room for it whole. */}
+      {everyProject && <option value="">{narrow ? "All" : "All projects"}</option>}
       {projects.map((p) => (
         <option key={p.id} value={p.id}>
           {called(p.id, p.name)}

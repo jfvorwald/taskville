@@ -404,6 +404,7 @@ export function OverlayRoot({
     connectionOf:
       live && city !== null ? (id: string) => city.project(id).getState().connection : undefined,
     labels: everyone,
+    listed: city?.projects,
   };
   // The foot's line reads the same projects as the cards.
   const recent = (

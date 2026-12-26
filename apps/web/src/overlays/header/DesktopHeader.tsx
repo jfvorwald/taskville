@@ -10,7 +10,7 @@ import { AGENTS_BUTTON, drawer } from "../agent-list/drawer.ts";
 import { ListSource } from "../agent-list/source.ts";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import type { AgentCounts } from "../host/types.ts";
-import { AllProjects, ProjectPicker } from "../project-picker/ProjectPicker.tsx";
+import { ProjectPicker } from "../project-picker/ProjectPicker.tsx";
 import { soundChanged, useSoundEnabled } from "../settings/soundState.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import type { OtherProjectNeedsYou } from "./attention.ts";
@@ -134,7 +134,7 @@ export function DesktopHeader(props: DesktopHeaderProps) {
           crowded={recorded || limited}
         />
       )}
-      {/* Under the desktop size the filter is a list; its way back stands under the row. */}
+      {/* Under the desktop size the filter is a list, whose first choice is the way back. */}
       {small && <ProjectPicker everyProject={everyProject} />}
       {/* Under the row where it is short; in it at desktop size. */}
       <div className={styles.under} data-header-under="" data-recorded={recorded || undefined}>
@@ -143,7 +143,6 @@ export function DesktopHeader(props: DesktopHeaderProps) {
             {trouble}
           </p>
         )}
-        {small && limited && <AllProjects />}
         {small && others}
       </div>
       <div className={styles.actions}>

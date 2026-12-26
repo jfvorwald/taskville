@@ -29,3 +29,5 @@ export function useSize(): "desktop" | "reading" | "compact" {
 }
 /** Whether the desktop header has room for every filter. */
 export const useWide = (): boolean => useMatch("(min-width: 1440px)");
+/** Whether the phone's header is too narrow to say "All projects" whole. */
+export const useNarrow = (): boolean => useMatch("(max-width: 379px)");

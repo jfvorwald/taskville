@@ -65,11 +65,18 @@ function createPages(store: DataStore) {
 
 const controllers = new WeakMap<DataStore, ReturnType<typeof createPages>>();
 
-export function useQueuePage(store: DataStore, teamId: string) {
-  let pages = controllers.get(store);
+/**
+ * A store that shows part of another names it here, so that the city's queue and the list, which
+ * read different stores, turn the same pages (M11.19).
+ */
+export type Paged = DataStore & { readonly pagesOf?: DataStore };
+
+export function useQueuePage(store: Paged, teamId: string) {
+  const whole = store.pagesOf ?? store;
+  let pages = controllers.get(whole);
   if (!pages) {
-    pages = createPages(store);
-    controllers.set(store, pages);
+    pages = createPages(whole);
+    controllers.set(whole, pages);
   }
   const controller = pages;
   const snapshot = useCallback(() => controller.page(teamId), [controller, teamId]);

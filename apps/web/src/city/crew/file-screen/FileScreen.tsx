@@ -1,4 +1,5 @@
 import { Anchored } from "../../../overlays/host/AnchorLayer.tsx";
+import { usePrivacy } from "../../../overlays/settings/privacy.ts";
 import { agentAnchorId } from "../../movement/anchorId.ts";
 import styles from "./file-screen.module.css";
 import { fileScreenLabel } from "./label.ts";
@@ -16,11 +17,13 @@ export interface FileScreenProps {
  * than the name tags, so a collision lifts the screen and never a tag.
  */
 export function FileScreen({ agentId, path }: FileScreenProps) {
+  const privacy = usePrivacy();
   if (agentId === null) return null;
   return (
     <Anchored id="file-screen" anchorId={agentAnchorId(agentId)} priority={-1}>
       <div className={styles.screen} data-testid="file-screen">
-        {fileScreenLabel(path)}
+        {/* A path is recorded text: under privacy only that there is one is said. */}
+        {privacy && path ? "file hidden" : fileScreenLabel(path)}
       </div>
     </Anchored>
   );

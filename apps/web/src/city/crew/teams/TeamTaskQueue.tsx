@@ -1,22 +1,24 @@
 import { useData } from "../../../data/react.ts";
 import { type DataStore, dataStore } from "../../../data/store.ts";
+import { usePrivacy } from "../../../overlays/settings/privacy.ts";
 import { QUEUE_PAGE_SIZE, useQueuePage } from "./pages.ts";
-import { dispatchQueue } from "./queue.ts";
+import { dispatchQueue, taskTitle, teamTitle } from "./queue.ts";
 
 function TeamPage({ teamId, store }: { teamId: string; store: DataStore }) {
   const state = useData((s) => s.state, store);
   const { page, move } = useQueuePage(store, teamId);
+  const privacy = usePrivacy();
   if (!state) return null;
   const team = state.teams[teamId];
   const queue = dispatchQueue(state, teamId);
   const count = Math.max(1, Math.ceil(queue.length / QUEUE_PAGE_SIZE));
   return (
-    <section aria-label={`Team tasks: ${team?.name ?? teamId}`}>
-      <h3>{team?.name ?? "Team tasks"}</h3>
+    <section aria-label={privacy ? "Team tasks" : `Team tasks: ${team?.name ?? teamId}`}>
+      <h3>{teamTitle(team?.name, privacy)}</h3>
       <ul>
         {queue.slice(page * QUEUE_PAGE_SIZE, (page + 1) * QUEUE_PAGE_SIZE).map((task) => (
           <li key={task.taskId}>
-            <span>{task.title ?? task.taskId}</span> <span>({task.state})</span>
+            <span>{taskTitle(task, privacy)}</span> <span>({task.state})</span>
           </li>
         ))}
       </ul>

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { BoxGeometry, type Group } from "three";
 import { useData } from "../../../data/react.ts";
 import type { DataStore } from "../../../data/store.ts";
+import { usePrivacy } from "../../../overlays/settings/privacy.ts";
 import { LabelSprite } from "../../agents/LabelSprite.tsx";
 import { colorMaterial } from "../../agents/resources.ts";
 import type { AgentView } from "../../agents/types.ts";
@@ -13,7 +14,7 @@ import { teamAccessories } from "./accessories.ts";
 import { teamScarfColor } from "./color.ts";
 import { teammateIdle } from "./idle.ts";
 import { QUEUE_PAGE_SIZE as PAGE_SIZE, useQueuePage } from "./pages.ts";
-import { dispatchQueue, teamProgress } from "./queue.ts";
+import { dispatchQueue, taskTitle, teamProgress, teamTitle } from "./queue.ts";
 
 const STATUS_COLOR = {
   pending: "#9aa7ad",
@@ -105,6 +106,7 @@ export function TeamDecorations({
   store: DataStore;
 }) {
   const state = useData((s) => s.state, store);
+  const privacy = usePrivacy();
   const geometry = useMemo(() => new BoxGeometry(1, 1, 1), []);
   useEffect(() => () => geometry.dispose(), [geometry]);
   const accessories = teamAccessories(views);
@@ -136,7 +138,7 @@ export function TeamDecorations({
               key={team.id}
               teamId={team.id}
               store={store}
-              name={team.name ?? "Team tasks"}
+              name={teamTitle(team.name, privacy)}
               queue={queue}
               progress={progress}
               mates={mates}
@@ -176,6 +178,7 @@ function TeamQueue({
   rowZ: number;
 }) {
   const { page, move } = useQueuePage(store, teamId);
+  const privacy = usePrivacy();
   const lastPage = Math.max(0, Math.ceil(queue.length / PAGE_SIZE) - 1);
   return (
     <group position={position}>
@@ -219,7 +222,7 @@ function TeamQueue({
             scale={[0.12, 0.12, 0.12]}
           />
           <LabelSprite
-            name={task.title ?? task.taskId}
+            name={taskTitle(task, privacy)}
             status={task.state}
             y={0.12}
             inverseScale={1}

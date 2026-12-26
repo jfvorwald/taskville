@@ -376,10 +376,19 @@
   text-overflow: ellipsis;
 }
 
-/* The name gives way to a list of projects, or to a very narrow window. */
+/* The name gives way to a list of projects, or to a very narrow window, and the list gets the
+   side room that "All projects" needs to be read whole. */
 @media (max-width: 439px) {
   .bar.small:has(select) .brand span {
     display: none;
+  }
+
+  .bar.small:has(select) {
+    padding-inline: 8px;
+  }
+
+  .bar.small .picker {
+    padding-inline: 6px;
   }
 }
 

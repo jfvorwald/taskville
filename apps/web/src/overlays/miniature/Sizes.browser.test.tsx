@@ -403,7 +403,10 @@ it("chooses a project on a phone, and starts with all of them", async () => {
   expect(button(/^All projects$/u)).toBeUndefined();
   await userEvent.selectOptions(picker() as HTMLSelectElement, "p");
   expect(projectSelection.getState().projectId).toBe("p");
-  await vi.waitFor(() => expect(button(/^All projects$/u)).toBeDefined(), WAIT);
+  // The list says what is chosen, and its first choice is the way back: no button stands for it.
+  await vi.waitFor(() => expect(picker()?.value).toBe("p"), WAIT);
+  expect(button(/^All projects$/u)).toBeUndefined();
+  expect(picker()?.options[0]?.textContent).toMatch(/^All( projects)?$/u);
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(PHONE.width);
   expect(small()).toEqual([]);
 });

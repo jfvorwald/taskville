@@ -265,11 +265,11 @@
     margin-inline-start: auto;
   }
 
-  /* A button on the header's second row (the way back from a filter) takes that row: the camera
-     stands under it. */
-  .layer:has([data-header-under]:not([data-recorded]) button)
+  /* Words on the header's second row, as of a lost connection, take that row: the camera stands
+     under them, below the row's gap. */
+  .layer:has([data-header-under]:not([data-recorded]) > *)
     :global([role="group"][aria-label="Camera"]) {
-    top: calc(var(--tv-head, 56px) + 48px);
+    top: calc(var(--tv-head, 56px) + var(--tv-under, 0px) + 4px);
   }
 
   /* In a recording its rows take the top of the city, so the camera stands in the two empty

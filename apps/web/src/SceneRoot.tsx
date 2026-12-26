@@ -1,7 +1,7 @@
 import { Canvas } from "@react-three/fiber";
 import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { CityRoot } from "./city/index.tsx";
-import { createLabelStore } from "./city/movement/labels.ts";
+import { createLabelStore, movementLabels, withDrawn } from "./city/movement/labels.ts";
 import { RenderPacer } from "./city/runtime/index.ts";
 import { useProjectFilter } from "./data/project.ts";
 import { HistoryControls, useHistoryPresentation } from "./history/index.ts";
@@ -31,8 +31,10 @@ export function SceneRoot() {
     () => (live ? (agentId: string) => city.ref(agentId)?.projectId : undefined),
     [city, live],
   );
-  // Under a filter the city draws less than the list holds: its rows come from everyone.
+  // Under a filter the city draws less than the list holds: its rows come from everyone, those
+  // drawn as the city says them.
   const [everyone] = useState(createLabelStore);
+  const [listed] = useState(() => withDrawn(everyone, movementLabels));
   const limited = live && filter !== null;
   // Where the renderer cannot start there is no canvas; while a canvas has lost its drawing it is
   // kept, out of sight, to get it back.
@@ -86,12 +88,7 @@ export function SceneRoot() {
       )}
       {!able && <UndrawnRows store={store} projects={wordsFrom} />}
       {limited && <UndrawnRows store={city.scene} projects={city.projects} labels={everyone} />}
-      <OverlayRoot
-        store={store}
-        mode={mode}
-        city={city}
-        everyone={limited ? everyone : undefined}
-      />
+      <OverlayRoot store={store} mode={mode} city={city} everyone={limited ? listed : undefined} />
       <HistoryControls />
     </div>
   );

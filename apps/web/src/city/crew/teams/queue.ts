@@ -54,3 +54,11 @@ export function teamProgress(state: Pick<ProjectState, "teams" | "tasks">, teamI
   const queue = dispatchQueue(state, teamId);
   return { completed: queue.filter((t) => t.state === "completed").length, total: queue.length };
 }
+
+/** What a team is called: its recorded name is free text, so privacy leaves what kind it is. */
+export const teamTitle = (name: string | undefined, privacy: boolean): string =>
+  privacy || name === undefined ? "Team tasks" : name;
+
+/** And a task, whose title (or the ID shown for want of one) is its source's own words. */
+export const taskTitle = (task: { taskId: string; title?: string }, privacy: boolean): string =>
+  privacy ? "Task" : (task.title ?? task.taskId);
