@@ -9,7 +9,7 @@ import type { AgentView } from "../city/agents/types.ts";
 import { crewAttribution } from "../city/crew/attention/attribution.ts";
 import { TeamDecorations } from "../city/crew/teams/TeamDecorations.tsx";
 import { selectionStore } from "../city/interaction/selection.ts";
-import { filterProject } from "../data/project.ts";
+import { filterProject, projectSelection } from "../data/project.ts";
 import "../styles/tokens.css";
 import { createLiveCity } from "./liveCity.ts";
 import {
@@ -140,6 +140,50 @@ describe("History of one project", () => {
     await expect.poll(() => told(harness), WAIT).toBe("alpha");
     await expect.poll(() => rows().length, WAIT).toBe(5);
     expect(harness.peak()).toBe(1);
+  });
+
+  // Breaks if the picker applies the default project each time it is mounted.
+  it("reads the same project and keeps its recording across the desktop width", async () => {
+    const harness = neighbours();
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(5);
+    const read = () => projectSelection.getState().projectId;
+    await expect.poll(read, WAIT).not.toBe("unsorted");
+    const first = read();
+    const other = first === "alpha" ? harness.beta : harness.alpha;
+    // The other one now has the longer log, so the default would be another project by now.
+    const busy = Array.from({ length: 30 }, (_, n) =>
+      other("test.result", { passed: 1, failed: 0, skipped: 0 }, { agentId: "lead", at: 20 + n }),
+    );
+    act(() => harness.engine.publish(...busy));
+    const crossed = async () => {
+      for (const [width, height] of [
+        [390, 844],
+        [1440, 900],
+      ] as const) {
+        await page.viewport(width, height);
+        await expect
+          .element(page.getByRole(width < 1000 ? "combobox" : "group", { name: /^Projects?$/u }), WAIT)
+          .toBeInTheDocument();
+        // Long enough for a list to be read and a default to be applied.
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      }
+    };
+    await crossed();
+    expect(read()).toBe(first);
+
+    const own = first === "alpha" ? harness.alpha : harness.beta;
+    act(() =>
+      harness.engine.publish(
+        own("test.result", { passed: 1, failed: 0, skipped: 0 }, { agentId: "lead", at: 60 }),
+      ),
+    );
+    await expect.poll(footLine, WAIT).toContain(`Project ${first}`);
+    await openHistory();
+    await expect.poll(recording, WAIT).toBe(true);
+    await crossed();
+    expect(read()).toBe(first);
+    expect(recording()).toBe(true);
   });
 
   it("has one way back to live, which says how many need you", async () => {
