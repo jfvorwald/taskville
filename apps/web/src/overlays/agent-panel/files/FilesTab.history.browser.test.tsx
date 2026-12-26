@@ -53,6 +53,7 @@ function store() {
       },
     },
   });
+  data.getState().setConnection("live");
   return data;
 }
 

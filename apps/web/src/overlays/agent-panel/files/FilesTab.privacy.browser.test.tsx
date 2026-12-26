@@ -155,6 +155,7 @@ describe("ConnectedFilesTab privacy", () => {
         },
       },
     });
+    store.getState().setConnection("live");
     const props: OverlayProps & { initialTab: "files" } = {
       initialTab: "files",
       mode: "live",

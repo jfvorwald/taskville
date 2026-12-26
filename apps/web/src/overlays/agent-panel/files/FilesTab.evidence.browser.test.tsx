@@ -53,6 +53,7 @@ function seed(store: DataStore, project = "spike") {
       ]),
     ),
   });
+  store.getState().setConnection("live");
 }
 function props(selectedId: string): OverlayProps & { initialTab: "files" } {
   return {

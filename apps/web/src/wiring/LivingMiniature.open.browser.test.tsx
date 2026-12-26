@@ -70,6 +70,45 @@ describe("what is open and its project", () => {
     expect(harness.peak()).toBe(1);
   });
 
+  // Breaks if Live or Files goes on reading, or keeps what it read, of a project that is behind:
+  // or if another project's trouble costs this one its view (review 477).
+  it.each(["Live", "Files"])(
+    "drops what the %s tab read while its project is behind, and reads it again",
+    async (name) => {
+      const harness = neighbours();
+      const file = "/synthetic/beta/kite-notes.ts";
+      const edit = { file_path: file, old_string: "OLD", new_string: "NEW" };
+      harness.told("lead", "f1", "Edit", file, edit);
+      await mount(harness);
+      await expect.poll(() => rows().length, WAIT).toBe(5);
+      await row(/^beta lead,/).click();
+      await tab(name);
+      const shown = () =>
+        document.querySelector('[data-testid="agent-panel-tab-slot"]')?.textContent ?? "";
+      await expect.poll(() => harness.listening(), WAIT).toEqual(["beta"]);
+      await expect.poll(shown, WAIT).toContain("kite-notes.ts");
+
+      const feeds = harness.panelFeeds.length;
+      const alpha = harness.engine.hold((url) => url.includes("/projects/alpha/snapshot"));
+      act(() => harness.engine.gap("alpha"));
+      await expect.poll(() => alpha.held(), WAIT).toBe(1);
+      expect(harness.panelFeeds).toHaveLength(feeds);
+      expect(shown()).toContain("kite-notes.ts");
+      alpha.release();
+
+      const beta = harness.engine.hold((url) => url.includes("/projects/beta/snapshot"));
+      act(() => harness.engine.gap("beta"));
+      await expect.poll(shown, WAIT).toBe("Connection lost.");
+      expect(harness.listening()).toEqual([]);
+      await expect
+        .element(page.getByRole("tab", { name }))
+        .toHaveAttribute("aria-selected", "true");
+      beta.release();
+      await expect.poll(() => harness.listening(), WAIT).toEqual(["beta"]);
+      await expect.poll(shown, WAIT).toContain("kite-notes.ts");
+    },
+  );
+
   it("asks nothing of another project's feed for the same agent in History", async () => {
     const harness = neighbours();
     await mount(harness);
