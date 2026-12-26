@@ -136,9 +136,16 @@ it("names whom a count holds in the row while its place is out of view", async (
   movementLineCounts.set([{ ...line, x: 400 }]);
   await vi.waitFor(() => expect(rowed()).toEqual(["w1", "w2"]), WAIT);
   expect(seen()).toBe(false);
+  const list = () => document.querySelector('[data-testid="miniature-overflow-list"]');
+  document.querySelector<HTMLElement>('[data-testid="miniature-overflow"]')?.click();
+  await vi.waitFor(() => expect(list()).not.toBeNull(), WAIT);
   movementLineCounts.set([{ ...line, x: 4 }]);
   await vi.waitFor(() => expect(rowed()).toEqual([]), WAIT);
   expect(seen()).toBe(true);
+  // Out of view again is another occasion: the list waits to be asked for.
+  movementLineCounts.set([{ ...line, x: 400 }]);
+  await vi.waitFor(() => expect(rowed()).toEqual(["w1", "w2"]), WAIT);
+  expect(list()).toBeNull();
 });
 
 it("shows the count at its place even where there is no free room for it", async () => {

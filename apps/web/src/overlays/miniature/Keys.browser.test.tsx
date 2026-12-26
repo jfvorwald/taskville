@@ -675,7 +675,7 @@ it("passes over a guessed request elsewhere while strict attribution is on", asy
   expect(await visits(2)).toEqual(["q", "r"]);
 });
 
-it.each(["in the live city", "in History"])(
+it.each(["in the live city", "in History", "and back to its row when closed"])(
   "goes on with N after the notice on the card became the bridge's request, %s",
   async (where) => {
     const emit = eventLog("p");
@@ -718,6 +718,13 @@ it.each(["in the live city", "in History"])(
     // The recording stays at its moment, where the bridge's request is not known.
     if (where === "in History") await settle();
     else await vi.waitFor(() => expect(requestRow("asker-1-first")).not.toBeNull(), WAIT);
+    if (where.endsWith("closed")) {
+      await escaping();
+      await closed();
+      const now = requestRow("asker-1-first");
+      await vi.waitFor(() => expect(document.activeElement).toBe(now), QUICK);
+      return;
+    }
     press("n");
     await shows("asker-2-first");
   },

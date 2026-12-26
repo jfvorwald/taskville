@@ -57,9 +57,10 @@ const shown = (node: HTMLElement | null): node is HTMLElement =>
 const find = (selector: string): HTMLElement | null =>
   [...document.querySelectorAll<HTMLElement>(selector)].find(shown) ?? null;
 
-/** What a card, a row of the list or a line of it is marked with. */
-const OPENERS = "[data-card], [data-agent-id]";
+/** What a card, a row of the list or a line of it is marked with, and the compact list's button. */
+const OPENERS = "[data-card], [data-agent-id], [data-holds]";
 const CARD = '[data-testid="agent-label"]';
+const COMPACT_LIST = '[data-testid="compact-rest"]';
 
 interface Left {
   readonly agent: string;
@@ -95,9 +96,12 @@ function backFrom({ agent, request, key }: Left): HTMLElement | null {
 
 /**
  * Gives the keyboard back when what was open goes: to what opened it, else the card of the same
- * request or person, else the nearest control. Never to the page.
+ * request or person, else the nearest control. Never to the page. `requestNow` gives the ID that
+ * the request on the open card has by now: a notice can have become the bridge's request.
  */
-function useWayBack() {
+function useWayBack(requestNow: () => string | undefined) {
+  const current = useRef(requestNow);
+  current.current = requestNow;
   useEffect(() => {
     let was = selectionStore.getSnapshot();
     let opener: HTMLElement | null = null;
@@ -114,7 +118,8 @@ function useWayBack() {
           opener = null;
           passed = held?.matches(OPENERS) ? held : null;
         } else if (was === null || held?.matches(OPENERS)) {
-          opener = held;
+          // The compact list goes as its row is pressed: its button stands for it.
+          opener = held?.closest(COMPACT_LIST) ? find("[data-holds]") : held;
           passed = null;
         }
         was = next;
@@ -124,7 +129,8 @@ function useWayBack() {
       if (was === null) return;
       was = null;
       const from = opener;
-      const left = last;
+      const left =
+        last.request === undefined ? last : { ...last, request: current.current() ?? last.request };
       opener = null;
       // After what was open has been taken away.
       cancelAnimationFrame(frame);
@@ -163,7 +169,7 @@ export function Shortcuts(props: ShortcutsProps) {
   const closeSettings = useToggleSettings(settings);
   const latest = useRef({ props, listed, settingsOpen, setSettingsOpen, closeSettings });
   latest.current = { props, listed, settingsOpen, setSettingsOpen, closeSettings };
-  useWayBack();
+  useWayBack(props.shown);
   useEffect(() => {
     // The card stands where the settings and the list would.
     const clear = () => {

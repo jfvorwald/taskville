@@ -48,6 +48,8 @@ vi.mock("../../pairing/session.tsx", async (importOriginal) => ({
 vi.mock("../../pairing/PairingNotice.tsx", () => ({ PairingNotice: () => null }));
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
+/** For what follows at once, so that a failure shows soon. */
+const SOON = { timeout: 10_000 };
 const WAIT = { timeout: 60_000 };
 
 /**
@@ -412,6 +414,37 @@ it("closes the compact list for good when nothing is left for it, and keeps the 
   await new Promise((done) => setTimeout(done, 300));
   expect(one("compact-rest")).toBeNull();
   expect(button(/^1 more request$/u)?.getAttribute("aria-expanded")).toBe("false");
+});
+
+it("goes to the slot of the request a key opened, not back to the button of the list", async () => {
+  const { last } = await openedRest();
+  await userEvent.click(rows(rest())[0] as HTMLElement);
+  await vi.waitFor(() => expect(cardText()).toContain(`${last}-second`), WAIT);
+  await userEvent.keyboard("n");
+  await vi.waitFor(() => expect(cardText()).toContain("asker-1-first"), WAIT);
+  await userEvent.keyboard("{Escape}");
+  const slot = () => all('[data-request="asker-1-first"]')[0];
+  await vi.waitFor(() => expect(document.activeElement).toBe(slot()), SOON);
+});
+
+it("goes back to the button of the list when the request opened from it has closed", async () => {
+  const { engine } = askers(4);
+  await appOn(engine, "p", COMPACT);
+  await vi.waitFor(() => expect(button(/^3 more requests$/u)).toBeDefined(), WAIT);
+  await userEvent.click(button(/^3 more requests$/u) as HTMLElement);
+  await vi.waitFor(() => expect(rows(rest())).toHaveLength(3), WAIT);
+  await userEvent.click(rows(rest())[0] as HTMLElement);
+  await vi.waitFor(() => expect(cardText()).toContain("asker-3-first"), WAIT);
+  publish(
+    engine,
+    "request.resolved",
+    { requestId: "asker-3-first", resolution: "answered_elsewhere" },
+    { agentId: "asker-3", sessionId: "session-asker-3", sourceId: BRIDGE_SOURCE_ID, at: 20 },
+  );
+  await vi.waitFor(() => expect(button(/^2 more requests$/u)).toBeDefined(), WAIT);
+  await userEvent.click(button(/^Close$/u) as HTMLElement);
+  const more = () => button(/^2 more requests$/u);
+  await vi.waitFor(() => expect(document.activeElement).toBe(more()), SOON);
 });
 
 it("keeps the keyboard in the open compact list, so nothing opens behind it", async () => {

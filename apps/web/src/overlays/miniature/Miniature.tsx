@@ -410,6 +410,10 @@ export function Miniature({
   const unplaced = new Set(layout.overflow);
   const rest = all.filter((card) => unplaced.has(card.key));
   const open = listOpen && rest.length > 0;
+  // With nobody left to list, it waits to be asked for again.
+  useEffect(() => {
+    if (rest.length === 0) setListOpen(false);
+  }, [rest.length]);
   const restButton = useRef<HTMLButtonElement>(null);
   // An open list takes the first Escape, before the recording, the panel and the city.
   useEffect(() => {
