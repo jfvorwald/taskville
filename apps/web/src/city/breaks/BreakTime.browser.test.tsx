@@ -10,7 +10,6 @@ import {
   type Harness,
   mountCity,
   overlayProps,
-  plazaPoints,
   SECOND,
   stateOf,
   WAITING_SINCE,
@@ -20,7 +19,7 @@ import {
 // clock, reduced motion (walks snap), always-day lighting (so the planner's night input is false).
 // A waiting agent stays at its workstation for the seeded delay (60 to 120 s after its waiting
 // record began), then stands at the break spot the planner picked. New work ends the break; a
-// needs-you raises its palm, its bubble and its label at once and stops at a plaza point.
+// needs-you raises its palm, its bubble and its label at once, and it stays where it is.
 // Run: pnpm exec vitest run --root ../.. --project @taskville/web-browser src/city/breaks/BreakTime
 // (or from apps/web: pnpm test:browser src/city/breaks/BreakTime.browser)
 
@@ -105,7 +104,7 @@ describe("break time in the city", () => {
     expect(h.emotesOf("a1")).not.toContain(breakEmote(planned.activity));
   }, 40_000);
 
-  it("shows a needs-you at once for an agent on break and stops it at a plaza safe point", async () => {
+  it("shows a needs-you at once for an agent on break and keeps it where it is", async () => {
     const h = await mounted({ a1: "working" }, ({ store, anchors }) => (
       <Bubbles {...overlayProps(anchors)} store={store} />
     ));
@@ -139,13 +138,9 @@ describe("break time in the city", () => {
         POLL,
       )
       .toBe("needs_you");
-    // It stops at a plaza safe point (a plaza break node already is one), not back at its desk.
-    await expect
-      .poll(
-        () => plazaPoints().some((p) => dist(p, h.at("a1") as { x: number; z: number }) < NEAR),
-        POLL,
-      )
-      .toBe(true);
+    // M11.16: a request starts no trip. It holds where it stood, not at a plaza point or its desk.
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(dist(h.at("a1") as { x: number; z: number }, spot)).toBeLessThan(NEAR);
   }, 40_000);
 
   it("marks the world label of an agent on break, and only while it is on break", async () => {

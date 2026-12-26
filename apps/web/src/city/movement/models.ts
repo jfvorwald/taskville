@@ -11,7 +11,7 @@ import type { AgentView, AttentionView, Placement } from "../agents/types.ts";
 import { troubleDetail } from "../attention/detail.ts";
 import type { AgentBreak } from "../breaks/types.ts";
 import { crewLineage } from "../crew/subagents/generation.ts";
-import { type ActivityAreaTable, areaFor } from "./areas.ts";
+import { type ActivityAreaTable, resolveArea } from "./areas.ts";
 import type { BreakDestination, NavIntent, RestState } from "./navigator.ts";
 
 // The glue between the M3.02 store and the city: domain agents, activity and attention become
@@ -174,13 +174,15 @@ export function buildModels(
       Object.hasOwn(input.teams, agent.teamId)
         ? input.teams[agent.teamId]
         : undefined;
-    const area = areaFor(table, { activity, agentType, kind: agent.kind });
+    const dispatched = agent.kind === "lead" && team !== undefined && team.endedAt === undefined;
+    const found = resolveArea(table, { activity, agentType, kind: agent.kind, dispatched });
+    const area = found?.area ?? null;
+    // Only a mapping can carry an inference over: a team and a role are recorded.
+    const guessed = found?.from === "activity" && input.activity[agent.id]?.heuristic === true;
     intents.push({
       id: agent.id,
-      area:
-        agent.kind === "lead" && team !== undefined && team.endedAt === undefined
-          ? "dispatch"
-          : area,
+      area,
+      ...(guessed ? { guessed } : {}),
       ...(agent.kind === "teammate" && agent.teamId !== undefined && area === null
         ? { initialArea: "dispatch" as const }
         : {}),

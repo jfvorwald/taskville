@@ -118,8 +118,8 @@ describe("an amber dot on the parent of a subagent that needs you", () => {
     }
   }, 30_000);
 
-  it("puts the dot on the nearest drawn ancestor when the subagent that needs you is behind a +N marker", async () => {
-    // s4 is behind the lead's marker, so its child c4 is out of sight too: the lead wears the dot.
+  it("draws the one that leads to a request past the three places, and hangs its dot there", async () => {
+    // Three ask for themselves and s4's child asks: s4 comes out too, so that c4 is in sight.
     const scene = await mount(
       [
         LEAD,
@@ -129,13 +129,13 @@ describe("an amber dot on the parent of a subagent that needs you", () => {
         sub("s4", "lead"),
         sub("c4", "s4"),
       ],
-      { needsYou: ["c4"] },
+      { needsYou: ["s1", "s2", "s3", "c4"] },
     );
     try {
-      await work(scene, "s3");
-      await vi.waitFor(() => expect(scene.dotsOn("lead").length).toBeGreaterThan(0), FRAME_WAIT);
-      expect(scene.shown("c4")).toBe(false);
-      expect(scene.dotsOn("s4")).toHaveLength(0);
+      await work(scene, "c4");
+      expect(scene.shown("s4")).toBe(true);
+      await vi.waitFor(() => expect(scene.dotsOn("lead")).toHaveLength(3), FRAME_WAIT);
+      await vi.waitFor(() => expect(scene.dotsOn("s4")).toHaveLength(1), FRAME_WAIT);
     } finally {
       await scene.unmount();
     }
@@ -214,24 +214,30 @@ describe("the +N crew marker and the descendants of the subagents behind it", ()
     }
   }, 30_000);
 
-  it("takes the amber of a child of a hidden member that needs you", async () => {
+  it("brings out a member whose child needs you, while a place is free for it", async () => {
     const scene = await mount([...FOUR, sub("c4", "s4")], { needsYou: ["c4"] });
     try {
-      await work(scene, "s3");
-      await vi.waitFor(() => expect(markerLook(scene)).toBe("needs_you"), FRAME_WAIT);
+      await work(scene, "c4");
+      expect(scene.shown("s4")).toBe(true);
+      await vi.waitFor(() => expect(markerLook(scene)).toBe("plain"), FRAME_WAIT);
     } finally {
       await scene.unmount();
     }
   }, 30_000);
 
-  it("takes the amber of a deeper descendant of a hidden member that needs you", async () => {
-    // s4 > c4 > g4 (generation 3): g4 is only a count on c4's family, and it still needs you.
+  it("keeps nobody who leads to a request behind it, past the three places", async () => {
+    // g4 (generation 3) is only a count on c4's family, and it still needs you.
     const scene = await mount([...FOUR, sub("c4", "s4"), sub("g4", "c4")], {
-      needsYou: ["g4"],
+      needsYou: ["s1", "s2", "s3", "g4"],
     });
     try {
-      await work(scene, "s3");
-      await vi.waitFor(() => expect(markerLook(scene)).toBe("needs_you"), FRAME_WAIT);
+      await work(scene, "c4");
+      expect(["s1", "s2", "s3", "s4"].every((id) => scene.shown(id))).toBe(true);
+      expect(markerOf(scene)?.visible ?? false).toBe(false);
+      await vi.waitFor(
+        () => expect(scene.spritesOf([pillMaterial("1 deeper", T_NEEDS)])).toHaveLength(1),
+        FRAME_WAIT,
+      );
     } finally {
       await scene.unmount();
     }

@@ -1,10 +1,12 @@
 import { agentLabel } from "../agents/label.ts";
 import { buildLabelEntries } from "../agents/labelEntries.ts";
 import type { AgentLabelEntry, AgentView } from "../agents/types.ts";
+import { type AreaId, CITY_LAYOUT } from "../layout/index.ts";
 import type { PresentationState } from "./navigator.ts";
 
 // What the agent-labels overlay draws. The text is the recorded state (M3.05 `agentLabel`), so it
-// is right the moment an event arrives; navigation only adds the "on the way" mark.
+// is right the moment an event arrives; navigation adds the "on the way" mark and, during a walk,
+// the place it is walking to.
 
 export interface MovementLabel {
   readonly id: string;
@@ -14,6 +16,8 @@ export interface MovementLabel {
   readonly state: PresentationState;
   /** Needs you: wins label collisions. */
   readonly urgent: boolean;
+  /** "Was heading to Test Lab": where the walk a request stopped was going. A line of its own. */
+  readonly stopped?: string;
   /**
    * Set on a subagent the crew layer draws: it is listed (agent list) but has no block agent to
    * tag in the world, so the world labels leave it out. Absent for every other agent.
@@ -29,7 +33,15 @@ export interface MovementLabel {
 export interface Presentation {
   readonly state: PresentationState;
   readonly onTheWay: boolean;
+  /** The area of the walk under way; null or absent when standing. */
+  readonly toward?: AreaId | null;
+  /** The area of the walk a request stopped. */
+  readonly stoppedToward?: AreaId | null;
+  /** The destination of either was inferred. */
+  readonly guessed?: boolean;
 }
+
+const areaName = (id: AreaId) => CITY_LAYOUT.areas.find((a) => a.id === id)?.name ?? id;
 
 export function labelRows(
   entries: readonly AgentLabelEntry[],
@@ -40,13 +52,25 @@ export function labelRows(
 ): MovementLabel[] {
   return entries.map((e) => {
     const p = presentationFor(e.id);
+    // The crew layer draws a subagent where its parent is, so navigation says nothing about it.
+    const to = crew.has(e.id) ? undefined : (p?.toward ?? undefined);
+    const stop = crew.has(e.id) ? undefined : (p?.stoppedToward ?? undefined);
+    const guessed = p?.guessed === true;
     return {
       id: e.id,
       name: e.name,
-      status: e.status,
-      onTheWay: p?.onTheWay ?? false,
+      // "Toward Archives · Researching": only the area's own name joins the recorded status.
+      status:
+        to === undefined
+          ? e.status
+          : `${guessed ? "Possibly toward" : "Toward"} ${areaName(to)} · ${e.status}`,
+      // "Toward" already says it is on the way.
+      onTheWay: to === undefined && (p?.onTheWay ?? false),
       state: p?.state ?? "idle",
       urgent: urgent.has(e.id),
+      ...(stop === undefined
+        ? {}
+        : { stopped: `Was ${guessed ? "possibly " : ""}heading to ${areaName(stop)}` }),
       ...(crew.has(e.id) ? { kind: "subagent" as const } : {}),
       ...(onBreak.has(e.id) ? { onBreak: true } : {}),
     };
@@ -80,6 +104,7 @@ const sameRow = (a: MovementLabel, b: MovementLabel) =>
   a.onTheWay === b.onTheWay &&
   a.state === b.state &&
   a.urgent === b.urgent &&
+  a.stopped === b.stopped &&
   a.kind === b.kind &&
   (a.onBreak ?? false) === (b.onBreak ?? false);
 

@@ -8,7 +8,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Group } from "three";
+import { type Clock, Group } from "three";
 import { useData } from "../../data/react.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
 import { type AnchorSource, worldAnchors } from "../../overlays/host/index.ts";
@@ -27,7 +27,8 @@ import { rebuildPresentation } from "../runtime/rebuild.ts";
 import { agentAnchorId } from "./AgentLabels.tsx";
 import { crewLabelEntries, type LabelStore, labelRows, movementLabels } from "./labels.ts";
 import { buildModels, listEntries } from "./models.ts";
-import { createNavigator, type Navigator, type PresentationState } from "./navigator.ts";
+import { CONFIRM_MS, createNavigator, type NavAgent, type Navigator } from "./navigator.ts";
+import { RouteLines } from "./RouteLines.tsx";
 import { loadActivityAreas, usePrefersReducedMotion } from "./settings.ts";
 import { wobbleOffset } from "./wobble.ts";
 
@@ -35,6 +36,8 @@ export interface CityAgentsProps {
   store?: DataStore;
   anchors?: AnchorSource;
   labels?: LabelStore;
+  /** Where one city shows several projects: the project of each agent, for its colour. */
+  projectOf?: ((agentId: string) => string | undefined) | undefined;
   /** Overrides the system preference (the settings panel will pass its own). */
   reducedMotion?: boolean;
 }
@@ -46,6 +49,13 @@ function localStorageOrNull(): Storage | null {
     return null;
   }
 }
+
+/**
+ * The navigation clock between two frames, read without moving it: `getElapsedTime` would take
+ * the time since the last frame out of the next one's delta.
+ */
+const navNow = (clock: Clock) =>
+  (clock.elapsedTime + (clock.running ? (performance.now() - clock.oldTime) / 1000 : 0)) * 1000;
 
 /** `?debug=movement` exposes a read-only snapshot of navigation for end-to-end checks. */
 function debugEnabled(): boolean {
@@ -70,6 +80,7 @@ function ProjectAgents({
   store = dataStore,
   anchors = worldAnchors,
   labels = movementLabels,
+  projectOf,
   reducedMotion,
 }: CityAgentsProps) {
   const projectId = useData((s) => s.projectId, store);
@@ -90,7 +101,7 @@ function ProjectAgents({
   const reduced = reducedMotion ?? prefersReduced;
 
   const navRef = useRef<Navigator | null>(null);
-  if (navRef.current === null) navRef.current = createNavigator();
+  if (navRef.current === null) navRef.current = createNavigator({ confirmMs: CONFIRM_MS });
   const nav = navRef.current;
   useEffect(() => nav.setReducedMotion(reduced), [nav, reduced]);
 
@@ -195,7 +206,13 @@ function ProjectAgents({
   const activeCrewIds = useRef<ReadonlySet<string>>(new Set());
   const urgent = useRef<ReadonlySet<string>>(new Set());
   const onBreak = useRef<ReadonlySet<string>>(new Set());
-  const shown = useRef(new Map<string, { state: PresentationState; onTheWay: boolean }>());
+  const bodyIds = useCallback(() => lastViews.current.keys(), []);
+  const shown = useRef(
+    new Map<
+      string,
+      Pick<NavAgent, "state" | "onTheWay" | "toward" | "stoppedToward" | "guessed">
+    >(),
+  );
   const anchorPoint = useRef<[number, number, number]>([0, 0, 0]);
 
   const publishLabels = useCallback(() => {
@@ -249,7 +266,7 @@ function ProjectAgents({
   const placedOnce = useRef(false);
   useLayoutEffect(() => {
     if (models === null) return;
-    nav.sync(models.intents, { place: !placedOnce.current });
+    nav.sync(models.intents, { place: !placedOnce.current, nowMs: navNow(clock) });
     placedOnce.current = true;
     activeCrewIds.current = new Set(models.crew.map((v) => v.id));
     // Crew owns its return/fade clock. Keep its last list row while its drawn anchor exists.
@@ -287,7 +304,7 @@ function ProjectAgents({
     );
     publishPositions();
     publishLabels();
-  }, [models, nav, publishPositions, publishLabels, anchors, state, attention, plan]);
+  }, [models, nav, clock, publishPositions, publishLabels, anchors, state, attention, plan]);
 
   // A layout effect, so the project being left clears its rows before the next one adds its own.
   useLayoutEffect(
@@ -335,8 +352,16 @@ function ProjectAgents({
     let gone = false;
     for (const a of nav.list()) {
       const before = shown.current.get(a.id);
-      if (before === undefined || before.state !== a.state || before.onTheWay !== a.onTheWay) {
-        shown.current.set(a.id, { state: a.state, onTheWay: a.onTheWay });
+      if (
+        before === undefined ||
+        before.state !== a.state ||
+        before.onTheWay !== a.onTheWay ||
+        before.toward !== a.toward ||
+        before.stoppedToward !== a.stoppedToward ||
+        before.guessed !== a.guessed
+      ) {
+        const { state, onTheWay, toward, stoppedToward, guessed } = a;
+        shown.current.set(a.id, { state, onTheWay, toward, stoppedToward, guessed });
         changed = true;
       }
       if (a.gone) gone = true;
@@ -360,11 +385,13 @@ function ProjectAgents({
       <AgentsLayer
         agents={views}
         projectId={projectId}
+        projectOf={projectOf}
         reducedMotion={reduced}
         onLabels={onLabels}
         now={store.now}
       />
       <primitive object={bodiless} />
+      <RouteLines nav={nav} ids={bodyIds} />
       <TeamDecorations views={models?.views ?? []} store={store} />
     </>
   );

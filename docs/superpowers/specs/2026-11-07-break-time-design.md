@@ -36,7 +36,7 @@ A city full of agents sitting motionless at their desks reads as dead time. Wait
 
 **Chatter.** When two or more agents are on break at the same site (or meet in the plaza), the planner pairs them deterministically (sorted IDs). A pair alternates bubbles: one agent offers a nonsense headline ("BREAKING: Local tab key leaves spaces"), the other reacts ("Saw that coming"). Lines come from a new `banter` section of the phrase files with headlines and reactions per theme. Chatter bubbles rank below needs-you, trouble and the selected agent, and at most one conversation shows at a time within the existing three-bubble cap.
 
-**Ending a break.** Any change that makes the agent working, needs-you or trouble ends the break at once. The agent walks back with the existing navigator rules (needs-you stops at the nearest plaza safe point and shows its marker immediately). After the bar, the walk back has a small wobble unless reduced motion is on.
+**Ending a break.** Any change that makes the agent working, needs-you or trouble ends the break at once. The agent walks back with the existing navigator rules (needs-you stops the agent on the street where it is, or at the nearest clear point beside it, and shows its marker immediately; one already standing at its break stays there). After the bar, the walk back has a small wobble unless reduced motion is on.
 
 **Honesty.** The status label, agent panel and accessible list keep showing Waiting, with "on break" as a secondary note. No new hue. The "zzz"/"..." emote is replaced by activity emotes (a puff, a mug, a sparkle) only while on break.
 

@@ -143,15 +143,16 @@ describe("navigator break trips", () => {
     expect(a.state).toBe("waiting");
   });
 
-  it("goes to a plaza safe point when needs-you arrives mid-walk, then back to its slot", () => {
+  it("stops on the way when needs-you arrives mid-walk to a break, then back to its slot", () => {
     const { nav, clock } = seated();
     nav.sync([waiting("a", "workshop", { breakSpot: BAR })]);
     run(nav, clock, 1_500);
+    const there = { x: must(nav, "a").x, z: must(nav, "a").z };
     nav.sync([waiting("a", "workshop", { hold: true })]);
     run(nav, clock, 90_000);
     const held = must(nav, "a");
     expect(held.state).toBe("stuck");
-    expect(plazaNodes.some((n) => dist(n, held) < 1e-6)).toBe(true);
+    expect(dist(held, there)).toBeLessThan(1.5);
 
     // The break is over: it returns to its workstation, not to the bar.
     nav.sync([waiting("a", "workshop")]);
@@ -159,15 +160,14 @@ describe("navigator break trips", () => {
     expect(dist(must(nav, "a"), slot("workshop:0"))).toBeLessThan(1e-6);
   });
 
-  it("leaves a break spot for a plaza safe point on needs-you", () => {
+  it("holds at its break spot when needs-you arrives there", () => {
     const { nav, clock } = seated();
     nav.sync([waiting("a", "workshop", { breakSpot: BAR })]);
     run(nav, clock, 90_000);
     nav.sync([waiting("a", "workshop", { hold: true })]);
     run(nav, clock, 90_000);
-    const held = must(nav, "a");
-    expect(held.state).toBe("stuck");
-    expect(plazaNodes.some((n) => dist(n, held) < 1e-6)).toBe(true);
+    expect(dist(must(nav, "a"), spot)).toBeLessThan(1e-6);
+    expect(must(nav, "a").state).toBe("stuck");
   });
 
   it("stays put when needs-you arrives at a plaza break node", () => {
@@ -180,13 +180,13 @@ describe("navigator break trips", () => {
     expect(must(nav, "a").state).toBe("stuck");
   });
 
-  it("returns to the break spot when hold clears and the intent still carries it", () => {
+  it("stays at the break spot through a hold that clears while the intent still carries it", () => {
     const { nav, clock } = seated();
     nav.sync([waiting("a", "workshop", { breakSpot: BAR })]);
     run(nav, clock, 90_000);
     nav.sync([waiting("a", "workshop", { hold: true, breakSpot: BAR })]);
     run(nav, clock, 90_000);
-    expect(plazaNodes.some((n) => dist(n, must(nav, "a")) < 1e-6)).toBe(true);
+    expect(dist(must(nav, "a"), spot)).toBeLessThan(1e-6);
     nav.sync([waiting("a", "workshop", { breakSpot: BAR })]);
     run(nav, clock, 90_000);
     expect(dist(must(nav, "a"), spot)).toBeLessThan(1e-6);
@@ -264,10 +264,9 @@ describe("navigator break trips", () => {
     nav.tick(32);
     expect(dist(must(nav, "a"), slot("workshop:0"))).toBeLessThan(1e-6);
   });
-  // Plaza nodes are shared ground: a needs-you safe point and a plaza break never stack agents.
-  // Rule: a plaza break never takes a node held as a needs-you safe point (that agent keeps it;
-  // the break agent stays at its workstation), and a needs-you agent never picks a safe point on a
-  // node another agent is on or heading to for a break (the break agent is not displaced).
+  // Plaza nodes are shared ground: agents held by a request and plaza breaks never stack. Rule: a
+  // plaza break never takes a node a needs-you agent holds at (the break agent stays at its
+  // workstation), and a needs-you agent never stops beside an agent that stands.
   describe("plaza nodes are never shared", () => {
     const twoSeated = (ids: string[]) => {
       const nav = createNavigator();
@@ -280,29 +279,25 @@ describe("navigator break trips", () => {
       return { nav, clock };
     };
     const atNode = (a: NavAgent) => plazaNodes.findIndex((n) => dist(n, a) < 1e-6);
-    /** The plaza node index agent "a" takes as its safe point when alone and needs-you. */
-    function safeIndexOfA(): number {
+    const K = 1;
+    const AT_K: BreakDestination = { kind: "plaza", index: K };
+    /** "a" takes a plaza break at node K, and the request reaches it there. */
+    function heldAtNode() {
       const { nav, clock } = twoSeated(["a", "b"]);
-      nav.sync([waiting("a", "workshop", { breakSpot: BAR }), waiting("b", "workshop")]);
+      nav.sync([waiting("a", "workshop", { breakSpot: AT_K }), waiting("b", "workshop")]);
       run(nav, clock, 90_000);
       nav.sync([waiting("a", "workshop", { hold: true }), waiting("b", "workshop")]);
       run(nav, clock, 90_000);
-      const k = atNode(must(nav, "a"));
-      expect(k).toBeGreaterThanOrEqual(0);
-      return k;
+      expect(atNode(must(nav, "a"))).toBe(K);
+      return { nav, clock };
     }
 
-    it("keeps a plaza break off a node held as a needs-you safe point", () => {
-      const k = safeIndexOfA();
-      const { nav, clock } = twoSeated(["a", "b"]);
-      nav.sync([waiting("a", "workshop", { breakSpot: BAR }), waiting("b", "workshop")]);
-      run(nav, clock, 90_000);
-      nav.sync([waiting("a", "workshop", { hold: true }), waiting("b", "workshop")]);
-      run(nav, clock, 90_000);
+    it("keeps a plaza break off a node a needs-you agent holds at", () => {
+      const { nav, clock } = heldAtNode();
       const heldAt = { x: must(nav, "a").x, z: must(nav, "a").z };
       nav.sync([
         waiting("a", "workshop", { hold: true }),
-        waiting("b", "workshop", { breakSpot: { kind: "plaza", index: k } }),
+        waiting("b", "workshop", { breakSpot: AT_K }),
       ]);
       run(nav, clock, 90_000);
       const a = must(nav, "a");
@@ -315,13 +310,8 @@ describe("navigator break trips", () => {
     });
 
     it("resumes a yielded plaza break once the blocking needs-you agent leaves the node", () => {
-      const k = safeIndexOfA();
-      const { nav, clock } = twoSeated(["a", "b"]);
-      nav.sync([waiting("a", "workshop", { breakSpot: BAR }), waiting("b", "workshop")]);
-      run(nav, clock, 90_000);
-      nav.sync([waiting("a", "workshop", { hold: true }), waiting("b", "workshop")]);
-      run(nav, clock, 90_000);
-      const bIntent = waiting("b", "workshop", { breakSpot: { kind: "plaza", index: k } });
+      const { nav, clock } = heldAtNode();
+      const bIntent = waiting("b", "workshop", { breakSpot: AT_K });
       nav.sync([waiting("a", "workshop", { hold: true }), bIntent]);
       run(nav, clock, 90_000);
       expect(dist(must(nav, "b"), slot("workshop:1"))).toBeLessThan(1e-6);
@@ -334,33 +324,26 @@ describe("navigator break trips", () => {
       nav.sync([waiting("a", "workshop"), bIntent]);
       run(nav, clock, 90_000);
       const b = must(nav, "b");
-      expect(atNode(b)).toBe(k);
+      expect(atNode(b)).toBe(K);
       expect(b.state).toBe("waiting");
       expect(dist(must(nav, "a"), b)).toBeGreaterThan(0.1);
     });
 
-    it("keeps a needs-you agent off a node a break agent is standing on", () => {
-      const k = safeIndexOfA();
-      const { nav, clock } = twoSeated(["a", "b"]);
-      nav.sync([
-        waiting("a", "workshop", { breakSpot: BAR }),
-        waiting("b", "workshop", { breakSpot: { kind: "plaza", index: k } }),
-      ]);
-      run(nav, clock, 90_000);
-      const bAt = { x: must(nav, "b").x, z: must(nav, "b").z };
-      expect(atNode(must(nav, "b"))).toBe(k);
-      nav.sync([
-        waiting("a", "workshop", { hold: true }),
-        waiting("b", "workshop", { breakSpot: { kind: "plaza", index: k } }),
-      ]);
-      run(nav, clock, 90_000);
-      const a = must(nav, "a");
-      const b = must(nav, "b");
-      // The rule: b is not displaced and a holds a different plaza node.
-      expect(dist(b, bAt)).toBeLessThan(1e-6);
-      expect(a.state).toBe("stuck");
-      expect(atNode(a)).toBeGreaterThanOrEqual(0);
-      expect(dist(a, b)).toBeGreaterThan(0.1);
+    it("never stops a needs-you walker beside a break agent, whenever the request arrives", () => {
+      for (let k = 0; k < plazaNodes.length; k++) {
+        for (let at = 250; at <= 6_000; at += 250) {
+          const { nav, clock } = twoSeated(["a", "b"]);
+          const b = waiting("b", "workshop", { breakSpot: { kind: "plaza", index: k } });
+          nav.sync([waiting("a", "workshop"), b]);
+          run(nav, clock, 90_000);
+          nav.sync([waiting("a", "workshop", { breakSpot: BAR }), b]);
+          run(nav, clock, at);
+          nav.sync([waiting("a", "workshop", { hold: true }), b]);
+          run(nav, clock, 10_000);
+          expect(isWalking(must(nav, "a")), `node ${k}, at ${at}`).toBe(false);
+          expect(dist(must(nav, "a"), must(nav, "b")), `node ${k}, at ${at}`).toBeGreaterThan(0.6);
+        }
+      }
     });
 
     it(
@@ -401,11 +384,11 @@ describe("navigator break trips", () => {
 });
 
 // roborev 7349: agents with no workstation area walk back from a break to the plaza. They must not
-// all return to plaza:center. Rule: each returns to its own free plaza node (not a node held as a
-// needs-you safe point, nor one another agent holds or is heading to for a break); if no node is
+// all return to plaza:center. Rule: each returns to its own free plaza node (not a node
+// a needs-you agent holds at, nor one another agent holds or is heading to for a break); if no node is
 // free it stays where it is, at its break spot's access. No two resting agents share a position.
 describe("area-less agents ending breaks", () => {
-  it("return to distinct free plaza nodes, clear of a needs-you safe point", () => {
+  it("return to distinct free plaza nodes, clear of a needs-you agent", () => {
     const bar = L.breakSites[0];
     const spots = bar?.spots ?? [];
     expect(spots.length).toBeGreaterThanOrEqual(3);
@@ -455,8 +438,8 @@ describe("area-less agents ending breaks", () => {
 
 // roborev 7351 and the three reviews before it (7314, 7331, 7349) are one bug: plaza nodes were
 // claimed through separate mechanisms (the safe-point owner map, break goals, home goals, agents
-// standing still) and each chooser checked a different subset. Rule: every chooser (needs-you
-// safe point, plaza break, walk home, spawn) honors every claim on a plaza node, and an agent
+// standing still) and each chooser checked a different subset. Rule: every chooser (a held
+// agent's stop, plaza break, walk home, spawn) honors every claim on a plaza node, and an agent
 // denied a node takes it as soon as it frees, in the same sync.
 describe("plaza nodes have one reservation source", () => {
   const barSpots = L.breakSites[0]?.spots ?? [];
@@ -473,43 +456,26 @@ describe("plaza nodes have one reservation source", () => {
   });
   const atNode = (a: NavAgent) => plazaNodes.findIndex((n) => dist(n, a) < 1e-6);
 
-  it("keeps a needs-you agent off the node an area-less agent walked home to (roborev 7351)", () => {
-    const nav = createNavigator();
-    const clock = { t: 0 };
-    const h = (extra: Partial<NavIntent> = {}) =>
-      waiting("h", "workshop", { breakSpot: site(barSpots[1]), ...extra });
-    nav.sync([loose("r", { breakSpot: site(barSpots[0]) }), h()], { place: true });
-    nav.tick(clock.t);
-    nav.sync([loose("r"), h()]);
-    run(nav, clock, 90_000);
-    const home = atNode(must(nav, "r"));
-    expect(home, "r walked home to a plaza node").toBeGreaterThanOrEqual(0);
+  it("never stops a needs-you walker beside an area-less agent on a plaza node (roborev 7351)", () => {
+    for (let at = 250; at <= 6_000; at += 250) {
+      const nav = createNavigator();
+      const clock = { t: 0 };
+      const h = (extra: Partial<NavIntent> = {}) => waiting("h", "workshop", extra);
+      nav.sync([loose("r", { breakSpot: site(barSpots[0]) }), h()], { place: true });
+      nav.tick(clock.t);
+      nav.sync([loose("r"), h()]);
+      run(nav, clock, 90_000);
+      const home = atNode(must(nav, "r"));
+      expect(home, "r walked home to a plaza node").toBeGreaterThanOrEqual(0);
 
-    // r's intent never changes again; h at the bar gets needs-you.
-    nav.sync([loose("r"), h({ hold: true })]);
-    run(nav, clock, 90_000);
-    const r = must(nav, "r");
-    const held = must(nav, "h");
-    expect(atNode(r)).toBe(home);
-    expect(held.state).toBe("stuck");
-    expect(atNode(held), "h holds a plaza node").toBeGreaterThanOrEqual(0);
-    expect(dist(r, held), "r and h share a plaza node").toBeGreaterThan(0.1);
-  });
-
-  it("keeps a needs-you agent off the node an area-less agent stands on", () => {
-    const nav = createNavigator();
-    const clock = { t: 0 };
-    nav.sync([loose("s"), waiting("h", "workshop", { breakSpot: site(barSpots[0]) })], {
-      place: true,
-    });
-    nav.tick(clock.t);
-    const at = atNode(must(nav, "s"));
-    expect(at).toBeGreaterThanOrEqual(0);
-    nav.sync([loose("s"), waiting("h", "workshop", { hold: true })]);
-    run(nav, clock, 90_000);
-    expect(atNode(must(nav, "s"))).toBe(at);
-    expect(atNode(must(nav, "h"))).toBeGreaterThanOrEqual(0);
-    expect(dist(must(nav, "s"), must(nav, "h"))).toBeGreaterThan(0.1);
+      nav.sync([loose("r"), h({ breakSpot: site(barSpots[1]) })]);
+      run(nav, clock, at);
+      nav.sync([loose("r"), h({ hold: true })]);
+      run(nav, clock, 10_000);
+      expect(atNode(must(nav, "r"))).toBe(home);
+      expect(must(nav, "h").state).toBe("stuck");
+      expect(dist(must(nav, "r"), must(nav, "h")), `at ${at}`).toBeGreaterThan(0.6);
+    }
   });
 
   it("resumes a yielded plaza break in the sync that frees its node", () => {
@@ -517,17 +483,15 @@ describe("plaza nodes have one reservation source", () => {
     const clock = { t: 0 };
     nav.sync([waiting("a", "workshop"), waiting("b", "workshop")], { place: true });
     nav.tick(clock.t);
-    // A seated agent holds at its workstation, so a reaches a plaza safe point from the bar.
-    nav.sync([
-      waiting("a", "workshop", { breakSpot: site(barSpots[0]) }),
-      waiting("b", "workshop"),
-    ]);
+    // a takes a plaza break, and the request reaches it there.
+    const k = 1;
+    const atK: BreakDestination = { kind: "plaza", index: k };
+    nav.sync([waiting("a", "workshop", { breakSpot: atK }), waiting("b", "workshop")]);
     run(nav, clock, 90_000);
     nav.sync([waiting("a", "workshop", { hold: true }), waiting("b", "workshop")]);
     run(nav, clock, 90_000);
-    const k = atNode(must(nav, "a"));
-    expect(k).toBeGreaterThanOrEqual(0);
-    const bIntent = waiting("b", "workshop", { breakSpot: { kind: "plaza", index: k } });
+    expect(atNode(must(nav, "a"))).toBe(k);
+    const bIntent = waiting("b", "workshop", { breakSpot: atK });
     nav.sync([waiting("a", "workshop", { hold: true }), bIntent]);
     run(nav, clock, 90_000);
     expect(dist(must(nav, "b"), slot("workshop:1"))).toBeLessThan(1e-6);
@@ -672,6 +636,11 @@ describe("plaza nodes have one reservation source", () => {
             const a = must(nav, intent.id);
             const label = `step ${step}: ${a.id} ${JSON.stringify(intent)} at (${a.x.toFixed(2)}, ${a.z.toFixed(2)})`;
             expect(isWalking(a), `${label} still walking`).toBe(false);
+            // A request holds it wherever on its street it was found.
+            if (intent.hold) {
+              expect(a.state, label).toBe("stuck");
+              continue;
+            }
             const ownSlot = a.slotId !== null && dist(a, slot(a.slotId)) < 1e-6;
             const onPlaza = atNode(a) >= 0;
             const onSite = siteNodes.find((s) => dist(s, a) < 1e-6);
@@ -683,10 +652,7 @@ describe("plaza nodes have one reservation source", () => {
                 intent.breakSpot?.kind === "site" &&
                 intent.breakSpot.nodeId === onSite.nodeId);
             expect(legal, `${label} is not at a legal resting place`).toBe(true);
-            if (intent.hold) {
-              expect(a.state, label).toBe("stuck");
-              expect(ownSlot || a.queued || onPlaza, `${label} holds off the plaza`).toBe(true);
-            } else if (intent.area === null && intent.breakSpot?.kind !== "site") {
+            if (intent.area === null && intent.breakSpot?.kind !== "site") {
               expect(onPlaza, `${label} area-less and not home`).toBe(true);
             } else if (intent.area !== null && intent.breakSpot === undefined) {
               expect(ownSlot || a.queued, `${label} not at work`).toBe(true);

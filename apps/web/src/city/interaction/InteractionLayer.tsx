@@ -12,6 +12,7 @@ import {
 import { AgentsLayer } from "../agents/index.ts";
 import { windowSites } from "../buildings/parts.ts";
 import { CITY_CAMERA, CITY_LAYOUT } from "../layout/index.ts";
+import { bootReach } from "./bootReach.ts";
 import { CameraDriver } from "./CameraDriver.tsx";
 import { type CameraRig, cameraRig } from "./cameraRig.ts";
 import { shouldClearOnEscape } from "./escape.ts";
@@ -54,6 +55,10 @@ const SOLID_ABOVE = 0.99;
 const LOOK_THROUGH_BELOW = 0.6;
 const LOST_TARGET_RETRY_SECONDS = 0.5;
 const MARKER_LIFT = 0.04;
+const MARKER_INNER = 0.62;
+const MARKER_OUTER = 0.8;
+/** Room between a robot's boots and its selection ring, at full size. */
+const BOOT_GAP = 0.05;
 const FADE_SECONDS = 0.25;
 
 const tmpPosition = new Vector3();
@@ -168,7 +173,7 @@ function Interaction({
     [markerColor],
   );
   const [circle, square] = useMemo(() => {
-    const c = new Mesh(new RingGeometry(0.62, 0.8, 40), markerMaterial);
+    const c = new Mesh(new RingGeometry(MARKER_INNER, MARKER_OUTER, 40), markerMaterial);
     const s = new Mesh(new RingGeometry(0.9, 1, 4, 1, Math.PI / 4), markerMaterial);
     for (const m of [c, s]) {
       m.rotation.x = -Math.PI / 2;
@@ -436,7 +441,11 @@ function Interaction({
         representative.getWorldPosition(tmpPosition);
         representative.getWorldScale(tmpScale);
         circle.position.set(tmpPosition.x, tmpPosition.y + MARKER_LIFT, tmpPosition.z);
-        const r = 0.55 * tmpScale.x + 0.15;
+        // Around a robot: outside its boots, inside the ring of a request. A crew pill has none.
+        const r =
+          typeof representative.userData.agentId === "string"
+            ? ((bootReach() + BOOT_GAP) / MARKER_INNER) * tmpScale.x
+            : 0.55 * tmpScale.x + 0.15;
         circle.scale.set(r, r, r);
         circle.visible = true;
         eye.x = tmpPosition.x;

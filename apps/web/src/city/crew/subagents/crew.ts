@@ -2,7 +2,8 @@ import type { ActivityView } from "../../agents/types.ts";
 import { areaFor, type WorkArea } from "../../agents/workLoop.ts";
 
 // Crowding (ARCHITECTURE 2.9): up to three subagents per parent get their own bot; the rest stand
-// behind one "+N crew" marker. Clicking the marker fans them all out for a short while.
+// behind one "+N crew" marker. Clicking the marker fans them all out for a short while. Whoever
+// has or leads to an open request always gets a bot of its own, past three if need be.
 
 export const CREW_INDIVIDUAL_LIMIT = 3;
 /** How long a click on the marker keeps every bot out. */
@@ -35,13 +36,22 @@ export function recordedWork(
   return entry === undefined || entry.heuristic === true ? undefined : areaFor(entry.activity);
 }
 
-export function collapseCrew(ids: readonly string[], clock: CrewClock): CrewView {
+/** `urgency` ranks who gets a bot first, equals in input order; above 0 is never put away. */
+export function collapseCrew(
+  ids: readonly string[],
+  clock: CrewClock,
+  urgency: (id: string) => number = () => 0,
+): CrewView {
   const { nowMs, fannedAtMs } = clock;
   const fanned = fannedAtMs !== undefined && nowMs >= fannedAtMs && nowMs < fannedAtMs + FAN_OUT_MS;
   if (fanned || ids.length <= CREW_INDIVIDUAL_LIMIT) return { individual: [...ids] };
-  const hiddenIds = ids.slice(CREW_INDIVIDUAL_LIMIT);
+  const ranked = [...ids].sort((a, b) => urgency(b) - urgency(a));
+  const needed = ids.filter((id) => urgency(id) > 0).length;
+  const shown = new Set(ranked.slice(0, Math.max(CREW_INDIVIDUAL_LIMIT, needed)));
+  const hiddenIds = ids.filter((id) => !shown.has(id));
+  if (hiddenIds.length === 0) return { individual: [...ids] };
   return {
-    individual: ids.slice(0, CREW_INDIVIDUAL_LIMIT),
+    individual: ids.filter((id) => shown.has(id)),
     marker: { count: hiddenIds.length, hiddenIds },
   };
 }

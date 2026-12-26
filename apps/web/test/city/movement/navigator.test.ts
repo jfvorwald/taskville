@@ -172,20 +172,21 @@ describe("navigator", () => {
     expect(must(nav, "a").state).toBe("working");
   });
 
-  it("stops a needs-you agent at the nearest free safe point, then resumes", () => {
+  it("stops a needs-you agent on the street it walks, then resumes", () => {
     const nav = createNavigator();
     const clock = { t: 0 };
     nav.sync([work("a", "review"), work("b", "review")]);
     run(nav, clock, 1_500);
+    const there = ["a", "b"].map((id) => ({ x: must(nav, id).x, z: must(nav, id).z }));
     nav.sync([work("a", "review", { hold: true }), work("b", "review", { hold: true })]);
     run(nav, clock, 30_000);
     const a = must(nav, "a");
     const b = must(nav, "b");
-    for (const held of [a, b]) {
+    for (const [i, held] of [a, b].entries()) {
       expect(held.state).toBe("stuck");
       expect(held.onTheWay).toBe(false);
-      const plaza = L.graph.nodes.filter((n) => n.kind === "plaza");
-      expect(plaza.some((n) => dist(n, held) < 1e-6)).toBe(true);
+      // The step to a safe place, not the trip.
+      expect(dist(held, there[i] as { x: number; z: number })).toBeLessThan(1.5);
     }
     expect(dist(a, b)).toBeGreaterThan(0.6);
     // It keeps its slot while held, and walks on when the request is answered.

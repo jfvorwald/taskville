@@ -1,0 +1,139 @@
+import { Canvas, type RootState } from "@react-three/fiber";
+import {
+  type Box3,
+  Color,
+  type InstancedMesh,
+  Matrix4,
+  type Mesh,
+  type MeshBasicMaterial,
+  Vector3,
+} from "three";
+import { expect, it, vi } from "vitest";
+import { render } from "vitest-browser-react";
+import { eventBuilder, PROJECT, registered } from "../../../test/data/fake-engine.ts";
+import { initialState, type ProjectState, reduce } from "../../data/domain.ts";
+import { createDataStore } from "../../data/store.ts";
+import { createAnchorSource } from "../../overlays/host/index.ts";
+import { CITY_LAYOUT } from "../layout/index.ts";
+import { CityAgents } from "./CityAgents.tsx";
+import { createLabelStore } from "./labels.ts";
+
+// M11.16: while a robot walks to its work, a dotted route lies on the ground to where it goes and
+// its label names the place. Both go when it arrives.
+
+const WAIT = { timeout: 10_000 };
+
+it("shows the way of a walk and names it, until the robot is there", async () => {
+  const b = eventBuilder();
+  const first = registered(b, "a1").reduce(reduce, initialState(PROJECT));
+  const doing = (activity: string): ProjectState =>
+    ({
+      ...first,
+      activity: { ...first.activity, a1: { ...first.activity.a1, activity, heuristic: false } },
+    }) as ProjectState;
+  const store = createDataStore({ now: () => 0 });
+  store.getState().reset(PROJECT);
+  store.getState().applySnapshotState(doing("implementing"));
+  const labels = createLabelStore();
+
+  let root: RootState | undefined;
+  const screen = await render(
+    <div style={{ width: 240, height: 180 }}>
+      <Canvas
+        onCreated={(s) => {
+          root = s;
+        }}
+      >
+        <CityAgents
+          store={store}
+          labels={labels}
+          anchors={createAnchorSource()}
+          reducedMotion={false}
+        />
+      </Canvas>
+    </div>,
+  );
+  try {
+    const lines = () => root?.scene.getObjectByName("route-lines") as InstancedMesh | undefined;
+    await vi.waitFor(() => expect(lines()).toBeDefined(), WAIT);
+    root?.setFrameloop("never");
+    let seconds = root?.clock.elapsedTime ?? 0;
+    const play = (ms: number) => {
+      for (let t = 0; t < ms; t += 50) {
+        seconds += 0.05;
+        root?.advance(seconds);
+      }
+    };
+    play(200);
+    expect(lines()?.count).toBe(0);
+    expect(labels.getSnapshot()[0]?.status).not.toContain("Toward");
+
+    store.getState().applySnapshotState(doing("testing"));
+    await new Promise((r) => setTimeout(r, 50));
+    play(1_600);
+    const walking = lines()?.count ?? 0;
+    expect(walking).toBeGreaterThan(4);
+    expect(labels.getSnapshot()[0]?.status).toBe("Toward Test Lab · Testing");
+    // The arrowhead is where it is going, a workstation of the Test Lab, and points that way.
+    const heads = root?.scene.getObjectByName("route-heads") as InstancedMesh;
+    expect(heads.count).toBe(1);
+    const matrix = new Matrix4();
+    heads.getMatrixAt(0, matrix);
+    const end = new Vector3().setFromMatrixPosition(matrix);
+    expect(
+      CITY_LAYOUT.slots.some(
+        (s) => s.areaId === "test_lab" && Math.hypot(s.x - end.x, s.z - end.z) < 0.01,
+      ),
+    ).toBe(true);
+    // Its nose is +z: the dot before it lies behind it.
+    const nose = new Vector3(0, 0, 1).transformDirection(matrix);
+    lines()?.getMatrixAt(0, matrix);
+    const before = new Vector3().setFromMatrixPosition(matrix);
+    expect(before.distanceTo(end)).toBeGreaterThan(0.3);
+    expect(nose.dot(end.clone().sub(before).normalize())).toBeGreaterThan(0.7);
+
+    // Three times the size of the first dots, in cyan the renderer does not dull, over the
+    // buildings and under the robots.
+    for (const mesh of [lines() as InstancedMesh, heads]) {
+      mesh.geometry.computeBoundingBox();
+      const box = mesh.geometry.boundingBox as Box3;
+      expect(box.max.x - box.min.x).toBeGreaterThanOrEqual(0.42);
+      const material = mesh.material as MeshBasicMaterial;
+      expect(material).toMatchObject({ depthTest: false, toneMapped: false, transparent: false });
+      const colors = mesh.geometry.getAttribute("color");
+      const cyan = new Color("#35d6ff");
+      expect(
+        Array.from({ length: colors.count }).some(
+          (_, i) => Math.abs(colors.getX(i) - cyan.r) + Math.abs(colors.getZ(i) - cyan.b) < 0.01,
+        ),
+      ).toBe(true);
+    }
+    let parts = 0;
+    root?.scene.traverse((o) => {
+      if (o.userData.agentId !== "a1") return;
+      o.traverse((part) => {
+        if (!(part as Mesh).isMesh) return;
+        parts++;
+        expect(part.renderOrder).toBeGreaterThan((lines() as InstancedMesh).renderOrder);
+      });
+    });
+    expect(parts).toBeGreaterThan(0);
+
+    // The dots run out as it comes near; the arrowhead stays for as long as the walk has a name.
+    let without = 0;
+    let steps = 0;
+    for (; steps < 2_400 && labels.getSnapshot()[0]?.status.startsWith("Toward"); steps++) {
+      if (heads.count !== 1) without++;
+      play(50);
+    }
+    expect(steps).toBeGreaterThan(10);
+    expect(without).toBe(0);
+
+    play(120_000);
+    expect(lines()?.count).toBe(0);
+    expect(heads.count).toBe(0);
+    expect(labels.getSnapshot()[0]?.status).toBe("Testing");
+  } finally {
+    await screen.unmount();
+  }
+}, 60_000);

@@ -61,7 +61,8 @@ test.beforeAll(async ({ browser }) => {
   for (const h of readRecording(SUBAGENT_FIXTURE).filter((r) => r.seq < HELD_SEQ)) {
     await postHook(engine, h);
   }
-  for (const h of readRecording(TEAM_FIXTURE)) await postHook(engine, h);
+  for (const h of readRecording(TEAM_FIXTURE).filter((r) => hookName(r) !== "SessionEnd"))
+    await postHook(engine, h);
 });
 
 test.afterAll(async () => {
@@ -289,6 +290,8 @@ test("the Crew tab lists the family and highlights it in the city", async () => 
     await assertRegionClear();
   };
   await openLive();
+  // The finished helper stands for a moment, then leaves. Compare shots only once it has gone.
+  await expect(row(SUB_B)).toHaveCount(0, { timeout: 40_000 });
   const control1 = await shot();
   const control2 = await shot();
   const quiet = await diffShare(control1, control2);

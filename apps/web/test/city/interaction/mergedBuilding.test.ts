@@ -11,6 +11,7 @@ import {
   Vector3,
 } from "three";
 import { describe, expect, it } from "vitest";
+import { shapesBuilding } from "../../../src/city/buildings/Buildings.tsx";
 import { buildingParts, windowSites } from "../../../src/city/buildings/parts.ts";
 import { createBuildingFader } from "../../../src/city/interaction/fade.ts";
 import { createHullGlow } from "../../../src/city/interaction/hull.ts";
@@ -121,5 +122,45 @@ describe("fade on a merged building mesh", () => {
     expect(faded.vertexColors).toBe(true);
     expect(faded.opacity).toBeCloseTo(0.2);
     expect(material.opacity).toBe(1);
+  });
+});
+
+describe("hover hull on a dome", () => {
+  const lab = CITY_LAYOUT.areas.find((a) => a.id === "test_lab");
+  if (lab === undefined) throw new Error("the layout has no Test Lab");
+  const labParts = buildingParts(lab).filter(shapesBuilding);
+  const dome = labParts.findIndex((p) => p.shape === "dome");
+
+  it("follows the drawn dome, not its box", () => {
+    const part = labParts[dome];
+    if (part === undefined) throw new Error("the Test Lab has no dome");
+    const mesh = new Mesh(new BoxGeometry(1, 1, 1), new MeshLambertMaterial());
+    mesh.userData = { boxes: labParts.map(({ position, size }) => ({ position, size })) };
+    const group = new Group();
+    group.add(mesh);
+    createHullGlow(new MeshBasicMaterial({ side: BackSide }), 0.05).attach(group);
+    const hulls = hullsUnder(group);
+    expect(hulls).toHaveLength(labParts.length);
+    group.updateMatrixWorld(true);
+
+    const points = (hull: Mesh) => {
+      const at = hull.geometry.getAttribute("position");
+      return Array.from({ length: at.count }, (_, i) =>
+        hull.localToWorld(new Vector3().fromBufferAttribute(at, i)),
+      );
+    };
+    const outline = points(hulls[dome] as Mesh);
+    const top = Math.max(...outline.map((p) => p.y));
+    expect(top).toBeCloseTo(part.position.y + part.size.y / 2 + 0.05, 2);
+    // A box has corners up there; a dome narrows to its crown.
+    for (const p of outline.filter((q) => q.y > top - part.size.y * 0.1)) {
+      expect(Math.hypot(p.x - part.position.x, p.z - part.position.z)).toBeLessThan(
+        part.size.x * 0.3,
+      );
+    }
+    // The other parts are boxes still.
+    for (const [i, hull] of hulls.entries()) {
+      if (i !== dome) expect(hull.geometry.type).toBe("BoxGeometry");
+    }
   });
 });

@@ -7,6 +7,8 @@ export interface AgentsLayerProps {
   agents: readonly AgentView[];
   /** The project these agents work in. */
   projectId?: string | null;
+  /** Where one city shows several projects: the project of each agent. */
+  projectOf?: ((agentId: string) => string | undefined) | undefined;
   reducedMotion?: boolean;
   /**
    * Hands label text and world anchors to the world-labels slot (M3.03). Called when text or
@@ -21,6 +23,7 @@ export interface AgentsLayerProps {
 export function AgentsLayer({
   agents,
   projectId = null,
+  projectOf,
   reducedMotion = false,
   onLabels,
   now,
@@ -55,7 +58,7 @@ export function AgentsLayer({
         <AgentBlock
           key={agent.id}
           agent={agent}
-          projectId={projectId}
+          projectId={projectOf?.(agent.id) ?? projectId}
           reducedMotion={reducedMotion}
           localLabel={onLabels === undefined}
           {...(now === undefined ? {} : { now })}

@@ -27,3 +27,8 @@
   color: var(--tv-accent);
   font-size: 0.6875rem;
 }
+
+.stopped {
+  color: var(--tv-text-muted);
+  font-size: 0.6875rem;
+}

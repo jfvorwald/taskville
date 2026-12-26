@@ -6,7 +6,6 @@ import {
   type Material,
   type Mesh,
   type Object3D,
-  type OrthographicCamera,
   RingGeometry,
   Vector3,
 } from "three";
@@ -15,9 +14,7 @@ import { useData } from "../../../data/react.ts";
 import { type DataStore, dataStore } from "../../../data/store.ts";
 import { agentColors } from "../../agents/identity.ts";
 import type { AgentView } from "../../agents/types.ts";
-import { type CameraRig, cameraRig } from "../../interaction/cameraRig.ts";
-import { selectionStore } from "../../interaction/selection.ts";
-import { easeCameraTo, highlightState } from "./highlightState.ts";
+import { highlightState } from "./highlightState.ts";
 import { type HighlightStore, highlightStore } from "./highlightStore.ts";
 
 const DIM_OPACITY = 0.25;
@@ -29,8 +26,6 @@ function bounceLift(elapsedMs: number): number {
   if (elapsedMs < 0 || elapsedMs >= BOUNCE_MS) return 0;
   return Math.sin((elapsedMs / BOUNCE_MS) * Math.PI) * BOUNCE_HEIGHT;
 }
-const EASE_PER_SECOND = 6;
-const SETTLED = 0.01;
 const RING_Y = 0.02;
 
 function viewOf(agent: Agent, parent: Agent | undefined): AgentView {
@@ -136,8 +131,8 @@ interface Lifted {
 
 /**
  * While a Crew tab is open: dims every bot outside the family, outlines the family on the ground
- * in the parent's trim color, draws dotted tethers parent to child, bounces the hovered bot, and
- * eases the camera to a family member the user picks without changing zoom. Renders in the scene.
+ * in the parent's trim color, draws dotted tethers parent to child and bounces the hovered bot. It
+ * never moves the camera. Renders in the scene.
  *
  * Other layers (SubagentCrew, AgentBlock) rewrite a bot's height and materials in their own frame
  * callbacks, in whatever order they registered. So the dim and the lift are applied in the frame
@@ -146,14 +141,11 @@ interface Lifted {
 export function CrewHighlight({
   store = dataStore,
   inputs = highlightStore,
-  rig = cameraRig,
   reducedMotion = false,
 }: {
   store?: DataStore;
   inputs?: HighlightStore;
-  /** The rig the city's CameraDriver reads; a pick pans it, so an orbited camera still follows. */
-  rig?: CameraRig;
-  /** No bounce, and the camera moves in one step. */
+  /** No bounce. */
   reducedMotion?: boolean;
 }) {
   const { openAgentId, hoveredId } = useSyncExternalStore(
@@ -178,7 +170,6 @@ export function CrewHighlight({
     const grand = parent.parentAgentId === undefined ? undefined : agents?.[parent.parentAgentId];
     return agentColors(viewOf(parent, grand)).trim;
   }, [state.parentId, agents]);
-  const target = useRef<{ x: number; z: number } | null>(null);
   const bounce = useRef<{ id: string | null; start: number; lifted: Lifted | null }>({
     id: null,
     start: 0,
@@ -200,31 +191,6 @@ export function CrewHighlight({
       delete w.__taskvilleCrewHighlight;
     };
   }, []);
-
-  // A pick inside the family eases the camera to that bot (zoom is never touched).
-  useEffect(() => {
-    let last = selectionStore.getSnapshot();
-    return selectionStore.subscribe(() => {
-      const id = selectionStore.getSnapshot();
-      if (id === last) return;
-      last = id;
-      if (id === null || !state.familyIds.includes(id)) return;
-      const at = agentGroups(scene).get(id);
-      if (at !== undefined) {
-        const world = worldOf(at);
-        target.current = { x: world.x, z: world.z };
-      }
-    });
-  }, [scene, state.familyIds]);
-
-  // Reset (or any return to the default view) during an ease ends it.
-  useEffect(
-    () =>
-      rig.subscribe(() => {
-        if (rig.isDefault()) target.current = null;
-      }),
-    [rig],
-  );
 
   // Brings the dim and the lift up to date on the given bots. Safe to call any number of times a
   // frame: the lift is taken off where it was left (if the bot's own system did not already
@@ -304,26 +270,11 @@ export function CrewHighlight({
     };
   }, [gl, scene]);
 
-  const focus = useMemo(() => new Vector3(), []);
-  useFrame(({ camera, invalidate }, delta) => {
-    if (target.current === null && idleRef.current()) return;
-    if (!idleRef.current()) sync.current(groupsOf(scene));
+  useFrame(({ invalidate }) => {
+    if (idleRef.current()) return;
+    sync.current(groupsOf(scene));
     // The hop and the dim need a draw per frame while they run, even on demand rendering.
     if (bounce.current.lifted !== null) invalidate();
-    const goal = target.current;
-    if (goal !== null && (camera as OrthographicCamera).isOrthographicCamera === true) {
-      // Where the camera looks on the ground: its position slid along its view direction to y = 0.
-      camera.getWorldDirection(focus);
-      const t = -camera.position.y / focus.y;
-      const at = { x: camera.position.x + focus.x * t, z: camera.position.z + focus.z * t };
-      const next = easeCameraTo({ ...at, zoom: camera.zoom }, goal);
-      const dx = next.x - at.x;
-      const dz = next.z - at.z;
-      const k = reducedMotion ? 1 : Math.min(1, delta * EASE_PER_SECOND);
-      // Through the rig, so CameraDriver keeps turn and zoom and applies the move itself.
-      rig.panBy(dx * k, dz * k);
-      if (reducedMotion || Math.abs(dx) + Math.abs(dz) < SETTLED) target.current = null;
-    }
   });
 
   if (!state.active) return null;

@@ -90,13 +90,29 @@ export interface AreaQuery {
   readonly kind?: AgentKindView | undefined;
 }
 
-/** Where an agent doing `activity` should be, or null when the activity names no place. */
-export function areaFor(table: ActivityAreaTable, q: AreaQuery): AreaId | null {
+export interface ResolvedArea {
+  readonly area: AreaId;
+  /** What supplied it: the lead's running team, a role rule, or the activity's mapping. */
+  readonly from: "team" | "role" | "activity";
+}
+
+/** Where an agent should be and why, or null when nothing names a place. */
+export function resolveArea(
+  table: ActivityAreaTable,
+  q: AreaQuery & { readonly dispatched?: boolean },
+): ResolvedArea | null {
+  if (q.dispatched === true) return { area: "dispatch", from: "team" };
   if (q.agentType !== undefined && (q.kind === undefined || q.kind === "subagent")) {
     const type = q.agentType.toLowerCase();
     for (const rule of table.agentTypes) {
-      if (type.includes(rule.match.toLowerCase())) return rule.area;
+      if (type.includes(rule.match.toLowerCase())) return { area: rule.area, from: "role" };
     }
   }
-  return table.activities[q.activity] ?? null;
+  const area = table.activities[q.activity] ?? null;
+  return area === null ? null : { area, from: "activity" };
+}
+
+/** Where an agent doing `activity` should be, or null when the activity names no place. */
+export function areaFor(table: ActivityAreaTable, q: AreaQuery): AreaId | null {
+  return resolveArea(table, q)?.area ?? null;
 }

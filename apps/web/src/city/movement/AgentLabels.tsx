@@ -54,6 +54,11 @@ export function AgentLabels({ anchors }: OverlayProps) {
               >
                 <span className={styles.name}>{r.name}</span>
                 <span className={styles.status}>{r.status}</span>
+                {r.stopped !== undefined && (
+                  <span className={styles.stopped} data-testid="agent-label-stopped">
+                    {r.stopped}
+                  </span>
+                )}
                 {note !== null && (
                   <span className={styles.onTheWay} data-testid="agent-label-on-break">
                     {note}

@@ -7,6 +7,7 @@ import { initialState, type ProjectState, reduce } from "../../data/domain.ts";
 import { createDataStore } from "../../data/store.ts";
 import { ringMaterial } from "../attention/resources.ts";
 import { CityAgents } from "./CityAgents.tsx";
+import { createLabelStore } from "./labels.ts";
 
 // One clock (roborev 5804): the city's attention marks run on the clock of the DataStore they are
 // given, not on `Date.now`. The store here is built with an injected `now` that is far from the
@@ -89,5 +90,58 @@ describe("CityAgents attention clock", () => {
 
   it("pulses at the slowed rate when the store clock is 10 min and 500 ms after", async () => {
     expect(await ringStepAt(SINCE_MS + 10 * MIN + 500)).toBe(6);
+  }, 30_000);
+});
+
+// M11.16: an intent is stamped with the navigation clock when it arrives, not when the next frame
+// draws it, so a long gap between frames neither shortens nor stretches its 350 ms.
+describe("CityAgents destination clock", () => {
+  const working = (value: "researching" | "testing"): ProjectState => {
+    const base = registered(eventBuilder(), "a1").reduce(reduce, initialState(PROJECT));
+    return {
+      ...base,
+      activity: {
+        a1: {
+          agentId: "a1",
+          activity: value,
+          heuristic: false,
+          since: SINCE,
+          openSessionCount: 1,
+        },
+      },
+    } as unknown as ProjectState;
+  };
+
+  it("counts the 350 ms from the arrival of the new destination", async () => {
+    const store = createDataStore({ now: () => SINCE_MS });
+    store.getState().reset(PROJECT);
+    store.getState().applySnapshotState(working("researching"));
+    const labels = createLabelStore();
+    let root: RootState | undefined;
+    const screen = await render(
+      <div style={{ width: 240, height: 180 }}>
+        <Canvas
+          frameloop="never"
+          onCreated={(s) => {
+            root = s;
+          }}
+        >
+          <CityAgents store={store} labels={labels} reducedMotion={false} />
+        </Canvas>
+      </div>,
+    );
+    try {
+      await vi.waitFor(() => expect(labels.getSnapshot()).toHaveLength(1), FRAME_WAIT);
+      root?.advance(10);
+      store.getState().applySnapshotState(working("testing"));
+      await vi.waitFor(
+        () => expect(labels.getSnapshot()[0]?.status).toContain("Testing"),
+        FRAME_WAIT,
+      );
+      root?.advance(10.4);
+      expect(labels.getSnapshot()[0]?.status).toContain("Toward Test Lab");
+    } finally {
+      await screen.unmount();
+    }
   }, 30_000);
 });

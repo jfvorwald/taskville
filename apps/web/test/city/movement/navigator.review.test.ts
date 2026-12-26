@@ -197,15 +197,14 @@ describe("S1: a subagent spawned at its parent's building", () => {
 });
 
 describe("S4: a held, queued walker that is handed a slot", () => {
-  it("keeps exactly one plaza safe node, and gives it back when released", () => {
+  it("records a slot handed to a held walker, and walks there once answered", () => {
     const nav = createNavigator();
     const clock = { t: 0 };
     const lab = ["a", "b", "c", "d"].map((id) => work(id, "test_lab"));
     nav.sync(lab, { place: true });
     nav.tick(clock.t);
 
-    // w is already held at a plaza point (the one on e's way). e then walks to line up for the
-    // full Test Lab and is held mid-walk, so it takes another plaza point on its way to it.
+    // w is held from the start. e walks to line up for the full Test Lab and is held mid-walk.
     const holdW = work("w", "review", { hold: true });
     nav.sync([holdW, ...lab, work("e", "test_lab")]);
     run(nav, clock, 4_500);
@@ -214,8 +213,7 @@ describe("S4: a held, queued walker that is handed a slot", () => {
     nav.sync([holdW, ...lab, work("e", "test_lab", { hold: true })]);
     run(nav, clock, 250);
 
-    // w is answered (its plaza point is free again) and d leaves in the same update: the freed
-    // slot goes to e, which is still held and still walking to its safe point.
+    // w is answered and d leaves in the same update: the freed slot goes to e, which is still held.
     const after = [
       work("w", "review"),
       ...["a", "b", "c"].map((id) => work(id, "test_lab")),
@@ -226,16 +224,19 @@ describe("S4: a held, queued walker that is handed a slot", () => {
     run(nav, clock, 60_000);
     const e = must(nav, "e");
     expect(e.state).toBe("stuck");
-    expect(onPlazaNode(e)).toBe(true);
     expect(e.slotId).toBe("test_lab:3");
+    const held = { x: e.x, z: e.z };
+    expect(dist(held, slot("test_lab:3"))).toBeGreaterThan(0.6);
+    run(nav, clock, 5_000);
+    expect(dist(must(nav, "e"), held)).toBeLessThan(1e-9);
 
-    // Answered: e walks to its slot and gives its plaza point back.
+    // Answered: e walks to its slot.
     nav.sync([...after, work("e", "test_lab")]);
     run(nav, clock, 90_000);
     expect(dist(must(nav, "e"), slot("test_lab:3"))).toBeLessThan(1e-6);
 
-    // Nothing leaked: five other agents, held one after another, get five distinct plaza points
-    // (there are only five).
+    // Nothing leaked: five other agents, held one after another, stay at five distinct plaza
+    // points (there are only five).
     const areas = ["workshop", "review", "security", "archives", "dispatch"] as const;
     const heldIds: string[] = [];
     for (const [i] of areas.entries()) {

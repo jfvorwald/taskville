@@ -29,6 +29,7 @@ import { CITY_LAYOUT } from "../../layout/index.ts";
 import { agentAnchorId } from "../../movement/AgentLabels.tsx";
 import { collapseCrew, crewMarkerLabel, recordedWork } from "./crew.ts";
 import { crewLineage, HELPER_SCALE } from "./generation.ts";
+import { createHelperWalk, type HelperWalk } from "./helperWalk.ts";
 import { parentIsWaiting, type SubagentPhase, stillFrame } from "./lifecycle.ts";
 import {
   crewGeometries,
@@ -39,7 +40,14 @@ import {
   placeMarker,
   placePill,
 } from "./resources.ts";
-import { CrewFormation, clearOfParent, groundSpot, reachOf } from "./spots.ts";
+import {
+  asideOfSessions,
+  CrewFormation,
+  clearOfParent,
+  groundSpot,
+  reachOf,
+  standsBy,
+} from "./spots.ts";
 import { type CrewSignal, crewSignal, SIGNAL_HEX } from "./tint.ts";
 import {
   type CrewFamily,
@@ -51,12 +59,15 @@ import {
 export interface SubagentCrewProps {
   store?: DataStore;
   anchors?: AnchorSource;
+  /** Where one city shows several projects: the project of each helper, for its colour. */
+  projectOf?: ((agentId: string) => string | undefined) | undefined;
   /** Freeze the walking: bots jump between the door and their spot, and vanish without fading. */
   reducedMotion?: boolean;
 }
 
 /** Where the bot of this step is drawn; read before the next one. */
 const drawn = { x: 0, z: 0 };
+const turned = { x: 0, z: 0 };
 
 /**
  * The subagents of every parent in the store, mounted inside the scene's `<Canvas>`: small bots
@@ -67,6 +78,7 @@ const drawn = { x: 0, z: 0 };
 export function SubagentCrew({
   store = dataStore,
   anchors = worldAnchors,
+  projectOf,
   reducedMotion = false,
 }: SubagentCrewProps) {
   const agents = useData((s) => s.agents, store);
@@ -107,6 +119,15 @@ export function SubagentCrew({
     }
     return result;
   }, [agents, attention, lineages]);
+  // A helper with an open request stops where it is until the request is answered.
+  const asking = useMemo(
+    () => new Set(attention.filter((a) => a.level === "needs_you").map((a) => a.agentId)),
+    [attention],
+  );
+  const sessions = useMemo(
+    () => agents.filter((a) => a.parentAgentId === undefined).map((a) => a.id),
+    [agents],
+  );
   const tracker = useRef<CrewTracker | null>(null);
   tracker.current ??= createCrewTracker();
   const crew = tracker.current;
@@ -117,8 +138,8 @@ export function SubagentCrew({
   // Observing is idempotent: a repeated render never restarts a subagent's walk.
   // biome-ignore lint/correctness/useExhaustiveDependencies: lifecycleVersion reaps elapsed visits without another store event.
   const families = useMemo(
-    () => crew.sync(agents, store.now()),
-    [crew, agents, store, lifecycleVersion],
+    () => crew.sync(agents, store.now(), asking),
+    [crew, agents, asking, store, lifecycleVersion],
   );
   return (
     <>
@@ -130,11 +151,14 @@ export function SubagentCrew({
           places={places.current}
           store={store}
           anchors={anchors}
+          projectOf={projectOf}
           reducedMotion={reducedMotion}
           onSettled={onSettled}
           byId={byId}
           subtreeSignals={subtreeSignals}
           work={work}
+          sessions={sessions}
+          asking={asking}
         />
       ))}
       {attention
@@ -175,6 +199,8 @@ interface BotHandle {
   fade: number;
   trouble: boolean;
   footing: { x: number; z: number; detouring: boolean } | undefined;
+  /** Where it is drawn between the places planned for it. */
+  walk: HelperWalk;
 }
 
 interface CrewFamilyViewProps {
@@ -183,12 +209,17 @@ interface CrewFamilyViewProps {
   places: Map<string, Place>;
   store: DataStore;
   anchors: AnchorSource;
+  projectOf: SubagentCrewProps["projectOf"];
   reducedMotion: boolean;
   onSettled: () => void;
   byId: ReadonlyMap<string, Agent>;
   subtreeSignals: ReadonlyMap<string, CrewSignal>;
   /** What each subagent at work is doing, for its pose. */
   work: ReadonlyMap<string, WorkArea>;
+  /** The agents nobody started, whose ground the helpers of others leave them. */
+  sessions: readonly string[];
+  /** Who has an open request. */
+  asking: ReadonlySet<string>;
 }
 
 function CrewFamilyView({
@@ -197,11 +228,14 @@ function CrewFamilyView({
   places,
   store,
   anchors,
+  projectOf,
   reducedMotion,
   onSettled,
   byId,
   subtreeSignals,
   work,
+  sessions,
+  asking,
 }: CrewFamilyViewProps) {
   const attention = useData((s) => s.attention, store);
   const projectId = useData((s) => s.projectId, store);
@@ -309,6 +343,32 @@ function CrewFamilyView({
     [store],
   );
 
+  // Out of sight. One that is still asking, or has not yet caught up since it asked, keeps its
+  // place and the way its parent goes on from it, and comes back there.
+  function putAway(id: string, bot: BotHandle, nowMs: number) {
+    bot.root.visible = false;
+    const door = lastDoor.current;
+    const holds = tracker.holds(id);
+    if ((holds || bot.walk.owes) && bot.footing !== undefined && door !== undefined) {
+      bot.walk.step({
+        x: bot.input.x,
+        z: bot.input.z,
+        parentX: door.x,
+        parentZ: door.z,
+        heading: bot.input.heading,
+        // Waiting there, not walking: nobody sees it move.
+        asking: true,
+        still: reducedMotion,
+        nowMs,
+      });
+      if (!holds) tracker.lag(id, false, nowMs);
+      return;
+    }
+    bot.footing = undefined;
+    bot.walk.reset();
+    tracker.lag(id, false, nowMs);
+  }
+
   useFrame(({ camera }) => {
     const g = root.current;
     if (g === null) return;
@@ -335,8 +395,7 @@ function CrewFamilyView({
       // way down.
       g.visible = false;
       for (const [id, bot] of bots.current) {
-        bot.root.visible = false;
-        bot.footing = undefined;
+        putAway(id, bot, nowMs);
         const frame = tracker.frame(id, nowMs);
         const representative = representHidden(
           id,
@@ -399,15 +458,19 @@ function CrewFamilyView({
       for (const id of family.deepIds) representHidden(id, deeper.current, deeper.current);
     }
 
-    const view = collapseCrew(live.current, {
-      nowMs,
-      ...(fannedAtMs.current === undefined ? {} : { fannedAtMs: fannedAtMs.current }),
-    });
+    // One that asks itself comes first, then one whose own crew does.
+    const view = collapseCrew(
+      live.current,
+      {
+        nowMs,
+        ...(fannedAtMs.current === undefined ? {} : { fannedAtMs: fannedAtMs.current }),
+      },
+      (id) => (asking.has(id) ? 2 : subtreeSignals.get(id) === "needs_you" ? 1 : 0),
+    );
     slots.current.clear();
-    live.current.forEach((id, i) => {
+    view.individual.forEach((id, i) => {
       slots.current.set(id, i);
     });
-    const shown = new Set(view.individual);
     const courierId =
       family.parentGeneration > 0 && ancestorIds.length > 1 ? ancestorIds.at(-1) : undefined;
     const courier =
@@ -427,19 +490,27 @@ function CrewFamilyView({
       }
     }
 
+    // Sessions standing by, and where each of the helpers out is, or is to be.
+    const beside: { x: number; z: number; asking: boolean }[] = [];
+    for (const id of sessions) {
+      const at = id === family.parentId ? undefined : anchors.getAnchor(agentAnchorId(id));
+      if (at === undefined) continue;
+      const point = { x: at[0], z: at[2], asking: asking.has(id) };
+      if (standsBy(point, point.asking)) beside.push(point);
+    }
+    const around = workSpots.map((spot) => groundSpot(spot, reach, 1));
+    // With no walking, those that finish together all arrive at the door at once.
+    const home: { x: number; z: number }[] = [];
+
     for (const [id, bot] of bots.current) {
       const found = tracker.frame(id, nowMs);
       const index = slots.current.get(id);
-      if (found === undefined || index === undefined || !shown.has(id)) {
-        bot.root.visible = false;
-        bot.footing = undefined;
-        const representative = representHidden(
-          id,
-          bot.root,
-          found === undefined || index === undefined ? null : marker.current,
-        );
+      if (found === undefined || index === undefined) {
+        putAway(id, bot, nowMs);
+        const gone = found === undefined || !live.current.includes(id);
+        const representative = representHidden(id, bot.root, gone ? null : marker.current);
         // Gone: its running crew stays where it last stood. Behind the marker: its crew goes with it.
-        if (found === undefined || index === undefined) places.delete(id);
+        if (gone) places.delete(id);
         else {
           const hiddenPlace = places.get(id);
           if (hiddenPlace === undefined)
@@ -459,53 +530,84 @@ function CrewFamilyView({
       bot.root.userData.crewRepresentative = bot.root.visible ? bot.root : null;
       const desired = groundSpot(spot, reach, f.outward);
       const prior = bot.footing;
+      // One coming back along its parent's way has no use for a way planned on foot from where
+      // it was, which a building between them can end short of the door.
       const planned =
-        !reducedMotion && prior && (f.outward < 1 || prior.detouring)
+        !reducedMotion && prior && !bot.walk.trailing && (f.outward < 1 || prior.detouring)
           ? formation.doorStep(parentAnchor, desired, prior, reach)
           : desired;
       bot.footing ??= { x: 0, z: 0, detouring: false };
       bot.footing.x = doorX + planned.x;
       bot.footing.z = doorZ + planned.z;
       bot.footing.detouring = Math.hypot(planned.x - desired.x, planned.z - desired.z) > 1e-8;
-      const { x, z } = clearOfParent(planned, family.parentGeneration, spot.radius, drawn);
-      // `input` still holds the place it was last drawn at.
-      const goneX = prior === undefined ? 0 : doorX + x - bot.input.x;
-      const goneZ = prior === undefined ? 0 : doorZ + z - bot.input.z;
-      const step = Math.hypot(goneX, goneZ);
-      bot.root.position.set(x, 0, z);
-      if (bot.root.visible) {
-        const point = anchorPoint.current;
-        point[0] = doorX + x;
-        point[1] = LABEL_HEIGHT * HELPER_SCALE;
-        point[2] = doorZ + z;
-        anchors.setAnchor(agentAnchorId(id), point);
-      } else anchors.removeAnchor(agentAnchorId(id));
-      const place = places.get(id);
-      if (place === undefined) places.set(id, { x: doorX + x, z: doorZ + z });
-      else {
-        place.x = doorX + x;
-        place.z = doorZ + z;
-        place.hidden = false;
-        place.representative = null;
-      }
+      const apart = clearOfParent(planned, family.parentGeneration, spot.radius, drawn);
+      const { x, z } = asideOfSessions(
+        apart,
+        parentAnchor,
+        beside,
+        around.filter((_, other) => other !== index),
+        homeward && !reducedMotion,
+        turned,
+        reducedMotion && homeward ? home : [],
+      );
+      around[index] = { x, z, angle: spot.angle };
+      if (homeward) home.push({ x, z });
+      const signal = signalsRef.current.get(id);
       // The parent can walk on while it takes the result: the helper turns to it, and backs off
       // when the parent comes after it.
       const faces = f.phase === "handing_over" ? Math.atan2(-x, -z) : undefined;
+      const asking = signal === "needs_you";
+      const at = bot.walk.step({
+        x: doorX + x,
+        z: doorZ + z,
+        parentX: doorX,
+        parentZ: doorZ,
+        heading: bot.input.heading,
+        asking: tracker.holds(id),
+        still: reducedMotion,
+        backing: faces !== undefined,
+        nowMs,
+      });
+      tracker.lag(id, at.behind, nowMs);
+      // `input` still holds the place it was last drawn at.
+      const goneX = prior === undefined ? 0 : at.x - bot.input.x;
+      const goneZ = prior === undefined ? 0 : at.z - bot.input.z;
+      const step = Math.hypot(goneX, goneZ);
+      bot.root.position.set(at.x - doorX, 0, at.z - doorZ);
+      if (bot.root.visible) {
+        const point = anchorPoint.current;
+        point[0] = at.x;
+        point[1] = LABEL_HEIGHT * HELPER_SCALE;
+        point[2] = at.z;
+        anchors.setAnchor(agentAnchorId(id), point);
+      } else anchors.removeAnchor(agentAnchorId(id));
+      const place = places.get(id);
+      if (place === undefined) places.set(id, { x: at.x, z: at.z });
+      else {
+        place.x = at.x;
+        place.z = at.z;
+        place.hidden = false;
+        place.representative = null;
+      }
       const backs = faces !== undefined && goneX * x + goneZ * z > 0;
-      // On the way it faces where it goes, so that the standing foot does not slide.
+      // On the way it faces where it goes, so that the standing foot does not slide. Stopped by
+      // a request, it keeps the way it faced.
       bot.root.rotation.y =
-        !reducedMotion && step > STEP_EPSILON && step < MAX_STEP
-          ? Math.atan2(goneX, goneZ) + (backs ? Math.PI : 0)
-          : homeward
-            ? desired.angle + Math.PI
-            : desired.angle;
-      const signal = signalsRef.current.get(id);
+        at.turn !== undefined
+          ? at.turn
+          : tracker.holds(id) && prior !== undefined
+            ? bot.input.heading
+            : !reducedMotion && step > STEP_EPSILON && step < MAX_STEP
+              ? Math.atan2(goneX, goneZ) + (backs ? Math.PI : 0)
+              : homeward
+                ? desired.angle + Math.PI
+                : desired.angle;
       const input = bot.input;
-      input.x = doorX + x;
-      input.z = doorZ + z;
+      input.x = at.x;
+      input.z = at.z;
       input.heading = bot.root.rotation.y;
       input.work = f.phase === "working" ? workRef.current.get(id) : undefined;
-      input.asking = signal === "needs_you";
+      input.asking = asking;
       input.carrying = f.carrying;
       input.faces = faces;
       input.viewer = viewer;
@@ -563,7 +665,7 @@ function CrewFamilyView({
         <CrewBot
           key={member.id}
           member={member}
-          projectId={projectId}
+          projectId={projectOf?.(member.id) ?? projectId}
           record={attention.find((a) => a.agentId === member.id)}
           reducedMotion={reducedMotion}
           now={store.now}
@@ -702,6 +804,7 @@ function CrewBot({ member, projectId, record, reducedMotion, now, register }: Cr
       fade: -1,
       trouble: false,
       footing: undefined,
+      walk: createHelperWalk(),
     });
     return () => register(member.id, null);
   }, [register, member.id, robot, suit, mark, collar]);
