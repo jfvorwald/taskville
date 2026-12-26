@@ -872,6 +872,38 @@ describe("the all-project city preview", () => {
     expect(card()?.textContent).not.toContain("echo second");
   });
 
+  it("keeps the recorded requests in sight in History at 480 x 360 (M11.18)", async () => {
+    await page.viewport(480, 360);
+    const harness = appEngine();
+    const alpha = eventLog("alpha");
+    harness.engine.add("alpha", [...asks(alpha, "lead", "r1"), ...asks(alpha, "mate", "r2")]);
+    harness.hold("alpha", "r1", "echo one");
+    harness.hold("alpha", "r2", "echo two");
+    await mount(harness);
+    const slots = () => [
+      ...document.querySelectorAll<HTMLElement>('[data-testid="compact-slots"] [data-request]'),
+    ];
+    await expect.poll(() => slots().length, WAIT).toBe(2);
+    await page.getByRole("button", { name: "Close the agent list" }).click();
+    await page.getByRole("button", { name: "History", exact: true }).click();
+    const back = page.getByRole("button", { name: /^Back to live/ });
+    await expect.element(back, WAIT).toBeVisible();
+    await expect.poll(() => slots().length, WAIT).toBe(2);
+    const region = document.querySelector('[data-testid="compact-slots"]') as HTMLElement;
+    const timeline = document.querySelector('input[type="range"]')?.parentElement as HTMLElement;
+    const box = region.getBoundingClientRect();
+    // Room for a request at a time, the rest by scrolling, and clear of the recording's controls.
+    expect(box.height).toBeGreaterThanOrEqual(80);
+    expect(box.bottom).toBeLessThanOrEqual(timeline.getBoundingClientRect().top + 1);
+    for (const slot of slots()) {
+      slot.scrollIntoView({ block: "nearest" });
+      const at = slot.getBoundingClientRect();
+      const hit = document.elementFromPoint(at.left + at.width / 2, at.top + 20);
+      expect(slot.contains(hit), slot.textContent ?? "").toBe(true);
+    }
+    expect(timeline.getBoundingClientRect().bottom).toBeLessThanOrEqual(360);
+  });
+
   it("fits five projects and a long name in the header at 1190 px (M11.18)", async () => {
     await page.viewport(1190, 705);
     const harness = appEngine();

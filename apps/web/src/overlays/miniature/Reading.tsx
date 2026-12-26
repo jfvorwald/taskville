@@ -3,6 +3,7 @@ import { selectionStore } from "../../city/interaction/selection.ts";
 import type { ViewerContext } from "../../data/capabilities.ts";
 import type { DataStore } from "../../data/store.ts";
 import type { ProjectsSource } from "../../wiring/agentWords.ts";
+import { AGENTS_BUTTON } from "../agent-list/drawer.ts";
 import type { OverlayProps } from "../host/types.ts";
 import { CardFace } from "./faces.tsx";
 import { useCardList, waited } from "./list.ts";
@@ -51,18 +52,25 @@ export function Reading(props: ReadingProps) {
     };
   }, [store, projects]);
 
-  // The row that opened the sheet takes the keyboard back when the sheet goes.
+  // What opened the sheet takes the keyboard back when the sheet goes: the row, or the counted
+  // button. Where that has gone, the nearest control does, never the page.
   const root = useRef<HTMLDivElement>(null);
-  const opened = useRef<string | null>(null);
+  const counted = useRef<HTMLButtonElement>(null);
+  const opened = useRef<{ key: string; counted: boolean } | null>(null);
   useEffect(() => {
     if (selectedId !== null || opened.current === null) return;
-    const key = opened.current;
+    const from = opened.current;
     opened.current = null;
-    const rows = root.current?.querySelectorAll<HTMLElement>("[data-card]") ?? [];
-    [...rows].find((row) => row.dataset.card === key)?.focus();
+    const rows = [...(root.current?.querySelectorAll<HTMLElement>("[data-card]") ?? [])];
+    const opener = from.counted ? counted.current : rows.find((r) => r.dataset.card === from.key);
+    const near =
+      opener ??
+      root.current?.querySelector<HTMLElement>("button") ??
+      document.querySelector<HTMLElement>(`[${AGENTS_BUTTON}]`);
+    near?.focus();
   }, [selectedId]);
-  const pick = (card: Card) => {
-    opened.current = card.key;
+  const pick = (card: Card, byCount = false) => {
+    opened.current = { key: card.key, counted: byCount };
     // The host's selection names a person only; a request goes to the store beside it.
     if (card.request === undefined) selection.select(card.agentId);
     else selectionStore.select(card.agentId, card.request.id);
@@ -80,7 +88,7 @@ export function Reading(props: ReadingProps) {
       breakTime={breakTime}
       age={waited(card, now)}
       watch={nothing}
-      onPick={pick}
+      onPick={(picked) => pick(picked)}
       onPoint={nothing}
     />
   );
@@ -110,7 +118,8 @@ export function Reading(props: ReadingProps) {
               type="button"
               className={styles.more}
               aria-label={`${more} more ${more === 1 ? "request" : "requests"}: open request ${next.request?.number}`}
-              onClick={() => pick(next)}
+              ref={counted}
+              onClick={() => pick(next, true)}
             >
               +{more}
             </button>

@@ -1,5 +1,6 @@
 import {
   type ReactNode,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -55,6 +56,7 @@ import {
 import type { RenderOverlay } from "./host/OverlayHost.tsx";
 import { drawing } from "./miniature/drawing.ts";
 import { Reading } from "./miniature/Reading.tsx";
+import { SheetClose } from "./miniature/SheetClose.tsx";
 import styles from "./overlays.module.css";
 import {
   SETTINGS_OVERLAY_ID,
@@ -310,6 +312,7 @@ export function OverlayRoot({
     const agent = preview === null ? record.agentId : preview.sceneId(of, record.agentId);
     selectionStore.select(agent, record.requestId);
   };
+  const closeSheet = useCallback(() => selectionStore.select(null), []);
   // Under the desktop size, and wherever the city cannot be drawn, the cards are a list or two
   // slots under it, with the foot's line among them.
   const size = useSize();
@@ -360,7 +363,18 @@ export function OverlayRoot({
     if (id === recentLineOverlay.id) return listing ? null : recent;
     return undefined;
   };
-  let render: RenderOverlay = (id, Overlay, props) => shared(id, props) ?? <Overlay {...props} />;
+  // Under the desktop size, and without the city, what is open carries its own way out.
+  const closable = (id: string, sheet: ReactNode) =>
+    listing && (id === ACTION_CARD_ID || id === AGENT_PANEL_ID) ? (
+      <>
+        <SheetClose onClose={closeSheet} />
+        {sheet}
+      </>
+    ) : (
+      sheet
+    );
+  let render: RenderOverlay = (id, Overlay, props) =>
+    shared(id, props) ?? closable(id, <Overlay {...props} />);
   if (preview !== null) {
     const ownSelection = live
       ? {
@@ -382,7 +396,8 @@ export function OverlayRoot({
               ...(live ? { feedFocus: preview.feedFocus(owner) } : {}),
             }
           : {};
-      return (
+      return closable(
+        id,
         <PresentedSidebar
           key={owner}
           store={live ? preview.project(owner) : store}
@@ -390,7 +405,7 @@ export function OverlayRoot({
           liveTarget={preview.plain(liveTarget)}
         >
           <Overlay {...props} {...forPanel} selection={ownSelection} />
-        </PresentedSidebar>
+        </PresentedSidebar>,
       );
     };
   }

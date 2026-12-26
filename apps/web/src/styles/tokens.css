@@ -42,6 +42,11 @@
     --tv-head: 44px;
     --tv-city: max(80px, calc(100vh - 44px - 44px - 148px));
   }
+
+  /* In History the recording's controls take the foot, so the city gives them room. */
+  :root[data-history="true"] {
+    --tv-city: 64px;
+  }
 }
 
 *,

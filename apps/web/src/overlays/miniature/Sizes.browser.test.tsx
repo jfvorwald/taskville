@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { BRIDGE_SOURCE_ID } from "../../../../../packages/domain/src/reducer/attention/index.ts";
 import {
@@ -13,7 +13,7 @@ import {
 import { App } from "../../App.tsx";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import { movementLabels } from "../../city/movement/labels.ts";
-import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
+import { DEFAULT_PROJECT_ID, projectSelection, selectProject } from "../../data/project.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import "../../styles/tokens.css";
 
@@ -267,4 +267,130 @@ it("shows the list while the drawing is lost, and keeps the selection when it re
   await vi.waitFor(() => expect(one("reading-list")).toBeNull(), WAIT);
   expect(selectionStore.getSnapshot()).toBe(last);
   expect(getComputedStyle(canvas).visibility).toBe("visible");
+});
+
+/** A canvas that gives no WebGL 2 context: every one, or only those the page is drawing on. */
+function withoutWebgl(only: (canvas: HTMLCanvasElement) => boolean = () => true) {
+  const real = HTMLCanvasElement.prototype.getContext;
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (
+    this: HTMLCanvasElement,
+    ...args: Parameters<typeof real>
+  ) {
+    return args[0] === "webgl2" && only(this) ? null : real.apply(this, args);
+  } as typeof real);
+}
+
+const closeSheet = () =>
+  all('[data-slot="sidebar"] button').find((b) => b.getAttribute("aria-label") === "Close");
+
+it("bounds the settings panel to a compact window and scrolls it", async () => {
+  const { engine } = askers(1);
+  await appOn(engine, "p", COMPACT);
+  await vi.waitFor(() => expect(button(/^Settings$/u)).toBeDefined(), WAIT);
+  button(/^Settings$/u)?.click();
+  const inside = () =>
+    all('[data-slot="sidebar"] :is(button, input, select)').filter(
+      (el) => el.getBoundingClientRect().width > 0,
+    );
+  await vi.waitFor(() => expect(inside().length).toBeGreaterThan(3), WAIT);
+  // The panel itself ends inside the window: what is past its foot is reached by scrolling it.
+  for (const panel of all('[data-slot="sidebar"] > *')) {
+    expect(panel.getBoundingClientRect().bottom).toBeLessThanOrEqual(COMPACT.height + 1);
+  }
+  const last = inside().at(-1) as HTMLElement;
+  last.scrollIntoView({ block: "nearest" });
+  const box = last.getBoundingClientRect();
+  expect(box.bottom).toBeLessThanOrEqual(COMPACT.height + 1);
+  expect(box.top).toBeGreaterThanOrEqual(0);
+  const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+  expect(last.closest("label")?.contains(hit) || last.contains(hit)).toBe(true);
+});
+
+it.each([
+  ["with the city", false],
+  ["without WebGL 2", true],
+])("closes a sheet by its own control and by Escape, back to its row, %s", async (_name, bare) => {
+  if (bare) withoutWebgl();
+  const { engine, last } = askers(1);
+  await appOn(engine, "p", PHONE);
+  await vi.waitFor(() => expect(numbered()).toHaveLength(2), WAIT);
+
+  for (const how of ["control", "Escape"]) {
+    const row = rows()[1] as HTMLElement;
+    row.focus();
+    row.click();
+    await vi.waitFor(() => expect(cardText()).toContain(`${last}-second`), WAIT);
+    if (how === "control") {
+      const close = closeSheet();
+      expect(close, "a close control").toBeDefined();
+      const box = close?.getBoundingClientRect() as DOMRect;
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(43.5);
+      close?.click();
+    } else {
+      await userEvent.keyboard("{Escape}");
+    }
+    await vi.waitFor(() => expect(one("action-card")).toBeNull(), WAIT);
+    await vi.waitFor(() => expect(document.activeElement, how).toBe(rows()[1]), WAIT);
+  }
+});
+
+it("keeps the list where the probe finds WebGL 2 and the renderer cannot start", async () => {
+  withoutWebgl((canvas) => canvas.isConnected);
+  const { engine } = askers(1);
+  await appOn(engine, "p", PHONE);
+  await vi.waitFor(() => expect(numbered()).toHaveLength(2), WAIT);
+  await vi.waitFor(
+    () => expect(one("reading-list")?.textContent).toContain("The city cannot be drawn."),
+    WAIT,
+  );
+  expect(document.querySelector("canvas")).toBeNull();
+  await vi.waitFor(() => expect(button(/^Agents 1$/u)).toBeDefined(), WAIT);
+});
+
+it("chooses a project on a phone, and starts from the remembered one", async () => {
+  const { engine } = askers(1);
+  const emit = eventLog("q");
+  engine.add("q", [register(emit, "other")]);
+  localStorage.setItem("taskville.project", "q");
+  await appOn(engine, "p", PHONE);
+  const picker = () => document.querySelector<HTMLSelectElement>('select[aria-label="Project"]');
+  await vi.waitFor(() => expect(picker()?.value).toBe("q"), WAIT);
+  expect(projectSelection.getState().projectId).toBe("q");
+  await userEvent.selectOptions(picker() as HTMLSelectElement, "p");
+  expect(projectSelection.getState().projectId).toBe("p");
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(PHONE.width);
+  expect(small()).toEqual([]);
+});
+
+it("returns the keyboard to the counted button it came from, or to a control", async () => {
+  const { engine, last } = askers(2);
+  await appOn(engine, "p", COMPACT);
+  const more = () => button(/^1 more request: open request 3$/u);
+  await vi.waitFor(() => expect(more()).toBeDefined(), WAIT);
+  const opener = more() as HTMLElement;
+  opener.focus();
+  opener.click();
+  await vi.waitFor(() => expect(cardText()).toContain(`${last}-second`), WAIT);
+  selectionStore.select(null);
+  await vi.waitFor(() => expect(document.activeElement).toBe(more()), WAIT);
+
+  // The request it opened goes, and the button with it.
+  more()?.click();
+  await vi.waitFor(() => expect(cardText()).toContain(`${last}-second`), WAIT);
+  const emit = eventLog("p");
+  engine.publish({
+    ...emit(
+      "request.resolved",
+      { requestId: `${last}-second`, resolution: "answered_elsewhere" },
+      { agentId: last, sourceId: BRIDGE_SOURCE_ID, at: 20 },
+    ),
+    ingestSequence: engine.log("p").length + 1,
+    sourceEventId: "gone",
+  });
+  await vi.waitFor(() => expect(more()).toBeUndefined(), WAIT);
+  selectionStore.select(null);
+  await vi.waitFor(() => {
+    expect(document.activeElement).not.toBe(document.body);
+    expect(one("compact-slots")?.parentElement?.contains(document.activeElement)).toBe(true);
+  }, WAIT);
 });

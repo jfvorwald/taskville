@@ -19,13 +19,6 @@ export const drawing = {
   getSnapshot: (): boolean => drawable,
 };
 
-/** Whether this browser gives a WebGL 2 context at all. The one asked for is given back. */
-export function canDraw(document_: Document = document): boolean {
-  const context = document_.createElement("canvas").getContext("webgl2");
-  context?.getExtension("WEBGL_lose_context")?.loseContext();
-  return context !== null;
-}
-
 /** Follows the canvas the city is drawn on. The renderer itself asks for the drawing back. */
 export function watchDrawing(canvas: HTMLCanvasElement): void {
   canvas.addEventListener("webglcontextlost", () => drawing.set(false));

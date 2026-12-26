@@ -355,6 +355,12 @@
   bottom: 40vh;
 }
 
+@media (max-height: 539px) {
+  .compact.past {
+    bottom: 30vh;
+  }
+}
+
 /* Close rows: two requests, four people and the last change stand on a phone at once. */
 .reading {
   gap: 6px;
@@ -464,4 +470,29 @@
 .slots .offer {
   -webkit-line-clamp: 2;
   line-clamp: 2;
+}
+
+/* The sheet's close control, at its top corner. */
+.close {
+  position: absolute;
+  z-index: 1;
+  top: 4px;
+  right: 4px;
+}
+
+.close button {
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--tv-text-muted);
+  border-radius: var(--tv-radius);
+  background: var(--tv-surface);
+  color: var(--tv-text);
+  font: inherit;
+  font-size: 1.25rem;
+  cursor: pointer;
+}
+
+.close button:focus-visible {
+  outline: 3px solid var(--tv-focus);
+  outline-offset: 2px;
 }

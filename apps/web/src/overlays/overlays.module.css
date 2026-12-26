@@ -191,9 +191,10 @@
       center / contain no-repeat;
   }
 
-  /* In History the time and the recording stand on a row under the header. */
+  /* In History the time and the recording, and what went wrong, stand on a row under the
+     header. */
   .layer
-    ~ :global(div:has(> button[aria-label="History"]):has(> span[title^="HISTORY"]))::after {
+    ~ :global(div:has(> button[aria-label="History"]):has(> :is(span[title^="HISTORY"], [role="status"])))::after {
     content: "";
     order: 1;
     flex-basis: 100%;
@@ -276,9 +277,14 @@
     left: auto;
     bottom: auto;
     width: max-content;
+    max-height: 100%;
   }
 
+  /* Taller than a short window, the panel scrolls inside it. */
   .layer :global([data-slot="sidebar"]:has([data-settings-toggle]) > *) {
+    box-sizing: border-box;
+    max-height: 100vh;
+    overflow-y: auto;
     padding: calc((var(--tv-head, 56px) - 44px) / 2) 8px 0 0;
     pointer-events: none;
   }
@@ -295,6 +301,14 @@
 
 /* A compact city is too short to stand controls on, or to stand a sheet under. */
 @media (max-height: 539px) {
+  /* A recording's controls keep to the foot, under the two slots. */
+  .layer ~ :global(div:has(> input[type="range"])) {
+    right: 0;
+    bottom: 0;
+    left: 0;
+    max-height: 30vh;
+  }
+
   .layer :global([data-slot="sidebar"]) {
     top: var(--tv-head, 56px);
   }
