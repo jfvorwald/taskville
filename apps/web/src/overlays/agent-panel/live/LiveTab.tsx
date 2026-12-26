@@ -788,6 +788,14 @@ function RequestEntry({ tool, position, size }: { tool: string; position: number
   );
 }
 
+const filesWords = (count: number) => (count === 1 ? "1 file" : `${count} files`);
+
+/** A run of Reads: how many files, and how often where one was read again. */
+function readWords(calls: number, files: number, known: boolean): string {
+  if (!known) return `Read ${calls} times`;
+  return files < calls ? `Read ${filesWords(files)}, ${calls} times` : `Read ${filesWords(files)}`;
+}
+
 /** A run of Read calls or of Search calls: one card that expands to the files or the patterns. */
 function GroupCard({
   kind,
@@ -835,8 +843,11 @@ function GroupCard({
         : (string(input.pattern) ?? string(input.query));
     return subject === undefined ? [] : [capLine(safe(subject))];
   });
+  // The heading and Details count the same thing: files, where every Read records its own.
+  const recorded = new Set(calls.flatMap((call) => call.filePaths)).size;
+  const known = calls.every((call) => call.filePaths.length > 0);
   const sentence = [
-    kind === "read" ? `Read ${calls.length} files` : `Searched ${calls.length} times`,
+    kind === "search" ? `Searched ${calls.length} times` : readWords(calls.length, recorded, known),
   ];
   const onToggle = () => toggleOpen(calls[0].toolCallId, !open);
   // The group's node is its least settled member: running, then failed, then unfinished.
@@ -872,7 +883,7 @@ function GroupCard({
         onToggle={onToggle}
         details={
           <>
-            {all.length ? <p>{all.length === 1 ? "1 file" : `${all.length} files`}</p> : null}
+            {all.length && (kind === "search" || known) ? <p>{filesWords(all.length)}</p> : null}
             {unloaded > 0 ? (
               <p>{`results of ${unloaded} more ${unloaded === 1 ? "search" : "searches"} not loaded`}</p>
             ) : null}

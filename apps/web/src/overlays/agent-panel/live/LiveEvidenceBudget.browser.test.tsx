@@ -23,6 +23,7 @@ const read = (group: string, n: number) => ({
   id: `budget-${group}-${n}`,
   tool: "Read",
   input: { file_path: `/synthetic/budget/${group}-${n}.ts` },
+  filePaths: [`/synthetic/budget/${group}-${n}.ts`],
   output: { file: `body ${group} ${n}` },
 });
 const grep = (n: number) => ({
