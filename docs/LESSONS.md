@@ -20,6 +20,30 @@ Entry format:
 
 ## Entries
 
+### L-260. Check what main becomes, not only each branch
+- **Date** 2026-12-26 · **Milestone** M11 · **Ticket** #615 · **Recorded by** lead
+- **What happened** Every branch had passed on its own. Checking the merged state of each step found a formatting error from a conflict, and two tests of #578 that the stricter filter of #576 had changed.
+- **Lesson** When several branches merge in a row, simulate the merges and check each state before the first one.
+- **Action** The checks ran on the simulated states, and each merge compared main with the state it was checked as.
+
+### L-259. Compare a filter with its earlier versions on generated text
+- **Date** 2026-12-26 · **Milestone** M11 · **Ticket** #576 · **Recorded by** lead
+- **What happened** Fixes for new spellings of a password name twice let an old spelling through again. The reviewer found both, the tests did not.
+- **Lesson** After each change to a filter, run the old and the new version on the same generated texts and list what was hidden and shows now.
+- **Action** `context.test.ts` tries 25 names in every casing with every joiner. The last change was compared with six versions on 665,280 texts.
+
+### L-258. Measure what an exception is worth before patching it
+- **Date** 2026-12-26 · **Milestone** M11 · **Ticket** #576 · **Recorded by** lead
+- **What happened** Reviews kept finding codes and links beside harmless names such as "password reset", which the filter let through on purpose. Counting showed that this exception saved none of 235 plans and 2 of 17,391 lines.
+- **Lesson** When an exception needs its second patch, count what it saves. If that is next to nothing, remove it.
+- **Action** Removed in #576.
+
+### L-257. Look at the picture, not only at the boxes
+- **Date** 2026-12-26 · **Milestone** M11 · **Ticket** #583, #615 · **Recorded by** lead
+- **What happened** Tests that compared screen boxes passed while people stood in front of each other, because a raised hand and a boot reach outside the box that looks roomy.
+- **Lesson** Plan spacing from the drawn pixels, and look at a capture of a busy moment before calling a layout done.
+- **Action** The placement tests measure the drawn outline. #588 compares the running city with the approved pictures.
+
 ### L-256. Measure contrast at the edge, on the drawn picture
 - **Date** 2026-12-24 · **Milestone** M11 · **Ticket** #582 · **Recorded by** lead
 - **What happened** A contrast test looked 14 px into the helmet and passed on the pale face, while Courier's dark visor ended the edge in a dark street in up to 42 percent of the rows. A review questioned the test twice before the band was narrowed.
