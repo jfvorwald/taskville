@@ -25,7 +25,7 @@ import { fixedNow, hookId, T0 } from "./claude-code/helpers.ts";
 /** Each appears once in what is sent in, and must never be found in a file or a log. */
 const SECOND_LINE = ["synthetic", "second", "line", "marker"].join("-");
 const PASSWORD = ["synthetic", "planted", "hunter2"].join("-");
-const TOKEN = ["sk", "-ant-", "synthetic-planted-token-0000".repeat(4)].join("");
+const TOKEN = ["sk", "-ant-", "synthetic-planted-value-0000".repeat(4)].join("");
 const PLANTED = [SECOND_LINE, PASSWORD, TOKEN];
 const SPOOLED_AT = "2026-10-31T11:00:00.000Z";
 
