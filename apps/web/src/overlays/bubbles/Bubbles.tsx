@@ -15,7 +15,7 @@ import { getSettingsStore } from "../settings/store.ts";
 import styles from "./bubbles.module.css";
 import { bubbleCandidates } from "./candidates.ts";
 import { type BreakBubble, selectBubblesWithBreaks } from "./chatter.ts";
-import type { Bubble } from "./select.ts";
+import { type Bubble, ownIds, type SeedOf } from "./select.ts";
 
 /** How often the open quip windows are re-checked. Bubbles last 4 s, so this is coarse enough. */
 const TICK_MS = 500;
@@ -62,6 +62,7 @@ function useBubbles(
   history: boolean,
   plan: BreakPlan,
   breakTime: boolean,
+  seedOf: SeedOf,
 ): readonly Shown[] {
   const records = useData((s) => s.attention, store);
   const requests = useData((s) => s.state?.requests, store);
@@ -70,7 +71,13 @@ function useBubbles(
     const update = () => {
       const now = store.now();
       // Agents the layer would hide must not use up one of the three bubbles.
-      const candidates = bubbleCandidates(records, requests ?? {}, now, selectedAgentId).filter(
+      const candidates = bubbleCandidates(
+        records,
+        requests ?? {},
+        now,
+        selectedAgentId,
+        seedOf,
+      ).filter(
         (c) =>
           anchors.project(agentAnchorId(c.agentId), { margin: ANCHOR_MARGIN })?.visible === true,
       );
@@ -85,7 +92,7 @@ function useBubbles(
           chatterEnabled: breakTime,
           isVisible,
         },
-        { selectedAgentId, now, theme },
+        { selectedAgentId, now, theme, seedOf },
       );
       const next = picked.map((bubble) => {
         const candidate = candidates.find((item) => item.agentId === bubble.agentId);
@@ -116,7 +123,10 @@ function useBubbles(
               : breakStart !== undefined
                 ? Math.max(0, now - breakStart)
                 : candidate
-                  ? (quipElapsedMs({ ...candidate, sinceMs }, now) ?? 0)
+                  ? (quipElapsedMs(
+                      { ...seedOf(candidate.agentId, candidate.eventId), sinceMs },
+                      now,
+                    ) ?? 0)
                   : undefined,
         };
       });
@@ -138,7 +148,7 @@ function useBubbles(
       clearTimeout(settle);
       unsubscribe();
     };
-  }, [anchors, records, requests, selectedAgentId, theme, store, history, plan, breakTime]);
+  }, [anchors, records, requests, selectedAgentId, theme, store, history, plan, breakTime, seedOf]);
   return bubbles;
 }
 
@@ -151,7 +161,8 @@ export function Bubbles({
   anchors,
   selection,
   store = dataStore,
-}: OverlayProps & { store?: DataStore }) {
+  seedOf = ownIds,
+}: OverlayProps & { store?: DataStore; seedOf?: SeedOf }) {
   const theme = useTheme((s) => s.themeId);
   const reducedMotion = useReducedMotion();
   const plan = useBreakPlan({ store });
@@ -169,6 +180,7 @@ export function Bubbles({
     mode === "history",
     plan,
     breakTime,
+    seedOf,
   );
   // Cards, signs, requests and people come first: a bubble over one of them is dropped.
   const taken = useSyncExternalStore(

@@ -22,6 +22,7 @@ import { DEFAULT_PROJECT_ID, selectProject } from "../data/project.ts";
 import { dataStore } from "../data/store.ts";
 import { attentionStore } from "../overlays/header/attentionSync.ts";
 import { getSettingsStore } from "../overlays/settings/store.ts";
+import { pickQuip } from "../quips/index.ts";
 import "../styles/tokens.css";
 import { createCityPreview } from "./cityPreview.ts";
 
@@ -528,6 +529,38 @@ describe("the all-project city preview", () => {
     for (const bubble of document.querySelectorAll('[data-testid="quip-bubble"]')) {
       expect(bubble.textContent).not.toContain("echo");
     }
+  });
+
+  it("says a live wait as its recording would, where projects share the IDs (M11.18)", async () => {
+    await page.viewport(1440, 900);
+    const harness = twins();
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(2);
+    await page.getByRole("button", { name: "Close the agent list" }).click();
+    // The city keeps the plain ID for one project's "lead" and tells the other's apart.
+    const scoped = () => rows().find((r) => r.dataset.agentId !== "lead")?.dataset.agentId ?? "";
+    const own = scoped().includes("alpha") ? harness.projects.alpha : harness.projects.beta;
+    expect(scoped()).not.toBe("");
+    // A request ID whose line differs under the city's own ID, so that the two can be told apart.
+    const quip = (agentId: string, eventId: string) =>
+      pickQuip({ agentId, eventId, level: "needs_you", theme: "cyberpunk" });
+    const id = Array.from({ length: 20 }, (_, i) => `fresh${i}`).find(
+      (one) => quip("lead", one) !== quip(scoped(), one),
+    ) as string;
+    // A request that opens now, so that its quip is due.
+    const now = (Date.now() - Date.parse(at(0))) / 1000;
+    act(() =>
+      harness.engine.publish(
+        own.emit(
+          "request.opened",
+          { requestId: id, kind: "permission", toolName: "Bash" },
+          { ...own.ids, sourceId: BRIDGE_SOURCE_ID, at: now },
+        ),
+      ),
+    );
+    const line = quip("lead", id);
+    const said = () => document.querySelector('[data-testid="quip-bubble"]')?.textContent ?? "";
+    await expect.poll(said, { timeout: 10_000 }).toContain(line);
   });
 
   it("chimes once for a new live request, and never for what it reads to catch up", async () => {

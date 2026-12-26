@@ -36,6 +36,7 @@ import { ListSource } from "./agent-list/source.ts";
 import type { CostSource } from "./agent-panel/cost/index.ts";
 import { currentFile } from "./agent-panel/shell/facts.ts";
 import { AGENT_PANEL_ID } from "./agent-panel/shell/index.ts";
+import { Bubbles, bubblesOverlay } from "./bubbles/Bubbles.tsx";
 import { attentionStore, useAttentionFeed, useAttentionReady } from "./header/attentionSync.ts";
 import { CountsHeader } from "./header/CountsHeader.tsx";
 import { useSize } from "./header/desktop.ts";
@@ -387,6 +388,14 @@ export function OverlayRoot({
     ) : (
       sheet
     );
+  // A quip is seeded from the IDs the project records, so that History says it again (M11.18).
+  const seedOf = useCallback(
+    (agentId: string, eventId: string) => ({
+      agentId: preview?.ref(agentId)?.id ?? agentId,
+      eventId: preview?.ref(eventId)?.id ?? eventId,
+    }),
+    [preview],
+  );
   let render: RenderOverlay = (id, Overlay, props) =>
     shared(id, props) ?? closable(id, <Overlay {...props} />);
   if (preview !== null) {
@@ -400,6 +409,9 @@ export function OverlayRoot({
     render = (id, Overlay, props) => {
       const own = shared(id, props);
       if (own !== undefined) return own;
+      if (id === bubblesOverlay.id && live) {
+        return <Bubbles {...props} store={store} seedOf={seedOf} />;
+      }
       if (id === fileScreenOverlay.id) return <CityFileScreen store={preview.scene} />;
       if (id !== ACTION_CARD_ID && id !== AGENT_PANEL_ID) return <Overlay {...props} />;
       // PresentedAgentPanel hands these on to AgentPanel.

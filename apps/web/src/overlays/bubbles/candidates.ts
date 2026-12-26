@@ -1,6 +1,6 @@
 import { type Attention, SILENT_THRESHOLD_MS } from "../../data/domain.ts";
 import { quipVisibleAt } from "../../quips/index.ts";
-import type { BubbleCandidate } from "./select.ts";
+import { type BubbleCandidate, ownIds, type SeedOf } from "./select.ts";
 
 /** The slice of the store's requests a bubble reads: only the recorded tool name. */
 export type RequestTools = Readonly<Record<string, { toolName?: string } | undefined>>;
@@ -18,6 +18,7 @@ export function bubbleCandidates(
   requests: RequestTools,
   now: number,
   selectedAgentId?: string | null,
+  seedOf: SeedOf = ownIds,
 ): BubbleCandidate[] {
   const seen = new Set<string>();
   const candidates: BubbleCandidate[] = [];
@@ -28,7 +29,7 @@ export function bubbleCandidates(
     if (Number.isNaN(sinceMs)) continue;
     const eventId = record.requestId ?? `${record.kind}@${record.since}`;
     const startMs = record.kind === "silent" ? sinceMs + SILENT_THRESHOLD_MS : sinceMs;
-    if (!quipVisibleAt({ agentId: record.agentId, eventId, sinceMs: startMs }, now)) continue;
+    if (!quipVisibleAt({ ...seedOf(record.agentId, eventId), sinceMs: startMs }, now)) continue;
     seen.add(record.agentId);
     const toolName =
       record.requestId === undefined ? undefined : requests[record.requestId]?.toolName;
