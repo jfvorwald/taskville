@@ -4,6 +4,11 @@ import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { BRIDGE_SOURCE_ID } from "../../../../../packages/domain/src/reducer/attention/index.ts";
 import {
+  projectStateHash,
+  REDUCER_VERSION,
+  replay,
+} from "../../../../../packages/domain/src/reducer/index.ts";
+import {
   eventLog,
   FakeCityEngine,
   register,
@@ -81,6 +86,37 @@ function appFetch(engine: FakeCityEngine, waiting: readonly unknown[] = []) {
     }
     if (url.pathname.includes("/input") || url.pathname.includes("/cost")) {
       return new Response("{}", { status: 404 });
+    }
+    // History: the live recording of a project, up to its latest moment.
+    const [area, id = "", leaf] = url.pathname.split("/").slice(2).map(decodeURIComponent);
+    if (area === "projects" && leaf === "timelines") {
+      const log = engine.log(id);
+      const timeline = {
+        id: `live:${id}`,
+        kind: "live",
+        projectId: id,
+        firstSequence: 1,
+        lastSequence: log.length,
+        firstAt: log[0]?.receivedAt,
+        lastAt: log.at(-1)?.receivedAt,
+        eventCount: log.length,
+      };
+      return Response.json({ projectId: id, timelines: [timeline] });
+    }
+    if (area === "timelines" && leaf === "state") {
+      const projectId = id.slice("live:".length);
+      const cursor = Number(url.searchParams.get("at"));
+      const state = replay(projectId, engine.log(projectId).slice(0, cursor));
+      return Response.json({
+        timelineId: id,
+        at: state.head,
+        cursor: state.head,
+        reducerVersion: REDUCER_VERSION,
+        stateHash: projectStateHash(state),
+        state,
+        attention: [],
+        computedAt: new Date().toISOString(),
+      });
     }
     return engine.fetch(input, init);
   };
@@ -576,4 +612,62 @@ it.each([
     await vi.waitFor(() => expect(one(open)).toBeNull(), WAIT);
     await vi.waitFor(() => expect(document.activeElement, open).toBe(opener()), WAIT);
   }
+});
+
+it.each([
+  ["a phone", PHONE],
+  ["a short window", COMPACT],
+])("lays a recording's controls and chips clear of each other on %s", async (_name, size) => {
+  const made = askers(2);
+  const emit = eventLog("q");
+  const ids = { agentId: "other", sessionId: "session-other" };
+  made.engine.add("q", [
+    register(emit, "other"),
+    emit("session.started", {}, ids),
+    emit(
+      "request.opened",
+      { requestId: "other-first", kind: "permission", toolName: "Bash" },
+      { ...ids, sourceId: BRIDGE_SOURCE_ID, at: 9 },
+    ),
+  ]);
+  await appOn(made.engine, "p", size);
+  const asked = () => all('[data-testid="agent-label"][data-request]');
+  await vi.waitFor(() => expect(button(/^History$/u)).toBeDefined(), WAIT);
+  button(/^History$/u)?.click();
+  const chip = () => document.querySelector<HTMLElement>('span[title^="HISTORY"]');
+  await vi.waitFor(() => expect(chip()).not.toBeNull(), WAIT);
+  await vi.waitFor(() => expect(asked().length).toBeGreaterThan(0), WAIT);
+  const back = () => button(/^Back to live/u);
+  const shown = () =>
+    [...all('[data-slot="header"] :is(button, select)'), chip(), back(), ...asked()].filter(
+      (el): el is HTMLElement => (el?.getClientRects().length ?? 0) > 0,
+    );
+  await vi.waitFor(() => {
+    const crossed = shown().flatMap((a, i, list) =>
+      list.slice(i + 1).flatMap((b) => {
+        const one = a.getBoundingClientRect();
+        const two = b.getBoundingClientRect();
+        const over =
+          Math.min(one.right, two.right) - Math.max(one.left, two.left) > 1 &&
+          Math.min(one.bottom, two.bottom) - Math.max(one.top, two.top) > 1;
+        const name = (el: Element) => el.getAttribute("aria-label") ?? el.textContent;
+        return over ? [`${name(a)} on ${name(b)}`] : [];
+      }),
+    );
+    expect(crossed).toEqual([]);
+    // "Back to live" keeps to the top of the screen (M6.09).
+    expect(back()?.getBoundingClientRect().bottom).toBeLessThan(size.height / 3);
+  }, WAIT);
+
+  // An open recorded request stands over whatever the header holds under its first row.
+  asked()[0]?.click();
+  await vi.waitFor(() => expect(one("action-card")).not.toBeNull(), WAIT);
+  const onTop = (el: Element) => {
+    const box = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + 2));
+  };
+  await vi.waitFor(() => {
+    expect(onTop(one("action-card")?.querySelector("h2") as Element), "heading").toBe(true);
+    expect(onTop(closeSheet() as Element), "close").toBe(true);
+  }, WAIT);
 });

@@ -153,6 +153,10 @@ function placeSidebar(root: HTMLDivElement) {
     const inRow = wrapped ? history.querySelector<HTMLElement>(":scope > button") : history;
     root.style.setProperty("--tv-history-width", `${inRow?.offsetWidth ?? 0}px`);
   }
+  // Under the desktop size a recording's row stands under what the header holds under its first
+  // row.
+  const held = header.querySelector<HTMLElement>("[data-header-under]");
+  root.style.setProperty("--tv-under", `${held?.offsetHeight ?? 0}px`);
   const floating = root.querySelector<HTMLElement>("[data-settings-floating]");
   const { bottom } = header.getBoundingClientRect();
   const toggleTop = bottom - root.getBoundingClientRect().top + 8;

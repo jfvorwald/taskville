@@ -186,6 +186,7 @@
     content: "";
     order: 1;
     flex-basis: 100%;
+    height: var(--tv-under, 0px);
   }
 
   .layer :global([data-history-bar] > :not(button)) {
@@ -259,6 +260,13 @@
     margin-inline-start: auto;
   }
 
+  /* In a recording its rows take the top of the city, so the camera stands in the two empty
+     corners at its foot. */
+  .layer:has([data-history-bar] > span[title^="HISTORY"])
+    :global([role="group"][aria-label="Camera"]) {
+    top: calc(var(--tv-head, 56px) + var(--tv-city, 34vh) - 46px);
+  }
+
   /* The settings panel hangs from its button, which stays in the header's row. */
   .layer :global([data-slot="sidebar"]:has([data-settings-toggle])) {
     top: 0;
@@ -281,6 +289,12 @@
     pointer-events: auto;
   }
 
+  /* An open request or panel stands over what the header holds under its first row. */
+  .layer
+    :global([data-slot="sidebar"]:is([data-overlays~="action-card"], [data-overlays~="agent-panel"])) {
+    z-index: 6;
+  }
+
   /* Opened, it is over the camera. */
   .layer :global([data-slot="sidebar"]:has([data-settings-toggle][aria-expanded="true"])) {
     z-index: 6;
@@ -299,6 +313,11 @@
 
   .layer :global([data-slot="sidebar"]) {
     top: var(--tv-head, 56px);
+  }
+
+  /* The recording's time stands at the left, and "Back to live" beside it. */
+  .layer :global([data-history-bar] > span[title^="HISTORY"]) {
+    margin-inline-end: auto;
   }
 
   .layer :global([role="group"][aria-label="Camera"]) {

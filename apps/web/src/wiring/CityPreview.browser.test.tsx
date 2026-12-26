@@ -472,6 +472,8 @@ describe("the all-project city preview", () => {
         .map((r) => r.textContent)
         .join("\n");
     await page.getByRole("button", { name: "History", exact: true }).click();
+    // The recording is up: the live rows say `notes.md` too.
+    await expect.poll(() => document.querySelector('[title^="HISTORY"]'), WAIT).not.toBeNull();
     await expect.poll(heard, WAIT).toMatch(/notes\.md/);
 
     // Something new happens live, in both projects, while the recording is on screen.

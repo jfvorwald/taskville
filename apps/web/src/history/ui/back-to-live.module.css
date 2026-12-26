@@ -26,3 +26,14 @@
   outline: 2px solid var(--tv-focus, #79c0ff);
   outline-offset: 2px;
 }
+
+/* A short window's city holds one row only: under the desktop size this shares it with the
+   recording's time (M11.18). */
+@media (max-height: 539px) {
+  .pill {
+    top: calc(var(--tv-head, 56px) + 16px) !important;
+    right: 8px;
+    left: auto;
+    transform: none;
+  }
+}

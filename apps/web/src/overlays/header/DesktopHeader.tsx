@@ -129,7 +129,7 @@ export function DesktopHeader(props: DesktopHeaderProps) {
           nothing to choose between, so the list is only there for a recording, to say whose. */}
       {small && <ProjectPicker silent={everyProject === true} />}
       {/* Under the row where it is short; in it at desktop size. */}
-      <div className={styles.under}>
+      <div className={styles.under} data-header-under="" data-recorded={recorded || undefined}>
         {trouble !== undefined && (
           <p className={styles.trouble} role="status">
             {trouble}

@@ -412,3 +412,11 @@
 .slot {
   display: contents;
 }
+
+/* A short window has no room in a recording for the live chips beside the recording's own row:
+   "Live: N need you" in the header says it, and opens them. */
+@media (max-height: 539px) {
+  .bar.small .under[data-recorded] > :not([role="status"]) {
+    display: none;
+  }
+}
