@@ -3956,3 +3956,365 @@ describe("stage D: effects", () => {
     expect(played()).toEqual(["merge-burst", "merge-burst"]);
   });
 });
+
+// Stage E: what #587 asks to be checked, where no test above says it whole.
+
+/** An asking card in the city, by its project. */
+const cityCard = (project: string) =>
+  cardsAsking(true).find((one) => one.dataset.project === project);
+const openCity = async (project: string) => {
+  await expect.poll(() => cityCard(project), WAIT).toBeDefined();
+  await userEvent.click(cityCard(project) as HTMLElement);
+};
+const decisions = () =>
+  page
+    .getByRole("button", { name: /^(Allow once|Deny)$/ })
+    .elements()
+    .filter((button) => !(button as HTMLButtonElement).disabled);
+/** Every request whose exact input was asked for, as "project request". */
+function watchingInputs(served: typeof fetch) {
+  const inputs: string[] = [];
+  const fetcher: typeof fetch = (input, init) => {
+    const url = new URL(String(input), location.origin);
+    const [, , area, id = ""] = url.pathname.split("/").map(decodeURIComponent);
+    if (area === "requests") inputs.push(`${url.searchParams.get("projectId")} ${id}`);
+    return served(input, init);
+  };
+  return { inputs, fetch: fetcher };
+}
+
+describe("stage E: one run through every state", () => {
+  afterEach(() => getSettingsStore().set("privacyMode", false));
+
+  const KITE_REQUEST = "bridge:request:f1100002-0000-4000-8000-000000000001";
+  const KITE_ASKER = "f1100000-0000-4000-8000-000000000001";
+  const agentIds = () => rows().map((r) => r.dataset.agentId ?? "");
+  const inProjects = () =>
+    agentIds()
+      .map((id) => projectOfAgent.get(id))
+      .sort();
+  const askers = () =>
+    cardsAsking(true)
+      .map((one) => one.dataset.project)
+      .sort();
+  const KITE = Array<string>(4).fill("kite-fen");
+  const LANTERN = Array<string>(2).fill("lantern-shoal");
+  const ALL = [...KITE, ...LANTERN];
+  const BOTH = ["kite-fen", "lantern-shoal"];
+
+  // Breaks if any state loses or invents an agent or a request, offers a decision it must not,
+  // or sends anything by itself.
+  it("keeps all six agents and both requests, live, recorded, private, offline, resumed, late and unpaired", async () => {
+    const harness = everydayEngine();
+    harness.hold("kite-fen", KITE_REQUEST, "echo held-in-kite", KITE_ASKER);
+    await mount({ fetch: withArchive(harness.fetch, "kite-fen", "Before the storm") });
+
+    // Live.
+    await expect.poll(inProjects, WAIT).toEqual(ALL);
+    await expect.poll(askers, WAIT).toEqual(BOTH);
+    await expect.poll(() => document.title, WAIT).toBe("(2) Taskville");
+    await openCity("kite-fen");
+    await expect.poll(() => card()?.textContent, WAIT).toContain("echo held-in-kite");
+    await expect.poll(() => decisions().length, WAIT).toBe(2);
+    await openCity("lantern-shoal");
+    await expect.poll(() => card()?.textContent, WAIT).toContain("not held by Taskville");
+    expect(decisions()).toEqual([]);
+
+    // Recorded: each project's own, then an archive of one. Nothing can be answered.
+    const choose = (name: string) =>
+      page
+        .getByRole("group", { name: "Projects" })
+        .getByRole("button", { name: new RegExp(`^${name}(:|$)`) })
+        .click(WAIT);
+    for (const [project, name, members] of [
+      ["kite-fen", "Kite Fen", KITE],
+      ["lantern-shoal", "Lantern Shoal", LANTERN],
+    ] as const) {
+      await closeList();
+      await choose(name);
+      await openList();
+      await openHistory();
+      await expect.poll(recording, WAIT).toBe(true);
+      await expect.poll(inProjects, WAIT).toEqual(members);
+      await expect.poll(askers, WAIT).toEqual([project]);
+      await openCity(project);
+      await expect.poll(() => card()?.getAttribute("data-readonly"), WAIT).toBe("true");
+      expect(decisions()).toEqual([]);
+      if (project === "kite-fen") {
+        await page.getByLabelText("Timeline", { exact: true }).selectOptions(ARCHIVE);
+        await expect
+          .poll(() => document.querySelector('span[title^="HISTORY"]')?.getAttribute("title"), WAIT)
+          .toContain("Before the storm");
+        await expect.poll(inProjects, WAIT).toEqual(members);
+        expect(decisions()).toEqual([]);
+      }
+      await backToLive().click();
+      await expect.poll(recording, WAIT).toBe(false);
+    }
+    await closeList();
+    await allProjects().click();
+    await openList();
+    await expect.poll(inProjects, WAIT).toEqual(ALL);
+    await expect.poll(askers, WAIT).toEqual(BOTH);
+
+    // Private: the same people and requests, by number.
+    const words = () => [...rows(), ...cardsAsking(true)].map((one) => one.textContent).join("\n");
+    act(() => getSettingsStore().set("privacyMode", true));
+    await expect.poll(words, WAIT).toMatch(/Session \d/);
+    expect(words()).not.toMatch(/Brindlefin|index-scout|canopy|tidepool|held-in-kite/);
+    expect(inProjects()).toEqual(ALL);
+    expect(askers()).toEqual(BOTH);
+    expect(document.title).toBe("(2) Taskville");
+    expect(decisions()).toEqual([]);
+    act(() => getSettingsStore().set("privacyMode", false));
+    await expect.poll(words, WAIT).toMatch(/Brindlefin/);
+
+    // One project offline: it keeps its people and requests, and only the other can be answered.
+    let down = true;
+    harness.engine.fail(
+      (url) => down && isSnapshot(url) && url.includes("/lantern-shoal/"),
+      () => new Response("{}", { status: 503 }),
+      1_000,
+    );
+    act(() => harness.engine.gap("lantern-shoal"));
+    await openCity("lantern-shoal");
+    await expect.poll(() => card()?.textContent, WAIT).toContain("Not connected to Taskville");
+    expect(inProjects()).toEqual(ALL);
+    expect(askers()).toEqual(BOTH);
+    await openCity("kite-fen");
+    await expect.poll(() => decisions().length, WAIT).toBe(2);
+    down = false;
+    await openCity("lantern-shoal");
+    await expect.poll(() => card()?.textContent, WAIT).not.toContain("Not connected");
+
+    // Hidden and resumed: what happened meanwhile arrives, once, over one stream.
+    const lantern = eventLog("lantern-shoal");
+    for (const _ of harness.engine.log("lantern-shoal")) {
+      lantern("agent.connected", {}, { agentId: "unused" });
+    }
+    const codex = {
+      agentId: "codex:f1100000-0000-4000-8000-000000000004",
+      sessionId: "f1100000-0000-4000-8000-000000000004",
+      sourceId: "codex",
+    };
+    let visibility = "hidden";
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => visibility,
+    });
+    onTestFinished(() => {
+      Reflect.deleteProperty(document, "visibilityState");
+    });
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      harness.engine.drop();
+      harness.engine.append(
+        lantern(
+          "tool_call.started",
+          { toolCallId: "meanwhile", toolName: "Edit", filePaths: ["/synthetic/meanwhile.ts"] },
+          codex,
+        ),
+      );
+    });
+    visibility = "visible";
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    await expect.poll(words, WAIT).toMatch(/meanwhile\.ts/);
+    expect(inProjects()).toEqual(ALL);
+    expect(askers()).toEqual(BOTH);
+    await expect.poll(() => harness.open(), WAIT).toBe(1);
+
+    // Late data: a request that arrives after the fact counts as expired, wherever it is said.
+    const kite = eventLog("kite-fen");
+    for (const _ of harness.engine.log("kite-fen")) kite("agent.connected", {}, { agentId: "no" });
+    const second = {
+      agentId: "claude-code:f1100000-0000-4000-8000-000000000002",
+      sessionId: "f1100000-0000-4000-8000-000000000002",
+    };
+    act(() =>
+      harness.engine.publish(
+        kite(
+          "request.opened",
+          { requestId: "late", kind: "permission", toolName: "Bash" },
+          { ...second, sourceId: BRIDGE_SOURCE_ID, late: true },
+        ),
+        // And something after it, which shows when both have arrived.
+        lantern(
+          "agent.registered",
+          {
+            sourceAgentId: codex.sessionId,
+            displayName: "Latecomer",
+            role: "dev",
+            kind: "session",
+          },
+          codex,
+        ),
+      ),
+    );
+    await expect.poll(words, WAIT).toMatch(/Latecomer/);
+    expect(inProjects()).toEqual(ALL);
+    expect(askers()).toEqual(BOTH);
+    expect(document.title).toBe("(2) Taskville");
+
+    // Unpaired: nothing is left, and the whole run sent nothing.
+    act(() => pairing.set({ status: "unpaired" }));
+    await expect.element(page.getByText("Not paired")).toBeVisible();
+    await expect.poll(() => harness.open(), WAIT).toBe(0);
+    expect([rows().length, cardsAsking(true).length, card()]).toEqual([0, 0, null]);
+    expect(dataStore.getState().state).toBeNull();
+    expect(attentionStore.getState().feed).toEqual({});
+    expect(document.title).toBe("Taskville");
+    expect(harness.commands).toEqual([]);
+    expect(harness.peak()).toBe(1);
+  });
+});
+
+/** Codex asks in lantern, held or not as `codex` says, and Claude Code holds one in harbour. */
+function runtimes(codex: string, projects: readonly ("lantern" | "harbour")[]) {
+  const harness = appEngine();
+  for (const project of projects) {
+    const emit = eventLog(project);
+    const runtime = project === "lantern" ? "codex" : "claude-code";
+    const ids = { agentId: "lead", sessionId: "s1", sourceId: runtime };
+    harness.engine.add(project, [
+      emit(
+        "agent.registered",
+        { sourceAgentId: "lead", displayName: `${project} lead`, role: "dev", kind: "session" },
+        ids,
+      ),
+      emit("session.started", { workingDirectory: `/synthetic/${project}` }, ids),
+      emit(
+        "request.opened",
+        { requestId: "r1", kind: "permission", toolName: "Bash" },
+        { ...ids, sourceId: project === "lantern" ? codex : BRIDGE_SOURCE_ID },
+      ),
+    ]);
+    harness.hold(project, "r1", `echo exact-${project}`);
+  }
+  return harness;
+}
+
+describe("stage E: #589 D1, whose hold can be answered", () => {
+  const UNHELD = "taskville:bridge-unheld";
+
+  // Breaks if opening the request, or choosing its agent or project, makes it answerable here.
+  it("never offers a decision on a Codex request that arrived under All projects", async () => {
+    const harness = runtimes(UNHELD, ["lantern", "harbour"]);
+    const { inputs, fetch } = watchingInputs(harness.fetch);
+    await mount({ fetch });
+    await expect.poll(() => cityCard("lantern")?.textContent, WAIT).toContain("Answer in terminal");
+    expect(cityCard("harbour")?.textContent).toContain("Review here");
+    const unanswerable = async () => {
+      await expect.poll(() => card()?.textContent, WAIT).toContain("not held by Taskville");
+      expect(card()?.textContent).toContain("lantern lead");
+      expect(decisions()).toEqual([]);
+      expect(cityCard("lantern")?.textContent).toContain("Answer in terminal");
+    };
+
+    await openCity("lantern");
+    await unanswerable();
+    await row(/harbour lead/).click();
+    await row(/lantern lead/).click();
+    await unanswerable();
+    expect(told(harness)).toBeNull();
+
+    await closeList();
+    await filterButton("lantern").click();
+    await expect.poll(() => told(harness), WAIT).toBe("lantern");
+    await openCity("lantern");
+    await unanswerable();
+    expect(inputs.filter((asked) => asked.startsWith("lantern "))).toEqual([]);
+    expect(harness.commands).toEqual([]);
+  });
+
+  // Breaks if a filter keeps a Codex hold from being answered, or takes the other project's
+  // Claude Code hold out of reach, or sends an answer to the wrong project.
+  it("offers a Codex hold in the chosen project and a Claude Code hold in another, at once", async () => {
+    const harness = runtimes(BRIDGE_SOURCE_ID, ["lantern", "harbour"]);
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(2);
+    await closeList();
+    await filterButton("lantern").click();
+    await expect.poll(() => told(harness), WAIT).toBe("lantern");
+    for (const project of ["harbour", "lantern"]) {
+      await openCity(project);
+      await expect.poll(() => card()?.textContent, WAIT).toContain(`echo exact-${project}`);
+      await expect.poll(() => decisions().length, WAIT).toBe(2);
+    }
+    await page.getByRole("button", { name: "Allow once" }).click();
+    await expect.poll(() => harness.commands.length, WAIT).toBe(1);
+    expect(harness.commands[0]).toMatchObject({ projectId: "lantern", requestId: "r1" });
+  });
+
+  // Breaks if a decision waits for a choice where there is nothing to choose between.
+  it("offers a Codex hold in the only project, with none chosen", async () => {
+    const harness = runtimes(BRIDGE_SOURCE_ID, ["lantern"]);
+    await mount(harness);
+    await openCity("lantern");
+    await expect.poll(() => card()?.textContent, WAIT).toContain("echo exact-lantern");
+    await expect.poll(() => decisions().length, WAIT).toBe(2);
+    expect(harness.cityUrls().filter((url) => url.includes("selected="))).toEqual([]);
+  });
+});
+
+describe("stage E: an archive of another project", () => {
+  // Breaks if a recording of one project can act on, or be answered for, the project that was
+  // open before it, though every ID is the same in both.
+  it("shows that archive alone, answers nothing, and goes back to the live request that calls", async () => {
+    const harness = twins();
+    const { alpha } = harness.projects;
+    const { inputs, fetch } = watchingInputs(withArchive(harness.fetch, "beta", "Beta's archive"));
+    await mount({ fetch });
+    await expect.poll(() => rows().length, WAIT).toBe(2);
+    await row(/alpha lead/).click();
+    await expect.poll(() => card()?.textContent, WAIT).toContain("echo exact-alpha");
+
+    await closeList();
+    await filterButton("beta").click();
+    await openList();
+    await openHistory();
+    await expect.poll(recording, WAIT).toBe(true);
+    await page.getByLabelText("Timeline", { exact: true }).selectOptions(ARCHIVE);
+    await expect
+      .poll(() => rows().map(rowName), WAIT)
+      .toEqual([expect.stringContaining("beta lead")]);
+    await row(/beta lead/).click();
+    await expect.poll(() => card()?.getAttribute("data-readonly"), WAIT).toBe("true");
+    expect(card()?.textContent).not.toContain("alpha");
+    expect(decisions()).toEqual([]);
+    // Nothing was read for the recorded request.
+    expect(inputs).not.toContain("beta r1");
+
+    // Both live requests are answered elsewhere, and a new one comes from alpha.
+    const release = harness.holdInputs();
+    harness.hold("alpha", "r2", "echo alpha-again", "s2");
+    const answered = (of: ReturnType<typeof twin>) =>
+      of.emit(
+        "request.resolved",
+        { requestId: "r1", resolution: "answered_elsewhere" },
+        { ...of.ids, sourceId: BRIDGE_SOURCE_ID },
+      );
+    act(() =>
+      harness.engine.publish(
+        answered(alpha),
+        answered(harness.projects.beta),
+        member(alpha.emit, "second", "second"),
+        alpha.emit("session.started", {}, { agentId: "second", sessionId: "s2" }),
+        alpha.emit(
+          "request.opened",
+          { requestId: "r2", kind: "permission", toolName: "Bash" },
+          { agentId: "second", sessionId: "s2", sourceId: BRIDGE_SOURCE_ID },
+        ),
+      ),
+    );
+    await page.getByRole("button", { name: "Live: 1 needs you" }).click(WAIT);
+    await expect.poll(recording, WAIT).toBe(false);
+    await expect.poll(() => card()?.textContent, WAIT).toContain("second");
+    expect(card()?.textContent).not.toContain("beta");
+    expect(decisions()).toEqual([]);
+    release();
+    await expect.poll(() => card()?.textContent, WAIT).toContain("echo alpha-again");
+    await expect.poll(() => decisions().length, WAIT).toBe(2);
+    expect(inputs).not.toContain("beta r1");
+    expect(harness.commands).toEqual([]);
+  });
+});
