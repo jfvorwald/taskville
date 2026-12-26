@@ -213,7 +213,7 @@
 }
 
 .need {
-  color: color-mix(in srgb, var(--tv-need-bg) 60%, var(--tv-text));
+  color: var(--tv-need-text);
 }
 
 .number {

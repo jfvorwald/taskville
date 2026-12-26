@@ -23,6 +23,9 @@
   --tv-need-ink: #0c192f;
   --tv-need-edge: #ffd594;
   --tv-need-line: color-mix(in srgb, #ffb657 72%, var(--tv-text));
+  /* "Needs you" written on the sky: amber in the dark, deepened toward the text by day where
+     the sky is light (M11.18). */
+  --tv-need-text: color-mix(in srgb, var(--tv-need-bg) 60%, var(--tv-text));
 }
 
 /* A design pixel (M11.18): one at 1440 by 900 and under, and larger with a larger window, up to
@@ -66,4 +69,8 @@ body {
   background: var(--tv-scene-bg);
   color: var(--tv-text);
   font-family: var(--tv-font);
+}
+
+:root[data-mode="day"]:is([data-theme="aero"], [data-theme="solarpunk"], [data-theme="steampunk"]) {
+  --tv-need-text: color-mix(in srgb, var(--tv-need-bg) 30%, var(--tv-text));
 }
