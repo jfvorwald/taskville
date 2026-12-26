@@ -364,6 +364,7 @@ export function OverlayRoot({
   const openLive = (of: string, agentId: string, requestId?: string) => {
     // A live request is answered live.
     if (mode === "history") history.exit();
+    else history.stayLive();
     if (of !== projectSelection.getState().projectId) selectProject(of);
     const agent = city === null ? agentId : city.sceneId(of, agentId);
     selectionStore.select(agent, requestId);
@@ -590,6 +591,7 @@ export function OverlayRoot({
             mode={mode}
             waiting={waiting}
             openLive={openLive}
+            stayLive={history.stayLive}
             // A recording's IDs are its project's own, which another project may repeat.
             shown={shown}
             current={(agentId) => (live ? city?.ref(agentId)?.projectId : projectId)}

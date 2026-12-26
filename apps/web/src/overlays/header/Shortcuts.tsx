@@ -25,6 +25,8 @@ export interface ShortcutsProps extends CardListProps {
   readonly waiting: () => readonly Waiting[];
   /** Opens one as it is now, leaving a recording if one is shown. */
   readonly openLive: (of: string, agentId: string, requestId: string) => void;
+  /** A live request was opened in place: a recording still on its way is let go. */
+  readonly stayLive: () => void;
   /** The project of a selected ID, where the city's IDs say more than the current project. */
   readonly current: (agentId: string) => string | undefined;
   /** The request on the open card, also where only its person was chosen. */
@@ -160,6 +162,7 @@ export function Shortcuts(props: ShortcutsProps) {
       const { request } = card;
       if (request === undefined) return;
       clear();
+      latest.current.props.stayLive();
       byKey(card.projectId ?? projectSelection.getState().projectId, () =>
         selectionStore.select(card.agentId, request.id),
       );

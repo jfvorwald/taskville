@@ -23,6 +23,7 @@ import {
   backToLive,
   box,
   card,
+  cardsAsking,
   chosenFilters,
   closeList,
   filterButton,
@@ -876,6 +877,44 @@ describe("which project History opens", () => {
       await expect.poll(recording, WAIT).toBe(true);
     }
   });
+
+  // Breaks if the recording, read for the project already selected, lands on top of a live
+  // request opened while it was on its way (review 450 of #586).
+  it.each([
+    ["presses the header's count", false],
+    ["presses N", false],
+    ["presses the request's number", false],
+    ["clicks the request's card", false],
+    ["presses the header's count", true],
+    ["presses N", true],
+  ])(
+    "stays live when the viewer %s while the recording loads, open already: %s",
+    async (does, open) => {
+      const harness = cranes({ asking: true });
+      await mount(harness, { list: false });
+      await filterButton("unsorted").click(WAIT);
+      const count = page.getByRole("button", { name: /^1 needs you$/u });
+      if (open) {
+        await count.click(WAIT);
+        await expect.poll(card, WAIT).not.toBeNull();
+      } else await expect.element(count, WAIT).toBeVisible();
+      await expect.poll(() => cardsAsking(true).length, WAIT).toBeGreaterThan(0);
+      // The city has its tail already: what is held now is the recording's own read.
+      await settle();
+      const events = harness.engine.hold((url) => url.includes("live%3Aunsorted/events"));
+      await openHistory();
+      await expect.poll(() => events.held(), WAIT).toBeGreaterThan(0);
+      if (does === "presses the header's count") await count.click({ timeout: 5_000 });
+      else if (does === "clicks the request's card")
+        await page.elementLocator(cardsAsking(true)[0] as HTMLElement).click({ timeout: 5_000 });
+      else await userEvent.keyboard(does === "presses N" ? "n" : "1");
+      events.release();
+      await settle();
+      await settle();
+      expect(recording()).toBe(false);
+      expect(card()?.textContent).toContain("Bash");
+    },
+  );
 
   // Breaks if a watch, which reads no tail, forgets when a project whose events it missed
   // last did anything.

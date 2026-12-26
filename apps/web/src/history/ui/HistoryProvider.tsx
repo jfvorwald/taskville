@@ -81,6 +81,8 @@ interface Presentation {
   /** Reads again a recording that could not be read on a change of project. */
   retry: (() => void) | null;
   enter(): void;
+  /** Something live was opened: a recording asked for and not yet shown is let go. */
+  stayLive(): void;
   /** Whose recording is shown; while one is, choosing another stays in History. */
   openProject(projectId: string): void;
   enterTask(agentId: string, taskId: string): void;
@@ -115,6 +117,7 @@ const fallback: Presentation = {
   pending: false,
   error: null,
   enter() {},
+  stayLive() {},
   openProject: selectProject,
   enterTask() {},
   seek() {},
@@ -240,6 +243,11 @@ export function HistoryProvider({
       cancel();
       themeController.setHistory(false);
       publish({ ...live, fidelity, pending: false, error: null });
+    }
+    function stayLive() {
+      giveUp();
+      // Still on its way from the live view: it is not to be put over what is opened now.
+      if (value.pending && value.mode === "live") exit();
     }
     function seek(sequence: number) {
       const range = value.range;
@@ -736,6 +744,7 @@ export function HistoryProvider({
           open(wanted);
         });
       },
+      stayLive,
       openProject: (next) => {
         if (value.mode !== "history") selectProject(next);
         else if (next !== project) move(next);
@@ -783,7 +792,10 @@ export function HistoryProvider({
       });
     });
     // Opening somebody or a request, and choosing a filter, are answers of the viewer's own.
-    const unsubscribeOpened = selectionStore.subscribe(giveUp);
+    const unsubscribeOpened = selectionStore.subscribe(() => {
+      if (selectionStore.getSnapshot() === null) giveUp();
+      else stayLive();
+    });
     const unsubscribeFilter = projectFilter.subscribe(giveUp);
     return () => {
       active = false;
