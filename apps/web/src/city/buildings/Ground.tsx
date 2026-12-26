@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react";
-import { BoxGeometry, Color, MeshLambertMaterial } from "three";
+import { BoxGeometry, Color } from "three";
 import type { CityLayout } from "../layout/index.ts";
+import { flatLitMaterial } from "./flatLit.ts";
 import { Instances, type InstanceTransform } from "./Instances.tsx";
 import type { CityMaterials } from "./materials.ts";
 
@@ -197,7 +198,8 @@ export function Ground({ layout, materials }: { layout: CityLayout; materials: C
       ...colored(items.planters, pale(ground.color, 0.65)),
     ];
   }, [items, materials]);
-  const white = useMemo(() => new MeshLambertMaterial(), []);
+  // The ground is most of the picture, and all of it flat: lit once per corner, not per pixel.
+  const white = useMemo(() => flatLitMaterial(), []);
   useEffect(() => () => white.dispose(), [white]);
   return (
     // Drawn after the buildings and everyone standing: what they cover is then not shaded twice.
