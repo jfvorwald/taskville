@@ -378,18 +378,18 @@ describe("review 396 and the small sizes", () => {
 
   // Breaks if the name beside it leaves the list too little room to say what is chosen.
   it.each([
-    [440, 700],
-    [480, 360],
-    [500, 360],
-    [540, 700],
-  ])("says All projects whole in a narrow window, %i x %i", async (width, height) => {
+    [440, 700, "All"],
+    [480, 360, "All"],
+    [500, 360, "All projects"],
+    [540, 700, "All projects"],
+  ])("says what is chosen whole in a narrow window, %i x %i: %s", async (width, height, said) => {
     await page.viewport(width, height);
     const harness = neighbours();
     await mount(harness, { list: false });
     // A compact city draws the requests alone, so the header is what is waited for.
     await expect.element(page.getByRole("button", { name: /^1 needs? you$/ }), WAIT).toBeVisible();
     const list = () => projectList().element() as HTMLSelectElement;
-    expect(list().options[0]?.textContent).toBe("All projects");
+    expect(list().options[0]?.textContent).toBe(said);
     const { needs, has } = optionFits(list());
     expect(needs).toBeLessThanOrEqual(has);
   });

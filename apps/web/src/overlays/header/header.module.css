@@ -378,13 +378,11 @@
 
 /* The name gives way to a list of projects, or to a very narrow window, and the list gets the
    side room that "All projects" needs to be read whole. */
-@media (max-width: 499px) {
+@media (max-width: 439px) {
   .bar.small:has(select) .brand span {
     display: none;
   }
-}
 
-@media (max-width: 439px) {
   .bar.small:has(select) {
     padding-inline: 8px;
   }
