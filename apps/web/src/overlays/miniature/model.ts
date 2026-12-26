@@ -27,7 +27,10 @@ export interface CardRequest {
 }
 
 export interface Card {
-  /** Stable for the person, or for the request. */
+  /**
+   * Stable for the person, or for the request. A source chooses its own IDs, so each kind has a
+   * prefix of its own (`agent:`, `request:`, and `count:` for a waiting line's number).
+   */
   readonly key: string;
   /** The label row this card is of, which is also who it points at. */
   readonly agentId: string;
@@ -309,7 +312,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
       painted.set(row.id, kept);
       const second = oneQuoted([row.name, action], lines);
       const card: Card = {
-        key: row.id,
+        key: `agent:${row.id}`,
         agentId: row.id,
         ...(person === undefined ? {} : { projectId: person.project.projectId }),
         name: split?.[1] ?? row.name,
@@ -339,7 +342,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
         requests.push({
           card: {
             ...card,
-            key: JSON.stringify([person.project.projectId, request.id]),
+            key: `request:${JSON.stringify([person.project.projectId, request.id])}`,
             ...requestSentence(own?.line ?? card.action, own ?? person.description),
             urgent: true,
           },

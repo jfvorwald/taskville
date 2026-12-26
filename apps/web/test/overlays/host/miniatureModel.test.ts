@@ -3,6 +3,7 @@ import { BRIDGE_SOURCE_ID } from "../../../../../packages/domain/src/reducer/att
 import type { MovementLabel } from "../../../src/city/movement/labels.ts";
 import { initialState, reduce } from "../../../src/data/domain.ts";
 import { identify } from "../../../src/data/identity.ts";
+import { countKey } from "../../../src/overlays/miniature/counts.tsx";
 import { createCardModel, type ModelInput } from "../../../src/overlays/miniature/model.ts";
 import { createSettingsStore } from "../../../src/overlays/settings/store.ts";
 import { createAgentWords, type DescribedProject } from "../../../src/wiring/agentWords.ts";
@@ -244,5 +245,31 @@ describe("the sentence of a request card", () => {
     const made = card(asking({}), "Permission needed · Input unknown");
     expect(made?.action).toBe("Permission needed · Input unknown");
     expect(made).not.toHaveProperty("need");
+  });
+});
+
+describe("the keys cards are laid out by", () => {
+  it("never mistakes an agent for a request or a count, whatever ID a source gave it", () => {
+    const emit = eventLog("p");
+    // IDs a source may well send: the count's own key, and a request's.
+    const ids = ["count:plaza", JSON.stringify(["p", "r1"]), "a"];
+    const state = [
+      ...ids.map((id) => register(emit, id)),
+      emit("session.started", {}, { agentId: "a", sessionId: "s1" }),
+      emit(
+        "request.opened",
+        { requestId: "r1", kind: "permission", toolName: "Bash" },
+        { agentId: "a", sessionId: "s1", sourceId: BRIDGE_SOURCE_ID },
+      ),
+    ].reduce(reduce, initialState("p"));
+    const cards = createCardModel()(
+      input({
+        projects: [{ projectId: "p", name: "Kite Fen", state, attention: [] }],
+        rows: ids.map((id) => ({ ...(rows[0] as MovementLabel), id, name: id })),
+      }),
+    );
+    const keys = cards.map((card) => card.key);
+    expect(cards).toHaveLength(3);
+    expect(new Set([...keys, countKey({ area: "plaza" })]).size).toBe(4);
   });
 });
