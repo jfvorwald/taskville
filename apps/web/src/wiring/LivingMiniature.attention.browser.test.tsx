@@ -258,8 +258,9 @@ describe("sound, title and notifications", () => {
       ),
     );
     await expect.poll(() => shown.length, WAIT).toBe(1);
-    // Said by name, as the card's heading says it, never by an ID.
-    expect(shown[0]?.body).toBe("second is waiting for your answer");
+    // A main session is said by its tool, which for a made-up source is just "Session"; never by
+    // its recorded name, and never by an ID.
+    expect(shown[0]?.body).toBe("Session is waiting for your answer");
     act(() => filterProject("beta"));
     await page.getByRole("button", { name: "History", exact: true }).click();
     await expect.element(page.getByRole("slider", { name: "Timeline time" }), WAIT).toBeVisible();
