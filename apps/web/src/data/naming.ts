@@ -8,6 +8,12 @@ import { shownName } from "./privacy.ts";
 // so that nobody is a second number anywhere, also across a filter, History and back.
 
 const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** What the tool behind an agent's source is called. */
+export const RUNTIMES: ReadonlyMap<string, string> = new Map([
+  ["claude-code", "Claude Code"],
+  ["codex", "Codex"],
+]);
 let page: Identities = new Map();
 
 const keyOf = (projectId: string, agentId: string) => JSON.stringify([projectId, agentId]);

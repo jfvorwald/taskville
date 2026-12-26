@@ -9,7 +9,7 @@ import {
 } from "../../data/describe.ts";
 import { compareTimestamps, type PendingRequest, type ProjectState } from "../../data/domain.ts";
 import type { Identities } from "../../data/identity.ts";
-import { identifyOnPage, scopedAgents } from "../../data/naming.ts";
+import { identifyOnPage, RUNTIMES, scopedAgents } from "../../data/naming.ts";
 import type { DescribedProject } from "../../wiring/agentWords.ts";
 import { isSessionOnlyTool } from "../action-card/sessionPreview.ts";
 import { holding, recordOf } from "../action-card/target.ts";
@@ -76,11 +76,6 @@ export interface ModelInput {
   readonly now: number;
   readonly timeZone: string;
 }
-
-const RUNTIMES: ReadonlyMap<string, string> = new Map([
-  ["claude-code", "Claude Code"],
-  ["codex", "Codex"],
-]);
 
 /** Work, then trouble, then the rest. */
 const RANK: Record<DescriptionState, number> = {

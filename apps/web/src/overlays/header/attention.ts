@@ -138,6 +138,8 @@ export interface NewRequest {
   projectName: string;
   agentId: string;
   requestId: string;
+  /** Present when which agent asks was guessed. */
+  heuristic?: true;
 }
 
 /**
@@ -180,6 +182,7 @@ export function createRequestNews() {
             projectName: project.name,
             agentId,
             requestId,
+            ...(heuristic ? { heuristic: true as const } : {}),
           });
         }
         for (const id of ids) heard.set(id, !trusted || asks || settled);

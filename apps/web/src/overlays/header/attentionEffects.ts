@@ -1,7 +1,14 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
+import { GUESSED_NEED } from "../../data/describe.ts";
 import type { ProjectState } from "../../data/domain.ts";
 import { localTime } from "../../data/identity.ts";
-import { identityIn, identityOnPage, namesakesOnPage, privateName } from "../../data/naming.ts";
+import {
+  identityIn,
+  identityOnPage,
+  namesakesOnPage,
+  privateName,
+  RUNTIMES,
+} from "../../data/naming.ts";
 import { shortHash } from "../../data/privacy.ts";
 import { selectProject } from "../../data/project.ts";
 import { projectLabel } from "../project-picker/registry.ts";
@@ -92,19 +99,30 @@ const NOTHING_KNOWN: Known = { stateOf: () => null };
 
 const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
+/** Who that is, numbered now where no card or row has named them yet. */
+function identityOf(known: Known, projectId: string, agentId: string) {
+  const state = known.stateOf(projectId);
+  return state === null ? identityOnPage(projectId, agentId) : identityIn(state, agentId);
+}
+
 /**
  * Who a notification names with privacy off. The operating system may show or sync it elsewhere,
- * so it is not the card's heading: the display name, and for namesakes their start time or, where
- * that ties, a short sign. Never a title, prompt line, folder, path or command.
+ * so it is not the card's heading: a helper or teammate by their given name, and a main session
+ * by its tool alone, since the name recorded for it is the computer account's. Namesakes are told
+ * apart by their start time or, where that ties, a short sign. Never a title, prompt line,
+ * folder, path or command.
  */
 function noticeName(known: Known, projectId: string, agentId: string): string {
   const state = known.stateOf(projectId);
-  const identity = state === null ? identityOnPage(projectId, agentId) : identityIn(state, agentId);
-  if (identity === undefined) return "Unknown";
-  const name =
-    identity.name === "Unknown"
+  const identity = identityOf(known, projectId, agentId);
+  const agent = state?.agents[agentId];
+  if (identity === undefined || agent === undefined) return "Unknown";
+  const given = agent.kind === "subagent" || agent.kind === "teammate";
+  const name = !given
+    ? (RUNTIMES.get(agent.sourceId) ?? "Session")
+    : identity.name === "Unknown"
       ? identity.name
-      : (state?.agents[agentId]?.displayName?.trim() ?? identity.name);
+      : (agent.displayName?.trim() ?? identity.name);
   if (identity.suffix === undefined) return name;
   // The name gives way, so the cut never takes what tells namesakes apart.
   const told = (sign: string) => `${plainText(name, TEXT_LIMIT - sign.length - 1)} ${sign}`;
@@ -113,6 +131,8 @@ function noticeName(known: Known, projectId: string, agentId: string): string {
     const sessionId = theirs?.activity?.[of.agentId]?.sessionId;
     return sessionId === undefined ? undefined : theirs?.sessions?.[sessionId]?.startedAt;
   };
+  // A main session's card carries its sign: that one is said, whatever else could tell it apart.
+  if (!given && identity.suffix.startsWith("#")) return told(identity.suffix);
   const others = namesakesOnPage(projectId, agentId);
   const own = startOf({ projectId, agentId });
   for (const seconds of own === undefined ? [] : [false, true]) {
@@ -135,17 +155,18 @@ function noticeName(known: Known, projectId: string, agentId: string): string {
 
 function raise(notification: NewRequest, known: Known): Raised {
   const { privacyMode } = getSettingsStore().getSnapshot();
-  const name = projectLabel(notification.projectId, notification.projectName, privacyMode);
+  const { projectId, agentId, heuristic } = notification;
+  const name = plainText(projectLabel(projectId, notification.projectName, privacyMode));
   // Never by an ID; under privacy by their number.
-  const { agentId } = notification;
-  const identity = identityOnPage(notification.projectId, agentId);
+  const identity = identityOf(known, projectId, agentId);
   const who = !privacyMode
-    ? plainText(noticeName(known, notification.projectId, agentId))
+    ? plainText(noticeName(known, projectId, agentId))
     : identity === undefined
       ? "An agent"
       : privateName(identity);
-  const shown = new Notification(`${plainText(name)} needs you`, {
-    body: `${who} is waiting for your answer`,
+  // A guess is never told as a fact: it is said in the card's own words.
+  const shown = new Notification(heuristic ? name : `${name} needs you`, {
+    body: heuristic ? `${GUESSED_NEED} · ${who}` : `${who} is waiting for your answer`,
     // One per request: a new one shows beside the old, never in its place.
     tag: notification.key,
   });

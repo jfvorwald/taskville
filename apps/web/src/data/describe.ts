@@ -217,6 +217,9 @@ function requestInput(request: PendingRequest, options: DescriptionOptions): str
     : `${VERBS[category][2]} ${fileSuffix(path, options.knownPaths ?? [])}`;
 }
 
+/** How a request whose agent was guessed is said to need the viewer. */
+export const GUESSED_NEED = "Possibly needs you";
+
 function asking(agent: ScopedAgent, options: DescriptionOptions): Doing {
   const [first] = [...agent.requests].sort(
     (a, b) => compareTimestamps(a.openedAt, b.openedAt) || (a.id < b.id ? -1 : 1),
@@ -228,7 +231,7 @@ function asking(agent: ScopedAgent, options: DescriptionOptions): Doing {
   return {
     state: "needs_you",
     input: guessed ? undefined : input,
-    line: guessed ? `Possibly needs you · ${line}` : line,
+    line: guessed ? `${GUESSED_NEED} · ${line}` : line,
     guessed,
     object: true,
     waitedMs: Math.max(0, options.now - Date.parse(first.openedAt)),

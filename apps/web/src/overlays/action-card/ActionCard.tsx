@@ -13,6 +13,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type ViewerContext, viewerCapabilities } from "../../data/capabilities.ts";
+import { RUNTIMES } from "../../data/naming.ts";
 import { useData } from "../../data/react.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
 import { useOptionalSession } from "../../pairing/session.tsx";
@@ -204,11 +205,6 @@ async function lookUp(
 
 const sameInput = (a: HeldRequest, b: HeldRequest) =>
   JSON.stringify([a.toolInput, a.cwd]) === JSON.stringify([b.toolInput, b.cwd]);
-
-const RUNTIMES = new Map([
-  ["claude-code", "Claude Code"],
-  ["codex", "Codex"],
-]);
 
 const nonBlank = (value: string | undefined) =>
   typeof value === "string" && value.trim() !== "" ? value : undefined;
