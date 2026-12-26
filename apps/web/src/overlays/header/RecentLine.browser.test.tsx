@@ -83,47 +83,56 @@ describe("RecentLine", () => {
     expect(line()).toBeNull();
   });
 
-  it("changes when the held sentence is due, not at the tick after", async () => {
-    vi.useFakeTimers({
-      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
-    });
-    try {
-      let shown: readonly (typeof events)[number][] = [];
-      let tell = () => {};
-      const projects = Object.assign(
-        (): readonly DescribedProject[] => [
-          { projectId: "alpha", state, attention: [], events: shown },
-        ],
-        {
-          subscribe: (listener: () => void) => {
-            tell = listener;
-            return () => {};
+  it.each([0, 3])(
+    "changes when the held sentence is due, not at the tick after, timers %s ms early",
+    async (early) => {
+      vi.useFakeTimers({
+        toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
+      });
+      // A browser may run a timer a little before the clock it is measured by gets there.
+      const later = globalThis.setTimeout;
+      const hurried = (run: () => void, ms = 0) => later(run, ms > 100 ? ms - early : ms);
+      vi.stubGlobal("setTimeout", hurried);
+      try {
+        let shown: readonly (typeof events)[number][] = [];
+        let tell = () => {};
+        const projects = Object.assign(
+          (): readonly DescribedProject[] => [
+            { projectId: "alpha", state, attention: [], events: shown },
+          ],
+          {
+            subscribe: (listener: () => void) => {
+              tell = listener;
+              return () => {};
+            },
           },
-        },
-      );
-      await render(paired(<RecentLine store={createDataStore()} projects={projects} />));
-      const after = async (ms: number, next?: typeof shown) => {
-        await act(async () => {
-          await vi.advanceTimersByTimeAsync(ms);
-          if (next !== undefined) {
-            shown = next;
-            tell();
-          }
-        });
-      };
-      // Painted off the beat of the tick, so that its due time falls between two.
-      await after(100, events);
-      await after(100, [...events, emit("session.turn_ended", {}, ids)]);
-      expect(line()).toContain("Session started");
-      // Up to just before it is due, in one step of its own: a step renders as it ends.
-      await after(HOLD_MS - 100 - 1);
-      expect(line()).toContain("Session started");
-      await after(2);
-      expect(line()).toContain("Turn ended");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+        );
+        await render(paired(<RecentLine store={createDataStore()} projects={projects} />));
+        const after = async (ms: number, next?: typeof shown) => {
+          await act(async () => {
+            await vi.advanceTimersByTimeAsync(ms);
+            if (next !== undefined) {
+              shown = next;
+              tell();
+            }
+          });
+        };
+        // Painted off the beat of the tick, so that its due time falls between two.
+        await after(100, events);
+        await after(100, [...events, emit("session.turn_ended", {}, ids)]);
+        expect(line()).toContain("Session started");
+        // Up to just before it is due, in one step of its own: a step renders as it ends.
+        await after(HOLD_MS - 100 - 1);
+        expect(line()).toContain("Session started");
+        await after(2);
+        expect(line()).toContain("Turn ended");
+      } finally {
+        // The hurried timer stands on the faked one: put that back first.
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
+      }
+    },
+  );
 
   // A turn that ended while the page heard nothing must still keep two calls apart.
   const acrossTurns = () => {

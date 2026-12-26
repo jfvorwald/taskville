@@ -197,7 +197,15 @@ function Line({ store, projects, replay = false }: RecentLineProps) {
   const dueAt = painted.current?.dueAt;
   useEffect(() => {
     if (dueAt === undefined) return;
-    const timer = setTimeout(bump, dueAt - performance.now());
+    let timer: ReturnType<typeof setTimeout>;
+    // Rounded up, and asked again where the timer still ran before its time.
+    const wait = () => {
+      timer = setTimeout(
+        () => (performance.now() < dueAt ? wait() : bump()),
+        Math.ceil(dueAt - performance.now()),
+      );
+    };
+    wait();
     return () => clearTimeout(timer);
   }, [dueAt]);
   const states = source.map((project) => project.state);

@@ -252,7 +252,7 @@ describe("the keys cards are laid out by", () => {
   it("never mistakes an agent for a request or a count, whatever ID a source gave it", () => {
     const emit = eventLog("p");
     // IDs a source may well send: the count's own key, and a request's.
-    const ids = ["count:plaza", JSON.stringify(["p", "r1"]), "a"];
+    const ids = ["count:archives", JSON.stringify(["p", "r1"]), "a"];
     const state = [
       ...ids.map((id) => register(emit, id)),
       emit("session.started", {}, { agentId: "a", sessionId: "s1" }),
@@ -270,6 +270,8 @@ describe("the keys cards are laid out by", () => {
     );
     const keys = cards.map((card) => card.key);
     expect(cards).toHaveLength(3);
-    expect(new Set([...keys, countKey({ area: "plaza" })]).size).toBe(4);
+    expect(
+      new Set([...keys, countKey({ area: "archives", count: 2, ids: [], x: 0, y: 0, z: 0 })]).size,
+    ).toBe(4);
   });
 });
