@@ -208,6 +208,15 @@ export function useCardTarget(
   }
   const held = kept.current?.target;
   if (live !== null || held === undefined) return live;
+  // What the records say now comes first: a notice that named nothing may since have merged into
+  // a hold that names everything, and arrived closed.
+  const found = closedTarget(selectedId, held.requestId, requests ?? {}, agents ?? {});
+  if (found !== null) {
+    const facts = Object.entries(found).filter(
+      ([, value]) => value !== undefined && !Number.isNaN(value),
+    );
+    return { ...held, ...(Object.fromEntries(facts) as Partial<CardTarget>) };
+  }
   const now = holding(requests ?? {}, held.requestId);
   const state = recordOf(requests, now)?.state;
   return { ...held, requestId: now, requestState: state ?? held.requestState, stale: true };

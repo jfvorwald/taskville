@@ -54,6 +54,17 @@ function Card({ store, asked }: { store: ReturnType<typeof createDataStore>; ask
   return <p>{target === null ? "none" : `${target.requestId} ${target.requestState}`}</p>;
 }
 
+function Facts({ store }: { store: ReturnType<typeof createDataStore> }) {
+  const target = useCardTarget(store, "a1", "notice");
+  return (
+    <p>
+      {target === null
+        ? "none"
+        : `${target.requestId} ${target.requestState} ${target.toolName ?? "no tool"} ${target.inputPreview ?? "no input"} ${target.answerable}`}
+    </p>
+  );
+}
+
 describe("useCardTarget", () => {
   it("keeps the numbered request and its final state while another is still open", async () => {
     const { store, show } = storeWith("older", "newer");
@@ -102,5 +113,17 @@ describe("useCardTarget", () => {
     show(["older"], { older: "open", newer: "allowed" });
     await render(<Card store={store} asked="newer" />);
     await expect.element(page.getByText("newer allowed")).toBeVisible();
+  });
+
+  it("says the closed hold's facts for a notice that named nothing and merged into it", async () => {
+    const { store } = storeWith("notice");
+    const notice = { ...request("open"), toolName: undefined, inputPreview: undefined };
+    store.setState({ state: { agents: {}, requests: { notice } } as never });
+    await render(<Facts store={store} />);
+    await expect.element(page.getByText("notice open no tool no input true")).toBeVisible();
+    // A reconnect: the hold arrives already answered, with the notice folded into it.
+    const hold = { ...request("allowed"), inputPreview: "ls", mergedRequestIds: ["notice"] };
+    store.setState({ attention: [], state: { agents: {}, requests: { hold } } as never });
+    await expect.element(page.getByText("hold allowed Bash ls false")).toBeVisible();
   });
 });
