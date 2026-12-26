@@ -69,11 +69,10 @@ export interface NotificationTarget {
   requestId: string | undefined;
 }
 
-/** A notification on the desktop, with every ID its request has gone by. */
+/** A notification on the desktop, and the request it was raised for. */
 interface Raised {
   notification: Notification;
   news: NewRequest;
-  ids: Set<string>;
   /** Raised with privacy off, so it may carry names. */
   named: boolean;
 }
@@ -99,7 +98,6 @@ function raise(notification: NewRequest): Raised {
   return {
     notification: shown,
     news: notification,
-    ids: new Set([notification.requestId]),
     named: !privacyMode,
   };
 }
@@ -124,11 +122,13 @@ export function useDesktopNotifications(
     const news = createRequestNews();
     const strict = () => settings.getSnapshot().strictAttribution;
     const raised = new Map<string, Raised>();
-    const recordOf = ({ news: { projectId }, ids }: Raised) =>
+    // Followed only through a record that holds that request still, under its own ID or merged
+    // into another's: told apart again, the other has no part in it.
+    const recordOf = ({ news: { projectId, requestId } }: Raised) =>
       store
         .getState()
         .feed[projectId]?.attention.find(
-          (record) => record.level === "needs_you" && idsOf(record).some((id) => ids.has(id)),
+          (record) => record.level === "needs_you" && idsOf(record).includes(requestId),
         );
     const close = (key: string) => {
       raised.get(key)?.notification.close();
@@ -140,7 +140,6 @@ export function useDesktopNotifications(
       for (const [key, entry] of raised) {
         const record = recordOf(entry);
         if (record === undefined || !asksYou(record, strict())) close(key);
-        else for (const id of idsOf(record)) entry.ids.add(id);
       }
     };
     const show = (request: NewRequest) => {

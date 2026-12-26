@@ -1,9 +1,14 @@
+import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import type { AttentionFeed } from "./attention.ts";
-import { useAttentionTabTitle, useDesktopNotifications } from "./attentionEffects.ts";
+import {
+  type NotificationTarget,
+  useAttentionTabTitle,
+  useDesktopNotifications,
+} from "./attentionEffects.ts";
 import { type AttentionStore, createAttentionStore, startAttentionSync } from "./attentionSync.ts";
 
 // M4.01: the two effects that reach outside the page. The tab title shows how many agents need
@@ -264,5 +269,86 @@ describe("desktop notifications across a reconnect", () => {
     // Beta's request was in the first snapshot (nothing to announce) and again in the second (not
     // new). Gamma's arrived on the third: exactly one notification, for it.
     expect(tags).toEqual([JSON.stringify(["gamma", "req-gamma-g"])]);
+  });
+});
+
+// M11.19: a request goes by more than one ID. A telemetry notice and the request of its bridge are
+// merged, and may be told apart again.
+describe("desktop notifications of a request that is merged and split", () => {
+  const shown: { closed: boolean; click(): void }[] = [];
+  const opened: NotificationTarget[] = [];
+  let store: AttentionStore;
+
+  beforeEach(() => {
+    shown.length = 0;
+    opened.length = 0;
+    store = createAttentionStore();
+    selectProject(DEFAULT_PROJECT_ID);
+    getSettingsStore().set("desktopNotifications", true);
+    vi.spyOn(window, "focus").mockImplementation(() => {});
+    class FakeNotification {
+      static permission = "granted";
+      onclick: (() => void) | null = null;
+      private readonly entry = { closed: false, click: () => this.onclick?.() };
+      constructor() {
+        shown.push(this.entry);
+      }
+      close() {
+        this.entry.closed = true;
+      }
+    }
+    vi.stubGlobal("Notification", FakeNotification);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    getSettingsStore().set("desktopNotifications", false);
+  });
+
+  function Opening() {
+    useDesktopNotifications(store, (target) => opened.push(target));
+    return null;
+  }
+  const told = (...records: (ReturnType<typeof record> & { mergedRequestIds?: string[] })[]) =>
+    act(() =>
+      store.setState({ feed: { beta: { projectId: "beta", name: "Beta", attention: records } } }),
+    );
+  const notice = record("lead", "notice");
+  const bridge = record("lead", "bridge");
+  const takenOver = { ...bridge, mergedRequestIds: ["notice"] };
+
+  async function announced() {
+    await render(<Opening />);
+    act(() => store.setState({ feed: {}, ready: true }));
+    told(notice);
+    expect(shown).toHaveLength(1);
+  }
+
+  it("opens what its request is held in now, under whichever ID", async () => {
+    await announced();
+    told(takenOver);
+    expect(shown.map((n) => n.closed)).toEqual([false]);
+    act(() => shown[0]?.click());
+    expect(opened.map((t) => t.requestId)).toEqual(["bridge"]);
+  });
+
+  it("opens the request that stood alone again, not what had taken it over", async () => {
+    await announced();
+    told(takenOver);
+    told(bridge, notice);
+    expect(shown.map((n) => n.closed)).toEqual([false]);
+    act(() => shown[0]?.click());
+    expect(opened.map((t) => t.requestId)).toEqual(["notice"]);
+  });
+
+  // Breaks if every ID ever seen with the request is followed: the other then keeps it open.
+  it("closes with its own request while what had taken it over still asks", async () => {
+    await announced();
+    told(takenOver);
+    told(bridge, notice);
+    told(bridge);
+    expect(shown.map((n) => n.closed)).toEqual([true]);
+    act(() => shown[0]?.click());
+    expect(opened.map((t) => t.requestId)).toEqual([undefined]);
   });
 });

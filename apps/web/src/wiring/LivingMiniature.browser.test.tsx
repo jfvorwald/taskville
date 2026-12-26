@@ -3688,6 +3688,91 @@ describe("stage D: sound, title and notifications", () => {
     await expect.poll(() => notice().elements(), WAIT).toEqual([]);
   });
 
+  // A telemetry notice that may mean either of two requests stands alone, and is folded into the
+  // held one only when the other, answered in the terminal, has closed. Breaks if its
+  // notification then stays with nothing, or opens anything but the held request.
+  it("follows a notice that is only later folded into the held request", async () => {
+    const harness = twins();
+    const { alpha } = harness.projects;
+    vi.spyOn(window, "focus").mockImplementation(() => {});
+    harness.hold("alpha", "bridge:request:one", "echo held-one", "s9");
+    const shown = await listening(harness, 2);
+    const asker = { agentId: "claude-code:s9", sessionId: "s9" };
+    const ofPrompt = <T extends object>(event: T) => ({ ...event, correlationId: "p1" });
+    const asked = (
+      requestId: string,
+      sourceId: string,
+      at: number,
+      toolName = "Bash",
+      command = "echo held-one",
+    ) =>
+      ofPrompt(
+        alpha.emit(
+          "request.opened",
+          {
+            requestId,
+            kind: "permission",
+            toolName,
+            inputPreview: JSON.stringify({ command }),
+          },
+          { ...asker, sourceId, at },
+        ),
+      );
+    act(() =>
+      harness.engine.publish(
+        member(alpha.emit, asker.agentId, "asker"),
+        asked("bridge:request:one", BRIDGE_SOURCE_ID, 1),
+      ),
+    );
+    await expect.poll(() => shown.length, WAIT).toBe(1);
+    act(() =>
+      harness.engine.publish(
+        asked("unheld", "taskville:bridge-unheld", 2, "Edit", "echo in-terminal"),
+      ),
+    );
+    await expect.poll(() => shown.length, WAIT).toBe(2);
+    const late = ofPrompt(
+      alpha.emit(
+        "request.opened",
+        { requestId: "claude-code:request:n1", kind: "permission" },
+        { ...asker, sourceId: "claude-code", at: 8 },
+      ),
+    );
+    act(() => harness.engine.publish({ ...late, sourceEventId: "n1:request.opened" }));
+    await expect.poll(() => shown.length, WAIT).toBe(3);
+    const ids = () =>
+      attentionStore.getState().feed.alpha?.attention.flatMap((r) => r.requestId ?? []);
+    expect(ids()).toContain("claude-code:request:n1");
+
+    act(() =>
+      harness.engine.publish(
+        alpha.emit(
+          "request.resolved",
+          { requestId: "unheld", resolution: "answered_elsewhere", decision: "allow" },
+          // Told now, of something that was over before the notice was made.
+          { ...asker, sourceId: BRIDGE_SOURCE_ID, at: 9, occurred: 7 },
+        ),
+      ),
+    );
+    await expect.poll(ids, WAIT).not.toContain("claude-code:request:n1");
+    await expect.poll(() => shown.map((n) => n.closed), WAIT).toEqual([false, true, false]);
+    act(() => shown[2]?.click());
+    await expect.poll(() => card()?.textContent, WAIT).toContain("echo held-one");
+    expect(card()?.querySelector("h2")?.textContent).toContain("asker");
+    expect(harness.commands).toEqual([]);
+    // The request itself closes: what still stands for it goes.
+    act(() =>
+      harness.engine.publish(
+        alpha.emit(
+          "request.resolved",
+          { requestId: "bridge:request:one", resolution: "answered_elsewhere" },
+          { ...asker, sourceId: BRIDGE_SOURCE_ID, at: 10 },
+        ),
+      ),
+    );
+    await expect.poll(() => shown.map((n) => n.closed), WAIT).toEqual([true, true, true]);
+  });
+
   // Breaks if a click on a closed request picks another open one of that person for the viewer.
   it("chooses no other request of that person when the one clicked is closed", async () => {
     const harness = twins();
