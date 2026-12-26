@@ -2,7 +2,10 @@ import { useThree } from "@react-three/fiber";
 import { useEffect, useLayoutEffect, useMemo } from "react";
 import {
   AdditiveBlending,
+  BufferAttribute,
+  BufferGeometry,
   CanvasTexture,
+  DynamicDrawUsage,
   MeshBasicMaterial,
   PlaneGeometry,
   type Scene,
@@ -60,6 +63,79 @@ function canvasTexture(
 const breakLamps = (layout: CityLayout) =>
   layout.breakSites.flatMap(({ props }) => props.filter(({ kind }) => kind === "lamp"));
 
+/** The shadow texture is laid in cells of this many across the slab. */
+const CELLS = 64;
+
+/**
+ * Quads over the cells that hold any shadow, a row's neighbors joined. A transparent sheet over
+ * the whole slab costs every pixel of the city, and most of it shows nothing.
+ */
+function shadowCells(layout: CityLayout) {
+  const { minX, minZ, maxX, maxZ } = layout.bounds;
+  const most = CELLS * Math.ceil(CELLS / 2);
+  const positions = new BufferAttribute(new Float32Array(most * 12), 3).setUsage(DynamicDrawUsage);
+  const uvs = new BufferAttribute(new Float32Array(most * 8), 2).setUsage(DynamicDrawUsage);
+  const index = new Uint16Array(most * 6);
+  for (let q = 0; q < most; q++) {
+    const v = q * 4;
+    index.set([v, v + 2, v + 1, v + 2, v + 3, v + 1], q * 6);
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", positions);
+  geometry.setAttribute("uv", uvs);
+  geometry.setIndex(new BufferAttribute(index, 1));
+
+  const cellW = (maxX - minX) / CELLS;
+  const cellD = (maxZ - minZ) / CELLS;
+  // A cell wholly under a building is never seen.
+  const built = Array.from({ length: CELLS * CELLS }, (_, i) => {
+    const west = minX + (i % CELLS) * cellW;
+    const north = minZ + Math.floor(i / CELLS) * cellD;
+    return layout.areas.some(
+      ({ footprint: { cx, cz, halfX, halfZ } }) =>
+        west >= cx - halfX &&
+        west + cellW <= cx + halfX &&
+        north >= cz - halfZ &&
+        north + cellD <= cz + halfZ,
+    );
+  });
+
+  function lay(pixels: Uint8ClampedArray, size: number) {
+    const texels = size / CELLS;
+    const shaded = (column: number, row: number) => {
+      if (built[row * CELLS + column]) return false;
+      for (let y = row * texels; y < (row + 1) * texels; y++) {
+        for (let x = column * texels; x < (column + 1) * texels; x++) {
+          // One step of 255 is no shadow anybody sees.
+          if ((pixels[(y * size + x) * 4 + 3] as number) > 1) return true;
+        }
+      }
+      return false;
+    };
+    let quads = 0;
+    for (let row = 0; row < CELLS; row++) {
+      for (let column = 0; column < CELLS; column++) {
+        if (!shaded(column, row)) continue;
+        const from = column;
+        while (column + 1 < CELLS && shaded(column + 1, row)) column++;
+        for (let corner = 0; corner < 4; corner++) {
+          const u = (corner % 2 ? column + 1 : from) / CELLS;
+          const down = (corner < 2 ? row : row + 1) / CELLS;
+          const v = quads * 4 + corner;
+          positions.setXYZ(v, minX + u * (maxX - minX), SHADOW_Y, minZ + down * (maxZ - minZ));
+          uvs.setXY(v, u, 1 - down);
+        }
+        quads++;
+      }
+    }
+    geometry.setDrawRange(0, quads * 6);
+    positions.needsUpdate = true;
+    uvs.needsUpdate = true;
+  }
+
+  return { geometry, lay };
+}
+
 /** The silhouettes share one slab-sized texture, redrawn only when the projection changes. */
 function groundShadows(layout: CityLayout) {
   const size = 512;
@@ -67,7 +143,9 @@ function groundShadows(layout: CityLayout) {
   const parts = layout.areas.flatMap((area) => buildingParts(area).filter(shapesBuilding));
   const canvas = textureCanvas(size);
   const texture = new CanvasTexture(canvas);
-  const ctx = canvas.getContext("2d");
+  // Read back after every redraw, to lay the cells.
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const cells = shadowCells(layout);
   let lastX = Number.NaN;
   let lastZ = Number.NaN;
 
@@ -156,9 +234,10 @@ function groundShadows(layout: CityLayout) {
     }
     ctx.fill();
     texture.needsUpdate = true;
+    cells.lay(ctx.getImageData(0, 0, size, size).data, size);
   }
 
-  return { texture, project };
+  return { texture, geometry: cells.geometry, project };
 }
 
 /** Projected contact shadows and two batches of local light on the ground. */
@@ -223,6 +302,7 @@ export function GroundLight({
   useEffect(
     () => () => {
       shadows.texture.dispose();
+      shadows.geometry.dispose();
       resources.spillMap.dispose();
       resources.thresholdMap.dispose();
       resources.plane.dispose();
@@ -234,15 +314,6 @@ export function GroundLight({
   );
 
   const items = useMemo(() => {
-    const { minX, minZ, maxX, maxZ } = layout.bounds;
-    const contacts: InstanceTransform[] = [
-      {
-        x: (minX + maxX) / 2,
-        y: SHADOW_Y,
-        z: (minZ + maxZ) / 2,
-        scale: { x: maxX - minX, y: 1, z: maxZ - minZ },
-      },
-    ];
     const thresholds = layout.areas.map((area): InstanceTransform => {
       const door = doorThreshold(area);
       return {
@@ -262,7 +333,7 @@ export function GroundLight({
       z: layout.plaza.cz,
       scale: { x: 4.8, y: 1, z: 4.8 },
     });
-    return { contacts, spills, thresholds };
+    return { spills, thresholds };
   }, [layout]);
 
   // Share the lamp material's live color so the spill follows the same clock and palette.
@@ -270,7 +341,13 @@ export function GroundLight({
   resources.thresholds.color = materials.lampGlow.color;
   return (
     <group name="ground-light" matrixAutoUpdate={false}>
-      <Instances geometry={resources.plane} material={resources.contact} items={items.contacts} />
+      {/* The cells move with the light, so the bounds they were first given are not theirs. */}
+      <mesh
+        geometry={shadows.geometry}
+        material={resources.contact}
+        frustumCulled={false}
+        matrixAutoUpdate={false}
+      />
       <Instances geometry={resources.plane} material={resources.spill} items={items.spills} />
       <Instances
         geometry={resources.plane}

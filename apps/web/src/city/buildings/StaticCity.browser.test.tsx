@@ -18,6 +18,7 @@ import { render } from "vitest-browser-react";
 import { createBuildingFader } from "../interaction/fade.ts";
 import { CITY_LAYOUT } from "../layout/index.ts";
 import { CityScene } from "./CityScene.tsx";
+import { setGroundLightKey } from "./GroundLight.tsx";
 import { Halos } from "./Halos.tsx";
 import { setSharedEmissiveLevel, useCityMaterials } from "./materials.ts";
 import { DEFAULT_CITY_PALETTE } from "./palette.ts";
@@ -127,6 +128,51 @@ describe("ground light", () => {
       .map(({ x, z }) => `${x.toFixed(2)},${z.toFixed(2)}`)
       .filter((key) => !pools.has(key));
     expect(dark).toEqual([]);
+  });
+
+  it("lays the shadow layer only where there is shadow, wherever the light stands", async () => {
+    const s = await mountCity();
+    const contact = s.scene.getObjectByName("ground-light")?.children[0] as Mesh;
+    const canvas = ((contact.material as MeshBasicMaterial).map as CanvasTexture)
+      .image as HTMLCanvasElement;
+    const { minX, maxX, minZ, maxZ } = CITY_LAYOUT.bounds;
+    const inBuilding = (x: number, z: number) =>
+      CITY_LAYOUT.areas.some(
+        ({ footprint: f }) => Math.abs(x - f.cx) < f.halfX && Math.abs(z - f.cz) < f.halfZ,
+      );
+    const check = () => {
+      const { geometry } = contact;
+      const at = geometry.getAttribute("position");
+      // Four corners to a quad, the first and the last opposite each other.
+      const quads = Array.from({ length: geometry.drawRange.count / 6 }, (_, i) => ({
+        west: at.getX(i * 4),
+        north: at.getZ(i * 4),
+        east: at.getX(i * 4 + 3),
+        south: at.getZ(i * 4 + 3),
+      }));
+      const drawn = quads.reduce((sum, q) => sum + (q.east - q.west) * (q.south - q.north), 0);
+      expect(drawn / ((maxX - minX) * (maxZ - minZ))).toBeGreaterThan(0.05);
+      expect(drawn / ((maxX - minX) * (maxZ - minZ))).toBeLessThan(0.5);
+      const pixels = canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data;
+      if (!pixels) throw new Error("no shadow canvas");
+      const bare: string[] = [];
+      for (let py = 1; py < canvas.height; py += 3) {
+        for (let px = 1; px < canvas.width; px += 3) {
+          if ((pixels[(py * canvas.width + px) * 4 + 3] ?? 0) < 4) continue;
+          const x = minX + ((px + 0.5) / canvas.width) * (maxX - minX);
+          const z = minZ + ((py + 0.5) / canvas.height) * (maxZ - minZ);
+          // Under a building nothing is seen.
+          if (inBuilding(x, z)) continue;
+          if (!quads.some((q) => x >= q.west && x <= q.east && z >= q.north && z <= q.south))
+            bare.push(`${x.toFixed(2)},${z.toFixed(2)}`);
+        }
+      }
+      expect(bare).toEqual([]);
+    };
+    check();
+    // A low evening sun throws long shadows the other way.
+    setGroundLightKey(s.scene, [0.8, 0.45, -0.4]);
+    check();
   });
 
   it("draws a shadow at the foot of every lamp", async () => {

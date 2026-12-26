@@ -130,7 +130,8 @@ export function Ground({ layout, materials }: { layout: CityLayout; materials: C
   const white = useMemo(() => new MeshLambertMaterial(), []);
   useEffect(() => () => white.dispose(), [white]);
   return (
-    <group name="ground" matrixAutoUpdate={false}>
+    // Drawn after the buildings and everyone standing: what they cover is then not shaded twice.
+    <group name="ground" renderOrder={1} matrixAutoUpdate={false}>
       <Instances geometry={unit} material={white} items={pieces} />
     </group>
   );
