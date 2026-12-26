@@ -41,13 +41,15 @@ export interface ProjectPickerProps {
   readonly filters?: readonly OtherProjectNeedsYou[] | undefined;
   /** The city shows every project at once, so that no filter is the one shown. */
   readonly everyProject?: boolean | undefined;
+  /** The row has more to say, as in History: where it is narrow, one filter less. */
+  readonly crowded?: boolean | undefined;
 }
 
 /** The header's project switcher. Renders nothing until the app is paired. */
-export function ProjectPicker({ filters, everyProject }: ProjectPickerProps = {}) {
+export function ProjectPicker(props: ProjectPickerProps = {}) {
   const secret = useOptionalSession();
   if (secret === null) return null;
-  return <PairedProjectPicker secret={secret} filters={filters} everyProject={everyProject} />;
+  return <PairedProjectPicker {...props} secret={secret} />;
 }
 
 async function fetchProjects(
@@ -65,7 +67,7 @@ async function fetchProjects(
 }
 
 function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
-  const { secret, filters, everyProject = false } = props;
+  const { secret, filters, everyProject = false, crowded = false } = props;
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const currentProjectId = useCurrentProjectId();
   const called = useProjectLabel();
@@ -140,7 +142,8 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
       .filter((other) => !known.has(other.projectId))
       .map(({ projectId, name }) => ({ id: projectId, name, roots: [], builtin: false, head: 1 })),
   ];
-  const chips = filtered(all, currentProjectId, needs, wide ? undefined : FEW_FILTERS);
+  const room = wide ? undefined : FEW_FILTERS - (crowded ? 1 : 0);
+  const chips = filtered(all, currentProjectId, needs, room);
   return (
     <InteractiveRegion className={styles.filters} role="group" aria-label="Projects">
       {chips.map((p) => {

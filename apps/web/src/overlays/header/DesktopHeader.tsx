@@ -109,7 +109,7 @@ export function DesktopHeader(props: DesktopHeaderProps) {
         </svg>
         <span>Taskville</span>
       </div>
-      <ProjectPicker filters={otherProjects} everyProject={everyProject} />
+      <ProjectPicker filters={otherProjects} everyProject={everyProject} crowded={recorded} />
       {trouble !== undefined && (
         <p className={styles.trouble} role="status">
           {trouble}

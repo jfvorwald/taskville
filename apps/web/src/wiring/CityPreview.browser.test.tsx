@@ -920,6 +920,85 @@ describe("the all-project city preview", () => {
     }
   });
 
+  it.each([true, false])(
+    "overlaps nothing at 1190 px with an open request in History, a long archive: %s (M11.18)",
+    async (kept) => {
+      await page.viewport(1190, 705);
+      const harness = appEngine();
+      const names = [
+        "Harbour Restoration and Lighthouse Maintenance Cooperative",
+        "Kite Fen",
+        "Orchard",
+        "Quartz Yard",
+        "Meadowlark",
+      ];
+      names.forEach((name, i) => {
+        const id = `p${i}`;
+        const emit = eventLog(id);
+        harness.engine.add(id, asks(emit, "lead", `r${i}`));
+        const held = harness.engine.projects.get(id);
+        if (held) held.name = name;
+      });
+      const label = "Everything the harbour restoration team did before the autumn storms of 2025";
+      const archive = "archive:5f0d0000-0000-4000-8000-000000000001";
+      // The one archive is a copy of the shown project's record under its own ID.
+      const archived: typeof fetch = async (input, init) => {
+        const asked = new URL(String(input), location.origin);
+        const path = decodeURIComponent(asked.pathname);
+        const listed = /^\/v1\/projects\/(p\d)\/timelines$/.exec(path)?.[1];
+        if (listed !== undefined) {
+          const body = (await (await harness.fetch(input, init)).json()) as { timelines: object[] };
+          const copy = { ...body.timelines[0], id: archive, kind: "archive", label };
+          return Response.json({ ...body, timelines: [...body.timelines, copy] });
+        }
+        if (!path.startsWith(`/v1/timelines/${archive}/`)) return harness.fetch(input, init);
+        asked.pathname = asked.pathname.replace(encodeURIComponent(archive), "live%3Ap0");
+        const body = (await (await harness.fetch(asked, init)).json()) as object;
+        return Response.json("timelineId" in body ? { ...body, timelineId: archive } : body);
+      };
+      await mount({ ...harness, fetch: kept ? archived : harness.fetch });
+      await expect.element(page.getByRole("button", { name: /^5 need you$/ }), WAIT).toBeVisible();
+      await page.getByRole("button", { name: /^5 need you$/ }).click();
+      await expect.poll(card, WAIT).not.toBeNull();
+      await page.getByRole("button", { name: "History", exact: true }).click();
+      const chip = () => document.querySelector<HTMLElement>('span[title^="HISTORY"]');
+      if (kept) {
+        await page.getByLabelText("Timeline", { exact: true }).selectOptions(archive);
+        await expect.poll(() => chip()?.title, WAIT).toContain(label);
+      } else await expect.poll(chip, WAIT).not.toBeNull();
+      await expect.poll(card, WAIT).not.toBeNull();
+      await new Promise((done) => setTimeout(done, 300));
+
+      const shown = [
+        ...document.querySelectorAll<HTMLElement>(
+          "button, select, label, span[title^='HISTORY'], [data-testid='recorded-needs']",
+        ),
+        card() as HTMLElement,
+      ].filter((element) => {
+        const box = element.getBoundingClientRect();
+        return box.height > 0 && box.top < 160 && !card()?.contains(element.parentElement);
+      });
+      const what = (e: HTMLElement) =>
+        (e.getAttribute("aria-label") ?? e.getAttribute("title") ?? e.textContent ?? "").slice(
+          0,
+          40,
+        );
+      expect(shown.length).toBeGreaterThan(8);
+      for (const [i, one] of shown.entries()) {
+        const a = one.getBoundingClientRect();
+        expect(a.left, `${what(one)} inside`).toBeGreaterThanOrEqual(0);
+        expect(a.right, `${what(one)} inside`).toBeLessThanOrEqual(1190);
+        for (const two of shown.slice(i + 1)) {
+          if (one.contains(two) || two.contains(one)) continue;
+          const b = two.getBoundingClientRect();
+          const apart =
+            a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+          expect(apart, `${what(one)} over ${what(two)}`).toBe(true);
+        }
+      }
+    },
+  );
+
   it("falls back to the one-project view on an engine without the city view", async () => {
     const harness = twins();
     harness.engine.old = true;

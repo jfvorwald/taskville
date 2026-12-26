@@ -137,13 +137,21 @@ function placeSidebar(root: HTMLDivElement) {
   const header = root.querySelector<HTMLElement>('[data-slot="header"]');
   if (!header) return;
   const history = historyBar(root);
-  if (history) root.style.setProperty("--tv-history-width", `${history.offsetWidth}px`);
+  // A History bar that wraps keeps only its button in the header's row; the rest stands under it.
+  const wrapped = history !== null && getComputedStyle(history).flexWrap === "wrap";
+  if (history) {
+    const inRow = wrapped ? history.querySelector<HTMLElement>(":scope > button") : history;
+    root.style.setProperty("--tv-history-width", `${inRow?.offsetWidth ?? 0}px`);
+  }
   const floating = root.querySelector<HTMLElement>("[data-settings-floating]");
   const { bottom } = header.getBoundingClientRect();
   const toggleTop = bottom - root.getBoundingClientRect().top + 8;
   // At desktop size the floating button stands in the header's own row and takes no room below.
   const below = floating !== null && floating.getBoundingClientRect().top >= bottom;
-  const sidebarTop = Math.max(64, toggleTop + (below ? floating.offsetHeight + 8 : 0));
+  const under = wrapped
+    ? history.getBoundingClientRect().bottom - root.getBoundingClientRect().top + 8
+    : 0;
+  const sidebarTop = Math.max(64, under, toggleTop + (below ? floating.offsetHeight + 8 : 0));
   root.style.setProperty("--tv-floating-settings-top", `${toggleTop}px`);
   root.style.setProperty("--tv-sidebar-top", `${sidebarTop}px`);
 }

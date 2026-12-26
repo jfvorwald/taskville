@@ -42,6 +42,43 @@
     font-size: 1rem;
   }
 
+  /* In History the time and the recording choice stand on a row of their own, under the way back:
+     beside the button they would take the room of the projects. */
+  .layer ~ :global(div:has(> button[aria-label="History"]):has(> span[title^="HISTORY"])) {
+    left: 16px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    pointer-events: none;
+  }
+
+  /* The break between the rows, tall enough to pass under "Back to live". */
+  .layer
+    ~ :global(div:has(> button[aria-label="History"]):has(> span[title^="HISTORY"]))::after {
+    content: "";
+    order: 1;
+    flex-basis: 100%;
+    height: 28px;
+  }
+
+  .layer ~ :global(div:has(> button[aria-label="History"]) > *) {
+    pointer-events: auto;
+  }
+
+  .layer ~ :global(div:has(> button[aria-label="History"]) > :not(button)) {
+    order: 2;
+  }
+
+  .layer ~ :global(div:has(> button[aria-label="History"]) > :is(span, label)) {
+    padding: 5px 8px;
+    border-radius: var(--tv-radius);
+    background: var(--tv-surface);
+  }
+
+  /* A long recording name is cut short here; the whole of it is the chip's title. */
+  .layer ~ :global(div:has(> button[aria-label="History"]) > span[title^="HISTORY"]) {
+    max-width: calc(100% - 520px);
+  }
+
   /* Settings is its mark, at the top right, wherever its button is drawn from. */
   .layer :global([data-settings-floating]) {
     top: 16px;
