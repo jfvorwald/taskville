@@ -69,7 +69,7 @@ describe("OverlayRoot while agents walk", () => {
             if (phase !== "mount") commits++;
           }}
         >
-          <OverlayRoot />
+          <OverlayRoot surface="browser" />
         </Profiler>
       </SessionProvider>,
     );

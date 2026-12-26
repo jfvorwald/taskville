@@ -22,6 +22,7 @@ const row = (over: Partial<MovementLabel> & Pick<MovementLabel, "id" | "name">):
 
 const props: OverlayProps = {
   mode: "live",
+  surface: "browser",
   selectors: {
     counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
   },

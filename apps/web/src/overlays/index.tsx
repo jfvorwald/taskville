@@ -15,6 +15,7 @@ import { cameraControlsOverlay, useSelection } from "../city/interaction/index.t
 import { selectionStore } from "../city/interaction/selection.ts";
 import { AgentLabels, agentLabelsOverlay, countsSelector } from "../city/movement/index.ts";
 import type { LabelStore } from "../city/movement/labels.ts";
+import type { Surface } from "../data/capabilities.ts";
 import type { Attention } from "../data/domain.ts";
 import { compareTimestamps } from "../data/domain.ts";
 import {
@@ -214,12 +215,15 @@ function placeSidebar(root: HTMLDivElement) {
 export function OverlayRoot({
   store = dataStore,
   mode = "live",
+  surface,
   city = null,
   everyone,
 }: {
   /** What is drawn: the city's limited view of it live, a recording's store in History. */
   store?: DataStore;
   mode?: "live" | "history";
+  /** What the page is shown on; said by `App`, never assumed here. */
+  surface: Surface;
   /**
    * The live city of every project, which holds the one subscription and keeps the selection. A
    * layer without it shows `store` as it is and asks the engine for nothing.
@@ -399,6 +403,7 @@ export function OverlayRoot({
   const listing = size !== "desktop" || !drawable;
   // The cards' words, for whatever else opens or lists them: everyone, whatever is drawn.
   const words = {
+    surface,
     store: whole,
     projects: live ? city?.projects : undefined,
     connectionOf:
@@ -434,6 +439,7 @@ export function OverlayRoot({
           }
           selection={selection}
           mode={mode}
+          surface={surface}
           recent={recent}
         />
       );
@@ -531,6 +537,7 @@ export function OverlayRoot({
                 sidebar={sidebar}
                 sidebarFirst={sidebar === SETTINGS_OVERLAY_ID}
                 mode={mode}
+                surface={surface}
                 selectors={selectors}
                 selection={selection}
                 anchors={worldAnchors}

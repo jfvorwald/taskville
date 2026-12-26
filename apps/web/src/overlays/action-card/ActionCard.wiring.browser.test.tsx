@@ -63,7 +63,7 @@ const card = () => document.querySelector('[data-testid="action-card"]');
 async function mountSeeded() {
   await render(
     <SessionProvider value="test-session">
-      <OverlayRoot />
+      <OverlayRoot surface="browser" />
       <OneProjectFeeds />
     </SessionProvider>,
   );

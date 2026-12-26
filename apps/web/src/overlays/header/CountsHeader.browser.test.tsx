@@ -30,6 +30,7 @@ function counts(initial: AgentCounts) {
 function props(selector: Selector<AgentCounts>): OverlayProps {
   return {
     mode: "live",
+    surface: "browser",
     selectors: { counts: selector },
     selection: { selectedId: null, select: () => {} },
     anchors: createAnchorSource(),

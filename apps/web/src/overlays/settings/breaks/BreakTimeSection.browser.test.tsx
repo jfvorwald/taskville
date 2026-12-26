@@ -62,6 +62,7 @@ describe("BreakTimeSection", () => {
 describe("SettingsPanel", () => {
   const overlayProps: OverlayProps = {
     mode: "live",
+    surface: "browser",
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
     },

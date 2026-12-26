@@ -36,7 +36,7 @@ afterEach(() => {
 const mount = () =>
   render(
     <SessionProvider value="test-session">
-      <OverlayRoot />
+      <OverlayRoot surface="browser" />
       <OneProjectFeeds />
     </SessionProvider>,
   );

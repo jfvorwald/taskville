@@ -6,6 +6,7 @@ import {
 } from "../city/crew/envelopes/feedFocus.ts";
 import { type HighlightInputs, highlightStore } from "../city/crew/highlight/highlightStore.ts";
 import { parseSelectionId, selectionStore } from "../city/interaction/selection.ts";
+import type { Surface } from "../data/capabilities.ts";
 import { type CityState, createCityStore } from "../data/city.ts";
 import { startCitySync } from "../data/citySync.ts";
 import type { ProjectView } from "../data/cityTypes.ts";
@@ -359,7 +360,7 @@ function publishAttention(city: CityState, news: boolean): void {
 
 export type LiveCity = ReturnType<typeof createLiveCity>;
 
-export function createLiveCity() {
+export function createLiveCity(surface: Surface) {
   const seedOf = (agentId: string, eventId: string) => ({
     agentId: ids.ref(agentId)?.id ?? agentId,
     eventId: ids.ref(eventId)?.id ?? eventId,
@@ -644,7 +645,7 @@ export function createLiveCity() {
     const sync = startCitySync({
       store: city,
       secret,
-      surface: "browser",
+      surface,
       audience: audience(),
     });
     // The panel writes these in its project's own IDs; the city reads them in the city's. What
@@ -832,9 +833,9 @@ export function createLiveCity() {
  * The live city while the app is paired. `old` is an engine without the city view: nothing is
  * shown of it, and nothing else is opened.
  */
-export function useLiveCity(history: boolean): { city: LiveCity; old: boolean } {
+export function useLiveCity(history: boolean, surface: Surface): { city: LiveCity; old: boolean } {
   const secret = useSession();
-  const [city] = useState(createLiveCity);
+  const [city] = useState(() => createLiveCity(surface));
   const [old, setOld] = useState(false);
   // Before paint, so a restated selection is never shown against the other IDs.
   useLayoutEffect(() => city.setHistory(history), [city, history]);

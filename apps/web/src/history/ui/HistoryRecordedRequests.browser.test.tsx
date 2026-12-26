@@ -30,7 +30,7 @@ function Composition() {
       <output aria-label="Selected recording">
         {mode}:{view.state?.head ?? 0}
       </output>
-      <OverlayRoot store={store} mode={mode} />
+      <OverlayRoot surface="browser" store={store} mode={mode} />
       <OneProjectFeeds />
       <HistoryControls />
     </>

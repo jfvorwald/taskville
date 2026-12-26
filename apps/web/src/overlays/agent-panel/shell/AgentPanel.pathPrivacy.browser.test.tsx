@@ -52,6 +52,7 @@ function mount(path: string) {
   });
   const props: OverlayProps = {
     mode: "live",
+    surface: "browser",
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
     },

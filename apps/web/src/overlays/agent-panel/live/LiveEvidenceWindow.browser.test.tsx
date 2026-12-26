@@ -75,6 +75,7 @@ function seed(store: DataStore, project = PROJECT) {
 function props(id: string): OverlayProps {
   return {
     mode: "live",
+    surface: "browser",
     selection: { selectedId: id, select: vi.fn() },
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },

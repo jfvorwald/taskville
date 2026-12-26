@@ -81,6 +81,7 @@ function seed(store: DataStore, project = "spike") {
 function props(id = A, mode: OverlayProps["mode"] = "live", select = vi.fn()): OverlayProps {
   return {
     mode,
+    surface: "browser",
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
     },

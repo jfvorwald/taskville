@@ -69,7 +69,12 @@ function EmptyGuidance() {
  * The scene's agents as a list for keyboard and screen reader users. One tab stop, arrows move
  * between rows, Enter selects the agent in the city, and the selected row is aria-selected. It reads the same rows as the world labels.
  */
-export function AgentList({ mode, selection, store }: OverlayProps & { store?: DataStore }) {
+export function AgentList({
+  mode,
+  surface,
+  selection,
+  store,
+}: OverlayProps & { store?: DataStore }) {
   const wide = useDesktop();
   const hosted = useContext(DrawerHost);
   const desktop = wide || hosted;
@@ -127,6 +132,7 @@ export function AgentList({ mode, selection, store }: OverlayProps & { store?: D
     labels: source?.labels,
     selectedId,
     mode,
+    surface,
   });
   const facts = new Map<string, Card>();
   if (!desktop || open) {

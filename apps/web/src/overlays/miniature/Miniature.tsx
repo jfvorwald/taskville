@@ -150,6 +150,7 @@ export function Miniature({
   anchors,
   selection,
   mode,
+  surface,
   store = dataStore,
   projects,
   connectionOf,
@@ -161,6 +162,7 @@ export function Miniature({
     connectionOf,
     selectedId: selection.selectedId,
     mode,
+    surface,
   });
   const [, bump] = useReducer((n: number) => n + 1, 0);
   // The frame's work and the words, as of the last render. The camera and every walker move the

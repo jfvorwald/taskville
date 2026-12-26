@@ -115,7 +115,7 @@ function seed(needing: readonly string[] = []) {
 async function mountSeeded(needing: readonly string[] = []) {
   await render(
     <SessionProvider value="test-session">
-      <OverlayRoot />
+      <OverlayRoot surface="browser" />
       <OneProjectFeeds />
     </SessionProvider>,
   );

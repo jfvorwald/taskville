@@ -59,6 +59,7 @@ export interface ModelInput {
   readonly strict: boolean;
   /** A recording invites nothing. */
   readonly history: boolean;
+  readonly surface: ViewerContext["surface"];
   /** What the review card asks before it offers anything. */
   readonly paired: boolean;
   readonly connectionOf: (projectId: string) => ViewerContext["connection"];
@@ -90,10 +91,10 @@ const TIME = /^(.+?) (\d{2}:\d{2}(?::\d{2})?)$/u;
 function offerFor(
   request: PendingRequest,
   { agent, project }: Pick<Person, "agent" | "project">,
-  { privacy, history, paired, connectionOf }: ModelInput,
+  { privacy, history, surface, paired, connectionOf }: ModelInput,
 ): string | undefined {
   const caps = viewerCapabilities({
-    surface: "browser",
+    surface,
     mode: history ? "history" : "live",
     paired,
     connection: connectionOf(project.projectId),

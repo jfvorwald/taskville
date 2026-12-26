@@ -30,6 +30,7 @@ const COUNTS = { active: 1, needsYou: 0 };
 function props(mode: OverlayMode, counts = COUNTS): OverlayProps {
   return {
     mode,
+    surface: "browser",
     selectors: {
       counts: {
         subscribe: () => () => {},

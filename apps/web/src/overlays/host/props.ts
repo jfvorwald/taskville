@@ -1,3 +1,4 @@
+import type { Surface } from "../../data/capabilities.ts";
 import type {
   AnchorSource,
   OverlayIntent,
@@ -17,6 +18,7 @@ export interface StorageLike {
 /** Everything the host knows once; each overlay gets its own `OverlayProps` cut from it. */
 export interface OverlayHostContext {
   mode: OverlayMode;
+  surface: Surface;
   selectors: OverlaySelectors;
   selection: OverlaySelection;
   anchors: AnchorSource;
@@ -29,6 +31,7 @@ export function createOverlayProps(overlayId: string, context: OverlayHostContex
   const live = context.mode === "live";
   return {
     mode: context.mode,
+    surface: context.surface,
     selectors: context.selectors,
     selection: context.selection,
     anchors: context.anchors,

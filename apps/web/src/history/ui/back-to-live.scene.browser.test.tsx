@@ -61,7 +61,7 @@ it("keeps the pill separate from the real header and receives one live chime in 
   const view = await render(
     <SessionProvider value={SECRET}>
       <HistoryProvider>
-        <SceneRoot />
+        <SceneRoot surface="browser" />
       </HistoryProvider>
     </SessionProvider>,
   );

@@ -208,6 +208,7 @@ const errorResponse = (status: number, code: string) =>
 function overlayProps(selectedId: string | null, mode: OverlayMode): OverlayProps {
   return {
     mode,
+    surface: "browser",
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
     },

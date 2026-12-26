@@ -57,6 +57,7 @@ function stateOf(agents: readonly Agent[], reviewing: readonly string[]): Projec
 function props(): OverlayProps {
   return {
     mode: "live",
+    surface: "browser",
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
     },

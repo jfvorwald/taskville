@@ -25,6 +25,7 @@ const SECRET = "files-history-test-session";
 const sent = vi.fn();
 const props = (mode: OverlayMode): OverlayProps => ({
   mode,
+  surface: "browser",
   selectors: {
     counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
   },

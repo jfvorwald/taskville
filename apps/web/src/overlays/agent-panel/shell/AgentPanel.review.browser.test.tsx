@@ -64,6 +64,7 @@ function makeStore(over: { attention?: Attention[]; toolCalls?: Record<string, u
 function props(selectedId: string, select: (id: string | null) => void = () => {}): OverlayProps {
   return {
     mode: "live",
+    surface: "browser",
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
     },

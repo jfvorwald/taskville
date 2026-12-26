@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import type { Surface } from "./data/capabilities.ts";
 import { HistoryProvider } from "./history/index.ts";
 import { useForgetAnnounced } from "./overlays/settings/privacy.ts";
 import { PairingNotice } from "./pairing/PairingNotice.tsx";
@@ -7,7 +8,7 @@ import { SceneRoot } from "./SceneRoot.tsx";
 import { startWiring } from "./wiring/index.ts";
 
 /** Pairs first. Nothing that asks the engine for data renders until the page is paired. */
-export function App() {
+export function App({ surface = "browser" }: { surface?: Surface }) {
   const { state, retry } = usePairing();
   useEffect(startWiring, []);
   useForgetAnnounced();
@@ -16,7 +17,7 @@ export function App() {
     return (
       <SessionProvider value={state.secret}>
         <HistoryProvider>
-          <SceneRoot />
+          <SceneRoot surface={surface} />
         </HistoryProvider>
       </SessionProvider>
     );

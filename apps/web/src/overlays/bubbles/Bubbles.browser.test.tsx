@@ -38,6 +38,7 @@ function anchorsFor(ids: readonly string[]): AnchorSource {
 function props(anchors: AnchorSource, selectedId: string | null = null): OverlayProps {
   return {
     mode: "live",
+    surface: "browser",
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
     },

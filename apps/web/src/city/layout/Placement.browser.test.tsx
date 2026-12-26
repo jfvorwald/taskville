@@ -933,6 +933,7 @@ it("keeps fully framed landmark signs visible after four keyboard turns in eithe
           <CameraDriver />
         </Canvas>
         <CameraControls
+          surface="browser"
           mode="live"
           selectors={{
             counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },

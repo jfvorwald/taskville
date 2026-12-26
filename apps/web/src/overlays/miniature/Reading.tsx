@@ -15,7 +15,7 @@ import { carded } from "./occupied.ts";
 // short city, two slots under a compact one, and the list alone where nothing can be drawn. The
 // same cards, the same words and the same numbers; a row opens a look and answers nothing.
 
-export interface ReadingProps extends Pick<OverlayProps, "selection" | "mode"> {
+export interface ReadingProps extends Pick<OverlayProps, "selection" | "mode" | "surface"> {
   /** `compact` is the height below 540; `alone` is where the city cannot be drawn. */
   readonly size: "reading" | "compact";
   readonly alone: boolean;
@@ -32,6 +32,7 @@ const nothing = () => {};
 
 export function Reading(props: ReadingProps) {
   const { size, alone, store, projects, connectionOf, selection, mode, recent } = props;
+  const { surface } = props;
   const { selectedId } = selection;
   const { breakTime, listed } = useCardList({
     store,
@@ -39,6 +40,7 @@ export function Reading(props: ReadingProps) {
     connectionOf,
     selectedId,
     mode,
+    surface,
   });
   const [, bump] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {

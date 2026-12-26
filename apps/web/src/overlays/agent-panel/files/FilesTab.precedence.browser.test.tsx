@@ -130,7 +130,7 @@ describe("M5.07 production sidebar precedence", () => {
   it("gives needs-you the single sidebar ahead of Files, then restores panel and Settings", async () => {
     await render(
       <SessionProvider value={SECRET}>
-        <OverlayRoot />
+        <OverlayRoot surface="browser" />
         <OneProjectFeeds />
       </SessionProvider>,
     );

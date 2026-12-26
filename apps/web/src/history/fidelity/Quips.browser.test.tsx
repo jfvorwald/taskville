@@ -20,7 +20,7 @@ function Composition() {
   return (
     <div style={{ position: "relative", width: 900, height: 600 }}>
       <output aria-label="Quip position">{`${mode}:${view.state?.head}:${time}`}</output>
-      <OverlayRoot store={store} mode={mode} />
+      <OverlayRoot surface="browser" store={store} mode={mode} />
       <OneProjectFeeds />
       <HistoryControls />
     </div>

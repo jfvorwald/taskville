@@ -64,6 +64,7 @@ function makeStore(requestOver: Record<string, unknown> = {}): DataStore {
 function props(mode: OverlayMode): OverlayProps {
   return {
     mode,
+    surface: "browser",
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
     },

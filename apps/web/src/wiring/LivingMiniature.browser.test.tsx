@@ -453,14 +453,17 @@ function withArchive(served: typeof fetch, project: string, label = ARCHIVE_LABE
   };
 }
 
-async function mount(harness: { fetch: typeof fetch }, { list = true } = {}) {
+async function mount(
+  harness: { fetch: typeof fetch },
+  { list = true, surface }: { list?: boolean; surface?: "watch" } = {},
+) {
   vi.stubGlobal("fetch", harness.fetch);
   // The page's own root, which the stylesheet gives the whole window.
   const container = document.body.appendChild(document.createElement("div"));
   container.id = "root";
   view = await render(
     <StrictMode>
-      <App />
+      <App {...(surface === undefined ? {} : { surface })} />
     </StrictMode>,
     { container },
   );
@@ -1725,7 +1728,7 @@ describe("review 396 and the small sizes", () => {
     harness.engine.add("alpha", team("alpha", 8));
     harness.engine.add("beta", team("beta", 8));
     vi.stubGlobal("fetch", harness.fetch);
-    const city = createLiveCity();
+    const city = createLiveCity("browser");
     const stop = city.start(SECRET, () => {});
     const queues = (store: DataStore) => {
       const state = store.getState().state;
@@ -2234,7 +2237,7 @@ describe("review of stage B", () => {
     vi.stubGlobal("fetch", harness.fetch);
     const texts = drawnText();
     filterProject("beta");
-    const city = createLiveCity();
+    const city = createLiveCity("browser");
     const stop = city.start(SECRET, () => {});
     try {
       const sceneId = (id: string) =>
@@ -2740,6 +2743,88 @@ describe("privacy, everywhere and at once", () => {
   });
 });
 
+describe("a watch surface", () => {
+  /** Where code, commands and the exact input are read or sent (ARCHITECTURE section 5). */
+  const LOCAL_ONLY = /\/v1\/(requests|commands|evidence)\b|\/v1\/agents\/[^/]+\/feed\b/u;
+
+  async function opened(surface?: "watch") {
+    const harness = appEngine();
+    harness.engine.add("alpha", marked());
+    harness.hold("alpha", "r1", "MKCOMMAND", "s2");
+    const asked: string[] = [];
+    const fetcher: typeof fetch = (input, init) => {
+      asked.push(String(input));
+      return harness.fetch(input, init);
+    };
+    await mount({ fetch: fetcher }, { list: false, ...(surface ? { surface } : {}) });
+    await expect.poll(() => asking(), WAIT).toBeDefined();
+    return { harness, local: () => asked.filter((url) => LOCAL_ONLY.test(url)) };
+  }
+  const asking = () =>
+    [...document.querySelectorAll<HTMLElement>("[data-card]")].find((one) =>
+      one.textContent?.includes("MKCOMMAND"),
+    );
+  const cardsText = () =>
+    [...document.querySelectorAll("[data-card]")].map((one) => one.textContent).join(" ");
+  const buttonsOf = (element: Element | null) =>
+    [...(element?.querySelectorAll("button") ?? [])].map((b) => b.textContent);
+  const tabs = () => [...document.querySelectorAll('[role="tab"]')].map((t) => t.textContent);
+  const later = () => new Promise((resolve) => setTimeout(resolve, 600));
+  async function openAgent(name: string) {
+    // The list stays open beside a panel; its button would close it.
+    if (!(await row(new RegExp(`^${name},`)).query())?.checkVisibility()) await openList();
+    await row(new RegExp(`^${name},`)).click(WAIT);
+    await expect.poll(panelName, WAIT).toBe(name);
+    await later();
+  }
+
+  it("is what the browser's surface offers, for comparison", async () => {
+    const { local } = await opened();
+    expect(cardsText()).toContain("Review here");
+    await userEvent.click(asking() as HTMLElement);
+    await expect.poll(() => buttonsOf(card()), WAIT).toContain("Open session");
+    expect(buttonsOf(card())).toContain("Allow once");
+    await openAgent("MKNAME-lead");
+    expect(tabs()).toEqual(["Live", "Files", "Crew"]);
+    expect(local().some((url) => url.includes("/v1/requests/"))).toBe(true);
+    expect(local().some((url) => url.includes("/feed"))).toBe(true);
+  });
+
+  it("creates no input, answer, launcher or local read in the city, card and panel", async () => {
+    const { harness, local } = await opened("watch");
+    expect(cardsText()).not.toMatch(/Review here|Open session|Answer in terminal/u);
+    // An observer is never asked to hold anybody's request.
+    expect(harness.cityUrls().at(-1)).toContain("observer=");
+    await userEvent.click(asking() as HTMLElement);
+    await expect.poll(() => card(), WAIT).not.toBeNull();
+    await later();
+    expect(card()?.querySelectorAll("pre, textarea, input")).toHaveLength(0);
+    expect(card()?.textContent).not.toContain("MKCOMMAND");
+    expect(buttonsOf(card()).join()).not.toMatch(/Allow|Deny|Open session|Try again/u);
+    // A lead has its crew to show, and no live or file view.
+    await openAgent("MKNAME-lead");
+    expect(tabs()).toEqual(["Crew"]);
+    // Somebody with no crew has no view at all, not an empty one.
+    await openAgent("MKNAME-helper");
+    expect(tabs()).toEqual([]);
+    expect(document.querySelector('[data-testid="agent-panel-tab-slot"]')).toBeNull();
+    expect(local()).toEqual([]);
+    expect(harness.commands).toEqual([]);
+    expect(harness.panelFeeds).toEqual([]);
+  });
+
+  it("creates none in a recording", async () => {
+    const { local } = await opened("watch");
+    await openHistory();
+    await expect.poll(recording, WAIT).toBe(true);
+    await expect.poll(() => asking(), WAIT).toBeDefined();
+    await userEvent.click(asking() as HTMLElement);
+    await expect.poll(() => card()?.textContent, WAIT).toContain("Recorded preview unavailable");
+    expect(card()?.querySelectorAll("pre, textarea, input")).toHaveLength(0);
+    expect(local()).toEqual([]);
+  });
+});
+
 describe("the same names under privacy", () => {
   afterEach(() => getSettingsStore().set("privacyMode", false));
 
@@ -2901,7 +2986,7 @@ describe("the events the city scene hears", () => {
     harness.engine.add("beta", [unnamed(beta), agent(beta, "helper")]);
     vi.stubGlobal("fetch", harness.fetch);
 
-    const preview = createLiveCity();
+    const preview = createLiveCity("browser");
     const heard: StoredEnvelope[] = [];
     preview.scene.onEvent((event) => heard.push(event));
     const stop = preview.start(SECRET, () => {});
@@ -2943,7 +3028,7 @@ describe("the events the city scene hears", () => {
     ]);
     vi.stubGlobal("fetch", harness.fetch);
 
-    const preview = createLiveCity();
+    const preview = createLiveCity("browser");
     const agents = () => preview.scene.getState().state?.agents ?? {};
     const sent: unknown[] = [];
     // One broken listener does not starve the others, as the store promises.
@@ -2988,7 +3073,7 @@ describe("the events the city scene hears", () => {
     harness.engine.add("beta", [connected(beta, "b1")]);
     vi.stubGlobal("fetch", harness.fetch);
 
-    const preview = createLiveCity();
+    const preview = createLiveCity("browser");
     const stop = preview.start(SECRET, () => {});
     const silent = () =>
       preview.scene
@@ -3026,7 +3111,7 @@ describe("the events the city scene hears", () => {
     const slow = harness.engine.hold((url) => url.includes("/timelines/"));
     vi.stubGlobal("fetch", harness.fetch);
 
-    const preview = createLiveCity();
+    const preview = createLiveCity("browser");
     const stop = preview.start(SECRET, () => {});
     const { getState } = preview.scene;
     const silent = () =>
@@ -3049,7 +3134,7 @@ describe("the events the city scene hears", () => {
   it("leave no feed link behind when the city stops", async () => {
     const harness = twins();
     vi.stubGlobal("fetch", harness.fetch);
-    const stop = createLiveCity().start(SECRET, () => {});
+    const stop = createLiveCity("browser").start(SECRET, () => {});
     feedFocus.request("lead", "envelope-1");
     stop();
     expect(feedFocus.getSnapshot()).toBeNull();
@@ -3058,7 +3143,7 @@ describe("the events the city scene hears", () => {
   it("name the requester of a card from the project that holds the request", async () => {
     const harness = twins();
     vi.stubGlobal("fetch", harness.fetch);
-    const preview = createLiveCity();
+    const preview = createLiveCity("browser");
     const stop = preview.start(SECRET, () => {});
     const inBeta = (id: string) => JSON.stringify(["beta", id]);
     try {

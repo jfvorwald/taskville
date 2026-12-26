@@ -116,6 +116,7 @@ describe("ConnectedFilesTab privacy", () => {
     const props: OverlayProps & { initialTab: "files" } = {
       initialTab: "files",
       mode: "live",
+      surface: "browser",
       selectors: {
         counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
       },

@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } f
 import { CityRoot } from "./city/index.tsx";
 import { createLabelStore, movementLabels, withDrawn } from "./city/movement/labels.ts";
 import { RenderPacer } from "./city/runtime/index.ts";
+import type { Surface } from "./data/capabilities.ts";
 import { useProjectFilter } from "./data/project.ts";
 import { HistoryControls, useHistoryPresentation } from "./history/index.ts";
 import { AnchorBridge, worldAnchors } from "./overlays/host/index.ts";
@@ -18,11 +19,11 @@ import { useLiveCity } from "./wiring/liveCity.ts";
  * The paired app: a WebGL canvas with the DOM overlay layer on top. Later tickets mount into
  * `CityRoot` (3D) and `OverlayRoot` (DOM); this file should not need to change.
  */
-export function SceneRoot() {
+export function SceneRoot({ surface }: { surface: Surface }) {
   const history = useHistoryPresentation();
   const { mode, time } = history;
   const live = mode === "live";
-  const { city, old } = useLiveCity(!live);
+  const { city, old } = useLiveCity(!live, surface);
   const filter = useProjectFilter();
   // Live, the city holds every project; a recording is of one.
   const store = live ? city.drawn : history.store;
@@ -88,7 +89,13 @@ export function SceneRoot() {
       )}
       {!able && <UndrawnRows store={store} projects={wordsFrom} />}
       {limited && <UndrawnRows store={city.scene} projects={city.projects} labels={everyone} />}
-      <OverlayRoot store={store} mode={mode} city={city} everyone={limited ? listed : undefined} />
+      <OverlayRoot
+        store={store}
+        mode={mode}
+        surface={surface}
+        city={city}
+        everyone={limited ? listed : undefined}
+      />
       <HistoryControls />
     </div>
   );

@@ -84,7 +84,7 @@ function Composition() {
         {history.mode}:{view.state?.head ?? 0}
       </output>
       <output aria-label="Task history state">{JSON.stringify(view.state)}</output>
-      <OverlayRoot store={history.store} mode={history.mode} />
+      <OverlayRoot surface="browser" store={history.store} mode={history.mode} />
       <OneProjectFeeds />
       <HistoryControls />
     </>

@@ -72,6 +72,7 @@ function Shell() {
         </Canvas>
       </div>
       <AgentPanel
+        surface="browser"
         mode={panelMode}
         selectors={{
           counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },

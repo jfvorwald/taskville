@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import type { Surface } from "../../data/capabilities.ts";
 import type { ProjectedPoint, ProjectionOptions, Viewport } from "./projection.ts";
 
 /** Where an overlay mounts. The host owns stacking order and which slots are exclusive. */
@@ -86,6 +87,8 @@ export interface AnchorSource {
 
 export interface OverlayProps {
   mode: OverlayMode;
+  /** What the page is shown on. A watch is given no control and no code, not even a hidden one. */
+  surface: Surface;
   selectors: OverlaySelectors;
   selection: OverlaySelection;
   anchors: AnchorSource;

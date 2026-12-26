@@ -28,7 +28,7 @@ describe("OverlayRoot connection badge", () => {
     );
     await render(
       <SessionProvider value="test-session">
-        <OverlayRoot />
+        <OverlayRoot surface="browser" />
       </SessionProvider>,
     );
     await expect.element(page.getByText(/stale/i)).not.toBeInTheDocument();

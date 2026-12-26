@@ -78,8 +78,6 @@ export type ActionCardProps = OverlayProps & {
    * the card reads and keeps its own from `store`.
    */
   liveTarget?: CardTarget | null | undefined;
-  /** Where the card is shown. Default: this client, a browser. It can only take actions away. */
-  surface?: ViewerContext["surface"] | undefined;
 };
 
 type Fetch = typeof fetch;
@@ -297,7 +295,7 @@ export function ActionCard({
   fetch = defaultFetch,
   recordedTarget,
   liveTarget,
-  surface = "browser",
+  surface,
 }: ActionCardProps) {
   const secret = useOptionalSession() ?? "";
   const projectId = useData((s) => s.projectId, store);

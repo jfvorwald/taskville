@@ -34,6 +34,7 @@ const input = (over: Partial<ModelInput> = {}): ModelInput => ({
   privacy: false,
   strict: false,
   history: false,
+  surface: "browser",
   paired: true,
   connectionOf: () => "live",
   now: Date.parse(at(30)),

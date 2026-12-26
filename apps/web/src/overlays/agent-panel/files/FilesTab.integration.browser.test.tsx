@@ -69,6 +69,7 @@ function props(selectedId: string): OverlayProps & { initialTab: "files" } {
   return {
     initialTab: "files",
     mode: "live",
+    surface: "browser",
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
     },
@@ -374,7 +375,7 @@ describe("M5.07 production Files integration", () => {
   it("reaches Files through OverlayRoot selection and restores the existing settings sidebar on close", async () => {
     await render(
       <SessionProvider value={SECRET}>
-        <OverlayRoot />
+        <OverlayRoot surface="browser" />
         <OneProjectFeeds />
       </SessionProvider>,
     );

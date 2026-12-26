@@ -99,6 +99,7 @@ function isFree(event: KeyboardEvent): boolean {
  */
 export function AgentPanel({
   mode,
+  surface,
   selection,
   store = dataStore,
   initialTab = "live",
@@ -240,8 +241,11 @@ export function AgentPanel({
   const elapsed = elapsedMs(agent, nowMs);
   const file = currentFile(agent.id, state.toolCalls);
   const crumbs = familyPath(agent.id, agents, teams);
-  const tabs = visibleTabs(agent.id, agents, teams);
-  const active = tabs.includes(chosen) ? chosen : "live";
+  // Live and Files read the agent's feed and evidence, which a watch never does: it has no such
+  // view, rather than a hidden one.
+  const inspects = surface === "browser" || surface === "desktop";
+  const tabs = visibleTabs(agent.id, agents, teams).filter((tab) => inspects || tab === "crew");
+  const active = tabs.includes(chosen) ? chosen : tabs[0];
 
   return (
     <InteractiveRegion
@@ -310,55 +314,57 @@ export function AgentPanel({
         )}
       </header>
       <HowDidWeGetHere agentId={agent.id} mode={mode} store={store} />
-      <Tabs
-        className={styles.tabs}
-        selectedKey={active}
-        onSelectionChange={(key) => setChosen(key as PanelTab)}
-      >
-        <TabList aria-label="Agent views" className={styles.tabList}>
-          {tabs.map((tab) => (
-            <Tab key={tab} id={tab} className={styles.tab}>
-              {TAB_LABEL[tab]}
-            </Tab>
-          ))}
-        </TabList>
-        <TabPanel
-          id={active}
-          className={styles.slot}
-          data-testid="agent-panel-tab-slot"
-          data-tab={active}
+      {active === undefined ? null : (
+        <Tabs
+          className={styles.tabs}
+          selectedKey={active}
+          onSelectionChange={(key) => setChosen(key as PanelTab)}
         >
-          {renderTab !== undefined ? (
-            renderTab(active, agent.id)
-          ) : active === "live" && mode === "live" ? (
-            <ConnectedLiveTab
-              agentId={agent.id}
-              store={store}
-              select={select}
-              {...(card?.agentId === agent.id ? { focusCall: card.toolCallId } : {})}
-              onFocusedCall={() => setCard(null)}
-            />
-          ) : active === "live" ? (
-            <p>Live cards are not available for this history view.</p>
-          ) : active === "files" && mode === "live" ? (
-            <ConnectedFilesTab agentId={agent.id} />
-          ) : active === "files" ? (
-            <p>Files are not available for this history view.</p>
-          ) : active === "crew" ? (
-            <CrewTab
-              parentId={agent.id}
-              agents={state.agents}
-              activity={state.activity}
-              results={results}
-              nowMs={nowMs}
-              teams={teams}
-              called={inFamily}
-              onSelect={select}
-              onHover={(id) => highlightStore.hover(id)}
-            />
-          ) : null}
-        </TabPanel>
-      </Tabs>
+          <TabList aria-label="Agent views" className={styles.tabList}>
+            {tabs.map((tab) => (
+              <Tab key={tab} id={tab} className={styles.tab}>
+                {TAB_LABEL[tab]}
+              </Tab>
+            ))}
+          </TabList>
+          <TabPanel
+            id={active}
+            className={styles.slot}
+            data-testid="agent-panel-tab-slot"
+            data-tab={active}
+          >
+            {renderTab !== undefined ? (
+              renderTab(active, agent.id)
+            ) : active === "live" && mode === "live" ? (
+              <ConnectedLiveTab
+                agentId={agent.id}
+                store={store}
+                select={select}
+                {...(card?.agentId === agent.id ? { focusCall: card.toolCallId } : {})}
+                onFocusedCall={() => setCard(null)}
+              />
+            ) : active === "live" ? (
+              <p>Live cards are not available for this history view.</p>
+            ) : active === "files" && mode === "live" ? (
+              <ConnectedFilesTab agentId={agent.id} />
+            ) : active === "files" ? (
+              <p>Files are not available for this history view.</p>
+            ) : active === "crew" ? (
+              <CrewTab
+                parentId={agent.id}
+                agents={state.agents}
+                activity={state.activity}
+                results={results}
+                nowMs={nowMs}
+                teams={teams}
+                called={inFamily}
+                onSelect={select}
+                onHover={(id) => highlightStore.hover(id)}
+              />
+            ) : null}
+          </TabPanel>
+        </Tabs>
+      )}
     </InteractiveRegion>
   );
 }

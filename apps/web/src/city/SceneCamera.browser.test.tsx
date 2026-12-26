@@ -17,7 +17,7 @@ describe("the drawn camera pose (SceneRoot with the city mounted)", () => {
     await render(
       <div style={{ width: 800, height: 600 }}>
         <SessionProvider value="test-session">
-          <SceneRoot />
+          <SceneRoot surface="browser" />
         </SessionProvider>
       </div>,
     );

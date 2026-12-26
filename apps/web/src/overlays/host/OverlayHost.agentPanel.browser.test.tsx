@@ -76,6 +76,7 @@ function host(enabled: string[], selectedId: string | null): OverlayHostProps {
   return {
     registry: createOverlayRegistry([agentPanel, actionCard]),
     mode: "live",
+    surface: "browser",
     enabled,
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },

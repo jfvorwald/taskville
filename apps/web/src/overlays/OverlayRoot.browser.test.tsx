@@ -9,7 +9,7 @@ describe("OverlayRoot", () => {
     // OverlayRoot starts the data sync (M3.06), which needs a paired session.
     await render(
       <SessionProvider value="test-session">
-        <OverlayRoot />
+        <OverlayRoot surface="browser" />
       </SessionProvider>,
     );
     const status = page.getByRole("status", { name: /need/ });

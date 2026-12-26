@@ -18,6 +18,7 @@ const slot = () => page.getByTestId("agent-panel-tab-slot");
 function props(selectedId: string): OverlayProps {
   return {
     mode: "live",
+    surface: "browser",
     selection: { selectedId, select: vi.fn() },
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },

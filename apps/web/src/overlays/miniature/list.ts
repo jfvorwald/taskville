@@ -1,6 +1,6 @@
 import { useRef, useState, useSyncExternalStore } from "react";
 import { type LabelStore, movementLabels } from "../../city/movement/labels.ts";
-import type { ViewerContext } from "../../data/capabilities.ts";
+import type { Surface, ViewerContext } from "../../data/capabilities.ts";
 import type { DataStore } from "../../data/store.ts";
 import { useOptionalSession } from "../../pairing/session.tsx";
 import { type ProjectsSource, storeProjects } from "../../wiring/agentWords.ts";
@@ -24,10 +24,12 @@ export interface CardListProps {
   readonly connectionOf?: ((projectId: string) => ViewerContext["connection"]) | undefined;
   readonly selectedId: string | null;
   readonly mode: "live" | "history";
+  readonly surface: Surface;
 }
 
 export function useCardList(props: CardListProps) {
   const { store, projects, connectionOf, selectedId, mode, labels = movementLabels } = props;
+  const { surface } = props;
   const paired = (useOptionalSession() ?? "") !== "";
   const rows = useSyncExternalStore(labels.subscribe, labels.getSnapshot, labels.getSnapshot);
   const settings = getSettingsStore();
@@ -54,6 +56,7 @@ export function useCardList(props: CardListProps) {
       privacy: privacyMode,
       strict: strictAttribution,
       history: mode === "history",
+      surface,
       paired,
       connectionOf: connectionOf ?? (() => store.getState().connection),
       now: at,

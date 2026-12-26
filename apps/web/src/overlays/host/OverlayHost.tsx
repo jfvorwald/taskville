@@ -36,15 +36,15 @@ export type RenderOverlay = (
 export function OverlayHost(props: OverlayHostProps) {
   const { registry, enabled, sidebar, mode, selectors, selection, anchors, runIntent, storage } =
     props;
-  const { render, sidebarFirst = false } = props;
+  const { render, surface, sidebarFirst = false } = props;
   const definitions = useSyncExternalStore(registry.subscribe, registry.list, registry.list);
   const active = useMemo(
     () => resolveActiveOverlays(definitions, { mode, enabled, sidebar }),
     [definitions, mode, enabled, sidebar],
   );
   const context = useMemo<OverlayHostContext>(
-    () => ({ mode, selectors, selection, anchors, runIntent, storage }),
-    [mode, selectors, selection, anchors, runIntent, storage],
+    () => ({ mode, surface, selectors, selection, anchors, runIntent, storage }),
+    [mode, surface, selectors, selection, anchors, runIntent, storage],
   );
 
   const slot = (name: OverlaySlot, className: string) => (
