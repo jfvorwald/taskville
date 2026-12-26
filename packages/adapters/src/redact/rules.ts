@@ -71,7 +71,7 @@ const SECRET_WORDS = new Set([
 
 // A trailing "key" is sensitive only with one of these qualifiers in front, so
 // lookup keys such as cacheKey, sortKey, or idempotencyKey stay readable.
-const KEY_QUALIFIERS = new Set([
+export const KEY_QUALIFIERS: ReadonlySet<string> = new Set([
   "api",
   "private",
   "secret",

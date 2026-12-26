@@ -20,6 +20,12 @@ Entry format:
 
 ## Entries
 
+### L-256. Measure contrast at the edge, on the drawn picture
+- **Date** 2026-12-24 · **Milestone** M11 · **Ticket** #582 · **Recorded by** lead
+- **What happened** A contrast test looked 14 px into the helmet and passed on the pale face, while Courier's dark visor ended the edge in a dark street in up to 42 percent of the rows. A review questioned the test twice before the band was narrowed.
+- **Lesson** Test only the pixels the rule is about. When a review repeats a doubt about a test, tighten the test and look at the numbers before answering.
+- **Action** The test in [#611](https://github.com/jfvorwald/taskville/pull/611) reads the outer 7 px, and the visor got a pale rim.
+
 ### L-255. Give a test of a pace its own clock
 - **Date** 2026-12-24 · **Milestone** M11 · **Ticket** #609 · **Recorded by** lead
 - **What happened** The idle test counted renders in 60 frames of the real display. Beside other browser files those 60 frames took five seconds, so the test failed while the pacer was right. Counting per second instead could not see a missing limit on a slow machine.

@@ -980,14 +980,14 @@ const FIXED_FORMATS = /* @__PURE__ */ new Set([
 	"stripe-key",
 	"jwt"
 ]);
-const QUOTING = /["'`\\]|\$\{[^{}\s]{0,64}\}|\$[@*]|\$\(\)/g;
+const QUOTING = /\\\r?\n|["'`\\]|\$\{[^{}\s]{0,64}\}|\$[@*]|\$\(\)/g;
 const BETWEEN_STRINGS = /["'`][\s\u0085\\+,;.&()[\]]*["'`]/gu;
-/** The readings of a line that a shell or a program could make by joining its pieces. */
-const readings = (line) => [
+/** The different readings of a line that a shell or a program could make by joining its pieces. */
+const readings = (line) => [.../* @__PURE__ */ new Set([
 	line,
 	line.replace(QUOTING, ""),
 	line.replace(BETWEEN_STRINGS, "").replace(QUOTING, "")
-];
+])];
 const CREDENTIAL_USE = [
 	/(?:^|[^A-Za-z0-9])(?:-[uU]|--(?:proxy-)?user)/u,
 	/(?:^|[^A-Za-z0-9])-a[\s=]{0,8}[^\s:/]{1,128}:\S/u,
@@ -1003,35 +1003,43 @@ const CREDENTIAL_USE = [
 ];
 const CREDENTIAL_PROGRAM = /mysql|mariadb|sshpass|(?:curl|wget|login|redis-cli|mongo[a-z]{0,12}|sqlcmd|bcp|useradd|usermod|rdesktop|htpasswd|smbclient|ldap[a-z]{0,12}|keytool|zip|7z[a-z]?|rar|openssl|ssh-keygen|sudo)(?![A-Za-z0-9])/iu;
 const ANY_FLAG = /(?:^|[^A-Za-z0-9])-[A-Za-z-]/u;
-const NAMED = /(-{1,2})?([A-Za-z_][A-Za-z0-9_.-]*)((?:\[[^\]\s]{0,32}\])?\]?\s*[+?]?[=:])?/gu;
+const NAMED = /([A-Za-z_][A-Za-z0-9_.-]*)((?:\[[^\]\s]{0,32}\])?\]?\s*[+?]?[=:])?/gu;
 const PRIVATE_KEY_HEADER = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----/gu;
 const MARKER = /\[REDACTED:[a-z-]{1,32}\]/gu;
+const GITHUB_PAT = /(?<![A-Za-z0-9_])github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}(?![A-Za-z0-9_])/gu;
 const TOKEN_START = /(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|sk-(?!learn)|[srp]k_(?:live|test)_|(?:xox[a-z]|xapp)-|eyJ[A-Za-z0-9]|(?:AKIA|ASIA|ABIA|ACCA)(?![a-z]))/u;
-const KEY_WORDS = /(?<![A-Za-z])(api|access|private|secret|client|encryption|signing)[ -]+(?=keys?(?![A-Za-z]))/giu;
-const CREDENTIAL_WORD = /^(?:bearer|passcode|(?:.*[^A-Za-z])?(?:password|passwd|passphrase|passcode|secret|[a-z]+_key)s)$/iu;
+const CAMEL_CASE = /(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/gu;
+const KEY_KINDS = [...KEY_QUALIFIERS, ..."activation admin decryption deploy gpg pgp recovery refresh reset root session ssh".split(" ")];
+const CREDENTIAL_NAME = new RegExp([
+	"pass[\\s\\u0085_-]*(?:word|wd|phrase|code)|secret|credential|api[ _-]?key|token(?!s|i[sz])",
+	"(?<![a-z])(?:authorization|bearer|otp|pat)s?(?![a-z])",
+	`(?<![a-z])(?:${KEY_KINDS.join("|")})[^a-z]*(?:keys?|tokens)(?![a-z])`,
+	`(?<![a-z])(?:${"access activation auth authentication backup confirmation fa login mfa pairing recovery reset security sms time totp unlock verification".replaceAll(" ", "|")})[^a-z]*codes?(?![a-z])`
+].join("|"), "iu");
 const JOINED_PASS = /(?<!(?:^|[^A-Za-z])(?:by|com|encom|over|sur|tres|under))(?<=[A-Za-z0-9])pass$/iu;
-const FEATURE = /\s+(?:reset|counter|count|counts|copy|page|screen|dialog|form|flow|support|handling|refresh|rotation|expiry|expiration|validation|policy|rules|strength|manager|managers|usage|budget|limit|limits|docs|bug|endpoint|storage|hashing|parser)(?=[,.;:!?)]*(?:\s|$))/iuy;
-const FEATURE_VALUE = /[^\n]{0,64}?(?:(?<![A-Za-z])(?:codes?|links?|pins?|otp|keys?|tokens?)(?![A-Za-z])|[0-9]{3}|[:=]\s{0,8}\S{1,256}\s*$)/iuy;
 const VALUE_FIELD = /(?<![A-Za-z])value["'`]?\s*[:=]/iu;
 const CONTINUATION = /\||[\\&]$/u;
-function mentionsCredential(line) {
-	const text = line.replace(PRIVATE_KEY_HEADER, "").replace(MARKER, "").replace(KEY_WORDS, "$1_").replace(/(?<![A-Za-z])bearer\s+(?=token(?![A-Za-z]))/giu, "bearer_");
-	for (const match of text.matchAll(NAMED)) {
-		const [whole, flag, name = "", assigned] = match;
+const TOKEN_RUN = /[A-Za-z0-9+/=_-]{20,256}/gu;
+/** A random-looking run. The redactor's own scan judges each side of an inner `=` alone. */
+const hasOpaqueRun = (line) => (line.match(TOKEN_RUN) ?? []).some(isHighEntropyToken);
+/**
+* True when a text names a credential. The name of a feature, such as `password reset`, counts too:
+* its code or link can stand anywhere in the text and be spelled in any way. So does any joining
+* of the words, such as `password-reset` or `API` and `key` on two lines.
+*/
+function mentionsCredential(value) {
+	const text = value.replace(PRIVATE_KEY_HEADER, " ").replace(MARKER, " ").replace(GITHUB_PAT, " ");
+	if (CREDENTIAL_NAME.test(text) || CREDENTIAL_NAME.test(text.replace(CAMEL_CASE, " "))) return true;
+	for (const [, name = "", assigned] of text.matchAll(NAMED)) {
 		if (assigned && /(?:cookie|(?:^|[_-])auth)$/iu.test(name)) return true;
 		const word = name.replace(/(?<![._-])[._-]+$/u, "");
-		if (!isSensitiveName(word) && !CREDENTIAL_WORD.test(word) && !JOINED_PASS.test(word)) continue;
-		if (flag || assigned || text.charAt(match.index - 1) === "<") return true;
-		FEATURE.lastIndex = match.index + whole.length;
-		if (!FEATURE.test(text)) return true;
-		FEATURE_VALUE.lastIndex = FEATURE.lastIndex;
-		if (FEATURE_VALUE.test(text)) return true;
+		if (isSensitiveName(word) || /[a-z]_keys$/iu.test(word) || JOINED_PASS.test(word)) return true;
 	}
 	return false;
 }
 /** A basic header value decodes to `user:password`. `basic authentication` does not. */
 function hasBasicPair(line) {
-	for (const [, value = ""] of line.matchAll(/(?<![A-Za-z])basic\s+([A-Za-z0-9+/]{4,})/giu)) try {
+	for (const [, value = ""] of line.matchAll(/(?<![A-Za-z])basic\s+(?=([A-Za-z0-9+/]{4,}))/giu)) try {
 		if (atob(value.slice(0, value.length - (value.length % 4 === 1 ? 1 : 0))).includes(":")) return true;
 	} catch {}
 	return false;
@@ -1063,6 +1071,16 @@ function maskAtBoundary(masked, boundary) {
 function normalizeControls(value) {
 	return value.replaceAll("	", " ").replace(CONTROLS, "");
 }
+const mayShowToken = (text) => readings(text).some((line) => TOKEN_START.test(line) || hasOpaqueRun(line) || redactText(line).spans.length > 0);
+/** `text` with an ellipsis, less any last words that no longer read as harmless without the rest. */
+function clipWords(text) {
+	let kept = text.trimEnd();
+	while (kept !== "") {
+		const line = `${kept}…`;
+		if (!mayPassCredential(line) && !mayShowToken(line) && !hasAmbiguousContextText(line)) return line;
+		kept = kept.slice(0, Math.max(0, kept.lastIndexOf(" "))).trimEnd();
+	}
+}
 /** An optional local excerpt: the first line, or nothing when it may pass a credential. */
 function localLine(value) {
 	if (typeof value !== "string") return void 0;
@@ -1071,30 +1089,29 @@ function localLine(value) {
 	const first = value.slice(0, boundary);
 	if (UNSAFE.test(first) || first.trim() === "" || hasAmbiguousContextText(value)) return;
 	const plain = normalizeControls(first);
-	if (boundary < value.length && (VALUE_FIELD.test(plain) || CONTINUATION.test(plain.trimEnd())) || mayPassCredential(plain)) return void 0;
+	if (boundary < value.length && (VALUE_FIELD.test(plain) || CONTINUATION.test(plain.trimEnd()) || mayPassCredential(value)) || mayPassCredential(plain)) return void 0;
 	const redacted = redactText(value.replaceAll("", "\n"));
 	if (redacted.spans.some(({ start, kind }) => start < boundary && !FIXED_FORMATS.has(kind))) return;
 	const pieces = (text) => text.replace(BETWEEN_STRINGS, "").split(WRAP).filter((piece) => /[^.&]/u.test(piece));
 	let joined = pieces(first).at(-1)?.slice(-512) ?? "";
 	const from = first.lastIndexOf(joined);
-	const masked = from !== -1 && redacted.spans.some((span) => span.start <= from && span.end >= from + joined.length);
+	const masked = from !== -1 && redacted.spans.some((span) => span.start <= from && span.end > from && /^[?!]*$/u.test(first.slice(span.end, from + joined.length)));
 	const later = value.slice(boundary, boundary + MAX_PIECE * MAX_WRAPS);
 	for (const next of masked ? [] : pieces(later).slice(0, MAX_WRAPS)) {
 		const held = joined.length;
 		joined += next.slice(0, MAX_PIECE);
-		if (redactText(joined).spans.some((span) => span.start < held)) return void 0;
+		if (hasOpaqueRun(joined) || redactText(joined).spans.some((span) => span.start < held)) return;
 	}
 	const text = normalizeControls(maskAtBoundary(redacted, boundary)).trim();
 	if (ATTACHED_MASK.test(text)) return void 0;
-	if (readings(text).some((line) => TOKEN_START.test(line))) return void 0;
-	if (text === "" || readings(text).some((line) => redactText(line).spans.length > 0)) return void 0;
+	if (text === "" || mayShowToken(text)) return void 0;
 	let points = 0;
 	let offset = 0;
 	let clipAt = 0;
 	for (const point of text) {
 		if (points === MAX_CODE_POINTS) {
 			const cut = [...text.matchAll(MARKER)].find(({ index, 0: mask }) => index < clipAt && index + mask.length > clipAt);
-			return `${text.slice(0, cut?.index ?? clipAt).trimEnd()}…`;
+			return clipWords(text.slice(0, cut?.index ?? clipAt));
 		}
 		clipAt = offset;
 		offset += point.length;

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { attributeHook, isHookId, MAX_TOOL_USE_ID } from "@taskville/adapters/claude-code";
 import { sessionAgentId, stripNamespace, subagentAgentId } from "@taskville/adapters/codex";
-import { redactJson } from "@taskville/adapters/redact";
+import { localLine, redactJson } from "@taskville/adapters/redact";
 import { hashCanonical } from "@taskville/domain/hash";
 import type { ProjectState } from "@taskville/domain/reducer";
 import { BRIDGE_SOURCE_ID } from "@taskville/domain/reducer/attention";
@@ -131,7 +131,7 @@ interface OpenSpec {
   key: string | undefined;
   turnId?: string;
   holdMs: number;
-  /** False when the hook's mode means nobody could answer (Codex `bypassPermissions`). */
+  /** Whether the viewer can answer this tool in the hook's mode. */
   holdable: boolean;
   /**
    * What a closed hook connection means. Claude Code: the user answered No in the terminal.
@@ -160,6 +160,11 @@ const idText = (value: unknown): string | undefined =>
   typeof value === "string" && value.length > 0 && value.length <= ID_MAX_LENGTH
     ? value
     : undefined;
+
+/** Claude Code's question and plan review need a response from the originating session. */
+export function isSessionOnlyTool(toolName: string | undefined): boolean {
+  return toolName === "AskUserQuestion" || toolName === "ExitPlanMode";
+}
 
 /** Whether a tool input is small enough to keep in memory while its hook response is held. */
 function withinHeldInputCap(toolInput: unknown): boolean {
@@ -257,6 +262,22 @@ function inputPreview(toolInput: unknown): string | undefined {
   }
 }
 
+/** The first line of the first question or of the plan, omitted when it may pass a credential. */
+function sessionInputPreview(toolName: string, toolInput: unknown): string | undefined {
+  if (!isRecord(toolInput)) return undefined;
+  const isPlan = toolName === "ExitPlanMode";
+  const questions = isPlan ? undefined : own(toolInput, "questions");
+  const question = Array.isArray(questions) ? questions[0] : undefined;
+  const text = isPlan
+    ? own(toolInput, "plan")
+    : isRecord(question)
+      ? own(question, "question")
+      : undefined;
+  const line = localLine(text);
+  if (line === undefined) return undefined;
+  return JSON.stringify(isPlan ? { plan: line } : { questions: [{ question: line }] });
+}
+
 /**
  * The permission bridge (ARCHITECTURE.md 8.1 and 9, S-1, decision #116). It holds each
  * PermissionRequest hook response open so a paired viewer can answer it, and records how the
@@ -321,7 +342,7 @@ export class PermissionBridge {
       correlationId: promptId,
       key: correlationKey(sessionId, sourceAgentId, promptId, toolName, toolInput),
       holdMs: this.#holdWindowMs,
-      holdable: true,
+      holdable: !isSessionOnlyTool(toolName),
       onClose: "deny",
       signal,
     });
@@ -353,7 +374,7 @@ export class PermissionBridge {
       key: codexKey(sessionId, turnId, subject.sourceAgentId, toolName, toolInput),
       ...(turnId === undefined ? {} : { turnId }),
       holdMs: this.#codexHoldWindowMs,
-      holdable: own(raw, "permission_mode") !== "bypassPermissions",
+      holdable: !isSessionOnlyTool(toolName) && own(raw, "permission_mode") !== "bypassPermissions",
       onClose: "release",
       signal,
     });
@@ -376,7 +397,9 @@ export class PermissionBridge {
       this.#held.size < MAX_HELD &&
       withinHeldInputCap(toolInput);
     const requestId = (this.#options.newRequestId ?? (() => `bridge:request:${randomUUID()}`))();
-    const preview = inputPreview(toolInput);
+    const preview = isSessionOnlyTool(toolName)
+      ? sessionInputPreview(toolName, toolInput)
+      : inputPreview(toolInput);
     const opened = this.#commit({
       projectId,
       sourceId: hold ? BRIDGE_SOURCE_ID : UNHELD_SOURCE_ID,

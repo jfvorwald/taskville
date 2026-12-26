@@ -2,7 +2,7 @@
 
 Lead-owned cross-session summary. Teammates write their own reports in [tasks/](tasks/).
 
-**Updated 2026-12-24 UTC.** The owner passed [G9](https://github.com/jfvorwald/taskville/issues/566) and chose **A, the living miniature**, with Courier for main sessions and Pip for helpers. The gate remains open by request. The [M11 ledger](../tickets.md) tracks the [design](superpowers/specs/2026-12-23-living-miniature-design.md) and [implementation plan](superpowers/plans/2026-12-23-living-miniature.md). Main at 5b89ee59 includes the synthetic recording (#569), design (#592), shared viewer policy (#593), the delayed notice fix (#594), the observed work rule (#607), prompt protection (#595), the six landmarks (#596) and a steadier pacer test (#610).
+**Updated 2026-12-24 UTC.** The owner passed [G9](https://github.com/jfvorwald/taskville/issues/566) and chose **A, the living miniature**, with Courier for main sessions and Pip for helpers. The gate remains open by request. The [M11 ledger](../tickets.md) tracks the [design](superpowers/specs/2026-12-23-living-miniature-design.md) and [implementation plan](superpowers/plans/2026-12-23-living-miniature.md). Main at d1aa70bc includes the synthetic recording (#569), design (#592), shared viewer policy (#593), the delayed notice fix (#594), the observed work rule (#607), prompt protection (#595), the six landmarks (#596), a steadier pacer test (#610) and Courier and Pip (#611).
 
 ## M11 decisions and evidence
 
@@ -18,7 +18,8 @@ Lead-owned cross-session summary. Teammates write their own reports in [tasks/](
 - [#595](https://github.com/jfvorwald/taskville/pull/595) merged [prompt and title protection](tasks/M11.09.md) at 5f3d4899. A local filter runs before a hook writes or sends anything, and a line that may pass a credential is left out. On Ubuntu under WSL2, 7,092 workspace tests, 76 release tests, 15 app scenarios and 1,178 browser tests passed one small fix before the merge. Existing installs keep the old hook until they are installed again. #601, #604 and #605 hold the known gaps.
 - [#596](https://github.com/jfvorwald/taskville/pull/596) merged [the six landmarks](tasks/M11.14.md) at 10ac97a8. The city has the shape of A, with room for people to wait and walk at every building. On Ubuntu under WSL2, 7,385 workspace tests, 15 app scenarios and 1,198 browser tests passed.
 - [#610](https://github.com/jfvorwald/taskville/pull/610) merged [the idle pacer test with its own clock](tasks/M11.23.md) at 5b89ee59. The old test failed on a busy machine while the pacer was right. Together with #582, 7,517 workspace tests, 15 app scenarios and 1,210 browser tests passed on Ubuntu under WSL2.
-- #575 and #576 are built and wait for [#608](https://github.com/jfvorwald/taskville/issues/608). #582 is in progress. #567 governs the hosted half and #568 governs publishing. Write the retrospective at the end of each milestone.
+- [#611](https://github.com/jfvorwald/taskville/pull/611) merged [Courier and Pip](tasks/M11.15.md) at d1aa70bc. An amber palm and ring mean that someone needs you, and every chest carries its project's color. On Ubuntu under WSL2, 7,520 workspace tests, 15 app scenarios and 1,214 browser tests passed. #583 has the open points on spacing and movement.
+- #575 and #576 are built and wait for [#608](https://github.com/jfvorwald/taskville/issues/608). The tickets left in M11 depend on them. #567 governs the hosted half and #568 governs publishing. Write the retrospective at the end of each milestone.
 
 ## Earlier work
 

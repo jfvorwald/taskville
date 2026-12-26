@@ -919,6 +919,35 @@ describe("a delayed Claude permission notice", () => {
     );
   });
 
+  describe.each(["AskUserQuestion", "ExitPlanMode"])("two %s waits at once", (toolName) => {
+    const ask = (emit: Emit, id: string, inputPreview: string, ms: number) =>
+      bridge(emit, { id, sourceId: UNHELD, toolName, inputPreview, ms });
+
+    it("keeps each open until its own answer", () => {
+      const emit = eventStream();
+      const asked = run([
+        ask(emit, "bridge:request:first", '{"question":"Which color?"}', 1000),
+        ask(emit, "bridge:request:second", '{"question":"Which size?"}', 1200),
+      ]);
+      expect([...openIds(asked)].sort()).toEqual(["bridge:request:first", "bridge:request:second"]);
+
+      const answered = reduce(asked, terminalAllow(emit, "bridge:request:first", 3000));
+      expect(openIds(answered)).toEqual(["bridge:request:second"]);
+      const done = reduce(answered, terminalAllow(emit, "bridge:request:second", 4000));
+      expect(openIds(done)).toEqual([]);
+    });
+
+    it("still folds the same one reported twice", () => {
+      const emit = eventStream();
+      const preview = '{"question":"Which color?"}';
+      const asked = run([
+        ask(emit, "bridge:request:first", preview, 1000),
+        ask(emit, "bridge:request:second", preview, 1200),
+      ]);
+      expect(openIds(asked)).toEqual(["bridge:request:first"]);
+    });
+  });
+
   describe("Codex bridge turn evidence", () => {
     const subject = { agentId: codexSessionAgentId(SESSION), sessionId: SESSION };
     const turn = "turn-one";
