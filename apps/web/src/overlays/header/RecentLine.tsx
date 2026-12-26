@@ -10,14 +10,13 @@ import {
 import { RECENT_LIMIT } from "../../data/city.ts";
 import { describeChange } from "../../data/describe.ts";
 import { type StoredEnvelope, storedEnvelopeSchema } from "../../data/domain.ts";
-import { type Identities, identify } from "../../data/identity.ts";
+import { identifyOnPage, scopedAgents } from "../../data/naming.ts";
 import { useData } from "../../data/react.ts";
 import { type Change, cityChanges } from "../../data/recent.ts";
 import type { DataStore } from "../../data/store.ts";
 import { SESSION_HEADER } from "../../pairing/pair.ts";
 import { useOptionalSession } from "../../pairing/session.tsx";
 import type { DescribedProject, ProjectsSource } from "../../wiring/agentWords.ts";
-import { scopedAgents } from "../miniature/model.ts";
 import { named, useProjectLabel } from "../project-picker/registry.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import { useDesktop } from "./desktop.ts";
@@ -185,7 +184,6 @@ function Line({ store, projects, replay = false, only = null }: RecentLineProps)
   const kept = useRef<{
     tails: readonly unknown[];
     latest: Change | undefined;
-    identities?: Identities;
   }>({ tails: [], latest: undefined });
   const tails = source.map((project) => project.events);
   if (
@@ -225,14 +223,10 @@ function Line({ store, projects, replay = false, only = null }: RecentLineProps)
   const [timeZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
   // Telling namesakes apart is slow and changes only with the sentence.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the states are read with the change.
-  const identities = useMemo(() => {
-    kept.current.identities = identify(
-      states.flatMap(scopedAgents),
-      timeZone,
-      kept.current.identities,
-    );
-    return kept.current.identities;
-  }, [change?.eventId, states.length]);
+  const identities = useMemo(
+    () => identifyOnPage(states.flatMap(scopedAgents), timeZone),
+    [change?.eventId, states.length],
+  );
   const unread = source.filter((one) => one.recent === "unavailable");
   const unreadNames = unread.map((one) => called(one.projectId, one.name ?? "Project")).join(", ");
   const missing =

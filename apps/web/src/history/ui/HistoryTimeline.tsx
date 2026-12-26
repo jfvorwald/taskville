@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { identityOf, privateName } from "../../data/naming.ts";
+import { usePrivacy } from "../../overlays/settings/privacy.ts";
 import { compressedGaps, GAP_PLAYBACK_MS, GIT_GLYPH } from "../archives/archive-timelines.ts";
 import { CrewBars } from "./crew-bars.tsx";
 import { type RecordedMoment, useHistoryPresentation } from "./HistoryProvider.tsx";
@@ -84,14 +86,40 @@ export function HistoryTimeline() {
     !selected && !next && bounds && sequence > 0 && sequence < bounds.last
       ? sequence + 1
       : undefined;
-  const names = new Map(history.agents.map((agent) => [agent.id, agent.name]));
+  // Under privacy a recorded name is a number, here as on the rows and cards.
+  const privacy = usePrivacy();
+  const projectId = history.store.getState().projectId ?? "";
+  const listed = privacy
+    ? history.agents.map((agent) => ({
+        ...agent,
+        name: privateName(identityOf(projectId, agent)),
+      }))
+    : history.agents;
+  const names = new Map(listed.map((agent) => [agent.id, agent.name]));
   const range = history.range;
-  const crew = useMemo(
+  const family = useMemo(
     () =>
       history.crew.filter(
         (run) => !selected || run.parentId === selected || run.agentId === selected,
       ),
     [history.crew, selected],
+  );
+  // The same array while nothing changed: the bars are built again only for another.
+  const crew = useMemo(
+    () =>
+      privacy
+        ? family.map((run) => ({
+            ...run,
+            name: privateName(
+              identityOf(projectId, {
+                id: run.agentId,
+                kind: "subagent",
+                firstSeenAt: new Date(run.startedAt || 0).toISOString(),
+              }),
+            ),
+          }))
+        : family,
+    [family, privacy, projectId],
   );
   const first = history.range?.first ?? 1;
   const span = Math.max(1, (history.range?.last ?? first) - first);
@@ -221,7 +249,7 @@ export function HistoryTimeline() {
         onChange={(event) => setAgentId(event.currentTarget.value)}
       >
         <option value="">All agents</option>
-        {history.agents.map((agent) => (
+        {listed.map((agent) => (
           <option key={agent.id} value={agent.id}>
             {agent.name}
           </option>

@@ -227,11 +227,11 @@ function appEngine(engine = new FakeCityEngine()) {
     /** The agent IDs whose cost was asked for. */
     costs,
     /** What the bridge holds for a project's request. */
-    hold(projectId: string, requestId: string, command: string) {
+    hold(projectId: string, requestId: string, command: string, sessionId = "s1") {
       inputs.set(`${projectId} ${requestId}`, {
         requestId,
         projectId,
-        sessionId: "s1",
+        sessionId,
         toolName: "Bash",
         toolInput: { command },
       });
@@ -428,7 +428,7 @@ const ARCHIVE_LABEL =
   "Everything the harbour restoration team did before the autumn storms of 2025";
 
 /** One archive in every project: a copy of `project`'s record under its own ID. */
-function withArchive(served: typeof fetch, project: string): typeof fetch {
+function withArchive(served: typeof fetch, project: string, label = ARCHIVE_LABEL): typeof fetch {
   return async (input, init) => {
     const asked = new URL(String(input), location.origin);
     const path = decodeURIComponent(asked.pathname);
@@ -439,7 +439,7 @@ function withArchive(served: typeof fetch, project: string): typeof fetch {
         id: ARCHIVE,
         kind: "archive",
         archiveKind: "git",
-        label: ARCHIVE_LABEL,
+        label,
       };
       return Response.json({ ...body, timelines: [...body.timelines, copy] });
     }
@@ -2561,6 +2561,267 @@ describe("the pictures of stage B", () => {
     await expect
       .element(page.getByTestId("recorded-needs"))
       .toHaveTextContent("Recorded: 1 needs you");
+  });
+});
+
+/** Every free text field of a project holds a word starting "MK", which privacy may not show. */
+function marked(emit = eventLog("alpha")) {
+  const teamId = "crew";
+  const registered = (id: string, kind: string, more: Record<string, unknown> = {}) =>
+    emit(
+      "agent.registered",
+      { sourceAgentId: id, displayName: `MKNAME-${id}`, role: "MKROLE", kind, ...more },
+      { agentId: id },
+    );
+  return [
+    registered("lead", "lead", { teamId }),
+    registered("mate", "teammate", { teamId }),
+    registered("helper", "subagent", { parentAgentId: "lead" }),
+    registered("done", "subagent", { parentAgentId: "lead" }),
+    emit("session.started", {}, { agentId: "mate", sessionId: "s2" }),
+    emit("team.started", { teamId, leadAgentId: "lead", name: "MKTEAM" }),
+    emit(
+      "session.started",
+      { workingDirectory: "/synthetic/MKDIR", title: "MKTITLE" },
+      { agentId: "lead", sessionId: "s1" },
+    ),
+    emit(
+      "session.prompt_submitted",
+      { promptLine: "MKPROMPT" },
+      { agentId: "lead", sessionId: "s1" },
+    ),
+    emit("task.created", { title: "MKTASK" }, { agentId: "lead", taskId: "task-1" }),
+    emit("task.assigned", { agentIds: ["mate"] }, { agentId: "lead", taskId: "task-1" }),
+    emit("agent.finished", { summary: "MKRESULT", outcome: "MKOUTCOME" }, { agentId: "done" }),
+    emit("team.message", { to: "MKTO", kind: "message", summary: "MKMSG" }, { agentId: "lead" }),
+    emit(
+      "git.commit",
+      { repo: "MKREPO", sha: "a".repeat(40), parents: [], subject: "MKSUBJECT" },
+      { agentId: "lead" },
+    ),
+    emit(
+      "tool_call.started",
+      { toolCallId: "t1", toolName: "Bash", summary: "MKSUMMARY" },
+      { agentId: "lead", sessionId: "s1" },
+    ),
+    emit(
+      "request.opened",
+      {
+        requestId: "r1",
+        kind: "permission",
+        toolName: "Bash",
+        inputPreview: JSON.stringify({ command: "MKCOMMAND", description: "MKWHY" }),
+        reason: { text: "MKREASON", masked: false, truncated: false },
+      },
+      { agentId: "mate", sessionId: "s2", sourceId: BRIDGE_SOURCE_ID },
+    ),
+  ];
+}
+
+/** Where a marker word can be read: text, any attribute, the tab's title. */
+function leaks(): string[] {
+  const found = new Set<string>();
+  const note = (where: string, value: string) => {
+    for (const word of value.match(/MK[A-Z]+/gu) ?? []) found.add(`${word} in ${where}`);
+  };
+  note("the tab's title", document.title);
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const parent = node.parentElement as HTMLElement;
+    if (parent.closest("style, script") !== null) continue;
+    const near = parent.closest("[data-testid]")?.getAttribute("data-testid");
+    note(`text of ${parent.tagName} in ${near}`, node.textContent ?? "");
+  }
+  for (const element of document.querySelectorAll("*")) {
+    for (const { name, value } of element.attributes) note(`${element.tagName}[${name}]`, value);
+  }
+  return [...found].sort();
+}
+
+const hide = (on: boolean) => act(() => getSettingsStore().set("privacyMode", on));
+
+describe("privacy, everywhere and at once", () => {
+  afterEach(() => getSettingsStore().set("privacyMode", false));
+
+  async function opened(emit = eventLog("alpha")) {
+    const harness = appEngine();
+    harness.engine.add("alpha", marked(emit));
+    harness.hold("alpha", "r1", "MKCOMMAND", "s2");
+    await mount(
+      { ...harness, fetch: withArchive(harness.fetch, "alpha", "MKARCHIVE") },
+      {
+        list: false,
+      },
+    );
+    await expect.poll(() => leaks().join(), WAIT).toContain("MKNAME");
+    return harness;
+  }
+  /** The whole page the moment privacy goes on, and no other moment. */
+  async function hidden() {
+    await hide(true);
+    expect(leaks()).toEqual([]);
+  }
+
+  it("leaves no recorded word in the city, its cards or the agent list", async () => {
+    const drawn: string[] = [];
+    const real = CanvasRenderingContext2D.prototype.fillText;
+    vi.spyOn(CanvasRenderingContext2D.prototype, "fillText").mockImplementation(function (
+      this: CanvasRenderingContext2D,
+      ...args: Parameters<typeof real>
+    ) {
+      drawn.push(args[0]);
+      real.apply(this, args);
+    });
+    const emit = eventLog("alpha");
+    const harness = await opened(emit);
+    await openList();
+    await expect.poll(() => rows().length, WAIT).toBeGreaterThanOrEqual(3);
+    await hidden();
+    // And what is drawn from then on, with what arrives after.
+    drawn.length = 0;
+    act(() =>
+      harness.engine.publish(
+        emit(
+          "agent.registered",
+          { sourceAgentId: "late", displayName: "MKLATE", role: "MKROLE", kind: "session" },
+          { agentId: "late", at: 40 },
+        ),
+        emit("session.started", {}, { agentId: "late", sessionId: "s9", at: 40 }),
+      ),
+    );
+    await expect.poll(() => rows().length, WAIT).toBeGreaterThanOrEqual(4);
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect(leaks()).toEqual([]);
+    expect(drawn.join(" ")).not.toContain("MK");
+  });
+
+  it("leaves none once privacy is chosen in the settings", async () => {
+    await opened();
+    await openList();
+    await row(/^MKNAME-lead,/).click(WAIT);
+    await page.getByRole("button", { name: "Settings", exact: true }).click(WAIT);
+    await page.getByRole("switch", { name: "Hide code in the city" }).click(WAIT);
+    expect(getSettingsStore().getSnapshot().privacyMode).toBe(true);
+    expect(leaks()).toEqual([]);
+  });
+
+  it("leaves none in the review card", async () => {
+    await opened();
+    const asking = () =>
+      [...document.querySelectorAll<HTMLElement>("[data-card]")].find((one) =>
+        one.textContent?.includes("MKCOMMAND"),
+      );
+    await expect.poll(asking, WAIT).toBeDefined();
+    await userEvent.click(asking() as HTMLElement);
+    await expect.poll(() => card()?.textContent, WAIT).toContain("MKCOMMAND");
+    await hidden();
+  });
+
+  it.each(["Live", "Crew", "Files"])("leaves none in the panel's %s tab", async (tab) => {
+    await opened();
+    await openList();
+    await row(/^MKNAME-lead,/).click(WAIT);
+    await expect.poll(panelName, WAIT).toBe("MKNAME-lead");
+    await page.getByRole("tab", { name: tab, exact: true }).click(WAIT);
+    await expect.poll(panelTab, WAIT).toBe(tab.toLowerCase());
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await hidden();
+  });
+
+  it("leaves none in a recording", async () => {
+    await opened();
+    await openHistory();
+    await expect.poll(recording, WAIT).toBe(true);
+    await page.getByLabelText("Timeline", { exact: true }).selectOptions(ARCHIVE);
+    await expect.poll(() => leaks().join(), WAIT).toContain("MKARCHIVE");
+    await openList();
+    await expect.poll(() => rows().length, WAIT).toBeGreaterThan(0);
+    await hidden();
+  });
+});
+
+describe("the same names under privacy", () => {
+  afterEach(() => getSettingsStore().set("privacyMode", false));
+
+  const heading = () => card()?.querySelector("h2")?.textContent ?? "";
+  /** What each row calls its person, by whom it stands for. */
+  const rowNames = () =>
+    Object.fromEntries(rows().map((r) => [r.dataset.agentId as string, rowName(r)]));
+  const face = (command: string) =>
+    [...document.querySelectorAll<HTMLElement>("[data-card]")].find((one) =>
+      one.textContent?.includes(command),
+    );
+
+  it("gives one person one name on the row, the review card, the panel and afterwards", async () => {
+    getSettingsStore().set("privacyMode", true);
+    const harness = neighbours();
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(5);
+    const before = rowNames();
+    // A helper's row says what kind it is after its number.
+    for (const name of Object.values(before)) {
+      expect(name).toMatch(/^(Session \d+|Helper \d+( subagent)?)$/u);
+    }
+    expect(new Set(Object.values(before)).size).toBe(5);
+
+    const asker = rows().find((r) => /Permission needed/u.test(r.textContent ?? ""));
+    const asked = rowName(asker as HTMLElement);
+    await userEvent.click(asker as HTMLElement);
+    await expect.poll(heading, WAIT).toMatch(new RegExp(`^Project \\d+ · ${asked} · `, "u"));
+    const project = heading().split(" · ")[0];
+
+    const quiet = rows().find((r) => r !== asker && rowName(r).startsWith("Session"));
+    const who = rowName(quiet as HTMLElement);
+    await userEvent.click(quiet as HTMLElement);
+    await expect.poll(panelName, WAIT).toMatch(new RegExp(`^Project \\d+ · ${who}$`, "u"));
+    expect(project).toMatch(/^Project \d+$/u);
+
+    await closeList();
+    await openHistory();
+    await expect.poll(recording, WAIT).toBe(true);
+    await openList();
+    await expect.poll(() => rows().length, WAIT).toBeGreaterThan(0);
+    // A recording has its project's own IDs, so its people are matched by what they are called.
+    for (const name of Object.values(rowNames())) expect(Object.values(before)).toContain(name);
+    await closeList();
+    await backToLive().click();
+    await expect.poll(recording, WAIT).toBe(false);
+    await openList();
+    await expect.poll(rowNames, WAIT).toEqual(before);
+  });
+
+  it("says which namesake in the headings as the cards do", async () => {
+    const harness = appEngine();
+    const emit = eventLog("alpha");
+    harness.engine.add("alpha", [
+      member(emit, "one", "Scout"),
+      member(emit, "two", "Scout"),
+      emit("session.started", {}, { agentId: "one", sessionId: "s1", at: 0 }),
+      emit("session.started", {}, { agentId: "two", sessionId: "s2", at: 300 }),
+      emit(
+        "request.opened",
+        {
+          requestId: "r1",
+          kind: "permission",
+          toolName: "Bash",
+          inputPreview: JSON.stringify({ command: "pnpm lint" }),
+        },
+        { agentId: "one", sessionId: "s1", sourceId: BRIDGE_SOURCE_ID },
+      ),
+    ]);
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(2);
+    const names = rows().map(rowName);
+    for (const name of names) expect(name).toMatch(/^Scout \d\d:\d\d$/u);
+    const byAsking = (asks: boolean) =>
+      rows().find((r) => /Permission needed/u.test(r.textContent ?? "") === asks) as HTMLElement;
+    const asking = rowName(byAsking(true));
+    const other = rowName(byAsking(false));
+    await userEvent.click(byAsking(true));
+    await expect.poll(heading, WAIT).toBe(asking);
+    await userEvent.click(byAsking(false));
+    await expect.poll(panelName, WAIT).toBe(other);
+    expect(face("pnpm lint")?.textContent).toContain(asking.split(" ")[1]);
   });
 });
 

@@ -1,11 +1,13 @@
+import { usePrivacy } from "../../overlays/settings/privacy.ts";
 import { useHistoryPresentation } from "../ui/HistoryProvider.tsx";
-import { choiceText } from "./archive-timelines.ts";
+import { choiceName, choiceText } from "./archive-timelines.ts";
 import styles from "./archives.module.css";
 
 /** Only in history mode, and only when there is an archive to choose. */
 export function TimelinePicker() {
   const history = useHistoryPresentation();
   const { timelines, timeline } = history;
+  const privacy = usePrivacy();
   if (
     history.mode !== "history" ||
     !timeline ||
@@ -19,7 +21,7 @@ export function TimelinePicker() {
         id="history-timeline"
         className={styles.picker}
         value={timeline.id}
-        title={timeline.label}
+        title={choiceName(timeline, timelines, privacy)}
         aria-busy={history.pending}
         onFocus={history.refreshTimelines}
         onChange={(event) => {
@@ -28,7 +30,7 @@ export function TimelinePicker() {
       >
         {timelines.map((choice) => (
           <option key={choice.id} value={choice.id}>
-            {choiceText(choice)}
+            {choiceText(choice, choiceName(choice, timelines, privacy))}
           </option>
         ))}
       </select>

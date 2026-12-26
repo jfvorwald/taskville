@@ -1,6 +1,7 @@
 import {
   Fragment,
   type ReactNode,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -17,6 +18,7 @@ import {
 import { highlightStore } from "../../../city/crew/highlight/highlightStore.ts";
 import { shouldClearOnEscape } from "../../../city/interaction/escape.ts";
 import type { Agent } from "../../../data/domain.ts";
+import { familyName, headingName } from "../../../data/naming.ts";
 import { useData } from "../../../data/react.ts";
 import { type DataStore, dataStore } from "../../../data/store.ts";
 import { HowDidWeGetHere } from "../../../history/ui/how-did-we.tsx";
@@ -200,6 +202,12 @@ export function AgentPanel({
     return out;
   }, [agents, privacyMode]);
 
+  // Under privacy nobody is called by a recorded name, anywhere in the panel.
+  const inFamily = useCallback(
+    (member: Agent) => familyName(state, member.id, privacyMode, nameOf(member)),
+    [state, privacyMode],
+  );
+
   const openId = known && chosen === "crew" ? agent.id : null;
   // The city dims everyone outside the family while this agent's Crew tab is open.
   useEffect(() => {
@@ -263,7 +271,7 @@ export function AgentPanel({
                     select(id);
                   }}
                 >
-                  {nameOf(member)}
+                  {inFamily(member)}
                 </Button>
               </Fragment>
             );
@@ -272,11 +280,11 @@ export function AgentPanel({
       )}
       <header className={styles.header}>
         <h2 ref={nameRef} tabIndex={-1} className={styles.name} data-testid="agent-panel-name">
-          {nameOf(agent)}
+          {headingName(state, agent.id, privacyMode, nameOf(agent))}
         </h2>
         <p className={styles.factsLine}>
           <span className={styles.factType} data-testid="agent-panel-type">
-            {agent.role ?? KIND_LABEL[agent.kind]}
+            {(privacyMode ? undefined : agent.role) ?? KIND_LABEL[agent.kind]}
           </span>
           <span
             className={styles.status}
@@ -344,6 +352,7 @@ export function AgentPanel({
               results={results}
               nowMs={nowMs}
               teams={teams}
+              called={inFamily}
               onSelect={select}
               onHover={(id) => highlightStore.hover(id)}
             />

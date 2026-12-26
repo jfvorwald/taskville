@@ -1,6 +1,6 @@
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { storedEnvelopeSchema } from "../../../../../packages/protocol/src/index.ts";
-import type { StoredEnvelope } from "../../data/domain.ts";
+import type { Agent, StoredEnvelope } from "../../data/domain.ts";
 import {
   projectSelection,
   recordingOf,
@@ -39,10 +39,22 @@ export interface RecordedMoment {
   readonly requestId?: string | undefined;
 }
 
+/** Someone the recording's log names. */
+export interface ListedAgent {
+  id: string;
+  name: string;
+  kind: Agent["kind"];
+  firstSeenAt: string;
+}
+
+const listed = (agents: Iterable<ListedAgent>): ListedAgent[] =>
+  [...agents].map(({ id, name, kind, firstSeenAt }) => ({ id, name, kind, firstSeenAt }));
+
 interface Presentation {
   readonly fidelity: FidelityFrame;
   moments: readonly RecordedMoment[];
-  agents: readonly { id: string; name: string }[];
+  /** `kind` and `firstSeenAt` number someone under privacy, whom no state may hold any more. */
+  agents: readonly ListedAgent[];
   crew: readonly CrewRun[];
   /** The live recording and archives to choose from, and the one presented. */
   timelines: readonly TimelineChoice[];
@@ -78,7 +90,7 @@ const live = {
   time: null,
   range: null,
   moments: [] as readonly RecordedMoment[],
-  agents: [] as readonly { id: string; name: string }[],
+  agents: [] as readonly ListedAgent[],
   crew: [] as readonly CrewRun[],
   timelines: [] as readonly TimelineChoice[],
   timeline: null,
@@ -158,10 +170,7 @@ export function HistoryProvider({
     let crewScanned = 0;
     let crewScanning = false;
     // The head projection may prune retired agents; the loaded log still records them.
-    let agents = new Map<
-      string,
-      { id: string; name: string; sourceId?: string; sourceAgentId?: string }
-    >();
+    let agents = new Map<string, ListedAgent & { sourceId?: string; sourceAgentId?: string }>();
     let presentedSequence: number | null = null;
     /** Events of `recorded` up to and including this sequence. */
     const recordedUpTo = (sequence: number) =>
@@ -323,7 +332,15 @@ export function HistoryProvider({
           chunk.push(event);
           if (event.agentId) {
             const before = agents.get(event.agentId);
-            if (!before) agents.set(event.agentId, { id: event.agentId, name: event.agentId });
+            const seen = before?.firstSeenAt ?? event.receivedAt;
+            if (!before) {
+              agents.set(event.agentId, {
+                id: event.agentId,
+                name: event.agentId,
+                kind: "unknown",
+                firstSeenAt: seen,
+              });
+            }
             if (
               event.type === "agent.registered" &&
               event.payload.heuristic !== true &&
@@ -334,6 +351,8 @@ export function HistoryProvider({
               agents.set(event.agentId, {
                 id: event.agentId,
                 name: event.payload.displayName,
+                kind: event.payload.kind,
+                firstSeenAt: seen,
                 sourceId: event.sourceId,
                 sourceAgentId: event.payload.sourceAgentId,
               });
@@ -393,7 +412,7 @@ export function HistoryProvider({
       publish({
         moments,
         crew: crewNow(timeline),
-        agents: [...agents.values()].map(({ id, name }) => ({ id, name })),
+        agents: listed(agents.values()),
       });
       void scanCrew();
     }
@@ -415,7 +434,7 @@ export function HistoryProvider({
       for (const id of finished) if (!registered.has(id)) return true;
       return crewNow(timeline).some((run) => run.finishedSequence === undefined);
     }
-    const agentList = () => [...agents.values()].map(({ id, name }) => ({ id, name }));
+    const agentList = () => listed(agents.values());
     /** Reads the events before the window, oldest first, until every finish has its registration. */
     async function scanCrew() {
       const timeline = loaded;
@@ -643,7 +662,7 @@ export function HistoryProvider({
           timeline,
           moments,
           crew: crewNow(timeline),
-          agents: [...agents.values()].map(({ id, name }) => ({ id, name })),
+          agents: listed(agents.values()),
         });
         void scanCrew();
         // Archives finishing while history is open join the picker; cancel() stops this on exit.

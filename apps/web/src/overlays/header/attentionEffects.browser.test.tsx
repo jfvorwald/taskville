@@ -103,6 +103,24 @@ describe("desktop notifications", () => {
     getSettingsStore().set("desktopNotifications", false);
   });
 
+  it("names nobody by what was recorded while privacy is on (M11.19)", async () => {
+    stubNotification("granted");
+    getSettingsStore().set("desktopNotifications", true);
+    getSettingsStore().set("privacyMode", true);
+    try {
+      await render(<Effects store={store} />);
+      store.setState({ feed: feedOf(), ready: true });
+      store.setState({ feed: feedOf(project("MKPROJ", "MKPROJECTNAME", "MKAGENT")) });
+      await vi.waitFor(() => expect(calls).toHaveLength(1));
+      const said = `${calls[0]?.title} ${calls[0]?.options?.body}`;
+      expect(said).not.toContain("MK");
+      expect(calls[0]?.title).toMatch(/^Project \d+ needs you$/u);
+      expect(calls[0]?.options?.body).toBe("An agent is waiting for your answer");
+    } finally {
+      getSettingsStore().set("privacyMode", false);
+    }
+  });
+
   it("raises one notification for a new needs-you in another project when opted in and granted", async () => {
     stubNotification("granted");
     getSettingsStore().set("desktopNotifications", true);

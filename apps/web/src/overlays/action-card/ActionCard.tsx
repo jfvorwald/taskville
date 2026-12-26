@@ -12,6 +12,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type ViewerContext, viewerCapabilities } from "../../data/capabilities.ts";
+import { headingName } from "../../data/naming.ts";
 import { useData } from "../../data/react.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
 import { useOptionalSession } from "../../pairing/session.tsx";
@@ -46,6 +47,8 @@ export const ACTION_CARD_ID = "action-card";
 
 /** How often the waiting time is recomputed from the store clock. */
 const TICK_MS = 1000;
+
+const POSSIBLY_TEXT = "Possibly needs you: the source guessed which agent this request belongs to.";
 
 /** How long Allow stays off after an exact input renders, so a click made as it appears is not taken. */
 const SETTLE_MS = 500;
@@ -348,6 +351,7 @@ function CardBody({
 }) {
   const readOnly = mode === "history";
   const projectId = useData((s) => s.projectId, store);
+  const projectState = useData((s) => s.state, store);
   const resetGeneration = useData((s) => s.resetGeneration, store);
   const connection = useData((s) => s.connection, store);
   const session = useData(
@@ -742,7 +746,12 @@ function CardBody({
   // A notice can name the session and folder, so privacy never shows one.
   const notice = privacyMode ? "" : (review.notice ?? "");
   const statusText = state !== "open" ? STATUS_TEXT[state] : notice;
-  const title = <h2 className={styles.title}>{visibleControls(target.agentName)}</h2>;
+  // Which namesake, as their card says it.
+  const title = (
+    <h2 className={styles.title}>
+      {visibleControls(headingName(projectState, target.agentId, false, target.agentName))}
+    </h2>
+  );
   /** All that names a request under privacy. */
   const category =
     toolName === "AskUserQuestion"
@@ -805,11 +814,14 @@ function CardBody({
     "data-readonly": readOnly ? "true" : undefined,
   };
 
-  // Privacy keeps only time and category: no name, id, path, request text or action.
+  // Privacy keeps the numbers, time and category: no name, id, path, request text or action.
   if (privacyMode) {
     return (
       <InteractiveRegion className={styles.card} {...region}>
-        <h2 className={styles.title}>{category}</h2>
+        <h2 className={styles.title}>
+          {headingName(projectState, target.agentId, true, "")} · {category}
+        </h2>
+        {target.heuristic === true && <p className={styles.hint}>{POSSIBLY_TEXT}</p>}
         <dl className={styles.facts}>{waiting}</dl>
         {status}
         <p className={styles.reason}>{PRIVACY_TEXT}</p>
@@ -836,11 +848,7 @@ function CardBody({
           line={fullSurface ? recordedSessionLine(toolName, target.inputPreview) : undefined}
         />
       )}
-      {target.heuristic === true && (
-        <p className={styles.hint}>
-          Possibly needs you: the source guessed which agent this request belongs to.
-        </p>
-      )}
+      {target.heuristic === true && <p className={styles.hint}>{POSSIBLY_TEXT}</p>}
       <dl className={styles.facts}>
         <dt>Project</dt>
         <dd>{projectId === null ? null : visibleControls(projectId)}</dd>

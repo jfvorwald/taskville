@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useReducer, useRef } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useReducer, useRef } from "react";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import type { ViewerContext } from "../../data/capabilities.ts";
 import type { DataStore } from "../../data/store.ts";
@@ -9,6 +9,7 @@ import { CardFace } from "./faces.tsx";
 import { useCardList, waited } from "./list.ts";
 import styles from "./miniature.module.css";
 import type { Card } from "./model.ts";
+import { carded } from "./occupied.ts";
 
 // M11.18: the sizes under the one city (design "Size, density and access"): a reading list under a
 // short city, two slots under a compact one, and the list alone where nothing can be drawn. The
@@ -91,6 +92,20 @@ export function Reading(props: ReadingProps) {
       onPick={(picked) => pick(picked)}
       onPoint={nothing}
     />
+  );
+  // Who has a row or a slot here has a card: the city's signs give way to it.
+  useLayoutEffect(() => {
+    const shown =
+      size === "compact" && !alone
+        ? cards.filter((card) => card.request !== undefined).slice(0, 2)
+        : cards;
+    carded.ids = new Set(shown.map((card) => card.agentId));
+  });
+  useEffect(
+    () => () => {
+      carded.ids = new Set();
+    },
+    [],
   );
   const undrawn = alone && (
     <p className={styles.undrawn} role="status">

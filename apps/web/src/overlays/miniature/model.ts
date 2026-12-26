@@ -1,6 +1,5 @@
 import type { MovementLabel } from "../../city/movement/labels.ts";
 import { type ViewerContext, viewerCapabilities } from "../../data/capabilities.ts";
-import { createCityStore, selectScopedAgents } from "../../data/city.ts";
 import type { ScopedAgent } from "../../data/cityTypes.ts";
 import {
   type Description,
@@ -9,7 +8,8 @@ import {
   PAINT_MS,
 } from "../../data/describe.ts";
 import { compareTimestamps, type PendingRequest, type ProjectState } from "../../data/domain.ts";
-import { type Identities, identify } from "../../data/identity.ts";
+import type { Identities } from "../../data/identity.ts";
+import { identifyOnPage, scopedAgents } from "../../data/naming.ts";
 import type { DescribedProject } from "../../wiring/agentWords.ts";
 import { isSessionOnlyTool } from "../action-card/sessionPreview.ts";
 
@@ -83,15 +83,6 @@ const RANK: Record<DescriptionState, number> = {
   unknown: 4,
   finished: 4,
 };
-
-/** A project's agents as the city store scopes them. */
-export function scopedAgents(state: ProjectState): readonly ScopedAgent[] {
-  const city = createCityStore();
-  city.getState().addProject(state.projectId, "", false);
-  const recent = { status: "unavailable" as const, events: [] };
-  city.getState().loadProject(state.projectId, { state, observedAt: null, recent });
-  return selectScopedAgents(city.getState());
-}
 
 const TIME = /^(.+?) (\d{2}:\d{2}(?::\d{2})?)$/u;
 
@@ -204,10 +195,9 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
     const of = [input.timeZone, ...parts.map((part) => part.agents)];
     if (identities === undefined || !same(of, identified)) {
       identified = of;
-      identities = identify(
+      identities = identifyOnPage(
         parts.flatMap((part) => part.agents),
         input.timeZone,
-        identities,
       );
     }
     const knownPaths = parts.flatMap(({ agents }) =>

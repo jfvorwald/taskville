@@ -1,5 +1,4 @@
 import type { Words } from "../city/agents/label.ts";
-import { createCityStore, selectScopedAgents } from "../data/city.ts";
 import type { ScopedAgent } from "../data/cityTypes.ts";
 import {
   type Description,
@@ -14,7 +13,7 @@ import {
   type ProjectState,
   type StoredEnvelope,
 } from "../data/domain.ts";
-import { type Identities, identify } from "../data/identity.ts";
+import { identifyOnPage, scopedAgents } from "../data/naming.ts";
 import type { DataStore } from "../data/store.ts";
 import { getSettingsStore, type SettingsStore } from "../overlays/settings/store.ts";
 
@@ -52,15 +51,6 @@ export function storeProjects(store: DataStore): ProjectsSource {
     }
     return held;
   };
-}
-
-/** A state's agents as the city store scopes them. */
-function scoped(state: ProjectState): readonly ScopedAgent[] {
-  const city = createCityStore();
-  city.getState().addProject(state.projectId, "", false);
-  const recent = { status: "unavailable" as const, events: [] };
-  city.getState().loadProject(state.projectId, { state, observedAt: null, recent });
-  return selectScopedAgents(city.getState());
 }
 
 /** When the agent's latest request opened, answered or not. */
@@ -102,7 +92,6 @@ export function createAgentWords({
   const agentsOf = new WeakMap<ProjectState, readonly ScopedAgent[]>();
   let inputs: readonly unknown[] = [];
   let described = new Map<string, Description>();
-  let identities: Identities | undefined;
   let painted = new Map<string, Painted>();
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -114,16 +103,15 @@ export function createAgentWords({
     const parts = projects.map((project) => {
       let agents = agentsOf.get(project.state);
       if (agents === undefined) {
-        agents = scoped(project.state);
+        agents = scopedAgents(project.state);
         agentsOf.set(project.state, agents);
       }
       return { project, agents };
     });
     // Every local agent, before anything is filtered; earlier suffixes stay.
-    identities = identify(
+    const identities = identifyOnPage(
       parts.flatMap((part) => part.agents),
       timeZone,
-      identities,
     );
     const next = new Map<string, Description>();
     // A file is told apart from every other in view, whichever project it is in.

@@ -4,7 +4,9 @@ import { drawer } from "../../overlays/agent-list/drawer.ts";
 import { useSize } from "../../overlays/header/desktop.ts";
 import { singleKey, typing } from "../../overlays/header/keys.ts";
 import { useHeaderSlot } from "../../overlays/header/slots.ts";
+import { usePrivacy } from "../../overlays/settings/privacy.ts";
 import { getSettingsStore } from "../../overlays/settings/store.ts";
+import { choiceName } from "../archives/archive-timelines.ts";
 import archiveStyles from "../archives/archives.module.css";
 import { TimelinePicker } from "../archives/TimelinePicker.tsx";
 import type { ReplayRate } from "../state/store.ts";
@@ -21,12 +23,14 @@ export function HistoryControls() {
   const slot = useHeaderSlot("history");
   const history = useHistoryPresentation();
   const range = history.range;
+  const privacy = usePrivacy();
+  // Which recording, where it is not the live one.
+  const archive =
+    history.timeline?.kind === "archive"
+      ? ` · ${choiceName(history.timeline, history.timelines, privacy)}`
+      : "";
   const chipText =
-    history.time === null
-      ? ""
-      : `HISTORY · ${new Date(history.time).toLocaleString()}${
-          history.timeline?.kind === "archive" ? ` · ${history.timeline.label}` : ""
-        }`;
+    history.time === null ? "" : `HISTORY · ${new Date(history.time).toLocaleString()}${archive}`;
   // Under the desktop size the row shares its width with the way back: a moment of today is said
   // by its time of day alone. Another day keeps its date.
   const small = useSize() !== "desktop";
@@ -34,9 +38,7 @@ export function HistoryControls() {
     history.time !== null && new Date(history.time).toDateString() === new Date().toDateString();
   const chipShown =
     small && today && history.time !== null
-      ? `HISTORY · ${new Date(history.time).toLocaleTimeString()}${
-          history.timeline?.kind === "archive" ? ` · ${history.timeline.label}` : ""
-        }`
+      ? `HISTORY · ${new Date(history.time).toLocaleTimeString()}${archive}`
       : chipText;
   // The list under the city ends where the recording's controls begin.
   const controls = useRef<HTMLDivElement>(null);

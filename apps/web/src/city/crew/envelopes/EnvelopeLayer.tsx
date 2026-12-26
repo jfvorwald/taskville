@@ -9,6 +9,7 @@ import { colorMaterial } from "../../agents/resources.ts";
 import { collectPickables, createPicker } from "../../interaction/pick.ts";
 import { type SelectionStore, selectionStore } from "../../interaction/selection.ts";
 import { agentAnchorId } from "../../movement/AgentLabels.tsx";
+import { movementLabels } from "../../movement/labels.ts";
 import {
   createEnvelopeLog,
   ENVELOPE_FLIGHT_MS,
@@ -155,11 +156,12 @@ export function EnvelopeLayer({
     };
     // Under Hide code the message text stays out of the tooltip: only who wrote to whom.
     const tooltipText = (envelope: Envelope) => {
+      const agents = store.getState().state?.agents ?? {};
+      if (!settings.getSnapshot().privacyMode) return envelopeLabel(envelope, agents);
       const { summary: _text, ...bare } = envelope;
-      return envelopeLabel(
-        settings.getSnapshot().privacyMode ? bare : envelope,
-        store.getState().state?.agents ?? {},
-      );
+      // The rows call each drawn person by their number then.
+      const rows = movementLabels.getSnapshot();
+      return envelopeLabel(bare, agents, (id) => rows.find((r) => r.id === id)?.name ?? "An agent");
     };
     // The setting can change under an open tooltip; it is rewritten at once.
     const unsubscribe = settings.subscribe(() => {

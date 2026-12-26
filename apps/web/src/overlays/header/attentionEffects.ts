@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { identityOnPage, privateName } from "../../data/naming.ts";
 import { projectSelection, selectProject } from "../../data/project.ts";
 import { projectLabel } from "../project-picker/registry.ts";
 import { getSettingsStore } from "../settings/store.ts";
@@ -60,8 +61,15 @@ function desktopNotificationsEnabled(): boolean {
 function raise(notification: DesktopNotification): void {
   const { privacyMode } = getSettingsStore().getSnapshot();
   const name = projectLabel(notification.projectId, notification.projectName, privacyMode);
+  // An agent's ID can be its name, so under privacy it is said by its number, or not at all.
+  const identity = identityOnPage(notification.projectId, notification.agentId);
+  const who = !privacyMode
+    ? plainText(notification.agentId)
+    : identity === undefined
+      ? "An agent"
+      : privateName(identity);
   const shown = new Notification(`${plainText(name)} needs you`, {
-    body: `${plainText(notification.agentId)} is waiting for your answer`,
+    body: `${who} is waiting for your answer`,
     // The request that opened the entry makes the tag, so a re-entry (a new request) shows again.
     tag: notification.key,
   });

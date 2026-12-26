@@ -65,13 +65,24 @@ export function timelineChoices(body: { timelines: readonly unknown[] }, project
   return [...live, ...archives];
 }
 
+/** A label is recorded text: under privacy an archive is its place among them. */
+export function choiceName(
+  choice: TimelineChoice,
+  choices: readonly TimelineChoice[],
+  privacy: boolean,
+): string {
+  if (!privacy || choice.kind === "live") return choice.label;
+  const archives = choices.filter((one) => one.kind === "archive");
+  return `Archive ${archives.findIndex((one) => one.id === choice.id) + 1}`;
+}
+
 /** Live and archive options read the same: label, kind, then the occurred date range. */
-export function choiceText(choice: TimelineChoice): string {
-  if (choice.kind === "live") return choice.label;
+export function choiceText(choice: TimelineChoice, label = choice.label): string {
+  if (choice.kind === "live") return label;
   const first = new Date(choice.firstAt).toLocaleDateString();
   const last = new Date(choice.lastAt).toLocaleDateString();
   const range = first === last ? first : `${first} to ${last}`;
-  return `${choice.label} · ${archiveKindName(choice.archiveKind)} · ${range}`;
+  return `${label} · ${archiveKindName(choice.archiveKind)} · ${range}`;
 }
 
 /** The live recording is received time. An archive is placed by when its events occurred. */

@@ -32,6 +32,8 @@ export interface CrewRowsInput {
   results?: Readonly<Record<string, string>> | undefined;
   nowMs: number;
   teams?: FamilyTeams | undefined;
+  /** What to call a child, where that is not its recorded name. */
+  called?: ((agent: Agent) => string) | undefined;
 }
 
 /** "handing_off" is read as "Handing off", the same words the world labels use. */
@@ -67,6 +69,7 @@ export function crewRows({
   results,
   nowMs,
   teams,
+  called = nameOf,
 }: CrewRowsInput): CrewRow[] {
   const rows = childIdsOf(parentId, agents, teams).flatMap((id): CrewRow[] => {
     const agent = agents[id];
@@ -92,7 +95,7 @@ export function crewRows({
     return [
       {
         id,
-        name: nameOf(agent),
+        name: called(agent),
         status,
         activity: finished ? null : label,
         elapsedMs: elapsed,

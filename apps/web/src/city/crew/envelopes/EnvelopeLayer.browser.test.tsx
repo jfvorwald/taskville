@@ -2,6 +2,7 @@ import { type Object3D, Vector3 } from "three";
 import { describe, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
 import { getSettingsStore } from "../../../overlays/settings/store.ts";
+import { movementLabels } from "../../movement/labels.ts";
 import { message, stored } from "./envelopeFixtures.ts";
 import { ENVELOPE_FLIGHT_MS } from "./envelopes.ts";
 import { FRAME_WAIT, type MountOptions, mount } from "./testScene.tsx";
@@ -11,6 +12,15 @@ import { FRAME_WAIT, type MountOptions, mount } from "./testScene.tsx";
 // clicking selects the sender and asks for the message in its feed (ARCHITECTURE 2.9).
 
 const tooltip = () => document.querySelector('[role="tooltip"]');
+
+/** The rows the city publishes under Hide code, which call each person by their number. */
+const numbered = () =>
+  movementLabels.set(
+    [
+      { id: "pip", name: "Session 1" },
+      { id: "bo", name: "Session 2" },
+    ].map((row) => ({ ...row, status: "", onTheWay: false, state: "idle", urgent: false })),
+  );
 
 async function inFlight(options: MountOptions = {}) {
   const scene = await mount(options);
@@ -116,9 +126,13 @@ describe("teammate message envelopes in the city", () => {
       const canvas = scene.root().gl.domElement;
       const at = scene.onCanvas(scene.envelopes()[0] as Object3D);
       settings.set("privacyMode", true);
+      numbered();
       await userEvent.hover(canvas, { position: { x: 4, y: 4 } });
       await userEvent.hover(canvas, { position: at });
-      await vi.waitFor(() => expect(tooltip()?.textContent).toBe("Pip to Bo"), FRAME_WAIT);
+      await vi.waitFor(
+        () => expect(tooltip()?.textContent).toBe("Session 1 to Session 2"),
+        FRAME_WAIT,
+      );
 
       settings.set("privacyMode", false);
       await userEvent.hover(canvas, { position: { x: 4, y: 4 } });
@@ -126,6 +140,7 @@ describe("teammate message envelopes in the city", () => {
       await vi.waitFor(() => expect(tooltip()?.textContent).toBe("Pip to Bo: hi bo"), FRAME_WAIT);
     } finally {
       settings.set("privacyMode", false);
+      movementLabels.set([]);
       await scene.unmount();
     }
   }, 60_000);
@@ -139,11 +154,15 @@ describe("teammate message envelopes in the city", () => {
       await vi.waitFor(() => expect(tooltip()?.textContent).toBe("Pip to Bo: hi bo"), FRAME_WAIT);
 
       // The pointer stays where it is: only the setting changes.
+      numbered();
       settings.set("privacyMode", true);
       await scene.frames(2);
-      await vi.waitFor(() => expect(tooltip()?.textContent).toBe("Pip to Bo"), { timeout: 1_000 });
+      await vi.waitFor(() => expect(tooltip()?.textContent).toBe("Session 1 to Session 2"), {
+        timeout: 1_000,
+      });
     } finally {
       settings.set("privacyMode", false);
+      movementLabels.set([]);
       await scene.unmount();
     }
   }, 60_000);
