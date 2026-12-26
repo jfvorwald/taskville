@@ -37,6 +37,8 @@ test("a teammate message flies as an envelope that says who wrote to whom", asyn
 
   const recording = readRecording(TEAM_FIXTURE);
   for (const h of recording.filter((r) => r.seq < FIRST_MESSAGE_SEQ)) await postHook(engine, h);
+  // The list is a drawer that "Agents" opens.
+  await page.getByRole("button", { name: /^Agents \d+/ }).click();
   await expect(
     page.getByTestId("agent-list").locator('[data-agent-id$=":apip-5cb5e9bb3f2f1097"]'),
   ).toBeVisible({
