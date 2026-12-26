@@ -10,6 +10,7 @@ import {
 import {
   type Attention,
   compareTimestamps,
+  isOpenRequest,
   type PendingRequest,
   type ProjectState,
   type StoredEnvelope,
@@ -71,6 +72,17 @@ const lastAskedAt = (agentId: string, requests: readonly PendingRequest[]): stri
     .sort(compareTimestamps)
     .at(-1);
 
+/** What one agent is described from, on their card and in a heading alike: the requests still
+ * open that count. One that is resolved says only when they last asked. */
+function describedFrom(agent: ScopedAgent, counted: readonly PendingRequest[]) {
+  const requests = agent.requests.filter((one) => isOpenRequest(one) && counted.includes(one));
+  const askedAt = lastAskedAt(agent.agentId, counted);
+  return {
+    agent: { ...agent, requests },
+    ...(askedAt === undefined ? {} : { asked: { askedAt } }),
+  };
+}
+
 /** Why the agent's failed turn failed, if its event is at hand. */
 function failureOf(project: DescribedProject, { agentId, agent }: ScopedAgent): string | undefined {
   const failed = project.events?.findLast(
@@ -91,20 +103,17 @@ function cardName(state: ProjectState, agentId: string, surface: Surface): strin
   const requests = Object.values(state.requests ?? {}).filter(
     (request) => !(strict && request.heuristic === true),
   );
-  const askedAt = lastAskedAt(agentId, requests);
+  const from = describedFrom(scoped, requests);
   const identity = identityOnPage(state.projectId, agentId);
-  return describeAgent(
-    { ...scoped, requests: scoped.requests.filter((one) => requests.includes(one)) },
-    {
-      now: Date.now(),
-      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      privacy: false,
-      surface,
-      identities: new Map(identity === undefined ? [] : [[scoped.key, identity]]),
-      sessions: Object.values(state.sessions ?? {}).filter((one) => one.agentId === agentId),
-      ...(askedAt === undefined ? {} : { askedAt }),
-    },
-  ).name;
+  return describeAgent(from.agent, {
+    now: Date.now(),
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    privacy: false,
+    surface,
+    identities: new Map(identity === undefined ? [] : [[scoped.key, identity]]),
+    sessions: Object.values(state.sessions ?? {}).filter((one) => one.agentId === agentId),
+    ...from.asked,
+  }).name;
 }
 
 /** What a heading calls someone: under privacy their numbers, else what their card says, with a
@@ -204,23 +213,20 @@ export function createAgentWords({
       const sessions = Object.values(project.state.sessions);
       for (const agent of agents) {
         const failureReason = failureOf(project, agent);
-        const askedAt = lastAskedAt(agent.agentId, requests);
-        const description = describeAgent(
-          { ...agent, requests: agent.requests.filter(counts) },
-          {
-            now: at,
-            timeZone,
-            privacy,
-            surface,
-            identities,
-            knownPaths,
-            attention: project.attention,
-            sessions: sessions.filter((session) => session.agentId === agent.agentId),
-            ...(project.name === undefined ? {} : { projectName: project.name }),
-            ...(askedAt === undefined ? {} : { askedAt }),
-            ...(failureReason === undefined ? {} : { failureReason }),
-          },
-        );
+        const from = describedFrom(agent, requests);
+        const description = describeAgent(from.agent, {
+          now: at,
+          timeZone,
+          privacy,
+          surface,
+          identities,
+          knownPaths,
+          attention: project.attention,
+          sessions: sessions.filter((session) => session.agentId === agent.agentId),
+          ...(project.name === undefined ? {} : { projectName: project.name }),
+          ...from.asked,
+          ...(failureReason === undefined ? {} : { failureReason }),
+        });
         next.set(project.labelId?.(agent.agentId) ?? agent.agentId, description);
       }
     }

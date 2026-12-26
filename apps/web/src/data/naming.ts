@@ -31,10 +31,10 @@ export function plainAgents(state: ProjectState): readonly ScopedAgent[] {
     const sessionId = activity?.sessionId;
     const session = sessionId === undefined ? undefined : state.sessions?.[sessionId];
     const tools = calls.filter((call) => call.agentId === agent.id);
-    const open = requests.filter((one) => one.agentId === agent.id);
+    const theirs = requests.filter((one) => one.agentId === agent.id);
     const key = keyOf(projectId, agent.id);
     const scoped = { key, projectId, agentId: agent.id, agent, activity, session, tools };
-    return { ...scoped, requests: open } as unknown as ScopedAgent;
+    return { ...scoped, requests: theirs } as unknown as ScopedAgent;
   });
 }
 

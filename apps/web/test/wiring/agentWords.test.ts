@@ -7,7 +7,11 @@ import {
   type StoredEnvelope,
 } from "../../src/data/domain.ts";
 import { createSettingsStore } from "../../src/overlays/settings/store.ts";
-import { createAgentWords, type DescribedProject } from "../../src/wiring/agentWords.ts";
+import {
+  createAgentWords,
+  type DescribedProject,
+  headingName,
+} from "../../src/wiring/agentWords.ts";
 import { at, type Emit, eventLog } from "../data/fake-city-engine.ts";
 
 // M11.13: the one place that builds the words the labels and the agent list say.
@@ -92,6 +96,38 @@ describe("the city's words", () => {
     const two = eventLog("q");
     const shown = setup([project(agent(one, "a")), project(agent(two, "b"), { projectId: "q" })]);
     expect([shown.say("a")?.name, shown.say("b")?.name]).toEqual(["Ada a", "Ada b"]);
+  });
+
+  // Breaks if a heading is worded from a request that is over, as a card never is: what a line
+  // quotes decides which sign tells namesakes apart.
+  it("heads someone whose request was answered with what their card says", () => {
+    const emit = eventLog("headed");
+    const twin = (id: string, title: string) => [
+      emit(
+        "agent.registered",
+        { sourceAgentId: id, displayName: "Ada", role: "main", kind: "session" },
+        of(0, id),
+      ),
+      emit("session.started", { workingDirectory: "/synthetic/one", title }, of(0, id)),
+    ];
+    const events = [
+      ...twin("a", "Kites"),
+      ...twin("b", "Sails"),
+      emit(
+        "request.opened",
+        { requestId: "r1", kind: "permission", toolName: "Bash", inputPreview: JSON.stringify({ command: "npm test" }) },
+        { ...of(1), sourceId: "taskville:bridge" },
+      ),
+      emit(
+        "request.resolved",
+        { requestId: "r1", resolution: "answered_elsewhere" },
+        { ...of(2), sourceId: "taskville:bridge" },
+      ),
+    ];
+    const held = project(events, { projectId: "headed" });
+    const card = setup([held]).say()?.name;
+    expect(card).toContain("Kites");
+    expect(headingName(held.state, "a", false, "Ada", "browser")).toBe(card);
   });
 
   it("keeps a suffix once given, after the namesake is gone", () => {
