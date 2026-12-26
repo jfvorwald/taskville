@@ -344,10 +344,17 @@
   margin-inline-end: 96px;
 }
 
-/* The list of projects is a control like its neighbours, and no wider than its place. */
-.bar.small .picker {
-  min-height: 44px;
+/* The list of projects is a control like its neighbours. It takes what room they leave, so that a
+   long name never puts them on a second row, over the city's controls. */
+.bar.small > :has(> .picker) {
+  flex: 1 1 0;
+  min-width: 44px;
   max-width: 7.5rem;
+}
+
+.bar.small .picker {
+  width: 100%;
+  min-height: 44px;
   text-overflow: ellipsis;
 }
 
@@ -361,6 +368,16 @@
 @media (max-width: 359px) {
   .bar.small .brand span {
     display: none;
+  }
+
+  /* The narrowest window: the marks give up their side room, not their 44 px. */
+  .bar.small {
+    padding-inline: 8px;
+  }
+
+  .bar.small .action {
+    gap: 4px;
+    padding-inline: 4px;
   }
 }
 

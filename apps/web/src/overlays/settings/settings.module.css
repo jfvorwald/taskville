@@ -10,6 +10,8 @@
 }
 
 .toggle {
+  /* A tall panel scrolls; the button that opens it keeps its size. */
+  flex: none;
   padding: 6px 14px;
   border: 0;
   border-radius: var(--tv-radius);

@@ -418,3 +418,75 @@ it("draws History's button with the same mark at every size, like its neighbours
   await vi.waitFor(() => expect(one("reading-list")).not.toBeNull(), WAIT);
   expect(await seen()).toBe(wide);
 });
+
+it.each([
+  { width: 390, height: 844 },
+  { width: 320, height: 700 },
+  { width: 480, height: 360 },
+  { width: 820, height: 1180 },
+])("keeps a small header to one row beside a long project name, $width x $height", async (size) => {
+  const { engine } = askers(2);
+  engine.add("q", [register(eventLog("q"), "other")]);
+  for (const project of engine.projects.values()) project.name = "Lantern Shoal harbour works";
+  await appOn(engine, "p", size);
+  const picker = () => document.querySelector<HTMLSelectElement>('select[aria-label="Project"]');
+  await vi.waitFor(() => expect(picker()?.options).toHaveLength(2), WAIT);
+  const inHeader = () => [
+    picker(),
+    button(/^2 need you$/u),
+    button(/^Agents \d+$/u),
+    button(/^History$/u),
+    button(/^Settings$/u),
+  ];
+  await vi.waitFor(() => expect(inHeader().every((control) => control)).toBe(true), WAIT);
+
+  await vi.waitFor(() => {
+    const middles = inHeader().map((control) => {
+      const box = (control as HTMLElement).getBoundingClientRect();
+      return Math.round((box.top + box.bottom) / 2);
+    });
+    expect(Math.max(...middles) - Math.min(...middles), `${middles}`).toBeLessThanOrEqual(1);
+    // No control stands on another: the header's, and the camera's under it.
+    const controls = all("button, select").filter((el) => {
+      const box = el.getBoundingClientRect();
+      return box.width > 1 && box.top < 120 && getComputedStyle(el).visibility !== "hidden";
+    });
+    const crossed = controls.flatMap((a, i) =>
+      controls.slice(i + 1).flatMap((b) => {
+        const one = a.getBoundingClientRect();
+        const two = b.getBoundingClientRect();
+        const over =
+          Math.min(one.right, two.right) - Math.max(one.left, two.left) > 1 &&
+          Math.min(one.bottom, two.bottom) - Math.max(one.top, two.top) > 1;
+        const name = (el: Element) => el.getAttribute("aria-label") ?? el.textContent;
+        return over ? [`${name(a)} on ${name(b)}`] : [];
+      }),
+    );
+    expect(crossed).toEqual([]);
+  }, WAIT);
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(size.width);
+});
+
+it.each([
+  { width: 1440, height: 900 },
+  { width: 1440, height: 720 },
+  { width: 390, height: 844 },
+  { width: 480, height: 360 },
+])("leaves the settings button where it was when the panel opens, $width x $height", async (size) => {
+  const { engine } = askers(1);
+  await appOn(engine, "p", size);
+  await vi.waitFor(() => expect(button(/^Settings$/u)).toBeDefined(), WAIT);
+  const toggle = button(/^Settings$/u) as HTMLElement;
+  const place = () => {
+    const { left, top, width, height } = toggle.getBoundingClientRect();
+    return [left, top, width, height].map(Math.round);
+  };
+  const before = place();
+  toggle.click();
+  await vi.waitFor(
+    () => expect(document.querySelector('[data-testid="settings-keys"]')).not.toBeNull(),
+    WAIT,
+  );
+  expect(place()).toEqual(before);
+  expect(Math.min(...before.slice(2))).toBeGreaterThanOrEqual(44);
+});
