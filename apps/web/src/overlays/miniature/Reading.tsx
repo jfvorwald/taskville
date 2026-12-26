@@ -65,39 +65,8 @@ export function Reading(props: ReadingProps) {
     };
   }, [store, projects]);
 
-  // What opened the sheet takes the keyboard back when the sheet goes: the row, or the counted
-  // button. Where that has gone, the nearest control does, never the page.
   const root = useRef<HTMLDivElement>(null);
-  const counted = useRef<HTMLButtonElement>(null);
-  const opened = useRef<{ card: Card; counted: boolean } | null>(null);
-  // Once a key opens something else in the sheet, the shortcuts' own way back takes over.
-  useEffect(
-    () =>
-      selectionStore.subscribe(() => {
-        const next = selectionStore.getSnapshot();
-        const card = opened.current?.card;
-        if (next === null || card === undefined) return;
-        const same = next === card.agentId && selectionStore.getRequest() === card.request?.id;
-        if (!same) opened.current = null;
-      }),
-    [],
-  );
-  useEffect(() => {
-    if (selectedId !== null || opened.current === null) return;
-    const from = opened.current;
-    opened.current = null;
-    const rows = [...(root.current?.querySelectorAll<HTMLElement>("[data-card]") ?? [])];
-    const opener = from.counted
-      ? counted.current
-      : rows.find((r) => r.dataset.card === from.card.key);
-    const near =
-      opener ??
-      root.current?.querySelector<HTMLElement>("button") ??
-      document.querySelector<HTMLElement>(`[${AGENTS_BUTTON}]`);
-    near?.focus();
-  }, [selectedId]);
-  const pick = (card: Card, byCount = false) => {
-    opened.current = { card, counted: byCount };
+  const pick = (card: Card) => {
     // The host's selection names a person only; a request goes to the store beside it.
     if (card.request === undefined) selection.select(card.agentId);
     else selectionStore.select(card.agentId, card.request.id);
@@ -105,7 +74,7 @@ export function Reading(props: ReadingProps) {
 
   const now = store.now();
   const cards = listed(now);
-  const face = (card: Card, byCount = false) => (
+  const face = (card: Card) => (
     <CardFace
       key={card.key}
       card={card}
@@ -115,7 +84,7 @@ export function Reading(props: ReadingProps) {
       breakTime={breakTime}
       age={waited(card, now)}
       watch={nothing}
-      onPick={(picked) => pick(picked, byCount)}
+      onPick={pick}
       onPoint={nothing}
     />
   );
@@ -167,8 +136,8 @@ export function Reading(props: ReadingProps) {
           {rest.length > 0 && (
             <DialogTrigger isOpen={open} onOpenChange={setAsked}>
               <Button
-                ref={counted}
                 className={styles.more}
+                data-holds={rest.map((card) => card.request?.id).join(" ")}
                 aria-label={`${rest.length} more ${rest.length === 1 ? "request" : "requests"}`}
               >
                 +{rest.length}
@@ -177,7 +146,7 @@ export function Reading(props: ReadingProps) {
                 <Dialog aria-label="More requests">
                   <ul className={styles.restRows}>
                     {rest.map((card) => (
-                      <li key={card.key}>{face(card, true)}</li>
+                      <li key={card.key}>{face(card)}</li>
                     ))}
                   </ul>
                 </Dialog>

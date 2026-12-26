@@ -54,7 +54,7 @@ type Detail =
       readonly toolName?: string;
       /** True when the source guessed whose request it is. */
       readonly heuristic?: boolean;
-      /** Opened by an event that came too late to be waiting: the state holds it as expired. */
+      /** Its event came too late for anybody to be waiting on it. */
       readonly late?: boolean;
       readonly resolution?: StoredPayload<"request.resolved">["resolution"];
       readonly decision?: StoredPayload<"request.resolved">["decision"];

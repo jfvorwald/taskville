@@ -72,16 +72,21 @@ interface Left {
 function backFrom({ agent, request, key }: Left): HTMLElement | null {
   const agents = `[data-agent-id="${CSS.escape(agent)}"]`;
   const asked = request === undefined ? "" : `[data-request="${CSS.escape(request)}"]`;
+  // The compact size's button for the requests with no slot, while this one is among them.
+  const holding = () =>
+    request === undefined ? null : find(`[data-holds~="${CSS.escape(request)}"]`);
   // Opened by a key: that very request, else the row of those without a card, else the list.
   if (key !== undefined) {
     return (
       find(`${CARD}[data-project="${CSS.escape(key)}"]${agents}${asked}`) ??
+      holding() ??
       find('[data-testid="miniature-overflow"]') ??
       find(`[${AGENTS_BUTTON}]`)
     );
   }
   return (
     (asked === "" ? null : find(`${CARD}${asked}`)) ??
+    holding() ??
     find(`${CARD}${agents}`) ??
     find(CARD) ??
     find(`[${AGENTS_BUTTON}]`)
@@ -96,6 +101,8 @@ function useWayBack() {
   useEffect(() => {
     let was = selectionStore.getSnapshot();
     let opener: HTMLElement | null = null;
+    // The row a key led away from. The keyboard still on it was left there, not put there.
+    let passed: HTMLElement | null = null;
     let last: Left = { agent: "", request: undefined, key: undefined };
     let frame = 0;
     const unsubscribe = selectionStore.subscribe(() => {
@@ -103,8 +110,13 @@ function useWayBack() {
       const active = document.activeElement;
       const held = active instanceof HTMLElement && active !== document.body ? active : null;
       if (next !== null) {
-        if (keyed !== undefined) opener = null;
-        else if (was === null || held?.matches(OPENERS)) opener = held;
+        if (keyed !== undefined) {
+          opener = null;
+          passed = held?.matches(OPENERS) ? held : null;
+        } else if (was === null || held?.matches(OPENERS)) {
+          opener = held;
+          passed = null;
+        }
         was = next;
         last = { agent: next, request: selectionStore.getRequest(), key: keyed };
         return;
@@ -121,7 +133,7 @@ function useWayBack() {
           const now = document.activeElement;
           // Something else opened meanwhile keeps the keyboard where it is.
           if (selectionStore.getSnapshot() !== null) return;
-          if (now !== null && now !== document.body) return;
+          if (now !== null && now !== document.body && now !== passed) return;
           ((shown(from) ? from : null) ?? backFrom(left))?.focus();
         });
       });

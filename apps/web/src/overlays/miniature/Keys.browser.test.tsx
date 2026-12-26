@@ -49,6 +49,8 @@ vi.mock("../../pairing/PairingNotice.tsx", () => ({ PairingNotice: () => null })
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 const WAIT = { timeout: 60_000 };
+/** For what follows at once, so that a failure shows soon. */
+const QUICK = { timeout: 10_000 };
 
 /** The routes the whole app calls beside the city engine's own. */
 function appFetch(engine: FakeCityEngine) {
@@ -470,18 +472,38 @@ it("goes back to the request that was open last, not to the row pressed before i
   await shows(`${last}-second`);
   await userEvent.click(button(/^Close$/u) as HTMLElement);
   await closed();
-  await vi.waitFor(() => expect(document.activeElement).toBe(requestRow(`${last}-second`)), WAIT);
+  await vi.waitFor(() => expect(document.activeElement).toBe(requestRow(`${last}-second`)), QUICK);
 });
 
-it("goes back to the other request of the same person when a key opened it", async () => {
-  const { last } = await app(PHONE);
+it.each(["Close", "Escape"])(
+  "goes back to the other request of the same person when a key opened it: %s",
+  async (way) => {
+    const { last } = await app(PHONE);
+    await userEvent.click(requestRow(`${last}-first`) as HTMLElement);
+    await shows(`${last}-first`);
+    press("n");
+    await shows(`${last}-second`);
+    // With Escape the keyboard is still on the row pressed first.
+    if (way === "Escape") await escaping();
+    else await userEvent.click(button(/^Close$/u) as HTMLElement);
+    await closed();
+    const wanted = requestRow(`${last}-second`);
+    await vi.waitFor(() => expect(document.activeElement).toBe(wanted), QUICK);
+  },
+);
+
+it("goes back to the counted button when the request a key opened stands behind it", async () => {
+  const { engine, last } = askers(2);
+  await appOn(engine, "p", { width: 480, height: 360 });
+  await vi.waitFor(() => expect(requestRow(`${last}-first`)).not.toBeNull(), WAIT);
   await userEvent.click(requestRow(`${last}-first`) as HTMLElement);
   await shows(`${last}-first`);
   press("n");
   await shows(`${last}-second`);
   await userEvent.click(button(/^Close$/u) as HTMLElement);
   await closed();
-  await vi.waitFor(() => expect(document.activeElement).toBe(requestRow(`${last}-second`)), WAIT);
+  const more = () => button(/^1 more request$/u);
+  await vi.waitFor(() => expect(document.activeElement).toBe(more()), QUICK);
 });
 
 /** The app as it is served: one project's city, and the feed that names every project's requests. */

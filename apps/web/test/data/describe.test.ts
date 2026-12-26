@@ -1039,10 +1039,11 @@ describe("recent changes", () => {
     expect(hidden).not.toMatch(/Ada|Kite|Sort|Done|“/);
   });
 
-  it("asks for nothing when a request arrives late: the state holds it as expired", () => {
+  it("asks for nothing when a request arrives late, and claims no end of it", () => {
     for (const kind of ["permission", "input"] as const) {
       const event = emit("request.opened", { requestId: "r", kind }, of(10));
-      expect(say({ ...event, late: true })).toBe("Kite Fen · Ada · Request expired · 1s ago");
+      const said = "Kite Fen · Ada · Earlier request reported · 1s ago";
+      expect(say({ ...event, late: true })).toBe(said);
     }
   });
 
