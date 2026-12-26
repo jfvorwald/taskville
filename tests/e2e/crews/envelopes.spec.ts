@@ -28,7 +28,8 @@ test("a teammate message flies as an envelope that says who wrote to whom", asyn
   engine = await startEngine();
   const context = await browser.newContext({
     baseURL: engine.url,
-    viewport: { width: 1000, height: 640 },
+    // Desktop size: under it the city is short, and the envelope too small to sweep for.
+    viewport: { width: 1280, height: 720 },
     recordVideo: { dir: OUT, size: { width: 800, height: 512 } },
   });
   const page = await context.newPage();
