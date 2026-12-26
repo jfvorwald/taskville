@@ -4,10 +4,11 @@ import { projectSelection, selectProject } from "../../data/project.ts";
 import { projectLabel } from "../project-picker/registry.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import {
-  type DesktopNotification,
+  createRequestNews,
   decideDesktopNotifications,
   formatTabTitle,
   isDesktopNotificationsEnabled,
+  type NewRequest,
 } from "./attention.ts";
 import { type AttentionStore, attentionStore, useNeedsYouTotal } from "./attentionSync.ts";
 
@@ -58,7 +59,7 @@ function desktopNotificationsEnabled(): boolean {
   });
 }
 
-function raise(notification: DesktopNotification): void {
+function raise(notification: NewRequest): void {
   const { privacyMode } = getSettingsStore().getSnapshot();
   const name = projectLabel(notification.projectId, notification.projectName, privacyMode);
   // An agent's ID can be its name, so under privacy it is said by its number, or not at all.
@@ -70,7 +71,7 @@ function raise(notification: DesktopNotification): void {
       : privateName(identity);
   const shown = new Notification(`${plainText(name)} needs you`, {
     body: `${who} is waiting for your answer`,
-    // The request that opened the entry makes the tag, so a re-entry (a new request) shows again.
+    // One per request: a new one shows beside the old, never in its place.
     tag: notification.key,
   });
   shown.onclick = () => {
@@ -81,17 +82,21 @@ function raise(notification: DesktopNotification): void {
 }
 
 /**
- * Raises a desktop notification for each new needs-you in any project (opt-in, and only once the
+ * Raises a desktop notification for each new request in any project (opt-in, and only once the
  * browser granted permission). Stays quiet while the tab is visible and focused on that project.
  */
 export function useDesktopNotifications(store: AttentionStore = attentionStore): void {
   useEffect(() => {
     if (typeof Notification === "undefined") return;
+    const news = createRequestNews();
+    const strict = () => getSettingsStore().getSnapshot().strictAttribution;
+    // What waits already is read, not announced.
+    news(store.getState(), strict());
     return store.subscribe((state, before) => {
-      if (state.feed === before.feed) return;
+      if (state === before) return;
       const fired = decideDesktopNotifications({
-        previous: before.ready ? before.feed : undefined,
-        next: state.feed,
+        // Followed while notifications are off too, so turning them on announces nothing old.
+        news: news(state, strict()),
         enabled: desktopNotificationsEnabled(),
         permission: Notification.permission,
         view: {

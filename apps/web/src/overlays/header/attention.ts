@@ -6,11 +6,14 @@ import type { OverlaySettings } from "../host/types.ts";
 // is pure; `attentionSync.ts` reads the engine's `GET /v1/attention/events` and these functions
 // turn its frames into what the header, the tab title and desktop notifications show.
 
+/** A record, with every other ID its request has been known under (one prompt, two paths). */
+export type FeedRecord = Attention & { mergedRequestIds?: readonly string[] };
+
 /** One project's `needs_you` and `trouble` records. */
 export interface ProjectAttention {
   projectId: string;
   name: string;
-  attention: readonly Attention[];
+  attention: readonly FeedRecord[];
 }
 
 /** The latest records per project that has any, keyed by project ID. */
@@ -127,13 +130,64 @@ export function isDesktopNotificationsEnabled(settings: OverlaySettings): boolea
 
 export type NotificationPermissionState = "default" | "granted" | "denied";
 
-export interface DesktopNotification {
-  /** Stable for the entry (the project and the request that opened it): the notification `tag`. */
+/** A request that is news: the one identity its chime and its notification go by. */
+export interface NewRequest {
+  /** The project and the request, JSON-encoded: no separator can make two requests one. */
   key: string;
   projectId: string;
   projectName: string;
   agentId: string;
   requestId: string;
+}
+
+/**
+ * Follows the feed and says which requests each trusted update brought. A request is (project,
+ * request) under any ID it has gone by. What is there in the first trusted feed, and in the one
+ * after a gap, was there to be read and is never news. Under strict attribution a guess asks
+ * nobody: it is news when it is confirmed, never because the setting changed.
+ */
+export function createRequestNews() {
+  /** Every ID met; true once its request can never be news again. */
+  const heard = new Map<string, boolean>();
+  let trusted = false;
+  return (
+    { feed, ready }: { feed: AttentionFeed; ready: boolean },
+    strict: boolean,
+  ): NewRequest[] => {
+    if (!ready) {
+      trusted = false;
+      return [];
+    }
+    const news: NewRequest[] = [];
+    for (const project of Object.values(feed)) {
+      for (const record of project.attention) {
+        const { agentId, requestId, level, heuristic, since } = record;
+        if (level !== "needs_you") continue;
+        const ids =
+          requestId === undefined
+            ? [JSON.stringify([project.projectId, null, agentId, since])]
+            : [requestId, ...(record.mergedRequestIds ?? [])].map((id) =>
+                JSON.stringify([project.projectId, id]),
+              );
+        const known = ids.flatMap((id) => heard.get(id) ?? []);
+        const settled = known.includes(true);
+        const asks = asksYou(record, strict);
+        const first = known.length === 0 || !heuristic;
+        if (trusted && !settled && asks && first && requestId !== undefined) {
+          news.push({
+            key: ids[0] as string,
+            projectId: project.projectId,
+            projectName: project.name,
+            agentId,
+            requestId,
+          });
+        }
+        for (const id of ids) heard.set(id, !trusted || asks || settled);
+      }
+    }
+    trusted = true;
+    return news;
+  };
 }
 
 export interface NotificationView {
@@ -144,51 +198,18 @@ export interface NotificationView {
 }
 
 export interface NotificationDecision {
-  /** The feed before the change; undefined before the first snapshot, which notifies nothing. */
-  previous: AttentionFeed | undefined;
-  next: AttentionFeed;
+  news: readonly NewRequest[];
   enabled: boolean;
   permission: NotificationPermissionState;
   view: NotificationView;
 }
 
-const requestKey = (projectId: string, requestId: string) => `${projectId}:${requestId}`;
-// IDs are opaque text, so a separator could collide; a JSON-encoded tuple cannot.
-const agentKey = (projectId: string, agentId: string) => JSON.stringify([projectId, agentId]);
-
 /**
- * One notification per agent that enters `needs_you` in a project: it has a `needs_you` record in
- * `next` and none in `previous`. A request swap while the agent stays in needs-you (the bridge's
- * request replacing the telemetry one) is not an entry, and neither is a second request from an
- * agent that already needs you. Leaving and re-entering is a new entry. The notification names the
- * request that opened the entry. Silent when the viewer is already looking at that project in a
- * visible, focused tab.
+ * The new requests to notify of, one each. Silent for a project the viewer is already looking at
+ * in a visible, focused tab.
  */
-export function decideDesktopNotifications(input: NotificationDecision): DesktopNotification[] {
-  const { previous, next, enabled, permission, view } = input;
-  if (previous === undefined || !enabled || permission !== "granted") return [];
-  const known = new Set<string>();
-  for (const project of Object.values(previous)) {
-    for (const record of project.attention) {
-      if (record.level === "needs_you") known.add(agentKey(project.projectId, record.agentId));
-    }
-  }
-  const fired: DesktopNotification[] = [];
-  for (const project of Object.values(next)) {
-    if (view.visible && view.focused && view.projectId === project.projectId) continue;
-    for (const record of project.attention) {
-      if (record.level !== "needs_you" || record.requestId === undefined) continue;
-      const entered = agentKey(project.projectId, record.agentId);
-      if (known.has(entered)) continue;
-      known.add(entered);
-      fired.push({
-        key: requestKey(project.projectId, record.requestId),
-        projectId: project.projectId,
-        projectName: project.name,
-        agentId: record.agentId,
-        requestId: record.requestId,
-      });
-    }
-  }
-  return fired;
+export function decideDesktopNotifications(input: NotificationDecision): NewRequest[] {
+  const { news, enabled, permission, view } = input;
+  if (!enabled || permission !== "granted") return [];
+  return news.filter((n) => !(view.visible && view.focused && view.projectId === n.projectId));
 }

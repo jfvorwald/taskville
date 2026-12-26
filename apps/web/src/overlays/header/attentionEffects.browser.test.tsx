@@ -133,7 +133,7 @@ describe("desktop notifications", () => {
     store.setState({ feed: feedOf(project("gamma", "Gamma", "g"), project("beta", "Beta", "b")) });
     expect(calls).toHaveLength(1);
     expect(calls[0]?.title).toContain("Beta");
-    expect(calls[0]?.options?.tag).toBe("beta:req-beta-b");
+    expect(calls[0]?.options?.tag).toBe(JSON.stringify(["beta", "req-beta-b"]));
 
     // The same request arriving again (a new frame, same record) is not announced twice.
     store.setState({ feed: feedOf(project("gamma", "Gamma", "g"), project("beta", "Beta", "b")) });
@@ -263,6 +263,6 @@ describe("desktop notifications across a reconnect", () => {
     expect(opened).toBe(3);
     // Beta's request was in the first snapshot (nothing to announce) and again in the second (not
     // new). Gamma's arrived on the third: exactly one notification, for it.
-    expect(tags).toEqual(["gamma:req-gamma-g"]);
+    expect(tags).toEqual([JSON.stringify(["gamma", "req-gamma-g"])]);
   });
 });

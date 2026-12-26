@@ -3448,3 +3448,170 @@ describe("the events the city scene hears", () => {
     }
   });
 });
+
+interface Shown {
+  title: string;
+  body: string;
+  tag: string;
+  closed: boolean;
+  click(): void;
+}
+
+/** The browser's notifications, counted: what was shown, what was closed, and a way to click. */
+function fakeNotifications(): Shown[] {
+  const shown: Shown[] = [];
+  class FakeNotification {
+    static permission = "granted";
+    onclick: (() => void) | null = null;
+    private readonly entry: Shown;
+    constructor(title: string, options?: NotificationOptions) {
+      this.entry = {
+        title,
+        body: options?.body ?? "",
+        tag: options?.tag ?? "",
+        closed: false,
+        click: () => this.onclick?.(),
+      };
+      shown.push(this.entry);
+    }
+    close() {
+      this.entry.closed = true;
+    }
+  }
+  vi.stubGlobal("Notification", FakeNotification);
+  return shown;
+}
+
+describe("stage D: sound, title and notifications", () => {
+  afterEach(() => {
+    getSettingsStore().set("desktopNotifications", false);
+    getSettingsStore().set("privacyMode", false);
+    getSettingsStore().set("strictAttribution", false);
+    vi.restoreAllMocks();
+  });
+
+  /** Sound and notifications on, in a tab the viewer is not looking at. */
+  async function listening(harness: ReturnType<typeof appEngine>, count: number) {
+    const shown = fakeNotifications();
+    getSettingsStore().set("desktopNotifications", true);
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(count);
+    await getSoundscape().enable();
+    return shown;
+  }
+  const bridged = (
+    emit: ReturnType<typeof eventLog>,
+    agentId: string,
+    sessionId: string,
+    requestId: string,
+  ) =>
+    emit(
+      "request.opened",
+      { requestId, kind: "permission", toolName: "Bash" },
+      { agentId, sessionId, sourceId: BRIDGE_SOURCE_ID },
+    );
+
+  // Breaks if a request is told apart by its agent or without its project, or if anything but a
+  // new request is taken for one.
+  it("makes one chime and one notification for each new request, and none for anything else", async () => {
+    const harness = twins();
+    const { alpha, beta } = harness.projects;
+    const shown = await listening(harness, 2);
+    // Open already when the page loaded: neither sound nor notification.
+    expect(audio.cues).toEqual([]);
+    expect(shown).toHaveLength(0);
+
+    // A second request from an agent that already needs you, then the same IDs in beta.
+    act(() => harness.engine.publish(bridged(alpha.emit, "lead", "s1", "r2")));
+    await expect.poll(() => shown.length, WAIT).toBe(1);
+    act(() => harness.engine.publish(bridged(beta.emit, "lead", "s1", "r2")));
+    await expect.poll(() => shown.length, WAIT).toBe(2);
+    expect(audio.cues).toEqual(["chime", "chime"]);
+    expect(new Set(shown.map((n) => n.tag)).size).toBe(2);
+    expect(shown.map((n) => n.title)).toEqual([
+      "Project alpha needs you",
+      "Project beta needs you",
+    ]);
+    expect(document.title).toBe("(2) Taskville");
+
+    const nothingNew = () => {
+      expect(audio.cues).toEqual(["chime", "chime"]);
+      expect(shown).toHaveLength(2);
+    };
+    // Privacy, the filter, History and back, a card, and a stream that starts over.
+    act(() => getSettingsStore().set("privacyMode", true));
+    act(() => getSettingsStore().set("privacyMode", false));
+    act(() => filterProject("beta"));
+    act(() => filterProject(null));
+    nothingNew();
+    await page.getByRole("button", { name: "History", exact: true }).click();
+    await page.getByRole("button", { name: /^Back to live/ }).click(WAIT);
+    await row(/beta lead/).click();
+    nothingNew();
+    const reads = () => harness.engine.requests.filter((r) => r.url.includes("events")).length;
+    const before = reads();
+    act(() => harness.engine.drop());
+    await expect.poll(reads, WAIT).toBeGreaterThan(before);
+    await expect.poll(() => attentionStore.getState().ready, WAIT).toBe(true);
+    await expect.poll(() => document.title, WAIT).toBe("(2) Taskville");
+    nothingNew();
+
+    // In History a new live request still chimes, once.
+    await page.getByRole("button", { name: "History", exact: true }).click();
+    act(() => harness.engine.publish(...asks(beta.emit, "third", "r3")));
+    await expect.poll(() => shown.length, WAIT).toBe(3);
+    expect(audio.cues).toEqual(["chime", "chime", "chime"]);
+    expect(harness.commands).toEqual([]);
+  });
+
+  // Breaks if the bridge's request is taken for a second one beside the notice it replaces.
+  it("makes one of each for one request seen through two paths", async () => {
+    const harness = twins();
+    const { alpha } = harness.projects;
+    const shown = await listening(harness, 2);
+    act(() => harness.engine.publish(member(alpha.emit, "mate", "Mate")));
+    await expect.poll(() => rows().length, WAIT).toBe(3);
+
+    const ids = { agentId: "mate", sessionId: "s2" };
+    act(() =>
+      harness.engine.publish(
+        alpha.emit(
+          "request.opened",
+          { requestId: "notice", kind: "permission", toolName: "Bash" },
+          { ...ids, sourceId: "claude-code" },
+        ),
+      ),
+    );
+    await expect.poll(() => shown.length, WAIT).toBe(1);
+    act(() => harness.engine.publish(bridged(alpha.emit, "mate", "s2", "hold")));
+    const mates = () =>
+      attentionStore.getState().feed.alpha?.attention.filter((r) => r.agentId === "mate");
+    await expect.poll(() => mates()?.map((r) => r.requestId), WAIT).toEqual(["hold"]);
+    expect(audio.cues).toEqual(["chime"]);
+    expect(shown).toHaveLength(1);
+  });
+
+  // Breaks if the chime or the notification counts a guess that the count and the title leave out.
+  it("announces no guess under strict attribution", async () => {
+    getSettingsStore().set("strictAttribution", true);
+    const harness = twins();
+    const { alpha } = harness.projects;
+    const shown = await listening(harness, 2);
+    act(() => harness.engine.publish(member(alpha.emit, "mate", "Mate")));
+    await expect.poll(() => rows().length, WAIT).toBe(3);
+    act(() =>
+      harness.engine.publish(
+        alpha.emit(
+          "request.opened",
+          { requestId: "guess", kind: "permission", toolName: "Bash", heuristic: true },
+          { agentId: "mate", sessionId: "s2", sourceId: "claude-code" },
+        ),
+      ),
+    );
+    await expect.poll(() => attentionStore.getState().feed.alpha?.attention.length, WAIT).toBe(2);
+    expect(audio.cues).toEqual([]);
+    expect(shown).toHaveLength(0);
+    expect(document.title).toBe("(2) Taskville");
+  });
+});

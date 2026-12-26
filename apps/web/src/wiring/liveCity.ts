@@ -336,7 +336,16 @@ function feedOf(projects: CityState["projects"]): AttentionFeed {
   return Object.fromEntries(
     [...projects.values()].flatMap((view) => {
       const { projectId, name } = view;
-      const urgent = attentionOf(view).filter((record) => record.level !== "waiting");
+      const requests = view.state?.requests;
+      // A request that went by another ID before is told with it, so it is not taken for a new one.
+      const known = (record: Attention) => {
+        const id = record.requestId;
+        const ids = id === undefined ? undefined : requests?.[id]?.mergedRequestIds;
+        return ids?.length ? { ...record, mergedRequestIds: ids } : record;
+      };
+      const urgent = attentionOf(view)
+        .filter((record) => record.level !== "waiting")
+        .map(known);
       return urgent.length === 0
         ? []
         : [[projectId, { projectId, name, attention: urgent }] as const];
