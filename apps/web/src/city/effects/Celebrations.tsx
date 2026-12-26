@@ -12,6 +12,7 @@ import {
 import type { StoredEnvelope } from "../../data/domain.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
 import type { FidelityFrame } from "../../history/fidelity/frame.ts";
+import { isPointSource, type PointSource } from "../../overlays/host/anchors.ts";
 import { type AnchorSource, worldAnchors } from "../../overlays/host/index.ts";
 import { debugHookRequested } from "../../testHooks.ts";
 import { CITY_LAYOUT, type WorkAreaLayout } from "../layout/index.ts";
@@ -48,6 +49,84 @@ const HEAD_LIFT = 0.3;
 const CONFETTI_REACH = 2.3;
 const HIGH_FIVE_REACH = 1.1;
 const MERGE_REACH = 5.5;
+/** What is kept of a figure that asks, round the point of its label: the head and the raised hand,
+ * this far aside and between these depths under the label (metres). */
+const ASKER = { aside: 1.7, lowest: 2, highest: 0.9 };
+
+const CONFETTI = {
+  capacity: CONFETTI_MAX_PARTICLES,
+  lifetimeMs: CONFETTI_DURATION_MS,
+  speed: 2.4,
+  size: 0.1,
+  gravity: 6,
+  colors: PARTY,
+};
+const HIGH_FIVE = {
+  capacity: HIGH_FIVE_PARTICLES,
+  lifetimeMs: HIGH_FIVE_MS,
+  speed: 1.6,
+  size: 0.08,
+  gravity: 2,
+  colors: GOLD,
+};
+const MERGE = {
+  capacity: MERGE_PARTICLES,
+  lifetimeMs: MERGE_MS,
+  speed: 4.5,
+  size: 0.16,
+  gravity: 4,
+  colors: PARTY,
+};
+
+/** The rectangle on screen of an upright cylinder, or null before the camera is known. */
+function onScreen(
+  anchors: PointSource,
+  [x, z]: readonly [number, number],
+  radius: number,
+  [low, high]: readonly [number, number],
+) {
+  const box = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+  for (let i = 0; i < 8; i += 1) {
+    const a = (i * Math.PI) / 4;
+    for (const y of [low, high]) {
+      const p = anchors.projectPoint([x + radius * Math.cos(a), y, z + radius * Math.sin(a)]);
+      if (p === null) return null;
+      box.left = Math.min(box.left, p.x);
+      box.right = Math.max(box.right, p.x);
+      box.top = Math.min(box.top, p.y);
+      box.bottom = Math.max(box.bottom, p.y);
+    }
+  }
+  return box;
+}
+
+/** Whether a burst thrown from here could be drawn over the head or hand of one of `asking`. The
+ * city is seen from above and to one side, so what is far behind on the ground can be. */
+function covers(
+  anchors: AnchorSource,
+  [x, y, z]: readonly [number, number, number],
+  { speed, lifetimeMs, gravity }: typeof CONFETTI,
+  asking: readonly (readonly [number, number, number])[],
+): boolean {
+  if (!isPointSource(anchors) || asking.length === 0) return false;
+  // As `burst.ts` throws them: up to 0.7 of the speed aside, 0.6 to 1.2 of it upward.
+  const life = lifetimeMs / 1000;
+  const top = Math.min((speed * 1.2) / gravity, life);
+  const up = speed * 1.2 * top - 0.5 * gravity * top * top;
+  const down = Math.max(0, 0.5 * gravity * life * life - speed * 0.6 * life);
+  const burst = onScreen(anchors, [x, z], speed * 0.7 * life, [y - down, y + up]);
+  if (burst === null) return false;
+  return asking.some(([ax, ay, az]) => {
+    const kept = onScreen(anchors, [ax, az], ASKER.aside, [ay - ASKER.lowest, ay - ASKER.highest]);
+    return (
+      kept !== null &&
+      burst.left < kept.right &&
+      kept.left < burst.right &&
+      burst.top < kept.bottom &&
+      kept.top < burst.bottom
+    );
+  });
+}
 
 /** `?debug=celebrations` exposes a read-only list of the celebrations played, for end-to-end checks. */
 function debugEnabled(): boolean {
@@ -88,30 +167,9 @@ export function createRig(
   asking: () => readonly (readonly [number, number, number])[] = () => [],
 ) {
   const group = new Group();
-  const confetti = createBurst({
-    capacity: CONFETTI_MAX_PARTICLES,
-    lifetimeMs: CONFETTI_DURATION_MS,
-    speed: 2.4,
-    size: 0.1,
-    gravity: 6,
-    colors: PARTY,
-  });
-  const spark = createBurst({
-    capacity: HIGH_FIVE_PARTICLES,
-    lifetimeMs: HIGH_FIVE_MS,
-    speed: 1.6,
-    size: 0.08,
-    gravity: 2,
-    colors: GOLD,
-  });
-  const merge = createBurst({
-    capacity: MERGE_PARTICLES,
-    lifetimeMs: MERGE_MS,
-    speed: 4.5,
-    size: 0.16,
-    gravity: 4,
-    colors: PARTY,
-  });
+  const confetti = createBurst(CONFETTI);
+  const spark = createBurst(HIGH_FIVE);
+  const merge = createBurst(MERGE);
   const bursts: readonly Burst[] = [confetti, spark, merge];
   for (const b of bursts) group.add(b.mesh);
 
@@ -160,8 +218,18 @@ export function createRig(
     sparkleAt = nowMs;
   };
 
-  const clear = (x: number, z: number, reach: number) =>
-    asking().every(([ax, , az]) => Math.hypot(ax - x, az - z) > reach);
+  /** Whether a burst from here stays clear of everyone who asks, on the ground and on screen. */
+  const clear = (
+    from: readonly [number, number, number],
+    reach: number,
+    burst: typeof CONFETTI,
+  ) => {
+    const near = asking();
+    return (
+      near.every(([ax, , az]) => Math.hypot(ax - from[0], az - from[2]) > reach) &&
+      !covers(anchors, from, burst, near)
+    );
+  };
 
   /** Where an agent's head is, or null when the city has not placed it. */
   const head = (id: string) => anchors.getAnchor(agentAnchorId(id)) ?? null;
@@ -173,7 +241,7 @@ export function createRig(
       switch (c.kind) {
         case "confetti": {
           const p = head(c.agentId);
-          if (p && !clear(p[0], p[2], CONFETTI_REACH)) {
+          if (p && !clear([p[0], p[1] + HEAD_LIFT, p[2]], CONFETTI_REACH, CONFETTI)) {
             showSparkle(p[0], p[1] + 0.6, p[2], nowMs);
             return true;
           }
@@ -187,37 +255,31 @@ export function createRig(
         case "high-five": {
           const a = head(c.fromAgentId);
           const b = head(c.toAgentId);
-          if (a && b && !clear((a[0] + b[0]) / 2, (a[2] + b[2]) / 2, HIGH_FIVE_REACH)) {
-            showSparkle((a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + 0.4, (a[2] + b[2]) / 2, nowMs);
-            return true;
-          }
           if (a && b) {
-            spark.emit(
-              (a[0] + b[0]) / 2,
-              (a[1] + b[1]) / 2,
-              (a[2] + b[2]) / 2,
-              HIGH_FIVE_PARTICLES,
-              nowMs,
-            );
+            const between = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2] as const;
+            if (!clear(between, HIGH_FIVE_REACH, HIGH_FIVE)) {
+              showSparkle(between[0], between[1] + 0.4, between[2], nowMs);
+              return true;
+            }
+            spark.emit(...between, HIGH_FIVE_PARTICLES, nowMs);
             history.push({ kind: "high-five", at: nowMs });
             return true;
           }
           return false;
         }
         case "merge-burst": {
-          if (!clear(archives.footprint.cx, archives.footprint.cz, MERGE_REACH)) {
+          const over = [
+            archives.footprint.cx,
+            archives.height + ROOF_THICKNESS + 0.5,
+            archives.footprint.cz,
+          ] as const;
+          if (!clear(over, MERGE_REACH, MERGE)) {
             const at = sparkleAnchor("archives");
             showSparkle(at.x, at.y, at.z, nowMs);
             return true;
           }
           history.push({ kind: "merge-burst", at: nowMs });
-          merge.emit(
-            archives.footprint.cx,
-            archives.height + ROOF_THICKNESS + 0.5,
-            archives.footprint.cz,
-            MERGE_PARTICLES,
-            nowMs,
-          );
+          merge.emit(...over, MERGE_PARTICLES, nowMs);
           return true;
         }
         case "shimmer":

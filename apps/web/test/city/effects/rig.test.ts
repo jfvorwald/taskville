@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { Matrix4, OrthographicCamera, Vector3 } from "three";
+import { describe, expect, it, vi } from "vitest";
 import { createRig } from "../../../src/city/effects/Celebrations.tsx";
-import { CITY_LAYOUT } from "../../../src/city/layout/index.ts";
+import { CITY_CAMERA, CITY_LAYOUT, cameraPosition } from "../../../src/city/layout/index.ts";
 import { agentAnchorId } from "../../../src/city/movement/index.ts";
 import { createAnchorSource } from "../../../src/overlays/host/index.ts";
 import { gitMerge, handoff, taskCompleted, testGreen } from "./events.ts";
@@ -121,5 +122,87 @@ describe("an effect beside a request", () => {
     far.play({ kind: "merge-burst", area: "archives" }, gitMerge(), 1000);
     expect(kinds(far)).toEqual(["merge-burst"]);
     far.dispose();
+  });
+});
+
+// M11.19: clear on the ground is not yet clear on screen. The city is seen from above and to one
+// side, and a burst thrown behind a figure falls across it.
+describe("an effect thrown behind a figure that asks", () => {
+  const confetti = { kind: "confetti", agentId: "a1", particles: 40, durationMs: 1200 } as const;
+  const SIZE = { width: 800, height: 600 };
+
+  /** The city's own camera, as the anchors hold it once it has drawn. */
+  function looked() {
+    const camera = new OrthographicCamera(-20, 20, 15, -15, 0.1, 220);
+    const at = cameraPosition(CITY_CAMERA);
+    camera.position.set(at.x, at.y, at.z);
+    camera.lookAt(CITY_CAMERA.target.x, CITY_CAMERA.target.y, CITY_CAMERA.target.z);
+    camera.updateMatrixWorld();
+    camera.updateProjectionMatrix();
+    return new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  }
+
+  /** `a1`'s label stands `behind` metres farther from the camera than the figure that asks. */
+  function scene(behind: number, asking: boolean) {
+    const anchors = createAnchorSource();
+    anchors.setProjection(looked().elements, SIZE);
+    const aside = behind / Math.SQRT2;
+    anchors.setAnchor(agentAnchorId("a1"), [-aside, 4.4, -aside]);
+    const rig = createRig(anchors, () => (asking ? [[0, 4.4, 0]] : []));
+    return { anchors, rig };
+  }
+
+  /** Whether any piece in flight is ever drawn over the head of who stands at the middle. */
+  function falls({ anchors, rig }: ReturnType<typeof scene>): boolean {
+    const on = (p: [number, number, number]) => anchors.projectPoint(p) as { x: number; y: number };
+    // The head: from the shoulders to the crown, as wide as the helmet.
+    const middle = on([0, 2.9, 0]);
+    const half = { x: on([0.4, 2.9, -0.4]).x - middle.x, y: middle.y - on([0, 3.4, 0]).y };
+    // Pieces as a throw can send them: each asks for a direction, a spread and a launch, and
+    // these all go toward the camera, far, and low.
+    let step = 0;
+    vi.spyOn(Math, "random").mockImplementation(() => [0.125, 0.99, 0][step++ % 3] as number);
+    rig.play(confetti, taskCompleted("a1"), 1000);
+    const camera = { quaternion: new OrthographicCamera().quaternion };
+    const piece = new Matrix4();
+    const where = new Vector3();
+    const size = new Vector3();
+    let over = false;
+    for (let now = 1000; now <= 2200; now += 20) {
+      rig.update(now, camera);
+      for (const mesh of rig.group.children) {
+        if (!("isInstancedMesh" in mesh) || !mesh.visible) continue;
+        const burst = mesh as unknown as import("three").InstancedMesh;
+        for (let i = 0; i < burst.count; i += 1) {
+          burst.getMatrixAt(i, piece);
+          if (size.setFromMatrixScale(piece).x === 0) continue;
+          const at = on(where.setFromMatrixPosition(piece).toArray());
+          over ||= Math.abs(at.x - middle.x) < half.x && Math.abs(at.y - middle.y) < half.y;
+        }
+      }
+    }
+    vi.restoreAllMocks();
+    return over;
+  }
+
+  it("would fall across the head from behind, though clear of it on the ground", () => {
+    const unasked = scene(2.4, false);
+    expect(falls(unasked)).toBe(true);
+    unasked.rig.dispose();
+  });
+
+  // Breaks if only the ground distance is asked.
+  it("shows the still star there instead", () => {
+    const behind = scene(2.4, true);
+    expect(falls(behind)).toBe(false);
+    expect(behind.rig.history.entries().map((e) => e.kind)).toEqual(["sparkle"]);
+    behind.rig.dispose();
+  });
+
+  it("throws it where it is nowhere near on screen either", () => {
+    const far = scene(14, true);
+    expect(falls(far)).toBe(false);
+    expect(far.rig.history.entries().map((e) => e.kind)).toEqual(["confetti"]);
+    far.rig.dispose();
   });
 });
