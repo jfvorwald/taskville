@@ -46,6 +46,18 @@ vi.mock("../pairing/session.tsx", async (original) =>
 
 livingPage();
 
+/**
+ * Makes a change that tells the engine by a new stream, such as a filter or History, and waits
+ * until it is open: what is told before that is only read, and nothing read is announced.
+ */
+async function restreamed(harness: ReturnType<typeof appEngine>, change: () => unknown) {
+  const stream = harness.engine.hold((url) => url.includes("view=city"));
+  await change();
+  await expect.poll(() => stream.held(), WAIT).toBe(1);
+  await expect.poll(() => harness.engine.openStreams, WAIT).toBe(0);
+  stream.release();
+  await expect.poll(() => harness.engine.openStreams, WAIT).toBe(1);
+}
 describe("sound, title and notifications", () => {
   afterEach(() => {
     getSettingsStore().set("desktopNotifications", false);
@@ -70,6 +82,7 @@ describe("sound, title and notifications", () => {
    * before its registry is in would be read while catching up, and nothing read so is announced.
    */
   async function reconnected(harness: ReturnType<typeof appEngine>, meanwhile = () => {}) {
+    await expect.poll(() => harness.engine.openStreams, WAIT).toBe(1);
     const registry = harness.engine.hold((url) => url.includes("view=city"));
     act(() => harness.engine.drop());
     await expect.poll(() => registry.held(), WAIT).toBe(1);
@@ -133,7 +146,9 @@ describe("sound, title and notifications", () => {
     nothingNew();
 
     // In History a new live request still chimes, once.
-    await page.getByRole("button", { name: "History", exact: true }).click();
+    await restreamed(harness, () =>
+      page.getByRole("button", { name: "History", exact: true }).click(),
+    );
     act(() => harness.engine.publish(...asks(beta.emit, "third", "r3")));
     await expect.poll(() => shown.length, WAIT).toBe(3);
     expect(audio.cues).toEqual(["chime", "chime", "chime"]);
@@ -525,15 +540,8 @@ describe("effects", () => {
     await mount(harness);
     await expect.poll(() => rows().length, WAIT).toBe(2);
     await expect.poll(() => "__taskvilleCelebrations" in window, WAIT).toBe(true);
-    // Choosing tells the engine by a new stream: what is told before it is open is only read.
-    const chosen = async (projectId: string | null) => {
-      const stream = harness.engine.hold((url) => url.includes("view=city"));
-      act(() => filterProject(projectId));
-      await expect.poll(() => stream.held(), WAIT).toBe(1);
-      await expect.poll(() => harness.engine.openStreams, WAIT).toBe(0);
-      stream.release();
-      await expect.poll(() => harness.engine.openStreams, WAIT).toBe(1);
-    };
+    const chosen = (projectId: string | null) =>
+      restreamed(harness, () => act(() => filterProject(projectId)));
     const tested = (failed: number) =>
       act(() =>
         harness.engine.publish(
