@@ -61,6 +61,7 @@ export const CardFace = memo(function CardFace(props: CardFaceProps) {
       data-card={card.key}
       data-testid="agent-label"
       data-agent-id={card.agentId}
+      data-project={card.projectId}
       data-state={card.state}
       data-urgent={card.urgent ? "true" : undefined}
       data-request={request?.id}

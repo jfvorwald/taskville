@@ -194,6 +194,11 @@
   z-index: 6;
 }
 
+/* In the header's place it is still put where it is on the screen. */
+:global([data-slot="header"]) .floatingToggle {
+  position: fixed;
+}
+
 /* Keep the floating toggle compact on narrow screens. */
 @media (max-width: 480px) {
   .floatingToggle .toggle {

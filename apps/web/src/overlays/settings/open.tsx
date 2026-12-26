@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { Button } from "react-aria-components";
+import { createPortal } from "react-dom";
+import { useHeaderSlot } from "../header/slots.ts";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import styles from "./settings.module.css";
 
@@ -53,7 +55,8 @@ export function SettingsToggle() {
   const state = useSettingsOpen();
   const [open] = state;
   const toggle = useToggleSettings(state);
-  return (
+  const slot = useHeaderSlot("settings");
+  const button = (
     <InteractiveRegion className={styles.floatingToggle} data-settings-floating="">
       <Button
         className={styles.toggle}
@@ -66,4 +69,6 @@ export function SettingsToggle() {
       </Button>
     </InteractiveRegion>
   );
+  // In the header's place in the page, so that the keyboard takes it with the header.
+  return slot === null ? button : createPortal(button, slot);
 }

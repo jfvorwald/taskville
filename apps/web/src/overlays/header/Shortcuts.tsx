@@ -1,30 +1,86 @@
 import { useEffect, useRef } from "react";
 import { selectionStore } from "../../city/interaction/selection.ts";
+import { compareTimestamps } from "../../data/domain.ts";
+import { projectSelection } from "../../data/project.ts";
 import { AGENTS_BUTTON, drawer } from "../agent-list/drawer.ts";
 import { type CardListProps, useCardList } from "../miniature/list.ts";
 import type { Card } from "../miniature/model.ts";
-import { useSettingsOpen } from "../settings/open.tsx";
+import { useSettingsOpen, useToggleSettings } from "../settings/open.tsx";
 import { singleKey, typing } from "./keys.ts";
 
 // M11.18: the keys that open a request (1 to 9, N, Alt+Shift+N), Escape for the settings, and the
 // way back for the keyboard from whatever was opened. None of them answers a request: they select,
 // and the review card is where an answer is given.
 
+/** A request open somewhere, as the attention news knows it, in its project's own IDs. */
+export interface Waiting {
+  readonly of: string;
+  readonly agentId: string;
+  readonly requestId: string;
+  readonly since: string;
+}
+
 export interface ShortcutsProps extends CardListProps {
-  /** Opens a recorded request as it is now, leaving the recording. */
-  readonly openRecorded: (card: Card) => void;
-  /** Opens whoever has waited longest, for requests that no card here holds. */
-  readonly openOldest: () => void;
+  /** Every open request of every project, oldest first. */
+  readonly waiting: () => readonly Waiting[];
+  /** Opens one as it is now, leaving a recording if one is shown. */
+  readonly openLive: (of: string, agentId: string, requestId: string) => void;
+  /** The project of a selected ID, where the city's IDs say more than the current project. */
+  readonly current: (agentId: string) => string | undefined;
+}
+
+/** A request being opened by a key, and its project: no control was pressed to go back to. */
+let keyed: string | undefined;
+
+function byKey(project: string, open: () => void) {
+  keyed = project;
+  try {
+    open();
+  } finally {
+    keyed = undefined;
+  }
 }
 
 const shown = (node: HTMLElement | null): node is HTMLElement =>
-  node !== null && node.isConnected && node.getClientRects().length > 0;
+  node !== null &&
+  node.isConnected &&
+  node.getClientRects().length > 0 &&
+  getComputedStyle(node).visibility !== "hidden" &&
+  !node.matches(":disabled");
 
 const find = (selector: string): HTMLElement | null =>
   [...document.querySelectorAll<HTMLElement>(selector)].find(shown) ?? null;
 
 /** What a card, a row of the list or a line of it is marked with. */
 const OPENERS = "[data-card], [data-agent-id]";
+const CARD = '[data-testid="agent-label"]';
+
+interface Left {
+  readonly agent: string;
+  readonly request: string | undefined;
+  /** Set for a request opened by a key: its project. */
+  readonly key: string | undefined;
+}
+
+/** Where the keyboard goes back to, when what opened the sheet is gone. */
+function backFrom({ agent, request, key }: Left): HTMLElement | null {
+  const agents = `[data-agent-id="${CSS.escape(agent)}"]`;
+  const asked = request === undefined ? "" : `[data-request="${CSS.escape(request)}"]`;
+  // Opened by a key: that very request, else the row of those without a card, else the list.
+  if (key !== undefined) {
+    return (
+      find(`${CARD}[data-project="${CSS.escape(key)}"]${agents}${asked}`) ??
+      find('[data-testid="miniature-overflow"]') ??
+      find(`[${AGENTS_BUTTON}]`)
+    );
+  }
+  return (
+    (asked === "" ? null : find(`${CARD}${asked}`)) ??
+    find(`${CARD}${agents}`) ??
+    find(CARD) ??
+    find(`[${AGENTS_BUTTON}]`)
+  );
+}
 
 /**
  * Gives the keyboard back when what was open goes: to what opened it, else the card of the same
@@ -34,16 +90,17 @@ function useWayBack() {
   useEffect(() => {
     let was = selectionStore.getSnapshot();
     let opener: HTMLElement | null = null;
-    let last = { agent: "", request: undefined as string | undefined };
+    let last: Left = { agent: "", request: undefined, key: undefined };
     let frame = 0;
     const unsubscribe = selectionStore.subscribe(() => {
       const next = selectionStore.getSnapshot();
       const active = document.activeElement;
       const held = active instanceof HTMLElement && active !== document.body ? active : null;
       if (next !== null) {
-        if (was === null || held?.matches(OPENERS)) opener = held;
+        if (keyed !== undefined) opener = null;
+        else if (was === null || held?.matches(OPENERS)) opener = held;
         was = next;
-        last = { agent: next, request: selectionStore.getRequest() };
+        last = { agent: next, request: selectionStore.getRequest(), key: keyed };
         return;
       }
       if (was === null) return;
@@ -56,17 +113,10 @@ function useWayBack() {
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() => {
           const now = document.activeElement;
+          // Something else opened meanwhile keeps the keyboard where it is.
+          if (selectionStore.getSnapshot() !== null) return;
           if (now !== null && now !== document.body) return;
-          const card = '[data-testid="agent-label"]';
-          const back =
-            (shown(from) ? from : null) ??
-            (left.request === undefined
-              ? null
-              : find(`${card}[data-request="${CSS.escape(left.request)}"]`)) ??
-            find(`${card}[data-agent-id="${CSS.escape(left.agent)}"]`) ??
-            find(card) ??
-            find(`[${AGENTS_BUTTON}]`);
-          back?.focus();
+          ((shown(from) ? from : null) ?? backFrom(left))?.focus();
         });
       });
     });
@@ -89,46 +139,90 @@ const altShiftN = (event: KeyboardEvent) =>
 
 export function Shortcuts(props: ShortcutsProps) {
   const { listed } = useCardList(props);
-  const [settingsOpen, setSettingsOpen] = useSettingsOpen();
-  const latest = useRef({ props, listed, settingsOpen, setSettingsOpen });
-  latest.current = { props, listed, settingsOpen, setSettingsOpen };
+  const settings = useSettingsOpen();
+  const [settingsOpen, setSettingsOpen] = settings;
+  // Settings' own way of closing, which gives the keyboard back to its button.
+  const closeSettings = useToggleSettings(settings);
+  const latest = useRef({ props, listed, settingsOpen, setSettingsOpen, closeSettings });
+  latest.current = { props, listed, settingsOpen, setSettingsOpen, closeSettings };
   useWayBack();
   useEffect(() => {
-    const open = (card: Card) => {
-      const { props: now, setSettingsOpen: setSettings } = latest.current;
-      if (card.request === undefined) return;
-      // The card stands where the settings and the list would.
-      setSettings(false);
+    // The card stands where the settings and the list would.
+    const clear = () => {
+      latest.current.setSettingsOpen(false);
       drawer.set(false);
-      if (now.mode === "history") now.openRecorded(card);
-      else selectionStore.select(card.agentId, card.request.id);
     };
-    const requests = () =>
+    // Also in a recording, where the card only reads: no key there leaves it but N.
+    const open = (card: Card) => {
+      const { request } = card;
+      if (request === undefined) return;
+      clear();
+      byKey(card.projectId ?? projectSelection.getState().projectId, () =>
+        selectionStore.select(card.agentId, request.id),
+      );
+    };
+    const cards = () =>
       latest.current
         .listed(latest.current.props.store.now())
         .filter((card) => card.request !== undefined)
         .sort((a, b) => Number(a.request?.number) - Number(b.request?.number));
+    /** Every project's open requests: those on the cards, and the news of those elsewhere. */
+    const everywhere = () => {
+      const { props: now } = latest.current;
+      // A recording's cards are not what is waiting now.
+      const here = now.mode === "live" ? latest.current.listed(now.store.now()) : [];
+      const covered = new Set(here.map((card) => card.projectId));
+      return [
+        ...here.flatMap((card) =>
+          card.request === undefined
+            ? []
+            : [
+                {
+                  of: card.projectId ?? projectSelection.getState().projectId,
+                  id: card.request.id,
+                  since: card.request.openedAt,
+                  open: () => open(card),
+                },
+              ],
+        ),
+        ...now
+          .waiting()
+          .filter((one) => !covered.has(one.of))
+          .map((one) => ({
+            of: one.of,
+            id: one.requestId,
+            since: one.since,
+            open: () => {
+              clear();
+              byKey(one.of, () =>
+                latest.current.props.openLive(one.of, one.agentId, one.requestId),
+              );
+            },
+          })),
+      ].sort((a, b) => compareTimestamps(a.since, b.since));
+    };
     const cycle = () => {
-      const all = requests();
-      const at = all.findIndex(
-        (card) =>
-          card.agentId === selectionStore.getSnapshot() &&
-          card.request?.id === selectionStore.getRequest(),
-      );
-      const next = all[(at + 1) % all.length];
-      if (next === undefined) latest.current.props.openOldest();
-      else open(next);
+      const all = everywhere();
+      const selected = selectionStore.getSnapshot();
+      const of =
+        (selected === null ? undefined : latest.current.props.current(selected)) ??
+        projectSelection.getState().projectId;
+      // A request is known by its project and its ID: projects repeat each other's.
+      const at =
+        selected === null
+          ? -1
+          : all.findIndex((one) => one.of === of && one.id === selectionStore.getRequest());
+      all[(at + 1) % all.length]?.open();
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        const { settingsOpen: isOpen, setSettingsOpen: set } = latest.current;
+        const { settingsOpen: isOpen, closeSettings: close } = latest.current;
         // The list and the overflow stand over the settings and take the key first.
         if (!isOpen || event.defaultPrevented || typing(event.target)) return;
         if (drawer.getSnapshot() || document.querySelector("[data-escape-first]") !== null) return;
         event.preventDefault();
         event.stopPropagation();
-        set(false);
-        document.querySelector<HTMLElement>("[data-settings-toggle]")?.focus();
+        close();
         return;
       }
       const key = singleKey(event);
@@ -138,7 +232,7 @@ export function Shortcuts(props: ShortcutsProps) {
         return;
       }
       if (key === null || !/^[1-9]$/u.test(key)) return;
-      const card = requests().find((c) => c.request?.number === Number(key));
+      const card = cards().find((c) => c.request?.number === Number(key));
       if (card === undefined) return;
       event.preventDefault();
       open(card);

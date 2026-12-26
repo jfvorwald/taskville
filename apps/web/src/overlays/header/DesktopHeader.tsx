@@ -14,6 +14,7 @@ import { getSettingsStore } from "../settings/store.ts";
 import type { OtherProjectNeedsYou } from "./attention.ts";
 import { describeCounts, formatCounts } from "./counts.ts";
 import styles from "./header.module.css";
+import { HEADER_SLOTS } from "./slots.ts";
 
 export interface DesktopHeaderProps {
   readonly counts: AgentCounts;
@@ -124,9 +125,9 @@ export function DesktopHeader(props: DesktopHeaderProps) {
       {!small && (
         <ProjectPicker filters={otherProjects} everyProject={everyProject} crowded={recorded} />
       )}
-      {/* At every size a project is chosen, remembered and named here: where the city shows every
-          project, the choice says whose recording History opens. */}
-      {small && <ProjectPicker />}
+      {/* At every size the remembered project is chosen. Where the city shows every project there is
+          nothing to choose between, so the list is only there for a recording, to say whose. */}
+      {small && <ProjectPicker silent={everyProject === true} />}
       {/* Under the row where it is short; in it at desktop size. */}
       <div className={styles.under}>
         {trouble !== undefined && (
@@ -193,6 +194,9 @@ export function DesktopHeader(props: DesktopHeaderProps) {
       </div>
       {/* Where there is little room, sound is in settings. */}
       {!small && <SoundButton />}
+      {/* History and the Settings button, drawn by their owners, are taken after the header's own. */}
+      <span className={styles.slot} ref={HEADER_SLOTS.history} />
+      <span className={styles.slot} ref={HEADER_SLOTS.settings} />
       {release !== null && (
         // The build is named for tests and screen readers; the header stays quiet.
         <span className={styles.unseen} data-environment={release.environment}>

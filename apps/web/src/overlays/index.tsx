@@ -31,7 +31,7 @@ import {
 import type { CityPreview } from "../wiring/cityPreview.ts";
 import { themedSettingsOverlay } from "../wiring/index.ts";
 import { ACTION_CARD_ID, useCardTarget } from "./action-card/index.ts";
-import { DrawerHost } from "./agent-list/drawer.ts";
+import { DrawerHost, drawer } from "./agent-list/drawer.ts";
 import { ListSource } from "./agent-list/source.ts";
 import type { CostSource } from "./agent-panel/cost/index.ts";
 import { currentFile } from "./agent-panel/shell/facts.ts";
@@ -47,7 +47,8 @@ import {
   useDesktopNotifications,
 } from "./header/index.ts";
 import { RecentLine } from "./header/RecentLine.tsx";
-import { Shortcuts } from "./header/Shortcuts.tsx";
+import { Shortcuts, type Waiting } from "./header/Shortcuts.tsx";
+import { useHeaderSlot } from "./header/slots.ts";
 import {
   createOverlayRegistry,
   type OverlayDefinition,
@@ -58,7 +59,6 @@ import {
 } from "./host/index.ts";
 import type { RenderOverlay } from "./host/OverlayHost.tsx";
 import { drawing } from "./miniature/drawing.ts";
-import type { Card } from "./miniature/model.ts";
 import { Reading } from "./miniature/Reading.tsx";
 import { SheetClose } from "./miniature/SheetClose.tsx";
 import styles from "./overlays.module.css";
@@ -138,7 +138,7 @@ function CityFileScreen({ store }: { store: DataStore }) {
   return null;
 }
 
-/** History is drawn beside the layer; the header leaves it the room it takes. */
+/** History is drawn into the header by its owner; the header leaves it the room it takes. */
 const historyBar = (root: HTMLElement): HTMLElement | null =>
   root.parentElement?.querySelector('button[aria-label="History"]')?.parentElement ?? null;
 
@@ -235,10 +235,27 @@ export function OverlayRoot({
         ? AGENT_PANEL_ID
         : SETTINGS_OVERLAY_ID;
   useKeepToggleFocus(settingsOpen[0], sidebar);
+  // Settings and the list each stand over the other's room: opening one closes the other, so that
+  // Escape takes what is on top.
+  const setSettingsOpen = settingsOpen[1];
+  const settingsShown = settingsOpen[0];
+  useEffect(() => {
+    if (settingsShown) drawer.set(false);
+  }, [settingsShown]);
+  useEffect(
+    () =>
+      drawer.subscribe(() => {
+        if (drawer.getSnapshot()) setSettingsOpen(false);
+      }),
+    [],
+  );
   const layer = useRef<HTMLDivElement>(null);
+  // History is drawn into the header, after the header is there.
+  const historySlot = useHeaderSlot("history");
   useLayoutEffect(() => {
     if (layer.current) placeSidebar(layer.current);
   });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the History bar moves with its place.
   useLayoutEffect(() => {
     const root = layer.current;
     const header = root?.querySelector<HTMLElement>('[data-slot="header"]');
@@ -254,7 +271,7 @@ export function OverlayRoot({
     if (history) observer.observe(history);
     if (floating) observer.observe(floating);
     return () => observer.disconnect();
-  }, [sidebar]);
+  }, [sidebar, historySlot]);
 
   // In the city an agent is picked among every project's. The card and panel are given that
   // project's own store and IDs, so what they ask and send goes to the project that owns it.
@@ -282,14 +299,14 @@ export function OverlayRoot({
   const history = useHistoryPresentation();
   // What is live, also while a recording is shown.
   const liveStore = preview?.scene ?? (mode === "live" ? store : dataStore);
-  const openLive = (of: string, agentId: string, requestId: string | undefined) => {
+  const openLive = (of: string, agentId: string, requestId: string) => {
     // A live request is answered live.
     if (mode === "history") history.exit();
     if (of !== projectSelection.getState().projectId) selectProject(of);
     const agent = preview === null ? agentId : preview.sceneId(of, agentId);
     selectionStore.select(agent, requestId);
   };
-  const openOldest = () => {
+  const waiting = (): Waiting[] => {
     const { feed, ready } = attentionStore.getState();
     const own = liveStore.getState();
     // The city's own records are in its IDs, told back into the project's before they are used.
@@ -306,17 +323,23 @@ export function OverlayRoot({
         },
       };
     };
-    const oldest = (
+    return (
       ready
         ? Object.values(feed).flatMap((p) =>
             p.attention.map((record) => ({ of: p.projectId, record })),
           )
         : own.attention.map(plain)
     )
-      .filter(({ record }) => record.level === "needs_you" && record.requestId !== undefined)
-      .sort((a, b) => compareTimestamps(a.record.since, b.record.since))[0];
-    if (oldest === undefined) return;
-    openLive(oldest.of, oldest.record.agentId, oldest.record.requestId);
+      .flatMap(({ of, record }) =>
+        record.level === "needs_you" && record.requestId !== undefined
+          ? [{ of, agentId: record.agentId, requestId: record.requestId, since: record.since }]
+          : [],
+      )
+      .sort((a, b) => compareTimestamps(a.since, b.since));
+  };
+  const openOldest = () => {
+    const oldest = waiting()[0];
+    if (oldest !== undefined) openLive(oldest.of, oldest.agentId, oldest.requestId);
   };
   const closeSheet = useCallback(() => selectionStore.select(null), []);
   // Under the desktop size, and wherever the city cannot be drawn, the cards are a list or two
@@ -381,9 +404,9 @@ export function OverlayRoot({
     if (id === recentLineOverlay.id) return listing ? null : recent;
     return undefined;
   };
-  // Under the desktop size, and without the city, what is open carries its own way out.
+  // What is open carries its own way out, at every size.
   const closable = (id: string, sheet: ReactNode) =>
-    listing && (id === ACTION_CARD_ID || id === AGENT_PANEL_ID) ? (
+    id === ACTION_CARD_ID || id === AGENT_PANEL_ID ? (
       <>
         <SheetClose onClose={closeSheet} />
         {sheet}
@@ -454,6 +477,7 @@ export function OverlayRoot({
                 registry={registry}
                 enabled={ENABLED}
                 sidebar={sidebar}
+                sidebarFirst={sidebar === SETTINGS_OVERLAY_ID}
                 mode={mode}
                 selectors={selectors}
                 selection={selection}
@@ -469,10 +493,9 @@ export function OverlayRoot({
             {...words}
             selectedId={selection.selectedId}
             mode={mode}
-            openOldest={openOldest}
-            openRecorded={(card: Card) =>
-              openLive(card.projectId ?? projectId, card.agentId, card.request?.id)
-            }
+            waiting={waiting}
+            openLive={openLive}
+            current={(agentId) => preview?.ref(agentId)?.projectId}
           />
         </SettingsOpenContext.Provider>
       </DrawerHost.Provider>

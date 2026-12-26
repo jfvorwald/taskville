@@ -41,6 +41,8 @@ export interface ProjectPickerProps {
   readonly filters?: readonly OtherProjectNeedsYou[] | undefined;
   /** The city shows every project at once, so that no filter is the one shown. */
   readonly everyProject?: boolean | undefined;
+  /** Nothing to choose between is shown; the remembered project is chosen all the same. */
+  readonly silent?: boolean | undefined;
   /** The row has more to say, as in History: where it is narrow, one filter less. */
   readonly crowded?: boolean | undefined;
 }
@@ -67,7 +69,7 @@ async function fetchProjects(
 }
 
 function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
-  const { secret, filters, everyProject = false, crowded = false } = props;
+  const { secret, filters, everyProject = false, crowded = false, silent = false } = props;
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const currentProjectId = useCurrentProjectId();
   const called = useProjectLabel();
@@ -130,6 +132,7 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
     </select>
   );
 
+  if (silent) return null;
   if (filters === undefined) {
     return projects.length === 0 ? null : <InteractiveRegion>{list("Project")}</InteractiveRegion>;
   }

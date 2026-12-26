@@ -2,6 +2,7 @@ import { useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "re
 import { Button, GridList, GridListItem } from "react-aria-components";
 import { TeamTaskQueue } from "../../city/crew/teams/TeamTaskQueue.tsx";
 import { shouldClearOnEscape } from "../../city/interaction/escape.ts";
+import { selectionStore } from "../../city/interaction/selection.ts";
 import { movementLabels } from "../../city/movement/labels.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
 import { useDesktop } from "../header/desktop.ts";
@@ -131,6 +132,12 @@ export function AgentList({ mode, selection, store }: OverlayProps & { store?: D
       if (facts.get(card.agentId)?.request === undefined) facts.set(card.agentId, card);
     }
   }
+  // A row that offers an answer opens that very request, not whichever the person asked last.
+  const choose = (id: string) => {
+    const card = facts.get(id);
+    if (card?.request === undefined) selection.select(id);
+    else selectionStore.select(card.agentId, card.request.id);
+  };
   return (
     <InteractiveRegion
       className={desktop ? `${styles.panel} ${styles.drawer}` : styles.panel}
@@ -159,9 +166,10 @@ export function AgentList({ mode, selection, store }: OverlayProps & { store?: D
           onSelectionChange={(keys) => {
             // Emptying the set (clicking the selected row again) must not clear the city selection.
             const [key] = keys === "all" ? [] : keys;
-            if (key !== undefined) selection.select(String(key));
+            if (key !== undefined) choose(String(key));
+            else if (selectedId !== null) choose(selectedId);
           }}
-          onAction={(key) => selection.select(String(key))}
+          onAction={(key) => choose(String(key))}
           items={rows}
           dependencies={[facts]}
           renderEmptyState={() =>

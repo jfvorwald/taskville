@@ -44,14 +44,20 @@ vi.mock("../../pairing/PairingNotice.tsx", () => ({ PairingNotice: () => null })
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 const WAIT = { timeout: 60_000 };
 
-/** The routes the whole app calls beside the city engine's own. */
-function appFetch(engine: FakeCityEngine) {
+/**
+ * The routes the whole app calls beside the city engine's own. `waiting` is what the news of every
+ * project says where one project is shown; in the city of every project it is read from them.
+ */
+function appFetch(engine: FakeCityEngine, waiting: readonly unknown[] = []) {
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = new URL(String(input), location.origin);
     if (url.pathname === "/v1/attention/events" && !url.searchParams.has("view")) {
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
-          const first = sse("snapshot", { projects: [], computedAt: new Date().toISOString() });
+          const first = sse("snapshot", {
+            projects: waiting,
+            computedAt: new Date().toISOString(),
+          });
           controller.enqueue(new TextEncoder().encode(first));
           init?.signal?.addEventListener("abort", () => {
             controller.error(new DOMException("aborted", "AbortError"));
@@ -84,9 +90,10 @@ async function appOn(
   engine: FakeCityEngine,
   projectId: string,
   { width, height }: { width: number; height: number },
+  { everyProject = true, waiting = [] as readonly unknown[] } = {},
 ) {
-  vi.stubEnv("VITE_TV_TEST_HOOKS", "1");
-  vi.stubGlobal("fetch", appFetch(engine));
+  vi.stubEnv("VITE_TV_TEST_HOOKS", everyProject ? "1" : "");
+  vi.stubGlobal("fetch", appFetch(engine, waiting));
   selectProject(projectId);
   await page.viewport(width, height);
   const container = document.body.appendChild(document.createElement("div"));
@@ -352,7 +359,7 @@ it("chooses a project on a phone, and starts from the remembered one", async () 
   const emit = eventLog("q");
   engine.add("q", [register(emit, "other")]);
   localStorage.setItem("taskville.project", "q");
-  await appOn(engine, "p", PHONE);
+  await appOn(engine, "p", PHONE, { everyProject: false });
   const picker = () => document.querySelector<HTMLSelectElement>('select[aria-label="Project"]');
   await vi.waitFor(() => expect(picker()?.value).toBe("q"), WAIT);
   expect(projectSelection.getState().projectId).toBe("q");
@@ -428,7 +435,15 @@ it.each([
   const { engine } = askers(2);
   engine.add("q", [register(eventLog("q"), "other")]);
   for (const project of engine.projects.values()) project.name = "Lantern Shoal harbour works";
-  await appOn(engine, "p", size);
+  const asking = ["asker-1", "asker-2"].map((agentId) => ({
+    agentId,
+    level: "needs_you",
+    reason: "permission",
+    requestId: `${agentId}-first`,
+    since: "2026-01-01T00:00:00.000Z",
+  }));
+  const waiting = [{ projectId: "p", name: "Lantern Shoal harbour works", attention: asking }];
+  await appOn(engine, "p", size, { everyProject: false, waiting });
   const picker = () => document.querySelector<HTMLSelectElement>('select[aria-label="Project"]');
   await vi.waitFor(() => expect(picker()?.options).toHaveLength(2), WAIT);
   const inHeader = () => [
@@ -446,9 +461,11 @@ it.each([
       return Math.round((box.top + box.bottom) / 2);
     });
     expect(Math.max(...middles) - Math.min(...middles), `${middles}`).toBeLessThanOrEqual(1);
-    // No control stands on another: the header's, and the camera's under it.
+    // No control of the header stands on another.
     const controls = all("button, select").filter((el) => {
       const box = el.getBoundingClientRect();
+      // Where one project is shown, the way back to Unsorted stands over the camera on purpose.
+      if (el.closest('[aria-label="Camera"]') !== null) return false;
       return box.width > 1 && box.top < 120 && getComputedStyle(el).visibility !== "hidden";
     });
     const crossed = controls.flatMap((a, i) =>
@@ -512,4 +529,51 @@ it.each([
     })
     .map((el) => el.textContent);
   expect(low).toEqual([]);
+});
+
+it.each([
+  { width: 1440, height: 900 },
+  { width: 2560, height: 1440 },
+])("closes the desktop review card and agent panel by their own control, $width", async (size) => {
+  const { engine } = askers(2);
+  const emit = eventLog("p");
+  const idle = { agentId: "idle-1", sessionId: "session-idle-1" };
+  const more = [register(emit, "idle-1"), emit("session.started", {}, idle)];
+  engine.add("p", [
+    ...engine.log("p"),
+    ...more.map((event, i) => ({
+      ...event,
+      ingestSequence: engine.log("p").length + i + 1,
+      sourceEventId: `idle-${i}`,
+    })),
+  ]);
+  await appOn(engine, "p", size);
+  const card = (selector: string) => () =>
+    document.querySelector<HTMLElement>(`[data-testid="agent-label"]${selector}`);
+  const asking = card('[data-request="asker-1-first"]');
+  const quiet = card('[data-agent-id="idle-1"]');
+  await vi.waitFor(() => expect(asking() && quiet()).not.toBeNull(), WAIT);
+
+  for (const [opener, open] of [
+    [asking, "action-card"],
+    [quiet, "agent-panel"],
+  ] as const) {
+    opener()?.focus();
+    opener()?.click();
+    await vi.waitFor(() => expect(one(open)).not.toBeNull(), WAIT);
+    await vi.waitFor(() => expect(closeSheet()).toBeDefined(), WAIT);
+    const box = closeSheet()?.getBoundingClientRect() as DOMRect;
+    expect(Math.min(box.width, box.height), open).toBeGreaterThanOrEqual(43.5);
+    // Seen and pressable, not under the header or the sheet's own content.
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    expect(closeSheet()?.contains(hit), open).toBe(true);
+    // The sheet's heading keeps clear of it, however long a name is.
+    const heading = one(open)?.querySelector("h2") as HTMLElement;
+    const words = heading.getBoundingClientRect();
+    const end = words.right - Number.parseFloat(getComputedStyle(heading).paddingInlineEnd);
+    expect(words.top >= box.bottom || end <= box.left + 1, `${open} ${end} ${box.left}`).toBe(true);
+    closeSheet()?.click();
+    await vi.waitFor(() => expect(one(open)).toBeNull(), WAIT);
+    await vi.waitFor(() => expect(document.activeElement, open).toBe(opener()), WAIT);
+  }
 });

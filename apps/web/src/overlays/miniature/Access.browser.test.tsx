@@ -319,12 +319,55 @@ it.each([
       seen.push(at);
     }
     const place = (element: Element) => seen.indexOf(element as HTMLElement);
-    const header = seen.filter((e) => e.closest('[data-slot="header"]') !== null);
     const asked = seen.filter((e) => e.dataset.request !== undefined);
     expect(asked.map((e) => e.getAttribute("aria-keyshortcuts"))).toEqual(["1", "2", "3"]);
-    expect(header.length).toBeGreaterThan(2);
-    // The header's controls come first, and nothing stands between one request and the next.
-    expect(place(header.at(-1) as Element)).toBeLessThan(place(asked[0] as Element));
+    // The header's controls come first, in the order they stand, History and Settings among them;
+    // then the requests, with nothing between one and the next.
+    const named = (e: Element) => e.getAttribute("aria-label") ?? e.textContent ?? "";
+    const before = seen.slice(0, place(asked[0] as Element)).map(named);
+    const wanted = [/need(s)? you$/u, /^Agents/u, /^History$/u, /^Settings$/u];
+    const found = wanted.map((name) => before.findIndex((label) => name.test(label)));
+    expect(found, `${before}`).toEqual([...found].sort((a, b) => a - b));
+    expect(Math.min(...found), `${before}`).toBeGreaterThanOrEqual(0);
+    expect(found.at(-1), `${before}`).toBe(before.length - 1);
     expect(place(asked[2] as Element) - place(asked[0] as Element)).toBe(2);
+  },
+);
+
+it.each([
+  ["the desktop", 1440, 900],
+  ["a phone", 390, 844],
+])(
+  "wraps a project name without spaces in the list, its mark in sight, on %s",
+  async (_n, width, height) => {
+    const engine = crowd();
+    for (const project of engine.projects.values()) project.name = "harbour".repeat(18);
+    vi.stubEnv("VITE_TV_TEST_HOOKS", "1");
+    vi.stubGlobal("fetch", appFetch(engine));
+    selectProject("p");
+    await page.viewport(width, height);
+    const container = document.body.appendChild(document.createElement("div"));
+    container.id = "root";
+    view = await render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+      { container },
+    );
+    await vi.waitFor(() => expect(movementLabels.getSnapshot()).toHaveLength(4), WAIT);
+    all("[data-agents-button]")[0]?.click();
+    const named = () =>
+      all('[data-testid="agent-list"] [role="row"] bdi').filter((b) =>
+        /^harbour/u.test(b.textContent ?? ""),
+      );
+    await vi.waitFor(() => expect(named()).toHaveLength(4), WAIT);
+    for (const name of named()) {
+      const row = name.closest('[role="row"]') as HTMLElement;
+      expect(name.getBoundingClientRect().right).toBeLessThanOrEqual(
+        row.getBoundingClientRect().right,
+      );
+      expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth);
+      expect(Number.parseFloat(getComputedStyle(name, "::before").width)).toBeGreaterThanOrEqual(8);
+    }
   },
 );

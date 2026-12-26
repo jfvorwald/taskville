@@ -27,15 +27,15 @@
     clip-path: inset(50%);
   }
 
-  /* History, drawn beside this layer, stands in the header's row, left of sound and settings. */
-  .layer ~ :global(div:has(> button[aria-label="History"])) {
+  /* History, drawn into the header, stands in the header's row, left of sound and settings. */
+  .layer :global([data-history-bar]) {
     top: 16px;
     right: 124px;
     padding: 0;
     background: transparent;
   }
 
-  .layer ~ :global(div > button[aria-label="History"]) {
+  .layer :global([data-history-bar] > button[aria-label="History"]) {
     min-height: 44px;
     border-color: transparent;
     background: transparent;
@@ -44,7 +44,7 @@
 
   /* In History the time and the recording choice stand on a row of their own, under the way back:
      beside the button they would take the room of the projects. */
-  .layer ~ :global(div:has(> button[aria-label="History"]):has(> span[title^="HISTORY"])) {
+  .layer :global([data-history-bar]:has(> span[title^="HISTORY"])) {
     left: 16px;
     flex-wrap: wrap;
     justify-content: flex-end;
@@ -52,30 +52,29 @@
   }
 
   /* The break between the rows, tall enough to pass under "Back to live". */
-  .layer
-    ~ :global(div:has(> button[aria-label="History"]):has(> span[title^="HISTORY"]))::after {
+  .layer :global([data-history-bar]:has(> span[title^="HISTORY"]))::after {
     content: "";
     order: 1;
     flex-basis: 100%;
     height: 28px;
   }
 
-  .layer ~ :global(div:has(> button[aria-label="History"]) > *) {
+  .layer :global([data-history-bar] > *) {
     pointer-events: auto;
   }
 
-  .layer ~ :global(div:has(> button[aria-label="History"]) > :not(button)) {
+  .layer :global([data-history-bar] > :not(button)) {
     order: 2;
   }
 
-  .layer ~ :global(div:has(> button[aria-label="History"]) > :is(span, label)) {
+  .layer :global([data-history-bar] > :is(span, label)) {
     padding: 5px 8px;
     border-radius: var(--tv-radius);
     background: var(--tv-surface);
   }
 
   /* A long recording name is cut short here; the whole of it is the chip's title. */
-  .layer ~ :global(div:has(> button[aria-label="History"]) > span[title^="HISTORY"]) {
+  .layer :global([data-history-bar] > span[title^="HISTORY"]) {
     max-width: calc(100% - 520px);
   }
 
@@ -155,7 +154,7 @@
     top: 0;
   }
 
-  .layer ~ :global(div:has(> button[aria-label="History"])) {
+  .layer :global([data-history-bar]) {
     top: calc((var(--tv-head, 56px) - 44px) / 2);
     left: 8px;
     right: 56px;
@@ -166,11 +165,11 @@
     pointer-events: none;
   }
 
-  .layer ~ :global(div:has(> button[aria-label="History"]) > *) {
+  .layer :global([data-history-bar] > *) {
     pointer-events: auto;
   }
 
-  .layer ~ :global(div > button[aria-label="History"]) {
+  .layer :global([data-history-bar] > button[aria-label="History"]) {
     width: 44px;
     height: 44px;
     padding: 0;
@@ -183,14 +182,13 @@
 
   /* In History the time and the recording, and what went wrong, stand on a row under the
      header. */
-  .layer
-    ~ :global(div:has(> button[aria-label="History"]):has(> :is(span[title^="HISTORY"], [role="status"])))::after {
+  .layer :global([data-history-bar]:has(> :is(span[title^="HISTORY"], [role="status"])))::after {
     content: "";
     order: 1;
     flex-basis: 100%;
   }
 
-  .layer ~ :global(div:has(> button[aria-label="History"]) > :not(button)) {
+  .layer :global([data-history-bar] > :not(button)) {
     order: 2;
     max-width: 100%;
     background: var(--tv-surface);

@@ -1,7 +1,8 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { selectionStore } from "../../city/interaction/selection.ts";
+import { createPortal } from "react-dom";
 import { drawer } from "../../overlays/agent-list/drawer.ts";
 import { singleKey, typing } from "../../overlays/header/keys.ts";
+import { useHeaderSlot } from "../../overlays/header/slots.ts";
 import { getSettingsStore } from "../../overlays/settings/store.ts";
 import archiveStyles from "../archives/archives.module.css";
 import { TimelinePicker } from "../archives/TimelinePicker.tsx";
@@ -11,7 +12,12 @@ import { useHistoryPresentation } from "./HistoryProvider.tsx";
 import { HistoryTimeline } from "./HistoryTimeline.tsx";
 import styles from "./history.module.css";
 
+/** What Escape closes before it leaves a recording. */
+const ON_TOP =
+  '[data-testid="action-card"], [data-testid="agent-panel"], [data-escape-first], #settings-panel-body';
+
 export function HistoryControls() {
+  const slot = useHeaderSlot("history");
   const history = useHistoryPresentation();
   const range = history.range;
   const chipText =
@@ -32,9 +38,9 @@ export function HistoryControls() {
         if (event.defaultPrevented || event.repeat || typing(event.target)) return;
         if (event.ctrlKey || event.metaKey || event.altKey) return;
         if (history.mode !== "history" && !history.pending) return;
-        // What stands on top closes first (M11.18): a list, the settings, a sheet or a card.
-        if (drawer.getSnapshot() || selectionStore.getSnapshot() !== null) return;
-        if (document.querySelector("[data-escape-first], #settings-panel-body") !== null) return;
+        // What stands on top closes first (M11.18): a list, the settings, a sheet that is open.
+        // Somebody selected who has no sheet in this moment leaves nothing to close.
+        if (drawer.getSnapshot() || document.querySelector(ON_TOP) !== null) return;
         event.preventDefault();
         // Escape only returns to live: nothing under the recording is to take it too.
         event.stopPropagation();
@@ -47,31 +53,35 @@ export function HistoryControls() {
     window.addEventListener("keydown", keydown, true);
     return () => window.removeEventListener("keydown", keydown, true);
   }, [history]);
+  // In the header's place in the page, so that the keyboard takes it with the header.
+  const bar = (
+    <div className={styles.header} data-history-bar="">
+      <button
+        type="button"
+        onClick={history.enter}
+        disabled={history.pending || history.mode === "history"}
+        aria-label="History"
+        aria-keyshortcuts={singleKeys ? "H" : undefined}
+      >
+        {/* A clock turned back: the same mark at every size, drawn as the header draws its own. */}
+        <svg className={styles.mark} viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 12a8 8 0 1 0 2.4-5.7 M4 3.5v4.3h4.3 M12 7.8V12l3.2 1.9" />
+        </svg>
+        History
+      </button>
+      {history.mode === "history" && history.time !== null ? (
+        <span className={archiveStyles.chip} title={chipText}>
+          {chipText}
+        </span>
+      ) : null}
+      <TimelinePicker />
+      {history.error ? <span role="status">{history.error}</span> : null}
+    </div>
+  );
   return (
     <>
       <BackToLive />
-      <div className={styles.header}>
-        <button
-          type="button"
-          onClick={history.enter}
-          disabled={history.pending || history.mode === "history"}
-          aria-label="History"
-          aria-keyshortcuts={singleKeys ? "H" : undefined}
-        >
-          {/* A clock turned back: the same mark at every size, drawn as the header draws its own. */}
-          <svg className={styles.mark} viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M4 12a8 8 0 1 0 2.4-5.7 M4 3.5v4.3h4.3 M12 7.8V12l3.2 1.9" />
-          </svg>
-          History
-        </button>
-        {history.mode === "history" && history.time !== null ? (
-          <span className={archiveStyles.chip} title={chipText}>
-            {chipText}
-          </span>
-        ) : null}
-        <TimelinePicker />
-        {history.error ? <span role="status">{history.error}</span> : null}
-      </div>
+      {slot === null ? bar : createPortal(bar, slot)}
       {history.mode === "history" && range && history.time !== null ? (
         <div className={styles.timeline}>
           <label htmlFor="history-time">Timeline time</label>

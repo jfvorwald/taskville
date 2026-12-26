@@ -301,6 +301,9 @@
 
 .bar.small .brand {
   font-size: 1.125rem;
+  /* The first row keeps the header's whole height when another stands under it, so that History
+     and settings, which are put there by their place on the screen, stay in line. */
+  min-height: var(--tv-head, 56px);
 }
 
 .bar.small {
@@ -332,6 +335,7 @@
 
 .bar.small .under .chip {
   max-width: 100%;
+  min-height: 44px;
   overflow-wrap: anywhere;
   white-space: normal;
 }
@@ -402,4 +406,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+}
+
+/* A place for what another owner draws: it takes no room of its own. */
+.slot {
+  display: contents;
 }

@@ -4,6 +4,11 @@ import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { BRIDGE_SOURCE_ID } from "../../../../../packages/domain/src/reducer/attention/index.ts";
 import {
+  projectStateHash,
+  REDUCER_VERSION,
+  replay,
+} from "../../../../../packages/domain/src/reducer/index.ts";
+import {
   eventLog,
   FakeCityEngine,
   register,
@@ -14,6 +19,7 @@ import { App } from "../../App.tsx";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import { movementLabels } from "../../city/movement/labels.ts";
 import { DEFAULT_PROJECT_ID, projectSelection, selectProject } from "../../data/project.ts";
+import { drawer } from "../agent-list/drawer.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import "../../styles/tokens.css";
 
@@ -76,6 +82,37 @@ function appFetch(engine: FakeCityEngine) {
     if (url.pathname.includes("/input") || url.pathname.includes("/cost")) {
       return new Response("{}", { status: 404 });
     }
+    // History: the live recording of a project, up to its latest moment.
+    const [area, id = "", leaf] = url.pathname.split("/").slice(2).map(decodeURIComponent);
+    if (area === "projects" && leaf === "timelines") {
+      const log = engine.log(id);
+      const timeline = {
+        id: `live:${id}`,
+        kind: "live",
+        projectId: id,
+        firstSequence: 1,
+        lastSequence: log.length,
+        firstAt: log[0]?.receivedAt,
+        lastAt: log.at(-1)?.receivedAt,
+        eventCount: log.length,
+      };
+      return Response.json({ projectId: id, timelines: [timeline] });
+    }
+    if (area === "timelines" && leaf === "state") {
+      const projectId = id.slice("live:".length);
+      const cursor = Number(url.searchParams.get("at"));
+      const state = replay(projectId, engine.log(projectId).slice(0, cursor));
+      return Response.json({
+        timelineId: id,
+        at: state.head,
+        cursor: state.head,
+        reducerVersion: REDUCER_VERSION,
+        stateHash: projectStateHash(state),
+        state,
+        attention: [],
+        computedAt: new Date().toISOString(),
+      });
+    }
     return engine.fetch(input, init);
   };
 }
@@ -89,6 +126,10 @@ async function appOn(
   vi.stubGlobal("fetch", appFetch(engine));
   selectProject(projectId);
   await page.viewport(width, height);
+  await mount();
+}
+
+async function mount() {
   const container = document.body.appendChild(document.createElement("div"));
   container.id = "root";
   view = await render(
@@ -169,6 +210,7 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   localStorage.clear();
   sessionStorage.clear();
+  drawer.set(false);
   selectProject(DEFAULT_PROJECT_ID);
   await page.viewport(viewport.width, viewport.height);
 });
@@ -335,3 +377,246 @@ it("closes what is on top first, and gives focus back to what opened it, never t
   await closed();
   await vi.waitFor(() => expect(document.activeElement).toBe(requestRow("asker-1-first")), WAIT);
 });
+
+const settingsOpen = () => document.querySelector("#settings-panel-body") !== null;
+const toggle = () => document.querySelector<HTMLElement>("[data-settings-toggle]");
+const escaping = () => userEvent.keyboard("{Escape}");
+
+it("closes one of Settings and the list when the other opens, so Escape takes what is on top", async () => {
+  await appOn(askers(2).engine, "p", { width: 480, height: 360 });
+  await vi.waitFor(() => expect(button(/^Agents/u)).toBeDefined(), WAIT);
+  button(/^Agents/u)?.click();
+  await vi.waitFor(() => expect(drawerOpen()).toBe(true), WAIT);
+  toggle()?.click();
+  await vi.waitFor(() => expect(settingsOpen()).toBe(true), WAIT);
+  await vi.waitFor(() => expect(drawerOpen()).toBe(false), WAIT);
+  await escaping();
+  await vi.waitFor(() => expect(settingsOpen()).toBe(false), WAIT);
+  await vi.waitFor(() => expect(document.activeElement).toBe(toggle()), WAIT);
+
+  toggle()?.click();
+  await vi.waitFor(() => expect(settingsOpen()).toBe(true), WAIT);
+  press("l");
+  await vi.waitFor(() => expect(drawerOpen()).toBe(true), WAIT);
+  await vi.waitFor(() => expect(settingsOpen()).toBe(false), WAIT);
+});
+
+it("gives the keyboard back to Settings when Escape closes it over a waiting card", async () => {
+  await app();
+  press("1");
+  await shows("asker-1-first");
+  toggle()?.click();
+  await vi.waitFor(() => expect(settingsOpen()).toBe(true), WAIT);
+  await closed();
+  await escaping();
+  await vi.waitFor(() => expect(settingsOpen()).toBe(false), WAIT);
+  await shows("asker-1-first");
+  await settle();
+  expect(document.activeElement).toBe(toggle());
+});
+
+it("cycles N through every project's open requests in the view of one project", async () => {
+  const made = askers(2);
+  // Another project repeats an agent's ID and its request's.
+  const emit = eventLog("q");
+  const ids = { agentId: "asker-1", sessionId: "session-asker-1" };
+  made.engine.add("q", [
+    register(emit, "asker-1"),
+    emit("session.started", {}, ids),
+    emit(
+      "request.opened",
+      {
+        requestId: "asker-1-first",
+        kind: "permission",
+        toolName: "Bash",
+        inputPreview: JSON.stringify({ command: "echo q" }),
+      },
+      { ...ids, sourceId: BRIDGE_SOURCE_ID, at: 9 },
+    ),
+  ]);
+  const record = (agentId: string, requestId: string, seconds: number) => ({
+    agentId,
+    level: "needs_you",
+    reason: "permission",
+    requestId,
+    // On the event log's own clock: the news gives a request the time it was opened.
+    since: new Date(Date.UTC(2026, 9, 30, 10, 0, seconds)).toISOString(),
+  });
+  const feed = [
+    {
+      projectId: "p",
+      name: "Project p",
+      attention: [
+        record("asker-1", "asker-1-first", 1),
+        record("asker-2", "asker-2-first", 2),
+        record("asker-2", "asker-2-second", 3),
+      ],
+    },
+    { projectId: "q", name: "Project q", attention: [record("asker-1", "asker-1-first", 9)] },
+  ];
+  // The app as it is served: one project's city, and the feed that names every project's requests.
+  const fetching = appFetch(made.engine);
+  vi.stubEnv("VITE_TV_TEST_HOOKS", "");
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), location.origin);
+    if (url.pathname !== "/v1/attention/events" || url.searchParams.has("view")) {
+      return fetching(input, init);
+    }
+    const first = sse("snapshot", { projects: feed, computedAt: new Date().toISOString() });
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(first));
+          init?.signal?.addEventListener("abort", () => {
+            controller.error(new DOMException("aborted", "AbortError"));
+          });
+        },
+      }),
+    );
+  });
+  localStorage.setItem("taskville.project", "p");
+  selectProject("p");
+  await page.viewport(DESKTOP.width, DESKTOP.height);
+  await mount();
+  await vi.waitFor(() => expect(requestRow("asker-2-second")).not.toBeNull(), WAIT);
+  const at = async (project: string, request: string) => {
+    press("n");
+    await vi.waitFor(() => {
+      expect(projectSelection.getState().projectId).toBe(project);
+      expect(cardText()).toContain(request);
+    }, WAIT);
+    // The other project's cards are drawn before the next press.
+    await settle();
+  };
+  await at("p", "asker-1-first");
+  await at("p", "asker-2-first");
+  await at("p", "asker-2-second");
+  await at("q", "asker-1-first");
+  await at("p", "asker-1-first");
+});
+
+it("opens from a row exactly the request whose offer the row shows", async () => {
+  const { last } = await app();
+  press("3");
+  await shows(`${last}-second`);
+  press("l");
+  await vi.waitFor(() => expect(drawerOpen()).toBe(true), WAIT);
+  const row = () => document.querySelector<HTMLElement>(`[role="row"][data-agent-id="${last}"]`);
+  // The row of the selected person, pressed again.
+  row()?.click();
+  await shows(`${last}-first`);
+  expect(selectionStore.getRequest()).toBe(`${last}-first`);
+});
+
+/** Makes a moment of History of the app at its latest, by the key. */
+async function inHistory() {
+  press("h");
+  await vi.waitFor(() => expect(button(/^Return live$/u)).toBeDefined(), WAIT);
+  await vi.waitFor(() => expect(requestRow("asker-1-first")).not.toBeNull(), WAIT);
+}
+
+it("opens the read-only record by its number in History, and no key there offers an answer", async () => {
+  const asked: string[] = [];
+  const { last, engine } = await app();
+  const fetching = appFetch(engine);
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    asked.push(String(input));
+    return fetching(input, init);
+  });
+  await inHistory();
+  const answers = () => all("button").filter((b) => /^(Allow|Deny)/u.test(b.textContent ?? ""));
+  const stillRecorded = () => {
+    expect(button(/^Return live$/u), "still in History").toBeDefined();
+    expect(answers()).toEqual([]);
+  };
+  press("3");
+  await vi.waitFor(() => expect(one("action-card")?.dataset.readonly).toBe("true"), WAIT);
+  expect(selectionStore.getRequest()).toBe(`${last}-second`);
+  await settle();
+  stillRecorded();
+  for (const key of [..."123456789abcdefghijklmopqrstuvwxyz[]", "Enter", " ", "Escape"]) {
+    press(key);
+    await new Promise((done) => setTimeout(done, 30));
+    stillRecorded();
+  }
+  await settle();
+  stillRecorded();
+  expect(asked.filter((url) => url.includes("/input"))).toEqual([]);
+  // The bridge still holds it: N leaves History and looks it up as it is now.
+  press("n");
+  await shows("asker-1-first");
+  await vi.waitFor(() => expect(button(/^Allow/u)).toBeDefined(), WAIT);
+  expect(button(/^Return live$/u)).toBeUndefined();
+});
+
+it("leaves History by Escape when the selected person is not in the shown moment", async () => {
+  const original = HTMLCanvasElement.prototype.getContext;
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (
+    this: HTMLCanvasElement,
+    id: string,
+    ...rest: unknown[]
+  ) {
+    return id === "webgl2"
+      ? null
+      : (original as never as (...a: unknown[]) => never).call(this, id, ...rest);
+  } as typeof original);
+  await app(PHONE);
+  await inHistory();
+  selectionStore.select("somebody-later");
+  await settle();
+  await escaping();
+  await vi.waitFor(() => expect(button(/^Return live$/u)).toBeUndefined(), WAIT);
+});
+
+it("puts the keyboard on the same request after it was opened by key, or else on Agents", async () => {
+  const { engine, last } = await app();
+  press("3");
+  await shows(`${last}-second`);
+  await escaping();
+  await closed();
+  await vi.waitFor(() => expect(document.activeElement).toBe(requestRow(`${last}-second`)), WAIT);
+
+  (document.activeElement as HTMLElement).blur();
+  press("3");
+  await shows(`${last}-second`);
+  const emit = eventLog("p");
+  engine.publish({
+    ...emit(
+      "request.resolved",
+      { requestId: `${last}-second`, resolution: "answered_elsewhere" },
+      { agentId: last, sourceId: BRIDGE_SOURCE_ID, at: 20 },
+    ),
+    ingestSequence: engine.log("p").length + 1,
+    sourceEventId: "gone",
+  });
+  await vi.waitFor(() => expect(requestRow(`${last}-second`)).toBeNull(), WAIT);
+  (document.activeElement as HTMLElement | null)?.blur();
+  selectionStore.select(null);
+  // The same person still asks something else: that is another request, so it is not taken.
+  await vi.waitFor(() => expect(document.activeElement).toBe(button(/^Agents/u)), WAIT);
+});
+
+const picker = () => document.querySelector<HTMLSelectElement>('select[aria-label="Project"]');
+const brand = () => all('[data-slot="header"] span').find((e) => e.textContent === "Taskville");
+const seen = (element: Element | null | undefined) => (element?.getClientRects().length ?? 0) > 0;
+
+it.each([
+  ["a phone", PHONE],
+  ["a short window", { width: 480, height: 360 }],
+])(
+  "says Taskville, and names a project only for a recording, where all are shown, %s",
+  async (_name, size) => {
+    const made = askers(2);
+    made.engine.add("q", [register(eventLog("q"), "other")]);
+    localStorage.setItem("taskville.project", "q");
+    await appOn(made.engine, "p", size);
+    await vi.waitFor(() => expect(button(/need you$/u)).toBeDefined(), WAIT);
+    // The remembered project is still the one chosen.
+    await vi.waitFor(() => expect(projectSelection.getState().projectId).toBe("q"), WAIT);
+    await settle();
+    expect(seen(picker())).toBe(false);
+    expect(seen(brand())).toBe(true);
+    press("h");
+    await vi.waitFor(() => expect(seen(picker())).toBe(true), WAIT);
+  },
+);

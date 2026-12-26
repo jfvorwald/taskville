@@ -20,6 +20,11 @@
   box-sizing: border-box;
 }
 
+/* In the header's place in the page, it is still put where it is on the screen. */
+:global([data-slot="header"]) .header {
+  position: fixed;
+}
+
 .timeline {
   bottom: 24px;
   left: 20%;

@@ -480,6 +480,12 @@
   right: 4px;
 }
 
+/* What the Close control lies on keeps its first line clear of it. */
+.close ~ * > :first-child,
+.close ~ * > nav:first-child + header {
+  padding-inline-end: 36px;
+}
+
 .close button {
   width: 44px;
   height: 44px;

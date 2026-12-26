@@ -937,7 +937,7 @@ describe("the all-project city preview", () => {
     expect(timeline.getBoundingClientRect().bottom).toBeLessThanOrEqual(360);
   });
 
-  it("leaves the recording for a number, and closes what is on top before it returns live (M11.18)", async () => {
+  it("reads a number in the recording, leaves it for N, and closes what is on top first (M11.18)", async () => {
     await page.viewport(1440, 900);
     const harness = appEngine();
     // A request its card can open: it names its tool, and the bridge holds it.
@@ -965,6 +965,11 @@ describe("the all-project city preview", () => {
     await expect.poll(recording, WAIT).not.toBeNull();
     await expect.poll(request, WAIT).not.toBeNull();
     await userEvent.keyboard("1");
+    // The recorded card is read where it is: still in the recording, and nothing to answer.
+    await expect.poll(() => card()?.getAttribute("data-readonly"), WAIT).toBe("true");
+    expect(recording()).not.toBeNull();
+
+    await userEvent.keyboard("n");
     // Out of the recording, and the request looked up as it is now.
     await expect.poll(recording, WAIT).toBeNull();
     await expect.poll(() => card()?.textContent, WAIT).toContain("echo one");
@@ -1089,6 +1094,8 @@ describe("the all-project city preview", () => {
         expect(a.right, `${what(one)} inside`).toBeLessThanOrEqual(1190);
         for (const two of shown.slice(i + 1)) {
           if (one.contains(two) || two.contains(one)) continue;
+          // Its own Close lies on the card, which keeps room for it.
+          if (two === card() && what(one) === "Close") continue;
           const b = two.getBoundingClientRect();
           const apart =
             a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
