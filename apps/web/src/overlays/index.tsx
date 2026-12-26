@@ -59,6 +59,7 @@ import {
   worldAnchors,
 } from "./host/index.ts";
 import type { RenderOverlay } from "./host/OverlayHost.tsx";
+import { CityCounts } from "./miniature/counts.tsx";
 import { drawing } from "./miniature/drawing.ts";
 import { Reading } from "./miniature/Reading.tsx";
 import { SheetClose } from "./miniature/SheetClose.tsx";
@@ -352,7 +353,11 @@ export function OverlayRoot({
   };
   const openOldest = () => {
     const oldest = waiting()[0];
-    if (oldest !== undefined) openLive(oldest.of, oldest.agentId, oldest.requestId);
+    if (oldest === undefined) return;
+    // As the keys do: the card takes the place of the settings and the list.
+    setSettingsOpen(false);
+    drawer.set(false);
+    openLive(oldest.of, oldest.agentId, oldest.requestId);
   };
   // The open card's request as it is now: a notice becomes the bridge's request under the card, and
   // a recording can show the notice still.
@@ -391,7 +396,7 @@ export function OverlayRoot({
     // city is too short to hold one clear of its people and controls, so none is said there.
     if (id === bubblesOverlay.id && listing) return false;
     if (id === agentLabelsOverlay.id && listing) {
-      return (
+      const reading = (
         <Reading
           size={size === "compact" ? "compact" : "reading"}
           alone={!drawable}
@@ -406,6 +411,12 @@ export function OverlayRoot({
           mode={mode}
           recent={recent}
         />
+      );
+      return (
+        <>
+          {drawable && <CityCounts anchors={props.anchors} />}
+          {reading}
+        </>
       );
     }
     if (id === agentLabelsOverlay.id) return cards(props);

@@ -12,6 +12,7 @@ import { compareTimestamps, type PendingRequest, type ProjectState } from "../..
 import { type Identities, identify } from "../../data/identity.ts";
 import type { DescribedProject } from "../../wiring/agentWords.ts";
 import { isSessionOnlyTool } from "../action-card/sessionPreview.ts";
+import { recordOf } from "../action-card/target.ts";
 
 // M11.18: what each card says. The name, the sentence, the walk and the parent are the label
 // rows' own words; the rest comes from the same presenter (`describeAgent`). No words are made
@@ -242,10 +243,30 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
     return found;
   }
 
-  /** The lowest free number for each new request, oldest first; open ones keep theirs. */
-  function number(numbers: Map<string, number>, keys: readonly string[]): void {
+  /**
+   * Only its own project's record says that a request is open no more: a project that is not
+   * shown says nothing.
+   */
+  function mayBeOpen(key: string, projects: ModelInput["projects"]): boolean {
+    const [projectId, requestId] = JSON.parse(key.slice("request:".length)) as [string, string];
+    const state = projects.find((project) => project.projectId === projectId)?.state;
+    return state === undefined || recordOf(state.requests, requestId)?.state === "open";
+  }
+
+  /**
+   * The lowest free number for each new request, oldest first; open ones keep theirs. `live` is
+   * null for a recording, which is of one project alone and keeps nothing for another.
+   */
+  function number(
+    numbers: Map<string, number>,
+    keys: readonly string[],
+    live: ModelInput["projects"] | null,
+  ): void {
     const open = new Set(keys);
-    for (const key of numbers.keys()) if (!open.has(key)) numbers.delete(key);
+    for (const key of numbers.keys()) {
+      if (open.has(key) || (live !== null && mayBeOpen(key, live))) continue;
+      numbers.delete(key);
+    }
     const taken = new Set(numbers.values());
     let next = 1;
     for (const key of keys) {
@@ -366,6 +387,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
     number(
       numbers,
       requests.map(({ card }) => card.key),
+      input.history ? null : input.projects,
     );
     others.sort((a, b) => a.rank - b.rank || (a.card.key < b.card.key ? -1 : 1));
     return [

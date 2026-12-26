@@ -275,3 +275,100 @@ describe("the keys cards are laid out by", () => {
     ).toBe(4);
   });
 });
+
+describe("the numbers on the requests", () => {
+  /** A project whose one agent asked for each of `asked` in turn; `closed` were since answered. */
+  const asking = (projectId: string, asked: string[], closed: string[] = []): DescribedProject => {
+    const emit = eventLog(projectId);
+    const agentId = `${projectId}-agent`;
+    const from = { agentId, sessionId: "s1", sourceId: BRIDGE_SOURCE_ID };
+    const state = [
+      register(emit, agentId),
+      emit("session.started", {}, { agentId, sessionId: "s1" }),
+      ...asked.map((requestId, i) =>
+        emit(
+          "request.opened",
+          { requestId, kind: "permission", toolName: "Bash" },
+          { ...from, at: i + 1 },
+        ),
+      ),
+      ...closed.map((requestId) =>
+        emit(
+          "request.resolved",
+          { requestId, resolution: "answered_elsewhere" },
+          { ...from, at: 20 },
+        ),
+      ),
+    ].reduce(reduce, initialState(projectId));
+    return { projectId, name: projectId, state, attention: [] };
+  };
+
+  /** The numbered requests of one view after another, over the one model. */
+  const views = () => {
+    const cards = createCardModel();
+    return (...projects: DescribedProject[]) =>
+      cards(
+        input({
+          projects,
+          rows: projects.map(({ projectId }) => ({
+            ...(rows[0] as MovementLabel),
+            id: `${projectId}-agent`,
+          })),
+        }),
+      )
+        .flatMap(({ request }) =>
+          request === undefined ? [] : [`${request.number} ${request.id}`],
+        )
+        .sort();
+  };
+
+  it("stays on an open request while another project is shown, and is never shown twice", () => {
+    const see = views();
+    expect(see(asking("p", ["r1", "r2"]))).toEqual(["1 r1", "2 r2"]);
+    const p = asking("p", ["r1", "r2"], ["r1"]);
+    expect(see(p)).toEqual(["2 r2"]);
+    // Another project's view says nothing of p's requests.
+    const q = asking("q", ["s1"]);
+    expect(see(q)).toEqual(["1 s1"]);
+    expect(see(p)).toEqual(["2 r2"]);
+    expect(see(p, q)).toEqual(["1 s1", "2 r2"]);
+  });
+
+  it("is freed when its own project shows the request closed", () => {
+    const see = views();
+    expect(see(asking("p", ["r1", "r2"]))).toEqual(["1 r1", "2 r2"]);
+    expect(see(asking("q", ["s1"]))).toEqual(["3 s1"]);
+    expect(see(asking("p", ["r1", "r2"], ["r1", "r2"]))).toEqual([]);
+    expect(see(asking("p", ["r1", "r2", "r3"], ["r1", "r2"]))).toEqual(["1 r3"]);
+  });
+});
+
+describe("the numbers in a recording", () => {
+  it("starts again with each project's recording, which is of that project alone", () => {
+    const cards = createCardModel();
+    const see = (projectId: string) => {
+      const emit = eventLog(projectId);
+      const agentId = `${projectId}-agent`;
+      const state = [
+        register(emit, agentId),
+        emit("session.started", {}, { agentId, sessionId: "s1" }),
+        emit(
+          "request.opened",
+          { requestId: `${projectId}1`, kind: "permission", toolName: "Bash" },
+          { agentId, sessionId: "s1", sourceId: BRIDGE_SOURCE_ID },
+        ),
+      ].reduce(reduce, initialState(projectId));
+      return cards(
+        input({
+          history: true,
+          projects: [{ projectId, name: projectId, state, attention: [] }],
+          rows: [{ ...(rows[0] as MovementLabel), id: agentId }],
+        }),
+      ).flatMap(({ request }) =>
+        request === undefined ? [] : [`${request.number} ${request.id}`],
+      );
+    };
+    expect(see("p")).toEqual(["1 p1"]);
+    expect(see("q")).toEqual(["1 q1"]);
+  });
+});

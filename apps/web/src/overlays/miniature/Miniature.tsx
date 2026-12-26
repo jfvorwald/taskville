@@ -263,7 +263,9 @@ export function Miniature({
     const placedFor = JSON.stringify([
       view,
       page,
-      held.screen,
+      // A file screen walks with its agent: where it is waits like any step. That it is there,
+      // and how large it is, does not.
+      held.screen.map((r) => [Math.round(r.right - r.left), Math.round(r.bottom - r.top)]),
       [...sizes],
       cards.map((card) => card.key),
       counts.map((line) => [countKey(line), line.count]),

@@ -20,6 +20,7 @@ import { selectionStore } from "../../city/interaction/selection.ts";
 import { DEFAULT_PROJECT_ID, projectSelection, selectProject } from "../../data/project.ts";
 import { drawer } from "../agent-list/drawer.ts";
 import { getSettingsStore } from "../settings/store.ts";
+import { forgetNumbers } from "./list.ts";
 import "../../styles/tokens.css";
 
 // M11.18: the keys (design "Size, density and access"). They open and close; none of them
@@ -211,6 +212,7 @@ afterEach(async () => {
   localStorage.clear();
   sessionStorage.clear();
   drawer.set(false);
+  forgetNumbers();
   selectProject(DEFAULT_PROJECT_ID);
   await page.viewport(viewport.width, viewport.height);
 });
@@ -413,6 +415,48 @@ it("gives the keyboard back to Settings when Escape closes it over a waiting car
   await shows("asker-1-first");
   await settle();
   expect(document.activeElement).toBe(toggle());
+});
+
+it("closes Settings and shows the oldest request when the header's count is clicked", async () => {
+  const { engine } = await app();
+  toggle()?.click();
+  await vi.waitFor(() => expect(settingsOpen()).toBe(true), WAIT);
+  // A request that only arrives leaves Settings where it is.
+  const emit = eventLog("p");
+  engine.publish({
+    ...emit(
+      "request.opened",
+      { requestId: "asker-1-later", kind: "permission", toolName: "Bash" },
+      { agentId: "asker-1", sessionId: "session-asker-1", sourceId: BRIDGE_SOURCE_ID, at: 20 },
+    ),
+    ingestSequence: engine.log("p").length + 1,
+    sourceEventId: "later",
+  });
+  await vi.waitFor(() => expect(requestRow("asker-1-later")).not.toBeNull(), WAIT);
+  await settle();
+  expect(settingsOpen()).toBe(true);
+  button(/^2 need you$/u)?.click();
+  await shows("asker-1-first");
+  await vi.waitFor(() => expect(settingsOpen()).toBe(false), WAIT);
+});
+
+it("closes a request's sheet before the drawer under it on a phone, and goes back to the row", async () => {
+  await app(PHONE);
+  await vi.waitFor(() => expect(button(/^Agents/u)).toBeDefined(), WAIT);
+  button(/^Agents/u)?.click();
+  await vi.waitFor(() => expect(drawerOpen()).toBe(true), WAIT);
+  const row = () =>
+    document.querySelector<HTMLElement>('[data-testid="agent-list"] [data-agent-id="asker-1"]');
+  await vi.waitFor(() => expect(row()?.textContent).toContain("Review here"), WAIT);
+  await userEvent.click(row() as HTMLElement);
+  await shows("asker-1-first");
+  expect(drawerOpen()).toBe(true);
+  await escaping();
+  await closed();
+  expect(drawerOpen()).toBe(true);
+  await vi.waitFor(() => expect(document.activeElement).toBe(row()), WAIT);
+  await escaping();
+  await vi.waitFor(() => expect(drawerOpen()).toBe(false), WAIT);
 });
 
 /** The app as it is served: one project's city, and the feed that names every project's requests. */

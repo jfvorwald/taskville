@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { LineCount } from "../../city/movement/lineCounts.ts";
+import { type LineCount, movementLineCounts } from "../../city/movement/lineCounts.ts";
 import { openList } from "../agent-list/drawer.ts";
 import { isPointSource } from "../host/anchors.ts";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
@@ -37,4 +37,18 @@ export function PinnedCounts({
       </InteractiveRegion>
     );
   });
+}
+
+/** The counts over the short city, where the reading area stands in place of the names. */
+export function CityCounts({ anchors }: { anchors: OverlayProps["anchors"] }) {
+  const counts = useSyncExternalStore(
+    movementLineCounts.subscribe,
+    movementLineCounts.getSnapshot,
+    movementLineCounts.getSnapshot,
+  );
+  return (
+    <div className={styles.shortCity}>
+      <PinnedCounts counts={counts} anchors={anchors} />
+    </div>
+  );
 }

@@ -210,6 +210,65 @@ it("places cards at most eight times a second while somebody walks", async () =>
   expect(moved).toBeGreaterThanOrEqual(58);
 });
 
+/** A stand-in for the file screen, which hangs beside the cards and moves as its agent walks. */
+function screenAt(left: number) {
+  const screen = document.createElement("div");
+  screen.dataset.testid = "file-screen";
+  Object.assign(screen.style, {
+    position: "absolute",
+    left: `${left}px`,
+    top: "600px",
+    width: "120px",
+    height: "40px",
+  });
+  document.querySelector('[data-testid="overlay-root"]')?.append(screen);
+  return screen;
+}
+
+it("places cards at most eight times a second while a file screen walks along", async () => {
+  const anchors = await walking();
+  const placing = vi.mocked(layout.layoutCards);
+  const screen = screenAt(200);
+  await rest(400);
+  placing.mockClear();
+  const from = performance.now();
+  for (let step = 1; step <= 60; step += 1) {
+    anchors.setAnchor(agentAnchorId("walker"), [step * 0.05, 4.4, 0]);
+    screen.style.left = `${200 + step}px`;
+    await frame();
+  }
+  const took = performance.now() - from;
+  expect(placing.mock.calls.length).toBeLessThanOrEqual(Math.floor(took / 125) + 1);
+  // Where it stopped is where the cards were last told it is.
+  await vi.waitFor(
+    () => {
+      const [last] = placing.mock.calls.at(-1) as [layout.LayoutRequest];
+      expect(last.reserved.some((rect) => rect.left === 260)).toBe(true);
+    },
+    { timeout: 2_000 },
+  );
+  screen.remove();
+});
+
+it("lays out at once when a file screen appears, changes size or is dismissed", async () => {
+  await walking();
+  const placing = vi.mocked(layout.layoutCards);
+  const atOnce = async (change: () => void) => {
+    placing.mockClear();
+    change();
+    await frame();
+    expect(placing).toHaveBeenCalled();
+  };
+  let screen: HTMLElement | undefined;
+  await atOnce(() => {
+    screen = screenAt(200);
+  });
+  await atOnce(() => {
+    (screen as HTMLElement).style.width = "220px";
+  });
+  await atOnce(() => screen?.remove());
+});
+
 it("takes a card from under somebody within one interval, after their last step", async () => {
   const anchors = await walking();
   const root = document.querySelector('[data-testid="overlay-root"]') as HTMLElement;

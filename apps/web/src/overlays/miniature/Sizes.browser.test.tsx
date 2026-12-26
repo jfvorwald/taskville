@@ -18,6 +18,7 @@ import {
 import { App } from "../../App.tsx";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import { movementLabels } from "../../city/movement/labels.ts";
+import { movementLineCounts } from "../../city/movement/lineCounts.ts";
 import { DEFAULT_PROJECT_ID, projectSelection, selectProject } from "../../data/project.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import "../../styles/tokens.css";
@@ -208,6 +209,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+  movementLineCounts.set([]);
   localStorage.clear();
   sessionStorage.clear();
   selectProject(DEFAULT_PROJECT_ID);
@@ -267,10 +269,82 @@ it("holds the two oldest requests in two slots, and counts the rest behind one b
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(COMPACT.width);
   expect(small()).toEqual([]);
   expect(slots().textContent).not.toMatch(/Allow once|Deny/u);
-  const more = button(/^1 more request: open request 3$/u);
+  const more = button(/^1 more request$/u);
   expect(more).toBeDefined();
   more?.click();
+  await vi.waitFor(() => expect(numbered(rest())).toEqual([`3 ${last}-second`]), WAIT);
+  rows(rest())[0]?.click();
   await vi.waitFor(() => expect(cardText()).toContain(`${last}-second`), WAIT);
+});
+
+/** The opened list of the requests with no slot. */
+const rest = () => one("compact-rest") as HTMLElement;
+
+it("opens every request with no slot by touch, also a later one from somebody in a slot", async () => {
+  const { engine } = askers(4);
+  await appOn(engine, "p", COMPACT);
+  const more = () => button(/^3 more requests$/u);
+  await vi.waitFor(() => expect(more()).toBeDefined(), WAIT);
+  expect(more()?.getAttribute("aria-expanded")).toBe("false");
+  expect(one("compact-rest")).toBeNull();
+  for (const [at, request] of ["asker-3-first", "asker-4-first", "asker-4-second"].entries()) {
+    await userEvent.click(more() as HTMLElement);
+    await vi.waitFor(
+      () =>
+        expect(numbered(rest())).toEqual([
+          "3 asker-3-first",
+          "4 asker-4-first",
+          "5 asker-4-second",
+        ]),
+      WAIT,
+    );
+    expect(more()?.getAttribute("aria-expanded")).toBe("true");
+    expect(small()).toEqual([]);
+    // A real click: what lies under the row, or cut off outside the list, is not it.
+    await userEvent.click(rows(rest())[at] as HTMLElement);
+    await vi.waitFor(() => expect(cardText()).toContain(request), WAIT);
+    expect(one("compact-rest")).toBeNull();
+    selectionStore.select(null);
+    await vi.waitFor(() => expect(document.activeElement).toBe(more()), WAIT);
+  }
+  // Escape closes the list and nothing else.
+  await userEvent.click(more() as HTMLElement);
+  await vi.waitFor(() => expect(one("compact-rest")).not.toBeNull(), WAIT);
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(one("compact-rest")).toBeNull(), WAIT);
+  expect(document.activeElement).toBe(more());
+});
+
+it.each([
+  ["on a phone", PHONE],
+  ["in a compact window", COMPACT],
+])('shows "+N waiting" over the short city %s, and it opens the list', async (_, size) => {
+  const { engine } = askers(1);
+  // The city writes this store on every frame: the test writes it in its place.
+  const write = movementLineCounts.set;
+  vi.spyOn(movementLineCounts, "set").mockImplementation(() => {});
+  await appOn(engine, "p", size);
+  await vi.waitFor(() => expect(document.querySelector("canvas")).not.toBeNull(), WAIT);
+  write([{ area: "test_lab", count: 3, ids: ["w1", "w2", "w3"], x: 0, y: 0, z: 0 }]);
+  await vi.waitFor(() => expect(one("line-count")?.textContent).toBe("+3 waiting"), WAIT);
+  const inCity = () => {
+    const city = (document.querySelector("canvas") as HTMLElement).getBoundingClientRect();
+    const box = (one("line-count") as HTMLElement).getBoundingClientRect();
+    const middle = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    expect(middle.y).toBeGreaterThan(city.top);
+    expect(middle.y).toBeLessThan(city.bottom);
+    expect(middle.x).toBeGreaterThan(city.left);
+    expect(middle.x).toBeLessThan(city.right);
+  };
+  await vi.waitFor(inCity, WAIT);
+  expect(small()).toEqual([]);
+  await userEvent.click(one("line-count") as HTMLElement);
+  await vi.waitFor(
+    () => expect(one("agent-list")?.getClientRects().length ?? 0).toBeGreaterThan(0),
+    WAIT,
+  );
+  write([]);
+  await vi.waitFor(() => expect(one("line-count")).toBeNull(), WAIT);
 });
 
 it("keeps the requests and the list where there is no WebGL 2, and says so", async () => {
@@ -408,17 +482,21 @@ it("chooses a project on a phone, and starts from the remembered one", async () 
 it("returns the keyboard to the counted button it came from, or to a control", async () => {
   const { engine, last } = askers(2);
   await appOn(engine, "p", COMPACT);
-  const more = () => button(/^1 more request: open request 3$/u);
+  const more = () => button(/^1 more request$/u);
   await vi.waitFor(() => expect(more()).toBeDefined(), WAIT);
-  const opener = more() as HTMLElement;
-  opener.focus();
-  opener.click();
+  const open = async () => {
+    more()?.focus();
+    more()?.click();
+    await vi.waitFor(() => expect(rows(rest())).toHaveLength(1), WAIT);
+    rows(rest())[0]?.click();
+  };
+  await open();
   await vi.waitFor(() => expect(cardText()).toContain(`${last}-second`), WAIT);
   selectionStore.select(null);
   await vi.waitFor(() => expect(document.activeElement).toBe(more()), WAIT);
 
   // The request it opened goes, and the button with it.
-  more()?.click();
+  await open();
   await vi.waitFor(() => expect(cardText()).toContain(`${last}-second`), WAIT);
   const emit = eventLog("p");
   engine.publish({

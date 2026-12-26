@@ -331,6 +331,16 @@
   transform: translate(-50%, -50%);
 }
 
+/* The short city's own box: its anchors are measured from here. */
+.shortCity {
+  position: absolute;
+  top: var(--tv-head, 56px);
+  right: 0;
+  left: 0;
+  height: var(--tv-city, 34vh);
+  pointer-events: none;
+}
+
 /* Under the city: a list that scrolls, or two slots and a line. The page never goes sideways. */
 .reading,
 .compact {
@@ -378,7 +388,8 @@
 }
 
 .reading .card,
-.slots .card {
+.slots .card,
+.waiting .card {
   position: static;
   width: 100%;
   min-width: 0;
@@ -390,6 +401,35 @@
   top: calc(var(--tv-head, 56px) + 12px);
   width: min(100%, 720px);
   margin-inline: auto;
+}
+
+/* Over the short city, and above the button that opens it. */
+.waiting {
+  position: absolute;
+  top: var(--tv-head, 56px);
+  right: 0;
+  bottom: 48px;
+  left: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  background: var(--tv-surface);
+  border-block: 1px solid var(--tv-rule);
+  pointer-events: auto;
+}
+
+.waiting > * {
+  flex: none;
+}
+
+.waiting.past {
+  bottom: calc(30vh + 48px);
 }
 
 .undrawn,
