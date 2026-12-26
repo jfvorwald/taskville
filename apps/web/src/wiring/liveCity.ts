@@ -5,6 +5,7 @@ import {
   feedFocus,
 } from "../city/crew/envelopes/feedFocus.ts";
 import { type HighlightInputs, highlightStore } from "../city/crew/highlight/highlightStore.ts";
+import { matchByName, tasksByName } from "../city/crew/teams/queue.ts";
 import { parseSelectionId, selectionStore } from "../city/interaction/selection.ts";
 import type { Surface } from "../data/capabilities.ts";
 import { type CityState, createCityStore } from "../data/city.ts";
@@ -187,6 +188,14 @@ function createMerge(ids: ReturnType<typeof createIds>) {
         ]),
       ),
     };
+    // A team's tasks are matched among its own project's, in that project's IDs.
+    matchByName(merged.tasks, (teamId) => {
+      const team = ids.ref(teamId);
+      const own = states.find((state) => state.projectId === team?.projectId);
+      return team === undefined || own === undefined
+        ? []
+        : tasksByName(own, team.id).map((id) => ids.of(team.projectId, id));
+    });
     return merged;
   };
 }

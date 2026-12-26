@@ -10,19 +10,36 @@ export type QueueState =
   | "cancelled"
   | "blocked"
   | "unknown";
+/** The IDs of the tasks that carry the team's name: the source writes it into both. */
+export function tasksByName(state: Pick<ProjectState, "tasks">, teamId: string): string[] {
+  const marker = teamId.indexOf(":team:");
+  if (marker < 0) return [];
+  const prefix = `${teamId.slice(0, marker)}:task:${teamId.slice(marker + 6)}:`;
+  return Object.values(state.tasks).flatMap(({ id }) => (id.startsWith(prefix) ? [id] : []));
+}
+
+/** By the tasks of a state put together from several projects', which a copy of it keeps. */
+const matched = new WeakMap<object, (teamId: string) => readonly string[]>();
+
+/**
+ * For a state of several projects, whose IDs are its own: how to tell which tasks carry a team's
+ * name. Each project's names are its own, and another's team may go by the same.
+ */
+export function matchByName(
+  tasks: ProjectState["tasks"],
+  by: (teamId: string) => readonly string[],
+): void {
+  matched.set(tasks, by);
+}
+
 export function dispatchQueue(state: Pick<ProjectState, "teams" | "tasks">, teamId: string) {
   const team = Object.hasOwn(state.teams, teamId) ? state.teams[teamId] : undefined;
   if (team === undefined) return [];
   const members = new Set([...team.memberAgentIds, team.leadAgentId]);
-  const marker = teamId.indexOf(":team:");
-  const prefix =
-    marker < 0 ? undefined : `${teamId.slice(0, marker)}:task:${teamId.slice(marker + 6)}:`;
+  const by = matched.get(state.tasks);
+  const named = new Set(by ? by(teamId) : tasksByName(state, teamId));
   return Object.values(state.tasks)
-    .filter(
-      (task) =>
-        (prefix !== undefined && task.id.startsWith(prefix)) ||
-        task.assignedAgentIds.some((id) => members.has(id)),
-    )
+    .filter((task) => named.has(task.id) || task.assignedAgentIds.some((id) => members.has(id)))
     .sort((a, b) => {
       const at = a.createdAt ?? "";
       const bt = b.createdAt ?? "";

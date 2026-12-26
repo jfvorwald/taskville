@@ -300,6 +300,61 @@ describe("review 396 and the small sizes", () => {
     }
   });
 
+  // Breaks if one project's team takes another's unassigned tasks, or loses its own, because both
+  // go by one name (review 477).
+  it("keeps the tasks of two teams of one name apart", async () => {
+    const teamId = "claude-code:team:crew";
+    /** A team nobody is assigned a task of, so only the task's ID says whose it is. */
+    const harbour = (name: string, tasks: readonly number[]) => {
+      const emit = eventLog(name);
+      return [
+        emit(
+          "agent.registered",
+          {
+            sourceAgentId: "lead",
+            displayName: `${name} lead`,
+            role: "dev",
+            kind: "lead",
+            teamId,
+          },
+          { agentId: "lead" },
+        ),
+        emit("team.started", { teamId, leadAgentId: "lead", name: "crew" }),
+        ...tasks.map((n) =>
+          emit(
+            "task.created",
+            { title: `${name} errand ${n}` },
+            { agentId: "lead", taskId: `claude-code:task:crew:${n}`, at: n },
+          ),
+        ),
+      ];
+    };
+    const harness = appEngine();
+    harness.engine.add("alpha", harbour("alpha", [1, 2]));
+    harness.engine.add("beta", harbour("beta", [1, 2, 5]));
+    vi.stubGlobal("fetch", harness.fetch);
+    const city = createLiveCity("browser");
+    const stop = city.start(SECRET, () => {});
+    const queues = (store: DataStore) => {
+      const state = store.getState().state;
+      return Object.keys(state?.teams ?? {}).map(
+        (id) => state && dispatchQueue(state, id).map((task) => task.title),
+      );
+    };
+    const both = [
+      ["alpha errand 1", "alpha errand 2"],
+      ["beta errand 1", "beta errand 2", "beta errand 5"],
+    ];
+    try {
+      await expect.poll(() => queues(city.scene), WAIT).toEqual(both);
+      await expect.poll(() => queues(city.drawn), WAIT).toEqual(both);
+      filterProject("beta");
+      expect(queues(city.drawn)).toEqual(both.slice(1));
+    } finally {
+      stop();
+    }
+  });
+
   it("keeps the live row of whoever a filter still draws, one row each", async () => {
     const harness = neighbours();
     await mount(harness);
