@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { projectNumber } from "../../data/identity.ts";
 import type { DescribedProject, ProjectsSource } from "../../wiring/agentWords.ts";
 import { getSettingsStore } from "../settings/store.ts";
 
@@ -11,49 +12,18 @@ export function publishProjectNames(projects: readonly { id: string; name: strin
   names = new Map(projects.map((project) => [project.id, project.name]));
 }
 
-let numbers: ReadonlyMap<string, number> = new Map();
-const listeners = new Set<() => void>();
-
-/** The numbers the cards give projects, which is all a project is called under privacy. */
-export function publishProjectNumbers(
-  identities: Iterable<{ readonly projectId: string; readonly projectNumber: number }>,
-): void {
-  const next = new Map(numbers);
-  for (const { projectId, projectNumber } of identities) next.set(projectId, projectNumber);
-  if (next.size === numbers.size && [...next].every(([id, n]) => numbers.get(id) === n)) return;
-  numbers = next;
-  for (const listener of [...listeners]) listener();
-}
-
-/** A project's number: the cards', or, for one with nobody in it, one after all of theirs. */
-function numberOf(projectId: string): number {
-  const own = numbers.get(projectId);
-  if (own !== undefined) return own;
-  const rest = [...names.keys()].filter((id) => !numbers.has(id));
-  const at = rest.indexOf(projectId);
-  return Math.max(0, ...numbers.values()) + 1 + (at < 0 ? rest.length : at);
-}
-
 /** What a project may be called: under privacy its number, never its name. */
 export function projectLabel(projectId: string, name: string, privacy: boolean): string {
-  return privacy ? `Project ${numberOf(projectId)}` : name;
+  return privacy ? `Project ${projectNumber(projectId)}` : name;
 }
 
-const subscribeNumbers = (listener: () => void) => {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-};
-
-/** `projectLabel` as things are now, rendering again when privacy or a number changes. */
+/** `projectLabel` as things are now, rendering again when privacy changes. */
 export function useProjectLabel(): (projectId: string, name: string) => string {
   const settings = getSettingsStore();
   const privacy = useSyncExternalStore(
     settings.subscribe,
     () => settings.getSnapshot().privacyMode,
   );
-  useSyncExternalStore(subscribeNumbers, () => numbers);
   return (projectId, name) => projectLabel(projectId, name, privacy);
 }
 

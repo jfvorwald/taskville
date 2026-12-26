@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { projectNumber } from "../../data/identity.ts";
 import { DEFAULT_PROJECT_ID, projectSelection, selectProject } from "../../data/project.ts";
 import { SessionProvider } from "../../pairing/session.tsx";
 import { getSettingsStore } from "../settings/store.ts";
 import { ProjectPicker } from "./ProjectPicker.tsx";
-import { publishProjectNumbers } from "./registry.ts";
 
 // M7.21: the header's project picker. It reads GET /v1/projects, opens the city on the default
 // project (remembered choice, else the most recently active user project, else Unsorted), lists
@@ -152,7 +152,7 @@ describe("ProjectPicker under privacy", () => {
 
   it("numbers the filters and their names at once when switched on", async () => {
     stubProjects(private_);
-    publishProjectNumbers([{ projectId: "beta", projectNumber: 1 }]);
+    projectNumber("beta");
     await render(
       <SessionProvider value="secret">
         <ProjectPicker filters={waiting} />
@@ -167,7 +167,7 @@ describe("ProjectPicker under privacy", () => {
 
   it("numbers the list, the same numbers as the filters", async () => {
     stubProjects(private_);
-    publishProjectNumbers([{ projectId: "beta", projectNumber: 1 }]);
+    projectNumber("beta");
     getSettingsStore().set("privacyMode", true);
     await mount();
     await expect.element(page.getByRole("option", { name: "Project 1" })).toBeInTheDocument();

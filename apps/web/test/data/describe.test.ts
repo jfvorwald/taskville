@@ -17,7 +17,7 @@ import {
   describeChange,
   paceDescription,
 } from "../../src/data/describe.ts";
-import { identify } from "../../src/data/identity.ts";
+import { identify, projectNumber } from "../../src/data/identity.ts";
 import { recentChanges } from "../../src/data/recent.ts";
 import { agentListRows } from "../../src/overlays/agent-list/rows.ts";
 import { at, type Emit, eventLog } from "./fake-city-engine.ts";
@@ -978,6 +978,7 @@ describe("one quoted line", () => {
 });
 
 describe("recent changes", () => {
+  const unnamed = `Project ${projectNumber("kite-fen")}`;
   const emit = eventLog("kite-fen");
   const events = [
     emit(
@@ -1001,7 +1002,7 @@ describe("recent changes", () => {
 
   it("credits a commit and a merge to no one", () => {
     expect(say(commit)).toBe("Kite Fen · Commit aa11000 · “Add color samples” · 1s ago");
-    expect(say(commit, { privacy: true })).toBe("Project 1 · Commit · 1s ago");
+    expect(say(commit, { privacy: true })).toBe(`${unnamed} · Commit · 1s ago`);
     const merge = emit(
       "git.merge",
       { repo: "/r", sha: "bb220000", parents: ["aa11000", "cc33000"] },
@@ -1033,7 +1034,7 @@ describe("recent changes", () => {
     const heuristic = "heuristic" in payload && type === "request.opened";
     expect(say(event)).toBe(`Kite Fen · ${heuristic ? "Possibly " : ""}Ada · ${what} · 1s ago`);
     const hidden = say(event, { privacy: true });
-    expect(hidden).toMatch(/^Project 1 · (Possibly )?Session 1 · /);
+    expect(hidden).toMatch(new RegExp(`^${unnamed} · (Possibly )?Session 1 · `));
     expect(hidden).not.toMatch(/Ada|Kite|Sort|Done|“/);
   });
 
@@ -1075,14 +1076,14 @@ describe("recent changes", () => {
     const said = (privacy: boolean) =>
       describeChange(folded, options(61, { identities, projectName: "Kite Fen", privacy }));
     expect(said(false)).toBe("Kite Fen · Ada · Edited 2 files · 1m ago");
-    expect(said(true)).toBe("Project 1 · Session 1 · Edited 2 files · 1m ago");
+    expect(said(true)).toBe(`${unnamed} · Session 1 · Edited 2 files · 1m ago`);
   });
 
   it("names a recorded message recipient and nothing else", () => {
     const message = emit("team.message", { to: "Ada", kind: "message" }, of(10));
     expect(say(message)).toBe("Kite Fen · Ada · Message to Ada · 1s ago");
     expect(say(message, { privacy: true })).toBe(
-      "Project 1 · Session 1 · Message to an agent · 1s ago",
+      `${unnamed} · Session 1 · Message to an agent · 1s ago`,
     );
   });
 

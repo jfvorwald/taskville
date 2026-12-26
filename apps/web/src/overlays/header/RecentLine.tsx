@@ -83,6 +83,7 @@ function useTail(
   const secret = useOptionalSession();
   const projectId = useData((s) => s.state?.projectId, store);
   const [held, setHeld] = useState<{ of: string; store: DataStore; tail: Tail }>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each miss asks for a new read.
   useEffect(() => {
     const head = store.getState().state?.head;
     if (!wanted || secret === null || projectId === undefined || head === undefined) return;

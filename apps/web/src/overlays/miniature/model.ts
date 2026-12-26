@@ -398,6 +398,5 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
     return built;
   }
 
-  /** Who the cards have told apart so far, with the number each project goes by under privacy. */
-  return Object.assign(cards, { identities: () => [...(identities?.values() ?? [])] });
+  return cards;
 }

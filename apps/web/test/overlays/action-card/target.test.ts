@@ -271,10 +271,7 @@ describe("cardTarget, for a request the engine folded into another", () => {
     hold: { ...request({ id: "hold" }), mergedRequestIds: ["first"] },
     other: { ...request({ id: "other" }), mergedRequestIds: [] },
   };
-  const attention = [
-    record("a1", { requestId: "other" }),
-    record("a1", { requestId: "hold" }),
-  ];
+  const attention = [record("a1", { requestId: "other" }), record("a1", { requestId: "hold" })];
 
   it("is the record that holds the asked ID among its merged ones", () => {
     const target = cardTarget({

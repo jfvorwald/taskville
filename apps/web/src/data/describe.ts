@@ -11,7 +11,7 @@ import {
   SILENT_THRESHOLD_MS,
   type ToolCall,
 } from "./domain.ts";
-import { type Identities, localTime, namedAs } from "./identity.ts";
+import { type Identities, localTime, namedAs, projectNumber } from "./identity.ts";
 import { fileSuffix, localQuote, shownName } from "./privacy.ts";
 import type { Change, FileOperation } from "./recent.ts";
 
@@ -524,8 +524,7 @@ export function describeChange(change: Change, options: DescriptionOptions): str
   const { privacy, identities } = options;
   const project = (): string | undefined => {
     if (!privacy) return shownName(options.projectName, 48);
-    const known = [...(identities?.values() ?? [])].find((i) => i.projectId === change.projectId);
-    return known === undefined ? "Project" : `Project ${known.projectNumber}`;
+    return `Project ${projectNumber(change.projectId)}`;
   };
   const what = happened(change, options);
   const who = (): string | undefined => {

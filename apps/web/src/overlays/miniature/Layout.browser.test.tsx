@@ -20,6 +20,7 @@ import { selectionStore } from "../../city/interaction/selection.ts";
 import { CITY_LAYOUT } from "../../city/layout/index.ts";
 import { AgentLabels, agentAnchorId } from "../../city/movement/AgentLabels.tsx";
 import { movementLabels } from "../../city/movement/labels.ts";
+import { projectNumber } from "../../data/identity.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
 import { cityPaletteFromTokens, resolveTokens, themeController } from "../../themes/core/index.ts";
 import { createAnchorSource } from "../host/anchors.ts";
@@ -443,7 +444,7 @@ it("names the project on a card where only one project is shown", async () => {
 
   // Privacy keeps the presenter's safe label, and the name leaves the card at once.
   getSettingsStore().set("privacyMode", true);
-  await vi.waitFor(() => expect(card()).toContain("Project 1"), WAIT);
+  await vi.waitFor(() => expect(card()).toContain(`Project ${projectNumber("p")}`), WAIT);
   expect(card()).not.toContain("Kite Fen");
   getSettingsStore().set("privacyMode", false);
 });

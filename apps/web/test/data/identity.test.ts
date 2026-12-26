@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ScopedAgent } from "../../src/data/cityTypes.ts";
 import type { Agent, Session } from "../../src/data/domain.ts";
-import { identify } from "../../src/data/identity.ts";
+import { identify, projectNumber } from "../../src/data/identity.ts";
 
 // M11.13: the short discriminator of a name (design "Short discriminator").
 
@@ -159,26 +159,43 @@ describe("identify", () => {
     expect(named([ada("1"), newcomer], before)).toEqual(["Ada 11:52", "Ada shoal"]);
   });
 
+  it("gives each project one private number, whoever asks and in whatever order", () => {
+    const harbour = ada("1", { project: "one-harbour" });
+    const quay = ada("2", { project: "one-quay" });
+    const numberIn = (agents: ScopedAgent[], of: ScopedAgent) =>
+      identify(agents, "UTC").get(of.key)?.projectNumber;
+    const first = numberIn([harbour], harbour);
+    const second = numberIn([quay], quay);
+    expect(second).not.toBe(first);
+    expect([numberIn([quay, harbour], quay), numberIn([quay, harbour], harbour)]).toEqual([
+      second,
+      first,
+    ]);
+    expect(projectNumber("one-quay")).toBe(second);
+  });
+
   it("numbers agents and projects in start order, and keeps the numbers", () => {
     const agents = [
-      ada("late", { started: "11:55:00", project: "q" }),
-      ada("early", { started: "11:50:00" }),
+      ada("late", { started: "11:55:00", project: "start-later" }),
+      ada("early", { started: "11:50:00", project: "start-first" }),
     ];
     const first = identify(agents, "UTC");
+    // Projects nobody has asked about yet: the next numbers of the page, in start order.
+    const next = first.get((agents[1] as ScopedAgent).key)?.projectNumber as number;
     const numbers = (identities: typeof first, a: ScopedAgent) => [
       identities.get(a.key)?.projectNumber,
       identities.get(a.key)?.number,
     ];
     expect(agents.map((a) => numbers(first, a))).toEqual([
-      [2, 2],
-      [1, 1],
+      [next + 1, 2],
+      [next, 1],
     ]);
-    const more = [ada("new", { started: "11:00:00", project: "r" }), ...agents];
+    const more = [ada("new", { started: "11:00:00", project: "start-new" }), ...agents];
     const second = identify(more, "UTC", first);
     expect(more.map((a) => numbers(second, a))).toEqual([
-      [3, 3],
-      [2, 2],
-      [1, 1],
+      [next + 2, 3],
+      [next + 1, 2],
+      [next, 1],
     ]);
     expect(identify([], "UTC", second).size).toBe(3);
   });
