@@ -520,6 +520,70 @@ describe("History across projects", () => {
     await expect.poll(recording, WAIT).toBe(false);
   });
 });
+describe("who History's picker and markers name", () => {
+  // Breaks if an ID stands where a name is missing or blank, or two nobody's cannot be told apart.
+  it("says Unknown, each told apart as the cards tell them, and keeps the ID as the key", async () => {
+    const harness = appEngine();
+    const emit = eventLog("alpha");
+    const joins = (agentId: string, displayName: string, kind: string, parent?: string) =>
+      emit(
+        "agent.registered",
+        {
+          sourceAgentId: agentId,
+          displayName,
+          role: "dev",
+          kind,
+          ...(parent === undefined ? {} : { parentAgentId: parent }),
+        },
+        { agentId },
+      );
+    const asked = (agentId: string, requestId: string) =>
+      emit(
+        "request.opened",
+        { requestId, kind: "permission", toolName: "Bash" },
+        { agentId, sessionId: `s-${agentId}`, sourceId: BRIDGE_SOURCE_ID },
+      );
+    harness.engine.add("alpha", [
+      joins("id-lead", "kite keeper", "session"),
+      joins("id-blank", "   ", "subagent", "id-lead"),
+      // Heard of by a request and never registered.
+      asked("id-ghost-one", "r1"),
+      asked("id-ghost-two", "r2"),
+    ]);
+    await mount(harness, { list: false });
+    await openHistory();
+    await expect.poll(recording, WAIT).toBe(true);
+
+    const picker = () => page.getByRole("combobox", { name: "Agent", exact: true });
+    const options = () =>
+      [...(picker().element() as HTMLSelectElement).options]
+        .slice(1)
+        .map((o) => ({ id: o.value, name: o.textContent ?? "" }));
+    await expect.poll(() => options().length, WAIT).toBe(4);
+    expect(
+      options()
+        .map((o) => o.id)
+        .sort(),
+    ).toEqual(["id-blank", "id-ghost-one", "id-ghost-two", "id-lead"]);
+    const names = () => options().map((o) => o.name);
+    await expect.poll(() => new Set(names()).size, WAIT).toBe(4);
+    expect(names().filter((name) => /^Unknown \S/u.test(name))).toHaveLength(3);
+    expect(names().join()).not.toContain("id-");
+
+    const labels = (selector: string) =>
+      [...document.querySelectorAll(selector)].map((e) => e.getAttribute("aria-label") ?? "");
+    const marked = () => labels("button[data-marker]");
+    await expect.poll(() => marked().length, WAIT).toBeGreaterThan(0);
+    expect(marked().join()).toContain("Unknown ");
+    expect(marked().join()).not.toContain("id-");
+    const bars = () => labels('[aria-label="Subagent runs"] [role="img"]');
+    await expect.poll(() => bars().length, WAIT).toBe(1);
+    const blank = options().find((o) => o.id === "id-blank")?.name ?? "";
+    expect(bars()[0]).toContain(`${blank} · `);
+    expect(bars()[0]).not.toContain("id-");
+  });
+});
+
 describe("which project History opens", () => {
   const joins = { role: "dev", kind: "session" } as const;
 

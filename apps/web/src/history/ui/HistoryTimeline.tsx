@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
-import { identityOf, privateName } from "../../data/naming.ts";
+import type { Surface } from "../../data/capabilities.ts";
+import { identitiesOf, privateName, type Recorded } from "../../data/naming.ts";
 import { usePrivacy } from "../../overlays/settings/privacy.ts";
+import { recordedName, useCardNames } from "../../wiring/agentWords.ts";
 import { compressedGaps, GAP_PLAYBACK_MS, GIT_GLYPH } from "../archives/archive-timelines.ts";
 import { CrewBars } from "./crew-bars.tsx";
 import { type RecordedMoment, useHistoryPresentation } from "./HistoryProvider.tsx";
@@ -67,7 +69,7 @@ function dayLabels(days: readonly string[]): string[] {
 }
 
 /** Filtering changes displayed facts and step targets, never the replayed project. */
-export function HistoryTimeline() {
+export function HistoryTimeline({ surface }: { surface: Surface }) {
   const history = useHistoryPresentation();
   const [agentId, setAgentId] = useState("");
   const selected = history.agents.some((agent) => agent.id === agentId) ? agentId : "";
@@ -86,16 +88,35 @@ export function HistoryTimeline() {
     !selected && !next && bounds && sequence > 0 && sequence < bounds.last
       ? sequence + 1
       : undefined;
-  // Under privacy a recorded name is a number, here as on the rows and cards.
+  // Under privacy a recorded name is a number, here as on the rows and cards. Otherwise it is
+  // told apart from a namesake as their card tells it, and an ID is never one.
   const privacy = usePrivacy();
+  useCardNames();
   const projectId = history.store.getState().projectId ?? "";
-  const listed = privacy
-    ? history.agents.map((agent) => ({
-        ...agent,
-        name: privateName(identityOf(projectId, agent)),
-      }))
-    : history.agents;
-  const names = new Map(listed.map((agent) => [agent.id, agent.name]));
+  // Everyone the strip names: those the loaded window's log names, and helpers from before it.
+  const inLog = new Set(history.agents.map((agent) => agent.id));
+  const everyone: readonly Recorded[] = [
+    ...history.agents,
+    ...history.crew
+      .filter((run) => !inLog.has(run.agentId))
+      .map((run) => ({
+        id: run.agentId,
+        name: run.name,
+        kind: "subagent" as const,
+        firstSeenAt: new Date(run.startedAt || 0).toISOString(),
+      })),
+  ];
+  const identities = identitiesOf(projectId, everyone);
+  const names = new Map(
+    everyone.map((one, i) => {
+      const identity = identities[i] as (typeof identities)[number];
+      const name = privacy
+        ? privateName(identity)
+        : recordedName(projectId, one.id, identity, one.name, surface);
+      return [one.id, name];
+    }),
+  );
+  const listed = history.agents.map((agent) => ({ ...agent, name: names.get(agent.id) ?? "" }));
   const range = history.range;
   const family = useMemo(
     () =>
@@ -105,21 +126,11 @@ export function HistoryTimeline() {
     [history.crew, selected],
   );
   // The same array while nothing changed: the bars are built again only for another.
+  const said = JSON.stringify(family.map((run) => names.get(run.agentId)));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `said` stands for the names
   const crew = useMemo(
-    () =>
-      privacy
-        ? family.map((run) => ({
-            ...run,
-            name: privateName(
-              identityOf(projectId, {
-                id: run.agentId,
-                kind: "subagent",
-                firstSeenAt: new Date(run.startedAt || 0).toISOString(),
-              }),
-            ),
-          }))
-        : family,
-    [family, privacy, projectId],
+    () => family.map((run) => ({ ...run, name: names.get(run.agentId) ?? "Unknown" })),
+    [family, said],
   );
   const first = history.range?.first ?? 1;
   const span = Math.max(1, (history.range?.last ?? first) - first);

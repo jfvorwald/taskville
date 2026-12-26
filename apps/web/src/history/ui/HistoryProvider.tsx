@@ -336,7 +336,7 @@ export function HistoryProvider({
             if (!before) {
               agents.set(event.agentId, {
                 id: event.agentId,
-                name: event.agentId,
+                name: "",
                 kind: "unknown",
                 firstSeenAt: seen,
               });

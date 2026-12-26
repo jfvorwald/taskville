@@ -26,6 +26,7 @@ import {
   scopedAgents,
   tellCardNames,
 } from "../data/naming.ts";
+import { shownName } from "../data/privacy.ts";
 import type { DataStore } from "../data/store.ts";
 import { getSettingsStore, type SettingsStore } from "../overlays/settings/store.ts";
 
@@ -97,15 +98,32 @@ function failureOf(project: DescribedProject, { agentId, agent }: ScopedAgent): 
   return failed?.type === "session.turn_failed" ? failed.payload.reason?.text : undefined;
 }
 
+/** What History's picker and markers call someone its log names, by the name it records. */
+export function recordedName(
+  projectId: string,
+  agentId: string,
+  identity: Identity,
+  name: string,
+  surface: Surface,
+): string {
+  const known = shownName(name) ?? "Unknown";
+  // The page may know them by a name recorded at another point, whose sign is not this one's.
+  const then =
+    identity.name === known
+      ? identity
+      : (({ suffix, plain, bare, ...rest }) => ({ ...rest, name: known }))(identity);
+  return signed(projectId, then, agentId, known === "Unknown" ? known : name, surface);
+}
+
 /** A name with the sign their card carries, the name itself kept whole where the card cuts it. */
 function signed(
-  state: ProjectState,
+  projectId: string,
   identity: Identity,
   agentId: string,
   plain: string,
   surface: Surface,
 ): string {
-  const card = cardNameOf(state.projectId, agentId);
+  const card = cardNameOf(projectId, agentId);
   // Someone the city describes no longer, as in an archive, goes by who they are alone: no line
   // of theirs is quoted.
   const said = card?.startsWith(identity.name)
@@ -130,7 +148,7 @@ export function headingName(
   }
   // Someone the state does not hold is called by their ID by some callers: that is no name.
   if (state === null || identity === undefined) return plain === agentId ? "Unknown" : plain;
-  return signed(state, identity, agentId, plain, surface);
+  return signed(state.projectId, identity, agentId, plain, surface);
 }
 
 /** The same without the project, for a list within one. */
@@ -144,7 +162,7 @@ export function familyName(
   const identity = state === null ? undefined : identityIn(state, agentId);
   if (privacy) return identity === undefined ? "An agent" : privateName(identity);
   if (state === null || identity === undefined) return plain;
-  return signed(state, identity, agentId, plain, surface);
+  return signed(state.projectId, identity, agentId, plain, surface);
 }
 
 /** Renders a heading again when what a card calls someone changes. */

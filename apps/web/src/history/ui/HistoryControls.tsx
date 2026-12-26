@@ -139,7 +139,7 @@ export function HistoryControls({ surface }: { surface: Surface }) {
               {new Date(history.time).toLocaleString()}
             </span>
           ) : null}
-          <HistoryTimeline />
+          <HistoryTimeline surface={surface} />
           <button type="button" onClick={history.playing ? history.pause : history.play}>
             {history.playing ? "Pause" : "Play"}
           </button>
