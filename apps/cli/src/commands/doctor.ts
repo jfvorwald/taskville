@@ -163,7 +163,7 @@ function checkShim(home: string): Check {
 }
 
 /** Replaces control characters (an ESC sequence could rewrite the terminal) with a placeholder. */
-const visible = (text: string): string => text.replace(/\p{Cc}/gu, "�");
+export const visible = (text: string): string => text.replace(/\p{Cc}/gu, "�");
 
 async function checkProject(io: Io, probes: DoctorProbes): Promise<Check> {
   const here = [io.cwd];

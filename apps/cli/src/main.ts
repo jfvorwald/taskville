@@ -18,7 +18,7 @@ import { serve } from "./commands/serve.ts";
 import { start } from "./commands/start.ts";
 import { status } from "./commands/status.ts";
 import { unpair } from "./commands/unpair.ts";
-import type { Io } from "./context.ts";
+import { drained, type Io } from "./context.ts";
 import { CliError, EXIT } from "./errors.ts";
 import { PACKAGE_ROOT } from "./package-root.ts";
 
@@ -55,6 +55,7 @@ Commands:
   status --project <id> [--all]               Agents as an indented tree
   events ingest --file <path.jsonl>           Post events from a JSONL file
   events follow --project <id> [--after N]    Stream events
+  events follow --all                         Stream every project's events
   requests [--project <id>] [--all]           List pending requests (read-only)
   import git|transcripts [--project <id>] [--root <path>]   Import history into an archive timeline
       (you start it; transcripts are read for the root from CLAUDE_CONFIG_DIR or ~/.claude and stored redacted)
@@ -150,9 +151,15 @@ if (import.meta.main) {
   const controller = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
     process.once(signal, () => controller.abort());
+  // The reader of a pipe left (`| head`): nobody is there for more output, so stop as for SIGINT.
+  process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+    if (error.code !== "EPIPE") throw error;
+    controller.abort();
+  });
   run(process.argv.slice(2), {
     stdout: (text) => process.stdout.write(text),
     stderr: (text) => process.stderr.write(text),
+    drained: () => drained(process.stdout, controller.signal),
     env: process.env,
     cwd: resolveCwd(process.env, process.cwd(), REPO_ROOT),
     signal: controller.signal,
@@ -167,6 +174,8 @@ if (import.meta.main) {
     buildWeb,
   }).then((code) => {
     process.exitCode = code;
+    // Interrupted while the reader of stdout takes nothing: what it holds would keep Node alive.
+    if (controller.signal.aborted && process.stdout.writableLength > 0) process.exit(code);
   });
 }
 

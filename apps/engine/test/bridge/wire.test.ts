@@ -95,7 +95,7 @@ function boot(holdWindowSeconds?: number) {
   cleanup.push(() => wired.close());
   const secret = pairing.exchange(pairing.issueCode()) ?? "";
   // A viewer on the project, so the bridge holds hook responses.
-  const disconnect = engine.hub.subscribe(PROJECT, { offer: () => {}, end: () => {} });
+  const disconnect = engine.hub.addViewer({ view: "project", projectId: PROJECT });
   cleanup.push(disconnect);
   const asBrowser = (extra: Record<string, string> = {}) => ({
     ...sessionHeaders(secret),

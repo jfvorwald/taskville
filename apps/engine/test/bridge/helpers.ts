@@ -136,7 +136,7 @@ export interface BridgeHarness {
 /**
  * Wires the permission bridge onto an already booted engine and app: project `demo` rooted at
  * CWD, the bridge routes on the app, and a registered Claude Code session agent. No viewer is
- * connected until the test calls `connectViewer()`.
+ * connected until the test calls `connectViewer()`, which stands for a paired window on PROJECT.
  */
 export function wireBridge(
   app: BridgeHarness["app"],
@@ -170,8 +170,17 @@ export function wireBridge(
     bridge,
     scheduler,
     seen,
-    connectViewer: () =>
-      engine.hub.subscribe(PROJECT, { offer: (event) => seen.push(event), end: () => {} }),
+    connectViewer: () => {
+      const leave = engine.hub.addViewer({ view: "project", projectId: PROJECT });
+      const unsubscribe = engine.hub.subscribe(PROJECT, {
+        offer: (event) => seen.push(event),
+        end: () => {},
+      });
+      return () => {
+        unsubscribe();
+        leave();
+      };
+    },
   };
 }
 

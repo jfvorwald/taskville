@@ -44,6 +44,19 @@ function readCursor(c: Context<AppEnv>): number | undefined {
   return Number.isSafeInteger(value) ? value : undefined;
 }
 
+/** The headers of the answer to `HEAD` on an event stream. */
+export const SSE_HEAD = { "Content-Type": "text/event-stream" };
+
+/**
+ * Whether the stream's window says it cannot answer, as while it replays history: `true` with
+ * `observer=true`, `undefined` for any other value of it.
+ */
+export function readObserver(c: Context<AppEnv>): boolean | undefined {
+  const raw = c.req.query("observer");
+  if (raw === undefined) return false;
+  return raw === "true" ? true : undefined;
+}
+
 const unknownProject = (c: Context<AppEnv>) =>
   apiError(c, 404, "unknown_project", "No project with this ID");
 
@@ -120,7 +133,11 @@ export function registerStreamRoutes(app: Hono<AppEnv>, options: StreamRouteOpti
     if (after === undefined) {
       return apiError(c, 400, "bad_request", "Cursor must be a non-negative integer");
     }
+    const observer = readObserver(c);
+    if (observer === undefined) return apiError(c, 400, "bad_request", "observer must be true");
     if (storage.head(projectId) === undefined) return unknownProject(c);
+    // Hono runs this handler for HEAD and drops the body: open no stream that nothing reads.
+    if (c.req.raw.method === "HEAD") return c.body(null, 200, SSE_HEAD);
     // Checked and tracked in the same tick (streamSSE runs the callback up to its
     // first await synchronously), so concurrent requests cannot overshoot the cap.
     if (hub.openStreams() >= maxStreams) {
@@ -153,7 +170,14 @@ export function registerStreamRoutes(app: Hono<AppEnv>, options: StreamRouteOpti
           heartbeatMs,
           drainTimeoutMs,
         });
-        subscriber.onClose(hub.subscribe(projectId, subscriber));
+        // Only a paired window can answer a request, and only while it is not an observer.
+        const leave =
+          bySession && !observer ? hub.addViewer({ view: "project", projectId }) : undefined;
+        const unsubscribe = hub.subscribe(projectId, subscriber);
+        subscriber.onClose(() => {
+          unsubscribe();
+          leave?.();
+        });
         stream.onAbort(() => subscriber.abort());
         try {
           await subscriber.run();

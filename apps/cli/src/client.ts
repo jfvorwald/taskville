@@ -47,7 +47,7 @@ export class EngineClient {
   ): Promise<Response> {
     let response: Response;
     try {
-      response = await fetch(`${this.base}${path}`, {
+      response = await this.fetch(`${this.base}${path}`, {
         method,
         headers: {
           Authorization: `Bearer ${this.#token}`,
@@ -75,6 +75,10 @@ export class EngineClient {
       throw new CliError(EXIT.notFound, message);
     }
     throw new CliError(EXIT.failure, `Engine error ${response.status} (${code}): ${message}`);
+  }
+
+  protected fetch(url: string, init: RequestInit): Promise<Response> {
+    return fetch(url, init);
   }
 
   async json<T>(method: string, path: string, body?: unknown): Promise<T> {

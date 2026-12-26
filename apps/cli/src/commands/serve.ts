@@ -505,7 +505,8 @@ export function composeServe(
     engine = bootEngine({ app, dbPath: prepared.paths.db, logger, now, pairing });
     // Persisted pairings (#113 default): digests in the `pairings` table.
     records.attach(engine.storage.pairingRecords());
-    registerProjectRoutes(app, { storage: engine.storage, now });
+    const onCreated = engine.announceProject;
+    registerProjectRoutes(app, { storage: engine.storage, now, onCreated });
     // Claude Code telemetry (M2.02, M2.03, M2.06): hooks from the shim, tool bodies to evidence.db.
     evidence = openEvidenceStore(prepared.paths.evidenceDb, { now, logger });
     const claudeCode = new ClaudeCodeSource({
@@ -554,7 +555,7 @@ export function composeServe(
     registerImportRoutes(app, imports);
     for (const project of config.projects) {
       try {
-        if (createProject(engine.storage, project, { now })) {
+        if (createProject(engine.storage, project, { now, onCreated })) {
           logger.info({ project: project.id }, "project registered from the config file");
         }
       } catch (error) {
@@ -749,8 +750,9 @@ export async function runEngine(
     await parts.close();
     const listening = server;
     server = undefined;
-    await listening.close();
+    // Before the port is free: whoever takes it next must not find a record that vouches for it.
     removeRuntimeInfo(home);
+    await listening.close();
     release();
     removePage();
     io.stdout("Taskville engine stopped\n");
@@ -763,8 +765,8 @@ export async function runEngine(
     await draining;
     await parts?.close();
     // A failure after listening (a closed terminal, say) must not leave the port open.
-    await server?.close().catch(() => {});
     if (wroteRuntime) removeRuntimeInfo(home);
+    await server?.close().catch(() => {});
     removePage();
     if (error instanceof CliError) throw error;
     throw new CliError(EXIT.failure, `Cannot start the engine: ${(error as Error).message}`);

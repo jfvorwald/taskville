@@ -14,8 +14,9 @@ import { apiError } from "../http/errors.ts";
 import type { CommittedBatch } from "../ingest/index.ts";
 import { domainReducer } from "../ingest/index.ts";
 import type { Storage } from "../storage/index.ts";
+import { serveCityStream } from "./city.ts";
 import type { StreamHub } from "./hub.ts";
-import { CUTOFF_DRAIN_TIMEOUT_MS } from "./routes.ts";
+import { CUTOFF_DRAIN_TIMEOUT_MS, readObserver, SSE_HEAD } from "./routes.ts";
 
 /** How often the feed recomputes attention against the clock, for silence that no event announces. */
 export const ATTENTION_TICK_MS = 30_000;
@@ -276,6 +277,10 @@ export class AttentionSubscriber implements AttentionListener {
 
 export interface AttentionRouteOptions {
   feed: AttentionFeed;
+  /** Read by `view=city`: the registry, and the events a stream missed. */
+  storage: Storage;
+  /** Engine clock for the city registry's `computedAt`. */
+  now?: () => Date;
   hub: StreamHub;
   /** Revoking pairings ends every stream authenticated by a browser session. */
   pairing: PairingStore;
@@ -290,14 +295,28 @@ export interface AttentionRouteOptions {
  * `GET /v1/attention/events` (contracts/http-api.md): the SSE feed of every project's
  * `needs_you` and `trouble` attention. Same grant as the other read routes (CLI token or a paired
  * browser session, never the bridge token), the same stream cap, and the same end on unpair.
+ * With `view=city` the same route carries every project's events instead (city.ts).
  */
 export function registerAttentionRoute(app: Hono<AppEnv>, options: AttentionRouteOptions): void {
-  const { feed, hub, maxStreams } = options;
+  const { feed, hub, maxStreams, storage } = options;
+  const now = options.now ?? (() => new Date());
   const heartbeatMs = options.heartbeatMs ?? SSE_HEARTBEAT_INTERVAL_MS;
   const queueLimit = options.queueLimit ?? SSE_SUBSCRIBER_QUEUE_LIMIT;
   const drainTimeoutMs = options.drainTimeoutMs ?? CUTOFF_DRAIN_TIMEOUT_MS;
 
   app.get("/v1/attention/events", requireScope("read"), (c) => {
+    const view = c.req.query("view");
+    if (view !== undefined && view !== "city") {
+      return apiError(c, 400, "bad_request", "view must be city");
+    }
+    const observer = view === "city" ? readObserver(c) : true;
+    if (observer === undefined) return apiError(c, 400, "bad_request", "observer must be true");
+    const selected = view === "city" ? c.req.query("selected") : undefined;
+    if (selected !== undefined && storage.head(selected) === undefined) {
+      return apiError(c, 404, "unknown_project", "No project with this ID");
+    }
+    // Hono runs this handler for HEAD and drops the body: open no stream that nothing reads.
+    if (c.req.raw.method === "HEAD") return c.body(null, 200, SSE_HEAD);
     // Checked and tracked in the same tick, as for the project streams, so the cap cannot be overshot.
     if (hub.openStreams() >= maxStreams) {
       return apiError(c, 503, "too_many_streams", "Too many open event streams");
@@ -309,6 +328,24 @@ export function registerAttentionRoute(app: Hono<AppEnv>, options: AttentionRout
       stream.onAbort(untrack);
       const unwatch = bySession ? options.pairing.onRevoke(() => stream.abort()) : () => {};
       stream.onAbort(unwatch);
+      if (view === "city") {
+        try {
+          await serveCityStream(stream, {
+            storage,
+            hub,
+            now,
+            queueLimit,
+            heartbeatMs,
+            drainTimeoutMs,
+            viewer: bySession && !observer,
+            selected,
+          });
+        } finally {
+          unwatch();
+          untrack();
+        }
+        return;
+      }
       const subscriber = new AttentionSubscriber(stream, {
         queueLimit,
         heartbeatMs,

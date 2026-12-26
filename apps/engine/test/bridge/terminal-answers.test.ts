@@ -574,7 +574,7 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
       root,
       otherRoot,
       linkedRoot,
-      connectViewer: () => engine.hub.subscribe(PROJECT, { offer: () => {}, end: () => {} }),
+      connectViewer: () => engine.hub.addViewer({ view: "project", projectId: PROJECT }),
       open(
         toolInput: Record<string, unknown> = message,
         toolName = "SendMessage",

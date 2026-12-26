@@ -117,7 +117,9 @@ Other subscribers are unaffected. A cut-off client that has not read the final
 `resnapshot` frame within 5 s is aborted. At most 64 streams are open at once;
 above that the route answers `503 too_many_streams`. Revoking pairings
 (`POST /v1/pairing/revoke`) ends every stream opened with a browser session
-(security review #17, F1 and F5).
+(security review #17, F1 and F5). A stream opened with a browser session is a viewer of its
+project, unless it is opened with `observer=true` ("Viewers and holds"; any other value of
+`observer` is `400 bad_request`).
 
 ### Timelines (M6.01)
 
@@ -200,6 +202,52 @@ each commit and on a timer (30 s by default, `BootOptions.attentionTickMs`) so
 silence appears without an event. Frames carry no `id` and the feed is not resumable:
 a reconnect starts with a fresh snapshot, which replaces what the client held. A client
 that stops reading fills its 1,000 frame queue and is disconnected.
+
+### `GET /v1/attention/events?view=city&selected=<projectId>&observer=true` (SSE, M11.11)
+
+Every project's events on one connection, so a client that shows all projects needs no stream per
+project. Same route, credentials, 64-stream cap, revocation, heartbeat interval, and 5 s write
+timeout as the feed above. Without `view` the route is the attention feed, unchanged; any other
+value of `view` is `400 bad_request`. `selected` is optional and names the project the window has
+selected (`404 unknown_project` if there is none with that ID); a client changes it by
+reconnecting. `observer=true`, also optional, says the window cannot answer now, as while it
+replays history (any other value is `400 bad_request`). Both affect only who can hold a request
+("Viewers and holds"), never what is sent.
+
+No frame has an `id`, because every project has its own sequence, and the stream is not resumable
+by cursor: after a reconnect the new registry's heads tell a client which projects it is behind
+in, and it reads those events from the timeline routes.
+
+```text
+event: registry           (first frame)
+data: {"projects":[{"id","name","builtin","head"}],"computedAt"}
+
+event: event              (one committed event of any project)
+data: <StoredEnvelope JSON>
+
+event: project            (a project created after the registry)
+data: {"id","name","builtin","head"}
+
+event: resnapshot
+data: {"reason":"gap","projectId","head"} | {"reason":"slow_consumer"}
+
+event: heartbeat          (every 15 s)
+data: {"heads":{"<projectId>":43}}
+```
+
+- `registry` lists every project, sorted by ID, with heads read in one transaction. An engine that
+  does not know `view` answers with `snapshot` first, which is how a client tells them apart.
+- After the registry, each committed event with a sequence above its project's announced head is
+  sent exactly once, in order within its project. There is no order between projects. A client
+  reads anything at or below a head from the timeline routes.
+- `project` follows the commit of a project's creation and comes before any of its events, which
+  continue above its `head`.
+- A gap in one project (a commit by another connection, or a broadcast that was missed) is found by
+  that project's next event or by the check each heartbeat makes against storage. Up to 256 missed
+  events are read back from storage and sent. A larger gap sends `resnapshot` / `gap` with the
+  project's new head, and the stream goes on from there.
+- All projects share one queue of 1,000 frames. On overflow the stream sends `resnapshot` /
+  `slow_consumer` and ends, as a project stream does; reconnecting gives a new registry.
 
 ### Agent feed, crew, and evidence (M5.01)
 
@@ -373,6 +421,27 @@ The same `idempotencyKey` with the same command returns the same command and sta
 ask the bridge or run the opener again, also after its request has closed. A `GET /v1/commands/:id` for a paired session returns
 `200 { "command" }` or `404 unknown_command`.
 
+### Viewers and holds (M11.11, decision #589)
+
+A viewer is a stream that a paired browser session holds open: a project stream, or a city stream
+(`GET /v1/attention/events?view=city`). Nothing else is one: not a stream opened with
+`observer=true`, which a window that is replaying history must use, not a stream opened with the CLI
+token, not an agent feed, not the attention feed without a view, and not any other read. A viewer
+stops counting when its stream closes, is cut off, or its pairing is revoked.
+
+| Viewer | Claude Code request | Codex request |
+| --- | --- | --- |
+| Project stream of the request's project | held | held |
+| City stream with `selected` = the request's project | held | held |
+| City stream, the only project in storage (the built-in one counts) | held | held |
+| City stream otherwise | held | not held |
+
+The rule is applied once, when the hook arrives, to the viewers connected then. A window that
+connects or selects another project afterwards neither starts a hold nor takes one back. A Codex
+request (`POST /v1/bridge/codex/permission`) waits 5 seconds by default, because Codex shows no
+terminal prompt while its hook runs. With no eligible viewer the request is recorded and the hook
+returns at once to the terminal.
+
 ### `POST /v1/bridge/claude-code/permission` (M4.02)
 
 The Claude Code `PermissionRequest` `http` hook (ARCHITECTURE.md 8.1). Accepts the bridge token
@@ -387,14 +456,14 @@ telemetry validates it, at most 100 characters) is treated as absent: no `correl
 same absent value in the `PostToolUse` match.
 
 The engine records `request.opened` (source `taskville:bridge`, answerable) and holds the response
-while a viewer is connected on the project, for `bridge.holdWindowSeconds` (default 90). Answers:
+while an eligible viewer is connected (below), for `bridge.holdWindowSeconds` (default 90). Answers:
 
 - City decision within the window: `200` with the hook JSON, `{ "hookSpecificOutput": {
   "hookEventName": "PermissionRequest", "decision": { "behavior": "allow" } } }` or the same with
   `{ "behavior": "deny", "message": "..." }`.
-- Window over, no viewer connected, or engine shutdown: `200` with an empty body, so Claude Code
-  falls through to its own dialog. With no viewer the request is still recorded (the agent turns
-  red) under the source `taskville:bridge-unheld`, so it is never answerable. A request that fell
+- Window over, no eligible viewer, or engine shutdown: `200` with an empty body, so Claude Code
+  falls through to its own dialog. With no eligible viewer the request is still recorded (the agent
+  turns red) under the source `taskville:bridge-unheld`, so it is never answerable. A request that fell
   through stays open until a matching `PostToolUse` closes it or the next engine start expires it.
 - Over a cap: at most 64 responses are held at once and a held request's serialized input is at
   most 256 KiB (262,144 UTF-8 bytes). A request over either cap is recorded unheld (source
