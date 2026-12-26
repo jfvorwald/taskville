@@ -257,7 +257,6 @@ function ProjectAgents({
   );
   useEffect(() => () => describer.dispose(), [describer]);
 
-
   // Who the waiting lines leave to their counts, kept as state only so that a change renders.
   const [waiting, setWaiting] = useState<{
     readonly ids: ReadonlySet<string>;
