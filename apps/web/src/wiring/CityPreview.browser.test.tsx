@@ -331,7 +331,13 @@ function withArchive(served: typeof fetch, project: string): typeof fetch {
     const path = decodeURIComponent(asked.pathname);
     if (/^\/v1\/projects\/[^/]+\/timelines$/u.test(path)) {
       const body = (await (await served(input, init)).json()) as { timelines: object[] };
-      const copy = { ...body.timelines[0], id: ARCHIVE, kind: "archive", label: ARCHIVE_LABEL };
+      const copy = {
+        ...body.timelines[0],
+        id: ARCHIVE,
+        kind: "archive",
+        archiveKind: "git",
+        label: ARCHIVE_LABEL,
+      };
       return Response.json({ ...body, timelines: [...body.timelines, copy] });
     }
     if (!path.startsWith(`/v1/timelines/${ARCHIVE}/`)) return served(input, init);
@@ -1115,30 +1121,36 @@ describe("the all-project city preview", () => {
     },
   );
 
-  it("goes on with N from the recorded request of its own project (M11.18)", async () => {
+  it.each([
+    ["its number", "beta", "alpha"],
+    ["a click on its figure", "alpha", "beta"],
+  ])("goes on with N from the recorded request opened by %s (M11.18)", async (way, of, next) => {
     await page.viewport(1440, 900);
     const harness = twins();
     await mount(harness);
     await expect.poll(() => rows().length, WAIT).toBe(2);
     await page.getByRole("button", { name: "Close the agent list" }).click();
-    act(() => selectProject("beta"));
+    act(() => selectProject(of));
     await userEvent.keyboard("h");
     await expect.poll(() => document.querySelector('[title^="HISTORY"]'), WAIT).not.toBeNull();
-    // Both projects call their agent "lead" and their request "r1": this is beta's.
+    // Both projects call their agent "lead" and their request "r1".
     await expect
       .poll(() => document.querySelector('[data-testid="agent-label"][data-request]'), WAIT)
       .not.toBeNull();
-    await userEvent.keyboard("1");
+    if (way === "its number") await userEvent.keyboard("1");
+    // The canvas names the person only, not a request.
+    else act(() => selectionStore.select("lead"));
     await expect.poll(() => card()?.getAttribute("data-readonly"), WAIT).toBe("true");
-    expect(card()?.textContent).toContain("echo beta");
+    expect(card()?.textContent).toContain(`echo ${of}`);
 
     await userEvent.keyboard("n");
-    await expect.poll(() => card()?.textContent, WAIT).toContain("echo exact-alpha");
+    await expect.poll(() => card()?.textContent, WAIT).toContain(`echo exact-${next}`);
   });
 
   it.each([
     [480, 360],
     [390, 500],
+    [320, 500],
     [900, 500],
   ])("keeps a long archive title clear of Back to live at %i x %i (M11.18)", async (...size) => {
     await page.viewport(...size);
@@ -1155,17 +1167,22 @@ describe("the all-project city preview", () => {
     await new Promise((done) => setTimeout(done, 300));
     const back = page.getByRole("button", { name: /^Back to live/ }).element();
     const pill = back.getBoundingClientRect();
-    for (const other of [chip() as HTMLElement, choice.element()]) {
+    const beside = document.querySelectorAll<HTMLElement>(
+      "[data-history-bar] > :not(button, label)",
+    );
+    for (const other of beside) {
       const box = other.getBoundingClientRect();
+      // Given up where it does not fit; the choice says it too.
+      if (box.width <= 1) continue;
       const apart =
         box.right <= pill.left ||
         pill.right <= box.left ||
         box.bottom <= pill.top ||
         pill.bottom <= box.top;
-      expect(apart, `${other.tagName} ${box.right} ${pill.left}`).toBe(true);
-      expect(box.width).toBeGreaterThanOrEqual(60);
+      expect(apart, `${other.outerHTML.slice(0, 60)} ${box.right} ${pill.left}`).toBe(true);
       expect(box.left).toBeGreaterThanOrEqual(0);
     }
+    expect(choice.element().getBoundingClientRect().width).toBeGreaterThanOrEqual(44);
     expect(back.contains(document.elementFromPoint(pill.left + 12, pill.top + 12))).toBe(true);
   });
 

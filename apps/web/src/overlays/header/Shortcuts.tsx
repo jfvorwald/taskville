@@ -30,6 +30,8 @@ export interface ShortcutsProps extends CardListProps {
   readonly openLive: (of: string, agentId: string, requestId: string) => void;
   /** The project of a selected ID, where the city's IDs say more than the current project. */
   readonly current: (agentId: string) => string | undefined;
+  /** The request on the open card, also where only its person was chosen. */
+  readonly shown: string | undefined;
 }
 
 const compareText = (a: string, b: string) => (a < b ? -1 : Number(a > b));
@@ -177,21 +179,20 @@ export function Shortcuts(props: ShortcutsProps) {
       const here = now.mode === "live" ? latest.current.listed(now.store.now()) : [];
       const strict = getSettingsStore().getSnapshot().strictAttribution;
       const covered = new Set(here.map((card) => card.projectId));
+      const news = now.waiting();
+      // The news' time for every request it knows: a project's own record can give another, and
+      // the order would change with the project shown.
+      const told = new Map(news.map((one) => [`${one.of} ${one.requestId}`, one.since]));
+      const since = (of: string, { id, openedAt }: { id: string; openedAt: string }) =>
+        told.get(`${of} ${id}`) ?? openedAt;
       return [
-        ...here.flatMap((card) =>
-          card.request === undefined
-            ? []
-            : [
-                {
-                  of: card.projectId ?? projectSelection.getState().projectId,
-                  id: card.request.id,
-                  since: card.request.openedAt,
-                  open: () => open(card),
-                },
-              ],
-        ),
-        ...now
-          .waiting()
+        ...here.flatMap((card) => {
+          const { request } = card;
+          if (request === undefined) return [];
+          const of = card.projectId ?? projectSelection.getState().projectId;
+          return [{ of, id: request.id, since: since(of, request), open: () => open(card) }];
+        }),
+        ...news
           .filter((one) => !covered.has(one.of) && !(strict && one.guessed))
           .map((one) => ({
             of: one.of,
@@ -213,14 +214,12 @@ export function Shortcuts(props: ShortcutsProps) {
     const cycle = () => {
       const all = everywhere();
       const selected = selectionStore.getSnapshot();
+      const { shown } = latest.current.props;
       const of =
         (selected === null ? undefined : latest.current.props.current(selected)) ??
         projectSelection.getState().projectId;
       // A request is known by its project and its ID: projects repeat each other's.
-      const at =
-        selected === null
-          ? -1
-          : all.findIndex((one) => one.of === of && one.id === selectionStore.getRequest());
+      const at = selected === null ? -1 : all.findIndex((one) => one.of === of && one.id === shown);
       all[(at + 1) % all.length]?.open();
     };
     const onKey = (event: KeyboardEvent) => {

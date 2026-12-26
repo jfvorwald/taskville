@@ -344,6 +344,24 @@
   }
 }
 
+/* Too narrow for both beside the button: the choice of recording says its name and its kind. */
+@media (max-width: 439px) and (max-height: 539px) {
+  .layer :global([data-history-bar]:has(> select) > span:not([role="status"])) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .layer :global([data-history-bar] > select) {
+    margin-inline-end: calc(var(--tv-back, 160px) - 44px);
+  }
+}
+
 /* With nothing to draw, what reads stands alone and History keeps the header's row. */
 .undrawn :global([role="group"][aria-label="Camera"]) {
   display: none;

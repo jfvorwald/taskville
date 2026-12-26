@@ -508,6 +508,10 @@ export function OverlayRoot({
             waiting={waiting}
             openLive={openLive}
             // A recording's IDs are its project's own, which another project may repeat.
+            shown={
+              asked ??
+              (live ? (preview?.plain(liveTarget) ?? liveTarget) : recordedTarget)?.requestId
+            }
             current={(agentId) => (live ? preview?.ref(agentId)?.projectId : projectId)}
           />
         </SettingsOpenContext.Provider>

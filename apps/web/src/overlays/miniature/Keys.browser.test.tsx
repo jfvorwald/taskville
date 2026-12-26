@@ -499,8 +499,15 @@ it("cycles N through every project's open requests in the view of one project", 
   await at("p", "asker-1-first");
 });
 
-/** Three projects, each with one request, all of them made at the same moment. */
-function tied(guessed: readonly string[] = []) {
+/**
+ * Three projects, each with one request, all of them made at the same moment: `opened` and `told`
+ * give the second a project's own record has, and the second the news gives.
+ */
+function tied(
+  guessed: readonly string[] = [],
+  opened: Record<string, number> = {},
+  told: Record<string, number> = {},
+) {
   const engine = new FakeCityEngine();
   const feed = ["p", "q", "r"].map((project) => {
     const emit = eventLog(project);
@@ -516,7 +523,7 @@ function tied(guessed: readonly string[] = []) {
           toolName: "Bash",
           inputPreview: JSON.stringify({ command: `echo ${project}` }),
         },
-        { ...ids, sourceId: BRIDGE_SOURCE_ID, at: 9 },
+        { ...ids, sourceId: BRIDGE_SOURCE_ID, at: opened[project] ?? 9 },
       ),
     ]);
     return {
@@ -528,7 +535,7 @@ function tied(guessed: readonly string[] = []) {
           level: "needs_you",
           reason: "permission",
           requestId: `${project}-request`,
-          since: new Date(Date.UTC(2026, 9, 30, 10, 0, 9)).toISOString(),
+          since: new Date(Date.UTC(2026, 9, 30, 10, 0, told[project] ?? 9)).toISOString(),
           heuristic: guessed.includes(project),
         },
       ],
@@ -558,6 +565,13 @@ it("reaches every one of several requests made at the same moment with N", async
   await served(engine, feed);
   await vi.waitFor(() => expect(requestRow("p-request")).not.toBeNull(), WAIT);
   expect(await visits(4)).toEqual(["p", "q", "r", "p"]);
+});
+
+it("keeps one order with N where a project's own time for its request is not the news' time", async () => {
+  const { engine, feed } = tied([], { p: 8, q: 8, r: 10 }, { p: 9, q: 8, r: 10 });
+  await served(engine, feed);
+  await vi.waitFor(() => expect(requestRow("p-request")).not.toBeNull(), WAIT);
+  expect(await visits(4)).toEqual(["q", "p", "r", "q"]);
 });
 
 it("passes over a guessed request elsewhere while strict attribution is on", async () => {
