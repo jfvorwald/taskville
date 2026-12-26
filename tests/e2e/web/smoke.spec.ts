@@ -47,11 +47,16 @@ test.afterAll(async () => {
 const named = (scope: Locator, name: string) =>
   scope.filter({ has: page.getByText(name, { exact: true }) });
 
-/** Clears the city selection with Escape. A focused list row would swallow the key, so blur first. */
+/** Clears the city selection with Escape. A focused list row would swallow the key, so blur first.
+ *  Escape closes what is on top first (M11.18): an open list, which is opened again afterwards. */
 const clearSelection = async () => {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  const agents = page.getByRole("button", { name: /^Agents \d+$/ });
+  const open = (await agents.getAttribute("aria-expanded")) === "true";
+  if (open) await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await expect(controls).toHaveAttribute("data-selected-id", "");
+  if (open) await agents.click();
 };
 
 /** The ids, in the scene's own label order, of the agents the city shows. */
@@ -96,6 +101,24 @@ test("the list selection reaches the city controls", async () => {
   }
 });
 
+/** Where a card's line ends, once the camera has finished moving aside for the list. */
+const lineEnd = async (id: string) => {
+  const read = () =>
+    page.locator(`[data-testid="miniature-line"][data-for="${id}"]`).evaluate((line) => {
+      const origin = line.closest("svg")?.getBoundingClientRect();
+      const { x, y } = (line as SVGElement).dataset;
+      return { x: (origin?.left ?? 0) + Number(x), y: (origin?.top ?? 0) + Number(y) };
+    });
+  let at = await read();
+  await expect(async () => {
+    const before = at;
+    await page.waitForTimeout(250);
+    at = await read();
+    expect(at).toEqual(before);
+  }).toPass({ timeout: 10_000 });
+  return at;
+};
+
 test("clicking an agent in the city selects it, and the list follows", async () => {
   // No URL hooks: each card's line ends on its own figure, and neither the line nor the city
   // around the figure takes the click from the canvas. Wait until the agent is not travelling
@@ -111,19 +134,15 @@ test("clicking an agent in the city selects it, and the list follows", async () 
 
     // Try a few points about the line's end until one hits the agent.
     let hit = false;
-    for (const down of [0, -10, 10, -22]) {
-      const at = await page
-        .locator(`[data-testid="miniature-line"][data-for="${id}"]`)
-        .evaluate((line) => {
-          const origin = line.closest("svg")?.getBoundingClientRect();
-          const { x, y } = (line as SVGElement).dataset;
-          return { x: (origin?.left ?? 0) + Number(x), y: (origin?.top ?? 0) + Number(y) };
-        });
+    for (const down of [-10, -22, 0, 10]) {
+      const at = await lineEnd(id);
       await page.mouse.click(at.x, at.y + down);
       if ((await controls.getAttribute("data-selected-id")) === id) {
         hit = true;
         break;
       }
+      // Another figure stands close by: close what it opened before the next point.
+      if ((await controls.getAttribute("data-selected-id")) !== "") await clearSelection();
     }
     expect(hit, `a click on ${name}'s figure selects ${name}`).toBe(true);
     await expect(named(items, name)).toHaveAttribute("aria-selected", "true");
