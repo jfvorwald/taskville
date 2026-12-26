@@ -57,6 +57,10 @@ it("mounted history presents the identical live quip and recorded tool fact desp
   expect(recorded.requests["recorded-request"].toolName).toBe("Read");
   expect(engine.current.requests["current-request"].toolName).toBe("Write");
   vi.stubGlobal("fetch", engine.fetcher);
+  // Speech is drawn over the city at desktop size; under it the list speaks (M11.18).
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(1440, 900);
+  cleanups.push(() => page.viewport(innerWidth, innerHeight));
   // Control only the existing store clock for the live baseline, never pickQuip or Bubbles.
   const clock = vi.spyOn(dataStore, "now").mockReturnValue(recordedTime);
   selectProject(PROJECT);

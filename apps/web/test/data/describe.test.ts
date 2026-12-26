@@ -17,7 +17,7 @@ import {
   describeChange,
   paceDescription,
 } from "../../src/data/describe.ts";
-import { identify } from "../../src/data/identity.ts";
+import { identify, projectNumber } from "../../src/data/identity.ts";
 import { recentChanges } from "../../src/data/recent.ts";
 import { agentListRows } from "../../src/overlays/agent-list/rows.ts";
 import { at, type Emit, eventLog } from "./fake-city-engine.ts";
@@ -615,6 +615,18 @@ describe("requests", () => {
     expect(asking(payload).line).toBe("Permission needed · Input unknown");
   });
 
+  it("gives a known input on its own, for where the need goes without saying", () => {
+    const run = input("Bash", { command: "pnpm test -- canopy" });
+    expect(asking(run)).toMatchObject({
+      line: "Permission needed · Run “pnpm test -- canopy”",
+      input: "Run “pnpm test -- canopy”",
+    });
+    expect(asking({ toolName: "Bash" })).not.toHaveProperty("input");
+    expect(asking(run, {}, { privacy: true })).not.toHaveProperty("input");
+    // A guess is said in the line, so the line is shown whole.
+    expect(asking({ ...run, heuristic: true })).not.toHaveProperty("input");
+  });
+
   it("says an answer is needed for a question", () => {
     expect(asking({ kind: "elicitation" }).line).toBe("Answer needed · Input unknown");
     expect(asking({ kind: "input" }, {}, { privacy: true }).line).toBe("Answer needed");
@@ -966,6 +978,7 @@ describe("one quoted line", () => {
 });
 
 describe("recent changes", () => {
+  const unnamed = `Project ${projectNumber("kite-fen")}`;
   const emit = eventLog("kite-fen");
   const events = [
     emit(
@@ -989,7 +1002,7 @@ describe("recent changes", () => {
 
   it("credits a commit and a merge to no one", () => {
     expect(say(commit)).toBe("Kite Fen · Commit aa11000 · “Add color samples” · 1s ago");
-    expect(say(commit, { privacy: true })).toBe("Project 1 · Commit · 1s ago");
+    expect(say(commit, { privacy: true })).toBe(`${unnamed} · Commit · 1s ago`);
     const merge = emit(
       "git.merge",
       { repo: "/r", sha: "bb220000", parents: ["aa11000", "cc33000"] },
@@ -1005,7 +1018,8 @@ describe("recent changes", () => {
       { requestId: "r", kind: "permission", heuristic: true },
       "Permission needed",
     ],
-    ["request.resolved", { requestId: "r", resolution: "answered_elsewhere" }, "Request answered"],
+    // The wait ended, by an interrupt too: nothing says that anybody answered.
+    ["request.resolved", { requestId: "r", resolution: "answered_elsewhere" }, "Request closed"],
     ["request.expired", { requestId: "r" }, "Request expired"],
     ["session.turn_ended", {}, "Turn ended"],
     ["session.turn_failed", {}, "Turn failed"],
@@ -1021,8 +1035,16 @@ describe("recent changes", () => {
     const heuristic = "heuristic" in payload && type === "request.opened";
     expect(say(event)).toBe(`Kite Fen · ${heuristic ? "Possibly " : ""}Ada · ${what} · 1s ago`);
     const hidden = say(event, { privacy: true });
-    expect(hidden).toMatch(/^Project 1 · (Possibly )?Session 1 · /);
+    expect(hidden).toMatch(new RegExp(`^${unnamed} · (Possibly )?Session 1 · `));
     expect(hidden).not.toMatch(/Ada|Kite|Sort|Done|“/);
+  });
+
+  it("asks for nothing when a request arrives late, and claims no end of it", () => {
+    for (const kind of ["permission", "input"] as const) {
+      const event = emit("request.opened", { requestId: "r", kind }, of(10));
+      const said = "Kite Fen · Ada · Earlier request reported · 1s ago";
+      expect(say({ ...event, late: true })).toBe(said);
+    }
   });
 
   it.each([
@@ -1063,14 +1085,14 @@ describe("recent changes", () => {
     const said = (privacy: boolean) =>
       describeChange(folded, options(61, { identities, projectName: "Kite Fen", privacy }));
     expect(said(false)).toBe("Kite Fen · Ada · Edited 2 files · 1m ago");
-    expect(said(true)).toBe("Project 1 · Session 1 · Edited 2 files · 1m ago");
+    expect(said(true)).toBe(`${unnamed} · Session 1 · Edited 2 files · 1m ago`);
   });
 
   it("names a recorded message recipient and nothing else", () => {
     const message = emit("team.message", { to: "Ada", kind: "message" }, of(10));
     expect(say(message)).toBe("Kite Fen · Ada · Message to Ada · 1s ago");
     expect(say(message, { privacy: true })).toBe(
-      "Project 1 · Session 1 · Message to an agent · 1s ago",
+      `${unnamed} · Session 1 · Message to an agent · 1s ago`,
     );
   });
 

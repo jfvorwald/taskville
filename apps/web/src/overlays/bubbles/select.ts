@@ -23,11 +23,20 @@ export interface Bubble {
   fact: string | null;
 }
 
+/**
+ * The IDs a line and its moments are seeded from, where the ones shown are not the project's own:
+ * the city tells apart projects that share an ID, and History does not (M11.18).
+ */
+export type SeedOf = (agentId: string, eventId: string) => { agentId: string; eventId: string };
+
+export const ownIds: SeedOf = (agentId, eventId) => ({ agentId, eventId });
+
 export interface SelectOptions {
   selectedAgentId: string | null | undefined;
   /** The clock `sinceMs` is on. The wait is `now - sinceMs`, so ranking by it is ranking by start. */
   now: number;
   theme: string;
+  seedOf?: SeedOf | undefined;
 }
 
 const RANK: Record<QuipLevel, number> = { needs_you: 0, trouble: 1, waiting: 2 };
@@ -39,7 +48,7 @@ const RANK: Record<QuipLevel, number> = { needs_you: 0, trouble: 1, waiting: 2 }
  */
 export function selectBubbles(
   candidates: readonly BubbleCandidate[],
-  { selectedAgentId, theme }: SelectOptions,
+  { selectedAgentId, theme, seedOf = ownIds }: SelectOptions,
 ): Bubble[] {
   const shown = candidates
     .filter((c) => c.level !== "waiting" || c.agentId === selectedAgentId)
@@ -59,7 +68,7 @@ export function selectBubbles(
     bubbles.push({
       agentId: c.agentId,
       level: c.level,
-      line: pickQuip({ agentId: c.agentId, eventId: c.eventId, level: c.level, theme }),
+      line: pickQuip({ ...seedOf(c.agentId, c.eventId), level: c.level, theme }),
       fact: bubbleFact({ level: c.level, toolName: c.toolName }),
     });
   }

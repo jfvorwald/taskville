@@ -6,6 +6,7 @@ import { dataStore } from "../../data/store.ts";
 import { createAnchorSource } from "../host/anchors.ts";
 import { resolveActiveOverlays } from "../host/registry.ts";
 import type { AnchorSource, OverlayProps } from "../host/types.ts";
+import { crowd, occupied } from "../miniature/occupied.ts";
 import { getSettingsStore } from "../settings/index.ts";
 import { Bubbles, bubblesOverlay } from "./Bubbles.tsx";
 
@@ -94,6 +95,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  occupied.clear();
+  crowd.clear();
   dataStore.getState().reset("unsorted");
   getSettingsStore().set("reducedMotion", "system");
 });
@@ -186,6 +189,59 @@ describe("Bubbles overlay cap and offscreen agents", () => {
     expect(visibleBubble("a1")).toBe(false);
     anchors.setAnchor("agent:a1", [0, 0, 0]);
     await expect.poll(() => visibleBubble("a1")).toBe(true);
+  });
+});
+
+// M11.18: a bubble is dropped before it covers a card, a sign or a request.
+describe("Bubbles overlay and what is on screen", () => {
+  const visible = (agentId: string) => {
+    const el = bubbleOf(agentId);
+    return el !== undefined && getComputedStyle(el).visibility === "visible";
+  };
+
+  it("drops the bubble that would cover a card, and keeps the other", async () => {
+    seed([permission("a1", "req-1"), permission("a2", "req-2", 200)]);
+    // a1 is at x = 90, a2 at x = 225; both hang above y = 300.
+    const source = createAnchorSource();
+    source.setAnchor("agent:a1", [-0.8, 0, 0]);
+    source.setAnchor("agent:a2", [0.5, 0, 0]);
+    source.setProjection(IDENTITY, SIZE);
+    await render(
+      <Frame>
+        <Bubbles {...props(source)} />
+      </Frame>,
+    );
+    await expect.poll(() => visible("a1") && visible("a2")).toBe(true);
+    occupied.set([{ left: 0, top: 200, right: 120, bottom: 300 }]);
+    await expect.poll(() => visible("a1")).toBe(false);
+    expect(visible("a2")).toBe(true);
+    occupied.clear();
+    await expect.poll(() => visible("a1")).toBe(true);
+  });
+});
+
+describe("Bubbles overlay and who is on screen", () => {
+  it("drops the bubble that would cover a person", async () => {
+    seed([permission("a1", "req-1"), permission("a2", "req-2", 200)]);
+    const source = createAnchorSource();
+    source.setAnchor("agent:a1", [-0.8, 0, 0]);
+    source.setAnchor("agent:a2", [0.5, 0, 0]);
+    source.setProjection(IDENTITY, SIZE);
+    await render(
+      <Frame>
+        <Bubbles {...props(source)} />
+      </Frame>,
+    );
+    const visible = (agentId: string) => {
+      const el = bubbleOf(agentId);
+      return el !== undefined && getComputedStyle(el).visibility === "visible";
+    };
+    await expect.poll(() => visible("a1") && visible("a2")).toBe(true);
+    crowd.set([{ left: 60, top: 250, right: 114, bottom: 344 }]);
+    await expect.poll(() => visible("a1")).toBe(false);
+    expect(visible("a2")).toBe(true);
+    crowd.clear();
+    await expect.poll(() => visible("a1")).toBe(true);
   });
 });
 

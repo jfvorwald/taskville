@@ -20,6 +20,11 @@
   box-sizing: border-box;
 }
 
+/* In the header's place in the page, it is still put where it is on the screen. */
+:global([data-slot="header"]) .header {
+  position: fixed;
+}
+
 .timeline {
   bottom: 24px;
   left: 20%;
@@ -98,4 +103,34 @@
 .markers button[aria-pressed="true"] {
   outline: 2px solid var(--tv-focus);
   outline-offset: 2px;
+}
+
+.header button[aria-label="History"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.mark {
+  flex: none;
+  width: calc(20 * var(--tv-u, 1px));
+  height: calc(20 * var(--tv-u, 1px));
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+/* The moment shown, where the row under the header is too narrow for it (M11.18). */
+.now {
+  display: none;
+}
+
+@media (max-height: 539px) {
+  .now {
+    display: block;
+    flex-basis: 100%;
+  }
 }

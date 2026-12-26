@@ -1,0 +1,521 @@
+/*
+ * The cards beside the city (M11.18). No transition and no animation: nothing slides or pulses,
+ * with or without reduced motion.
+ */
+.layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.lines {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* A casing under each line, so that it reads on pale and dark ground alike. */
+.casing {
+  stroke: var(--tv-surface);
+  stroke-width: 3.5;
+  opacity: 0.85;
+}
+
+.stroke {
+  stroke-width: 1.4;
+}
+
+/* A card's line and time carry its project's colour, where the project is known. */
+.line .stroke {
+  stroke: var(--tv-project, var(--tv-text-muted));
+}
+
+.line circle {
+  fill: var(--tv-project, var(--tv-text-muted));
+}
+
+.needLine .stroke {
+  stroke: var(--tv-need-line);
+  stroke-width: 1.8;
+}
+
+.needLine circle {
+  fill: var(--tv-need-line);
+}
+
+.line[data-lit="true"] .stroke {
+  stroke: var(--tv-focus);
+  stroke-width: 2.4;
+}
+
+.card,
+.entry,
+.rest {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  margin: 0;
+  font: inherit;
+  font-size: calc(14 * var(--tv-u, 1px));
+  line-height: 1.35;
+  text-align: start;
+  font-variant-numeric: tabular-nums;
+  color: var(--tv-text);
+  background: var(--tv-surface);
+  border: 1px solid var(--tv-text-muted);
+  border-radius: max(var(--tv-radius), 8px);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.card {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: calc(232 * var(--tv-u, 1px));
+  max-width: calc(320 * var(--tv-u, 1px));
+  min-height: 44px;
+  padding: calc(7 * var(--tv-u, 1px)) calc(11 * var(--tv-u, 1px)) calc(8 * var(--tv-u, 1px));
+  box-shadow: 0 4px 12px rgb(8 19 38 / 20%);
+}
+
+.card:hover,
+.card[data-lit="true"],
+.entry:hover,
+.rest:hover {
+  border-color: var(--tv-focus);
+  box-shadow: 0 0 0 1px var(--tv-focus);
+}
+
+.card:focus-visible,
+.entry:focus-visible,
+.rest:focus-visible {
+  outline: 3px solid var(--tv-focus);
+  outline-offset: 2px;
+}
+
+/* Amber and dark ink in every theme; the dark edge carries the outline on a pale city. */
+.need {
+  color: var(--tv-need-ink);
+  background: var(--tv-need-bg);
+  border: 2px solid var(--tv-need-edge);
+  box-shadow: 0 0 0 1px var(--tv-need-ink);
+}
+
+.card.need {
+  min-width: calc(288 * var(--tv-u, 1px));
+  max-width: calc(368 * var(--tv-u, 1px));
+  padding: calc(8 * var(--tv-u, 1px)) calc(12 * var(--tv-u, 1px)) calc(9 * var(--tv-u, 1px));
+}
+
+.need:hover,
+.need[data-lit="true"] {
+  border-color: var(--tv-need-ink);
+  box-shadow:
+    0 0 0 1px var(--tv-need-ink),
+    0 0 0 3px var(--tv-focus);
+}
+
+/* What does not fit beside the name goes under it: nothing is cut to share a line. */
+.who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 1px 7px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+/* A project's mark: a diamond, beside its name. */
+.mark {
+  flex: none;
+  align-self: center;
+  width: 7px;
+  height: 7px;
+  margin-inline: 1px;
+  background: var(--tv-project, var(--tv-text-muted));
+  outline: 1px solid var(--tv-text);
+  transform: rotate(45deg);
+}
+
+.number {
+  flex: none;
+  align-self: center;
+  display: inline-grid;
+  place-items: center;
+  min-width: calc(22 * var(--tv-u, 1px));
+  height: calc(22 * var(--tv-u, 1px));
+  padding-inline: 4px;
+  border-radius: 5px;
+  color: var(--tv-need-bg);
+  background: var(--tv-need-ink);
+  font-weight: 600;
+}
+
+/* Never cut: the end of a name is often what tells it apart. It wraps beside its mark. */
+.name {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: calc(100% - 30px);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: calc(15 * var(--tv-u, 1px));
+  font-weight: 650;
+}
+
+.time {
+  flex: none;
+  font-size: calc(15 * var(--tv-u, 1px));
+  font-weight: 650;
+  color: var(--tv-project, inherit);
+}
+
+/* The project and how long it has waited, at the far side, whichever line they land on. */
+.where {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  margin-inline-start: auto;
+  padding-inline-start: 6px;
+}
+
+.project {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 16em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--tv-text-muted);
+}
+
+.age {
+  flex: none;
+}
+
+.need .project {
+  color: inherit;
+}
+
+/* Long words and quotes wrap, and end in an ellipsis inside the card. */
+.action,
+.detail,
+.offer {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+}
+
+.action {
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  margin-top: 2px;
+  font-size: calc(15 * var(--tv-u, 1px));
+}
+
+.need .action {
+  font-size: calc(16 * var(--tv-u, 1px));
+  font-weight: 650;
+}
+
+.detail {
+  color: var(--tv-text-muted);
+}
+
+.need .detail {
+  color: inherit;
+}
+
+.offer {
+  font-weight: 600;
+}
+
+.rest {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  justify-content: center;
+  min-height: 44px;
+  padding: 6px 12px;
+}
+
+.rest[data-urgent="true"] {
+  border: 2px solid var(--tv-need-bg);
+}
+
+.restCount {
+  font-weight: 650;
+}
+
+.restNames {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--tv-text-muted);
+}
+
+.list {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+  max-height: 60%;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  pointer-events: auto;
+}
+
+.entry {
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 11px;
+}
+
+/* On amber everything is the card's ink, which is what reads there. */
+.need .time {
+  color: inherit;
+}
+
+/* Said, not shown. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The waiting lines' counts: a name's plate, with a number for a name. */
+.count {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--tv-rule);
+  border-radius: var(--tv-radius);
+  background: var(--tv-surface);
+  color: var(--tv-text);
+  font: inherit;
+  font-size: calc(14 * var(--tv-u, 1px));
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.count:focus-visible {
+  outline: 2px solid var(--tv-focus);
+  outline-offset: 2px;
+}
+
+.laid {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: auto;
+}
+
+/* Under the city: a list that scrolls, or two slots and a line. The page never goes sideways. */
+.reading,
+.compact {
+  position: absolute;
+  top: calc(var(--tv-head, 56px) + var(--tv-city, 34vh));
+  right: 0;
+  bottom: 0;
+  left: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px 12px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+}
+
+/* A recording's own controls stand at the foot. */
+.reading.past,
+.compact.past {
+  bottom: 40vh;
+}
+
+@media (max-height: 539px) {
+  .compact.past {
+    bottom: 30vh;
+  }
+}
+
+/* Close rows: two requests, four people and the last change stand on a phone at once. */
+.reading {
+  gap: 6px;
+  padding-top: 4px;
+}
+
+.reading .card {
+  padding-block: 6px;
+  line-height: 1.3;
+}
+
+.reading > *,
+.slots > * {
+  flex: none;
+}
+
+.reading .card,
+.slots .card,
+.waiting .card {
+  position: static;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  transform: none !important;
+}
+
+.reading.alone {
+  top: calc(var(--tv-head, 56px) + 12px);
+  width: min(100%, 720px);
+  margin-inline: auto;
+}
+
+/* The compact size's other requests, over the button that asked for them. */
+.waiting {
+  box-sizing: border-box;
+  width: calc(100vw - 16px);
+  padding: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--tv-surface);
+  border: 1px solid var(--tv-text-muted);
+  border-radius: max(var(--tv-radius), 8px);
+}
+
+.restRows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.undrawn,
+.quiet {
+  margin: 0;
+  color: var(--tv-text-muted);
+  font-size: 0.875rem;
+}
+
+.compact {
+  gap: 4px;
+  padding: 4px 8px 0;
+  overflow: hidden;
+}
+
+.slots {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 1fr 1fr;
+  align-content: start;
+  gap: 8px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+
+.change {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.more {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  border: 2px solid var(--tv-need-bg);
+  border-radius: var(--tv-radius);
+  background: var(--tv-surface);
+  color: var(--tv-text);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.more:focus-visible {
+  outline: 3px solid var(--tv-focus);
+  outline-offset: 2px;
+}
+
+@media (max-width: 439px) {
+  .slots {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* A slot says who, what is asked and where it can be answered; the rest is in the sheet. */
+.slots .card {
+  align-self: stretch;
+  overflow: hidden;
+  padding: 4px 8px;
+  line-height: 1.25;
+}
+
+.slots .detail {
+  display: none;
+}
+
+.slots .action,
+.slots .offer {
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+/* The sheet's close control, at its top corner. */
+.close {
+  position: absolute;
+  z-index: 1;
+  top: 4px;
+  right: 4px;
+}
+
+/* What the Close control lies on keeps its first line clear of it. */
+.close ~ * > :first-child,
+.close ~ * > nav:first-child + header {
+  padding-inline-end: 36px;
+}
+
+.close button {
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--tv-text-muted);
+  border-radius: var(--tv-radius);
+  background: var(--tv-surface);
+  color: var(--tv-text);
+  font: inherit;
+  font-size: 1.25rem;
+  cursor: pointer;
+}
+
+.close button:focus-visible {
+  outline: 3px solid var(--tv-focus);
+  outline-offset: 2px;
+}

@@ -11,7 +11,7 @@ import {
   SILENT_THRESHOLD_MS,
   type ToolCall,
 } from "./domain.ts";
-import { type Identities, localTime, namedAs } from "./identity.ts";
+import { type Identities, localTime, namedAs, projectNumber } from "./identity.ts";
 import { fileSuffix, localQuote, shownName } from "./privacy.ts";
 import type { Change, FileOperation } from "./recent.ts";
 
@@ -59,6 +59,8 @@ export interface Description {
   readonly name: string;
   /** What it needs or does, with at most one quoted line. */
   readonly line: string;
+  /** What a request asks to run or change, where `line` is the need and then this, unguessed. */
+  readonly input?: string;
   /** Whether anything in `line` was inferred. */
   readonly guessed: boolean;
   /** `line` says a call failed. */
@@ -165,6 +167,7 @@ interface Doing {
   readonly state: DescriptionState;
   readonly line: string;
   readonly guessed?: boolean;
+  readonly input?: string | undefined;
   /** `line` names what is worked on, or quotes it. */
   readonly object?: boolean;
   readonly context?: string | undefined;
@@ -216,12 +219,12 @@ function asking(agent: ScopedAgent, options: DescriptionOptions): Doing {
     (a, b) => compareTimestamps(a.openedAt, b.openedAt) || (a.id < b.id ? -1 : 1),
   ) as [PendingRequest];
   const need = first.kind === "permission" ? "Permission needed" : "Answer needed";
-  const line = options.privacy
-    ? need
-    : `${need} · ${requestInput(first, options) ?? "Input unknown"}`;
+  const input = options.privacy ? undefined : requestInput(first, options);
+  const line = options.privacy ? need : `${need} · ${input ?? "Input unknown"}`;
   const guessed = first.heuristic === true;
   return {
     state: "needs_you",
+    input: guessed ? undefined : input,
     line: guessed ? `Possibly needs you · ${line}` : line,
     guessed,
     object: true,
@@ -384,10 +387,8 @@ export function describeAgent(agent: ScopedAgent, options: DescriptionOptions): 
   };
   const role = helper ? "Helper" : "Session";
   const identity = identities?.get(agent.key);
-  const { state, line, guessed, failed, object, context, command, waitedMs, moreRequests } = doing(
-    agent,
-    options,
-  );
+  const { state, line, input, guessed, failed, object, context, command, waitedMs, moreRequests } =
+    doing(agent, options);
   // The user's words are never a helper's, a request's or an assignment.
   const asked = privacy || helper ? undefined : localQuote(session?.promptLine);
   // Beside the work only while their turn lasts. A prompt is a turn event itself.
@@ -415,6 +416,7 @@ export function describeAgent(agent: ScopedAgent, options: DescriptionOptions): 
     ...(failed === true ? { failed } : {}),
     ...(privacy ? { private: true as const } : {}),
     ...present({
+      input,
       project: privacy
         ? identity && `Project ${identity.projectNumber}`
         : shownName(options.projectName, 48),
@@ -484,12 +486,15 @@ function happened(change: Change, options: DescriptionOptions): string {
     case "activity.started":
       return activityWords(change.activity, change.heuristic);
     case "request.opened":
+      // The state never opens it. Whether it ended, and how, a late event does not say.
+      if (change.late) return "Earlier request reported";
       return change.requestKind === "permission" ? "Permission needed" : "Answer needed";
     case "request.resolved":
       // Sent from here, and not yet confirmed by what the agent did (decision #116 D4).
       if (change.resolution === "answered_here") return "Sent, unconfirmed";
       if (change.decision === "allow") return "Permission allowed";
-      return change.decision === "deny" ? "Permission denied" : "Request answered";
+      // Without a decision only the end of the wait is known: an interrupt ends it too.
+      return change.decision === "deny" ? "Permission denied" : "Request closed";
     case "request.expired":
       return "Request expired";
     case "agent.finished": {
@@ -522,8 +527,7 @@ export function describeChange(change: Change, options: DescriptionOptions): str
   const { privacy, identities } = options;
   const project = (): string | undefined => {
     if (!privacy) return shownName(options.projectName, 48);
-    const known = [...(identities?.values() ?? [])].find((i) => i.projectId === change.projectId);
-    return known === undefined ? "Project" : `Project ${known.projectNumber}`;
+    return `Project ${projectNumber(change.projectId)}`;
   };
   const what = happened(change, options);
   const who = (): string | undefined => {

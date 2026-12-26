@@ -1,5 +1,4 @@
 import { Canvas, type RootState } from "@react-three/fiber";
-import type { Object3D, Sprite } from "three";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import {
@@ -67,13 +66,6 @@ async function scene(n: number, leadOfTeam?: string, activity = "testing") {
       />
     </div>,
   );
-  const named = (name: string) => {
-    const found: Object3D[] = [];
-    root?.scene.traverse((o) => {
-      if (o.name === name) found.push(o);
-    });
-    return found as Sprite[];
-  };
   const drawn = () => ids.filter((id) => anchors.getAnchor(agentAnchorId(id)) !== undefined);
   const hats = () => {
     let found = 0;
@@ -89,27 +81,26 @@ async function scene(n: number, leadOfTeam?: string, activity = "testing") {
       { requestId: `r-${id}`, kind: "permission" },
       { sourceId: "taskville:bridge" },
     );
-  return { ids, send, register, ask, named, drawn, hats, view };
+  return { ids, send, register, ask, drawn, hats, view };
 }
 
 describe.each([13, 20])("%i workers at the Test Lab", (n) => {
   it("draws who stands clear, counts the rest and lists everyone", async () => {
     const t = await scene(n);
-    await vi.waitFor(() => expect(t.named("line-count")).toHaveLength(1), WAIT);
+    await vi.waitFor(() => expect(movementLineCounts.getSnapshot()).toHaveLength(1), WAIT);
     // Four desks, and one place of the line stands clear of them.
     expect(t.drawn()).toHaveLength(5);
     expect(t.drawn().length - 4).toBeLessThan(n - 4);
     expect(movementLabels.getSnapshot()).toHaveLength(n);
     // Published for the label layout: the place, the number, who, and where in the world.
     const [published] = movementLineCounts.getSnapshot();
-    const pillAt = t.named("line-count")[0]?.position;
     expect(published).toEqual({
       area: "test_lab",
       count: n - 5,
       ids: t.ids.filter((id) => !t.drawn().includes(id)),
-      x: pillAt?.x,
-      y: pillAt?.y,
-      z: pillAt?.z,
+      x: expect.any(Number),
+      y: expect.any(Number),
+      z: expect.any(Number),
     });
 
     // The last in line asks: drawn as a person, and no longer counted.
@@ -117,14 +108,6 @@ describe.each([13, 20])("%i workers at the Test Lab", (n) => {
     expect(t.drawn()).not.toContain(last);
     t.ask(last);
     await vi.waitFor(() => expect(t.drawn()).toContain(last), WAIT);
-
-    // The count opens the list.
-    const pill = t.named("line-count")[0] as Sprite & {
-      __r3f: { handlers: { onClick: (e: object) => void } };
-    };
-    pill.__r3f.handlers.onClick({ stopPropagation: () => {} });
-    // The list hands its focus to a row of its own.
-    expect(document.activeElement?.closest('[data-testid="agent-list"]')).not.toBeNull();
   });
 });
 
@@ -139,7 +122,7 @@ it("draws the whole chain above one who asks, past a parent already in trouble",
   timeout: 30_000,
 }, async () => {
   const t = await scene(13);
-  await vi.waitFor(() => expect(t.named("line-count")).toHaveLength(1), WAIT);
+  await vi.waitFor(() => expect(movementLineCounts.getSnapshot()).toHaveLength(1), WAIT);
   expect(t.drawn()).not.toContain("w12");
   t.register("child", { kind: "subagent", parentAgentId: "w12" });
   t.send("child", "session.turn_failed", {}, { sessionId: "s-child" });
@@ -154,7 +137,7 @@ it("shows no hard hat over a counted lead, and draws it once its teammate asks",
   // A lead with a live team waits at Dispatch.
   const t = await scene(13, "w12", "dispatching");
   t.send("w12", "team.started", { teamId: "t1", leadAgentId: "w12" });
-  await vi.waitFor(() => expect(t.named("line-count")).toHaveLength(1), WAIT);
+  await vi.waitFor(() => expect(movementLineCounts.getSnapshot()).toHaveLength(1), WAIT);
   expect(t.drawn()).not.toContain("w12");
   expect(t.hats()).toBe(0);
   t.register("mate", { kind: "teammate", teamId: "t1" });

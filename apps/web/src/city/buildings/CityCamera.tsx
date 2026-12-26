@@ -1,7 +1,9 @@
 import { OrthographicCamera } from "@react-three/drei";
 import { useThree } from "@react-three/fiber";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import type { OrthographicCamera as OrthographicCameraImpl } from "three";
+import { drawer } from "../../overlays/agent-list/drawer.ts";
+import { useDesktop } from "../../overlays/header/desktop.ts";
 import {
   CITY_CAMERA,
   CITY_LAYOUT,
@@ -9,6 +11,9 @@ import {
   cameraPosition,
   fitZoom,
 } from "../layout/index.ts";
+
+/** Half the list drawer's width: how far the city moves right while it is open. */
+const ASIDE = 160;
 
 const fittedZooms = new WeakMap<OrthographicCameraImpl, number>();
 
@@ -26,6 +31,21 @@ export function CityCamera({ layout = CITY_LAYOUT }: { layout?: CityLayout }) {
   const ref = useRef<OrthographicCameraImpl>(null);
   const zoom = fitZoom({ width: size.width, height: size.height }, CITY_CAMERA, layout);
   const position = cameraPosition(CITY_CAMERA);
+  const invalidate = useThree((s) => s.invalidate);
+  const open = useSyncExternalStore(drawer.subscribe, drawer.getSnapshot);
+  const desktop = useDesktop();
+  const aside = open && desktop ? ASIDE : 0;
+  // A view offset moves what is drawn without changing its scale or how the city is looked at,
+  // and everything that projects through the camera follows.
+  useLayoutEffect(() => {
+    const cam = ref.current;
+    if (!cam) return;
+    const { width, height } = size;
+    if (aside === 0) cam.clearViewOffset();
+    else cam.setViewOffset(width, height, -aside, 0, width, height);
+    cam.updateProjectionMatrix();
+    invalidate();
+  }, [aside, size, invalidate]);
   useLayoutEffect(() => {
     if (ref.current) fittedZooms.set(ref.current, zoom);
   }, [zoom]);

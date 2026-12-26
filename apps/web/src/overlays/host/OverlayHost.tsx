@@ -16,6 +16,8 @@ export interface OverlayHostProps extends OverlayHostContext {
   enabled: readonly string[];
   /** Which sidebar to show when several are enabled. */
   sidebar?: string | null;
+  /** The sidebar is taken right after the header, as Settings is, whose button is the header's. */
+  sidebarFirst?: boolean | undefined;
   /** Lets the caller give one overlay other surroundings or another selection. Default: as is. */
   render?: RenderOverlay | undefined;
 }
@@ -34,7 +36,7 @@ export type RenderOverlay = (
 export function OverlayHost(props: OverlayHostProps) {
   const { registry, enabled, sidebar, mode, selectors, selection, anchors, runIntent, storage } =
     props;
-  const { render } = props;
+  const { render, sidebarFirst = false } = props;
   const definitions = useSyncExternalStore(registry.subscribe, registry.list, registry.list);
   const active = useMemo(
     () => resolveActiveOverlays(definitions, { mode, enabled, sidebar }),
@@ -61,11 +63,14 @@ export function OverlayHost(props: OverlayHostProps) {
 
   return (
     <div className={styles.host} data-testid="overlay-host" data-mode={mode}>
+      {/* First in the page, so that the keyboard takes the header first (M11.18). What is drawn
+          over what is the styles' business. */}
+      {slot("header", styles.header)}
+      {sidebarFirst ? slot("sidebar", styles.sidebar) : null}
       {slot("world-labels", styles.worldLabels)}
       {slot("bubbles", styles.bubbles)}
       {slot("timeline", styles.timeline)}
-      {slot("sidebar", styles.sidebar)}
-      {slot("header", styles.header)}
+      {sidebarFirst ? null : slot("sidebar", styles.sidebar)}
     </div>
   );
 }

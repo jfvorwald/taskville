@@ -4,6 +4,7 @@ import {
   type Bubble,
   type BubbleCandidate,
   MAX_BUBBLES,
+  ownIds,
   type SelectOptions,
   selectBubbles,
 } from "./select.ts";
@@ -41,7 +42,8 @@ export function selectBubblesWithBreaks(
 ): (Bubble | BreakBubble)[] {
   const bubbles: (Bubble | BreakBubble)[] = selectBubbles(candidates, options);
   const shown = new Set(bubbles.map((b) => b.agentId));
-  const { selectedAgentId, theme } = options;
+  const { selectedAgentId, theme, seedOf = ownIds } = options;
+  const seeded = (agentId: string) => seedOf(agentId, "").agentId;
 
   const onBreak = selectedAgentId ? agents.get(selectedAgentId) : undefined;
   const talking = conversations.some((c) => c.a === selectedAgentId || c.b === selectedAgentId);
@@ -57,7 +59,7 @@ export function selectBubblesWithBreaks(
       agentId: selectedAgentId,
       level: "activity",
       line: pickActivityLine({
-        agentId: selectedAgentId,
+        agentId: seeded(selectedAgentId),
         activity: onBreak.activity,
         startedAt: onBreak.startedAt,
         theme,
@@ -68,7 +70,12 @@ export function selectBubblesWithBreaks(
 
   if (chatterEnabled && bubbles.length < MAX_BUBBLES) {
     for (const conversation of [...conversations].sort(byPair)) {
-      const { speakerId, line } = pickBanterLine({ conversation, theme });
+      const { a, b, turn } = conversation;
+      const { line } = pickBanterLine({
+        conversation: { ...conversation, a: seeded(a), b: seeded(b) },
+        theme,
+      });
+      const speakerId = turn % 2 === 0 ? a : b;
       if (!isVisible(speakerId)) continue;
       if (!shown.has(speakerId)) {
         bubbles.push({ agentId: speakerId, level: "chatter", line, fact: null });

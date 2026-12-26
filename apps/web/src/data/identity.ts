@@ -27,15 +27,24 @@ export function namedAs({ name, suffix, plain }: Identity, quoting = false): str
   return shown === undefined ? name : `${name} ${shown}`;
 }
 
+/** Building a formatter costs far more than using one, and the words are built every second. */
+const formats = new Map<string, Intl.DateTimeFormat>();
+
 /** Local time of a recorded instant, `HH:mm` or `HH:mm:ss`. */
 export function localTime(at: string, timeZone: string, seconds = false): string {
-  return new Intl.DateTimeFormat("en-GB", {
-    timeZone,
-    hourCycle: "h23",
-    hour: "2-digit",
-    minute: "2-digit",
-    ...(seconds ? { second: "2-digit" } : {}),
-  }).format(new Date(at));
+  const key = `${timeZone} ${seconds}`;
+  let format = formats.get(key);
+  if (format === undefined) {
+    format = new Intl.DateTimeFormat("en-GB", {
+      timeZone,
+      hourCycle: "h23",
+      hour: "2-digit",
+      minute: "2-digit",
+      ...(seconds ? { second: "2-digit" } : {}),
+    });
+    formats.set(key, format);
+  }
+  return format.format(new Date(at));
 }
 
 const roleOf = ({ agent }: ScopedAgent): Identity["role"] => {
@@ -135,6 +144,20 @@ function disambiguate(
   for (const agent of pending) give(agent, tag(agent.key, taken));
 }
 
+/**
+ * Each project's private number: given once, in the order first asked for, and kept while the page
+ * lives, so that cards, filters, lists and notices all say the same one.
+ */
+const projectNumbers = new Map<string, number>();
+export function projectNumber(projectId: string): number {
+  let held = projectNumbers.get(projectId);
+  if (held === undefined) {
+    held = projectNumbers.size + 1;
+    projectNumbers.set(projectId, held);
+  }
+  return held;
+}
+
 /** Names and numbers for `agents`, keeping what `previous` assigned. No `previous` is a cold start. */
 export function identify(
   agents: readonly ScopedAgent[],
@@ -142,10 +165,8 @@ export function identify(
   previous?: Identities,
 ): Identities {
   const identities = new Map(previous);
-  const projects = new Map<string, number>();
   let numbers = 0;
   for (const identity of identities.values()) {
-    projects.set(identity.projectId, identity.projectNumber);
     numbers = Math.max(numbers, identity.number);
   }
   const ordered = [...agents].sort(order);
@@ -153,11 +174,9 @@ export function identify(
     const held = identities.get(agent.key);
     const name = shownName(agent.agent.displayName) ?? "Unknown";
     if (held?.name === name && held.role === roleOf(agent)) continue;
-    const projectNumber = projects.get(agent.projectId) ?? projects.size + 1;
-    projects.set(agent.projectId, projectNumber);
     identities.set(agent.key, {
       projectId: agent.projectId,
-      projectNumber,
+      projectNumber: projectNumber(agent.projectId),
       number: held?.number ?? ++numbers,
       role: roleOf(agent),
       name,

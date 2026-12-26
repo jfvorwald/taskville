@@ -18,6 +18,38 @@
   --tv-running: var(--tv-accent);
   --tv-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --tv-rule: color-mix(in srgb, var(--tv-text-muted) 28%, transparent);
+  /* A request, in every theme (M11.18): amber with dark ink, and its line to the person. */
+  --tv-need-bg: #ffb657;
+  --tv-need-ink: #0c192f;
+  --tv-need-edge: #ffd594;
+  --tv-need-line: color-mix(in srgb, #ffb657 72%, var(--tv-text));
+  /* "Needs you" written on the sky: amber in the dark, deepened toward the text by day where
+     the sky is light (M11.18). */
+  --tv-need-text: color-mix(in srgb, var(--tv-need-bg) 60%, var(--tv-text));
+}
+
+/* A design pixel (M11.18): one at 1440 by 900 and under, and larger with a larger window, up to
+   1.7, so that type and cards grow on a monitor. */
+:root {
+  --tv-u: clamp(1px, min(100vw / 1440, 100vh / 900), 1.7px);
+}
+
+/* Under the desktop size (M11.18): the header's height, and the short city's. */
+:root {
+  --tv-head: 56px;
+  --tv-city: clamp(180px, 31vh, 420px);
+}
+
+@media (max-height: 539px) {
+  :root {
+    --tv-head: 44px;
+    --tv-city: max(80px, calc(100vh - 44px - 44px - 148px));
+  }
+
+  /* In History the recording's controls take the foot, so the city gives them room. */
+  :root[data-history="true"] {
+    --tv-city: 64px;
+  }
 }
 
 *,
@@ -37,4 +69,8 @@ body {
   background: var(--tv-scene-bg);
   color: var(--tv-text);
   font-family: var(--tv-font);
+}
+
+:root[data-mode="day"]:is([data-theme="aero"], [data-theme="solarpunk"], [data-theme="steampunk"]) {
+  --tv-need-text: color-mix(in srgb, var(--tv-need-bg) 30%, var(--tv-text));
 }

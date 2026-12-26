@@ -54,6 +54,8 @@ type Detail =
       readonly toolName?: string;
       /** True when the source guessed whose request it is. */
       readonly heuristic?: boolean;
+      /** Its event came too late for anybody to be waiting on it. */
+      readonly late?: boolean;
       readonly resolution?: StoredPayload<"request.resolved">["resolution"];
       readonly decision?: StoredPayload<"request.resolved">["decision"];
     }
@@ -418,7 +420,13 @@ function stepsOf(events: readonly StoredEnvelope[]): Step[] {
       case "request.opened": {
         const { requestId, kind, toolName, heuristic } = e.payload;
         opened.set(requestId, { ...e.payload, receivedAt: e.receivedAt });
-        add({ kind: e.type, requestId, requestKind: kind, ...present({ toolName, heuristic }) });
+        const late = e.late ? true : undefined;
+        add({
+          kind: e.type,
+          requestId,
+          requestKind: kind,
+          ...present({ toolName, heuristic, late }),
+        });
         break;
       }
       case "request.resolved":

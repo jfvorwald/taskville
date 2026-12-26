@@ -23,12 +23,16 @@ export function useRecordedTarget(
   store: DataStore,
   mode: "live" | "history",
   selectedId: string | null,
+  requestId?: string,
 ): CardTarget | null | undefined {
   const { moments } = useHistoryPresentation();
   const state = useData((s) => s.state, store);
   return useMemo(
-    () => (mode === "history" ? recordedCardTarget({ state, moments, selectedId }) : undefined),
-    [mode, state, moments, selectedId],
+    () =>
+      mode === "history"
+        ? recordedCardTarget({ state, moments, selectedId, requestId })
+        : undefined,
+    [mode, state, moments, selectedId, requestId],
   );
 }
 

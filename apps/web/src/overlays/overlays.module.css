@@ -15,3 +15,359 @@
   color: var(--tv-text-muted);
   font-size: 0.875rem;
 }
+
+/* Desktop (M11.18): one quiet row at the top and the camera at the lower right. */
+@media (min-width: 1190px) and (min-height: 705px) {
+  /* The header says when the connection is in trouble; "paired" is nobody's news. */
+  .badge {
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  /* History, drawn into the header, stands in the header's row, left of sound and settings. */
+  .layer :global([data-history-bar]) {
+    top: 16px;
+    right: 124px;
+    padding: 0;
+    background: transparent;
+  }
+
+  .layer :global([data-history-bar] > button[aria-label="History"]) {
+    min-height: 44px;
+    border-color: transparent;
+    background: transparent;
+    font-size: calc(16 * var(--tv-u, 1px));
+  }
+
+  /* In History the time and the recording choice stand on a row of their own, under the way back:
+     beside the button they would take the room of the projects. */
+  .layer :global([data-history-bar]:has(> span[title^="HISTORY"])) {
+    left: 16px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    pointer-events: none;
+  }
+
+  /* The break between the rows, tall enough to pass under "Back to live". */
+  .layer :global([data-history-bar]:has(> span[title^="HISTORY"]))::after {
+    content: "";
+    order: 1;
+    flex-basis: 100%;
+    height: 28px;
+  }
+
+  .layer :global([data-history-bar] > *) {
+    pointer-events: auto;
+  }
+
+  .layer :global([data-history-bar] > :not(button)) {
+    order: 2;
+  }
+
+  .layer :global([data-history-bar] > :is(span, label)) {
+    padding: 5px 8px;
+    border-radius: var(--tv-radius);
+    background: var(--tv-surface);
+  }
+
+  /* A long recording name is cut short here; the whole of it is the chip's title. */
+  .layer :global([data-history-bar] > span[title^="HISTORY"]) {
+    max-width: calc(100% - 520px);
+  }
+
+  /* Settings is its mark, at the top right, wherever its button is drawn from. */
+  .layer :global([data-settings-floating]) {
+    top: 16px;
+  }
+
+  .layer :global([data-settings-toggle]) {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    background: transparent;
+    font-size: 0;
+    position: relative;
+  }
+
+  .layer :global([data-settings-toggle])::before {
+    content: "";
+    position: absolute;
+    inset: calc(22px - 10 * var(--tv-u, 1px));
+    background: var(--tv-text);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M2 5h9M15 5h3M2 10h3M9 10h9M2 15h9M15 15h3M13 2v6M7 7v6M13 12v6' stroke='black' stroke-width='1.8' fill='none'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+
+  .layer :global([role="group"][aria-label="Camera"] button) {
+    font-size: calc(14 * var(--tv-u, 1px));
+  }
+
+  .layer :global([data-slot="sidebar"]) {
+    bottom: 76px;
+  }
+
+  /* The settings panel hangs from its button, which stays in the header's row. Only what it draws
+     takes the pointer: History and sound stand beside the open panel. */
+  .layer :global([data-slot="sidebar"]:has([data-settings-toggle])) {
+    top: 0;
+    right: 0;
+    width: max-content;
+  }
+
+  .layer
+    :global([data-slot="sidebar"]:has([data-settings-toggle][aria-expanded="false"])) {
+    bottom: auto;
+  }
+
+  .layer :global([data-slot="sidebar"]:has([data-settings-toggle]) > *) {
+    padding: 16px 16px 0 0;
+    pointer-events: none;
+  }
+
+  .layer :global([data-slot="sidebar"]:has([data-settings-toggle]) > * > *) {
+    pointer-events: auto;
+  }
+
+  /* Opened, it is over the recording's row, which stands in the header. */
+  .layer :global([data-slot="sidebar"]:has([data-settings-toggle][aria-expanded="true"])) {
+    z-index: 6;
+  }
+
+  .layer :global([role="group"][aria-label="Camera"]) {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+  }
+}
+
+/* Under the desktop size (M11.18): History and settings are marks at the header's right, and what
+   is opened is a sheet over the reading area. */
+@media (max-width: 1189px), (max-height: 704px) {
+  .badge {
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  /* The header stands at the very top of its own height. */
+  .layer :global([data-slot="header"]) {
+    top: 0;
+  }
+
+  .layer :global([data-history-bar]) {
+    top: calc((var(--tv-head, 56px) - 44px) / 2);
+    left: 8px;
+    right: 56px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    padding: 0;
+    background: transparent;
+    pointer-events: none;
+  }
+
+  .layer :global([data-history-bar] > *) {
+    pointer-events: auto;
+  }
+
+  .layer :global([data-history-bar] > button[aria-label="History"]) {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+    font-size: 0;
+    /* The word takes no room, so nothing stands beside the mark. */
+    gap: 0;
+  }
+
+  /* In History the time and the recording, and what went wrong, stand on a row under the
+     header. */
+  .layer :global([data-history-bar]:has(> :is(span[title^="HISTORY"], [role="status"])))::after {
+    content: "";
+    order: 1;
+    flex-basis: 100%;
+    height: var(--tv-under, 0px);
+  }
+
+  .layer :global([data-history-bar] > :not(button)) {
+    order: 2;
+    max-width: 100%;
+    background: var(--tv-surface);
+  }
+
+  .layer :global([data-settings-floating]) {
+    top: calc((var(--tv-head, 56px) - 44px) / 2);
+    right: 8px;
+  }
+
+  .layer :global([data-settings-toggle]) {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    background: transparent;
+    font-size: 0;
+    position: relative;
+  }
+
+  .layer :global([data-settings-toggle])::before {
+    content: "";
+    position: absolute;
+    inset: 12px;
+    background: var(--tv-text);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M2 5h9M15 5h3M2 10h3M9 10h9M2 15h9M15 15h3M13 2v6M7 7v6M13 12v6' stroke='black' stroke-width='1.8' fill='none'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+
+  /* The sheet stands under the city, so the figure it is about stays in sight. */
+  .layer :global([data-slot="sidebar"]) {
+    top: calc(var(--tv-head, 56px) + var(--tv-city, 34vh));
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: auto;
+  }
+
+  .layer :global([data-slot="sidebar"] > *) {
+    max-height: 100%;
+    overflow-y: auto;
+  }
+
+  /* Speech is placed on the city's drawing, which starts under the header here. */
+  .layer :global([data-slot="bubbles"]) {
+    top: var(--tv-head, 56px);
+    bottom: auto;
+    height: var(--tv-city, 34vh);
+  }
+
+  /* The camera stands in the short city's two empty top corners: the city is a diamond. */
+  .layer :global([role="group"][aria-label="Camera"]) {
+    position: fixed;
+    top: var(--tv-head, 56px);
+    right: 4px;
+    left: 4px;
+    gap: 0;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    pointer-events: none;
+  }
+
+  .layer :global([role="group"][aria-label="Camera"] button) {
+    pointer-events: auto;
+  }
+
+  .layer :global([role="group"][aria-label="Camera"] button:nth-child(3)) {
+    margin-inline-start: auto;
+  }
+
+  /* In a recording its rows take the top of the city, so the camera stands in the two empty
+     corners at its foot. */
+  .layer:has([data-history-bar] > span[title^="HISTORY"])
+    :global([role="group"][aria-label="Camera"]) {
+    top: calc(var(--tv-head, 56px) + var(--tv-city, 34vh) - 46px);
+  }
+
+  /* The settings panel hangs from its button, which stays in the header's row. */
+  .layer :global([data-slot="sidebar"]:has([data-settings-toggle])) {
+    top: 0;
+    left: auto;
+    bottom: auto;
+    width: max-content;
+    max-height: 100%;
+  }
+
+  /* Taller than a short window, the panel scrolls inside it. */
+  .layer :global([data-slot="sidebar"]:has([data-settings-toggle]) > *) {
+    box-sizing: border-box;
+    max-height: 100vh;
+    overflow-y: auto;
+    padding: calc((var(--tv-head, 56px) - 44px) / 2) 8px 0 0;
+    pointer-events: none;
+  }
+
+  .layer :global([data-slot="sidebar"]:has([data-settings-toggle]) > * > *) {
+    pointer-events: auto;
+  }
+
+  /* An open request or panel stands over what the header holds under its first row. */
+  .layer
+    :global([data-slot="sidebar"]:is([data-overlays~="action-card"], [data-overlays~="agent-panel"])) {
+    z-index: 6;
+  }
+
+  /* Opened, it is over the camera. */
+  .layer :global([data-slot="sidebar"]:has([data-settings-toggle][aria-expanded="true"])) {
+    z-index: 6;
+  }
+}
+
+/* A compact city is too short to stand controls on, or to stand a sheet under. */
+@media (max-height: 539px) {
+  /* A recording's controls keep to the foot, under the two slots. */
+  .layer ~ :global(div:has(> input[type="range"])) {
+    right: 0;
+    bottom: 0;
+    left: 0;
+    max-height: 30vh;
+  }
+
+  .layer :global([data-slot="sidebar"]) {
+    top: var(--tv-head, 56px);
+  }
+
+  /* One row holds the recording's time, the choice of recording and "Back to live": the first two
+     share what the button leaves and are cut short. The bar ends 48 px before the button does. */
+  .layer :global([data-history-bar] > :is(span[title^="HISTORY"], select)) {
+    flex: 1 1 0;
+    min-width: 60px;
+  }
+
+  .layer :global([data-history-bar]:has(> span[title^="HISTORY"]) > :last-child) {
+    margin-inline-end: calc(var(--tv-back, 160px) - 44px);
+  }
+
+  .layer :global([data-history-bar] > label) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .layer :global([role="group"][aria-label="Camera"]) {
+    display: none;
+  }
+}
+
+/* Too narrow for both beside the button: the choice of recording says its name and its kind. */
+@media (max-width: 439px) and (max-height: 539px) {
+  .layer :global([data-history-bar]:has(> select) > span:not([role="status"])) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .layer :global([data-history-bar] > select) {
+    margin-inline-end: calc(var(--tv-back, 160px) - 44px);
+  }
+}
+
+/* With nothing to draw, what reads stands alone and History keeps the header's row. */
+.undrawn :global([role="group"][aria-label="Camera"]) {
+  display: none;
+}
+
+/* No city, so what is opened starts under the header. */
+.undrawn {
+  --tv-city: 0px;
+}

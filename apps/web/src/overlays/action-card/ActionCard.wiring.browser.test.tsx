@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { selectionStore } from "../../city/interaction/selection.ts";
+import { initialState } from "../../data/domain.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
 import { dataStore } from "../../data/store.ts";
 import { SessionProvider } from "../../pairing/session.tsx";
@@ -81,8 +82,19 @@ async function mountSeeded() {
         heuristic: false,
       },
     ],
+    // Whole, as the engine gives it: under the desktop size the list reads it too.
     state: {
-      agents: { a1: { id: "a1", displayName: "Ada" } },
+      ...initialState(DEFAULT_PROJECT_ID),
+      agents: {
+        a1: {
+          id: "a1",
+          displayName: "Ada",
+          kind: "session",
+          registeredAt: SINCE,
+          lastSeenAt: SINCE,
+          consecutiveToolFailures: 0,
+        },
+      },
       requests: {
         "req-1": {
           id: "req-1",

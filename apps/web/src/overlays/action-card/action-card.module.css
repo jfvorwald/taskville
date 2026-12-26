@@ -157,6 +157,9 @@
 }
 
 .actions button {
+  /* A finger's room for what allows, denies or opens (M11.18). */
+  min-width: 44px;
+  min-height: 44px;
   padding: 6px 14px;
   border: 0;
   border-radius: var(--tv-radius);
@@ -168,6 +171,8 @@
 
 .actions .allow {
   background: var(--tv-accent);
+  /* The ink of a filled button, readable on the accent in every theme. */
+  color: var(--tv-surface);
 }
 
 .actions button:disabled {

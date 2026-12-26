@@ -1,0 +1,75 @@
+import { useRef, useState, useSyncExternalStore } from "react";
+import { movementLabels } from "../../city/movement/labels.ts";
+import type { ViewerContext } from "../../data/capabilities.ts";
+import type { DataStore } from "../../data/store.ts";
+import { useOptionalSession } from "../../pairing/session.tsx";
+import { type ProjectsSource, storeProjects } from "../../wiring/agentWords.ts";
+import { formatWaiting } from "../action-card/format.ts";
+import { named } from "../project-picker/registry.ts";
+import { getSettingsStore } from "../settings/store.ts";
+import { type Card, createCardModel } from "./model.ts";
+
+// M11.18: the cards, whatever size draws them: beside the city, or as a list and slots under it.
+
+/** One set of request numbers for the page, so that a request keeps its number at every size. */
+const NUMBERS = { live: new Map<string, number>(), history: new Map<string, number>() };
+
+/** For a test that shares its page with others: no number has been given yet. */
+export function forgetNumbers(): void {
+  NUMBERS.live.clear();
+  NUMBERS.history.clear();
+}
+
+export interface CardListProps {
+  readonly store: DataStore;
+  /** The projects the words are read from, where `store` does not hold them as they are. */
+  readonly projects?: ProjectsSource | undefined;
+  /** How each project is connected, where `store` does not say. */
+  readonly connectionOf?: ((projectId: string) => ViewerContext["connection"]) | undefined;
+  readonly selectedId: string | null;
+  readonly mode: "live" | "history";
+}
+
+export function useCardList(props: CardListProps) {
+  const { store, projects, connectionOf, selectedId, mode } = props;
+  const paired = (useOptionalSession() ?? "") !== "";
+  const rows = useSyncExternalStore(
+    movementLabels.subscribe,
+    movementLabels.getSnapshot,
+    movementLabels.getSnapshot,
+  );
+  const settings = getSettingsStore();
+  const { privacyMode, strictAttribution, breakTime } = useSyncExternalStore(
+    settings.subscribe,
+    settings.getSnapshot,
+    settings.getSnapshot,
+  );
+  const [model] = useState(() => createCardModel(NUMBERS));
+  const [timeZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const own = useRef<ProjectsSource | null>(null);
+  const ownStore = useRef(store);
+  if (own.current === null || ownStore.current !== store) {
+    own.current = named(storeProjects(store));
+    ownStore.current = store;
+  }
+  const source = projects ?? own.current;
+  /** Every card there should be at `at`, best first. */
+  const listed = (at: number): readonly Card[] =>
+    model({
+      rows,
+      projects: source(),
+      selectedId,
+      privacy: privacyMode,
+      strict: strictAttribution,
+      history: mode === "history",
+      paired,
+      connectionOf: connectionOf ?? (() => store.getState().connection),
+      now: at,
+      timeZone,
+    });
+  return { rows, breakTime, listed };
+}
+
+/** How long a request has waited, as its card says it. */
+export const waited = (card: Card, at: number): string | undefined =>
+  card.request === undefined ? undefined : formatWaiting(at - Date.parse(card.request.openedAt));

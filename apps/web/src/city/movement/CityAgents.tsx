@@ -1,4 +1,4 @@
-import { type ThreeEvent, useFrame, useThree } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import {
   useCallback,
   useEffect,
@@ -24,7 +24,6 @@ import { breakSpots, useBreakPlan } from "../breaks/usePlan.ts";
 import { crewAttribution } from "../crew/attention/attribution.ts";
 import { useAttributedView } from "../crew/strict-attribution/index.ts";
 import { drawnHelpers } from "../crew/subagents/bodies.ts";
-import { onTopOfScene, PILL_SIZE, pillMaterial } from "../crew/subagents/resources.ts";
 import { TeamDecorations } from "../crew/teams/TeamDecorations.tsx";
 import { CITY_LAYOUT } from "../layout/index.ts";
 import { presentationEpoch } from "../runtime/epoch.ts";
@@ -44,12 +43,6 @@ const covers = silhouettes(CITY_LAYOUT);
 const OUT_OF_SIGHT: Placement = { x: 0, y: -1000, z: 0, heading: 0 };
 /** Over the heads of those a line's count stands for. */
 const COUNT_HEIGHT = 3.4;
-
-/** The list names everyone, the counted too. */
-function openList(event: ThreeEvent<MouseEvent>) {
-  event.stopPropagation();
-  document.querySelector<HTMLElement>('[data-testid="agent-list"]')?.focus();
-}
 
 export interface CityAgentsProps {
   store?: DataStore;
@@ -525,20 +518,6 @@ function ProjectAgents({
         onLabels={onLabels}
         now={store.now}
       />
-      {waiting.counts.map((line) => (
-        // biome-ignore lint/a11y/noStaticElementInteractions: a three.js sprite, not a DOM element; the accessible agent list mirrors the scene (ARCHITECTURE 2.8)
-        <sprite
-          key={line.area}
-          name="line-count"
-          position={[line.x, line.y, line.z]}
-          scale={[PILL_SIZE[0] * 1.3, PILL_SIZE[1] * 1.3, 1]}
-          material={pillMaterial(`+${line.count} waiting`)}
-          renderOrder={10}
-          raycast={onTopOfScene}
-          onClick={openList}
-          userData={{ crewControl: true }}
-        />
-      ))}
       <primitive object={bodiless} />
       <RouteLines nav={nav} ids={bodyIds} />
       <TeamDecorations views={decorated} store={store} />

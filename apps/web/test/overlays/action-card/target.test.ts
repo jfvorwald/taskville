@@ -242,3 +242,56 @@ describe("cardTarget (M11.17): an ID that is a name every object has", () => {
     expect(target).toMatchObject({ agentName: "a1", sessionId: undefined, answerable: false });
   });
 });
+
+describe("cardTarget (M11.18): a numbered card asks for its own request", () => {
+  const attention = [
+    record("a1", { requestId: "older" }),
+    record("a1", { requestId: "newer" }),
+    record("a2", { requestId: "theirs" }),
+  ];
+  const chosen = (requestId: string | undefined) =>
+    cardTarget({ selectedId: "a1", requestId, attention, requests: {}, agents: {} })?.requestId;
+
+  it("opens the request that was asked for", () => {
+    expect(chosen("newer")).toBe("newer");
+  });
+
+  it("opens the first open one only when the agent was chosen, not a request", () => {
+    expect(chosen(undefined)).toBe("older");
+    expect(chosen("gone")).toBeUndefined();
+  });
+
+  it("never takes another agent's request", () => {
+    expect(chosen("theirs")).toBeUndefined();
+  });
+});
+
+describe("cardTarget, for a request the engine folded into another", () => {
+  const requests = {
+    hold: { ...request({ id: "hold" }), mergedRequestIds: ["first"] },
+    other: { ...request({ id: "other" }), mergedRequestIds: [] },
+  };
+  const attention = [record("a1", { requestId: "other" }), record("a1", { requestId: "hold" })];
+
+  it("is the record that holds the asked ID among its merged ones", () => {
+    const target = cardTarget({
+      selectedId: "a1",
+      requestId: "first",
+      attention,
+      requests,
+      agents: {},
+    });
+    expect(target).toMatchObject({ requestId: "hold", answerable: true });
+  });
+
+  it("is never a different request", () => {
+    const target = cardTarget({
+      selectedId: "a1",
+      requestId: "unknown",
+      attention,
+      requests,
+      agents: {},
+    });
+    expect(target).toBeNull();
+  });
+});

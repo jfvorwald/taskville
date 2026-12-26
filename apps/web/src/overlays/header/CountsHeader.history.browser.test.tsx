@@ -1,9 +1,11 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
+import { createDataStore } from "../../data/store.ts";
 import { createAnchorSource } from "../host/anchors.ts";
 import type { OverlayMode, OverlayProps } from "../host/types.ts";
+import { getSettingsStore } from "../settings/store.ts";
 import { EMPTY_ATTENTION_FEED } from "./attention.ts";
 import { attentionStore } from "./attentionSync.ts";
 import { CountsHeader } from "./CountsHeader.tsx";
@@ -25,13 +27,13 @@ const waiting = (agentId: string, requestId: string) => ({
 
 const COUNTS = { active: 1, needsYou: 0 };
 
-function props(mode: OverlayMode): OverlayProps {
+function props(mode: OverlayMode, counts = COUNTS): OverlayProps {
   return {
     mode,
     selectors: {
       counts: {
         subscribe: () => () => {},
-        getSnapshot: () => COUNTS,
+        getSnapshot: () => counts,
       },
     },
     selection: { selectedId: null, select: () => {} },
@@ -54,7 +56,8 @@ function feedBeta() {
   });
 }
 
-afterEach(() => {
+afterEach(async () => {
+  await page.viewport(414, 896);
   attentionStore.setState({ feed: EMPTY_ATTENTION_FEED, ready: false });
   selectProject(DEFAULT_PROJECT_ID);
 });
@@ -86,5 +89,57 @@ describe("CountsHeader: chips while replaying (M6.10 b)", () => {
     await render(<CountsHeader {...props("live")} />);
     await expect.element(page.getByRole("button", { name: "Beta: 2 need you" })).toBeVisible();
     await expect.element(page.getByRole("group", { name: /live/i })).not.toBeInTheDocument();
+  });
+});
+
+describe("CountsHeader under privacy (M11.18)", () => {
+  afterEach(() => getSettingsStore().set("privacyMode", false));
+
+  it("names no other project on its chips", async () => {
+    feedBeta();
+    getSettingsStore().set("privacyMode", true);
+    await render(<CountsHeader {...props("live")} />);
+    await expect
+      .element(page.getByRole("button", { name: /^Project \d+: 2 need you$/ }))
+      .toBeVisible();
+    expect(document.body.textContent).not.toContain("Beta");
+  });
+});
+
+describe("CountsHeader: the desktop header while replaying (M11.18)", () => {
+  const needButtons = () => page.getByRole("button", { name: /need(s)? you/ });
+
+  it("shows the recorded count as text, never as a button", async () => {
+    await page.viewport(1440, 900);
+    attentionStore.setState({ feed: EMPTY_ATTENTION_FEED, ready: true });
+    const onOldest = vi.fn();
+    await render(
+      <CountsHeader {...props("history", { active: 1, needsYou: 2 })} onOldest={onOldest} />,
+    );
+    await expect.element(page.getByTestId("recorded-needs")).toHaveTextContent("2 need you");
+    expect(needButtons().elements()).toHaveLength(0);
+  });
+
+  it("offers the live request by the live count, not the recorded one", async () => {
+    await page.viewport(1440, 900);
+    feedBeta();
+    const onOldest = vi.fn();
+    await render(<CountsHeader {...props("history")} onOldest={onOldest} />);
+    const live = page.getByRole("group", { name: "Live" }).getByRole("button", {
+      name: "Live: 2 need you",
+    });
+    await live.click();
+    expect(onOldest).toHaveBeenCalledOnce();
+  });
+
+  it("counts from the live store until the live feed is read", async () => {
+    await page.viewport(1440, 900);
+    const live = createDataStore();
+    live.setState({ counts: { needsYou: 1, trouble: 0, waiting: 0 } });
+    await render(
+      <CountsHeader {...props("history", { active: 1, needsYou: 3 })} liveStore={live} />,
+    );
+    await expect.element(page.getByRole("button", { name: "Live: 1 needs you" })).toBeVisible();
+    await expect.element(page.getByTestId("recorded-needs")).toHaveTextContent("3 need you");
   });
 });

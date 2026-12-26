@@ -21,9 +21,9 @@
 }
 
 .row {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 16px;
   padding: 6px 10px;
   border-radius: calc(var(--tv-radius) - 2px);
   cursor: pointer;
@@ -53,6 +53,7 @@
 
 .status {
   color: var(--tv-text-muted);
+  justify-self: end;
 }
 
 .empty {
@@ -129,4 +130,97 @@
 .queues button:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+.body {
+  display: contents;
+}
+
+/* Desktop: a drawer down the left, closed until asked for. What is open keeps its place. */
+.drawer {
+  display: block;
+  width: 320px;
+  max-height: calc(100vh - 160px);
+}
+
+.panel[hidden] {
+  display: none;
+}
+
+.head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 4px 0 14px;
+}
+
+.head h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.head button {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: var(--tv-radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 1.25rem;
+  cursor: pointer;
+}
+
+.head button:focus-visible {
+  outline: 2px solid var(--tv-focus);
+  outline-offset: -2px;
+}
+
+/* Under the desktop size the list is a sheet over the reading area, under the city. */
+@media (max-width: 1189px), (max-height: 704px) {
+  .drawer {
+    position: fixed;
+    top: calc(var(--tv-head, 56px) + var(--tv-city, 34vh));
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: auto;
+    max-height: none;
+    border-radius: 0;
+  }
+}
+
+/* A compact city is too short to stand a sheet under. */
+@media (max-height: 539px) {
+  .drawer {
+    top: var(--tv-head, 56px);
+  }
+}
+
+/* M11.18: the project, with its mark, and where a request can be answered. */
+.where {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  color: var(--tv-text-muted);
+  font-size: 0.875rem;
+}
+
+.project {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  /* A long name without a space wraps inside its row. */
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.project::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--tv-project, var(--tv-text-muted));
 }

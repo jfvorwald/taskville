@@ -1,0 +1,235 @@
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import { replay } from "../../../../../packages/domain/src/reducer/index.ts";
+import { eventLog } from "../../../test/data/fake-city-engine.ts";
+import { createDataStore } from "../../data/store.ts";
+import { SessionProvider } from "../../pairing/session.tsx";
+import type { DescribedProject } from "../../wiring/agentWords.ts";
+import { getSettingsStore } from "../settings/store.ts";
+import { HOLD_MS } from "./pace.ts";
+import { RecentLine } from "./RecentLine.tsx";
+
+// M11.18: the sentence at the foot (design "Recent activity"). An ordinary page reads the latest of
+// its project's recorded events once; an empty record and one that cannot be read say so apart.
+
+const WAIT = { timeout: 10_000 };
+const emit = eventLog("alpha");
+const ids = { agentId: "lead", sessionId: "s1" };
+const events = [
+  emit(
+    "agent.registered",
+    { sourceAgentId: "lead", displayName: "Ada", role: "dev", kind: "session" },
+    ids,
+  ),
+  emit("session.started", { title: "Tidy the harbour" }, ids),
+];
+const state = replay("alpha", events);
+const line = () => document.querySelector('[data-testid="recent-line"]')?.textContent ?? null;
+
+function storeWith(held: typeof state) {
+  const store = createDataStore();
+  store.getState().reset("alpha");
+  store.getState().applySnapshotState(held);
+  return store;
+}
+
+const size = { width: window.innerWidth, height: window.innerHeight };
+beforeEach(() => page.viewport(1440, 900));
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  getSettingsStore().set("privacyMode", false);
+  await page.viewport(size.width, size.height);
+});
+
+const paired = (node: React.ReactNode) => <SessionProvider value="secret">{node}</SessionProvider>;
+
+describe("RecentLine", () => {
+  it("shows the latest recorded change right after the page opens", async () => {
+    const asked = vi.fn(async (_input: RequestInfo | URL) => Response.json({ events }));
+    vi.stubGlobal("fetch", asked);
+    await render(paired(<RecentLine store={storeWith(state)} />));
+    await expect.poll(line, WAIT).toContain("Session started");
+    expect(asked).toHaveBeenCalledOnce();
+    expect(String(asked.mock.calls[0]?.[0])).toBe(
+      "/v1/timelines/live%3Aalpha/events?from=1&to=2&limit=200",
+    );
+  });
+
+  it("says that nothing has happened where the record is empty", async () => {
+    const asked = vi.fn();
+    vi.stubGlobal("fetch", asked);
+    await render(paired(<RecentLine store={storeWith(replay("alpha", []))} />));
+    await expect.poll(line, WAIT).toBe("No recent changes");
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("says so where the record cannot be read", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("", { status: 500 })),
+    );
+    await render(paired(<RecentLine store={storeWith(state)} />));
+    await expect.poll(line, WAIT).toBe("Recent activity unavailable");
+  });
+
+  it("reads nothing of the live record for a recording", async () => {
+    const asked = vi.fn();
+    vi.stubGlobal("fetch", asked);
+    await render(paired(<RecentLine store={storeWith(state)} replay />));
+    await new Promise((done) => setTimeout(done, 100));
+    expect(asked).not.toHaveBeenCalled();
+    expect(line()).toBeNull();
+  });
+
+  it.each([0, 3])(
+    "changes when the held sentence is due, not at the tick after, timers %s ms early",
+    async (early) => {
+      vi.useFakeTimers({
+        toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
+      });
+      // A browser may run a timer a little before the clock it is measured by gets there.
+      const later = globalThis.setTimeout;
+      const hurried = (run: () => void, ms = 0) => later(run, ms > 100 ? ms - early : ms);
+      vi.stubGlobal("setTimeout", hurried);
+      try {
+        let shown: readonly (typeof events)[number][] = [];
+        let tell = () => {};
+        const projects = Object.assign(
+          (): readonly DescribedProject[] => [
+            { projectId: "alpha", state, attention: [], events: shown },
+          ],
+          {
+            subscribe: (listener: () => void) => {
+              tell = listener;
+              return () => {};
+            },
+          },
+        );
+        await render(paired(<RecentLine store={createDataStore()} projects={projects} />));
+        const after = async (ms: number, next?: typeof shown) => {
+          await act(async () => {
+            await vi.advanceTimersByTimeAsync(ms);
+            if (next !== undefined) {
+              shown = next;
+              tell();
+            }
+          });
+        };
+        // Painted off the beat of the tick, so that its due time falls between two.
+        await after(100, events);
+        await after(100, [...events, emit("session.turn_ended", {}, ids)]);
+        expect(line()).toContain("Session started");
+        // Up to just before it is due, in one step of its own: a step renders as it ends.
+        await after(HOLD_MS - 100 - 1);
+        expect(line()).toContain("Session started");
+        await after(2);
+        expect(line()).toContain("Turn ended");
+      } finally {
+        // The hurried timer stands on the faked one: put that back first.
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  // A turn that ended while the page heard nothing must still keep two calls apart.
+  const acrossTurns = () => {
+    const log = eventLog("alpha");
+    const who = { agentId: "lead", sessionId: "s1" };
+    const edit = (id: string, file: string, at: number) => [
+      log(
+        "tool_call.started",
+        { toolCallId: id, toolName: "Edit", filePaths: [file] },
+        { ...who, at },
+      ),
+      log("tool_call.finished", { toolCallId: id, phase: "succeeded" }, { ...who, at }),
+    ];
+    const before = [
+      log(
+        "agent.registered",
+        { sourceAgentId: "lead", displayName: "Ada", role: "dev", kind: "session" },
+        { ...who, at: -60 },
+      ),
+      log("session.started", {}, { ...who, at: -60 }),
+      ...edit("c1", "src/first.ts", 0),
+    ];
+    const missed = [log("session.turn_ended", {}, { ...who, at: 1 })];
+    const after = edit("c2", "src/second.ts", 2);
+    return { before, missed, after, all: [...before, ...missed, ...after] };
+  };
+
+  /** Answers a tail read with exactly the events asked for. */
+  const serving = (record: readonly (typeof events)[number][]) =>
+    vi.fn(async (input: RequestInfo | URL) => {
+      const asked = new URL(String(input), location.origin).searchParams;
+      const [from, to] = [Number(asked.get("from")), Number(asked.get("to"))];
+      return Response.json({
+        events: record.filter((e) => e.ingestSequence >= from && e.ingestSequence <= to),
+      });
+    });
+
+  it("counts nothing across events the page did not receive, and reads them", async () => {
+    const { before, missed, after, all } = acrossTurns();
+    // The second read is held back: what is said meanwhile must already be right.
+    let answer = () => {};
+    const held = new Promise<void>((done) => {
+      answer = done;
+    });
+    const read = serving(all);
+    let reads = 0;
+    const asked = vi.fn(async (input: RequestInfo | URL) => {
+      reads += 1;
+      if (reads > 1) await held;
+      return read(input);
+    });
+    vi.stubGlobal("fetch", asked);
+    const store = storeWith(replay("alpha", before));
+    await render(paired(<RecentLine store={store} />));
+    await expect.poll(line, WAIT).toContain("first.ts");
+
+    // A snapshot jumps past the end of the turn; what follows comes as events again.
+    store.getState().applySnapshotState(replay("alpha", [...before, ...missed]));
+    for (const event of after) store.getState().applyEvent(event);
+    await expect.poll(line, WAIT).toContain("second.ts");
+    expect(line()).not.toContain("2 files");
+    await expect.poll(() => reads, WAIT).toBe(2);
+    expect(String(asked.mock.calls[1]?.[0])).toContain("from=1&to=");
+    answer();
+    await new Promise((done) => setTimeout(done, 100));
+    expect(line()).not.toContain("2 files");
+    expect(line()).toContain("second.ts");
+  });
+
+  it("reads the record again when a snapshot jumps past it with nothing after", async () => {
+    const { before, missed } = acrossTurns();
+    const asked = serving([...before, ...missed]);
+    vi.stubGlobal("fetch", asked);
+    const store = storeWith(replay("alpha", before));
+    await render(paired(<RecentLine store={store} />));
+    await expect.poll(line, WAIT).toContain("first.ts");
+    store.getState().applySnapshotState(replay("alpha", [...before, ...missed]));
+    await expect.poll(line, WAIT).toContain("Turn ended");
+    expect(asked).toHaveBeenCalledTimes(2);
+  });
+
+  it("names the project whose record is missing beside another's change", async () => {
+    getSettingsStore().set("privacyMode", true);
+    const projects = (): readonly DescribedProject[] => [
+      { projectId: "alpha", name: "Secret Alpha", state, attention: [], events, recent: "read" },
+      {
+        projectId: "beta",
+        name: "Secret Beta",
+        state: replay("beta", []),
+        attention: [],
+        events: [],
+        recent: "unavailable",
+      },
+    ];
+    await render(paired(<RecentLine store={createDataStore()} projects={projects} />));
+    await expect.poll(line, WAIT).toContain("Session started");
+    expect(line()).toMatch(/Recent activity unavailable for Project \d+$/);
+    expect(line()).not.toContain("Secret");
+  });
+});

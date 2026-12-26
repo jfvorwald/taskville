@@ -59,3 +59,364 @@
   outline: 2px solid var(--tv-focus);
   outline-offset: 2px;
 }
+
+/* Desktop (M11.18): mark, name and projects at the left; who needs you and the tools at the right,
+   with room left for History, which another overlay draws, and for sound and settings. */
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  width: 100%;
+  min-height: 44px;
+  padding-inline: 24px;
+  color: var(--tv-text);
+  white-space: nowrap;
+}
+
+
+.brand {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  font-size: calc(22 * var(--tv-u, 1px));
+  font-weight: 700;
+}
+
+.mark,
+.icon {
+  width: calc(20 * var(--tv-u, 1px));
+  height: calc(20 * var(--tv-u, 1px));
+  flex: none;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.mark {
+  width: calc(28 * var(--tv-u, 1px));
+  height: calc(28 * var(--tv-u, 1px));
+  stroke: var(--tv-accent);
+}
+
+.filters {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* A long name is shortened; a filter is never squeezed below its name. */
+.filters > .filter {
+  flex: none;
+}
+
+.filters > .picker {
+  flex: none;
+  width: 7.5rem;
+  min-height: 44px;
+  text-overflow: ellipsis;
+}
+
+/* At the narrowest desktop widths the list beside the filters gives up some of its width, so
+   that the projects and who needs you do not meet. */
+@media (max-width: 1279px) {
+  .filters > .picker {
+    width: 6rem;
+  }
+}
+
+.filter,
+.action {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 44px;
+  min-height: 44px;
+  justify-content: center;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--tv-radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: calc(16 * var(--tv-u, 1px));
+  cursor: pointer;
+}
+
+.filter:hover,
+.action:hover {
+  background: var(--tv-surface);
+}
+
+.filter[aria-pressed="true"] {
+  background: var(--tv-surface);
+  box-shadow: inset 0 -2px 0 var(--tv-project);
+}
+
+.filter:focus-visible,
+.action:focus-visible {
+  outline: 2px solid var(--tv-focus);
+  outline-offset: -2px;
+}
+
+.filter bdi {
+  min-width: 0;
+  max-width: 14ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  transform: rotate(45deg);
+  background: var(--tv-project);
+}
+
+.waiting {
+  flex: none;
+  min-width: 20px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: var(--tv-need-bg);
+  color: var(--tv-need-ink);
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.trouble {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--tv-radius);
+  background: var(--tv-surface);
+  box-shadow: inset 0 0 0 1px var(--tv-need-bg);
+  font-size: 0.875rem;
+  white-space: normal;
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin-inline-start: auto;
+  /* History, then sound and settings. */
+  margin-inline-end: calc(var(--tv-history-width, 100px) + 108px);
+}
+
+.group {
+  display: flex;
+  gap: 12px;
+}
+
+.need {
+  color: var(--tv-need-text);
+}
+
+.number {
+  font-variant-numeric: tabular-nums;
+}
+
+.live {
+  display: contents;
+}
+
+/* What a recording counted: words on the bar, with nothing to press. */
+.recorded {
+  align-self: center;
+  margin: 0;
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+.under {
+  display: contents;
+}
+
+.sound {
+  position: fixed;
+  top: 16px;
+  right: 68px;
+}
+
+.sound::before {
+  content: "";
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: -5px;
+  border-left: 1px solid var(--tv-rule);
+}
+
+.recent {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: fit-content;
+  max-width: min(calc(720 * var(--tv-u, 1px)), 50vw);
+  margin: 8px 0 0 8px;
+  color: var(--tv-text);
+  font-size: calc(16 * var(--tv-u, 1px));
+}
+
+.recent .icon {
+  stroke: var(--tv-accent);
+}
+
+/* Said and found, not shown. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 1439px) {
+  .bar {
+    gap: 12px;
+    padding-inline: 16px;
+  }
+
+  .group {
+    gap: 4px;
+  }
+
+  .filter bdi {
+    max-width: 10ch;
+  }
+}
+
+/* Under the desktop size: the mark, then marks with their numbers; History and settings follow. */
+.bar.small {
+  gap: 4px;
+  min-height: var(--tv-head, 56px);
+  padding-inline: 12px;
+}
+
+.bar.small .brand {
+  font-size: 1.125rem;
+  /* The first row keeps the header's whole height when another stands under it, so that History
+     and settings, which are put there by their place on the screen, stay in line. */
+  min-height: var(--tv-head, 56px);
+}
+
+.bar.small {
+  flex-wrap: wrap;
+}
+
+/* A row of its own, part of the header, so that what stands under the header makes room. */
+.bar.small .under {
+  order: 1;
+  display: flex;
+  flex: 1 0 100%;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  white-space: normal;
+  /* The chips stand over the camera at the foot of the short city. */
+  position: relative;
+  z-index: 1;
+}
+
+.bar.small .under:empty {
+  display: none;
+}
+
+.bar.small .under > * {
+  max-width: 100%;
+}
+
+.bar.small .under .chip {
+  max-width: 100%;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.bar.small .under .chips {
+  justify-content: center;
+}
+
+.bar.small .actions {
+  margin-inline-end: 96px;
+}
+
+/* The list of projects is a control like its neighbours. It takes what room they leave, so that a
+   long name never puts them on a second row, over the city's controls. */
+.bar.small > :has(> .picker) {
+  flex: 1 1 0;
+  min-width: 44px;
+  max-width: 7.5rem;
+}
+
+.bar.small .picker {
+  width: 100%;
+  min-height: 44px;
+  text-overflow: ellipsis;
+}
+
+/* The name gives way to a list of projects, or to a very narrow window. */
+@media (max-width: 439px) {
+  .bar.small:has(select) .brand span {
+    display: none;
+  }
+}
+
+@media (max-width: 359px) {
+  .bar.small .brand span {
+    display: none;
+  }
+
+  /* The narrowest window: the marks give up their side room, not their 44 px. */
+  .bar.small {
+    padding-inline: 8px;
+  }
+
+  .bar.small .action {
+    gap: 4px;
+    padding-inline: 4px;
+  }
+}
+
+/* A compact header is one row of 44 px. */
+@media (max-height: 539px) {
+  .bar.small .action {
+    min-height: 44px;
+    height: 44px;
+  }
+}
+
+@media (max-width: 1189px), (max-height: 704px) {
+  .recent {
+    width: auto;
+    max-width: 100%;
+    margin: 0;
+    font-size: 0.875rem;
+  }
+
+  .recent span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+/* A place for what another owner draws: it takes no room of its own. */
+.slot {
+  display: contents;
+}
+
+/* A short window has no room in a recording for the live chips beside the recording's own row:
+   "Live: N need you" in the header says it, and opens them. */
+@media (max-height: 539px) {
+  .bar.small .under[data-recorded] > :not([role="status"]) {
+    display: none;
+  }
+}

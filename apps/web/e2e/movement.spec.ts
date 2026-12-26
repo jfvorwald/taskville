@@ -83,7 +83,7 @@ test("six demo agents walk to their areas without overlapping", async ({ page })
   const coreIds = await page.evaluate((names) => {
     const els = [...document.querySelectorAll<HTMLElement>("[data-testid=agent-label]")];
     return els
-      .filter((el) => names.some((n) => el.textContent?.startsWith(n)))
+      .filter((el) => names.some((n) => (el.querySelector("bdi") ?? el).textContent?.startsWith(n)))
       .map((el) => el.dataset.agentId ?? "");
   }, CORE);
   expect(coreIds).toHaveLength(6);

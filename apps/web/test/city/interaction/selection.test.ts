@@ -28,6 +28,25 @@ describe("selection store", () => {
     expect(listener).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps the request asked for beside the agent, until another is chosen", () => {
+    const store = createSelectionStore();
+    const listener = vi.fn();
+    store.subscribe(listener);
+    store.select("a", "r2");
+    expect(store.getRequest()).toBe("r2");
+    // The same agent picked in the city or the list changes nothing.
+    store.select("a");
+    expect(store.getRequest()).toBe("r2");
+    store.select("a", "r1");
+    expect(store.getRequest()).toBe("r1");
+    expect(listener).toHaveBeenCalledTimes(2);
+    store.select("b");
+    expect(store.getRequest()).toBeUndefined();
+    store.select("a", "r1");
+    store.select(null);
+    expect(store.getRequest()).toBeUndefined();
+  });
+
   it("is usable as an overlay Selector (subscribe and getSnapshot only needed)", () => {
     const store = createSelectionStore("x");
     const selector: { subscribe(l: () => void): () => void; getSnapshot(): string | null } = store;

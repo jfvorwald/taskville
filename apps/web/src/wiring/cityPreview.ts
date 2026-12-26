@@ -308,6 +308,11 @@ export function createCityPreview() {
   /** Every project as one, with the city's IDs. */
   const scene: DataStore = Object.assign(base, {
     getState: () => (hearing === null ? read() : { ...read(), state: hearing }),
+    // What a break is seeded from: the IDs as their project records them (M11.18).
+    seedOf: (agentId: string, eventId: string) => ({
+      agentId: ids.ref(agentId)?.id ?? agentId,
+      eventId: ids.ref(eventId)?.id ?? eventId,
+    }),
     onEvent(listener: (event: StoredEnvelope) => void) {
       listeners.add(listener);
       return () => {
@@ -362,7 +367,9 @@ export function createCityPreview() {
       if (held === undefined) {
         const labelId = (agentId: string) => ids.known(projectId, agentId);
         const attention = attentionOf(view);
-        held = { projectId, name, state, attention, events: recent.events, labelId };
+        const { status } = recent;
+        const read = status === "loading" || status === "unavailable" ? status : "read";
+        held = { projectId, name, state, attention, events: recent.events, labelId, recent: read };
         described.set(view, held);
       }
       return [held];
@@ -620,8 +627,13 @@ export function createCityPreview() {
       if (running !== null && selected !== null) {
         const { projectId } = projectSelection.getState();
         const ref = ids.ref(selected);
-        if (next) selectionStore.select(ref?.projectId === projectId ? ref.id : null);
-        else selectionStore.select(ids.known(projectId, selected));
+        // The request asked for goes along. Request IDs are already the project's own.
+        const asked = selectionStore.getRequest();
+        if (next) selectionStore.select(ref?.projectId === projectId ? ref.id : null, asked);
+        // Chosen from the recording for the city, it is in the city's IDs already.
+        else if (ref?.projectId !== projectId) {
+          selectionStore.select(ids.known(projectId, selected), asked);
+        }
       }
       dropLink();
       history = next;

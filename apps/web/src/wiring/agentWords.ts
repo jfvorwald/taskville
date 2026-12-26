@@ -29,6 +29,8 @@ export interface DescribedProject {
   readonly attention: readonly Attention[];
   /** The recent events, where the store keeps them: they hold why a turn failed. */
   readonly events?: readonly StoredEnvelope[];
+  /** Whether those could be read; absent where nothing is asked of them. */
+  readonly recent?: "loading" | "read" | "unavailable";
   /** The ID an agent is labelled under, where that is not its own. */
   readonly labelId?: (agentId: string) => string;
 }

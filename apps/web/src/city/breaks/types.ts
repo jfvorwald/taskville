@@ -30,6 +30,14 @@ export interface BreakAgentInput {
   /** When the waiting record began, in the same milliseconds as `now`, or null. */
   waitingSince: number | null;
   liveSession: boolean;
+  /** The IDs its project records, where `id` and `waitingEventId` are the city's scoped ones. */
+  seed?: BreakSeed;
+}
+
+/** What a break is seeded from: the agent and the waiting event as their project records them. */
+export interface BreakSeed {
+  readonly agentId: string;
+  readonly eventId: string;
 }
 
 export interface BreakPlanInput {

@@ -40,6 +40,11 @@ let page: Page;
 const row = (id: string) => page.getByTestId("agent-list").locator(`[data-agent-id="${id}"]`);
 const panel = () => page.getByTestId("agent-panel");
 const feed = () => page.getByRole("feed", { name: "Tool calls" });
+/** The list is a drawer that "Agents" opens. */
+const openList = async () => {
+  const button = page.getByRole("button", { name: /^Agents \d+/ });
+  if ((await button.getAttribute("aria-expanded")) !== "true") await button.click();
+};
 const heldCard = () =>
   feed()
     .getByRole("article")
@@ -50,7 +55,7 @@ test.beforeAll(async ({ browser }) => {
   engine = await startEngine();
   context = await browser.newContext({
     baseURL: engine.url,
-    viewport: { width: 1000, height: 640 },
+    viewport: { width: 1280, height: 720 },
     // Freezes unrelated animation (and the highlight's bounce) so pixel comparisons are stable.
     reducedMotion: "reduce",
     recordVideo: { dir: OUT, size: { width: 800, height: 512 } },
@@ -87,6 +92,7 @@ test("crew visuals: subagents and a team appear as crews of their leads", async 
   );
 
   // The same crews in the browser: one list row per agent, subagents labelled as such.
+  await openList();
   for (const id of [SESSION, SUB_A, SUB_B, LEAD, PIP, BO]) {
     await expect(row(id)).toBeVisible({ timeout: 15_000 });
   }
@@ -253,9 +259,9 @@ test("the Crew tab lists the family and highlights it in the city", async () => 
   // WebGL, which the hook (state, not pixels) cannot. The highlight has no DOM marker, so it is
   // checked in pixels. The context asks for reduced motion (no bounce, no unrelated
   // animation), and the shots clip to a city region that the panel, the agent list and the camera
-  // controls do not cover (1000x640 viewport: the list is left of x 312, the panel right of x 528
-  // since M10.03 widened it, the controls above y 53). The overlap is checked again in each tab state below.
-  const region = { x: 330, y: 70, width: 185, height: 280 };
+  // controls do not cover (1280x720 viewport: the list is left of x 350, the panel right of x 800,
+  // the controls at the bottom right). The overlap is checked again in each tab state below.
+  const region = { x: 660, y: 170, width: 140, height: 160 };
   const assertRegionClear = async () => {
     for (const id of ["agent-panel", "agent-list", "camera-controls"]) {
       const b = await page.getByTestId(id).boundingBox();
@@ -315,7 +321,7 @@ test("the Crew tab lists the family and highlights it in the city", async () => 
   // Closing the Crew tab clears the hook state.
   await expect.poll(highlightNow).toBeNull();
   const TOLERANCE = 0.001;
-  // Measured: noise floor 0.000 % (control pair), highlight about 0.14 %; the bots here are small.
+  // Measured: noise floor 0.000 % (control pair), highlight about 6 % of the clipped region.
   const APPEARS = 0.0005;
   // The control: two shots in the same unhovered state match.
   expect(quiet).toBeLessThan(TOLERANCE);

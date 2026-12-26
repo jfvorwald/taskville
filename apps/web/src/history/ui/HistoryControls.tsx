@@ -1,5 +1,9 @@
-import { useEffect } from "react";
-import { OWN_ESCAPE_SELECTOR } from "../../city/interaction/escape.ts";
+import { useEffect, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
+import { drawer } from "../../overlays/agent-list/drawer.ts";
+import { singleKey, typing } from "../../overlays/header/keys.ts";
+import { useHeaderSlot } from "../../overlays/header/slots.ts";
+import { getSettingsStore } from "../../overlays/settings/store.ts";
 import archiveStyles from "../archives/archives.module.css";
 import { TimelinePicker } from "../archives/TimelinePicker.tsx";
 import type { ReplayRate } from "../state/store.ts";
@@ -8,16 +12,12 @@ import { useHistoryPresentation } from "./HistoryProvider.tsx";
 import { HistoryTimeline } from "./HistoryTimeline.tsx";
 import styles from "./history.module.css";
 
-function editing(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable || target.closest('textarea, select, [role="textbox"]')) return true;
-  return (
-    target instanceof HTMLInputElement &&
-    !["range", "button", "checkbox", "radio", "submit", "reset"].includes(target.type)
-  );
-}
+/** What Escape closes before it leaves a recording. */
+const ON_TOP =
+  '[data-testid="action-card"], [data-testid="agent-panel"], [data-escape-first], #settings-panel-body';
 
 export function HistoryControls() {
+  const slot = useHeaderSlot("history");
   const history = useHistoryPresentation();
   const range = history.range;
   const chipText =
@@ -26,61 +26,62 @@ export function HistoryControls() {
       : `HISTORY · ${new Date(history.time).toLocaleString()}${
           history.timeline?.kind === "archive" ? ` · ${history.timeline.label}` : ""
         }`;
+  const settings = getSettingsStore();
+  const { singleKeys } = useSyncExternalStore(
+    settings.subscribe,
+    settings.getSnapshot,
+    settings.getSnapshot,
+  );
   useEffect(() => {
     function keydown(event: KeyboardEvent) {
-      if (
-        event.defaultPrevented ||
-        event.repeat ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.altKey ||
-        editing(event.target)
-      )
-        return;
-      const key = event.key.toLowerCase();
-      // A dialog keeps its own Escape.
-      if (
-        key === "escape" &&
-        event.target instanceof HTMLElement &&
-        event.target.closest(OWN_ESCAPE_SELECTOR) !== null
-      )
-        return;
-      if (key === "h" && history.mode === "live") {
+      if (event.key === "Escape") {
+        if (event.defaultPrevented || event.repeat || typing(event.target)) return;
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        if (history.mode !== "history" && !history.pending) return;
+        // What stands on top closes first (M11.18): a list, the settings, a sheet that is open.
+        // Somebody selected who has no sheet in this moment leaves nothing to close.
+        if (drawer.getSnapshot() || document.querySelector(ON_TOP) !== null) return;
+        event.preventDefault();
+        // Escape only returns to live: nothing under the recording is to take it too.
+        event.stopPropagation();
+        history.exit();
+      } else if (singleKey(event) === "h" && history.mode === "live") {
         event.preventDefault();
         history.enter();
-      } else if (
-        (key === "escape" || key === "l") &&
-        (history.mode === "history" || history.pending)
-      ) {
-        event.preventDefault();
-        // Escape only returns to live: stop it before the panel and city listeners clear the selection.
-        if (key === "escape") event.stopPropagation();
-        history.exit();
       }
     }
     window.addEventListener("keydown", keydown, true);
     return () => window.removeEventListener("keydown", keydown, true);
   }, [history]);
+  // In the header's place in the page, so that the keyboard takes it with the header.
+  const bar = (
+    <div className={styles.header} data-history-bar="">
+      <button
+        type="button"
+        onClick={history.enter}
+        disabled={history.pending || history.mode === "history"}
+        aria-label="History"
+        aria-keyshortcuts={singleKeys ? "H" : undefined}
+      >
+        {/* A clock turned back: the same mark at every size, drawn as the header draws its own. */}
+        <svg className={styles.mark} viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 12a8 8 0 1 0 2.4-5.7 M4 3.5v4.3h4.3 M12 7.8V12l3.2 1.9" />
+        </svg>
+        History
+      </button>
+      {history.mode === "history" && history.time !== null ? (
+        <span className={archiveStyles.chip} title={chipText}>
+          {chipText}
+        </span>
+      ) : null}
+      <TimelinePicker />
+      {history.error ? <span role="status">{history.error}</span> : null}
+    </div>
+  );
   return (
     <>
       <BackToLive />
-      <div className={styles.header}>
-        <button
-          type="button"
-          onClick={history.enter}
-          disabled={history.pending || history.mode === "history"}
-          aria-label="History"
-        >
-          ◷ History
-        </button>
-        {history.mode === "history" && history.time !== null ? (
-          <span className={archiveStyles.chip} title={chipText}>
-            {chipText}
-          </span>
-        ) : null}
-        <TimelinePicker />
-        {history.error ? <span role="status">{history.error}</span> : null}
-      </div>
+      {slot === null ? bar : createPortal(bar, slot)}
       {history.mode === "history" && range && history.time !== null ? (
         <div className={styles.timeline}>
           <label htmlFor="history-time">Timeline time</label>
@@ -94,6 +95,12 @@ export function HistoryControls() {
             aria-valuetext={new Date(history.time).toLocaleString()}
             onChange={(event) => history.seek(Number(event.currentTarget.value))}
           />
+          {/* The slider says this itself; shown where the choice of recording takes its room above. */}
+          {history.timelines.some((choice) => choice.kind === "archive") ? (
+            <span className={styles.now} data-history-now="" aria-hidden="true">
+              {new Date(history.time).toLocaleString()}
+            </span>
+          ) : null}
           <HistoryTimeline />
           <button type="button" onClick={history.playing ? history.pause : history.play}>
             {history.playing ? "Pause" : "Play"}

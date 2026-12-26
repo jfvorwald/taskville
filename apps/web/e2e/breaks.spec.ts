@@ -49,7 +49,7 @@ const rows = (page: Page): Promise<Row[]> =>
   page.evaluate(() =>
     [...document.querySelectorAll<HTMLElement>("[data-testid=agent-label]")].map((el) => ({
       id: el.dataset.agentId ?? "",
-      name: el.querySelector("span")?.textContent ?? "",
+      name: (el.querySelector("bdi") ?? el.querySelector("span"))?.textContent ?? "",
       status: el.children[1]?.textContent ?? "",
       onBreak: el.querySelector("[data-testid=agent-label-on-break]") !== null,
       state: el.dataset.state ?? "",
@@ -94,7 +94,7 @@ test("breaks start, chat, end on work, and give way to needs-you; idle fps on br
       for (const el of document.querySelectorAll<HTMLElement>(
         "[data-testid=agent-label][data-urgent=true]",
       )) {
-        const name = el.querySelector("span")?.textContent ?? "";
+        const name = (el.querySelector("bdi") ?? el.querySelector("span"))?.textContent ?? "";
         const onBreak = el.querySelector("[data-testid=agent-label-on-break]") !== null;
         if (!seen.urgent.some((u) => u.name === name && u.onBreak === onBreak))
           seen.urgent.push({ name, onBreak });

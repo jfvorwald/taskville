@@ -39,6 +39,13 @@ const tokens: ThemeTokens = {
 /** Night: a deep green dusk, dimmer walls, warmer lamps and windows. */
 const night: Partial<ThemeTokens> = {
   "--tv-scene-bg": "#1b2a22",
+  // Dark panels and light words: the header and the foot are written straight on the night sky.
+  "--tv-surface": "#22342a",
+  "--tv-text": "#e8f5e0",
+  "--tv-text-muted": "#bdd2b7",
+  "--tv-accent": "#8fd14f",
+  "--tv-focus": "#e5ad33",
+  "--tv-ok": "#6fc99a",
   "--tv-city-wall": "#a9ae9f",
   "--tv-city-roof": "#4f7a33",
   "--tv-city-ground": "#7d8576",

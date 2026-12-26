@@ -9,7 +9,12 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { type AnchoredBox, layoutAnchored, type PlacedBox } from "./collision.ts";
+import {
+  type AnchoredBox,
+  type LayoutOptions,
+  layoutAnchored,
+  type PlacedBox,
+} from "./collision.ts";
 import styles from "./host.module.css";
 import type { AnchorSource } from "./types.ts";
 
@@ -34,6 +39,8 @@ export interface AnchorLayerProps {
   gap?: number;
   /** How far off screen an anchor may be and still show its label, px. Default 48. */
   margin?: number;
+  /** Places nothing of this layer may lie over; what would is hidden. */
+  avoid?: LayoutOptions["avoid"];
   children: ReactNode;
 }
 
@@ -42,9 +49,11 @@ export interface AnchorLayerProps {
  * are `Anchored`; the layer projects each anchor through the camera, resolves collisions, and
  * positions them. Used by the world-labels and bubbles overlays.
  */
-export function AnchorLayer({ source, gap = 4, margin = 48, children }: AnchorLayerProps) {
-  const version = useSyncExternalStore(source.subscribe, source.getVersion, source.getVersion);
+export function AnchorLayer({ source, gap = 4, margin = 48, avoid, children }: AnchorLayerProps) {
   const registrations = useRef(new Map<string, Registration>());
+  // A layer with nothing to place has nothing to follow, and is left alone while anchors move.
+  const moved = () => (registrations.current.size === 0 ? -1 : source.getVersion());
+  const version = useSyncExternalStore(source.subscribe, moved, moved);
   const [registrationVersion, setRegistrationVersion] = useState(0);
 
   const register = useCallback((id: string, next: Registration) => {
@@ -83,8 +92,9 @@ export function AnchorLayer({ source, gap = 4, margin = 48, children }: AnchorLa
         visible: point?.visible === true && r.width > 0 && r.height > 0,
       });
     }
-    return new Map(layoutAnchored(boxes, viewport, { gap }).map((p) => [p.id, p]));
-  }, [source, version, registrationVersion, gap, margin]);
+    const options = avoid === undefined ? { gap } : { gap, avoid };
+    return new Map(layoutAnchored(boxes, viewport, options).map((p) => [p.id, p]));
+  }, [source, version, registrationVersion, gap, margin, avoid]);
 
   const api = useMemo<LayerApi>(
     () => ({ register, unregister, placements }),
