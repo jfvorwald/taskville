@@ -216,6 +216,22 @@ afterEach(async () => {
 const PHONE = { width: 390, height: 844 };
 const COMPACT = { width: 480, height: 360 };
 
+/** A list that scrolls cuts what passes its edge: the light around each request ends inside it. */
+function expectUncutLight(list: HTMLElement) {
+  expect(getComputedStyle(list).overflowY).toBe("auto");
+  const clip = list.getBoundingClientRect();
+  for (const row of rows(list).filter((each) => each.dataset.request !== undefined)) {
+    const box = row.getBoundingClientRect();
+    const light = getComputedStyle(row).boxShadow;
+    const reach = Math.max(
+      ...[...light.matchAll(/0px 0px (\d+)px/g)].map((match) => Number(match[1])),
+    );
+    expect(reach, light).toBeGreaterThanOrEqual(4);
+    const room = [box.top - clip.top, box.left - clip.left, clip.right - box.right];
+    expect(Math.min(...room), light).toBeGreaterThanOrEqual(reach);
+  }
+}
+
 it("lists every request first on a phone, and opens its card from the row", async () => {
   const { engine, last } = askers(2);
   await appOn(engine, "p", PHONE);
@@ -224,6 +240,7 @@ it("lists every request first on a phone, and opens its card from the row", asyn
   const list = one("reading-list") as HTMLElement;
   const drawn = rows(list);
   expect(drawn.slice(0, 3).every((row) => row.dataset.request !== undefined)).toBe(true);
+  expectUncutLight(list);
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(PHONE.width);
   // The header keeps the count of people who need you and the ways in, as marks with names.
   expect(button(/^2 need you$/u)).toBeDefined();
@@ -254,6 +271,7 @@ it("holds the two oldest requests in two slots, and counts the rest behind one b
     () => expect(numbered(slots())).toEqual(["1 asker-1-first", `2 ${last}-first`]),
     WAIT,
   );
+  expectUncutLight(slots());
   // Nothing in a slot is cut off below.
   for (const slot of rows(slots())) {
     const box = slot.getBoundingClientRect();

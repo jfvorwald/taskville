@@ -56,6 +56,13 @@ it("writes a place's name on the city without a box, after a small dot", async (
     expect(dot.content).toBe('""');
     expect(dot.borderRadius).toBe("50%");
     expect(Number.parseFloat(dot.width)).toBeGreaterThanOrEqual(4);
+    // Inside the sign's own padding: a sign at the city's left edge keeps its dot, and the words
+    // stay where they were.
+    const at = Number.parseFloat(dot.left);
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(at + Number.parseFloat(dot.width)).toBeLessThanOrEqual(
+      Number.parseFloat(style.paddingLeft),
+    );
   } finally {
     root.removeProperty("--tv-surface");
     root.removeProperty("--tv-text");

@@ -15,9 +15,13 @@ import {
 } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
+import { createBuildingFader } from "../interaction/fade.ts";
 import { CITY_LAYOUT } from "../layout/index.ts";
 import { CityScene } from "./CityScene.tsx";
-import { doorThreshold } from "./parts.ts";
+import { Halos } from "./Halos.tsx";
+import { setSharedEmissiveLevel, useCityMaterials } from "./materials.ts";
+import { DEFAULT_CITY_PALETTE } from "./palette.ts";
+import { doorThreshold, windowSites } from "./parts.ts";
 
 // W1.05 (#549): the static city (ground, streets, plaza, buildings, windows, scenery, break props)
 // on the demo layout with no agents draws in at most 25 calls (69 drawables today), and its objects
@@ -29,6 +33,7 @@ const MAX_CALLS = 25;
 let state: RootState | undefined;
 afterEach(() => {
   state = undefined;
+  setSharedEmissiveLevel(1);
 });
 
 function Scene() {
@@ -143,6 +148,10 @@ describe("ground light", () => {
   });
 });
 
+function Lamps({ layout }: { layout: typeof CITY_LAYOUT }) {
+  return <Halos layout={layout} materials={useCityMaterials(DEFAULT_CITY_PALETTE)} />;
+}
+
 describe("light and depth", () => {
   it("draws the theme's colors as they are, without tone mapping", async () => {
     const s = await mountCity();
@@ -165,6 +174,35 @@ describe("light and depth", () => {
     expect(lamps.filter(({ x, z }) => !near(x, z))).toEqual([]);
     const doors = CITY_LAYOUT.areas.map(doorThreshold);
     expect(doors.filter(({ x, z }) => !near(x, z))).toEqual([]);
+  });
+
+  it("sends the halos' strengths to the drawing again when a layout of the same size changes", async () => {
+    // One lamp more and one door fewer: the same count of halos, in other places of the list.
+    const { areas, props } = CITY_LAYOUT;
+    const changed = {
+      ...CITY_LAYOUT,
+      areas: areas.slice(1),
+      props: { ...props, lamps: [...props.lamps, { x: 0, z: 0 }] },
+    };
+    const scene = (layout: typeof CITY_LAYOUT) => (
+      <Canvas
+        frameloop="never"
+        onCreated={(s) => {
+          state = s;
+        }}
+      >
+        <Lamps layout={layout} />
+      </Canvas>
+    );
+    const screen = await render(scene(CITY_LAYOUT));
+    const found = () => state?.scene.getObjectByName("halos")?.children[0] as InstancedMesh;
+    await vi.waitFor(() => expect(found()?.instanceColor).toBeTruthy());
+    const mesh = found();
+    const version = mesh.instanceColor?.version ?? 0;
+    await screen.rerender(scene(changed));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(found()).toBe(mesh);
+    expect(mesh.instanceColor?.version).toBeGreaterThan(version);
   });
 
   it("lays a glow and a shadow under the slab, out of the pointer's way", async () => {
@@ -216,5 +254,36 @@ describe("hover glow", () => {
     // One hull is drawn per box, so this is also the draw cost of a hover.
     expect(Math.min(...outlined)).toBeGreaterThan(2);
     expect(Math.max(...outlined)).toBeLessThanOrEqual(15);
+  });
+});
+
+describe("a faded building's windows", () => {
+  it("stay hidden while the light changes, and return when the building is solid", async () => {
+    setSharedEmissiveLevel(0.6);
+    const s = await mountCity();
+    const sites = windowSites(CITY_LAYOUT);
+    const root = s.scene.getObjectByName("buildings") as Object3D;
+    const windows = root.children.find(
+      (c) => (c as InstancedMesh).isInstancedMesh,
+    ) as InstancedMesh;
+    const widths = () =>
+      sites.flatMap((site, i) => {
+        if (site.areaId !== "review") return [];
+        const matrix = new Matrix4();
+        windows.getMatrixAt(i, matrix);
+        return [new Vector3().setFromMatrixScale(matrix).length()];
+      });
+    const fader = createBuildingFader({ sites, seconds: 0 });
+    fader.bind(root);
+    fader.update(0.1, (id) => id === "review");
+    expect(widths().length).toBeGreaterThan(0);
+    expect(widths().every((w) => w === 0)).toBe(true);
+    // One tick of dusk.
+    setSharedEmissiveLevel(0.62);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(widths().every((w) => w === 0)).toBe(true);
+    // The instances are placed by the same mesh still, so the fader can bring them back.
+    fader.update(0.1, () => false);
+    expect(widths().every((w) => w > 0)).toBe(true);
   });
 });

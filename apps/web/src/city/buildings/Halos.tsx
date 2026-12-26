@@ -111,6 +111,8 @@ export function Halos({ layout, materials }: { layout: CityLayout; materials: Ci
         mesh.setColorAt(i, tint.setScalar(strength));
       });
       mesh.instanceMatrix.needsUpdate = true;
+      // A layout of the same size keeps the mesh, and its strengths are sent only when marked.
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.computeBoundingSphere();
     },
     [items],

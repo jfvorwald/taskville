@@ -16,9 +16,8 @@ import {
 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { CityLayout } from "../layout/index.ts";
-import { paneBoost } from "../lighting/emissive.ts";
 import { Instances } from "./Instances.tsx";
-import { type CityMaterials, useEmissiveLevel } from "./materials.ts";
+import type { CityMaterials } from "./materials.ts";
 import { type BuildingPart, buildingParts, type PartShape, windowSites } from "./parts.ts";
 
 const DOME_SEGMENTS = 48;
@@ -281,15 +280,9 @@ export function Buildings({ layout, materials }: { layout: CityLayout; materials
   );
   useEffect(() => () => material.dispose(), [material]);
   useEffect(() => () => windowGeometry.dispose(), [windowGeometry]);
-  const boost = paneBoost(useEmissiveLevel());
-  const windows = useMemo(
-    () =>
-      windowSites(layout).map(({ color, ...site }) => ({
-        ...site,
-        color: new Color(color).multiplyScalar(boost),
-      })),
-    [layout, boost],
-  );
+  // The same list for as long as the layout: placing it again would show a faded building's
+  // windows, which the fader has scaled to nothing.
+  const windows = useMemo(() => windowSites(layout), [layout]);
   return (
     <group name="buildings" matrixAutoUpdate={false}>
       {buildings.map((building) => (

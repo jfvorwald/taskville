@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import { Color, MeshBasicMaterial, MeshLambertMaterial } from "three";
+import { paneBoost } from "../lighting/emissive.ts";
 import type { CityPalette } from "./palette.ts";
 
 type ExtraColor = "roofDayGlow" | "halo" | "shade" | "rim";
@@ -46,8 +47,8 @@ function subscribeEmissiveLevel(listener: () => void): () => void {
 
 const readEmissiveLevel = () => sharedEmissiveLevel;
 
-/** The shared emissive level, for what is colored by more than the two glow materials. */
-export function useEmissiveLevel(): number {
+/** The shared emissive level. */
+function useEmissiveLevel(): number {
   return useSyncExternalStore(subscribeEmissiveLevel, readEmissiveLevel);
 }
 
@@ -70,6 +71,9 @@ export function useCityMaterials(palette: CityPalette): CityMaterials {
   // A layout effect: materials made for a new palette are scaled before their first paint.
   useLayoutEffect(() => {
     applyEmissiveLevel(materials, level, palette);
+    // Panes are lifted by day here, on the one material they share: a light change then leaves
+    // the window instances alone, and those of a faded building stay hidden.
+    materials.windowGlow.color.multiplyScalar(paneBoost(level));
     // The daylight tint tapers as the existing nighttime illumination takes over.
     materials.roofDayGlow.set(palette.roofDayGlow ?? 0).multiplyScalar(1 - level);
   }, [materials, level, palette]);

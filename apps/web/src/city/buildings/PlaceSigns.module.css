@@ -28,10 +28,11 @@
 .sign::before {
   content: "";
   position: absolute;
-  top: calc(50% - 0.14em);
-  left: -0.15em;
-  width: 0.34em;
-  height: 0.34em;
+  top: calc(50% - min(0.14em, 3px));
+  /* Inside the padding (8 px), so that a sign at the city's left edge keeps its dot. */
+  left: 0;
+  width: min(0.34em, 6px);
+  height: min(0.34em, 6px);
   border-radius: 50%;
   background: var(--tv-text-muted, #829ab8);
   box-shadow: 0 0 3px 1px var(--tv-surface, #18263b);
