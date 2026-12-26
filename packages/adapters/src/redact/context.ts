@@ -1,4 +1,4 @@
-import { isHighEntropyToken, isSensitiveName, type MaskKind } from "./rules.ts";
+import { isHighEntropyToken, isSensitiveName, KEY_QUALIFIERS, type MaskKind } from "./rules.ts";
 import { type RedactedText, redactText } from "./text.ts";
 
 const MAX_CODE_POINTS = 96;
@@ -30,8 +30,8 @@ const FIXED_FORMATS: ReadonlySet<MaskKind> = new Set([
   "jwt",
 ]);
 
-// Quotes, escapes and empty expansions can split a name or flag that the shell joins again.
-const QUOTING = /["'`\\]|\$\{[^{}\s]{0,64}\}|\$[@*]|\$\(\)/g;
+// Continued lines, quotes, escapes and empty expansions can split a name or flag that the shell joins again.
+const QUOTING = /\\\r?\n|["'`\\]|\$\{[^{}\s]{0,64}\}|\$[@*]|\$\(\)/g;
 // The end of one string and the start of the next, with what joins or lists them.
 const BETWEEN_STRINGS = /["'`][\s\u0085\\+,;.&()[\]]*["'`]/gu;
 
@@ -81,14 +81,25 @@ const TOKEN_START =
   /(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|sk-(?!learn)|[srp]k_(?:live|test)_|(?:xox[a-z]|xapp)-|eyJ[A-Za-z0-9]|(?:AKIA|ASIA|ABIA|ACCA)(?![a-z]))/u;
 // Two capitals and a small letter start a new word, as in `DBToken`.
 const CAMEL_CASE = /(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/gu;
-// What names a credential wherever it stands in a word. Plain `tokens` is usually a count.
-const CREDENTIAL_WORD =
-  /^(?:bearer|otp)$|password|passwd|passphrase|passcode|secret|credential|apikey|token(?!s|i[sz])/iu;
-// What makes a key, tokens or a code a secret, next to the words `isSensitiveName` knows for keys.
-const KEY_KIND =
-  /^(?:activation|admin|decryption|deploy|gpg|pgp|recovery|refresh|reset|root|session|ssh)$/u;
-const CODE_KIND =
-  /^(?:access|activation|auth|authentication|backup|confirmation|fa|login|mfa|pairing|recovery|reset|security|sms|time|totp|unlock|verification)$/u;
+const KEY_KINDS = [
+  ...KEY_QUALIFIERS,
+  ..."activation admin decryption deploy gpg pgp recovery refresh reset root session ssh".split(
+    " ",
+  ),
+];
+const CODE_KINDS =
+  "access activation auth authentication backup confirmation fa login mfa pairing recovery reset security sms time totp unlock verification";
+// What names a credential, however its words are joined: `passcode`, `Pass-code`, or `API` and
+// `key` on two lines. Plain `tokens` is usually a count, and a bare key or code is no secret.
+const CREDENTIAL_NAME = new RegExp(
+  [
+    "pass[ _-]?(?:word|wd|phrase|code)|secret|credential|api[ _-]?key|token(?!s|i[sz])",
+    "(?<![a-z])(?:authorization|bearer|otp|pat)(?![a-z])",
+    `(?<![a-z])(?:${KEY_KINDS.join("|")})[^a-z]{0,64}(?:keys?|tokens)(?![a-z])`,
+    `(?<![a-z])(?:${CODE_KINDS.replaceAll(" ", "|")})[^a-z]{0,64}codes?(?![a-z])`,
+  ].join("|"),
+  "iu",
+);
 // `requirepass`, `SSHPASS`, `dbpass`, and not the ordinary words that end the same way.
 const JOINED_PASS =
   /(?<!(?:^|[^A-Za-z])(?:by|com|encom|over|sur|tres|under))(?<=[A-Za-z0-9])pass$/iu;
@@ -111,28 +122,13 @@ const hasOpaqueRun = (line: string): boolean =>
  */
 function mentionsCredential(value: string): boolean {
   const text = value.replace(PRIVATE_KEY_HEADER, " ").replace(MARKER, " ");
+  if (CREDENTIAL_NAME.test(text) || CREDENTIAL_NAME.test(text.replace(CAMEL_CASE, " ")))
+    return true;
   for (const [, name = "", assigned] of text.matchAll(NAMED)) {
     if (assigned && /(?:cookie|(?:^|[_-])auth)$/iu.test(name)) return true;
     // The lookbehind keeps a long run from being tried again at each of its characters.
-    const whole = name.replace(/(?<![._-])[._-]+$/u, "");
-    if (
-      isSensitiveName(whole) ||
-      CREDENTIAL_WORD.test(whole) ||
-      /[a-z]_keys$/iu.test(whole) ||
-      JOINED_PASS.test(whole)
-    )
-      return true;
-  }
-  let before = "";
-  for (const word of text
-    .replace(CAMEL_CASE, " ")
-    .toLowerCase()
-    .split(/[^a-z]+/u)) {
-    if (isSensitiveName(word) || CREDENTIAL_WORD.test(word)) return true;
-    if (/^(?:keys?|tokens)$/u.test(word)) {
-      if (KEY_KIND.test(before) || isSensitiveName(`${before}_key`)) return true;
-    } else if (/^codes?$/u.test(word) && CODE_KIND.test(before)) return true;
-    before = word;
+    const word = name.replace(/(?<![._-])[._-]+$/u, "");
+    if (isSensitiveName(word) || /[a-z]_keys$/iu.test(word) || JOINED_PASS.test(word)) return true;
   }
   return false;
 }

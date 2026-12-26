@@ -61,6 +61,10 @@ describe("localLine", () => {
     ["refresh tokens", "The refresh tokens are orchid and plum"],
     ["an MFA code", "482913 is the MFA code"],
     ["a pairing code", "482913 is the pairing code"],
+    ["a hyphen in the word", "Pass-code: 482913"],
+    ["a joined lowercase code", "recoverycode: 482913"],
+    ["capitals with a small plural", "The API KEYs are orchid and plum"],
+    ["an underscore and camel case", "Set db_recoveryCode to 482913"],
   ])("omits a line that names a credential with %s", (_name, line) => {
     expect(localLine(line)).toBeUndefined();
   });
@@ -72,6 +76,7 @@ describe("localLine", () => {
     ["a list between its words", "orchid is the new API\n- key"],
     ["quotes inside the word", 'orchid opens it.\nIt is the pass""word'],
     ["a program and its flag on two lines", "Use orchid as the mysql\n-p argument"],
+    ["a continued command", 'DB=orchid\nredis-cli \\\n  auth "$DB"'],
   ])("omits a first line when a later line names a credential with %s", (_name, text) => {
     expect(localLine(text)).toBeUndefined();
   });
@@ -83,9 +88,53 @@ describe("localLine", () => {
     "How many tokens did this session use?",
     "Reset the code owners file",
     "The tokenizer splits the words",
+    "Preset codes live in presets.ts",
+    "Process keys in the order they come",
     "Forward it with ssh -p 2222 host",
   ])("keeps a line with an ordinary key, code or count: %s", (line) => {
     expect(localLine(`${line}\nThen run the tests.`)).toBe(line);
+  });
+
+  it("omits a named credential in every casing and with every joiner", () => {
+    const pairs = [
+      ..."api access client license master private signing deploy ssh recovery"
+        .split(" ")
+        .map((k) => [k, "key"]),
+      ..."recovery reset login access mfa pairing verification".split(" ").map((k) => [k, "code"]),
+      ..."access refresh session api".split(" ").map((k) => [k, "token"]),
+      ["pass", "code"],
+      ["pass", "phrase"],
+      ["client", "secret"],
+      ["password", "reset"],
+    ] as const;
+    const title = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
+    const casings: ((first: string, second: string) => [string, string])[] = [
+      (first, second) => [first, second],
+      (first, second) => [first, title(second)],
+      (first, second) => [title(first), title(second)],
+      (first, second) => [first.toUpperCase(), title(second)],
+      (first, second) => [first.toUpperCase(), second.toUpperCase()],
+    ];
+    const joiners = ["", " ", "-", "_", ".", "\n", "\u0085", "\n  - ", " `", '" "'];
+    const shown: string[] = [];
+    for (const [one, two] of pairs) {
+      for (const casing of casings) {
+        for (const ending of ["", "s"]) {
+          for (const joiner of joiners) {
+            // Only the kinds of codes and keys go over a line break. `pass` alone is a verb.
+            if (one === "pass" && !["", " ", "-", "_"].includes(joiner)) continue;
+            const [first, second] = casing(one, two);
+            for (const text of [
+              `orchid is the ${first}${joiner}${second}${ending}`,
+              `orchid opens it.\nIt is the ${first}${joiner}${second}${ending}, as agreed.`,
+            ]) {
+              if (localLine(text) !== undefined) shown.push(text);
+            }
+          }
+        }
+      }
+    }
+    expect(shown).toEqual([]);
   });
 
   it("omits text when no string was supplied", () => {

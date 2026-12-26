@@ -980,7 +980,7 @@ const FIXED_FORMATS = /* @__PURE__ */ new Set([
 	"stripe-key",
 	"jwt"
 ]);
-const QUOTING = /["'`\\]|\$\{[^{}\s]{0,64}\}|\$[@*]|\$\(\)/g;
+const QUOTING = /\\\r?\n|["'`\\]|\$\{[^{}\s]{0,64}\}|\$[@*]|\$\(\)/g;
 const BETWEEN_STRINGS = /["'`][\s\u0085\\+,;.&()[\]]*["'`]/gu;
 /** The different readings of a line that a shell or a program could make by joining its pieces. */
 const readings = (line) => [.../* @__PURE__ */ new Set([
@@ -1008,9 +1008,13 @@ const PRIVATE_KEY_HEADER = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----/gu;
 const MARKER = /\[REDACTED:[a-z-]{1,32}\]/gu;
 const TOKEN_START = /(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|sk-(?!learn)|[srp]k_(?:live|test)_|(?:xox[a-z]|xapp)-|eyJ[A-Za-z0-9]|(?:AKIA|ASIA|ABIA|ACCA)(?![a-z]))/u;
 const CAMEL_CASE = /(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/gu;
-const CREDENTIAL_WORD = /^(?:bearer|otp)$|password|passwd|passphrase|passcode|secret|credential|apikey|token(?!s|i[sz])/iu;
-const KEY_KIND = /^(?:activation|admin|decryption|deploy|gpg|pgp|recovery|refresh|reset|root|session|ssh)$/u;
-const CODE_KIND = /^(?:access|activation|auth|authentication|backup|confirmation|fa|login|mfa|pairing|recovery|reset|security|sms|time|totp|unlock|verification)$/u;
+const KEY_KINDS = [...KEY_QUALIFIERS, ..."activation admin decryption deploy gpg pgp recovery refresh reset root session ssh".split(" ")];
+const CREDENTIAL_NAME = new RegExp([
+	"pass[ _-]?(?:word|wd|phrase|code)|secret|credential|api[ _-]?key|token(?!s|i[sz])",
+	"(?<![a-z])(?:authorization|bearer|otp|pat)(?![a-z])",
+	`(?<![a-z])(?:${KEY_KINDS.join("|")})[^a-z]{0,64}(?:keys?|tokens)(?![a-z])`,
+	`(?<![a-z])(?:${"access activation auth authentication backup confirmation fa login mfa pairing recovery reset security sms time totp unlock verification".replaceAll(" ", "|")})[^a-z]{0,64}codes?(?![a-z])`
+].join("|"), "iu");
 const JOINED_PASS = /(?<!(?:^|[^A-Za-z])(?:by|com|encom|over|sur|tres|under))(?<=[A-Za-z0-9])pass$/iu;
 const VALUE_FIELD = /(?<![A-Za-z])value["'`]?\s*[:=]/iu;
 const CONTINUATION = /\||[\\&]$/u;
@@ -1024,18 +1028,11 @@ const hasOpaqueRun = (line) => (line.match(TOKEN_RUN) ?? []).some(isHighEntropyT
 */
 function mentionsCredential(value) {
 	const text = value.replace(PRIVATE_KEY_HEADER, " ").replace(MARKER, " ");
+	if (CREDENTIAL_NAME.test(text) || CREDENTIAL_NAME.test(text.replace(CAMEL_CASE, " "))) return true;
 	for (const [, name = "", assigned] of text.matchAll(NAMED)) {
 		if (assigned && /(?:cookie|(?:^|[_-])auth)$/iu.test(name)) return true;
-		const whole = name.replace(/(?<![._-])[._-]+$/u, "");
-		if (isSensitiveName(whole) || CREDENTIAL_WORD.test(whole) || /[a-z]_keys$/iu.test(whole) || JOINED_PASS.test(whole)) return true;
-	}
-	let before = "";
-	for (const word of text.replace(CAMEL_CASE, " ").toLowerCase().split(/[^a-z]+/u)) {
-		if (isSensitiveName(word) || CREDENTIAL_WORD.test(word)) return true;
-		if (/^(?:keys?|tokens)$/u.test(word)) {
-			if (KEY_KIND.test(before) || isSensitiveName(`${before}_key`)) return true;
-		} else if (/^codes?$/u.test(word) && CODE_KIND.test(before)) return true;
-		before = word;
+		const word = name.replace(/(?<![._-])[._-]+$/u, "");
+		if (isSensitiveName(word) || /[a-z]_keys$/iu.test(word) || JOINED_PASS.test(word)) return true;
 	}
 	return false;
 }
