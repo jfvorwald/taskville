@@ -123,6 +123,24 @@ for (const [width, height] of [[1440, 900]] as const) {
   });
 }
 
+it("names whom a count holds in the row while its place is out of view", async () => {
+  await stage(1440, 900);
+  await vi.waitFor(() => expect(count()?.textContent).toBe("+2 waiting"), WAIT);
+  const line = { area: "test_lab", count: 2, ids: ["w1", "w2"], y: 0, z: 2 } as const;
+  const rowed = () =>
+    [...document.querySelectorAll<HTMLElement>("[data-overflow-id]")].map(
+      (each) => each.dataset.overflowId,
+    );
+  const seen = () => getComputedStyle(count() as HTMLElement).visibility === "visible";
+  // The camera moved: the line stands to the right of the window.
+  movementLineCounts.set([{ ...line, x: 400 }]);
+  await vi.waitFor(() => expect(rowed()).toEqual(["w1", "w2"]), WAIT);
+  expect(seen()).toBe(false);
+  movementLineCounts.set([{ ...line, x: 4 }]);
+  await vi.waitFor(() => expect(rowed()).toEqual([]), WAIT);
+  expect(seen()).toBe(true);
+});
+
 it("shows the count at its place even where there is no free room for it", async () => {
   const { at } = await stage(1440, 900, true);
   await vi.waitFor(() => {

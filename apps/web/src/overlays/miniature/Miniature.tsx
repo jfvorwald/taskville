@@ -252,7 +252,16 @@ export function Miniature({
       const gone = seen === undefined || seen.out === true;
       return card.request === undefined && gone ? card.key : undefined;
     };
-    const elsewhere = cards.flatMap((card) => away(card) ?? []);
+    // Nor has a line's number out of view: those it counts are named there too.
+    const unseen = new Set(
+      counts.flatMap((line) =>
+        anchors.projectPoint([line.x, line.y, line.z])?.visible ? [] : line.ids,
+      ),
+    );
+    const elsewhere = [
+      ...cards.flatMap((card) => away(card) ?? []),
+      ...all.filter((card) => behind(card) && unseen.has(card.agentId)).map((card) => card.key),
+    ];
     // A card not yet measured is one that has just been drawn.
     if (held.sizes === undefined || held.sizes.size < root.querySelectorAll("[data-card]").length) {
       held.sizes = sizesIn(root);
@@ -355,7 +364,7 @@ export function Miniature({
       }));
     const result: LayoutResult = {
       placed: [...next.placed, ...crowded],
-      overflow: cards.filter((card) => left.includes(card.key)).map((card) => card.key),
+      overflow: all.filter((card) => left.includes(card.key)).map((card) => card.key),
       ...(next.row === undefined ? {} : { row: next.row }),
     };
     crowd.set(solid(people));
@@ -399,7 +408,7 @@ export function Miniature({
   const [listOpen, setListOpen] = useState(false);
   const placed = new Map(layout.placed.map((c) => [c.id, c]));
   const unplaced = new Set(layout.overflow);
-  const rest = cards.filter((card) => unplaced.has(card.key));
+  const rest = all.filter((card) => unplaced.has(card.key));
   const open = listOpen && rest.length > 0;
   const restButton = useRef<HTMLButtonElement>(null);
   // An open list takes the first Escape, before the recording, the panel and the city.

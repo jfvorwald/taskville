@@ -1018,7 +1018,8 @@ describe("recent changes", () => {
       { requestId: "r", kind: "permission", heuristic: true },
       "Permission needed",
     ],
-    ["request.resolved", { requestId: "r", resolution: "answered_elsewhere" }, "Request answered"],
+    // The wait ended, by an interrupt too: nothing says that anybody answered.
+    ["request.resolved", { requestId: "r", resolution: "answered_elsewhere" }, "Request closed"],
     ["request.expired", { requestId: "r" }, "Request expired"],
     ["session.turn_ended", {}, "Turn ended"],
     ["session.turn_failed", {}, "Turn failed"],
@@ -1036,6 +1037,13 @@ describe("recent changes", () => {
     const hidden = say(event, { privacy: true });
     expect(hidden).toMatch(new RegExp(`^${unnamed} · (Possibly )?Session 1 · `));
     expect(hidden).not.toMatch(/Ada|Kite|Sort|Done|“/);
+  });
+
+  it("asks for nothing when a request arrives late: the state holds it as expired", () => {
+    for (const kind of ["permission", "input"] as const) {
+      const event = emit("request.opened", { requestId: "r", kind }, of(10));
+      expect(say({ ...event, late: true })).toBe("Kite Fen · Ada · Request expired · 1s ago");
+    }
   });
 
   it.each([

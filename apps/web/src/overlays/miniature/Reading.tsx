@@ -69,13 +69,27 @@ export function Reading(props: ReadingProps) {
   // button. Where that has gone, the nearest control does, never the page.
   const root = useRef<HTMLDivElement>(null);
   const counted = useRef<HTMLButtonElement>(null);
-  const opened = useRef<{ key: string; counted: boolean } | null>(null);
+  const opened = useRef<{ card: Card; counted: boolean } | null>(null);
+  // Once a key opens something else in the sheet, the shortcuts' own way back takes over.
+  useEffect(
+    () =>
+      selectionStore.subscribe(() => {
+        const next = selectionStore.getSnapshot();
+        const card = opened.current?.card;
+        if (next === null || card === undefined) return;
+        const same = next === card.agentId && selectionStore.getRequest() === card.request?.id;
+        if (!same) opened.current = null;
+      }),
+    [],
+  );
   useEffect(() => {
     if (selectedId !== null || opened.current === null) return;
     const from = opened.current;
     opened.current = null;
     const rows = [...(root.current?.querySelectorAll<HTMLElement>("[data-card]") ?? [])];
-    const opener = from.counted ? counted.current : rows.find((r) => r.dataset.card === from.key);
+    const opener = from.counted
+      ? counted.current
+      : rows.find((r) => r.dataset.card === from.card.key);
     const near =
       opener ??
       root.current?.querySelector<HTMLElement>("button") ??
@@ -83,7 +97,7 @@ export function Reading(props: ReadingProps) {
     near?.focus();
   }, [selectedId]);
   const pick = (card: Card, byCount = false) => {
-    opened.current = { key: card.key, counted: byCount };
+    opened.current = { card, counted: byCount };
     // The host's selection names a person only; a request goes to the store beside it.
     if (card.request === undefined) selection.select(card.agentId);
     else selectionStore.select(card.agentId, card.request.id);

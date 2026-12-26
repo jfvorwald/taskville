@@ -459,6 +459,31 @@ it("closes a request's sheet before the drawer under it on a phone, and goes bac
   await vi.waitFor(() => expect(drawerOpen()).toBe(false), WAIT);
 });
 
+it("goes back to the request that was open last, not to the row pressed before it", async () => {
+  const { last } = await app(PHONE);
+  await userEvent.click(requestRow("asker-1-first") as HTMLElement);
+  await shows("asker-1-first");
+  press("n");
+  await shows(`${last}-first`);
+  // The same person's other request, so the selected person stays the same.
+  press("n");
+  await shows(`${last}-second`);
+  await userEvent.click(button(/^Close$/u) as HTMLElement);
+  await closed();
+  await vi.waitFor(() => expect(document.activeElement).toBe(requestRow(`${last}-second`)), WAIT);
+});
+
+it("goes back to the other request of the same person when a key opened it", async () => {
+  const { last } = await app(PHONE);
+  await userEvent.click(requestRow(`${last}-first`) as HTMLElement);
+  await shows(`${last}-first`);
+  press("n");
+  await shows(`${last}-second`);
+  await userEvent.click(button(/^Close$/u) as HTMLElement);
+  await closed();
+  await vi.waitFor(() => expect(document.activeElement).toBe(requestRow(`${last}-second`)), WAIT);
+});
+
 /** The app as it is served: one project's city, and the feed that names every project's requests. */
 async function served(engine: FakeCityEngine, feed: readonly object[]) {
   const fetching = appFetch(engine);
