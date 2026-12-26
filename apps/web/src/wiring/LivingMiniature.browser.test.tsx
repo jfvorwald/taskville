@@ -2006,6 +2006,12 @@ describe("History of one project", () => {
     expect(box(back()).height).toBeGreaterThanOrEqual(44);
     expect(time().scrollWidth, "the time is whole").toBeLessThanOrEqual(time().clientWidth);
     expect(time().scrollHeight, "the time is whole").toBeLessThanOrEqual(time().clientHeight);
+    // One line or two, it stands in the middle of its box.
+    const words = document.createRange();
+    words.selectNodeContents(time());
+    const above = words.getBoundingClientRect().top - box(time()).top;
+    const below = box(time()).bottom - words.getBoundingClientRect().bottom;
+    expect(Math.abs(above - below), "the time is centred").toBeLessThanOrEqual(3);
     // The recording is of another day, which is said with its time.
     expect(time().textContent).toContain(new Date("2026-10-30T10:00:00Z").toLocaleDateString());
     // And nothing stands empty between the list and the recording's controls.
