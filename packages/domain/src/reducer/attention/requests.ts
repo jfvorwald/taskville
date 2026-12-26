@@ -931,7 +931,7 @@ function closeSession(state: RequestsState, event: StoredEnvelope): RequestsStat
     };
   }
   const next = requests === undefined ? state : { ...state, requests };
-  if (event.provenance !== "live" || isLiveClaudeCompletion(event)) return next;
+  if (event.provenance !== "live" || isLiveCompletion(event)) return next;
   const closed: Array<[string, BridgeAlias]> = [];
   const retired: ClosedBridgeAlias[] = [];
   const drop = new Set<string>();
@@ -986,7 +986,7 @@ function closeSession(state: RequestsState, event: StoredEnvelope): RequestsStat
  * `request.expired`.
  */
 export function closesRequest(request: PendingRequest, event: StoredEnvelope): boolean {
-  if (request.answerable || (request.unheldBridge && isLiveClaudeCompletion(event))) return false;
+  if (request.answerable || (request.unheldBridge && isLiveCompletion(event))) return false;
   // A spooled event before the bridge opened cannot answer it, even if a notice started the wait.
   const correlation = request.permissionCorrelation;
   const openedAt = correlation?.source === "bridge" ? correlation.openedAt : request.openedAt;
@@ -994,13 +994,16 @@ export function closesRequest(request: PendingRequest, event: StoredEnvelope): b
   return matchesClosingAgent(request.agentId, event);
 }
 
-/** The live core mapper omits exact input. The bridge records the raw hook's matched outcome. */
-function isLiveClaudeCompletion(event: StoredEnvelope): boolean {
+/**
+ * A finished call as either live hook mapper reports it. It omits the exact input, so it cannot say
+ * which request it answers. The bridge records the raw hook's matched outcome instead.
+ */
+function isLiveCompletion(event: StoredEnvelope): boolean {
   return (
     event.type === "tool_call.finished" &&
     event.provenance === "live" &&
     !event.late &&
-    event.sourceId === "claude-code" &&
+    (event.sourceId === "claude-code" || event.sourceId === "codex") &&
     event.sourceEventId.endsWith(":tool_call.finished")
   );
 }

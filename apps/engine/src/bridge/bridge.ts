@@ -136,6 +136,8 @@ interface Tracked {
 
 /** A Codex tool call between its PreToolUse and PostToolUse. */
 interface CodexCall {
+  /** The project whose telemetry accepted the hook, when the caller said. */
+  projectId: string | undefined;
   key: string | undefined;
   sessionId: string;
   turnId: string | undefined;
@@ -562,11 +564,12 @@ export class PermissionBridge {
    *   closes nothing and the request falls to the normal hold expiry.
    * - Interrupt: the open requests of that turn close as `answered_elsewhere` with no decision
    *   (Esc and a plain interrupt look the same), and their holds are released.
+   * With `accepted`, only requests and calls of the project that accepted the hook count.
    */
-  observeCodexHook(raw: unknown): void {
+  observeCodexHook(raw: unknown, accepted?: Pick<AcceptedClaudeHook, "projectId">): void {
     if (this.#closed) return;
     try {
-      this.#observeCodexHook(raw);
+      this.#observeCodexHook(raw, accepted?.projectId);
     } catch (error) {
       this.#logFailure(error, "bridge codex telemetry outcome failed");
     }
@@ -723,7 +726,7 @@ export class PermissionBridge {
     }
   }
 
-  #observeCodexHook(raw: unknown): void {
+  #observeCodexHook(raw: unknown, projectId: string | undefined): void {
     if (!isRecord(raw)) return;
     const hook = own(raw, "hook_event_name");
     const sessionId = idText(own(raw, "session_id"));
@@ -745,8 +748,9 @@ export class PermissionBridge {
           toolName,
           own(raw, "tool_input"),
         );
-        if (hook === "PreToolUse") this.#rememberCodexCall(callId, { key, sessionId, turnId });
-        else this.#codexPostToolUse(callId, sessionId, key);
+        const call = { projectId, key, sessionId, turnId };
+        if (hook === "PreToolUse") this.#rememberCodexCall(callId, call);
+        else this.#codexPostToolUse(callId, call);
         return;
       }
       case "Interrupt":
@@ -754,7 +758,7 @@ export class PermissionBridge {
         // Session hooks: one from inside a subagent says nothing about the session's turn.
         if (subject.sourceAgentId !== undefined || turnId === undefined) return;
         this.#forgetCodexCalls(sessionId, turnId);
-        if (hook === "Interrupt") this.#codexInterrupt(sessionId, turnId);
+        if (hook === "Interrupt") this.#codexInterrupt(projectId, sessionId, turnId);
         return;
       case "SessionEnd":
         if (subject.sourceAgentId === undefined) this.#forgetCodexCalls(sessionId, undefined);
@@ -782,12 +786,13 @@ export class PermissionBridge {
     }
   }
 
-  #codexPostToolUse(callId: string, sessionId: string, key: string | undefined): void {
+  #codexPostToolUse(callId: string, { projectId, key, sessionId }: CodexCall): void {
     // Only a call whose PreToolUse was tracked can say which request it ends: a Post alone proves
     // nothing, and the Pre of a forgotten call may have been the one the request was for.
     const tracked = this.#codexCalls.get(callId);
     this.#codexCalls.delete(callId);
     if (tracked === undefined || tracked.key !== key || tracked.sessionId !== sessionId) return;
+    if (tracked.projectId !== projectId) return;
     if (key === undefined || this.#codexCallsLossy || this.#lossyOverflow) return;
     if (this.#lossySessions.has(sessionId)) return;
     // Another open call with the same fields could be the one the request was for.
@@ -797,13 +802,15 @@ export class PermissionBridge {
     const matches = [...this.#tracked].filter(([, tracked]) => tracked.key === key);
     const [match] = matches;
     if (matches.length !== 1 || match === undefined || match[1].state !== "open") return;
+    if (projectId !== undefined && match[1].projectId !== projectId) return;
     this.#closeCodexRequest(match[0], match[1], "allow");
   }
 
-  #codexInterrupt(sessionId: string, turnId: string): void {
+  #codexInterrupt(projectId: string | undefined, sessionId: string, turnId: string): void {
     for (const [requestId, tracked] of [...this.#tracked]) {
       if (tracked.state !== "open" || tracked.sessionId !== sessionId) continue;
       if (tracked.turnId !== turnId) continue;
+      if (projectId !== undefined && tracked.projectId !== projectId) continue;
       this.#closeCodexRequest(requestId, tracked, undefined);
     }
   }
@@ -811,7 +818,9 @@ export class PermissionBridge {
   #closeCodexRequest(requestId: string, tracked: Tracked, decision: "allow" | undefined): void {
     tracked.state = "closed";
     try {
-      this.#recordTerminal(requestId, tracked, decision);
+      if (this.#ownsRecord(requestId, tracked) || this.#hasOpenAlias(requestId, tracked)) {
+        this.#commitTerminal(requestId, tracked, decision, undefined, true);
+      }
     } catch (error) {
       // The hold still falls through, but a later turn boundary can close the request.
       tracked.state = "open";
@@ -852,12 +861,18 @@ export class PermissionBridge {
     decision: "allow" | "deny" | undefined,
     occurredAt?: string,
   ): void {
-    // A request the projection merged into another ("one prompt, one red state") has no record of
-    // its own; resolving its ID would close the record it was merged into, which may be a
-    // different request whose hook is still held.
-    const projection = this.#options.storage.projection<ProjectState>(tracked.projectId);
-    if (projection === undefined || !Object.hasOwn(projection.state.requests, requestId)) return;
+    if (!this.#ownsRecord(requestId, tracked)) return;
     this.#commitTerminal(requestId, tracked, decision, occurredAt);
+  }
+
+  /**
+   * A request the projection merged into another ("one prompt, one red state") has no record of
+   * its own; resolving its ID could close the record it was merged into, which may be a different
+   * request whose hook is still held.
+   */
+  #ownsRecord(requestId: string, tracked: Tracked): boolean {
+    const projection = this.#options.storage.projection<ProjectState>(tracked.projectId);
+    return projection !== undefined && Object.hasOwn(projection.state.requests, requestId);
   }
 
   #hasOpenAlias(requestId: string, tracked: Tracked): boolean {
@@ -879,6 +894,7 @@ export class PermissionBridge {
     tracked: Tracked,
     decision: "allow" | "deny" | undefined,
     occurredAt?: string,
+    retry = occurredAt !== undefined, // Only a freshly accepted observation can retry.
   ) {
     return this.#commit(
       {
@@ -895,7 +911,7 @@ export class PermissionBridge {
           ...(decision === undefined ? {} : { decision }),
         },
       },
-      occurredAt !== undefined, // Only a freshly accepted observation can retry.
+      retry,
     );
   }
 
