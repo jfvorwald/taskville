@@ -77,13 +77,13 @@ interface Left {
 }
 
 /** Where the keyboard goes back to, when what opened the sheet is gone. */
-function backFrom(left: Left, mark: number | undefined): HTMLElement | null {
+function backFrom(left: Left, marks: readonly string[]): HTMLElement | null {
   // The request itself, wherever it is shown by now: its mark is its own, whatever its ID.
-  const itself =
-    mark === undefined
-      ? null
-      : (find(`${CARD}[data-mark="${mark}"]`) ?? find(`[data-holds~="${mark}"]`));
-  if (itself !== null || left.byKey) return itself ?? find(`[${AGENTS_BUTTON}]`);
+  for (const mark of marks) {
+    const itself = find(`${CARD}[data-marks~="${mark}"]`) ?? find(`[data-holds~="${mark}"]`);
+    if (itself !== null) return itself;
+  }
+  if (left.byKey) return find(`[${AGENTS_BUTTON}]`);
   return (
     (left.listed ? find(BUTTON) : null) ??
     find(`${CARD}[data-agent-id="${CSS.escape(left.agent)}"]`) ??
@@ -94,21 +94,27 @@ function backFrom(left: Left, mark: number | undefined): HTMLElement | null {
 
 /**
  * Gives the keyboard back when what was open goes: to what opened it, else to the same request or
- * person, else to the nearest control. Never to the page. `markOf` finds an open request.
+ * person, else to the nearest control. Never to the page. `markOf` finds an open request, and
+ * `idNow` says under which ID the open card's one is known by now.
  */
-function useWayBack(markOf: (agentId: string, requestId: string) => number | undefined) {
-  const latest = useRef(markOf);
-  latest.current = markOf;
+function useWayBack(
+  markOf: (agentId: string, requestId: string) => string | undefined,
+  idNow: () => string | undefined,
+) {
+  const latest = useRef({ markOf, idNow });
+  latest.current = { markOf, idNow };
   useEffect(() => {
     let was = selectionStore.getSnapshot();
     let opener: HTMLElement | null = null;
     // The row a key led away from. The keyboard still on it was left there, not put there.
     let passed: HTMLElement | null = null;
     let last: Left = { agent: "", request: undefined, byKey: false, listed: false };
-    let mark: number | undefined;
+    let mark: string | undefined;
     let frame = 0;
-    const marked = () =>
-      last.request === undefined ? undefined : latest.current(last.agent, last.request);
+    const marked = (id: string | undefined) =>
+      last.request === undefined || id === undefined
+        ? undefined
+        : latest.current.markOf(last.agent, id);
     const unsubscribe = selectionStore.subscribe(() => {
       const next = selectionStore.getSnapshot();
       const active = document.activeElement;
@@ -126,15 +132,18 @@ function useWayBack(markOf: (agentId: string, requestId: string) => number | und
         }
         was = next;
         last = { agent: next, request: selectionStore.getRequest(), byKey: keyed, listed };
-        mark = marked();
+        mark = marked(last.request);
         return;
       }
       if (was === null) return;
       was = null;
       const from = opener;
       const left = last;
-      // By the ID it was opened with, else by the mark it had then: its ID can have changed.
-      const its = marked() ?? mark;
+      // By the ID it was opened with, by the mark it had then, as its ID can have changed since, or
+      // by the ID it has now, as it had no mark yet where it was opened out of a recording.
+      const its = [marked(left.request), mark, marked(latest.current.idNow())].filter(
+        (one) => one !== undefined,
+      );
       opener = null;
       // After what was open has been taken away.
       cancelAnimationFrame(frame);
@@ -175,9 +184,10 @@ export function Shortcuts(props: ShortcutsProps) {
   latest.current = { props, listed, settingsOpen, setSettingsOpen, closeSettings };
   useWayBack(
     (agentId, requestId) =>
-      listed(props.store.now()).find(
-        (card) => card.agentId === agentId && card.request?.id === requestId,
-      )?.request?.mark,
+      listed(props.store.now())
+        .find((card) => card.agentId === agentId && card.request?.id === requestId)
+        ?.request?.marks.split(" ")[0],
+    props.shown,
   );
   useEffect(() => {
     // The card stands where the settings and the list would.

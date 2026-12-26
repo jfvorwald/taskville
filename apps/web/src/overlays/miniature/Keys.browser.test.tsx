@@ -733,6 +733,39 @@ it.each([
   await shows("asker-2-first");
 });
 
+it("goes back to the request N left History for, which was replaced while it was open", async () => {
+  const emit = eventLog("p");
+  const asks = (requestId: string, at: number, sourceId?: string) =>
+    emit(
+      "request.opened",
+      { requestId, kind: "permission", toolName: "Bash" },
+      { agentId: "asker-1", sessionId: "s", at, ...(sourceId === undefined ? {} : { sourceId }) },
+    );
+  const engine = new FakeCityEngine();
+  engine.add("p", [
+    register(emit, "asker-1"),
+    emit("session.started", {}, { agentId: "asker-1", sessionId: "s" }),
+  ]);
+  await appOn(engine, "p", DESKTOP);
+  await vi.waitFor(() => expect(one("agent-label")).not.toBeNull(), WAIT);
+  press("h");
+  await vi.waitFor(() => expect(button(/^Return live$/u)).toBeDefined(), WAIT);
+  // Asked after the recorded moment, so only the live city knows it.
+  engine.publish(asks("asker-1-notice", 5));
+  await vi.waitFor(() => {
+    press("n");
+    expect(selectionStore.getRequest()).toBe("asker-1-notice");
+  }, WAIT);
+  await vi.waitFor(() => expect(requestRow("asker-1-notice")).not.toBeNull(), WAIT);
+  await vi.waitFor(() => expect(one("action-card")).not.toBeNull(), WAIT);
+  engine.publish(asks("asker-1-first", 6, BRIDGE_SOURCE_ID));
+  await vi.waitFor(() => expect(requestRow("asker-1-first")).not.toBeNull(), WAIT);
+  await userEvent.click(button(/^Close$/u) as HTMLElement);
+  await closed();
+  const now = requestRow("asker-1-first");
+  await vi.waitFor(() => expect(document.activeElement).toBe(now), QUICK);
+});
+
 it("goes back to the replaced request of its own project, where another has the same ID", async () => {
   const { engine } = askers(1);
   const emit = eventLog("q");

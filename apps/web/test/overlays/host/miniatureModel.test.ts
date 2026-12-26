@@ -342,20 +342,38 @@ describe("the numbers on the requests", () => {
     expect(see(asking("p", ["r1", "r2", "r3"], ["r1", "r2"]))).toEqual(["1 r3"]);
   });
 
-  it("are given again, but a request's own mark never is", () => {
+  /** The requests of one view of project `p` after another, over the one model. */
+  const seeing = () => {
     const cards = createCardModel();
-    const mark = (...asked: Parameters<typeof asking>) =>
+    return (project: DescribedProject) =>
       cards(
         input({
-          projects: [asking(...asked)],
-          rows: [{ ...(rows[0] as MovementLabel), id: `${asked[0]}-agent` }],
+          projects: [project],
+          rows: [{ ...(rows[0] as MovementLabel), id: "p-agent" }],
         }),
       ).flatMap(({ request }) => (request === undefined ? [] : [request]));
-    const [first] = mark("p", ["r1"]);
-    expect(mark("p", ["r1"])[0]?.mark).toBe(first?.mark);
-    const [second] = mark("p", ["r1", "r2"], ["r1"]);
+  };
+
+  it("are given again, but a request's own mark never is", () => {
+    const see = seeing();
+    const [first] = see(asking("p", ["r1"]));
+    expect(see(asking("p", ["r1"]))[0]?.marks).toBe(first?.marks);
+    const [second] = see(asking("p", ["r1", "r2"], ["r1"]));
     expect(second).toMatchObject({ id: "r2", number: first?.number });
-    expect(second?.mark).not.toBe(first?.mark);
+    expect(second?.marks).not.toBe(first?.marks);
+  });
+
+  it("keep both marks when one request turns out to be another that is shown too", () => {
+    const see = seeing();
+    const apart = asking("p", ["notice", "hold"]);
+    const [notice, hold] = see(apart);
+    const { notice: _, ...requests } = apart.state.requests;
+    const folded = { ...requests.hold, mergedRequestIds: ["notice"] } as (typeof requests)[string];
+    const state = { ...apart.state, requests: { hold: folded } };
+    const both = see({ ...apart, state });
+    expect(both).toHaveLength(1);
+    expect(both[0]).toMatchObject({ id: "hold", number: hold?.number });
+    expect(both[0]?.marks.split(" ")).toEqual([hold?.marks, notice?.marks]);
   });
 });
 

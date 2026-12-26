@@ -25,8 +25,11 @@ export interface CardRequest {
   readonly id: string;
   /** Kept for as long as the request is open (design "Size, density and access"). */
   readonly number: number;
-  /** Its own for as long as it is open, under whatever ID, and never given to another. */
-  readonly mark: number;
+  /**
+   * Its own mark for as long as it is open, under whatever ID, and never given to another. After it
+   * stand those of requests on cards of their own that turned out to be this one.
+   */
+  readonly marks: string;
   readonly openedAt: string;
   /** Where it can be answered, as an invitation. Never an answer in itself. */
   readonly offer?: string;
@@ -129,10 +132,10 @@ function offerFor(
 }
 
 /** What an open request keeps. */
-type Held = Pick<CardRequest, "number" | "mark">;
+type Held = Pick<CardRequest, "number" | "marks">;
 
-/** Every mark given on this page. */
-let marks = 0;
+/** How many marks this page has given. */
+let given = 0;
 
 export interface KeptNumbers {
   readonly live: Map<string, Held>;
@@ -190,7 +193,7 @@ const same = (a: readonly unknown[], b: readonly unknown[]): boolean =>
 
 /** The marks of the requests among these cards, for the button that stands for them. */
 export const marksOf = (cards: readonly Card[]): string =>
-  cards.flatMap((card) => card.request?.mark ?? []).join(" ");
+  cards.flatMap((card) => card.request?.marks ?? []).join(" ");
 
 /**
  * `numbers` holds each open request's number, so that a caller can keep it for longer than the
@@ -288,15 +291,17 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
       if (as === key || (as === undefined && !recording)) continue;
       numbers.delete(key);
       // A notice that became the bridge's request is the same prompt, under the same number.
-      if (typeof as === "string" && !numbers.has(as)) numbers.set(as, held);
+      if (typeof as !== "string") continue;
+      const into = numbers.get(as);
+      numbers.set(as, into ? { ...into, marks: `${into.marks} ${held.marks}` } : held);
     }
     const taken = new Set([...numbers.values()].map((held) => held.number));
     let next = 1;
     for (const key of keys) {
       if (numbers.has(key)) continue;
       while (taken.has(next)) next++;
-      marks += 1;
-      numbers.set(key, { number: next, mark: marks });
+      given += 1;
+      numbers.set(key, { number: next, marks: String(given) });
       taken.add(next);
     }
   }
