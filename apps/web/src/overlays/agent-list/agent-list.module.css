@@ -175,16 +175,23 @@
   outline-offset: -2px;
 }
 
-/* Under the desktop size the list is a sheet over the reading area. */
+/* Under the desktop size the list is a sheet over the reading area, under the city. */
 @media (max-width: 1189px), (max-height: 704px) {
   .drawer {
     position: fixed;
-    top: var(--tv-head, 56px);
+    top: calc(var(--tv-head, 56px) + var(--tv-city, 34vh));
     right: 0;
     bottom: 0;
     left: 0;
     width: auto;
     max-height: none;
     border-radius: 0;
+  }
+}
+
+/* A compact city is too short to stand a sheet under. */
+@media (max-height: 539px) {
+  .drawer {
+    top: var(--tv-head, 56px);
   }
 }

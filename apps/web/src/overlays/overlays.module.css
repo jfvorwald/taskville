@@ -309,8 +309,7 @@
   display: none;
 }
 
-@media (max-width: 1189px), (max-height: 704px) {
-  .undrawn :global([data-slot="sidebar"]) {
-    top: var(--tv-head, 56px);
-  }
+/* No city, so what is opened starts under the header. */
+.undrawn {
+  --tv-city: 0px;
 }

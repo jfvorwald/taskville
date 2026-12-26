@@ -193,6 +193,10 @@ it("lists every request first on a phone, and opens its card from the row", asyn
 
   drawn[1]?.click();
   await vi.waitFor(() => expect(cardText()).toContain(`${last}-first`), WAIT);
+  // The sheet leaves the city, and the marked figure, in sight.
+  const city = document.querySelector("canvas")?.getBoundingClientRect() as DOMRect;
+  const sheet = one("action-card")?.getBoundingClientRect() as DOMRect;
+  expect(sheet.top).toBeGreaterThanOrEqual(city.bottom - 1);
   selectionStore.select(null);
   await vi.waitFor(() => expect(document.activeElement).toBe(rows(list)[1]), WAIT);
 
