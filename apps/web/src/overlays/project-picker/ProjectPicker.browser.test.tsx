@@ -5,6 +5,7 @@ import { projectNumber } from "../../data/identity.ts";
 import { DEFAULT_PROJECT_ID, projectSelection, selectProject } from "../../data/project.ts";
 import { SessionProvider } from "../../pairing/session.tsx";
 import { getSettingsStore } from "../settings/store.ts";
+import { ListSource } from "../agent-list/source.ts";
 import { ProjectPicker } from "./ProjectPicker.tsx";
 
 // M7.21: the header's project picker. It reads GET /v1/projects, opens the city on the default
@@ -187,5 +188,36 @@ describe("ProjectPicker where the city shows every project", () => {
     );
     await expect.element(page.getByRole("button", { name: "Beta" })).toBeVisible();
     expect(document.querySelectorAll('[aria-pressed="true"]')).toHaveLength(0);
+  });
+
+  // Breaks if the head read with the list outlives what the city has heard since.
+  it("offers the built-in project once something has happened in it", async () => {
+    stubProjects([
+      { id: "unsorted", name: "Unsorted", roots: [], builtin: true, head: 1 },
+      { id: "beta", name: "Beta", roots: ["/b"], builtin: false, head: 40 },
+    ]);
+    let head = 1;
+    const told = new Set<() => void>();
+    const listed = Object.assign(
+      () => [{ projectId: "unsorted", name: "Unsorted", builtin: true, state: { head } }],
+      {
+        subscribe: (tell: () => void) => {
+          told.add(tell);
+          return () => told.delete(tell);
+        },
+      },
+    );
+    await render(
+      <SessionProvider value="secret">
+        <ListSource.Provider value={{ listed } as never}>
+          <ProjectPicker filters={[]} everyProject />
+        </ListSource.Provider>
+      </SessionProvider>,
+    );
+    await expect.element(page.getByRole("button", { name: "Beta" })).toBeVisible();
+    expect(page.getByRole("button", { name: "Unsorted" }).elements()).toEqual([]);
+    head = 2;
+    for (const tell of told) tell();
+    await expect.element(page.getByRole("button", { name: "Unsorted" })).toBeVisible();
   });
 });

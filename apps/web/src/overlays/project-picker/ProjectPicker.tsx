@@ -88,11 +88,18 @@ function useListed(): string {
 
 /** What was read, and whatever else the city holds: that can be chosen with no second read. */
 function choices(read: ProjectSummary[], held: string): ProjectSummary[] {
+  const heard = JSON.parse(held) as [string, string, boolean, number][];
+  const heads = new Map(heard.map(([id, , , head]) => [id, head]));
+  // The city may have heard of an event since the list was read: the higher head counts.
+  const listed = read.map((p) => {
+    const head = heads.get(p.id) ?? 0;
+    return head > p.head ? { ...p, head } : p;
+  });
   const known = new Set(read.map((p) => p.id));
-  const added = (JSON.parse(held) as [string, string, boolean, number][])
+  const added = heard
     .filter(([id]) => !known.has(id))
     .map(([id, name, builtin, head]) => ({ id, name, roots: [], builtin, head }));
-  return added.length === 0 ? read : [...read, ...added];
+  return [...listed, ...added];
 }
 
 /** The header's project filter. Renders nothing until the app is paired. */
