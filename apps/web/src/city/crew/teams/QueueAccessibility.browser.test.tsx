@@ -77,7 +77,7 @@ it("mirrors all 40 recorded team tasks between keyboard queue paging and mounted
             root = value;
           }}
         >
-          <CityRoot />
+          <CityRoot surface="browser" />
         </Canvas>
       </div>
     </>,

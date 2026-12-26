@@ -134,6 +134,17 @@ describe("teammate message envelopes in the city", () => {
     }
   }, 60_000);
 
+  it("says who wrote to whom on a watch, never what, with the names", async () => {
+    const { scene } = await inFlight({ surface: "watch" });
+    try {
+      const canvas = scene.root().gl.domElement;
+      await userEvent.hover(canvas, { position: scene.onCanvas(scene.envelopes()[0] as Object3D) });
+      await vi.waitFor(() => expect(tooltip()?.textContent).toBe("Pip to Bo"), FRAME_WAIT);
+    } finally {
+      await scene.unmount();
+    }
+  }, 60_000);
+
   it("takes no name from rows published before Hide code was on", async () => {
     const settings = getSettingsStore();
     const { scene } = await inFlight();

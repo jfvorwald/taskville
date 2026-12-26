@@ -152,6 +152,7 @@ describe("the lines under a card's sentence", () => {
       read: () => [project],
       now: () => Date.parse(at(30)),
       repaint: () => {},
+      surface: "browser",
       settings: createSettingsStore(null),
       timeZone: "UTC",
     });

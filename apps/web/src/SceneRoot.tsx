@@ -81,14 +81,22 @@ export function SceneRoot({ surface }: { surface: Surface }) {
                 projectOf={projectOf}
                 wordsFrom={wordsFrom}
                 view={live ? (filter ?? "") : undefined}
+                surface={surface}
               />
               <RenderPacer />
             </Canvas>
           </CanvasBoundary>
         </div>
       )}
-      {!able && <UndrawnRows store={store} projects={wordsFrom} />}
-      {limited && <UndrawnRows store={city.scene} projects={city.projects} labels={everyone} />}
+      {!able && <UndrawnRows store={store} projects={wordsFrom} surface={surface} />}
+      {limited && (
+        <UndrawnRows
+          store={city.scene}
+          projects={city.projects}
+          labels={everyone}
+          surface={surface}
+        />
+      )}
       <OverlayRoot
         store={store}
         mode={mode}
@@ -96,7 +104,7 @@ export function SceneRoot({ surface }: { surface: Surface }) {
         city={city}
         everyone={limited ? listed : undefined}
       />
-      <HistoryControls />
+      <HistoryControls surface={surface} />
     </div>
   );
 }

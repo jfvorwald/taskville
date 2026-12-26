@@ -33,7 +33,7 @@ async function stage() {
           root = s;
         }}
       >
-        <CityRoot />
+        <CityRoot surface="browser" />
       </Canvas>
     </div>,
   );

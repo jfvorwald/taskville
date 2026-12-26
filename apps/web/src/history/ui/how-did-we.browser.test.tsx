@@ -86,7 +86,7 @@ function Composition() {
       <output aria-label="Task history state">{JSON.stringify(view.state)}</output>
       <OverlayRoot surface="browser" store={history.store} mode={history.mode} />
       <OneProjectFeeds />
-      <HistoryControls />
+      <HistoryControls surface="browser" />
     </>
   );
 }

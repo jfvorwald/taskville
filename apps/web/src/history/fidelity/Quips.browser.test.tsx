@@ -22,7 +22,7 @@ function Composition() {
       <output aria-label="Quip position">{`${mode}:${view.state?.head}:${time}`}</output>
       <OverlayRoot surface="browser" store={store} mode={mode} />
       <OneProjectFeeds />
-      <HistoryControls />
+      <HistoryControls surface="browser" />
     </div>
   );
 }

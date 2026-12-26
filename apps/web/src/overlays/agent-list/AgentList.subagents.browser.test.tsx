@@ -99,7 +99,7 @@ describe("AgentList with crew subagents", () => {
                 root = state;
               }}
             >
-              <CityRoot />
+              <CityRoot surface="browser" />
             </Canvas>
           </div>
         </>,
@@ -182,7 +182,7 @@ describe("AgentList with crew subagents", () => {
         <AgentList {...props()} />
         <div style={{ width: 240, height: 180 }}>
           <Canvas camera={{ position: [0, 3, 6], fov: 40 }}>
-            <CityRoot />
+            <CityRoot surface="browser" />
           </Canvas>
         </div>
       </>,

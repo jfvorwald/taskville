@@ -3,6 +3,7 @@ import type { Object3D } from "three";
 import { Vector3 } from "three";
 import { expect, vi } from "vitest";
 import { render } from "vitest-browser-react";
+import type { Surface } from "../../../data/capabilities.ts";
 import { type Agent, initialState, type ProjectState } from "../../../data/domain.ts";
 import { createDataStore } from "../../../data/store.ts";
 import { createAnchorSource } from "../../../overlays/host/index.ts";
@@ -37,6 +38,7 @@ const teammate = (id: string, displayName: string): Agent =>
 export interface MountOptions {
   /** An opaque box named like a city building, standing between the camera and the envelopes. */
   occluder?: boolean;
+  surface?: Surface;
 }
 
 export async function mount(options: MountOptions = {}) {
@@ -72,6 +74,7 @@ export async function mount(options: MountOptions = {}) {
         )}
         <InteractionLayer store={selection} rig={createCameraRig()} reducedMotion />
         <EnvelopeLayer
+          surface={options.surface ?? "browser"}
           store={store}
           anchors={anchors}
           selection={selection}

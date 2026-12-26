@@ -97,7 +97,7 @@ async function mount() {
     <SessionProvider value={SECRET}>
       <HistoryProvider>
         <Shell />
-        <HistoryControls />
+        <HistoryControls surface="browser" />
       </HistoryProvider>
     </SessionProvider>,
   );

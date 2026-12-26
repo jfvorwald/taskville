@@ -31,7 +31,7 @@ describe("a 200,000 event archive", () => {
     const view = await render(
       <SessionProvider value={SECRET}>
         <HistoryProvider>
-          <HistoryControls />
+          <HistoryControls surface="browser" />
         </HistoryProvider>
       </SessionProvider>,
     );

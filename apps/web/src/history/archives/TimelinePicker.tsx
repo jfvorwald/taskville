@@ -1,13 +1,14 @@
+import { type Surface, withholds } from "../../data/capabilities.ts";
 import { usePrivacy } from "../../overlays/settings/privacy.ts";
 import { useHistoryPresentation } from "../ui/HistoryProvider.tsx";
 import { choiceName, choiceText } from "./archive-timelines.ts";
 import styles from "./archives.module.css";
 
 /** Only in history mode, and only when there is an archive to choose. */
-export function TimelinePicker() {
+export function TimelinePicker({ surface }: { surface: Surface }) {
   const history = useHistoryPresentation();
   const { timelines, timeline } = history;
-  const privacy = usePrivacy();
+  const privacy = withholds(surface, usePrivacy());
   if (
     history.mode !== "history" ||
     !timeline ||

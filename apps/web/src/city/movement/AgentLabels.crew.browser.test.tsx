@@ -103,7 +103,7 @@ describe("world labels and the agent list with a crew subagent", () => {
         <AgentList {...overlay} />
         <div style={{ width: 240, height: 180 }}>
           <Canvas camera={{ position: [0, 3, 6], fov: 40 }}>
-            <CityRoot />
+            <CityRoot surface="browser" />
           </Canvas>
         </div>
       </>,

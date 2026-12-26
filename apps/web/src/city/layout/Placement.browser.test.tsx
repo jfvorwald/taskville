@@ -1536,7 +1536,7 @@ it("gives a Workshop parent and its first three helpers distinct projected space
           }}
         >
           <CityScene layout={layout} />
-          <CityAgents store={store} anchors={anchors} reducedMotion />
+          <CityAgents surface="browser" store={store} anchors={anchors} reducedMotion />
           <SubagentCrew store={store} anchors={anchors} />
         </Canvas>
       </div>,

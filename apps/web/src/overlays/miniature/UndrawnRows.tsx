@@ -9,6 +9,7 @@ import {
 } from "../../city/movement/labels.ts";
 import { buildModels, listEntries } from "../../city/movement/models.ts";
 import { loadActivityAreas } from "../../city/movement/settings.ts";
+import type { Surface } from "../../data/capabilities.ts";
 import { useData } from "../../data/react.ts";
 import type { DataStore } from "../../data/store.ts";
 import { createAgentWords, type ProjectsSource, storeProjects } from "../../wiring/agentWords.ts";
@@ -32,9 +33,12 @@ export function UndrawnRows({
   store,
   projects,
   labels = movementLabels,
+  surface,
 }: {
   store: DataStore;
   projects?: ProjectsSource | undefined;
+  /** What the page is: a watch is given no recorded text. */
+  surface: Surface;
   /** Where the rows are published; the page's own unless someone else keeps them. */
   labels?: LabelStore | undefined;
 }) {
@@ -47,10 +51,10 @@ export function UndrawnRows({
   );
   const { attention } = useAttributedView(slice);
   const [painted, repaint] = useReducer((n: number) => n + 1, 0);
-  const describer = useMemo(
-    () => createAgentWords({ read: projects ?? storeProjects(store), now: store.now, repaint }),
-    [projects, store],
-  );
+  const describer = useMemo(() => {
+    const read = projects ?? storeProjects(store);
+    return createAgentWords({ read, now: store.now, repaint, surface });
+  }, [projects, store, surface]);
   useEffect(() => () => describer.dispose(), [describer]);
   useEffect(() => projects?.subscribe?.(repaint), [projects]);
   const table = useMemo(areas, []);

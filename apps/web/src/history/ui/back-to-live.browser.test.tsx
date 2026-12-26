@@ -67,7 +67,7 @@ async function mount() {
   const view = await render(
     <SessionProvider value={SECRET}>
       <HistoryProvider>
-        <HistoryControls />
+        <HistoryControls surface="browser" />
         <Presented />
       </HistoryProvider>
     </SessionProvider>,

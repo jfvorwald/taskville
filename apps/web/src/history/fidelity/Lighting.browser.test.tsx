@@ -52,7 +52,7 @@ it("real CityRoot lights follow recorded local midnight/noon seeks and return to
           scene = s.scene;
         }}
       >
-        <CityRoot store={store} mode={mode} historyTime={historyTime} />
+        <CityRoot surface="browser" store={store} mode={mode} historyTime={historyTime} />
       </Canvas>
     </div>
   );

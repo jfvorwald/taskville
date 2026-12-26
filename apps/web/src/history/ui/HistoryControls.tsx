@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { type Surface, withholds } from "../../data/capabilities.ts";
 import { drawer } from "../../overlays/agent-list/drawer.ts";
 import { useSize } from "../../overlays/header/desktop.ts";
 import { singleKey, typing } from "../../overlays/header/keys.ts";
@@ -19,7 +20,7 @@ import styles from "./history.module.css";
 const ON_TOP =
   '[data-testid="action-card"], [data-testid="agent-panel"], [data-escape-first], #settings-panel-body';
 
-export function HistoryControls() {
+export function HistoryControls({ surface }: { surface: Surface }) {
   const slot = useHeaderSlot("history");
   const history = useHistoryPresentation();
   const range = history.range;
@@ -27,7 +28,7 @@ export function HistoryControls() {
   // Which recording, where it is not the live one.
   const archive =
     history.timeline?.kind === "archive"
-      ? ` · ${choiceName(history.timeline, history.timelines, privacy)}`
+      ? ` · ${choiceName(history.timeline, history.timelines, withholds(surface, privacy))}`
       : "";
   const chipText =
     history.time === null ? "" : `HISTORY · ${new Date(history.time).toLocaleString()}${archive}`;
@@ -106,7 +107,7 @@ export function HistoryControls() {
           {chipShown}
         </span>
       ) : null}
-      <TimelinePicker />
+      <TimelinePicker surface={surface} />
       {history.error ? <span role="status">{history.error}</span> : null}
       {history.retry ? (
         <button type="button" data-history-retry="" onClick={history.retry}>

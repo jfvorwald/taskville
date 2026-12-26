@@ -1,6 +1,7 @@
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import { BoxGeometry, type Group } from "three";
+import { type Surface, withholds } from "../../../data/capabilities.ts";
 import { useData } from "../../../data/react.ts";
 import type { DataStore } from "../../../data/store.ts";
 import { usePrivacy } from "../../../overlays/settings/privacy.ts";
@@ -101,9 +102,11 @@ function AgentDecoration({
 export function TeamDecorations({
   views,
   store,
+  surface,
 }: {
   views: readonly AgentView[];
   store: DataStore;
+  surface: Surface;
 }) {
   const state = useData((s) => s.state, store);
   const privacy = usePrivacy();
@@ -138,6 +141,7 @@ export function TeamDecorations({
               key={team.id}
               teamId={team.id}
               store={store}
+              surface={surface}
               name={teamTitle(team.name, privacy)}
               queue={queue}
               progress={progress}
@@ -166,8 +170,10 @@ function TeamQueue({
   geometry,
   position,
   rowZ,
+  surface,
 }: {
   store: DataStore;
+  surface: Surface;
   teamId: string;
   name: string;
   queue: ReturnType<typeof dispatchQueue>;
@@ -222,7 +228,7 @@ function TeamQueue({
             scale={[0.12, 0.12, 0.12]}
           />
           <LabelSprite
-            name={taskTitle(task, privacy)}
+            name={taskTitle(task, withholds(surface, privacy))}
             status={task.state}
             y={0.12}
             inverseScale={1}

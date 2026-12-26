@@ -46,7 +46,7 @@ it("shows only runs whose parent or child is the selected agent", async () => {
   const view = await render(
     <SessionProvider value={SECRET}>
       <HistoryProvider>
-        <HistoryControls />
+        <HistoryControls surface="browser" />
       </HistoryProvider>
     </SessionProvider>,
   );

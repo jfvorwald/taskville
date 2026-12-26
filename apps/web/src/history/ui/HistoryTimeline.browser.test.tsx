@@ -54,7 +54,7 @@ async function mount(log = LOG) {
   const view = await render(
     <SessionProvider value={SECRET}>
       <HistoryProvider>
-        <HistoryControls />
+        <HistoryControls surface="browser" />
         <Presented />
       </HistoryProvider>
     </SessionProvider>,

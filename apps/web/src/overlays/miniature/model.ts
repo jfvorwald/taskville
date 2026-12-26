@@ -215,6 +215,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
             now: input.now,
             timeZone: input.timeZone,
             privacy: input.privacy,
+            surface: input.surface,
             identities: identities as Identities,
             knownPaths,
             attention: project.attention,

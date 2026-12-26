@@ -110,7 +110,7 @@ describe("crew bars are memoized (M6.16)", () => {
     const view = await render(
       <SessionProvider value={SECRET}>
         <HistoryProvider>
-          <HistoryControls />
+          <HistoryControls surface="browser" />
         </HistoryProvider>
       </SessionProvider>,
     );

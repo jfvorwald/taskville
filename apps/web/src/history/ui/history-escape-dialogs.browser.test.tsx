@@ -32,7 +32,7 @@ function Shell() {
   const [controls, setControls] = useState(true);
   return (
     <>
-      {controls ? <HistoryControls /> : null}
+      {controls ? <HistoryControls surface="browser" /> : null}
       <button type="button" onClick={() => setControls(false)}>
         Remove controls
       </button>

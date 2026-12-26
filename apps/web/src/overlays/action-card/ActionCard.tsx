@@ -747,7 +747,7 @@ function CardBody({
   // Which namesake, as their card says it.
   const title = (
     <h2 className={styles.title}>
-      {visibleControls(headingName(projectState, target.agentId, false, target.agentName))}
+      {visibleControls(headingName(projectState, target.agentId, false, target.agentName, surface))}
     </h2>
   );
   /** All that names a request under privacy. */
@@ -817,7 +817,7 @@ function CardBody({
     return (
       <InteractiveRegion className={styles.card} {...region}>
         <h2 className={styles.title}>
-          {headingName(projectState, target.agentId, true, "")} · {category}
+          {headingName(projectState, target.agentId, true, "", surface)} · {category}
         </h2>
         {target.heuristic === true && <p className={styles.hint}>{POSSIBLY_TEXT}</p>}
         <dl className={styles.facts}>{waiting}</dl>

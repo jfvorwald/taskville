@@ -419,6 +419,7 @@ export function OverlayRoot({
       replay={mode === "history"}
       everySize={listing}
       only={live ? filter : null}
+      surface={surface}
     />
   );
   const shared = (id: string, props: OverlayProps): ReactNode | undefined => {

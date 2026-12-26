@@ -773,6 +773,7 @@ describe("AgentPanel heading beside the card", () => {
       read: storeProjects(store),
       now: store.now,
       repaint: () => {},
+      surface: "browser",
     });
     const name = words.words().of(id)?.name as string;
     words.dispose();

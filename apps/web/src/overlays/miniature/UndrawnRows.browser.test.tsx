@@ -26,7 +26,7 @@ it("says numbers the moment Hide code goes on, not a render later", async () => 
       ]),
     );
   const labels = createLabelStore();
-  const view = await render(<UndrawnRows store={store} labels={labels} />);
+  const view = await render(<UndrawnRows surface="browser" store={store} labels={labels} />);
   await expect.poll(() => labels.getSnapshot()[0]?.name).toBe("Ada");
   getSettingsStore().set("privacyMode", true);
   expect(labels.getSnapshot()[0]?.name).toMatch(/^Session \d+$/u);

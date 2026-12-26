@@ -55,7 +55,7 @@ async function scene(n: number, leadOfTeam?: string, activity = "testing") {
             root = s;
           }}
         >
-          <CityAgents store={store} anchors={anchors} reducedMotion={true} />
+          <CityAgents surface="browser" store={store} anchors={anchors} reducedMotion={true} />
         </Canvas>
       </div>
       <AgentList

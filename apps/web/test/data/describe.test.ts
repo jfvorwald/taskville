@@ -82,6 +82,7 @@ const options = (seconds: number, over: Partial<DescriptionOptions> = {}): Descr
   now: Date.parse(at(seconds)),
   timeZone: "UTC",
   privacy: false,
+  surface: "browser",
   ...over,
 });
 
@@ -122,6 +123,7 @@ function everyday() {
           now,
           timeZone: "UTC",
           privacy,
+          surface: "browser",
           identities,
           projectName: moment.projects.find((p) => p.id === a.projectId)?.name ?? "",
         }),

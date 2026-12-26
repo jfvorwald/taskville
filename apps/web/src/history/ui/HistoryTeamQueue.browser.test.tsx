@@ -34,7 +34,7 @@ function Composition() {
       </output>
       <OverlayRoot surface="browser" store={store} mode={mode} />
       <OneProjectFeeds />
-      <HistoryControls />
+      <HistoryControls surface="browser" />
     </>
   );
 }

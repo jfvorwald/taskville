@@ -51,7 +51,7 @@ function Composition({ overlays = false }: { overlays?: boolean }) {
       <div data-testid="presented">{JSON.stringify({ mode, state: view.state })}</div>
       {overlays ? <OverlayRoot surface="browser" store={store} mode={mode} /> : null}
       {overlays ? <OneProjectFeeds /> : null}
-      <HistoryControls />
+      <HistoryControls surface="browser" />
     </>
   );
 }

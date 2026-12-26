@@ -22,7 +22,7 @@ function Composition() {
   return (
     <>
       <output aria-label="Presented recording">{`${mode}:${view.state?.head ?? 0}`}</output>
-      <HistoryControls />
+      <HistoryControls surface="browser" />
     </>
   );
 }

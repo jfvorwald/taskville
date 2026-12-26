@@ -203,7 +203,10 @@ export function AgentList({
           )}
         </GridList>
         <div className={styles.queues}>
-          <TeamTaskQueue {...(store === undefined ? {} : { store: source?.store ?? store })} />
+          <TeamTaskQueue
+            {...(store === undefined ? {} : { store: source?.store ?? store })}
+            surface={surface}
+          />
         </div>
       </div>
     </InteractiveRegion>

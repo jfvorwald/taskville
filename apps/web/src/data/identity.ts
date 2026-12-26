@@ -16,14 +16,18 @@ export interface Identity {
   readonly suffix?: string;
   /** Stands for a `suffix` that quotes the title, beside another quoted line. */
   readonly plain?: string;
+  /** Stands for a `suffix` made of a folder or a title, where neither may be read. */
+  readonly bare?: string;
 }
 
 /** By `ScopedAgent.key`, departed agents included. */
 export type Identities = ReadonlyMap<string, Identity>;
 
-/** The name to show; `quoting` when the words beside it already hold a quoted line. */
-export function namedAs({ name, suffix, plain }: Identity, quoting = false): string {
-  const shown = quoting ? (plain ?? suffix) : suffix;
+/** The name to show; `quoting` when the words beside it already hold a quoted line, `withheld`
+ * where no folder or title may be read. */
+export function namedAs(identity: Identity, quoting = false, withheld = false): string {
+  const { name, suffix, plain, bare } = identity;
+  const shown = withheld && bare !== undefined ? bare : quoting ? (plain ?? suffix) : suffix;
   return shown === undefined ? name : `${name} ${shown}`;
 }
 
@@ -100,6 +104,9 @@ function levels(timeZone: string): Level[] {
   ];
 }
 
+/** The levels above that quote a folder or a title. */
+const RECORDED: ReadonlySet<number> = new Set([0, 2, 4]);
+
 /** A short suffix from the scoped ID that no namesake has. */
 function tag(key: string, taken: ReadonlySet<string>): string {
   const hash = shortHash(key);
@@ -115,18 +122,22 @@ function disambiguate(
   taken: Set<string>,
   timeZone: string,
 ): void {
-  const give = (agent: ScopedAgent, suffix: string) => {
+  const give = (agent: ScopedAgent, suffix: string, recorded = false) => {
     const plain = suffix.includes("“") ? tag(agent.key, taken) : undefined;
+    // A folder or a title is recorded text: a tag stands for it where that may not be read.
+    const bare = recorded ? (plain ?? tag(agent.key, taken)) : undefined;
     identities.set(agent.key, {
       ...(identities.get(agent.key) as Identity),
       suffix,
       ...(plain === undefined ? {} : { plain }),
+      ...(bare === undefined ? {} : { bare }),
     });
     taken.add(suffix);
     if (plain !== undefined) taken.add(plain);
+    if (bare !== undefined) taken.add(bare);
   };
   let pending = group.filter((a) => identities.get(a.key)?.suffix === undefined);
-  for (const level of levels(timeZone)) {
+  for (const [depth, level] of levels(timeZone).entries()) {
     const values = group.map((a) =>
       level(
         a,
@@ -138,7 +149,7 @@ function disambiguate(
       const alone = values.filter((v) => v === value).length === 1;
       return value !== undefined && alone && !taken.has(value) ? [{ a, value }] : [];
     });
-    for (const { a, value } of accepted) give(a, value);
+    for (const { a, value } of accepted) give(a, value, RECORDED.has(depth));
     pending = pending.filter((a) => identities.get(a.key)?.suffix === undefined);
   }
   for (const agent of pending) give(agent, tag(agent.key, taken));
@@ -190,7 +201,8 @@ export function identify(
   for (const [name, namesakes] of names) {
     if (namesakes.length < 2) continue;
     const group = ordered.filter((a) => identities.get(a.key)?.name === name);
-    const taken = new Set(namesakes.flatMap((i) => [i.suffix ?? [], i.plain ?? []].flat()));
+    const signs = namesakes.flatMap((i) => [i.suffix ?? [], i.plain ?? [], i.bare ?? []].flat());
+    const taken = new Set(signs);
     disambiguate(group, identities, taken, timeZone);
   }
   return identities;

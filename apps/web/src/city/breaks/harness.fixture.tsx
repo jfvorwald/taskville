@@ -141,6 +141,7 @@ export async function mountCity(
           }}
         >
           <CityAgents
+            surface="browser"
             store={store}
             anchors={anchors}
             labels={labels}

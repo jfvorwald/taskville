@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import type { Surface } from "../data/capabilities.ts";
 import { useData } from "../data/react.ts";
 import { type DataStore, dataStore } from "../data/store.ts";
 import { useHistoryPresentation } from "../history/ui/HistoryProvider.tsx";
@@ -25,6 +26,7 @@ export function CityRoot({
   projectOf,
   wordsFrom,
   view,
+  surface,
 }: {
   store?: DataStore;
   mode?: "live" | "history";
@@ -35,6 +37,8 @@ export function CityRoot({
   wordsFrom?: ProjectsSource | undefined;
   /** Which part of them is shown: the header's filter. */
   view?: string | undefined;
+  /** What the page is: a watch is given no recorded text. */
+  surface: Surface;
 }) {
   const reducedMotion = useReducedMotion();
   const presentation = useHistoryPresentation();
@@ -57,6 +61,7 @@ export function CityRoot({
         projectOf={projectOf}
         wordsFrom={wordsFrom}
         reducedMotion={reducedMotion}
+        surface={surface}
       />
       <SubagentCrew
         key={mode === "history" ? `crew:history:${historySequence}` : "crew:live"}
@@ -66,7 +71,12 @@ export function CityRoot({
       />
       <CrewHighlight store={store} reducedMotion={reducedMotion || mode === "history"} />
       {mode === "live" && (
-        <EnvelopeLayer store={store} projects={wordsFrom} reducedMotion={reducedMotion} />
+        <EnvelopeLayer
+          store={store}
+          projects={wordsFrom}
+          reducedMotion={reducedMotion}
+          surface={surface}
+        />
       )}
       <Celebrations
         key={`${mode}:${mode === "history" ? presentation.fidelity.epoch : "live"}`}

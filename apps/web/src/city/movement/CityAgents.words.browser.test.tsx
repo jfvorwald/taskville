@@ -46,7 +46,7 @@ async function mount(events: readonly StoredEnvelope[]) {
   const screen = await render(
     <div style={{ width: 240, height: 180 }}>
       <Canvas camera={{ position: [0, 3, 6], fov: 40 }}>
-        <CityAgents store={store} labels={labels} reducedMotion={true} />
+        <CityAgents surface="browser" store={store} labels={labels} reducedMotion={true} />
       </Canvas>
     </div>,
   );

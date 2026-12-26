@@ -7,6 +7,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import type { Surface } from "../../data/capabilities.ts";
 import { RECENT_LIMIT } from "../../data/city.ts";
 import { describeChange } from "../../data/describe.ts";
 import { type StoredEnvelope, storedEnvelopeSchema } from "../../data/domain.ts";
@@ -39,6 +40,8 @@ export interface RecentLineProps {
   readonly replay?: boolean | undefined;
   /** The project the header's filter limits the city to: only its changes are told. */
   readonly only?: string | null | undefined;
+  /** What the page is: a watch is given no recorded text. */
+  readonly surface: Surface;
 }
 
 /**
@@ -160,7 +163,8 @@ function useOwnProject(store: DataStore, live: boolean): () => readonly Describe
   });
 }
 
-function Line({ store, projects, replay = false, only = null }: RecentLineProps) {
+function Line(props: RecentLineProps) {
+  const { store, projects, replay = false, only = null, surface } = props;
   const [, bump] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
     const unsubscribe = projects?.subscribe?.(bump);
@@ -247,6 +251,7 @@ function Line({ store, projects, replay = false, only = null }: RecentLineProps)
       now: store.now(),
       timeZone,
       privacy: privacyMode,
+      surface,
       identities,
       ...(project?.name === undefined ? {} : { projectName: project.name }),
     });

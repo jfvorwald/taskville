@@ -60,7 +60,7 @@ describe("a subagent that gains a known parent", () => {
             root = s;
           }}
         >
-          <CityAgents store={store} anchors={anchors} reducedMotion={true} />
+          <CityAgents surface="browser" store={store} anchors={anchors} reducedMotion={true} />
           <SubagentCrew store={store} anchors={anchors} reducedMotion={true} />
         </Canvas>
       </div>,

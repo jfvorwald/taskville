@@ -17,6 +17,7 @@ import {
 } from "../../../city/crew/envelopes/feedFocus.ts";
 import { highlightStore } from "../../../city/crew/highlight/highlightStore.ts";
 import { shouldClearOnEscape } from "../../../city/interaction/escape.ts";
+import { withholds } from "../../../data/capabilities.ts";
 import type { Agent } from "../../../data/domain.ts";
 import { useData } from "../../../data/react.ts";
 import { type DataStore, dataStore } from "../../../data/store.ts";
@@ -194,16 +195,20 @@ export function AgentPanel({
     const out: Record<string, string> = {};
     for (const a of agents) {
       if (a.resultSummary !== undefined) {
-        out[a.id] = privacyMode ? "Summary hidden by the privacy setting" : a.resultSummary;
+        out[a.id] = !withholds(surface, privacyMode)
+          ? a.resultSummary
+          : privacyMode
+            ? "Summary hidden by the privacy setting"
+            : "Summary not shown on a watch";
       }
     }
     return out;
-  }, [agents, privacyMode]);
+  }, [agents, privacyMode, surface]);
 
   // Under privacy nobody is called by a recorded name, anywhere in the panel.
   const inFamily = useCallback(
-    (member: Agent) => familyName(state, member.id, privacyMode, nameOf(member)),
-    [state, privacyMode],
+    (member: Agent) => familyName(state, member.id, privacyMode, nameOf(member), surface),
+    [state, privacyMode, surface],
   );
 
   const openId = known && chosen === "crew" ? agent.id : null;
@@ -237,6 +242,8 @@ export function AgentPanel({
   const note = breakTime ? breakNote(status, onBreak?.has(agent.id) === true) : null;
   const elapsed = elapsedMs(agent, nowMs);
   const file = currentFile(agent.id, state.toolCalls);
+  // Recorded text and paths are neither shown under privacy nor on a watch.
+  const withheld = withholds(surface, privacyMode);
   const crumbs = familyPath(agent.id, agents, teams);
   // Live and Files read the agent's feed and evidence, which a watch never does: it has no such
   // view, rather than a hidden one.
@@ -281,7 +288,7 @@ export function AgentPanel({
       )}
       <header className={styles.header}>
         <h2 ref={nameRef} tabIndex={-1} className={styles.name} data-testid="agent-panel-name">
-          {headingName(state, agent.id, privacyMode, nameOf(agent))}
+          {headingName(state, agent.id, privacyMode, nameOf(agent), surface)}
         </h2>
         <p className={styles.factsLine}>
           <span className={styles.factType} data-testid="agent-panel-type">
@@ -304,9 +311,9 @@ export function AgentPanel({
           <p
             className={styles.file}
             data-testid="agent-panel-file"
-            title={displayPath(file, { privacy: privacyMode })}
+            title={displayPath(file, { privacy: withheld })}
           >
-            {displayPath(file, { privacy: privacyMode })}
+            {displayPath(file, { privacy: withheld })}
           </p>
         )}
       </header>

@@ -30,7 +30,7 @@ function Harness({
         <Anchored id="marker" anchorId={agentAnchorId("a1")}>
           <span style={{ display: "block", width: 20, height: 20 }}>bot</span>
         </Anchored>
-        <FileScreen agentId={agentId} path={path} />
+        <FileScreen surface="browser" agentId={agentId} path={path} />
       </AnchorLayer>
     </div>
   );

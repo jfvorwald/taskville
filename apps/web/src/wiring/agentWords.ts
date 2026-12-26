@@ -1,4 +1,5 @@
 import type { Words } from "../city/agents/label.ts";
+import type { Surface } from "../data/capabilities.ts";
 import type { ScopedAgent } from "../data/cityTypes.ts";
 import {
   type Description,
@@ -83,7 +84,7 @@ function failureOf(project: DescribedProject, { agentId, agent }: ScopedAgent): 
 
 /** What the card of one agent calls them: the same name and, by what its line quotes, the same
  * sign for which namesake. */
-function cardName(state: ProjectState, agentId: string): string | undefined {
+function cardName(state: ProjectState, agentId: string, surface: Surface): string | undefined {
   const scoped = plainAgents(state).find((one) => one.agentId === agentId);
   if (scoped === undefined) return undefined;
   const strict = getSettingsStore().getSnapshot().strictAttribution;
@@ -98,6 +99,7 @@ function cardName(state: ProjectState, agentId: string): string | undefined {
       now: Date.now(),
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       privacy: false,
+      surface,
       identities: new Map(identity === undefined ? [] : [[scoped.key, identity]]),
       sessions: Object.values(state.sessions ?? {}).filter((one) => one.agentId === agentId),
       ...(askedAt === undefined ? {} : { askedAt }),
@@ -112,6 +114,7 @@ export function headingName(
   agentId: string,
   privacy: boolean,
   plain: string,
+  surface: Surface,
 ): string {
   const identity = state === null ? undefined : identityIn(state, agentId);
   if (privacy) {
@@ -119,10 +122,11 @@ export function headingName(
       ? "An agent"
       : `Project ${identity.projectNumber} · ${privateName(identity)}`;
   }
-  if (state === null || identity === undefined) return plain;
+  // Someone the state does not hold is called by their ID by some callers: that is no name.
+  if (state === null || identity === undefined) return plain === agentId ? "Unknown" : plain;
   const unnamed = identity.name === "Unknown";
   if (!unnamed && identity.suffix === undefined) return plain;
-  const card = cardName(state, agentId);
+  const card = cardName(state, agentId, surface);
   if (card === undefined) return plain;
   return unnamed ? card : `${plain}${card.slice(identity.name.length)}`;
 }
@@ -133,12 +137,13 @@ export function familyName(
   agentId: string,
   privacy: boolean,
   plain: string,
+  surface: Surface,
 ): string {
   const identity = state === null ? undefined : identityIn(state, agentId);
   if (privacy) return identity === undefined ? "An agent" : privateName(identity);
   // One with no name is called what their card says, not the start of their ID.
   if (state === null || identity?.name !== "Unknown") return plain;
-  return cardName(state, agentId) ?? plain;
+  return cardName(state, agentId, surface) ?? plain;
 }
 
 export interface AgentWordsOptions {
@@ -147,6 +152,8 @@ export interface AgentWordsOptions {
   readonly now: () => number;
   /** Called when a sentence held back by the 650 ms rule is due. */
   readonly repaint: () => void;
+  /** What the page is: a watch is given no recorded text. */
+  readonly surface: Surface;
   readonly settings?: SettingsStore;
   readonly timeZone?: string;
 }
@@ -155,6 +162,7 @@ export function createAgentWords({
   read,
   now,
   repaint,
+  surface,
   settings = getSettingsStore(),
   timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
 }: AgentWordsOptions) {
@@ -203,6 +211,7 @@ export function createAgentWords({
             now: at,
             timeZone,
             privacy,
+            surface,
             identities,
             knownPaths,
             attention: project.attention,

@@ -34,7 +34,7 @@ it("keeps an implementing lead's body pose and hat offset stationary under CityA
           root = value;
         }}
       >
-        <CityAgents store={store} reducedMotion={true} />
+        <CityAgents surface="browser" store={store} reducedMotion={true} />
       </Canvas>
     </div>,
   );

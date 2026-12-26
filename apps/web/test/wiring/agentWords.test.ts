@@ -58,6 +58,7 @@ function setup(first: readonly DescribedProject[]) {
     read: () => held,
     now: () => Date.parse(at(30)),
     repaint,
+    surface: "browser",
     settings,
     timeZone: "UTC",
   });

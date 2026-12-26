@@ -1,6 +1,6 @@
 import { Canvas } from "@react-three/fiber";
 import { act, StrictMode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { loadMoment } from "../../../../fixtures/moments/index.ts";
@@ -113,6 +113,9 @@ function appEngine(engine = new FakeCityEngine()) {
   const costs: string[] = [];
   /** What a panel asked an agent's feed, and whether it still listens. */
   const panelFeeds: { project: string | null; signal: AbortSignal }[] = [];
+  /** The recorded calls a panel's feed tells, and the bodies behind them. */
+  const recorded: { agentId: string }[] = [];
+  const bodies = new Map<string, unknown>();
   /** Held commands are answered only when let go. */
   let commandGate: Promise<void> = Promise.resolve();
   /** Held input reads are answered only when let go. */
@@ -190,9 +193,18 @@ function appEngine(engine = new FakeCityEngine()) {
           signal.addEventListener("abort", () =>
             controller.error(new DOMException("aborted", "AbortError")),
           );
+          for (const [at, call] of recorded.entries()) {
+            if (call.agentId !== id) continue;
+            const frame = `id: ${at + 1}\nevent: toolcall\ndata: ${JSON.stringify(call)}\n\n`;
+            controller.enqueue(new TextEncoder().encode(frame));
+          }
         },
       });
-      return new Response(body);
+      return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
+    }
+    if (area === "evidence") {
+      const held = bodies.get(id);
+      return held === undefined ? new Response("{}", { status: 404 }) : json(held);
     }
     if (url.pathname === "/v1/commands") {
       commands.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
@@ -222,6 +234,18 @@ function appEngine(engine = new FakeCityEngine()) {
       return release;
     },
     panelFeeds,
+    /** A call an agent's feed tells of, with the input recorded for it. */
+    told(agentId: string, toolCallId: string, toolName: string, file: string, input: object) {
+      const reference = { id: `${toolCallId}:input`, status: "stored" };
+      recorded.push({
+        agentId,
+        ...{ toolCallId, toolName, phase: "succeeded", filePaths: [file] },
+        evidence: { input: reference, output: null },
+      } as { agentId: string });
+      const text = JSON.stringify(input);
+      const said = { id: reference.id, toolCallId, part: "input", text, masks: [] };
+      bodies.set(reference.id, { ...said, bytes: text.length, truncated: false });
+    },
     /** The projects whose agent feeds are still listened to. */
     listening: () => panelFeeds.filter((f) => !f.signal.aborted).map((f) => f.project),
     /** The agent IDs whose cost was asked for. */
@@ -2214,7 +2238,9 @@ describe("review of stage B", () => {
   function drawnText() {
     const texts: string[] = [];
     const real = CanvasRenderingContext2D.prototype.fillText;
-    vi.spyOn(CanvasRenderingContext2D.prototype, "fillText").mockImplementation(function (
+    const spy = vi.spyOn(CanvasRenderingContext2D.prototype, "fillText");
+    onTestFinished(() => spy.mockRestore());
+    spy.mockImplementation(function (
       this: CanvasRenderingContext2D,
       ...args: Parameters<typeof real>
     ) {
@@ -2269,7 +2295,7 @@ describe("review of stage B", () => {
       const canvas = await render(
         <div style={{ width: 320, height: 240 }}>
           <Canvas frameloop="never">
-            <TeamDecorations views={views} store={city.drawn} />
+            <TeamDecorations surface="browser" views={views} store={city.drawn} />
           </Canvas>
         </div>,
       );
@@ -2651,7 +2677,10 @@ describe("the pictures of stage B", () => {
   });
 });
 
-/** Every free text field of a project holds a word starting "MK", which privacy may not show. */
+/** A recorded path, every part of which is marked. */
+const MARKED_FILE = "/synthetic/MKFOLDER/MKFILE.MKEXT";
+
+/** Every free text and path field holds a word starting "MK", which privacy may not show. */
 function marked(emit = eventLog("alpha")) {
   const teamId = "crew";
   const registered = (id: string, kind: string, more: Record<string, unknown> = {}) =>
@@ -2665,6 +2694,18 @@ function marked(emit = eventLog("alpha")) {
     registered("mate", "teammate", { teamId }),
     registered("helper", "subagent", { parentAgentId: "lead" }),
     registered("done", "subagent", { parentAgentId: "lead" }),
+    emit("project.created", { name: "alpha", roots: ["/synthetic/MKROOT"], builtin: false }),
+    emit(
+      "tool_call.started",
+      { toolCallId: "t0", toolName: "Edit", filePaths: [MARKED_FILE] },
+      { agentId: "lead", sessionId: "s1" },
+    ),
+    emit("tool_call.finished", { toolCallId: "t0", phase: "succeeded" }, { agentId: "lead" }),
+    emit(
+      "git.ref_moved",
+      { repo: "/synthetic/MKCLONE", ref: "MKREF", to: "b".repeat(40) },
+      { agentId: "lead" },
+    ),
     emit("session.started", {}, { agentId: "mate", sessionId: "s2" }),
     emit("team.started", { teamId, leadAgentId: "lead", name: "MKTEAM" }),
     emit(
@@ -2734,8 +2775,20 @@ describe("privacy, everywhere and at once", () => {
     const harness = appEngine();
     harness.engine.add("alpha", marked(emit));
     harness.hold("alpha", "r1", "MKCOMMAND", "s2");
+    const edit = { file_path: MARKED_FILE, old_string: "MKOLD", new_string: "MKNEW" };
+    harness.told("lead", "f1", "Edit", MARKED_FILE, edit);
+    harness.told("lead", "f2", "Read", "MKBARE.MKEXT", { file_path: "MKBARE.MKEXT" });
+    // The list of projects says their roots.
+    const served: typeof fetch = async (input, init) => {
+      const response = await harness.fetch(input, init);
+      if (new URL(String(input), location.origin).pathname !== "/v1/projects") return response;
+      const { projects } = (await response.json()) as { projects: object[] };
+      return Response.json({
+        projects: projects.map((one) => ({ ...one, roots: ["/synthetic/MKROOT"] })),
+      });
+    };
     await mount(
-      { ...harness, fetch: withArchive(harness.fetch, "alpha", "MKARCHIVE") },
+      { ...harness, fetch: withArchive(served, "alpha", "MKARCHIVE") },
       {
         list: false,
       },
@@ -2752,7 +2805,9 @@ describe("privacy, everywhere and at once", () => {
   it("leaves no recorded word in the city, its cards or the agent list", async () => {
     const drawn: string[] = [];
     const real = CanvasRenderingContext2D.prototype.fillText;
-    vi.spyOn(CanvasRenderingContext2D.prototype, "fillText").mockImplementation(function (
+    const spy = vi.spyOn(CanvasRenderingContext2D.prototype, "fillText");
+    onTestFinished(() => spy.mockRestore());
+    spy.mockImplementation(function (
       this: CanvasRenderingContext2D,
       ...args: Parameters<typeof real>
     ) {
@@ -2811,8 +2866,13 @@ describe("privacy, everywhere and at once", () => {
     await expect.poll(panelName, WAIT).toBe("MKNAME-lead");
     await page.getByRole("tab", { name: tab, exact: true }).click(WAIT);
     await expect.poll(panelTab, WAIT).toBe(tab.toLowerCase());
+    if (tab === "Files") await page.getByTestId("file-row").first().click(WAIT);
+    // What there is to hide is on the screen first: the file in Live and Files.
+    if (tab !== "Crew") await expect.poll(() => leaks().join(), WAIT).toContain("MKFILE");
     await new Promise((resolve) => setTimeout(resolve, 500));
     await hidden();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(leaks()).toEqual([]);
   });
 
   it("leaves none in a recording", async () => {
@@ -2846,7 +2906,7 @@ describe("a watch surface", () => {
   }
   const asking = () =>
     [...document.querySelectorAll<HTMLElement>("[data-card]")].find((one) =>
-      one.textContent?.includes("MKCOMMAND"),
+      one.textContent?.includes("MKNAME-mate"),
     );
   const cardsText = () =>
     [...document.querySelectorAll("[data-card]")].map((one) => one.textContent).join(" ");
@@ -2896,6 +2956,103 @@ describe("a watch surface", () => {
     expect(harness.commands).toEqual([]);
     expect(harness.panelFeeds).toEqual([]);
   });
+
+  /** `marked`, with a file at work, and two of one name in two folders. */
+  function told(emit = eventLog("alpha")) {
+    const twin = (id: string, folder: string) => [
+      emit(
+        "agent.registered",
+        { sourceAgentId: id, displayName: "MKNAME-twin", role: "MKROLE", kind: "session" },
+        { agentId: id },
+      ),
+      emit(
+        "session.started",
+        { workingDirectory: `/synthetic/${folder}`, title: "MKTITLE" },
+        { agentId: id, sessionId: `s-${id}` },
+      ),
+    ];
+    return [
+      ...marked(emit),
+      emit(
+        "tool_call.started",
+        { toolCallId: "t2", toolName: "Read", filePaths: ["/synthetic/MKFOLDER/MKFILE.ts"] },
+        { agentId: "helper", sessionId: "s1" },
+      ),
+      ...twin("west", "MKWEST"),
+      ...twin("east", "MKEAST"),
+    ];
+  }
+  /** What is left once names and roles are set aside: nothing else may be read on a watch. */
+  const content = () => leaks().filter((found) => !/^(MKNAME|MKROLE|MKTEAM) /u.test(found));
+  const rowsText = () =>
+    rows()
+      .map((one) => one.textContent)
+      .join(" ");
+
+  it.each(["browser", "watch"] as const)(
+    "%s: a title, a prompt, a command and a path are read or not",
+    async (surface) => {
+      const drawn: string[] = [];
+      const real = CanvasRenderingContext2D.prototype.fillText;
+      const spy = vi.spyOn(CanvasRenderingContext2D.prototype, "fillText");
+      onTestFinished(() => spy.mockRestore());
+      spy.mockImplementation(function (
+        this: CanvasRenderingContext2D,
+        ...args: Parameters<typeof real>
+      ) {
+        drawn.push(args[0]);
+        real.apply(this, args);
+      });
+      const harness = appEngine();
+      harness.engine.add("alpha", told());
+      harness.hold("alpha", "r1", "MKCOMMAND", "s2");
+      await mount(
+        { fetch: withArchive(harness.fetch, "alpha", "MKARCHIVE") },
+        { list: false, ...(surface === "watch" ? { surface } : {}) },
+      );
+      await expect.poll(() => asking(), WAIT).toBeDefined();
+      await openList();
+      await expect.poll(() => rows().length, WAIT).toBeGreaterThanOrEqual(5);
+      await later();
+      if (surface !== "watch") {
+        const read = leaks().join();
+        for (const word of ["MKCOMMAND", "MKSUMMARY", "MKFILE", "MKWEST"]) {
+          expect(read).toContain(word);
+        }
+        return;
+      }
+      // Names stay, and each says what kind of thing it does.
+      for (const words of ["Permission needed", "Running a command", "Reading a file"]) {
+        expect(rowsText()).toContain(words);
+      }
+      expect(content()).toEqual([]);
+      await userEvent.click(asking() as HTMLElement);
+      await expect.poll(() => card(), WAIT).not.toBeNull();
+      await later();
+      expect(content()).toEqual([]);
+      for (const name of ["MKNAME-lead", "MKNAME-helper"]) {
+        await openAgent(name);
+        expect(content()).toEqual([]);
+      }
+      await openHistory();
+      await expect.poll(recording, WAIT).toBe(true);
+      await later();
+      expect(content()).toEqual([]);
+      await page.getByLabelText("Timeline", { exact: true }).selectOptions(ARCHIVE);
+      await later();
+      expect(content()).toEqual([]);
+      if (!rows().some((one) => one.checkVisibility())) await openList();
+      await expect.poll(() => rows().length, WAIT).toBeGreaterThan(0);
+      await later();
+      expect(content()).toEqual([]);
+      expect(
+        drawn
+          .join(" ")
+          .match(/MK[A-Z]+/gu)
+          ?.filter((w) => !/^MK(NAME|ROLE|TEAM)$/u.test(w)) ?? [],
+      ).toEqual([]);
+    },
+  );
 
   it("creates none in a recording", async () => {
     const { local } = await opened("watch");

@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type Clock, Group } from "three";
+import type { Surface } from "../../data/capabilities.ts";
 import { useData } from "../../data/react.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
 import { type AnchorSource, worldAnchors } from "../../overlays/host/index.ts";
@@ -53,6 +54,8 @@ export interface CityAgentsProps {
   projectOf?: ((agentId: string) => string | undefined) | undefined;
   /** The projects the labels' words are read from, where `store` does not hold them as they are. */
   wordsFrom?: ProjectsSource | undefined;
+  /** What the page is: a watch is given no recorded text. */
+  surface: Surface;
   /** Overrides the system preference (the settings panel will pass its own). */
   reducedMotion?: boolean;
 }
@@ -99,6 +102,7 @@ function ProjectAgents({
   projectOf,
   wordsFrom,
   reducedMotion,
+  surface,
 }: CityAgentsProps) {
   const projectId = useData((s) => s.projectId, store);
   const state = useData((s) => s.state, store);
@@ -243,10 +247,11 @@ function ProjectAgents({
     () =>
       createAgentWords({
         read: wordsFrom ?? storeProjects(store),
+        surface,
         now: store.now,
         repaint: () => repaint.current(),
       }),
-    [wordsFrom, store],
+    [wordsFrom, store, surface],
   );
   useEffect(() => () => describer.dispose(), [describer]);
 
@@ -531,7 +536,7 @@ function ProjectAgents({
       />
       <primitive object={bodiless} />
       <RouteLines nav={nav} ids={bodyIds} />
-      <TeamDecorations views={decorated} store={store} />
+      <TeamDecorations views={decorated} store={store} surface={surface} />
     </>
   );
 }

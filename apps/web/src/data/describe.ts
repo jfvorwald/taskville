@@ -1,6 +1,7 @@
 import { testRunOf } from "../../../../packages/adapters/src/claude-code/core/activity.ts";
 import type { Activity } from "../../../../packages/protocol/src/index.ts";
 import { INPUT_PREVIEW_MAX_CHARS } from "../../../../packages/protocol/src/index.ts";
+import { type Surface, withholds } from "./capabilities.ts";
 import type { ScopedAgent } from "./cityTypes.ts";
 import {
   type Attention,
@@ -24,6 +25,8 @@ export interface DescriptionOptions {
   readonly now: number;
   readonly timeZone: string;
   readonly privacy: boolean;
+  /** A watch is told names and kinds of work, never recorded text or paths. */
+  readonly surface: Surface;
   /** `identify` over every local agent. Without it names have no suffix and no number. */
   readonly identities?: Identities;
   /** The name of the project the agent or change belongs to. */
@@ -378,19 +381,21 @@ const present = <T extends object>(fields: T) =>
 
 export function describeAgent(agent: ScopedAgent, options: DescriptionOptions): Description {
   const { agent: record, session } = agent;
-  const { privacy, identities } = options;
+  const { privacy, identities, surface } = options;
+  // Privacy also hides the names; a watch keeps those.
+  const withheld = withholds(surface, privacy);
   const helper = record.kind === "subagent";
   const nameOf = (key: string, quoting: boolean, fallback?: string): string | undefined => {
     const identity = identities?.get(key);
     if (identity === undefined) return fallback;
-    return privacy ? `${identity.role} ${identity.number}` : namedAs(identity, quoting);
+    return privacy ? `${identity.role} ${identity.number}` : namedAs(identity, quoting, withheld);
   };
   const role = helper ? "Helper" : "Session";
   const identity = identities?.get(agent.key);
   const { state, line, input, guessed, failed, object, context, command, waitedMs, moreRequests } =
-    doing(agent, options);
+    doing(agent, { ...options, privacy: withheld });
   // The user's words are never a helper's, a request's or an assignment.
-  const asked = privacy || helper ? undefined : localQuote(session?.promptLine);
+  const asked = withheld || helper ? undefined : localQuote(session?.promptLine);
   // Beside the work only while their turn lasts. A prompt is a turn event itself.
   const turnOver =
     session?.promptAt !== undefined &&
@@ -423,8 +428,8 @@ export function describeAgent(agent: ScopedAgent, options: DescriptionOptions): 
       context: second,
       command,
       asked: asked === undefined ? undefined : `You asked ${asked}`,
-      title: privacy ? undefined : localQuote(session?.title),
-      task: privacy ? undefined : localQuote(options.task),
+      title: withheld ? undefined : localQuote(session?.title),
+      task: withheld ? undefined : localQuote(options.task),
       parent:
         record.parentAgentId === undefined
           ? undefined
@@ -434,7 +439,7 @@ export function describeAgent(agent: ScopedAgent, options: DescriptionOptions): 
               return parent === undefined ? undefined : `Helper of ${parent}`;
             })(),
       folder:
-        privacy || session?.workingDirectory === undefined
+        withheld || session?.workingDirectory === undefined
           ? undefined
           : shownName(session.workingDirectory, 200),
       started:
@@ -526,7 +531,8 @@ export function describeChange(change: Change, options: DescriptionOptions): str
     if (!privacy) return shownName(options.projectName, 48);
     return `Project ${projectNumber(change.projectId)}`;
   };
-  const what = happened(change, options);
+  const withheld = withholds(options.surface, privacy);
+  const what = happened(change, { ...options, privacy: withheld });
   const who = (): string | undefined => {
     if (change.agentId === undefined || change.kind.startsWith("git.")) return undefined;
     const identity = identities?.get(JSON.stringify([change.projectId, change.agentId]));
@@ -535,7 +541,7 @@ export function describeChange(change: Change, options: DescriptionOptions): str
         ? "Unknown"
         : privacy
           ? `${identity.role} ${identity.number}`
-          : namedAs(identity, what.includes("“"));
+          : namedAs(identity, what.includes("“"), withheld);
     return "heuristic" in change && change.heuristic === true && change.kind.startsWith("request.")
       ? `Possibly ${name}`
       : name;

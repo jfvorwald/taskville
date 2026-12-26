@@ -85,7 +85,7 @@ describe("the city's words under privacy", () => {
             root = s;
           }}
         >
-          <TeamDecorations views={views} store={store} />
+          <TeamDecorations surface="browser" views={views} store={store} />
           <TeamAttribution views={views} store={store} />
         </Canvas>
       </div>,
@@ -128,7 +128,7 @@ describe("the city's words under privacy", () => {
     privacy(true);
     await render(
       <AnchorLayer source={anchors} gap={4} margin={48}>
-        <FileScreen agentId="pip" path="/synthetic/harbour/secret-ledger.ts" />
+        <FileScreen surface="browser" agentId="pip" path="/synthetic/harbour/secret-ledger.ts" />
       </AnchorLayer>,
     );
     const screen = () => page.getByTestId("file-screen").element();

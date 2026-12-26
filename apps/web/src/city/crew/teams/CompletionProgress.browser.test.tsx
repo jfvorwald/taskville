@@ -37,7 +37,7 @@ async function stage(state: ProjectState) {
           root = s;
         }}
       >
-        <TeamDecorations views={views} store={store} />
+        <TeamDecorations surface="browser" views={views} store={store} />
       </Canvas>
     </div>,
   );
