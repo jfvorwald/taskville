@@ -394,3 +394,27 @@ it("returns the keyboard to the counted button it came from, or to a control", a
     expect(one("compact-slots")?.parentElement?.contains(document.activeElement)).toBe(true);
   }, WAIT);
 });
+
+it("draws History's button with the same mark at every size, like its neighbours", async () => {
+  const { engine } = askers(1);
+  await appOn(engine, "p", { width: 1440, height: 900 });
+  await vi.waitFor(() => expect(button(/^Agents \d+$|^Agents/u)).toBeDefined(), WAIT);
+  const icon = (name: RegExp) => button(name)?.querySelector("svg") as SVGElement;
+  const seen = async () => {
+    await vi.waitFor(() => expect(icon(/^History$/u)).not.toBeNull(), WAIT);
+    const history = icon(/^History$/u);
+    const agents = icon(/^Agents/u);
+    const paint = (svg: SVGElement) => [
+      svg.getBoundingClientRect().width,
+      svg.getBoundingClientRect().height,
+      getComputedStyle(svg).color,
+    ];
+    expect(paint(history)).toEqual(paint(agents));
+    expect(history.getBoundingClientRect().width).toBeGreaterThanOrEqual(18);
+    return history.querySelector("path")?.getAttribute("d");
+  };
+  const wide = await seen();
+  await page.viewport(PHONE.width, PHONE.height);
+  await vi.waitFor(() => expect(one("reading-list")).not.toBeNull(), WAIT);
+  expect(await seen()).toBe(wide);
+});

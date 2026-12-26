@@ -177,18 +177,8 @@
     border-color: transparent;
     background: transparent;
     font-size: 0;
-  }
-
-  /* A clock turned back. */
-  .layer ~ :global(div > button[aria-label="History"])::before {
-    content: "";
-    display: block;
-    width: 20px;
-    height: 20px;
-    margin: auto;
-    background: var(--tv-text);
-    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M3.5 10a6.5 6.5 0 1 0 1.9-4.6M3 3.5v3.8h3.8M10 6.5V10l2.6 1.6' stroke='black' stroke-width='1.8' fill='none'/%3E%3C/svg%3E")
-      center / contain no-repeat;
+    /* The word takes no room, so nothing stands beside the mark. */
+    gap: 0;
   }
 
   /* In History the time and the recording, and what went wrong, stand on a row under the

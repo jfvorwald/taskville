@@ -73,7 +73,11 @@ export function HistoryControls() {
           disabled={history.pending || history.mode === "history"}
           aria-label="History"
         >
-          ◷ History
+          {/* A clock turned back: the same mark at every size, drawn as the header draws its own. */}
+          <svg className={styles.mark} viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 12a8 8 0 1 0 2.4-5.7 M4 3.5v4.3h4.3 M12 7.8V12l3.2 1.9" />
+          </svg>
+          History
         </button>
         {history.mode === "history" && history.time !== null ? (
           <span className={archiveStyles.chip} title={chipText}>
