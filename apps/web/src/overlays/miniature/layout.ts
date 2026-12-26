@@ -429,6 +429,10 @@ function longest({ placed }: LayoutResult): string | undefined {
   return worst;
 }
 
+/** Whether somebody's card is further off than one is ever held. */
+const stranded = ({ placed }: LayoutResult): boolean =>
+  placed.some(({ line }) => line !== undefined && lengthOf(line) > KEEP_WITHIN);
+
 function settle(request: LayoutRequest, reserved: readonly Rect[]): LayoutResult {
   // Neither holding places nor keeping cards close may be why somebody is left out.
   // With nobody placed before, as on the page's first pass, there is nothing to hold.
@@ -441,8 +445,12 @@ function settle(request: LayoutRequest, reserved: readonly Rect[]): LayoutResult
   let best: LayoutResult | undefined;
   for (const attempt of tries) {
     const found = attempt();
-    if (best === undefined || found.overflow.length < best.overflow.length) best = found;
-    if (best.overflow.length === 0) break;
+    const fewer = best === undefined ? 1 : best.overflow.length - found.overflow.length;
+    if (best === undefined || fewer > 0 || (fewer === 0 && stranded(best) && !stranded(found))) {
+      best = found;
+    }
+    // Held places may strand somebody where choosing again together would not.
+    if (best.overflow.length === 0 && !stranded(best)) break;
   }
   return best as LayoutResult;
 }

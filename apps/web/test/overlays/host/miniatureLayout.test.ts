@@ -386,3 +386,35 @@ describe("where a card set apart goes", () => {
     for (const each of placed) expect(length(each)).toBeLessThanOrEqual(270);
   });
 });
+
+// A moment of the Busy minute: held in the one order, somebody's line crossed most of the view.
+describe("a card stranded far from its person", () => {
+  const person = (left: number, top: number): Rect => ({
+    left,
+    top,
+    right: left + 55,
+    bottom: top + 95,
+  });
+  const held = new Map([["glass", { left: 258, top: 153 }]]);
+  const cards: LayoutCard[] = [
+    { id: "request", width: 288, height: 104, decision: true, body: person(622, 340) },
+    { id: "six", width: 274, height: 60, body: person(476, 345) },
+    { id: "eight", width: 320, height: 79, body: person(408, 302) },
+    { id: "seven", width: 318, height: 78, body: person(692, 396) },
+    { id: "glass", width: 232, height: 78, body: { left: 610, top: 249, right: 645, bottom: 315 } },
+  ];
+
+  it("lets everybody choose again rather than leave one past the length a card is kept at", () => {
+    const { placed, overflow } = layoutCards({
+      viewport: VIEW,
+      reserved: [{ left: 800, top: 193, right: 996, bottom: 355 }, person(692, 396)],
+      cards,
+      previous: held,
+    });
+    expect(overflow).toEqual([]);
+    for (const { line } of placed) {
+      if (line === undefined) continue;
+      expect(Math.hypot(line.x2 - line.x1, line.y2 - line.y1)).toBeLessThanOrEqual(300);
+    }
+  });
+});
