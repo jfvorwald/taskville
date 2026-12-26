@@ -17,7 +17,6 @@ import {
 } from "../../../test/data/fake-city-engine.ts";
 import { App } from "../../App.tsx";
 import { selectionStore } from "../../city/interaction/selection.ts";
-import { movementLabels } from "../../city/movement/labels.ts";
 import { DEFAULT_PROJECT_ID, projectSelection, selectProject } from "../../data/project.ts";
 import { drawer } from "../agent-list/drawer.ts";
 import { getSettingsStore } from "../settings/store.ts";
@@ -204,6 +203,7 @@ afterEach(async () => {
   document.getElementById("root")?.remove();
   getSettingsStore().set("singleKeys", true);
   getSettingsStore().set("privacyMode", false);
+  getSettingsStore().set("strictAttribution", false);
   selectionStore.select(null);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -415,6 +415,33 @@ it("gives the keyboard back to Settings when Escape closes it over a waiting car
   expect(document.activeElement).toBe(toggle());
 });
 
+/** The app as it is served: one project's city, and the feed that names every project's requests. */
+async function served(engine: FakeCityEngine, feed: readonly object[]) {
+  const fetching = appFetch(engine);
+  vi.stubEnv("VITE_TV_TEST_HOOKS", "");
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), location.origin);
+    if (url.pathname !== "/v1/attention/events" || url.searchParams.has("view")) {
+      return fetching(input, init);
+    }
+    const first = sse("snapshot", { projects: feed, computedAt: new Date().toISOString() });
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(first));
+          init?.signal?.addEventListener("abort", () => {
+            controller.error(new DOMException("aborted", "AbortError"));
+          });
+        },
+      }),
+    );
+  });
+  localStorage.setItem("taskville.project", "p");
+  selectProject("p");
+  await page.viewport(DESKTOP.width, DESKTOP.height);
+  await mount();
+}
+
 it("cycles N through every project's open requests in the view of one project", async () => {
   const made = askers(2);
   // Another project repeats an agent's ID and its request's.
@@ -454,30 +481,7 @@ it("cycles N through every project's open requests in the view of one project", 
     },
     { projectId: "q", name: "Project q", attention: [record("asker-1", "asker-1-first", 9)] },
   ];
-  // The app as it is served: one project's city, and the feed that names every project's requests.
-  const fetching = appFetch(made.engine);
-  vi.stubEnv("VITE_TV_TEST_HOOKS", "");
-  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new URL(String(input), location.origin);
-    if (url.pathname !== "/v1/attention/events" || url.searchParams.has("view")) {
-      return fetching(input, init);
-    }
-    const first = sse("snapshot", { projects: feed, computedAt: new Date().toISOString() });
-    return new Response(
-      new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(new TextEncoder().encode(first));
-          init?.signal?.addEventListener("abort", () => {
-            controller.error(new DOMException("aborted", "AbortError"));
-          });
-        },
-      }),
-    );
-  });
-  localStorage.setItem("taskville.project", "p");
-  selectProject("p");
-  await page.viewport(DESKTOP.width, DESKTOP.height);
-  await mount();
+  await served(made.engine, feed);
   await vi.waitFor(() => expect(requestRow("asker-2-second")).not.toBeNull(), WAIT);
   const at = async (project: string, request: string) => {
     press("n");
@@ -493,6 +497,77 @@ it("cycles N through every project's open requests in the view of one project", 
   await at("p", "asker-2-second");
   await at("q", "asker-1-first");
   await at("p", "asker-1-first");
+});
+
+/** Three projects, each with one request, all of them made at the same moment. */
+function tied(guessed: readonly string[] = []) {
+  const engine = new FakeCityEngine();
+  const feed = ["p", "q", "r"].map((project) => {
+    const emit = eventLog(project);
+    const ids = { agentId: `${project}-asker`, sessionId: `${project}-session` };
+    engine.add(project, [
+      register(emit, ids.agentId),
+      emit("session.started", {}, ids),
+      emit(
+        "request.opened",
+        {
+          requestId: `${project}-request`,
+          kind: "permission",
+          toolName: "Bash",
+          inputPreview: JSON.stringify({ command: `echo ${project}` }),
+        },
+        { ...ids, sourceId: BRIDGE_SOURCE_ID, at: 9 },
+      ),
+    ]);
+    return {
+      projectId: project,
+      name: `Project ${project}`,
+      attention: [
+        {
+          agentId: ids.agentId,
+          level: "needs_you",
+          reason: "permission",
+          requestId: `${project}-request`,
+          since: new Date(Date.UTC(2026, 9, 30, 10, 0, 9)).toISOString(),
+          heuristic: guessed.includes(project),
+        },
+      ],
+    };
+  });
+  return { engine, feed };
+}
+
+/** The projects N goes to, one after the other. */
+async function visits(times: number) {
+  const seen: string[] = [];
+  for (let i = 0; i < times; i++) {
+    press("n");
+    await settle();
+    await vi.waitFor(() => {
+      const { projectId } = projectSelection.getState();
+      expect(selectionStore.getRequest()).toBe(`${projectId}-request`);
+      expect(requestRow(`${projectId}-request`)).not.toBeNull();
+    }, WAIT);
+    seen.push(projectSelection.getState().projectId);
+  }
+  return seen;
+}
+
+it("reaches every one of several requests made at the same moment with N", async () => {
+  const { engine, feed } = tied();
+  await served(engine, feed);
+  await vi.waitFor(() => expect(requestRow("p-request")).not.toBeNull(), WAIT);
+  expect(await visits(4)).toEqual(["p", "q", "r", "p"]);
+});
+
+it("passes over a guessed request elsewhere while strict attribution is on", async () => {
+  const { engine, feed } = tied(["q"]);
+  getSettingsStore().set("strictAttribution", true);
+  await served(engine, feed);
+  await vi.waitFor(() => expect(requestRow("p-request")).not.toBeNull(), WAIT);
+  expect(await visits(3)).toEqual(["p", "r", "p"]);
+  getSettingsStore().set("strictAttribution", false);
+  expect(await visits(2)).toEqual(["q", "r"]);
 });
 
 it("opens from a row exactly the request whose offer the row shows", async () => {

@@ -6,6 +6,7 @@ import { AGENTS_BUTTON, drawer } from "../agent-list/drawer.ts";
 import { type CardListProps, useCardList } from "../miniature/list.ts";
 import type { Card } from "../miniature/model.ts";
 import { useSettingsOpen, useToggleSettings } from "../settings/open.tsx";
+import { getSettingsStore } from "../settings/store.ts";
 import { singleKey, typing } from "./keys.ts";
 
 // M11.18: the keys that open a request (1 to 9, N, Alt+Shift+N), Escape for the settings, and the
@@ -18,6 +19,8 @@ export interface Waiting {
   readonly agentId: string;
   readonly requestId: string;
   readonly since: string;
+  /** Its agent or its request is a guess, which strict attribution does not show. */
+  readonly guessed: boolean;
 }
 
 export interface ShortcutsProps extends CardListProps {
@@ -28,6 +31,8 @@ export interface ShortcutsProps extends CardListProps {
   /** The project of a selected ID, where the city's IDs say more than the current project. */
   readonly current: (agentId: string) => string | undefined;
 }
+
+const compareText = (a: string, b: string) => (a < b ? -1 : Number(a > b));
 
 /** A request being opened by a key, and its project: no control was pressed to go back to. */
 let keyed: string | undefined;
@@ -42,8 +47,7 @@ function byKey(project: string, open: () => void) {
 }
 
 const shown = (node: HTMLElement | null): node is HTMLElement =>
-  node !== null &&
-  node.isConnected &&
+  node?.isConnected === true &&
   node.getClientRects().length > 0 &&
   getComputedStyle(node).visibility !== "hidden" &&
   !node.matches(":disabled");
@@ -171,6 +175,7 @@ export function Shortcuts(props: ShortcutsProps) {
       const { props: now } = latest.current;
       // A recording's cards are not what is waiting now.
       const here = now.mode === "live" ? latest.current.listed(now.store.now()) : [];
+      const strict = getSettingsStore().getSnapshot().strictAttribution;
       const covered = new Set(here.map((card) => card.projectId));
       return [
         ...here.flatMap((card) =>
@@ -187,7 +192,7 @@ export function Shortcuts(props: ShortcutsProps) {
         ),
         ...now
           .waiting()
-          .filter((one) => !covered.has(one.of))
+          .filter((one) => !covered.has(one.of) && !(strict && one.guessed))
           .map((one) => ({
             of: one.of,
             id: one.requestId,
@@ -199,7 +204,11 @@ export function Shortcuts(props: ShortcutsProps) {
               );
             },
           })),
-      ].sort((a, b) => compareTimestamps(a.since, b.since));
+      ].sort(
+        // Made at the same moment, they keep one order whichever project is shown.
+        (a, b) =>
+          compareTimestamps(a.since, b.since) || compareText(a.of, b.of) || compareText(a.id, b.id),
+      );
     };
     const cycle = () => {
       const all = everywhere();

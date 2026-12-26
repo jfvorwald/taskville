@@ -320,6 +320,30 @@ const row = (name: RegExp) => page.getByRole("row", { name });
 let view: Awaited<ReturnType<typeof render>> | undefined;
 const viewport = { width: window.innerWidth, height: window.innerHeight };
 
+const ARCHIVE = "archive:5f0d0000-0000-4000-8000-000000000001";
+const ARCHIVE_LABEL =
+  "Everything the harbour restoration team did before the autumn storms of 2025";
+
+/** One archive in every project: a copy of `project`'s record under its own ID. */
+function withArchive(served: typeof fetch, project: string): typeof fetch {
+  return async (input, init) => {
+    const asked = new URL(String(input), location.origin);
+    const path = decodeURIComponent(asked.pathname);
+    if (/^\/v1\/projects\/[^/]+\/timelines$/u.test(path)) {
+      const body = (await (await served(input, init)).json()) as { timelines: object[] };
+      const copy = { ...body.timelines[0], id: ARCHIVE, kind: "archive", label: ARCHIVE_LABEL };
+      return Response.json({ ...body, timelines: [...body.timelines, copy] });
+    }
+    if (!path.startsWith(`/v1/timelines/${ARCHIVE}/`)) return served(input, init);
+    asked.pathname = asked.pathname.replace(
+      encodeURIComponent(ARCHIVE),
+      encodeURIComponent(`live:${project}`),
+    );
+    const body = (await (await served(asked, init)).json()) as object;
+    return Response.json("timelineId" in body ? { ...body, timelineId: ARCHIVE } : body);
+  };
+}
+
 async function mount(harness: { fetch: typeof fetch }) {
   vi.stubGlobal("fetch", harness.fetch);
   // The page's own root, which the stylesheet gives the whole window.
@@ -1045,23 +1069,7 @@ describe("the all-project city preview", () => {
         const held = harness.engine.projects.get(id);
         if (held) held.name = name;
       });
-      const label = "Everything the harbour restoration team did before the autumn storms of 2025";
-      const archive = "archive:5f0d0000-0000-4000-8000-000000000001";
-      // The one archive is a copy of the shown project's record under its own ID.
-      const archived: typeof fetch = async (input, init) => {
-        const asked = new URL(String(input), location.origin);
-        const path = decodeURIComponent(asked.pathname);
-        const listed = /^\/v1\/projects\/(p\d)\/timelines$/.exec(path)?.[1];
-        if (listed !== undefined) {
-          const body = (await (await harness.fetch(input, init)).json()) as { timelines: object[] };
-          const copy = { ...body.timelines[0], id: archive, kind: "archive", label };
-          return Response.json({ ...body, timelines: [...body.timelines, copy] });
-        }
-        if (!path.startsWith(`/v1/timelines/${archive}/`)) return harness.fetch(input, init);
-        asked.pathname = asked.pathname.replace(encodeURIComponent(archive), "live%3Ap0");
-        const body = (await (await harness.fetch(asked, init)).json()) as object;
-        return Response.json("timelineId" in body ? { ...body, timelineId: archive } : body);
-      };
+      const archived = withArchive(harness.fetch, "p0");
       await mount({ ...harness, fetch: kept ? archived : harness.fetch });
       await expect.element(page.getByRole("button", { name: /^5 need you$/ }), WAIT).toBeVisible();
       await page.getByRole("button", { name: /^5 need you$/ }).click();
@@ -1069,8 +1077,8 @@ describe("the all-project city preview", () => {
       await page.getByRole("button", { name: "History", exact: true }).click();
       const chip = () => document.querySelector<HTMLElement>('span[title^="HISTORY"]');
       if (kept) {
-        await page.getByLabelText("Timeline", { exact: true }).selectOptions(archive);
-        await expect.poll(() => chip()?.title, WAIT).toContain(label);
+        await page.getByLabelText("Timeline", { exact: true }).selectOptions(ARCHIVE);
+        await expect.poll(() => chip()?.title, WAIT).toContain(ARCHIVE_LABEL);
       } else await expect.poll(chip, WAIT).not.toBeNull();
       await expect.poll(card, WAIT).not.toBeNull();
       await new Promise((done) => setTimeout(done, 300));
@@ -1106,6 +1114,89 @@ describe("the all-project city preview", () => {
       }
     },
   );
+
+  it("goes on with N from the recorded request of its own project (M11.18)", async () => {
+    await page.viewport(1440, 900);
+    const harness = twins();
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(2);
+    await page.getByRole("button", { name: "Close the agent list" }).click();
+    act(() => selectProject("beta"));
+    await userEvent.keyboard("h");
+    await expect.poll(() => document.querySelector('[title^="HISTORY"]'), WAIT).not.toBeNull();
+    // Both projects call their agent "lead" and their request "r1": this is beta's.
+    await expect
+      .poll(() => document.querySelector('[data-testid="agent-label"][data-request]'), WAIT)
+      .not.toBeNull();
+    await userEvent.keyboard("1");
+    await expect.poll(() => card()?.getAttribute("data-readonly"), WAIT).toBe("true");
+    expect(card()?.textContent).toContain("echo beta");
+
+    await userEvent.keyboard("n");
+    await expect.poll(() => card()?.textContent, WAIT).toContain("echo exact-alpha");
+  });
+
+  it.each([
+    [480, 360],
+    [390, 500],
+    [900, 500],
+  ])("keeps a long archive title clear of Back to live at %i x %i (M11.18)", async (...size) => {
+    await page.viewport(...size);
+    const harness = appEngine();
+    harness.engine.add("alpha", asks(eventLog("alpha"), "lead", "r1"));
+    await mount({ ...harness, fetch: withArchive(harness.fetch, "alpha") });
+    await page.getByRole("button", { name: "Close the agent list" }).click();
+    await page.getByRole("button", { name: "History", exact: true }).click();
+    const chip = () => document.querySelector<HTMLElement>('span[title^="HISTORY"]');
+    await expect.poll(chip, WAIT).not.toBeNull();
+    const choice = page.getByLabelText("Timeline", { exact: true });
+    await choice.selectOptions(ARCHIVE);
+    await expect.poll(() => chip()?.title, WAIT).toContain(ARCHIVE_LABEL);
+    await new Promise((done) => setTimeout(done, 300));
+    const back = page.getByRole("button", { name: /^Back to live/ }).element();
+    const pill = back.getBoundingClientRect();
+    for (const other of [chip() as HTMLElement, choice.element()]) {
+      const box = other.getBoundingClientRect();
+      const apart =
+        box.right <= pill.left ||
+        pill.right <= box.left ||
+        box.bottom <= pill.top ||
+        pill.bottom <= box.top;
+      expect(apart, `${other.tagName} ${box.right} ${pill.left}`).toBe(true);
+      expect(box.width).toBeGreaterThanOrEqual(60);
+      expect(box.left).toBeGreaterThanOrEqual(0);
+    }
+    expect(back.contains(document.elementFromPoint(pill.left + 12, pill.top + 12))).toBe(true);
+  });
+
+  it("opens Settings over the recording's row at desktop size (M11.18)", async () => {
+    await page.viewport(1440, 900);
+    const harness = appEngine();
+    harness.engine.add("alpha", asks(eventLog("alpha"), "lead", "r1"));
+    await mount({ ...harness, fetch: withArchive(harness.fetch, "alpha") });
+    await page.getByRole("button", { name: "Close the agent list" }).click();
+    await page.getByRole("button", { name: "History", exact: true }).click();
+    await page.getByLabelText("Timeline", { exact: true }).selectOptions(ARCHIVE);
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const panel = () => document.querySelector<HTMLElement>("#settings-panel-body");
+    await expect.poll(panel, WAIT).not.toBeNull();
+    const box = (panel() as HTMLElement).getBoundingClientRect();
+    const under: string[] = [];
+    for (let x = box.left + 6; x < box.right - 6; x += 12) {
+      for (let y = box.top + 6; y < Math.min(box.bottom, 300); y += 12) {
+        const hit = document.elementFromPoint(x, y);
+        if (panel()?.contains(hit) !== true) under.push(`${x},${y} ${hit?.outerHTML.slice(0, 60)}`);
+      }
+    }
+    expect(under).toEqual([]);
+    // What stands in the header's row beside the open panel is still reached.
+    for (const name of [/^Agents \d+$/, /^Settings$/]) {
+      const at = page.getByRole("button", { name }).element();
+      const { left, top, width, height } = at.getBoundingClientRect();
+      const hit = document.elementFromPoint(left + width / 2, top + height / 2);
+      expect(at.contains(hit), `${name}`).toBe(true);
+    }
+  });
 
   it("falls back to the one-project view on an engine without the city view", async () => {
     const harness = twins();

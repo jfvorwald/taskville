@@ -13,7 +13,7 @@ import {
 import { App } from "../../App.tsx";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import { movementLabels } from "../../city/movement/labels.ts";
-import { DEFAULT_PROJECT_ID, projectSelection, selectProject } from "../../data/project.ts";
+import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import "../../styles/tokens.css";
 
@@ -78,52 +78,6 @@ function appFetch(engine: FakeCityEngine) {
     }
     return engine.fetch(input, init);
   };
-}
-
-async function appOn(
-  engine: FakeCityEngine,
-  projectId: string,
-  { width, height }: { width: number; height: number },
-) {
-  vi.stubEnv("VITE_TV_TEST_HOOKS", "1");
-  vi.stubGlobal("fetch", appFetch(engine));
-  selectProject(projectId);
-  await page.viewport(width, height);
-  const container = document.body.appendChild(document.createElement("div"));
-  container.id = "root";
-  view = await render(
-    <StrictMode>
-      <App />
-    </StrictMode>,
-    { container },
-  );
-}
-
-/** `count` agents, the last of them with two requests, the second the newest of all. */
-function askers(count: number) {
-  const emit = eventLog("p");
-  const asks = (agentId: string, requestId: string, seconds: number) =>
-    emit(
-      "request.opened",
-      {
-        requestId,
-        kind: "permission",
-        toolName: "Bash",
-        inputPreview: JSON.stringify({ command: `echo ${requestId}` }),
-      },
-      { agentId, sessionId: `session-${agentId}`, sourceId: BRIDGE_SOURCE_ID, at: seconds },
-    );
-  const ids = Array.from({ length: count }, (_, i) => `asker-${i + 1}`);
-  const events = ids.flatMap((id, i) => [
-    register(emit, id),
-    emit("session.started", {}, { agentId: id, sessionId: `session-${id}` }),
-    asks(id, `${id}-first`, i + 1),
-  ]);
-  const last = ids[count - 1] as string;
-  events.push(asks(last, `${last}-second`, count + 1));
-  const engine = new FakeCityEngine();
-  engine.add("p", events);
-  return { engine, last };
 }
 
 const all = (selector: string, root: ParentNode = document) => [

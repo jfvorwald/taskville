@@ -336,7 +336,15 @@ export function OverlayRoot({
     )
       .flatMap(({ of, record }) =>
         record.level === "needs_you" && record.requestId !== undefined
-          ? [{ of, agentId: record.agentId, requestId: record.requestId, since: record.since }]
+          ? [
+              {
+                of,
+                agentId: record.agentId,
+                requestId: record.requestId,
+                since: record.since,
+                guessed: record.heuristic,
+              },
+            ]
           : [],
       )
       .sort((a, b) => compareTimestamps(a.since, b.since));
@@ -499,7 +507,8 @@ export function OverlayRoot({
             mode={mode}
             waiting={waiting}
             openLive={openLive}
-            current={(agentId) => preview?.ref(agentId)?.projectId}
+            // A recording's IDs are its project's own, which another project may repeat.
+            current={(agentId) => (live ? preview?.ref(agentId)?.projectId : projectId)}
           />
         </SettingsOpenContext.Provider>
       </DrawerHost.Provider>

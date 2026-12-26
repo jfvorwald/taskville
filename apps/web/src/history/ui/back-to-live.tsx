@@ -9,6 +9,7 @@ export function BackToLive() {
   const total = useNeedsYouTotal();
   const needsYou = ready ? total : 0;
   const [top, setTop] = useState(64);
+  const pill = useRef<HTMLButtonElement>(null);
   // Under the desktop size the recording's own row stands under the header, and this under it.
   const small = useSize() !== "desktop";
   useLayoutEffect(() => {
@@ -17,7 +18,9 @@ export function BackToLive() {
     const header = document.querySelector<HTMLElement>('[data-slot="header"]');
     if (header === null) return;
     const row = small ? document.querySelector<HTMLElement>("[data-history-bar]") : null;
-    const place = () =>
+    const place = () => {
+      // A short window's row keeps this much free beside the time and the choice.
+      row?.style.setProperty("--tv-back", `${pill.current?.offsetWidth ?? 0}px`);
       setTop(
         Math.max(
           64,
@@ -25,15 +28,18 @@ export function BackToLive() {
           (row?.getBoundingClientRect().bottom ?? 0) + 4,
         ),
       );
+    };
     place();
     const observer = new ResizeObserver(place);
     observer.observe(header);
     if (row) observer.observe(row);
+    if (pill.current) observer.observe(pill.current);
     return () => observer.disconnect();
   }, [history.mode, small]);
   if (history.mode !== "history") return null;
   return (
     <button
+      ref={pill}
       type="button"
       className={styles.pill}
       style={{ top }}
@@ -45,4 +51,4 @@ export function BackToLive() {
   );
 }
 
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";

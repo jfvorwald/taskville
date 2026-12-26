@@ -131,6 +131,11 @@
     pointer-events: auto;
   }
 
+  /* Opened, it is over the recording's row, which stands in the header. */
+  .layer :global([data-slot="sidebar"]:has([data-settings-toggle][aria-expanded="true"])) {
+    z-index: 6;
+  }
+
   .layer :global([role="group"][aria-label="Camera"]) {
     position: fixed;
     right: 16px;
@@ -315,9 +320,23 @@
     top: var(--tv-head, 56px);
   }
 
-  /* The recording's time stands at the left, and "Back to live" beside it. */
-  .layer :global([data-history-bar] > span[title^="HISTORY"]) {
-    margin-inline-end: auto;
+  /* One row holds the recording's time, the choice of recording and "Back to live": the first two
+     share what the button leaves and are cut short. The bar ends 48 px before the button does. */
+  .layer :global([data-history-bar] > :is(span[title^="HISTORY"], select)) {
+    flex: 1 1 0;
+    min-width: 60px;
+  }
+
+  .layer :global([data-history-bar]:has(> span[title^="HISTORY"]) > :last-child) {
+    margin-inline-end: calc(var(--tv-back, 160px) - 44px);
+  }
+
+  .layer :global([data-history-bar] > label) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
   .layer :global([role="group"][aria-label="Camera"]) {
