@@ -7,6 +7,7 @@ import {
   describeAgent,
   type Painted,
   paceDescription,
+  setAside,
 } from "../data/describe.ts";
 import {
   type Attention,
@@ -234,8 +235,7 @@ export function createAgentWords({
     );
     const at = now();
     // Strict attribution takes a guessed request away before it gets words (M5.13).
-    const counts = (request: { readonly heuristic?: boolean }) =>
-      !(strict && request.heuristic === true);
+    const counts = (request: { readonly heuristic?: boolean }) => !setAside(request, strict);
     for (const { project, agents } of parts) {
       const requests = Object.values(project.state.requests).filter(counts);
       const sessions = Object.values(project.state.sessions);

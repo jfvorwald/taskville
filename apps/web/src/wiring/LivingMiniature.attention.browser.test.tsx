@@ -606,3 +606,47 @@ describe("effects", () => {
     expect(played()).toEqual(["merge-burst", "merge-burst"]);
   });
 });
+
+describe("the sidebar under strict attribution", () => {
+  afterEach(() => {
+    getSettingsStore().set("strictAttribution", false);
+  });
+  const strict = (on: boolean) => act(() => getSettingsStore().set("strictAttribution", on));
+
+  /** Somebody whose only open request was attributed to them by a guess. */
+  async function guessing() {
+    const harness = appEngine();
+    const alpha = eventLog("alpha");
+    harness.engine.add("alpha", [
+      member(alpha, "lead", "alpha lead"),
+      alpha(
+        "request.opened",
+        { requestId: "g1", kind: "permission", toolName: "Bash", heuristic: true },
+        { agentId: "lead" },
+      ),
+    ]);
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(1);
+  }
+
+  // Breaks if the sidebar takes a guessed request that the city, the header and the list set
+  // aside, the one it already shows included (review 477).
+  it("opens the panel of somebody who only may be asking, and keeps no card of theirs", async () => {
+    await guessing();
+    await row(/^alpha lead,/).click();
+    await expect.poll(card, WAIT).not.toBeNull();
+    strict(true);
+    await expect.poll(panelName, WAIT).toBe("alpha lead");
+    expect(card()).toBeNull();
+    strict(false);
+    await expect.poll(card, WAIT).not.toBeNull();
+  });
+
+  it("opens the panel at once where strict attribution is on already", async () => {
+    getSettingsStore().set("strictAttribution", true);
+    await guessing();
+    await row(/^alpha lead,/).click();
+    await expect.poll(panelName, WAIT).toBe("alpha lead");
+    expect(card()).toBeNull();
+  });
+});

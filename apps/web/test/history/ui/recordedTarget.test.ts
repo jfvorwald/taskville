@@ -47,6 +47,24 @@ const moment = (sequence: number, agentId: string | undefined, requestId?: strin
 });
 
 describe("recordedCardTarget", () => {
+  // Breaks if a recording's sidebar takes a guessed request that its header does not count under
+  // strict attribution (review 477).
+  it("sets a guessed request aside under strict attribution, asked for or not", () => {
+    const state = stateWith(2, [
+      request("r-sure", ADA),
+      request("r-guess", ADA, { heuristic: true }),
+      request("r-only", BEA, { heuristic: true }),
+    ]);
+    const moments = [moment(1, ADA, "r-sure"), moment(2, ADA, "r-guess"), moment(2, BEA, "r-only")];
+    const of = (selectedId: string, strict: boolean, requestId?: string) =>
+      recordedCardTarget({ state, moments, selectedId, requestId, strict })?.requestId;
+    expect(of(ADA, false)).toBe("r-guess");
+    expect(of(ADA, true)).toBe("r-sure");
+    expect(of(ADA, true, "r-guess")).toBe("r-sure");
+    expect(of(BEA, false)).toBe("r-only");
+    expect(of(BEA, true)).toBeUndefined();
+  });
+
   it("never targets a late request: its moment carries no requestId", () => {
     const state = stateWith(3, [
       request("r-open", ADA),

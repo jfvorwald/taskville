@@ -6,6 +6,7 @@ import {
   type DescriptionState,
   describeAgent,
   PAINT_MS,
+  setAside,
 } from "../../data/describe.ts";
 import { compareTimestamps, type PendingRequest, type ProjectState } from "../../data/domain.ts";
 import type { Identities } from "../../data/identity.ts";
@@ -218,7 +219,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
       // A state still loading may hold none yet.
       const sessions = Object.values(project.state.sessions ?? {});
       for (const agent of agents) {
-        const requests = agent.requests.filter((r) => !(input.strict && r.heuristic === true));
+        const requests = agent.requests.filter((r) => !setAside(r, input.strict));
         const inWords = (one: ScopedAgent) =>
           describeAgent(one, {
             now: input.now,

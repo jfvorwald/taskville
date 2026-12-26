@@ -6,6 +6,7 @@ import { ACTION_CARD_ID, ActionCard, type CardTarget } from "../../overlays/acti
 import { AgentList } from "../../overlays/agent-list/AgentList.tsx";
 import { AGENT_PANEL_ID, AgentPanel } from "../../overlays/agent-panel/shell/index.ts";
 import { Bubbles, bubblesOverlay } from "../../overlays/bubbles/Bubbles.tsx";
+import { useStrictAttribution } from "../../overlays/header/attentionSync.ts";
 import type { OverlayDefinition, OverlayProps } from "../../overlays/host/types.ts";
 import { useHistoryPresentation } from "./HistoryProvider.tsx";
 import { recordedCardTarget } from "./recordedTarget.ts";
@@ -27,12 +28,13 @@ export function useRecordedTarget(
 ): CardTarget | null | undefined {
   const { moments } = useHistoryPresentation();
   const state = useData((s) => s.state, store);
+  const strict = useStrictAttribution();
   return useMemo(
     () =>
       mode === "history"
-        ? recordedCardTarget({ state, moments, selectedId, requestId })
+        ? recordedCardTarget({ state, moments, selectedId, requestId, strict })
         : undefined,
-    [mode, state, moments, selectedId, requestId],
+    [mode, state, moments, selectedId, requestId, strict],
   );
 }
 

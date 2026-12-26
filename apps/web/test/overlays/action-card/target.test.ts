@@ -43,6 +43,32 @@ describe("cardTarget", () => {
     ).toBeNull();
   });
 
+  // Breaks if the sidebar takes a guessed request that the city, the header and the list set
+  // aside under strict attribution (review 477).
+  it("sets a guessed request aside under strict attribution, asked for or not", () => {
+    const attention = [record("a1", { requestId: "guess", heuristic: true }), record("a1")];
+    const requests = {
+      guess: request({ id: "guess", heuristic: true }),
+      "req-a1": request(),
+    };
+    const of = (strict: boolean, requestId?: string, records = attention) =>
+      cardTarget({
+        selectedId: "a1",
+        attention: records,
+        requests,
+        agents: {},
+        strict,
+        ...(requestId === undefined ? {} : { requestId }),
+      })?.requestId;
+    expect(of(false)).toBe("guess");
+    expect(of(true)).toBe("req-a1");
+    expect(of(true, "guess")).toBe("req-a1");
+    expect(of(true, undefined, attention.slice(0, 1))).toBeUndefined();
+    expect(of(true, "guess", attention.slice(0, 1))).toBeUndefined();
+    // Another agent's request never stands in for the one set aside.
+    expect(of(true, "guess", [record("a2")])).toBeUndefined();
+  });
+
   it.each([
     ["a waiting agent", { level: "waiting", kind: "idle" }],
     ["a trouble agent", { level: "trouble", kind: "tool_failures" }],

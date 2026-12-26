@@ -217,6 +217,12 @@ function requestInput(request: PendingRequest, options: DescriptionOptions): str
     : `${VERBS[category][2]} ${fileSuffix(path, options.knownPaths ?? [])}`;
 }
 
+/** Whether strict attribution sets a request aside: a guess then asks nobody (M5.13). */
+export const setAside = (
+  of: { readonly heuristic?: boolean | undefined } | undefined,
+  strict: boolean,
+): boolean => strict && of?.heuristic === true;
+
 /** How a request whose agent was guessed is said to need the viewer. */
 export const GUESSED_NEED = "Possibly needs you";
 
