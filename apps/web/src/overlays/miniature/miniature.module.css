@@ -81,7 +81,15 @@
   max-width: calc(320 * var(--tv-u, 1px));
   min-height: 44px;
   padding: calc(7 * var(--tv-u, 1px)) calc(11 * var(--tv-u, 1px)) calc(8 * var(--tv-u, 1px));
-  box-shadow: 0 4px 14px rgb(4 10 24 / 18%);
+  /* Over the city an ordinary card is a panel with no outline and no shadow. It stays solid: in
+     the light themes a project's color cannot be read through it. */
+  border-color: transparent;
+}
+
+/* A row of a list has no city behind it, and its edge is what sets it off from its neighbors. */
+.reading :where(.card:not(.need)),
+.slots :where(.card:not(.need)) {
+  border-color: color-mix(in srgb, var(--tv-text-muted) 34%, transparent);
 }
 
 .card:hover,

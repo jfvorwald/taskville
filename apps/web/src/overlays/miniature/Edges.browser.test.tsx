@@ -27,8 +27,22 @@ function alpha(color: string): number {
   return rgba ? Number(rgba[1]) : 1;
 }
 
-it("draws an ordinary card with a faint edge on an opaque surface", () => {
+it("draws an ordinary card over the city with no edge and no shadow", () => {
   const style = card(styles.card);
+  expect(alpha(style.borderTopColor)).toBe(0);
+  expect(style.boxShadow).toBe("none");
+  // Solid: its words are never read against the city.
+  expect(alpha(style.backgroundColor)).toBe(1);
+});
+
+it("keeps an edge on an ordinary row of a list, where there is no city behind it", () => {
+  const list = document.body.appendChild(document.createElement("div"));
+  list.className = styles.reading ?? "";
+  const element = list.appendChild(document.createElement("button"));
+  element.className = styles.card ?? "";
+  element.style.cssText = "--tv-surface: #17263b; --tv-text-muted: #b8c2db";
+  const style = getComputedStyle(element);
+  expect(alpha(style.borderTopColor)).toBeGreaterThan(0);
   expect(alpha(style.borderTopColor)).toBeLessThanOrEqual(0.45);
   expect(alpha(style.backgroundColor)).toBe(1);
 });
