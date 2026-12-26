@@ -53,6 +53,8 @@ export interface DescribedProject {
 export type ProjectsSource = (() => readonly DescribedProject[]) & {
   /** Tells of a change that no store the city draws from shows, such as recent events read late. */
   readonly subscribe?: (changed: () => void) => () => void;
+  /** A project's name as the city lists it, also before its snapshot is in. */
+  readonly nameOf?: (projectId: string) => string | undefined;
 };
 
 /** What one project's store holds: the ordinary view, and a recording. */

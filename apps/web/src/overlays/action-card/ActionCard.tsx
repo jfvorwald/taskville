@@ -373,8 +373,7 @@ function CardBody({
   const fullSurface = surface === "browser" || surface === "desktop";
   // A watch is told the project's name: as the paired city knows it, else as the list gave it.
   const listed = useContext(ListSource)?.listed;
-  const projectName = (id: string) =>
-    listed?.().find((p) => p.projectId === id)?.name || projectNameOf(id) || "Unknown";
+  const projectName = (id: string) => listed?.nameOf?.(id) || projectNameOf(id) || "Unknown";
   /** The ceiling as it is this instant: a click can land before the card has redrawn. */
   const ceiling = () =>
     viewerCapabilities({

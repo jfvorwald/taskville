@@ -459,7 +459,8 @@ export function createLiveCity(surface: Surface) {
       watchers.delete(watcher);
     };
   };
-  const projects = Object.assign(eachProject, { subscribe: watch });
+  const nameOf = (projectId: string) => running?.city().projects.get(projectId)?.name;
+  const projects = Object.assign(eachProject, { subscribe: watch, nameOf });
 
   /** One project's store, made when first asked for. */
   function project(projectId: string): DataStore {
@@ -575,50 +576,14 @@ export function createLiveCity(surface: Surface) {
     let listed: ReadonlySet<string> = new Set();
 
     // Told apart here, where `live` is known, before the store's subscribers hear of the change.
-    const { applyEvent, loadProject } = city.getState();
+    const { applyEvent } = city.getState();
     /** When the engine received the last event of each project that it has said of. */
     const applied = new Map<string, string>();
     const heard = (projectId: string, at: string) => {
       const before = applied.get(projectId);
       if (before === undefined || Date.parse(at) > Date.parse(before)) applied.set(projectId, at);
     };
-    // A snapshot that replaced events says nothing of when the last of them was stored, and no
-    // frame of the city's does. A watch reads no tail that would say, and a paired window's is
-    // still on its way and may not come: the engine's list is read again, for History's choice.
-    const stopping = new AbortController();
-    /** The read of the list under way, if one is. */
-    let listing: Promise<void> | undefined;
-    let readAgain = false;
-    const readTimes = () => {
-      readAgain = true;
-      listing ??= (async () => {
-        try {
-          while (readAgain) {
-            readAgain = false;
-            const response = await globalThis.fetch("/v1/projects", {
-              headers: { [SESSION_HEADER]: secret },
-              signal: stopping.signal,
-            });
-            if (!response.ok) break;
-            const { projects } = (await response.json()) as { projects: ProjectSummary[] };
-            for (const { id, lastEventAt } of projects) if (lastEventAt) heard(id, lastEventAt);
-          }
-        } catch {
-          // The choice goes by what was heard.
-        } finally {
-          listing = undefined;
-        }
-      })();
-    };
     city.setState({
-      loadProject(projectId, loaded) {
-        const before = city.getState().projects.get(projectId);
-        loadProject(projectId, loaded);
-        const { status } = loaded.recent;
-        // At the start a paired window's own lists and tails say when.
-        const missed = status === "unavailable" || (status === "loading" && before?.state != null);
-        if (missed && loaded.state.head !== (before?.cursor ?? 0)) readTimes();
-      },
       applyEvent(projectId, event, info) {
         heard(projectId, event.receivedAt);
         if (info.live) pending = { projectId, event };
@@ -710,18 +675,31 @@ export function createLiveCity(surface: Surface) {
       const selected = selectedAgent();
       return selected === null ? undefined : ids.ref(selected)?.projectId;
     };
-    const chosenProject = () =>
-      namedProject() ??
-      [...city.getState().projects.values()]
-        .map((view) => activityOf(view, applied.get(view.projectId)))
-        .sort((a, b) => Number(moreRecent(b, a)) - Number(moreRecent(a, b)))[0]?.id;
-    // Where only the times decide, a read of them under way is waited for, never for long.
-    const recordingProject = () =>
-      listing === undefined || namedProject() !== undefined
-        ? chosenProject()
-        : Promise.race([listing, new Promise((done) => setTimeout(done, 5_000))]).then(
-            chosenProject,
-          );
+    type Active = Pick<ProjectSummary, "id" | "lastEventAt" | "head">;
+    const latestOf = (projects: readonly Active[]) =>
+      [...projects].sort((a, b) => Number(moreRecent(b, a)) - Number(moreRecent(a, b)))[0]?.id;
+    const latestKnown = () =>
+      latestOf(
+        [...city.getState().projects.values()].map((view) =>
+          activityOf(view, applied.get(view.projectId)),
+        ),
+      );
+    // Only the engine knows when every project last did anything, so it is asked then: one read,
+    // of 5 s at most, and what the page knows where it gives nothing.
+    const latestListed = async (signal: AbortSignal) => {
+      try {
+        const response = await globalThis.fetch("/v1/projects", {
+          headers: { [SESSION_HEADER]: secret },
+          signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+        });
+        if (!response.ok) return latestKnown();
+        const { projects } = (await response.json()) as { projects: ProjectSummary[] };
+        return latestOf(projects) ?? latestKnown();
+      } catch {
+        return latestKnown();
+      }
+    };
+    const recordingProject = (signal: AbortSignal) => namedProject() ?? latestListed(signal);
     recordingOf.choose = recordingProject;
     const offCity = city.subscribe(show);
     const sync = startCitySync({
@@ -795,7 +773,6 @@ export function createLiveCity(surface: Surface) {
       if (stopped) return;
       stopped = true;
       running = null;
-      stopping.abort();
       if (recordingOf.choose === recordingProject) recordingOf.choose = undefined;
       clearInterval(timer);
       offCity();

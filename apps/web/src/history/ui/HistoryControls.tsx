@@ -92,7 +92,7 @@ export function HistoryControls({ surface }: { surface: Surface }) {
       <button
         type="button"
         onClick={history.enter}
-        disabled={history.pending || history.mode === "history"}
+        disabled={(history.pending && !history.choosing) || history.mode === "history"}
         aria-label="History"
         aria-keyshortcuts={singleKeys ? "H" : undefined}
       >

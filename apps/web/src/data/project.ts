@@ -115,5 +115,6 @@ export function useProjectFilter(): string | null {
  * what changed last; without it History opens the project being read.
  */
 export const recordingOf: {
-  choose?: (() => string | undefined | Promise<string | undefined>) | undefined;
+  /** `signal` ends a choice that has to ask the engine first. */
+  choose?: ((signal: AbortSignal) => string | undefined | Promise<string | undefined>) | undefined;
 } = {};

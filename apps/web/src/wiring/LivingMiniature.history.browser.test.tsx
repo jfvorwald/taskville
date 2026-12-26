@@ -557,6 +557,32 @@ describe("History across projects", () => {
     await expect.poll(recording, WAIT).toBe(false);
   });
 });
+describe("a watch's card of a recorded request", () => {
+  // Breaks if the project's name waits for that project's snapshot, which the city does not.
+  it("says the project's name while its snapshot is still to come and no list is read", async () => {
+    const harness = appEngine();
+    harness.engine.add("crane", asks(eventLog("crane"), "stray", "r1"));
+    harness.engine.add("heron", [member(eventLog("heron"), "lead", "heron lead")]);
+    harness.engine.fail(
+      (url) => url.endsWith("/v1/projects"),
+      () => new Response("{}", { status: 503 }),
+      1_000,
+    );
+    const snapshot = harness.engine.hold((url) => url.endsWith("/crane/snapshot"));
+    // The filter left from before names the project: it has no button until its snapshot is in.
+    window.localStorage.setItem("taskville.filter", "crane");
+    await mount(harness, { list: false, surface: "watch" });
+    await expect.poll(() => snapshot.held(), WAIT).toBeGreaterThan(0);
+    await openHistory();
+    await expect.poll(recording, WAIT).toBe(true);
+    await openList();
+    await row(/^stray,/).click(WAIT);
+    const facts = () => [...(card()?.querySelectorAll("dt, dd") ?? [])].map((e) => e.textContent);
+    await expect.poll(() => facts().slice(0, 2), WAIT).toEqual(["Project", "Project crane"]);
+    snapshot.release();
+  });
+});
+
 describe("who History's picker and markers name", () => {
   // Breaks if an ID stands where a name is missing or blank, or two nobody's cannot be told apart.
   it("says Unknown, each told apart as the cards tell them, and keeps the ID as the key", async () => {
@@ -678,6 +704,179 @@ describe("who History's picker and markers name", () => {
 describe("which project History opens", () => {
   const joins = { role: "dev", kind: "session" } as const;
 
+  /**
+   * Two projects: `more` holds more, `later` changed later. The names a list has told stay with
+   * the page, so a test that goes by what the page knows names projects of its own.
+   */
+  const cranes = ({ later = "crane", more = "heron", asking = false } = {}) => {
+    const harness = appEngine();
+    const crane = eventLog(later);
+    const heron = eventLog(more);
+    const lead = (emit: typeof crane, name: string, at: number) =>
+      emit(
+        "agent.registered",
+        { ...joins, sourceAgentId: "lead", displayName: `${name} lead` },
+        { agentId: "lead", at },
+      );
+    if (asking) harness.engine.add("unsorted", asks(eventLog("unsorted"), "stray", "r1"), true);
+    harness.engine.add(later, [lead(crane, later, 30)]);
+    harness.engine.add(more, [
+      lead(heron, more, 10),
+      ...[11, 12, 13].map((at) =>
+        heron("test.result", { passed: 1, failed: 0, skipped: 0 }, { agentId: "lead", at }),
+      ),
+    ]);
+    const asked: string[] = [];
+    const fetcher: typeof fetch = (input, init) => {
+      asked.push(String(input));
+      return harness.fetch(input, init);
+    };
+    const listReads = () => asked.filter((url) => url.endsWith("/v1/projects")).length;
+    const timelineLists = () => asked.filter((url) => url.endsWith("/timelines")).length;
+    return { ...harness, fetch: fetcher, listReads, timelineLists, crane };
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
+  const historyButton = () => page.getByRole("button", { name: "History", exact: true });
+  /** The city with its snapshots, neither a list nor a tail answered yet. */
+  const unanswered = async (harness: ReturnType<typeof cranes>, agents = 2) => {
+    const list = harness.engine.hold((url) => url.endsWith("/v1/projects"));
+    const tails = harness.engine.hold((url) => url.includes("/events?") && url.includes("limit="));
+    await mount(harness, { list: false });
+    await openList();
+    await expect.poll(() => rows().length, WAIT).toBe(agents);
+    await closeList();
+    return { list, tails };
+  };
+
+  // Breaks if History chooses before anything has said which project changed last.
+  it("asks which project changed last, where nothing has said so yet", async () => {
+    const harness = cranes();
+    const held = await unanswered(harness);
+    await openHistory();
+    await settle();
+    held.list.release();
+    await settle();
+    // The recording is read by the same address as the tails.
+    held.tails.release();
+    await expect.poll(recording, WAIT).toBe(true);
+    await openList();
+    await expect.poll(listed, WAIT).toEqual(["crane lead"]);
+  });
+
+  // Breaks if a slow list holds History for longer than 5 s, or is not waited for at all.
+  it("goes by what the page knows where the list takes over 5 s", async () => {
+    const harness = cranes();
+    const held = await unanswered(harness);
+    await openHistory();
+    const from = performance.now();
+    await settle();
+    expect(recording()).toBe(false);
+    held.tails.release();
+    await expect.poll(recording, WAIT).toBe(true);
+    const waited = performance.now() - from;
+    expect(waited).toBeGreaterThan(4_500);
+    expect(waited).toBeLessThan(15_000);
+    held.list.release();
+  });
+
+  // Breaks if History forgets what the page heard when the engine cannot say.
+  it("goes by what the page knows where the list cannot be read", async () => {
+    const harness = cranes({ later: "wren", more: "gannet" });
+    harness.engine.fail(
+      (url) => url.endsWith("/v1/projects"),
+      () => new Response("{}", { status: 503 }),
+      1_000,
+    );
+    const tails = harness.engine.hold((url) => url.includes("/events?") && url.includes("limit="));
+    await mount(harness, { list: false });
+    await openList();
+    await expect.poll(() => rows().length, WAIT).toBe(2);
+    act(() =>
+      harness.engine.publish(
+        harness.crane(
+          "tool_call.started",
+          { toolCallId: "t9", toolName: "Bash", summary: "weigh the kites" },
+          { agentId: "lead", sessionId: "s1", at: 40 },
+        ),
+      ),
+    );
+    const said = () =>
+      rows()
+        .map((r) => r.textContent)
+        .join();
+    await expect.poll(said, WAIT).toContain("kites");
+    await closeList();
+    await openHistory();
+    await settle();
+    tails.release();
+    await expect.poll(recording, WAIT).toBe(true);
+    await openList();
+    await expect.poll(listed, WAIT).toEqual(["wren lead"]);
+  });
+
+  // Breaks if a choice already made waits for the engine, or asks it anything.
+  it.each(["a filter", "somebody open"])("opens at once with %s, asking nothing", async (made) => {
+    const harness = cranes();
+    await mount(harness, { list: false });
+    await openList();
+    await expect.poll(() => rows().length, WAIT).toBe(2);
+    if (made === "somebody open") await row(/^heron lead,/).click();
+    await closeList();
+    if (made === "a filter") await filterButton("heron").click();
+    await settle();
+    const reads = harness.listReads();
+    const list = harness.engine.hold((url) => url.endsWith("/v1/projects"));
+    await openHistory();
+    await expect.poll(recording, WAIT).toBe(true);
+    expect(harness.listReads()).toBe(reads);
+    await openList();
+    await expect.poll(listed, WAIT).toEqual(["heron lead"]);
+    list.release();
+  });
+
+  // Breaks if the late answer moves somebody who has done something else by then.
+  it.each([
+    "opens a live request in the selected project",
+    "opens a person",
+    "chooses a project",
+    "chooses the selected project",
+    "presses History again",
+    "presses H again",
+    "leaves by Escape",
+  ])("gives up the wait for the list when the viewer %s", async (does) => {
+    const harness = cranes({ asking: true });
+    const held = await unanswered(harness, 3);
+    held.tails.release();
+    expect(projectSelection.getState().projectId).toBe("unsorted");
+    await openHistory();
+    await settle();
+    expect(recording()).toBe(false);
+    if (does === "opens a live request in the selected project") {
+      await page.getByRole("button", { name: /^1 needs you$/u }).click({ timeout: 5_000 });
+    } else if (does === "opens a person") {
+      await openList();
+      await row(/^heron lead,/).click();
+    } else if (does === "chooses a project") await filterButton("heron").click();
+    else if (does === "chooses the selected project") await filterButton("unsorted").click();
+    else if (does === "presses History again") await historyButton().click({ timeout: 3_000 });
+    else await userEvent.keyboard(does === "presses H again" ? "h" : "{Escape}");
+    held.list.release();
+    await settle();
+    await settle();
+    expect(recording()).toBe(false);
+    // No recording was so much as asked for.
+    expect(harness.timelineLists()).toBe(0);
+    if (does === "opens a live request in the selected project") {
+      expect(projectSelection.getState().projectId).toBe("unsorted");
+      expect(card()?.textContent).toContain("Bash");
+    }
+    // Asked again, History answers.
+    if (does.startsWith("presses") || does.startsWith("leaves")) {
+      await openHistory();
+      await expect.poll(recording, WAIT).toBe(true);
+    }
+  });
+
   // Breaks if a watch, which reads no tail, forgets when a project whose events it missed
   // last did anything.
   it("opens on a watch the project whose missed events a snapshot replaced", async () => {
@@ -702,8 +901,7 @@ describe("which project History opens", () => {
     await expect.poll(() => rows().length, WAIT).toBe(2);
     await closeList();
     const of = (end: string) => asked.filter((url) => url.endsWith(end)).length;
-    await expect.poll(() => of("/v1/projects"), WAIT).toBeGreaterThan(0);
-    const [snapshots, lists] = [of("/alpha/snapshot"), of("/v1/projects")];
+    const snapshots = of("/alpha/snapshot");
 
     act(() => {
       harness.engine.append(
@@ -716,9 +914,7 @@ describe("which project History opens", () => {
       harness.engine.gap("alpha");
     });
     await expect.poll(() => of("/alpha/snapshot"), WAIT).toBe(snapshots + 1);
-    await expect.poll(() => of("/v1/projects"), WAIT).toBe(lists + 1);
     await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(of("/v1/projects")).toBe(lists + 1);
     // A watch reads no tail for this.
     expect(asked.filter((url) => url.includes("/v1/timelines/"))).toEqual([]);
 

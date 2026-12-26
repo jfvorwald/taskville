@@ -101,7 +101,12 @@ export function apartByRecordedName(projectId: string, recorded: readonly Record
     const key = keyOf(projectId, one.id);
     return { projectId, agentId: one.id, key, agent, tools: [], requests: [] };
   });
-  const apart = identify(scoped as unknown as ScopedAgent[], TIME_ZONE);
+  // Whatever sign one of them carries on the page is theirs, and is given to nobody here.
+  const carried = scoped.flatMap(({ key }) => {
+    const held = page.get(key);
+    return [held?.suffix, held?.plain, held?.bare].flatMap((sign) => sign ?? []);
+  });
+  const apart = identify(scoped as unknown as ScopedAgent[], TIME_ZONE, undefined, carried);
   return scoped.map((one) => apart.get(one.key) as Identity);
 }
 

@@ -188,8 +188,8 @@ function tree(options: Required<Pick<Options, "store" | "engine">> & Options) {
   );
   const paired = secret === null ? card : <SessionProvider value={secret}>{card}</SessionProvider>;
   if (options.listed === undefined) return paired;
-  const projects = options.listed.map((p) => ({ ...p, state: {} as never, attention: [] }));
-  const listed = () => projects;
+  const names = new Map(options.listed.map((p) => [p.projectId, p.name]));
+  const listed = Object.assign(() => [], { nameOf: (id: string) => names.get(id) });
   return <ListSource.Provider value={{ store, listed }}>{paired}</ListSource.Provider>;
 }
 

@@ -7,13 +7,21 @@ import {
   reduce,
   type StoredEnvelope,
 } from "../../src/data/domain.ts";
-import { identityOnPage } from "../../src/data/naming.ts";
+import {
+  apartByRecordedName,
+  identifyOnPage,
+  identitiesOf,
+  identityOnPage,
+  plainAgents,
+  type Recorded,
+} from "../../src/data/naming.ts";
 import { createSettingsStore } from "../../src/overlays/settings/store.ts";
 import {
   createAgentWords,
   type DescribedProject,
   familyName,
   headingName,
+  recordedName,
 } from "../../src/wiring/agentWords.ts";
 import { at, type Emit, eventLog } from "../data/fake-city-engine.ts";
 
@@ -386,5 +394,47 @@ describe("a heading and a card carry the same sign", () => {
       project(started(far, "e", "Ada", "Oars"), { projectId: "far" }),
     ]);
     expect(signs.filter((sign) => sign !== "")).toHaveLength(5);
+  });
+});
+
+describe("what History calls two the recording names the same", () => {
+  // Breaks if a sign given out for the recording is one somebody else's card already carries.
+  it("gives no sign that another in the recording already carries", () => {
+    const emit = eventLog("sign-lab");
+    // The signs of these two end alike.
+    const [elder, twin, other] = ["twin-201", "twin-490", "twin-other"];
+    const joins = (id: string, displayName: string, seconds: number) =>
+      emit(
+        "agent.registered",
+        { sourceAgentId: id, displayName, role: "main", kind: "session" },
+        of(seconds, id),
+      );
+    const state = [
+      joins(elder, "elder", 0),
+      joins(twin, "twin", 1),
+      joins(other, "twin", 2),
+    ].reduce(reduce, initialState("sign-lab"));
+    identifyOnPage(plainAgents(state), "UTC");
+
+    const recorded: Recorded[] = [elder, twin].map((id, n) => ({
+      id,
+      name: "twin",
+      kind: "session",
+      firstSeenAt: at(n),
+    }));
+    const identities = identitiesOf("sign-lab", recorded);
+    const apart = apartByRecordedName("sign-lab", recorded);
+    const said = recorded.map((one, i) =>
+      recordedName(
+        "sign-lab",
+        one.id,
+        identities[i] as (typeof identities)[number],
+        apart[i] as (typeof apart)[number],
+        one.name,
+        "browser",
+      ),
+    );
+    for (const name of said) expect(name).toMatch(/^twin #\w+$/u);
+    expect(new Set(said).size).toBe(2);
   });
 });
