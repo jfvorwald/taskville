@@ -1279,6 +1279,14 @@ describe("the all-project city", () => {
       expect(box.left).toBeGreaterThanOrEqual(0);
     }
     expect(choice.element().getBoundingClientRect().width).toBeGreaterThanOrEqual(44);
+    // The whole of the moment shown is read in the controls: the row above cuts it short.
+    const now = document.querySelector<HTMLElement>("[data-history-now]") as HTMLElement;
+    const moment = document.querySelector<HTMLInputElement>("#history-time");
+    expect(now.textContent).toBe(moment?.getAttribute("aria-valuetext"));
+    expect(now.getBoundingClientRect().width).toBeGreaterThan(100);
+    expect(now.scrollWidth).toBeLessThanOrEqual(now.clientWidth);
+    const said = now.getBoundingClientRect();
+    expect(now.contains(document.elementFromPoint(said.left + 4, said.top + 4))).toBe(true);
     expect(back.contains(document.elementFromPoint(pill.left + 12, pill.top + 12))).toBe(true);
   });
 

@@ -65,7 +65,7 @@ export function recordOf<T>(records: Readonly<Record<string, T>> | undefined, id
  * The ID under which the request once asked for is now recorded: its own, or that of the record
  * the engine folded it into, as when the hold arrives after the notice of it.
  */
-function holding(requests: Requests, asked: string): string {
+export function holding(requests: Requests, asked: string): string {
   if (Object.hasOwn(requests, asked)) return asked;
   const into = Object.entries(requests).find(([, r]) => r.mergedRequestIds?.includes(asked));
   return into?.[0] ?? asked;
