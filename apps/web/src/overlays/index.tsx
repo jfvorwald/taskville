@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useSoundscape } from "../audio/index.ts";
 import { fileScreenOverlay } from "../city/crew/file-screen/ConnectedFileScreen.tsx";
+import { fileScreenStore } from "../city/crew/file-screen/fileScreenStore.ts";
 import { cameraControlsOverlay, useSelection } from "../city/interaction/index.ts";
 import { selectionStore } from "../city/interaction/selection.ts";
 import { agentLabelsOverlay, countsSelector } from "../city/movement/index.ts";
@@ -15,10 +16,13 @@ import {
   presentedBubblesOverlay,
   useRecordedTarget,
 } from "../history/ui/PresentedSidebar.tsx";
+import type { CityPreview } from "../wiring/cityPreview.ts";
 import { themedSettingsOverlay } from "../wiring/index.ts";
 import { ACTION_CARD_ID, useCardTarget } from "./action-card/index.ts";
+import type { CostSource } from "./agent-panel/cost/index.ts";
+import { currentFile } from "./agent-panel/shell/facts.ts";
 import { AGENT_PANEL_ID } from "./agent-panel/shell/index.ts";
-import { useAttentionFeed, useAttentionReady } from "./header/attentionSync.ts";
+import { attentionStore, useAttentionFeed, useAttentionReady } from "./header/attentionSync.ts";
 import {
   countsHeaderOverlay,
   useAttentionSync,
@@ -31,6 +35,7 @@ import {
   type OverlaySelectors,
   worldAnchors,
 } from "./host/index.ts";
+import type { RenderOverlay } from "./host/OverlayHost.tsx";
 import styles from "./overlays.module.css";
 import {
   SETTINGS_OVERLAY_ID,
@@ -68,12 +73,34 @@ const ENABLED = [
 
 const noIntent = () => {};
 
+/** For an agent ID that more than one project may hold: the engine is not asked (M11.22). */
+const noCost: CostSource = async () => undefined;
+
+const noSubscription = () => () => {};
+
 function localStorageOrNull(): Storage | null {
   try {
     return window.localStorage;
   } catch {
     return null;
   }
+}
+
+/** The file screen is drawn in the city, so for the preview it reads the city's agents (M11.22). */
+function CityFileScreen({ store }: { store: DataStore }) {
+  const { selectedId } = useSelection();
+  const agents = useData((s) => s.state?.agents, store);
+  const toolCalls = useData((s) => s.state?.toolCalls, store);
+  const agentId =
+    selectedId !== null && agents !== undefined && Object.hasOwn(agents, selectedId)
+      ? selectedId
+      : null;
+  const path = agentId !== null && toolCalls ? currentFile(agentId, toolCalls) : null;
+  useEffect(() => {
+    fileScreenStore.set({ agentId, path });
+    return () => fileScreenStore.set({ agentId: null, path: null });
+  }, [agentId, path]);
+  return null;
 }
 
 /** Reserve space for the complete header and, when shown, the floating Settings row. */
@@ -97,21 +124,24 @@ function placeSidebar(root: HTMLDivElement) {
 export function OverlayRoot({
   store = dataStore,
   mode = "live",
+  preview = null,
 }: {
   store?: DataStore;
   mode?: "live" | "history";
+  /** The all-project city, which holds the one subscription and keeps the selection (M11.22). */
+  preview?: CityPreview | null;
 }) {
   const selectors: OverlaySelectors = useMemo(() => ({ counts: countsSelector(store) }), [store]);
-  useDataSync(useCurrentProjectId());
+  const projectId = useCurrentProjectId();
+  useDataSync(projectId, dataStore, preview === null);
   // The selected agent belongs to the project that was shown; it is not in the next one.
-  useEffect(
-    () =>
-      projectSelection.subscribe((state, before) => {
-        if (state.projectId !== before.projectId) selectionStore.select(null);
-      }),
-    [],
-  );
-  useAttentionSync();
+  useEffect(() => {
+    if (preview !== null) return;
+    return projectSelection.subscribe((state, before) => {
+      if (state.projectId !== before.projectId) selectionStore.select(null);
+    });
+  }, [preview]);
+  useAttentionSync(attentionStore, preview === null);
   // These subscriptions also invalidate geometry before paint when header content changes.
   useAttentionFeed();
   useAttentionReady();
@@ -127,7 +157,12 @@ export function OverlayRoot({
     Object.hasOwn(agents, selection.selectedId);
   // The live card is asked of the app's own store only, so it keeps its final request across a
   // recording and replay facts never become the remembered target.
-  const liveTarget = useCardTarget(dataStore, selection.selectedId);
+  const liveTarget = useCardTarget(
+    preview?.scene ?? dataStore,
+    preview !== null && mode === "history" && selection.selectedId !== null
+      ? preview.sceneId(projectId, selection.selectedId)
+      : selection.selectedId,
+  );
   const liveCard = liveTarget !== null;
   const recordedTarget = useRecordedTarget(store, mode, selection.selectedId);
   // Settings opened on purpose takes the single sidebar. Otherwise needs-you takes it ahead of the
@@ -163,6 +198,50 @@ export function OverlayRoot({
     return () => observer.disconnect();
   }, [sidebar]);
 
+  // In the city an agent is picked among every project's. The card and panel are given that
+  // project's own store and IDs, so what they ask and send goes to the project that owns it.
+  const live = mode === "live";
+  const picked =
+    live && selection.selectedId !== null ? preview?.ref(selection.selectedId) : undefined;
+  const owner = picked?.projectId ?? projectId;
+  const ownId = live ? (picked?.id ?? null) : selection.selectedId;
+  const sole = useSyncExternalStore(
+    preview?.subscribe ?? noSubscription,
+    () => preview !== null && ownId !== null && preview.sole(owner, ownId),
+  );
+  let render: RenderOverlay | undefined;
+  if (preview !== null) {
+    const ownSelection = live
+      ? {
+          selectedId: ownId,
+          select: (id: string | null) =>
+            selection.select(id === null ? null : preview.sceneId(owner, id)),
+        }
+      : selection;
+    render = (id, Overlay, props) => {
+      if (id === fileScreenOverlay.id) return <CityFileScreen store={preview.scene} />;
+      if (id !== ACTION_CARD_ID && id !== AGENT_PANEL_ID) return <Overlay {...props} />;
+      // PresentedAgentPanel hands these on to AgentPanel.
+      const forPanel =
+        id === AGENT_PANEL_ID
+          ? {
+              costSource: sole ? undefined : noCost,
+              ...(live ? { feedFocus: preview.feedFocus(owner) } : {}),
+            }
+          : {};
+      return (
+        <PresentedSidebar
+          key={owner}
+          store={live ? preview.project(owner) : store}
+          recordedTarget={recordedTarget}
+          liveTarget={preview.plain(liveTarget)}
+        >
+          <Overlay {...props} {...forPanel} selection={ownSelection} />
+        </PresentedSidebar>
+      );
+    };
+  }
+
   const storage = useMemo(localStorageOrNull, []);
   return (
     <div ref={layer} className={styles.layer} data-testid="overlay-root">
@@ -178,6 +257,7 @@ export function OverlayRoot({
             anchors={worldAnchors}
             runIntent={noIntent}
             storage={storage}
+            render={render}
           />
         </PresentedSidebar>
         {sidebar === SETTINGS_OVERLAY_ID ? null : <SettingsToggle />}
