@@ -99,6 +99,14 @@ function serve(calls: ToolCallFrame[]) {
 
 const slot = () => page.getByTestId("agent-panel-tab-slot");
 const text = () => slot().element().textContent ?? "";
+/** Under Hide code a group says how many files, and names none: the counts said, card by card. */
+const counted = () =>
+  [...slot().element().querySelectorAll("article p")].flatMap((p) => {
+    const said = p.textContent?.match(/^(\d+) files?$/u)?.[1];
+    return said === undefined ? [] : [Number(said)];
+  });
+/** No part of a recorded path is in the tab. */
+const named = () => /hit-\d|read-\d|divider-\d|\/r\//u.test(slot().element().innerHTML);
 
 async function mount(calls: ToolCallFrame[], privacy: boolean, height = 460) {
   evidence = evidence ?? {};
@@ -126,10 +134,10 @@ afterEach(() => {
 });
 
 describe.each(["Grep", "Glob"] as const)("connected privacy %s group", (tool) => {
-  it("shows hit filenames found only in output evidence, no pattern, no line text", async () => {
+  it("counts hit files found only in output evidence, naming none", async () => {
     await mount([search(tool, 1), search(tool, 2)], true);
-    await expect.poll(() => text(), { timeout: 4000 }).toContain("hit-001-0-file.ts");
-    expect(text()).toContain("hit-002-0-file.ts");
+    await expect.poll(counted, { timeout: 4000 }).toEqual([2]);
+    expect(named()).toBe(false);
     for (const out of [text(), slot().element().innerHTML]) {
       expect(out).not.toContain("CONN_PATTERN_SENTINEL");
       expect(out).not.toContain("CONN_LINE_SENTINEL");
@@ -144,15 +152,13 @@ describe.each(["Grep", "Glob"] as const)("connected privacy %s group", (tool) =>
       Array.from({ length: 80 }, (_, i) => search(tool, i + 1)),
       true,
     );
-    // The first 32 calls load: 32 known names, none omitted. The other 48 are not loaded.
-    await expect.poll(() => text(), { timeout: 4000 }).toContain("hit-032-0-file.ts");
+    // The first 32 calls load: 32 known files. The other 48 are not loaded.
+    await expect.poll(counted, { timeout: 4000 }).toEqual([32]);
     await new Promise((r) => setTimeout(r, 400));
     expect(new Set(hits).size).toBeLessThanOrEqual(CAP);
     for (const id of hits) expect(id).toMatch(/:output$/);
-    expect(text()).not.toContain("hit-033-0-file.ts");
-    expect(text()).not.toContain("hit-080-0-file.ts");
-    // The known-omitted filename count is exact (zero here), so no "and N more" appears.
-    expect(text()).not.toMatch(/and \d+ more/);
+    expect(counted()).toEqual([32]);
+    expect(named()).toBe(false);
     // The unknown results are reported as a count of searches, which is known.
     expect(text()).toContain("results of 48 more searches not loaded");
     // No text claims a filename count for them.
@@ -160,14 +166,14 @@ describe.each(["Grep", "Glob"] as const)("connected privacy %s group", (tool) =>
     expect(text()).not.toMatch(/\b48\b[^.]*\b(files|filenames|names|paths|hits)\b/);
   });
 
-  it("states an exact 'and N more' when loaded hits exceed the cap", async () => {
-    // 5 calls x 10 distinct names = 50 known names; 32 are shown, so exactly 18 are omitted.
+  it("counts every loaded hit file exactly", async () => {
+    // 5 calls x 10 distinct files.
     await mount(
       Array.from({ length: 5 }, (_, i) => search(tool, i + 1, 10)),
       true,
     );
-    await expect.poll(() => text(), { timeout: 4000 }).toContain("and 18 more");
-    expect(text()).not.toContain("hit-005-9-file.ts");
+    await expect.poll(counted, { timeout: 4000 }).toEqual([50]);
+    expect(named()).toBe(false);
     expect(text()).not.toMatch(/searches not loaded/);
     expect(new Set(hits).size).toBe(5);
     for (const id of hits) expect(id).toMatch(/:output$/);
@@ -181,10 +187,10 @@ describe.each(["Grep", "Glob"] as const)("connected privacy %s group", (tool) =>
 });
 
 describe("connected privacy Read group", () => {
-  it("shows recorded names and fetches no evidence", async () => {
+  it("counts the files read, names none and fetches no evidence", async () => {
     await mount([read(1), read(2)], true);
-    expect(text()).toContain("read-1.ts");
-    expect(text()).toContain("read-2.ts");
+    expect(counted()).toEqual([2]);
+    expect(named()).toBe(false);
     await new Promise((r) => setTimeout(r, 400));
     expect(hits).toEqual([]);
   });
@@ -236,25 +242,32 @@ function manyGroups(tool: "Grep" | "Glob") {
   return calls;
 }
 
-/** Per group card: loaded names shown plus searches reported as not loaded. */
+/** Per group card: files counted from loaded hits plus searches reported as not loaded. */
 function accounted(): number[] {
   const root = slot().element();
   return [...root.querySelectorAll("article")]
     .filter((a) => /Searched \d+ times/.test(a.textContent ?? ""))
     .map((a) => {
       const t = a.textContent ?? "";
-      const shown = t.match(/hit-\d{3}-0-file\.ts/g)?.length ?? 0;
+      const said = [...a.querySelectorAll("p")].map((p) => p.textContent ?? "");
+      const shown = Number(said.join("\n").match(/^(\d+) files?$/mu)?.[1] ?? 0);
       const unloaded = Number(t.match(/results of (\d+) more searches? not loaded/)?.[1] ?? 0);
       return shown + unloaded;
     });
 }
 
 describe.each(["Grep", "Glob"] as const)("connected privacy %s budget across groups", (tool) => {
+  /** The last card of the feed is mounted. */
+  const atTail = () =>
+    [...slot().element().querySelectorAll("article")].some(
+      (a) => a.getAttribute("aria-posinset") === a.getAttribute("aria-setsize"),
+    );
+
   it("keeps one settled window within the cache and fetches nothing more", async () => {
     await mount(manyGroups(tool), true);
     // The mount shows the top first and then follows the tail, so the fetches over the whole mount
     // are the union of several windows. Measure only the settled tail window.
-    await expect.poll(() => text(), { timeout: 5000 }).toContain("divider-4.ts");
+    await expect.poll(atTail, { timeout: 5000 }).toBe(true);
     let seen = -1;
     await expect
       .poll(
@@ -268,7 +281,7 @@ describe.each(["Grep", "Glob"] as const)("connected privacy %s budget across gro
       )
       .toBe(true);
     const root = slot().element();
-    const loadedOutputs = root.textContent?.match(/hit-\d{3}-0-file\.ts/g)?.length ?? 0;
+    const loadedOutputs = counted().reduce((sum, n) => sum + n, 0);
     const standaloneBodies =
       2 * [...root.querySelectorAll("article h3")].filter((h) => h.textContent === "Bash").length;
     // (a) The outputs loaded for the mounted groups plus the standalone bodies in this window fit.
@@ -280,7 +293,7 @@ describe.each(["Grep", "Glob"] as const)("connected privacy %s budget across gro
     expect(hits.length).toBe(settled);
   });
 
-  it("accounts for every search in every visible group, names or not-loaded count", async () => {
+  it("accounts for every search in every visible group, files or not-loaded count", async () => {
     await mount(manyGroups(tool), true, 4000);
     // A tall slot mounts all five groups; each must be fully accounted for.
     const full = () => {
@@ -298,7 +311,7 @@ describe.each(["Grep", "Glob"] as const)("connected privacy %s budget across gro
       Array.from({ length: PER_GROUP + 1 }, (_, i) => search(tool, i + 1)),
       true,
     );
-    await expect.poll(() => text(), { timeout: 4000 }).toContain("hit-032-0-file.ts");
+    await expect.poll(counted, { timeout: 4000 }).toEqual([32]);
     expect(text()).toContain("results of 1 more search not loaded");
     expect(text()).not.toContain("1 more searches");
   });
@@ -307,9 +320,9 @@ describe.each(["Grep", "Glob"] as const)("connected privacy %s budget across gro
     const calls = [search(tool, 1), search(tool, 2), search(tool, 3)];
     delete evidence[`${calls[1].toolCallId}:output`];
     await mount(calls, true);
-    await expect.poll(() => text(), { timeout: 4000 }).toContain("hit-003-0-file.ts");
+    await expect.poll(counted, { timeout: 4000 }).toEqual([2]);
     await new Promise((r) => setTimeout(r, 400));
-    expect(text()).toContain("hit-001-0-file.ts");
+    expect(counted()).toEqual([2]);
     expect(text()).toContain("results of 1 more search not loaded");
     expect(text()).not.toContain("1 more searches");
   });
@@ -408,8 +421,8 @@ describe.each(["Grep", "Glob"] as const)("connected privacy %s window budget", (
     }
     live.push(search(tool, 1));
     live.push(search(tool, 2));
-    await expect.poll(() => text(), { timeout: 5000 }).toContain("hit-001-0-file.ts");
-    expect(text()).toContain("hit-002-0-file.ts");
+    await expect.poll(counted, { timeout: 5000 }).toContain(2);
+    expect(named()).toBe(false);
     expect(text()).not.toMatch(/searches? not loaded/);
   });
 
@@ -421,7 +434,7 @@ describe.each(["Grep", "Glob"] as const)("connected privacy %s window budget", (
     await mountLive(live);
     for (let n = 1; n <= 4; n++) live.push(search(tool, n));
     live.push(divider(1));
-    await expect.poll(() => text(), { timeout: 4000 }).toContain("hit-004-0-file.ts");
+    await expect.poll(counted, { timeout: 4000 }).toContain(4);
     // 90 standalone calls (180 bodies) stream past the tail and push the group out of the cache.
     for (let n = 1; n <= 90; n++) {
       live.push(bash(n));
@@ -441,7 +454,7 @@ describe.each(["Grep", "Glob"] as const)("connected privacy %s window budget", (
     await expect
       .poll(() => text(), { timeout: 4000 })
       .toContain("results of 4 more searches not loaded");
-    await expect.poll(() => text(), { timeout: 5000 }).toContain("hit-004-0-file.ts");
+    await expect.poll(counted, { timeout: 5000 }).toContain(4);
     expect(text()).not.toMatch(/searches? not loaded/);
     expect(live.fetches.get(`cs-${tool}-4:output`)).toBeGreaterThan(before);
   });

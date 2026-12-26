@@ -38,17 +38,19 @@ describe("FilesTab privacy prop", () => {
     await expect.element(page.getByTestId("file-edits")).toMatchTextContent("BETA");
   });
 
-  it("hides every body but keeps file names and edit counts when privacy is on", async () => {
+  it("hides every body and path, keeping edit counts, when privacy is on", async () => {
     const view = await render(
       <FilesTab agentId={A} frames={fixture.frames} evidence={fixture.evidence} privacy />,
     );
-    const row = view.getByTestId("file-row").filter({ hasText: NOTES });
+    // notes.txt was touched first.
+    const row = view.getByTestId("file-row").filter({ hasText: "File 1" });
     await expect.element(row).toHaveAttribute("data-edit-count", "1");
     await row.click();
     const panel = page.getByTestId("file-edits");
     await expect.element(panel).toMatchTextContent("Code hidden by the privacy setting");
     expect(panel.element().textContent).not.toContain("BETA");
     expect(panel.element().querySelector("pre")).toBeNull();
+    expect(view.container.innerHTML).not.toMatch(/notes|hello|\.txt|spike-s2/u);
     expect(BODY).toContain("BETA");
   });
 });
@@ -94,7 +96,7 @@ describe("ConnectedFilesTab privacy", () => {
     selectProject(DEFAULT_PROJECT_ID);
   });
 
-  async function open() {
+  async function open(shown: string = NOTES) {
     const store = createDataStore();
     store.getState().reset("spike");
     store.getState().applySnapshotState({
@@ -131,7 +133,7 @@ describe("ConnectedFilesTab privacy", () => {
       </SessionProvider>,
     );
     await page.getByRole("tab", { name: "Files", exact: true }).click();
-    const row = page.getByTestId("file-row").filter({ hasText: NOTES });
+    const row = page.getByTestId("file-row").filter({ hasText: shown });
     await expect.element(row, { timeout: 2500 }).toHaveAttribute("data-edit-count", "1");
     await row.click();
   }
@@ -143,7 +145,8 @@ describe("ConnectedFilesTab privacy", () => {
 
   it("hides bodies when Hide code is on, and keeps the file row", async () => {
     getSettingsStore().set("privacyMode", true);
-    await open();
+    await open("File 1");
+    expect(document.body.innerHTML).not.toMatch(/notes|hello|\.txt|spike-s2/u);
     const panel = page.getByTestId("file-edits");
     await expect.element(panel).toMatchTextContent("Code hidden by the privacy setting");
     expect(panel.element().textContent).not.toContain("BETA");

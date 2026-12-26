@@ -118,10 +118,9 @@ it("loads the open preview's bodies although two expanded groups fill the cache"
   }
 });
 
-// Finding 1 of roborev job 7699: under privacy an open, unexpanded group requests no preview
-// bodies, so it must reserve no budget. Seven open groups must not shrink the expanded group's
-// 32-row page (it showed 29 paths, "and 11 more", instead of 32, "and 8 more").
-it("under privacy open previews reserve nothing, so an expanded group shows 32 paths", async () => {
+// Finding 1 of roborev job 7699 was about how many paths an expanded group showed under privacy.
+// Since M11.19 it shows none, only how many, whatever the open previews around it.
+it("under privacy an expanded group counts all its files and names none", async () => {
   const specs = [
     ...[0, 1, 2, 3, 4, 5, 6].flatMap((g) =>
       Array.from({ length: 6 }, (_, n) =>
@@ -185,9 +184,8 @@ it("under privacy open previews reserve nothing, so an expanded group shows 32 p
       .poll(() => groups.nth(7).element().textContent ?? "", { timeout: 5000 })
       .toContain("Code hidden by the privacy setting");
     const text = groups.nth(7).element().textContent ?? "";
-    expect(text).toContain("/synthetic/budget/big-31.ts");
-    expect(text).not.toContain("/synthetic/budget/big-32.ts");
-    expect(text).toContain("and 8 more");
+    expect(text).toContain("40 files");
+    expect(groups.nth(7).element().innerHTML).not.toContain("/synthetic/");
   } finally {
     getSettingsStore().set("privacyMode", false);
     await view.unmount();

@@ -33,7 +33,6 @@ import type { DataStore } from "../../../data/store.ts";
 import { visibleControls } from "../../action-card/format.ts";
 import { cardTarget } from "../../action-card/target.ts";
 import { getSettingsStore } from "../../settings/store.ts";
-import { displayPath } from "../code/displayPath.ts";
 import { ExpandableCode } from "../code/ExpandableCode.tsx";
 import { buildEditorLink } from "../code/editorLink.ts";
 import type { CodeHighlighter } from "../code/highlighter.ts";
@@ -186,12 +185,11 @@ const isLinkablePath = (path: string) =>
   !path.includes("[REDACTED") &&
   !Array.from(path).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
 
-function Path({ path, privacy = false }: { path: string; privacy?: boolean }) {
-  const bounded = displayPath(path, { privacy });
-  const shown = safe(bounded);
+/** A recorded path. Never drawn under privacy, which shows no part of one. */
+function Path({ path }: { path: string }) {
+  const shown = safe(path);
   // A path with a hidden or reordering character is shown with markers, as text and not a link.
-  // Under privacy a path that was hidden or shortened is never a link.
-  const href = bounded === path && isLinkablePath(path) ? buildEditorLink(path) : null;
+  const href = isLinkablePath(path) ? buildEditorLink(path) : null;
   return href ? (
     <a href={href} rel="noopener noreferrer">
       {shown}
@@ -734,8 +732,8 @@ function HiddenToolCard({
       sentence={sentenceFor(
         call,
         {},
-        // A path that privacy hides or shortens is not named in the sentence either.
-        call.filePaths.filter((path) => displayPath(path, { privacy: true }) === path),
+        // No path is named under privacy.
+        [],
         stateOf(call.phase),
         true,
       )}
@@ -747,16 +745,6 @@ function HiddenToolCard({
             Status: {safe(string(call.phase) ?? "unknown")}. Timing:{" "}
             {reportedMs(call) === undefined ? "not reported" : `${reportedMs(call)} ms`}
           </p>
-          {call.filePaths.length ? (
-            <p>
-              Path:{" "}
-              {call.filePaths.map((path) => (
-                <Fragment key={path}>
-                  <Path path={path} privacy />{" "}
-                </Fragment>
-              ))}
-            </p>
-          ) : null}
           <p>{CODE_HIDDEN}</p>
         </>
       }
@@ -856,8 +844,8 @@ function GroupCard({
     calls.some((call) => stateOf(call.phase) === phase),
   );
   if (privacy) {
-    // Only file names, each bounded and capped like the open cards; never a pattern, a matched
-    // line or a body. A search also contributes the hit filenames its loaded result lists.
+    // Only how many files; never a path, a pattern, a matched line or a body. A search also
+    // counts the files its loaded result lists.
     const all = [
       ...new Set(
         calls.flatMap((call) => [
@@ -868,13 +856,11 @@ function GroupCard({
         ]),
       ),
     ];
-    const names = all.slice(0, detailPageSize);
     // A search call counts as not loaded unless its output body is present now (past the cap,
     // beyond the shared budget, evicted, failed or pending). Their hits are unknown, so report
     // a count of searches, never filenames.
     const unloaded =
       kind === "search" ? calls.filter((call) => !bodyOfCall(call, "output", evidence)).length : 0;
-    const more = all.length - names.length;
     return (
       <Entry
         headingId={heading}
@@ -886,17 +872,7 @@ function GroupCard({
         onToggle={onToggle}
         details={
           <>
-            {names.length ? (
-              <p>
-                Path:{" "}
-                {names.map((path) => (
-                  <Fragment key={path}>
-                    <Path path={path} privacy />{" "}
-                  </Fragment>
-                ))}
-                {more > 0 ? `and ${more} more` : null}
-              </p>
-            ) : null}
+            {all.length ? <p>{all.length === 1 ? "1 file" : `${all.length} files`}</p> : null}
             {unloaded > 0 ? (
               <p>{`results of ${unloaded} more ${unloaded === 1 ? "search" : "searches"} not loaded`}</p>
             ) : null}

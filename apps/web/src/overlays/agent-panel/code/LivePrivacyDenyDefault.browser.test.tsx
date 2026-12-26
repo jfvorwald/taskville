@@ -37,7 +37,6 @@ const CASES: Case[] = [
       outputRaw: "g.ts:3: SENTINEL_GREP_HIT",
       filePaths: ["/r/src/g.ts"],
     },
-    keep: "g.ts",
   },
   {
     name: "Glob",
@@ -77,7 +76,6 @@ const CASES: Case[] = [
       input: { input: "*** Begin Patch\n*** Update File: /r/src/p.ts\n+SENTINEL_PATCH_BODY" },
       filePaths: ["/r/src/p.ts"],
     },
-    keep: "p.ts",
   },
   {
     name: "mcp__x__write_file (unknown tool)",
@@ -88,7 +86,6 @@ const CASES: Case[] = [
       outputRaw: "SENTINEL_MCP_OUT",
       filePaths: ["/r/src/m.ts"],
     },
-    keep: "m.ts",
   },
   {
     name: "lower-case edit",
@@ -102,7 +99,6 @@ const CASES: Case[] = [
       },
       filePaths: ["/r/src/l.ts"],
     },
-    keep: "l.ts",
   },
 ];
 
@@ -140,18 +136,17 @@ describe("Live tab privacy is deny-by-default", () => {
       expect(text).toContain(sentinel);
   });
 
-  it.each(CASES)(
-    "$name: no content, only the heading and the hidden note",
-    async ({ spec, keep }) => {
-      await show(true, [spec]);
-      const card = articles().element();
-      expect(card.textContent).not.toMatch(/SENTINEL_/);
-      expect(card.innerHTML).not.toMatch(/SENTINEL_/);
-      expect(card.textContent).toContain(NOTE);
-      expect(card.textContent).toContain(String(spec.tool));
-      if (keep) expect(card.textContent).toContain(keep);
-    },
-  );
+  it.each(CASES)("$name: no content, only the heading and the hidden note", async ({ spec }) => {
+    await show(true, [spec]);
+    const card = articles().element();
+    expect(card.textContent).not.toMatch(/SENTINEL_/);
+    expect(card.innerHTML).not.toMatch(/SENTINEL_/);
+    expect(card.textContent).toContain(NOTE);
+    expect(card.textContent).toContain(String(spec.tool));
+    for (const path of spec.filePaths ?? []) {
+      expect(card.innerHTML).not.toContain(path.split("/").pop() as string);
+    }
+  });
 
   it("leaks nothing when all of them are in one feed", async () => {
     await show(

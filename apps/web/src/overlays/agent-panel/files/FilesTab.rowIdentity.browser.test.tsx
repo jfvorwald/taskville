@@ -25,7 +25,8 @@ describe("Files tab row identity under privacy", () => {
     );
     // Newest first: B then A. Focus the A row (second).
     const rows = () => page.getByTestId("file-row").elements() as HTMLElement[];
-    const rowA = rows().find((r) => r.textContent?.includes("alpha-end.ts"));
+    // A was touched first, so it is File 1 for as long as the tab lives.
+    const rowA = rows().find((r) => r.textContent?.startsWith("File 1"));
     expect(rowA).toBeDefined();
     rowA?.focus();
     expect(document.activeElement).toBe(rowA);
@@ -36,15 +37,14 @@ describe("Files tab row identity under privacy", () => {
     );
     await expect.poll(() => rows().length).toBe(3);
 
-    expect(document.activeElement?.textContent).toContain("alpha-end.ts");
+    expect(document.activeElement?.textContent).toContain("File 1");
     await userEvent.keyboard("{Enter}");
     const heading = page.getByTestId("file-edits").getByRole("heading", { level: 3 });
-    await expect.poll(() => heading.query()?.textContent ?? "").toContain("alpha-end.ts");
-    expect(heading.element().textContent).not.toContain("bravo-end.ts");
-    expect(heading.element().textContent).not.toContain("charlie-end.ts");
+    await expect.poll(() => heading.query()?.textContent ?? "").toBe("File 1");
 
     const html = view.container.innerHTML;
     for (const full of [A, B, C]) expect(html).not.toContain(full);
+    expect(html).not.toMatch(/-end|\.ts\b/u);
     for (const mid of ["PATH_SENTINEL_A", "PATH_SENTINEL_B", "PATH_SENTINEL_C"])
       expect(html).not.toContain(mid);
   });

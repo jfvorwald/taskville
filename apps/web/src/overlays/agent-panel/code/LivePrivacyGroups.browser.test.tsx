@@ -47,28 +47,25 @@ async function show(specs: CallSpec[], privacy = true) {
 }
 
 describe("grouped Read card under privacy", () => {
-  it("keeps the count and the file names, and no body", async () => {
+  it("keeps the count, with no path and no body", async () => {
     const { text, html } = await show([
       read(1, "/r/src/first-file.ts"),
       read(2, "/r/src/second-file.ts"),
       read(3, "/r/src/third-file.ts"),
     ]);
     expect(text).toContain("Read 3 files");
-    for (const name of ["first-file.ts", "second-file.ts", "third-file.ts"])
-      expect(text).toContain(name);
+    for (const out of [text, html]) expect(out).not.toMatch(/-file|\/r\/|\.ts\b/u);
     for (const out of [text, html]) expect(out).not.toContain("BODY_SENTINEL_READ");
   });
 
-  it("bounds a long name and hides a multi-line name", async () => {
+  it("shows no part of a long or a multi-line path", async () => {
     const { text, html } = await show([
       read(1, LONG),
       read(2, MULTI),
       read(3, "/r/src/plain-file.ts"),
     ]);
     expect(text).toContain("Read 3 files");
-    expect(text).toContain("long-end.ts");
-    expect(text).toContain("path hidden");
-    expect(text).toContain("plain-file.ts");
+    for (const out of [text, html]) expect(out).not.toMatch(/long-end|plain-file|\/r\/|\.ts\b/u);
     for (const out of [text, html]) {
       expect(out).not.toContain(LONG);
       expect(out).not.toContain("PATH_SENTINEL_LONG");
@@ -84,16 +81,15 @@ describe("grouped Read card under privacy", () => {
 });
 
 describe("grouped Search card under privacy", () => {
-  it("keeps the count and bounded file names, no pattern and no body", async () => {
+  it("keeps the counts, with no path, pattern or body", async () => {
     const { text, html } = await show([
       grep(1, "/r/src/hit-one.ts"),
       grep(2, LONG),
       grep(3, MULTI),
     ]);
     expect(text).toContain("Searched 3 times");
-    expect(text).toContain("hit-one.ts");
-    expect(text).toContain("long-end.ts");
-    expect(text).toContain("path hidden");
+    expect(text).toContain("3 files");
+    for (const out of [text, html]) expect(out).not.toMatch(/hit-one|long-end|\/r\/|\.ts\b/u);
     for (const out of [text, html]) {
       expect(out).not.toContain("BODY_SENTINEL_GREP");
       expect(out).not.toContain("PATTERN_SENTINEL");

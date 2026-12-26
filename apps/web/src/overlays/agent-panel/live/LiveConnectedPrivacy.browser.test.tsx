@@ -68,7 +68,7 @@ afterEach(() => {
   selectProject(DEFAULT_PROJECT_ID);
 });
 
-async function mount(extra: object = {}) {
+async function mount(extra: object = {}, shows = "conn.md") {
   await render(
     <SessionProvider value="connected-privacy-session">
       <div data-testid="agent-panel-tab-slot">
@@ -76,9 +76,7 @@ async function mount(extra: object = {}) {
       </div>
     </SessionProvider>,
   );
-  await expect
-    .poll(() => slot().element().textContent ?? "", { timeout: 4000 })
-    .toContain("conn.md");
+  await expect.poll(() => slot().element().textContent ?? "", { timeout: 4000 }).toContain(shows);
 }
 
 describe("ConnectedLiveTab privacy", () => {
@@ -89,12 +87,12 @@ describe("ConnectedLiveTab privacy", () => {
       .toContain("SENTINEL_CONNECTED_CMD");
   });
 
-  it("hides every body when Hide code is on, keeping the file name", async () => {
+  it("hides every body and path when Hide code is on", async () => {
     getSettingsStore().set("privacyMode", true);
-    await mount();
+    await mount({}, "a file");
     await new Promise((r) => setTimeout(r, 400));
     expect(slot().element().innerHTML).not.toMatch(/SENTINEL_/);
-    expect(slot().element().textContent).toContain("conn.md");
+    expect(slot().element().innerHTML).not.toMatch(/conn\.md|\.md\b/u);
     expect(slot().element().textContent).toContain("Code hidden by the privacy setting");
   });
 
@@ -113,7 +111,7 @@ describe("ConnectedLiveTab privacy", () => {
 
   it("cannot be overridden by a caller's privacy prop", async () => {
     getSettingsStore().set("privacyMode", true);
-    await mount({ privacy: false });
+    await mount({ privacy: false }, "a file");
     await new Promise((r) => setTimeout(r, 400));
     expect(slot().element().innerHTML).not.toMatch(/SENTINEL_/);
   });

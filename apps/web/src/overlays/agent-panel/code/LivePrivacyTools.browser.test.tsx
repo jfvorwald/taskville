@@ -80,7 +80,7 @@ describe("Live tab privacy for every content-carrying tool", () => {
   });
 
   it.each(TOOLS)(
-    "$tool shows no body under privacy and keeps the file name",
+    "$tool shows no body and no part of its path under privacy",
     async ({ tool, file, sentinel }) => {
       await show(true);
       const card = articles()
@@ -89,7 +89,8 @@ describe("Live tab privacy for every content-carrying tool", () => {
       expect(card).toBeDefined();
       const text = card?.textContent ?? "";
       expect(text).not.toContain(sentinel);
-      expect(text).toContain(file.split("/").pop() as string);
+      expect(card?.innerHTML).not.toContain(file.split("/").pop() as string);
+      expect(card?.innerHTML).not.toContain("/r/");
     },
   );
 

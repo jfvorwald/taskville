@@ -3,10 +3,8 @@ import { render } from "vitest-browser-react";
 import { LiveTab } from "../live/LiveTab.tsx";
 import { AGENT, articles, build, paint, seedStore, slot } from "../live/liveKit.tsx";
 
-// M5.23 red (issue #338): under Hide code the hidden tool card must not carry content in a
-// recorded path. A multi-line path is replaced by "path hidden"; a 4,000 character path is
-// bounded. Neither the sentinel nor the full long path may be in the text or the innerHTML
-// (which also covers title, aria-label and href).
+// Issue #338, made stricter in M11.19 (brief 19d): under Hide code the hidden tool card carries no
+// part of any path, in its text or its innerHTML (which also covers title, aria-label and href).
 
 const MULTI = "/r/src/a.ts\nconst PATH_SENTINEL_LIVE = secret();\nexport {};";
 const LONG = `/r/${"a".repeat(1990)}/PATH_SENTINEL_LONG/${"b".repeat(1990)}/end.ts`;
@@ -37,20 +35,17 @@ describe("Live hidden card paths under privacy", () => {
     expect(text).toContain("/r/src/a.ts");
   });
 
-  it("hides a multi-line path", async () => {
-    const { text, html } = await show(true, MULTI);
-    expect(text).toContain("path hidden");
+  it.each([
+    ["a plain", "/r/src/a.ts"],
+    ["a multi-line", MULTI],
+    ["a 4,000 character", LONG],
+  ])("says a file was edited and shows none of %s path", async (_, path) => {
+    const { text, html } = await show(true, path);
+    expect(text).toContain("Edited a file");
     for (const out of [text, html]) {
-      expect(out).not.toContain("PATH_SENTINEL_LIVE");
-      expect(out).not.toContain("secret()");
-    }
-  });
-
-  it("bounds a 4,000 character path", async () => {
-    const { text, html } = await show(true, LONG);
-    for (const out of [text, html]) {
-      expect(out).not.toContain(LONG);
-      expect(out).not.toContain("PATH_SENTINEL_LONG");
+      for (const part of ["/r/", "src", "a.ts", "end.ts", "PATH_SENTINEL", "secret()"]) {
+        expect(out).not.toContain(part);
+      }
       expect(out.length).toBeLessThan(1500);
     }
   });
