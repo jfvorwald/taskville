@@ -150,14 +150,14 @@ export function DesktopHeader(props: DesktopHeaderProps) {
         <p
           className={styles.unseen}
           role="status"
-          aria-label={describeCounts(counts)}
+          aria-label={`${recorded ? "Recorded: " : ""}${describeCounts(counts)}`}
           data-needs-you={needsYou > 0 ? "true" : undefined}
         >
           {formatCounts(counts)}
         </p>
         {recorded && needsYou > 0 && !small && (
           <p className={styles.recorded} data-testid="recorded-needs" aria-hidden="true">
-            <strong>{needsYou}</strong> {needsYou === 1 ? "needs you" : "need you"}
+            Recorded: <strong>{needsYou}</strong> {needsYou === 1 ? "needs you" : "need you"}
           </p>
         )}
         <InteractiveRegion className={styles.group}>

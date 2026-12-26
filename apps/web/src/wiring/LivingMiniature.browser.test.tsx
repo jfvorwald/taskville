@@ -1885,6 +1885,16 @@ const BETAS = ["asker", "beta lead", "beta scout"];
 const openHistory = () => page.getByRole("button", { name: "History", exact: true }).click(WAIT);
 const backToLive = () => page.getByRole("button", { name: /^Back to live/u });
 const box = (element: Element) => element.getBoundingClientRect();
+const apart = (one: Element, other: Element) => {
+  const a = box(one);
+  const b = box(other);
+  return a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+};
+/** Whether a press in the middle of `element` reaches it. */
+const reachable = (element: Element) => {
+  const { left, top, width, height } = box(element);
+  return element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+};
 
 describe("History of one project", () => {
   it("opens the filtered project's recording, whoever is open", async () => {
@@ -2275,16 +2285,6 @@ describe("review of stage B", () => {
   };
   const cannotRead = () => new Response("{}", { status: 503 });
   const failed = () => page.getByText("Could not load this recording.");
-  const apart = (one: Element, other: Element) => {
-    const a = box(one);
-    const b = box(other);
-    return a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
-  };
-  /** Whether a press in the middle of `element` reaches it. */
-  const reachable = (element: Element) => {
-    const { left, top, width, height } = box(element);
-    return element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
-  };
 
   it.each([
     [1440, 900],
@@ -2448,6 +2448,119 @@ describe("review of stage B", () => {
     await expect.poll(recording, WAIT).toBe(true);
     await backToLive().click();
     await expect.poll(recording, WAIT).toBe(false);
+  });
+});
+
+describe("the pictures of stage B", () => {
+  const COMMAND = "pnpm test -- canopy";
+  const NAME = "Brindlefin the cartographer";
+  /** A lead with a request whose command the city can say. */
+  function waiting() {
+    const harness = appEngine();
+    const emit = eventLog("kite-fen");
+    // Namesakes, so that the card says which one by its start time.
+    harness.engine.add("kite-fen", [
+      // A long name and a namesake: who, where and how long take two lines of the card.
+      member(emit, "lead", NAME),
+      member(emit, "second", NAME),
+      emit(
+        "request.opened",
+        {
+          requestId: "r1",
+          kind: "permission",
+          toolName: "Bash",
+          inputPreview: JSON.stringify({ command: COMMAND }),
+        },
+        { agentId: "lead", sourceId: BRIDGE_SOURCE_ID },
+      ),
+    ]);
+    return harness;
+  }
+  const chip = () => document.querySelector('span[title^="HISTORY"]') as HTMLElement;
+  async function recorded(harness: ReturnType<typeof appEngine>) {
+    await mount(harness, { list: false });
+    await openHistory();
+    await expect.poll(recording, WAIT).toBe(true);
+  }
+
+  it.each([
+    [480, 360],
+    [667, 375],
+    [320, 480],
+  ])("shows a recorded request's words whole at %i x %i", async (width, height) => {
+    await page.viewport(width, height);
+    await recorded(waiting());
+    const slots = () => document.querySelector('[data-testid="compact-slots"]') as HTMLElement;
+    const card = () => slots()?.querySelector("[data-card]") as HTMLElement;
+    await expect.poll(() => card()?.textContent, WAIT).toContain(COMMAND);
+    /** How far what the card says reaches past the card, or the card past its row. */
+    const cut = () =>
+      Math.max(
+        card().scrollHeight - card().clientHeight,
+        box(card()).bottom - box(slots()).bottom,
+        // A line that is squeezed holds more than it shows. The text for readers alone is 1 px.
+        ...[...card().querySelectorAll<HTMLElement>("*")].flatMap((part) => [
+          box(part).bottom - box(card()).bottom,
+          part.clientHeight > 1 ? part.scrollHeight - part.clientHeight : 0,
+        ]),
+      );
+    // Measured once the recording's controls have taken their room at the foot.
+    const foot = () => document.querySelector('input[type="range"]')?.parentElement as HTMLElement;
+    await expect.poll(() => box(slots()).bottom <= box(foot()).top, WAIT).toBe(true);
+    await expect.poll(() => card().textContent, WAIT).toContain(" #");
+    await document.fonts.ready;
+    expect(cut()).toBeLessThanOrEqual(1);
+    expect(cut()).toBeLessThanOrEqual(1);
+  });
+
+  it.each([
+    [390, 844],
+    [480, 360],
+    [768, 1024],
+  ])("keeps the recording's time off the edge of its box at %i x %i", async (width, height) => {
+    await page.viewport(width, height);
+    await recorded(waiting());
+    const inset = () => {
+      const range = document.createRange();
+      range.selectNodeContents(chip());
+      return range.getBoundingClientRect().left - box(chip()).left;
+    };
+    await expect.poll(inset, WAIT).toBeGreaterThanOrEqual(8);
+  });
+
+  it.each([
+    [1440, 900],
+    [1190, 720],
+  ])("keeps the camera and the recording's box apart at %i x %i", async (width, height) => {
+    await page.viewport(width, height);
+    await recorded(waiting());
+    const camera = () => page.getByRole("group", { name: "Camera" }).element();
+    const controlsBox = () =>
+      document.querySelector('input[type="range"]')?.parentElement as HTMLElement;
+    await expect.poll(() => apart(camera(), controlsBox()), WAIT).toBe(true);
+    expect(box(camera()).top).toBeGreaterThan(0);
+    for (const name of ["Zoom in", "Play"]) {
+      const button = page.getByRole("button", { name, exact: true });
+      expect(reachable(button.element()), name).toBe(true);
+    }
+    await page.getByRole("button", { name: "Zoom in" }).click(WAIT);
+    await page.getByRole("button", { name: "Play", exact: true }).click(WAIT);
+    // The header keeps its parts apart with both counts in it.
+    const counts = [
+      page.getByTestId("recorded-needs").element(),
+      page.getByRole("group", { name: "Live" }).element(),
+      ...page.getByRole("group", { name: "Projects" }).element().querySelectorAll("button"),
+    ];
+    for (const [i, one] of counts.entries()) {
+      expect(box(one).right, one.textContent ?? "").toBeLessThanOrEqual(width);
+      for (const other of counts.slice(i + 1)) {
+        if (one.contains(other) || other.contains(one)) continue;
+        expect(apart(one, other), `${one.textContent} over ${other.textContent}`).toBe(true);
+      }
+    }
+    await expect
+      .element(page.getByTestId("recorded-needs"))
+      .toHaveTextContent("Recorded: 1 needs you");
   });
 });
 
