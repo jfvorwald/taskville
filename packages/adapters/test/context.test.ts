@@ -62,6 +62,10 @@ describe("localLine", () => {
     ["an MFA code", "482913 is the MFA code"],
     ["a pairing code", "482913 is the pairing code"],
     ["a hyphen in the word", "Pass-code: 482913"],
+    ["a plural of a short name", "The OTPs are 482913 and 112233"],
+    ["a short name before an underscore", "Set OTP_VALUE to 482913"],
+    ["a short name after an underscore", "Set MY_BEARER to orchid"],
+    ["a token name with more words", "Set github_pat_value to orchid"],
     ["a joined lowercase code", "recoverycode: 482913"],
     ["capitals with a small plural", "The API KEYs are orchid and plum"],
     ["an underscore and camel case", "Set db_recoveryCode to 482913"],
@@ -78,6 +82,8 @@ describe("localLine", () => {
     ["a program and its flag on two lines", "Use orchid as the mysql\n-p argument"],
     ["a continued command", 'DB=orchid\nredis-cli \\\n  auth "$DB"'],
     ["a word that wraps", "Use 482913 as your pass\ncode."],
+    ["a word that wraps at U+0085", "Use 482913 as your pass\u0085code."],
+    ["a password that wraps", "Use orchid as your pass\nword."],
     ["a basic header below the word itself", "Use plumword for HTTP Basic\nBasic QTpBQUFB"],
   ])("omits a first line when a later line names a credential with %s", (_name, text) => {
     expect(localLine(text)).toBeUndefined();

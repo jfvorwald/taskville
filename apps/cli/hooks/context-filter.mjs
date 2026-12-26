@@ -1006,12 +1006,13 @@ const ANY_FLAG = /(?:^|[^A-Za-z0-9])-[A-Za-z-]/u;
 const NAMED = /([A-Za-z_][A-Za-z0-9_.-]*)((?:\[[^\]\s]{0,32}\])?\]?\s*[+?]?[=:])?/gu;
 const PRIVATE_KEY_HEADER = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----/gu;
 const MARKER = /\[REDACTED:[a-z-]{1,32}\]/gu;
+const GITHUB_PAT = /(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{22,}/gu;
 const TOKEN_START = /(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|sk-(?!learn)|[srp]k_(?:live|test)_|(?:xox[a-z]|xapp)-|eyJ[A-Za-z0-9]|(?:AKIA|ASIA|ABIA|ACCA)(?![a-z]))/u;
 const CAMEL_CASE = /(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/gu;
 const KEY_KINDS = [...KEY_QUALIFIERS, ..."activation admin decryption deploy gpg pgp recovery refresh reset root session ssh".split(" ")];
 const CREDENTIAL_NAME = new RegExp([
-	"pass(?:[ _-]?w(?:or)?d|[\\s_-]{0,8}(?:phrase|code))|secret|credential|api[ _-]?key|token(?!s|i[sz])",
-	"(?<![a-z_])(?:authorization|bearer|otp|pat)(?![a-z_])",
+	"pass[\\s\\u0085_-]{0,8}(?:word|wd|phrase|code)|secret|credential|api[ _-]?key|token(?!s|i[sz])",
+	"(?<![a-z])(?:authorization|bearer|otp|pat)s?(?![a-z])",
 	`(?<![a-z])(?:${KEY_KINDS.join("|")})[^a-z]{0,64}(?:keys?|tokens)(?![a-z])`,
 	`(?<![a-z])(?:${"access activation auth authentication backup confirmation fa login mfa pairing recovery reset security sms time totp unlock verification".replaceAll(" ", "|")})[^a-z]{0,64}codes?(?![a-z])`
 ].join("|"), "iu");
@@ -1027,7 +1028,7 @@ const hasOpaqueRun = (line) => (line.match(TOKEN_RUN) ?? []).some(isHighEntropyT
 * of the words, such as `password-reset` or `API` and `key` on two lines.
 */
 function mentionsCredential(value) {
-	const text = value.replace(PRIVATE_KEY_HEADER, " ").replace(MARKER, " ");
+	const text = value.replace(PRIVATE_KEY_HEADER, " ").replace(MARKER, " ").replace(GITHUB_PAT, " ");
 	if (CREDENTIAL_NAME.test(text) || CREDENTIAL_NAME.test(text.replace(CAMEL_CASE, " "))) return true;
 	for (const [, name = "", assigned] of text.matchAll(NAMED)) {
 		if (assigned && /(?:cookie|(?:^|[_-])auth)$/iu.test(name)) return true;
