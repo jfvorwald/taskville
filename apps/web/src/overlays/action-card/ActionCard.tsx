@@ -99,7 +99,8 @@ function recordedState(requestState: string): CardState {
 
 const STATUS_TEXT: Record<Exclude<CardState, "open">, string> = {
   sent: "Sent, unconfirmed. Waiting for the agent to report back.",
-  answered_elsewhere: "Answered in the terminal.",
+  // Also what a turn that ended without a recorded answer leaves (#590).
+  answered_elsewhere: "Answered in the terminal, or its turn ended.",
   expired: "This request expired. The bridge no longer holds it; answer it in the terminal.",
   closed: "This request is no longer open.",
 };
