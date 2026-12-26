@@ -10,8 +10,9 @@ import {
   type WebGLProgramParametersWithUniforms,
 } from "three";
 import type { CityLayout } from "../layout/index.ts";
+import { DAY_EMISSIVE, openLevel } from "../lighting/emissive.ts";
 import { LAMP_POLE_HEIGHT } from "./BreakProps.tsx";
-import type { CityMaterials } from "./materials.ts";
+import { type CityMaterials, useEmissiveLevel } from "./materials.ts";
 import { doorThreshold } from "./parts.ts";
 import { POLE_HEIGHT } from "./Scenery.tsx";
 
@@ -24,7 +25,8 @@ interface Halo {
   strength: number;
 }
 
-function halos(layout: CityLayout): Halo[] {
+/** `door` is how bright a door's light is beside a lamp's. */
+function halos(layout: CityLayout, door: number): Halo[] {
   const posts = layout.breakSites.flatMap(({ props }) => props.filter((p) => p.kind === "lamp"));
   return [
     ...layout.props.lamps.map(({ x, z }) => ({
@@ -36,8 +38,9 @@ function halos(layout: CityLayout): Halo[] {
     })),
     ...posts.map(({ x, z }) => ({ x, y: LAMP_POLE_HEIGHT + 0.15, z, size: 2.1, strength: 1 })),
     ...layout.areas.map((area) => {
-      const door = doorThreshold(area);
-      return { x: door.x, y: 0.8, z: door.z + 0.1, size: 2.9, strength: 0.7 };
+      const { x, z } = doorThreshold(area);
+      // Low and no wider than the door's surround: the canopy above it is seen.
+      return { x, y: 0.55, z: z + 0.1, size: 2.3, strength: 0.7 * door };
     }),
   ];
 }
@@ -78,7 +81,10 @@ gl_Position = projectionMatrix * mvPosition;`,
 
 /** The light in the air around every lamp and door, one instanced mesh for all of them. */
 export function Halos({ layout, materials }: { layout: CityLayout; materials: CityMaterials }) {
-  const items = useMemo(() => halos(layout), [layout]);
+  const level = useEmissiveLevel();
+  // 1 wherever the palette gives doors no day level of their own: the halos then stay put.
+  const door = openLevel(level, materials.openDay) / Math.max(level, DAY_EMISSIVE);
+  const items = useMemo(() => halos(layout, door), [layout, door]);
   const resources = useMemo(() => {
     const map = glowTexture();
     const material = new MeshBasicMaterial({

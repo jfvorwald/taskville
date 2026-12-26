@@ -201,6 +201,88 @@ describe("procedural building parts", () => {
     expect(right - left, "Dispatch south wall light width in CSS px").toBeGreaterThanOrEqual(2.5);
   });
 
+  it.each(ordinaryAreas)("puts a lit canopy over the $name door", (area) => {
+    const parts = buildingParts(area);
+    const door = envelope(parts.find(({ role }) => role === "door") as BuildingPart);
+    const wall = envelope(parts.find(({ role }) => role === "body") as BuildingPart);
+    const above = parts
+      .filter(({ role, glow }) => role === "trim" && glow === 0)
+      .map(envelope)
+      .find(
+        (box) =>
+          box.min.y >= door.max.y &&
+          box.min.y < door.max.y + 0.35 &&
+          box.min.x < door.min.x &&
+          box.max.x > door.max.x &&
+          box.max.z >= wall.max.z + 0.1,
+      );
+    expect(above, "canopy").toBeDefined();
+    const strip = parts
+      .filter(({ tone, glow }) => tone === "glass" && glow >= 1)
+      .map(envelope)
+      .find(
+        (box) =>
+          box.max.y <= (above as Box3).min.y + 1e-6 &&
+          box.min.y >= door.max.y &&
+          box.max.x - box.min.x >= door.max.x - door.min.x &&
+          box.max.z > wall.max.z,
+      );
+    expect(strip, "light strip").toBeDefined();
+  });
+
+  it.each(["dispatch", "review", "test_lab", "archives"] as const)(
+    "rims the flat %s roof round a darker inside, clear of the front edge's trim",
+    (id) => {
+      const area = CITY_LAYOUT.areas.find((area) => area.id === id);
+      if (!area) throw new Error(`Missing ${id}`);
+      const { cx, cz, halfX, halfZ } = area.footprint;
+      const top = area.height + 0.25;
+      const parts = buildingParts(area);
+      const onRoof = parts.filter(
+        (part) => part.role === "feature" && Math.abs(envelope(part).min.y - top) < 1e-6,
+      );
+      const floor = onRoof.find(
+        (part) => part.tone === "dark" && part.size.y < 0.05 && part.size.x > halfX,
+      );
+      if (!floor) throw new Error("no darker inside");
+      const rim = onRoof.filter((part) => part.tone === "roof" && part.size.y >= 0.1);
+      expect(rim).toHaveLength(4);
+      const outer = rim.reduce((box, part) => box.union(envelope(part)), new Box3().makeEmpty());
+      // A theme's neon or brass lies along the outermost 12 cm of the roof.
+      expect(outer.max.z).toBeLessThanOrEqual(cz + halfZ - 0.12);
+      expect(outer.min.x).toBeLessThan(cx - halfX + 0.25);
+      expect(outer.max.x).toBeGreaterThan(cx + halfX - 0.25);
+      expect(envelope(floor).max.y).toBeLessThan(outer.max.y);
+    },
+  );
+
+  it("darkens the tops of Security's caps and canopy and of Workshop's skylights", () => {
+    const of = (id: string) => {
+      const area = CITY_LAYOUT.areas.find((area) => area.id === id);
+      if (!area) throw new Error(`Missing ${id}`);
+      return buildingParts(area);
+    };
+    const security = of("security");
+    const lids = security.filter(
+      ({ role, tone, size }) => role === "feature" && tone === "dark" && size.y < 0.05,
+    );
+    const covered = security.filter(
+      ({ role, tone }) => role === "roof" || (role === "feature" && tone === "roof"),
+    );
+    expect(covered).toHaveLength(3);
+    for (const part of covered) {
+      const over = lids.some(
+        (lid) =>
+          Math.abs(envelope(lid).min.y - envelope(part).max.y) < 1e-6 &&
+          Math.abs(lid.position.x - part.position.x) < 1e-6 &&
+          lid.size.x > part.size.x / 2,
+      );
+      expect(over, `lid at x=${part.position.x}`).toBe(true);
+    }
+    const skylights = of("workshop").filter(({ shape }) => shape === "skylight-cap");
+    expect(skylights.map(({ tone }) => tone)).toEqual(["dark", "dark", "dark"]);
+  });
+
   it("builds Security as two pillars and caps on a full base, with a roof spanning the gateway", () => {
     const area = CITY_LAYOUT.areas.find(({ id }) => id === "security");
     if (!area) throw new Error("Missing Security");

@@ -21,6 +21,9 @@ import type { CityMaterials } from "./materials.ts";
 import { type BuildingPart, buildingParts, type PartShape, windowSites } from "./parts.ts";
 
 const DOME_SEGMENTS = 48;
+const DOME_ROWS = 8;
+/** The dome's flat facets, round and up: each catches the light as one. */
+const DOME_FACETS = { round: 12, up: 4 };
 
 function solid(shape: PartShape, door: boolean): BufferGeometry {
   switch (shape) {
@@ -36,7 +39,7 @@ function solid(shape: PartShape, door: boolean): BufferGeometry {
       return new ExtrudeGeometry(section, { depth: 1, bevelEnabled: false });
     }
     case "dome":
-      return new SphereGeometry(0.5, DOME_SEGMENTS, 9, 0, Math.PI * 2, 0, Math.PI / 2);
+      return new SphereGeometry(0.5, DOME_SEGMENTS, DOME_ROWS, 0, Math.PI * 2, 0, Math.PI / 2);
     case "drum":
       return new CylinderGeometry(0.5, 0.5, 1, 20);
     case "dish": {
@@ -46,7 +49,7 @@ function solid(shape: PartShape, door: boolean): BufferGeometry {
         [0.34, 0.08],
         [0.5, 0.24],
         [0.5, 0.265],
-        [0.47, 0.265],
+        [0.455, 0.265],
         [0.35, 0.17],
         [0.17, 0.085],
         [0, 0.065],
@@ -59,6 +62,8 @@ function solid(shape: PartShape, door: boolean): BufferGeometry {
         .rotateZ(-0.23);
     }
     case "roof-light":
+    case "coping":
+    case "floor":
     case "box":
       return door ? new BoxGeometry(1, 1, 1, 6, 3, 1) : new BoxGeometry(1, 1, 1);
     case "door-frame":
@@ -95,12 +100,42 @@ export function partCorners({ position, size, shape }: BuildingPart): Vector3[] 
   return [...corners.values()];
 }
 
+/**
+ * Give every triangle of a facet the facet's own normal, so that the dome is shaded in flat
+ * plates while its outline stays round. The geometry has its own corners for every triangle.
+ */
+function facet(geometry: BufferGeometry): void {
+  const normals = geometry.getAttribute("normal");
+  const uv = geometry.getAttribute("uv");
+  const keys: number[] = [];
+  const sums = new Map<number, Vector3>();
+  const normal = new Vector3();
+  for (let face = 0; face < normals.count; face += 3) {
+    const u = (uv.getX(face) + uv.getX(face + 1) + uv.getX(face + 2)) / 3;
+    const v = (uv.getY(face) + uv.getY(face + 1) + uv.getY(face + 2)) / 3;
+    const key =
+      Math.min(DOME_FACETS.round - 1, Math.floor(u * DOME_FACETS.round)) * DOME_FACETS.up +
+      Math.min(DOME_FACETS.up - 1, Math.floor((1 - v) * DOME_FACETS.up));
+    keys.push(key);
+    const sum = sums.get(key) ?? new Vector3();
+    for (let i = face; i < face + 3; i++) sum.add(normal.fromBufferAttribute(normals, i));
+    sums.set(key, sum);
+  }
+  for (const sum of sums.values()) sum.normalize();
+  keys.forEach((key, face) => {
+    const flat = sums.get(key) as Vector3;
+    for (let i = face * 3; i < face * 3 + 3; i++) normals.setXYZ(i, flat.x, flat.y, flat.z);
+  });
+}
+
 /** Bake procedural solids and palette colors into one draw call per landmark. */
 function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): BufferGeometry {
   const { roof, accent, glass, door } = materials.lambert;
   const glazing = roof.color.clone().lerp(glass.color, 0.34);
   const doorGlass = door.color.clone().lerp(glass.color, 0.2);
   const fascia = roof.color.clone().lerp(accent.color, 0.45);
+  const coping = roof.color.clone().lerp(accent.color, 0.7);
+  const rib = glazing.clone().multiplyScalar(1.7);
   const doorFrame = parts.find(({ shape }) => shape === "door-frame");
   const geometries = parts.map(({ position, size: dimensions, shape, tone, glow, role }) => {
     const edged =
@@ -114,6 +149,7 @@ function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): B
     const geometry = primitive.index ? primitive.toNonIndexed() : primitive;
     if (geometry !== primitive) primitive.dispose();
     fitted(geometry, dimensions);
+    if (shape === "dome") facet(geometry);
 
     const base = materials.lambert[tone].color;
     const positions = geometry.getAttribute("position");
@@ -127,7 +163,12 @@ function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): B
       let shade = 1;
       let strength = glow;
       let dayGlow = 0;
-      if (role === "door" && normals.getZ(i) > 0.99) {
+      if (shape === "coping") {
+        color = coping;
+        shade = normals.getY(i) > 0.5 ? 1.3 : 0.9;
+      } else if (shape === "floor") {
+        shade = 0.7;
+      } else if (role === "door" && normals.getZ(i) > 0.99) {
         // Both glass panes pick up the seam, with less light toward the jambs and canopy.
         const across = (2 * Math.abs(positions.getX(i))) / dimensions.x;
         const up = positions.getY(i) / dimensions.y + 0.5;
@@ -152,14 +193,15 @@ function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): B
         const u = (uv.getX(face) + uv.getX(face + 1) + uv.getX(face + 2)) / 3;
         const segment = Math.floor(u * DOME_SEGMENTS);
         const stride = DOME_SEGMENTS / 6;
-        color = segment % stride === 0 ? fascia : glazing;
-        shade = 0.82 + 0.06 * (segment % 3);
+        color = segment % stride === 0 ? rib : glazing;
+        // Neighbors round the dome differ a little, as panes of glass do.
+        shade = segment % stride === 0 ? 1 : Math.floor((u * DOME_FACETS.round) % 2) ? 0.8 : 1.25;
       } else if (shape === "dish") {
-        // The fifth ring of the lathe profile is the thin outer lip.
+        // The fourth and fifth rings of the lathe profile are the outer edge and its lip.
         const v = (uv.getY(face) + uv.getY(face + 1) + uv.getY(face + 2)) / 3;
-        const rim = v > 0.5 && v < 0.625;
+        const rim = v > 0.375 && v < 0.625;
         color = rim ? glass.color : roof.color;
-        strength = rim ? 0.48 : 0;
+        strength = rim ? 1.5 : 0;
       } else if (edged && normals.getY(i) < 0.5) {
         color = fascia;
         shade = normals.getY(i) < -0.5 ? 0.58 : 1.22;
@@ -253,7 +295,7 @@ export const shapesBuilding = ({ role, tone }: BuildingPart): boolean =>
 export function Buildings({ layout, materials }: { layout: CityLayout; materials: CityMaterials }) {
   const windowGeometry = useMemo(() => new BoxGeometry(0.27, 0.44, 0.055), []);
   const material = useMemo(
-    () => new FacadeMaterial(materials.lampGlow.color, materials.roofDayGlow),
+    () => new FacadeMaterial(materials.doorGlow, materials.roofDayGlow),
     [materials],
   );
   const parts = useMemo(

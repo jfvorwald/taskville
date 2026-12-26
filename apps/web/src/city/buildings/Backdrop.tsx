@@ -61,9 +61,9 @@ const SHADE: readonly Stop[] = [
   { out: 2.8, alpha: 0 },
 ];
 const RIM: readonly Stop[] = [
-  { out: -0.4, alpha: 0.5 },
-  { out: 0, alpha: 0.5 },
-  { out: 0.35, alpha: 0.18 },
+  { out: -0.4, alpha: 0.3 },
+  { out: 0, alpha: 0.3 },
+  { out: 0.35, alpha: 0.1 },
   { out: 1.1, alpha: 0 },
 ];
 

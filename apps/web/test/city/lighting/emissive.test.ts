@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { createLightingController } from "../../../src/city/lighting/controller.ts";
-import { DAY_EMISSIVE, emissiveLevel, paneBoost } from "../../../src/city/lighting/emissive.ts";
+import {
+  DAY_EMISSIVE,
+  emissiveLevel,
+  openLevel,
+  paneBoost,
+} from "../../../src/city/lighting/emissive.ts";
 import { createThemeController } from "../../../src/themes/core/index.ts";
 import { cyberpunkTheme } from "../../../src/themes/cyberpunk/index.ts";
 
@@ -113,5 +118,17 @@ describe("paneBoost", () => {
     expect(Math.max(...shown)).toBe(1);
     expect(shown).toEqual([...shown].sort((a, b) => a - b));
     expect(Number.isFinite(paneBoost(0))).toBe(true);
+  });
+});
+
+describe("openLevel: what windows and doors show", () => {
+  it("is the shared level where a palette gives no day level of its own", () => {
+    for (const level of [DAY_EMISSIVE, 0.5, 1]) expect(openLevel(level)).toBe(level);
+  });
+
+  it("starts the day at the palette's own level and is full by night", () => {
+    expect(openLevel(DAY_EMISSIVE, 0.7)).toBeCloseTo(0.7, 9);
+    expect(openLevel(1, 0.7)).toBeCloseTo(1, 9);
+    expect(openLevel((DAY_EMISSIVE + 1) / 2, 0.7)).toBeCloseTo(0.85, 9);
   });
 });

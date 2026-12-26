@@ -336,9 +336,10 @@ export function GroundLight({
     return { spills, thresholds };
   }, [layout]);
 
-  // Share the lamp material's live color so the spill follows the same clock and palette.
+  // Live colors, so that the light follows the same clock and palette: the lamps' own under the
+  // lamps, the doors' on the steps.
   resources.spill.color = materials.lampGlow.color;
-  resources.thresholds.color = materials.lampGlow.color;
+  resources.thresholds.color = materials.doorGlow;
   return (
     <group name="ground-light" matrixAutoUpdate={false}>
       {/* The cells move with the light, so the bounds they were first given are not theirs. */}

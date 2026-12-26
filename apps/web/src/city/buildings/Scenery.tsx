@@ -1,20 +1,26 @@
 import { useMemo } from "react";
 import { BoxGeometry, Color } from "three";
 import type { CityLayout } from "../layout/index.ts";
+import { PLAZA_HEIGHT } from "./Ground.tsx";
 import { Instances, type InstanceTransform } from "./Instances.tsx";
 import type { CityMaterials } from "./materials.ts";
 
 export const POLE_HEIGHT = 2.2;
 export const TRUNK_HEIGHT = 0.8;
 export const CROWN_SIZE = 1.1;
+const HEAD = { x: 0.32, y: 0.2, z: 0.32 };
 const HEAD_TINT = new Color("#edf6ff").multiplyScalar(1.5);
+/** A tree's two tiers, together as tall as its crown; the upper is narrower and catches light. */
+const LOWER = { height: 0.62, width: 1 };
+const UPPER = { height: CROWN_SIZE - LOWER.height, width: 0.68 };
+const UPPER_TINT = new Color(1.5, 1.5, 1.5);
 
 /** Lamps and trees, every repeated part drawn with one instanced mesh per shape. */
 export function Scenery({ layout, materials }: { layout: CityLayout; materials: CityMaterials }) {
   const geometry = useMemo(
     () => ({
       pole: new BoxGeometry(1, 1, 1),
-      head: new BoxGeometry(0.32, 0.2, 0.32),
+      head: new BoxGeometry(HEAD.x, HEAD.y, HEAD.z),
       trunk: new BoxGeometry(0.25, TRUNK_HEIGHT, 0.25),
       crown: new BoxGeometry(CROWN_SIZE, CROWN_SIZE, CROWN_SIZE),
     }),
@@ -40,12 +46,36 @@ export function Scenery({ layout, materials }: { layout: CityLayout; materials: 
     const crowns: InstanceTransform[] = [];
     for (const tree of layout.props.trees) {
       trunks.push({ x: tree.x, y: (TRUNK_HEIGHT * tree.scale) / 2, z: tree.z, scale: tree.scale });
-      crowns.push({
+      const tier = ({ height, width }: typeof LOWER, from: number) => ({
         x: tree.x,
-        y: TRUNK_HEIGHT * tree.scale + (CROWN_SIZE * tree.scale) / 2,
+        y: (TRUNK_HEIGHT + from + height / 2) * tree.scale,
         z: tree.z,
-        scale: tree.scale,
+        scale: {
+          x: width * tree.scale,
+          y: (height / CROWN_SIZE) * tree.scale,
+          z: width * tree.scale,
+        },
       });
+      crowns.push(tier(LOWER, 0), { ...tier(UPPER, LOWER.height), color: UPPER_TINT });
+    }
+    // A frame of light round the plaza's lit centre, flat: somebody may stand there.
+    const { plaza } = layout;
+    for (const side of [-0.6, 0.6]) {
+      const y = PLAZA_HEIGHT + 0.004;
+      heads.push(
+        {
+          x: plaza.cx + side,
+          y,
+          z: plaza.cz,
+          scale: { x: 0.07 / HEAD.x, y: 0.04, z: 1.27 / HEAD.z },
+        },
+        {
+          x: plaza.cx,
+          y,
+          z: plaza.cz + side,
+          scale: { x: 1.13 / HEAD.x, y: 0.04, z: 0.07 / HEAD.z },
+        },
+      );
     }
     return { poles, heads, trunks, crowns };
   }, [layout, materials]);

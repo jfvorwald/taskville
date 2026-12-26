@@ -2,6 +2,7 @@ import { Canvas, type RootState } from "@react-three/fiber";
 import {
   type Camera,
   type CanvasTexture,
+  Color,
   DoubleSide,
   type InstancedMesh,
   Matrix4,
@@ -17,6 +18,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { createBuildingFader } from "../interaction/fade.ts";
 import { CITY_LAYOUT } from "../layout/index.ts";
+import { DAY_EMISSIVE } from "../lighting/emissive.ts";
 import { CityScene } from "./CityScene.tsx";
 import { setGroundLightKey } from "./GroundLight.tsx";
 import { Halos } from "./Halos.tsx";
@@ -191,6 +193,42 @@ describe("ground light", () => {
         1,
       ).data[3] ?? 0;
     expect(lamps.filter(({ x, z }) => alpha(x, z) === 0)).toEqual([]);
+  });
+});
+
+describe("a palette that lights windows and doors by day", () => {
+  it("lights the doors with them, and no street lamp", async () => {
+    const palette = { ...DEFAULT_CITY_PALETTE, openDay: 1 };
+    setSharedEmissiveLevel(DAY_EMISSIVE);
+    await render(
+      <Canvas
+        frameloop="never"
+        onCreated={(s) => {
+          state = s;
+        }}
+      >
+        <CityScene palette={palette} />
+      </Canvas>,
+    );
+    await vi.waitFor(() => expect(state?.scene.getObjectByName("halos")).toBeDefined());
+    await new Promise((r) => setTimeout(r, 200));
+    const mesh = (name: string, child: number) =>
+      ((state as RootState).scene.getObjectByName(name) as Object3D).children[child] as Mesh;
+    const light = (name: string, child: number) => mesh(name, child).material as MeshBasicMaterial;
+    const full = new Color(palette.lampGlow).getHexString();
+    const dim = new Color(palette.lampGlow).multiplyScalar(DAY_EMISSIVE).getHexString();
+    // The contact shadow, the lamps' pools, then the light on each door step.
+    expect(light("ground-light", 1).color.getHexString()).toBe(dim);
+    expect(light("ground-light", 2).color.getHexString()).toBe(full);
+    const halos = state?.scene.getObjectByName("halos")?.children[0] as InstancedMesh;
+    const strength = (i: number) => {
+      const color = new Color();
+      halos.getColorAt(i, color);
+      return color.r;
+    };
+    // Lamps come first in the list and doors last.
+    expect(strength(0)).toBeCloseTo(1, 5);
+    expect(strength(halos.count - 1)).toBeCloseTo(0.7 / DAY_EMISSIVE, 5);
   });
 });
 

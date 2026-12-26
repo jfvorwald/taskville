@@ -1,14 +1,18 @@
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import { Color, MeshBasicMaterial, MeshLambertMaterial } from "three";
-import { paneBoost } from "../lighting/emissive.ts";
+import { openLevel, paneBoost } from "../lighting/emissive.ts";
 import type { CityPalette } from "./palette.ts";
 
-type ExtraColor = "roofDayGlow" | "halo" | "shade" | "rim";
+/** Palette entries that no lit material is made from. */
+type ExtraColor = "roofDayGlow" | "halo" | "shade" | "rim" | "openDay";
 
 export interface CityMaterials {
   lambert: Record<keyof Omit<CityPalette, ExtraColor>, MeshLambertMaterial>;
   windowGlow: MeshBasicMaterial;
   lampGlow: MeshBasicMaterial;
+  /** The lamps' color at the level of windows and doors: the light on and around a door. */
+  doorGlow: Color;
+  openDay: number | undefined;
   roofDayGlow: Color;
 }
 
@@ -22,7 +26,9 @@ export function applyEmissiveLevel(
   level: number,
   palette: CityPalette,
 ): void {
-  materials.windowGlow.color.set(palette.windowGlow).multiplyScalar(level);
+  materials.windowGlow.color
+    .set(palette.windowGlow)
+    .multiplyScalar(openLevel(level, palette.openDay));
   materials.lampGlow.color.set(palette.lampGlow).multiplyScalar(level);
 }
 
@@ -47,15 +53,15 @@ function subscribeEmissiveLevel(listener: () => void): () => void {
 
 const readEmissiveLevel = () => sharedEmissiveLevel;
 
-/** The shared emissive level. */
-function useEmissiveLevel(): number {
+/** The shared emissive level, for what is colored by more than the two glow materials. */
+export function useEmissiveLevel(): number {
   return useSyncExternalStore(subscribeEmissiveLevel, readEmissiveLevel);
 }
 
 /** Shared materials for the whole city, created once per palette and disposed on change. */
 export function useCityMaterials(palette: CityPalette): CityMaterials {
   const materials = useMemo(() => {
-    const { roofDayGlow, halo, shade, rim, ...surfaceColors } = palette;
+    const { roofDayGlow, halo, shade, rim, openDay, ...surfaceColors } = palette;
     const lambert = {} as CityMaterials["lambert"];
     for (const key of Object.keys(surfaceColors) as Array<keyof typeof surfaceColors>) {
       lambert[key] = new MeshLambertMaterial({ color: surfaceColors[key] });
@@ -64,6 +70,8 @@ export function useCityMaterials(palette: CityPalette): CityMaterials {
       lambert,
       windowGlow: new MeshBasicMaterial({ color: palette.windowGlow }),
       lampGlow: new MeshBasicMaterial({ color: palette.lampGlow }),
+      doorGlow: new Color(palette.lampGlow),
+      openDay,
       roofDayGlow: new Color(roofDayGlow ?? 0),
     };
   }, [palette]);
@@ -73,7 +81,9 @@ export function useCityMaterials(palette: CityPalette): CityMaterials {
     applyEmissiveLevel(materials, level, palette);
     // Panes are lifted by day here, on the one material they share: a light change then leaves
     // the window instances alone, and those of a faded building stay hidden.
-    materials.windowGlow.color.multiplyScalar(paneBoost(level));
+    const open = openLevel(level, palette.openDay);
+    materials.windowGlow.color.multiplyScalar(paneBoost(open));
+    materials.doorGlow.set(palette.lampGlow).multiplyScalar(open);
     // The daylight tint tapers as the existing nighttime illumination takes over.
     materials.roofDayGlow.set(palette.roofDayGlow ?? 0).multiplyScalar(1 - level);
   }, [materials, level, palette]);

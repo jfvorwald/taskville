@@ -22,6 +22,8 @@ export interface CityPalette extends Record<Tone, string> {
   halo?: string;
   shade?: string;
   rim?: string;
+  /** The level windows and doors show in full day, 0 to 1. Without it they follow the lamps. */
+  openDay?: number;
 }
 
 export const DEFAULT_CITY_PALETTE: CityPalette = {
