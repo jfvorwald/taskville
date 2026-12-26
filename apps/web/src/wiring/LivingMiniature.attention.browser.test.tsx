@@ -64,6 +64,21 @@ describe("sound, title and notifications", () => {
     await getSoundscape().enable();
     return shown;
   }
+  const lost = () => page.getByText(/^Connection lost|^Taskville cannot be reached/).elements();
+  /**
+   * Drops the city's stream and waits until another is live, with every project. What is told
+   * before its registry is in would be read while catching up, and nothing read so is announced.
+   */
+  async function reconnected(harness: ReturnType<typeof appEngine>, meanwhile = () => {}) {
+    const registry = harness.engine.hold((url) => url.includes("view=city"));
+    act(() => harness.engine.drop());
+    await expect.poll(() => registry.held(), WAIT).toBe(1);
+    await expect.poll(lost, WAIT).not.toEqual([]);
+    act(meanwhile);
+    registry.release();
+    // The registry is taken in at once: with nothing missed, every project is live with it.
+    await expect.poll(lost, WAIT).toEqual([]);
+  }
   const bridged = (
     emit: ReturnType<typeof eventLog>,
     agentId: string,
@@ -113,12 +128,8 @@ describe("sound, title and notifications", () => {
     await page.getByRole("button", { name: /^Back to live/ }).click(WAIT);
     await row(/beta lead/).click();
     nothingNew();
-    const reads = () => harness.engine.requests.filter((r) => r.url.includes("events")).length;
-    const before = reads();
-    act(() => harness.engine.drop());
-    await expect.poll(reads, WAIT).toBeGreaterThan(before);
-    await expect.poll(() => attentionStore.getState().ready, WAIT).toBe(true);
-    await expect.poll(() => document.title, WAIT).toBe("(2) Taskville");
+    await reconnected(harness);
+    expect(document.title).toBe("(2) Taskville");
     nothingNew();
 
     // In History a new live request still chimes, once.
@@ -127,6 +138,25 @@ describe("sound, title and notifications", () => {
     await expect.poll(() => shown.length, WAIT).toBe(3);
     expect(audio.cues).toEqual(["chime", "chime", "chime"]);
     expect(harness.commands).toEqual([]);
+  });
+
+  // Pins what is done today; whether it should change is the owner's to decide.
+  it("shows and counts what opened while the stream was away, without chime or notification", async () => {
+    const harness = twins();
+    const { alpha } = harness.projects;
+    const shown = await listening(harness, 2);
+    await expect.poll(() => document.title, WAIT).toBe("(2) Taskville");
+
+    await reconnected(harness, () => harness.engine.publish(...asks(alpha.emit, "third", "r3")));
+    const itsCard = () => document.querySelector('[data-testid="agent-label"][data-request="r3"]');
+    await expect.poll(itsCard, WAIT).not.toBeNull();
+    await expect.poll(() => document.title, WAIT).toBe("(3) Taskville");
+    expect(audio.cues).toEqual([]);
+    expect(shown).toHaveLength(0);
+    // The page is listening: what is heard live is announced.
+    act(() => harness.engine.publish(...asks(alpha.emit, "fourth", "r4")));
+    await expect.poll(() => shown.length, WAIT).toBe(1);
+    expect(audio.cues).toEqual(["chime"]);
   });
 
   // Breaks if the bridge's request is taken for a second one beside the notice it replaces.
