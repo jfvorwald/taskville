@@ -157,6 +157,9 @@
 }
 
 .actions button {
+  /* A finger's room for what allows, denies or opens (M11.18). */
+  min-width: 44px;
+  min-height: 44px;
   padding: 6px 14px;
   border: 0;
   border-radius: var(--tv-radius);

@@ -490,3 +490,23 @@ it.each([
   expect(place()).toEqual(before);
   expect(Math.min(...before.slice(2))).toBeGreaterThanOrEqual(44);
 });
+
+it.each([
+  { width: 1440, height: 900 },
+  { width: 390, height: 844 },
+  { width: 480, height: 360 },
+])("gives every control of the review card a finger's room, $width x $height", async (size) => {
+  const { engine } = askers(1);
+  await appOn(engine, "p", size);
+  await vi.waitFor(() => expect(button(/^1 needs you$/u) ?? button(/need/u)).toBeDefined(), WAIT);
+  (button(/^1 needs you$/u) ?? button(/need/u))?.click();
+  await vi.waitFor(() => expect(cardText()).toContain("Allow once"), WAIT);
+  const card = one("action-card") as HTMLElement;
+  const low = all("button", card)
+    .filter((el) => {
+      const box = el.getBoundingClientRect();
+      return box.width > 1 && (box.width < 43.5 || box.height < 43.5);
+    })
+    .map((el) => el.textContent);
+  expect(low).toEqual([]);
+});
