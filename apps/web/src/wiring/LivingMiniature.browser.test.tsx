@@ -10,7 +10,14 @@ import {
   replay,
 } from "../../../../packages/domain/src/reducer/index.ts";
 import { storedEnvelopeSchemas } from "../../../../packages/protocol/src/index.ts";
-import { at, eventLog, FakeCityEngine, SECRET, sse } from "../../test/data/fake-city-engine.ts";
+import {
+  at,
+  eventLog,
+  FakeCityEngine,
+  isSnapshot,
+  SECRET,
+  sse,
+} from "../../test/data/fake-city-engine.ts";
 import { App } from "../App.tsx";
 import { getSoundscape } from "../audio/index.ts";
 import { envelopeFor } from "../city/crew/envelopes/envelopes.ts";
@@ -21,7 +28,12 @@ import { dispatchQueue } from "../city/crew/teams/queue.ts";
 import { selectionStore } from "../city/interaction/selection.ts";
 import { movementLabels } from "../city/movement/labels.ts";
 import type { StoredEnvelope } from "../data/domain.ts";
-import { DEFAULT_PROJECT_ID, filterProject, selectProject } from "../data/project.ts";
+import {
+  DEFAULT_PROJECT_ID,
+  filterProject,
+  projectSelection,
+  selectProject,
+} from "../data/project.ts";
 import { type DataStore, dataStore } from "../data/store.ts";
 import { attentionStore } from "../overlays/header/attentionSync.ts";
 import { getSettingsStore } from "../overlays/settings/store.ts";
@@ -95,6 +107,10 @@ function appEngine(engine = new FakeCityEngine()) {
   const commands: Record<string, unknown>[] = [];
   const inputs = new Map<string, unknown>();
   const costs: string[] = [];
+  /** What a panel asked an agent's feed, and whether it still listens. */
+  const panelFeeds: { project: string | null; signal: AbortSignal }[] = [];
+  /** Held commands are answered only when let go. */
+  let commandGate: Promise<void> = Promise.resolve();
   /** Held input reads are answered only when let go. */
   let inputGate: Promise<void> = Promise.resolve();
   let peak = 0;
@@ -161,8 +177,22 @@ function appEngine(engine = new FakeCityEngine()) {
       const tokens = { input: 1000, output: 200, cacheRead: 0, cacheCreation: 0 };
       return json({ tokens, costUsd: 1.5 });
     }
+    if (area === "agents" && leaf === "feed") {
+      const signal = init?.signal as AbortSignal;
+      signal.throwIfAborted();
+      panelFeeds.push({ project: url.searchParams.get("projectId"), signal });
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          signal.addEventListener("abort", () =>
+            controller.error(new DOMException("aborted", "AbortError")),
+          );
+        },
+      });
+      return new Response(body);
+    }
     if (url.pathname === "/v1/commands") {
       commands.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      await commandGate;
       return json({ command: { id: `c${commands.length}`, status: "delivered" } });
     }
     const response = await engine.fetch(input, init);
@@ -180,6 +210,16 @@ function appEngine(engine = new FakeCityEngine()) {
       });
       return release;
     },
+    holdCommands() {
+      let release = () => {};
+      commandGate = new Promise((resolve) => {
+        release = resolve;
+      });
+      return release;
+    },
+    panelFeeds,
+    /** The projects whose agent feeds are still listened to. */
+    listening: () => panelFeeds.filter((f) => !f.signal.aborted).map((f) => f.project),
     /** The agent IDs whose cost was asked for. */
     costs,
     /** What the bridge holds for a project's request. */
@@ -973,7 +1013,7 @@ describe("the all-project city", () => {
       expect(page.getByRole("button", { name }).elements()).toEqual([]);
     }
 
-    await page.getByRole("button", { name: "Return live" }).click();
+    await page.getByRole("button", { name: /^Back to live/ }).click();
     await expect.poll(() => harness.cityUrls().at(-1), WAIT).not.toContain("observer=true");
     await expect.poll(() => rows().length, WAIT).toBe(2);
     await expect.poll(() => card()?.textContent, WAIT).toContain("echo exact-beta");
@@ -1275,7 +1315,8 @@ describe("the all-project city", () => {
     await mount(harness);
     await expect.poll(() => rows().length, WAIT).toBe(2);
     await page.getByRole("button", { name: "Close the agent list" }).click();
-    act(() => selectProject(of));
+    // The filter says whose recording H opens (M11.19).
+    act(() => filterProject(of));
     await userEvent.keyboard("h");
     await expect.poll(() => document.querySelector('[title^="HISTORY"]'), WAIT).not.toBeNull();
     // Both projects call their agent "lead" and their request "r1".
@@ -1436,7 +1477,7 @@ function neighbours() {
     ),
   ]);
   harness.hold("beta", "r1", "echo exact-beta");
-  return Object.assign(harness, { alpha });
+  return Object.assign(harness, { alpha, beta });
 }
 
 const cardsAsking = (asking: boolean) =>
@@ -1827,6 +1868,322 @@ describe("review 396 and the small sizes", () => {
 
     await userEvent.selectOptions(projectList(), "");
     await expect.poll(drawnCards, WAIT).toEqual(EVERYONE);
+  });
+});
+
+/** Whether a recording is shown, and who is in the list. */
+const recording = () => document.querySelector('[title^="HISTORY"]') !== null;
+const listed = () =>
+  rows()
+    .map((r) => r.querySelector("bdi")?.textContent ?? "")
+    .sort();
+const ALPHAS = ["alpha lead", "alpha scout"];
+const BETAS = ["asker", "beta lead", "beta scout"];
+const openHistory = () => page.getByRole("button", { name: "History", exact: true }).click(WAIT);
+const backToLive = () => page.getByRole("button", { name: /^Back to live/u });
+const box = (element: Element) => element.getBoundingClientRect();
+
+describe("History of one project", () => {
+  it("opens the filtered project's recording, whoever is open", async () => {
+    const harness = neighbours();
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(5);
+    await closeList();
+    await filterButton("alpha").click();
+    await openList();
+    await row(/^asker,/).click();
+    await expect.poll(() => card()?.textContent, WAIT).toContain("echo exact-beta");
+
+    await openHistory();
+    await expect.poll(recording, WAIT).toBe(true);
+    await expect.poll(listed, WAIT).toEqual(ALPHAS);
+    expect(chosenFilters()).toEqual(["Project alpha"]);
+  });
+
+  it("opens the recording of whoever is open where no filter is on", async () => {
+    const harness = neighbours();
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(5);
+    await row(/^beta lead,/).click();
+    await expect.poll(panelName, WAIT).toBe("beta lead");
+    await openHistory();
+    await expect.poll(listed, WAIT).toEqual(BETAS);
+    expect(chosenFilters()).toEqual(["Project beta"]);
+  });
+
+  it.each(["alpha", "beta"])(
+    "opens the project that changed last where nothing is chosen: %s",
+    async (last) => {
+      const harness = neighbours();
+      await mount(harness);
+      await expect.poll(() => rows().length, WAIT).toBe(5);
+      const emit = last === "alpha" ? harness.alpha : harness.beta;
+      act(() =>
+        harness.engine.publish(
+          emit("test.result", { passed: 1, failed: 0, skipped: 0 }, { agentId: "lead", at: 20 }),
+        ),
+      );
+      await expect.poll(footLine, WAIT).toContain(`Project ${last}`);
+      await openHistory();
+      await expect.poll(listed, WAIT).toEqual(last === "alpha" ? ALPHAS : BETAS);
+    },
+  );
+
+  it("changes whose recording it is from the header, and gives the live filter back", async () => {
+    const harness = neighbours();
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(5);
+    await closeList();
+    await filterButton("alpha").click();
+    await openHistory();
+    await expect.poll(recording, WAIT).toBe(true);
+    await openList();
+    await expect.poll(listed, WAIT).toEqual(ALPHAS);
+
+    await closeList();
+    await filterButton("beta").click();
+    await openList();
+    await expect.poll(listed, WAIT).toEqual(BETAS);
+    expect(recording()).toBe(true);
+    expect(chosenFilters()).toEqual(["Project beta"]);
+    // The live filter is what it was: the recording's choice is its own.
+    expect(remembered()).toBe("alpha");
+
+    await backToLive().click();
+    await expect.poll(recording, WAIT).toBe(false);
+    await expect.poll(() => chosenFilters(), WAIT).toEqual(["Project alpha"]);
+    await expect.poll(() => told(harness), WAIT).toBe("alpha");
+    await expect.poll(() => rows().length, WAIT).toBe(5);
+    expect(harness.peak()).toBe(1);
+  });
+
+  it("has one way back to live, which says how many need you", async () => {
+    const harness = neighbours();
+    await mount(harness, { list: false });
+    await openHistory();
+    await expect.poll(recording, WAIT).toBe(true);
+    await expect.element(backToLive(), WAIT).toHaveTextContent("Back to live · 1 needs you");
+    expect(page.getByRole("button", { name: /return live/i }).elements()).toEqual([]);
+    act(() => harness.engine.publish(...asks(harness.alpha, "second", "r2")));
+    await expect.element(backToLive(), WAIT).toHaveTextContent("Back to live · 2 need you");
+  });
+
+  it.each([
+    [390, 844],
+    [320, 640],
+    [480, 360],
+    [768, 1024],
+  ])("keeps one calm row over the recording at %i x %i", async (width, height) => {
+    await page.viewport(width, height);
+    const harness = neighbours();
+    await mount(harness, { list: false });
+    await openHistory();
+    await expect.poll(recording, WAIT).toBe(true);
+    await expect.element(backToLive(), WAIT).toBeVisible();
+    // No column of chips: the bell counts what other projects need.
+    expect(
+      page.getByRole("button", { name: /Back to Unsorted|^Project \w+: \d/u }).elements(),
+    ).toEqual([]);
+    await expect
+      .element(page.getByRole("button", { name: "Live: 1 needs you" }), WAIT)
+      .toBeVisible();
+    // The list says whose recording it is, and offers no view of all of them.
+    const list = () => projectList().element() as HTMLSelectElement;
+    await expect
+      .poll(() => [...list().options].map((o) => o.value), WAIT)
+      .toEqual(["alpha", "beta"]);
+    // The time and the way back stand on one row, under the header, clear of each other.
+    const time = () => document.querySelector('[title^="HISTORY"]') as HTMLElement;
+    const back = () => backToLive().element() as HTMLElement;
+    await expect
+      .poll(
+        () => box(back()).top < box(time()).bottom && box(time()).top < box(back()).bottom,
+        WAIT,
+      )
+      .toBe(true);
+    expect(box(time()).right).toBeLessThanOrEqual(box(back()).left);
+    expect(box(back()).right).toBeLessThanOrEqual(width);
+    expect(box(back()).height).toBeGreaterThanOrEqual(44);
+    expect(time().scrollWidth, "the time is whole").toBeLessThanOrEqual(time().clientWidth);
+    expect(time().scrollHeight, "the time is whole").toBeLessThanOrEqual(time().clientHeight);
+    // The recording is of another day, which is said with its time.
+    expect(time().textContent).toContain(new Date("2026-10-30T10:00:00Z").toLocaleDateString());
+    // And nothing stands empty between the list and the recording's controls.
+    const under = () => document.querySelector("#history-time")?.parentElement as HTMLElement;
+    const reading = () => document.querySelector('[data-testid="reading-list"]');
+    if (height >= 540) {
+      await expect
+        .poll(() => box(under()).top - box(reading() as Element).bottom, WAIT)
+        .toBeLessThanOrEqual(8);
+      expect(box(under()).top - box(reading() as Element).bottom).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it("says a moment of today by its time of day alone on a phone (M11.19)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-30T18:00:00Z"));
+    try {
+      await page.viewport(390, 844);
+      await mount(neighbours(), { list: false });
+      await openHistory();
+      const time = () => document.querySelector('[title^="HISTORY"]') as HTMLElement;
+      await expect.poll(() => time()?.textContent, WAIT).toMatch(/^HISTORY/);
+      const day = new Date("2026-10-30T10:00:00Z").toLocaleDateString();
+      expect(time().textContent).not.toContain(day);
+      expect(time().title).toContain(day);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+// Stage B's evidence: what is open belongs to its own project, also where the IDs repeat.
+describe("what is open and its project", () => {
+  const allow = () => page.getByRole("button", { name: "Allow once" });
+  const close = () => page.getByRole("button", { name: "Close", exact: true }).click(WAIT);
+  const tab = (name: string) => page.getByRole("tab", { name }).click(WAIT);
+
+  it("reads the open agent's feed from its own project, and closes it with the panel", async () => {
+    const harness = neighbours();
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(5);
+
+    await row(/^beta lead,/).click();
+    await tab("Live");
+    await expect.poll(() => harness.listening(), WAIT).toEqual(["beta"]);
+    await tab("Files");
+    await expect.poll(() => harness.listening(), WAIT).toEqual(["beta"]);
+
+    // The same agent ID in the other project: the first feed is closed.
+    await row(/^alpha lead,/).click();
+    await expect.poll(() => harness.listening(), WAIT).toEqual(["alpha"]);
+    await close();
+    await expect.poll(() => harness.listening(), WAIT).toEqual([]);
+    expect(harness.peak()).toBe(1);
+  });
+
+  it("asks nothing of another project's feed for the same agent in History", async () => {
+    const harness = neighbours();
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(5);
+    await closeList();
+    await filterButton("beta").click();
+    await openHistory();
+    await expect.poll(() => listed(), WAIT).toEqual(BETAS);
+    await openList();
+    await row(/^beta lead,/).click();
+    await expect.element(page.getByRole("tab", { name: "Live" }), WAIT).toBeVisible();
+    await tab("Files");
+    await expect
+      .element(page.getByText("Files are not available for this history view."), WAIT)
+      .toBeVisible();
+    expect(harness.listening()).toEqual([]);
+  });
+
+  it("drops a recording that arrives after its project was left", async () => {
+    await page.viewport(1440, 900);
+    const harness = neighbours();
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(5);
+    await closeList();
+    await filterButton("alpha").click();
+    const held = harness.engine.hold((url) => url.includes("live%3Aalpha/events"));
+    await openHistory();
+    await expect.poll(held.held, WAIT).toBe(1);
+
+    await filterButton("beta").click();
+    await expect.poll(() => harness.engine.aborted.join(), WAIT).toContain("live%3Aalpha/events");
+    held.release();
+    await expect.poll(() => projectSelection.getState().projectId, WAIT).toBe("beta");
+    // The recording's button asks again, for the project now in view.
+    expect(recording()).toBe(false);
+    await openHistory();
+    await expect.poll(() => listed(), WAIT).toEqual(BETAS);
+  });
+
+  it("keeps an answer that lands after another project was opened with its own request", async () => {
+    const harness = twins();
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(2);
+    const release = harness.holdCommands();
+    await row(/beta lead/).click();
+    await expect.element(allow(), WAIT).toBeEnabled();
+    await allow().click();
+    await expect.poll(() => harness.commands.length, WAIT).toBe(1);
+
+    await row(/alpha lead/).click();
+    await expect.poll(() => card()?.textContent, WAIT).toContain("echo exact-alpha");
+    release();
+    await expect.element(allow(), WAIT).toBeEnabled();
+    expect(card()?.getAttribute("data-state")).toBe("open");
+
+    await row(/beta lead/).click();
+    await expect.poll(() => card()?.getAttribute("data-state"), WAIT).toBe("sent");
+    expect(harness.commands).toMatchObject([{ projectId: "beta", requestId: "r1" }]);
+  });
+
+  it("takes an open card and its answer away on unpair", async () => {
+    const harness = twins();
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(2);
+    await row(/beta lead/).click();
+    await expect.element(allow(), WAIT).toBeEnabled();
+
+    act(() => pairing.set({ status: "unpaired" }));
+    await expect.element(page.getByText("Not paired")).toBeVisible();
+    expect(card()).toBeNull();
+    expect(allow().elements()).toEqual([]);
+    await userEvent.keyboard("1{Enter}");
+    expect(harness.commands).toEqual([]);
+    await expect.poll(() => harness.open(), WAIT).toBe(0);
+  });
+
+  it("stops one project's actions while it is offline, keeps its scene and says so", async () => {
+    const harness = twins();
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(2);
+    await row(/alpha lead/).click();
+    await expect.element(allow(), WAIT).toBeEnabled();
+
+    harness.engine.fail(
+      (url) => isSnapshot(url) && url.includes("/alpha/"),
+      () => new Response("{}", { status: 503 }),
+      1_000,
+    );
+    act(() => harness.engine.gap("alpha"));
+    await expect.poll(() => card()?.textContent, WAIT).toContain("Not connected to Taskville");
+    for (const button of allow().elements()) expect(button).toBeDisabled();
+    expect(rows()).toHaveLength(2);
+
+    // The other project goes on.
+    await row(/beta lead/).click();
+    await expect.element(allow(), WAIT).toBeEnabled();
+    expect(card()?.textContent).not.toContain("Not connected");
+  });
+
+  it("catches up, over one stream, when a hidden tab resumes", async () => {
+    const harness = neighbours();
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(5);
+    let visibility = "hidden";
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => visibility,
+    });
+    try {
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        harness.engine.drop();
+        harness.engine.append(...asks(harness.alpha, "second", "r2"));
+      });
+      visibility = "visible";
+      act(() => void document.dispatchEvent(new Event("visibilitychange")));
+      await expect.poll(() => rows().length, WAIT).toBe(6);
+      await expect.poll(() => harness.open(), WAIT).toBe(1);
+      expect(harness.peak()).toBe(1);
+    } finally {
+      Reflect.deleteProperty(document, "visibilityState");
+    }
   });
 });
 

@@ -352,12 +352,12 @@
 /* A recording's own controls stand at the foot. */
 .reading.past,
 .compact.past {
-  bottom: 40vh;
+  bottom: var(--tv-past, 40vh);
 }
 
 @media (max-height: 539px) {
   .compact.past {
-    bottom: 30vh;
+    bottom: var(--tv-past, 30vh);
   }
 }
 

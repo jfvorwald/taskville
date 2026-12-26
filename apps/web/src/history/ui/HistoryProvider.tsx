@@ -1,7 +1,12 @@
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { storedEnvelopeSchema } from "../../../../../packages/protocol/src/index.ts";
 import type { StoredEnvelope } from "../../data/domain.ts";
-import { useCurrentProjectId } from "../../data/project.ts";
+import {
+  projectSelection,
+  recordingOf,
+  selectProject,
+  useCurrentProjectId,
+} from "../../data/project.ts";
 import { createDataStore, type DataStore, dataStore } from "../../data/store.ts";
 import { SESSION_HEADER } from "../../pairing/pair.ts";
 import { useSession } from "../../pairing/session.tsx";
@@ -58,6 +63,8 @@ interface Presentation {
   pending: boolean;
   error: string | null;
   enter(): void;
+  /** Whose recording is shown; while one is, choosing another stays in History. */
+  openProject(projectId: string): void;
   enterTask(agentId: string, taskId: string): void;
   seek(time: number): void;
   exit(): void;
@@ -88,6 +95,7 @@ const fallback: Presentation = {
   pending: false,
   error: null,
   enter() {},
+  openProject: selectProject,
   enterTask() {},
   seek() {},
   exit() {},
@@ -118,6 +126,11 @@ export function HistoryProvider({
     value: Presentation;
   } | null>(null);
   useEffect(() => {
+    // The project of what is shown. Followed here, not by the effect, so that another recording can
+    // be opened without a moment of the live view.
+    let project = projectSelection.getState().projectId;
+    /** The project whose recording was asked for, until it is the one read. */
+    let switching: string | null = null;
     let active = true;
     let generation = 0;
     let metadata: AbortController | undefined;
@@ -163,12 +176,12 @@ export function HistoryProvider({
       presentedSequence = null;
     }
     const snapshot = createDataStore({ now: () => replayTime });
-    snapshot.getState().reset(projectId);
+    snapshot.getState().reset(project);
     let value: Presentation;
     function publish(update: Partial<Presentation>) {
       if (!active) return;
       value = { ...value, ...update };
-      setCurrent({ projectId, secret, value });
+      setCurrent({ projectId: project, secret, value });
     }
     function cancel() {
       generation += 1;
@@ -289,7 +302,7 @@ export function HistoryProvider({
           const event = storedEnvelopeSchema.parse(raw);
           const time = momentTime(timeline, event);
           if (
-            event.projectId !== projectId ||
+            event.projectId !== project ||
             event.ingestSequence !== expected ||
             expected > to ||
             !Number.isFinite(time) ||
@@ -465,7 +478,7 @@ export function HistoryProvider({
       if (!active || value.mode !== "history" || value.pending) return;
       const requestGeneration = generation;
       try {
-        const response = await fetch(`/v1/projects/${encodeURIComponent(projectId)}/timelines`, {
+        const response = await fetch(`/v1/projects/${encodeURIComponent(project)}/timelines`, {
           headers: { [SESSION_HEADER]: secret },
         });
         if (!response.ok) return;
@@ -474,23 +487,26 @@ export function HistoryProvider({
           !active ||
           requestGeneration !== generation ||
           value.pending ||
-          body?.projectId !== projectId ||
+          body?.projectId !== project ||
           !Array.isArray(body.timelines)
         )
           return;
-        publish({ timelines: timelineChoices(body, projectId) });
+        publish({ timelines: timelineChoices(body, project) });
       } catch {
         // The list on screen stays valid; the next focus tries again.
       }
     }
-    async function enter(target?: { agentId: string; taskId: string }, chosen?: string) {
-      if (
-        !active ||
-        value.pending ||
-        (value.mode === "history" && chosen === undefined) ||
-        dataStore.getState().projectId !== projectId
-      )
+    async function enter(
+      target?: { agentId: string; taskId: string },
+      chosen?: string,
+      moved = false,
+    ) {
+      if (!active) return;
+      if (!moved && (value.pending || (value.mode === "history" && chosen === undefined))) return;
+      if (dataStore.getState().projectId !== project) {
+        if (moved) exit();
         return;
+      }
       if (target && currentTaskId(dataStore.getState().state, target.agentId) !== target.taskId)
         return;
       cancel();
@@ -499,16 +515,16 @@ export function HistoryProvider({
       metadata = abort;
       publish({ pending: true, error: null });
       try {
-        const response = await fetch(`/v1/projects/${encodeURIComponent(projectId)}/timelines`, {
+        const response = await fetch(`/v1/projects/${encodeURIComponent(project)}/timelines`, {
           headers: { [SESSION_HEADER]: secret },
           signal: abort.signal,
         });
         if (!response.ok) throw new Error("metadata");
         const body = await response.json();
         if (!active || requestGeneration !== generation) return;
-        if (body?.projectId !== projectId || !Array.isArray(body.timelines))
+        if (body?.projectId !== project || !Array.isArray(body.timelines))
           throw new Error("metadata");
-        const choices = timelineChoices(body, projectId);
+        const choices = timelineChoices(body, project);
         // Without a live recording the newest archive (latest end) is the way in.
         const timeline =
           chosen !== undefined
@@ -639,10 +655,22 @@ export function HistoryProvider({
         }
       }
     }
+    /** Reads another project and shows its recording. */
+    function move(next: string) {
+      switching = next;
+      selectProject(next);
+    }
     value = {
       ...fallback,
       enter: () => {
-        void enter();
+        if (value.pending || value.mode === "history") return;
+        const wanted = recordingOf.choose?.() ?? project;
+        if (wanted === project) void enter();
+        else move(wanted);
+      },
+      openProject: (next) => {
+        if (value.mode !== "history") selectProject(next);
+        else if (next !== project) move(next);
       },
       enterTask: (agentId, taskId) => {
         void enter({ agentId, taskId });
@@ -661,16 +689,46 @@ export function HistoryProvider({
     };
     publish({});
     const unsubscribeLive = dataStore.subscribe((next, before) => {
-      if (next.projectId !== before.projectId || next.resetGeneration !== before.resetGeneration)
+      if (next.projectId !== before.projectId) {
+        // A move asked for here is taken up where the project is chosen.
+        if (next.projectId !== project && next.projectId !== switching) exit();
+      } else if (next.resetGeneration !== before.resetGeneration) exit();
+    });
+    const unsubscribeSelection = projectSelection.subscribe(({ projectId: next }) => {
+      if (next === project) return;
+      const moved = switching === next;
+      switching = null;
+      // Nothing of the last project's recording, and no late answer about it, is shown again.
+      cancel();
+      project = next;
+      snapshot.getState().reset(next);
+      if (!moved) {
         exit();
+        return;
+      }
+      publish({
+        ...live,
+        mode: "history",
+        store: snapshot,
+        sequence: null,
+        playing: false,
+        fidelity,
+        pending: true,
+        error: null,
+      });
+      // After whoever mirrors the live project has taken up the new one.
+      queueMicrotask(() => {
+        if (active && project === next) void enter(undefined, undefined, true);
+      });
     });
     return () => {
       active = false;
       cancel();
       unsubscribeLive();
+      unsubscribeSelection();
       themeController.setHistory(false);
     };
-  }, [projectId, secret]);
+  }, [secret]);
   const value =
     current?.projectId === projectId && current.secret === secret ? current.value : fallback;
   return <Context.Provider value={value}>{children}</Context.Provider>;

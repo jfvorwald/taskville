@@ -449,6 +449,7 @@ export function OverlayRoot({
           small={size !== "desktop"}
           liveStore={liveStore}
           everyProject={everyProject}
+          city={city !== null}
         />
       );
     }

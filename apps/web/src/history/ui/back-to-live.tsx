@@ -12,6 +12,9 @@ export function BackToLive() {
   const pill = useRef<HTMLButtonElement>(null);
   // Under the desktop size the recording's own row stands under the header, and this under it.
   const small = useSize() !== "desktop";
+  // What the recording's row holds, so that the pill is placed again when its time appears.
+  const shown = history.time !== null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `shown` is when the row gains its time.
   useLayoutEffect(() => {
     if (history.mode !== "history") return;
     // The header can grow when live project chips wrap; keep both controls visible.
@@ -19,14 +22,17 @@ export function BackToLive() {
     if (header === null) return;
     const row = small ? document.querySelector<HTMLElement>("[data-history-bar]") : null;
     const place = () => {
-      // A short window's row keeps this much free beside the time and the choice.
+      // Under the desktop size it shares the time's row, which keeps this much free for it.
       row?.style.setProperty("--tv-back", `${pill.current?.offsetWidth ?? 0}px`);
+      const beside = [
+        ...(row?.querySelectorAll<HTMLElement>(
+          ':scope > span[title^="HISTORY"], :scope > select',
+        ) ?? []),
+      ].find((element) => element.offsetHeight > 1);
       setTop(
-        Math.max(
-          64,
-          header.getBoundingClientRect().bottom + 8,
-          (row?.getBoundingClientRect().bottom ?? 0) + 4,
-        ),
+        beside === undefined
+          ? Math.max(64, header.getBoundingClientRect().bottom + 8)
+          : beside.getBoundingClientRect().top,
       );
     };
     place();
@@ -35,7 +41,7 @@ export function BackToLive() {
     if (row) observer.observe(row);
     if (pill.current) observer.observe(pill.current);
     return () => observer.disconnect();
-  }, [history.mode, small]);
+  }, [history.mode, small, shown]);
   if (history.mode !== "history") return null;
   return (
     <button
@@ -46,7 +52,16 @@ export function BackToLive() {
       data-needs-you={needsYou > 0}
       onClick={history.exit}
     >
-      Back to live{needsYou > 0 ? ` · ${needsYou} needs you` : ""}
+      <span>Back to live</span>
+      {needsYou > 0 && (
+        <>
+          {/* Where the row is narrow the two stand one over the other, with no dot to see. */}
+          <span className={styles.dot}> · </span>
+          <span>
+            {needsYou} {needsYou === 1 ? "needs" : "need"} you
+          </span>
+        </>
+      )}
     </button>
   );
 }

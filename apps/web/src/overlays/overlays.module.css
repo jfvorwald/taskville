@@ -200,6 +200,30 @@
     background: var(--tv-surface);
   }
 
+  /* One row under the header: the time, and at its end the way back, which is as tall (M11.19). */
+  .layer :global([data-history-bar]) {
+    row-gap: 4px;
+  }
+
+  /* A moment of another day carries its date, which takes a second line where the row is
+     narrow. */
+  .layer :global([data-history-bar] > span[title^="HISTORY"]) {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-box-pack: center;
+    -webkit-line-clamp: 2;
+    flex: 1 1 0;
+    min-width: 60px;
+    height: 44px;
+    padding-block: 2px;
+    line-height: 20px;
+    white-space: normal;
+  }
+
+  .layer :global([data-history-bar] > span[title^="HISTORY"]:last-child) {
+    margin-inline-end: calc(var(--tv-back, 160px) - 44px);
+  }
+
   .layer :global([data-settings-floating]) {
     top: calc((var(--tv-head, 56px) - 44px) / 2);
     right: 8px;
@@ -329,7 +353,7 @@
 
   /* One row holds the recording's time, the choice of recording and "Back to live": the first two
      share what the button leaves and are cut short. The bar ends 48 px before the button does. */
-  .layer :global([data-history-bar] > :is(span[title^="HISTORY"], select)) {
+  .layer :global([data-history-bar] > select) {
     flex: 1 1 0;
     min-width: 60px;
   }
@@ -348,6 +372,22 @@
 
   .layer :global([role="group"][aria-label="Camera"]) {
     display: none;
+  }
+}
+
+/* A narrow window that is not short gives the choice of recording a row of its own. */
+@media (max-width: 439px) and (min-height: 540px) {
+  .layer :global([data-history-bar] > :is(label, select, [role="status"])) {
+    order: 3;
+  }
+
+  .layer :global([data-history-bar]:has(> select) > span[title^="HISTORY"]) {
+    margin-inline-end: calc(var(--tv-back, 160px) - 44px);
+  }
+
+  .layer :global([data-history-bar] > select) {
+    flex: 1 1 100%;
+    min-height: 44px;
   }
 }
 

@@ -97,7 +97,7 @@ it("keeps the pill separate from the real header and receives one live chime in 
       .toBeGreaterThanOrEqual((bounds?.bottom ?? 0) + 8);
     expect(Math.abs(button.left + button.width / 2 - window.innerWidth / 2)).toBeLessThanOrEqual(2);
     feed("already", "new-live");
-    await expect.element(pill, WAIT).toHaveAccessibleName("Back to live · 2 needs you");
+    await expect.element(pill, WAIT).toHaveAccessibleName("Back to live · 2 need you");
     await vi.waitFor(() => expect(audio.cues).toEqual(["chime"]), WAIT);
     feed("already", "new-live");
     expect(audio.cues).toEqual(["chime"]);
@@ -116,7 +116,7 @@ it("keeps the pill separate from the real header and receives one live chime in 
         ),
       }),
     );
-    await expect.element(pill, WAIT).toHaveAccessibleName("Back to live · 6 needs you");
+    await expect.element(pill, WAIT).toHaveAccessibleName("Back to live · 6 need you");
     await expect
       .poll(() => header?.getBoundingClientRect().bottom, WAIT)
       .toBeGreaterThan(bounds?.bottom ?? 0);

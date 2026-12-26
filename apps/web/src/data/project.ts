@@ -96,3 +96,9 @@ export function restoreFilter(): void {
 export function useProjectFilter(): string | null {
   return useStore(projectFilter, (s) => s.projectId);
 }
+
+/**
+ * Which project History opens (M11.19). The live city says, knowing the filter, who is open and
+ * what changed last; without it History opens the project being read.
+ */
+export const recordingOf: { choose?: (() => string | undefined) | undefined } = {};

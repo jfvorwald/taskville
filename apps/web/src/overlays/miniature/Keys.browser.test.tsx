@@ -551,7 +551,7 @@ it.each(["in the live city", "in History"])(
     await vi.waitFor(() => expect(requestRow("asker-2-first")).not.toBeNull(), WAIT);
     if (where === "in History") {
       press("h");
-      await vi.waitFor(() => expect(button(/^Return live$/u)).toBeDefined(), WAIT);
+      await vi.waitFor(() => expect(button(/^Back to live/u)).toBeDefined(), WAIT);
       await vi.waitFor(() => expect(requestRow("asker-1-notice")).not.toBeNull(), WAIT);
     }
     press("1");
@@ -582,7 +582,7 @@ it("opens from a row exactly the request whose offer the row shows", async () =>
 /** Makes a moment of History of the app at its latest, by the key. */
 async function inHistory() {
   press("h");
-  await vi.waitFor(() => expect(button(/^Return live$/u)).toBeDefined(), WAIT);
+  await vi.waitFor(() => expect(button(/^Back to live/u)).toBeDefined(), WAIT);
   await vi.waitFor(() => expect(requestRow("asker-1-first")).not.toBeNull(), WAIT);
 }
 
@@ -597,7 +597,7 @@ it("opens the read-only record by its number in History, and no key there offers
   await inHistory();
   const answers = () => all("button").filter((b) => /^(Allow|Deny)/u.test(b.textContent ?? ""));
   const stillRecorded = () => {
-    expect(button(/^Return live$/u), "still in History").toBeDefined();
+    expect(button(/^Back to live/u), "still in History").toBeDefined();
     expect(answers()).toEqual([]);
   };
   press("3");
@@ -617,7 +617,7 @@ it("opens the read-only record by its number in History, and no key there offers
   press("n");
   await shows("asker-1-first");
   await vi.waitFor(() => expect(button(/^Allow/u)).toBeDefined(), WAIT);
-  expect(button(/^Return live$/u)).toBeUndefined();
+  expect(button(/^Back to live/u)).toBeUndefined();
 });
 
 it("leaves History by Escape when the selected person is not in the shown moment", async () => {
@@ -636,7 +636,7 @@ it("leaves History by Escape when the selected person is not in the shown moment
   selectionStore.select("somebody-later");
   await settle();
   await escaping();
-  await vi.waitFor(() => expect(button(/^Return live$/u)).toBeUndefined(), WAIT);
+  await vi.waitFor(() => expect(button(/^Back to live/u)).toBeUndefined(), WAIT);
 });
 
 it("puts the keyboard on the same request after it was opened by key, or else on Agents", async () => {

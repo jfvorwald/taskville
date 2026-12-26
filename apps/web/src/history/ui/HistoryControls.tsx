@@ -1,6 +1,7 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { drawer } from "../../overlays/agent-list/drawer.ts";
+import { useSize } from "../../overlays/header/desktop.ts";
 import { singleKey, typing } from "../../overlays/header/keys.ts";
 import { useHeaderSlot } from "../../overlays/header/slots.ts";
 import { getSettingsStore } from "../../overlays/settings/store.ts";
@@ -26,6 +27,35 @@ export function HistoryControls() {
       : `HISTORY · ${new Date(history.time).toLocaleString()}${
           history.timeline?.kind === "archive" ? ` · ${history.timeline.label}` : ""
         }`;
+  // Under the desktop size the row shares its width with the way back: a moment of today is said
+  // by its time of day alone. Another day keeps its date.
+  const small = useSize() !== "desktop";
+  const today =
+    history.time !== null && new Date(history.time).toDateString() === new Date().toDateString();
+  const chipShown =
+    small && today && history.time !== null
+      ? `HISTORY · ${new Date(history.time).toLocaleTimeString()}${
+          history.timeline?.kind === "archive" ? ` · ${history.timeline.label}` : ""
+        }`
+      : chipText;
+  // The list under the city ends where the recording's controls begin.
+  const controls = useRef<HTMLDivElement>(null);
+  const controlled = history.mode === "history" && range !== null && history.time !== null;
+  useLayoutEffect(() => {
+    const panel = controls.current;
+    const root = panel?.parentElement;
+    if (!controlled || !panel || !root) return;
+    const place = () =>
+      root.style.setProperty("--tv-past", `${root.clientHeight - panel.offsetTop + 4}px`);
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(panel);
+    observer.observe(root);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--tv-past");
+    };
+  }, [controlled]);
   const settings = getSettingsStore();
   const { singleKeys } = useSyncExternalStore(
     settings.subscribe,
@@ -71,7 +101,7 @@ export function HistoryControls() {
       </button>
       {history.mode === "history" && history.time !== null ? (
         <span className={archiveStyles.chip} title={chipText}>
-          {chipText}
+          {chipShown}
         </span>
       ) : null}
       <TimelinePicker />
@@ -83,7 +113,7 @@ export function HistoryControls() {
       <BackToLive />
       {slot === null ? bar : createPortal(bar, slot)}
       {history.mode === "history" && range && history.time !== null ? (
-        <div className={styles.timeline}>
+        <div className={styles.timeline} ref={controls}>
           <label htmlFor="history-time">Timeline time</label>
           <input
             id="history-time"
@@ -117,9 +147,6 @@ export function HistoryControls() {
               </option>
             ))}
           </select>
-          <button type="button" onClick={history.exit}>
-            Return live
-          </button>
         </div>
       ) : null}
     </>

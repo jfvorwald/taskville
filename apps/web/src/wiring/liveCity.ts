@@ -21,6 +21,7 @@ import {
   filterProject,
   projectFilter,
   projectSelection,
+  recordingOf,
   restoreFilter,
   selectProject,
 } from "../data/project.ts";
@@ -183,6 +184,15 @@ function createMerge(ids: ReturnType<typeof createIds>) {
     };
     return merged;
   };
+}
+
+/** When the project last did anything, by what is read of it. */
+function changedAt({ recent, state }: ProjectView): number {
+  const times = [
+    recent.events.at(-1)?.receivedAt,
+    ...Object.values(state?.agents ?? {}).map((agent) => agent.lastSeenAt),
+  ];
+  return Math.max(0, ...times.map((at) => (at === undefined ? 0 : Date.parse(at))));
 }
 
 const URGENCY = { needs_you: 0, trouble: 1, waiting: 2 } as const;
@@ -600,6 +610,19 @@ export function createLiveCity() {
       const { projectId } = projectFilter.getState();
       return { ...(projectId === null ? {} : { selected: projectId }), observer: history };
     };
+    // History's project: the filtered one, else that of whoever or whatever is open, else the one
+    // that changed last.
+    const recordingProject = () => {
+      const filter = projectFilter.getState().projectId;
+      if (filter !== null) return filter;
+      const selected = selectedAgent();
+      const owner = selected === null ? undefined : ids.ref(selected)?.projectId;
+      if (owner !== undefined) return owner;
+      return [...city.getState().projects.values()]
+        .map((view) => ({ id: view.projectId, at: changedAt(view) }))
+        .sort((a, b) => b.at - a.at)[0]?.id;
+    };
+    recordingOf.choose = recordingProject;
     const offCity = city.subscribe(show);
     const sync = startCitySync({
       store: city,
@@ -672,6 +695,7 @@ export function createLiveCity() {
       if (stopped) return;
       stopped = true;
       running = null;
+      if (recordingOf.choose === recordingProject) recordingOf.choose = undefined;
       clearInterval(timer);
       offCity();
       offHighlight();

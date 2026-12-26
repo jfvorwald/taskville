@@ -27,13 +27,38 @@
   outline-offset: 2px;
 }
 
-/* A short window's city holds one row only: under the desktop size this shares it with the
-   recording's time (M11.18). */
-@media (max-height: 539px) {
+.dot {
+  white-space: pre;
+}
+
+/* Under the desktop size it is the one way back, on the row of the recording's time (M11.19). */
+@media (max-width: 1189px), (max-height: 704px) {
   .pill {
-    top: calc(var(--tv-head, 56px) + 16px) !important;
+    min-height: 44px;
     right: 8px;
     left: auto;
     transform: none;
+  }
+}
+
+@media (max-width: 439px) {
+  .pill {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 2px 12px;
+    border-radius: var(--tv-radius, 8px);
+    font-size: 0.8125rem;
+    line-height: 1.3;
+    white-space: nowrap;
+  }
+
+  .dot {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }

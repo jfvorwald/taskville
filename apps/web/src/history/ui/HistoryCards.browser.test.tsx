@@ -243,7 +243,7 @@ describe("historical sidebar composition through real provider, controls and Ove
     await recordedCard();
     noLiveReads(engine, engine.historyStart);
     const since = engine.calls.length;
-    await page.getByRole("button", { name: "Return live" }).click();
+    await page.getByRole("button", { name: /^Back to live/ }).click();
     await position(6, "live");
     await expect.element(card()).toMatchTextContent("Current Ada");
     await expect.element(card()).toMatchTextContent("current-session");
@@ -296,7 +296,7 @@ describe("historical sidebar composition through real provider, controls and Ove
     expect(card().element().textContent).not.toMatch(/sent, unconfirmed/i);
     noLiveReads(engine, since);
     // Back to live: a card for the same selection and request is shown again, not answerable.
-    await page.getByRole("button", { name: "Return live" }).click();
+    await page.getByRole("button", { name: /^Back to live/ }).click();
     await position(6, "live");
     expect(selectionStore.getSnapshot()).toBe(AGENT);
     await expect.poll(() => card().elements().length).toBe(1);
@@ -317,7 +317,7 @@ describe("historical sidebar composition through real provider, controls and Ove
     await mount(undefined, false, "answered");
     await previous(3);
     await recordedCard();
-    await page.getByRole("button", { name: "Return live" }).click();
+    await page.getByRole("button", { name: /^Back to live/ }).click();
     await position(6, "live");
     await expect.poll(() => card().elements().length).toBe(1);
     await expect.element(card()).toHaveAttribute("data-state", "sent");
@@ -334,7 +334,7 @@ describe("historical sidebar composition through real provider, controls and Ove
     await new Promise((resolve) => setTimeout(resolve, 100));
     await recordedCard();
     expect(card().element().textContent).not.toMatch(/sent, unconfirmed/i);
-    await page.getByRole("button", { name: "Return live" }).click();
+    await page.getByRole("button", { name: /^Back to live/ }).click();
     await position(6, "live");
     await expect.poll(() => card().elements().length).toBe(1);
     await expect.element(card()).toHaveAttribute("data-state", "sent");
@@ -355,7 +355,7 @@ describe("historical sidebar composition through real provider, controls and Ove
 
   it("keeps the live card's input caption: no 'Recorded preview' on the live card", async () => {
     await mount(undefined, false, "unanswered");
-    await page.getByRole("button", { name: "Return live" }).click();
+    await page.getByRole("button", { name: /^Back to live/ }).click();
     await position(6, "live");
     await expect.element(card()).toMatchTextContent("Current Ada");
     await expect.element(card()).toMatchTextContent(EXACT);

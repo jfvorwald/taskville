@@ -10,6 +10,7 @@ import {
   useCurrentProjectId,
   useProjectFilter,
 } from "../../data/project.ts";
+import { useHistoryPresentation } from "../../history/ui/HistoryProvider.tsx";
 import { SESSION_HEADER } from "../../pairing/pair.ts";
 import { useOptionalSession } from "../../pairing/session.tsx";
 import { ListSource } from "../agent-list/source.ts";
@@ -108,6 +109,8 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
   const wide = useWide();
   const narrow = useNarrow();
   const listed = useListed();
+  // In a recording the choice is whose recording it is; the live filter stays as it was.
+  const { openProject } = useHistoryPresentation();
   /** Projects the city holds that the list read from the engine does not: it is read again. */
   const missing = listed
     .split("\n")
@@ -162,7 +165,7 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
   }, [missing]);
 
   const choose = (projectId: string) => {
-    if (!everyProject) selectProject(projectId);
+    if (!everyProject) openProject(projectId);
     else filterProject(projectId === "" || projectId === filter ? null : projectId);
   };
 

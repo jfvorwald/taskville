@@ -25,8 +25,11 @@ export function CountsHeader({
   onOldest,
   liveStore = dataStore,
   everyProject,
+  city = false,
   small = false,
 }: OverlayProps & {
+  /** The app's city of every project, live or in a recording: the header's list moves about it. */
+  city?: boolean | undefined;
   /** The app asks for the header of marks where the window is under the desktop size. */
   small?: boolean | undefined;
   /** The city shows every project at once. */
@@ -78,7 +81,7 @@ export function CountsHeader({
     return (
       <DesktopHeader
         small={!desktop}
-        others={everyProject ? null : others}
+        others={city ? null : others}
         counts={shown}
         otherProjects={otherProjects}
         release={release}
