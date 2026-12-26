@@ -91,10 +91,14 @@ const JOINED_PASS =
 const FEATURE =
   /\s+(?:reset|counter|count|counts|copy|page|screen|dialog|form|flow|support|handling|refresh|rotation|expiry|expiration|validation|policy|rules|strength|manager|managers|usage|budget|limit|limits|docs|bug|endpoint|storage|hashing|parser)(?=[,.;:!?)]*(?:\s|…?$))/iuy;
 
-// What can still follow a feature name and hold a secret: a reset code or link, a number, a URL or
-// a field with one word for its value.
+// What beside a feature name can be its secret: a named code or link, a number, or anything with a
+// slash. It counts on either side, because a sentence can start with the code.
 const FEATURE_VALUE =
-  /[^\n]{0,64}?(?:(?<![A-Za-z])(?:codes?|links?|pins?|otp|keys?|tokens?)(?![A-Za-z])|[0-9]{3}|:\/\/|[:=]\s{0,8}\S{1,256}\s*$)/iuy;
+  /(?<![A-Za-z])(?:codes?|links?|pins?|otp|keys?|tokens?)(?![A-Za-z])|(?:[0-9][ .-]{0,2}){3}|[\\/]\S/iu;
+// A field after a feature name with one word for its value.
+const FEATURE_FIELD = /[:=]\s{0,8}\S{1,256}\s*$/u;
+// Stands for a feature name, which is not its own value.
+const FEATURE_MARK = "\uE000";
 
 // A `value:` field or a continued command can be explained by a later line.
 const VALUE_FIELD = /(?<![A-Za-z])value["'`]?\s*[:=]/iu;
@@ -108,27 +112,39 @@ const TOKEN_RUN = /[A-Za-z0-9+/=_-]{20,256}/gu;
 const hasOpaqueRun = (line: string): boolean =>
   (line.match(TOKEN_RUN) ?? []).some(isHighEntropyToken);
 
-function mentionsCredential(line: string): boolean {
-  const text = line
+/**
+ * How a text mentions credentials: not at all, only as the name of a feature with nothing beside
+ * it that could be a secret, or in a way that may pass one.
+ */
+function credentialMention(value: string): "none" | "feature" | "passes" {
+  const text = value
     .replace(PRIVATE_KEY_HEADER, "")
     .replace(MARKER, "")
     .replace(KEY_WORDS, "$1_")
     // `bearer token support` is judged as one name.
     .replace(/(?<![A-Za-z])bearer\s+(?=token(?![A-Za-z]))/giu, "bearer_");
+  let rest = "";
+  let from = 0;
   for (const match of text.matchAll(NAMED)) {
     const [whole, flag, name = "", assigned] = match;
-    if (assigned && /(?:cookie|(?:^|[_-])auth)$/iu.test(name)) return true;
+    if (assigned && /(?:cookie|(?:^|[_-])auth)$/iu.test(name)) return "passes";
     // The lookbehind keeps a long run from being tried again at each of its characters.
     const word = name.replace(/(?<![._-])[._-]+$/u, "");
     if (!isSensitiveName(word) && !CREDENTIAL_WORD.test(word) && !JOINED_PASS.test(word)) continue;
     // A leading `<` makes it a markup field.
-    if (flag || assigned || text.charAt(match.index - 1) === "<") return true;
+    if (flag || assigned || text.charAt(match.index - 1) === "<") return "passes";
     FEATURE.lastIndex = match.index + whole.length;
-    if (!FEATURE.test(text)) return true;
-    FEATURE_VALUE.lastIndex = FEATURE.lastIndex;
-    if (FEATURE_VALUE.test(text)) return true;
+    if (!FEATURE.test(text)) return "passes";
+    rest += text.slice(from, match.index) + FEATURE_MARK;
+    from = FEATURE.lastIndex;
   }
-  return false;
+  if (from === 0) return "none";
+  rest += text.slice(from);
+  const passes = rest.split(LINE_BREAK).some((line) => {
+    const at = line.indexOf(FEATURE_MARK);
+    return at !== -1 && (FEATURE_VALUE.test(line) || FEATURE_FIELD.test(line.slice(at)));
+  });
+  return passes ? "passes" : "feature";
 }
 
 /** A basic header value decodes to `user:password`. `basic authentication` does not. */
@@ -166,7 +182,7 @@ function mayPassCredential(first: string): boolean {
       (CREDENTIAL_PROGRAM.test(line) && ANY_FLAG.test(line)) ||
       hasUserInfo(line) ||
       hasBasicPair(line) ||
-      mentionsCredential(line),
+      credentialMention(line) === "passes",
   );
 }
 
@@ -226,6 +242,10 @@ export function localLine(value: unknown): string | undefined {
       CONTINUATION.test(plain.trimEnd()) ||
       mayPassCredential(value.slice(boundary)));
   if (explainedLater || mayPassCredential(plain)) return undefined;
+  // The code or link on the first line, and what it is for on a later one.
+  if (FEATURE_VALUE.test(plain) && credentialMention(value.slice(boundary)) !== "none") {
+    return undefined;
+  }
 
   // Give the redactor a recognized line break without moving the original boundary.
   const redacted = redactText(value.replaceAll("\u0085", "\n"));

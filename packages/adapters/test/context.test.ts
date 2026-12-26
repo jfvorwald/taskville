@@ -11,6 +11,47 @@ describe("localLine", () => {
     expect.soft(localLine(` \t${breakChar}private synthetic tail`)).toBeUndefined();
   });
 
+  // Decision #608 D1 (review 147): a feature name such as `password reset` is harmless only when
+  // nothing on the line can be the code or the link that goes with it.
+  it.each([
+    ["a relative link", "Open the password reset at /reset/9WK4M7BTQE now"],
+    ["a link with no scheme", "Test the password reset page on example.test/r/plumwordmoss"],
+    ["a relative link before it", "Is /reset/9WK4M7BTQE right for the password reset page?"],
+    ["a numeric code before it", "Use 482913 to finish the password reset"],
+    ["a numeric code in pieces", "48 29 13 opens the password reset"],
+    ["a named code before it", "QWXKPL is the code for the password reset"],
+    [
+      "a code far behind it",
+      `Check the password reset ${"with every browser we have ".repeat(3)}and 482913`,
+    ],
+    [
+      "a code before a clipped feature name",
+      `482913 ${"and every browser we have ".repeat(3)}password reset ${"tail ".repeat(20)}`,
+    ],
+  ])("omits a feature name with %s", (_name, line) => {
+    expect(localLine(line)).toBeUndefined();
+  });
+
+  it.each([
+    ["a link", "Is /reset/9WK4M7BTQE right?\nIt opens the password reset page."],
+    ["a code", "482913\nThat finishes the password reset."],
+  ])("omits a first line with %s that a later line explains", (_name, text) => {
+    expect(localLine(text)).toBeUndefined();
+  });
+
+  it("does not take numbers and paths on other lines for a code", () => {
+    const text = "Tidy the settings\nSee apps/web and #482913.\nThen the password reset page.";
+    expect(localLine(text)).toBe("Tidy the settings");
+  });
+
+  it.each([
+    "Should I add a password reset page?",
+    "fix(web): keep focus in the password reset dialog",
+    "Which text should the token refresh dialog show, and when?",
+  ])("still shows an ordinary mention: %s", (line) => {
+    expect(localLine(line)).toBe(line);
+  });
+
   it("omits text when no string was supplied", () => {
     for (const value of [undefined, null, 123, ["synthetic"], { title: "synthetic" }]) {
       expect(localLine(value)).toBeUndefined();
