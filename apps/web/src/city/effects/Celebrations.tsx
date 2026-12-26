@@ -340,6 +340,9 @@ export function createRig(
   };
 }
 
+/** A store that keeps some live events from the screen, as a filtered city does. */
+type Unshowing = { onUnshown?: (listener: (event: StoredEnvelope) => void) => () => void };
+
 /**
  * Celebrations for recorded events (ARCHITECTURE.md 2.6): feeds each applied store event to the
  * trigger rules and plays what comes back. Mounted inside the `<Canvas>`.
@@ -395,9 +398,17 @@ export function Celebrations({
 
   useEffect(() => {
     if (mode !== "live") return;
-    return store.onEvent((event) => {
+    const off = store.onEvent((event) => {
       celebrations.handle(event, (c) => rig.play(c, event, performance.now()));
     });
+    // What is not to be shown is still remembered: which test runs were red.
+    const offUnshown = (store as Unshowing).onUnshown?.((event) => {
+      celebrations.handle(event, () => false);
+    });
+    return () => {
+      off();
+      offUnshown?.();
+    };
   }, [mode, store, celebrations, rig]);
 
   // A remounted consumer seeds from its position but never redraws a retained crossing.

@@ -514,6 +514,54 @@ describe("effects", () => {
     window.history.replaceState(null, "", url);
   });
 
+  // Breaks if a test run that a filter keeps from the screen is kept from the memory of which
+  // runs were red too.
+  it("shows recovery by every live test result, also one the filter leaves out", async () => {
+    const harness = appEngine();
+    const alpha = eventLog("alpha");
+    const beta = eventLog("beta");
+    harness.engine.add("alpha", [member(alpha, "lead", "alpha lead")]);
+    harness.engine.add("beta", [member(beta, "lead", "beta lead")]);
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(2);
+    await expect.poll(() => "__taskvilleCelebrations" in window, WAIT).toBe(true);
+    // Choosing tells the engine by a new stream: what is told before it is open is only read.
+    const chosen = async (projectId: string | null) => {
+      const stream = harness.engine.hold((url) => url.includes("view=city"));
+      act(() => filterProject(projectId));
+      await expect.poll(() => stream.held(), WAIT).toBe(1);
+      await expect.poll(() => harness.engine.openStreams, WAIT).toBe(0);
+      stream.release();
+      await expect.poll(() => harness.engine.openStreams, WAIT).toBe(1);
+    };
+    const tested = (failed: number) =>
+      act(() =>
+        harness.engine.publish(
+          alpha("test.result", { passed: 1, failed, skipped: 0 }, { agentId: "lead" }),
+        ),
+      );
+
+    // Red while another project alone is shown, green while all are.
+    await chosen("beta");
+    tested(1);
+    await rested();
+    await chosen(null);
+    expect(played()).toEqual([]);
+    tested(0);
+    await expect.poll(played, WAIT).toEqual(["shimmer"]);
+
+    // Red in sight and green out of it: nothing is shown then, and nothing is owed afterwards.
+    await rested();
+    tested(1);
+    await chosen("beta");
+    tested(0);
+    await rested();
+    await chosen(null);
+    tested(0);
+    await rested();
+    expect(played()).toEqual(["shimmer"]);
+  });
+
   // Breaks if an effect plays for what is read to catch up, twice for one event, or for a
   // project the filter leaves out.
   it("plays one effect for one live event, none on catch-up, and follows the filter", async () => {

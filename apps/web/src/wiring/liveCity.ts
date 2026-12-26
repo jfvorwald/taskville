@@ -262,6 +262,8 @@ function scopeEvent(event: StoredEnvelope, of: Of): StoredEnvelope {
 /** A store the city's readers follow: it holds what is put in it and tells of live events. */
 function createHeard(seedOf: (agentId: string, eventId: string) => object) {
   const listeners = new Set<(event: StoredEnvelope) => void>();
+  /** Told of live events that are not to be shown, by whoever must remember them. */
+  const unshown = new Set<(event: StoredEnvelope) => void>();
   /** While a message is heard: only its own project's agents, so a name means one of them. */
   let hearing: ProjectState | null = null;
   const base = createDataStore();
@@ -274,6 +276,12 @@ function createHeard(seedOf: (agentId: string, eventId: string) => object) {
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
+      };
+    },
+    onUnshown(listener: (event: StoredEnvelope) => void) {
+      unshown.add(listener);
+      return () => {
+        unshown.delete(listener);
       };
     },
   });
@@ -295,7 +303,10 @@ function createHeard(seedOf: (agentId: string, eventId: string) => object) {
       hearing = null;
     }
   }
-  return { store, tell };
+  const tellUnshown = (event: StoredEnvelope) => {
+    for (const listener of [...unshown]) listener(event);
+  };
+  return { store, tell, tellUnshown };
 }
 
 type Shown = DataStore["getState"] extends () => infer S
@@ -420,6 +431,7 @@ export function createLiveCity(surface: Surface) {
     // What the filter leaves out is ordinary work: nothing of it is acted out.
     const filter = projectFilter.getState().projectId;
     if (filter === null || filter === projectId) shown.tell(scoped, own);
+    else shown.tellUnshown(scoped);
   }
 
   /** Each project as the words read it, kept while the city's view of it is. */
