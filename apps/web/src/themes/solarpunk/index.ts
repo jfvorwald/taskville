@@ -34,6 +34,9 @@ const tokens: ThemeTokens = {
   "--tv-city-bar-stool": "#d9a441",
   "--tv-city-smoke-bench": "#8a6a44",
   "--tv-city-window-glow": "#ffe9a8",
+  "--tv-city-halo": "#fffefa",
+  "--tv-city-shade": "#aeb39a",
+  "--tv-city-rim": "#c9efb4",
 };
 
 /** Night: a deep green dusk, dimmer walls, warmer lamps and windows. */
@@ -54,6 +57,9 @@ const night: Partial<ThemeTokens> = {
   "--tv-city-tree-crown": "#3c7a2d",
   "--tv-city-lamp-glow": "#ffe58a",
   "--tv-city-window-glow": "#ffe08a",
+  "--tv-city-halo": "#35533f",
+  "--tv-city-shade": "#07100a",
+  "--tv-city-rim": "#9fe0ae",
 };
 
 const ROOF_THICKNESS = 0.25;

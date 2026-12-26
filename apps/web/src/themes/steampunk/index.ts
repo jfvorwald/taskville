@@ -35,6 +35,9 @@ const tokens: ThemeTokens = {
   "--tv-city-bar-stool": "#b8793a",
   "--tv-city-smoke-bench": "#8a5a38",
   "--tv-city-window-glow": "#ffcf7a",
+  "--tv-city-halo": "#fff9ee",
+  "--tv-city-shade": "#a88d6c",
+  "--tv-city-rim": "#ffcd8f",
 };
 
 /** Night: a dusk-brown sky and panels, dimmer walls, warmer gaslight. */
@@ -55,6 +58,9 @@ const night: Partial<ThemeTokens> = {
   "--tv-city-plaza-mark": "#d8a860",
   "--tv-city-lamp-glow": "#ffd080",
   "--tv-city-window-glow": "#ffe0a0",
+  "--tv-city-halo": "#523827",
+  "--tv-city-shade": "#0f0805",
+  "--tv-city-rim": "#ffb06a",
 };
 
 /** The tallest building carries the clock tower: a crown and cap around its roof light, and a face. */

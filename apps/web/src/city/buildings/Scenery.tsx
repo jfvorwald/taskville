@@ -7,7 +7,7 @@ import type { CityMaterials } from "./materials.ts";
 export const POLE_HEIGHT = 2.2;
 export const TRUNK_HEIGHT = 0.8;
 export const CROWN_SIZE = 1.1;
-const HEAD_TINT = new Color("#edf6ff").multiplyScalar(2.1);
+const HEAD_TINT = new Color("#edf6ff").multiplyScalar(1.5);
 
 /** Lamps and trees, every repeated part drawn with one instanced mesh per shape. */
 export function Scenery({ layout, materials }: { layout: CityLayout; materials: CityMaterials }) {

@@ -1,9 +1,14 @@
+import { useThree } from "@react-three/fiber";
+import { useLayoutEffect } from "react";
+import { NoToneMapping } from "three";
 import { CITY_LAYOUT, type CityLayout } from "../layout/index.ts";
+import { Backdrop } from "./Backdrop.tsx";
 import { BreakProps } from "./BreakProps.tsx";
 import { Buildings } from "./Buildings.tsx";
 import { CityCamera } from "./CityCamera.tsx";
 import { Ground } from "./Ground.tsx";
 import { GroundLight } from "./GroundLight.tsx";
+import { Halos } from "./Halos.tsx";
 import { useCityMaterials } from "./materials.ts";
 import { PlaceSigns } from "./PlaceSigns.tsx";
 import { type CityPalette, DEFAULT_CITY_PALETTE } from "./palette.ts";
@@ -21,6 +26,16 @@ export function CityScene({
   palette?: CityPalette;
 }) {
   const materials = useCityMaterials(palette);
+  // The palettes are the colors on screen. A film curve over them dulls every one, the lit
+  // windows most of all. Set on the renderer here, so that whatever mounts the city draws it so.
+  const gl = useThree((state) => state.gl);
+  useLayoutEffect(() => {
+    const previous = gl.toneMapping;
+    gl.toneMapping = NoToneMapping;
+    return () => {
+      gl.toneMapping = previous;
+    };
+  }, [gl]);
   return (
     <>
       {/* Beside the city group, not in it: the camera moves, and drei adds a group of its own. */}
@@ -32,6 +47,8 @@ export function CityScene({
         <Buildings layout={layout} materials={materials} />
         <Scenery layout={layout} materials={materials} />
         <BreakProps layout={layout} materials={materials} />
+        <Halos layout={layout} materials={materials} />
+        <Backdrop layout={layout} palette={palette} />
       </group>
     </>
   );

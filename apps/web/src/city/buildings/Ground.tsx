@@ -1,5 +1,5 @@
-import { useMemo } from "react";
-import { BoxGeometry } from "three";
+import { useEffect, useMemo } from "react";
+import { BoxGeometry, type Color, MeshLambertMaterial } from "three";
 import type { CityLayout } from "../layout/index.ts";
 import { Instances, type InstanceTransform } from "./Instances.tsx";
 import type { CityMaterials } from "./materials.ts";
@@ -8,7 +8,7 @@ const SLAB_THICKNESS = 0.26;
 const STREET_HEIGHT = 0.014;
 export const PLAZA_HEIGHT = 0.08;
 
-/** The ground slab, the streets and the plaza as flat boxes, one instanced mesh per material. */
+/** The ground slab, the streets and the plaza as flat boxes, in one instanced mesh. */
 export function Ground({ layout, materials }: { layout: CityLayout; materials: CityMaterials }) {
   const unit = useMemo(() => new BoxGeometry(1, 1, 1), []);
   const items = useMemo(() => {
@@ -113,14 +113,25 @@ export function Ground({ layout, materials }: { layout: CityLayout; materials: C
     }
     return { slab, streets, square, marks, paint, border };
   }, [layout]);
+  // Every part of the ground is a box in one flat color, so one mesh draws them all.
+  const pieces = useMemo(() => {
+    const colored = (list: readonly InstanceTransform[], color: Color) =>
+      list.map((item) => ({ ...item, color }));
+    const { ground, street, plaza, plazaMark, dark, accent } = materials.lambert;
+    return [
+      ...colored(items.slab, ground.color),
+      ...colored(items.streets, street.color),
+      ...colored(items.square, plaza.color),
+      ...colored(items.marks, plazaMark.color),
+      ...colored(items.border, dark.color),
+      ...colored(items.paint, accent.color),
+    ];
+  }, [items, materials]);
+  const white = useMemo(() => new MeshLambertMaterial(), []);
+  useEffect(() => () => white.dispose(), [white]);
   return (
     <group name="ground" matrixAutoUpdate={false}>
-      <Instances geometry={unit} material={materials.lambert.ground} items={items.slab} />
-      <Instances geometry={unit} material={materials.lambert.street} items={items.streets} />
-      <Instances geometry={unit} material={materials.lambert.plaza} items={items.square} />
-      <Instances geometry={unit} material={materials.lambert.plazaMark} items={items.marks} />
-      <Instances geometry={unit} material={materials.lambert.dark} items={items.border} />
-      <Instances geometry={unit} material={materials.lambert.accent} items={items.paint} />
+      <Instances geometry={unit} material={white} items={pieces} />
     </group>
   );
 }

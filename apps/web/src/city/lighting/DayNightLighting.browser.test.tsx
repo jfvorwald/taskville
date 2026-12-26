@@ -65,6 +65,7 @@ async function mount(controller = lightingAt(NOON)) {
     scene: scene as Scene,
     hemisphere: () => find<HemisphereLight>("lighting-hemisphere"),
     sun: () => find<DirectionalLight>("lighting-sun"),
+    rim: () => find<DirectionalLight>("lighting-rim"),
   };
 }
 
@@ -89,6 +90,17 @@ describe("DayNightLighting", () => {
       expect(view.hemisphere().intensity).toBeCloseTo(NIGHT_AMBIENT, 3);
       expect(view.sun().intensity).toBeCloseTo(NIGHT_SUN, 3);
     });
+  });
+
+  it("lights the far side of the city with the theme's rim color, weaker than the sun", async () => {
+    const view = await mount(lightingAt(NOON));
+    const day = resolveTokens(cyberpunkTheme, "day")["--tv-city-rim"];
+    await vi.waitFor(() => expect(hex(view.rim().color)).toBe(day));
+    // From behind the default camera's right, where neither wall in view faces the sun.
+    expect(view.rim().position.x).toBeGreaterThan(0);
+    expect(view.rim().position.z).toBeLessThan(0);
+    expect(view.rim().intensity).toBeGreaterThan(0);
+    expect(view.rim().intensity).toBeLessThan(view.sun().intensity);
   });
 
   it("sets the scene background to the theme's sky for the lighting", async () => {

@@ -5,17 +5,34 @@
   overflow: hidden;
 }
 
+/* A place's name is written on the city, without a box. The halo of the surface color around its
+   letters is what they are read against, whatever part of the city lies behind. */
 .sign {
   position: absolute;
   transform: translate(-50%, -100%);
   padding-inline: 8px;
-  border-radius: 4px;
   font-family: var(--tv-font, system-ui, sans-serif);
   font-size: clamp(14px, 1.11vw, 26px);
   line-height: 1.5;
   color: var(--tv-text, #d8e6fa);
-  background: var(--tv-surface, #18263b);
+  text-shadow:
+    0 0 2px var(--tv-surface, #18263b),
+    0 0 2px var(--tv-surface, #18263b),
+    0 0 3px var(--tv-surface, #18263b),
+    0 0 4px var(--tv-surface, #18263b),
+    0 0 8px var(--tv-surface, #18263b);
   white-space: nowrap;
+}
+
+.sign::before {
+  content: "";
+  display: inline-block;
+  width: 0.34em;
+  height: 0.34em;
+  margin: 0 0.45em 0.12em 0;
+  border-radius: 50%;
+  background: var(--tv-text-muted, #829ab8);
+  box-shadow: 0 0 3px 1px var(--tv-surface, #18263b);
 }
 
 /* Keep hidden signs measurable so they can reappear after a pan or font resize. */

@@ -4,15 +4,19 @@ import {
   type CanvasTexture,
   type InstancedMesh,
   Matrix4,
+  type Mesh,
   type MeshBasicMaterial,
+  NoToneMapping,
   type Object3D,
   Quaternion,
+  Raycaster,
   Vector3,
 } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { CITY_LAYOUT } from "../layout/index.ts";
 import { CityScene } from "./CityScene.tsx";
+import { doorThreshold } from "./parts.ts";
 
 // W1.05 (#549): the static city (ground, streets, plaza, buildings, windows, scenery, break props)
 // on the demo layout with no agents draws in at most 25 calls (69 drawables today), and its objects
@@ -90,6 +94,9 @@ describe("static city draw cost", () => {
   });
 });
 
+const breakLamps = () =>
+  CITY_LAYOUT.breakSites.flatMap((site) => site.props).filter(({ kind }) => kind === "lamp");
+
 describe("ground light", () => {
   const smokeLamp = CITY_LAYOUT.breakSites
     .flatMap((site) => site.props)
@@ -132,6 +139,53 @@ describe("ground light", () => {
         1,
       ).data[3] ?? 0;
     expect(lamps.filter(({ x, z }) => alpha(x, z) === 0)).toEqual([]);
+  });
+});
+
+describe("light and depth", () => {
+  it("draws the theme's colors as they are, without tone mapping", async () => {
+    const s = await mountCity();
+    expect(s.gl.toneMapping).toBe(NoToneMapping);
+  });
+
+  it("puts a halo at every lamp and every door, in one batch", async () => {
+    const s = await mountCity();
+    const halos = s.scene.getObjectByName("halos")?.children[0] as InstancedMesh;
+    const lamps = [...CITY_LAYOUT.props.lamps, ...breakLamps()];
+    expect(halos.count).toBe(lamps.length + CITY_LAYOUT.areas.length);
+    const matrix = new Matrix4();
+    const at = new Vector3();
+    const centers: Vector3[] = [];
+    for (let i = 0; i < halos.count; i++) {
+      halos.getMatrixAt(i, matrix);
+      centers.push(at.setFromMatrixPosition(matrix).clone());
+    }
+    const near = (x: number, z: number) => centers.some((c) => Math.hypot(c.x - x, c.z - z) < 0.3);
+    expect(lamps.filter(({ x, z }) => !near(x, z))).toEqual([]);
+    const doors = CITY_LAYOUT.areas.map(doorThreshold);
+    expect(doors.filter(({ x, z }) => !near(x, z))).toEqual([]);
+  });
+
+  it("lays a glow and a shadow under the slab, out of the pointer's way", async () => {
+    const s = await mountCity();
+    const backdrop = s.scene.getObjectByName("backdrop") as Mesh;
+    const material = backdrop.material as MeshBasicMaterial;
+    expect(material.transparent).toBe(true);
+    expect(material.depthWrite).toBe(false);
+    const { geometry } = backdrop;
+    geometry.computeBoundingBox();
+    const box = geometry.boundingBox;
+    if (!box) throw new Error("no backdrop geometry");
+    // Below the slab's foot, and past every edge of the city.
+    expect(box.max.y).toBeLessThan(-1);
+    const { minX, minZ, maxX, maxZ } = CITY_LAYOUT.bounds;
+    expect(box.min.x).toBeLessThan(minX);
+    expect(box.min.z).toBeLessThan(minZ);
+    expect(box.max.x).toBeGreaterThan(maxX);
+    expect(box.max.z).toBeGreaterThan(maxZ);
+    const down = new Raycaster(new Vector3(maxX + 1, 30, 0), new Vector3(0, -1, 0));
+    const halos = s.scene.getObjectByName("halos") as Object3D;
+    expect(down.intersectObjects([backdrop, halos], true)).toEqual([]);
   });
 });
 

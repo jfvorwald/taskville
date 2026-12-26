@@ -19,12 +19,12 @@
 /* A casing under each line, so that it reads on pale and dark ground alike. */
 .casing {
   stroke: var(--tv-surface);
-  stroke-width: 3.5;
-  opacity: 0.85;
+  stroke-width: 3;
+  opacity: 0.7;
 }
 
 .stroke {
-  stroke-width: 1.4;
+  stroke-width: 1.25;
 }
 
 /* A card's line and time carry its project's colour, where the project is known. */
@@ -64,7 +64,8 @@
   font-variant-numeric: tabular-nums;
   color: var(--tv-text);
   background: var(--tv-surface);
-  border: 1px solid var(--tv-text-muted);
+  /* Quiet: the words say what a card is. Requests are the strongest thing on the screen. */
+  border: 1px solid color-mix(in srgb, var(--tv-text-muted) 34%, transparent);
   border-radius: max(var(--tv-radius), 8px);
   cursor: pointer;
   pointer-events: auto;
@@ -80,7 +81,7 @@
   max-width: calc(320 * var(--tv-u, 1px));
   min-height: 44px;
   padding: calc(7 * var(--tv-u, 1px)) calc(11 * var(--tv-u, 1px)) calc(8 * var(--tv-u, 1px));
-  box-shadow: 0 4px 12px rgb(8 19 38 / 20%);
+  box-shadow: 0 4px 14px rgb(4 10 24 / 18%);
 }
 
 .card:hover,
@@ -101,9 +102,22 @@
 /* Amber and dark ink in every theme; the dark edge carries the outline on a pale city. */
 .need {
   color: var(--tv-need-ink);
-  background: var(--tv-need-bg);
+  background-color: var(--tv-need-bg);
   border: 2px solid var(--tv-need-edge);
   box-shadow: 0 0 0 1px var(--tv-need-ink);
+}
+
+/* A card that asks has a sheen and a warm light around it, which no other card has. */
+.card.need {
+  background-image: linear-gradient(
+    115deg,
+    color-mix(in srgb, var(--tv-need-bg) 80%, white),
+    var(--tv-need-bg) 70%
+  );
+  box-shadow:
+    0 0 0 1px var(--tv-need-ink),
+    0 8px 24px rgb(4 10 24 / 42%),
+    0 0 26px color-mix(in srgb, var(--tv-need-bg) 55%, transparent);
 }
 
 .card.need {

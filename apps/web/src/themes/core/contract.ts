@@ -68,9 +68,20 @@ export const REQUIRED_TOKENS: readonly TokenName[] = [
   ...CITY_PALETTE_KEYS.map(cityToken),
 ];
 
-const ROOF_DAY_GLOW = "--tv-city-roof-day-glow";
-/** Optional colors for panel success text and the daylight tint on roof lights. */
-export const OPTIONAL_TOKENS: readonly TokenName[] = ["--tv-ok", ROOF_DAY_GLOW];
+/** City colors a palette may leave out: daylight, and the light and shade around the city. */
+const OPTIONAL_CITY_KEYS = [
+  "roofDayGlow",
+  "windowDay",
+  "lampDay",
+  "halo",
+  "shade",
+  "rim",
+] as const satisfies ReadonlyArray<keyof CityPalette>;
+/** Optional colors for panel success text and the city's depth. */
+export const OPTIONAL_TOKENS: readonly TokenName[] = [
+  "--tv-ok",
+  ...OPTIONAL_CITY_KEYS.map(cityToken),
+];
 
 /** Tokens whose value must be a `#rrggbb` color (everything but radius and font). */
 const NON_COLOR_TOKENS: ReadonlySet<string> = new Set(["--tv-radius", "--tv-font"]);
@@ -85,7 +96,7 @@ export type ThemeTokens = Record<TokenName, string>;
 export interface ThemeAccent {
   id: string;
   areas: readonly AreaId[] | "all";
-  tone: keyof Omit<CityPalette, "roofDayGlow"> | "neon";
+  tone: (typeof CITY_PALETTE_KEYS)[number] | "neon";
   glow: boolean;
   x: number;
   y: number;
@@ -125,7 +136,10 @@ export function resolveTokens(theme: ThemeDefinition, mode: ThemeMode): ThemeTok
 export function cityPaletteFromTokens(tokens: ThemeTokens): CityPalette {
   const palette = {} as CityPalette;
   for (const key of CITY_PALETTE_KEYS) palette[key] = tokens[cityToken(key)];
-  if (tokens[ROOF_DAY_GLOW] !== undefined) palette.roofDayGlow = tokens[ROOF_DAY_GLOW];
+  for (const key of OPTIONAL_CITY_KEYS) {
+    const value = tokens[cityToken(key)];
+    if (value !== undefined) palette[key] = value;
+  }
   return palette;
 }
 
@@ -145,8 +159,10 @@ export function applyHistoryTint(palette: CityPalette, tint: string, amount: num
   if (amount <= 0) return palette;
   const out = {} as CityPalette;
   for (const key of CITY_PALETTE_KEYS) out[key] = tintHex(palette[key], tint, amount);
-  if (palette.roofDayGlow !== undefined)
-    out.roofDayGlow = tintHex(palette.roofDayGlow, tint, amount);
+  for (const key of OPTIONAL_CITY_KEYS) {
+    const value = palette[key];
+    if (value !== undefined) out[key] = tintHex(value, tint, amount);
+  }
   return out;
 }
 

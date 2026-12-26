@@ -35,6 +35,9 @@ const tokens: ThemeTokens = {
   "--tv-city-bar-stool": "#e08a5c",
   "--tv-city-smoke-bench": "#b8a27a",
   "--tv-city-window-glow": "#fff4c2",
+  "--tv-city-halo": "#f6fcff",
+  "--tv-city-shade": "#86acce",
+  "--tv-city-rim": "#9fe2ff",
 };
 
 /** Night: a deeper dusk blue, the water and glass glow. */
@@ -56,6 +59,9 @@ const night: Partial<ThemeTokens> = {
   "--tv-city-plaza-mark": "#9fe4ff",
   "--tv-city-lamp-glow": "#fffbe0",
   "--tv-city-window-glow": "#ffeaa0",
+  "--tv-city-halo": "#31649c",
+  "--tv-city-shade": "#08182e",
+  "--tv-city-rim": "#86d8ff",
 };
 
 const SKIRT = 1.65;

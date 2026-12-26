@@ -1,26 +1,42 @@
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import { Color, MeshBasicMaterial, MeshLambertMaterial } from "three";
+import { DAY_EMISSIVE } from "../lighting/emissive.ts";
 import type { CityPalette } from "./palette.ts";
 
+type ExtraColor = "roofDayGlow" | "windowDay" | "lampDay" | "halo" | "shade" | "rim";
+
 export interface CityMaterials {
-  lambert: Record<keyof Omit<CityPalette, "roofDayGlow">, MeshLambertMaterial>;
+  lambert: Record<keyof Omit<CityPalette, ExtraColor>, MeshLambertMaterial>;
   windowGlow: MeshBasicMaterial;
   lampGlow: MeshBasicMaterial;
   roofDayGlow: Color;
 }
 
+const dayColor = new Color();
+
+function glowColor(target: Color, night: string, day: string | undefined, level: number): void {
+  if (day === undefined) {
+    target.set(night).multiplyScalar(level);
+    return;
+  }
+  const t = Math.min(1, Math.max(0, (level - DAY_EMISSIVE) / (1 - DAY_EMISSIVE)));
+  target.set(night).lerp(dayColor.set(day), 1 - t);
+}
+
 /**
  * Set the window and lamp glow to the palette color scaled by `level` (0..1, the shared emissive
- * level). Always computed from the palette, never the current color, so repeated calls do not
- * drift; level 1 is the palette hex. Allocation free, so it is safe to call as the level changes.
+ * level), or, for a theme with its own day colors, to a mix that goes from the day color at the
+ * day level to the palette color at night. Always computed from the palette, never the current
+ * color, so repeated calls do not drift; level 1 is the palette hex. Allocation free, so it is
+ * safe to call as the level changes.
  */
 export function applyEmissiveLevel(
   materials: Pick<CityMaterials, "windowGlow" | "lampGlow">,
   level: number,
   palette: CityPalette,
 ): void {
-  materials.windowGlow.color.set(palette.windowGlow).multiplyScalar(level);
-  materials.lampGlow.color.set(palette.lampGlow).multiplyScalar(level);
+  glowColor(materials.windowGlow.color, palette.windowGlow, palette.windowDay, level);
+  glowColor(materials.lampGlow.color, palette.lampGlow, palette.lampDay, level);
 }
 
 // The one shared emissive level. `DayNightLighting` publishes it; every city material set reads
@@ -47,7 +63,7 @@ const readEmissiveLevel = () => sharedEmissiveLevel;
 /** Shared materials for the whole city, created once per palette and disposed on change. */
 export function useCityMaterials(palette: CityPalette): CityMaterials {
   const materials = useMemo(() => {
-    const { roofDayGlow, ...surfaceColors } = palette;
+    const { roofDayGlow, windowDay, lampDay, halo, shade, rim, ...surfaceColors } = palette;
     const lambert = {} as CityMaterials["lambert"];
     for (const key of Object.keys(surfaceColors) as Array<keyof typeof surfaceColors>) {
       lambert[key] = new MeshLambertMaterial({ color: surfaceColors[key] });

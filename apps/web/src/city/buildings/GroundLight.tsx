@@ -136,6 +136,16 @@ function groundShadows(layout: CityLayout) {
     }
     ctx.fill();
 
+    // A soft dark foot all round each building, on the side the light falls from too.
+    ctx.filter = "blur(7px)";
+    ctx.fillStyle = "rgba(255, 255, 255, 0.34)";
+    ctx.beginPath();
+    for (const { footprint } of layout.areas) {
+      const { cx, cz, halfX, halfZ } = footprint;
+      ctx.rect(cx - halfX - 0.55, cz - halfZ - 0.55, halfX * 2 + 1.1, halfZ * 2 + 1.1);
+    }
+    ctx.fill();
+
     // Keep the stronger contact near the footing, with a shorter, sharper projected edge.
     ctx.filter = "blur(1.1px)";
     ctx.fillStyle = "rgba(255, 255, 255, 0.36)";
@@ -201,13 +211,13 @@ export function GroundLight({
     const spill = new MeshBasicMaterial({
       map: spillMap,
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.3,
       depthWrite: false,
       blending: AdditiveBlending,
     });
     const thresholds = spill.clone();
     thresholds.map = thresholdMap;
-    thresholds.opacity = 0.74;
+    thresholds.opacity = 0.82;
     return { spillMap, thresholdMap, plane, contact, spill, thresholds };
   }, [shadows]);
   useEffect(
@@ -238,13 +248,13 @@ export function GroundLight({
       return {
         x: door.x,
         y: 0.086,
-        z: door.z + 0.86,
-        scale: { x: 3.18, y: 1, z: 3.35 },
+        z: door.z + 0.96,
+        scale: { x: 3.7, y: 1, z: 3.8 },
       };
     });
     const spills: InstanceTransform[] = [];
     for (const lamp of [...layout.props.lamps, ...breakLamps(layout)]) {
-      spills.push({ x: lamp.x, y: 0.085, z: lamp.z, scale: { x: 1.65, y: 1, z: 1.65 } });
+      spills.push({ x: lamp.x, y: 0.085, z: lamp.z, scale: { x: 2.7, y: 1, z: 2.7 } });
     }
     spills.push({
       x: layout.plaza.cx,

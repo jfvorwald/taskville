@@ -278,7 +278,7 @@ const WINDOW_MARGIN = 0.76;
 const ROW_START = 1.58;
 const ROW_STEP = 1.19;
 const ROW_TOP_CLEARANCE = 0.39;
-const PANE_COLORS = ["#fff2d6", "#9cc8df", "#e2eff6", "#25354a", "#34425b"];
+const PANE_COLORS = ["#ffe4af", "#43c9fa", "#d5f6ff", "#214665", "#2c3f5e"];
 
 /** How much narrower the wall is than the footprint, both sides together. */
 function wallInset(id: AreaId): number {

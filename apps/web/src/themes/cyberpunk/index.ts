@@ -33,7 +33,13 @@ const tokens: ThemeTokens = {
   "--tv-city-bar-counter": "#415576",
   "--tv-city-bar-stool": "#667489",
   "--tv-city-smoke-bench": "#566b87",
-  "--tv-city-window-glow": "#d6f0ff",
+  "--tv-city-window-glow": "#ffffff",
+  // A night city by day too: its windows and lamps stay lit, as in the approved pictures.
+  "--tv-city-window-day": "#e8f4ff",
+  "--tv-city-lamp-day": "#8fdcff",
+  "--tv-city-halo": "#2b4470",
+  "--tv-city-shade": "#060d1c",
+  "--tv-city-rim": "#6fa8f5",
 };
 
 /** Night: deeper sky, dimmer walls, brighter neon and lights. */
@@ -49,7 +55,10 @@ const night: Partial<ThemeTokens> = {
   "--tv-city-plaza": "#445878",
   "--tv-city-plaza-mark": "#7df4ff",
   "--tv-city-lamp-glow": "#82d9ff",
-  "--tv-city-window-glow": "#b6d0e7",
+  "--tv-city-window-glow": "#ffffff",
+  "--tv-city-halo": "#1c3058",
+  "--tv-city-shade": "#02050e",
+  "--tv-city-rim": "#5e93ee",
 };
 
 export const cyberpunkTheme: ThemeDefinition = {

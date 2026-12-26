@@ -281,11 +281,7 @@ export function Buildings({ layout, materials }: { layout: CityLayout; materials
   useEffect(() => () => material.dispose(), [material]);
   useEffect(() => () => windowGeometry.dispose(), [windowGeometry]);
   const windows = useMemo(
-    () =>
-      windowSites(layout).map(({ color, ...site }) => ({
-        ...site,
-        color: new Color(color).multiplyScalar(2.1),
-      })),
+    () => windowSites(layout).map(({ color, ...site }) => ({ ...site, color: new Color(color) })),
     [layout],
   );
   return (
