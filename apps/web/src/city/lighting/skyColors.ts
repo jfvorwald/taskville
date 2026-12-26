@@ -23,8 +23,11 @@ const WARM_LIGHT = "#ffb06b";
 const MOON_LIGHT = "#b7c9ea";
 const DAY_GROUND = "#8291a7";
 const RIM_LIGHT = "#98beff";
-/** Behind the default camera's right, low enough to reach the walls. The city's, not the clock's. */
-const RIM_POSITION: [number, number, number] = [18, 9, -12];
+/**
+ * Behind the default camera's right, more behind than beside, and low enough to reach the walls: it
+ * catches edges without filling the shaded walls. The city's, not the clock's.
+ */
+const RIM_POSITION: [number, number, number] = [13, 8, -15];
 const DAY_RIM = 0.5;
 const NIGHT_RIM = 0.7;
 const SUN_DISTANCE = 14;

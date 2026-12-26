@@ -41,3 +41,18 @@ it("draws a request with a solid edge, its own amber and a warm light around it"
   expect(style.backgroundColor).toBe("rgb(255, 182, 87)");
   expect(style.boxShadow).toMatch(/0px 0px 2\dpx/);
 });
+
+it("keeps the light inside a list, where a wide one would be cut into a box", () => {
+  const list = document.body.appendChild(document.createElement("div"));
+  list.className = styles.reading ?? "";
+  const style = card(styles.card, styles.need);
+  const element = list.appendChild(document.createElement("button"));
+  element.className = `${styles.card} ${styles.need}`;
+  element.style.cssText = `--tv-need-bg: #ffb657; --tv-need-ink: #0c192f`;
+  // The list's own margin is 12 px at the sides: the light ends inside it.
+  const blurs = [...getComputedStyle(element).boxShadow.matchAll(/0px 0px (\d+)px/g)].map((m) =>
+    Number(m[1]),
+  );
+  expect(Math.max(...blurs)).toBeLessThanOrEqual(12);
+  expect(style.boxShadow).not.toBe("none");
+});
