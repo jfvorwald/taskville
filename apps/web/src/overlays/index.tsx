@@ -31,6 +31,7 @@ import {
 import type { CityPreview } from "../wiring/cityPreview.ts";
 import { themedSettingsOverlay } from "../wiring/index.ts";
 import { ACTION_CARD_ID, useCardTarget } from "./action-card/index.ts";
+import { holding } from "./action-card/target.ts";
 import { DrawerHost, drawer } from "./agent-list/drawer.ts";
 import { ListSource } from "./agent-list/source.ts";
 import type { CostSource } from "./agent-panel/cost/index.ts";
@@ -353,6 +354,14 @@ export function OverlayRoot({
     const oldest = waiting()[0];
     if (oldest !== undefined) openLive(oldest.of, oldest.agentId, oldest.requestId);
   };
+  // The open card's request as it is now: a notice becomes the bridge's request under the card, and
+  // a recording can show the notice still.
+  const shown = () => {
+    const target = live ? (preview?.plain(liveTarget) ?? liveTarget) : recordedTarget;
+    const id = target?.requestId ?? asked;
+    const now = (preview?.project(owner) ?? dataStore).getState().state?.requests;
+    return id === undefined || now === undefined ? id : holding(now, id);
+  };
   const closeSheet = useCallback(() => selectionStore.select(null), []);
   // Under the desktop size, and wherever the city cannot be drawn, the cards are a list or two
   // slots under it, with the foot's line among them.
@@ -508,11 +517,7 @@ export function OverlayRoot({
             waiting={waiting}
             openLive={openLive}
             // A recording's IDs are its project's own, which another project may repeat.
-            // The card's own request: a numbered notice becomes the bridge's request under it.
-            shown={
-              (live ? (preview?.plain(liveTarget) ?? liveTarget) : recordedTarget)?.requestId ??
-              asked
-            }
+            shown={shown}
             current={(agentId) => (live ? preview?.ref(agentId)?.projectId : projectId)}
           />
         </SettingsOpenContext.Provider>

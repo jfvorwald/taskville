@@ -128,7 +128,7 @@
   display: none;
 }
 
-@media (max-width: 439px) and (max-height: 539px) {
+@media (max-height: 539px) {
   .now {
     display: block;
     flex-basis: 100%;

@@ -31,7 +31,7 @@ export interface ShortcutsProps extends CardListProps {
   /** The project of a selected ID, where the city's IDs say more than the current project. */
   readonly current: (agentId: string) => string | undefined;
   /** The request on the open card, also where only its person was chosen. */
-  readonly shown: string | undefined;
+  readonly shown: () => string | undefined;
 }
 
 const compareText = (a: string, b: string) => (a < b ? -1 : Number(a > b));
@@ -214,7 +214,7 @@ export function Shortcuts(props: ShortcutsProps) {
     const cycle = () => {
       const all = everywhere();
       const selected = selectionStore.getSnapshot();
-      const { shown } = latest.current.props;
+      const shown = latest.current.props.shown();
       const of =
         (selected === null ? undefined : latest.current.props.current(selected)) ??
         projectSelection.getState().projectId;
