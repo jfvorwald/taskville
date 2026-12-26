@@ -20,6 +20,12 @@ Entry format:
 
 ## Entries
 
+### L-261. After a third patch to one rule, change what it goes by
+- **Date** 2026-12-26 · **Milestone** M11 · **Ticket** #586 · **Recorded by** lead
+- **What happened** Six reviews in a row found another case where the keyboard went to the wrong place after a request closed. Each fix remembered one more thing: the pressed row, the ID it had by then, a mark of its own. The state already listed which requests had become one.
+- **Lesson** When a rule needs its third patch, stop adding to what it remembers. Look for a fact the state already holds, and read that at the moment it is needed.
+- **Action** Each card names its requests by project and ID with those merged into them. The next review found one unrelated case, and the one after passed.
+
 ### L-260. Check what main becomes, not only each branch
 - **Date** 2026-12-26 · **Milestone** M11 · **Ticket** #615 · **Recorded by** lead
 - **What happened** Every branch had passed on its own. Checking the merged state of each step found a formatting error from a conflict, and two tests of #578 that the stricter filter of #576 had changed.
