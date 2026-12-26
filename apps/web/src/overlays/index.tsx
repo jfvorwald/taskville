@@ -414,7 +414,11 @@ export function OverlayRoot({
   };
   const openOldest = () => {
     const oldest = waiting()[0];
-    if (oldest !== undefined) openLive(oldest.of, oldest.agentId, oldest.requestId);
+    if (oldest === undefined) return;
+    // As the keys do: the card takes the place of the settings and the list.
+    setSettingsOpen(false);
+    drawer.set(false);
+    openLive(oldest.of, oldest.agentId, oldest.requestId);
   };
   // The open card's request as it is now: a notice becomes the bridge's request under the card, and
   // a recording can show the notice still.
@@ -471,6 +475,7 @@ export function OverlayRoot({
           mode={mode}
           surface={surface}
           recent={recent}
+          settingsOpen={settingsShown}
         />
       );
     }

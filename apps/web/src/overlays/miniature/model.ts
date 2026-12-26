@@ -12,15 +12,25 @@ import type { Identities } from "../../data/identity.ts";
 import { identifyOnPage, scopedAgents } from "../../data/naming.ts";
 import type { DescribedProject } from "../../wiring/agentWords.ts";
 import { isSessionOnlyTool } from "../action-card/sessionPreview.ts";
+import { holding, recordOf } from "../action-card/target.ts";
 
 // M11.18: what each card says. The name, the sentence, the walk and the parent are the label
 // rows' own words; the rest comes from the same presenter (`describeAgent`). No words are made
 // here but the invitation on a request, which the design spells out.
 
+const requestKey = (projectId: string, requestId: string): string =>
+  `request:${JSON.stringify([projectId, requestId])}`;
+
+/** What the page finds an open request by: its project and its ID, as one word. */
+export const requestRef = (projectId: string, id: string): string =>
+  encodeURIComponent(JSON.stringify([projectId, id]));
+
 export interface CardRequest {
   readonly id: string;
   /** Kept for as long as the request is open (design "Size, density and access"). */
   readonly number: number;
+  /** Its own `requestRef`, then those of the requests that the shown state merged into it. */
+  readonly refs: string;
   readonly openedAt: string;
   /** Where it can be answered, as an invitation. Never an answer in itself. */
   readonly offer?: string;
@@ -164,6 +174,10 @@ function requestSentence(
   };
 }
 
+/** What the requests among these cards are found by, for the button that stands for them. */
+export const refsOf = (cards: readonly Card[]): string =>
+  cards.flatMap((card) => card.request?.refs ?? []).join(" ");
+
 /** Whether two lists hold the very same things. */
 const same = (a: readonly unknown[], b: readonly unknown[]): boolean =>
   a.length === b.length && a.every((one, i) => one === b[i]);
@@ -234,10 +248,38 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
     return found;
   }
 
-  /** The lowest free number for each new request, oldest first; open ones keep theirs. */
-  function number(numbers: Map<string, number>, keys: readonly string[]): void {
+  /**
+   * The key under which a numbered request is open now: its own, or that of the record it was
+   * folded into. Null where its project's record says it is open no more, and undefined where
+   * that project is not shown, which says nothing.
+   */
+  function openAs(key: string, projects: ModelInput["projects"]): string | null | undefined {
+    const [projectId, asked] = JSON.parse(key.slice("request:".length)) as [string, string];
+    const requests = projects.find((project) => project.projectId === projectId)?.state.requests;
+    if (requests === undefined) return undefined;
+    const id = holding(requests, asked);
+    return recordOf(requests, id)?.state === "open" ? requestKey(projectId, id) : null;
+  }
+
+  /**
+   * The lowest free number for each new request, oldest first; open ones keep theirs. A
+   * `recording` is of one project alone, and keeps nothing for another.
+   */
+  function number(
+    numbers: Map<string, number>,
+    keys: readonly string[],
+    projects: ModelInput["projects"],
+    recording: boolean,
+  ): void {
     const open = new Set(keys);
-    for (const key of numbers.keys()) if (!open.has(key)) numbers.delete(key);
+    for (const [key, held] of [...numbers]) {
+      if (open.has(key)) continue;
+      const as = openAs(key, projects);
+      if (as === key || (as === undefined && !recording)) continue;
+      numbers.delete(key);
+      // A notice that became the bridge's request is the same prompt, under the same number.
+      if (typeof as === "string" && !numbers.has(as)) numbers.set(as, held);
+    }
     const taken = new Set(numbers.values());
     let next = 1;
     for (const key of keys) {
@@ -335,12 +377,15 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
         requests.push({
           card: {
             ...card,
-            key: `request:${JSON.stringify([person.project.projectId, request.id])}`,
+            key: requestKey(person.project.projectId, request.id),
             ...requestSentence(own?.line ?? card.action, own ?? person.description),
             urgent: true,
           },
           request: {
             id: request.id,
+            refs: [request.id, ...request.mergedRequestIds]
+              .map((id) => requestRef(person.project.projectId, id))
+              .join(" "),
             openedAt: request.openedAt,
             ...(offer === undefined ? {} : { offer }),
           },
@@ -358,6 +403,8 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
     number(
       numbers,
       requests.map(({ card }) => card.key),
+      input.projects,
+      input.history,
     );
     others.sort((a, b) => a.rank - b.rank || (a.card.key < b.card.key ? -1 : 1));
     return [

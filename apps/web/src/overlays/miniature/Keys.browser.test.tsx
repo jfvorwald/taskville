@@ -20,6 +20,7 @@ import { selectionStore } from "../../city/interaction/selection.ts";
 import { DEFAULT_PROJECT_ID, projectSelection, selectProject } from "../../data/project.ts";
 import { drawer } from "../agent-list/drawer.ts";
 import { getSettingsStore } from "../settings/store.ts";
+import { forgetNumbers } from "./list.ts";
 import "../../styles/tokens.css";
 
 // M11.18: the keys (design "Size, density and access"). They open and close; none of them
@@ -48,6 +49,8 @@ vi.mock("../../pairing/PairingNotice.tsx", () => ({ PairingNotice: () => null })
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 const WAIT = { timeout: 60_000 };
+/** For what follows at once, so that a failure shows soon. */
+const QUICK = { timeout: 10_000 };
 
 /** The routes the whole app calls beside the city engine's own. */
 function appFetch(engine: FakeCityEngine) {
@@ -211,6 +214,7 @@ afterEach(async () => {
   localStorage.clear();
   sessionStorage.clear();
   drawer.set(false);
+  forgetNumbers();
   selectProject(DEFAULT_PROJECT_ID);
   await page.viewport(viewport.width, viewport.height);
 });
@@ -415,6 +419,93 @@ it("gives the keyboard back to Settings when Escape closes it over a waiting car
   expect(document.activeElement).toBe(toggle());
 });
 
+it("closes Settings and shows the oldest request when the header's count is clicked", async () => {
+  const { engine } = await app();
+  toggle()?.click();
+  await vi.waitFor(() => expect(settingsOpen()).toBe(true), WAIT);
+  // A request that only arrives leaves Settings where it is.
+  const emit = eventLog("p");
+  engine.publish({
+    ...emit(
+      "request.opened",
+      { requestId: "asker-1-later", kind: "permission", toolName: "Bash" },
+      { agentId: "asker-1", sessionId: "session-asker-1", sourceId: BRIDGE_SOURCE_ID, at: 20 },
+    ),
+    ingestSequence: engine.log("p").length + 1,
+    sourceEventId: "later",
+  });
+  await vi.waitFor(() => expect(requestRow("asker-1-later")).not.toBeNull(), WAIT);
+  await settle();
+  expect(settingsOpen()).toBe(true);
+  button(/^2 need you$/u)?.click();
+  await shows("asker-1-first");
+  await vi.waitFor(() => expect(settingsOpen()).toBe(false), WAIT);
+});
+
+it("closes a request's sheet before the drawer under it on a phone, and goes back to the row", async () => {
+  await app(PHONE);
+  await vi.waitFor(() => expect(button(/^Agents/u)).toBeDefined(), WAIT);
+  button(/^Agents/u)?.click();
+  await vi.waitFor(() => expect(drawerOpen()).toBe(true), WAIT);
+  const row = () =>
+    document.querySelector<HTMLElement>('[data-testid="agent-list"] [data-agent-id="asker-1"]');
+  await vi.waitFor(() => expect(row()?.textContent).toContain("Review here"), WAIT);
+  await userEvent.click(row() as HTMLElement);
+  await shows("asker-1-first");
+  expect(drawerOpen()).toBe(true);
+  await escaping();
+  await closed();
+  expect(drawerOpen()).toBe(true);
+  await vi.waitFor(() => expect(document.activeElement).toBe(row()), WAIT);
+  await escaping();
+  await vi.waitFor(() => expect(drawerOpen()).toBe(false), WAIT);
+});
+
+it("goes back to the request that was open last, not to the row pressed before it", async () => {
+  const { last } = await app(PHONE);
+  await userEvent.click(requestRow("asker-1-first") as HTMLElement);
+  await shows("asker-1-first");
+  press("n");
+  await shows(`${last}-first`);
+  // The same person's other request, so the selected person stays the same.
+  press("n");
+  await shows(`${last}-second`);
+  await userEvent.click(button(/^Close$/u) as HTMLElement);
+  await closed();
+  await vi.waitFor(() => expect(document.activeElement).toBe(requestRow(`${last}-second`)), QUICK);
+});
+
+it.each(["Close", "Escape"])(
+  "goes back to the other request of the same person when a key opened it: %s",
+  async (way) => {
+    const { last } = await app(PHONE);
+    await userEvent.click(requestRow(`${last}-first`) as HTMLElement);
+    await shows(`${last}-first`);
+    press("n");
+    await shows(`${last}-second`);
+    // With Escape the keyboard is still on the row pressed first.
+    if (way === "Escape") await escaping();
+    else await userEvent.click(button(/^Close$/u) as HTMLElement);
+    await closed();
+    const wanted = requestRow(`${last}-second`);
+    await vi.waitFor(() => expect(document.activeElement).toBe(wanted), QUICK);
+  },
+);
+
+it("goes back to the counted button when the request a key opened stands behind it", async () => {
+  const { engine, last } = askers(2);
+  await appOn(engine, "p", { width: 480, height: 360 });
+  await vi.waitFor(() => expect(requestRow(`${last}-first`)).not.toBeNull(), WAIT);
+  await userEvent.click(requestRow(`${last}-first`) as HTMLElement);
+  await shows(`${last}-first`);
+  press("n");
+  await shows(`${last}-second`);
+  await userEvent.click(button(/^Close$/u) as HTMLElement);
+  await closed();
+  const more = () => button(/^1 more request$/u);
+  await vi.waitFor(() => expect(document.activeElement).toBe(more()), QUICK);
+});
+
 it("cycles N through every project's open requests, whichever is read", async () => {
   const made = askers(2);
   // Another project repeats an agent's ID and its request's.
@@ -518,53 +609,123 @@ it("passes over a guessed request elsewhere while strict attribution is on", asy
   expect(await visits(2)).toEqual(["q", "r"]);
 });
 
-it.each(["in the live city", "in History"])(
-  "goes on with N after the notice on the card became the bridge's request, %s",
-  async (where) => {
-    const emit = eventLog("p");
-    const asks = (agentId: string, requestId: string, at: number, sourceId?: string) =>
-      emit(
-        "request.opened",
-        {
-          requestId,
-          kind: "permission",
-          toolName: "Bash",
-          inputPreview: JSON.stringify({ command: `echo ${agentId}` }),
-        },
-        {
-          agentId,
-          sessionId: `session-${agentId}`,
-          at,
-          ...(sourceId === undefined ? {} : { sourceId }),
-        },
-      );
-    const engine = new FakeCityEngine();
-    engine.add("p", [
-      ...["asker-1", "asker-2"].flatMap((agentId) => [
-        register(emit, agentId),
-        emit("session.started", {}, { agentId, sessionId: `session-${agentId}` }),
-      ]),
-      asks("asker-1", "asker-1-notice", 1),
-      asks("asker-2", "asker-2-first", 2, BRIDGE_SOURCE_ID),
-    ]);
-    await appOn(engine, "p", DESKTOP);
-    await vi.waitFor(() => expect(requestRow("asker-2-first")).not.toBeNull(), WAIT);
-    if (where === "in History") {
-      press("h");
-      await vi.waitFor(() => expect(button(/^Back to live/u)).toBeDefined(), WAIT);
-      await vi.waitFor(() => expect(requestRow("asker-1-notice")).not.toBeNull(), WAIT);
-    }
-    press("1");
-    await shows("asker-1");
-    expect(selectionStore.getRequest()).toBe("asker-1-notice");
-    engine.publish(asks("asker-1", "asker-1-first", 3, BRIDGE_SOURCE_ID));
-    // The recording stays at its moment, where the bridge's request is not known.
-    if (where === "in History") await settle();
-    else await vi.waitFor(() => expect(requestRow("asker-1-first")).not.toBeNull(), WAIT);
+it.each([
+  "in the live city",
+  "in History",
+  "and back to its row when closed",
+  "in History, and back to its row when closed",
+])("goes on with N after the notice on the card became the bridge's request, %s", async (where) => {
+  const emit = eventLog("p");
+  const asks = (agentId: string, requestId: string, at: number, sourceId?: string) =>
+    emit(
+      "request.opened",
+      {
+        requestId,
+        kind: "permission",
+        toolName: "Bash",
+        inputPreview: JSON.stringify({ command: `echo ${agentId}` }),
+      },
+      {
+        agentId,
+        sessionId: `session-${agentId}`,
+        at,
+        ...(sourceId === undefined ? {} : { sourceId }),
+      },
+    );
+  const engine = new FakeCityEngine();
+  engine.add("p", [
+    ...["asker-1", "asker-2"].flatMap((agentId) => [
+      register(emit, agentId),
+      emit("session.started", {}, { agentId, sessionId: `session-${agentId}` }),
+    ]),
+    asks("asker-1", "asker-1-notice", 1),
+    asks("asker-2", "asker-2-first", 2, BRIDGE_SOURCE_ID),
+  ]);
+  await appOn(engine, "p", DESKTOP);
+  await vi.waitFor(() => expect(requestRow("asker-2-first")).not.toBeNull(), WAIT);
+  if (where.startsWith("in History")) {
+    press("h");
+    await vi.waitFor(() => expect(button(/^Back to live/u)).toBeDefined(), WAIT);
+    await vi.waitFor(() => expect(requestRow("asker-1-notice")).not.toBeNull(), WAIT);
+  }
+  press("1");
+  await shows("asker-1");
+  expect(selectionStore.getRequest()).toBe("asker-1-notice");
+  engine.publish(asks("asker-1", "asker-1-first", 3, BRIDGE_SOURCE_ID));
+  // The recording stays at its moment, where the bridge's request is not known.
+  if (where.startsWith("in History")) await settle();
+  else await vi.waitFor(() => expect(requestRow("asker-1-first")).not.toBeNull(), WAIT);
+  if (where.endsWith("closed")) {
+    await escaping();
+    await closed();
+    const now = requestRow(where.startsWith("in History") ? "asker-1-notice" : "asker-1-first");
+    expect(now).not.toBeNull();
+    await vi.waitFor(() => expect(document.activeElement).toBe(now), QUICK);
+    return;
+  }
+  press("n");
+  await shows("asker-2-first");
+});
+
+it("goes back to the request N left History for, which was replaced while it was open", async () => {
+  const emit = eventLog("p");
+  const asks = (requestId: string, at: number, sourceId?: string) =>
+    emit(
+      "request.opened",
+      { requestId, kind: "permission", toolName: "Bash" },
+      { agentId: "asker-1", sessionId: "s", at, ...(sourceId === undefined ? {} : { sourceId }) },
+    );
+  const engine = new FakeCityEngine();
+  engine.add("p", [
+    register(emit, "asker-1"),
+    emit("session.started", {}, { agentId: "asker-1", sessionId: "s" }),
+  ]);
+  await appOn(engine, "p", DESKTOP);
+  await vi.waitFor(() => expect(one("agent-label")).not.toBeNull(), WAIT);
+  press("h");
+  await vi.waitFor(() => expect(button(/^Back to live/u)).toBeDefined(), WAIT);
+  // Asked after the recorded moment, so only the live city knows it.
+  engine.publish(asks("asker-1-notice", 5));
+  await vi.waitFor(() => {
     press("n");
-    await shows("asker-2-first");
-  },
-);
+    expect(selectionStore.getRequest()).toBe("asker-1-notice");
+  }, WAIT);
+  await vi.waitFor(() => expect(requestRow("asker-1-notice")).not.toBeNull(), WAIT);
+  await vi.waitFor(() => expect(one("action-card")).not.toBeNull(), WAIT);
+  engine.publish(asks("asker-1-first", 6, BRIDGE_SOURCE_ID));
+  await vi.waitFor(() => expect(requestRow("asker-1-first")).not.toBeNull(), WAIT);
+  await userEvent.click(button(/^Close$/u) as HTMLElement);
+  await closed();
+  const now = requestRow("asker-1-first");
+  await vi.waitFor(() => expect(document.activeElement).toBe(now), QUICK);
+});
+
+it("goes back to the replaced request of its own project, where another has the same ID", async () => {
+  const { engine } = askers(1);
+  const emit = eventLog("q");
+  const asks = (requestId: string, at: number, sourceId?: string) =>
+    emit(
+      "request.opened",
+      { requestId, kind: "permission", toolName: "Bash" },
+      { agentId: "other", sessionId: "s", at, ...(sourceId === undefined ? {} : { sourceId }) },
+    );
+  engine.add("q", [
+    register(emit, "other"),
+    emit("session.started", {}, { agentId: "other", sessionId: "s" }),
+    asks("other-notice", 5),
+  ]);
+  await appOn(engine, "p", PHONE);
+  await vi.waitFor(() => expect(requestRow("other-notice")).not.toBeNull(), WAIT);
+  await userEvent.click(requestRow("other-notice") as HTMLElement);
+  await vi.waitFor(() => expect(one("action-card")).not.toBeNull(), WAIT);
+  // The hold that takes the notice's place has the ID of a request of the first project.
+  engine.publish(asks("asker-1-first", 6, BRIDGE_SOURCE_ID));
+  await vi.waitFor(() => expect(requestRow("other-notice")).toBeNull(), WAIT);
+  await userEvent.click(button(/^Close$/u) as HTMLElement);
+  await closed();
+  const own = () => document.querySelector('[data-testid="agent-label"][data-project="q"]');
+  await vi.waitFor(() => expect(document.activeElement).toBe(own()), QUICK);
+});
 
 it("opens from a row exactly the request whose offer the row shows", async () => {
   const { last } = await app();
