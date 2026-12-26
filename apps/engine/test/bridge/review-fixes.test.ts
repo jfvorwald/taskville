@@ -337,6 +337,54 @@ describe("resource caps on held responses (roborev M1)", () => {
     expect(h.bridge.lookup(request?.id ?? "missing")).toBeUndefined();
   });
 
+  it.each(["1e400", "-1e400", "-0"])(
+    "neither holds nor previews an input with %s, which would be shown as something else (#617)",
+    async (number) => {
+      const h = bootBridge(dbPath());
+      harness = h;
+      h.connectViewer();
+      const body = JSON.stringify(
+        permissionHook({ tool_input: { command: "ls", limits: [{ n: "HERE" }] } }),
+      ).replace('"HERE"', number);
+
+      // The real route, since only its JSON reading turns the number into an infinity.
+      const res = await within(postPermission(h.app, undefined, undefined, { body }));
+
+      await expectEmpty2xx(res);
+      const [request] = requestsOf(h.engine);
+      expect(request).toMatchObject({ answerable: false, state: "open", toolName: "Bash" });
+      expect(request).not.toHaveProperty("inputPreview");
+      expect(h.scheduler.pending).toBe(0);
+      expect(h.bridge.lookup(request?.id ?? "missing")).toBeUndefined();
+    },
+  );
+
+  it("does not take a finished call with -0 for the held one with 0 (#617)", async () => {
+    const h = bootBridge(dbPath());
+    harness = h;
+    h.connectViewer();
+    const input = (n: number) => ({ tool_input: { command: "ls", n } });
+    const pending = postPermission(h.app, permissionHook(input(0)));
+    await heldRequestId(h.engine);
+    h.bridge.observeHook(postToolUseHook(input(-0)));
+    expect(resolvedEvents(h)).toEqual([]);
+    h.bridge.observeHook(postToolUseHook(input(0)));
+    expect(resolvedEvents(h)).toHaveLength(1);
+    await pending;
+  });
+
+  it("still holds an input with a real null", async () => {
+    const h = bootBridge(dbPath());
+    harness = h;
+    h.connectViewer();
+    const toolInput = { command: "ls", limits: [{ n: null }] };
+    const pending = postPermission(h.app, permissionHook({ tool_input: toolInput }));
+    const requestId = await heldRequestId(h.engine);
+    expect(h.bridge.lookup(requestId)?.toolInput).toEqual(toolInput);
+    h.bridge.close();
+    await pending;
+  });
+
   it("counts UTF-8 bytes, not characters (roborev 5808 #5): holds a multibyte input of exactly INPUT_CAP bytes", async () => {
     const h = bootBridge(dbPath());
     harness = h;

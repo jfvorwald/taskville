@@ -189,10 +189,22 @@ export function isSessionOnlyTool(toolName: string | undefined): boolean {
   return toolName === "AskUserQuestion" || toolName === "ExitPlanMode";
 }
 
-/** Whether a tool input is small enough to keep in memory while its hook response is held. */
-function withinHeldInputCap(toolInput: unknown): boolean {
+/**
+ * `JSON.stringify` that throws rather than write a number as something else: one too large to be
+ * finite would become `null`, and negative zero `0` (#617).
+ */
+const exactJson = (value: unknown): string | undefined =>
+  JSON.stringify(value, (_key, child: unknown) => {
+    if (typeof child === "number" && (!Number.isFinite(child) || Object.is(child, -0))) {
+      throw new RangeError("a number JSON cannot keep");
+    }
+    return child;
+  });
+
+/** Whether a tool input can be held: small enough to keep meanwhile, and shown as it is. */
+function holdableInput(toolInput: unknown): boolean {
   try {
-    const text = JSON.stringify(toolInput);
+    const text = exactJson(toolInput);
     return (text === undefined ? 0 : Buffer.byteLength(text, "utf8")) <= MAX_HELD_INPUT_BYTES;
   } catch {
     return false;
@@ -222,6 +234,7 @@ function correlationKey(
   toolInput: unknown,
 ): string | undefined {
   try {
+    exactJson(toolInput);
     return hashCanonical([
       sessionId,
       sourceAgentId ?? null,
@@ -259,6 +272,7 @@ function codexKey(
   toolInput: unknown,
 ): string | undefined {
   try {
+    exactJson(toolInput);
     const input = isRecord(toolInput) ? { ...toolInput, description: undefined } : toolInput;
     return hashCanonical([
       "codex",
@@ -277,7 +291,7 @@ function codexKey(
 function inputPreview(toolInput: unknown): string | undefined {
   if (toolInput === undefined) return undefined;
   try {
-    const { value } = redactJson(JSON.parse(JSON.stringify(toolInput)));
+    const { value } = redactJson(JSON.parse(exactJson(toolInput) as string));
     const text = JSON.stringify(value);
     return text === undefined ? undefined : [...text].slice(0, INPUT_PREVIEW_MAX_CHARS).join("");
   } catch {
@@ -429,7 +443,7 @@ export class PermissionBridge {
       viewedBy(projectId) &&
       !this.#closed &&
       this.#held.size < MAX_HELD &&
-      withinHeldInputCap(toolInput);
+      holdableInput(toolInput);
     const requestId = (this.#options.newRequestId ?? (() => `bridge:request:${randomUUID()}`))();
     const preview = isSessionOnlyTool(toolName)
       ? sessionInputPreview(toolName, toolInput)
