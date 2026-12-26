@@ -335,6 +335,13 @@
   margin-inline-end: 96px;
 }
 
+/* The list of projects is a control like its neighbours, and no wider than its place. */
+.bar.small .picker {
+  min-height: 44px;
+  max-width: 7.5rem;
+  text-overflow: ellipsis;
+}
+
 /* The name gives way to a list of projects, or to a very narrow window. */
 @media (max-width: 439px) {
   .bar.small:has(select) .brand span {

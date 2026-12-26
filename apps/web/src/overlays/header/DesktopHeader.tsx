@@ -117,8 +117,9 @@ export function DesktopHeader(props: DesktopHeaderProps) {
       {!small && (
         <ProjectPicker filters={otherProjects} everyProject={everyProject} crowded={recorded} />
       )}
-      {/* One project at a time needs a way to the others; the whole city has none to offer. */}
-      {small && !everyProject && <ProjectPicker />}
+      {/* At every size a project is chosen, remembered and named here: where the city shows every
+          project, the choice says whose recording History opens. */}
+      {small && <ProjectPicker />}
       {/* Under the row where it is short; in it at desktop size. */}
       <div className={styles.under}>
         {trouble !== undefined && (
