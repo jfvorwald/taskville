@@ -472,24 +472,27 @@ it.each([
   { width: 1440, height: 720 },
   { width: 390, height: 844 },
   { width: 480, height: 360 },
-])("leaves the settings button where it was when the panel opens, $width x $height", async (size) => {
-  const { engine } = askers(1);
-  await appOn(engine, "p", size);
-  await vi.waitFor(() => expect(button(/^Settings$/u)).toBeDefined(), WAIT);
-  const toggle = button(/^Settings$/u) as HTMLElement;
-  const place = () => {
-    const { left, top, width, height } = toggle.getBoundingClientRect();
-    return [left, top, width, height].map(Math.round);
-  };
-  const before = place();
-  toggle.click();
-  await vi.waitFor(
-    () => expect(document.querySelector('[data-testid="settings-keys"]')).not.toBeNull(),
-    WAIT,
-  );
-  expect(place()).toEqual(before);
-  expect(Math.min(...before.slice(2))).toBeGreaterThanOrEqual(44);
-});
+])(
+  "leaves the settings button where it was when the panel opens, $width x $height",
+  async (size) => {
+    const { engine } = askers(1);
+    await appOn(engine, "p", size);
+    await vi.waitFor(() => expect(button(/^Settings$/u)).toBeDefined(), WAIT);
+    const toggle = button(/^Settings$/u) as HTMLElement;
+    const place = () => {
+      const { left, top, width, height } = toggle.getBoundingClientRect();
+      return [left, top, width, height].map(Math.round);
+    };
+    const before = place();
+    toggle.click();
+    await vi.waitFor(
+      () => expect(document.querySelector('[data-testid="settings-keys"]')).not.toBeNull(),
+      WAIT,
+    );
+    expect(place()).toEqual(before);
+    expect(Math.min(...before.slice(2))).toBeGreaterThanOrEqual(44);
+  },
+);
 
 it.each([
   { width: 1440, height: 900 },
