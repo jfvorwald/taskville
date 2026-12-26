@@ -258,7 +258,10 @@ function ProjectAgents({
   const undrawn = useRef(waiting.ids);
   const countedKey = useRef("");
   const kept = useRef<ReadonlySet<string>>(new Set());
+  /** Set once this city is taken away: another may stand in its place and write the rows. */
+  const gone = useRef(false);
   const publishLabels = useCallback(() => {
+    if (gone.current) return;
     const drawnByCrew = new Set(crewEntries.current.map((entry) => entry.id));
     bodiless.userData.crewAgentIds = closedEntries.current
       .map((entry) => entry.id)
@@ -276,6 +279,14 @@ function ProjectAgents({
     );
   }, [labels, nav, bodiless, describer]);
   repaint.current = publishLabels;
+  // Before the effects that publish, so that a second run of them finds the city standing again.
+  // Its own bots still report as they are taken away, after the next city has written.
+  useLayoutEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+    };
+  }, []);
   // At once, not after a render: privacy must not leave a name on screen.
   useLayoutEffect(() => getSettingsStore().subscribe(publishLabels), [publishLabels]);
   // And what the words read that the drawn store does not hold.

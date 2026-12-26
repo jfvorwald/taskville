@@ -265,6 +265,13 @@
     margin-inline-start: auto;
   }
 
+  /* A button on the header's second row (the way back from a filter) takes that row: the camera
+     stands under it. */
+  .layer:has([data-header-under]:not([data-recorded]) button)
+    :global([role="group"][aria-label="Camera"]) {
+    top: calc(var(--tv-head, 56px) + 48px);
+  }
+
   /* In a recording its rows take the top of the city, so the camera stands in the two empty
      corners at its foot. */
   .layer:has([data-history-bar] > span[title^="HISTORY"])

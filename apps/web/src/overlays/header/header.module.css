@@ -366,7 +366,8 @@
 .bar.small > :has(> .picker) {
   flex: 1 1 0;
   min-width: 44px;
-  max-width: 7.5rem;
+  /* Room for "All projects" whole, where the row has it. */
+  max-width: 8.75rem;
 }
 
 .bar.small .picker {

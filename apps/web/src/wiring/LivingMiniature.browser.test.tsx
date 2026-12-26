@@ -17,6 +17,7 @@ import { envelopeFor } from "../city/crew/envelopes/envelopes.ts";
 import { feedFocus } from "../city/crew/envelopes/feedFocus.ts";
 import { fileScreenStore } from "../city/crew/file-screen/fileScreenStore.ts";
 import { selectionStore } from "../city/interaction/selection.ts";
+import { movementLabels } from "../city/movement/labels.ts";
 import type { StoredEnvelope } from "../data/domain.ts";
 import { DEFAULT_PROJECT_ID, filterProject, selectProject } from "../data/project.ts";
 import { dataStore } from "../data/store.ts";
@@ -1535,8 +1536,11 @@ describe("the project filter", () => {
     expect(remembered()).toBeNull();
   });
 
-  it("works the same on a phone", async () => {
-    await page.viewport(390, 844);
+  it.each([
+    [390, 844],
+    [320, 700],
+  ])("works the same on a phone, %i x %i", async (width, height) => {
+    await page.viewport(width, height);
     const harness = neighbours();
     await mount(harness, { list: false });
     await expect.poll(drawnCards, WAIT).toEqual(EVERYONE);
@@ -1547,9 +1551,35 @@ describe("the project filter", () => {
     await userEvent.selectOptions(list, "alpha");
     await expect.poll(drawnCards, WAIT).toEqual(ALPHA_ONLY);
     await expect.poll(() => told(harness), WAIT).toBe("alpha");
+    // The way back covers no control of the camera under it.
+    const back = allProjects().element().getBoundingClientRect();
+    const camera = [...document.querySelectorAll('[aria-label="Camera"] button')];
+    expect(camera.length).toBeGreaterThan(3);
+    for (const button of camera) {
+      const box = button.getBoundingClientRect();
+      const apart =
+        box.right <= back.left ||
+        back.right <= box.left ||
+        box.bottom <= back.top ||
+        back.bottom <= box.top;
+      expect(apart, `All projects over ${button.textContent}`).toBe(true);
+    }
+    // Every list of rows the city writes while it goes back.
+    const written: string[][] = [];
+    const off = movementLabels.subscribe(() =>
+      written.push(movementLabels.getSnapshot().map((row) => row.name)),
+    );
     await allProjects().click();
     await expect.poll(drawnCards, WAIT).toEqual(EVERYONE);
+    off();
     await expect.element(list, WAIT).toHaveValue("");
+    // The city that was taken away says nothing after the one that replaced it.
+    const since = written.findIndex((names) => names.includes("beta scout"));
+    expect(since).toBeGreaterThanOrEqual(0);
+    const stale = written
+      .slice(since)
+      .filter((names) => names.length > 0 && !names.includes("beta scout"));
+    expect(stale).toEqual([]);
   });
 
   it("works the same where the city cannot be drawn", async () => {
