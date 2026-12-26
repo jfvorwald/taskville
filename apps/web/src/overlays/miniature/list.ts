@@ -61,7 +61,7 @@ export function useCardList(props: CardListProps) {
       now: at,
       timeZone,
     });
-  return { rows, privacyMode, breakTime, listed };
+  return { rows, breakTime, listed };
 }
 
 /** How long a request has waited, as its card says it. */

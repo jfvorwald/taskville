@@ -10,7 +10,6 @@ import {
 } from "react";
 import { shouldClearOnEscape } from "../../city/interaction/escape.ts";
 import { selectionStore } from "../../city/interaction/selection.ts";
-import { movementLabels } from "../../city/movement/labels.ts";
 import { type LineCountStore, movementLineCounts } from "../../city/movement/lineCounts.ts";
 import type { ViewerContext } from "../../data/capabilities.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
@@ -156,7 +155,7 @@ export function Miniature({
   connectionOf,
   lineCounts = movementLineCounts,
 }: MiniatureProps) {
-  const { rows, privacyMode, breakTime, listed } = useCardList({
+  const { rows, breakTime, listed } = useCardList({
     store,
     projects,
     connectionOf,
