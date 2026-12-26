@@ -1,4 +1,4 @@
-import { isHighEntropyToken, isSensitiveName, type MaskKind } from "./rules.ts";
+import { isHighEntropyToken, isSensitiveName, KEY_QUALIFIERS, type MaskKind } from "./rules.ts";
 import { type RedactedText, redactText } from "./text.ts";
 
 const MAX_CODE_POINTS = 96;
@@ -30,16 +30,18 @@ const FIXED_FORMATS: ReadonlySet<MaskKind> = new Set([
   "jwt",
 ]);
 
-// Quotes, escapes and empty expansions can split a name or flag that the shell joins again.
-const QUOTING = /["'`\\]|\$\{[^{}\s]{0,64}\}|\$[@*]|\$\(\)/g;
+// Continued lines, quotes, escapes and empty expansions can split a name or flag that the shell joins again.
+const QUOTING = /\\\r?\n|["'`\\]|\$\{[^{}\s]{0,64}\}|\$[@*]|\$\(\)/g;
 // The end of one string and the start of the next, with what joins or lists them.
 const BETWEEN_STRINGS = /["'`][\s\u0085\\+,;.&()[\]]*["'`]/gu;
 
-/** The readings of a line that a shell or a program could make by joining its pieces. */
+/** The different readings of a line that a shell or a program could make by joining its pieces. */
 const readings = (line: string): string[] => [
-  line,
-  line.replace(QUOTING, ""),
-  line.replace(BETWEEN_STRINGS, "").replace(QUOTING, ""),
+  ...new Set([
+    line,
+    line.replace(QUOTING, ""),
+    line.replace(BETWEEN_STRINGS, "").replace(QUOTING, ""),
+  ]),
 ];
 
 // Each expression is bounded or cannot restart inside its own match, so a long line stays linear.
@@ -68,34 +70,41 @@ const CREDENTIAL_PROGRAM =
   /mysql|mariadb|sshpass|(?:curl|wget|login|redis-cli|mongo[a-z]{0,12}|sqlcmd|bcp|useradd|usermod|rdesktop|htpasswd|smbclient|ldap[a-z]{0,12}|keytool|zip|7z[a-z]?|rar|openssl|ssh-keygen|sudo)(?![A-Za-z0-9])/iu;
 const ANY_FLAG = /(?:^|[^A-Za-z0-9])-[A-Za-z-]/u;
 
-// A name with its leading dashes and any assignment after it.
-const NAMED = /(-{1,2})?([A-Za-z_][A-Za-z0-9_.-]*)((?:\[[^\]\s]{0,32}\])?\]?\s*[+?]?[=:])?/gu;
+// A name and any assignment after it.
+const NAMED = /([A-Za-z_][A-Za-z0-9_.-]*)((?:\[[^\]\s]{0,32}\])?\]?\s*[+?]?[=:])?/gu;
 // The redactor masks the whole block, so its heading is not a mention.
 const PRIVATE_KEY_HEADER = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----/gu;
 // The redactor's own marker. Its name is not a mention either.
 const MARKER = /\[REDACTED:[a-z-]{1,32}\]/gu;
+// The redactor masks the whole token, so the `pat` in it is not a mention.
+const GITHUB_PAT = /(?<![A-Za-z0-9_])github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}(?![A-Za-z0-9_])/gu;
 // A known token's first letters with no complete token: the rest may be anywhere below.
 const TOKEN_START =
   /(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|sk-(?!learn)|[srp]k_(?:live|test)_|(?:xox[a-z]|xapp)-|eyJ[A-Za-z0-9]|(?:AKIA|ASIA|ABIA|ACCA)(?![a-z]))/u;
-const KEY_WORDS =
-  /(?<![A-Za-z])(api|access|private|secret|client|encryption|signing)[ -]+(?=keys?(?![A-Za-z]))/giu;
-// Credential words that are not sensitive names on their own. Plain `tokens` is usually a count.
-const CREDENTIAL_WORD =
-  /^(?:bearer|passcode|(?:.*[^A-Za-z])?(?:password|passwd|passphrase|passcode|secret|[a-z]+_key)s)$/iu;
+// Two capitals and a small letter start a new word, as in `DBToken`.
+const CAMEL_CASE = /(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/gu;
+const KEY_KINDS = [
+  ...KEY_QUALIFIERS,
+  ..."activation admin decryption deploy gpg pgp recovery refresh reset root session ssh".split(
+    " ",
+  ),
+];
+const CODE_KINDS =
+  "access activation auth authentication backup confirmation fa login mfa pairing recovery reset security sms time totp unlock verification";
+// What names a credential, however its words are joined: `passcode`, `Pass-code`, or `API` and
+// `key` on two lines. Plain `tokens` is usually a count, and a bare key or code is no secret.
+const CREDENTIAL_NAME = new RegExp(
+  [
+    "pass[\\s\\u0085_-]*(?:word|wd|phrase|code)|secret|credential|api[ _-]?key|token(?!s|i[sz])",
+    "(?<![a-z])(?:authorization|bearer|otp|pat)s?(?![a-z])",
+    `(?<![a-z])(?:${KEY_KINDS.join("|")})[^a-z]*(?:keys?|tokens)(?![a-z])`,
+    `(?<![a-z])(?:${CODE_KINDS.replaceAll(" ", "|")})[^a-z]*codes?(?![a-z])`,
+  ].join("|"),
+  "iu",
+);
 // `requirepass`, `SSHPASS`, `dbpass`, and not the ordinary words that end the same way.
 const JOINED_PASS =
   /(?<!(?:^|[^A-Za-z])(?:by|com|encom|over|sur|tres|under))(?<=[A-Za-z0-9])pass$/iu;
-// A line that mentions a credential is shown only when the next word makes it the name of a
-// feature, as in `password reset`. Listing what is harmless fails closed. Listing every way to
-// give a password away does not.
-const FEATURE =
-  /\s+(?:reset|counter|count|counts|copy|page|screen|dialog|form|flow|support|handling|refresh|rotation|expiry|expiration|validation|policy|rules|strength|manager|managers|usage|budget|limit|limits|docs|bug|endpoint|storage|hashing|parser)(?=[,.;:!?)]*(?:\s|…?$))/iuy;
-
-// What can still follow a feature name and hold a secret: a reset code or link, a number, a URL or
-// a field with one word for its value.
-const FEATURE_VALUE =
-  /[^\n]{0,64}?(?:(?<![A-Za-z])(?:codes?|links?|pins?|otp|keys?|tokens?)(?![A-Za-z])|[0-9]{3}|:\/\/|[:=]\s{0,8}\S{1,256}\s*$)/iuy;
-
 // A `value:` field or a continued command can be explained by a later line.
 const VALUE_FIELD = /(?<![A-Za-z])value["'`]?\s*[:=]/iu;
 // Any pipe counts: a comment or an open group can follow it on the same line.
@@ -108,32 +117,27 @@ const TOKEN_RUN = /[A-Za-z0-9+/=_-]{20,256}/gu;
 const hasOpaqueRun = (line: string): boolean =>
   (line.match(TOKEN_RUN) ?? []).some(isHighEntropyToken);
 
-function mentionsCredential(line: string): boolean {
-  const text = line
-    .replace(PRIVATE_KEY_HEADER, "")
-    .replace(MARKER, "")
-    .replace(KEY_WORDS, "$1_")
-    // `bearer token support` is judged as one name.
-    .replace(/(?<![A-Za-z])bearer\s+(?=token(?![A-Za-z]))/giu, "bearer_");
-  for (const match of text.matchAll(NAMED)) {
-    const [whole, flag, name = "", assigned] = match;
+/**
+ * True when a text names a credential. The name of a feature, such as `password reset`, counts too:
+ * its code or link can stand anywhere in the text and be spelled in any way. So does any joining
+ * of the words, such as `password-reset` or `API` and `key` on two lines.
+ */
+function mentionsCredential(value: string): boolean {
+  const text = value.replace(PRIVATE_KEY_HEADER, " ").replace(MARKER, " ").replace(GITHUB_PAT, " ");
+  if (CREDENTIAL_NAME.test(text) || CREDENTIAL_NAME.test(text.replace(CAMEL_CASE, " ")))
+    return true;
+  for (const [, name = "", assigned] of text.matchAll(NAMED)) {
     if (assigned && /(?:cookie|(?:^|[_-])auth)$/iu.test(name)) return true;
     // The lookbehind keeps a long run from being tried again at each of its characters.
     const word = name.replace(/(?<![._-])[._-]+$/u, "");
-    if (!isSensitiveName(word) && !CREDENTIAL_WORD.test(word) && !JOINED_PASS.test(word)) continue;
-    // A leading `<` makes it a markup field.
-    if (flag || assigned || text.charAt(match.index - 1) === "<") return true;
-    FEATURE.lastIndex = match.index + whole.length;
-    if (!FEATURE.test(text)) return true;
-    FEATURE_VALUE.lastIndex = FEATURE.lastIndex;
-    if (FEATURE_VALUE.test(text)) return true;
+    if (isSensitiveName(word) || /[a-z]_keys$/iu.test(word) || JOINED_PASS.test(word)) return true;
   }
   return false;
 }
 
 /** A basic header value decodes to `user:password`. `basic authentication` does not. */
 function hasBasicPair(line: string): boolean {
-  for (const [, value = ""] of line.matchAll(/(?<![A-Za-z])basic\s+([A-Za-z0-9+/]{4,})/giu)) {
+  for (const [, value = ""] of line.matchAll(/(?<![A-Za-z])basic\s+(?=([A-Za-z0-9+/]{4,}))/giu)) {
     try {
       // Two characters hold a byte, so a value cut short still shows its separator.
       if (atob(value.slice(0, value.length - (value.length % 4 === 1 ? 1 : 0))).includes(":"))
@@ -224,7 +228,8 @@ export function localLine(value: unknown): string | undefined {
     boundary < value.length &&
     (VALUE_FIELD.test(plain) ||
       CONTINUATION.test(plain.trimEnd()) ||
-      mayPassCredential(value.slice(boundary)));
+      // The whole text, because a name or a command can go on from the first line to the next.
+      mayPassCredential(value));
   if (explainedLater || mayPassCredential(plain)) return undefined;
 
   // Give the redactor a recognized line break without moving the original boundary.
