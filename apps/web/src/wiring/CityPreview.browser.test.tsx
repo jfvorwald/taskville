@@ -1183,6 +1183,16 @@ describe("the all-project city preview", () => {
       expect(box.left).toBeGreaterThanOrEqual(0);
     }
     expect(choice.element().getBoundingClientRect().width).toBeGreaterThanOrEqual(44);
+    // The moment shown is said in one place at least, also after it moves.
+    const now = () =>
+      [...document.querySelectorAll<HTMLElement>("[data-history-now]")]
+        .filter((e) => e.getBoundingClientRect().width > 100)
+        .map((e) => e.textContent);
+    const wide = (chip()?.getBoundingClientRect().width ?? 0) >= 60;
+    if (!wide) {
+      const moment = document.querySelector<HTMLInputElement>("#history-time");
+      expect(now()).toEqual([moment?.getAttribute("aria-valuetext")]);
+    }
     expect(back.contains(document.elementFromPoint(pill.left + 12, pill.top + 12))).toBe(true);
   });
 

@@ -508,9 +508,10 @@ export function OverlayRoot({
             waiting={waiting}
             openLive={openLive}
             // A recording's IDs are its project's own, which another project may repeat.
+            // The card's own request: a numbered notice becomes the bridge's request under it.
             shown={
-              asked ??
-              (live ? (preview?.plain(liveTarget) ?? liveTarget) : recordedTarget)?.requestId
+              (live ? (preview?.plain(liveTarget) ?? liveTarget) : recordedTarget)?.requestId ??
+              asked
             }
             current={(agentId) => (live ? preview?.ref(agentId)?.projectId : projectId)}
           />

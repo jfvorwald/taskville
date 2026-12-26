@@ -584,6 +584,44 @@ it("passes over a guessed request elsewhere while strict attribution is on", asy
   expect(await visits(2)).toEqual(["q", "r"]);
 });
 
+it("goes on with N after the numbered notice on the card became the bridge's request", async () => {
+  const emit = eventLog("p");
+  const asks = (agentId: string, requestId: string, at: number, sourceId?: string) =>
+    emit(
+      "request.opened",
+      {
+        requestId,
+        kind: "permission",
+        toolName: "Bash",
+        inputPreview: JSON.stringify({ command: `echo ${agentId}` }),
+      },
+      {
+        agentId,
+        sessionId: `session-${agentId}`,
+        at,
+        ...(sourceId === undefined ? {} : { sourceId }),
+      },
+    );
+  const engine = new FakeCityEngine();
+  engine.add("p", [
+    ...["asker-1", "asker-2"].flatMap((agentId) => [
+      register(emit, agentId),
+      emit("session.started", {}, { agentId, sessionId: `session-${agentId}` }),
+    ]),
+    asks("asker-1", "asker-1-notice", 1),
+    asks("asker-2", "asker-2-first", 2, BRIDGE_SOURCE_ID),
+  ]);
+  await appOn(engine, "p", DESKTOP);
+  await vi.waitFor(() => expect(requestRow("asker-2-first")).not.toBeNull(), WAIT);
+  press("1");
+  await shows("asker-1");
+  expect(selectionStore.getRequest()).toBe("asker-1-notice");
+  engine.publish(asks("asker-1", "asker-1-first", 3, BRIDGE_SOURCE_ID));
+  await vi.waitFor(() => expect(requestRow("asker-1-first")).not.toBeNull(), WAIT);
+  press("n");
+  await shows("asker-2-first");
+});
+
 it("opens from a row exactly the request whose offer the row shows", async () => {
   const { last } = await app();
   press("3");

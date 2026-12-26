@@ -95,6 +95,10 @@ export function HistoryControls() {
             aria-valuetext={new Date(history.time).toLocaleString()}
             onChange={(event) => history.seek(Number(event.currentTarget.value))}
           />
+          {/* The slider says this itself; shown where the header's row has no room for it. */}
+          <span className={styles.now} data-history-now="" aria-hidden="true">
+            {new Date(history.time).toLocaleString()}
+          </span>
           <HistoryTimeline />
           <button type="button" onClick={history.playing ? history.pause : history.play}>
             {history.playing ? "Pause" : "Play"}

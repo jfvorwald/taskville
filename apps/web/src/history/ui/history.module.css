@@ -122,3 +122,15 @@
   stroke-linejoin: round;
   stroke-linecap: round;
 }
+
+/* The moment shown, where the row under the header is too narrow for it (M11.18). */
+.now {
+  display: none;
+}
+
+@media (max-width: 439px) and (max-height: 539px) {
+  .now {
+    display: block;
+    flex-basis: 100%;
+  }
+}
