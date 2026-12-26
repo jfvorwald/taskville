@@ -97,10 +97,9 @@ test("the list selection reaches the city controls", async () => {
 });
 
 test("clicking an agent in the city selects it, and the list follows", async () => {
-  // No URL hooks: an agent stands just below its label (the label is anchored at its head and is
-  // pointer-events: none, so the click goes through to the canvas). Wait until it is not travelling (stuck is a standing state).
-  // Under 1190 by 705 the tags still hang above the heads; desktop cards stand beside the city.
-  await page.setViewportSize({ width: 1100, height: 700 });
+  // No URL hooks: each card's line ends on its own figure, and neither the line nor the city
+  // around the figure takes the click from the canvas. Wait until the agent is not travelling
+  // (stuck is a standing state). Under 1190 by 705 the city carries no names (M11.18).
   await clearSelection();
   const stillStates = /^(working|waiting|idle|stuck)$/;
   // Ada and Brook stand in the open; Dee and Eli sit behind buildings in the default view.
@@ -110,22 +109,26 @@ test("clicking an agent in the city selects it, and the list follows", async () 
     const id = (await label.getAttribute("data-agent-id")) ?? "";
     expect(id, `an id on the ${name} label`).not.toBe("");
 
-    // Try a few points below the label until one hits the agent; a miss leaves it unselected.
+    // Try a few points about the line's end until one hits the agent.
     let hit = false;
-    for (const below of [14, 22, 32, 44]) {
-      const box = await label.boundingBox();
-      if (!box) throw new Error(`no label box for ${name}`);
-      await page.mouse.click(box.x + box.width / 2, box.y + box.height + below);
+    for (const down of [0, -10, 10, -22]) {
+      const at = await page
+        .locator(`[data-testid="miniature-line"][data-for="${id}"]`)
+        .evaluate((line) => {
+          const origin = line.closest("svg")?.getBoundingClientRect();
+          const { x, y } = (line as SVGElement).dataset;
+          return { x: (origin?.left ?? 0) + Number(x), y: (origin?.top ?? 0) + Number(y) };
+        });
+      await page.mouse.click(at.x, at.y + down);
       if ((await controls.getAttribute("data-selected-id")) === id) {
         hit = true;
         break;
       }
     }
-    expect(hit, `a click below ${name}'s label selects ${name}`).toBe(true);
+    expect(hit, `a click on ${name}'s figure selects ${name}`).toBe(true);
     await expect(named(items, name)).toHaveAttribute("aria-selected", "true");
     await clearSelection();
   }
-  await page.setViewportSize({ width: 1280, height: 720 });
 });
 
 test("a theme switch changes the theme and keeps agents, selection and camera", async () => {
