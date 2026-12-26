@@ -1,6 +1,7 @@
 import type { StoredEnvelopeOf } from "@taskville/protocol";
 import { clearLastTurn, updateAgent } from "./agents.ts";
 import { appendUnique, getOwn, optional, put, removeKeys } from "./maps.ts";
+import { earlierRunEndedAt, endsEarlierRun } from "./sessions.ts";
 import { compareTimestamps } from "./time.ts";
 import type { DomainEvent, EntitiesState, ToolCall } from "./types.ts";
 
@@ -23,13 +24,15 @@ export const MAX_OPEN_TOOL_CALLS_PER_AGENT = 32;
 
 /**
  * `stale` (staleForAgent, M7.15): a late event older than anything seen for the agent. Its call is
- * still recorded and counted, but it does not clear the agent's turn.
+ * still recorded and counted, but it does not clear the agent's turn. `closedAt` is when the
+ * session started again, for a call from its earlier run: that call can no longer be running.
  */
 export function applyToolCallStarted(
   s: EntitiesState,
   e: StoredEnvelopeOf<"tool_call.started">,
   agentId: string,
   stale = false,
+  closedAt?: string,
 ): EntitiesState {
   const p = e.payload;
   const existing = getOwn(s.toolCalls, p.toolCallId);
@@ -42,11 +45,12 @@ export function applyToolCallStarted(
           agentId,
           ...optional("sessionId", e.sessionId),
           toolName: p.toolName,
-          phase: "running",
+          phase: closedAt === undefined ? "running" : "unfinished",
           filePaths: p.filePaths ?? [],
           ...optional("summary", p.summary),
           evidenceIds: appendUnique([], e.evidenceIds),
           startedAt: e.occurredAt,
+          ...optional("finishedAt", closedAt),
           startSeq: e.ingestSequence,
         }
       : {
@@ -60,7 +64,12 @@ export function applyToolCallStarted(
           startedAt: e.occurredAt,
         };
   const owner = call.agentId;
-  const withCall = { ...s, toolCalls: put(s.toolCalls, call.id, call) };
+  // One finished call is kept per agent, and an earlier run's call never replaces it.
+  const superseded =
+    existing === undefined &&
+    closedAt !== undefined &&
+    Object.values(s.toolCalls).some((c) => c.agentId === owner && c.phase !== "running");
+  const withCall = superseded ? s : { ...s, toolCalls: put(s.toolCalls, call.id, call) };
   const counted = updateAgent(withCall, owner, (agent) => {
     const next = { ...agent, toolCallCount: agent.toolCallCount + 1 };
     return stale ? next : clearLastTurn(next, "tool");
@@ -156,10 +165,17 @@ export function callsClosedAtBoundary(
 ): ToolCall[] {
   const sessionId = e.type === "agent.finished" ? undefined : e.sessionId;
   const ownsSession = sessionId !== undefined && getOwn(s.sessions, sessionId)?.agentId === agentId;
+  const late =
+    e.late ||
+    e.type === "session.started" ||
+    earlierRunEndedAt(s, e) !== undefined ||
+    endsEarlierRun(s, e);
   const closes = (c: ToolCall): boolean => {
     if (c.phase !== "running") return false;
-    // A late boundary cannot close a call that started after it (M7.15).
-    if (e.late && c.startedAt !== undefined && compareTimestamps(c.startedAt, e.occurredAt) > 0) {
+    // A late boundary cannot close a call that started after it (M7.15). Nor can a session's new
+    // start, which can arrive after the first calls of the run it begins, or a boundary of the run
+    // before that.
+    if (late && c.startedAt !== undefined && compareTimestamps(c.startedAt, e.occurredAt) > 0) {
       return false;
     }
     if (e.type === "session.ended" && sessionId !== undefined && c.sessionId === sessionId) {
@@ -183,11 +199,12 @@ export function callsClosedAtBoundary(
  *   event with no session) close;
  * - when the agent owns the event's session, running calls there of unregistered agents
  *   (internal helpers, S-2) close too;
- * - `session.ended` closes every running call in the session.
+ * - `session.ended` closes every running call in the session. `session.started` is a boundary
+ *   only when the session starts again after an end.
  * Closed calls become `unfinished` at the event's time. No counter or turn changes. For each
  * affected agent only the latest started of its closed calls is kept as its finished call, unless
- * `e` is late and the agent already keeps a call that finished after it (M7.15): then that call
- * stays and the closed ones leave the projection.
+ * `e` is late or a new start and the agent already keeps a call that finished after it (M7.15):
+ * then that call stays and the closed ones leave the projection.
  */
 export function closeUnfinishedCalls(
   s: EntitiesState,
@@ -222,8 +239,9 @@ export function closeUnfinishedCalls(
 }
 
 /**
- * For a late event only (M7.15): the agent's kept finished call when it finished after `e`, so an
- * older late result must not replace it. Live events always replace it (ARCHITECTURE.md 7.3).
+ * For a late event (M7.15) or a session's new start, which can arrive after the first results of
+ * its run: the agent's kept finished call when it finished after `e`, so an older result must not
+ * replace it. Other live events always replace it (ARCHITECTURE.md 7.3).
  */
 function newerKeptFinish(
   s: EntitiesState,
@@ -231,7 +249,7 @@ function newerKeptFinish(
   agentId: string,
   exceptId?: string,
 ): ToolCall | undefined {
-  if (!e.late) return undefined;
+  if (!e.late && e.type !== "session.started") return undefined;
   return Object.values(s.toolCalls).find(
     (c) =>
       c.agentId === agentId &&

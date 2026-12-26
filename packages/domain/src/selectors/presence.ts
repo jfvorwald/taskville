@@ -1,5 +1,6 @@
-import type { Activity } from "@taskville/protocol";
+import type { AgentKind } from "@taskville/protocol";
 import type { PendingRequest } from "../reducer/attention/types.ts";
+import { WORKING } from "../reducer/entities/sessions.ts";
 import { compareTimestamps } from "../reducer/entities/time.ts";
 import type { ProjectState } from "../reducer/index.ts";
 
@@ -22,16 +23,6 @@ export interface ClosureInput {
   activity?: Readonly<Record<string, { openSessionCount: number } | undefined>> | undefined;
 }
 
-const WORKING: ReadonlySet<Activity> = new Set<Activity>([
-  "implementing",
-  "testing",
-  "reviewing",
-  "researching",
-  "documenting",
-  "dispatching",
-  "handing_off",
-]);
-
 /** The slice of ProjectState that says which tools are running. */
 export interface WorkInput {
   sessions?: ClosureInput["sessions"];
@@ -50,14 +41,20 @@ export interface PresenceInput extends WorkInput {
   agents: Readonly<
     Record<
       string,
-      Pick<ProjectState["agents"][string], "finishedAt" | "kind" | "lastTurn" | "lastTurnAt">
+      Pick<
+        ProjectState["agents"][string],
+        "finishedAt" | "lastTurn" | "lastTurnAt" | "lastTurnSessionId"
+      > & { kind?: AgentKind }
     >
   >;
   activity?:
     | Readonly<
         Record<
           string,
-          | Pick<ProjectState["activity"][string], "openSessionCount" | "activity" | "since">
+          | Pick<
+              ProjectState["activity"][string],
+              "openSessionCount" | "activity" | "since" | "sessionId"
+            >
           | undefined
         >
       >
@@ -89,19 +86,29 @@ export function closureIndex(state: ClosureInput): (agentId: string) => boolean 
 export const isClosed = (state: ClosureInput, agentId: string): boolean =>
   closureIndex(state)(agentId);
 
-/** Each agent with a running tool, and when its latest one started. */
-function runningIndex({ toolCalls, sessions }: WorkInput): Map<string, string | undefined> {
-  const running = new Map<string, string | undefined>();
+interface Running {
+  /** When the agent's latest running tool started. */
+  startedAt: string | undefined;
+  /** The agent's own sessions with a running tool. */
+  sessions: Set<string>;
+}
+
+/** Each agent with a running tool. */
+function runningIndex({ toolCalls, sessions }: WorkInput): Map<string, Running> {
+  const running = new Map<string, Running>();
   for (const call of Object.values(toolCalls ?? {})) {
     if (call.phase !== "running") continue;
     // A late start can arrive after its session ended. A helper's calls name its parent's session.
     const session = call.sessionId === undefined ? undefined : sessions?.[call.sessionId];
     if (session?.agentId === call.agentId && session.endedAt !== undefined) continue;
-    const held = running.get(call.agentId);
-    const later =
-      call.startedAt !== undefined &&
-      (held === undefined || compareTimestamps(call.startedAt, held) > 0);
-    if (later || !running.has(call.agentId)) running.set(call.agentId, call.startedAt);
+    const held = running.get(call.agentId) ?? { startedAt: undefined, sessions: new Set() };
+    if (held.startedAt === undefined || isLater(call.startedAt, held.startedAt)) {
+      held.startedAt = call.startedAt;
+    }
+    if (session?.agentId === call.agentId && call.sessionId !== undefined) {
+      held.sessions.add(call.sessionId);
+    }
+    running.set(call.agentId, held);
   }
   return running;
 }
@@ -110,12 +117,25 @@ function runningIndex({ toolCalls, sessions }: WorkInput): Map<string, string | 
 const isLater = (work: string | undefined, at: string | undefined): boolean =>
   at !== undefined && work !== undefined && compareTimestamps(work, at) > 0;
 
-/** Whether an agent's running tool started after `at`, which ends a wait recorded then. */
-export function laterToolIndex(
+/**
+ * Whether a running tool ends a wait recorded at `at` in session `from`: one that started later,
+ * or one in another session of the agent, which that wait says nothing about.
+ */
+const endsWait = (
+  running: Running | undefined,
+  at: string | undefined,
+  from: string | undefined,
+): boolean =>
+  running !== undefined &&
+  (isLater(running.startedAt, at) ||
+    (from !== undefined && [...running.sessions].some((id) => id !== from)));
+
+/** `endsWait` for many agents, with one pass over the tool calls. */
+export function endsWaitIndex(
   state: WorkInput,
-): (agentId: string, at: string | undefined) => boolean {
+): (agentId: string, at: string | undefined, from: string | undefined) => boolean {
   const running = runningIndex(state);
-  return (agentId, at) => isLater(running.get(agentId), at);
+  return (agentId, at, from) => endsWait(running.get(agentId), at, from);
 }
 
 /**
@@ -123,7 +143,8 @@ export function laterToolIndex(
  * calls. In order: an open request, closed, the latest turn result, waiting or idle, observed
  * work, unknown. Work is a working activity or a running tool; nothing else implies it. A tool
  * that started after a turn result, or after the agent went idle or waiting, supersedes it. A
- * newer working activity supersedes only a failed turn.
+ * newer working activity supersedes only a failed turn. A wait in one session does not hide a tool
+ * running in another.
  */
 export function presenceIndex(state: PresenceInput): {
   presence(agentId: string): Presence;
@@ -144,24 +165,26 @@ export function presenceIndex(state: PresenceInput): {
 
       const entry = state.activity?.[agentId];
       const atWork = entry !== undefined && WORKING.has(entry.activity);
-      const started = running.get(agentId);
-      const supersedes = (at: string | undefined, work = started) => isLater(work, at);
+      const tools = running.get(agentId);
 
       // A tool start clears a normal end but not a failure, so newer work of any kind clears that.
       const failed = agent.lastTurn === "failed";
-      const recovered = failed && atWork && supersedes(agent.lastTurnAt, entry.since);
-      if (agent.lastTurn !== undefined && !recovered && !supersedes(agent.lastTurnAt)) {
+      const superseded = failed
+        ? isLater(tools?.startedAt, agent.lastTurnAt) ||
+          (atWork && isLater(entry.since, agent.lastTurnAt))
+        : endsWait(tools, agent.lastTurnAt, agent.lastTurnSessionId);
+      if (agent.lastTurn !== undefined && !superseded) {
         if (failed) return "failed";
         // A teammate's ended turn means idle, waiting on its lead (M2.13).
         return agent.lastTurn === "ended" && agent.kind === "teammate" ? "idle" : "waiting";
       }
       if (
         (entry?.activity === "idle" || entry?.activity === "waiting") &&
-        !supersedes(entry.since)
+        !endsWait(tools, entry.since, entry.sessionId)
       ) {
         return entry.activity;
       }
-      return running.has(agentId) || atWork ? "working" : "unknown";
+      return tools !== undefined || atWork ? "working" : "unknown";
     },
   };
 }
