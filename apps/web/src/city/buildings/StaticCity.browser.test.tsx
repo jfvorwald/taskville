@@ -2,10 +2,11 @@ import { Canvas, type RootState } from "@react-three/fiber";
 import {
   type Camera,
   type CanvasTexture,
+  DoubleSide,
   type InstancedMesh,
   Matrix4,
-  type Mesh,
-  type MeshBasicMaterial,
+  Mesh,
+  MeshBasicMaterial,
   NoToneMapping,
   type Object3D,
   Quaternion,
@@ -186,6 +187,21 @@ describe("light and depth", () => {
     const down = new Raycaster(new Vector3(maxX + 1, 30, 0), new Vector3(0, -1, 0));
     const halos = s.scene.getObjectByName("halos") as Object3D;
     expect(down.intersectObjects([backdrop, halos], true)).toEqual([]);
+  });
+
+  // Every covered pixel is paid for in each frame, seen or not.
+  it("paints one wash around the city and none where the slab always hides it", async () => {
+    const s = await mountCity();
+    const { geometry } = s.scene.getObjectByName("backdrop") as Mesh;
+    const probe = new Mesh(geometry, new MeshBasicMaterial({ side: DoubleSide }));
+    const layers = (x: number, z: number) =>
+      new Raycaster(new Vector3(x, 30, z), new Vector3(0, -1, 0)).intersectObject(probe).length;
+    const { minX, minZ, maxX, maxZ } = CITY_LAYOUT.bounds;
+    // Off the seams between triangles, where one surface would be hit twice.
+    expect(layers((minX + maxX) / 2 + 0.13, (minZ + maxZ) / 2 + 0.29)).toBe(0);
+    expect(layers(maxX + 5.13, (minZ + maxZ) / 2 + 0.29)).toBe(1);
+    expect(layers((minX + maxX) / 2 + 0.13, maxZ + 9.29)).toBe(1);
+    probe.material.dispose();
   });
 });
 

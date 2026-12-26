@@ -1,5 +1,11 @@
 import { useEffect, useMemo } from "react";
-import { BufferGeometry, Color, Float32BufferAttribute, MeshBasicMaterial } from "three";
+import {
+  BufferGeometry,
+  Color,
+  Float32BufferAttribute,
+  MeshBasicMaterial,
+  SRGBColorSpace,
+} from "three";
 import type { CityLayout } from "../layout/index.ts";
 import type { CityPalette } from "./palette.ts";
 
@@ -30,37 +36,87 @@ interface Stop {
   alpha: number;
 }
 
+/** How far in under the slab the light and shadow reach: past what the camera's tilt can show. */
+const HIDDEN = -3;
+
+/** The stops' alpha at a distance out, straight between them and held before the first. */
+function alphaAt(stops: readonly Stop[], out: number): number {
+  const next = stops.findIndex((stop) => stop.out >= out);
+  if (next === 0) return (stops[0] as Stop).alpha;
+  if (next < 0) return 0;
+  const near = stops[next - 1] as Stop;
+  const far = stops[next] as Stop;
+  return near.alpha + ((far.alpha - near.alpha) * (out - near.out)) / (far.out - near.out);
+}
+
+const HALO: readonly Stop[] = [
+  { out: 0, alpha: 0.85 },
+  { out: 3, alpha: 0.5 },
+  { out: 7, alpha: 0.2 },
+  { out: 13, alpha: 0 },
+];
+const SHADE: readonly Stop[] = [
+  { out: -1.2, alpha: 0.8 },
+  { out: 0.6, alpha: 0.4 },
+  { out: 2.8, alpha: 0 },
+];
+const RIM: readonly Stop[] = [
+  { out: -0.4, alpha: 0.5 },
+  { out: 0, alpha: 0.5 },
+  { out: 0.35, alpha: 0.18 },
+  { out: 1.1, alpha: 0 },
+];
+
+/** Where the composed wash changes slope. */
+const WASH_AT = [HIDDEN, -1.2, 0, 0.6, 2.8, 3, 7, 13];
+
+/** A color and its alpha as the screen holds them, sRGB, which is where the layers are mixed. */
+type Paint = readonly [r: number, g: number, b: number, alpha: number];
+
+const channels = (hex: string) =>
+  [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16) / 255) as [
+    number,
+    number,
+    number,
+  ];
+
 /**
- * Three flat washes under the slab, in the order they are painted: a broad light behind the city,
- * the shadow the slab throws, and a thin glow along its foot. They set the city off from its
- * ground without a second pass over the picture, in one draw call.
+ * The broad light behind the city with the slab's shadow over it, mixed here into one layer. The
+ * same picture as two layers, and each pixel around the city is painted once instead of twice.
+ */
+function lightAndShadow(halo: string, shade: string, out: number): Paint {
+  const under = alphaAt(HALO, out);
+  const over = alphaAt(SHADE, out);
+  const alpha = over + under * (1 - over);
+  const h = channels(halo);
+  const s = channels(shade);
+  const mix = (i: 0 | 1 | 2) =>
+    alpha === 0 ? h[i] : (s[i] * over + h[i] * under * (1 - over)) / alpha;
+  return [mix(0), mix(1), mix(2), alpha];
+}
+
+/**
+ * Two flat rings under the slab: the light and shadow that set the city off from its ground, and a
+ * thin glow along its foot. Neither has a middle, which the slab always hides and which would be
+ * paid for in every frame. One draw call, and no second pass over the picture.
  */
 function washes(layout: CityLayout, palette: CityPalette): BufferGeometry {
   const position: number[] = [];
   const colors: number[] = [];
   const color = new Color();
-  const wash = (hex: string, y: number, stops: readonly Stop[]) => {
-    color.set(hex);
-    const rings = stops.map(({ out }) => ring(layout.bounds, out, y));
-    const push = (at: readonly number[], alpha: number) => {
+  const wash = (y: number, stops: readonly number[], paint: (out: number) => Paint) => {
+    const rings = stops.map((out) => ring(layout.bounds, out, y));
+    const paints = stops.map(paint);
+    const push = (at: readonly number[], [r, g, b, alpha]: Paint) => {
       position.push(...at);
+      color.setRGB(r, g, b, SRGBColorSpace);
       colors.push(color.r, color.g, color.b, alpha);
     };
-    // The middle of the first ring is filled, then each pair of rings is a band.
-    const first = rings[0] as number[][];
-    const { minX, minZ, maxX, maxZ } = layout.bounds;
-    const middle = [(minX + maxX) / 2, y, (minZ + maxZ) / 2];
-    for (let i = 0; i < first.length; i++) {
-      const next = (i + 1) % first.length;
-      push(middle, stops[0]?.alpha ?? 0);
-      push(first[next] as number[], stops[0]?.alpha ?? 0);
-      push(first[i] as number[], stops[0]?.alpha ?? 0);
-    }
     for (let band = 1; band < rings.length; band++) {
       const inner = rings[band - 1] as number[][];
       const outer = rings[band] as number[][];
-      const near = stops[band - 1]?.alpha ?? 0;
-      const far = stops[band]?.alpha ?? 0;
+      const near = paints[band - 1] as Paint;
+      const far = paints[band] as Paint;
       for (let i = 0; i < inner.length; i++) {
         const next = (i + 1) % inner.length;
         push(inner[i] as number[], near);
@@ -73,22 +129,14 @@ function washes(layout: CityLayout, palette: CityPalette): BufferGeometry {
     }
   };
   const halo = palette.halo ?? palette.ground;
-  wash(halo, -2.6, [
-    { out: 0, alpha: 0.85 },
-    { out: 3, alpha: 0.5 },
-    { out: 7, alpha: 0.2 },
-    { out: 13, alpha: 0 },
-  ]);
-  wash(palette.shade ?? "#050a14", -2.1, [
-    { out: -1.2, alpha: 0.8 },
-    { out: 0.6, alpha: 0.4 },
-    { out: 2.8, alpha: 0 },
-  ]);
-  wash(palette.rim ?? "#6fa8f0", -1.04, [
-    { out: 0, alpha: 0.5 },
-    { out: 0.35, alpha: 0.18 },
-    { out: 1.1, alpha: 0 },
-  ]);
+  const shade = palette.shade ?? "#050a14";
+  wash(-2.1, WASH_AT, (out) => lightAndShadow(halo, shade, out));
+  const rim = channels(palette.rim ?? "#6fa8f0");
+  wash(
+    -1.04,
+    RIM.map(({ out }) => out),
+    (out) => [...rim, alphaAt(RIM, out)],
+  );
   const geometry = new BufferGeometry();
   geometry.setAttribute("position", new Float32BufferAttribute(position, 3));
   geometry.setAttribute("color", new Float32BufferAttribute(colors, 4));
