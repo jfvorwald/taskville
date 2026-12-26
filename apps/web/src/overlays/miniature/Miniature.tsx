@@ -23,7 +23,7 @@ import { samePlaces, useFrames, viewKey, writeLines } from "./frame.ts";
 import { type LayoutResult, layoutCards, lineBetween, type Rect } from "./layout.ts";
 import { useCardList, waited } from "./list.ts";
 import styles from "./miniature.module.css";
-import { type Card, marksOf } from "./model.ts";
+import { type Card, refsOf } from "./model.ts";
 import { crowd, occupied } from "./occupied.ts";
 import { chrome, fileScreen, landmarks, type Person, person } from "./reserved.ts";
 
@@ -510,7 +510,7 @@ export function Miniature({
             height: layout.row.bottom - layout.row.top,
           }}
           data-testid="miniature-overflow"
-          data-holds={marksOf(rest)}
+          data-holds={refsOf(rest)}
           data-urgent={rest.some((card) => card.request !== undefined) ? "true" : undefined}
           aria-expanded={open}
           onClick={() => setListOpen(!open)}

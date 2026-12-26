@@ -18,7 +18,7 @@ import { WaitingCount } from "./counts.tsx";
 import { CardFace } from "./faces.tsx";
 import { useCardList, waited } from "./list.ts";
 import styles from "./miniature.module.css";
-import { type Card, marksOf } from "./model.ts";
+import { type Card, refsOf } from "./model.ts";
 
 // M11.18: the sizes under the one city (design "Size, density and access"): a reading list under a
 // short city, two slots under a compact one, and the list alone where nothing can be drawn. The
@@ -137,7 +137,7 @@ export function Reading(props: ReadingProps) {
             <DialogTrigger isOpen={open} onOpenChange={setAsked}>
               <Button
                 className={styles.more}
-                data-holds={marksOf(rest)}
+                data-holds={refsOf(rest)}
                 aria-label={`${rest.length} more ${rest.length === 1 ? "request" : "requests"}`}
               >
                 +{rest.length}

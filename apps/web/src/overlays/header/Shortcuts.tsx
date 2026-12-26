@@ -1,10 +1,10 @@
 import { useEffect, useRef } from "react";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import { compareTimestamps } from "../../data/domain.ts";
-import { projectSelection } from "../../data/project.ts";
+import { projectSelection, useCurrentProjectId } from "../../data/project.ts";
 import { AGENTS_BUTTON, drawer } from "../agent-list/drawer.ts";
 import { type CardListProps, useCardList } from "../miniature/list.ts";
-import type { Card } from "../miniature/model.ts";
+import { type Card, requestRef } from "../miniature/model.ts";
 import { useSettingsOpen, useToggleSettings } from "../settings/open.tsx";
 import { getSettingsStore } from "../settings/store.ts";
 import { singleKey, typing } from "./keys.ts";
@@ -77,13 +77,14 @@ interface Left {
 }
 
 /** Where the keyboard goes back to, when what opened the sheet is gone. */
-function backFrom(left: Left, marks: readonly string[]): HTMLElement | null {
-  // The request itself, wherever it is shown by now: its mark is its own, whatever its ID.
-  for (const mark of marks) {
-    const itself = find(`${CARD}[data-marks~="${mark}"]`) ?? find(`[data-holds~="${mark}"]`);
-    if (itself !== null) return itself;
-  }
-  if (left.byKey) return find(`[${AGENTS_BUTTON}]`);
+function backFrom(left: Left, projectId: string): HTMLElement | null {
+  // The request itself, wherever it is shown by now, also as part of the one it was merged into.
+  const ref = left.request === undefined ? undefined : requestRef(projectId, left.request);
+  const itself =
+    ref === undefined
+      ? null
+      : (find(`${CARD}[data-refs~="${ref}"]`) ?? find(`[data-holds~="${ref}"]`));
+  if (itself !== null || left.byKey) return itself ?? find(`[${AGENTS_BUTTON}]`);
   return (
     (left.listed ? find(BUTTON) : null) ??
     find(`${CARD}[data-agent-id="${CSS.escape(left.agent)}"]`) ??
@@ -94,27 +95,18 @@ function backFrom(left: Left, marks: readonly string[]): HTMLElement | null {
 
 /**
  * Gives the keyboard back when what was open goes: to what opened it, else to the same request or
- * person, else to the nearest control. Never to the page. `markOf` finds an open request, and
- * `idNow` says under which ID the open card's one is known by now.
+ * person, else to the nearest control. Never to the page. `projectOf` gives a person's project.
  */
-function useWayBack(
-  markOf: (agentId: string, requestId: string) => string | undefined,
-  idNow: () => string | undefined,
-) {
-  const latest = useRef({ markOf, idNow });
-  latest.current = { markOf, idNow };
+function useWayBack(projectOf: (agentId: string) => string) {
+  const latest = useRef(projectOf);
+  latest.current = projectOf;
   useEffect(() => {
     let was = selectionStore.getSnapshot();
     let opener: HTMLElement | null = null;
     // The row a key led away from. The keyboard still on it was left there, not put there.
     let passed: HTMLElement | null = null;
     let last: Left = { agent: "", request: undefined, byKey: false, listed: false };
-    let mark: string | undefined;
     let frame = 0;
-    const marked = (id: string | undefined) =>
-      last.request === undefined || id === undefined
-        ? undefined
-        : latest.current.markOf(last.agent, id);
     const unsubscribe = selectionStore.subscribe(() => {
       const next = selectionStore.getSnapshot();
       const active = document.activeElement;
@@ -132,18 +124,14 @@ function useWayBack(
         }
         was = next;
         last = { agent: next, request: selectionStore.getRequest(), byKey: keyed, listed };
-        mark = marked(last.request);
         return;
       }
       if (was === null) return;
       was = null;
       const from = opener;
       const left = last;
-      // By the ID it was opened with, by the mark it had then, as its ID can have changed since, or
-      // by the ID it has now, as it had no mark yet where it was opened out of a recording.
-      const its = [marked(left.request), mark, marked(latest.current.idNow())].filter(
-        (one) => one !== undefined,
-      );
+      // Only now: a key can have led out of a recording, or to another project, as it opened.
+      const projectId = latest.current(left.agent);
       opener = null;
       // After what was open has been taken away.
       cancelAnimationFrame(frame);
@@ -153,7 +141,7 @@ function useWayBack(
           // Something else opened meanwhile keeps the keyboard where it is.
           if (selectionStore.getSnapshot() !== null) return;
           if (now !== null && now !== document.body && now !== passed) return;
-          ((shown(from) ? from : null) ?? backFrom(left, its))?.focus();
+          ((shown(from) ? from : null) ?? backFrom(left, projectId))?.focus();
         });
       });
     });
@@ -182,13 +170,8 @@ export function Shortcuts(props: ShortcutsProps) {
   const closeSettings = useToggleSettings(settings);
   const latest = useRef({ props, listed, settingsOpen, setSettingsOpen, closeSettings });
   latest.current = { props, listed, settingsOpen, setSettingsOpen, closeSettings };
-  useWayBack(
-    (agentId, requestId) =>
-      listed(props.store.now())
-        .find((card) => card.agentId === agentId && card.request?.id === requestId)
-        ?.request?.marks.split(" ")[0],
-    props.shown,
-  );
+  const projectId = useCurrentProjectId();
+  useWayBack((agentId) => props.current(agentId) ?? projectId);
   useEffect(() => {
     // The card stands where the settings and the list would.
     const clear = () => {

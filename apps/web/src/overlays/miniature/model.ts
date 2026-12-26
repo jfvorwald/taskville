@@ -21,15 +21,16 @@ import { holding, recordOf } from "../action-card/target.ts";
 const requestKey = (projectId: string, requestId: string): string =>
   `request:${JSON.stringify([projectId, requestId])}`;
 
+/** What the page finds an open request by: its project and its ID, as one word. */
+export const requestRef = (projectId: string, id: string): string =>
+  encodeURIComponent(JSON.stringify([projectId, id]));
+
 export interface CardRequest {
   readonly id: string;
   /** Kept for as long as the request is open (design "Size, density and access"). */
   readonly number: number;
-  /**
-   * Its own mark for as long as it is open, under whatever ID, and never given to another. After it
-   * stand those of requests on cards of their own that turned out to be this one.
-   */
-  readonly marks: string;
+  /** Its own `requestRef`, then those of the requests that the shown state merged into it. */
+  readonly refs: string;
   readonly openedAt: string;
   /** Where it can be answered, as an invitation. Never an answer in itself. */
   readonly offer?: string;
@@ -131,15 +132,9 @@ function offerFor(
   return sessionId === undefined ? undefined : "Open session only";
 }
 
-/** What an open request keeps. */
-type Held = Pick<CardRequest, "number" | "marks">;
-
-/** How many marks this page has given. */
-let given = 0;
-
 export interface KeptNumbers {
-  readonly live: Map<string, Held>;
-  readonly history: Map<string, Held>;
+  readonly live: Map<string, number>;
+  readonly history: Map<string, number>;
 }
 
 interface Person {
@@ -187,13 +182,13 @@ function requestSentence(
   };
 }
 
+/** What the requests among these cards are found by, for the button that stands for them. */
+export const refsOf = (cards: readonly Card[]): string =>
+  cards.flatMap((card) => card.request?.refs ?? []).join(" ");
+
 /** Whether two lists hold the very same things. */
 const same = (a: readonly unknown[], b: readonly unknown[]): boolean =>
   a.length === b.length && a.every((one, i) => one === b[i]);
-
-/** The marks of the requests among these cards, for the button that stands for them. */
-export const marksOf = (cards: readonly Card[]): string =>
-  cards.flatMap((card) => card.request?.marks ?? []).join(" ");
 
 /**
  * `numbers` holds each open request's number, so that a caller can keep it for longer than the
@@ -279,7 +274,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
    * `recording` is of one project alone, and keeps nothing for another.
    */
   function number(
-    numbers: Map<string, Held>,
+    numbers: Map<string, number>,
     keys: readonly string[],
     projects: ModelInput["projects"],
     recording: boolean,
@@ -291,17 +286,14 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
       if (as === key || (as === undefined && !recording)) continue;
       numbers.delete(key);
       // A notice that became the bridge's request is the same prompt, under the same number.
-      if (typeof as !== "string") continue;
-      const into = numbers.get(as);
-      numbers.set(as, into ? { ...into, marks: `${into.marks} ${held.marks}` } : held);
+      if (typeof as === "string" && !numbers.has(as)) numbers.set(as, held);
     }
-    const taken = new Set([...numbers.values()].map((held) => held.number));
+    const taken = new Set(numbers.values());
     let next = 1;
     for (const key of keys) {
       if (numbers.has(key)) continue;
       while (taken.has(next)) next++;
-      given += 1;
-      numbers.set(key, { number: next, marks: String(given) });
+      numbers.set(key, next);
       taken.add(next);
     }
   }
@@ -310,7 +302,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
     const known = people(input);
     dueAt = Number.POSITIVE_INFINITY;
     const painted = new Map<string, Under>();
-    const requests: { card: Omit<Card, "request">; request: Omit<CardRequest, keyof Held> }[] = [];
+    const requests: { card: Omit<Card, "request">; request: Omit<CardRequest, "number"> }[] = [];
     const others: { card: Card; rank: number }[] = [];
 
     for (const row of input.rows) {
@@ -399,6 +391,9 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
           },
           request: {
             id: request.id,
+            refs: [request.id, ...request.mergedRequestIds]
+              .map((id) => requestRef(person.project.projectId, id))
+              .join(" "),
             openedAt: request.openedAt,
             ...(offer === undefined ? {} : { offer }),
           },
@@ -423,7 +418,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
     return [
       ...requests.map(({ card, request }) => ({
         ...card,
-        request: { ...request, ...(numbers.get(card.key) as Held) },
+        request: { ...request, number: numbers.get(card.key) as number },
       })),
       ...others.map(({ card }) => card),
     ];

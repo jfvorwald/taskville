@@ -1,10 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
 import { BRIDGE_SOURCE_ID } from "../../../../../packages/domain/src/reducer/attention/index.ts";
 import type { MovementLabel } from "../../../src/city/movement/labels.ts";
-import { initialState, reduce } from "../../../src/data/domain.ts";
+import {
+  initialState,
+  type PendingRequest,
+  type ProjectState,
+  reduce,
+} from "../../../src/data/domain.ts";
 import { identify } from "../../../src/data/identity.ts";
 import { countKey } from "../../../src/overlays/miniature/counts.tsx";
-import { createCardModel, type ModelInput } from "../../../src/overlays/miniature/model.ts";
+import {
+  createCardModel,
+  type ModelInput,
+  refsOf,
+  requestRef,
+} from "../../../src/overlays/miniature/model.ts";
 import { createSettingsStore } from "../../../src/overlays/settings/store.ts";
 import { createAgentWords, type DescribedProject } from "../../../src/wiring/agentWords.ts";
 import { at, eventLog, register } from "../../data/fake-city-engine.ts";
@@ -341,39 +351,53 @@ describe("the numbers on the requests", () => {
     expect(see(asking("p", ["r1", "r2"], ["r1", "r2"]))).toEqual([]);
     expect(see(asking("p", ["r1", "r2", "r3"], ["r1", "r2"]))).toEqual(["1 r3"]);
   });
+});
 
-  /** The requests of one view of project `p` after another, over the one model. */
-  const seeing = () => {
-    const cards = createCardModel();
-    return (project: DescribedProject) =>
-      cards(
-        input({
-          projects: [project],
-          rows: [{ ...(rows[0] as MovementLabel), id: "p-agent" }],
-        }),
-      ).flatMap(({ request }) => (request === undefined ? [] : [request]));
+describe("what a request is found by", () => {
+  const view = (projectId: string, state: ProjectState) =>
+    createCardModel()(
+      input({
+        projects: [{ projectId, name: projectId, state, attention: [] }],
+        rows: [{ ...(rows[0] as MovementLabel), id: "a" }],
+      }),
+    );
+  const asked = (projectId: string, ...ids: string[]) => {
+    const emit = eventLog(projectId);
+    const from = { agentId: "a", sessionId: "s1", sourceId: BRIDGE_SOURCE_ID };
+    return [
+      register(emit, "a"),
+      emit("session.started", {}, { agentId: "a", sessionId: "s1" }),
+      ...ids.map((requestId, i) =>
+        emit(
+          "request.opened",
+          { requestId, kind: "permission", toolName: "Bash" },
+          { ...from, at: i + 1 },
+        ),
+      ),
+    ].reduce(reduce, initialState(projectId));
   };
 
-  it("are given again, but a request's own mark never is", () => {
-    const see = seeing();
-    const [first] = see(asking("p", ["r1"]));
-    expect(see(asking("p", ["r1"]))[0]?.marks).toBe(first?.marks);
-    const [second] = see(asking("p", ["r1", "r2"], ["r1"]));
-    expect(second).toMatchObject({ id: "r2", number: first?.number });
-    expect(second?.marks).not.toBe(first?.marks);
+  it("is its project and ID, as one word whatever they hold", () => {
+    const refs = (projectId: string) => refsOf(view(projectId, asked(projectId, 'r 1"', "r2")));
+    expect(refs("p").split(" ")).toEqual([requestRef("p", 'r 1"'), requestRef("p", "r2")]);
+    expect(refs("q")).not.toContain(requestRef("p", "r2"));
   });
 
-  it("keep both marks when one request turns out to be another that is shown too", () => {
-    const see = seeing();
-    const apart = asking("p", ["notice", "hold"]);
-    const [notice, hold] = see(apart);
-    const { notice: _, ...requests } = apart.state.requests;
-    const folded = { ...requests.hold, mergedRequestIds: ["notice"] } as (typeof requests)[string];
-    const state = { ...apart.state, requests: { hold: folded } };
-    const both = see({ ...apart, state });
-    expect(both).toHaveLength(1);
-    expect(both[0]).toMatchObject({ id: "hold", number: hold?.number });
-    expect(both[0]?.marks.split(" ")).toEqual([hold?.marks, notice?.marks]);
+  it("is also what the shown state merged into it, for as long as it does", () => {
+    const apart = asked("p", "notice", "hold");
+    const { notice: _, hold } = apart.requests;
+    const merged = {
+      ...apart,
+      requests: { hold: { ...(hold as PendingRequest), mergedRequestIds: ["notice"] } },
+    };
+    const cards = view("p", merged);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]?.request?.refs.split(" ")).toEqual([
+      requestRef("p", "hold"),
+      requestRef("p", "notice"),
+    ]);
+    const again = view("p", apart).find((card) => card.request?.id === "hold");
+    expect(again?.request?.refs).toBe(requestRef("p", "hold"));
   });
 });
 
