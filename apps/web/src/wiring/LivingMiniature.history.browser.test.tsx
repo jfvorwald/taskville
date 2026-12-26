@@ -1,0 +1,704 @@
+import { Canvas } from "@react-three/fiber";
+import { act } from "react";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import { BRIDGE_SOURCE_ID } from "../../../../packages/domain/src/reducer/attention/index.ts";
+import { eventLog, SECRET } from "../../test/data/fake-city-engine.ts";
+import type { AgentView } from "../city/agents/types.ts";
+import { crewAttribution } from "../city/crew/attention/attribution.ts";
+import { TeamDecorations } from "../city/crew/teams/TeamDecorations.tsx";
+import { selectionStore } from "../city/interaction/selection.ts";
+import { filterProject } from "../data/project.ts";
+import "../styles/tokens.css";
+import { createLiveCity } from "./liveCity.ts";
+import {
+  ALPHAS,
+  ARCHIVE,
+  ARCHIVE_LABEL,
+  apart,
+  appEngine,
+  asks,
+  BETAS,
+  backToLive,
+  box,
+  card,
+  chosenFilters,
+  closeList,
+  filterButton,
+  footLine,
+  listed,
+  livingPage,
+  member,
+  mount,
+  neighbours,
+  openHistory,
+  openList,
+  panelName,
+  projectList,
+  reachable,
+  recording,
+  remembered,
+  row,
+  rows,
+  team,
+  told,
+  WAIT,
+  withArchive,
+} from "./livingMiniature.fixture.tsx";
+
+// M11.19: History of one project, from the city of all.
+// The engine is scripted; all data is synthetic.
+vi.mock(
+  "../audio/backend.ts",
+  async () => (await import("./livingMiniature.mocks.tsx")).audioBackend,
+);
+vi.mock("../audio/loops.ts", async () => (await import("./livingMiniature.mocks.tsx")).audioLoops);
+vi.mock(
+  "../../../engine/src/sources/git/watcher.ts",
+  async () => (await import("./livingMiniature.mocks.tsx")).watcher,
+);
+vi.mock(
+  "../pairing/PairingNotice.tsx",
+  async () => (await import("./livingMiniature.mocks.tsx")).pairingNotice,
+);
+vi.mock("../pairing/session.tsx", async (original) =>
+  (await import("./livingMiniature.mocks.tsx")).pairingSession(await original()),
+);
+
+livingPage();
+
+describe("History of one project", () => {
+  it("opens the filtered project's recording, whoever is open", async () => {
+    const harness = neighbours();
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(5);
+    await closeList();
+    await filterButton("alpha").click();
+    await openList();
+    await row(/^asker,/).click();
+    await expect.poll(() => card()?.textContent, WAIT).toContain("echo exact-beta");
+
+    await openHistory();
+    await expect.poll(recording, WAIT).toBe(true);
+    await expect.poll(listed, WAIT).toEqual(ALPHAS);
+    expect(chosenFilters()).toEqual(["Project alpha"]);
+  });
+
+  it("opens the recording of whoever is open where no filter is on", async () => {
+    const harness = neighbours();
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(5);
+    await row(/^beta lead,/).click();
+    await expect.poll(panelName, WAIT).toBe("beta lead");
+    await openHistory();
+    await expect.poll(listed, WAIT).toEqual(BETAS);
+    expect(chosenFilters()).toEqual(["Project beta"]);
+  });
+
+  it.each(["alpha", "beta"])(
+    "opens the project that changed last where nothing is chosen: %s",
+    async (last) => {
+      const harness = neighbours();
+      await mount(harness);
+      await expect.poll(() => rows().length, WAIT).toBe(5);
+      const emit = last === "alpha" ? harness.alpha : harness.beta;
+      act(() =>
+        harness.engine.publish(
+          emit("test.result", { passed: 1, failed: 0, skipped: 0 }, { agentId: "lead", at: 20 }),
+        ),
+      );
+      await expect.poll(footLine, WAIT).toContain(`Project ${last}`);
+      await openHistory();
+      await expect.poll(listed, WAIT).toEqual(last === "alpha" ? ALPHAS : BETAS);
+    },
+  );
+
+  it("changes whose recording it is from the header, and gives the live filter back", async () => {
+    const harness = neighbours();
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(5);
+    await closeList();
+    await filterButton("alpha").click();
+    await openHistory();
+    await expect.poll(recording, WAIT).toBe(true);
+    await openList();
+    await expect.poll(listed, WAIT).toEqual(ALPHAS);
+
+    await closeList();
+    await filterButton("beta").click();
+    await openList();
+    await expect.poll(listed, WAIT).toEqual(BETAS);
+    expect(recording()).toBe(true);
+    expect(chosenFilters()).toEqual(["Project beta"]);
+    // The live filter is what it was: the recording's choice is its own.
+    expect(remembered()).toBe("alpha");
+
+    await backToLive().click();
+    await expect.poll(recording, WAIT).toBe(false);
+    await expect.poll(() => chosenFilters(), WAIT).toEqual(["Project alpha"]);
+    await expect.poll(() => told(harness), WAIT).toBe("alpha");
+    await expect.poll(() => rows().length, WAIT).toBe(5);
+    expect(harness.peak()).toBe(1);
+  });
+
+  it("has one way back to live, which says how many need you", async () => {
+    const harness = neighbours();
+    await mount(harness, { list: false });
+    await openHistory();
+    await expect.poll(recording, WAIT).toBe(true);
+    await expect.element(backToLive(), WAIT).toHaveTextContent("Back to live · 1 needs you");
+    expect(page.getByRole("button", { name: /return live/i }).elements()).toEqual([]);
+    act(() => harness.engine.publish(...asks(harness.alpha, "second", "r2")));
+    await expect.element(backToLive(), WAIT).toHaveTextContent("Back to live · 2 need you");
+  });
+
+  it.each([
+    [390, 844],
+    [320, 640],
+    [480, 360],
+    [768, 1024],
+  ])("keeps one calm row over the recording at %i x %i", async (width, height) => {
+    await page.viewport(width, height);
+    const harness = neighbours();
+    await mount(harness, { list: false });
+    await openHistory();
+    await expect.poll(recording, WAIT).toBe(true);
+    await expect.element(backToLive(), WAIT).toBeVisible();
+    // No column of chips: the bell counts what other projects need.
+    expect(
+      page.getByRole("button", { name: /Back to Unsorted|^Project \w+: \d/u }).elements(),
+    ).toEqual([]);
+    await expect
+      .element(page.getByRole("button", { name: "Live: 1 needs you" }), WAIT)
+      .toBeVisible();
+    // The list says whose recording it is, and offers no view of all of them.
+    const list = () => projectList().element() as HTMLSelectElement;
+    await expect
+      .poll(() => [...list().options].map((o) => o.value), WAIT)
+      .toEqual(["alpha", "beta"]);
+    // The time and the way back stand on one row, under the header, clear of each other.
+    const time = () => document.querySelector('[title^="HISTORY"]') as HTMLElement;
+    const back = () => backToLive().element() as HTMLElement;
+    await expect
+      .poll(
+        () => box(back()).top < box(time()).bottom && box(time()).top < box(back()).bottom,
+        WAIT,
+      )
+      .toBe(true);
+    expect(box(time()).right).toBeLessThanOrEqual(box(back()).left);
+    expect(box(back()).right).toBeLessThanOrEqual(width);
+    expect(box(back()).height).toBeGreaterThanOrEqual(44);
+    expect(time().scrollWidth, "the time is whole").toBeLessThanOrEqual(time().clientWidth);
+    expect(time().scrollHeight, "the time is whole").toBeLessThanOrEqual(time().clientHeight);
+    // One line or two, it stands in the middle of its box.
+    const words = document.createRange();
+    words.selectNodeContents(time());
+    const above = words.getBoundingClientRect().top - box(time()).top;
+    const below = box(time()).bottom - words.getBoundingClientRect().bottom;
+    expect(Math.abs(above - below), "the time is centred").toBeLessThanOrEqual(3);
+    // The recording is of another day, which is said with its time.
+    expect(time().textContent).toContain(new Date("2026-10-30T10:00:00Z").toLocaleDateString());
+    // And nothing stands empty between the list and the recording's controls.
+    const under = () => document.querySelector("#history-time")?.parentElement as HTMLElement;
+    const reading = () => document.querySelector('[data-testid="reading-list"]');
+    if (height >= 540) {
+      await expect
+        .poll(() => box(under()).top - box(reading() as Element).bottom, WAIT)
+        .toBeLessThanOrEqual(8);
+      expect(box(under()).top - box(reading() as Element).bottom).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it("says a moment of today by its time of day alone on a phone (M11.19)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-30T18:00:00Z"));
+    try {
+      await page.viewport(390, 844);
+      await mount(neighbours(), { list: false });
+      await openHistory();
+      const time = () => document.querySelector('[title^="HISTORY"]') as HTMLElement;
+      await expect.poll(() => time()?.textContent, WAIT).toMatch(/^HISTORY/);
+      const day = new Date("2026-10-30T10:00:00Z").toLocaleDateString();
+      expect(time().textContent).not.toContain(day);
+      expect(time().title).toContain(day);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+describe("History across projects", () => {
+  /** Every text drawn on a canvas from now on: the city's words are sprites. */
+  function drawnText() {
+    const texts: string[] = [];
+    const real = CanvasRenderingContext2D.prototype.fillText;
+    const spy = vi.spyOn(CanvasRenderingContext2D.prototype, "fillText");
+    onTestFinished(() => spy.mockRestore());
+    spy.mockImplementation(function (
+      this: CanvasRenderingContext2D,
+      ...args: Parameters<typeof real>
+    ) {
+      texts.push(args[0]);
+      real.apply(this, args);
+    });
+    return texts;
+  }
+
+  it("keeps the team of whoever a filter draws, and only its project's queues at Dispatch", async () => {
+    const harness = appEngine();
+    const alpha = eventLog("alpha");
+    const mate = { agentId: "mate", sessionId: "s2" };
+    harness.engine.add("alpha", [
+      ...team("alpha", 2, alpha),
+      alpha("session.started", { workingDirectory: "/synthetic/alpha" }, mate),
+      alpha("request.opened", { requestId: "r2", kind: "permission", toolName: "Bash" }, mate),
+    ]);
+    harness.engine.add("beta", team("beta", 2));
+    vi.stubGlobal("fetch", harness.fetch);
+    const texts = drawnText();
+    filterProject("beta");
+    const city = createLiveCity("browser");
+    const stop = city.start(SECRET, () => {});
+    try {
+      const sceneId = (id: string) =>
+        Object.keys(city.scene.getState().state?.agents ?? {}).find((key) => {
+          const ref = city.ref(key);
+          return ref?.projectId === "alpha" && ref.id === id;
+        });
+      await expect.poll(() => sceneId("lead"), WAIT).toBeDefined();
+      const lead = sceneId("lead") as string;
+      // The teammate asks, so is drawn; their lead is drawn once opened.
+      selectionStore.select(lead);
+      const dots = () => {
+        const { state, attention } = city.drawn.getState();
+        if (state === null) return undefined;
+        const { agents, teams } = state;
+        return crewAttribution({ agents, teams, attention }).dots[lead];
+      };
+      await expect.poll(dots, WAIT).toEqual([sceneId("mate")]);
+
+      const views: AgentView[] = Object.values(city.drawn.getState().state?.agents ?? {}).map(
+        (agent) => ({
+          id: agent.id,
+          kind: agent.kind,
+          ...(agent.teamId === undefined ? {} : { teamId: agent.teamId }),
+          activity: "idle",
+          placement: { x: 0, y: 0, z: 0, heading: 0 },
+        }),
+      );
+      const canvas = await render(
+        <div style={{ width: 320, height: 240 }}>
+          <Canvas frameloop="never">
+            <TeamDecorations surface="browser" views={views} store={city.drawn} />
+          </Canvas>
+        </div>,
+      );
+      await expect.poll(() => texts, WAIT).toContain("beta secret errand 1");
+      expect(texts.filter((text) => /alpha (secret|harbour)/u.test(text))).toEqual([]);
+      await canvas.unmount();
+    } finally {
+      stop();
+      vi.restoreAllMocks();
+    }
+  });
+
+  const choose = async (project: string) => {
+    if (window.innerWidth >= 1190) await filterButton(project).click(WAIT);
+    else await userEvent.selectOptions(projectList(), project);
+  };
+  const cannotRead = () => new Response("{}", { status: 503 });
+  const failed = () => page.getByText("Could not load this recording.");
+
+  it.each([
+    [1440, 900],
+    [390, 844],
+    [320, 640],
+  ])(
+    "stays in History when the next project's recording cannot be read, at %i x %i",
+    async (width, height) => {
+      await page.viewport(width, height);
+      const harness = neighbours();
+      await mount(harness, { list: false });
+      await expect.element(backToLive()).not.toBeInTheDocument();
+      await expect.poll(() => harness.open(), WAIT).toBe(1);
+      await choose("alpha");
+      await openHistory();
+      await expect.poll(recording, WAIT).toBe(true);
+
+      harness.engine.fail((url) => url.includes("live%3Abeta/events"), cannotRead, 1);
+      await choose("beta");
+      await expect.element(failed(), WAIT).toBeVisible();
+      // Still in History, with nothing of the last recording under the new name.
+      expect(recording()).toBe(false);
+      expect(harness.cityUrls().at(-1)).toContain("observer=true");
+      await expect.element(backToLive()).toBeVisible();
+      expect(document.body.textContent).not.toContain("alpha lead");
+      expect(rows()).toEqual([]);
+      const again = page.getByRole("button", { name: "Try again" });
+      for (const one of [failed().element(), again.element()]) {
+        expect(apart(one, backToLive().element()), one.textContent ?? "").toBe(true);
+      }
+      expect(reachable(again.element())).toBe(true);
+      expect(reachable(backToLive().element())).toBe(true);
+
+      await again.click();
+      await expect.poll(recording, WAIT).toBe(true);
+      await openList();
+      await expect.poll(listed, WAIT).toEqual(BETAS);
+    },
+  );
+
+  it("can choose another recording after one could not be read", async () => {
+    const harness = neighbours();
+    await mount(harness, { list: false });
+    await choose("alpha");
+    await openHistory();
+    await expect.poll(recording, WAIT).toBe(true);
+    harness.engine.fail((url) => url.includes("live%3Abeta/events"), cannotRead, 1);
+    await choose("beta");
+    await expect.element(failed(), WAIT).toBeVisible();
+    await choose("alpha");
+    await expect.poll(recording, WAIT).toBe(true);
+    await expect.element(failed()).not.toBeInTheDocument();
+    await openList();
+    await expect.poll(listed, WAIT).toEqual(ALPHAS);
+  });
+
+  it("stays live when the first recording cannot be read, also another project's", async () => {
+    const harness = neighbours();
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(5);
+    await row(/^beta lead,/).click();
+    await row(/^beta lead,/).click();
+    act(() => selectionStore.select(null));
+    act(() =>
+      harness.engine.publish(
+        harness.alpha("test.result", { passed: 1, failed: 0, skipped: 0 }, { at: 20 }),
+      ),
+    );
+    await closeList();
+    harness.engine.fail((url) => url.includes("live%3Aalpha/events"), cannotRead, 1);
+    await openHistory();
+    await expect.element(page.getByText("Could not load recording."), WAIT).toBeVisible();
+    expect(recording()).toBe(false);
+    await expect.element(backToLive()).not.toBeInTheDocument();
+    await expect.poll(() => harness.cityUrls().at(-1), WAIT).not.toContain("observer=true");
+  });
+
+  // A source's clock can be far ahead: only the engine's own times order the projects.
+  it.each(["read", "not read"])(
+    "opens the project the engine heard last, with its latest events %s",
+    async (tail) => {
+      const harness = appEngine();
+      const alpha = eventLog("alpha");
+      const beta = eventLog("beta");
+      const joins = { sourceAgentId: "lead", role: "dev", kind: "session" } as const;
+      harness.engine.add("alpha", [
+        alpha(
+          "agent.registered",
+          { ...joins, displayName: "alpha lead" },
+          { agentId: "lead", at: 5, occurred: 100_000 },
+        ),
+      ]);
+      harness.engine.add("beta", [
+        beta(
+          "agent.registered",
+          { ...joins, displayName: "beta lead" },
+          { agentId: "lead", at: 20 },
+        ),
+      ]);
+      const held =
+        tail === "not read"
+          ? harness.engine.hold((url) => url.includes("/events?") && url.includes("limit="))
+          : undefined;
+      await mount(harness, { list: false });
+      await openList();
+      await expect.poll(() => rows().length, WAIT).toBe(2);
+      await closeList();
+      await openHistory();
+      await expect.poll(recording, WAIT).toBe(true);
+      await openList();
+      await expect.poll(listed, WAIT).toEqual(["beta lead"]);
+      held?.release();
+    },
+  );
+
+  it.each([
+    [1440, 900],
+    [390, 844],
+  ])(
+    "offers a project the city holds though the list cannot be read again, at %i x %i",
+    async (width, height) => {
+      await page.viewport(width, height);
+      const harness = appEngine();
+      harness.engine.add("unsorted", [], true);
+      await mount(harness, { list: false });
+      await expect.poll(() => harness.open(), WAIT).toBe(1);
+      await expect
+        .element(page.getByRole("status", { name: /agents? active/ }), WAIT)
+        .toBeInTheDocument();
+      harness.engine.fail((url) => url.endsWith("/v1/projects"), cannotRead, 1_000);
+      act(() => harness.engine.create("alpha", [member(eventLog("alpha"), "lead", "alpha lead")]));
+      if (width < 1190) await expect.element(projectList(), WAIT).toBeVisible();
+      await choose("alpha");
+      await expect.poll(() => told(harness), WAIT).toBe("alpha");
+    },
+  );
+
+  it.each([
+    [768, 1024],
+    [390, 844],
+    [360, 740],
+    [320, 640],
+  ])("keeps the timeline choice and Back to live apart at %i x %i", async (width, height) => {
+    await page.viewport(width, height);
+    const harness = appEngine();
+    harness.engine.add("alpha", asks(eventLog("alpha"), "lead", "r1"));
+    await mount({ ...harness, fetch: withArchive(harness.fetch, "alpha") }, { list: false });
+    await openHistory();
+    await expect.poll(recording, WAIT).toBe(true);
+    const choice = page.getByLabelText("Timeline", { exact: true });
+    await choice.selectOptions(ARCHIVE);
+    const chip = () => document.querySelector('span[title^="HISTORY"]') as HTMLElement;
+    await expect.poll(() => chip()?.title, WAIT).toContain(ARCHIVE_LABEL);
+    const back = () => backToLive().element();
+    await expect.poll(() => apart(choice.element(), back()), WAIT).toBe(true);
+    expect(apart(chip(), back()), "the time").toBe(true);
+    expect(reachable(choice.element()), "the choice").toBe(true);
+    expect(reachable(back()), "the way back").toBe(true);
+    await choice.click();
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(recording, WAIT).toBe(true);
+    await backToLive().click();
+    await expect.poll(recording, WAIT).toBe(false);
+  });
+});
+describe("which project History opens", () => {
+  const joins = { role: "dev", kind: "session" } as const;
+
+  it("opens the project whose event the city applied last, its recent events not read", async () => {
+    const harness = appEngine();
+    const alpha = eventLog("alpha");
+    const beta = eventLog("beta");
+    harness.engine.add("alpha", [
+      alpha(
+        "agent.registered",
+        { ...joins, sourceAgentId: "lead", displayName: "alpha lead" },
+        { agentId: "lead", at: 5 },
+      ),
+    ]);
+    harness.engine.add("beta", [
+      beta(
+        "agent.registered",
+        { ...joins, sourceAgentId: "lead", displayName: "beta lead" },
+        { agentId: "lead", at: 20 },
+      ),
+    ]);
+    const held = harness.engine.hold((url) => url.includes("/events?") && url.includes("limit="));
+    await mount(harness, { list: false });
+    await openList();
+    await expect.poll(() => rows().length, WAIT).toBe(2);
+    // Heard by the city after the list was read, and after beta's.
+    act(() =>
+      harness.engine.publish(
+        alpha(
+          "tool_call.started",
+          { toolCallId: "t9", toolName: "Bash", summary: "weigh the kites" },
+          { agentId: "lead", sessionId: "s1", at: 40 },
+        ),
+      ),
+    );
+    await expect
+      .poll(
+        () =>
+          rows()
+            .map((r) => r.textContent)
+            .join(),
+        WAIT,
+      )
+      .toContain("kites");
+    await closeList();
+    await openHistory();
+    await expect.poll(recording, WAIT).toBe(true);
+    await openList();
+    await expect.poll(listed, WAIT).toEqual(["alpha lead"]);
+    held.release();
+  });
+
+  it.each([
+    [1440, 900, true],
+    [1440, 900, false],
+  ])(
+    "offers an Unsorted that has said something, the list never read (%i x %i, %s)",
+    async (width, height, active) => {
+      await page.viewport(width, height);
+      const harness = appEngine();
+      const stray = eventLog("unsorted");
+      harness.engine.add(
+        "unsorted",
+        active
+          ? [member(stray, "lead", "stray lead"), stray("agent.connected", {}, { agentId: "lead" })]
+          : [],
+        true,
+      );
+      harness.engine.add("alpha", [member(eventLog("alpha"), "lead", "alpha lead")]);
+      harness.engine.add("beta", [member(eventLog("beta"), "lead", "beta lead")]);
+      harness.engine.fail(
+        (url) => url.endsWith("/v1/projects"),
+        () => new Response("{}", { status: 503 }),
+        1_000,
+      );
+      await mount(harness, { list: false });
+      await expect.element(filterButton("alpha"), WAIT).toBeVisible();
+      await expect.element(filterButton("beta"), WAIT).toBeVisible();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(filterButton("unsorted").query() !== null).toBe(active);
+    },
+  );
+});
+describe("History at every size", () => {
+  const COMMAND = "pnpm test -- canopy";
+  const NAME = "Brindlefin the cartographer";
+  /** A lead with a request whose command the city can say. */
+  function waiting() {
+    const harness = appEngine();
+    const emit = eventLog("kite-fen");
+    // Namesakes, so that the card says which one by its start time.
+    harness.engine.add("kite-fen", [
+      // A long name and a namesake: who, where and how long take two lines of the card.
+      member(emit, "lead", NAME),
+      member(emit, "second", NAME),
+      emit(
+        "request.opened",
+        {
+          requestId: "r1",
+          kind: "permission",
+          toolName: "Bash",
+          inputPreview: JSON.stringify({ command: COMMAND }),
+        },
+        { agentId: "lead", sourceId: BRIDGE_SOURCE_ID },
+      ),
+    ]);
+    return harness;
+  }
+  const chip = () => document.querySelector('span[title^="HISTORY"]') as HTMLElement;
+  async function recorded(harness: ReturnType<typeof appEngine>) {
+    await mount(harness, { list: false });
+    await openHistory();
+    await expect.poll(recording, WAIT).toBe(true);
+  }
+
+  it.each([
+    [480, 360],
+    [667, 375],
+    [320, 480],
+  ])("shows a recorded request's words whole at %i x %i", async (width, height) => {
+    await page.viewport(width, height);
+    await recorded(waiting());
+    const slots = () => document.querySelector('[data-testid="compact-slots"]') as HTMLElement;
+    const card = () => slots()?.querySelector("[data-card]") as HTMLElement;
+    await expect.poll(() => card()?.textContent, WAIT).toContain(COMMAND);
+    /** How far what the card says reaches past the card, or the card past its row. */
+    const cut = () =>
+      Math.max(
+        card().scrollHeight - card().clientHeight,
+        box(card()).bottom - box(slots()).bottom,
+        // A line that is squeezed holds more than it shows. The text for readers alone is 1 px.
+        ...[...card().querySelectorAll<HTMLElement>("*")].flatMap((part) => [
+          box(part).bottom - box(card()).bottom,
+          part.clientHeight > 1 ? part.scrollHeight - part.clientHeight : 0,
+        ]),
+      );
+    // Measured once the recording's controls have taken their room at the foot.
+    const foot = () => document.querySelector('input[type="range"]')?.parentElement as HTMLElement;
+    await expect.poll(() => box(slots()).bottom <= box(foot()).top, WAIT).toBe(true);
+    await expect.poll(() => card().textContent, WAIT).toContain(" #");
+    await document.fonts.ready;
+    expect(cut()).toBeLessThanOrEqual(1);
+    expect(cut()).toBeLessThanOrEqual(1);
+  });
+
+  it.each([
+    [390, 844],
+    [480, 360],
+    [768, 1024],
+  ])("keeps the recording's time off the edge of its box at %i x %i", async (width, height) => {
+    await page.viewport(width, height);
+    await recorded(waiting());
+    const inset = () => {
+      const range = document.createRange();
+      range.selectNodeContents(chip());
+      return range.getBoundingClientRect().left - box(chip()).left;
+    };
+    await expect.poll(inset, WAIT).toBeGreaterThanOrEqual(8);
+  });
+
+  async function recordedWithArchive(width: number, height: number) {
+    await page.viewport(width, height);
+    const harness = waiting();
+    await recorded({ ...harness, fetch: withArchive(harness.fetch, "kite-fen") });
+    await expect.poll(() => document.querySelector("#history-speed"), WAIT).not.toBeNull();
+    await document.fonts.ready;
+  }
+
+  // Both rows under the header end where "Back to live" does.
+  it.each([
+    [768, 1024],
+    [390, 844],
+  ])("ends the recording's choice where the row above ends at %i x %i", async (width, height) => {
+    await recordedWithArchive(width, height);
+    const choice = () => page.getByLabelText("Timeline", { exact: true }).element();
+    const back = () => page.getByRole("button", { name: /^Back to live/u }).element();
+    await expect.poll(() => Math.round(box(choice()).right - box(back()).right), WAIT).toBe(0);
+  });
+
+  it("keeps playback speed beside its list at every width", async () => {
+    await recordedWithArchive(768, 1024);
+    const middle = (element: Element) => (box(element).top + box(element).bottom) / 2;
+    const list = () => document.querySelector("#history-speed") as Element;
+    const label = () => document.querySelector('label[for="history-speed"]') as Element;
+    const apart: number[] = [];
+    // A row of controls is full at one width or another, whatever stands in it.
+    for (let width = 320; width <= 1180; width += 20) {
+      await page.viewport(width, 1024);
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+      if (Math.abs(middle(list()) - middle(label())) > 2) apart.push(width);
+    }
+    expect(apart).toEqual([]);
+  });
+
+  it.each([
+    [1440, 900],
+    [1190, 720],
+  ])("keeps the camera and the recording's box apart at %i x %i", async (width, height) => {
+    await page.viewport(width, height);
+    await recorded(waiting());
+    const camera = () => page.getByRole("group", { name: "Camera" }).element();
+    const controlsBox = () =>
+      document.querySelector('input[type="range"]')?.parentElement as HTMLElement;
+    await expect.poll(() => apart(camera(), controlsBox()), WAIT).toBe(true);
+    expect(box(camera()).top).toBeGreaterThan(0);
+    for (const name of ["Zoom in", "Play"]) {
+      const button = page.getByRole("button", { name, exact: true });
+      expect(reachable(button.element()), name).toBe(true);
+    }
+    await page.getByRole("button", { name: "Zoom in" }).click(WAIT);
+    await page.getByRole("button", { name: "Play", exact: true }).click(WAIT);
+    // The header keeps its parts apart with both counts in it.
+    const counts = [
+      page.getByTestId("recorded-needs").element(),
+      page.getByRole("group", { name: "Live" }).element(),
+      ...page.getByRole("group", { name: "Projects" }).element().querySelectorAll("button"),
+    ];
+    for (const [i, one] of counts.entries()) {
+      expect(box(one).right, one.textContent ?? "").toBeLessThanOrEqual(width);
+      for (const other of counts.slice(i + 1)) {
+        if (one.contains(other) || other.contains(one)) continue;
+        expect(apart(one, other), `${one.textContent} over ${other.textContent}`).toBe(true);
+      }
+    }
+    await expect
+      .element(page.getByTestId("recorded-needs"))
+      .toHaveTextContent("Recorded: 1 needs you");
+  });
+});
