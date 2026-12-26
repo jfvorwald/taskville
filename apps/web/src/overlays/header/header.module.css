@@ -108,9 +108,14 @@
   min-width: 0;
 }
 
-/* A long name is shortened; a filter is never squeezed below its name. */
+/* A long name is shortened, and further where the row is short of room; a filter with a short
+   name is never squeezed below it. */
 .filters > .filter {
   flex: none;
+}
+
+.filters > .filter[data-long] {
+  flex: 0 1 auto;
 }
 
 .filters > .picker {
@@ -289,6 +294,14 @@
 
   .filter bdi {
     max-width: 10ch;
+  }
+}
+
+/* Every project with someone waiting is marked, the chosen one too: less side room for them at the
+   narrowest desktop widths. */
+@media (max-width: 1279px) {
+  .filter {
+    padding-inline: 6px;
   }
 }
 

@@ -24,6 +24,7 @@ export function CityRoot({
   historyTime = null,
   projectOf,
   wordsFrom,
+  view,
 }: {
   store?: DataStore;
   mode?: "live" | "history";
@@ -32,6 +33,8 @@ export function CityRoot({
   projectOf?: ((agentId: string) => string | undefined) | undefined;
   /** And the projects its labels' words are read from. */
   wordsFrom?: ProjectsSource | undefined;
+  /** Which part of them is shown: the header's filter. */
+  view?: string | undefined;
 }) {
   const reducedMotion = useReducedMotion();
   const presentation = useHistoryPresentation();
@@ -47,8 +50,9 @@ export function CityRoot({
     <>
       <ThemedCity />
       <DayNightLighting />
+      {/* Another filter is another city: everyone stands where they are, and nobody walks in. */}
       <CityAgents
-        key={mode === "history" ? `history:${historySequence}` : "live"}
+        key={mode === "history" ? `history:${historySequence}` : `live:${view ?? ""}`}
         store={store}
         projectOf={projectOf}
         wordsFrom={wordsFrom}

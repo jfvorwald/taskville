@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { needsYou, trouble } from "../../test/audio/fakes.ts";
+import { OneProjectFeeds } from "../../test/wiring/one-project-feeds.tsx";
 import { getSoundscape } from "../audio/index.ts";
 import { selectionStore } from "../city/interaction/selection.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../data/project.ts";
@@ -81,6 +82,7 @@ const mount = () =>
   render(
     <SessionProvider value="test-session">
       <OverlayRoot />
+      <OneProjectFeeds />
     </SessionProvider>,
   );
 

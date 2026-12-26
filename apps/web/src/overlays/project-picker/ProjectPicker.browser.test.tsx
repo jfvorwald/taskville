@@ -186,6 +186,6 @@ describe("ProjectPicker where the city shows every project", () => {
       </SessionProvider>,
     );
     await expect.element(page.getByRole("button", { name: "Beta" })).toBeVisible();
-    expect(document.querySelectorAll("[aria-pressed]")).toHaveLength(0);
+    expect(document.querySelectorAll('[aria-pressed="true"]')).toHaveLength(0);
   });
 });

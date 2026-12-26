@@ -5,6 +5,7 @@ import { render } from "vitest-browser-react";
 import { PROJECT, SECRET } from "../../../test/data/fake-engine.ts";
 import { AGENT, cardsEngine } from "../../../test/history/ui/cards-fixture.ts";
 import { stateAt, timelineEngine } from "../../../test/history/ui/timeline-fixture.ts";
+import { OneProjectFeeds } from "../../../test/wiring/one-project-feeds.tsx";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
 import { dataStore } from "../../data/store.ts";
@@ -49,6 +50,7 @@ function Composition({ overlays = false }: { overlays?: boolean }) {
     <>
       <div data-testid="presented">{JSON.stringify({ mode, state: view.state })}</div>
       {overlays ? <OverlayRoot store={store} mode={mode} /> : null}
+      {overlays ? <OneProjectFeeds /> : null}
       <HistoryControls />
     </>
   );

@@ -14,10 +14,16 @@ import { fileScreenStore } from "../city/crew/file-screen/fileScreenStore.ts";
 import { cameraControlsOverlay, useSelection } from "../city/interaction/index.ts";
 import { selectionStore } from "../city/interaction/selection.ts";
 import { AgentLabels, agentLabelsOverlay, countsSelector } from "../city/movement/index.ts";
+import type { LabelStore } from "../city/movement/labels.ts";
 import type { Attention } from "../data/domain.ts";
 import { compareTimestamps } from "../data/domain.ts";
-import { projectSelection, selectProject, useCurrentProjectId } from "../data/project.ts";
-import { useData, useDataSync } from "../data/react.ts";
+import {
+  projectSelection,
+  selectProject,
+  useCurrentProjectId,
+  useProjectFilter,
+} from "../data/project.ts";
+import { useData } from "../data/react.ts";
 import { type DataStore, dataStore } from "../data/store.ts";
 import { useHistoryPresentation } from "../history/ui/HistoryProvider.tsx";
 import {
@@ -28,8 +34,8 @@ import {
   presentedBubblesOverlay,
   useRecordedTarget,
 } from "../history/ui/PresentedSidebar.tsx";
-import type { CityPreview } from "../wiring/cityPreview.ts";
 import { themedSettingsOverlay } from "../wiring/index.ts";
+import type { LiveCity } from "../wiring/liveCity.ts";
 import { ACTION_CARD_ID, useCardTarget } from "./action-card/index.ts";
 import { DrawerHost, drawer } from "./agent-list/drawer.ts";
 import { ListSource } from "./agent-list/source.ts";
@@ -37,12 +43,17 @@ import type { CostSource } from "./agent-panel/cost/index.ts";
 import { currentFile } from "./agent-panel/shell/facts.ts";
 import { AGENT_PANEL_ID } from "./agent-panel/shell/index.ts";
 import { Bubbles, bubblesOverlay } from "./bubbles/Bubbles.tsx";
-import { attentionStore, useAttentionFeed, useAttentionReady } from "./header/attentionSync.ts";
+import { asksYou, needingYou } from "./header/attention.ts";
+import {
+  attentionStore,
+  useAttentionFeed,
+  useAttentionReady,
+  useStrictAttribution,
+} from "./header/attentionSync.ts";
 import { CountsHeader } from "./header/CountsHeader.tsx";
 import { useSize } from "./header/desktop.ts";
 import {
   countsHeaderOverlay,
-  useAttentionSync,
   useAttentionTabTitle,
   useDesktopNotifications,
 } from "./header/index.ts";
@@ -68,6 +79,7 @@ import {
   SettingsToggle,
   useKeepToggleFocus,
 } from "./settings/index.ts";
+import { getSettingsStore } from "./settings/store.ts";
 
 /** Drawn by the root, which knows the projects (see `render`). */
 const recentLineOverlay: OverlayDefinition = {
@@ -108,6 +120,30 @@ const ENABLED = [
 
 const noIntent = () => {};
 
+/** The header's counts of what `store` holds, its needs-you by the viewer's strictness. */
+function attributedCounts(store: DataStore): OverlaySelectors["counts"] {
+  const recorded = countsSelector(store);
+  const settings = getSettingsStore();
+  let value = recorded.getSnapshot();
+  return {
+    subscribe(listener) {
+      const offStore = recorded.subscribe(listener);
+      const offSettings = settings.subscribe(listener);
+      return () => {
+        offStore();
+        offSettings();
+      };
+    },
+    getSnapshot() {
+      const { active, needsYou: all } = recorded.getSnapshot();
+      const strict = settings.getSnapshot().strictAttribution;
+      const needsYou = strict ? needingYou(store.getState().attention, true) : all;
+      if (active !== value.active || needsYou !== value.needsYou) value = { active, needsYou };
+      return value;
+    },
+  };
+}
+
 /** For an agent ID that more than one project may hold: the engine is not asked (M11.22). */
 const noCost: CostSource = async () => undefined;
 
@@ -121,7 +157,7 @@ function localStorageOrNull(): Storage | null {
   }
 }
 
-/** The file screen is drawn in the city, so for the preview it reads the city's agents (M11.22). */
+/** The file screen is drawn in the city, so it reads the city's agents (M11.22). */
 function CityFileScreen({ store }: { store: DataStore }) {
   const { selectedId } = useSelection();
   const agents = useData((s) => s.state?.agents, store);
@@ -177,24 +213,26 @@ function placeSidebar(root: HTMLDivElement) {
 export function OverlayRoot({
   store = dataStore,
   mode = "live",
-  preview = null,
+  city = null,
+  everyone,
 }: {
+  /** What is drawn: the city's limited view of it live, a recording's store in History. */
   store?: DataStore;
   mode?: "live" | "history";
-  /** The all-project city, which holds the one subscription and keeps the selection (M11.22). */
-  preview?: CityPreview | null;
+  /**
+   * The live city of every project, which holds the one subscription and keeps the selection. A
+   * layer without it shows `store` as it is and asks the engine for nothing.
+   */
+  city?: LiveCity | null;
+  /** The list's rows where the city shows less than the list holds (a filter is on). */
+  everyone?: LabelStore | undefined;
 }) {
-  const selectors: OverlaySelectors = useMemo(() => ({ counts: countsSelector(store) }), [store]);
+  const live = mode === "live";
+  // The list and the counts hold every project, whatever the filter draws.
+  const whole = live && city !== null ? city.scene : store;
+  const selectors: OverlaySelectors = useMemo(() => ({ counts: attributedCounts(whole) }), [whole]);
   const projectId = useCurrentProjectId();
-  useDataSync(projectId, dataStore, preview === null);
-  // The selected agent belongs to the project that was shown; it is not in the next one.
-  useEffect(() => {
-    if (preview !== null) return;
-    return projectSelection.subscribe((state, before) => {
-      if (state.projectId !== before.projectId) selectionStore.select(null);
-    });
-  }, [preview]);
-  useAttentionSync(attentionStore, preview === null);
+  const filter = useProjectFilter();
   // These subscriptions also invalidate geometry before paint when header content changes.
   useAttentionFeed();
   useAttentionReady();
@@ -209,7 +247,7 @@ export function OverlayRoot({
   const askedOwner =
     mode === "history" || selection.selectedId === null
       ? projectId
-      : (preview?.ref(selection.selectedId)?.projectId ?? projectId);
+      : (city?.ref(selection.selectedId)?.projectId ?? projectId);
   const selectedAgent =
     selection.selectedId !== null &&
     agents !== undefined &&
@@ -217,11 +255,11 @@ export function OverlayRoot({
   // The live card is asked of the app's own store only, so it keeps its final request across a
   // recording and replay facts never become the remembered target.
   const liveTarget = useCardTarget(
-    preview?.scene ?? dataStore,
-    preview !== null && mode === "history" && selection.selectedId !== null
-      ? preview.sceneId(projectId, selection.selectedId)
+    city?.scene ?? dataStore,
+    city !== null && mode === "history" && selection.selectedId !== null
+      ? city.sceneId(projectId, selection.selectedId)
       : selection.selectedId,
-    asked === undefined || preview === null ? asked : preview.sceneId(askedOwner, asked),
+    asked === undefined || city === null ? asked : city.sceneId(askedOwner, asked),
   );
   const liveCard = liveTarget !== null;
   const recordedTarget = useRecordedTarget(store, mode, selection.selectedId, asked);
@@ -279,35 +317,35 @@ export function OverlayRoot({
 
   // In the city an agent is picked among every project's. The card and panel are given that
   // project's own store and IDs, so what they ask and send goes to the project that owns it.
-  const live = mode === "live";
   const picked =
-    live && selection.selectedId !== null ? preview?.ref(selection.selectedId) : undefined;
+    live && selection.selectedId !== null ? city?.ref(selection.selectedId) : undefined;
   const owner = picked?.projectId ?? projectId;
   const ownId = live ? (picked?.id ?? null) : selection.selectedId;
   const sole = useSyncExternalStore(
-    preview?.subscribe ?? noSubscription,
-    () => preview !== null && ownId !== null && preview.sole(owner, ownId),
+    city?.subscribe ?? noSubscription,
+    () => city !== null && ownId !== null && city.sole(owner, ownId),
   );
   // The cards read the drawn store beside the label rows, and in the city every project's words.
   const cards = (props: OverlayProps) => (
     <AgentLabels
       {...props}
       store={store}
-      projects={live ? preview?.projects : undefined}
+      projects={live ? city?.projects : undefined}
       connectionOf={
-        live && preview !== null ? (id) => preview.project(id).getState().connection : undefined
+        live && city !== null ? (id) => city.project(id).getState().connection : undefined
       }
     />
   );
   // "N need you" opens whoever has waited longest, in whichever project that is.
   const history = useHistoryPresentation();
   // What is live, also while a recording is shown.
-  const liveStore = preview?.scene ?? (mode === "live" ? store : dataStore);
+  const liveStore = city?.scene ?? (live ? store : dataStore);
+  const strict = useStrictAttribution();
   const openLive = (of: string, agentId: string, requestId: string) => {
     // A live request is answered live.
     if (mode === "history") history.exit();
     if (of !== projectSelection.getState().projectId) selectProject(of);
-    const agent = preview === null ? agentId : preview.sceneId(of, agentId);
+    const agent = city === null ? agentId : city.sceneId(of, agentId);
     selectionStore.select(agent, requestId);
   };
   const waiting = (): Waiting[] => {
@@ -315,9 +353,8 @@ export function OverlayRoot({
     const own = liveStore.getState();
     // The city's own records are in its IDs, told back into the project's before they are used.
     const plain = (record: Attention) => {
-      const agent = preview?.ref(record.agentId);
-      const request =
-        record.requestId === undefined ? undefined : preview?.ref(record.requestId)?.id;
+      const agent = city?.ref(record.agentId);
+      const request = record.requestId === undefined ? undefined : city?.ref(record.requestId)?.id;
       return {
         of: agent?.projectId ?? own.projectId ?? projectId,
         record: {
@@ -335,16 +372,8 @@ export function OverlayRoot({
         : own.attention.map(plain)
     )
       .flatMap(({ of, record }) =>
-        record.level === "needs_you" && record.requestId !== undefined
-          ? [
-              {
-                of,
-                agentId: record.agentId,
-                requestId: record.requestId,
-                since: record.since,
-                guessed: record.heuristic,
-              },
-            ]
+        asksYou(record, strict) && record.requestId !== undefined
+          ? [{ of, agentId: record.agentId, requestId: record.requestId, since: record.since }]
           : [],
       )
       .sort((a, b) => compareTimestamps(a.since, b.since));
@@ -359,22 +388,22 @@ export function OverlayRoot({
   const size = useSize();
   const drawable = useSyncExternalStore(drawing.subscribe, drawing.getSnapshot);
   const listing = size !== "desktop" || !drawable;
-  // The cards' words, for whatever else opens or lists them.
+  // The cards' words, for whatever else opens or lists them: everyone, whatever is drawn.
   const words = {
-    store,
-    projects: live ? preview?.projects : undefined,
+    store: whole,
+    projects: live ? city?.projects : undefined,
     connectionOf:
-      live && preview !== null
-        ? (id: string) => preview.project(id).getState().connection
-        : undefined,
+      live && city !== null ? (id: string) => city.project(id).getState().connection : undefined,
+    labels: everyone,
   };
   // The foot's line reads the same projects as the cards.
   const recent = (
     <RecentLine
       store={store}
-      projects={live ? preview?.projects : undefined}
+      projects={live ? city?.projects : undefined}
       replay={mode === "history"}
       everySize={listing}
+      only={live ? filter : null}
     />
   );
   const shared = (id: string, props: OverlayProps): ReactNode | undefined => {
@@ -387,10 +416,10 @@ export function OverlayRoot({
           size={size === "compact" ? "compact" : "reading"}
           alone={!drawable}
           store={store}
-          projects={live ? preview?.projects : undefined}
+          projects={live ? city?.projects : undefined}
           connectionOf={
-            live && preview !== null
-              ? (projectId) => preview.project(projectId).getState().connection
+            live && city !== null
+              ? (projectId) => city.project(projectId).getState().connection
               : undefined
           }
           selection={selection}
@@ -401,8 +430,8 @@ export function OverlayRoot({
     }
     if (id === agentLabelsOverlay.id) return cards(props);
     if (id === countsHeaderOverlay.id) {
-      // The preview's city holds every project; a recording is of one.
-      const everyProject = preview !== null && live;
+      // The live city holds every project; a recording is of one.
+      const everyProject = city !== null && live;
       return (
         <CountsHeader
           {...props}
@@ -429,19 +458,19 @@ export function OverlayRoot({
   // A quip is seeded from the IDs the project records, so that History says it again (M11.18).
   const seedOf = useCallback(
     (agentId: string, eventId: string) => ({
-      agentId: preview?.ref(agentId)?.id ?? agentId,
-      eventId: preview?.ref(eventId)?.id ?? eventId,
+      agentId: city?.ref(agentId)?.id ?? agentId,
+      eventId: city?.ref(eventId)?.id ?? eventId,
     }),
-    [preview],
+    [city],
   );
   let render: RenderOverlay = (id, Overlay, props) =>
     shared(id, props) ?? closable(id, <Overlay {...props} />);
-  if (preview !== null) {
+  if (city !== null) {
     const ownSelection = live
       ? {
           selectedId: ownId,
           select: (id: string | null) =>
-            selection.select(id === null ? null : preview.sceneId(owner, id)),
+            selection.select(id === null ? null : city.sceneId(owner, id)),
         }
       : selection;
     render = (id, Overlay, props) => {
@@ -450,23 +479,23 @@ export function OverlayRoot({
       if (id === bubblesOverlay.id && live) {
         return <Bubbles {...props} store={store} seedOf={seedOf} />;
       }
-      if (id === fileScreenOverlay.id) return <CityFileScreen store={preview.scene} />;
+      if (id === fileScreenOverlay.id) return <CityFileScreen store={city.scene} />;
       if (id !== ACTION_CARD_ID && id !== AGENT_PANEL_ID) return <Overlay {...props} />;
       // PresentedAgentPanel hands these on to AgentPanel.
       const forPanel =
         id === AGENT_PANEL_ID
           ? {
               costSource: sole ? undefined : noCost,
-              ...(live ? { feedFocus: preview.feedFocus(owner) } : {}),
+              ...(live ? { feedFocus: city.feedFocus(owner) } : {}),
             }
           : {};
       return closable(
         id,
         <PresentedSidebar
           key={owner}
-          store={live ? preview.project(owner) : store}
+          store={live ? city.project(owner) : store}
           recordedTarget={recordedTarget}
-          liveTarget={preview.plain(liveTarget)}
+          liveTarget={city.plain(liveTarget)}
         >
           <Overlay {...props} {...forPanel} selection={ownSelection} />
         </PresentedSidebar>,
@@ -509,10 +538,9 @@ export function OverlayRoot({
             openLive={openLive}
             // A recording's IDs are its project's own, which another project may repeat.
             shown={
-              asked ??
-              (live ? (preview?.plain(liveTarget) ?? liveTarget) : recordedTarget)?.requestId
+              asked ?? (live ? (city?.plain(liveTarget) ?? liveTarget) : recordedTarget)?.requestId
             }
-            current={(agentId) => (live ? preview?.ref(agentId)?.projectId : projectId)}
+            current={(agentId) => (live ? city?.ref(agentId)?.projectId : projectId)}
           />
         </SettingsOpenContext.Provider>
       </DrawerHost.Provider>

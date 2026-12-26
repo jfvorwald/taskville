@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
+import { OneProjectFeeds } from "../../../test/wiring/one-project-feeds.tsx";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import { initialState } from "../../data/domain.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
@@ -63,6 +64,7 @@ async function mountSeeded() {
   await render(
     <SessionProvider value="test-session">
       <OverlayRoot />
+      <OneProjectFeeds />
     </SessionProvider>,
   );
   await vi.waitFor(() =>

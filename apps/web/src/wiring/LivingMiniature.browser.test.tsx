@@ -18,15 +18,15 @@ import { feedFocus } from "../city/crew/envelopes/feedFocus.ts";
 import { fileScreenStore } from "../city/crew/file-screen/fileScreenStore.ts";
 import { selectionStore } from "../city/interaction/selection.ts";
 import type { StoredEnvelope } from "../data/domain.ts";
-import { DEFAULT_PROJECT_ID, selectProject } from "../data/project.ts";
+import { DEFAULT_PROJECT_ID, filterProject, selectProject } from "../data/project.ts";
 import { dataStore } from "../data/store.ts";
 import { attentionStore } from "../overlays/header/attentionSync.ts";
 import { getSettingsStore } from "../overlays/settings/store.ts";
 import { pickQuip } from "../quips/index.ts";
 import "../styles/tokens.css";
-import { createCityPreview } from "./cityPreview.ts";
+import { createLiveCity } from "./liveCity.ts";
 
-// M11.22: the all-project city, mounted in the test-hook build in place of the one-project view.
+// M11.19: the city of all projects is the live view (first mounted for comparisons in M11.22).
 // The engine is scripted; all data is synthetic.
 
 const audio = vi.hoisted(() => ({ cues: [] as string[] }));
@@ -92,6 +92,8 @@ function appEngine(engine = new FakeCityEngine()) {
   const commands: Record<string, unknown>[] = [];
   const inputs = new Map<string, unknown>();
   const costs: string[] = [];
+  /** Held input reads are answered only when let go. */
+  let inputGate: Promise<void> = Promise.resolve();
   let peak = 0;
   const open = () => engine.openStreams + feeds.size;
   const fetcher = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -146,6 +148,7 @@ function appEngine(engine = new FakeCityEngine()) {
       });
     }
     if (area === "requests" && leaf === "input") {
+      await inputGate;
       const held = inputs.get(`${url.searchParams.get("projectId")} ${id}`);
       return held === undefined ? new Response("{}", { status: 404 }) : json(held);
     }
@@ -166,6 +169,14 @@ function appEngine(engine = new FakeCityEngine()) {
   return {
     engine,
     commands,
+    /** Leaves every read of a request's exact input unanswered until the returned call. */
+    holdInputs() {
+      let release = () => {};
+      inputGate = new Promise((resolve) => {
+        release = resolve;
+      });
+      return release;
+    },
     /** The agent IDs whose cost was asked for. */
     costs,
     /** What the bridge holds for a project's request. */
@@ -267,8 +278,7 @@ const panelTab = () =>
   document.querySelector('[data-testid="agent-panel-tab-slot"]')?.getAttribute("data-tab");
 
 /** A lead with a subagent, editing a file: the same IDs in every project. */
-function crew(name: string) {
-  const emit = eventLog(name);
+function crew(name: string, emit = eventLog(name)) {
   const agent = (id: string, displayName: string, kind: string, parentAgentId?: string) =>
     emit(
       "agent.registered",
@@ -350,7 +360,7 @@ function withArchive(served: typeof fetch, project: string): typeof fetch {
   };
 }
 
-async function mount(harness: { fetch: typeof fetch }) {
+async function mount(harness: { fetch: typeof fetch }, { list = true } = {}) {
   vi.stubGlobal("fetch", harness.fetch);
   // The page's own root, which the stylesheet gives the whole window.
   const container = document.body.appendChild(document.createElement("div"));
@@ -362,18 +372,21 @@ async function mount(harness: { fetch: typeof fetch }) {
     { container },
   );
   // The agent list is a drawer at this size (M11.18), closed until asked for.
-  await page.getByRole("button", { name: /^Agents \d+$/ }).click(WAIT);
+  if (list) await page.getByRole("button", { name: /^Agents \d+$/ }).click(WAIT);
 }
 
 beforeEach(async () => {
-  vi.stubEnv("VITE_TV_TEST_HOOKS", "1");
   pairing.set({ status: "paired", secret: SECRET });
   window.localStorage.removeItem("taskville.project");
+  window.localStorage.removeItem("taskville.filter");
+  filterProject(null);
   selectProject(DEFAULT_PROJECT_ID);
   selectionStore.select(null);
   attentionStore.setState({ ready: false, feed: {} });
   dataStore.getState().reset(DEFAULT_PROJECT_ID);
   audio.cues.length = 0;
+  // The crew highlight and the walkers are read through their test hooks.
+  vi.stubEnv("VITE_TV_TEST_HOOKS", "1");
   await page.viewport(1440, 900);
 });
 
@@ -387,7 +400,72 @@ afterEach(async () => {
   await page.viewport(viewport.width, viewport.height);
 });
 
-describe("the all-project city preview", () => {
+describe("the all-project city", () => {
+  it("leaves History for a live alert of another project and resolves it before any answer", async () => {
+    const harness = appEngine();
+    // Both projects call their agent "lead" and their request "r1"; alpha's was answered.
+    const alpha = twin("alpha");
+    const beta = eventLog("beta");
+    harness.engine.add("alpha", [
+      ...alpha.events,
+      alpha.emit(
+        "request.resolved",
+        { requestId: "r1", resolution: "answered_elsewhere" },
+        { ...alpha.ids, sourceId: BRIDGE_SOURCE_ID },
+      ),
+    ]);
+    harness.engine.add("beta", [
+      member(beta, "lead", "beta lead"),
+      beta("session.started", {}, { agentId: "lead", sessionId: "s1" }),
+    ]);
+    harness.hold("alpha", "r1", "echo exact-alpha");
+    harness.hold("beta", "r1", "echo exact-beta");
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(2);
+    await row(/alpha lead/).click();
+    await page.getByRole("button", { name: "History", exact: true }).click();
+    await expect.element(page.getByRole("slider", { name: "Timeline time" }), WAIT).toBeVisible();
+    await expect.poll(() => rows().length, WAIT).toBe(1);
+
+    const release = harness.holdInputs();
+    act(() =>
+      harness.engine.publish(
+        beta(
+          "request.opened",
+          {
+            requestId: "r1",
+            kind: "permission",
+            toolName: "Bash",
+            inputPreview: JSON.stringify({ command: "echo beta" }),
+          },
+          { agentId: "lead", sessionId: "s1", sourceId: BRIDGE_SOURCE_ID },
+        ),
+      ),
+    );
+    await page.getByRole("button", { name: "Live: 1 needs you" }).click(WAIT);
+
+    // Out of the recording, on beta's own request, with nothing to answer until its input shows.
+    await expect.poll(() => document.querySelector('[title^="HISTORY"]'), WAIT).toBeNull();
+    await expect.poll(() => card()?.textContent, WAIT).toContain("beta lead");
+    expect(card()?.getAttribute("data-readonly")).not.toBe("true");
+    const answers = () =>
+      page
+        .getByRole("button", { name: /^(Allow once|Deny)$/ })
+        .elements()
+        .filter((button) => !(button as HTMLButtonElement).disabled);
+    expect(answers()).toEqual([]);
+    expect(card()?.textContent).not.toContain("alpha");
+
+    release();
+    await expect.poll(() => card()?.textContent, WAIT).toContain("echo exact-beta");
+    expect(card()?.textContent).not.toContain("alpha");
+    await expect.poll(() => answers().length, WAIT).toBeGreaterThan(0);
+    expect(harness.commands).toEqual([]);
+    // Nothing was chosen in the header, so the engine was told of no project.
+    expect(harness.cityUrls().filter((url) => url.includes("selected="))).toEqual([]);
+    expect(harness.peak()).toBe(1);
+  });
+
   it("shows both projects and six agents over one subscription, also after a remount", async () => {
     const harness = everydayEngine();
     await mount(harness);
@@ -538,7 +616,7 @@ describe("the all-project city preview", () => {
     await row(/beta lead/).click();
     await expect.poll(() => card()?.textContent, WAIT).toContain("echo exact-beta");
     expect(card()?.textContent).not.toContain("alpha");
-    await expect.poll(() => harness.cityUrls().at(-1), WAIT).toContain("selected=beta");
+    expect(harness.cityUrls().filter((u) => u.includes("selected="))).toEqual([]);
 
     const allow = page.getByRole("button", { name: "Allow once" });
     await expect.element(allow, WAIT).toBeEnabled();
@@ -603,7 +681,7 @@ describe("the all-project city preview", () => {
     await getSoundscape().enable();
     // Reading what was already open makes no sound.
     await row(/beta lead/).click();
-    await expect.poll(() => harness.cityUrls().at(-1), WAIT).toContain("selected=beta");
+    await expect.poll(() => dataStore.getState().state?.projectId, WAIT).toBe("beta");
     await expect.poll(() => harness.open(), WAIT).toBe(1);
     expect(audio.cues).toEqual([]);
 
@@ -714,9 +792,9 @@ describe("the all-project city preview", () => {
     await expect.poll(() => harness.commands, WAIT).toMatchObject([{ projectId: "beta" }]);
 
     for (const name of ["impostor", "alpha lead"]) {
-      await row(new RegExp(name)).click();
+      await row(new RegExp(`^${name},`)).click();
       await expect.poll(panelName, WAIT).toBe(name);
-      await expect.poll(() => harness.cityUrls().at(-1), WAIT).toContain("selected=alpha");
+      await expect.poll(() => dataStore.getState().projectId, WAIT).toBe("alpha");
     }
   });
 
@@ -1008,53 +1086,70 @@ describe("the all-project city preview", () => {
     expect(card()?.getAttribute("data-readonly")).not.toBe("true");
   });
 
-  it("fits five projects and a long name in the header at 1190 px (M11.18)", async () => {
-    await page.viewport(1190, 705);
-    const harness = appEngine();
-    const names = [
-      "Harbour Restoration and Lighthouse Maintenance Cooperative",
-      "Kite Fen",
-      "Orchard",
-      "Quartz Yard",
-      "Meadowlark",
-    ];
-    names.forEach((name, i) => {
-      const id = `p${i}`;
-      const emit = eventLog(id);
-      harness.engine.add(id, asks(emit, "lead", `r${i}`));
-      const held = harness.engine.projects.get(id);
-      if (held) held.name = name;
-    });
-    await mount(harness);
-    await expect.element(page.getByRole("button", { name: /^5 need you$/ }), WAIT).toBeVisible();
-    await expect.poll(() => controls().length, WAIT).toBeGreaterThan(6);
-    const shown = controls();
-    for (const name of document.querySelectorAll<HTMLElement>('[data-slot="header"] bdi')) {
-      // Only a long name may be shortened, and it says itself in full when pointed at.
-      if ((name.textContent ?? "").length <= 10) {
-        expect(name.scrollWidth, `${name.textContent} whole`).toBeLessThanOrEqual(name.clientWidth);
-      } else expect(name.closest("button")?.title).toBe(name.textContent);
-    }
-    for (const [i, one] of shown.entries()) {
-      const a = one.getBoundingClientRect();
-      const what = one.getAttribute("aria-label") ?? one.textContent;
-      expect(a.left, `${what} inside`).toBeGreaterThanOrEqual(0);
-      expect(a.right, `${what} inside`).toBeLessThanOrEqual(1190);
-      expect(a.width, `${what} wide`).toBeGreaterThanOrEqual(44);
-      // A filter's name may be shortened; nothing else is cut.
-      if (one.querySelector("bdi") === null) {
-        expect(one.scrollWidth, `${what} whole`).toBeLessThanOrEqual(one.clientWidth);
+  it.each([
+    [1190, 705, false, 1],
+    [1190, 705, true, 1],
+    [1440, 900, false, 4],
+    [1440, 900, true, 4],
+  ])(
+    "fits five projects and long names in the header at %i x %i, one chosen: %s, long: %i (M11.18)",
+    async (width, height, chosen, long) => {
+      await page.viewport(width, height);
+      const harness = appEngine();
+      const names = [
+        "Harbour Restoration and Lighthouse Maintenance Cooperative",
+        "Kite Fen",
+        "Orchard",
+        "Quartz Yard",
+        "Meadowlark",
+      ];
+      for (let i = 1; i < long; i++) names[i] = `${names[i]} Reclamation and Survey Works`;
+      names.forEach((name, i) => {
+        const id = `p${i}`;
+        const emit = eventLog(id);
+        harness.engine.add(id, asks(emit, "lead", `r${i}`));
+        const held = harness.engine.projects.get(id);
+        if (held) held.name = name;
+      });
+      await mount(harness);
+      await expect.element(page.getByRole("button", { name: /^5 need you$/ }), WAIT).toBeVisible();
+      await expect.poll(() => controls().length, WAIT).toBeGreaterThan(6);
+      if (chosen) {
+        await page.getByRole("button", { name: /^Harbour / }).click();
+        await expect
+          .element(page.getByRole("button", { name: "All projects" }), WAIT)
+          .toBeVisible();
       }
-      for (const two of shown.slice(i + 1)) {
-        const b = two.getBoundingClientRect();
-        const apart =
-          a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
-        expect(apart, `${what} over ${two.getAttribute("aria-label") ?? two.textContent}`).toBe(
-          true,
-        );
+      const shown = controls();
+      for (const name of document.querySelectorAll<HTMLElement>('[data-slot="header"] bdi')) {
+        // Only a long name may be shortened, and it says itself in full when pointed at.
+        if ((name.textContent ?? "").length <= 10) {
+          expect(name.scrollWidth, `${name.textContent} whole`).toBeLessThanOrEqual(
+            name.clientWidth,
+          );
+        } else expect(name.closest("button")?.title).toBe(name.textContent);
       }
-    }
-  });
+      for (const [i, one] of shown.entries()) {
+        const a = one.getBoundingClientRect();
+        const what = one.getAttribute("aria-label") ?? one.textContent;
+        expect(a.left, `${what} inside`).toBeGreaterThanOrEqual(0);
+        expect(a.right, `${what} inside`).toBeLessThanOrEqual(width);
+        expect(a.width, `${what} wide`).toBeGreaterThanOrEqual(44);
+        // A filter's name may be shortened; nothing else is cut.
+        if (one.querySelector("bdi") === null) {
+          expect(one.scrollWidth, `${what} whole`).toBeLessThanOrEqual(one.clientWidth);
+        }
+        for (const two of shown.slice(i + 1)) {
+          const b = two.getBoundingClientRect();
+          const apart =
+            a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+          expect(apart, `${what} over ${two.getAttribute("aria-label") ?? two.textContent}`).toBe(
+            true,
+          );
+        }
+      }
+    },
+  );
 
   it.each([true, false])(
     "overlaps nothing at 1190 px with an open request in History, a long archive: %s (M11.18)",
@@ -1215,24 +1310,19 @@ describe("the all-project city preview", () => {
     }
   });
 
-  it("falls back to the one-project view on an engine without the city view", async () => {
+  it("says so on an engine without the city view, and opens no second viewer", async () => {
     const harness = twins();
     harness.engine.old = true;
-    await mount(harness);
+    await mount(harness, { list: false });
 
-    // Today's two streams: the project shown and the attention feed.
-    await expect.poll(() => [rows().length, harness.open()], WAIT).toEqual([1, 2]);
-    await expect
-      .poll(() => harness.urls().some((u) => u.includes("/events?after=")), WAIT)
-      .toBe(true);
-    await expect.poll(() => harness.urls(), WAIT).toContain("/v1/attention/events");
-    // The city was asked at mount only (twice at most: StrictMode mounts twice).
-    const asked = harness.cityUrls().length;
-    expect(asked).toBeLessThanOrEqual(2);
-    await row(/lead/).click();
-    await expect.element(page.getByRole("button", { name: "Allow once" }), WAIT).toBeVisible();
-    expect([rows().length, harness.open()]).toEqual([1, 2]);
-    expect(harness.cityUrls()).toHaveLength(asked);
+    await expect.element(page.getByText(/too old to show the city/), WAIT).toBeVisible();
+    await expect.poll(() => harness.open(), WAIT).toBe(0);
+    const asked = harness.urls();
+    expect(asked.filter((u) => u.includes("/events?after="))).toEqual([]);
+    expect(asked.filter((u) => u === "/v1/attention/events")).toEqual([]);
+    expect(asked.filter((u) => u.includes("/snapshot"))).toEqual([]);
+    expect(card()).toBeNull();
+    expect(page.getByRole("button", { name: /^(Allow once|Deny)$/ }).elements()).toEqual([]);
   });
 
   it("closes the stream and empties what it held on unpair", async () => {
@@ -1267,14 +1357,282 @@ describe("the all-project city preview", () => {
     expect(dataStore.getState().state).toBeNull();
     expect(harness.open()).toBe(0);
   });
+});
 
-  it("changes nothing in an ordinary build", async () => {
-    vi.stubEnv("VITE_TV_TEST_HOOKS", "");
-    const harness = twins();
+/** Two projects at work, and somebody in beta asking. */
+function neighbours() {
+  const harness = appEngine();
+  const alpha = eventLog("alpha");
+  const beta = eventLog("beta");
+  harness.engine.add("alpha", crew("alpha", alpha));
+  // The asker's request can be answered here: its tool and session are recorded.
+  const ids = { agentId: "asker", sessionId: "s1" };
+  harness.engine.add("beta", [
+    ...crew("beta", beta),
+    member(beta, "asker", "asker"),
+    beta("session.started", { workingDirectory: "/synthetic/beta" }, ids),
+    beta(
+      "request.opened",
+      { requestId: "r1", kind: "permission", toolName: "Bash" },
+      { ...ids, sourceId: BRIDGE_SOURCE_ID },
+    ),
+  ]);
+  harness.hold("beta", "r1", "echo exact-beta");
+  return harness;
+}
+
+const cardsAsking = (asking: boolean) =>
+  [...document.querySelectorAll<HTMLElement>('[data-testid="agent-label"]')].filter(
+    (one) => (one.dataset.request !== undefined) === asking,
+  );
+/** Whose ordinary cards are drawn, and whose requests with their numbers. */
+const drawnCards = () => ({
+  ordinary: [...new Set(cardsAsking(false).map((one) => one.dataset.project))].sort(),
+  asking: cardsAsking(true).map(
+    (one) => `${one.dataset.project} ${one.querySelector("span span")?.textContent}`,
+  ),
+});
+const EVERYONE = { ordinary: ["alpha", "beta"], asking: ["beta 1"] };
+const ALPHA_ONLY = { ordinary: ["alpha"], asking: ["beta 1"] };
+const BETA_ONLY = { ordinary: ["beta"], asking: ["beta 1"] };
+
+const filterButton = (name: string) =>
+  page
+    .getByRole("group", { name: "Projects" })
+    .getByRole("button", { name: new RegExp(`^Project ${name}(:|$)`) });
+/** The filters that look chosen. */
+const chosenFilters = () =>
+  [...document.querySelectorAll('[role="group"][aria-label="Projects"] [aria-pressed="true"]')].map(
+    (one) => one.querySelector("bdi")?.textContent,
+  );
+const allProjects = () => page.getByRole("button", { name: "All projects" });
+const remembered = () => window.localStorage.getItem("taskville.filter");
+/** The project the engine was last told about. */
+const told = (harness: { cityUrls(): string[] }) =>
+  new URL(harness.cityUrls().at(-1) ?? "", location.origin).searchParams.get("selected");
+
+const footLine = () => document.querySelector('[data-testid="recent-line"]')?.textContent ?? "";
+const closeList = () => page.getByRole("button", { name: "Close the agent list" }).click();
+const openList = () => page.getByRole("button", { name: /^Agents \d+$/ }).click();
+
+describe("the project filter", () => {
+  it("limits ordinary work to one project, and keeps requests, numbers and the list", async () => {
+    const harness = neighbours();
     await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(5);
+    await closeList();
+    await expect.poll(drawnCards, WAIT).toEqual(EVERYONE);
+    expect(chosenFilters()).toEqual([]);
+    expect(allProjects().elements()).toEqual([]);
+    // Beta's request is the latest of all, and the foot's line tells it.
+    await expect.poll(footLine, WAIT).toContain("Project beta");
 
-    await expect.poll(() => [rows().length, harness.open()], WAIT).toEqual([1, 2]);
-    expect(harness.cityUrls()).toEqual([]);
+    await filterButton("alpha").click();
+    await expect.poll(drawnCards, WAIT).toEqual(ALPHA_ONLY);
+    expect(chosenFilters()).toEqual(["Project alpha"]);
+    await expect.element(allProjects(), WAIT).toBeVisible();
+    await expect.poll(() => told(harness), WAIT).toBe("alpha");
+    // The foot's line tells what is shown.
+    await expect.poll(footLine, WAIT).toContain("Project alpha");
+    // The list still holds everyone, and the header counts them all.
+    await openList();
+    await expect.element(page.getByRole("button", { name: "Agents 5" }), WAIT).toBeVisible();
+    await expect.poll(() => rows().length, WAIT).toBe(5);
+    await closeList();
+
+    // A second click goes back.
+    await filterButton("alpha").click();
+    await expect.poll(drawnCards, WAIT).toEqual(EVERYONE);
+    expect(chosenFilters()).toEqual([]);
+    expect(allProjects().elements()).toEqual([]);
+    await expect.poll(() => told(harness), WAIT).toBeNull();
+
+    // And so does "All projects".
+    await filterButton("beta").click();
+    await expect.poll(drawnCards, WAIT).toEqual(BETA_ONLY);
+    await allProjects().click();
+    await expect.poll(drawnCards, WAIT).toEqual(EVERYONE);
+    expect(chosenFilters()).toEqual([]);
+    expect(harness.peak()).toBe(1);
+  });
+
+  it("changes only when the header changes it, whoever is chosen", async () => {
+    const harness = neighbours();
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(5);
+    await row(/^alpha lead,/).click();
+    await expect.poll(panelName, WAIT).toBe("alpha lead");
+    await row(/^asker,/).click();
+    await expect.poll(() => card()?.textContent, WAIT).toContain("echo exact-beta");
+    expect(harness.cityUrls().filter((u) => u.includes("selected="))).toEqual([]);
+    expect(chosenFilters()).toEqual([]);
+
+    await closeList();
+    await filterButton("alpha").click();
+    await expect.poll(() => told(harness), WAIT).toBe("alpha");
+    const streams = harness.cityUrls().length;
+    // Another project's person, from the whole list: their own project is read.
+    await openList();
+    await row(/^beta lead,/).click();
+    await expect.poll(panelName, WAIT).toBe("beta lead");
+    await expect.poll(() => dataStore.getState().state?.projectId, WAIT).toBe("beta");
+    expect(chosenFilters()).toEqual(["Project alpha"]);
+
+    // And another project's request is answered in that project, from here.
+    await row(/^asker,/).click();
+    const allow = page.getByRole("button", { name: "Allow once" });
+    await expect.element(allow, WAIT).toBeEnabled();
+    await allow.click();
+    await expect.poll(() => harness.commands.length, WAIT).toBe(1);
+    expect(harness.commands).toMatchObject([{ projectId: "beta", requestId: "r1" }]);
+    expect(harness.cityUrls()).toHaveLength(streams);
+    expect(chosenFilters()).toEqual(["Project alpha"]);
+  });
+
+  it("brings a remembered filter back, told to the engine from the first stream", async () => {
+    window.localStorage.setItem("taskville.filter", "beta");
+    const harness = neighbours();
+    await mount(harness);
+    await closeList();
+    await expect.poll(drawnCards, WAIT).toEqual(BETA_ONLY);
+    expect(chosenFilters()).toEqual(["Project beta"]);
+    expect(harness.cityUrls()[0]).toContain("selected=beta");
+
+    await allProjects().click();
+    await expect.poll(drawnCards, WAIT).toEqual(EVERYONE);
+    expect(remembered()).toBeNull();
+    await filterButton("alpha").click();
+    await expect.poll(remembered, WAIT).toBe("alpha");
+  });
+
+  it("forgets a remembered filter whose project is not there", async () => {
+    window.localStorage.setItem("taskville.filter", "gone");
+    const harness = neighbours();
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(5);
+    await closeList();
+    await expect.poll(drawnCards, WAIT).toEqual(EVERYONE);
+    expect(chosenFilters()).toEqual([]);
+    expect(allProjects().elements()).toEqual([]);
+    await expect.poll(remembered, WAIT).toBeNull();
+    await expect.poll(() => told(harness), WAIT).toBeNull();
+    expect(harness.open()).toBe(1);
+  });
+
+  it("lets go of a filter whose project is removed while it is chosen", async () => {
+    const harness = neighbours();
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(5);
+    await closeList();
+    await filterButton("beta").click();
+    await expect.poll(() => told(harness), WAIT).toBe("beta");
+    act(() => {
+      harness.engine.projects.delete("beta");
+      harness.engine.drop();
+    });
+    await expect.poll(drawnCards, WAIT).toEqual({ ordinary: ["alpha"], asking: [] });
+    expect(allProjects().elements()).toEqual([]);
+    expect(remembered()).toBeNull();
+  });
+
+  it("works the same on a phone", async () => {
+    await page.viewport(390, 844);
+    const harness = neighbours();
+    await mount(harness, { list: false });
+    await expect.poll(drawnCards, WAIT).toEqual(EVERYONE);
+    const list = page.getByRole("combobox", { name: "Project" });
+    await expect.element(list, WAIT).toHaveValue("");
+    expect(allProjects().elements()).toEqual([]);
+
+    await userEvent.selectOptions(list, "alpha");
+    await expect.poll(drawnCards, WAIT).toEqual(ALPHA_ONLY);
+    await expect.poll(() => told(harness), WAIT).toBe("alpha");
+    await allProjects().click();
+    await expect.poll(drawnCards, WAIT).toEqual(EVERYONE);
+    await expect.element(list, WAIT).toHaveValue("");
+  });
+
+  it("works the same where the city cannot be drawn", async () => {
+    const real = HTMLCanvasElement.prototype.getContext;
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (
+      this: HTMLCanvasElement,
+      ...args: Parameters<typeof real>
+    ) {
+      return args[0] === "webgl2" ? null : real.apply(this, args);
+    } as typeof real);
+    try {
+      const harness = neighbours();
+      await mount(harness, { list: false });
+      await expect.poll(drawnCards, WAIT).toEqual(EVERYONE);
+      expect(document.querySelector("canvas")).toBeNull();
+      await filterButton("alpha").click();
+      await expect.poll(drawnCards, WAIT).toEqual(ALPHA_ONLY);
+      await expect.element(page.getByRole("button", { name: "Agents 5" }), WAIT).toBeVisible();
+      await openList();
+      await expect.poll(() => rows().length, WAIT).toBe(5);
+      await closeList();
+      await allProjects().click();
+      await expect.poll(drawnCards, WAIT).toEqual(EVERYONE);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+});
+
+describe("strict attribution", () => {
+  it("is one rule for the count, what it opens, the page title and N", async () => {
+    const harness = appEngine();
+    const ask = (name: string, at: number, heuristic: boolean) => {
+      const emit = eventLog(name);
+      return [
+        member(emit, "lead", `${name} lead`),
+        emit("session.started", {}, { agentId: "lead", sessionId: "s1" }),
+        emit(
+          "request.opened",
+          {
+            requestId: "r1",
+            kind: "permission",
+            toolName: "Bash",
+            ...(heuristic ? { heuristic: true } : {}),
+          },
+          { agentId: "lead", sessionId: "s1", sourceId: BRIDGE_SOURCE_ID, at },
+        ),
+      ];
+    };
+    // Beta's is the older one, and only a guess says it is that agent's.
+    harness.engine.add("alpha", ask("alpha", 20, false));
+    harness.engine.add("beta", ask("beta", 10, true));
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(2);
+    await closeList();
+    await expect.poll(() => document.title, WAIT).toBe("(2) Taskville");
+    const need = () => page.getByRole("button", { name: /^\d+ needs? you$/ });
+    await expect.element(need(), WAIT).toHaveTextContent("2 need you");
+
+    try {
+      act(() => getSettingsStore().set("strictAttribution", true));
+      await expect.poll(() => document.title, WAIT).toBe("(1) Taskville");
+      await expect.element(need(), WAIT).toHaveTextContent("1 needs you");
+      await expect
+        .element(page.getByRole("status", { name: /, 1 need(s)? you/ }), WAIT)
+        .toBeInTheDocument();
+      await expect
+        .poll(() => filterButton("beta").element().textContent, WAIT)
+        .toBe("Project beta");
+
+      await need().click();
+      await expect.poll(() => card()?.textContent, WAIT).toContain("alpha lead");
+      act(() => selectionStore.select(null));
+      for (let press = 0; press < 2; press++) {
+        await userEvent.keyboard("n");
+        await expect.poll(() => card()?.textContent, WAIT).toContain("alpha lead");
+        expect(card()?.textContent).not.toContain("beta lead");
+      }
+    } finally {
+      act(() => getSettingsStore().set("strictAttribution", false));
+    }
+    await expect.poll(() => document.title, WAIT).toBe("(2) Taskville");
+    await expect.element(need(), WAIT).toHaveTextContent("2 need you");
   });
 });
 
@@ -1297,7 +1655,7 @@ describe("the events the city scene hears", () => {
     harness.engine.add("beta", [unnamed(beta), agent(beta, "helper")]);
     vi.stubGlobal("fetch", harness.fetch);
 
-    const preview = createCityPreview();
+    const preview = createLiveCity();
     const heard: StoredEnvelope[] = [];
     preview.scene.onEvent((event) => heard.push(event));
     const stop = preview.start(SECRET, () => {});
@@ -1339,7 +1697,7 @@ describe("the events the city scene hears", () => {
     ]);
     vi.stubGlobal("fetch", harness.fetch);
 
-    const preview = createCityPreview();
+    const preview = createLiveCity();
     const agents = () => preview.scene.getState().state?.agents ?? {};
     const sent: unknown[] = [];
     // One broken listener does not starve the others, as the store promises.
@@ -1384,7 +1742,7 @@ describe("the events the city scene hears", () => {
     harness.engine.add("beta", [connected(beta, "b1")]);
     vi.stubGlobal("fetch", harness.fetch);
 
-    const preview = createCityPreview();
+    const preview = createLiveCity();
     const stop = preview.start(SECRET, () => {});
     const silent = () =>
       preview.scene
@@ -1422,7 +1780,7 @@ describe("the events the city scene hears", () => {
     const slow = harness.engine.hold((url) => url.includes("/timelines/"));
     vi.stubGlobal("fetch", harness.fetch);
 
-    const preview = createCityPreview();
+    const preview = createLiveCity();
     const stop = preview.start(SECRET, () => {});
     const { getState } = preview.scene;
     const silent = () =>
@@ -1442,10 +1800,10 @@ describe("the events the city scene hears", () => {
     }
   });
 
-  it("leave no feed link behind when the preview stops", async () => {
+  it("leave no feed link behind when the city stops", async () => {
     const harness = twins();
     vi.stubGlobal("fetch", harness.fetch);
-    const stop = createCityPreview().start(SECRET, () => {});
+    const stop = createLiveCity().start(SECRET, () => {});
     feedFocus.request("lead", "envelope-1");
     stop();
     expect(feedFocus.getSnapshot()).toBeNull();
@@ -1454,7 +1812,7 @@ describe("the events the city scene hears", () => {
   it("name the requester of a card from the project that holds the request", async () => {
     const harness = twins();
     vi.stubGlobal("fetch", harness.fetch);
-    const preview = createCityPreview();
+    const preview = createLiveCity();
     const stop = preview.start(SECRET, () => {});
     const inBeta = (id: string) => JSON.stringify(["beta", id]);
     try {

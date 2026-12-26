@@ -1,10 +1,10 @@
-import { useEffect } from "react";
+import { useSyncExternalStore } from "react";
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { readSseFrames } from "../../data/sse.ts";
 import { backoffMs } from "../../data/sync.ts";
 import { SESSION_HEADER } from "../../pairing/pair.ts";
-import { useSession } from "../../pairing/session.tsx";
+import { getSettingsStore } from "../settings/store.ts";
 import {
   type AttentionFeed,
   applyAttentionFrame,
@@ -127,21 +127,6 @@ function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-/**
- * Runs the feed while mounted. Mount once, under a paired app (it reads the session). Not
- * `enabled` while another subscription feeds the store (the all-project city).
- */
-export function useAttentionSync(store: AttentionStore = attentionStore, enabled = true): void {
-  const secret = useSession();
-  useEffect(() => {
-    if (!enabled) return;
-    const sync = startAttentionSync({ store, secret });
-    return () => {
-      void sync.stop();
-    };
-  }, [store, secret, enabled]);
-}
-
 /** The feed as the header reads it. Re-renders only when the chips or the total change. */
 export function useAttentionFeed(store: AttentionStore = attentionStore): AttentionFeed {
   return useStore(store, (s) => s.feed);
@@ -152,7 +137,14 @@ export function useAttentionReady(store: AttentionStore = attentionStore): boole
   return useStore(store, (s) => s.ready);
 }
 
+/** The viewer's strict teammate attribution, rendering again when it changes. */
+export function useStrictAttribution(): boolean {
+  const settings = getSettingsStore();
+  return useSyncExternalStore(settings.subscribe, () => settings.getSnapshot().strictAttribution);
+}
+
 /** Agents that need you across every project, for the tab title. A number, so it is cheap to select. */
 export function useNeedsYouTotal(store: AttentionStore = attentionStore): number {
-  return useStore(store, (s) => selectAttentionHeader(s.feed, null).needsYouTotal);
+  const strict = useStrictAttribution();
+  return useStore(store, (s) => selectAttentionHeader(s.feed, null, strict).needsYouTotal);
 }

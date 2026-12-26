@@ -1,14 +1,16 @@
-import { type ReactNode, useSyncExternalStore } from "react";
+import { type ReactNode, useContext, useSyncExternalStore } from "react";
 import { getSoundscape } from "../../audio/index.ts";
 import { getSoundSettingsStore } from "../../audio/settings.ts";
 import { movementLabels } from "../../city/movement/labels.ts";
+import { useProjectFilter } from "../../data/project.ts";
 import { useData } from "../../data/react.ts";
 import { type ReleaseIdentity, shortReleaseId } from "../../release/identity.ts";
 import { ReleaseBanner } from "../../release/ReleaseBadge.tsx";
 import { AGENTS_BUTTON, drawer } from "../agent-list/drawer.ts";
+import { ListSource } from "../agent-list/source.ts";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import type { AgentCounts } from "../host/types.ts";
-import { ProjectPicker } from "../project-picker/ProjectPicker.tsx";
+import { AllProjects, ProjectPicker } from "../project-picker/ProjectPicker.tsx";
 import { soundChanged, useSoundEnabled } from "../settings/soundState.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import type { OtherProjectNeedsYou } from "./attention.ts";
@@ -97,11 +99,14 @@ export function DesktopHeader(props: DesktopHeaderProps) {
   const { counts, otherProjects, release, onOldest, liveNeedsYou, everyProject, small } = props;
   const { others } = props;
   const connection = useData((s) => s.connection);
+  // Everyone the list holds, also those a filter leaves out of the city.
+  const everyone = useContext(ListSource)?.labels ?? movementLabels;
   const agents = useSyncExternalStore(
-    movementLabels.subscribe,
-    movementLabels.getSnapshot,
-    movementLabels.getSnapshot,
+    everyone.subscribe,
+    everyone.getSnapshot,
+    everyone.getSnapshot,
   ).length;
+  const limited = useProjectFilter() !== null && everyProject === true;
   const open = useSyncExternalStore(drawer.subscribe, drawer.getSnapshot);
   const settings = getSettingsStore();
   const { singleKeys } = useSyncExternalStore(
@@ -123,11 +128,14 @@ export function DesktopHeader(props: DesktopHeaderProps) {
         <span>Taskville</span>
       </div>
       {!small && (
-        <ProjectPicker filters={otherProjects} everyProject={everyProject} crowded={recorded} />
+        <ProjectPicker
+          filters={otherProjects}
+          everyProject={everyProject}
+          crowded={recorded || limited}
+        />
       )}
-      {/* At every size the remembered project is chosen. Where the city shows every project there is
-          nothing to choose between, so the list is only there for a recording, to say whose. */}
-      {small && <ProjectPicker silent={everyProject === true} />}
+      {/* Under the desktop size the filter is a list; its way back stands under the row. */}
+      {small && <ProjectPicker everyProject={everyProject} />}
       {/* Under the row where it is short; in it at desktop size. */}
       <div className={styles.under} data-header-under="" data-recorded={recorded || undefined}>
         {trouble !== undefined && (
@@ -135,6 +143,7 @@ export function DesktopHeader(props: DesktopHeaderProps) {
             {trouble}
           </p>
         )}
+        {small && limited && <AllProjects />}
         {small && others}
       </div>
       <div className={styles.actions}>

@@ -53,14 +53,14 @@ const WAIT = { timeout: 60_000 };
  * The routes the whole app calls beside the city engine's own. `waiting` is what the news of every
  * project says where one project is shown; in the city of every project it is read from them.
  */
-function appFetch(engine: FakeCityEngine, waiting: readonly unknown[] = []) {
+function appFetch(engine: FakeCityEngine) {
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = new URL(String(input), location.origin);
     if (url.pathname === "/v1/attention/events" && !url.searchParams.has("view")) {
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
           const first = sse("snapshot", {
-            projects: waiting,
+            projects: [],
             computedAt: new Date().toISOString(),
           });
           controller.enqueue(new TextEncoder().encode(first));
@@ -126,10 +126,9 @@ async function appOn(
   engine: FakeCityEngine,
   projectId: string,
   { width, height }: { width: number; height: number },
-  { everyProject = true, waiting = [] as readonly unknown[] } = {},
 ) {
-  vi.stubEnv("VITE_TV_TEST_HOOKS", everyProject ? "1" : "");
-  vi.stubGlobal("fetch", appFetch(engine, waiting));
+  vi.stubEnv("VITE_TV_TEST_HOOKS", "1");
+  vi.stubGlobal("fetch", appFetch(engine));
   selectProject(projectId);
   await page.viewport(width, height);
   const container = document.body.appendChild(document.createElement("div"));
@@ -390,17 +389,21 @@ it("keeps the list where the probe finds WebGL 2 and the renderer cannot start",
   await vi.waitFor(() => expect(button(/^Agents 1$/u)).toBeDefined(), WAIT);
 });
 
-it("chooses a project on a phone, and starts from the remembered one", async () => {
+it("chooses a project on a phone, and starts with all of them", async () => {
   const { engine } = askers(1);
   const emit = eventLog("q");
   engine.add("q", [register(emit, "other")]);
   localStorage.setItem("taskville.project", "q");
-  await appOn(engine, "p", PHONE, { everyProject: false });
+  await appOn(engine, "p", PHONE);
   const picker = () => document.querySelector<HTMLSelectElement>('select[aria-label="Project"]');
-  await vi.waitFor(() => expect(picker()?.value).toBe("q"), WAIT);
-  expect(projectSelection.getState().projectId).toBe("q");
+  await vi.waitFor(() => expect(picker()?.options).toHaveLength(3), WAIT);
+  // The remembered project is the one read; no filter is on.
+  await vi.waitFor(() => expect(projectSelection.getState().projectId).toBe("q"), WAIT);
+  expect(picker()?.value).toBe("");
+  expect(button(/^All projects$/u)).toBeUndefined();
   await userEvent.selectOptions(picker() as HTMLSelectElement, "p");
   expect(projectSelection.getState().projectId).toBe("p");
+  await vi.waitFor(() => expect(button(/^All projects$/u)).toBeDefined(), WAIT);
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(PHONE.width);
   expect(small()).toEqual([]);
 });
@@ -471,17 +474,9 @@ it.each([
   const { engine } = askers(2);
   engine.add("q", [register(eventLog("q"), "other")]);
   for (const project of engine.projects.values()) project.name = "Lantern Shoal harbour works";
-  const asking = ["asker-1", "asker-2"].map((agentId) => ({
-    agentId,
-    level: "needs_you",
-    reason: "permission",
-    requestId: `${agentId}-first`,
-    since: "2026-01-01T00:00:00.000Z",
-  }));
-  const waiting = [{ projectId: "p", name: "Lantern Shoal harbour works", attention: asking }];
-  await appOn(engine, "p", size, { everyProject: false, waiting });
+  await appOn(engine, "p", size);
   const picker = () => document.querySelector<HTMLSelectElement>('select[aria-label="Project"]');
-  await vi.waitFor(() => expect(picker()?.options).toHaveLength(2), WAIT);
+  await vi.waitFor(() => expect(picker()?.options).toHaveLength(3), WAIT);
   const inHeader = () => [
     picker(),
     button(/^2 need you$/u),

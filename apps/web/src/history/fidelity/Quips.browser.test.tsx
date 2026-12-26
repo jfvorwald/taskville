@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { AGENT, cardsEngine, PROJECT, SECRET } from "../../../test/history/ui/cards-fixture.ts";
+import { OneProjectFeeds } from "../../../test/wiring/one-project-feeds.tsx";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
 import { dataStore } from "../../data/store.ts";
@@ -20,6 +21,7 @@ function Composition() {
     <div style={{ position: "relative", width: 900, height: 600 }}>
       <output aria-label="Quip position">{`${mode}:${view.state?.head}:${time}`}</output>
       <OverlayRoot store={store} mode={mode} />
+      <OneProjectFeeds />
       <HistoryControls />
     </div>
   );

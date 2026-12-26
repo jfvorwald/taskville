@@ -77,23 +77,32 @@ export interface AttentionHeader {
   otherProjects: OtherProjectNeedsYou[];
 }
 
-/** How many distinct agents of the project have a `needs_you` record (agents, not requests). */
-function needsYouAgents(project: ProjectAttention): number {
-  const agents = new Set<string>();
-  for (const record of project.attention) {
-    if (record.level === "needs_you") agents.add(record.agentId);
-  }
-  return agents.size;
+/**
+ * Whether a record asks for the viewer. Under strict attribution a request whose agent or whose
+ * request is a guess asks for nobody: the count, what it opens, the page title and N all follow.
+ */
+export const asksYou = (
+  { level, heuristic }: Pick<Attention, "level" | "heuristic">,
+  strict: boolean,
+): boolean => level === "needs_you" && !(strict && heuristic);
+
+/** How many distinct agents the records ask for the viewer (agents, not requests). */
+export function needingYou(
+  records: readonly Pick<Attention, "level" | "heuristic" | "agentId">[],
+  strict: boolean,
+): number {
+  return new Set(records.filter((r) => asksYou(r, strict)).map((r) => r.agentId)).size;
 }
 
 export function selectAttentionHeader(
   feed: AttentionFeed,
   currentProjectId: string | null,
+  strict = false,
 ): AttentionHeader {
   let needsYouTotal = 0;
   const otherProjects: OtherProjectNeedsYou[] = [];
   for (const project of Object.values(feed)) {
-    const needsYou = needsYouAgents(project);
+    const needsYou = needingYou(project.attention, strict);
     needsYouTotal += needsYou;
     if (needsYou > 0 && project.projectId !== currentProjectId) {
       otherProjects.push({ projectId: project.projectId, name: project.name, needsYou });

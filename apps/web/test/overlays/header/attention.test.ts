@@ -6,6 +6,7 @@ import {
   EMPTY_ATTENTION_FEED,
   formatTabTitle,
   isDesktopNotificationsEnabled,
+  needingYou,
   selectAttentionHeader,
 } from "../../../src/overlays/header/attention.ts";
 
@@ -345,5 +346,32 @@ describe("decideDesktopNotifications", () => {
         view: { visible: false, focused: false, projectId: "beta" },
       }),
     ).toHaveLength(1);
+  });
+});
+
+// M11.19: under strict attribution a guess asks for nobody, wherever the number is used.
+describe("strict attribution", () => {
+  const guess = { ...needsYou("g", "r9"), heuristic: true };
+  const feed = feedOf(
+    project("alpha", [needsYou("a", "r1")]),
+    project("beta", [guess], "Beta"),
+    project("gamma", [needsYou("c", "r2"), { ...guess, agentId: "c" }]),
+  );
+
+  it("leaves guessed requests out of the total and the projects", () => {
+    expect(selectAttentionHeader(feed, null).needsYouTotal).toBe(3);
+    expect(selectAttentionHeader(feed, null, true)).toEqual({
+      needsYouTotal: 2,
+      otherProjects: [
+        { projectId: "alpha", name: "alpha", needsYou: 1 },
+        { projectId: "gamma", name: "gamma", needsYou: 1 },
+      ],
+    });
+  });
+
+  it("counts the agents of the records it keeps", () => {
+    const records = [needsYou("a", "r1"), needsYou("a", "r2"), guess, trouble("t")];
+    expect(needingYou(records, false)).toBe(2);
+    expect(needingYou(records, true)).toBe(1);
   });
 });

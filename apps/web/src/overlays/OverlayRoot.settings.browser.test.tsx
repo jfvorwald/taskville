@@ -1,3 +1,4 @@
+import { OneProjectFeeds } from "../../test/wiring/one-project-feeds.tsx";
 import "../styles/tokens.css";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
@@ -115,6 +116,7 @@ async function mountSeeded(needing: readonly string[] = []) {
   await render(
     <SessionProvider value="test-session">
       <OverlayRoot />
+      <OneProjectFeeds />
     </SessionProvider>,
   );
   await vi.waitFor(() => expect(urls).toContain("/v1/projects/unsorted/snapshot"));

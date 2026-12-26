@@ -102,10 +102,13 @@ export function AgentList({ mode, selection, store }: OverlayProps & { store?: D
     return () => window.removeEventListener("keydown", onKey, true);
   }, [desktop, open]);
   useEffect(() => returnFocus(() => list.current?.parentElement ?? null), []);
+  // What the cards say of each person, read only while the list shows.
+  const source = useContext(ListSource);
+  const everyone = source?.labels ?? movementLabels;
   const labels = useSyncExternalStore(
-    movementLabels.subscribe,
-    movementLabels.getSnapshot,
-    movementLabels.getSnapshot,
+    everyone.subscribe,
+    everyone.getSnapshot,
+    everyone.getSnapshot,
   );
   const settings = getSettingsStore();
   const { breakTime } = useSyncExternalStore(
@@ -116,13 +119,12 @@ export function AgentList({ mode, selection, store }: OverlayProps & { store?: D
   const rows = useMemo(() => agentListRows(labels, breakTime), [labels, breakTime]);
   const selectedId = selection.selectedId;
   const selectedKeys = useMemo(() => (selectedId === null ? [] : [selectedId]), [selectedId]);
-  // What the cards say of each person, read only while the list shows.
-  const source = useContext(ListSource);
   const shownStore = source?.store ?? store ?? dataStore;
   const { listed } = useCardList({
     store: shownStore,
     projects: source?.projects,
     connectionOf: source?.connectionOf,
+    labels: source?.labels,
     selectedId,
     mode,
   });
@@ -195,7 +197,7 @@ export function AgentList({ mode, selection, store }: OverlayProps & { store?: D
           )}
         </GridList>
         <div className={styles.queues}>
-          <TeamTaskQueue {...(store === undefined ? {} : { store })} />
+          <TeamTaskQueue {...(store === undefined ? {} : { store: source?.store ?? store })} />
         </div>
       </div>
     </InteractiveRegion>

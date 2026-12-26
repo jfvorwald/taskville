@@ -1,7 +1,9 @@
 import { Canvas } from "@react-three/fiber";
 import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { CityRoot } from "./city/index.tsx";
+import { createLabelStore } from "./city/movement/labels.ts";
 import { RenderPacer } from "./city/runtime/index.ts";
+import { useProjectFilter } from "./data/project.ts";
 import { HistoryControls, useHistoryPresentation } from "./history/index.ts";
 import { AnchorBridge, worldAnchors } from "./overlays/host/index.ts";
 import { OverlayRoot } from "./overlays/index.tsx";
@@ -10,7 +12,7 @@ import { drawing, watchDrawing } from "./overlays/miniature/drawing.ts";
 import { UndrawnRows } from "./overlays/miniature/UndrawnRows.tsx";
 import styles from "./SceneRoot.module.css";
 import { readCssToken, themeController } from "./themes/index.ts";
-import { useCityPreview } from "./wiring/cityPreview.ts";
+import { useLiveCity } from "./wiring/liveCity.ts";
 
 /**
  * The paired app: a WebGL canvas with the DOM overlay layer on top. Later tickets mount into
@@ -19,17 +21,19 @@ import { useCityPreview } from "./wiring/cityPreview.ts";
 export function SceneRoot() {
   const history = useHistoryPresentation();
   const { mode, time } = history;
-  const preview = useCityPreview(mode === "history");
-  // The preview shows every project at once; a recording is still of one.
-  const store = preview !== null && mode === "live" ? preview.scene : history.store;
-  const wordsFrom = preview !== null && mode === "live" ? preview.projects : undefined;
+  const live = mode === "live";
+  const { city, old } = useLiveCity(!live);
+  const filter = useProjectFilter();
+  // Live, the city holds every project; a recording is of one.
+  const store = live ? city.drawn : history.store;
+  const wordsFrom = live ? city.projects : undefined;
   const projectOf = useMemo(
-    () =>
-      preview !== null && mode === "live"
-        ? (agentId: string) => preview.ref(agentId)?.projectId
-        : undefined,
-    [preview, mode],
+    () => (live ? (agentId: string) => city.ref(agentId)?.projectId : undefined),
+    [city, live],
   );
+  // Under a filter the city draws less than the list holds: its rows come from everyone.
+  const [everyone] = useState(createLabelStore);
+  const limited = live && filter !== null;
   // Where the renderer cannot start there is no canvas; while a canvas has lost its drawing it is
   // kept, out of sight, to get it back.
   const [able, setAble] = useState(true);
@@ -38,11 +42,22 @@ export function SceneRoot() {
     return () => drawing.set(true);
   }, [able]);
   // The city gives the page its theme; with no city, that is done here.
+  const canvas = able && !old;
   useLayoutEffect(
-    () => (able ? undefined : themeController.attach(document.documentElement)),
-    [able],
+    () => (canvas ? undefined : themeController.attach(document.documentElement)),
+    [canvas],
   );
   const drawn = useSyncExternalStore(drawing.subscribe, drawing.getSnapshot) && able;
+  if (old) {
+    return (
+      <div className={styles.root} data-testid="scene-root">
+        <p className={styles.old} role="alert">
+          This Taskville engine is too old to show the city. Update it and start it again, then
+          reload this page.
+        </p>
+      </div>
+    );
+  }
   return (
     <div className={styles.root} data-testid="scene-root">
       {able && (
@@ -62,6 +77,7 @@ export function SceneRoot() {
                 historyTime={time}
                 projectOf={projectOf}
                 wordsFrom={wordsFrom}
+                view={live ? (filter ?? "") : undefined}
               />
               <RenderPacer />
             </Canvas>
@@ -69,7 +85,13 @@ export function SceneRoot() {
         </div>
       )}
       {!able && <UndrawnRows store={store} projects={wordsFrom} />}
-      <OverlayRoot store={store} mode={mode} preview={preview} />
+      {limited && <UndrawnRows store={city.scene} projects={city.projects} labels={everyone} />}
+      <OverlayRoot
+        store={store}
+        mode={mode}
+        city={city}
+        everyone={limited ? everyone : undefined}
+      />
       <HistoryControls />
     </div>
   );

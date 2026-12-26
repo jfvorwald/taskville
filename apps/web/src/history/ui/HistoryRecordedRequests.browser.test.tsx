@@ -11,6 +11,7 @@ import {
   SECRET,
   type Spec,
 } from "../../../test/history/ui/recorded-requests-fixture.ts";
+import { OneProjectFeeds } from "../../../test/wiring/one-project-feeds.tsx";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
 import { dataStore } from "../../data/store.ts";
@@ -30,6 +31,7 @@ function Composition() {
         {mode}:{view.state?.head ?? 0}
       </output>
       <OverlayRoot store={store} mode={mode} />
+      <OneProjectFeeds />
       <HistoryControls />
     </>
   );

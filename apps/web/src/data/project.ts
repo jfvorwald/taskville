@@ -10,8 +10,8 @@ export interface ProjectSelection {
 }
 
 /**
- * Which project the city shows. `useDataSync` follows it, so choosing a project (a header chip,
- * a notification click) restarts the sync loop on that project and leaves everything else alone.
+ * The project that project-scoped reads are of: the open panel's, History's and the completion
+ * sounds'. The city itself shows every project; what limits it is `projectFilter`.
  */
 export const projectSelection = createStore<ProjectSelection>()((set) => ({
   projectId: DEFAULT_PROJECT_ID,
@@ -59,4 +59,40 @@ export function useCurrentProjectId(): string {
 
 export function selectProject(projectId: string): void {
   projectSelection.getState().select(projectId);
+}
+
+const FILTER_KEY = "taskville.filter";
+
+/**
+ * The header's filter (M11.19): the one project ordinary work is limited to, and the `selected`
+ * project the engine is told about (#589 D1); null while all of them are shown.
+ */
+export const projectFilter = createStore<{ readonly projectId: string | null }>()(() => ({
+  projectId: null,
+}));
+
+/** Chooses the filter and remembers it; null is all projects. */
+export function filterProject(projectId: string | null): void {
+  if (projectFilter.getState().projectId !== projectId) projectFilter.setState({ projectId });
+  try {
+    if (projectId === null) globalThis.localStorage.removeItem(FILTER_KEY);
+    else globalThis.localStorage.setItem(FILTER_KEY, projectId);
+  } catch {
+    // Private mode or a full quota: the choice just is not remembered.
+  }
+}
+
+/** Brings the remembered filter back; all projects where there is none to read. */
+export function restoreFilter(): void {
+  let projectId: string | null = null;
+  try {
+    projectId = globalThis.localStorage.getItem(FILTER_KEY);
+  } catch {
+    // Unreadable storage: all projects.
+  }
+  projectFilter.setState({ projectId });
+}
+
+export function useProjectFilter(): string | null {
+  return useStore(projectFilter, (s) => s.projectId);
 }

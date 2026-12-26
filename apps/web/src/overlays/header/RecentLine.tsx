@@ -38,6 +38,8 @@ export interface RecentLineProps {
   readonly projects?: ProjectsSource | undefined;
   /** `store` holds a recording: nothing of the live record is read into it. */
   readonly replay?: boolean | undefined;
+  /** The project the header's filter limits the city to: only its changes are told. */
+  readonly only?: string | null | undefined;
 }
 
 /**
@@ -159,7 +161,7 @@ function useOwnProject(store: DataStore, live: boolean): () => readonly Describe
   });
 }
 
-function Line({ store, projects, replay = false }: RecentLineProps) {
+function Line({ store, projects, replay = false, only = null }: RecentLineProps) {
   const [, bump] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
     const unsubscribe = projects?.subscribe?.(bump);
@@ -177,7 +179,9 @@ function Line({ store, projects, replay = false }: RecentLineProps) {
   );
   const own = useOwnProject(store, projects === undefined && !replay);
   const called = useProjectLabel();
-  const source = (projects ?? own)();
+  const everyone = (projects ?? own)();
+  // Names are told apart among everyone; what happened is told of what is shown.
+  const source = only === null ? everyone : everyone.filter((one) => one.projectId === only);
   const kept = useRef<{
     tails: readonly unknown[];
     latest: Change | undefined;
@@ -211,7 +215,7 @@ function Line({ store, projects, replay = false }: RecentLineProps) {
     wait();
     return () => clearTimeout(timer);
   }, [dueAt]);
-  const states = source.map((project) => project.state);
+  const states = everyone.map((project) => project.state);
   const [timeZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
   // Telling namesakes apart is slow and changes only with the sentence.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the states are read with the change.

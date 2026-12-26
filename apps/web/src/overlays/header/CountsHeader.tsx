@@ -7,9 +7,9 @@ import { ReleaseBadge, ReleaseBanner } from "../../release/ReleaseBadge.tsx";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import type { OverlayDefinition, OverlayProps } from "../host/types.ts";
 import { ProjectPicker } from "../project-picker/ProjectPicker.tsx";
-import { selectAttentionHeader } from "./attention.ts";
+import { needingYou, selectAttentionHeader } from "./attention.ts";
 import { AttentionChips } from "./attentionChips.tsx";
-import { useAttentionFeed, useAttentionReady } from "./attentionSync.ts";
+import { useAttentionFeed, useAttentionReady, useStrictAttribution } from "./attentionSync.ts";
 import { describeCounts, formatCounts } from "./counts.ts";
 import { DesktopHeader } from "./DesktopHeader.tsx";
 import { useDesktop } from "./desktop.ts";
@@ -41,8 +41,14 @@ export function CountsHeader({
   const feed = useAttentionFeed();
   const currentProjectId = useCurrentProjectId();
   const ready = useAttentionReady();
-  const { needsYouTotal, otherProjects } = selectAttentionHeader(feed, currentProjectId);
-  const stored = useData((s) => s.counts.needsYou, liveStore);
+  const strict = useStrictAttribution();
+  // Over every project at once, each with someone waiting is marked, the chosen one too.
+  const shownAlone = everyProject ? null : currentProjectId;
+  const { needsYouTotal, otherProjects } = selectAttentionHeader(feed, shownAlone, strict);
+  const stored = useData(
+    (s) => (strict ? needingYou(s.attention, true) : s.counts.needsYou),
+    liveStore,
+  );
   // Live needs-you totals span every project once the feed is ready. History keeps its
   // recorded count as text; the way to a request stays a matter of what is live.
   const needsYou = mode === "live" && ready ? needsYouTotal : value.needsYou;

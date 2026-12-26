@@ -11,6 +11,7 @@ import {
   TEAM,
   teamEngine,
 } from "../../../test/history/ui/team-fixture.ts";
+import { OneProjectFeeds } from "../../../test/wiring/one-project-feeds.tsx";
 import { dispatchQueue } from "../../city/crew/teams/queue.ts";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
@@ -32,6 +33,7 @@ function Composition() {
         {mode}:{view.state?.head ?? 0}
       </output>
       <OverlayRoot store={store} mode={mode} />
+      <OneProjectFeeds />
       <HistoryControls />
     </>
   );

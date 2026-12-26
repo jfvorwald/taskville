@@ -1,5 +1,12 @@
-import { describe, expect, it } from "vitest";
-import { DEFAULT_PROJECT_ID, pickDefaultProject } from "../../src/data/project.ts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  DEFAULT_PROJECT_ID,
+  filterProject,
+  pickDefaultProject,
+  projectFilter,
+  projectSelection,
+  restoreFilter,
+} from "../../src/data/project.ts";
 
 // M7.21: which project the city opens on. The viewer's remembered choice wins while that project
 // still exists; otherwise the most recently active user project; otherwise Unsorted.
@@ -56,5 +63,65 @@ describe("pickDefaultProject by last activity", () => {
 
   it("still lets a remembered choice win over recency", () => {
     expect(pickDefaultProject([unsorted, oldBusy, recentQuiet], "old-busy")).toBe("old-busy");
+  });
+});
+
+// M11.19: the header's filter is its own choice: one project, or all of them.
+describe("the project filter", () => {
+  const stored = new Map<string, string>();
+  beforeEach(() => {
+    stored.clear();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+      removeItem: (key: string) => stored.delete(key),
+    });
+    filterProject(null);
+  });
+  afterEach(() => {
+    filterProject(null);
+    vi.unstubAllGlobals();
+  });
+
+  it("starts with all projects, and leaves the project that is read alone", () => {
+    const read = projectSelection.getState().projectId;
+    expect(projectFilter.getState().projectId).toBeNull();
+    filterProject("alpha");
+    expect(projectFilter.getState().projectId).toBe("alpha");
+    expect(projectSelection.getState().projectId).toBe(read);
+  });
+
+  it("remembers the choice, and forgets it with all projects", () => {
+    filterProject("alpha");
+    expect([...stored.values()]).toEqual(["alpha"]);
+    filterProject(null);
+    expect(stored.size).toBe(0);
+  });
+
+  it("restores what was remembered, and all projects when nothing was", () => {
+    stored.set("taskville.filter", "beta");
+    restoreFilter();
+    expect(projectFilter.getState().projectId).toBe("beta");
+    stored.clear();
+    restoreFilter();
+    expect(projectFilter.getState().projectId).toBeNull();
+  });
+
+  it("does without a storage that refuses", () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new Error("denied");
+      },
+      setItem: () => {
+        throw new Error("full");
+      },
+      removeItem: () => {
+        throw new Error("denied");
+      },
+    });
+    filterProject("alpha");
+    expect(projectFilter.getState().projectId).toBe("alpha");
+    restoreFilter();
+    expect(projectFilter.getState().projectId).toBeNull();
   });
 });

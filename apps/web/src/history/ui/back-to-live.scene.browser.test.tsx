@@ -79,7 +79,7 @@ it("keeps the pill separate from the real header and receives one live chime in 
       }),
     );
   try {
-    await vi.waitFor(() => expect(paths).toContain(`/v1/projects/${PROJECT}/snapshot`), WAIT);
+    await vi.waitFor(() => expect(paths).toContain("/v1/attention/events"), WAIT);
     act(() => dataStore.getState().applySnapshotState(stateAt(2)));
     feed("already");
     await getSoundscape().enable();

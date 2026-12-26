@@ -32,7 +32,6 @@ function setup(engine: FakeCityEngine, options: Partial<CitySyncOptions> = {}) {
     store,
     secret: SECRET,
     surface: "browser",
-    fallbackProjectId: "unsorted",
     fetch: engine.fetch,
     sleep: async (ms, signal) => {
       delays.push(ms);
@@ -744,7 +743,6 @@ describe("what is known before the projects are read", () => {
         store,
         secret: SECRET,
         surface: "browser",
-        fallbackProjectId: "unsorted",
         fetch: engine.fetch,
       }),
     );
@@ -851,179 +849,27 @@ describe("a watch", () => {
   });
 });
 
+// M11.19: an engine without the view is not followed one project at a time. Such an engine takes
+// any project stream for a window that can answer, and the city is the only live view.
 describe("an engine without the city view", () => {
-  function oldEngine() {
-    const made = engineWith("pa", "unsorted");
-    made.engine.old = true;
-    return made as typeof made & { emit: { unsorted: Emit } };
-  }
-
-  it("follows the fallback project alone, with its name and tail", async () => {
-    const { engine } = oldEngine();
-    const { store } = setup(engine);
-    await settled(store, { unsorted: 1 });
-    await vi.waitFor(() => expect(view(store, "unsorted").recent.status).toBe("complete"));
-    expect(store.getState()).toMatchObject({ mode: "single", connection: "live", partial: false });
-    expect([...store.getState().projects.keys()]).toEqual(["unsorted"]);
-    expect(view(store, "unsorted")).toMatchObject({
-      name: "Project unsorted",
-      observedAt: at(30),
-    });
-    expect(engine.cityUrls).toHaveLength(1);
-    // The city stream is closed: only the project's own is left.
-    await vi.waitFor(() => expect(engine.openStreams).toBe(1));
-    sameState(engine, store, "unsorted");
-  });
-
-  it("marks what it applies live, and what it catches up on not", async () => {
-    const { engine, emit } = oldEngine();
-    const { store } = setup(engine);
-    await settled(store, { unsorted: 1 });
-    const events = heard(store);
-    engine.publish(...filler(emit.unsorted, 1));
-    await settled(store, { unsorted: 2 });
-    miss(engine, emit.unsorted, 2);
-    engine.drop();
-    await settled(store, { unsorted: 4 });
-    engine.publish(...filler(emit.unsorted, 1));
-    await settled(store, { unsorted: 5 });
-
-    expect(events.map(([, n, live]) => [n, live])).toEqual([
-      [2, true],
-      [3, false],
-      [4, false],
-      [5, true],
-    ]);
-    await vi.waitFor(() => expect(sequences(store, "unsorted")).toEqual(span(1, 5)));
-    sameState(engine, store, "unsorted");
-  });
-
-  it("is not live before it has applied what it missed", async () => {
-    const { engine, emit } = oldEngine();
-    const { store } = setup(engine);
-    await settled(store, { unsorted: 1 });
-    miss(engine, emit.unsorted, 2);
-    const seen: string[] = [];
-    store.subscribe((s) => {
-      const found = s.projects.get("unsorted");
-      if (found) seen.push(`${found.connection} ${found.cursor}`);
-    });
-    engine.drop();
-    await settled(store, { unsorted: 3 });
-    const since = seen.slice(seen.indexOf("stale 1"));
-    expect(since.find((s) => s.startsWith("live"))).toBe("live 3");
-  });
-
-  it("calls nothing new that was recorded before the stream was open", async () => {
-    const { engine, emit } = oldEngine();
-    const { store } = setup(engine);
-    const events = heard(store);
-    await settled(store, { unsorted: 1 });
-    const list = engine.hold((url) => url === "/v1/projects", { computeFirst: true });
-    const stream = engine.hold((url) => url.includes("/events?after="));
-    engine.drop();
-    await vi.waitFor(() => expect(list.held() + stream.held()).toBe(1));
-    list.release();
-    await vi.waitFor(() => expect(stream.held()).toBe(1));
-    miss(engine, emit.unsorted, 1);
-    stream.release();
-    await settled(store, { unsorted: 2 });
-    expect(events).toEqual([["unsorted", 2, false]]);
-  });
-
-  it("gives up on a snapshot that is never answered, and asks again", async () => {
-    const limit = vi.spyOn(AbortSignal, "timeout");
-    try {
-      const { engine } = oldEngine();
-      const late = new AbortController();
-      limit.mockReturnValueOnce(late.signal);
-      const hold = engine.hold(isSnapshot);
-      const { store } = setup(engine);
-      await vi.waitFor(() => expect(hold.held()).toBe(1));
-      late.abort(new DOMException("timed out", "TimeoutError"));
-      await vi.waitFor(() => expect(engine.snapshotUrls).toHaveLength(2));
-      hold.release();
-      await settled(store, { unsorted: 1 });
-    } finally {
-      limit.mockRestore();
-    }
-  });
-
-  it("changes project with the selected one, and only then", async () => {
-    const { engine } = oldEngine();
-    const { store, sync } = setup(engine, { audience: { selected: "pa", observer: false } });
-    await settled(store, { pa: 1 });
-    const sent = engine.requests.length;
-    sync.setAudience({ selected: "pa", observer: true });
-    await quiet();
-    expect(engine.requests).toHaveLength(sent);
-
-    sync.setAudience({ observer: true });
-    await settled(store, { unsorted: 1 });
-    expect([...store.getState().projects.keys()]).toEqual(["unsorted"]);
-    await vi.waitFor(() => expect(engine.openStreams).toBe(1));
-  });
-
-  it("reads names and heads from a project list with fields it does not know", async () => {
-    const { engine, emit } = oldEngine();
-    const listed = () =>
-      new Response(
-        JSON.stringify({
-          projects: [{ id: "unsorted", name: "Unsorted", builtin: true, head: 1 }],
-        }),
-      );
-    engine.fail((url) => url === "/v1/projects", listed);
-    const { store } = setup(engine);
-    const events = heard(store);
-    await settled(store, { unsorted: 1 });
-    expect(view(store, "unsorted")).toMatchObject({ name: "Unsorted", builtin: true });
-    engine.publish(...filler(emit.unsorted, 1));
-    await settled(store, { unsorted: 2 });
-    expect(events).toEqual([["unsorted", 2, true]]);
-  });
-
-  it("never shows a live city with no project while changing project", async () => {
-    const { engine } = oldEngine();
-    const { store, sync } = setup(engine, { audience: { selected: "pa", observer: false } });
-    await settled(store, { pa: 1 });
-    const seen: string[] = [];
-    store.subscribe((s) => {
-      if (s.projects.size === 0) seen.push(s.connection);
-    });
-    sync.setAudience({ observer: false });
-    await settled(store, { unsorted: 1 });
-    expect(seen).toEqual(["connecting"]);
-  });
-
-  it("is live without a tail while the timeline route does not answer", async () => {
-    const { engine } = oldEngine();
-    engine.fail(isTimeline, failing(404), 2);
-    const { store, delays } = setup(engine);
-    await settled(store, { unsorted: 1 });
-    await vi.waitFor(() => expect(view(store, "unsorted").recent.status).toBe("complete"));
-    expect(delays).toEqual([500, 1000]);
-  });
-
-  it("shows a watch nothing, because the engine would hold prompts for it", async () => {
-    const { engine } = oldEngine();
-    const { store, sync } = setup(engine, { surface: "watch" });
-    await vi.waitFor(() => expect(store.getState().connection).toBe("failed"));
-    sync.setAudience({ selected: "pa", observer: true });
-    await quiet();
-    expect(store.getState()).toMatchObject({ mode: "single", error: "bad_response" });
-    expect(engine.requests).toHaveLength(1);
-    expect(engine.openStreams).toBe(0);
-  });
-
-  it("clears everything when the session ends", async () => {
-    const { engine } = oldEngine();
-    const { store } = setup(engine);
-    await settled(store, { unsorted: 1 });
-    engine.revoked = true;
-    engine.drop();
-    await vi.waitFor(() => expect(store.getState().error).toBe("unauthorized"));
-    expect(store.getState().projects.size).toBe(0);
-  });
+  it.each(["browser", "desktop", "watch"] as const)(
+    "is refused on the %s surface, with no second stream or read",
+    async (surface) => {
+      const { engine } = engineWith("pa", "unsorted");
+      engine.old = true;
+      const { store, sync } = setup(engine, {
+        surface,
+        audience: { selected: "pa", observer: false },
+      });
+      await vi.waitFor(() => expect(store.getState().connection).toBe("failed"));
+      sync.setAudience({ observer: true });
+      await quiet();
+      expect(store.getState()).toMatchObject({ mode: "single", error: "bad_response" });
+      expect(store.getState().projects.size).toBe(0);
+      expect(engine.requests).toHaveLength(1);
+      expect(engine.openStreams).toBe(0);
+    },
+  );
 
   it.each<[string, () => Response]>([
     ["an invalid first frame", () => new Response(sse("snapshot", { nonsense: true }))],
@@ -1142,16 +988,6 @@ describe("stop", () => {
     await quiet();
     expect(store.getState()).toBe(state);
     expect(engine.aborted.some(isTimeline)).toBe(true);
-  });
-
-  it.each<[string, (url: string) => boolean]>([
-    ["snapshot", isSnapshot],
-    ["project list", (url) => url === "/v1/projects"],
-    ["tail", isTimeline],
-  ])("cancels the single-project %s read", async (_name, match) => {
-    const { engine } = engineWith("unsorted");
-    engine.old = true;
-    await stopDuring(engine, match);
   });
 
   it("resolves while waiting to reconnect", async () => {
