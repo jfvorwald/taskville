@@ -328,6 +328,12 @@ describe("desktop notifications across a reconnect", () => {
   });
 });
 
+/** The hook alone, telling what each click asked to see. */
+function Opening({ store, opened }: { store: AttentionStore; opened: NotificationTarget[] }) {
+  useDesktopNotifications(store, (target) => opened.push(target));
+  return null;
+}
+
 // M11.19: a request goes by more than one ID. A telemetry notice and the request of its bridge are
 // merged, and may be told apart again.
 describe("desktop notifications of a request that is merged and split", () => {
@@ -361,10 +367,6 @@ describe("desktop notifications of a request that is merged and split", () => {
     getSettingsStore().set("desktopNotifications", false);
   });
 
-  function Opening() {
-    useDesktopNotifications(store, (target) => opened.push(target));
-    return null;
-  }
   const told = (...records: (ReturnType<typeof record> & { mergedRequestIds?: string[] })[]) =>
     act(() =>
       store.setState({ feed: { beta: { projectId: "beta", name: "Beta", attention: records } } }),
@@ -374,7 +376,7 @@ describe("desktop notifications of a request that is merged and split", () => {
   const takenOver = { ...bridge, mergedRequestIds: ["notice"] };
 
   async function announced() {
-    await render(<Opening />);
+    await render(<Opening store={store} opened={opened} />);
     act(() => store.setState({ feed: {}, ready: true }));
     told(notice);
     expect(shown).toHaveLength(1);
