@@ -16,6 +16,27 @@
   font-size: 0.875rem;
 }
 
+/* A line said once, after a notification's request closed before the click. */
+.notified {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  z-index: 5;
+  max-width: calc(100% - 32px);
+  margin: 0;
+  padding: 6px 12px;
+  transform: translateX(-50%);
+  border-radius: var(--tv-radius);
+  background: var(--tv-surface);
+  color: var(--tv-text);
+  font-size: 0.875rem;
+}
+
+.notified:empty {
+  padding: 0;
+  background: none;
+}
+
 /* Desktop (M11.18): one quiet row at the top and the camera at the lower right. */
 @media (min-width: 1190px) and (min-height: 705px) {
   /* The header says when the connection is in trouble; "paired" is nobody's news. */

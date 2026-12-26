@@ -3569,6 +3569,8 @@ describe("stage D: sound, title and notifications", () => {
   it("makes one of each for one request seen through two paths", async () => {
     const harness = twins();
     const { alpha } = harness.projects;
+    harness.hold("alpha", "hold", "echo asked-by-both", "s2");
+    vi.spyOn(window, "focus").mockImplementation(() => {});
     const shown = await listening(harness, 2);
     act(() => harness.engine.publish(member(alpha.emit, "mate", "Mate")));
     await expect.poll(() => rows().length, WAIT).toBe(3);
@@ -3590,6 +3592,11 @@ describe("stage D: sound, title and notifications", () => {
     await expect.poll(() => mates()?.map((r) => r.requestId), WAIT).toEqual(["hold"]);
     expect(audio.cues).toEqual(["chime"]);
     expect(shown).toHaveLength(1);
+    // The one raised for the notice stays, and opens the request as it is now.
+    expect(shown[0]?.closed).toBe(false);
+    act(() => shown[0]?.click());
+    await expect.poll(() => card()?.textContent, WAIT).toContain("echo asked-by-both");
+    expect(harness.commands).toEqual([]);
   });
 
   // Breaks if the chime or the notification counts a guess that the count and the title leave out.
@@ -3613,5 +3620,112 @@ describe("stage D: sound, title and notifications", () => {
     expect(audio.cues).toEqual([]);
     expect(shown).toHaveLength(0);
     expect(document.title).toBe("(2) Taskville");
+  });
+
+  const closedBy = (
+    emit: ReturnType<typeof eventLog>,
+    agentId: string,
+    requestId: string,
+    sessionId?: string,
+  ) =>
+    emit(
+      "request.resolved",
+      { requestId, resolution: "answered_elsewhere" },
+      { agentId, sourceId: BRIDGE_SOURCE_ID, ...(sessionId === undefined ? {} : { sessionId }) },
+    );
+  const notice = () => page.getByRole("status").filter({ hasText: "already closed" });
+
+  // Breaks if the click only focuses the window, stays in History, or answers anything.
+  it("opens the review card of the request's own project on a click, also from History", async () => {
+    const harness = twins();
+    const { alpha } = harness.projects;
+    harness.hold("alpha", "r2", "echo asked-later");
+    const focus = vi.spyOn(window, "focus").mockImplementation(() => {});
+    const shown = await listening(harness, 2);
+    act(() =>
+      harness.engine.publish(
+        member(alpha.emit, "second", "second"),
+        bridged(alpha.emit, "second", "s1", "r2"),
+      ),
+    );
+    await expect.poll(() => shown.length, WAIT).toBe(1);
+    act(() => filterProject("beta"));
+    await page.getByRole("button", { name: "History", exact: true }).click();
+    await expect.element(page.getByRole("slider", { name: "Timeline time" }), WAIT).toBeVisible();
+
+    act(() => shown[0]?.click());
+    await expect
+      .element(page.getByRole("button", { name: "History", exact: true }), WAIT)
+      .toBeVisible();
+    await expect.poll(() => card()?.textContent, WAIT).toContain("echo asked-later");
+    expect(card()?.querySelector("h2")?.textContent).toContain("second");
+    expect(focus).toHaveBeenCalledTimes(1);
+    expect(shown[0]?.closed).toBe(true);
+    expect(notice().elements()).toEqual([]);
+    expect(harness.commands).toEqual([]);
+  });
+
+  // Breaks if a closed request is left showing, or a click on it opens some other request unsaid.
+  it("closes a notification with its request, and says so if it is clicked after all", async () => {
+    const harness = twins();
+    const { alpha } = harness.projects;
+    vi.spyOn(window, "focus").mockImplementation(() => {});
+    const shown = await listening(harness, 2);
+    act(() => harness.engine.publish(...asks(alpha.emit, "second", "r2")));
+    await expect.poll(() => document.title, WAIT).toBe("(3) Taskville");
+    expect(shown.map((n) => n.closed)).toEqual([false]);
+
+    act(() => harness.engine.publish(closedBy(alpha.emit, "second", "r2")));
+    await expect.poll(() => shown[0]?.closed, WAIT).toBe(true);
+    await expect.poll(() => document.title, WAIT).toBe("(2) Taskville");
+
+    act(() => shown[0]?.click());
+    await expect.element(notice(), WAIT).toHaveTextContent("That request is already closed.");
+    await expect.poll(panelName, WAIT).toBe("second");
+    expect(harness.commands).toEqual([]);
+    // It goes with what was opened.
+    act(() => selectionStore.select(null));
+    await expect.poll(() => notice().elements(), WAIT).toEqual([]);
+  });
+
+  // Breaks if a project that cannot be read silences, closes or drops the counts of the others.
+  it("keeps the other projects' notifications and count while one is offline", async () => {
+    const harness = twins();
+    const { alpha, beta } = harness.projects;
+    const shown = await listening(harness, 2);
+    act(() => harness.engine.publish(...asks(alpha.emit, "second", "r2")));
+    await expect.poll(() => shown.length, WAIT).toBe(1);
+    harness.engine.fail(
+      (url) => isSnapshot(url) && url.includes("/alpha/"),
+      () => new Response("{}", { status: 503 }),
+      1_000,
+    );
+    act(() => harness.engine.gap("alpha"));
+    act(() => harness.engine.publish(...asks(beta.emit, "third", "r3")));
+    await expect.poll(() => shown.length, WAIT).toBe(2);
+    expect(audio.cues).toEqual(["chime", "chime"]);
+    expect(shown.map((n) => n.closed)).toEqual([false, false]);
+    await expect.poll(() => document.title, WAIT).toBe("(4) Taskville");
+  });
+
+  // Breaks if a notification already on the desktop keeps a name after privacy is turned on.
+  it("closes notifications that carry names when privacy is turned on", async () => {
+    const harness = twins();
+    const { alpha, beta } = harness.projects;
+    const shown = await listening(harness, 2);
+    act(() => harness.engine.publish(...asks(alpha.emit, "second", "r2")));
+    await expect.poll(() => shown.length, WAIT).toBe(1);
+
+    act(() => getSettingsStore().set("privacyMode", true));
+    expect(shown.map((n) => n.closed)).toEqual([true]);
+
+    // One raised under privacy says no name, so it stays.
+    act(() => harness.engine.publish(...asks(beta.emit, "third", "r3")));
+    await expect.poll(() => shown.length, WAIT).toBe(2);
+    expect(`${shown[1]?.title} ${shown[1]?.body}`).not.toMatch(/alpha|beta|third|lead/u);
+    act(() => getSettingsStore().set("privacyMode", false));
+    act(() => getSettingsStore().set("privacyMode", true));
+    expect(shown.map((n) => n.closed)).toEqual([true, false]);
+    expect(audio.cues).toEqual(["chime", "chime"]);
   });
 });

@@ -242,7 +242,6 @@ export function OverlayRoot({
   useAttentionFeed();
   useAttentionReady();
   useAttentionTabTitle();
-  useDesktopNotifications();
   useSoundscape();
   const connection = useData((s) => s.connection);
   const selection = useSelection();
@@ -346,13 +345,30 @@ export function OverlayRoot({
   // What is live, also while a recording is shown.
   const liveStore = city?.scene ?? (live ? store : dataStore);
   const strict = useStrictAttribution();
-  const openLive = (of: string, agentId: string, requestId: string) => {
+  const openLive = (of: string, agentId: string, requestId?: string) => {
     // A live request is answered live.
     if (mode === "history") history.exit();
     if (of !== projectSelection.getState().projectId) selectProject(of);
     const agent = city === null ? agentId : city.sceneId(of, agentId);
     selectionStore.select(agent, requestId);
+    return agent;
   };
+  // Who was opened from a notification whose request had closed by then.
+  const [closedFor, setClosedFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (closedFor === null) return;
+    // It goes with what it opened.
+    return selectionStore.subscribe(() => {
+      if (selectionStore.getSnapshot() !== closedFor) setClosedFor(null);
+    });
+  }, [closedFor]);
+  useDesktopNotifications(undefined, ({ projectId: of, agentId, requestId }) => {
+    // What was asked for takes the sidebar, or the reading area.
+    setSettingsOpen(false);
+    drawer.set(false);
+    const agent = openLive(of, agentId, requestId);
+    setClosedFor(requestId === undefined ? agent : null);
+  });
   const waiting = (): Waiting[] => {
     const { feed, ready } = attentionStore.getState();
     const own = liveStore.getState();
@@ -549,6 +565,11 @@ export function OverlayRoot({
             </ListSource.Provider>
           </PresentedSidebar>
           {sidebar === SETTINGS_OVERLAY_ID ? null : <SettingsToggle />}
+          <p role="status" className={styles.notified}>
+            {closedFor !== null && selection.selectedId === closedFor
+              ? "That request is already closed."
+              : null}
+          </p>
           <Shortcuts
             {...words}
             selectedId={selection.selectedId}

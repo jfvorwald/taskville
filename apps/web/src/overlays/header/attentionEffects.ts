@@ -1,11 +1,13 @@
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { identityOnPage, privateName } from "../../data/naming.ts";
 import { projectSelection, selectProject } from "../../data/project.ts";
 import { projectLabel } from "../project-picker/registry.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import {
+  asksYou,
   createRequestNews,
   decideDesktopNotifications,
+  type FeedRecord,
   formatTabTitle,
   isDesktopNotificationsEnabled,
   type NewRequest,
@@ -59,7 +61,27 @@ function desktopNotificationsEnabled(): boolean {
   });
 }
 
-function raise(notification: NewRequest): void {
+/** What a click on a notification asks to see: the request as it is now. */
+export interface NotificationTarget {
+  projectId: string;
+  agentId: string;
+  /** Undefined when the request is closed: there is nothing to review, only who asked. */
+  requestId: string | undefined;
+}
+
+/** A notification on the desktop, with every ID its request has gone by. */
+interface Raised {
+  notification: Notification;
+  news: NewRequest;
+  ids: Set<string>;
+  /** Raised with privacy off, so it may carry names. */
+  named: boolean;
+}
+
+const idsOf = ({ requestId, mergedRequestIds = [] }: FeedRecord) =>
+  requestId === undefined ? mergedRequestIds : [requestId, ...mergedRequestIds];
+
+function raise(notification: NewRequest): Raised {
   const { privacyMode } = getSettingsStore().getSnapshot();
   const name = projectLabel(notification.projectId, notification.projectName, privacyMode);
   // An agent's ID can be its name, so under privacy it is said by its number, or not at all.
@@ -74,29 +96,85 @@ function raise(notification: NewRequest): void {
     // One per request: a new one shows beside the old, never in its place.
     tag: notification.key,
   });
-  shown.onclick = () => {
-    window.focus();
-    selectProject(notification.projectId);
-    shown.close();
+  return {
+    notification: shown,
+    news: notification,
+    ids: new Set([notification.requestId]),
+    named: !privacyMode,
   };
 }
 
 /**
  * Raises a desktop notification for each new request in any project (opt-in, and only once the
  * browser granted permission). Stays quiet while the tab is visible and focused on that project.
+ * A notification is closed with its request, and one that carries names when privacy is turned
+ * on. A click only shows: `open` is told where the request is now, and nothing is answered.
  */
-export function useDesktopNotifications(store: AttentionStore = attentionStore): void {
+export function useDesktopNotifications(
+  store: AttentionStore = attentionStore,
+  open: (target: NotificationTarget) => void = ({ projectId }) => selectProject(projectId),
+): void {
+  const opener = useRef(open);
+  useLayoutEffect(() => {
+    opener.current = open;
+  });
   useEffect(() => {
     if (typeof Notification === "undefined") return;
+    const settings = getSettingsStore();
     const news = createRequestNews();
-    const strict = () => getSettingsStore().getSnapshot().strictAttribution;
+    const strict = () => settings.getSnapshot().strictAttribution;
+    const raised = new Map<string, Raised>();
+    const recordOf = ({ news: { projectId }, ids }: Raised) =>
+      store
+        .getState()
+        .feed[projectId]?.attention.find(
+          (record) => record.level === "needs_you" && idsOf(record).some((id) => ids.has(id)),
+        );
+    const close = (key: string) => {
+      raised.get(key)?.notification.close();
+      raised.delete(key);
+    };
+    /** Closes what no longer asks. A feed that is not trusted says nothing about that. */
+    const review = () => {
+      if (!store.getState().ready) return;
+      for (const [key, entry] of raised) {
+        const record = recordOf(entry);
+        if (record === undefined || !asksYou(record, strict())) close(key);
+        else for (const id of idsOf(record)) entry.ids.add(id);
+      }
+    };
+    const show = (request: NewRequest) => {
+      const entry = raise(request);
+      entry.notification.onclick = () => {
+        window.focus();
+        const record = recordOf(entry);
+        opener.current({
+          projectId: request.projectId,
+          agentId: record?.agentId ?? request.agentId,
+          requestId: record?.requestId,
+        });
+        close(request.key);
+      };
+      raised.set(request.key, entry);
+    };
     // What waits already is read, not announced.
     news(store.getState(), strict());
-    return store.subscribe((state, before) => {
+    let hidden = settings.getSnapshot().privacyMode;
+    const offSettings = settings.subscribe(() => {
+      const { privacyMode } = settings.getSnapshot();
+      if (privacyMode && !hidden) {
+        for (const [key, entry] of raised) if (entry.named) close(key);
+      }
+      hidden = privacyMode;
+      review();
+    });
+    const offFeed = store.subscribe((state, before) => {
       if (state === before) return;
+      // Followed while notifications are off too, so turning them on announces nothing old.
+      const fresh = news(state, strict());
+      review();
       const fired = decideDesktopNotifications({
-        // Followed while notifications are off too, so turning them on announces nothing old.
-        news: news(state, strict()),
+        news: fresh,
         enabled: desktopNotificationsEnabled(),
         permission: Notification.permission,
         view: {
@@ -105,7 +183,12 @@ export function useDesktopNotifications(store: AttentionStore = attentionStore):
           projectId: projectSelection.getState().projectId,
         },
       });
-      for (const notification of fired) raise(notification);
+      for (const request of fired) show(request);
     });
+    return () => {
+      offSettings();
+      offFeed();
+      for (const key of [...raised.keys()]) close(key);
+    };
   }, [store]);
 }
