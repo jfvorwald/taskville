@@ -66,6 +66,7 @@ describe("localLine", () => {
     ["a short name before an underscore", "Set OTP_VALUE to 482913"],
     ["a short name after an underscore", "Set MY_BEARER to orchid"],
     ["a token name with more words", "Set github_pat_value to orchid"],
+    ["a long token name", "Set github_pat_rotation_account_password to plumword"],
     ["a joined lowercase code", "recoverycode: 482913"],
     ["capitals with a small plural", "The API KEYs are orchid and plum"],
     ["an underscore and camel case", "Set db_recoveryCode to 482913"],
@@ -84,6 +85,12 @@ describe("localLine", () => {
     ["a word that wraps", "Use 482913 as your pass\ncode."],
     ["a word that wraps at U+0085", "Use 482913 as your pass\u0085code."],
     ["a password that wraps", "Use orchid as your pass\nword."],
+    ["a wrapped and deeply indented word", `Use 482913 as your pass\n${" ".repeat(80)}code.`],
+    ["a wrapped and deeply indented name", `Use orchid as your API\n${" ".repeat(80)}key.`],
+    [
+      "a long setting name that starts like a GitHub token",
+      "482913\nSet github_pat_production_rotation_otp_value to that",
+    ],
     ["a basic header below the word itself", "Use plumword for HTTP Basic\nBasic QTpBQUFB"],
   ])("omits a first line when a later line names a credential with %s", (_name, text) => {
     expect(localLine(text)).toBeUndefined();
