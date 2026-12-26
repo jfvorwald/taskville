@@ -13,6 +13,8 @@ import { CREW_INDIVIDUAL_LIMIT } from "./crew.ts";
 // parent and shrink with `reach`. The "+N crew" marker has its own spot to the side.
 
 const FIRST_RADIUS = 1.5;
+// A little farther at a workstation, where the parent's tools and palm take room.
+const STATION_RADIUS = 1.66;
 const ROW_STEP = 0.51;
 
 const DOOR_RADIUS = 0.7;
@@ -32,6 +34,8 @@ const BODY_MARGIN = 0.2;
 // People in line stand too close together for the margin kept around other stops. This is the
 // room a helper body and a standing person need between their centres.
 const LINE_CLEARANCE = 0.52;
+/** A place this near the parent is its own. */
+const OWN_PLACE = 0.3;
 // Waiting places looked at in each area: twelve, and one more in each arm behind the last.
 const LINE_PLACES = 14;
 // Someone in line has room for doors only across the front, so helpers head for its sides first.
@@ -71,6 +75,20 @@ const DRAWN_SESSION = [-27, -84, 27, 10] as const;
 const DRAWN_HAND = [14, -82, 44, -44] as const;
 const DRAWN_HELPER = [-17, -58, 17, 7] as const;
 const DRAWN_HELPER_AT_WORK = [-29, -58, 29, 7] as const;
+// How far apart on screen two helpers, or a helper and its parent, have to stand to be drawn as
+// two bodies, from test/city/layout/drawnRobot.ts at every heading, an edge brushing at most.
+const PIP_APART = [28, 46] as const;
+// Sideways, in front of its parent, behind it.
+const PARENT_APART = [32, 50, 70] as const;
+const HAND_STEP = 0.05;
+// Where helpers are first placed away from a workstation: their whole figures, box to box.
+const BOX_APART = [26, 56] as const;
+// At a workstation: two helpers that may both hold up a palm, a helper beside a parent at work,
+// and half the width and the height of a helper as it has to miss its parent's palm.
+const PALMS_APART = 32;
+const WORK_SIDE = 36;
+const PALM_SIDE = 12;
+const PALM_TOP = 52;
 const ASIDE_STEPS = 36;
 const ASIDE_OUT = [0, 0.3, 0.6, 0.9, 1.2, 1.8, 2.4, 2.9];
 
@@ -84,15 +102,12 @@ export function doorRadius(reach: number): number {
   return DOOR_RADIUS * reach;
 }
 
-const REACH_STEP = 0.6;
-const MIN_REACH = 0.3;
-
 /**
  * The distance factor for a family whose parent is of `parentGeneration` (0: not a subagent).
- * Bodies keep their size at every generation; only the ground a family spreads over shrinks.
+ * Robots keep their size at every generation, so every family spreads over the same ground.
  */
-export function reachOf(parentGeneration: number): number {
-  return parentGeneration < 1 ? 1 : Math.max(MIN_REACH, REACH_STEP ** parentGeneration);
+export function reachOf(_parentGeneration: number): number {
+  return 1;
 }
 
 /** How far from its parent a helper is drawn at least: facing it, all four boots have room. */
@@ -101,25 +116,44 @@ export function handoverRadius(parentGeneration: number): number {
 }
 
 /**
- * `place` moved straight out until the boots of a helper there stand clear of its parent's.
- * `CrewFormation` plans with smaller bodies, and shrinks a family with its generation although
- * the robots keep their size. Only the drawing uses this: the helper stops a little earlier on
- * the way that was planned for it. A frame passes its own `out`, so that it allocates nothing.
+ * `place` moved straight out until a helper there stands clear of its parent: its `hand` where
+ * the formation chose one. Only the drawing uses this: the helper stops a little earlier on the
+ * way that was planned for it. A frame passes its own `out`, so that it allocates nothing.
  */
 export function clearOfParent(
   place: Point,
   parentGeneration: number,
   spotRadius: number,
   out: { x: number; z: number } = { x: 0, z: 0 },
+  hand = handoverRadius(parentGeneration),
 ): Point {
   const radius = Math.hypot(place.x, place.z);
-  const clear = handoverRadius(parentGeneration);
+  const clear = Math.max(handoverRadius(parentGeneration), hand);
   if (radius >= Math.max(clear, spotRadius) || radius === 0) return place;
   const door = Math.min(doorRadius(reachOf(parentGeneration)), spotRadius);
   const way = spotRadius > door ? Math.max(0, (radius - door) / (spotRadius - door)) : 0;
   const farther = (clear + way * Math.max(0, spotRadius - clear)) / radius;
   out.x = place.x * farther;
   out.z = place.z * farther;
+  return out;
+}
+
+/**
+ * Where a helper planned at `planned` is drawn: moved as far as `clearOfParent` moves the place
+ * it was headed for, so that a step around something is drawn no longer than it is.
+ */
+export function drawnAside(
+  planned: Point,
+  desired: Point,
+  parentGeneration: number,
+  spot: Spot,
+  out: { x: number; z: number } = { x: 0, z: 0 },
+): Point {
+  const clear = clearOfParent(desired, parentGeneration, spot.radius, out, spot.hand);
+  const x = planned.x + (clear.x - desired.x);
+  const z = planned.z + (clear.z - desired.z);
+  out.x = x;
+  out.z = z;
   return out;
 }
 
@@ -137,16 +171,24 @@ export interface Spot {
   readonly radius: number;
   /** Where this bot's way meets the door, when that is not straight in from its spot. */
   readonly doorAngle?: number | undefined;
+  /** How far out it stands there, to be drawn apart from its parent and the others. */
+  readonly hand?: number | undefined;
+  /** Where it is drawn handing over, when its door leaves no room for that. */
+  readonly handAngle?: number | undefined;
 }
 
 /**
  * Where a bot's feet are, in the parent's frame, `outward` of the way from the door to its spot.
  * `angle` is the direction it faces on the way out.
  */
-export function groundSpot(spot: Spot, reach: number, outward: number) {
+export function groundSpot(
+  spot: Spot,
+  reach: number,
+  outward: number,
+  from = spot.doorAngle ?? spot.angle,
+) {
   const door = Math.min(doorRadius(reach), spot.radius);
   const radius = door + (spot.radius - door) * outward;
-  const from = spot.doorAngle ?? spot.angle;
   const angle =
     from + Math.atan2(Math.sin(spot.angle - from), Math.cos(spot.angle - from)) * outward;
   return { x: Math.sin(angle) * radius, z: Math.cos(angle) * radius, angle };
@@ -387,7 +429,28 @@ function clearsOnScreen(
   );
 }
 
-function firstChoices() {
+/**
+ * At a workstation a helper also keeps off its parent's raised palm, and two helpers leave room
+ * for theirs.
+ */
+function clearsAtWork(point: Point, neighbor: Point): boolean {
+  const { dx, dy } = screenGap(point, neighbor);
+  if (neighbor !== ORIGIN) return Math.abs(dx) >= PALMS_APART || Math.abs(dy) >= PIP_APART[1];
+  const [left, top, right, bottom] = DRAWN_HAND;
+  const offHand =
+    dx - PALM_SIDE >= right || dx + PALM_SIDE <= left || dy - PALM_TOP >= bottom || dy <= top;
+  const [, front, behind] = PARENT_APART;
+  const offBody = Math.abs(dx) >= WORK_SIDE || dy >= front || -dy >= behind;
+  return offHand && offBody && clearsOnScreen(point, ORIGIN);
+}
+
+/** Away from a workstation: whether two helpers' whole figures are apart, box to box. */
+function clearsBoxes(point: Point, other: Point, reach: number): boolean {
+  const { dx, dy } = screenGap(point, other);
+  return Math.abs(dx) * reach >= BOX_APART[0] || Math.abs(dy) * reach >= BOX_APART[1];
+}
+
+function firstChoices(radius = FIRST_RADIUS) {
   const firstAngles = [FIRST_SPOT.angle];
   for (let step = 1; step <= 18; step++) {
     firstAngles.push(
@@ -395,7 +458,7 @@ function firstChoices() {
       FIRST_SPOT.angle - (step * Math.PI) / 18,
     );
   }
-  return firstAngles.map((angle) => asPlacement({ angle, radius: FIRST_RADIUS }));
+  return firstAngles.map((angle) => asPlacement({ angle, radius }));
 }
 
 const FIRST_CHOICES = firstChoices();
@@ -411,8 +474,8 @@ function buildStationFormations() {
       const available = candidates.filter(
         (point) => (!workshop || Math.abs(point.x) <= 2 * GRID_STEP) && safe(station, point),
       );
-      const first = FIRST_CHOICES.find(
-        (point) => safe(station, point) && clearsOnScreen(point, ORIGIN),
+      const first = firstChoices(STATION_RADIUS).find(
+        (point) => safe(station, point) && clearsAtWork(point, ORIGIN),
       );
       return { station, available, points: [first ?? offset(FIRST_SPOT)] };
     })
@@ -440,22 +503,21 @@ function buildStationFormations() {
       station.areaId === "workshop"
         ? [...workshopChoices.filter((point) => safe(station, point)), ...available]
         : available;
-    const siblings = choices.filter(
-      (point) =>
-        unoccupied(station, point) &&
-        clearsOnScreen(point, ORIGIN) &&
-        clearsOnScreen(point, points[0]),
-    );
-    for (const [index, second] of siblings.entries()) {
-      const third = siblings
-        .slice(index + 1)
-        .find(
-          (point) => distance(point, second) >= HELPER_CLEARANCE && clearsOnScreen(point, second),
-        );
-      if (!third) continue;
-      points.push(second, third);
-      reserved.push(worldPoint(station, second), worldPoint(station, third));
-      break;
+    // Room for raised palms first; a station without it settles for the bodies.
+    for (const apart of [clearsAtWork, clearsOnScreen]) {
+      const siblings = choices.filter(
+        (point) => unoccupied(station, point) && apart(point, ORIGIN) && apart(point, points[0]),
+      );
+      for (const [index, second] of siblings.entries()) {
+        const third = siblings
+          .slice(index + 1)
+          .find((point) => distance(point, second) >= HELPER_CLEARANCE && apart(point, second));
+        if (!third) continue;
+        points.push(second, third);
+        reserved.push(worldPoint(station, second), worldPoint(station, third));
+        break;
+      }
+      if (points.length > 1) break;
     }
   }
 
@@ -717,6 +779,38 @@ function onGround(parent: Point, reach: number, ownStop?: Point): Footstep {
   };
 }
 
+/** Screen pixels from `other` to `point`, both on the ground. */
+function screenGap(point: Point, other: Point): { dx: number; dy: number } {
+  const x = point.x - other.x;
+  const z = point.z - other.z;
+  return {
+    dx: x * (screenX.x - screenOrigin.x) + z * (screenZ.x - screenOrigin.x),
+    dy: x * (screenX.y - screenOrigin.y) + z * (screenZ.y - screenOrigin.y),
+  };
+}
+
+function drawnApart(point: Point, others: readonly Point[]): boolean {
+  const own = screenGap(point, ORIGIN);
+  const [side, front, behind] = PARENT_APART;
+  if (Math.abs(own.dx) < side && own.dy < front && -own.dy < behind) return false;
+  return others.every((other) => {
+    const { dx, dy } = screenGap(point, other);
+    return Math.abs(dx) >= PIP_APART[0] || Math.abs(dy) >= PIP_APART[1];
+  });
+}
+
+/**
+ * How far out a helper on the way `angle` hands over: the nearest point towards its place where
+ * it is drawn apart from its parent and the `taken` handovers, and its place where there is none.
+ */
+function handAt(angle: number, place: number, taken: readonly Point[]): number {
+  let radius = Math.min(handoverRadius(0), place);
+  while (radius < place && !drawnApart(offset({ angle, radius }), taken)) {
+    radius = Math.min(place, radius + HAND_STEP);
+  }
+  return radius;
+}
+
 /** A family's reusable allocation for its current anchor and visible size. */
 export class CrewFormation {
   private x = Infinity;
@@ -729,6 +823,7 @@ export class CrewFormation {
   private ownStation: WorkstationSlot | undefined;
   private following = false;
   private settling = false;
+  private stepped = false;
   private parkedTargets: readonly Placement[] = [];
   private readonly parkedPaths: (Point[] | undefined)[] = [];
   private parkedCount = 0;
@@ -741,9 +836,17 @@ export class CrewFormation {
   private readonly starts: (Point | undefined)[] = [];
   private readonly occupied: Placement[] = [];
   private readonly visible: Placement[] = [];
-  private readonly spots: { angle: number; radius: number; doorAngle?: number | undefined }[] = [];
+  private readonly spots: {
+    angle: number;
+    radius: number;
+    doorAngle?: number | undefined;
+    hand?: number | undefined;
+    handAngle?: number | undefined;
+  }[] = [];
   private readonly overflow: Placement[] = [];
   private readonly doors = new Map<string, number>();
+  private readonly hands = new Map<string, number | undefined>();
+  private readonly straight = new Set<string>();
   private doorX = Infinity;
   private doorZ = Infinity;
   private doorReach = 0;
@@ -783,6 +886,8 @@ export class CrewFormation {
       sameMembers &&
       !moved &&
       !courierMoved &&
+      // Arrived: what was carried along on the way is looked at where it now is.
+      !this.stepped &&
       !this.settling &&
       (continuous || !this.following)
     ) {
@@ -809,6 +914,9 @@ export class CrewFormation {
           );
         })
       : undefined;
+    // The first still frame after a walk: what was carried there has not been looked at yet.
+    const arriving = this.stepped && !moved;
+    this.stepped = moved && keepPlaces;
     const previousParent = { x: this.x, z: this.z };
     if (!keepPlaces) this.trail.length = 0;
     const last = this.trail.at(-1);
@@ -833,7 +941,22 @@ export class CrewFormation {
     const t = station ? 1 - distance(station.station, parent) / STATION_BLEND_DISTANCE : 0;
     const weight = t * t * (3 - 2 * t);
     const line = lineAround(parent);
+    // Standing, the family leaves every other desk and place in line to whoever may take it.
+    const theirs =
+      moved || !keepPlaces
+        ? []
+        : [...slots, ...WAITING_PLACES].filter((place) => distance(place, parent) > OWN_PLACE);
+    const leavesPlaces = (spot: Point) => {
+      const at = atWorld(parent, spot, reach);
+      return theirs.every((place) => distance(at, place) >= LINE_CLEARANCE);
+    };
+    // A place to draw up to that is somebody else's is looked for afresh, like any other.
+    const parkingFor = (index: number) => {
+      const target = this.parkedTargets[index];
+      return target && leavesPlaces(target) ? target : undefined;
+    };
     const clear = (spot: Placement) => {
+      if (!leavesPlaces(spot)) return false;
       const door = (DOOR_RADIUS * reach) / spot.radius;
       return (
         clearApproach(parent, spot, spot.radius, reach, ownStop) &&
@@ -853,7 +976,11 @@ export class CrewFormation {
     const visible = (spot: Point) =>
       clearsOnScreen(spot, ORIGIN, reach) &&
       (!courierOffset || clearsOnScreen(spot, courierOffset, reach, true)) &&
-      this.visible.every((other) => clearsOnScreen(spot, other, reach));
+      this.visible.every(
+        (other) =>
+          clearsOnScreen(spot, other, reach) &&
+          (station !== undefined || keepPlaces || clearsBoxes(spot, other, reach)),
+      );
 
     this.previous.length = 0;
     this.starts.length = 0;
@@ -933,12 +1060,13 @@ export class CrewFormation {
       const start = this.starts[index];
       if (!spot || !start) continue;
       const firstRow = index < CREW_INDIVIDUAL_LIMIT;
-      const parking = this.parkedTargets[index];
+      const parking = parkingFor(index);
       if (
-        preserveOffsets ||
+        (preserveOffsets && (!arriving || leavesPlaces(spot))) ||
         (parking
           ? distance(parking, spot) < 1e-8
           : (!firstRow || visible(spot)) &&
+            leavesPlaces(spot) &&
             spot.radius <= this.assignedRadii[index] + MAX_OFFSET_DRIFT &&
             clearFooting(parent, spot, reach, atWorld(previousParent, spot, reach), ownStop) &&
             clearsSiblings(index, start, spot))
@@ -953,6 +1081,8 @@ export class CrewFormation {
     const planning = !keepPlaces || (!moved && this.doorsAt(parent, reach));
     if (!keepPlaces) {
       this.doors.clear();
+      this.hands.clear();
+      this.straight.clear();
       this.standAt(parent, reach);
     }
     const onFoot = onGround(parent, reach, ownStop);
@@ -968,7 +1098,7 @@ export class CrewFormation {
       const held = this.placements[index];
       const travel = TRAVEL_FORMATION[index];
       const target = station?.spots[index];
-      const parking = this.parkedTargets[index];
+      const parking = parkingFor(index);
       const approach = target && (travel ? towardStation(travel, target, weight) : target);
       const firstRow = index < CREW_INDIVIDUAL_LIMIT;
       const plans = planning && !held && index < DOOR_GROUP_LIMIT;
@@ -1114,8 +1244,18 @@ export class CrewFormation {
   private assignDoors(parent: Point, reach: number, moving: boolean): void {
     const ids = this.spots.map((_, index) => this.idAt(index));
     for (const id of this.doors.keys()) if (!ids.includes(id)) this.doors.delete(id);
+    for (const id of this.hands.keys()) {
+      if (!ids.includes(id)) {
+        this.hands.delete(id);
+        this.straight.delete(id);
+      }
+    }
     const recheck = !this.doorsAt(parent, reach) && !moving && !this.settling;
-    if (recheck) this.standAt(parent, reach);
+    if (recheck) {
+      this.standAt(parent, reach);
+      this.hands.clear();
+      this.straight.clear();
+    }
 
     const pending: number[] = [];
     for (const [index, id] of ids.entries()) {
@@ -1123,7 +1263,10 @@ export class CrewFormation {
       this.spots[index].doorAngle = kept;
       if (index < DOOR_GROUP_LIMIT && (kept === undefined || recheck)) pending.push(index);
     }
-    if (pending.length === 0) return;
+    if (pending.length === 0) {
+      this.assignHands(ids);
+      return;
+    }
 
     const spots = this.spots.map(({ angle, radius }) => ({ angle, radius: radius / reach }));
     const taken = spots.slice(0, DOOR_GROUP_LIMIT).flatMap((spot, index) => {
@@ -1162,6 +1305,51 @@ export class CrewFormation {
     for (const index of pending) {
       this.doors.set(ids[index], chosen[index]);
       this.spots[index].doorAngle = chosen[index];
+    }
+    this.assignHands(ids);
+  }
+
+  /**
+   * Each helper drawn beside its parent keeps its own handover point, apart from the others. One
+   * first seen beyond those has none, and neither has one that set out alone: it has no others
+   * to keep apart from, and comes right up to its parent. Neither is moved by who joins later.
+   */
+  private assignHands(ids: readonly string[]): void {
+    const taken: Point[] = [];
+    // Where it is drawn handing over: by its door, or straight out from its parent.
+    const at = (index: number, radius: number) => {
+      const { doorAngle, angle } = this.spots[index];
+      return offset({
+        angle: this.straight.has(ids[index]) ? angle : (doorAngle ?? angle),
+        radius,
+      });
+    };
+    for (const [index, id] of ids.entries()) {
+      if (!this.hands.has(id)) continue;
+      const kept = this.hands.get(id) ?? Math.min(handoverRadius(0), this.spots[index].radius);
+      taken.push(at(index, kept));
+    }
+    for (const [index, id] of ids.entries()) {
+      const spot = this.spots[index];
+      if (!this.hands.has(id)) {
+        const shown = ids.length > 1 && index < CREW_INDIVIDUAL_LIMIT;
+        const angle = spot.doorAngle ?? spot.angle;
+        let hand = shown ? handAt(angle, spot.radius, taken) : undefined;
+        // No room along the way its door is on: it is drawn straight out from its parent,
+        // where there is room there. It never gets as near as the door, so nothing is in the way.
+        if (hand === spot.radius && angle !== spot.angle) {
+          const straight = handAt(spot.angle, spot.radius, taken);
+          if (drawnApart(offset({ angle: spot.angle, radius: straight }), taken)) {
+            hand = straight;
+            this.straight.add(id);
+          }
+        }
+        this.hands.set(id, hand);
+        taken.push(at(index, hand ?? Math.min(handoverRadius(0), spot.radius)));
+      }
+      const hand = this.hands.get(id);
+      spot.hand = hand === undefined ? undefined : Math.min(hand, spot.radius);
+      spot.handAngle = this.straight.has(id) ? spot.angle : undefined;
     }
   }
 

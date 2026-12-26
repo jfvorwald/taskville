@@ -10,6 +10,8 @@ export interface AgentsLayerProps {
   /** Where one city shows several projects: the project of each agent. */
   projectOf?: ((agentId: string) => string | undefined) | undefined;
   reducedMotion?: boolean;
+  /** Those a waiting line leaves to its count: listed, and not drawn. */
+  undrawn?: ReadonlySet<string>;
   /**
    * Hands label text and world anchors to the world-labels slot (M3.03). Called when text or
    * the agent set changes. When set, the local fallback labels are not drawn.
@@ -25,6 +27,7 @@ export function AgentsLayer({
   projectId = null,
   projectOf,
   reducedMotion = false,
+  undrawn,
   onLabels,
   now,
 }: AgentsLayerProps) {
@@ -54,16 +57,18 @@ export function AgentsLayer({
 
   return (
     <>
-      {agents.map((agent) => (
-        <AgentBlock
-          key={agent.id}
-          agent={agent}
-          projectId={projectOf?.(agent.id) ?? projectId}
-          reducedMotion={reducedMotion}
-          localLabel={onLabels === undefined}
-          {...(now === undefined ? {} : { now })}
-        />
-      ))}
+      {agents
+        .filter((agent) => !undrawn?.has(agent.id))
+        .map((agent) => (
+          <AgentBlock
+            key={agent.id}
+            agent={agent}
+            projectId={projectOf?.(agent.id) ?? projectId}
+            reducedMotion={reducedMotion}
+            localLabel={onLabels === undefined}
+            {...(now === undefined ? {} : { now })}
+          />
+        ))}
     </>
   );
 }

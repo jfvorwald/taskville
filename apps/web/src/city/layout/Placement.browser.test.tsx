@@ -117,6 +117,9 @@ const returnChecks = helperStops.flatMap(({ atMs, id }) =>
   ).map(([after, phase]) => ({ id, atMs: atMs + after, after, phase })),
 );
 
+/** How long after its parent stops a helper may still be walking up to it. */
+const HELPER_CATCH_UP_MS = 500;
+
 function* busyFrames(
   layout: CityLayout,
   scene: RootState,
@@ -143,6 +146,9 @@ function* busyFrames(
   let displayedByNavigator: string[] = [];
   let families: ReturnType<typeof tracker.sync> = [];
   let decisions = 0;
+  // Where each helper was drawn a frame ago, and since when each parent has stood.
+  const helperWas = new Map<string, { x: number; z: number }>();
+  const stoodSince = new Map<string, number>();
   for (const atMs of [...frames].sort((a, b) => a - b)) {
     clock.now = startsAt + atMs;
     if (atMs >= 0) navigator.tick(atMs);
@@ -227,6 +233,8 @@ function* busyFrames(
     for (const family of families) {
       const parent = people.get(family.parentId);
       if (!parent) throw new Error(`No placement for Busy crew parent ${family.parentId}`);
+      if (!parent.stationary) stoodSince.delete(parent.id);
+      else if (!stoodSince.has(parent.id)) stoodSince.set(parent.id, atMs);
       for (const { id } of family.members) {
         const bot = drawn.get(id);
         if (!bot) continue;
@@ -234,13 +242,25 @@ function* busyFrames(
         const person = roster.get(id);
         if (!frame || !person) throw new Error(`No crew frame for ${id}`);
         const { x, z } = bot.getWorldPosition(new Vector3());
+        // Still walking up to a parent that has only just stopped: that is its walk, not a stand.
+        const was = helperWas.get(id);
+        helperWas.set(id, { x, z });
+        const since = stoodSince.get(parent.id);
+        const catchingUp =
+          since !== undefined &&
+          atMs - since < HELPER_CATCH_UP_MS &&
+          was !== undefined &&
+          Math.hypot(x - was.x, z - was.z) > 1e-3;
         people.set(id, {
           ...person,
           id,
           x,
           z,
           stationary:
-            parent.stationary && frame.phase !== "walking_out" && frame.phase !== "returning",
+            parent.stationary &&
+            !catchingUp &&
+            frame.phase !== "walking_out" &&
+            frame.phase !== "returning",
           crew: { parentId: parent.id, phase: frame.phase, bot },
         });
       }
@@ -261,14 +281,17 @@ function silhouette(
   return person.held ? [body, new DOMRect(body.right, body.top - 8, 16, 16)] : [body];
 }
 
-function projectedPart({ position, size }: BuildingPart, project: ProjectPoint): DOMRect {
-  const points = [-0.5, 0.5].flatMap((dx) =>
+function projectedCorners({ position, size }: BuildingPart, project: ProjectPoint) {
+  return [-0.5, 0.5].flatMap((dx) =>
     [-0.5, 0.5].flatMap((dy) =>
       [-0.5, 0.5].map((dz) =>
         project(position.x + dx * size.x, position.y + dy * size.y, position.z + dz * size.z),
       ),
     ),
   );
+}
+
+function boxAround(points: ReadonlyArray<{ x: number; y: number }>): DOMRect {
   const xs = points.map(({ x }) => x);
   const ys = points.map(({ y }) => y);
   return new DOMRect(
@@ -279,12 +302,46 @@ function projectedPart({ position, size }: BuildingPart, project: ProjectPoint):
   );
 }
 
+function projectedPart(part: BuildingPart, project: ProjectPoint): DOMRect {
+  return boxAround(projectedCorners(part, project));
+}
+
+/**
+ * Whether a box reaches a part's outline on screen: the hull of its corners. The box around that
+ * hull has four empty wedges, and someone beside the building can stand in one (M11.24).
+ */
+function reaches(box: DOMRect, part: BuildingPart, project: ProjectPoint): boolean {
+  const points = projectedCorners(part, project).sort((a, b) => a.x - b.x || a.y - b.y);
+  type Point = (typeof points)[number];
+  const turn = (a: Point, b: Point, c: { x: number; y: number }) =>
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  const half = (from: Point[]) => {
+    const chain: Point[] = [];
+    for (const point of from) {
+      while (chain.length > 1 && turn(chain.at(-2) as Point, chain.at(-1) as Point, point) <= 0)
+        chain.pop();
+      chain.push(point);
+    }
+    return chain.slice(0, -1);
+  };
+  const hull = [...half(points), ...half([...points].reverse())];
+  const corners = [box.left, box.right].flatMap((x) =>
+    [box.top, box.bottom].map((y) => ({ x, y })),
+  );
+  return (
+    overlaps(box, boxAround(points)) &&
+    hull.every((a, i) => {
+      const b = hull[(i + 1) % hull.length] as Point;
+      return corners.some((corner) => turn(a, b, corner) > 0);
+    })
+  );
+}
+
 function landmarkReserves(layout: CityLayout, project: ProjectPoint) {
   return layout.areas.map((area) => {
-    const roof = buildingParts(area)
-      .filter(({ role }) => role === "roof" || role === "feature")
-      .map((part) => projectedPart(part, project));
-    return { id: area.id, roof };
+    const parts = buildingParts(area).filter(({ role }) => role === "roof" || role === "feature");
+    const roof = parts.map((part) => projectedPart(part, project));
+    return { id: area.id, parts, roof };
   });
 }
 
@@ -579,7 +636,7 @@ it.each(["day", "night"] as const)(
         const roofConflicts = workshopSlots
           .filter((slot) =>
             silhouette({ ...slot, helper: false, held: true }, project).some((box) =>
-              workshop.roof.some((roof) => overlaps(box, roof)),
+              workshop.parts.some((part) => reaches(box, part, project)),
             ),
           )
           .map(({ id }) => id);

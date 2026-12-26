@@ -91,6 +91,8 @@ export interface NavigatorOptions {
   /** How long a new destination must last before the trip to it starts, ms. 0: at once. */
   confirmMs?: number;
   reducedMotion?: boolean;
+  /** Where the crew layer draws a helper. Null: its own, with no body drawn; undefined: not its. */
+  drawnAt?: (id: string) => { readonly x: number; readonly z: number } | null | undefined;
 }
 
 export interface SyncOptions {
@@ -113,6 +115,8 @@ export interface Navigator {
   get(id: string): NavAgent | undefined;
   /** Every agent, departing ones included, in the order they first appeared. */
   list(): readonly NavAgent[];
+  /** The waiting lines, each in its order. */
+  lines(): readonly (readonly [AreaId, readonly string[]])[];
   /** Forgets agents that have finished departing. */
   prune(): void;
   /** On: every walk snaps to its end on the next tick. */
@@ -171,8 +175,12 @@ interface Walker {
   hold: boolean;
   /** A request cancelled its trip, and no new one has been taken up since. */
   halted: boolean;
+  /** Where the crew layer last drew it, and whether it was moving then. */
+  drawn: { readonly x: number; readonly z: number; readonly moving: boolean } | null;
   /** It stops behind itself: it steps back there facing as it was. */
   backing: boolean;
+  /** Where it stood before it stepped aside to be seen: it goes back by there. */
+  aside: Waypoint | null;
   /** A destination that has not lasted yet: it holds where it is until then. */
   pending: {
     area: AreaId | null;
@@ -187,6 +195,8 @@ interface Walker {
   /** Time left turning on the spot before it sets off. */
   turnMs: number;
   guessed: boolean;
+  /** A helper's parent, from its latest intent. */
+  parentId: string | undefined;
   /** The break destination as a graph node, or null when not on break. */
   breakNode: string | null;
   rest: RestState;
@@ -202,6 +212,10 @@ const STEP_MS = 100;
 const STOP_STEP_M = 0.1;
 /** How far behind or beside itself it looks when nothing ahead will do, m. */
 const STOP_ASIDE_M = 1.5;
+/** One that asks where it stands looks this far around it, ring by ring, for a clear point. */
+const CLEAR_STEP_M = 0.3;
+const CLEAR_REACH_M = 6;
+const CLEAR_WAYS = 16;
 const LANE_FADE_M = 1;
 const SPAWN_RING = 8;
 const SPAWN_RADIUS = 1.75;
@@ -553,18 +567,30 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     return false;
   }
 
+  /** Whether one waiting at `at` and anyone standing or bound for the plaza would hide each other. */
+  function crowds(w: Walker, at: { x: number; z: number }): boolean {
+    for (const o of walkers.values()) {
+      if (o === w || o.view.gone) continue;
+      const node = plazaClaim(o);
+      const there = node !== null ? pos(node) : standsAt(o);
+      if (there && covers.clash(at, there)) return true;
+    }
+    return false;
+  }
+
   /** The plaza node an area-less agent walks back to: its own, held by nobody else. Null when none is free. */
   function homeNode(w: Walker): string | null {
     if (w.goal.kind === "home" && w.goal.node !== null && !heldByOther(w, w.goal.node)) {
       return w.goal.node;
     }
-    let best: { node: string; total: number } | null = null;
+    let best: { node: string; crowded: boolean; total: number } | null = null;
     for (const node of plazaNodes) {
       if (heldByOther(w, node)) continue;
       const p = cheapest(w, node);
-      if (p !== null && (best === null || p.total < best.total - 1e-9)) {
-        best = { node, total: p.total };
-      }
+      if (p === null) continue;
+      const crowded = crowds(w, pos(node));
+      const gain = best ? Number(best.crowded) - Number(crowded) || best.total - p.total : 1;
+      if (gain > 1e-9) best = { node, crowded, total: p.total };
     }
     return best?.node ?? null;
   }
@@ -607,12 +633,28 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
 
   // Stopping for a request.
 
+  /** A helper the crew layer draws: by its parent, and for as long as it works once that has left. */
+  function byCrew(o: Walker): boolean {
+    if (o.parentId === undefined) return false;
+    return walkers.has(o.parentId) || options.drawnAt?.(o.view.id) !== undefined;
+  }
+
+  /**
+   * Where `o` stands as drawn: a helper where the crew layer has it, anyone else where it has
+   * come to rest. Undefined while it walks, once gone, and for a helper drawn nowhere.
+   */
+  function standsAt(o: Walker): { readonly x: number; readonly z: number } | undefined {
+    if (o.view.gone) return undefined;
+    if (byCrew(o)) return options.drawnAt?.(o.view.id) ?? undefined;
+    return o.path.length === 0 ? o.view : undefined;
+  }
+
   /** May `w` stand at this point of its street? Its lane offset moves the body with it. */
   function clearToStand(w: Walker, x: number, z: number): boolean {
     const body = { x: x + w.offX, z: z + w.offZ };
     for (const o of walkers.values()) {
-      if (o === w || o.view.gone || o.path.length > 0) continue;
-      if (dist(o.view, body) < spacing) return false;
+      const there = o === w ? undefined : standsAt(o);
+      if (there && dist(there, body) < spacing) return false;
     }
     return plazaNodes.every((n) => !heldByOther(w, n) || dist(pos(n), { x, z }) >= spacing);
   }
@@ -621,10 +663,25 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   function inTheWay(w: Walker, x: number, z: number): boolean {
     const body = { x: x + w.offX, z: z + w.offZ };
     for (const o of walkers.values()) {
-      if (o === w || o.view.gone || o.path.length > 0) continue;
-      if (covers(body, o.view, o.hold)) return true;
+      const there = o === w ? undefined : standsAt(o);
+      if (there && covers(body, there, o.hold)) return true;
     }
     return false;
+  }
+
+  /** What those standing would hide of it on screen, as drawn. */
+  function hiddenAt(w: Walker, x: number, z: number): { head: boolean; area: number } {
+    const body = { x: x + w.offX, z: z + w.offZ };
+    let head = false;
+    let area = 0;
+    for (const o of walkers.values()) {
+      const there = o === w ? undefined : standsAt(o);
+      if (!there) continue;
+      const by = covers.hides(body, there, o.hold);
+      head ||= by.head;
+      area += by.area;
+    }
+    return { head, area };
   }
 
   /** Would it lie over a workstation place, free or taken, or one standing there over it? */
@@ -642,11 +699,25 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       props.some((p) => Math.abs(x - p.x) < p.halfX && Math.abs(z - p.z) < p.halfZ),
     );
 
+  /** Requests never cover each other: whether `w` here meets another asker, or where one will stop. */
+  function meetsAsker(w: Walker, x: number, z: number): boolean {
+    const body = { x: x + w.offX, z: z + w.offZ };
+    for (const o of walkers.values()) {
+      if (o === w || o.view.gone || !o.hold) continue;
+      // One that walks to its stop is judged by where that is.
+      const end = o.path.at(-1);
+      const there = standsAt(o) ?? (end && { x: end.x + o.offX, z: end.z + o.offZ });
+      if (there && covers.clash(body, there)) return true;
+    }
+    return false;
+  }
+
   /**
    * The nearest point ahead on the street it walks, its end included, where it can stand and
    * covers nobody and no workstation place on screen; failing that, such a point a short step
    * behind it or beside it. Failing both it covers a place rather than somebody, ahead rather
-   * than aside; with nowhere to stand at all, it stays where it is.
+   * than aside. With somebody over every one of these, it takes one that shows its head and
+   * raised hand, then the one least hidden; with nowhere to stand at all, it stays where it is.
    */
   function safeStop(w: Walker, next: Waypoint): Waypoint {
     const here = { x: w.lx, z: w.lz };
@@ -658,12 +729,19 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       ? { node: next.node, via: w.last.node }
       : { node: w.last.node, via: next.node };
     const at = (x: number, z: number): Waypoint => ({ x, z, free: true, ...ends });
-    let crowded: Waypoint | undefined;
+    let crowded: { stop: Waypoint; asker: boolean; head: boolean; area: number } | undefined;
     let onAPlace: Waypoint | undefined;
     const good = (stop: Waypoint) => {
       if (!clearToStand(w, stop.x, stop.z)) return false;
-      if (inTheWay(w, stop.x, stop.z)) {
-        crowded ??= stop;
+      const asker = meetsAsker(w, stop.x, stop.z);
+      const { head, area } = hiddenAt(w, stop.x, stop.z);
+      if (asker || area > 0 || inTheWay(w, stop.x, stop.z)) {
+        const gain = crowded
+          ? Number(crowded.asker) - Number(asker) ||
+            Number(crowded.head) - Number(head) ||
+            crowded.area - area
+          : 1;
+        if (gain > 0) crowded = { stop, asker, head, area };
         return false;
       }
       if (!onPlace(w, stop.x, stop.z)) return true;
@@ -687,7 +765,142 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         if (!offLimits(stop.x + w.offX, stop.z + w.offZ) && good(stop)) return stop;
       }
     }
-    return onAPlace ?? crowded ?? at(w.lx, w.lz);
+    return onAPlace ?? crowded?.stop ?? at(w.lx, w.lz);
+  }
+
+  /** Would its head or raised hand be behind somebody here? */
+  function headHidden(w: Walker, x: number, z: number): boolean {
+    const body = { x: x + w.offX, z: z + w.offZ };
+    for (const o of walkers.values()) {
+      const there = o === w ? undefined : standsAt(o);
+      if (there && covers.inFront(body, there) && covers.hides(body, there, o.hold).head) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Standing where it should not: it asks, and covers another who asks or has its head behind
+   * somebody; or it only waits on the plaza, in the way of one who asks. The crew layer draws a
+   * helper, so where the navigator has one says nothing.
+   */
+  function needsRoom(w: Walker): boolean {
+    if (w.path.length > 0 || w.departing || w.view.gone) return false;
+    if (byCrew(w)) return false;
+    if (w.hold) return meetsAsker(w, w.lx, w.lz) || headHidden(w, w.lx, w.lz);
+    return w.area === null && w.breakNode === null && meetsAsker(w, w.lx, w.lz);
+  }
+
+  /** Can it walk straight from where it stands to `to` without meeting a building or a prop? */
+  function openWay(w: Walker, x: number, z: number): boolean {
+    const [dx, dz] = [x - w.lx, z - w.lz];
+    const steps = Math.ceil(Math.hypot(dx, dz) / STOP_STEP_M);
+    for (let i = 1; i <= steps; i++) {
+      if (offLimits(w.lx + w.offX + (dx * i) / steps, w.lz + w.offZ + (dz * i) / steps)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** How much of the straight walk to `to` it would spend over or under one who asks, in points. */
+  function crossing(w: Walker, to: { x: number; z: number }): number {
+    const [dx, dz] = [to.x - w.lx, to.z - w.lz];
+    const steps = Math.ceil(Math.hypot(dx, dz) / STOP_STEP_M);
+    let points = 0;
+    for (let i = 1; i <= steps; i++) {
+      if (meetsAsker(w, w.lx + (dx * i) / steps, w.lz + (dz * i) / steps)) points++;
+    }
+    return points;
+  }
+
+  /**
+   * Across the open plaza to a point that shows it and everyone who asks: the one whose walk
+   * passes them least, as it may be asked on the way, then the nearest. It stays where there is
+   * none.
+   */
+  function stepToNode(w: Walker) {
+    let best: { node: string; crossed: number; total: number } | undefined;
+    for (const node of plazaNodes) {
+      const { x, z } = pos(node);
+      if (heldByOther(w, node) || meetsAsker(w, x, z) || inTheWay(w, x, z)) continue;
+      if (w.hold && headHidden(w, x, z)) continue;
+      if (!openWay(w, x, z)) continue;
+      const crossed = crossing(w, { x, z });
+      const total = dist({ x: w.lx, z: w.lz }, { x, z });
+      const gain = best ? best.crossed - crossed || best.total - total : 1;
+      if (gain > 1e-9) best = { node, crossed, total };
+    }
+    if (!best) return;
+    w.goal = { kind: "spot", node: best.node };
+    w.path = [point(best.node)];
+    w.still = true;
+  }
+
+  /**
+   * To the nearest point where it is seen whole and nobody who asks is covered. With none, to the
+   * one that shows its head, then the least hidden, if that is better than staying. It keeps its
+   * desk or its place in line, and goes back once it is answered.
+   */
+  function stepClear(w: Walker) {
+    if (w.area === null) {
+      stepToNode(w);
+      return;
+    }
+    let found: { x: number; z: number } | undefined;
+    // Where it stands counts only while it covers no other asker, nor is covered.
+    let best: { at?: { x: number; z: number }; head: boolean; area: number } | undefined =
+      meetsAsker(w, w.lx, w.lz) ? undefined : hiddenAt(w, w.lx, w.lz);
+    for (let ring = 1; !found && ring * CLEAR_STEP_M <= CLEAR_REACH_M; ring++) {
+      for (let way = 0; way < CLEAR_WAYS; way++) {
+        const angle = (way / CLEAR_WAYS) * 2 * Math.PI;
+        const x = w.lx + Math.sin(angle) * ring * CLEAR_STEP_M;
+        const z = w.lz + Math.cos(angle) * ring * CLEAR_STEP_M;
+        const body = { x: x + w.offX, z: z + w.offZ };
+        if (!covers.onGround(body) || !openWay(w, x, z)) continue;
+        if (!clearToStand(w, x, z) || meetsAsker(w, x, z)) continue;
+        const { head, area } = hiddenAt(w, x, z);
+        if (area === 0 && !inTheWay(w, x, z)) {
+          if (!found || !onPlace(w, x, z)) found = { x, z };
+        } else if (!best || Number(best.head) - Number(head) > 0) {
+          best = { at: { x, z }, head, area };
+        } else if (head === best.head && area < best.area) {
+          best = { at: { x, z }, head, area };
+        }
+      }
+    }
+    const to = found ?? best?.at;
+    if (!to) return;
+    w.aside ??= { ...w.last, x: w.lx, z: w.lz };
+    w.path = [{ ...w.last, ...to, free: true }];
+    w.still = true;
+  }
+
+  /** Whether a helper has come to rest since the last look: the crew layer walks it, not `step`. */
+  function helperArrived(w: Walker): boolean {
+    const at = byCrew(w) ? (options.drawnAt?.(w.view.id) ?? undefined) : undefined;
+    const was = w.drawn;
+    const moving = at !== undefined && (was === null || dist(was, at) > 1e-3);
+    w.drawn = at === undefined ? null : { x: at.x, z: at.z, moving };
+    return was?.moving === true && !moving;
+  }
+
+  /** Steps those who need it to where they are seen, or out of the way of one who asks. */
+  function makeRoom(atOnce: (w: Walker) => boolean) {
+    let moved = false;
+    // Newest first: of two, the one that came later moves.
+    for (const w of [...walkers.values()].reverse()) {
+      if (!needsRoom(w)) continue;
+      stepClear(w);
+      if (w.path.length === 0) continue;
+      moved = true;
+      if (atOnce(w)) snap(w);
+    }
+    // The plaza point it leaves may be the one another was denied.
+    if (!moved) return;
+    reconcile();
+    for (const w of walkers.values()) if (atOnce(w)) snap(w);
   }
 
   /** Cancels the trip: only the step to a safe place is still walked. */
@@ -715,7 +928,33 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     w.path = [];
   }
 
+  /** Takes up what `w` is to do now. One that stepped aside goes back by where it stood. */
   function retarget(w: Walker) {
+    const back = w.hold ? null : w.aside;
+    if (back === null) {
+      takeUp(w);
+      return;
+    }
+    w.aside = null;
+    const { lx, lz, last } = w;
+    // The way on is planned from the place it left, as though it were still there.
+    w.lx = back.x;
+    w.lz = back.z;
+    w.last = back;
+    w.path = [];
+    takeUp(w);
+    w.lx = lx;
+    w.lz = lz;
+    w.last = last;
+    // Somebody may have taken that place meanwhile: then it goes straight on, where it can.
+    const [next] = w.path;
+    const past =
+      next !== undefined && !clearToStand(w, back.x, back.z) && openWay(w, next.x, next.z);
+    if (!past) w.path = [back, ...w.path];
+    w.still = true;
+  }
+
+  function takeUp(w: Walker) {
     if (w.departing) {
       leaveQueue(w);
       releaseSlot(w);
@@ -766,7 +1005,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
 
   // Spawning.
 
-  function spawnPoint(w: Walker, parentId: string | undefined): Waypoint {
+  function spawnPoint(w: Walker, parentId: string | undefined, asks: boolean): Waypoint {
     const taken = (at: { x: number; z: number }) => {
       for (const o of walkers.values()) {
         if (o !== w && !o.view.gone && dist(o.view, at) < spacing * 1.5) return true;
@@ -801,7 +1040,10 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         cost: t === null ? i : (findPath(layout, node, t.node)?.length ?? Number.POSITIVE_INFINITY),
       }))
       .sort((a, b) => a.cost - b.cost || a.i - b.i);
-    const free = ranked.find((r) => !heldByOther(w, r.node) && !taken(pos(r.node)));
+    const open = ranked.filter((r) => !heldByOther(w, r.node) && !taken(pos(r.node)));
+    // With nowhere to go it waits here and may ask from here; one that asks already stays here.
+    const clear = t === null || asks ? open.find((r) => !crowds(w, pos(r.node))) : undefined;
+    const free = clear ?? open[0];
     if (free) return point(free.node);
     // Every plaza point is taken: a free spot on a ring inside the plaza, joined to its center.
     const c = pos(layout.plazaNodeId);
@@ -844,12 +1086,15 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       area: intent.area ?? intent.initialArea ?? null,
       hold: false,
       halted: false,
+      drawn: null,
       backing: false,
+      aside: null,
       pending: null,
       cut: null,
       still: true,
       turnMs: 0,
       guessed: false,
+      parentId: intent.parentId,
       breakNode: null,
       rest: intent.rest ?? "working",
       departing: false,
@@ -883,7 +1128,10 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     // Waiting for its destination to last: it stands where it is.
     if (w.pending !== null) return;
     const end = w.path[w.path.length - 1];
-    if (end !== undefined) moveTo(w, end);
+    if (end !== undefined) {
+      moveTo(w, end);
+      arrived = true;
+    }
     w.path = [];
     w.turnMs = 0;
     // One stopped by a request keeps its place in the lane, and its way out of a line.
@@ -1026,6 +1274,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         w.offZ = 0;
       }
       settle(w);
+      arrived = true;
     }
     w.view.x = w.lx + w.offX;
     w.view.z = w.lz + w.offZ;
@@ -1091,6 +1340,9 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     if (changed) reconcile();
   }
 
+  /** Somebody finished a walk since the last look for room. */
+  let arrived = false;
+
   /** The break spot an area change cancelled, per agent, ignored until the intent changes it. */
   const cancelledSpot = new Map<string, string>();
 
@@ -1110,6 +1362,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
           intent.area === null ? (w.pending?.guessed ?? w.guessed) : intent.guessed === true;
         const revived = w.departing;
         w.rest = intent.rest ?? "working";
+        w.parentId = intent.parentId;
         // New work somewhere else ends the break.
         const spotKey =
           intent.breakSpot === undefined
@@ -1162,7 +1415,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
           w.guessed = guessed;
           w.hold = false;
           retarget(w);
-          const spawn = spawnPoint(w, intent.parentId);
+          const spawn = spawnPoint(w, intent.parentId, hold);
           w.exitNode = spawn.node;
           moveTo(w, spawn);
           // Route from the spawn point onto the streets, not along the path planned from the plaza.
@@ -1183,6 +1436,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
           fresh.push(w);
         } else {
           retarget(w);
+          // Before the next one is taken up, so that of two the later one moves.
+          if (w.hold && needsRoom(w)) stepClear(w);
           // Only now: a request that stops the walk under way reads that walk's own certainty.
           w.guessed = guessed;
         }
@@ -1199,6 +1454,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       if (syncOptions.place === true) {
         for (const w of fresh) snap(w);
       }
+      makeRoom((w) => syncOptions.place === true && fresh.includes(w));
       for (const w of walkers.values()) present(w);
     },
 
@@ -1218,10 +1474,18 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         for (const w of walkers.values()) settle(w);
         confirm(nowMs);
       }
+      for (const w of walkers.values()) if (helperArrived(w)) arrived = true;
+      // One who has just come to rest may stand over one who asks, and no new intent says so.
+      if (arrived) {
+        arrived = false;
+        makeRoom(() => reducedMotion);
+      }
       for (const w of walkers.values()) present(w);
     },
 
     get: (id) => walkers.get(id)?.view,
+
+    lines: () => [...queues],
 
     route(id) {
       const w = walkers.get(id);

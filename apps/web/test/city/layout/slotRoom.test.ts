@@ -21,6 +21,23 @@ function pairs(area: string) {
 }
 
 describe("room at the workstations", () => {
+  // The design: a fifth worker must have a real slot (M11.24).
+  it("gives the Workshop five places", () => {
+    expect(slots.filter(({ areaId }) => areaId === "workshop").length).toBeGreaterThanOrEqual(5);
+  });
+
+  it("keeps the Workshop's places clear of every neighbor's", { timeout: 20_000 }, () => {
+    const covered = slots
+      .filter(({ areaId }) => areaId === "workshop")
+      .flatMap((a) =>
+        slots
+          .filter(({ areaId }) => areaId !== "workshop")
+          .map((b) => [`${a.id} / ${b.id}`, overlap(a, b, EVERY_POSE)] as const),
+      )
+      .filter(([, pixels]) => pixels > 0);
+    expect(covered).toEqual([]);
+  });
+
   it.each(AREA_IDS)("keeps the standing bodies at %s apart", (area) => {
     const covered = pairs(area)
       .map(([a, b]) => [`${a.id} / ${b.id}`, overlap(a, b, STANDING)] as const)
@@ -44,13 +61,16 @@ describe("room at the workstations", () => {
         const forecourt = FORECOURT.has(slot.areaId) && slot.z > -7.2 && slot.z < -3.6;
         if (forecourt && street.axis === "z" && street.at === -5) continue;
         const off = Math.abs(slot[street.axis] - street.at) - street.width / 2;
-        const brush = slot.areaId === "workshop" && slot.z > -8 ? -0.16 : 0.19;
+        // Along the Workshop's side wall the pavement is narrower than a robot: it stands at the
+        // kerb, not in the roadway.
+        const front = slot.areaId === "workshop" && slot.z > -8;
+        const brush = front ? -0.16 : slot.areaId === "workshop" && slot.x < 5 ? 0 : 0.19;
         if (off < brush) wrong.push(`${slot.id} in a street at ${street.at}`);
       }
       for (const area of areas) {
         const door = doorThreshold(area);
-        const front = slot.z - door.z;
-        if (Math.abs(slot.x - door.x) < 0.9 && front > -0.2 && front < 1.4)
+        const ahead = slot.z - door.z;
+        if (Math.abs(slot.x - door.x) < 0.9 && ahead > -0.2 && ahead < 1.4)
           wrong.push(`${slot.id} in the ${area.id} door`);
       }
       const end = nodeById(CITY_LAYOUT, slot.anchorId);
