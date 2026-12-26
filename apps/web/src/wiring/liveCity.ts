@@ -22,6 +22,7 @@ import {
   filterProject,
   listedLastEventAt,
   moreRecent,
+  type ProjectSummary,
   projectFilter,
   projectSelection,
   recordingOf,
@@ -33,6 +34,7 @@ import type { CardTarget } from "../overlays/action-card/index.ts";
 import { type AttentionFeed, asksYou, EMPTY_ATTENTION_FEED } from "../overlays/header/attention.ts";
 import { attentionStore } from "../overlays/header/attentionSync.ts";
 import { getSettingsStore } from "../overlays/settings/store.ts";
+import { SESSION_HEADER } from "../pairing/pair.ts";
 import { useSession } from "../pairing/session.tsx";
 import type { DescribedProject } from "./agentWords.ts";
 
@@ -561,15 +563,48 @@ export function createLiveCity(surface: Surface) {
     let listed: ReadonlySet<string> = new Set();
 
     // Told apart here, where `live` is known, before the store's subscribers hear of the change.
-    const { applyEvent } = city.getState();
-    /** When the engine received the last event applied to each project. */
+    const { applyEvent, loadProject } = city.getState();
+    /** When the engine received the last event of each project that it has said of. */
     const applied = new Map<string, string>();
-    city.setState({
-      applyEvent(projectId, event, info) {
-        const before = applied.get(projectId);
-        if (before === undefined || Date.parse(event.receivedAt) > Date.parse(before)) {
-          applied.set(projectId, event.receivedAt);
+    const heard = (projectId: string, at: string) => {
+      const before = applied.get(projectId);
+      if (before === undefined || Date.parse(at) > Date.parse(before)) applied.set(projectId, at);
+    };
+    // Without a tail, as on a watch, a snapshot that replaced events says nothing of when the last
+    // of them was stored, and no frame of the city's does: the engine's list is read again, for
+    // History's choice alone.
+    const stopping = new AbortController();
+    let reading = false;
+    let readAgain = false;
+    const readTimes = async () => {
+      readAgain = true;
+      if (reading) return;
+      reading = true;
+      try {
+        while (readAgain) {
+          readAgain = false;
+          const response = await globalThis.fetch("/v1/projects", {
+            headers: { [SESSION_HEADER]: secret },
+            signal: stopping.signal,
+          });
+          if (!response.ok) break;
+          const { projects } = (await response.json()) as { projects: ProjectSummary[] };
+          for (const { id, lastEventAt } of projects) if (lastEventAt) heard(id, lastEventAt);
         }
+      } catch {
+        // The choice goes by what was heard.
+      } finally {
+        reading = false;
+      }
+    };
+    city.setState({
+      loadProject(projectId, loaded) {
+        const held = city.getState().projects.get(projectId)?.cursor ?? 0;
+        loadProject(projectId, loaded);
+        if (loaded.recent.status === "unavailable" && loaded.state.head !== held) void readTimes();
+      },
+      applyEvent(projectId, event, info) {
+        heard(projectId, event.receivedAt);
         if (info.live) pending = { projectId, event };
         try {
           applyEvent(projectId, event, info);
@@ -736,6 +771,7 @@ export function createLiveCity(surface: Surface) {
       if (stopped) return;
       stopped = true;
       running = null;
+      stopping.abort();
       if (recordingOf.choose === recordingProject) recordingOf.choose = undefined;
       clearInterval(timer);
       offCity();

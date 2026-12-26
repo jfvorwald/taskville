@@ -163,7 +163,10 @@ describe("History of one project", () => {
       ] as const) {
         await page.viewport(width, height);
         await expect
-          .element(page.getByRole(width < 1000 ? "combobox" : "group", { name: /^Projects?$/u }), WAIT)
+          .element(
+            page.getByRole(width < 1000 ? "combobox" : "group", { name: /^Projects?$/u }),
+            WAIT,
+          )
           .toBeInTheDocument();
         // Long enough for a list to be read and a default to be applied.
         await new Promise((resolve) => setTimeout(resolve, 300));
@@ -519,6 +522,56 @@ describe("History across projects", () => {
 });
 describe("which project History opens", () => {
   const joins = { role: "dev", kind: "session" } as const;
+
+  // Breaks if a watch, which reads no tail, forgets when a project whose events it missed
+  // last did anything.
+  it("opens on a watch the project whose missed events a snapshot replaced", async () => {
+    const harness = appEngine();
+    const alpha = eventLog("alpha");
+    const beta = eventLog("beta");
+    const lead = (emit: typeof alpha, id: string, at: number) =>
+      emit(
+        "agent.registered",
+        { ...joins, sourceAgentId: "lead", displayName: `${id} lead` },
+        { agentId: "lead", at },
+      );
+    harness.engine.add("alpha", [lead(alpha, "alpha", 5)]);
+    harness.engine.add("beta", [lead(beta, "beta", 20)]);
+    const asked: string[] = [];
+    const fetcher: typeof fetch = (input, init) => {
+      asked.push(String(input));
+      return harness.fetch(input, init);
+    };
+    await mount({ fetch: fetcher }, { list: false, surface: "watch" });
+    await openList();
+    await expect.poll(() => rows().length, WAIT).toBe(2);
+    await closeList();
+    const of = (end: string) => asked.filter((url) => url.endsWith(end)).length;
+    await expect.poll(() => of("/v1/projects"), WAIT).toBeGreaterThan(0);
+    const [snapshots, lists] = [of("/alpha/snapshot"), of("/v1/projects")];
+
+    act(() => {
+      harness.engine.append(
+        alpha(
+          "tool_call.started",
+          { toolCallId: "t9", toolName: "Bash", summary: "weigh the kites" },
+          { agentId: "lead", sessionId: "s1", at: 40 },
+        ),
+      );
+      harness.engine.gap("alpha");
+    });
+    await expect.poll(() => of("/alpha/snapshot"), WAIT).toBe(snapshots + 1);
+    await expect.poll(() => of("/v1/projects"), WAIT).toBe(lists + 1);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(of("/v1/projects")).toBe(lists + 1);
+    // A watch reads no tail for this.
+    expect(asked.filter((url) => url.includes("/v1/timelines/"))).toEqual([]);
+
+    await openHistory();
+    await expect.poll(recording, WAIT).toBe(true);
+    await openList();
+    await expect.poll(listed, WAIT).toEqual(["alpha lead"]);
+  });
 
   it("opens the project whose event the city applied last, its recent events not read", async () => {
     const harness = appEngine();
