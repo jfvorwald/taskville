@@ -11,6 +11,147 @@ describe("localLine", () => {
     expect.soft(localLine(` \t${breakChar}private synthetic tail`)).toBeUndefined();
   });
 
+  // Decision #608 D1 (reviews 147 and 414): naming a feature, as in `password reset`, does not make
+  // a credential word harmless. Its code or link can stand anywhere and be spelled in any way.
+  it.each([
+    ["a relative link", "Open the password reset at /reset/9WK4M7BTQE now"],
+    ["a relative link before it", "Is /reset/9WK4M7BTQE right for the password reset page?"],
+    ["a link with only a query", "Use reset?ticket=plumword to finish the password reset"],
+    ["a numeric code before it", "Use 482913 to finish the password reset"],
+    [
+      "a code in other digits",
+      "Use \u0664\u0668\u0662\u0669\u0661\u0663 to finish the password reset",
+    ],
+    ["a named code before it", "QWXKPL is the code for the password reset"],
+    ["a code before a second feature", "Password reset: QWXKPL; token refresh follows"],
+    ["a plain word", "plumword finishes the password reset"],
+  ])("omits a feature name with %s", (_name, line) => {
+    expect(localLine(line)).toBeUndefined();
+  });
+
+  it.each([
+    ["a link", "Is /reset/9WK4M7BTQE right?\nIt opens the password reset page."],
+    ["a code", "482913\nThat finishes the password reset."],
+    ["a value given again on its own line", "Use orchid.\nPassword reset:\norchid"],
+    ["a value given again and indented", "QWXKPL finishes the reset.\nPassword reset:\n  QWXKPL"],
+    ["a word that a wrapped name explains", "plumword\nis what the API\nkey should be."],
+    ["a name that wraps onto the next line", "plumword is the new API\nkey."],
+  ])("omits a first line with %s that a later line explains", (_name, text) => {
+    expect(localLine(text)).toBeUndefined();
+  });
+
+  // Review 420: a credential is found by the words of the text, not by how they are joined.
+  it.each([
+    ["a hyphen", "Use 482913 as the password-reset code"],
+    ["another qualifier", "orchid is the license key"],
+    ["a qualifier and a plural", "The access tokens are orchid and plum"],
+    ["a word inside a name", "orchid goes into passwordResetValue"],
+    ["an acronym", "orchid goes into DBTokenValue"],
+    ["a joined lowercase name", "orchid is the authtoken"],
+    ["a file name", "orchid is in token.txt"],
+    ["a deploy key", "orchid opens it as the deploy key"],
+    ["a recovery code", "482913 is the recovery code"],
+    ["a one-time code", "482913 is the one-time code"],
+    ["an OTP", "482913 is the OTP"],
+    ["a digit after the word", "orchid is password1"],
+    ["a plural setting name", "Put orchid into STRIPE_KEYS"],
+    ["a capital inside the word", "PassCode: 482913"],
+    ["a joined lowercase phrase", "Set passwordresetcode to 482913"],
+    ["a joined token name", "Set tokenvalue to orchid"],
+    ["refresh tokens", "The refresh tokens are orchid and plum"],
+    ["an MFA code", "482913 is the MFA code"],
+    ["a pairing code", "482913 is the pairing code"],
+    ["a hyphen in the word", "Pass-code: 482913"],
+    ["a plural of a short name", "The OTPs are 482913 and 112233"],
+    ["a short name before an underscore", "Set OTP_VALUE to 482913"],
+    ["a short name after an underscore", "Set MY_BEARER to orchid"],
+    ["a token name with more words", "Set github_pat_value to orchid"],
+    ["a long token name", "Set github_pat_rotation_account_password to plumword"],
+    ["a joined lowercase code", "recoverycode: 482913"],
+    ["capitals with a small plural", "The API KEYs are orchid and plum"],
+    ["an underscore and camel case", "Set db_recoveryCode to 482913"],
+  ])("omits a line that names a credential with %s", (_name, line) => {
+    expect(localLine(line)).toBeUndefined();
+  });
+
+  it.each([
+    ["a file name after the word", "orchid opens it.\nUse that as the secret\nkey.pem comes later"],
+    ["U+0085 inside the name", "orchid is the new API\u0085key."],
+    ["quotes around its second word", "orchid is the new API\n`key`."],
+    ["a list between its words", "orchid is the new API\n- key"],
+    ["quotes inside the word", 'orchid opens it.\nIt is the pass""word'],
+    ["a program and its flag on two lines", "Use orchid as the mysql\n-p argument"],
+    ["a continued command", 'DB=orchid\nredis-cli \\\n  auth "$DB"'],
+    ["a word that wraps", "Use 482913 as your pass\ncode."],
+    ["a word that wraps at U+0085", "Use 482913 as your pass\u0085code."],
+    ["a password that wraps", "Use orchid as your pass\nword."],
+    ["a wrapped and deeply indented word", `Use 482913 as your pass\n${" ".repeat(80)}code.`],
+    ["a wrapped and deeply indented name", `Use orchid as your API\n${" ".repeat(80)}key.`],
+    [
+      "a long setting name that starts like a GitHub token",
+      "482913\nSet github_pat_production_rotation_otp_value to that",
+    ],
+    ["a basic header below the word itself", "Use plumword for HTTP Basic\nBasic QTpBQUFB"],
+  ])("omits a first line when a later line names a credential with %s", (_name, text) => {
+    expect(localLine(text)).toBeUndefined();
+  });
+
+  it.each([
+    "Sort the rows by the primary key",
+    "Use the cache key of the project",
+    "Which error code should the page show?",
+    "How many tokens did this session use?",
+    "Reset the code owners file",
+    "The tokenizer splits the words",
+    "Preset codes live in presets.ts",
+    "Process keys in the order they come",
+    "Forward it with ssh -p 2222 host",
+  ])("keeps a line with an ordinary key, code or count: %s", (line) => {
+    expect(localLine(`${line}\nThen run the tests.`)).toBe(line);
+  });
+
+  it("omits a named credential in every casing and with every joiner", () => {
+    const pairs = [
+      ..."api access client license master private signing deploy ssh recovery"
+        .split(" ")
+        .map((k) => [k, "key"]),
+      ..."recovery reset login access mfa pairing verification".split(" ").map((k) => [k, "code"]),
+      ..."access refresh session api".split(" ").map((k) => [k, "token"]),
+      ["pass", "code"],
+      ["pass", "phrase"],
+      ["client", "secret"],
+      ["password", "reset"],
+    ] as const;
+    const title = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
+    const casings: ((first: string, second: string) => [string, string])[] = [
+      (first, second) => [first, second],
+      (first, second) => [first, title(second)],
+      (first, second) => [title(first), title(second)],
+      (first, second) => [first.toUpperCase(), title(second)],
+      (first, second) => [first.toUpperCase(), second.toUpperCase()],
+    ];
+    const joiners = ["", " ", "-", "_", ".", "\n", "\u0085", "\n  - ", " `", '" "'];
+    const shown: string[] = [];
+    for (const [one, two] of pairs) {
+      for (const casing of casings) {
+        for (const ending of ["", "s"]) {
+          for (const joiner of joiners) {
+            // Only the kinds of codes and keys go over a line break. `pass` alone is a verb.
+            if (one === "pass" && !["", " ", "-", "_"].includes(joiner)) continue;
+            const [first, second] = casing(one, two);
+            for (const text of [
+              `orchid is the ${first}${joiner}${second}${ending}`,
+              `orchid opens it.\nIt is the ${first}${joiner}${second}${ending}, as agreed.`,
+            ]) {
+              if (localLine(text) !== undefined) shown.push(text);
+            }
+          }
+        }
+      }
+    }
+    expect(shown).toEqual([]);
+  });
+
   it("omits text when no string was supplied", () => {
     for (const value of [undefined, null, 123, ["synthetic"], { title: "synthetic" }]) {
       expect(localLine(value)).toBeUndefined();
@@ -236,8 +377,22 @@ describe("localLine", () => {
     "Change the password. Then run the tests",
     "Rename getUserToken to readToken",
     "password: reset flow is broken on mobile",
+    "Should I add a password reset page?",
+    "Don't change the password reset copy",
+    "Add a token counter to the header",
+    "Add bearer token support to the client",
+    "Fix the password form, then deploy",
+    "Update the API key docs: they're out of date",
+    "Set up token refresh",
+    "Write tests for src/auth/token.ts",
+    "Fix the password reset email and its tests",
   ])("prefers to omit the harmless mention %j over guessing", (prompt) => {
     expect(localLine(prompt)).toBeUndefined();
+  });
+
+  it("shows a complete fine-grained GitHub token as its mask", () => {
+    const token = `github_pat_${"a1B2c3D4e5F".repeat(2)}_${"a1B2c3D4e5F6g7H8".repeat(4).slice(0, 59)}`;
+    expect(localLine(`Check ${token} now`)).toBe(`Check ${maskMarker("github-token")} now`);
   });
 
   it("shows a fixed-format token in place only when nothing else can pass a credential", () => {
@@ -335,9 +490,11 @@ describe("localLine", () => {
     ["a dotted word", "a."],
     ["assignments", "a="],
   ])("stays fast on a long run of %s", (_name, piece) => {
-    const started = performance.now();
+    // CPU time, because other work on the machine makes this process wait.
+    const before = process.cpuUsage();
     localLine(`Progress${piece.repeat(240_000 / piece.length)}done`);
-    expect(performance.now() - started).toBeLessThan(500);
+    const { user, system } = process.cpuUsage(before);
+    expect((user + system) / 1000).toBeLessThan(500);
   });
 
   it("omits a flag spelled in joined strings", () => {
@@ -352,12 +509,8 @@ describe("localLine", () => {
   it.each([
     "Fix the login bug on the settings page",
     "Fix the login page - the button is off",
-    "Don't change the password reset copy",
-    "Add a token counter to the header",
-    "Add bearer token support to the client",
     "Write a basic test for the parser",
     "Add basic authentication to the proxy",
-    "Fix the password form, then deploy",
     "Why does `pnpm build` fail with --force?",
     "The user can't log in after we rotate keys",
     "Use curl to check the health route",
@@ -369,18 +522,14 @@ describe("localLine", () => {
     "Set PORT=8080 and restart",
     "Make the author name bold",
     "Review PR 594 and tell me what's left",
-    "Update the API key docs: they're out of date",
     "mysql migrations are slow",
-    "Write tests for src/auth/token.ts",
     'Let\'s ship "dark mode" today',
     "tokens: how many did we use?",
     "key: value parsing is wrong in config.ts",
     "ssh -v -p 2222 host",
     "Check `http://localhost:3000` again",
-    "Set up token refresh",
     "Plot it with sk-learn",
     "The auth page is slow",
-    "Fix the password reset email and its tests",
     "redis-cli info shows too many clients",
     "Bypass the cache and surpass the old compass overpass demo",
     "Make the tests pass",
@@ -515,12 +664,6 @@ it.each([
   expect(localLine(text)).toBeUndefined();
 });
 
-it("keeps the line when later text only names a feature", () => {
-  expect(localLine("Settings page fixes\nThen look at the password reset page.")).toBe(
-    "Settings page fixes",
-  );
-});
-
 it("omits an opaque token that wraps before its inner equals sign", () => {
   const half = "qzxvkjwpmbtr".repeat(4);
   expect(localLine(`Check ${half}\n=${"Q7Z2L9V4N8R1W6K3H5G0J".repeat(2)}`)).toBeUndefined();
@@ -548,13 +691,6 @@ it.each([
   expect(localLine(place(token))).toBeUndefined();
 });
 
-it("gives a clipped line that ends in a feature name again", () => {
-  const text = `${"Review the settings page and ".repeat(3).slice(0, 81)}password reset for everyone`;
-  const line = localLine(text);
-  expect(line).toMatch(/password reset…$/u);
-  expect(localLine(line)).toBe(line);
-});
-
 it("keeps a masked token that ends a question before a later line", () => {
   const token = `ghp_${"a1B2c3D4e5F6".repeat(3)}`;
   const mask = maskMarker("github-token");
@@ -564,12 +700,10 @@ it("keeps a masked token that ends a question before a later line", () => {
 
 it("gives every clipped line again, wherever the clip falls", () => {
   const phrases = [
-    "password reset page and more words",
-    "token refresh endpoint and more words",
+    "a tokens-per-minute chart and more words",
     "sk-learn models and more words",
-    "secret rotation policy, then pass=ed tests",
     "👩‍💻 family 👨‍👩‍👧 and more words",
-    "a Bearer token support page with basic authentication notes",
+    "a page with basic authentication notes",
   ];
   const lost: string[] = [];
   for (const phrase of phrases) {
@@ -581,7 +715,4 @@ it("gives every clipped line again, wherever the clip falls", () => {
     }
   }
   expect(lost).toEqual([]);
-  // The clip falls right after `password`, which reads as a secret without `reset`.
-  const before = `${"go on ".repeat(14)}ab`;
-  expect(localLine(`${before} password reset page`)).toBe(`${before}…`);
 });

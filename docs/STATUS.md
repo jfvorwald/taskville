@@ -2,7 +2,7 @@
 
 Lead-owned cross-session summary. Teammates write their own reports in [tasks/](tasks/).
 
-**Updated 2026-12-24 UTC.** The owner passed [G9](https://github.com/jfvorwald/taskville/issues/566) and chose **A, the living miniature**, with Courier for main sessions and Pip for helpers. The gate remains open by request. The [M11 ledger](../tickets.md) tracks the [design](superpowers/specs/2026-12-23-living-miniature-design.md) and [implementation plan](superpowers/plans/2026-12-23-living-miniature.md). Main at d1aa70bc includes the synthetic recording (#569), design (#592), shared viewer policy (#593), the delayed notice fix (#594), the observed work rule (#607), prompt protection (#595), the six landmarks (#596), a steadier pacer test (#610) and Courier and Pip (#611).
+**Updated 2026-12-26 UTC.** The owner passed [G9](https://github.com/jfvorwald/taskville/issues/566) and chose **A, the living miniature**, with Courier for main sessions and Pip for helpers. The gate remains open by request. The [M11 ledger](../tickets.md) tracks the [design](superpowers/specs/2026-12-23-living-miniature-design.md) and [implementation plan](superpowers/plans/2026-12-23-living-miniature.md). Main at 82f790d5 has everything up to #586, #615 and #629: the data, the honest words, the exact review of a request, the moving city, and cards and lists that read at every size. The city with every project still shows only in test builds until #587 merges.
 
 ## M11 decisions and evidence
 
@@ -19,7 +19,26 @@ Lead-owned cross-session summary. Teammates write their own reports in [tasks/](
 - [#596](https://github.com/jfvorwald/taskville/pull/596) merged [the six landmarks](tasks/M11.14.md) at 10ac97a8. The city has the shape of A, with room for people to wait and walk at every building. On Ubuntu under WSL2, 7,385 workspace tests, 15 app scenarios and 1,198 browser tests passed.
 - [#610](https://github.com/jfvorwald/taskville/pull/610) merged [the idle pacer test with its own clock](tasks/M11.23.md) at 5b89ee59. The old test failed on a busy machine while the pacer was right. Together with #582, 7,517 workspace tests, 15 app scenarios and 1,210 browser tests passed on Ubuntu under WSL2.
 - [#611](https://github.com/jfvorwald/taskville/pull/611) merged [Courier and Pip](tasks/M11.15.md) at d1aa70bc. An amber palm and ring mean that someone needs you, and every chest carries its project's color. On Ubuntu under WSL2, 7,520 workspace tests, 15 app scenarios and 1,214 browser tests passed. #583 has the open points on spacing and movement.
-- #575 and #576 are built and wait for [#608](https://github.com/jfvorwald/taskville/issues/608). The tickets left in M11 depend on them. #567 governs the hosted half and #568 governs publishing. Write the retrospective at the end of each milestone.
+- On 26 December the owner answered [#608](https://github.com/jfvorwald/taskville/issues/608) (both defaults) and [#622](https://github.com/jfvorwald/taskville/issues/622) (after a reconnect, announce each open request once, #623). 15 tickets then merged in order, each by its own PR. Before each merge `pnpm check` ran on exactly what `main` would become. It passed every time but once: at #578 a speed test failed on the busy machine and passed three of three runs alone (#629).
+  - [#624](https://github.com/jfvorwald/taskville/pull/624) [M11.07](tasks/M11.07.md) warns when a main session that was working goes silent for ten minutes. #608 D2 accepts its rare orderings around a restart.
+  - [#597](https://github.com/jfvorwald/taskville/pull/597) [M11.08](tasks/M11.08.md) keeps questions and plans in the session that asked, and shows no preview line when the text names a credential (#608 D1).
+  - [#625](https://github.com/jfvorwald/taskville/pull/625) [M11.11](tasks/M11.11.md) carries every project on one stream, and only a paired window keeps a request waiting.
+  - [#626](https://github.com/jfvorwald/taskville/pull/626) [M11.21](tasks/M11.21.md) clears a request given back to the terminal once its turn has ended.
+  - [#627](https://github.com/jfvorwald/taskville/pull/627) [M11.12](tasks/M11.12.md) adds the client data of a city with every project.
+  - [#628](https://github.com/jfvorwald/taskville/pull/628) [M11.10](tasks/M11.10.md) keeps a session's title and one masked prompt line for the paired window only.
+  - [#630](https://github.com/jfvorwald/taskville/pull/630) [M11.22](tasks/M11.22.md) shows every project in a test build.
+  - [#631](https://github.com/jfvorwald/taskville/pull/631) [M11.16](tasks/M11.16.md) shows why someone walks, and stops them for a request.
+  - [#632](https://github.com/jfvorwald/taskville/pull/632) [M11.13](tasks/M11.13.md) says the same honest words in labels, the list and for a screen reader.
+  - [#633](https://github.com/jfvorwald/taskville/pull/633) [M11.17](tasks/M11.17.md) keeps Allow off until the exact input was on screen.
+  - [#634](https://github.com/jfvorwald/taskville/pull/634) [M11.25](tasks/M11.25.md) recognizes a test run by its command.
+  - [#635](https://github.com/jfvorwald/taskville/pull/635) [M11.26](tasks/M11.26.md) does not hold a request whose input JSON cannot keep.
+  - [#636](https://github.com/jfvorwald/taskville/pull/636) [M11.27](tasks/M11.27.md) keeps a Codex request open until its own command has finished.
+  - [#637](https://github.com/jfvorwald/taskville/pull/637) [M11.24](tasks/M11.24.md) keeps crews and waiting lines clear of whoever asks.
+  - [#638](https://github.com/jfvorwald/taskville/pull/638) [M11.32](tasks/M11.32.md) measures the preview filter's speed in processor time, so other work on the machine cannot fail it.
+- Of the page's tickets, #591 and #585 had the whole browser suite and the app tests on their own branch, #583 and #584 together, and #615 only the browser tests of the city. One full run on `main` comes with #587.
+- [#641](https://github.com/jfvorwald/taskville/pull/641) merged [M11.18](tasks/M11.18.md) at 82f790d5. Each open request is a numbered card that covers nobody, a phone gets a short city and then the list, and single keys open a request but never answer one. On Ubuntu under WSL2, 8,736 workspace tests passed on what `main` became, and 748 of 748 browser tests of the changed parts. The last review passed.
+- [#640](https://github.com/jfvorwald/taskville/issues/640) asks the owner whether windows should also be lit by day. Until then they stay dark by day.
+- Left in M11: #587 is in review, #621 brings the running city to the approved look, then #588 proves it against the study. #619, #620 and #623 are small follow-ups. #612 waits for the owner. #567 governs the hosted half and #568 governs publishing. Write the retrospective at the end of each milestone.
 
 ## Earlier work
 

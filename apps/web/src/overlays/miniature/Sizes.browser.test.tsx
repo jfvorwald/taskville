@@ -427,9 +427,19 @@ it("goes to the slot of the request a key opened, not back to the button of the 
 });
 
 it.each([
-  ["to the button of the list when the request opened from it has closed", "asker-3-first"],
-  ["to the slot that the request opened from the list has come into", "asker-1-first"],
-])("goes back %s", async (_name, gone) => {
+  [
+    "to the button of the list when the request opened from it has closed",
+    "asker-3-first",
+    "Close",
+  ],
+  ["to the slot that the request opened from the list has come into", "asker-1-first", "Close"],
+  [
+    "to the button of the list when the request opened from it has closed",
+    "asker-3-first",
+    "Escape",
+  ],
+  ["to the slot that the request opened from the list has come into", "asker-1-first", "Escape"],
+])("goes back %s (%s gone, by %s)", async (_name, gone, way) => {
   const { engine } = askers(4);
   await appOn(engine, "p", COMPACT);
   await vi.waitFor(() => expect(button(/^3 more requests$/u)).toBeDefined(), WAIT);
@@ -449,7 +459,8 @@ it.each([
     },
   );
   await vi.waitFor(() => expect(button(/^2 more requests$/u)).toBeDefined(), WAIT);
-  await userEvent.click(button(/^Close$/u) as HTMLElement);
+  if (way === "Escape") await userEvent.keyboard("{Escape}");
+  else await userEvent.click(button(/^Close$/u) as HTMLElement);
   const back = () =>
     all('[data-request="asker-3-first"]')[0] ?? button(/^2 more requests$/u) ?? null;
   await vi.waitFor(() => expect(document.activeElement).toBe(back()), SOON);

@@ -139,7 +139,9 @@ function useWayBack(projectOf: (agentId: string) => string) {
           const now = document.activeElement;
           // Something else opened meanwhile keeps the keyboard where it is.
           if (selectionStore.getSnapshot() !== null) return;
-          if (now !== null && now !== document.body && now !== passed) return;
+          // As its list goes, that list's button takes the keyboard, for want of the row.
+          const forTheRow = left.listed && now?.matches(BUTTON);
+          if (now !== null && now !== document.body && now !== passed && !forTheRow) return;
           ((shown(from) ? from : null) ?? backFrom(left, projectId))?.focus();
         });
       });
