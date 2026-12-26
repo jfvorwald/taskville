@@ -106,6 +106,11 @@ export function HistoryControls() {
       ) : null}
       <TimelinePicker />
       {history.error ? <span role="status">{history.error}</span> : null}
+      {history.retry ? (
+        <button type="button" data-history-retry="" onClick={history.retry}>
+          Try again
+        </button>
+      ) : null}
     </div>
   );
   return (

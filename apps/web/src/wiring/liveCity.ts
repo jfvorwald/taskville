@@ -19,6 +19,8 @@ import {
 import {
   DEFAULT_PROJECT_ID,
   filterProject,
+  listedLastEventAt,
+  moreRecent,
   projectFilter,
   projectSelection,
   recordingOf,
@@ -186,13 +188,13 @@ function createMerge(ids: ReturnType<typeof createIds>) {
   };
 }
 
-/** When the project last did anything, by what is read of it. */
-function changedAt({ recent, state }: ProjectView): number {
-  const times = [
-    recent.events.at(-1)?.receivedAt,
-    ...Object.values(state?.agents ?? {}).map((agent) => agent.lastSeenAt),
-  ];
-  return Math.max(0, ...times.map((at) => (at === undefined ? 0 : Date.parse(at))));
+/**
+ * When the project last did anything and how far its log goes, by the engine's own times only: a
+ * source's clock may be far ahead. Without a recent event at hand, what the list said.
+ */
+function activityOf({ projectId, recent, cursor }: ProjectView) {
+  const lastEventAt = recent.events.at(-1)?.receivedAt ?? listedLastEventAt(projectId);
+  return { id: projectId, lastEventAt, head: cursor };
 }
 
 const URGENCY = { needs_you: 0, trouble: 1, waiting: 2 } as const;
@@ -367,7 +369,14 @@ export function createLiveCity() {
   const scene = heard.store;
   /** What the city draws and its cards say: `scene`, limited as the header's filter says. */
   const shown = createHeard(seedOf);
-  const drawn = Object.assign(shown.store, { pagesOf: scene });
+  const drawn = Object.assign(shown.store, {
+    pagesOf: scene,
+    /** Under a filter only its project's queues stand at Dispatch. */
+    queued: (teamId: string) => {
+      const filter = projectFilter.getState().projectId;
+      return filter === null || ids.ref(teamId)?.projectId === filter;
+    },
+  });
   /** Told after every change of the city, also one that shows nothing new. */
   const watchers = new Set<() => void>();
   const changed = () => {
@@ -462,8 +471,8 @@ export function createLiveCity() {
   let limited: { from: ProjectState; who: string; state: ProjectState } | undefined;
 
   /**
-   * Puts the scene in the drawn store. Under a filter only its project's people and team queues are
-   * drawn, with whoever asks for the viewer in any other, and whoever is open.
+   * Puts the scene in the drawn store. Under a filter only its project's people are drawn, with
+   * whoever asks for the viewer in any other and whoever is open, and each with their team.
    */
   function showDrawn(): void {
     const all = scene.getState();
@@ -477,11 +486,19 @@ export function createLiveCity() {
       );
       const who = JSON.stringify([filter, kept.map(([id]) => id)]);
       if (limited?.from !== state || limited.who !== who) {
-        const own = Object.entries(state.teams).filter(([id]) => ids.ref(id)?.projectId === filter);
+        // A drawn person keeps their team, which says whose dot they wear and where they walk.
+        const agents = Object.fromEntries(kept);
+        const theirs = new Set(kept.map(([, agent]) => agent.teamId));
+        const teams = Object.entries(state.teams).filter(
+          ([id, team]) =>
+            ids.ref(id)?.projectId === filter ||
+            theirs.has(id) ||
+            Object.hasOwn(agents, team.leadAgentId),
+        );
         limited = {
           from: state,
           who,
-          state: { ...state, agents: Object.fromEntries(kept), teams: Object.fromEntries(own) },
+          state: { ...state, agents, teams: Object.fromEntries(teams) },
         };
       }
       state = limited.state;
@@ -619,8 +636,8 @@ export function createLiveCity() {
       const owner = selected === null ? undefined : ids.ref(selected)?.projectId;
       if (owner !== undefined) return owner;
       return [...city.getState().projects.values()]
-        .map((view) => ({ id: view.projectId, at: changedAt(view) }))
-        .sort((a, b) => b.at - a.at)[0]?.id;
+        .map(activityOf)
+        .sort((a, b) => Number(moreRecent(b, a)) - Number(moreRecent(a, b)))[0]?.id;
     };
     recordingOf.choose = recordingProject;
     const offCity = city.subscribe(show);

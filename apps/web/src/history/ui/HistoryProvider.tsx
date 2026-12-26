@@ -62,6 +62,8 @@ interface Presentation {
   setRate(rate: ReplayRate): void;
   pending: boolean;
   error: string | null;
+  /** Reads again a recording that could not be read on a change of project. */
+  retry: (() => void) | null;
   enter(): void;
   /** Whose recording is shown; while one is, choosing another stays in History. */
   openProject(projectId: string): void;
@@ -80,6 +82,7 @@ const live = {
   crew: [] as readonly CrewRun[],
   timelines: [] as readonly TimelineChoice[],
   timeline: null,
+  retry: null,
 };
 const fallback: Presentation = {
   ...live,
@@ -496,10 +499,13 @@ export function HistoryProvider({
         // The list on screen stays valid; the next focus tries again.
       }
     }
+    /** An empty recording's view: nothing of another project is in it. */
+    const away = () => ({ ...live, mode: "history" as const, store: snapshot, sequence: null });
+    /** `moved` to another project: from the live view, or from that project's recording. */
     async function enter(
       target?: { agentId: string; taskId: string },
       chosen?: string,
-      moved = false,
+      moved?: "from-live" | "within",
     ) {
       if (!active) return;
       if (!moved && (value.pending || (value.mode === "history" && chosen === undefined))) return;
@@ -513,7 +519,7 @@ export function HistoryProvider({
       const requestGeneration = generation;
       const abort = new AbortController();
       metadata = abort;
-      publish({ pending: true, error: null });
+      publish({ pending: true, error: null, retry: null });
       try {
         const response = await fetch(`/v1/projects/${encodeURIComponent(project)}/timelines`, {
           headers: { [SESSION_HEADER]: secret },
@@ -650,6 +656,14 @@ export function HistoryProvider({
       } catch {
         if (active && requestGeneration === generation) {
           cancel();
+          if (moved === "within") {
+            // The viewer stays where they are, with the list to choose from.
+            snapshot.getState().reset(project);
+            const retry = () => void enter(undefined, undefined, "within");
+            const error = "Could not load this recording.";
+            publish({ ...away(), playing: false, fidelity, pending: false, error, retry });
+            return;
+          }
           themeController.setHistory(false);
           publish({ ...live, fidelity, pending: false, error: "Could not load recording." });
         }
@@ -671,6 +685,7 @@ export function HistoryProvider({
       openProject: (next) => {
         if (value.mode !== "history") selectProject(next);
         else if (next !== project) move(next);
+        else value.retry?.();
       },
       enterTask: (agentId, taskId) => {
         void enter({ agentId, taskId });
@@ -706,19 +721,11 @@ export function HistoryProvider({
         exit();
         return;
       }
-      publish({
-        ...live,
-        mode: "history",
-        store: snapshot,
-        sequence: null,
-        playing: false,
-        fidelity,
-        pending: true,
-        error: null,
-      });
+      const from = value.mode === "history" ? "within" : "from-live";
+      publish({ ...away(), playing: false, fidelity, pending: true, error: null });
       // After whoever mirrors the live project has taken up the new one.
       queueMicrotask(() => {
-        if (active && project === next) void enter(undefined, undefined, true);
+        if (active && project === next) void enter(undefined, undefined, from);
       });
     });
     return () => {

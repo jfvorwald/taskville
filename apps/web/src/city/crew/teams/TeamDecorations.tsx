@@ -13,7 +13,7 @@ import { TeamAttribution } from "../attention/TeamAttribution.tsx";
 import { teamAccessories } from "./accessories.ts";
 import { teamScarfColor } from "./color.ts";
 import { teammateIdle } from "./idle.ts";
-import { QUEUE_PAGE_SIZE as PAGE_SIZE, useQueuePage } from "./pages.ts";
+import { QUEUE_PAGE_SIZE as PAGE_SIZE, type Paged, useQueuePage } from "./pages.ts";
 import { dispatchQueue, taskTitle, teamProgress, teamTitle } from "./queue.ts";
 
 const STATUS_COLOR = {
@@ -128,7 +128,7 @@ export function TeamDecorations({
         );
       })}
       {Object.values(state.teams)
-        .filter((t) => t.endedAt === undefined)
+        .filter((t) => t.endedAt === undefined && ((store as Paged).queued?.(t.id) ?? true))
         .map((team, i) => {
           const queue = dispatchQueue(state, team.id);
           const progress = teamProgress(state, team.id);

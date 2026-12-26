@@ -1,7 +1,9 @@
 import { type CSSProperties, useContext, useEffect, useState, useSyncExternalStore } from "react";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import {
+  DEFAULT_PROJECT_ID,
   filterProject,
+  noteListed,
   type ProjectSummary,
   pickDefaultProject,
   projectFilter,
@@ -69,12 +71,28 @@ export function AllProjects() {
 
 const unfollowed = () => () => {};
 
-/** The IDs of the city's projects, as one string so that only a change of them renders. */
+/** The city's own projects, as one string so that only a change of them renders. */
 function useListed(): string {
   const listed = useContext(ListSource)?.listed;
   return useSyncExternalStore(listed?.subscribe ?? unfollowed, () =>
-    (listed?.() ?? []).map((project) => project.projectId).join("\n"),
+    JSON.stringify((listed?.() ?? []).map((p) => [p.projectId, p.name ?? p.projectId])),
   );
+}
+
+/** What was read, and whatever else the city holds: that can be chosen with no second read. */
+function choices(read: ProjectSummary[], held: string): ProjectSummary[] {
+  const known = new Set(read.map((p) => p.id));
+  const added = (JSON.parse(held) as [string, string][])
+    .filter(([id]) => !known.has(id))
+    .map(([id, name]) => ({
+      id,
+      name,
+      roots: [],
+      builtin: id === DEFAULT_PROJECT_ID,
+      // It has said something, or the city would not hold it beside the built-in one.
+      head: id === DEFAULT_PROJECT_ID ? 1 : 2,
+    }));
+  return added.length === 0 ? read : [...read, ...added];
 }
 
 /** The header's project filter. Renders nothing until the app is paired. */
@@ -95,6 +113,7 @@ async function fetchProjects(
   if (!response.ok) return null;
   const { projects } = (await response.json()) as { projects: ProjectSummary[] };
   publishProjectNames(projects);
+  noteListed(projects);
   return projects;
 }
 
@@ -111,10 +130,11 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
   const listed = useListed();
   // In a recording the choice is whose recording it is; the live filter stays as it was.
   const { openProject } = useHistoryPresentation();
+  const offered = choices(projects, listed);
   /** Projects the city holds that the list read from the engine does not: it is read again. */
-  const missing = listed
-    .split("\n")
-    .filter((id) => id !== "" && !projects.some((p) => p.id === id))
+  const missing = offered
+    .slice(projects.length)
+    .map((p) => p.id)
     .join("\n");
 
   useEffect(() => {
@@ -179,7 +199,7 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
     >
       {/* Said short where the row has no room for it whole. */}
       {everyProject && <option value="">{narrow ? "All" : "All projects"}</option>}
-      {projects.map((p) => (
+      {offered.map((p) => (
         <option key={p.id} value={p.id}>
           {called(p.id, p.name)}
         </option>
@@ -188,13 +208,13 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
   );
 
   if (filters === undefined) {
-    return projects.length === 0 ? null : <InteractiveRegion>{list("Project")}</InteractiveRegion>;
+    return offered.length === 0 ? null : <InteractiveRegion>{list("Project")}</InteractiveRegion>;
   }
   const needs = new Map(filters.map((other) => [other.projectId, other.needsYou]));
   // Someone may wait in a project added since the list was read, or before it was.
-  const known = new Set(projects.map((p) => p.id));
+  const known = new Set(offered.map((p) => p.id));
   const all = [
-    ...projects,
+    ...offered,
     ...filters
       .filter((other) => !known.has(other.projectId))
       .map(({ projectId, name }) => ({ id: projectId, name, roots: [], builtin: false, head: 1 })),
@@ -227,13 +247,11 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
             <bdi>{name}</bdi>
             {/* A real space: a flex box draws none, but what is read as the chip's text has one. */}
             {waiting !== undefined && " "}
-            {/* A real space: a flex box draws none, but what is read as the chip's text has one. */}
-            {waiting !== undefined && " "}
             {waiting !== undefined && <span className={styles.waiting}>{waiting}</span>}
           </button>
         );
       })}
-      {leftOut(projects, chips) && list("Project")}
+      {leftOut(offered, chips) && list("Project")}
       {everyProject && filter !== null && <AllProjects />}
     </InteractiveRegion>
   );

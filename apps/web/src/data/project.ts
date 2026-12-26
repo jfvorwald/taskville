@@ -29,15 +29,28 @@ export interface ProjectSummary {
   lastEventAt?: string | null;
 }
 
-const activityTime = (p: ProjectSummary): number =>
+const activityTime = (p: Pick<ProjectSummary, "lastEventAt">): number =>
   p.lastEventAt ? Date.parse(p.lastEventAt) : Number.NEGATIVE_INFINITY;
 
 /** Whether `a` was active more recently than `b`: later lastEventAt, then higher head. */
-function moreRecent(a: ProjectSummary, b: ProjectSummary): boolean {
+export function moreRecent(
+  a: Pick<ProjectSummary, "lastEventAt" | "head">,
+  b: Pick<ProjectSummary, "lastEventAt" | "head">,
+): boolean {
   const at = activityTime(a);
   const bt = activityTime(b);
   return at !== bt ? at > bt : a.head > b.head;
 }
+
+/** When each project last did anything, as the engine's list last said (M11.19). */
+const listedTimes = new Map<string, string | null>();
+
+export function noteListed(projects: readonly ProjectSummary[]): void {
+  for (const project of projects) listedTimes.set(project.id, project.lastEventAt ?? null);
+}
+
+export const listedLastEventAt = (projectId: string): string | null =>
+  listedTimes.get(projectId) ?? null;
 
 /**
  * The project the city opens on: the viewer's remembered choice while it still exists, else the

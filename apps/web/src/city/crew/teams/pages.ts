@@ -67,9 +67,13 @@ const controllers = new WeakMap<DataStore, ReturnType<typeof createPages>>();
 
 /**
  * A store that shows part of another names it here, so that the city's queue and the list, which
- * read different stores, turn the same pages (M11.19).
+ * read different stores, turn the same pages (M11.19). It also says which of its teams have a queue
+ * at Dispatch; every one where it says nothing.
  */
-export type Paged = DataStore & { readonly pagesOf?: DataStore };
+export type Paged = DataStore & {
+  readonly pagesOf?: DataStore;
+  readonly queued?: (teamId: string) => boolean;
+};
 
 export function useQueuePage(store: Paged, teamId: string) {
   const whole = store.pagesOf ?? store;
