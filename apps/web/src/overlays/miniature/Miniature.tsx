@@ -25,7 +25,7 @@ import { getSettingsStore } from "../settings/store.ts";
 import { countKey, countText } from "./counts.tsx";
 import { CardFace, CardLine, Cuts, Sentence, tinted } from "./faces.tsx";
 import { samePlaces, useFrames, viewKey, writeLines } from "./frame.ts";
-import { type LayoutResult, layoutCards, type Rect } from "./layout.ts";
+import { type LayoutResult, layoutCards, lineBetween, type Rect } from "./layout.ts";
 import styles from "./miniature.module.css";
 import { type Card, createCardModel } from "./model.ts";
 import { crowd, occupied } from "./occupied.ts";
@@ -77,6 +77,34 @@ function settled(
   return found;
 }
 
+/** What of everybody drawn a card must keep off. */
+const solid = (people: ReadonlyMap<string, Person>): Rect[] =>
+  [...people.values()].flatMap(({ body, palm }) => (palm === undefined ? [body] : [body, palm]));
+
+/** The cards where they are, each line drawn from where its person now stands. */
+function followed(
+  shown: LayoutResult,
+  cards: readonly Card[],
+  people: ReadonlyMap<string, Person>,
+): LayoutResult {
+  const agents = new Map(cards.map((card) => [card.key, card.agentId]));
+  return {
+    ...shown,
+    placed: shown.placed.map((card) => {
+      const agent = agents.get(card.id);
+      const body = agent === undefined ? undefined : people.get(agent)?.body;
+      const box = {
+        left: card.left,
+        top: card.top,
+        right: card.left + card.width,
+        bottom: card.top + card.height,
+      };
+      const line = lineBetween(body, box);
+      return line === undefined ? card : { ...card, line };
+    }),
+  };
+}
+
 export interface MiniatureProps extends OverlayProps {
   store?: DataStore | undefined;
   /** The projects the words are read from, where `store` does not hold them as they are. */
@@ -102,6 +130,8 @@ function useResized(changed: () => void) {
   return watch;
 }
 
+/** While people walk, the cards are placed at most this often; their lines follow in between. */
+const PLACE_MS = 125;
 /** A move of the whole city between two frames that no drag or easing makes. */
 const JUMP = 100;
 const distance = (a: { x: number; y: number }, b: { x: number; y: number }) =>
@@ -219,6 +249,9 @@ export function Miniature({
   const [under, setUnder] = useState<readonly Rect[]>([]);
   const cut = useId();
   const land = useRef<{ key: string; rects: Rect[] }>({ key: "", rects: [] });
+  // When the cards were last placed and what for, and the look that is owed after it.
+  const placedAt = useRef({ at: Number.NEGATIVE_INFINITY, for: "" });
+  const owed = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   // After every render, once the DOM holds what it says and before it is shown: the city, the
   // page and the words may each have moved.
@@ -255,6 +288,34 @@ export function Miniature({
       held.sizes = sizesIn(root);
     }
     const { sizes } = held;
+    // Only a step of a walk waits. A new request or card, a choice, the camera, the window or a
+    // panel changes what the cards are placed for.
+    const placedFor = JSON.stringify([
+      view,
+      page,
+      held.screen,
+      [...sizes],
+      cards.map((card) => card.key),
+      counts.map((line) => [countKey(line), line.count]),
+      selection.selectedId,
+      pointed,
+    ]);
+    const since = performance.now() - placedAt.current.at;
+    if (placedFor === placedAt.current.for && since < PLACE_MS) {
+      crowd.set(solid(people));
+      writeLines(root, followed(shownLayout.current, cards, people));
+      owed.current ??= setTimeout(
+        () => {
+          owed.current = undefined;
+          draw.current();
+        },
+        Math.ceil(PLACE_MS - since),
+      );
+      return;
+    }
+    placedAt.current = { at: performance.now(), for: placedFor };
+    clearTimeout(owed.current);
+    owed.current = undefined;
     const arrived = settled(standing.current, people, performance.now());
     // Each count is a card at its own place, after the requests and before everyone else.
     const tallies = counts.flatMap((line) => {
@@ -324,11 +385,7 @@ export function Miniature({
       overflow: cards.filter((card) => left.includes(card.key)).map((card) => card.key),
       ...(next.row === undefined ? {} : { row: next.row }),
     };
-    crowd.set(
-      [...people.values()].flatMap(({ body, palm }) =>
-        palm === undefined ? [body] : [body, palm],
-      ),
-    );
+    crowd.set(solid(people));
     occupied.set([
       ...page,
       ...result.placed.map((c) => ({
@@ -359,6 +416,7 @@ export function Miniature({
   });
   useEffect(
     () => () => {
+      clearTimeout(owed.current);
       occupied.clear();
       crowd.clear();
     },

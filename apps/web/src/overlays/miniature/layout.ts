@@ -155,7 +155,7 @@ const figure = (body: Rect): Rect => {
 };
 
 /** The line from a person's figure to a card's edge. None for a card beside them. */
-function lineBetween(body: Rect | undefined, box: Rect): Segment | undefined {
+export function lineBetween(body: Rect | undefined, box: Rect): Segment | undefined {
   if (body === undefined || distance(body, box) <= BESIDE) return undefined;
   const x1 = (body.left + body.right) / 2;
   const y1 = body.top + (body.bottom - body.top) * 0.55;

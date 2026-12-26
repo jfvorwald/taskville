@@ -6,10 +6,14 @@ import { AgentLabels, agentAnchorId } from "../../city/movement/AgentLabels.tsx"
 import { movementLabels } from "../../city/movement/labels.ts";
 import { createAnchorSource } from "../host/anchors.ts";
 import type { OverlayProps } from "../host/types.ts";
+import * as layout from "./layout.ts";
 import "../../styles/tokens.css";
 
 // M11.18: a step of a walk moves a line outside React. Nothing renders unless a card has to move
-// or its words change. Flat synthetic anchors, 20 px to the meter.
+// or its words change, and the cards are placed at most eight times a second. Flat synthetic
+// anchors, 20 px to the meter.
+
+vi.mock("./layout.ts", { spy: true });
 
 const WAIT = { timeout: 10_000 };
 vi.setConfig({ testTimeout: 60_000 });
@@ -140,4 +144,110 @@ it("places the cards afresh when the camera jumps aside", async () => {
   anchors.setProjection([...view_(300)], { width: 1440, height: 900 });
   await rest(300);
   expect(length()).toBeLessThan(before + 100);
+});
+
+/** One walker and something in the way, so that the card stands off and needs its line. */
+async function walking() {
+  await page.viewport(1440, 900);
+  const anchors = createAnchorSource();
+  anchors.setProjection(
+    [40 / 1440, 0, 0, 0, 0, 40 / 900, 0, 0, 0, -40 / 900, 0.001, 0, 0, 0, 0, 1],
+    { width: 1440, height: 900 },
+  );
+  anchors.setAnchor(agentAnchorId("walker"), [0, 4.4, 0]);
+  movementLabels.set([
+    {
+      id: "walker",
+      name: "walker",
+      status: "Working",
+      onTheWay: true,
+      state: "working",
+      urgent: false,
+    },
+  ]);
+  const props = {
+    anchors,
+    mode: "live",
+    selection: { selectedId: null, select: () => {} },
+  } as unknown as OverlayProps;
+  view = await render(
+    <div data-testid="overlay-root" style={{ position: "relative", width: 1440, height: 900 }}>
+      <div data-slot="header">
+        <div
+          style={{
+            position: "absolute",
+            left: 540,
+            top: 250,
+            width: 360,
+            height: 300,
+            background: "#000",
+          }}
+        />
+      </div>
+      <AgentLabels {...props} />
+    </div>,
+  );
+  await vi.waitFor(() => expect(line()).not.toBeNull(), WAIT);
+  await rest(1200);
+  return anchors;
+}
+
+it("places cards at most eight times a second while somebody walks", async () => {
+  const anchors = await walking();
+  const placing = vi.mocked(layout.layoutCards);
+  placing.mockClear();
+  const from = performance.now();
+  let moved = 0;
+  for (let step = 1; step <= 60; step += 1) {
+    const before = lineEnd();
+    anchors.setAnchor(agentAnchorId("walker"), [step * 0.05, 4.4, 0]);
+    await frame();
+    if (lineEnd() !== before) moved += 1;
+  }
+  const took = performance.now() - from;
+  expect(placing.mock.calls.length).toBeLessThanOrEqual(Math.floor(took / 125) + 1);
+  // The line follows every step all the same.
+  expect(moved).toBeGreaterThanOrEqual(58);
+});
+
+it("takes a card from under somebody within one interval, after their last step", async () => {
+  const anchors = await walking();
+  const root = document.querySelector('[data-testid="overlay-root"]') as HTMLElement;
+  const box = () => (card() as HTMLElement).getBoundingClientRect();
+  const origin = root.getBoundingClientRect();
+  const stood = box();
+  // Their feet at the foot of the card: a step just after one that was placed.
+  const x = (stood.left + stood.width / 2 - origin.left - 720) / 20;
+  const z = (stood.bottom - origin.top - 450) / 20;
+  anchors.setAnchor(agentAnchorId("walker"), [0.05, 4.4, 0]);
+  await frame();
+  anchors.setAnchor(agentAnchorId("walker"), [x, 4.4, z]);
+  const feet = { x: origin.left + 720 + 20 * x, y: origin.top + 450 + 20 * z - 20 };
+  const covered = () => {
+    const now = box();
+    return feet.x > now.left && feet.x < now.right && feet.y > now.top && feet.y < now.bottom;
+  };
+  expect(covered()).toBe(true);
+  await vi.waitFor(() => expect(covered()).toBe(false), { timeout: 250, interval: 10 });
+});
+
+it("lays out at once when a panel opens", async () => {
+  const anchors = await walking();
+  anchors.setAnchor(agentAnchorId("walker"), [0.05, 4.4, 0]);
+  await frame();
+  const header = document.querySelector('[data-slot="header"]') as HTMLElement;
+  const at = (card() as HTMLElement).getBoundingClientRect();
+  const panel = document.createElement("div");
+  Object.assign(panel.style, {
+    position: "fixed",
+    left: `${at.left - 20}px`,
+    top: `${at.top - 20}px`,
+    width: `${at.width + 40}px`,
+    height: `${at.height + 40}px`,
+    background: "#111",
+  });
+  header.append(panel);
+  await frame();
+  const now = (card() as HTMLElement).getBoundingClientRect();
+  expect(now.left === at.left && now.top === at.top).toBe(false);
 });
