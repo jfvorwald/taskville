@@ -10,6 +10,7 @@ import { crewAttribution } from "../city/crew/attention/attribution.ts";
 import { TeamDecorations } from "../city/crew/teams/TeamDecorations.tsx";
 import { selectionStore } from "../city/interaction/selection.ts";
 import { filterProject, projectSelection } from "../data/project.ts";
+import { forgetNumbers } from "../overlays/miniature/list.ts";
 import "../styles/tokens.css";
 import { createLiveCity } from "./liveCity.ts";
 import {
@@ -890,6 +891,8 @@ describe("which project History opens", () => {
   ])(
     "stays live when the viewer %s while the recording loads, open already: %s",
     async (does, open) => {
+      // Numbers last as long as the page does, and one of the keys below is number 1.
+      forgetNumbers();
       const harness = cranes({ asking: true });
       await mount(harness, { list: false });
       await filterButton("unsorted").click(WAIT);
