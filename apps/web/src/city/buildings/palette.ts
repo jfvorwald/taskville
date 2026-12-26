@@ -18,9 +18,6 @@ export interface CityPalette extends Record<Tone, string> {
   smokeBench: string;
   windowGlow: string;
   roofDayGlow?: string;
-  /** What the windows and lamps show by day. Without it they are their night color, dimmed. */
-  windowDay?: string;
-  lampDay?: string;
   /** The light behind the city, the shadow under its slab, and the rim on its far side. */
   halo?: string;
   shade?: string;

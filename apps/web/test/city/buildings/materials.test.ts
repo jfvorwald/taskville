@@ -2,7 +2,6 @@ import { MeshBasicMaterial } from "three";
 import { describe, expect, it } from "vitest";
 import { applyEmissiveLevel } from "../../../src/city/buildings/materials.ts";
 import { DEFAULT_CITY_PALETTE } from "../../../src/city/buildings/palette.ts";
-import { DAY_EMISSIVE } from "../../../src/city/lighting/emissive.ts";
 
 const palette = DEFAULT_CITY_PALETTE;
 
@@ -68,16 +67,5 @@ describe("applyEmissiveLevel", () => {
     // #f2d48a: red > green > blue.
     expect(r).toBeGreaterThan(g);
     expect(g).toBeGreaterThan(b);
-  });
-
-  it("keeps a theme's own day colors by day and reaches the palette by night", () => {
-    const lit = { ...palette, windowDay: "#e4f4ff", lampDay: "#9fe8ff" };
-    const glow = glowMaterials();
-    applyEmissiveLevel(glow, DAY_EMISSIVE, lit);
-    expect(glow.windowGlow.color.getHexString()).toBe("e4f4ff");
-    expect(glow.lampGlow.color.getHexString()).toBe("9fe8ff");
-    applyEmissiveLevel(glow, 1, lit);
-    expect(glow.windowGlow.color.getHexString()).toBe(palette.windowGlow.slice(1));
-    expect(glow.lampGlow.color.getHexString()).toBe(palette.lampGlow.slice(1));
   });
 });

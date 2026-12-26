@@ -69,14 +69,9 @@ export const REQUIRED_TOKENS: readonly TokenName[] = [
 ];
 
 /** City colors a palette may leave out: daylight, and the light and shade around the city. */
-const OPTIONAL_CITY_KEYS = [
-  "roofDayGlow",
-  "windowDay",
-  "lampDay",
-  "halo",
-  "shade",
-  "rim",
-] as const satisfies ReadonlyArray<keyof CityPalette>;
+const OPTIONAL_CITY_KEYS = ["roofDayGlow", "halo", "shade", "rim"] as const satisfies ReadonlyArray<
+  keyof CityPalette
+>;
 /** Optional colors for panel success text and the city's depth. */
 export const OPTIONAL_TOKENS: readonly TokenName[] = [
   "--tv-ok",

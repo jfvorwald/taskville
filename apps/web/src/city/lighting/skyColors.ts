@@ -12,24 +12,12 @@ export interface LightRig {
   sunPosition: [number, number, number];
   ambientIntensity: number;
   sunIntensity: number;
-  /** A second, weaker light from behind, so that the walls the sun misses still catch an edge. */
-  rimColor: string;
-  rimPosition: [number, number, number];
-  rimIntensity: number;
 }
 
 const DAY_LIGHT = "#fff3de";
 const WARM_LIGHT = "#ffb06b";
 const MOON_LIGHT = "#b7c9ea";
 const DAY_GROUND = "#8291a7";
-const RIM_LIGHT = "#98beff";
-/**
- * Behind the default camera's right, more behind than beside, and low enough to reach the walls: it
- * catches edges without filling the shaded walls. The city's, not the clock's.
- */
-const RIM_POSITION: [number, number, number] = [13, 8, -15];
-const DAY_RIM = 0.5;
-const NIGHT_RIM = 0.7;
 const SUN_DISTANCE = 14;
 const SUN_BASE_HEIGHT = 8;
 const SUN_PEAK_HEIGHT = 16;
@@ -69,8 +57,5 @@ export function lightRig(state: LightingState, day: ThemeTokens, night: ThemeTok
     sunPosition: sunPosition(state.sunAngleDeg),
     ambientIntensity: state.ambientIntensity,
     sunIntensity: state.sunIntensity,
-    rimColor: mixHex(day["--tv-city-rim"] ?? RIM_LIGHT, night["--tv-city-rim"] ?? RIM_LIGHT, n),
-    rimPosition: RIM_POSITION,
-    rimIntensity: DAY_RIM + (NIGHT_RIM - DAY_RIM) * n,
   };
 }

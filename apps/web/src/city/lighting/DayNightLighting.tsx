@@ -35,10 +35,7 @@ export function DayNightLighting({
   const rig = useMemo(() => {
     const theme = themeController.themes.find((t) => t.id === themeId) ?? themeController.theme();
     const r = lightRig(state, resolveTokens(theme, "day"), resolveTokens(theme, "night"));
-    if (history) {
-      r.sky = tintHex(r.sky, theme.history.tint, theme.history.desaturate);
-      r.rimColor = tintHex(r.rimColor, theme.history.tint, theme.history.desaturate);
-    }
+    if (history) r.sky = tintHex(r.sky, theme.history.tint, theme.history.desaturate);
     return r;
   }, [state, themeId, history]);
 
@@ -72,12 +69,6 @@ export function DayNightLighting({
         color={rig.sunColor}
         intensity={rig.sunIntensity}
         position={rig.sunPosition}
-      />
-      <directionalLight
-        name="lighting-rim"
-        color={rig.rimColor}
-        intensity={rig.rimIntensity}
-        position={rig.rimPosition}
       />
     </>
   );

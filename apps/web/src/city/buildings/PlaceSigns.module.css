@@ -24,12 +24,14 @@
   white-space: nowrap;
 }
 
+/* The dot hangs in the sign's own padding and takes no width: the signs are placed by their size. */
 .sign::before {
   content: "";
-  display: inline-block;
+  position: absolute;
+  top: calc(50% - 0.14em);
+  left: -0.15em;
   width: 0.34em;
   height: 0.34em;
-  margin: 0 0.45em 0.12em 0;
   border-radius: 50%;
   background: var(--tv-text-muted, #829ab8);
   box-shadow: 0 0 3px 1px var(--tv-surface, #18263b);

@@ -34,9 +34,6 @@ const tokens: ThemeTokens = {
   "--tv-city-bar-stool": "#667489",
   "--tv-city-smoke-bench": "#566b87",
   "--tv-city-window-glow": "#ffffff",
-  // A night city by day too: its windows and lamps stay lit, as in the approved pictures.
-  "--tv-city-window-day": "#e8f4ff",
-  "--tv-city-lamp-day": "#8fdcff",
   "--tv-city-halo": "#2b4470",
   "--tv-city-shade": "#060d1c",
   "--tv-city-rim": "#6fa8f5",
