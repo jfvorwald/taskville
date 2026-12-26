@@ -174,13 +174,15 @@ export function EnvelopeLayer({
       }
       return "An agent";
     };
-    // Under Hide code the message text stays out of the tooltip: only who wrote to whom.
+    // Under Hide code and on a watch the message text stays out of the tooltip.
     const tooltipText = (envelope: Envelope) => {
       const agents = store.getState().state?.agents ?? {};
       const { privacyMode } = settings.getSnapshot();
       if (!withholds(surface, privacyMode)) return envelopeLabel(envelope, agents);
       const { summary: _text, ...bare } = envelope;
-      return envelopeLabel(bare, agents, privacyMode ? numbered : undefined);
+      // A watch keeps the names that are known and repeats no sender's words for who is not.
+      const known = (id: string) => agents[id]?.displayName ?? "An agent";
+      return envelopeLabel(bare, agents, privacyMode ? numbered : known);
     };
     // The setting can change under an open tooltip; it is rewritten at once.
     const unsubscribe = settings.subscribe(() => {

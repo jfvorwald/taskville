@@ -86,7 +86,7 @@ describe("the city's words under privacy", () => {
           }}
         >
           <TeamDecorations surface="browser" views={views} store={store} />
-          <TeamAttribution views={views} store={store} />
+          <TeamAttribution surface="browser" views={views} store={store} />
         </Canvas>
       </div>,
     );
@@ -113,6 +113,24 @@ describe("the city's words under privacy", () => {
       privacy(true);
       await vi.waitFor(() => expect(texts).toContain("Task"));
       expect(texts.filter((text) => /parser|\bbo\b/u.test(text))).toEqual([]);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("names no teammate a source wrote in the label of a watch", async () => {
+    const texts = drawnText();
+    const { store, views } = city();
+    const screen = await render(
+      <div style={{ width: 320, height: 240 }}>
+        <Canvas frameloop="never">
+          <TeamDecorations surface="watch" views={views} store={store} />
+        </Canvas>
+      </div>,
+    );
+    try {
+      await vi.waitFor(() => expect(texts).toContain("for: a teammate"));
+      expect(texts).not.toContain("for: bo");
     } finally {
       await screen.unmount();
     }

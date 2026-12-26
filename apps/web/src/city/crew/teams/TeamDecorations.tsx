@@ -117,7 +117,7 @@ export function TeamDecorations({
   if (state === null || dispatch === undefined) return null;
   return (
     <>
-      <TeamAttribution views={views} store={store} />
+      <TeamAttribution views={views} store={store} surface={surface} />
       {accessories.map((a) => {
         const view = views.find((v) => v.id === a.agentId);
         return view === undefined ? null : (

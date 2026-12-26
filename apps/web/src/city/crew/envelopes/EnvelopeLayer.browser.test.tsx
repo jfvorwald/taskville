@@ -145,6 +145,22 @@ describe("teammate message envelopes in the city", () => {
     }
   }, 60_000);
 
+  it("repeats nothing on a watch of a recipient that is nobody here", async () => {
+    const scene = await mount({ surface: "watch" });
+    try {
+      // The sender's own words for who it wrote to, which here is a path.
+      scene.store.getState().applyEvent(message("pip", "/synthetic/harbour/secret-ledger.ts", "hi"));
+      scene.clock.now = ENVELOPE_FLIGHT_MS / 2;
+      await vi.waitFor(() => expect(scene.envelopes()).toHaveLength(1), FRAME_WAIT);
+      await scene.frames(3);
+      const canvas = scene.root().gl.domElement;
+      await userEvent.hover(canvas, { position: scene.onCanvas(scene.envelopes()[0] as Object3D) });
+      await vi.waitFor(() => expect(tooltip()?.textContent).toBe("Pip to an agent"), FRAME_WAIT);
+    } finally {
+      await scene.unmount();
+    }
+  }, 60_000);
+
   it("takes no name from rows published before Hide code was on", async () => {
     const settings = getSettingsStore();
     const { scene } = await inFlight();
