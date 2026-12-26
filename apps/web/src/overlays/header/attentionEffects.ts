@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
-import type { Surface } from "../../data/capabilities.ts";
 import type { ProjectState } from "../../data/domain.ts";
-import { identityOnPage, privateName } from "../../data/naming.ts";
+import { localTime } from "../../data/identity.ts";
+import { identityIn, identityOnPage, namesakesOnPage, privateName } from "../../data/naming.ts";
+import { shortHash } from "../../data/privacy.ts";
 import { selectProject } from "../../data/project.ts";
-import { headingName } from "../../wiring/agentWords.ts";
 import { projectLabel } from "../project-picker/registry.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import {
@@ -83,24 +83,62 @@ interface Raised {
 const idsOf = ({ requestId, mergedRequestIds = [] }: FeedRecord) =>
   requestId === undefined ? mergedRequestIds : [requestId, ...mergedRequestIds];
 
-/** What the page holds of each project, for a notification to say who as a card does. */
+/** What the page holds of each project, for a notification to say who. */
 export interface Known {
   stateOf(projectId: string): ProjectState | null;
-  surface: Surface;
 }
 
-const NOTHING_KNOWN: Known = { stateOf: () => null, surface: "browser" };
+const NOTHING_KNOWN: Known = { stateOf: () => null };
+
+const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/**
+ * Who a notification names with privacy off. The operating system may show or sync it elsewhere,
+ * so it is not the card's heading: the display name, and for namesakes their start time or, where
+ * that ties, a short sign. Never a title, prompt line, folder, path or command.
+ */
+function noticeName(known: Known, projectId: string, agentId: string): string {
+  const state = known.stateOf(projectId);
+  const identity = state === null ? identityOnPage(projectId, agentId) : identityIn(state, agentId);
+  if (identity === undefined) return "Unknown";
+  const name =
+    identity.name === "Unknown"
+      ? identity.name
+      : (state?.agents[agentId]?.displayName?.trim() ?? identity.name);
+  if (identity.suffix === undefined) return name;
+  const startOf = (of: { projectId: string; agentId: string }) => {
+    const theirs = known.stateOf(of.projectId);
+    const sessionId = theirs?.activity?.[of.agentId]?.sessionId;
+    return sessionId === undefined ? undefined : theirs?.sessions?.[sessionId]?.startedAt;
+  };
+  const others = namesakesOnPage(projectId, agentId);
+  const own = startOf({ projectId, agentId });
+  for (const seconds of own === undefined ? [] : [false, true]) {
+    const at = localTime(own as string, TIME_ZONE, seconds);
+    const tied = others.some((other) => {
+      const theirs = startOf(other);
+      return theirs !== undefined && localTime(theirs, TIME_ZONE, seconds) === at;
+    });
+    if (!tied) return `${name} ${at}`;
+  }
+  // The sign the card shows, where it shows one.
+  const shown = [identity.bare, identity.plain, identity.suffix].find((s) => s?.startsWith("#"));
+  if (shown !== undefined) return `${name} ${shown}`;
+  const hash = shortHash(JSON.stringify([projectId, agentId]));
+  let length = 3;
+  while (length < hash.length && others.some((o) => shortHash(o.key).endsWith(hash.slice(-length))))
+    length++;
+  return `${name} #${hash.slice(-length)}`;
+}
 
 function raise(notification: NewRequest, known: Known): Raised {
   const { privacyMode } = getSettingsStore().getSnapshot();
   const name = projectLabel(notification.projectId, notification.projectName, privacyMode);
-  // Who is said as the heading of the card says it, never by an ID; under privacy by their number.
+  // Never by an ID; under privacy by their number.
   const { agentId } = notification;
   const identity = identityOnPage(notification.projectId, agentId);
-  const state = known.stateOf(notification.projectId);
-  const plain = state?.agents[agentId]?.displayName?.trim() || agentId;
   const who = !privacyMode
-    ? plainText(headingName(state, agentId, false, plain, known.surface))
+    ? plainText(noticeName(known, notification.projectId, agentId))
     : identity === undefined
       ? "An agent"
       : privateName(identity);
@@ -151,12 +189,25 @@ export function useDesktopNotifications(
       raised.get(key)?.notification.close();
       raised.delete(key);
     };
-    /** Closes what no longer asks. A feed that is not trusted says nothing about that. */
+    /**
+     * Closes what no longer asks, and all but one of what is found to be one request: the one
+     * raised under the ID it is held under now. A feed that is not trusted says nothing of either.
+     */
     const review = () => {
       if (!store.getState().ready) return;
+      const kept = new Map<FeedRecord, [string, Raised]>();
       for (const [key, entry] of raised) {
         const record = recordOf(entry);
-        if (record === undefined || !asksYou(record, strict())) close(key);
+        if (record === undefined || !asksYou(record, strict())) {
+          close(key);
+          continue;
+        }
+        const other = kept.get(record);
+        if (other === undefined) kept.set(record, [key, entry]);
+        else if (entry.news.requestId === record.requestId) {
+          close(other[0]);
+          kept.set(record, [key, entry]);
+        } else close(key);
       }
     };
     const show = (request: NewRequest) => {

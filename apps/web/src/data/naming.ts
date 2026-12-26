@@ -47,6 +47,18 @@ export function identifyOnPage(agents: readonly ScopedAgent[], timeZone: string)
 export const identityOnPage = (projectId: string, agentId: string): Identity | undefined =>
   page.get(keyOf(projectId, agentId));
 
+/** Everyone else on the page who goes by the same name. */
+export function namesakesOnPage(projectId: string, agentId: string) {
+  const own = keyOf(projectId, agentId);
+  const name = page.get(own)?.name;
+  return [...page]
+    .filter(([key, identity]) => key !== own && identity.name === name)
+    .map(([key]) => {
+      const [theirProject, theirAgent] = JSON.parse(key) as [string, string];
+      return { key, projectId: theirProject, agentId: theirAgent };
+    });
+}
+
 /** Who that is in `state`, numbered now if no card or row has asked yet. */
 export function identityIn(state: ProjectState, agentId: string): Identity | undefined {
   const held = identityOnPage(state.projectId, agentId);

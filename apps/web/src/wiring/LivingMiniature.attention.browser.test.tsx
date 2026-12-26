@@ -321,8 +321,9 @@ describe("sound, title and notifications", () => {
       ),
     );
     await expect.poll(ids, WAIT).not.toContain("claude-code:request:n1");
-    await expect.poll(() => shown.map((n) => n.closed), WAIT).toEqual([false, true, false]);
-    act(() => shown[2]?.click());
+    // The unheld one is over, and the notice is the held request: one is left for it.
+    await expect.poll(() => shown.map((n) => n.closed), WAIT).toEqual([false, true, true]);
+    act(() => shown[0]?.click());
     await expect.poll(() => card()?.textContent, WAIT).toContain("echo held-one");
     expect(card()?.querySelector("h2")?.textContent).toContain("asker");
     expect(harness.commands).toEqual([]);

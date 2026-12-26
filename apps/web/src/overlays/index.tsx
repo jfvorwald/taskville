@@ -380,7 +380,6 @@ export function OverlayRoot({
   };
   useDesktopNotifications(undefined, notified, {
     stateOf: (of) => (city?.project(of) ?? dataStore).getState().state,
-    surface,
   });
   const waiting = (): Waiting[] => {
     const { feed, ready } = attentionStore.getState();

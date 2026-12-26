@@ -2,8 +2,8 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { initialState, type ProjectState } from "../../data/domain.ts";
+import { localTime } from "../../data/identity.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
-import { headingName } from "../../wiring/agentWords.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import type { AttentionFeed } from "./attention.ts";
 import {
@@ -192,30 +192,79 @@ describe("desktop notifications", () => {
     expect(calls).toHaveLength(0);
   });
 
-  // Breaks if a notification names by an ID, or other than the heading of the card does.
-  it("says who as the card's heading does: the name and which namesake (M11.19)", async () => {
+  // Breaks if a notification says anything a source wrote but the display name: a folder or a
+  // title may tell namesakes apart on the paired page, and never outside it.
+  it("says who by the display name, and which namesake by start time or short sign (M11.19)", async () => {
     stubNotification("granted");
     getSettingsStore().set("desktopNotifications", true);
-    holding("twins", { "agent-7": "Ada", "agent-8": "Ada", "agent-9": undefined });
+    const later = "2026-10-30T11:05:00.000Z";
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    holding("twins", {
+      "agent-7": "Ada",
+      "agent-8": "Ada",
+      "agent-20": "Bob",
+      "agent-21": "Bob",
+      "agent-9": undefined,
+      "agent-30": "Solo",
+    });
+    // Every other field a source wrote carries a marker.
+    const started = (agentId: string, startedAt: string, n: number) => {
+      const id = `s-${agentId}`;
+      const at = { id, agentId, sourceId: "test", startedAt, startSeq: n };
+      const words = {
+        title: `MKTITLE${n}`,
+        promptLine: `MKPROMPT${n}`,
+        workingDirectory: `/MKHOME/MKFOLDER${n}`,
+      };
+      const call = {
+        id: `c-${agentId}`,
+        agentId,
+        sessionId: id,
+        toolName: "Bash",
+        phase: "running",
+        startSeq: n,
+        startedAt,
+        filePaths: [`/MKHOME/MKPATH${n}.ts`],
+        summary: { text: `MKCOMMAND${n}` },
+      };
+      const held = states.get("twins") as ProjectState;
+      states.set("twins", {
+        ...held,
+        sessions: { ...held.sessions, [id]: { ...at, ...words } },
+        activity: { ...held.activity, [agentId]: { sessionId: id, activity: "working" } },
+        toolCalls: { ...held.toolCalls, [call.id]: call },
+      } as unknown as ProjectState);
+    };
+    // Ada's two started apart; Bob's two at the same moment; the unnamed one is alone.
+    started("agent-7", T, 1);
+    started("agent-8", later, 2);
+    started("agent-20", T, 3);
+    started("agent-21", T, 4);
+    started("agent-9", T, 5);
+    started("agent-30", T, 6);
     await render(<Effects store={store} />);
     store.setState({ feed: feedOf(), ready: true });
-    const asked = (...ids: string[]) =>
-      store.setState({
-        feed: feedOf({
-          projectId: "twins",
-          name: "Twins",
-          attention: ids.map((id) => record(id, `r-${id}`)),
-        }),
-      });
-    asked("agent-7", "agent-9", "nobody-10");
-    expect(calls).toHaveLength(3);
-    const bodies = calls.map((c) => c.options?.body ?? "");
-    const heading = headingName(states.get("twins") ?? null, "agent-7", false, "Ada", "browser");
-    expect(heading).toMatch(/^Ada \S+$/u);
-    expect(bodies[0]).toBe(`${heading} is waiting for your answer`);
-    expect(bodies[1]).toMatch(/^Unknown.* is waiting for your answer$/u);
-    expect(bodies[2]).toBe("Unknown is waiting for your answer");
-    expect(bodies.join(" ")).not.toMatch(/agent-|nobody-/u);
+    const ids = ["agent-7", "agent-8", "agent-20", "agent-21", "agent-9", "agent-30", "nobody-10"];
+    store.setState({
+      feed: feedOf({
+        projectId: "twins",
+        name: "Twins",
+        attention: ids.map((id) => record(id, `r-${id}`)),
+      }),
+    });
+    expect(calls).toHaveLength(ids.length);
+    const who = calls.map((c) =>
+      (c.options?.body ?? "").replace(" is waiting for your answer", ""),
+    );
+    expect(who[0]).toBe(`Ada ${localTime(T, zone)}`);
+    expect(who[1]).toBe(`Ada ${localTime(later, zone)}`);
+    expect(who[2]).toMatch(/^Bob #[0-9a-z]{3,}$/u);
+    expect(who[3]).toMatch(/^Bob #[0-9a-z]{3,}$/u);
+    expect(who[2]).not.toBe(who[3]);
+    expect(who.slice(4)).toEqual(["Unknown", "Solo", "Unknown"]);
+    expect(calls.map((c) => `${c.title} ${c.options?.body}`).join(" ")).not.toMatch(
+      /MK|agent-|nobody-/u,
+    );
   });
 
   it("shows the project name and agent name cut to 60 characters with control and bidi characters removed (security L2)", async () => {
@@ -381,6 +430,33 @@ describe("desktop notifications of a request that is merged and split", () => {
     told(notice);
     expect(shown).toHaveLength(1);
   }
+
+  // Breaks if a request that was announced twice keeps both after the two are known to be one.
+  it.each([
+    ["the notice was announced first", [notice], [notice, bridge], 0],
+    ["the held request was announced first", [bridge], [bridge, notice], 1],
+  ])("keeps one notification when two become one: %s", async (_, first, both, ofNotice) => {
+    await render(<Opening store={store} opened={opened} />);
+    act(() => store.setState({ feed: {}, ready: true }));
+    told(...first);
+    told(...both);
+    expect(shown.map((n) => n.closed)).toEqual([false, false]);
+    told(takenOver);
+    expect(shown.map((n) => n.closed)).toEqual([0, 1].map((i) => i === ofNotice));
+    act(() => shown[1 - ofNotice]?.click());
+    expect(opened.map((t) => t.requestId)).toEqual(["bridge"]);
+  });
+
+  it("raises no second one when the two are told apart again, and two apart keep two", async () => {
+    await announced();
+    told(notice, bridge);
+    told(record("lead", "other"), notice, bridge);
+    expect(shown.map((n) => n.closed)).toEqual([false, false, false]);
+    told(record("lead", "other"), takenOver);
+    expect(shown.map((n) => n.closed)).toEqual([true, false, false]);
+    told(record("lead", "other"), bridge, notice);
+    expect(shown.map((n) => n.closed)).toEqual([true, false, false]);
+  });
 
   it("opens what its request is held in now, under whichever ID", async () => {
     await announced();
