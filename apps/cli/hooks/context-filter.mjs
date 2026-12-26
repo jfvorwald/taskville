@@ -982,12 +982,12 @@ const FIXED_FORMATS = /* @__PURE__ */ new Set([
 ]);
 const QUOTING = /["'`\\]|\$\{[^{}\s]{0,64}\}|\$[@*]|\$\(\)/g;
 const BETWEEN_STRINGS = /["'`][\s\u0085\\+,;.&()[\]]*["'`]/gu;
-/** The readings of a line that a shell or a program could make by joining its pieces. */
-const readings = (line) => [
+/** The different readings of a line that a shell or a program could make by joining its pieces. */
+const readings = (line) => [.../* @__PURE__ */ new Set([
 	line,
 	line.replace(QUOTING, ""),
 	line.replace(BETWEEN_STRINGS, "").replace(QUOTING, "")
-];
+])];
 const CREDENTIAL_USE = [
 	/(?:^|[^A-Za-z0-9])(?:-[uU]|--(?:proxy-)?user)/u,
 	/(?:^|[^A-Za-z0-9])-a[\s=]{0,8}[^\s:/]{1,128}:\S/u,
@@ -1003,47 +1003,30 @@ const CREDENTIAL_USE = [
 ];
 const CREDENTIAL_PROGRAM = /mysql|mariadb|sshpass|(?:curl|wget|login|redis-cli|mongo[a-z]{0,12}|sqlcmd|bcp|useradd|usermod|rdesktop|htpasswd|smbclient|ldap[a-z]{0,12}|keytool|zip|7z[a-z]?|rar|openssl|ssh-keygen|sudo)(?![A-Za-z0-9])/iu;
 const ANY_FLAG = /(?:^|[^A-Za-z0-9])-[A-Za-z-]/u;
-const NAMED = /(-{1,2})?([A-Za-z_][A-Za-z0-9_.-]*)((?:\[[^\]\s]{0,32}\])?\]?\s*[+?]?[=:])?/gu;
+const NAMED = /([A-Za-z_][A-Za-z0-9_.-]*)((?:\[[^\]\s]{0,32}\])?\]?\s*[+?]?[=:])?/gu;
 const PRIVATE_KEY_HEADER = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----/gu;
 const MARKER = /\[REDACTED:[a-z-]{1,32}\]/gu;
 const TOKEN_START = /(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|sk-(?!learn)|[srp]k_(?:live|test)_|(?:xox[a-z]|xapp)-|eyJ[A-Za-z0-9]|(?:AKIA|ASIA|ABIA|ACCA)(?![a-z]))/u;
-const KEY_WORDS = /(?<![A-Za-z])(api|access|private|secret|client|encryption|signing)[ -]+(?=keys?(?![A-Za-z]))/giu;
+const KEY_WORDS = /(?<![A-Za-z])(api|access|private|secret|client|encryption|signing)[\s-]+(?=keys?(?![A-Za-z]))/giu;
 const CREDENTIAL_WORD = /^(?:bearer|passcode|(?:.*[^A-Za-z])?(?:password|passwd|passphrase|passcode|secret|[a-z]+_key)s)$/iu;
 const JOINED_PASS = /(?<!(?:^|[^A-Za-z])(?:by|com|encom|over|sur|tres|under))(?<=[A-Za-z0-9])pass$/iu;
-const FEATURE = /\s+(?:reset|counter|count|counts|copy|page|screen|dialog|form|flow|support|handling|refresh|rotation|expiry|expiration|validation|policy|rules|strength|manager|managers|usage|budget|limit|limits|docs|bug|endpoint|storage|hashing|parser)(?=[,.;:!?)]*(?:\s|…?$))/iuy;
-const FEATURE_VALUE = /(?<![A-Za-z])(?:codes?|links?|pins?|otp|keys?|tokens?)(?![A-Za-z])|(?:[0-9][ .-]{0,2}){3}|[\\/]\S/iu;
-const FEATURE_FIELD = /[:=]\s{0,8}\S{1,256}\s*$/u;
-const FEATURE_MARK = "";
 const VALUE_FIELD = /(?<![A-Za-z])value["'`]?\s*[:=]/iu;
 const CONTINUATION = /\||[\\&]$/u;
 const TOKEN_RUN = /[A-Za-z0-9+/=_-]{20,256}/gu;
 /** A random-looking run. The redactor's own scan judges each side of an inner `=` alone. */
 const hasOpaqueRun = (line) => (line.match(TOKEN_RUN) ?? []).some(isHighEntropyToken);
 /**
-* How a text mentions credentials: not at all, only as the name of a feature with nothing beside
-* it that could be a secret, or in a way that may pass one.
+* True when a text names a credential. The name of a feature, such as `password reset`, counts too:
+* its code or link can stand anywhere in the text and be spelled in any way.
 */
-function credentialMention(value) {
-	const text = value.replace(PRIVATE_KEY_HEADER, "").replace(MARKER, "").replace(KEY_WORDS, "$1_").replace(/(?<![A-Za-z])bearer\s+(?=token(?![A-Za-z]))/giu, "bearer_");
-	let rest = "";
-	let from = 0;
-	for (const match of text.matchAll(NAMED)) {
-		const [whole, flag, name = "", assigned] = match;
-		if (assigned && /(?:cookie|(?:^|[_-])auth)$/iu.test(name)) return "passes";
+function mentionsCredential(value) {
+	const text = value.replace(PRIVATE_KEY_HEADER, "").replace(MARKER, "").replace(KEY_WORDS, "$1_");
+	for (const [, name = "", assigned] of text.matchAll(NAMED)) {
+		if (assigned && /(?:cookie|(?:^|[_-])auth)$/iu.test(name)) return true;
 		const word = name.replace(/(?<![._-])[._-]+$/u, "");
-		if (!isSensitiveName(word) && !CREDENTIAL_WORD.test(word) && !JOINED_PASS.test(word)) continue;
-		if (flag || assigned || text.charAt(match.index - 1) === "<") return "passes";
-		FEATURE.lastIndex = match.index + whole.length;
-		if (!FEATURE.test(text)) return "passes";
-		rest += text.slice(from, match.index) + FEATURE_MARK;
-		from = FEATURE.lastIndex;
+		if (isSensitiveName(word) || CREDENTIAL_WORD.test(word) || JOINED_PASS.test(word)) return true;
 	}
-	if (from === 0) return "none";
-	rest += text.slice(from);
-	return rest.split(LINE_BREAK).some((line) => {
-		const at = line.indexOf(FEATURE_MARK);
-		return at !== -1 && (FEATURE_VALUE.test(line) || FEATURE_FIELD.test(line.slice(at)));
-	}) ? "passes" : "feature";
+	return false;
 }
 /** A basic header value decodes to `user:password`. `basic authentication` does not. */
 function hasBasicPair(line) {
@@ -1065,7 +1048,7 @@ function hasUserInfo(line) {
 */
 function mayPassCredential(first) {
 	if (first.includes("$'") || first.includes("$\"")) return true;
-	return readings(first).some((line) => CREDENTIAL_USE.some((pattern) => pattern.test(line)) || CREDENTIAL_PROGRAM.test(line) && ANY_FLAG.test(line) || hasUserInfo(line) || hasBasicPair(line) || credentialMention(line) === "passes");
+	return readings(first).some((line) => CREDENTIAL_USE.some((pattern) => pattern.test(line)) || CREDENTIAL_PROGRAM.test(line) && ANY_FLAG.test(line) || hasUserInfo(line) || hasBasicPair(line) || mentionsCredential(line));
 }
 /** True when a character could hide or create a credential boundary. */
 function hasAmbiguousContextText(value) {
@@ -1097,8 +1080,7 @@ function localLine(value) {
 	const first = value.slice(0, boundary);
 	if (UNSAFE.test(first) || first.trim() === "" || hasAmbiguousContextText(value)) return;
 	const plain = normalizeControls(first);
-	if (boundary < value.length && (VALUE_FIELD.test(plain) || CONTINUATION.test(plain.trimEnd()) || mayPassCredential(value.slice(boundary))) || mayPassCredential(plain)) return void 0;
-	if (FEATURE_VALUE.test(plain) && credentialMention(value.slice(boundary)) !== "none") return;
+	if (boundary < value.length && (VALUE_FIELD.test(plain) || CONTINUATION.test(plain.trimEnd()) || mentionsCredential(value) || mayPassCredential(value.slice(boundary))) || mayPassCredential(plain)) return void 0;
 	const redacted = redactText(value.replaceAll("", "\n"));
 	if (redacted.spans.some(({ start, kind }) => start < boundary && !FIXED_FORMATS.has(kind))) return;
 	const pieces = (text) => text.replace(BETWEEN_STRINGS, "").split(WRAP).filter((piece) => /[^.&]/u.test(piece));

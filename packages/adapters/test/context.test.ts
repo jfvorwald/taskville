@@ -11,23 +11,20 @@ describe("localLine", () => {
     expect.soft(localLine(` \t${breakChar}private synthetic tail`)).toBeUndefined();
   });
 
-  // Decision #608 D1 (review 147): a feature name such as `password reset` is harmless only when
-  // nothing on the line can be the code or the link that goes with it.
+  // Decision #608 D1 (reviews 147 and 414): naming a feature, as in `password reset`, does not make
+  // a credential word harmless. Its code or link can stand anywhere and be spelled in any way.
   it.each([
     ["a relative link", "Open the password reset at /reset/9WK4M7BTQE now"],
-    ["a link with no scheme", "Test the password reset page on example.test/r/plumwordmoss"],
     ["a relative link before it", "Is /reset/9WK4M7BTQE right for the password reset page?"],
+    ["a link with only a query", "Use reset?ticket=plumword to finish the password reset"],
     ["a numeric code before it", "Use 482913 to finish the password reset"],
-    ["a numeric code in pieces", "48 29 13 opens the password reset"],
+    [
+      "a code in other digits",
+      "Use \u0664\u0668\u0662\u0669\u0661\u0663 to finish the password reset",
+    ],
     ["a named code before it", "QWXKPL is the code for the password reset"],
-    [
-      "a code far behind it",
-      `Check the password reset ${"with every browser we have ".repeat(3)}and 482913`,
-    ],
-    [
-      "a code before a clipped feature name",
-      `482913 ${"and every browser we have ".repeat(3)}password reset ${"tail ".repeat(20)}`,
-    ],
+    ["a code before a second feature", "Password reset: QWXKPL; token refresh follows"],
+    ["a plain word", "plumword finishes the password reset"],
   ])("omits a feature name with %s", (_name, line) => {
     expect(localLine(line)).toBeUndefined();
   });
@@ -35,21 +32,12 @@ describe("localLine", () => {
   it.each([
     ["a link", "Is /reset/9WK4M7BTQE right?\nIt opens the password reset page."],
     ["a code", "482913\nThat finishes the password reset."],
+    ["a value given again on its own line", "Use orchid.\nPassword reset:\norchid"],
+    ["a value given again and indented", "QWXKPL finishes the reset.\nPassword reset:\n  QWXKPL"],
+    ["a word that a wrapped name explains", "plumword\nis what the API\nkey should be."],
+    ["a name that wraps onto the next line", "plumword is the new API\nkey."],
   ])("omits a first line with %s that a later line explains", (_name, text) => {
     expect(localLine(text)).toBeUndefined();
-  });
-
-  it("does not take numbers and paths on other lines for a code", () => {
-    const text = "Tidy the settings\nSee apps/web and #482913.\nThen the password reset page.";
-    expect(localLine(text)).toBe("Tidy the settings");
-  });
-
-  it.each([
-    "Should I add a password reset page?",
-    "fix(web): keep focus in the password reset dialog",
-    "Which text should the token refresh dialog show, and when?",
-  ])("still shows an ordinary mention: %s", (line) => {
-    expect(localLine(line)).toBe(line);
   });
 
   it("omits text when no string was supplied", () => {
@@ -277,6 +265,14 @@ describe("localLine", () => {
     "Change the password. Then run the tests",
     "Rename getUserToken to readToken",
     "password: reset flow is broken on mobile",
+    "Should I add a password reset page?",
+    "Don't change the password reset copy",
+    "Add a token counter to the header",
+    "Add bearer token support to the client",
+    "Fix the password form, then deploy",
+    "Update the API key docs: they're out of date",
+    "Set up token refresh",
+    "Fix the password reset email and its tests",
   ])("prefers to omit the harmless mention %j over guessing", (prompt) => {
     expect(localLine(prompt)).toBeUndefined();
   });
@@ -393,12 +389,8 @@ describe("localLine", () => {
   it.each([
     "Fix the login bug on the settings page",
     "Fix the login page - the button is off",
-    "Don't change the password reset copy",
-    "Add a token counter to the header",
-    "Add bearer token support to the client",
     "Write a basic test for the parser",
     "Add basic authentication to the proxy",
-    "Fix the password form, then deploy",
     "Why does `pnpm build` fail with --force?",
     "The user can't log in after we rotate keys",
     "Use curl to check the health route",
@@ -410,7 +402,6 @@ describe("localLine", () => {
     "Set PORT=8080 and restart",
     "Make the author name bold",
     "Review PR 594 and tell me what's left",
-    "Update the API key docs: they're out of date",
     "mysql migrations are slow",
     "Write tests for src/auth/token.ts",
     'Let\'s ship "dark mode" today',
@@ -418,10 +409,8 @@ describe("localLine", () => {
     "key: value parsing is wrong in config.ts",
     "ssh -v -p 2222 host",
     "Check `http://localhost:3000` again",
-    "Set up token refresh",
     "Plot it with sk-learn",
     "The auth page is slow",
-    "Fix the password reset email and its tests",
     "redis-cli info shows too many clients",
     "Bypass the cache and surpass the old compass overpass demo",
     "Make the tests pass",
@@ -556,12 +545,6 @@ it.each([
   expect(localLine(text)).toBeUndefined();
 });
 
-it("keeps the line when later text only names a feature", () => {
-  expect(localLine("Settings page fixes\nThen look at the password reset page.")).toBe(
-    "Settings page fixes",
-  );
-});
-
 it("omits an opaque token that wraps before its inner equals sign", () => {
   const half = "qzxvkjwpmbtr".repeat(4);
   expect(localLine(`Check ${half}\n=${"Q7Z2L9V4N8R1W6K3H5G0J".repeat(2)}`)).toBeUndefined();
@@ -589,13 +572,6 @@ it.each([
   expect(localLine(place(token))).toBeUndefined();
 });
 
-it("gives a clipped line that ends in a feature name again", () => {
-  const text = `${"Review the settings page and ".repeat(3).slice(0, 81)}password reset for everyone`;
-  const line = localLine(text);
-  expect(line).toMatch(/password reset…$/u);
-  expect(localLine(line)).toBe(line);
-});
-
 it("keeps a masked token that ends a question before a later line", () => {
   const token = `ghp_${"a1B2c3D4e5F6".repeat(3)}`;
   const mask = maskMarker("github-token");
@@ -605,12 +581,10 @@ it("keeps a masked token that ends a question before a later line", () => {
 
 it("gives every clipped line again, wherever the clip falls", () => {
   const phrases = [
-    "password reset page and more words",
-    "token refresh endpoint and more words",
+    "a tokens-per-minute chart and more words",
     "sk-learn models and more words",
-    "secret rotation policy, then pass=ed tests",
     "👩‍💻 family 👨‍👩‍👧 and more words",
-    "a Bearer token support page with basic authentication notes",
+    "a page with basic authentication notes",
   ];
   const lost: string[] = [];
   for (const phrase of phrases) {
@@ -622,7 +596,4 @@ it("gives every clipped line again, wherever the clip falls", () => {
     }
   }
   expect(lost).toEqual([]);
-  // The clip falls right after `password`, which reads as a secret without `reset`.
-  const before = `${"go on ".repeat(14)}ab`;
-  expect(localLine(`${before} password reset page`)).toBe(`${before}…`);
 });
