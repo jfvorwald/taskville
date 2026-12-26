@@ -264,6 +264,14 @@ describe("theme contract", () => {
     expect(validateTheme({ ...cyberpunkTheme, tokens }).join("\n")).toContain("--tv-city-open-day");
   });
 
+  it("keeps the color of each light theme's roofs on the tops inside their rims", () => {
+    for (const theme of THEMES) {
+      const own = cityPaletteFromTokens(theme.tokens);
+      // Cyberpunk's accent is a grey: its tops stay dark.
+      expect(own.roofTop, theme.id).toBe(theme.id === "cyberpunk" ? undefined : own.accent);
+    }
+  });
+
   it("reports a bad night color and names the token", () => {
     const broken = { ...cyberpunkTheme, night: { "--tv-neon": "cyan" } } as never;
     const problems = validateTheme(broken);

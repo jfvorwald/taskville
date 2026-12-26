@@ -4,7 +4,7 @@ import { openLevel, paneBoost } from "../lighting/emissive.ts";
 import type { CityPalette } from "./palette.ts";
 
 /** Palette entries that no lit material is made from. */
-type ExtraColor = "roofDayGlow" | "halo" | "shade" | "rim" | "openDay";
+type ExtraColor = "roofDayGlow" | "halo" | "shade" | "rim" | "roofTop" | "openDay";
 
 export interface CityMaterials {
   lambert: Record<keyof Omit<CityPalette, ExtraColor>, MeshLambertMaterial>;
@@ -13,6 +13,8 @@ export interface CityMaterials {
   /** The lamps' color at the level of windows and doors: the light on and around a door. */
   doorGlow: Color;
   openDay: number | undefined;
+  /** The palette's own color for roof tops inside their rims, where it has one. */
+  roofTop: Color | undefined;
   roofDayGlow: Color;
 }
 
@@ -61,7 +63,7 @@ export function useEmissiveLevel(): number {
 /** Shared materials for the whole city, created once per palette and disposed on change. */
 export function useCityMaterials(palette: CityPalette): CityMaterials {
   const materials = useMemo(() => {
-    const { roofDayGlow, halo, shade, rim, openDay, ...surfaceColors } = palette;
+    const { roofDayGlow, halo, shade, rim, roofTop, openDay, ...surfaceColors } = palette;
     const lambert = {} as CityMaterials["lambert"];
     for (const key of Object.keys(surfaceColors) as Array<keyof typeof surfaceColors>) {
       lambert[key] = new MeshLambertMaterial({ color: surfaceColors[key] });
@@ -72,6 +74,7 @@ export function useCityMaterials(palette: CityPalette): CityMaterials {
       lampGlow: new MeshBasicMaterial({ color: palette.lampGlow }),
       doorGlow: new Color(palette.lampGlow),
       openDay,
+      roofTop: roofTop === undefined ? undefined : new Color(roofTop),
       roofDayGlow: new Color(roofDayGlow ?? 0),
     };
   }, [palette]);

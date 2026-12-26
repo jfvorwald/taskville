@@ -69,9 +69,13 @@ export const REQUIRED_TOKENS: readonly TokenName[] = [
 ];
 
 /** City colors a palette may leave out: daylight, and the light and shade around the city. */
-const OPTIONAL_CITY_KEYS = ["roofDayGlow", "halo", "shade", "rim"] as const satisfies ReadonlyArray<
-  keyof CityPalette
->;
+const OPTIONAL_CITY_KEYS = [
+  "roofDayGlow",
+  "halo",
+  "shade",
+  "rim",
+  "roofTop",
+] as const satisfies ReadonlyArray<keyof CityPalette>;
 /** The one palette entry that is a number: the day level of windows and doors, 0 to 1. */
 const OPEN_DAY_TOKEN = cityToken("openDay");
 /** Optional colors for panel success text and the city's depth, and the day level. */

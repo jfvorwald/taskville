@@ -20,6 +20,7 @@ const tokens: ThemeTokens = {
   "--tv-city-wall": "#ffffff",
   "--tv-city-roof": "#eef6fd",
   "--tv-city-accent": "#46b4ee",
+  "--tv-city-roof-top": "#46b4ee",
   "--tv-city-dark": "#9fb9d0",
   "--tv-city-glass": "#5cc8f4",
   "--tv-city-door": "#58b6e6",

@@ -236,7 +236,7 @@ function features(
           part("trim", "roof", x, h / 2, d / 2 - 0.045, 0.21, h - 0.34, 0.15),
         ),
         ...roofRim(w, d, top, part),
-        part("feature", "dark", 0, top + 0.14, 0, w - 1.7, 0.2, d - 1.6),
+        part("feature", "dark", 0, top + 0.14, 0, w - 1.7, 0.2, d - 1.6, "floor"),
       ];
     case "security":
       return [];

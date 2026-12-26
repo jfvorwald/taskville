@@ -166,8 +166,10 @@ function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): B
       if (shape === "coping") {
         color = coping;
         shade = normals.getY(i) > 0.5 ? 1.3 : 0.9;
-      } else if (shape === "floor") {
-        shade = 0.7;
+      } else if (shape === "floor" || shape === "skylight-cap") {
+        // The palette's own roof color, or its dark: deeper on a flat floor than on a slope.
+        color = materials.roofTop ?? base;
+        shade = materials.roofTop === undefined && shape === "floor" ? 0.7 : 1;
       } else if (role === "door" && normals.getZ(i) > 0.99) {
         // Both glass panes pick up the seam, with less light toward the jambs and canopy.
         const across = (2 * Math.abs(positions.getX(i))) / dimensions.x;
