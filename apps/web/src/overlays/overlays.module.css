@@ -228,8 +228,9 @@
       center / contain no-repeat;
   }
 
+  /* The sheet stands under the city, so the figure it is about stays in sight. */
   .layer :global([data-slot="sidebar"]) {
-    top: var(--tv-head, 56px);
+    top: calc(var(--tv-head, 56px) + var(--tv-city, 34vh));
     right: 0;
     bottom: 0;
     left: 0;
@@ -269,13 +270,6 @@
     margin-inline-start: auto;
   }
 
-  /* Over a sheet the camera has nothing to show. */
-  .layer:has(:global([data-slot="sidebar"]:is([data-overlays~="action-card"],
-          [data-overlays~="agent-panel"])))
-    :global([role="group"][aria-label="Camera"]) {
-    display: none;
-  }
-
   /* The settings panel hangs from its button, which stays in the header's row. */
   .layer :global([data-slot="sidebar"]:has([data-settings-toggle])) {
     top: 0;
@@ -292,10 +286,19 @@
   .layer :global([data-slot="sidebar"]:has([data-settings-toggle]) > * > *) {
     pointer-events: auto;
   }
+
+  /* Opened, it is over the camera. */
+  .layer :global([data-slot="sidebar"]:has([data-settings-toggle][aria-expanded="true"])) {
+    z-index: 6;
+  }
 }
 
-/* A compact city is too short to stand controls on. */
+/* A compact city is too short to stand controls on, or to stand a sheet under. */
 @media (max-height: 539px) {
+  .layer :global([data-slot="sidebar"]) {
+    top: var(--tv-head, 56px);
+  }
+
   .layer :global([role="group"][aria-label="Camera"]) {
     display: none;
   }
@@ -304,4 +307,10 @@
 /* With nothing to draw, what reads stands alone and History keeps the header's row. */
 .undrawn :global([role="group"][aria-label="Camera"]) {
   display: none;
+}
+
+@media (max-width: 1189px), (max-height: 704px) {
+  .undrawn :global([data-slot="sidebar"]) {
+    top: var(--tv-head, 56px);
+  }
 }

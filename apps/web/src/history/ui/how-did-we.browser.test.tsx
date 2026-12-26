@@ -165,6 +165,10 @@ async function mount(agentId = ADA, recording = log) {
   return transport;
 }
 
+/** What a jump would ask for. The foot reads the latest events by itself, at every size. */
+const recordingsOpened = (transport: Awaited<ReturnType<typeof mount>>) =>
+  transport.timeline.requests.filter((url) => !url.pathname.endsWith("/events"));
+
 const panelEntry = () =>
   page.getByTestId("agent-panel").getByRole("button", { name: ENTRY, exact: true });
 
@@ -289,7 +293,7 @@ describe("selected agent task history through production sidebar", () => {
     // An unavailable entry may be omitted or disabled; no invented fallback task/head jump.
     if (entries.length) await expect.element(panelEntry()).toBeDisabled();
     await position(HEAD, "live");
-    expect(transport.timeline.requests).toEqual([]);
+    expect(recordingsOpened(transport)).toEqual([]);
   });
 
   it.each([
@@ -305,7 +309,7 @@ describe("selected agent task history through production sidebar", () => {
       expect(dataStore.getState().state?.activity[ADA]).toMatchObject({ taskId: TASK });
       expect(panelEntry().elements()).toHaveLength(0);
       await position(HEAD, "live");
-      expect(transport.timeline.requests).toEqual([]);
+      expect(recordingsOpened(transport)).toEqual([]);
     },
   );
 });
