@@ -12,11 +12,14 @@ import { compareTimestamps, type PendingRequest, type ProjectState } from "../..
 import { type Identities, identify } from "../../data/identity.ts";
 import type { DescribedProject } from "../../wiring/agentWords.ts";
 import { isSessionOnlyTool } from "../action-card/sessionPreview.ts";
-import { recordOf } from "../action-card/target.ts";
+import { holding, recordOf } from "../action-card/target.ts";
 
 // M11.18: what each card says. The name, the sentence, the walk and the parent are the label
 // rows' own words; the rest comes from the same presenter (`describeAgent`). No words are made
 // here but the invitation on a request, which the design spells out.
+
+const requestKey = (projectId: string, requestId: string): string =>
+  `request:${JSON.stringify([projectId, requestId])}`;
 
 export interface CardRequest {
   readonly id: string;
@@ -244,28 +247,36 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
   }
 
   /**
-   * Only its own project's record says that a request is open no more: a project that is not
-   * shown says nothing.
+   * The key under which a numbered request is open now: its own, or that of the record it was
+   * folded into. Null where its project's record says it is open no more, and undefined where
+   * that project is not shown, which says nothing.
    */
-  function mayBeOpen(key: string, projects: ModelInput["projects"]): boolean {
-    const [projectId, requestId] = JSON.parse(key.slice("request:".length)) as [string, string];
-    const state = projects.find((project) => project.projectId === projectId)?.state;
-    return state === undefined || recordOf(state.requests, requestId)?.state === "open";
+  function openAs(key: string, projects: ModelInput["projects"]): string | null | undefined {
+    const [projectId, asked] = JSON.parse(key.slice("request:".length)) as [string, string];
+    const requests = projects.find((project) => project.projectId === projectId)?.state.requests;
+    if (requests === undefined) return undefined;
+    const id = holding(requests, asked);
+    return recordOf(requests, id)?.state === "open" ? requestKey(projectId, id) : null;
   }
 
   /**
-   * The lowest free number for each new request, oldest first; open ones keep theirs. `live` is
-   * null for a recording, which is of one project alone and keeps nothing for another.
+   * The lowest free number for each new request, oldest first; open ones keep theirs. A
+   * `recording` is of one project alone, and keeps nothing for another.
    */
   function number(
     numbers: Map<string, number>,
     keys: readonly string[],
-    live: ModelInput["projects"] | null,
+    projects: ModelInput["projects"],
+    recording: boolean,
   ): void {
     const open = new Set(keys);
-    for (const key of numbers.keys()) {
-      if (open.has(key) || (live !== null && mayBeOpen(key, live))) continue;
+    for (const [key, held] of [...numbers]) {
+      if (open.has(key)) continue;
+      const as = openAs(key, projects);
+      if (as === key || (as === undefined && !recording)) continue;
       numbers.delete(key);
+      // A notice that became the bridge's request is the same prompt, under the same number.
+      if (typeof as === "string" && !numbers.has(as)) numbers.set(as, held);
     }
     const taken = new Set(numbers.values());
     let next = 1;
@@ -364,7 +375,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
         requests.push({
           card: {
             ...card,
-            key: `request:${JSON.stringify([person.project.projectId, request.id])}`,
+            key: requestKey(person.project.projectId, request.id),
             ...requestSentence(own?.line ?? card.action, own ?? person.description),
             urgent: true,
           },
@@ -387,7 +398,8 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
     number(
       numbers,
       requests.map(({ card }) => card.key),
-      input.history ? null : input.projects,
+      input.projects,
+      input.history,
     );
     others.sort((a, b) => a.rank - b.rank || (a.card.key < b.card.key ? -1 : 1));
     return [

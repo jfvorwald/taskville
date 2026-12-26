@@ -32,3 +32,10 @@
   color: var(--tv-text-muted);
   font-size: 0.6875rem;
 }
+
+/* The waiting lines' one count, where no card is laid out. */
+.waiting {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+}

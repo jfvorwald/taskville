@@ -59,7 +59,6 @@ import {
   worldAnchors,
 } from "./host/index.ts";
 import type { RenderOverlay } from "./host/OverlayHost.tsx";
-import { CityCounts } from "./miniature/counts.tsx";
 import { drawing } from "./miniature/drawing.ts";
 import { Reading } from "./miniature/Reading.tsx";
 import { SheetClose } from "./miniature/SheetClose.tsx";
@@ -396,7 +395,7 @@ export function OverlayRoot({
     // city is too short to hold one clear of its people and controls, so none is said there.
     if (id === bubblesOverlay.id && listing) return false;
     if (id === agentLabelsOverlay.id && listing) {
-      const reading = (
+      return (
         <Reading
           size={size === "compact" ? "compact" : "reading"}
           alone={!drawable}
@@ -410,13 +409,8 @@ export function OverlayRoot({
           selection={selection}
           mode={mode}
           recent={recent}
+          settingsOpen={settingsShown}
         />
-      );
-      return (
-        <>
-          {drawable && <CityCounts anchors={props.anchors} />}
-          {reading}
-        </>
       );
     }
     if (id === agentLabelsOverlay.id) return cards(props);

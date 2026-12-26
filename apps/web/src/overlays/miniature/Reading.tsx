@@ -1,11 +1,20 @@
-import { type ReactNode, useEffect, useReducer, useRef, useState } from "react";
-import { shouldClearOnEscape } from "../../city/interaction/escape.ts";
+import {
+  type ReactNode,
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
 import { selectionStore } from "../../city/interaction/selection.ts";
+import { movementLineCounts } from "../../city/movement/lineCounts.ts";
 import type { ViewerContext } from "../../data/capabilities.ts";
 import type { DataStore } from "../../data/store.ts";
 import type { ProjectsSource } from "../../wiring/agentWords.ts";
 import { AGENTS_BUTTON, drawer } from "../agent-list/drawer.ts";
 import type { OverlayProps } from "../host/types.ts";
+import { WaitingCount } from "./counts.tsx";
 import { CardFace } from "./faces.tsx";
 import { useCardList, waited } from "./list.ts";
 import styles from "./miniature.module.css";
@@ -24,6 +33,8 @@ export interface ReadingProps extends Pick<OverlayProps, "selection" | "mode"> {
   readonly connectionOf?: ((projectId: string) => ViewerContext["connection"]) | undefined;
   /** The foot's one sentence, which stands at the end of the list here. */
   readonly recent: ReactNode;
+  /** The settings panel stands over this area while it is open. */
+  readonly settingsOpen?: boolean;
 }
 
 /** How often the ages move on. */
@@ -32,6 +43,7 @@ const nothing = () => {};
 
 export function Reading(props: ReadingProps) {
   const { size, alone, store, projects, connectionOf, selection, mode, recent } = props;
+  const { settingsOpen = false } = props;
   const { selectedId } = selection;
   const { breakTime, listed } = useCardList({
     store,
@@ -70,39 +82,7 @@ export function Reading(props: ReadingProps) {
       document.querySelector<HTMLElement>(`[${AGENTS_BUTTON}]`);
     near?.focus();
   }, [selectedId]);
-  // The compact size's list of the requests with no slot. It gives way to whatever else opens.
-  const [listOpen, setListOpen] = useState(false);
-  const restList = useRef<HTMLUListElement>(null);
-  useEffect(() => {
-    if (selectedId !== null) setListOpen(false);
-  }, [selectedId]);
-  useEffect(() => {
-    if (!listOpen) return;
-    restList.current?.querySelector<HTMLElement>("button")?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      if (!shouldClearOnEscape(event)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      setListOpen(false);
-      counted.current?.focus();
-    };
-    const outside = ({ target }: PointerEvent) => {
-      const inside = [restList.current, counted.current].some((el) => el?.contains(target as Node));
-      if (!inside) setListOpen(false);
-    };
-    const off = drawer.subscribe(() => {
-      if (drawer.getSnapshot()) setListOpen(false);
-    });
-    window.addEventListener("keydown", onKey, true);
-    window.addEventListener("pointerdown", outside, true);
-    return () => {
-      off();
-      window.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("pointerdown", outside, true);
-    };
-  }, [listOpen]);
   const pick = (card: Card, byCount = false) => {
-    setListOpen(false);
     opened.current = { key: card.key, counted: byCount };
     // The host's selection names a person only; a request goes to the store beside it.
     if (card.request === undefined) selection.select(card.agentId);
@@ -125,6 +105,32 @@ export function Reading(props: ReadingProps) {
       onPoint={nothing}
     />
   );
+  // The requests with no slot in the compact size, listed when asked for. The list is open only
+  // while that is true and nothing else stands over it, and once shut it waits to be asked again.
+  const compact = size === "compact" && !alone;
+  const requests = cards.filter((card) => card.request !== undefined);
+  const rest = compact ? requests.slice(2) : [];
+  const drawerOpen = useSyncExternalStore(drawer.subscribe, drawer.getSnapshot);
+  const [asked, setAsked] = useState(false);
+  const open = asked && rest.length > 0 && selectedId === null && !drawerOpen && !settingsOpen;
+  useEffect(() => {
+    if (!asked || open) return;
+    setAsked(false);
+    // With nothing left to list, its button goes too and takes the keyboard with it.
+    if (rest.length > 0) return;
+    const near =
+      root.current?.querySelector<HTMLElement>("[data-card]") ??
+      document.querySelector<HTMLElement>(`[${AGENTS_BUTTON}]`);
+    near?.focus();
+  }, [asked, open, rest.length]);
+
+  // Who the waiting lines leave to their counts: one count here, among what is read.
+  const lines = useSyncExternalStore(
+    movementLineCounts.subscribe,
+    movementLineCounts.getSnapshot,
+    movementLineCounts.getSnapshot,
+  );
+  const waiting = !alone && <WaitingCount counts={lines} />;
   const undrawn = alone && (
     <p className={styles.undrawn} role="status">
       The city cannot be drawn. Requests and agents are listed here.
@@ -134,51 +140,44 @@ export function Reading(props: ReadingProps) {
     .filter(Boolean)
     .join(" ");
 
-  if (size === "compact" && !alone) {
-    const requests = cards.filter((card) => card.request !== undefined);
-    const rest = requests.slice(2);
-    const past = mode === "history" ? styles.past : "";
+  if (compact) {
     return (
-      <>
-        <div ref={root} className={`${styles.compact} ${past}`}>
-          <div className={styles.slots} data-testid="compact-slots">
-            {requests.slice(0, 2).map((card) => face(card))}
-            {requests.length === 0 && <p className={styles.quiet}>Nothing needs you</p>}
-          </div>
-          <div className={styles.foot}>
-            <div className={styles.change}>{recent}</div>
-            {rest.length > 0 && (
-              <button
-                type="button"
+      <div ref={root} className={`${styles.compact} ${mode === "history" ? styles.past : ""}`}>
+        <div className={styles.slots} data-testid="compact-slots">
+          {requests.slice(0, 2).map((card) => face(card))}
+          {requests.length === 0 && <p className={styles.quiet}>Nothing needs you</p>}
+        </div>
+        <div className={styles.foot}>
+          <div className={styles.change}>{recent}</div>
+          {waiting}
+          {rest.length > 0 && (
+            <DialogTrigger isOpen={open} onOpenChange={setAsked}>
+              <Button
+                ref={counted}
                 className={styles.more}
                 aria-label={`${rest.length} more ${rest.length === 1 ? "request" : "requests"}`}
-                aria-expanded={listOpen}
-                ref={counted}
-                onClick={() => setListOpen((open) => !open)}
               >
                 +{rest.length}
-              </button>
-            )}
-          </div>
+              </Button>
+              <Popover placement="top end" className={styles.waiting} data-testid="compact-rest">
+                <Dialog aria-label="More requests">
+                  <ul className={styles.restRows}>
+                    {rest.map((card) => (
+                      <li key={card.key}>{face(card, true)}</li>
+                    ))}
+                  </ul>
+                </Dialog>
+              </Popover>
+            </DialogTrigger>
+          )}
         </div>
-        {listOpen && rest.length > 0 && (
-          <ul
-            ref={restList}
-            className={`${styles.waiting} ${past}`}
-            data-testid="compact-rest"
-            data-escape-first="true"
-          >
-            {rest.map((card) => (
-              <li key={card.key}>{face(card, true)}</li>
-            ))}
-          </ul>
-        )}
-      </>
+      </div>
     );
   }
   return (
     <div ref={root} className={frame} data-testid="reading-list">
       {undrawn}
+      {waiting}
       {cards.map((card) => face(card))}
       {recent}
     </div>

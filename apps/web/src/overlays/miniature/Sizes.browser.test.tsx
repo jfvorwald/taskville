@@ -299,7 +299,8 @@ it("opens every request with no slot by touch, also a later one from somebody in
       WAIT,
     );
     expect(more()?.getAttribute("aria-expanded")).toBe("true");
-    expect(small()).toEqual([]);
+    // The popover's own "Dismiss" is for a screen reader and clipped to nothing: no target.
+    expect(small().filter((name) => name !== "Dismiss")).toEqual([]);
     // A real click: what lies under the row, or cut off outside the list, is not it.
     await userEvent.click(rows(rest())[at] as HTMLElement);
     await vi.waitFor(() => expect(cardText()).toContain(request), WAIT);
@@ -318,33 +319,120 @@ it("opens every request with no slot by touch, also a later one from somebody in
 it.each([
   ["on a phone", PHONE],
   ["in a compact window", COMPACT],
-])('shows "+N waiting" over the short city %s, and it opens the list', async (_, size) => {
-  const { engine } = askers(1);
-  // The city writes this store on every frame: the test writes it in its place.
-  const write = movementLineCounts.set;
-  vi.spyOn(movementLineCounts, "set").mockImplementation(() => {});
-  await appOn(engine, "p", size);
-  await vi.waitFor(() => expect(document.querySelector("canvas")).not.toBeNull(), WAIT);
-  write([{ area: "test_lab", count: 3, ids: ["w1", "w2", "w3"], x: 0, y: 0, z: 0 }]);
-  await vi.waitFor(() => expect(one("line-count")?.textContent).toBe("+3 waiting"), WAIT);
-  const inCity = () => {
-    const city = (document.querySelector("canvas") as HTMLElement).getBoundingClientRect();
-    const box = (one("line-count") as HTMLElement).getBoundingClientRect();
-    const middle = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
-    expect(middle.y).toBeGreaterThan(city.top);
-    expect(middle.y).toBeLessThan(city.bottom);
-    expect(middle.x).toBeGreaterThan(city.left);
-    expect(middle.x).toBeLessThan(city.right);
-  };
-  await vi.waitFor(inCity, WAIT);
-  expect(small()).toEqual([]);
-  await userEvent.click(one("line-count") as HTMLElement);
+])(
+  'counts every waiting line in one "+N waiting" %s, over nothing, and it opens the list',
+  async (_, size) => {
+    const { engine } = askers(2);
+    // The city writes this store on every frame: the test writes it in its place.
+    const write = movementLineCounts.set;
+    vi.spyOn(movementLineCounts, "set").mockImplementation(() => {});
+    await appOn(engine, "p", size);
+    await vi.waitFor(() => expect(document.querySelector("canvas")).not.toBeNull(), WAIT);
+    // Two crowds whose lines end at one place on screen.
+    write([
+      { area: "dispatch", count: 3, ids: ["w1", "w2", "w3"], x: 0, y: 0, z: 0 },
+      { area: "archives", count: 2, ids: ["w4", "w5"], x: 0.5, y: 0, z: 0.5 },
+    ]);
+    const counted = () => all('[data-testid="line-count"]');
+    await vi.waitFor(
+      () => expect(counted().map((count) => count.textContent)).toEqual(["+5 waiting"]),
+      WAIT,
+    );
+    const [count] = counted() as [HTMLElement];
+    const box = count.getBoundingClientRect();
+    expect(box.bottom).toBeLessThanOrEqual(size.height);
+    const under = all('button, [data-testid="agent-label"]')
+      .filter((other) => other !== count && getComputedStyle(other).visibility !== "hidden")
+      .filter((other) => {
+        const o = other.getBoundingClientRect();
+        return (
+          o.width > 1 &&
+          o.left < box.right - 0.5 &&
+          o.right > box.left + 0.5 &&
+          o.top < box.bottom - 0.5 &&
+          o.bottom > box.top + 0.5
+        );
+      });
+    expect(under.map((other) => other.getAttribute("aria-label") ?? other.textContent)).toEqual([]);
+    expect(small()).toEqual([]);
+    await userEvent.click(count);
+    await vi.waitFor(
+      () => expect(one("agent-list")?.getClientRects().length ?? 0).toBeGreaterThan(0),
+      WAIT,
+    );
+    write([]);
+    await vi.waitFor(() => expect(counted()).toEqual([]), WAIT);
+  },
+);
+
+/** One more event of the project `p`, as the engine would send it. */
+function publish(engine: FakeCityEngine, ...args: Parameters<ReturnType<typeof eventLog>>) {
+  const sequence = engine.log("p").length + 1;
+  engine.publish({
+    ...eventLog("p")(...args),
+    ingestSequence: sequence,
+    sourceEventId: `later-${sequence}`,
+  });
+}
+
+/** The compact app with three requests, and the list of the one without a slot open. */
+async function openedRest() {
+  const made = askers(2);
+  await appOn(made.engine, "p", COMPACT);
+  await vi.waitFor(() => expect(button(/^1 more request$/u)).toBeDefined(), WAIT);
+  await userEvent.click(button(/^1 more request$/u) as HTMLElement);
+  await vi.waitFor(() => expect(rows(rest())).toHaveLength(1), WAIT);
+  return made;
+}
+
+it("closes the compact list for good when nothing is left for it, and keeps the keyboard", async () => {
+  const { engine, last } = await openedRest();
+  (rows(rest())[0] as HTMLElement).focus();
+  const asked = { agentId: last, sessionId: `session-${last}`, sourceId: BRIDGE_SOURCE_ID, at: 20 };
+  publish(
+    engine,
+    "request.resolved",
+    { requestId: `${last}-second`, resolution: "answered_elsewhere" },
+    asked,
+  );
+  await vi.waitFor(() => expect(button(/^1 more request$/u)).toBeUndefined(), WAIT);
+  await vi.waitFor(() => expect(one("compact-rest")).toBeNull(), WAIT);
   await vi.waitFor(
-    () => expect(one("agent-list")?.getClientRects().length ?? 0).toBeGreaterThan(0),
+    () => expect(one("compact-slots")?.contains(document.activeElement)).toBe(true),
     WAIT,
   );
-  write([]);
-  await vi.waitFor(() => expect(one("line-count")).toBeNull(), WAIT);
+  // Another request is another occasion: the list waits to be asked for.
+  publish(
+    engine,
+    "request.opened",
+    { requestId: `${last}-third`, kind: "permission", toolName: "Bash" },
+    { ...asked, at: 21 },
+  );
+  await vi.waitFor(() => expect(button(/^1 more request$/u)).toBeDefined(), WAIT);
+  await new Promise((done) => setTimeout(done, 300));
+  expect(one("compact-rest")).toBeNull();
+  expect(button(/^1 more request$/u)?.getAttribute("aria-expanded")).toBe("false");
+});
+
+it("keeps the keyboard in the open compact list, so nothing opens behind it", async () => {
+  await openedRest();
+  for (let press = 0; press < 6; press += 1) {
+    await userEvent.tab();
+    expect(rest().contains(document.activeElement)).toBe(true);
+  }
+});
+
+it("closes the compact list when Settings opens, so that Escape then closes Settings", async () => {
+  await openedRest();
+  const toggle = () => document.querySelector<HTMLElement>("[data-settings-toggle]");
+  const settingsOpen = () => document.querySelector("#settings-panel-body") !== null;
+  // Pressed without a pointer, as assistive technology presses it.
+  toggle()?.click();
+  await vi.waitFor(() => expect(settingsOpen()).toBe(true), WAIT);
+  await vi.waitFor(() => expect(one("compact-rest")).toBeNull(), WAIT);
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(settingsOpen()).toBe(false), WAIT);
+  await vi.waitFor(() => expect(document.activeElement).toBe(toggle()), WAIT);
 });
 
 it("keeps the requests and the list where there is no WebGL 2, and says so", async () => {

@@ -79,10 +79,28 @@ const named = () =>
   );
 const listed = () => document.activeElement?.closest('[data-testid="agent-list"]') ?? null;
 
-for (const [width, height] of [
-  [1440, 900],
-  [1000, 700],
-] as const) {
+it("counts every line in one button below the desktop size, and it opens the list", async () => {
+  await stage(1000, 700);
+  movementLineCounts.set([
+    { area: "test_lab", count: 2, ids: ["w1", "w2"], x: 4, y: 0, z: 2 },
+    { area: "archives", count: 3, ids: ["w3", "w4", "w5"], x: 4, y: 0, z: 2 },
+  ]);
+  const counted = () => [...document.querySelectorAll('[data-testid="line-count"]')];
+  await vi.waitFor(
+    () => expect(counted().map((each) => each.textContent)).toEqual(["+5 waiting"]),
+    WAIT,
+  );
+  const box = (count() as HTMLElement).getBoundingClientRect();
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  expect(box.width).toBeGreaterThanOrEqual(44);
+  count()?.focus();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(listed()).not.toBeNull(), WAIT);
+  movementLineCounts.set([]);
+  await vi.waitFor(() => expect(count()).toBeNull(), WAIT);
+});
+
+for (const [width, height] of [[1440, 900]] as const) {
   it(`draws "+N waiting" at its place and opens the list at ${width} px`, async () => {
     const { at } = await stage(width, height);
     await vi.waitFor(() => expect(count()?.textContent).toBe("+2 waiting"), WAIT);

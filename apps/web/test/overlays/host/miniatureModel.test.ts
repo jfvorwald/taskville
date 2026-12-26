@@ -343,6 +343,66 @@ describe("the numbers on the requests", () => {
   });
 });
 
+describe("a numbered notice that becomes the bridge's request", () => {
+  it("keeps its number, also when it does while its project is not shown", () => {
+    const emit = eventLog("p");
+    // Claude Code session agents, whose notices and holds the reducer knows for one request.
+    const of = (session: string) => ({ agentId: `claude-code:${session}`, sessionId: session });
+    const bridged = (requestId: string, session: string, seconds: number) => ({
+      ...emit(
+        "request.opened",
+        { requestId, kind: "permission", toolName: "Bash" },
+        { ...of(session), sourceId: BRIDGE_SOURCE_ID, at: seconds },
+      ),
+      correlationId: `prompt-${session}`,
+    });
+    const notice = {
+      ...emit(
+        "request.opened",
+        { requestId: "claude-code:request:n1", kind: "permission" },
+        { ...of("b"), sourceId: "claude-code", at: 7 },
+      ),
+      sourceEventId: "n1:request.opened",
+      correlationId: "prompt-b",
+    };
+    const start = (session: string) => [
+      register(emit, `claude-code:${session}`),
+      emit("session.started", {}, of(session)),
+    ];
+    const before = [...start("a"), ...start("b"), bridged("first", "a", 0), notice].reduce(
+      reduce,
+      initialState("p"),
+    );
+    const after = [
+      emit(
+        "request.resolved",
+        { requestId: "first", resolution: "answered_elsewhere" },
+        { ...of("a"), sourceId: BRIDGE_SOURCE_ID, at: 8 },
+      ),
+      // Its hold arrives after the notice of it.
+      bridged("held", "b", 1),
+    ].reduce(reduce, before);
+    expect(after.requests.held?.mergedRequestIds).toContain("claude-code:request:n1");
+
+    const cards = createCardModel();
+    const see = (projectId: string, state: typeof before) =>
+      cards(
+        input({
+          projects: [{ projectId, name: projectId, state, attention: [] }],
+          rows: ["a", "b"].map((session) => ({
+            ...(rows[0] as MovementLabel),
+            id: `claude-code:${session}`,
+          })),
+        }),
+      ).flatMap(({ request }) =>
+        request === undefined ? [] : [`${request.number} ${request.id}`],
+      );
+    expect(see("p", before)).toEqual(["1 first", "2 claude-code:request:n1"]);
+    expect(see("q", initialState("q"))).toEqual([]);
+    expect(see("p", after)).toEqual(["2 held"]);
+  });
+});
+
 describe("the numbers in a recording", () => {
   it("starts again with each project's recording, which is of that project alone", () => {
     const cards = createCardModel();

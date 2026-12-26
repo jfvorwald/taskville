@@ -326,21 +326,6 @@
   pointer-events: auto;
 }
 
-.pinned {
-  position: absolute;
-  transform: translate(-50%, -50%);
-}
-
-/* The short city's own box: its anchors are measured from here. */
-.shortCity {
-  position: absolute;
-  top: var(--tv-head, 56px);
-  right: 0;
-  left: 0;
-  height: var(--tv-city, 34vh);
-  pointer-events: none;
-}
-
 /* Under the city: a list that scrolls, or two slots and a line. The page never goes sideways. */
 .reading,
 .compact {
@@ -403,33 +388,25 @@
   margin-inline: auto;
 }
 
-/* Over the short city, and above the button that opens it. */
+/* The compact size's other requests, over the button that asked for them. */
 .waiting {
-  position: absolute;
-  top: var(--tv-head, 56px);
-  right: 0;
-  bottom: 48px;
-  left: 0;
   box-sizing: border-box;
+  width: calc(100vw - 16px);
+  padding: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--tv-surface);
+  border: 1px solid var(--tv-text-muted);
+  border-radius: max(var(--tv-radius), 8px);
+}
+
+.restRows {
   display: flex;
   flex-direction: column;
   gap: 8px;
   margin: 0;
-  padding: 8px 12px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  padding: 0;
   list-style: none;
-  background: var(--tv-surface);
-  border-block: 1px solid var(--tv-rule);
-  pointer-events: auto;
-}
-
-.waiting > * {
-  flex: none;
-}
-
-.waiting.past {
-  bottom: calc(30vh + 48px);
 }
 
 .undrawn,
