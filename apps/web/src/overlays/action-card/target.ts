@@ -2,10 +2,13 @@ import { useRef } from "react";
 import type { Attention } from "../../data/domain.ts";
 import { useData } from "../../data/react.ts";
 import type { DataStore } from "../../data/store.ts";
+import type { HeldRequest } from "./api.ts";
+import { inputProblem } from "./input.ts";
 
 /** The parts of a recorded request the card reads. */
 export interface RequestLike {
   sessionId?: string | undefined;
+  kind?: string | undefined;
   toolName?: string | undefined;
   inputPreview?: string | undefined;
   reason?: { text: string } | undefined;
@@ -22,6 +25,8 @@ export interface CardTarget {
   agentId: string;
   agentName: string;
   requestId: string;
+  /** What the source asked for. Absent when state does not hold the request. */
+  requestKind?: string | undefined;
   sessionId: string | undefined;
   toolName: string | undefined;
   inputPreview: string | undefined;
@@ -33,6 +38,41 @@ export interface CardTarget {
   stale?: boolean;
   /** True when the source guessed which agent the request belongs to. */
   heuristic?: boolean;
+}
+
+/** The one request a live card may look up, open or answer. */
+export interface LiveTarget {
+  projectId: string;
+  requestId: string;
+  agentId: string;
+  sessionId: string;
+  toolName: string;
+}
+
+/**
+ * What state records under an ID from the engine or an agent. Only its own entries: an ID such as
+ * `constructor` or `__proto__` is otherwise read from every object's prototype.
+ */
+export function recordOf<T>(records: Readonly<Record<string, T>> | undefined, id: string) {
+  return records !== undefined && Object.hasOwn(records, id) ? records[id] : undefined;
+}
+
+/** Why the bridge's held input cannot be shown as `live`'s, or null when it can. */
+export function heldRefusal(
+  held: HeldRequest,
+  live: LiveTarget,
+): "mismatch" | "clipped" | ReturnType<typeof inputProblem> {
+  if (
+    held.projectId !== live.projectId ||
+    held.requestId !== live.requestId ||
+    held.sessionId !== live.sessionId ||
+    held.toolName !== live.toolName
+  ) {
+    return "mismatch";
+  }
+  const { truncated = false, clipped = false } = held as { truncated?: unknown; clipped?: unknown };
+  if (truncated !== false || clipped !== false) return "clipped";
+  return inputProblem(held.toolName, held.toolInput);
 }
 
 /**
@@ -52,11 +92,12 @@ export function cardTarget(args: {
     (r) => r.agentId === selectedId && r.level === "needs_you" && r.requestId !== undefined,
   );
   if (record?.requestId === undefined) return null;
-  const request = requests[record.requestId];
+  const request = recordOf(requests, record.requestId);
   return {
     agentId: selectedId,
-    agentName: agents[selectedId]?.displayName ?? selectedId,
+    agentName: recordOf(agents, selectedId)?.displayName ?? selectedId,
     requestId: record.requestId,
+    requestKind: request?.kind,
     sessionId: request?.sessionId,
     toolName: request?.toolName,
     inputPreview: request?.inputPreview,
@@ -70,24 +111,28 @@ export function cardTarget(args: {
 
 /**
  * The card's target for the selected agent. When the request leaves attention (answered, expired)
- * the card stays up showing its final state until the selection changes, so a "Sent, unconfirmed"
- * is never taken away by the event that follows it.
+ * the card stays up showing its final state until the selection or the project changes, so a
+ * "Sent, unconfirmed" is never taken away by the event that follows it.
  */
 export function useCardTarget(store: DataStore, selectedId: string | null): CardTarget | null {
+  const projectId = useData((s) => s.projectId, store);
   const attention = useData((s) => s.attention, store);
   const requests = useData((s) => s.state?.requests, store) as Requests | undefined;
   const agents = useData((s) => s.state?.agents, store) as Agents | undefined;
-  const kept = useRef<CardTarget | null>(null);
+  const kept = useRef<{ projectId: string | null; target: CardTarget } | null>(null);
   const live = cardTarget({
     selectedId,
     attention,
     requests: requests ?? {},
     agents: agents ?? {},
   });
-  if (live !== null) kept.current = live;
-  else if (selectedId === null || kept.current?.agentId !== selectedId) kept.current = null;
-  const held = kept.current;
-  if (live !== null || held === null) return live;
-  const state = requests?.[held.requestId]?.state;
+  if (live !== null) kept.current = { projectId, target: live };
+  // Another project may use the same agent and request IDs for something else.
+  else if (kept.current?.target.agentId !== selectedId || kept.current?.projectId !== projectId) {
+    kept.current = null;
+  }
+  const held = kept.current?.target;
+  if (live !== null || held === undefined) return live;
+  const state = recordOf(requests, held.requestId)?.state;
   return { ...held, requestState: state ?? held.requestState, stale: true };
 }

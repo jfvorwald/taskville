@@ -1,6 +1,12 @@
 import { type EventType, INPUT_PREVIEW_MAX_CHARS, type InputEventWire } from "@taskville/protocol";
 import { own, ownString } from "../claude-code/core/fields.ts";
-import { activityForTool, type HookContext, type MapResult } from "../claude-code/core/index.ts";
+import {
+  activityForTool,
+  type HookContext,
+  type MapResult,
+  testRunOf,
+} from "../claude-code/core/index.ts";
+import { localContext } from "../claude-code/core/map.ts";
 import {
   cleanReason,
   cleanText,
@@ -25,8 +31,9 @@ import {
 // to protocol v1 input events. Pure and stateless, like the Claude Code mapper. What it needs
 // from history comes in through the context, which the engine fills from its own records.
 //
-// Privacy: prompts, final messages, transcript paths, and tool output are never copied. A Bash
-// call is carried as its first command line only.
+// Privacy: raw prompts, final messages, transcript paths, and tool output are never copied. A Bash
+// call is carried as its first command line only. A prompt line or title is carried only when the
+// context filter already reduced the hook to it (M11.10).
 
 /** A tool call the engine has seen start and not finish. */
 export interface OpenToolCall {
@@ -116,7 +123,9 @@ export function mapCodexHook(payload: unknown, ctx: CodexHookContext): MapResult
       if (ctx.knownSession === false) return ignore("SessionEnd for a session never seen start");
       return result([event(m, "session.ended", optional("outcome", outcome(p)))]);
     case "UserPromptSubmit":
-      return result([event(m, "session.prompt_submitted", {})]);
+      return result([
+        event(m, "session.prompt_submitted", optional("promptLine", localContext(p, "promptLine"))),
+      ]);
     case "Stop":
       return result([event(m, "session.turn_ended", {}), event(m, "activity.ended", {})]);
     case "Interrupt":
@@ -159,7 +168,10 @@ function sessionStart(m: Mapping): MapResult {
       role: "main",
       kind: "session",
     }),
-    event(m, "session.started", optional("workingDirectory", cwd)),
+    event(m, "session.started", {
+      ...optional("workingDirectory", cwd),
+      ...optional("title", localContext(m.payload, "title")),
+    }),
   ]);
 }
 
@@ -235,6 +247,7 @@ function toolHook(m: Mapping, hook: string): MapResult {
       toolName,
       ...(filePaths.length === 0 ? {} : { filePaths }),
       ...optional("summary", rawName === "Bash" ? commandSummary(input) : undefined),
+      ...optional("testRun", testRunOf(rawName, input)),
     }),
   ];
   const activity = activityFor(toolName, input);

@@ -117,11 +117,11 @@ describe("world labels and the agent list with a crew subagent", () => {
       // The world labels: the block agent only.
       expect(labelled()).toEqual(["boss"]);
 
-      // The list row of the stuck subagent: its kind, "Needs you", and urgent.
+      // The list row of the stuck subagent: its kind, what it needs, and urgent.
       const row = document.querySelector('[data-agent-id="kid"][role="row"]') as HTMLElement;
       expect(row.getAttribute("data-urgent")).toBe("true");
       expect(row.textContent).toMatch(/subagent/i);
-      expect(row.textContent).toMatch(/needs you/i);
+      expect(row.textContent).toMatch(/Permission needed/);
       const boss = document.querySelector('[data-agent-id="boss"][role="row"]') as HTMLElement;
       expect(boss.getAttribute("data-urgent")).toBeNull();
     } finally {

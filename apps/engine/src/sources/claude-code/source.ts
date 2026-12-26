@@ -2,6 +2,7 @@ import { userInfo } from "node:os";
 import { type EventBatchResponse, type IngestResult, parseInputEvent } from "@taskville/protocol";
 import type { Logger } from "pino";
 import { type IngestPipeline, normalizePayload } from "../../ingest/index.ts";
+import { LOCAL_CONTEXT_FIELDS } from "../../ingest/normalize.ts";
 import { textProblem } from "../../ingest/text-check.ts";
 import {
   clientContentHash,
@@ -73,6 +74,11 @@ export interface ClaudeCodeSourceOptions extends ResolveOptions {
    * outcomes in order. A throw is logged by name and does not fail the hook.
    */
   afterIngest?: (done: HookIngested) => void;
+  /**
+   * Called as a live hook arrives, before anything is awaited, so an observer can note what had
+   * happened by then. What it returns is told the outcome, as `afterIngest` is.
+   */
+  onReceipt?: () => (done: HookIngested) => void;
   evidence?: EvidenceSink;
   now?: () => Date;
   logger?: Logger;
@@ -81,6 +87,8 @@ export interface ClaudeCodeSourceOptions extends ResolveOptions {
 /** What `afterIngest` is told: the hook, what the mapper made of it, and one result per event. */
 export interface HookIngested {
   payload: Record<string, unknown>;
+  /** The project every event of the hook was ingested into. */
+  projectId: string;
   mapped: MapResult;
   results: readonly IngestResult[];
 }
@@ -135,6 +143,8 @@ export class ClaudeCodeSource {
 
   async ingestHook(input: HookInput): Promise<HookIngestResponse> {
     const late = input.late === true;
+    // A spooled hook is old news, so nothing waits to hear of it.
+    const received = late ? undefined : this.#options.onReceipt?.();
     // A Claude notice can arrive during a hold even if the answer commits during project lookup.
     const receivedAt =
       input.receivedAt ??
@@ -160,10 +170,12 @@ export class ClaudeCodeSource {
       isPlainRecord(event) ? { ...event, projectId, sourceId: this.#sourceId, late } : event,
     );
     const { results, heads } = this.#ingestOnce(projectId, events);
-    try {
-      this.#options.afterIngest?.({ payload: input.payload, mapped, results });
-    } catch (error) {
-      this.#options.logger?.error({ errName: (error as Error).name }, "after-ingest hook failed");
+    for (const tell of [this.#options.afterIngest, received]) {
+      try {
+        tell?.({ payload: input.payload, projectId, mapped, results });
+      } catch (error) {
+        this.#options.logger?.error({ errName: (error as Error).name }, "after-ingest hook failed");
+      }
     }
     // Evidence only when this call recorded every event of the hook. A retry whose events are
     // duplicates or conflicts is not the logged hook (the events omit the bodies), so a partly
@@ -227,9 +239,11 @@ export class ClaudeCodeSource {
 /**
  * The pipeline's dedupe hash (ingest `#ingestOne`: parse, mask, then
  * `clientContentHash`) of `event` with the logged event's `occurredAt` and
- * `late` put in, so only those two transport fields are ignored. Equal to the
- * logged hash means the same content: `duplicate`. Anything else, including an
- * event that no longer parses, is a `conflict`.
+ * `late` put in, so only those two transport fields are ignored. A `title` or
+ * `promptLine` is also ignored when the logged event has none, as one recorded
+ * before the engine kept them does not (M11.10). Equal to the logged hash means
+ * the same content: `duplicate`. Anything else, including an event that no
+ * longer parses, is a `conflict`.
  */
 function compareWithLogged(
   sourceEventId: string,
@@ -244,8 +258,15 @@ function compareWithLogged(
   // Text the pipeline would reject (a lone surrogate) cannot be hashed (L-31): it differs.
   if (parsed.ok && textProblem(parsed.event) === undefined) {
     const { hashed } = normalizePayload(parsed.event);
-    const hash = clientContentHash({ ...parsed.event, payload: hashed });
-    if (hash === logged.contentHash) {
+    const matches = (payload: Record<string, unknown>) =>
+      clientContentHash({ ...parsed.event, payload }) === logged.contentHash;
+    const field = LOCAL_CONTEXT_FIELDS[parsed.event.type];
+    let same = matches(hashed);
+    if (!same && field !== undefined && !Object.hasOwn(logged.envelope.payload, field)) {
+      const { [field]: _unlogged, ...rest } = hashed;
+      same = matches(rest);
+    }
+    if (same) {
       return {
         sourceEventId,
         status: "duplicate",

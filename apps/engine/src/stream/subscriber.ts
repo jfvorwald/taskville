@@ -1,5 +1,6 @@
 import type { ResnapshotReason, StoredEnvelope } from "@taskville/protocol";
 import type { SSEStreamingApi } from "hono/streaming";
+import { eventFor } from "../http/local-context.ts";
 import type { Storage } from "../storage/index.ts";
 import type { HubSubscriber } from "./hub.ts";
 
@@ -11,6 +12,8 @@ export interface SubscriberOptions {
   projectId: string;
   /** Last ingest sequence the client already has. */
   after: number;
+  /** Whether the reader is a paired session, which alone gets `title` and `promptLine`. */
+  localContext: boolean;
   queueLimit: number;
   heartbeatMs: number;
   /** After a cut-off, how long the client may take to read the resnapshot before the stream is aborted. */
@@ -130,7 +133,7 @@ export class StreamSubscriber implements HubSubscriber {
     return this.#stream.writeSSE({
       event: "event",
       id: String(event.ingestSequence),
-      data: JSON.stringify(event),
+      data: JSON.stringify(eventFor(event, this.#options.localContext)),
     });
   }
 

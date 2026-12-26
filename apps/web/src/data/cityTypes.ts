@@ -90,6 +90,8 @@ export interface ScopedAgent {
   readonly tools: readonly ToolCall[];
   /** The agent's open requests. */
   readonly requests: readonly PendingRequest[];
+  /** It finished, or it owns sessions and all of them ended. A helper owns none. */
+  readonly closed?: true;
 }
 
 export interface ScopedRequest {

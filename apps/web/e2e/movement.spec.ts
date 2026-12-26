@@ -16,11 +16,13 @@ interface Walker {
   slotId: string | null;
   queued: boolean;
   gone: boolean;
+  /** The recorded activity in words, from the test hook. */
+  recorded?: string;
 }
 
 const CORE = ["Ada", "Brook", "Cyd", "Dee", "Eli", "Fay"];
 
-// The label's status text is the recorded activity (the agents' `agentLabel`); the area an agent
+// The test hook's `recorded` is the recorded activity (the agents' `agentLabel`); the area an agent
 // belongs in is what the app's activity-to-area table says for it. Statuses that name no place
 // (Idle, Waiting, Handing off, Working, attention states) are not checked.
 const STATUS_ACTIVITY = {
@@ -117,20 +119,11 @@ test("six demo agents walk to their areas without overlapping", async ({ page })
   // Each core agent stands in the area its current activity maps to (the demo's core agents are
   // main agents, so the activity table alone decides), not just at some slot.
   const misplaced = async () => {
-    const { walkers, statuses } = await page.evaluate(() => {
-      const snap = (
-        window as unknown as { __taskvilleMovement: () => Walker[] }
-      ).__taskvilleMovement();
-      const texts: Record<string, string> = {};
-      for (const el of document.querySelectorAll<HTMLElement>("[data-testid=agent-label]")) {
-        texts[el.dataset.agentId ?? ""] = el.children[1]?.textContent ?? "";
-      }
-      return { walkers: snap, statuses: texts };
-    });
+    const walkers = await snapshot();
     const wrong: string[] = [];
     let checked = 0;
     for (const w of walkers.filter((x) => coreIds.includes(x.id) && !x.gone)) {
-      const status = statuses[w.id] as keyof typeof STATUS_ACTIVITY | undefined;
+      const status = w.recorded as keyof typeof STATUS_ACTIVITY | undefined;
       const activity = status === undefined ? undefined : STATUS_ACTIVITY[status];
       if (activity === undefined) continue;
       checked++;

@@ -18,21 +18,29 @@ const HIDDEN =
 /** Non-ASCII spaces: marked on the card, but real characters of a path, so kept when copying. */
 const NON_ASCII_SPACE = /[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\u2800]/u;
 
+/** Lone surrogates, private-use and unassigned code points draw as nothing or as a blank box. */
+const NO_GLYPH = /[\p{Cs}\p{Co}\p{Cn}]/u;
+
 function isInvisible(char: string): boolean {
   return char !== "\t" && char !== "\n" && HIDDEN.test(char);
 }
 
 function isHidden(char: string): boolean {
-  return isInvisible(char) || NON_ASCII_SPACE.test(char);
+  return isInvisible(char) || NON_ASCII_SPACE.test(char) || NO_GLYPH.test(char);
 }
 
 /**
  * Shows the characters that hide or reorder text as a visible `<U+XXXX>` marker. Applied to every
- * string an agent supplies before the card shows it. Newline and tab stay as they are.
+ * string an agent supplies before the card shows it. Newline and tab stay as they are. Text that
+ * is itself written like a marker has its `<` marked, so the two never look the same; `after` is
+ * what follows when `text` is a part of something longer.
  */
-export function visibleControls(text: string): string {
+export function visibleControls(text: string, after = ""): string {
+  const whole = text + after;
+  let next = 0;
   return Array.from(text, (char) => {
-    if (!isHidden(char)) return char;
+    next += char.length;
+    if (!isHidden(char) && !(char === "<" && whole.startsWith("U+", next))) return char;
     const code = char.codePointAt(0) as number;
     return `<U+${code.toString(16).toUpperCase().padStart(4, "0")}>`;
   }).join("");

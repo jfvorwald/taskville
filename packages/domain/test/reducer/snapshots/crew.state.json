@@ -1,6 +1,6 @@
 {
   "projectId": "demo",
-  "reducerVersion": 27,
+  "reducerVersion": 30,
   "head": 32,
   "agents": {
     "main": {
@@ -98,7 +98,9 @@
         "since": "2026-10-30T10:00:01Z"
       },
       "endedAt": "2026-10-30T10:00:30Z",
-      "lastTurnEventAt": "2026-10-30T10:00:30Z"
+      "lastTurnEventAt": "2026-10-30T10:00:30Z",
+      "titleAt": "2026-10-30T10:00:01Z",
+      "promptAt": "2026-10-30T10:00:16Z"
     }
   },
   "toolCalls": {

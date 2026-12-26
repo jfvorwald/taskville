@@ -146,7 +146,10 @@ describe("break time in the city", () => {
   it("marks the world label of an agent on break, and only while it is on break", async () => {
     const h = await mounted({ a1: "working" });
     await seatedAndWaiting(h);
-    expect(h.labels.getSnapshot().find((r) => r.id === "a1")?.status).toBe("Waiting");
+    // Its last work sentence may stay for up to 650 ms (M11.13).
+    await expect
+      .poll(() => h.labels.getSnapshot().find((r) => r.id === "a1")?.status, POLL)
+      .toBe("Waiting");
     expect(h.labels.getSnapshot().find((r) => r.id === "a1")?.onBreak ?? false).toBe(false);
     await intoFirstBreak(h);
     await expect

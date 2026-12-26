@@ -67,7 +67,10 @@ async function mountSeeded() {
   await vi.waitFor(() =>
     expect(calls.map((c) => c.url)).toContain("/v1/projects/unsorted/snapshot"),
   );
+  // The sync loop is parked, so the connection it would report is set here: the card looks
+  // nothing up until the store is live (M11.17).
   dataStore.setState({
+    connection: "live",
     attention: [
       {
         agentId: "a1",

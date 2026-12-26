@@ -37,6 +37,9 @@ Events of one project come in order; there is no order between projects. With `-
 one `StoredEnvelope` per line and nothing else. Without it, each line is
 `<projectId> <sequence> <occurredAt> <type> [<agentId>]`. Messages go to stderr in both.
 
+No command prints a session's `title` or `promptLine`, in either mode of `events follow` or
+anywhere else: the CLI token is not a paired browser session (http-api.md, "Local context").
+
 A project created while following is printed from its first event. After a dropped stream, a
 `resnapshot`, or a new registry, the command reads what each project gained from
 `GET /v1/timelines/live:<projectId>/events`, a page at a time, and never prints an event twice. A

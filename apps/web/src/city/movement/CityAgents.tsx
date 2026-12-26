@@ -12,7 +12,9 @@ import { type Clock, Group } from "three";
 import { useData } from "../../data/react.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
 import { type AnchorSource, worldAnchors } from "../../overlays/host/index.ts";
+import { getSettingsStore } from "../../overlays/settings/store.ts";
 import { debugHookRequested } from "../../testHooks.ts";
+import { createAgentWords, type ProjectsSource, storeProjects } from "../../wiring/agentWords.ts";
 import { AgentsLayer } from "../agents/index.ts";
 import { agentLabel } from "../agents/label.ts";
 import { buildLabelEntries } from "../agents/labelEntries.ts";
@@ -56,6 +58,8 @@ export interface CityAgentsProps {
   lineCounts?: LineCountStore;
   /** Where one city shows several projects: the project of each agent, for its colour. */
   projectOf?: ((agentId: string) => string | undefined) | undefined;
+  /** The projects the labels' words are read from, where `store` does not hold them as they are. */
+  wordsFrom?: ProjectsSource | undefined;
   /** Overrides the system preference (the settings panel will pass its own). */
   reducedMotion?: boolean;
 }
@@ -100,6 +104,7 @@ function ProjectAgents({
   labels = movementLabels,
   lineCounts = movementLineCounts,
   projectOf,
+  wordsFrom,
   reducedMotion,
 }: CityAgentsProps) {
   const projectId = useData((s) => s.projectId, store);
@@ -239,6 +244,20 @@ function ProjectAgents({
   );
   const anchorPoint = useRef<[number, number, number]>([0, 0, 0]);
 
+  // M11.13: the described words, and the one timer that paints a held sentence.
+  const repaint = useRef(() => {});
+  const describer = useMemo(
+    () =>
+      createAgentWords({
+        read: wordsFrom ?? storeProjects(store),
+        now: store.now,
+        repaint: () => repaint.current(),
+      }),
+    [wordsFrom, store],
+  );
+  useEffect(() => () => describer.dispose(), [describer]);
+
+
   // Who the waiting lines leave to their counts, kept as state only so that a change renders.
   const [waiting, setWaiting] = useState<{
     readonly ids: ReadonlySet<string>;
@@ -260,9 +279,15 @@ function ProjectAgents({
         urgent.current,
         new Set([...crewIds.current, ...closedCrewIds.current]),
         onBreak.current,
+        describer.words(),
       ),
     );
-  }, [labels, nav, bodiless]);
+  }, [labels, nav, bodiless, describer]);
+  repaint.current = publishLabels;
+  // At once, not after a render: privacy must not leave a name on screen.
+  useLayoutEffect(() => getSettingsStore().subscribe(publishLabels), [publishLabels]);
+  // And what the words read that the drawn store does not hold.
+  useLayoutEffect(() => wordsFrom?.subscribe?.(publishLabels), [wordsFrom, publishLabels]);
 
   const countLines = useCallback(() => {
     const ids = new Set<string>();
@@ -414,7 +439,11 @@ function ProjectAgents({
   useEffect(() => {
     if (import.meta.env.VITE_TV_TEST_HOOKS !== "1" || !debugEnabled()) return;
     const w = window as unknown as { __taskvilleMovement?: () => unknown };
-    w.__taskvilleMovement = () => nav.list().map((a) => ({ ...a }));
+    // With the recorded activity, which the label now words differently.
+    w.__taskvilleMovement = () =>
+      nav
+        .list()
+        .map((a) => ({ ...a, recorded: entries.current.find((e) => e.id === a.id)?.status }));
     return () => {
       delete w.__taskvilleMovement;
     };

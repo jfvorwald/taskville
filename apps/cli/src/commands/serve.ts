@@ -509,6 +509,10 @@ export function composeServe(
     registerProjectRoutes(app, { storage: engine.storage, now, onCreated });
     // Claude Code telemetry (M2.02, M2.03, M2.06): hooks from the shim, tool bodies to evidence.db.
     evidence = openEvidenceStore(prepared.paths.evidenceDb, { now, logger });
+    // The permission bridge and the command service (M4.04): held hook responses, the commands
+    // that answer them, and live PostToolUse telemetry closing a request answered in the terminal or
+    // by a turn boundary after its hold was released.
+    wired = wirePermissionBridge({ app, engine, config, logger, now });
     const claudeCode = new ClaudeCodeSource({
       pipeline: engine.pipeline,
       storage: engine.storage,
@@ -516,10 +520,8 @@ export function composeServe(
       evidence,
       logger,
       now,
+      onReceipt: wired.hookReceived,
     });
-    // The permission bridge and the command service (M4.04): held hook responses, the commands
-    // that answer them, and live PostToolUse telemetry closing a request answered in the terminal.
-    wired = wirePermissionBridge({ app, engine, config, logger, now });
     registerClaudeCodeRoutes(app, claudeCode, { observeHook: wired.observeHook });
     // Codex telemetry (A1.02): hooks from the Codex shim, and its PermissionRequest hook reaches
     // the bridge route `wirePermissionBridge` registered. Accepted hooks also reach the bridge.
@@ -528,6 +530,7 @@ export function composeServe(
       storage: engine.storage,
       logger,
       now,
+      onReceipt: wired.hookReceived,
     });
     registerCodexRoutes(app, codex, { observeHook: wired.observeCodexHook });
     // Optional OpenTelemetry receiver (M5.12): tokens and cost, persisted (M5.29).

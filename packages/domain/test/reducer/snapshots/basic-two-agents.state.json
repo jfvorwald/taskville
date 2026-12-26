@@ -1,6 +1,6 @@
 {
   "projectId": "demo",
-  "reducerVersion": 27,
+  "reducerVersion": 30,
   "head": 13,
   "agents": {
     "agent-a": {
@@ -50,7 +50,8 @@
         "heuristic": false,
         "since": "2026-10-30T09:00:09Z",
         "taskId": "task-1"
-      }
+      },
+      "titleAt": "2026-10-30T09:00:02Z"
     },
     "sess-b": {
       "id": "sess-b",
@@ -65,7 +66,8 @@
         "activity": "unknown",
         "heuristic": false,
         "since": "2026-10-30T09:00:03Z"
-      }
+      },
+      "titleAt": "2026-10-30T09:00:03Z"
     }
   },
   "toolCalls": {

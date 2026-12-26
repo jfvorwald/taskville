@@ -315,3 +315,12 @@ describe("commandErrorMessage", () => {
     expect(commandErrorMessage("network")).toMatch(/try again/i);
   });
 });
+
+describe("commandErrorMessage (M11.17): a code that is a name every object has", () => {
+  it.each(["__proto__", "constructor", "toString", "hasOwnProperty"])(
+    "reads %s as an unknown code",
+    (code) => {
+      expect(commandErrorMessage(code)).toBe(commandErrorMessage("no_such_code"));
+    },
+  );
+});

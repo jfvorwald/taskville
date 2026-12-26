@@ -1,5 +1,6 @@
 import { type EventType, INPUT_PREVIEW_MAX_CHARS, type InputEventWire } from "@taskville/protocol";
-import { activityForTool } from "./activity.ts";
+import { localLine } from "../../redact/context.ts";
+import { activityForTool, testRunOf } from "./activity.ts";
 import { attributeHook } from "./attribution.ts";
 import { isRecord, own, ownString } from "./fields.ts";
 import { isHookId, MAX_SOURCE_EVENT_ID, MAX_TOOL_USE_ID, requestIdFor, SOURCE_ID } from "./ids.ts";
@@ -68,7 +69,13 @@ export function mapCoreHook(payload: unknown, ctx: HookContext): MapResult {
         event(m, "session.ended", optional("outcome", cleanText(own(payload, "reason"), NAME_MAX))),
       ]);
     case "UserPromptSubmit":
-      return result([event(m, "session.prompt_submitted", {})]);
+      return result([
+        event(
+          m,
+          "session.prompt_submitted",
+          optional("promptLine", localContext(payload, "promptLine")),
+        ),
+      ]);
     case "Stop":
       return result([event(m, "session.turn_ended", {}), event(m, "activity.ended", {})]);
     case "StopFailure":
@@ -125,8 +132,35 @@ function sessionStart(m: Mapping): MapResult {
       role: cleanText(own(m.payload, "agent_type"), NAME_MAX) ?? "main",
       kind: "session",
     }),
-    event(m, "session.started", optional("workingDirectory", cwd)),
+    event(m, "session.started", {
+      ...optional("workingDirectory", cwd),
+      ...optional("title", localContext(m.payload, "title")),
+    }),
   ]);
+}
+
+/** Every key the installed context filter sends with a session or prompt hook (M11.09). */
+const FILTERED_KEYS: ReadonlySet<string> = new Set([
+  "hook_event_name",
+  "session_id",
+  "cwd",
+  "source",
+  "agent_type",
+  "title",
+  "promptLine",
+]);
+
+/**
+ * `title` or `promptLine` of a hook the context filter reduced, checked again. A raw hook from an
+ * older installation always has more (a transcript path, the prompt), and no human text is taken
+ * from one (M11.10).
+ */
+export function localContext(
+  payload: Record<string, unknown>,
+  field: "title" | "promptLine",
+): string | undefined {
+  if (!Object.keys(payload).every((key) => FILTERED_KEYS.has(key))) return undefined;
+  return localLine(own(payload, field));
 }
 
 function stopFailureReason(payload: Record<string, unknown>): string | undefined {
@@ -196,6 +230,7 @@ function toolHook(m: Mapping): MapResult {
         toolName,
         ...optional("filePaths", filePath === undefined ? undefined : [filePath]),
         ...optional("summary", toolSummary(rawToolName, input)),
+        ...optional("testRun", testRunOf(rawToolName, input)),
       }),
     ];
     const activity = activityForTool(rawToolName, input);

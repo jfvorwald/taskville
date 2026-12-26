@@ -26,7 +26,7 @@ ProjectState
 | Agent | `id`, `sourceId`, `sourceAgentId`, `displayName`, `role`, `kind`, `parentAgentId?`, `teamId?`, `connection`, `lastSeenAt`, `finishedAt?`, `toolCallCount`, `consecutiveToolFailures`, `lastTurn?`, `lastTurnAt?`, `lastTurnSessionId?` | Identity key is `(sourceId, sourceAgentId)`; never merged on `displayName`. `parentAgentId` only for `subagent`; `teamId` only for `lead` and `teammate`. `finishedAt` set by `agent.finished` (finished subagents are hidden by `status` unless `--all`) |
 | Team | `id`, `leadAgentId`, `memberAgentIds[]`, `startedAt`, `endedAt?` | Members are the agents whose `teamId` equals the team ID, ordered by registration |
 | Session | `id`, `agentId`, `sourceId`, `workingDirectory?`, `startedAt`, `endedAt?`, `reopenedAt?`, `lastStartAt?`, `lastTurnEventAt?`, `lastLiveWorkAt?`, `provenance` | An agent may have several open sessions. Owned by the first agent that names it and may own one: a `subagent`, or an agent that runs inside another agent's session (ID form `claude-code:<session>:<agent>` or `codex:<session>:<agent>`, such as in-process teammates and helpers, M2.13), never owns a session |
-| ToolCall | `id`, `agentId`, `sessionId?`, `toolName`, `phase`, `filePaths[]`, `summary?`, `evidenceIds[]`, `startedAt`, `finishedAt?`, `durationMs?` | Opened by `tool_call.started`, closed by `tool_call.finished`, or closed `unfinished` by a later boundary (see "Unfinished tool calls") |
+| ToolCall | `id`, `agentId`, `sessionId?`, `toolName`, `phase`, `filePaths[]`, `summary?`, `testRun?`, `evidenceIds[]`, `startedAt`, `finishedAt?`, `durationMs?` | Opened by `tool_call.started`, closed by `tool_call.finished`, or closed `unfinished` by a later boundary (see "Unfinished tool calls") |
 | Task | `id`, `title`, `status`, `assignedAgentIds[]`, `relatedTaskIds[]`, `updatedAt`, `transitionWarning?` | `assignedAgentIds` ordered by assignment time |
 | AgentActivity | `agentId`, `sessionId?`, `taskId?`, `activity`, `heuristic`, `since`, `latestEvidence?`, `openSessionCount` | Primary activity = most recently started open session's activity |
 | PendingRequest | `id`, `agentId`, `sessionId?`, `kind`, `toolName?`, `inputPreview?`, `reason?`, `heuristic?`, `answerable`, `unheldBridge?`, `openedAt`, `expiresAt?`, `resolvedAt?`, `unheldEndedAt?`, `heldExpiredAt?`, `state`, `late`, `permissionCorrelation?`, `noticePromptId?`, `namedTelemetryPromptId?`, `hasMergedNotice?`, `mergedRequestIds`, `mergedBridgeRequestIds?`, `mergedBridgePromptId?` | See "Requests and commands" |
@@ -269,6 +269,22 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   closed hook (M4), `request.resolved`, or `request.expired`. `request.resolved` (engine only) closes it as
   `answered_here` or `answered_elsewhere`; `request.expired` (engine only, emitted
   for every open request at engine start) closes it as `expired`.
+- A held response that ends unanswered leaves its request open and visible. The
+  bridge marks the request released, in memory, only when it takes the response
+  away itself (its monotonic hold timer, or a fall-through back to the terminal,
+  including a request it never held), with the project's ingest head at that
+  moment. A connection the client closed is not a release, and neither `expiresAt`
+  nor wall-clock time ever is. It then appends `request.resolved` with
+  `answered_elsewhere` and no `decision` on a later turn boundary from the owning
+  telemetry source (`session.turn_ended`, `session.turn_failed`,
+  `session.prompt_submitted`, `session.ended`, and for a helper or teammate its own
+  `agent.finished` or `activity.ended`) that was newly accepted, not
+  `late`, received after the release, committed above that head, and names the
+  request's project, session and agent. The end of a Codex turn counts only for a
+  request of that turn. A request still held, one folded into
+  another record, and a session that lost a tracked request are left open. A
+  boundary never stands in for another agent's: a lead's does not close its
+  helper's request. A restart forgets the mark, and startup expiry applies.
 - A live Claude Code tool completion from the core mapper carries
   the tool use ID but omits the input needed to distinguish bridge requests.
   For an unheld Claude bridge call, including one folded into a different
@@ -289,6 +305,12 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   If both writes fail, a fresh accepted observation can match again. The
   original held hook falls through without an answer. Ordinary
   telemetry notices and spooled events keep their existing rules.
+- A live Codex tool completion closes an unheld Codex bridge request no more than
+  a Claude Code one does. The bridge records `request.resolved` when a
+  `PostToolUse` matches exactly one request and one open call of the same session,
+  turn, agent, tool and input without its description. When it cannot tell, the
+  request stays open until the turn ends, a new prompt or the session's end.
+  Spooled completions keep their existing rules (M11.27).
   A later inferred session boundary cannot shorten a closed alias interval.
   A live prompt, turn end, failed turn or session end closes the corresponding
   pending unheld wait even when the clock steps back. A later engine outcome

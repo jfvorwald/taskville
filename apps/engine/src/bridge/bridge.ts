@@ -8,6 +8,7 @@ import { BRIDGE_SOURCE_ID } from "@taskville/domain/reducer/attention";
 import {
   ID_MAX_LENGTH,
   INPUT_PREVIEW_MAX_CHARS,
+  type InputEventWire,
   RESERVED_SOURCE_PREFIX,
 } from "@taskville/protocol";
 import type { Logger } from "pino";
@@ -17,6 +18,7 @@ import {
   resolveProjectId,
 } from "../sources/claude-code/index.ts";
 import type { AcceptedClaudeHook } from "../sources/claude-code/route.ts";
+import type { HookIngested } from "../sources/claude-code/source.ts";
 import type { Storage } from "../storage/index.ts";
 import type { AgentRuntime } from "../stream/hub.ts";
 import type { StreamHub } from "../stream/index.ts";
@@ -54,6 +56,20 @@ export const MAX_HELD = 64;
 
 /** Serialized `tool_input` size in UTF-8 bytes a held request may keep; larger inputs are not held. */
 export const MAX_HELD_INPUT_BYTES = 262_144;
+
+/**
+ * The events that end a turn, and with it every wait of the agent whose turn it was. True for
+ * those that end only the turn their hook names. A helper has no session events of its own: its
+ * stop is `agent.finished`, a teammate's `activity.ended`.
+ */
+const TURN_BOUNDARIES: ReadonlyMap<string, boolean> = new Map([
+  ["session.turn_ended", true],
+  ["session.turn_failed", true],
+  ["activity.ended", true],
+  ["agent.finished", false],
+  ["session.prompt_submitted", false],
+  ["session.ended", false],
+]);
 
 /** `request.opened` for a request the bridge is not holding: red, but never answerable. */
 const UNHELD_SOURCE_ID = `${RESERVED_SOURCE_PREFIX}bridge-unheld`;
@@ -111,10 +127,17 @@ interface Tracked {
   state: "open" | "closed";
   /** Codex only: the hook's `turn_id`, so an Interrupt of that turn can close the request. */
   turnId?: string;
+  /**
+   * Set once the bridge holds no response for the request: its place among all releases, and the
+   * project's ingest head then. A turn boundary closes only what was released before it.
+   */
+  released?: { order: number; head: number };
 }
 
 /** A Codex tool call between its PreToolUse and PostToolUse. */
 interface CodexCall {
+  /** The project whose telemetry accepted the hook, when the caller said. */
+  projectId: string | undefined;
   key: string | undefined;
   sessionId: string;
   turnId: string | undefined;
@@ -168,10 +191,22 @@ export function isSessionOnlyTool(toolName: string | undefined): boolean {
   return toolName === "AskUserQuestion" || toolName === "ExitPlanMode";
 }
 
-/** Whether a tool input is small enough to keep in memory while its hook response is held. */
-function withinHeldInputCap(toolInput: unknown): boolean {
+/**
+ * `JSON.stringify` that throws rather than write a number as something else: one too large to be
+ * finite would become `null`, and negative zero `0` (#617).
+ */
+const exactJson = (value: unknown): string | undefined =>
+  JSON.stringify(value, (_key, child: unknown) => {
+    if (typeof child === "number" && (!Number.isFinite(child) || Object.is(child, -0))) {
+      throw new RangeError("a number JSON cannot keep");
+    }
+    return child;
+  });
+
+/** Whether a tool input can be held: small enough to keep meanwhile, and shown as it is. */
+function holdableInput(toolInput: unknown): boolean {
   try {
-    const text = JSON.stringify(toolInput);
+    const text = exactJson(toolInput);
     return (text === undefined ? 0 : Buffer.byteLength(text, "utf8")) <= MAX_HELD_INPUT_BYTES;
   } catch {
     return false;
@@ -201,6 +236,7 @@ function correlationKey(
   toolInput: unknown,
 ): string | undefined {
   try {
+    exactJson(toolInput);
     return hashCanonical([
       sessionId,
       sourceAgentId ?? null,
@@ -238,6 +274,7 @@ function codexKey(
   toolInput: unknown,
 ): string | undefined {
   try {
+    exactJson(toolInput);
     const input = isRecord(toolInput) ? { ...toolInput, description: undefined } : toolInput;
     return hashCanonical([
       "codex",
@@ -256,7 +293,7 @@ function codexKey(
 function inputPreview(toolInput: unknown): string | undefined {
   if (toolInput === undefined) return undefined;
   try {
-    const { value } = redactJson(JSON.parse(JSON.stringify(toolInput)));
+    const { value } = redactJson(JSON.parse(exactJson(toolInput) as string));
     const text = JSON.stringify(value);
     return text === undefined ? undefined : [...text].slice(0, INPUT_PREVIEW_MAX_CHARS).join("");
   } catch {
@@ -285,6 +322,10 @@ function sessionInputPreview(toolName: string, toolInput: unknown): string | und
  * PermissionRequest hook response open so a paired viewer can answer it, and records how the
  * request ended. The exact tool input lives only in a held request's memory, for the decision
  * card; events, the projection, logs, and errors get the masked copy.
+ *
+ * A hold that ends unanswered leaves the request open: the terminal asks, and may say nothing
+ * back. The next turn boundary after such a release closes it (M11.21, #590). Elapsed wall-clock
+ * time and `expiresAt` never count as a release.
  */
 export class PermissionBridge {
   readonly #options: PermissionBridgeOptions;
@@ -296,7 +337,8 @@ export class PermissionBridge {
   /** Codex calls between Pre and Post, by `tool_use_id`. */
   readonly #codexCalls = new Map<string, CodexCall>();
   #codexCallsLossy = false;
-  /** Sessions with a forgotten request: their PostToolUse closes nothing. */
+  #releases = 0;
+  /** Sessions with a forgotten request: their PostToolUse and turn boundaries close nothing. */
   readonly #lossySessions = new Set<string>();
   /**
    * Set once a session fell off `#lossySessions`: from then on a forgotten request may belong to
@@ -403,7 +445,7 @@ export class PermissionBridge {
       viewedBy(projectId) &&
       !this.#closed &&
       this.#held.size < MAX_HELD &&
-      withinHeldInputCap(toolInput);
+      holdableInput(toolInput);
     const requestId = (this.#options.newRequestId ?? (() => `bridge:request:${randomUUID()}`))();
     const preview = isSessionOnlyTool(toolName)
       ? sessionInputPreview(toolName, toolInput)
@@ -434,7 +476,10 @@ export class PermissionBridge {
       state: "open",
       ...(spec.turnId === undefined ? {} : { turnId: spec.turnId }),
     });
-    if (!hold) return fallThrough();
+    if (!hold) {
+      this.#markReleased(requestId);
+      return fallThrough();
+    }
 
     return new Promise<Response>((resolve) => {
       const onAbort = () => {
@@ -462,10 +507,7 @@ export class PermissionBridge {
       this.#held.set(requestId, held);
       signal.addEventListener("abort", onAbort, { once: true });
       // The hold ends with an empty 2xx; the request stays open (see class docs on fall-through).
-      held.cancelTimer = this.#schedule(
-        () => this.#take(requestId)?.resolve(fallThrough()),
-        spec.holdMs,
-      );
+      held.cancelTimer = this.#schedule(() => this.#release(requestId), spec.holdMs);
     });
   }
 
@@ -522,14 +564,26 @@ export class PermissionBridge {
    *   closes nothing and the request falls to the normal hold expiry.
    * - Interrupt: the open requests of that turn close as `answered_elsewhere` with no decision
    *   (Esc and a plain interrupt look the same), and their holds are released.
+   * With `accepted`, only requests and calls of the project that accepted the hook count.
    */
-  observeCodexHook(raw: unknown): void {
+  observeCodexHook(raw: unknown, accepted?: Pick<AcceptedClaudeHook, "projectId">): void {
     if (this.#closed) return;
     try {
-      this.#observeCodexHook(raw);
+      this.#observeCodexHook(raw, accepted?.projectId);
     } catch (error) {
       this.#logFailure(error, "bridge codex telemetry outcome failed");
     }
+  }
+
+  /**
+   * Taken as a live telemetry hook arrives. The returned function is told what was ingested, and
+   * closes what a turn boundary in it ends: an open request of the same project, session and
+   * agent whose response was released before this arrival. How the terminal answered is unknown,
+   * so the outcome carries no decision.
+   */
+  hookReceived(): (done: HookIngested) => void {
+    const releasedByNow = this.#releases;
+    return (done) => this.#observeBoundaries(done, releasedByNow);
   }
 
   /** Counts for tests and diagnostics: no request content. */
@@ -623,11 +677,56 @@ export class PermissionBridge {
       if (acceptedByRoute) tracked.state = "open";
       throw error;
     } finally {
-      this.#take(requestId)?.resolve(fallThrough());
+      this.#release(requestId);
     }
   }
 
-  #observeCodexHook(raw: unknown): void {
+  #observeBoundaries(done: HookIngested, releasedByNow: number): void {
+    if (this.#closed || this.#lossyOverflow) return;
+    const { payload, projectId, mapped, results } = done;
+    const turnId = idText(own(payload, "turn_id"));
+    for (const [index, result] of results.entries()) {
+      if (result.status !== "accepted") continue;
+      // An accepted event passed the protocol's checks, so it has this shape.
+      const event = mapped.events[index] as InputEventWire;
+      const { sessionId, agentId, occurredAt } = event;
+      const ofOneTurn = TURN_BOUNDARIES.get(event.type);
+      if (ofOneTurn === undefined || sessionId === undefined) continue;
+      if (this.#lossySessions.has(sessionId)) continue;
+      for (const [requestId, tracked] of this.#tracked) {
+        const { released } = tracked;
+        if (
+          tracked.state === "open" &&
+          released !== undefined &&
+          released.order <= releasedByNow &&
+          released.head < result.ingestSequence &&
+          tracked.projectId === projectId &&
+          tracked.sessionId === sessionId &&
+          tracked.agentId === agentId &&
+          // An interrupt can arrive after the next turn has asked.
+          (!ofOneTurn || tracked.turnId === undefined || tracked.turnId === turnId)
+        ) {
+          this.#closeReleased(requestId, tracked, occurredAt);
+        }
+      }
+    }
+  }
+
+  #closeReleased(requestId: string, tracked: Tracked, occurredAt: string): void {
+    try {
+      const projection = this.#options.storage.projection<ProjectState>(tracked.projectId);
+      // A request folded into another has no record of its own (see `#recordTerminal`).
+      if (projection?.state.requests[requestId]?.state !== "open") return;
+      if (this.#commitTerminal(requestId, tracked, undefined, occurredAt) !== undefined) {
+        tracked.state = "closed";
+      }
+    } catch (error) {
+      // It stays open, for a later boundary to record.
+      this.#logFailure(error, "bridge boundary outcome failed");
+    }
+  }
+
+  #observeCodexHook(raw: unknown, projectId: string | undefined): void {
     if (!isRecord(raw)) return;
     const hook = own(raw, "hook_event_name");
     const sessionId = idText(own(raw, "session_id"));
@@ -649,8 +748,9 @@ export class PermissionBridge {
           toolName,
           own(raw, "tool_input"),
         );
-        if (hook === "PreToolUse") this.#rememberCodexCall(callId, { key, sessionId, turnId });
-        else this.#codexPostToolUse(callId, sessionId, key);
+        const call = { projectId, key, sessionId, turnId };
+        if (hook === "PreToolUse") this.#rememberCodexCall(callId, call);
+        else this.#codexPostToolUse(callId, call);
         return;
       }
       case "Interrupt":
@@ -658,7 +758,7 @@ export class PermissionBridge {
         // Session hooks: one from inside a subagent says nothing about the session's turn.
         if (subject.sourceAgentId !== undefined || turnId === undefined) return;
         this.#forgetCodexCalls(sessionId, turnId);
-        if (hook === "Interrupt") this.#codexInterrupt(sessionId, turnId);
+        if (hook === "Interrupt") this.#codexInterrupt(projectId, sessionId, turnId);
         return;
       case "SessionEnd":
         if (subject.sourceAgentId === undefined) this.#forgetCodexCalls(sessionId, undefined);
@@ -686,12 +786,13 @@ export class PermissionBridge {
     }
   }
 
-  #codexPostToolUse(callId: string, sessionId: string, key: string | undefined): void {
+  #codexPostToolUse(callId: string, { projectId, key, sessionId }: CodexCall): void {
     // Only a call whose PreToolUse was tracked can say which request it ends: a Post alone proves
     // nothing, and the Pre of a forgotten call may have been the one the request was for.
     const tracked = this.#codexCalls.get(callId);
     this.#codexCalls.delete(callId);
     if (tracked === undefined || tracked.key !== key || tracked.sessionId !== sessionId) return;
+    if (tracked.projectId !== projectId) return;
     if (key === undefined || this.#codexCallsLossy || this.#lossyOverflow) return;
     if (this.#lossySessions.has(sessionId)) return;
     // Another open call with the same fields could be the one the request was for.
@@ -701,13 +802,15 @@ export class PermissionBridge {
     const matches = [...this.#tracked].filter(([, tracked]) => tracked.key === key);
     const [match] = matches;
     if (matches.length !== 1 || match === undefined || match[1].state !== "open") return;
+    if (projectId !== undefined && match[1].projectId !== projectId) return;
     this.#closeCodexRequest(match[0], match[1], "allow");
   }
 
-  #codexInterrupt(sessionId: string, turnId: string): void {
+  #codexInterrupt(projectId: string | undefined, sessionId: string, turnId: string): void {
     for (const [requestId, tracked] of [...this.#tracked]) {
       if (tracked.state !== "open" || tracked.sessionId !== sessionId) continue;
       if (tracked.turnId !== turnId) continue;
+      if (projectId !== undefined && tracked.projectId !== projectId) continue;
       this.#closeCodexRequest(requestId, tracked, undefined);
     }
   }
@@ -715,9 +818,15 @@ export class PermissionBridge {
   #closeCodexRequest(requestId: string, tracked: Tracked, decision: "allow" | undefined): void {
     tracked.state = "closed";
     try {
-      this.#recordTerminal(requestId, tracked, decision);
+      if (this.#ownsRecord(requestId, tracked) || this.#hasOpenAlias(requestId, tracked)) {
+        this.#commitTerminal(requestId, tracked, decision, undefined, true);
+      }
+    } catch (error) {
+      // The hold still falls through, but a later turn boundary can close the request.
+      tracked.state = "open";
+      throw error;
     } finally {
-      this.#take(requestId)?.resolve(fallThrough());
+      this.#release(requestId);
     }
   }
 
@@ -752,12 +861,18 @@ export class PermissionBridge {
     decision: "allow" | "deny" | undefined,
     occurredAt?: string,
   ): void {
-    // A request the projection merged into another ("one prompt, one red state") has no record of
-    // its own; resolving its ID would close the record it was merged into, which may be a
-    // different request whose hook is still held.
-    const projection = this.#options.storage.projection<ProjectState>(tracked.projectId);
-    if (projection === undefined || !Object.hasOwn(projection.state.requests, requestId)) return;
+    if (!this.#ownsRecord(requestId, tracked)) return;
     this.#commitTerminal(requestId, tracked, decision, occurredAt);
+  }
+
+  /**
+   * A request the projection merged into another ("one prompt, one red state") has no record of
+   * its own; resolving its ID could close the record it was merged into, which may be a different
+   * request whose hook is still held.
+   */
+  #ownsRecord(requestId: string, tracked: Tracked): boolean {
+    const projection = this.#options.storage.projection<ProjectState>(tracked.projectId);
+    return projection !== undefined && Object.hasOwn(projection.state.requests, requestId);
   }
 
   #hasOpenAlias(requestId: string, tracked: Tracked): boolean {
@@ -779,6 +894,7 @@ export class PermissionBridge {
     tracked: Tracked,
     decision: "allow" | "deny" | undefined,
     occurredAt?: string,
+    retry = occurredAt !== undefined, // Only a freshly accepted observation can retry.
   ) {
     return this.#commit(
       {
@@ -795,7 +911,7 @@ export class PermissionBridge {
           ...(decision === undefined ? {} : { decision }),
         },
       },
-      occurredAt !== undefined, // Only a freshly accepted Claude observation can retry.
+      retry,
     );
   }
 
@@ -807,6 +923,26 @@ export class PermissionBridge {
     held.cancelTimer();
     held.signal.removeEventListener("abort", held.onAbort);
     return held;
+  }
+
+  /** Takes a held response away: the hook returns to the terminal with no answer. */
+  #release(requestId: string): void {
+    const held = this.#take(requestId);
+    if (held === undefined) return;
+    this.#markReleased(requestId);
+    held.resolve(fallThrough());
+  }
+
+  #markReleased(requestId: string): void {
+    const tracked = this.#tracked.get(requestId);
+    if (tracked === undefined) return;
+    try {
+      const head = this.#options.storage.head(tracked.projectId);
+      if (head !== undefined) tracked.released = { order: ++this.#releases, head };
+    } catch (error) {
+      // Unmarked, it stays open. The hold timer must not throw.
+      this.#logFailure(error, "bridge release mark failed");
+    }
   }
 
   /** Monotonic, so a wall-clock jump cannot turn a terminal answer into a timeout. */

@@ -3,6 +3,7 @@ import { useData } from "../data/react.ts";
 import { type DataStore, dataStore } from "../data/store.ts";
 import { useHistoryPresentation } from "../history/ui/HistoryProvider.tsx";
 import { ThemedCity } from "../themes/core/index.ts";
+import type { ProjectsSource } from "../wiring/agentWords.ts";
 import { useReducedMotion } from "../wiring/index.ts";
 import { EnvelopeLayer } from "./crew/envelopes/EnvelopeLayer.tsx";
 import { CrewHighlight } from "./crew/highlight/index.ts";
@@ -22,12 +23,15 @@ export function CityRoot({
   mode = "live",
   historyTime = null,
   projectOf,
+  wordsFrom,
 }: {
   store?: DataStore;
   mode?: "live" | "history";
   historyTime?: number | null;
   /** Where the city shows several projects: the project of each of its agents. */
   projectOf?: ((agentId: string) => string | undefined) | undefined;
+  /** And the projects its labels' words are read from. */
+  wordsFrom?: ProjectsSource | undefined;
 }) {
   const reducedMotion = useReducedMotion();
   const presentation = useHistoryPresentation();
@@ -47,6 +51,7 @@ export function CityRoot({
         key={mode === "history" ? `history:${historySequence}` : "live"}
         store={store}
         projectOf={projectOf}
+        wordsFrom={wordsFrom}
         reducedMotion={reducedMotion}
       />
       <SubagentCrew

@@ -6,11 +6,11 @@ export interface AgentListRow {
   readonly name: string;
   /**
    * What a screen reader hears: `Name, Status`, plus `, on break` for a waiting agent on a break
-   * (Break time on) and `, on the way` while it walks. A subagent
-   * adds its kind: `Name, subagent, Status`.
+   * (Break time on) and `, on the way` while it walks, where a stopped walk was going and whose
+   * helper it is. A subagent adds its kind: `Name, subagent, Status`.
    */
   readonly description: string;
-  /** The description without the name: `Status` and `, on the way` while it walks. */
+  /** The description without the name and kind: everything after them. */
   readonly detail: string;
   readonly urgent: boolean;
   /** `subagent` for a subagent the crew layer draws; absent for every other agent. */
@@ -23,7 +23,9 @@ export function agentListRows(labels: readonly MovementLabel[], breakTime = true
     .map((l) => {
       const note = breakTime ? breakNote(l.status, l.onBreak === true) : null;
       const withNote = note === null ? l.status : `${l.status}, ${note}`;
-      const detail = l.onTheWay ? `${withNote}, on the way` : withNote;
+      const detail = [withNote, l.onTheWay ? "on the way" : undefined, l.stopped, l.parent]
+        .filter((part) => part !== undefined)
+        .join(", ");
       return {
         id: l.id,
         name: l.name,

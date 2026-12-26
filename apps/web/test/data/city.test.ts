@@ -45,6 +45,41 @@ function twoProjects(now = () => NOW) {
 }
 
 describe("the city store", () => {
+  it("marks an agent closed only when every session it owns has ended", () => {
+    const emit = eventLog("p");
+    const main = { agentId: "a", sessionId: "s1" };
+    const events = [
+      register(emit, "a"),
+      emit("session.started", {}, main),
+      emit("session.started", {}, { agentId: "a", sessionId: "s2" }),
+      emit(
+        "agent.registered",
+        { sourceAgentId: "h", displayName: "h", role: "explore", kind: "subagent" },
+        { agentId: "h" },
+      ),
+      emit("activity.started", { activity: "testing" }, { agentId: "h", sessionId: "s1" }),
+    ];
+    const store = createCityStore({ now: () => NOW });
+    store.getState().addProject("p", "P", false);
+    load(store, "p", events);
+    const closed = () =>
+      selectScopedAgents(store.getState()).map((agent) => [agent.agentId, agent.closed ?? false]);
+    const held = selectScopedAgents(store.getState());
+    store.getState().applyEvent("p", emit("session.ended", {}, main), { live: true });
+    expect(closed()).toEqual([
+      ["a", false],
+      ["h", false],
+    ]);
+    store.getState().applyEvent("p", emit("session.ended", {}, { agentId: "a", sessionId: "s2" }), {
+      live: true,
+    });
+    expect(closed()).toEqual([
+      ["a", true],
+      ["h", false],
+    ]);
+    expect(selectScopedAgents(store.getState())[1]).toBe(held[1]);
+  });
+
   it("starts connecting with nothing", () => {
     const state = createCityStore().getState();
     expect(state).toMatchObject({ mode: "connecting", connection: "connecting", error: null });

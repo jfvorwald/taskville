@@ -12,6 +12,7 @@ import {
 } from "./agents.ts";
 import { getOwn } from "./maps.ts";
 import {
+  applyPromptLine,
   applySessionEnded,
   applySessionSeen,
   applySessionStarted,
@@ -117,8 +118,11 @@ function applyEvent(s0: EntitiesState, event: DomainEvent): EntitiesState {
       if (e.type === "session.started") {
         s = applySessionStarted(s, e, agentId, sessionId);
         s = leaveEarlierRun(s0, s, e, agentId, sessionId, stale);
-      } else if (e.type === "session.ended") s = applySessionEnded(s, e, agentId, sessionId);
+      } else if (e.type === "session.ended")
+        s = applySessionEnded(s, e, agentId, sessionId, event.late);
       else s = applySessionSeen(s, e, agentId, sessionId);
+      if (e.type === "session.prompt_submitted")
+        s = applyPromptLine(s, e, agentId, sessionId, event.late);
       if (!stale) {
         s = updateAgent(s, agentId, (a) => turnEffect(a, e.type, e.occurredAt, sessionId));
       }

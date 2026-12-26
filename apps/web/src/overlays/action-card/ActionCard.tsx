@@ -11,9 +11,10 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { type ViewerContext, viewerCapabilities } from "../../data/capabilities.ts";
 import { useData } from "../../data/react.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
-import { useSession } from "../../pairing/session.tsx";
+import { useOptionalSession } from "../../pairing/session.tsx";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import type { OverlayDefinition, OverlayMode, OverlayProps } from "../host/types.ts";
 import { getSettingsStore } from "../settings/store.ts";
@@ -29,10 +30,17 @@ import {
   sendCommand,
 } from "./api.ts";
 import { copyOnlyText, formatWaiting, visibleControls } from "./format.ts";
-import { inputText } from "./input.ts";
+import { inputText, recordedOperation } from "./input.ts";
+import { type Ledger, ledgerFor } from "./ledger.ts";
 import { inputMaskSpans, type MaskSpan, markControls } from "./mask.ts";
 import { isSessionOnlyTool, recordedSessionLine } from "./sessionPreview.ts";
-import { type CardTarget, useCardTarget } from "./target.ts";
+import {
+  type CardTarget,
+  heldRefusal,
+  type LiveTarget,
+  recordOf,
+  useCardTarget,
+} from "./target.ts";
 
 export const ACTION_CARD_ID = "action-card";
 
@@ -41,6 +49,9 @@ const TICK_MS = 1000;
 
 /** How long Allow stays off after an exact input renders, so a click made as it appears is not taken. */
 const SETTLE_MS = 500;
+
+/** How often a shown hold is asked about again: the engine announces no release. */
+const RECHECK_MS = 3000;
 
 /** How long an engine call may take before the card stops waiting for it. */
 const INPUT_TIMEOUT_MS = 10_000;
@@ -64,6 +75,8 @@ export type ActionCardProps = OverlayProps & {
    * the card reads and keeps its own from `store`.
    */
   liveTarget?: CardTarget | null | undefined;
+  /** Where the card is shown. Default: this client, a browser. It can only take actions away. */
+  surface?: ViewerContext["surface"] | undefined;
 };
 
 type Fetch = typeof fetch;
@@ -72,17 +85,48 @@ const defaultFetch: Fetch = (input, init) => globalThis.fetch(input, init);
 
 type CardState = "open" | "sent" | "answered_elsewhere" | "expired" | "closed";
 
-type Load =
-  | { kind: "idle" }
+/** Why a looked-up input is not shown and cannot be answered. */
+type Refusal =
+  | "failed"
+  | "released"
+  | "gone"
+  | "mismatch"
+  | "empty"
+  | "malformed"
+  | "clipped"
+  | "imprecise"
+  | "changed";
+
+type Lookup =
+  | { kind: "none" }
   | { kind: "loading" }
   | { kind: "ok"; input: HeldRequest }
-  | { kind: "failed" }
-  | { kind: "expired" };
+  | { kind: "refused"; why: Refusal };
 
-interface Notice {
-  kind: "info" | "error";
-  text: string;
+/** What has been looked up and reviewed. All of it is dropped when its `binding` changes. */
+interface Review {
+  binding: string;
+  /** New with every change of `binding`, a change back included: what was asked before is over. */
+  token: object;
+  lookup: Lookup;
+  revealed: ReadonlySet<number>;
+  settled: boolean;
+  box: { drawn: boolean; overflow: boolean; atEnd: boolean; folderCut: boolean };
+  /** What opening the session came to. It can name the session and folder. */
+  notice: string | null;
 }
+
+const HOLD_ENDED: Lookup = { kind: "refused", why: "released" };
+
+const freshReview = (binding: string, wanted: boolean, ledger: Ledger | null): Review => ({
+  binding,
+  token: {},
+  lookup: !wanted ? { kind: "none" } : ledger?.holdEnded ? HOLD_ENDED : { kind: "loading" },
+  revealed: new Set(),
+  settled: false,
+  box: { drawn: false, overflow: false, atEnd: false, folderCut: false },
+  notice: null,
+});
 
 /** A key for one click. A retry of the same click reuses it, so the engine can tell it is a replay. */
 function newKey(): string {
@@ -99,12 +143,71 @@ function recordedState(requestState: string): CardState {
 
 const STATUS_TEXT: Record<Exclude<CardState, "open">, string> = {
   sent: "Sent, unconfirmed. Waiting for the agent to report back.",
-  answered_elsewhere: "Answered in the terminal.",
+  // Also what a turn that ended without a recorded answer leaves (#590).
+  answered_elsewhere: "Answered in the terminal, or its turn ended.",
   expired: "This request expired. The bridge no longer holds it; answer it in the terminal.",
   closed: "This request is no longer open.",
 };
 
 const NOT_HELD_TEXT = "The hold ended. Answer in the terminal, or open the session.";
+
+const REFUSAL_TEXT: Record<Refusal, string> = {
+  failed: "Could not load the exact input, so this cannot be answered here.",
+  released: NOT_HELD_TEXT,
+  gone: "The engine no longer has this request. Answer it in the terminal.",
+  mismatch: "The engine's input does not match this request, so it cannot be answered here.",
+  empty: "The exact input is empty, so this cannot be answered here.",
+  malformed: "The exact input cannot be read, so this cannot be answered here.",
+  clipped: "The exact input is cut off, so this cannot be answered here.",
+  imprecise:
+    "The exact input holds a number too large to show exactly, so this cannot be answered here.",
+  changed: "The held input changed, so this cannot be answered here.",
+};
+
+const UNKNOWN_TEXT =
+  "The tool or session of this request is unknown, so it cannot be answered here. Answer it in the terminal.";
+
+const PRIVACY_TEXT = "Privacy mode is on. Turn it off to review this request.";
+
+/** Why the viewer's ceiling allows no answer. */
+function ceilingText(surface: string, paired: boolean, connection: string): string {
+  if (surface !== "browser" && surface !== "desktop") {
+    return "Requests cannot be answered or opened on this device.";
+  }
+  if (!paired) return "This window is not paired with Taskville. Pair it again to answer.";
+  return connection === "connecting"
+    ? "Connecting to Taskville. Nothing can be answered until it is connected."
+    : "Not connected to Taskville. Answer in the terminal, or wait for the connection.";
+}
+
+const holdEnded = (answer: Lookup) => answer.kind === "refused" && answer.why === "released";
+
+/** One engine lookup, judged against the request the card shows. */
+async function lookUp(
+  args: { fetch: Fetch; secret: string; live: LiveTarget },
+  signal: AbortSignal,
+): Promise<Lookup> {
+  const { fetch, secret, live } = args;
+  const { projectId, requestId } = live;
+  const result = await fetchExactInput({ fetch, secret, projectId, requestId, signal });
+  if (result.kind !== "ok") {
+    const why = { expired: "released", unknown: "gone", failed: "failed" } as const;
+    return { kind: "refused", why: why[result.kind] };
+  }
+  const why = heldRefusal(result.input, live);
+  return why === null ? { kind: "ok", input: result.input } : { kind: "refused", why };
+}
+
+const sameInput = (a: HeldRequest, b: HeldRequest) =>
+  JSON.stringify([a.toolInput, a.cwd]) === JSON.stringify([b.toolInput, b.cwd]);
+
+const RUNTIMES = new Map([
+  ["claude-code", "Claude Code"],
+  ["codex", "Codex"],
+]);
+
+const nonBlank = (value: string | undefined) =>
+  typeof value === "string" && value.trim() !== "" ? value : undefined;
 
 /** The input with each masked span replaced by a reveal button until it is revealed. */
 function inputNodes(
@@ -191,8 +294,10 @@ export function ActionCard({
   fetch = defaultFetch,
   recordedTarget,
   liveTarget,
+  surface = "browser",
 }: ActionCardProps) {
-  const secret = useSession();
+  const secret = useOptionalSession() ?? "";
+  const projectId = useData((s) => s.projectId, store);
   // A recorded card never feeds the live kept target, and a live one never shows in its place.
   const recorded = mode === "history" && recordedTarget !== undefined;
   const kept = liveTarget !== undefined;
@@ -201,53 +306,29 @@ export function ActionCard({
   if (target === null) return null;
   return (
     <CardBody
-      key={`${mode}:${storeId(store)}:${target.agentId}:${target.requestId}`}
+      key={JSON.stringify([mode, idOf(store), projectId, target.agentId, target.requestId])}
       target={target}
       mode={mode}
       store={store}
       fetch={fetch}
       secret={secret}
+      surface={surface}
     />
   );
 }
 
-let nextStoreId = 0;
-const storeIds = new WeakMap<DataStore, number>();
+let nextId = 0;
+const ids = new WeakMap<object, number>();
 
-/** A store's identity as a key part, so a card read from another store starts afresh. */
-function storeId(store: DataStore): number {
-  let id = storeIds.get(store);
+/** A store's or fetch's identity as a key part, so what was read through another starts afresh. */
+function idOf(value: object): number {
+  let id = ids.get(value);
   if (id === undefined) {
-    id = nextStoreId;
-    nextStoreId += 1;
-    storeIds.set(store, id);
+    id = nextId;
+    nextId += 1;
+    ids.set(value, id);
   }
   return id;
-}
-
-/** What a live card has done for one request: it outlives the card when a recording replaces it. */
-interface LiveDraft {
-  sent: boolean;
-  note: string;
-  retry: { signature: string; key: string } | null;
-}
-
-const drafts = new WeakMap<DataStore, Map<string, LiveDraft>>();
-
-function liveDraft(store: DataStore, projectId: string | null, requestId: string): LiveDraft {
-  let byRequest = drafts.get(store);
-  if (byRequest === undefined) {
-    byRequest = new Map();
-    drafts.set(store, byRequest);
-  }
-  // A reset of the store (another project, a fresh sync) starts every request over.
-  const key = `${store.getState().resetGeneration}:${projectId ?? ""}:${requestId}`;
-  let draft = byRequest.get(key);
-  if (draft === undefined) {
-    draft = { sent: false, note: "", retry: null };
-    byRequest.set(key, draft);
-  }
-  return draft;
 }
 
 function CardBody({
@@ -256,23 +337,25 @@ function CardBody({
   store,
   fetch,
   secret,
+  surface,
 }: {
   target: CardTarget;
   mode: OverlayMode;
   store: DataStore;
   fetch: Fetch;
   secret: string;
+  surface: ViewerContext["surface"];
 }) {
   const readOnly = mode === "history";
   const projectId = useData((s) => s.projectId, store);
-  const sessionCwd = useData(
+  const resetGeneration = useData((s) => s.resetGeneration, store);
+  const connection = useData((s) => s.connection, store);
+  const session = useData(
     (s) =>
-      target.sessionId === undefined
-        ? undefined
-        : s.state?.sessions?.[target.sessionId]?.workingDirectory,
+      target.sessionId === undefined ? undefined : recordOf(s.state?.sessions, target.sessionId),
     store,
   );
-  const { requestId, toolName } = target;
+  const { agentId, requestId, sessionId, toolName } = target;
   const sessionOnly = isSessionOnlyTool(toolName);
   const settings = getSettingsStore();
   const { privacyMode } = useSyncExternalStore(
@@ -280,40 +363,91 @@ function CardBody({
     settings.getSnapshot,
     settings.getSnapshot,
   );
-  const hideSessionDetails = sessionOnly && privacyMode;
-  const wantsInput = !readOnly && !sessionOnly && target.answerable && projectId !== null;
+  const paired = secret !== "";
+  /** A watch shows nothing of what was recorded, and no path (the spec's "Never"). */
+  const fullSurface = surface === "browser" || surface === "desktop";
+  /** The ceiling as it is this instant: a click can land before the card has redrawn. */
+  const ceiling = () =>
+    viewerCapabilities({
+      surface,
+      mode,
+      paired,
+      connection: store.getState().connection,
+      privacy: settings.getSnapshot().privacyMode,
+    });
+  const caps = viewerCapabilities({ surface, mode, paired, connection, privacy: privacyMode });
 
-  const [load, setLoad] = useState<Load>({ kind: wantsInput ? "loading" : "idle" });
   // A recorded card never reads or writes this: only the live card has sent anything.
-  const draft = useMemo(
-    () => (readOnly ? null : liveDraft(store, projectId, requestId)),
-    [readOnly, store, projectId, requestId],
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a store reset starts the ledger over
+  const ledger = useMemo(
+    () => (readOnly ? null : ledgerFor(store, projectId, requestId)),
+    [readOnly, store, projectId, requestId, resetGeneration],
   );
-  const [sent, setSent] = useState(draft?.sent ?? false);
-  const [forced, setForced] = useState<"closed" | null>(null);
-  const [notHeld, setNotHeld] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<Notice | null>(null);
-  const [note, setNote] = useState(draft?.note ?? "");
-  const [revealed, setRevealed] = useState<ReadonlySet<number>>(new Set());
-  const [settled, setSettled] = useState(false);
-  const [scroll, setScroll] = useState({ overflow: false, atEnd: true });
-  const [now, setNow] = useState(() => store.now());
-  const storeState = useData((s) => s.state, store);
-  const inFlight = useRef(false);
+  useSyncExternalStore(ledger?.subscribe ?? noChanges, ledger?.version ?? noVersion);
+
+  const recorded = recordedState(target.requestState);
+  let state: CardState = ledger?.sent ? "sent" : ledger?.closed ? "closed" : recorded;
+  // A card that only remembers its request offers no decision on it.
+  if (state === "open" && target.stale === true) state = "closed";
+
+  const live = useMemo<LiveTarget | null>(
+    () =>
+      projectId === null || sessionId === undefined || toolName === undefined
+        ? null
+        : { projectId, requestId, agentId, sessionId, toolName },
+    [projectId, requestId, agentId, sessionId, toolName],
+  );
+  const lookupTarget =
+    !readOnly &&
+    !sessionOnly &&
+    target.answerable &&
+    state === "open" &&
+    ledger?.released !== true &&
+    caps.readCode &&
+    caps.answerRequests
+      ? live
+      : null;
+  const wanted = lookupTarget !== null;
+
+  const [attempt, setAttempt] = useState(0);
+  const binding = JSON.stringify([
+    wanted,
+    agentId,
+    sessionId,
+    toolName,
+    privacyMode,
+    secret,
+    caps.openSessions,
+    idOf(fetch),
+    attempt,
+  ]);
+  const [held, setReview] = useState(() => freshReview(binding, wanted, ledger));
+  // Adjusted while rendering, so nothing of another binding reaches the screen for one paint.
+  const review = held.binding === binding ? held : freshReview(binding, wanted, ledger);
+  if (review !== held) setReview(review);
+  const { lookup, revealed, settled } = review;
+  const shownInput = lookup.kind === "ok" ? lookup.input : null;
+  /** The token on screen, for what finishes later. */
+  const latest = useRef(review.token);
+  useLayoutEffect(() => {
+    latest.current = review.token;
+  });
+
+  /** Counts the lookups. An answer to any but the latest is dropped. */
+  const generation = useRef(0);
   const mounted = useRef(true);
-  const commandTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const retry = useRef<{ signature: string; key: string } | null>(draft?.retry ?? null);
   const boxRef = useRef<HTMLPreElement>(null);
+  const cwdRef = useRef<HTMLParagraphElement>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);
   const focusAfterReveal = useRef<number | null>(null);
   const noteId = useId();
+  const [now, setNow] = useState(() => store.now());
+  const storeState = useData((s) => s.state, store);
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      clearTimeout(commandTimer.current);
     };
   }, []);
 
@@ -329,67 +463,95 @@ function CardBody({
     setNow(store.now());
   }, [store, storeState, target]);
 
-  // Clear the previous input and approval state before a replacement can be painted.
-  useLayoutEffect(() => {
-    setLoad({ kind: wantsInput ? "loading" : "idle" });
-    setRevealed(new Set());
-    setSettled(false);
-    focusAfterReveal.current = null;
-    if (!wantsInput) return;
-    let cancelled = false;
+  // The lookup, once for each binding that wants one.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `binding` stands for the rest
+  useEffect(() => {
+    if (lookupTarget === null || ledger?.holdEnded === true) return;
+    generation.current += 1;
+    const mine = generation.current;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), INPUT_TIMEOUT_MS);
-    void fetchExactInput({ fetch, secret, projectId, requestId, signal: controller.signal }).then(
-      (result) => {
-        clearTimeout(timer);
-        if (cancelled) return;
-        if (result.kind === "ok") setLoad({ kind: "ok", input: result.input });
-        else setLoad({ kind: result.kind === "expired" ? "expired" : "failed" });
-      },
-    );
+    void lookUp({ fetch, secret, live: lookupTarget }, controller.signal).then((answer) => {
+      clearTimeout(timer);
+      if (mine !== generation.current) return;
+      if (holdEnded(answer)) ledger?.change({ holdEnded: true });
+      setReview((r) => ({ ...r, lookup: answer }));
+    });
     return () => {
-      cancelled = true;
+      generation.current += 1;
       clearTimeout(timer);
       controller.abort();
     };
-  }, [wantsInput, fetch, secret, projectId, requestId]);
+  }, [binding]);
+
+  // While an input is shown, ask again whether it is still the one held.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `binding` stands for the rest
+  useEffect(() => {
+    if (lookupTarget === null || ledger === null || shownInput === null) return;
+    const mine = generation.current;
+    let pending: AbortController | null = null;
+    const interval = setInterval(async () => {
+      if (pending !== null) return;
+      const controller = new AbortController();
+      pending = controller;
+      const decisions = ledger.decisions;
+      const timer = setTimeout(() => controller.abort(), INPUT_TIMEOUT_MS);
+      const answer = await lookUp({ fetch, secret, live: lookupTarget }, controller.signal);
+      clearTimeout(timer);
+      pending = null;
+      // A decision takes the hold, so what is said meanwhile is left to the command's answer.
+      // Opening a session does not: a release learned during it counts.
+      if (mine !== generation.current || ledger.deciding || ledger.decisions !== decisions) return;
+      if (answer.kind === "ok" && sameInput(answer.input, shownInput)) return;
+      if (holdEnded(answer)) ledger.change({ holdEnded: true });
+      const dropped: Lookup = answer.kind === "ok" ? { kind: "refused", why: "changed" } : answer;
+      setReview((r) => ({
+        ...freshReview(r.binding, false, null),
+        token: r.token,
+        notice: r.notice,
+        lookup: dropped,
+      }));
+    }, RECHECK_MS);
+    return () => {
+      clearInterval(interval);
+      pending?.abort();
+    };
+  }, [binding, shownInput, ledger]);
 
   // Allow stays off for a moment after the input appears.
   useEffect(() => {
-    if (load.kind !== "ok") return;
-    const timer = setTimeout(() => setSettled(true), SETTLE_MS);
+    if (shownInput === null) return;
+    const timer = setTimeout(() => setReview((r) => ({ ...r, settled: true })), SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [load]);
-
-  const recorded = recordedState(target.requestState);
-  let state: CardState = sent ? "sent" : (forced ?? recorded);
-  // A card that only remembers its request offers no decision on it.
-  if (state === "open" && target.stale === true) state = "closed";
-  // The bridge no longer holding the request only matters while the request is still open: a
-  // state the store recorded outranks it.
-  const variant =
-    !sessionOnly && target.answerable && !((notHeld || load.kind === "expired") && state === "open")
-      ? "decision"
-      : "open-only";
+  }, [shownInput]);
 
   const shown = useMemo(() => {
-    if (load.kind !== "ok") return null;
-    const raw = inputText(load.input.toolInput);
-    return markControls(raw, inputMaskSpans(load.input.toolInput, raw));
-  }, [load]);
+    if (shownInput === null) return null;
+    const raw = inputText(shownInput.toolInput);
+    return markControls(raw, inputMaskSpans(shownInput.toolInput, raw));
+  }, [shownInput]);
   const text = shown?.text ?? null;
   const spans = shown?.spans ?? [];
   const unrevealed = spans.filter((_, index) => !revealed.has(index)).length;
   const lineCount = text === null ? 0 : text.split("\n").length;
 
-  // Does the input box overflow, and has it been scrolled to the end?
+  // Is the input box drawn, does it overflow, and has it been scrolled to the end? The folder is
+  // part of the review, so a long one must be read to its end too.
   const measure = useCallback(() => {
     const box = boxRef.current;
     if (box === null) return;
+    const drawn = box.clientHeight > 0;
     const overflow = box.scrollHeight > box.clientHeight + 1;
     const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 2;
-    setScroll((before) =>
-      before.overflow === overflow && before.atEnd === atEnd ? before : { overflow, atEnd },
+    const cwd = cwdRef.current;
+    const folderCut = cwd !== null && cwd.scrollTop + cwd.clientHeight < cwd.scrollHeight - 2;
+    setReview((r) =>
+      r.box.drawn === drawn &&
+      r.box.overflow === overflow &&
+      r.box.atEnd === atEnd &&
+      r.box.folderCut === folderCut
+        ? r
+        : { ...r, box: { drawn, overflow, atEnd, folderCut } },
     );
   }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the box changes size when its text or reveals change
@@ -400,6 +562,7 @@ function CardBody({
     if (!hasBox || box === null || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(box);
+    if (cwdRef.current !== null) observer.observe(cwdRef.current);
     return () => observer.disconnect();
   }, [hasBox, measure]);
 
@@ -420,111 +583,122 @@ function CardBody({
     if (state === "sent") statusRef.current?.focus();
   }, [state]);
 
-  const cwd = (load.kind === "ok" ? load.input.cwd : undefined) ?? sessionCwd;
-
+  // The held directory is where the input would run; the session's is only where it has been.
+  const heldCwd = nonBlank(shownInput?.cwd);
+  const sessionCwd = nonBlank(session?.workingDirectory);
+  const cwd = heldCwd ?? sessionCwd;
+  const busy = ledger?.busy === true;
   const locked = state !== "open" || busy;
-  const canOpen = !locked && target.sessionId !== undefined;
   const canAllow =
     !locked &&
-    load.kind === "ok" &&
+    shownInput !== null &&
     unrevealed === 0 &&
     settled &&
-    (!scroll.overflow || scroll.atEnd);
+    review.box.drawn &&
+    !review.box.folderCut &&
+    (!review.box.overflow || review.box.atEnd);
+
+  /** Whether the store still holds this very request, open, in this project. */
+  const stillShown = () => {
+    const now = store.getState();
+    const request = recordOf(now.state?.requests, requestId);
+    return (
+      now.projectId === projectId &&
+      request?.state === "open" &&
+      request.sessionId === sessionId &&
+      request.toolName === toolName
+    );
+  };
 
   const fail = (code: string) => {
-    if (code === "request_expired") setNotHeld(true);
-    else if (code === "request_not_open") setForced("closed");
-    else {
-      if (code === "not_answerable") setNotHeld(true);
-      setNotice({ kind: "error", text: commandErrorMessage(code) });
-    }
+    if (code === "request_expired") ledger?.change({ released: true });
+    else if (code === "request_not_open") ledger?.change({ closed: true });
+    else ledger?.change({ error: code, ...(code === "not_answerable" ? { released: true } : {}) });
   };
 
   const submit = async (
     make: (idempotencyKey: string) => CommandBody,
     done: (command: CommandRecord) => Promise<void> | void,
-    decision = false,
   ) => {
-    if (inFlight.current || state !== "open") return;
-    inFlight.current = true;
-    setBusy(true);
-    setNotice(null);
+    if (ledger === null || ledger.busy || state !== "open" || !stillShown()) return;
     // A retry of the same command after a lost answer reuses its key; anything else gets a new one.
-    const signature = JSON.stringify(make(""));
-    const key = retry.current?.signature === signature ? retry.current.key : newKey();
+    const body = make("");
+    const signature = JSON.stringify(body);
+    const deciding = body.type === "permission.decide";
+    const key = ledger.retry?.signature === signature ? ledger.retry.key : newKey();
+    const decisions = ledger.decisions + (deciding ? 1 : 0);
+    ledger.change({ busy: true, deciding, decisions, error: null });
     const controller = new AbortController();
     let timedOut = false;
-    commandTimer.current = setTimeout(() => {
+    // It outlives the card: the request stays locked until the command ends.
+    const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
     }, COMMAND_TIMEOUT_MS);
     const result = await sendCommand({ fetch, secret, body: make(key), signal: controller.signal });
-    clearTimeout(commandTimer.current);
-    inFlight.current = false;
+    clearTimeout(timer);
     const code = result.ok ? null : timedOut ? "timeout" : result.code;
     // The first command may still be running (or have run), so its retry must stay a replay.
     const unreadableSuccess =
       !result.ok && code === "unknown" && result.status >= 200 && result.status < 300;
     const unresolved =
       code === "network" || code === "timeout" || code === "command_in_flight" || unreadableSuccess;
-    // What the engine answered is kept even when a recording has replaced this card meanwhile.
-    if (draft) {
-      draft.retry = result.ok || !unresolved ? null : { signature, key };
-      if (result.ok && decision && result.command.status === "delivered") draft.sent = true;
-    }
-    if (!mounted.current) return;
-    setBusy(false);
-    if (result.ok) {
-      retry.current = null;
-      await done(result.command);
-      return;
-    }
-    retry.current = unresolved ? { signature, key } : null;
-    fail(timedOut ? "timeout" : result.code);
+    // What the engine answered is kept even when this card has been replaced meanwhile.
+    ledger.change({ busy: false, deciding: false, retry: unresolved ? { signature, key } : null });
+    if (!result.ok) return fail(code ?? "unknown");
+    const answered = result.command.requestId;
+    if (answered !== undefined && answered !== requestId) return fail("unknown");
+    await done(result.command);
   };
 
   const decide = (behavior: "allow" | "deny") => {
-    if (projectId === null) return;
+    if (shownInput === null || live === null || !ceiling().answerRequests) return;
     void submit(
       (idempotencyKey) =>
-        buildDecideBody({ projectId, requestId, idempotencyKey, mode, behavior, note }),
+        buildDecideBody({
+          projectId: live.projectId,
+          requestId,
+          idempotencyKey,
+          mode,
+          behavior,
+          note: ledger?.note,
+        }),
       ({ status }) => {
-        if (status === "delivered") setSent(true);
-        else setNotice({ kind: "error", text: commandErrorMessage("unknown") });
+        if (status === "delivered") ledger?.change({ sent: true });
+        else ledger?.change({ error: "unknown" });
       },
-      true,
     );
   };
 
   const open = () => {
-    const { sessionId } = target;
-    if (projectId === null || sessionId === undefined) return;
+    if (projectId === null || sessionId === undefined || !ceiling().openSessions) return;
+    // What comes back is for the view it was asked from: after privacy, unpairing, a lost
+    // connection or another target it is dropped, a clipboard write included.
+    const view = review.token;
+    const note = (notice: string) => setReview((r) => (r.token === view ? { ...r, notice } : r));
     void submit(
       (idempotencyKey) => buildOpenBody({ projectId, requestId, sessionId, idempotencyKey, mode }),
       async ({ result }) => {
-        if (result?.outcome === "opened") {
-          setNotice({ kind: "info", text: "Session opened." });
-        } else if (result?.outcome === "copy-only") {
+        if (result?.outcome === "opened") note("Session opened.");
+        else if (result?.outcome !== "copy-only") note("Session open requested.");
+        else {
           const id = result.sessionId ?? sessionId;
           const where = result.cwd ?? cwd;
+          // Privacy, pairing or the connection may have gone without a redraw yet.
+          // An answer in the terminal changes no view, but ends what this was for.
+          if (!mounted.current || latest.current !== view || !ceiling().openSessions) return;
+          if (!stillShown()) return;
           try {
             await navigator.clipboard.writeText(copyOnlyText({ sessionId: id, cwd: where }));
-            if (mounted.current) {
-              setNotice({ kind: "info", text: "Copied the session id and working directory." });
-            }
+            note("Copied the session id and working directory.");
           } catch {
             const detail = where === undefined ? id : `${id} in ${where}`;
-            if (mounted.current) {
-              setNotice({
-                kind: "info",
-                text: sessionOnly
-                  ? "Could not copy the session details."
-                  : `Could not copy. Session ${visibleControls(detail)}`,
-              });
-            }
+            note(
+              sessionOnly
+                ? "Could not copy the session details."
+                : `Could not copy. Session ${visibleControls(detail)}`,
+            );
           }
-        } else {
-          setNotice({ kind: "info", text: "Session open requested." });
         }
       },
     );
@@ -532,20 +706,56 @@ function CardBody({
 
   const reveal = (index: number) => {
     focusAfterReveal.current = index;
-    setRevealed((before) => new Set(before).add(index));
+    setReview((r) => ({ ...r, revealed: new Set(r.revealed).add(index) }));
   };
 
-  const statusText =
-    state !== "open" ? STATUS_TEXT[state] : notice?.kind === "info" ? notice.text : "";
-  const heading = hideSessionDetails
-    ? toolName === "AskUserQuestion"
+  const asksPermission = target.requestKind === undefined || target.requestKind === "permission";
+
+  // Why an open request cannot be answered here, or null when it can.
+  let blocked: string | null = null;
+  if (!readOnly && state === "open") {
+    if (privacyMode) blocked = PRIVACY_TEXT;
+    else if (!caps.answerRequests) blocked = ceilingText(surface, paired, connection);
+    else if (sessionOnly) blocked = "Answer in the originating session.";
+    else if (!target.answerable) {
+      const said =
+        target.reason === undefined
+          ? ""
+          : `The agent said: \u201c${visibleControls(target.reason)}\u201d. `;
+      const unknown = !asksPermission
+        ? "Answer needed. "
+        : recordedOperation(requestId, toolName, target.inputPreview)
+          ? ""
+          : "Permission needed \u00b7 Input unknown. ";
+      blocked = `${said}${unknown}This prompt is not held by Taskville. Answer it in the terminal.`;
+    } else if (live === null) blocked = UNKNOWN_TEXT;
+    else if (ledger?.released === true) blocked = NOT_HELD_TEXT;
+    else if (lookup.kind === "refused") blocked = REFUSAL_TEXT[lookup.why];
+  }
+  const variant = !sessionOnly && target.answerable && blocked === null ? "decision" : "open-only";
+  const retryable =
+    blocked !== null &&
+    lookup.kind === "refused" &&
+    lookup.why !== "released" &&
+    lookup.why !== "gone";
+
+  // A notice can name the session and folder, so privacy never shows one.
+  const notice = privacyMode ? "" : (review.notice ?? "");
+  const statusText = state !== "open" ? STATUS_TEXT[state] : notice;
+  const title = <h2 className={styles.title}>{visibleControls(target.agentName)}</h2>;
+  /** All that names a request under privacy. */
+  const category =
+    toolName === "AskUserQuestion"
       ? "Session question"
-      : "Plan review"
-    : visibleControls(target.agentName);
-  const title = <h2 className={styles.title}>{heading}</h2>;
+      : toolName === "ExitPlanMode"
+        ? "Plan review"
+        : asksPermission
+          ? "Permission needed"
+          : "Answer needed";
+  // Only what is available now is shown; an answered or ended request keeps Open session, off.
   const actions = !readOnly && (
     <div className={styles.actions}>
-      {variant === "decision" && (
+      {variant === "decision" && state === "open" && (
         <>
           <button
             type="button"
@@ -558,26 +768,60 @@ function CardBody({
           <button
             type="button"
             className={styles.deny}
-            disabled={locked}
+            disabled={locked || shownInput === null}
             onClick={() => decide("deny")}
           >
             Deny
           </button>
         </>
       )}
-      <button type="button" className={styles.open} disabled={!canOpen} onClick={open}>
-        Open session
-      </button>
+      {retryable && (
+        <button type="button" className={styles.open} onClick={() => setAttempt((n) => n + 1)}>
+          Try again
+        </button>
+      )}
+      {caps.openSessions && sessionId !== undefined && (
+        <button type="button" className={styles.open} disabled={locked} onClick={open}>
+          Open session
+        </button>
+      )}
     </div>
   );
+  const waiting = (
+    <>
+      <dt>Waiting</dt>
+      <dd>{formatWaiting(now - target.sinceMs)}</dd>
+    </>
+  );
+  const status = (
+    <p ref={statusRef} className={styles.status} role="status" tabIndex={-1}>
+      {statusText}
+    </p>
+  );
+  const region = {
+    "data-testid": "action-card",
+    "data-state": state,
+    "data-variant": variant,
+    "data-readonly": readOnly ? "true" : undefined,
+  };
 
+  // Privacy keeps only time and category: no name, id, path, request text or action.
+  if (privacyMode) {
+    return (
+      <InteractiveRegion className={styles.card} {...region}>
+        <h2 className={styles.title}>{category}</h2>
+        <dl className={styles.facts}>{waiting}</dl>
+        {status}
+        <p className={styles.reason}>{PRIVACY_TEXT}</p>
+      </InteractiveRegion>
+    );
+  }
+
+  const runtime = session === undefined ? undefined : RUNTIMES.get(session.sourceId);
   return (
     <InteractiveRegion
       className={sessionOnly ? `${styles.card} ${styles.sessionOnly}` : styles.card}
-      data-testid="action-card"
-      data-state={state}
-      data-variant={variant}
-      data-readonly={readOnly ? "true" : undefined}
+      {...region}
     >
       {sessionOnly && !readOnly ? (
         <div className={styles.sessionHeader}>
@@ -587,8 +831,10 @@ function CardBody({
       ) : (
         title
       )}
-      {sessionOnly && !hideSessionDetails && (readOnly || state === "open") && (
-        <SessionOnlyPreview line={recordedSessionLine(toolName, target.inputPreview)} />
+      {sessionOnly && (readOnly || state === "open") && (
+        <SessionOnlyPreview
+          line={fullSurface ? recordedSessionLine(toolName, target.inputPreview) : undefined}
+        />
       )}
       {target.heuristic === true && (
         <p className={styles.hint}>
@@ -598,92 +844,102 @@ function CardBody({
       <dl className={styles.facts}>
         <dt>Project</dt>
         <dd>{projectId === null ? null : visibleControls(projectId)}</dd>
-        {!hideSessionDetails && target.sessionId !== undefined && (
+        {runtime !== undefined && (
+          <>
+            <dt>Runtime</dt>
+            <dd>{runtime}</dd>
+          </>
+        )}
+        {sessionId !== undefined && (
           <>
             <dt>Session</dt>
-            <dd>{visibleControls(target.sessionId)}</dd>
+            <dd>{visibleControls(sessionId)}</dd>
           </>
         )}
-        {target.toolName !== undefined && (
-          <>
-            <dt>Tool</dt>
-            <dd>{visibleControls(target.toolName)}</dd>
-          </>
-        )}
-        <dt>Waiting</dt>
-        <dd>{formatWaiting(now - target.sinceMs)}</dd>
+        {waiting}
       </dl>
-      {!readOnly && !hideSessionDetails && load.kind !== "loading" && (
-        <p className={styles.cwd} data-testid="action-card-cwd">
-          {`Working directory: ${cwd === undefined ? "unknown" : visibleControls(cwd)}`}
+      {toolName !== undefined && (
+        <p className={styles.tool}>
+          {visibleControls(toolName)}
+          {shownInput === null ? "" : " \u00b7 Exact input"}
         </p>
       )}
 
-      <p ref={statusRef} className={styles.status} role="status" tabIndex={-1}>
-        {statusText}
-      </p>
+      {status}
 
-      {sessionOnly ? (
-        !readOnly &&
-        state === "open" && <p className={styles.reason}>Answer in the originating session.</p>
-      ) : readOnly ? (
-        <>
-          <p className={styles.hint}>Recorded preview</p>
-          <InputBox boxRef={boxRef}>
-            {visibleControls(target.inputPreview ?? "No input recorded.")}
-          </InputBox>
-        </>
-      ) : variant === "open-only" ? (
-        <p className={styles.reason}>
-          {state === "open" && (notHeld || load.kind === "expired")
-            ? NOT_HELD_TEXT
-            : visibleControls(
-                target.reason ?? "This prompt is not held by Taskville. Answer it in the terminal.",
-              )}
-        </p>
+      {readOnly ? (
+        !sessionOnly &&
+        (fullSurface ? (
+          <>
+            {!asksPermission && state === "open" && <p className={styles.reason}>Answer needed</p>}
+            <p className={styles.hint}>Recorded preview</p>
+            <InputBox boxRef={boxRef}>
+              {visibleControls(target.inputPreview ?? "No input recorded.")}
+            </InputBox>
+          </>
+        ) : (
+          <p className={styles.hint}>Recorded preview unavailable.</p>
+        ))
       ) : (
         <>
+          {fullSurface && lookup.kind !== "loading" && (
+            <p
+              ref={cwdRef}
+              className={styles.cwd}
+              data-testid="action-card-cwd"
+              {...FOCUSABLE}
+              onScroll={measure}
+            >
+              {`Working directory: ${heldCwd === undefined ? "unknown" : visibleControls(heldCwd)}`}
+              {heldCwd === undefined && sessionCwd !== undefined && (
+                <span className={styles.sessionCwd}>
+                  {`Session directory (not from the held request): ${visibleControls(sessionCwd)}`}
+                </span>
+              )}
+            </p>
+          )}
           {text !== null && (
             <InputBox boxRef={boxRef} onScroll={measure}>
               {inputNodes(text, spans, revealed, reveal)}
             </InputBox>
           )}
-          {scroll.overflow && text !== null && (
+          {review.box.overflow && text !== null && (
             <p className={styles.hint}>
               {`Input: ${lineCount} lines. Scroll to the end to enable Allow once.`}
             </p>
           )}
-          {load.kind === "loading" && <p className={styles.hint}>Loading the exact input...</p>}
-          {(load.kind === "failed" || load.kind === "idle") && state === "open" && (
+          {review.box.folderCut && text !== null && (
             <p className={styles.hint}>
-              Could not load the exact input, so Allow once is off. Deny and Open session still
-              work.
+              Scroll the working directory to its end to enable Allow once.
             </p>
           )}
+          {lookup.kind === "loading" && <p className={styles.hint}>Loading the exact input...</p>}
           {unrevealed > 0 && (
             <p className={styles.hint}>Reveal every masked value to read it before you allow.</p>
           )}
-          <label className={styles.note} htmlFor={noteId}>
-            Note for the agent (optional, sent with Deny)
-          </label>
-          <textarea
-            id={noteId}
-            className={styles.noteBox}
-            rows={2}
-            maxLength={NOTE_MAX_CHARS}
-            value={note}
-            disabled={locked}
-            onChange={(event) => {
-              if (draft) draft.note = event.target.value;
-              setNote(event.target.value);
-            }}
-          />
+          {blocked !== null && <p className={styles.reason}>{blocked}</p>}
+          {variant === "decision" && state === "open" && (
+            <>
+              <label className={styles.note} htmlFor={noteId}>
+                Note for the agent (optional, sent with Deny)
+              </label>
+              <textarea
+                id={noteId}
+                className={styles.noteBox}
+                rows={2}
+                maxLength={NOTE_MAX_CHARS}
+                value={ledger?.note ?? ""}
+                disabled={locked}
+                onChange={(event) => ledger?.change({ note: event.target.value })}
+              />
+            </>
+          )}
         </>
       )}
 
-      {notice?.kind === "error" && (
+      {!readOnly && ledger?.error != null && (
         <p className={styles.error} role="alert">
-          {notice.text}
+          {commandErrorMessage(ledger.error)}
         </p>
       )}
 
@@ -691,6 +947,9 @@ function CardBody({
     </InteractiveRegion>
   );
 }
+
+const noChanges = () => () => {};
+const noVersion = () => 0;
 
 export const actionCardOverlay: OverlayDefinition = {
   id: ACTION_CARD_ID,

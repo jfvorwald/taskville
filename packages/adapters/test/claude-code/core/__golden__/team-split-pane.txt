@@ -37,7 +37,7 @@
   evidence toolu_01ErN8STSR8eHWZ6PMKn6fmi output
 #13 SubagentStop  (ignored: SubagentStop belongs to the crew mapper (M2.04))
 #14 PreToolUse:Bash
-  tool_call.started claude-code:cf7d0732-a271-4cf7-9a11-d0918b72fbd0 cf7d0732-a271-4cf7-9a11-d0918b72fbd0 {"toolCallId":"toolu_01QULpboxZ1kWaJoviNM9oAp","toolName":"Bash","summary":"Create empty file perm-pip.txt in working directory"}
+  tool_call.started claude-code:cf7d0732-a271-4cf7-9a11-d0918b72fbd0 cf7d0732-a271-4cf7-9a11-d0918b72fbd0 {"toolCallId":"toolu_01QULpboxZ1kWaJoviNM9oAp","toolName":"Bash","summary":"Create empty file perm-pip.txt in working directory","testRun":false}
   evidence toolu_01QULpboxZ1kWaJoviNM9oAp input
 #15 PreToolUse:Read
   tool_call.started claude-code:f1b7a717-fe78-44d8-b68b-a12643262b81 f1b7a717-fe78-44d8-b68b-a12643262b81 {"toolCallId":"toolu_01SuvKTGvjYnNtjw3GzRpeMy","toolName":"Read","filePaths":["/tmp/spike-s2/proj/notes.txt"],"summary":"/tmp/spike-s2/proj/notes.txt"}
@@ -55,7 +55,7 @@
   tool_call.finished claude-code:f1b7a717-fe78-44d8-b68b-a12643262b81 f1b7a717-fe78-44d8-b68b-a12643262b81 {"toolCallId":"toolu_017mmRDPZJxpSdaSb3q5VLgZ","phase":"succeeded","durationMs":16}
   evidence toolu_017mmRDPZJxpSdaSb3q5VLgZ output
 #20 PreToolUse:Bash
-  tool_call.started claude-code:f1b7a717-fe78-44d8-b68b-a12643262b81 f1b7a717-fe78-44d8-b68b-a12643262b81 {"toolCallId":"toolu_019p2mGmC5eW9iMbafArNqdc","toolName":"Bash","summary":"Count lines in notes.txt"}
+  tool_call.started claude-code:f1b7a717-fe78-44d8-b68b-a12643262b81 f1b7a717-fe78-44d8-b68b-a12643262b81 {"toolCallId":"toolu_019p2mGmC5eW9iMbafArNqdc","toolName":"Bash","summary":"Count lines in notes.txt","testRun":false}
   evidence toolu_019p2mGmC5eW9iMbafArNqdc input
 #21 PostToolUse:Bash
   tool_call.finished claude-code:f1b7a717-fe78-44d8-b68b-a12643262b81 f1b7a717-fe78-44d8-b68b-a12643262b81 {"toolCallId":"toolu_019p2mGmC5eW9iMbafArNqdc","phase":"succeeded","durationMs":186}

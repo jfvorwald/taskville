@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   copyOnlyText,
   formatWaiting,
+  stripControls,
   visibleControls,
 } from "../../../src/overlays/action-card/format.ts";
 
@@ -96,6 +97,13 @@ describe("visibleControls", () => {
 
   it("marks every occurrence and keeps the text between", () => {
     expect(visibleControls("\u202eabc\u202e\u200bdef")).toBe("<U+202E>abc<U+202E><U+200B>def");
+  });
+
+  it("tells typed marker text from the character it stands for", () => {
+    expect(visibleControls("/p/<U+200B>app")).toBe("/p/<U+003C>U+200B>app");
+    expect(visibleControls("/p/\u200bapp")).toBe("/p/<U+200B>app");
+    expect(visibleControls("<U+003C>U+200B>")).toBe("<U+003C>U+003C>U+200B>");
+    expect(visibleControls("a <Up> <b> < U+1")).toBe("a <Up> <b> < U+1");
   });
 
   it("marks astral tags as one code point between ordinary astral text and layout", () => {
@@ -199,5 +207,21 @@ describe("copyOnlyText keeps non-ASCII spaces (M4.17 roborev 6355)", () => {
   it("still strips real control and bidi characters next to a kept space", () => {
     const copied = copyOnlyText({ sessionId: "s", cwd: "/p/a\u00a0\u0007b\u202ec" });
     expect(copied).toBe("session 's'\ncwd '/p/a\u00a0bc'");
+  });
+});
+
+describe("visibleControls (M11.17): nothing that draws as nothing", () => {
+  it.each([
+    ["a lone high surrogate", "a\ud800b", "a<U+D800>b"],
+    ["a lone low surrogate", "a\udc00b", "a<U+DC00>b"],
+    ["a private-use character", "a\ue000b", "a<U+E000>b"],
+    ["a reserved default-ignorable", "a\ufff0b", "a<U+FFF0>b"],
+    ["an unassigned code point", "a\u0378b", "a<U+0378>b"],
+  ])("marks %s", (_name, raw, shown) => {
+    expect(visibleControls(raw)).toBe(shown);
+  });
+
+  it("keeps a private-use character of a path when copying it", () => {
+    expect(stripControls("/a/\ue000")).toBe("/a/\ue000");
   });
 });

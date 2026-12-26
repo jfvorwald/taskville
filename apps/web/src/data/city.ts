@@ -12,6 +12,7 @@ import {
   compareTimestamps,
   isOpenRequest,
   type ProjectState,
+  presenceIndex,
   reduce,
   type StoredEnvelope,
 } from "./domain.ts";
@@ -119,17 +120,20 @@ export function createCityStore(options: { now?: () => number } = {}): CityStore
     const { projectId } = state;
     const open = Object.values(state.requests).filter(isOpenRequest);
     const calls = Object.values(state.toolCalls).sort((a, b) => a.startSeq - b.startSeq);
+    const { isClosed } = presenceIndex(state);
     const agents = Object.values(state.agents).map((agent): ScopedAgent => {
       const activity = own(state.activity, agent.id);
       const session = own(state.sessions, activity?.sessionId);
       const tools = calls.filter((call) => call.agentId === agent.id);
       const requests = open.filter((request) => request.agentId === agent.id);
+      const closed = isClosed(agent.id);
       const before = byAgent.get(agent);
       if (
         before !== undefined &&
         before.projectId === projectId &&
         before.activity === activity &&
         before.session === session &&
+        (before.closed ?? false) === closed &&
         same(before.tools, tools) &&
         same(before.requests, requests)
       ) {
@@ -144,6 +148,7 @@ export function createCityStore(options: { now?: () => number } = {}): CityStore
         ...(activity === undefined ? {} : { activity }),
         tools,
         requests,
+        ...(closed ? { closed } : {}),
       };
       byAgent.set(agent, next);
       return next;

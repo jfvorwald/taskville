@@ -63,9 +63,14 @@ const commonPayloadSchemas = {
     // The SendMessage tool-call id, so the Live feed can focus the exact card.
     toolCallId: idSchema.optional(),
   }),
-  "session.started": z.strictObject({ workingDirectory: textSchema.optional() }),
+  // `title` and `promptLine` are local context (M11.10): the engine reduces each to at most one
+  // masked first line before storing it, and only a paired session reads it back.
+  "session.started": z.strictObject({
+    workingDirectory: textSchema.optional(),
+    title: textSchema.optional(),
+  }),
   "session.ended": z.strictObject({ outcome: textSchema.optional() }),
-  "session.prompt_submitted": empty,
+  "session.prompt_submitted": z.strictObject({ promptLine: textSchema.optional() }),
   "session.turn_ended": empty,
   "session.idle_prompt": empty,
   "task.created": z.strictObject({
@@ -84,6 +89,8 @@ const commonPayloadSchemas = {
     toolName: nonEmptyTextSchema,
     filePaths: z.array(textSchema).optional(),
     summary: textSchema.optional(),
+    /** A guess from a shell call's command. Absent when the source does not record one. */
+    testRun: z.boolean().optional(),
   }),
   "tool_call.finished": z.strictObject({
     toolCallId: idSchema,
