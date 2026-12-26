@@ -88,7 +88,7 @@ fields is in [http-api.md](http-api.md).
 | `task.handoff` | `{ fromAgentId, toAgentId, note? }` | Reassigns; activity `handing_off` on sender | Any |
 | `activity.started` | `{ activity, heuristic? }` | Sets primary activity. `heuristic: true` when the activity was guessed (for example a Bash command that looks like a test run) | Any |
 | `activity.ended` | `{}` | Activity returns to `idle` | Any |
-| `tool_call.started` | `{ toolCallId, toolName, filePaths?, summary? }` | ToolCall `running` | Any |
+| `tool_call.started` | `{ toolCallId, toolName, filePaths?, summary?, testRun? }` | ToolCall `running` | Any |
 | `tool_call.finished` | `{ toolCallId, phase: "succeeded" \| "failed", durationMs?, summary? }` | Closes the ToolCall; updates `consecutiveToolFailures` | Any |
 | `request.opened` | `{ requestId, kind: "permission" \| "elicitation" \| "input", toolName?, inputPreview? (max 2,000 chars), reason?, expiresAt?, heuristic? }` | PendingRequest `open`; agent `needs_you`. `heuristic: true` when the source guessed which agent the request belongs to (decision #120). Answerable only when the source is `taskville:bridge` (M4). Merged with an open permission request of the same session, agent, and tool | Any (never answerable); bridge (answerable) |
 | `request.resolved` | `{ requestId, resolution: "answered_here" \| "answered_elsewhere", decision?: "allow" \| "deny" }` | Closes the request. `decision` is optional and additive: the permission bridge sets it when it learned which way the user answered in the terminal (decision #116 D2 and D3: a closed hook is `deny`, a matching `PostToolUse` is `allow`) | Engine |

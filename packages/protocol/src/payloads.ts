@@ -89,6 +89,8 @@ const commonPayloadSchemas = {
     toolName: nonEmptyTextSchema,
     filePaths: z.array(textSchema).optional(),
     summary: textSchema.optional(),
+    /** A guess from a shell call's command. Absent when the source does not record one. */
+    testRun: z.boolean().optional(),
   }),
   "tool_call.finished": z.strictObject({
     toolCallId: idSchema,

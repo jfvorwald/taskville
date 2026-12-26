@@ -1,5 +1,5 @@
 // Core Claude Code hook mapper (M2.03). See map.ts.
-export { activityForTool, looksLikeTestRun, type ToolActivity } from "./activity.ts";
+export { activityForTool, looksLikeTestRun, type ToolActivity, testRunOf } from "./activity.ts";
 export { type Attribution, attributeHook } from "./attribution.ts";
 export {
   isHookId,

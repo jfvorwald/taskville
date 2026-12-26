@@ -38,7 +38,7 @@
   session.turn_ended claude-code:1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5 1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5 {}
   activity.ended claude-code:1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5 1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5 {}
 #14 PreToolUse:Bash
-  tool_call.started claude-code:1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5:a0b4668e13e056653 1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5 {"toolCallId":"toolu_01GeBmtUupJG5rrfSPKQUyXo","toolName":"Bash","summary":"Print contents of hello.txt"}
+  tool_call.started claude-code:1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5:a0b4668e13e056653 1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5 {"toolCallId":"toolu_01GeBmtUupJG5rrfSPKQUyXo","toolName":"Bash","summary":"Print contents of hello.txt","testRun":false}
   evidence toolu_01GeBmtUupJG5rrfSPKQUyXo input
 #15 PostToolUse:Bash
   tool_call.finished claude-code:1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5:a0b4668e13e056653 1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5 {"toolCallId":"toolu_01GeBmtUupJG5rrfSPKQUyXo","phase":"succeeded","durationMs":268}
@@ -54,7 +54,7 @@
 #19 UserPromptSubmit
   session.prompt_submitted claude-code:1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5 1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5 {}
 #20 PreToolUse:Bash
-  tool_call.started claude-code:1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5:afdf84bea07a9064c 1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5 {"toolCallId":"toolu_01VQt15Q1ofuUjxj8YqTpPsK","toolName":"Bash","summary":"Count lines in notes.txt"}
+  tool_call.started claude-code:1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5:afdf84bea07a9064c 1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5 {"toolCallId":"toolu_01VQt15Q1ofuUjxj8YqTpPsK","toolName":"Bash","summary":"Count lines in notes.txt","testRun":false}
   evidence toolu_01VQt15Q1ofuUjxj8YqTpPsK input
 #21 PostToolUse:Bash
   tool_call.finished claude-code:1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5:afdf84bea07a9064c 1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5 {"toolCallId":"toolu_01VQt15Q1ofuUjxj8YqTpPsK","phase":"succeeded","durationMs":33}
@@ -67,7 +67,7 @@
 #25 UserPromptSubmit
   session.prompt_submitted claude-code:1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5 1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5 {}
 #26 PreToolUse:Bash
-  tool_call.started claude-code:1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5 1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5 {"toolCallId":"toolu_01PE3uiFG5Rfwytm3PJY1Edg","toolName":"Bash","summary":"Attempt to read missing.txt (expected to fail)"}
+  tool_call.started claude-code:1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5 1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5 {"toolCallId":"toolu_01PE3uiFG5Rfwytm3PJY1Edg","toolName":"Bash","summary":"Attempt to read missing.txt (expected to fail)","testRun":false}
   evidence toolu_01PE3uiFG5Rfwytm3PJY1Edg input
 #27 PostToolUseFailure:Bash
   tool_call.finished claude-code:1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5 1469cdbe-10a8-4b66-bb64-bcf51f4f2bf5 {"toolCallId":"toolu_01PE3uiFG5Rfwytm3PJY1Edg","phase":"failed","durationMs":26,"summary":"Exit code 1"}

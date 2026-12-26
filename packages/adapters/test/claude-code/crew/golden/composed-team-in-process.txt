@@ -26,7 +26,7 @@
 #15 UserPromptSubmit
   session.prompt_submitted claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31 {}
 #16 PreToolUse
-  tool_call.started claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31 {"toolCallId":"toolu_015D3KiZ59VQZFu9B8NJSMfM","toolName":"Bash","summary":"Check working directory and notes.txt contents"}
+  tool_call.started claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31 {"toolCallId":"toolu_015D3KiZ59VQZFu9B8NJSMfM","toolName":"Bash","summary":"Check working directory and notes.txt contents","testRun":false}
 #17 PostToolUse
   tool_call.finished claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31 {"toolCallId":"toolu_015D3KiZ59VQZFu9B8NJSMfM","phase":"succeeded","durationMs":179}
 #18 PreToolUse
@@ -62,10 +62,10 @@
   session.turn_ended claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31 {}
   activity.ended claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31 {}
 #30 PreToolUse
-  tool_call.started claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31:apip-5cb5e9bb3f2f1097 {"toolCallId":"toolu_01LF8smXc4pqZcPF8xL8QdZW","toolName":"Bash","summary":"Create empty file perm-pip.txt in the project directory"}
+  tool_call.started claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31:apip-5cb5e9bb3f2f1097 {"toolCallId":"toolu_01LF8smXc4pqZcPF8xL8QdZW","toolName":"Bash","summary":"Create empty file perm-pip.txt in the project directory","testRun":false}
 #31 PermissionRequest  (ignored)
 #32 PreToolUse
-  tool_call.started claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31:abo-4381c522227780d5 {"toolCallId":"toolu_01SseKWWV3fWVBDnsPTm5WSv","toolName":"Bash","summary":"Count lines in notes.txt"}
+  tool_call.started claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31:abo-4381c522227780d5 {"toolCallId":"toolu_01SseKWWV3fWVBDnsPTm5WSv","toolName":"Bash","summary":"Count lines in notes.txt","testRun":false}
 #33 PostToolUse
   tool_call.finished claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31:abo-4381c522227780d5 {"toolCallId":"toolu_01SseKWWV3fWVBDnsPTm5WSv","phase":"succeeded","durationMs":58}
 #34 SubagentStop  (ignored)
@@ -111,7 +111,7 @@
   agent.registered claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31:apip-5cb5e9bb3f2f1097 {"sourceAgentId":"apip-5cb5e9bb3f2f1097","displayName":"pip","role":"teammate","kind":"teammate","teamId":"claude-code:team:session-cf46f41b"}
   activity.ended claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31:apip-5cb5e9bb3f2f1097 {}
 #54 PreToolUse
-  tool_call.started claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31 {"toolCallId":"toolu_01YRTMvtjdECLYYmBvu3EqTH","toolName":"Bash","summary":"Verify teammates' output files"}
+  tool_call.started claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31 {"toolCallId":"toolu_01YRTMvtjdECLYYmBvu3EqTH","toolName":"Bash","summary":"Verify teammates' output files","testRun":false}
 #55 PostToolUse
   tool_call.finished claude-code:cf46f41b-8048-4a06-b955-b342dd0c7f31 {"toolCallId":"toolu_01YRTMvtjdECLYYmBvu3EqTH","phase":"succeeded","durationMs":53}
 #56 PreToolUse

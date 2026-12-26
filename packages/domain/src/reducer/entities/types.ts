@@ -136,6 +136,8 @@ export interface ToolCall {
   readonly phase: ToolCallState;
   readonly filePaths: readonly string[];
   readonly summary?: string;
+  /** The source's guess from a shell call's command. Absent when it recorded none. */
+  readonly testRun?: boolean;
   readonly evidenceIds: readonly string[];
   /** Absent only for a finish whose start was never seen. */
   readonly startedAt?: string;

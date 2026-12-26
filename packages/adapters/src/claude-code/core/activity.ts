@@ -28,13 +28,16 @@ const TOOL_ACTIVITIES: ReadonlyMap<string, Activity> = new Map([
 export function activityForTool(toolName: string, toolInput: unknown): ToolActivity | undefined {
   const activity = TOOL_ACTIVITIES.get(toolName);
   if (activity !== undefined) return { activity };
-  if (toolName === "Bash") {
-    const command = ownString(toolInput, "command");
-    if (command !== undefined && looksLikeTestRun(command)) {
-      return { activity: "testing", heuristic: true };
-    }
-  }
-  return undefined;
+  return testRunOf(toolName, toolInput) ? { activity: "testing", heuristic: true } : undefined;
+}
+
+/**
+ * Whether a Bash call's command looks like a test run, for the call itself: its summary may be the
+ * description instead of the command. Absent for another tool or a call with no command.
+ */
+export function testRunOf(toolName: string, toolInput: unknown): boolean | undefined {
+  const command = toolName === "Bash" ? ownString(toolInput, "command") : undefined;
+  return command === undefined ? undefined : looksLikeTestRun(command);
 }
 
 /** Only this much of a command is looked at; a test runner is named near the start. */

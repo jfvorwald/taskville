@@ -848,6 +848,23 @@ describe("testing belongs to the call that shows it", () => {
     expect(line(agent, 30, { privacy: true })).toBe("Possibly running tests");
   });
 
+  it("goes by what was recorded of the command, not by the description of the call", () => {
+    const described = (summary: string, testRun: boolean) =>
+      describeAgent(
+        one((e) => [start(e, 1, "t", "Bash", { summary, testRun })]),
+        options(30),
+      );
+    expect(described("Check the canopy samples", true)).toMatchObject({
+      line: "Possibly running tests",
+      guessed: true,
+      command: "“Check the canopy samples”",
+    });
+    expect(described("pnpm test", false)).toMatchObject({
+      line: "Running “pnpm test”",
+      guessed: false,
+    });
+  });
+
   it("never says so for a call whose own command does not", () => {
     // The test call is gone, and an unrelated one that started with it is still open.
     const agent = one((e) => [bash(e, "t2", "git status"), tested(e)]);
