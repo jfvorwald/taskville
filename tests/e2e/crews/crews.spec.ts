@@ -91,7 +91,7 @@ test("crew visuals: subagents and a team appear as crews of their leads", async 
     await expect(row(id)).toBeVisible({ timeout: 15_000 });
   }
   await expect(row(SUB_A)).toHaveAttribute("aria-label", /subagent/);
-  await expect(row(SUB_B)).toHaveAttribute("aria-label", /subagent, Completed/);
+  await expect(row(SUB_B)).toHaveAttribute("aria-label", /subagent, Helper returned/);
   await expect(row(PIP)).toHaveAttribute("aria-label", /^pip,/);
 
   // Selecting the parent opens its panel with the Crew tab (a parent has one, a leaf does not).

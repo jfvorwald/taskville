@@ -73,7 +73,11 @@ it("shows the way of a walk and names it, until the robot is there", async () =>
     play(1_600);
     const walking = lines()?.count ?? 0;
     expect(walking).toBeGreaterThan(4);
-    expect(labels.getSnapshot()[0]?.status).toBe("Toward Test Lab · Testing");
+    // A new sentence waits until the last one has been up for 650 ms.
+    await vi.waitFor(
+      () => expect(labels.getSnapshot()[0]?.status).toBe("Toward Test Lab · Testing"),
+      WAIT,
+    );
     // The arrowhead is where it is going, a workstation of the Test Lab, and points that way.
     const heads = root?.scene.getObjectByName("route-heads") as InstancedMesh;
     expect(heads.count).toBe(1);

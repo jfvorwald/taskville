@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentLabel } from "../../../src/city/agents/label.ts";
+import { agentLabel, breakNote, withWords } from "../../../src/city/agents/label.ts";
 import type { AgentView } from "../../../src/city/agents/types.ts";
 
 function view(over: Partial<AgentView> = {}): AgentView {
@@ -90,6 +90,82 @@ describe("agentLabel", () => {
 
   it("falls back to the id when the name cleans to nothing", () => {
     expect(agentLabel(view({ displayName: "\u0000 " })).name).toBe("agent-ab");
+  });
+});
+
+describe("agentLabel says what was inferred (M11.13)", () => {
+  it("says Possibly for an inferred activity and leaves a recorded one alone", () => {
+    const status = (activity: AgentView["activity"], activityHeuristic?: boolean) =>
+      agentLabel(view({ activity, ...(activityHeuristic ? { activityHeuristic } : {}) })).status;
+    expect(status("testing", true)).toBe("Possibly running tests");
+    expect(status("researching", true)).toBe("Possibly researching");
+    expect(status("handing_off", true)).toBe("Possibly handing off");
+    expect(status("testing")).toBe("Testing");
+    expect(status("unknown", true)).toBe("Unknown");
+  });
+
+  it("qualifies a helper that shows before its parent link does", () => {
+    const helper = view({ kind: "subagent", activity: "testing", activityHeuristic: true });
+    expect(agentLabel(helper).status).toBe("Possibly running tests");
+  });
+
+  it("says Possibly for an inferred request", () => {
+    const attention = { level: "needs_you", kind: "permission", heuristic: true } as const;
+    expect(agentLabel(view({ attention })).status).toBe("Possibly needs you");
+    expect(agentLabel(view({ attention: { ...attention, heuristic: false } })).status).toBe(
+      "Needs you",
+    );
+  });
+
+  it("words silence as a possibility with its minutes", () => {
+    const quiet = (detail?: string) =>
+      agentLabel(
+        view({
+          attention: {
+            level: "trouble",
+            kind: "silent",
+            heuristic: true,
+            ...(detail === undefined ? {} : { detail }),
+          },
+        }),
+      ).status;
+    expect(quiet("quiet for 11 min")).toBe("Possibly gone quiet · 11 min");
+    expect(quiet("quiet")).toBe("Possibly gone quiet");
+    expect(quiet()).toBe("Possibly gone quiet");
+  });
+
+  it("masks a secret in a name", () => {
+    const token = `ghp_${"a1B2c3D4e5".repeat(4)}`;
+    expect(agentLabel(view({ displayName: token })).name).not.toContain("a1B2");
+  });
+
+  it("keeps the break note to a recorded Waiting or Idle", () => {
+    expect(breakNote("Possibly waiting", true)).toBeNull();
+  });
+});
+
+describe("withWords", () => {
+  const recorded = { name: "Ada", status: "Testing" };
+  const words = (privacy: boolean, said?: { name: string; line: string; context?: string }) => ({
+    privacy,
+    of: () => said,
+  });
+
+  it("keeps the recorded label when nobody hands it words", () => {
+    expect(withWords(recorded, "a")).toEqual(recorded);
+    expect(withWords(recorded, "a", words(false))).toEqual(recorded);
+  });
+
+  it("never falls back to a recorded name under privacy", () => {
+    expect(withWords(recorded, "a", words(true))).toEqual({ name: "Agent", status: "Testing" });
+  });
+
+  it("takes the described name, line and context", () => {
+    const said = { name: "Ada 11:52", line: "Unknown", context: "You asked “x”" };
+    expect(withWords(recorded, "a", words(false, said))).toEqual({
+      name: "Ada 11:52",
+      status: "Unknown · You asked “x”",
+    });
   });
 });
 

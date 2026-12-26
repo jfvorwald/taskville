@@ -47,4 +47,18 @@ describe("agentListRows", () => {
     agentListRows(input);
     expect(input.map((l) => l.id)).toEqual(before);
   });
+
+  it("speaks where a stopped walk was going, as the label shows it", () => {
+    const [row] = agentListRows([
+      label({ id: "a", name: "Ada", status: "Needs you", stopped: "Was heading to Test Lab" }),
+    ]);
+    expect(row?.description).toBe("Ada, Needs you, Was heading to Test Lab");
+  });
+
+  it("speaks whose helper a helper is", () => {
+    const [row] = agentListRows([
+      label({ id: "k", name: "Kit", kind: "subagent", parent: "Helper of Ada" }),
+    ]);
+    expect(row?.description).toBe("Kit, subagent, Idle, Helper of Ada");
+  });
 });

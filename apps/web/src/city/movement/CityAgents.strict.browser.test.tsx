@@ -100,7 +100,7 @@ describe("CityAgents under strict teammate attribution", () => {
     const { row, screen } = await mount(true);
     try {
       expect(row()?.urgent).toBe(true);
-      expect(row()?.status).toMatch(/Needs you/);
+      expect(row()?.status).toMatch(/Possibly needs you/);
     } finally {
       await screen.unmount();
     }
@@ -111,7 +111,7 @@ describe("CityAgents under strict teammate attribution", () => {
     const { row, screen } = await mount(true);
     try {
       expect(row()?.urgent).toBe(false);
-      expect(row()?.status).not.toMatch(/Needs you/);
+      expect(row()?.status).not.toMatch(/needs you|Permission needed/i);
     } finally {
       await screen.unmount();
     }
@@ -124,7 +124,7 @@ describe("CityAgents under strict teammate attribution", () => {
       expect(row()?.urgent).toBe(false);
       getSettingsStore().set("strictAttribution", false);
       await vi.waitFor(() => expect(row()?.urgent).toBe(true), FRAME_WAIT);
-      expect(row()?.status).toMatch(/Needs you/);
+      expect(row()?.status).toMatch(/Possibly needs you/);
     } finally {
       await screen.unmount();
     }
@@ -135,7 +135,7 @@ describe("CityAgents under strict teammate attribution", () => {
     const { row, screen } = await mount(false);
     try {
       expect(row()?.urgent).toBe(true);
-      expect(row()?.status).toMatch(/Needs you/);
+      expect(row()?.status).toMatch(/^Permission needed/);
     } finally {
       await screen.unmount();
     }
@@ -147,7 +147,7 @@ describe("CityAgents keeps silence trouble under strict teammate attribution (ro
     getSettingsStore().set("strictAttribution", false);
     const { row, screen } = await mount(false, true);
     try {
-      expect(row()?.status).toMatch(/Possible trouble/);
+      expect(row()?.status).toMatch(/Possibly gone quiet/);
     } finally {
       await screen.unmount();
     }
@@ -157,7 +157,7 @@ describe("CityAgents keeps silence trouble under strict teammate attribution (ro
     getSettingsStore().set("strictAttribution", true);
     const { row, screen, root } = await mount(false, true);
     try {
-      expect(row()?.status).toMatch(/Possible trouble/);
+      expect(row()?.status).toMatch(/Possibly gone quiet/);
       // The city mark: the agent's robot wears the warning outline.
       const drawn = root()?.scene.children.filter((o) => o.userData.agentId !== undefined) ?? [];
       expect(drawn.some(showsTrouble)).toBe(true);

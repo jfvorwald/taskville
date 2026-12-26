@@ -116,7 +116,9 @@ describe("a closed agent with a decision open", () => {
     await t.settle(1500);
 
     expect(t.selection.getSnapshot()).toBe("main");
-    expect(t.rows().filter((r) => r[0] === "main")).toEqual([["main", "Needs you", "block"]]);
+    expect(t.rows().filter((r) => r[0] === "main")).toEqual([
+      ["main", "Permission needed · Input unknown", "block"],
+    ]);
     expect(t.root().camera.position.toArray()).toEqual(camera);
     expect(JSON.stringify(cameraRig.getSnapshot())).toBe(rig);
     await expect
@@ -195,7 +197,7 @@ describe("a closed agent with a decision open", () => {
     const status = () => t.rows().find((r) => r[0] === "stray")?.[1];
     await vi.waitFor(() => expect(status()).toBe("Implementing"), WAIT);
     t.send("stray", "agent.finished");
-    await vi.waitFor(() => expect(status()).toBe("Unknown"), { timeout: 1000 });
+    await vi.waitFor(() => expect(status()).toBe("Helper returned"), { timeout: 1000 });
     expect(t.bodies("stray"), "still walking out").toHaveLength(1);
   });
 
@@ -204,9 +206,9 @@ describe("a closed agent with a decision open", () => {
     await vi.waitFor(() => expect(t.bodies("main")).toHaveLength(1), WAIT);
     t.send("main", "session.turn_failed");
     const status = () => t.rows().find((r) => r[0] === "main")?.[1];
-    await vi.waitFor(() => expect(status()).toMatch(/^Trouble/), WAIT);
+    await vi.waitFor(() => expect(status()).toMatch(/^Turn failed/), WAIT);
     t.send("main", "session.ended");
-    await vi.waitFor(() => expect(status()).not.toMatch(/^Trouble/), { timeout: 1000 });
+    await vi.waitFor(() => expect(status()).toBe("Finished"), { timeout: 1000 });
     expect(t.bodies("main"), "still walking out").toHaveLength(1);
   });
 
@@ -221,7 +223,9 @@ describe("a closed agent with a decision open", () => {
     expect(t.rows().filter((r) => r[0] === "kid")).toHaveLength(1);
     await vi.waitFor(
       () =>
-        expect(t.rows().filter((r) => r[0] === "kid")).toEqual([["kid", "Needs you", "subagent"]]),
+        expect(t.rows().filter((r) => r[0] === "kid")).toEqual([
+          ["kid", "Permission needed · Input unknown", "subagent"],
+        ]),
       { timeout: 30_000 },
     );
     await t.settle(1500);
