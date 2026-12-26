@@ -265,3 +265,36 @@ describe("cardTarget (M11.18): a numbered card asks for its own request", () => 
     expect(chosen("theirs")).toBeUndefined();
   });
 });
+
+describe("cardTarget, for a request the engine folded into another", () => {
+  const requests = {
+    hold: { ...request({ id: "hold" }), mergedRequestIds: ["first"] },
+    other: { ...request({ id: "other" }), mergedRequestIds: [] },
+  };
+  const attention = [
+    record("a1", { requestId: "other" }),
+    record("a1", { requestId: "hold" }),
+  ];
+
+  it("is the record that holds the asked ID among its merged ones", () => {
+    const target = cardTarget({
+      selectedId: "a1",
+      requestId: "first",
+      attention,
+      requests,
+      agents: {},
+    });
+    expect(target).toMatchObject({ requestId: "hold", answerable: true });
+  });
+
+  it("is never a different request", () => {
+    const target = cardTarget({
+      selectedId: "a1",
+      requestId: "unknown",
+      attention,
+      requests,
+      agents: {},
+    });
+    expect(target).toBeNull();
+  });
+});

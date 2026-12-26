@@ -26,13 +26,22 @@ const request = (state: string) => ({
 
 function storeWith(...ids: string[]) {
   const store = createDataStore();
-  const show = (open: string[], states: Record<string, string>) =>
+  const show = (
+    open: string[],
+    states: Record<string, string>,
+    merged: Record<string, string[]> = {},
+  ) =>
     store.setState({
       projectId: "p1",
       attention: open.map(record),
       state: {
         agents: {},
-        requests: Object.fromEntries(Object.entries(states).map(([id, s]) => [id, request(s)])),
+        requests: Object.fromEntries(
+          Object.entries(states).map(([id, s]) => [
+            id,
+            { ...request(s), mergedRequestIds: merged[id] ?? [] },
+          ]),
+        ),
       } as never,
     });
   show(ids, Object.fromEntries(ids.map((id) => [id, "open"])));
@@ -67,5 +76,23 @@ describe("useCardTarget", () => {
     await expect.element(page.getByText("older open")).toBeVisible();
     await view.rerender(<Card store={store} asked="gone" />);
     await expect.element(page.getByText("none")).toBeVisible();
+  });
+
+  it("stays on the numbered request through its merge into the hold, to its final state", async () => {
+    const { store, show } = storeWith("first", "other");
+    await render(<Card store={store} asked="first" />);
+    await expect.element(page.getByText("first open")).toBeVisible();
+    show(["other", "hold"], { hold: "open", other: "open" }, { hold: ["first"] });
+    await expect.element(page.getByText("hold open")).toBeVisible();
+    show(["other"], { hold: "allowed", other: "open" }, { hold: ["first"] });
+    await expect.element(page.getByText("hold allowed")).toBeVisible();
+  });
+
+  it("finds the final state where the merge and the answer came together", async () => {
+    const { store, show } = storeWith("first", "other");
+    await render(<Card store={store} asked="first" />);
+    await expect.element(page.getByText("first open")).toBeVisible();
+    show(["other"], { hold: "expired", other: "open" }, { hold: ["first"] });
+    await expect.element(page.getByText("hold expired")).toBeVisible();
   });
 });

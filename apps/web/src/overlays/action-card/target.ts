@@ -15,6 +15,8 @@ export interface RequestLike {
   answerable: boolean;
   state: string;
   heuristic?: boolean | undefined;
+  /** Observations of this request that the engine folded into it. */
+  mergedRequestIds?: readonly string[] | undefined;
 }
 
 type Requests = Readonly<Record<string, RequestLike>>;
@@ -57,6 +59,16 @@ export function recordOf<T>(records: Readonly<Record<string, T>> | undefined, id
   return records !== undefined && Object.hasOwn(records, id) ? records[id] : undefined;
 }
 
+/**
+ * The ID under which the request once asked for is now recorded: its own, or that of the record
+ * the engine folded it into, as when the hold arrives after the notice of it.
+ */
+function holding(requests: Requests, asked: string): string {
+  if (Object.hasOwn(requests, asked)) return asked;
+  const into = Object.entries(requests).find(([, r]) => r.mergedRequestIds?.includes(asked));
+  return into?.[0] ?? asked;
+}
+
 /** Why the bridge's held input cannot be shown as `live`'s, or null when it can. */
 export function heldRefusal(
   held: HeldRequest,
@@ -78,8 +90,9 @@ export function heldRefusal(
 /**
  * The card opens for the selected agent when it has a `needs_you` record that points at a
  * request: the one asked for, or, with none asked for, the first match, as `attention` is most
- * urgent first. A request that state does not hold is never answerable: a decision is not offered
- * on a guess.
+ * urgent first. One asked for is followed into the record it was folded into, and no other
+ * stands in for it. A request that state does not hold is never answerable: a decision is not
+ * offered on a guess.
  */
 export function cardTarget(args: {
   selectedId: string | null;
@@ -90,16 +103,17 @@ export function cardTarget(args: {
 }): CardTarget | null {
   const { selectedId, attention, requests, agents } = args;
   if (selectedId === null) return null;
-  const open = attention.filter(
-    (r) => r.agentId === selectedId && r.level === "needs_you" && r.requestId !== undefined,
-  );
-  const asked = args.requestId;
-  const record = asked === undefined ? open[0] : open.find((r) => r.requestId === asked);
+  const open = attention.filter((r) => r.level === "needs_you" && r.requestId !== undefined);
+  const asked = args.requestId === undefined ? undefined : holding(requests, args.requestId);
+  // The record it was folded into may be another agent's: the hold knows better whose it is.
+  const theirs = (r: Attention) => r.agentId === selectedId || asked !== args.requestId;
+  const record = open.find((r) => (asked === undefined || r.requestId === asked) && theirs(r));
   if (record?.requestId === undefined) return null;
   const request = recordOf(requests, record.requestId);
+  const agentId = record.agentId;
   return {
-    agentId: selectedId,
-    agentName: recordOf(agents, selectedId)?.displayName ?? selectedId,
+    agentId,
+    agentName: recordOf(agents, agentId)?.displayName ?? agentId,
     requestId: record.requestId,
     requestKind: request?.kind,
     sessionId: request?.sessionId,
@@ -127,7 +141,12 @@ export function useCardTarget(
   const attention = useData((s) => s.attention, store);
   const requests = useData((s) => s.state?.requests, store) as Requests | undefined;
   const agents = useData((s) => s.state?.agents, store) as Agents | undefined;
-  const kept = useRef<{ projectId: string | null; target: CardTarget } | null>(null);
+  const kept = useRef<{
+    projectId: string | null;
+    selectedId: string | null;
+    asked: string | undefined;
+    target: CardTarget;
+  } | null>(null);
   const live = cardTarget({
     selectedId,
     requestId,
@@ -135,17 +154,20 @@ export function useCardTarget(
     requests: requests ?? {},
     agents: agents ?? {},
   });
-  if (live !== null) kept.current = { projectId, target: live };
+  if (live !== null) kept.current = { projectId, selectedId, asked: requestId, target: live };
   // Another project may use the same agent and request IDs for something else.
   else if (
-    kept.current?.target.agentId !== selectedId ||
-    kept.current?.projectId !== projectId ||
-    (requestId !== undefined && kept.current.target.requestId !== requestId)
+    kept.current?.selectedId !== selectedId ||
+    kept.current.projectId !== projectId ||
+    (requestId !== undefined &&
+      kept.current.asked !== requestId &&
+      kept.current.target.requestId !== requestId)
   ) {
     kept.current = null;
   }
   const held = kept.current?.target;
   if (live !== null || held === undefined) return live;
-  const state = recordOf(requests, held.requestId)?.state;
-  return { ...held, requestState: state ?? held.requestState, stale: true };
+  const now = holding(requests ?? {}, held.requestId);
+  const state = recordOf(requests, now)?.state;
+  return { ...held, requestId: now, requestState: state ?? held.requestState, stale: true };
 }
