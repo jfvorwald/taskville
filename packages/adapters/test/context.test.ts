@@ -490,9 +490,11 @@ describe("localLine", () => {
     ["a dotted word", "a."],
     ["assignments", "a="],
   ])("stays fast on a long run of %s", (_name, piece) => {
-    const started = performance.now();
+    // CPU time, because other work on the machine makes this process wait.
+    const before = process.cpuUsage();
     localLine(`Progress${piece.repeat(240_000 / piece.length)}done`);
-    expect(performance.now() - started).toBeLessThan(500);
+    const { user, system } = process.cpuUsage(before);
+    expect((user + system) / 1000).toBeLessThan(500);
   });
 
   it("omits a flag spelled in joined strings", () => {
