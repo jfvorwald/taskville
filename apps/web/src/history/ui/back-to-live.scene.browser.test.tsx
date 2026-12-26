@@ -73,7 +73,7 @@ it("keeps the pill separate from the real header and receives one live chime in 
           [PROJECT]: {
             projectId: PROJECT,
             name: "Project",
-            attention: ids.map((id) => needsYou(id)),
+            attention: ids.map((id) => needsYou(id, `request-${id}`)),
           },
         },
       }),

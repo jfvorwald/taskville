@@ -118,7 +118,11 @@ describe("OverlayRoot sound wiring", () => {
 
     // The same agents again in a new feed, and a drop to trouble: no further chime.
     snapshot(project(OTHER, "a1", "a2"));
-    snapshot({ projectId: OTHER, name: OTHER, attention: [trouble("a1"), needsYou("a2", "req-a2")] });
+    snapshot({
+      projectId: OTHER,
+      name: OTHER,
+      attention: [trouble("a1"), needsYou("a2", "req-a2")],
+    });
     await new Promise((r) => setTimeout(r, 50));
     expect(chimes()).toHaveLength(1);
   });

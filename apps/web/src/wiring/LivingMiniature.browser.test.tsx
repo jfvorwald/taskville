@@ -3729,3 +3729,65 @@ describe("stage D: sound, title and notifications", () => {
     expect(audio.cues).toEqual(["chime", "chime"]);
   });
 });
+
+describe("stage D: effects", () => {
+  const played = () =>
+    (window as unknown as { __taskvilleCelebrations?: () => { kind: string }[] })
+      .__taskvilleCelebrations?.()
+      .map((entry) => entry.kind) ?? [];
+  const merge = (emit: ReturnType<typeof eventLog>) =>
+    emit("git.merge", {
+      repo: "synthetic",
+      sha: "a".repeat(40),
+      parents: ["b".repeat(40), "c".repeat(40)],
+    });
+  /** Past the city's one-burst-per-two-seconds, so that a second one would show. */
+  const rested = () => new Promise((resolve) => setTimeout(resolve, 2_200));
+
+  beforeEach(() => {
+    const url = new URL(location.href);
+    url.searchParams.set("debug", "celebrations");
+    window.history.replaceState(null, "", url);
+  });
+  afterEach(() => {
+    const url = new URL(location.href);
+    url.searchParams.delete("debug");
+    window.history.replaceState(null, "", url);
+  });
+
+  // Breaks if an effect plays for what is read to catch up, twice for one event, or for a
+  // project the filter leaves out.
+  it("plays one effect for one live event, none on catch-up, and follows the filter", async () => {
+    const harness = appEngine();
+    const alpha = eventLog("alpha");
+    const beta = eventLog("beta");
+    harness.engine.add("alpha", [member(alpha, "lead", "alpha lead")]);
+    harness.engine.add("beta", [member(beta, "lead", "beta lead")]);
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(2);
+    await expect.poll(() => "__taskvilleCelebrations" in window, WAIT).toBe(true);
+
+    const first = merge(alpha);
+    act(() => harness.engine.publish(first));
+    await expect.poll(played, WAIT).toEqual(["merge-burst"]);
+    await rested();
+    act(() => harness.engine.publish(first));
+    expect(played()).toEqual(["merge-burst"]);
+
+    // Missed while disconnected: read from the timeline, so not acted out.
+    act(() => {
+      harness.engine.drop();
+      harness.engine.append(merge(alpha), member(alpha, "late", "late"));
+    });
+    await expect.poll(() => rows().length, WAIT).toBe(3);
+    await expect.poll(() => harness.open(), WAIT).toBe(1);
+    act(() => filterProject("beta"));
+    act(() => harness.engine.publish(merge(alpha)));
+    await rested();
+    expect(played()).toEqual(["merge-burst"]);
+    act(() => harness.engine.publish(merge(beta)));
+    await expect.poll(played, WAIT).toEqual(["merge-burst", "merge-burst"]);
+    act(() => filterProject(null));
+    expect(played()).toEqual(["merge-burst", "merge-burst"]);
+  });
+});

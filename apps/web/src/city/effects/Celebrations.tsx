@@ -44,6 +44,10 @@ const SPARKLE_MS = 1200;
 /** Height of the roof slab above an area's wall height (the buildings' own constant is private). */
 const ROOF_THICKNESS = 0.25;
 const HEAD_LIFT = 0.3;
+/** How far a burst's pieces can travel along the ground, with half a figure's width (metres). */
+const CONFETTI_REACH = 2.3;
+const HIGH_FIVE_REACH = 1.1;
+const MERGE_REACH = 5.5;
 
 /** `?debug=celebrations` exposes a read-only list of the celebrations played, for end-to-end checks. */
 function debugEnabled(): boolean {
@@ -75,9 +79,14 @@ function starGeometry(): ShapeGeometry {
 
 /**
  * Everything the celebrations draw, allocated once. `play` starts one and returns whether it was
- * drawn (false when a needed agent anchor is missing); `update` advances them.
+ * drawn (false when a needed agent anchor is missing); `update` advances them. `asking` says
+ * where the figures with a request stand: a burst that could reach one is not thrown, and the
+ * still sparkle above its source says it instead.
  */
-export function createRig(anchors: AnchorSource) {
+export function createRig(
+  anchors: AnchorSource,
+  asking: () => readonly (readonly [number, number, number])[] = () => [],
+) {
   const group = new Group();
   const confetti = createBurst({
     capacity: CONFETTI_MAX_PARTICLES,
@@ -151,6 +160,9 @@ export function createRig(anchors: AnchorSource) {
     sparkleAt = nowMs;
   };
 
+  const clear = (x: number, z: number, reach: number) =>
+    asking().every(([ax, , az]) => Math.hypot(ax - x, az - z) > reach);
+
   /** Where an agent's head is, or null when the city has not placed it. */
   const head = (id: string) => anchors.getAnchor(agentAnchorId(id)) ?? null;
 
@@ -161,6 +173,10 @@ export function createRig(anchors: AnchorSource) {
       switch (c.kind) {
         case "confetti": {
           const p = head(c.agentId);
+          if (p && !clear(p[0], p[2], CONFETTI_REACH)) {
+            showSparkle(p[0], p[1] + 0.6, p[2], nowMs);
+            return true;
+          }
           if (p) {
             confetti.emit(p[0], p[1] + HEAD_LIFT, p[2], c.particles, nowMs);
             history.push({ kind: "confetti", at: nowMs });
@@ -171,6 +187,10 @@ export function createRig(anchors: AnchorSource) {
         case "high-five": {
           const a = head(c.fromAgentId);
           const b = head(c.toAgentId);
+          if (a && b && !clear((a[0] + b[0]) / 2, (a[2] + b[2]) / 2, HIGH_FIVE_REACH)) {
+            showSparkle((a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + 0.4, (a[2] + b[2]) / 2, nowMs);
+            return true;
+          }
           if (a && b) {
             spark.emit(
               (a[0] + b[0]) / 2,
@@ -184,7 +204,12 @@ export function createRig(anchors: AnchorSource) {
           }
           return false;
         }
-        case "merge-burst":
+        case "merge-burst": {
+          if (!clear(archives.footprint.cx, archives.footprint.cz, MERGE_REACH)) {
+            const at = sparkleAnchor("archives");
+            showSparkle(at.x, at.y, at.z, nowMs);
+            return true;
+          }
           history.push({ kind: "merge-burst", at: nowMs });
           merge.emit(
             archives.footprint.cx,
@@ -194,6 +219,7 @@ export function createRig(anchors: AnchorSource) {
             nowMs,
           );
           return true;
+        }
         case "shimmer":
           shimmerAt = nowMs;
           history.push({ kind: "shimmer", at: nowMs });
@@ -267,10 +293,22 @@ export function Celebrations({
   const prefersReduced = usePrefersReducedMotion();
   const reduced = reducedMotion ?? prefersReduced;
 
-  const epoch = fidelity?.epoch;
+  // Only a recording is sought: live, the focused project's epoch moves with every look at
+  // another project, and what was remembered of the city must not go with it.
+  const epoch = mode === "history" ? fidelity?.epoch : undefined;
   // A different presented store or seek epoch must not retain a live or earlier replay burst.
   // biome-ignore lint/correctness/useExhaustiveDependencies: store/mode/epoch fence the rig
-  const rig = useMemo(() => createRig(anchors), [anchors, store, mode, epoch]);
+  const rig = useMemo(
+    () =>
+      createRig(anchors, () =>
+        store.getState().attention.flatMap((record) => {
+          if (record.level !== "needs_you") return [];
+          const at = anchors.getAnchor(agentAnchorId(record.agentId));
+          return at === undefined ? [] : [at];
+        }),
+      ),
+    [anchors, store, mode, epoch],
+  );
   useEffect(() => () => rig.dispose(), [rig]);
 
   useEffect(() => {
@@ -282,7 +320,7 @@ export function Celebrations({
     };
   }, [rig]);
 
-  const baseline = fidelity?.baseline;
+  const baseline = mode === "history" ? fidelity?.baseline : undefined;
   // biome-ignore lint/correctness/useExhaustiveDependencies: trigger state resets with its rig
   const celebrations = useMemo(() => {
     const rules = createCelebrations({ now: () => performance.now() });
