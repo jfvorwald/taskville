@@ -21,7 +21,7 @@ const collapse = (text: string): string =>
 const clean = (text: string): string => mask(collapse(mask(text)));
 
 /** The longest prefix of at most `max` UTF-16 code units that never splits a surrogate pair. */
-export function cutUnits(text: string, max: number): string {
+function cutUnits(text: string, max: number): string {
   let out = "";
   for (const ch of Array.from(text)) {
     if (out.length + ch.length > max) break;
