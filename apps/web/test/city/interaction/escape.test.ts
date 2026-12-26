@@ -7,7 +7,7 @@ interface FakeTarget {
   closest?: (selector: string) => unknown;
 }
 
-function target(over: Partial<FakeTarget> = {}): FakeTarget {
+function target(over: Partial<FakeTarget> & { type?: string } = {}): FakeTarget {
   return { tagName: "CANVAS", isContentEditable: false, closest: () => null, ...over };
 }
 
@@ -38,6 +38,11 @@ describe("shouldClearOnEscape", () => {
 
   it.each(["INPUT", "TEXTAREA", "SELECT"])("leaves Escape alone inside a %s", (tagName) => {
     expect(shouldClearOnEscape(key({ target: target({ tagName }) }))).toBe(false);
+  });
+
+  // M11.18: nothing is typed on a slider or a switch, so what is on top still closes from there.
+  it.each(["range", "checkbox", "radio", "button"])("clears from a %s input", (type) => {
+    expect(shouldClearOnEscape(key({ target: target({ tagName: "INPUT", type }) }))).toBe(true);
   });
 
   it("leaves Escape alone inside a contenteditable element", () => {

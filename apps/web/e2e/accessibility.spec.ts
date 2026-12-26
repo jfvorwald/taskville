@@ -163,6 +163,81 @@ test("with reduced motion the list has no animation or transition", async () => 
   expect(motion).toEqual([]);
 });
 
+/** Serious and critical axe violations, one line each. */
+async function blocking(selector: string): Promise<string[]> {
+  const results = await new AxeBuilder({ page }).include(selector).analyze();
+  return results.violations
+    .filter((v) => v.impact === "serious" || v.impact === "critical")
+    .map((v) => `${v.id} (${v.impact}): ${v.help} [${v.nodes.map((n) => n.target).join(" ")}]`);
+}
+
+test("the header, the list and History work by their keys, which one setting turns off", async () => {
+  // M11.18: the keys are found on the controls they press.
+  const header = page.locator('[data-slot="header"]');
+  const agents = header.getByRole("button", { name: /^Agents \d+$/ });
+  const history = page.getByRole("button", { name: "History", exact: true });
+  await expect(agents).toHaveAttribute("aria-keyshortcuts", "L");
+  await expect(history).toHaveAttribute("aria-keyshortcuts", "H");
+  if (await list.isVisible()) await page.getByLabel("Close the agent list").click();
+  await expect(list).toBeHidden();
+  // Nothing on top: the person the last test picked is let go.
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("camera-controls")).toHaveAttribute("data-selected-id", "");
+  expect(await blocking('[data-slot="header"]'), "the header").toEqual([]);
+
+  // L opens the list and hands it the keyboard; Escape gives it back.
+  await agents.focus();
+  await page.keyboard.press("l");
+  await expect(list).toBeVisible();
+  await expect.poll(() => list.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(list).toBeHidden();
+  await expect(agents).toBeFocused();
+
+  // H enters History; Escape, with nothing on top, leaves it.
+  const chip = page.locator('span[title^="HISTORY"]');
+  await page.keyboard.press("h");
+  await expect(chip).toBeVisible({ timeout: 20_000 });
+  await page.keyboard.press("Escape");
+  await expect(chip).toBeHidden();
+
+  // The settings row names the keys and turns the single ones off.
+  const settings = page.getByRole("button", { name: "Settings", exact: true });
+  await settings.click();
+  const keys = page.getByRole("switch", { name: "Single-key shortcuts" });
+  await expect(page.getByTestId("settings-keys")).toContainText("1 to 9");
+  expect(await blocking("#settings-panel-body"), "the settings panel").toEqual([]);
+  await keys.click();
+  await expect(keys).not.toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#settings-panel-body")).toHaveCount(0);
+  await page.keyboard.press("l");
+  await page.keyboard.press("h");
+  await expect(agents).not.toHaveAttribute("aria-keyshortcuts", "L");
+  await expect(list).toBeHidden();
+  await expect(chip).toBeHidden();
+  await settings.click();
+  await keys.click();
+  await expect(keys).toBeChecked();
+  await page.keyboard.press("Escape");
+});
+
+test("on a phone a sheet has its own way out, and the keyboard comes back", async () => {
+  const before = page.viewportSize() ?? { width: 1280, height: 720 };
+  await page.setViewportSize({ width: 390, height: 844 });
+  const row = page.getByTestId("reading-list").getByTestId("agent-label").first();
+  await expect(row).toBeVisible({ timeout: 20_000 });
+  await row.focus();
+  await page.keyboard.press("Enter");
+  const close = page.getByRole("button", { name: "Close", exact: true });
+  await expect(close).toBeVisible();
+  expect(await blocking('[data-testid="overlay-root"]'), "the sheet").toEqual([]);
+  await close.press("Enter");
+  await expect(close).toBeHidden();
+  await expect(row).toBeFocused();
+  await page.setViewportSize(before);
+});
+
 test("a tab hidden for over two seconds comes back with its walkers rebuilt at their destinations", async () => {
   test.setTimeout(120_000);
   // Reduced motion snaps walkers on its own, which would hide a missing rebuild.

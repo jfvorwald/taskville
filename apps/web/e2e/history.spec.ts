@@ -6,7 +6,7 @@ import { CODES_FILE } from "./codes.ts";
 
 // M6.03: real recorded states must replace the presentation during history, without
 // losing events arriving live. No fixture scene, controller double, or command route.
-test("clock entry scrubs recorded history and Esc/H/L restore the latest live city", async ({
+test("clock entry scrubs recorded history, and Escape and Return live restore the latest live city", async ({
   page,
   request,
 }) => {
@@ -95,16 +95,28 @@ test("clock entry scrubs recorded history and Esc/H/L restore the latest live ci
   expect((await latest.json()).state.activity[agentId].activity).toBe("documenting");
   await expect(recorder).toContainText("Testing");
   await expect(chip).toBeVisible();
+  // Escape closes what is on top first (M11.18): the list, then the recording.
+  await page.keyboard.press("Escape");
+  await expect(agents).toBeHidden();
+  await expect(chip).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(chip).toHaveCount(0);
   await expect(scrubber).toHaveCount(0);
+  await page.getByRole("button", { name: /^Agents \d+$/ }).click();
   await expect(recorder).toContainText("Documenting");
+  await page.getByRole("button", { name: "Close the agent list" }).click();
 
   // Re-enter from the unfocused page, then leave with the other documented shortcut.
   await page.locator("body").click({ position: { x: 1, y: 1 } });
   await page.keyboard.press("h");
   await expect(chip).toBeVisible();
+  // L lists the agents and leaves the recording be; its own control returns to live.
   await page.keyboard.press("l");
+  await expect(agents).toBeVisible();
+  await expect(chip).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Return live" }).click();
   await expect(chip).toHaveCount(0);
+  await page.keyboard.press("l");
   await expect(recorder).toContainText("Documenting");
 });
