@@ -125,6 +125,86 @@ describe("RecentLine", () => {
     }
   });
 
+  // A turn that ended while the page heard nothing must still keep two calls apart.
+  const acrossTurns = () => {
+    const log = eventLog("alpha");
+    const who = { agentId: "lead", sessionId: "s1" };
+    const edit = (id: string, file: string, at: number) => [
+      log(
+        "tool_call.started",
+        { toolCallId: id, toolName: "Edit", filePaths: [file] },
+        { ...who, at },
+      ),
+      log("tool_call.finished", { toolCallId: id, phase: "succeeded" }, { ...who, at }),
+    ];
+    const before = [
+      log(
+        "agent.registered",
+        { sourceAgentId: "lead", displayName: "Ada", role: "dev", kind: "session" },
+        { ...who, at: -60 },
+      ),
+      log("session.started", {}, { ...who, at: -60 }),
+      ...edit("c1", "src/first.ts", 0),
+    ];
+    const missed = [log("session.turn_ended", {}, { ...who, at: 1 })];
+    const after = edit("c2", "src/second.ts", 2);
+    return { before, missed, after, all: [...before, ...missed, ...after] };
+  };
+
+  /** Answers a tail read with exactly the events asked for. */
+  const serving = (record: readonly (typeof events)[number][]) =>
+    vi.fn(async (input: RequestInfo | URL) => {
+      const asked = new URL(String(input), location.origin).searchParams;
+      const [from, to] = [Number(asked.get("from")), Number(asked.get("to"))];
+      return Response.json({
+        events: record.filter((e) => e.ingestSequence >= from && e.ingestSequence <= to),
+      });
+    });
+
+  it("counts nothing across events the page did not receive, and reads them", async () => {
+    const { before, missed, after, all } = acrossTurns();
+    // The second read is held back: what is said meanwhile must already be right.
+    let answer = () => {};
+    const held = new Promise<void>((done) => {
+      answer = done;
+    });
+    const read = serving(all);
+    let reads = 0;
+    const asked = vi.fn(async (input: RequestInfo | URL) => {
+      reads += 1;
+      if (reads > 1) await held;
+      return read(input);
+    });
+    vi.stubGlobal("fetch", asked);
+    const store = storeWith(replay("alpha", before));
+    await render(paired(<RecentLine store={store} />));
+    await expect.poll(line, WAIT).toContain("first.ts");
+
+    // A snapshot jumps past the end of the turn; what follows comes as events again.
+    store.getState().applySnapshotState(replay("alpha", [...before, ...missed]));
+    for (const event of after) store.getState().applyEvent(event);
+    await expect.poll(line, WAIT).toContain("second.ts");
+    expect(line()).not.toContain("2 files");
+    await expect.poll(() => reads, WAIT).toBe(2);
+    expect(String(asked.mock.calls[1]?.[0])).toContain("from=1&to=");
+    answer();
+    await new Promise((done) => setTimeout(done, 100));
+    expect(line()).not.toContain("2 files");
+    expect(line()).toContain("second.ts");
+  });
+
+  it("reads the record again when a snapshot jumps past it with nothing after", async () => {
+    const { before, missed } = acrossTurns();
+    const asked = serving([...before, ...missed]);
+    vi.stubGlobal("fetch", asked);
+    const store = storeWith(replay("alpha", before));
+    await render(paired(<RecentLine store={store} />));
+    await expect.poll(line, WAIT).toContain("first.ts");
+    store.getState().applySnapshotState(replay("alpha", [...before, ...missed]));
+    await expect.poll(line, WAIT).toContain("Turn ended");
+    expect(asked).toHaveBeenCalledTimes(2);
+  });
+
   it("names the project whose record is missing beside another's change", async () => {
     getSettingsStore().set("privacyMode", true);
     const projects = (): readonly DescribedProject[] => [

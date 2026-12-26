@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type RefObject,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { RECENT_LIMIT } from "../../data/city.ts";
 import { describeChange } from "../../data/describe.ts";
 import { type StoredEnvelope, storedEnvelopeSchema } from "../../data/domain.ts";
@@ -46,8 +54,32 @@ interface Tail {
 
 const LOADING: Tail = { status: "loading", events: [] };
 
-/** The latest recorded events of the store's project: one bounded read of its live timeline. */
-function useTail(store: DataStore, wanted: boolean): Tail {
+/**
+ * The events that follow one another without a break up to the latest. Nothing is joined across a
+ * hole: a turn may have ended in it.
+ */
+function unbroken(events: readonly StoredEnvelope[]): readonly StoredEnvelope[] {
+  let from = events.length - 1;
+  while (
+    from > 0 &&
+    events[from - 1]?.ingestSequence === (events[from] as StoredEnvelope).ingestSequence - 1
+  ) {
+    from -= 1;
+  }
+  return from <= 0 ? events : events.slice(from);
+}
+
+/**
+ * The latest recorded events of the store's project: one bounded read of its live timeline, and
+ * another each time `missed` counts events the page did not receive. `reached` takes the sequence
+ * the read goes up to.
+ */
+function useTail(
+  store: DataStore,
+  wanted: boolean,
+  reached: RefObject<number | undefined>,
+  missed: number,
+): Tail {
   const secret = useOptionalSession();
   const projectId = useData((s) => s.state?.projectId, store);
   const [held, setHeld] = useState<{ of: string; store: DataStore; tail: Tail }>();
@@ -55,6 +87,7 @@ function useTail(store: DataStore, wanted: boolean): Tail {
     const head = store.getState().state?.head;
     if (!wanted || secret === null || projectId === undefined || head === undefined) return;
     const keep = (tail: Tail) => setHeld({ of: projectId, store, tail });
+    reached.current = head;
     if (head === 0) {
       keep({ status: "read", events: [] });
       return;
@@ -79,7 +112,7 @@ function useTail(store: DataStore, wanted: boolean): Tail {
       }
     })();
     return () => controller.abort();
-  }, [store, projectId, secret, wanted]);
+  }, [store, projectId, secret, wanted, reached, missed]);
   return held !== undefined && held.of === projectId && held.store === store ? held.tail : LOADING;
 }
 
@@ -87,11 +120,26 @@ function useTail(store: DataStore, wanted: boolean): Tail {
 function useOwnProject(store: DataStore, live: boolean): () => readonly DescribedProject[] {
   const projectId = useData((s) => s.projectId, store);
   const [seen, setSeen] = useState<readonly StoredEnvelope[]>([]);
+  /** The latest sequence the page has, by an event or by a read. */
+  const reached = useRef<number | undefined>(undefined);
+  const [missed, skipped] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
     setSeen([]);
-    return store.onEvent((event) => setSeen((events) => [...events, event].slice(-RECENT_LIMIT)));
+    reached.current = undefined;
+    return store.onEvent((event) => {
+      if (reached.current !== undefined) {
+        if (event.ingestSequence > reached.current + 1) skipped();
+        reached.current = Math.max(reached.current, event.ingestSequence);
+      }
+      setSeen((events) => [...events, event].slice(-RECENT_LIMIT));
+    });
   }, [store]);
-  const tail = useTail(store, live);
+  const tail = useTail(store, live, reached, missed);
+  // A snapshot moves the head without telling its events.
+  const head = useData((s) => s.state?.head, store);
+  useEffect(() => {
+    if (head !== undefined && reached.current !== undefined && head > reached.current) skipped();
+  }, [head]);
   const events = useMemo(() => {
     const last = tail.events.at(-1)?.ingestSequence ?? 0;
     const since = seen.filter(
@@ -137,7 +185,7 @@ function Line({ store, projects, replay = false }: RecentLineProps) {
     tails.some((tail, i) => tail !== kept.current.tails[i])
   ) {
     kept.current.tails = tails;
-    kept.current.latest = cityChanges(tails.map((tail) => tail ?? [])).at(-1);
+    kept.current.latest = cityChanges(tails.map((tail) => unbroken(tail ?? []))).at(-1);
   }
   const painted = useRef<PaintedChange<Change> | undefined>(undefined);
   const { latest } = kept.current;
