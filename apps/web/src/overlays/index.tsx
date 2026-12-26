@@ -343,6 +343,9 @@ export function OverlayRoot({
     />
   );
   const shared = (id: string, props: OverlayProps): ReactNode | undefined => {
+    // A quip is optional (design "Silent trouble", the last line): under the desktop size the
+    // city is too short to hold one clear of its people and controls, so none is said there.
+    if (id === bubblesOverlay.id && listing) return false;
     if (id === agentLabelsOverlay.id && listing) {
       return (
         <Reading

@@ -17,7 +17,7 @@ import { App } from "../../App.tsx";
 import { CityScene } from "../../city/buildings/CityScene.tsx";
 import { fileScreenStore } from "../../city/crew/file-screen/fileScreenStore.ts";
 import { selectionStore } from "../../city/interaction/selection.ts";
-import { CITY_LAYOUT } from "../../city/layout/index.ts";
+import { CITY_CAMERA, CITY_LAYOUT, fitZoom } from "../../city/layout/index.ts";
 import { AgentLabels, agentAnchorId } from "../../city/movement/AgentLabels.tsx";
 import { movementLabels } from "../../city/movement/labels.ts";
 import { projectNumber } from "../../data/identity.ts";
@@ -27,11 +27,12 @@ import { createAnchorSource } from "../host/anchors.ts";
 import { worldAnchors } from "../host/index.ts";
 import type { OverlayProps } from "../host/types.ts";
 import { getSettingsStore } from "../settings/store.ts";
+import { landmarks } from "./reserved.ts";
 import "../../styles/tokens.css";
 
-// M11.18: the Busy recording in the real app at 1440 by 900. After every beat, nothing may lie
-// over anything else, every request must be reachable and every person named. The engine is
-// scripted; all data is synthetic.
+// M11.18: the Busy recording in the real app, at every size of the design. Every quarter second of
+// it, and at every beat, nothing may lie over anything else, every request must be reachable and
+// every person named. The engine is scripted and the clock is driven; all data is synthetic.
 
 vi.mock("../../audio/backend.ts", () => ({
   createWebAudioBackend: () => ({
@@ -116,28 +117,56 @@ const shown = (element: Element) =>
 const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
 const cards = () => all('[data-testid="agent-label"]').filter(shown);
 
+/** The part of an element that is seen: a row of a list may be scrolled partly or wholly away. */
+function seen(element: Element): Box {
+  let { left, top, right, bottom } = element.getBoundingClientRect();
+  for (let at = element.parentElement; at !== null; at = at.parentElement) {
+    if (getComputedStyle(at).overflowY === "visible") continue;
+    const clip = at.getBoundingClientRect();
+    left = Math.max(left, clip.left);
+    top = Math.max(top, clip.top);
+    right = Math.min(right, clip.right);
+    bottom = Math.min(bottom, clip.bottom);
+  }
+  return { left, top, right: Math.max(left, right), bottom: Math.max(top, bottom) };
+}
+
+/** Pixels a meter of height takes in the view the drawn sizes were measured in. */
+const MEASURED_METER =
+  fitZoom({ width: 1440, height: 900 }, CITY_CAMERA, CITY_LAYOUT) *
+  Math.cos((CITY_CAMERA.elevation * Math.PI) / 180);
+
 /** Each person on screen, measured here from their own anchor, not by the code under test. */
 function bodies(): Map<string, Box> {
   const found = new Map<string, Box>();
   const root = document.querySelector('[data-testid="scene-root"]') as HTMLElement;
   const origin = root.getBoundingClientRect();
-  for (const { id } of movementLabels.getSnapshot()) {
+  for (const { id, urgent } of movementLabels.getSnapshot()) {
     const head = worldAnchors.getAnchor(`agent:${id}`);
     if (head === undefined) continue;
-    worldAnchors.setAnchor(`test:${id}`, [head[0], 0, head[2]]);
-    const feet = worldAnchors.project(`test:${id}`);
-    worldAnchors.removeAnchor(`test:${id}`);
-    if (feet === null || !feet.visible) continue;
+    const feet = worldAnchors.projectPoint([head[0], 0, head[2]]);
+    const meter = worldAnchors.projectPoint([head[0], 1, head[2]]);
+    if (feet === null || meter === null || !feet.visible) continue;
+    const scale = (feet.y - meter.y) / MEASURED_METER;
     // Drawn sizes in the default view (M11.16): a session 84 px tall, a helper 58.
     const helper = head[1] < 3.5;
     const x = feet.x + origin.left;
     const y = feet.y + origin.top;
     found.set(id, {
-      left: x - (helper ? 15 : 24),
-      top: y - (helper ? 54 : 80),
-      right: x + (helper ? 15 : 24),
-      bottom: y + 4,
+      left: x - (helper ? 15 : 24) * scale,
+      top: y - (helper ? 54 : 80) * scale,
+      right: x + (helper ? 15 : 24) * scale,
+      bottom: y + 4 * scale,
     });
+    // The raised hand of someone who asks.
+    if (urgent) {
+      found.set(`${id}'s hand`, {
+        left: x + 18 * scale,
+        top: y - 78 * scale,
+        right: x + 40 * scale,
+        bottom: y - 48 * scale,
+      });
+    }
   }
   return found;
 }
@@ -162,44 +191,90 @@ function textWidth(element: Element): number {
 const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const desktop = () => window.innerWidth >= 1190 && window.innerHeight >= 705;
+
+/** The nearest ancestor that scrolls. */
+function scroller(element: Element): HTMLElement | null {
+  for (let at = element.parentElement; at !== null; at = at.parentElement) {
+    if (at.scrollHeight > at.clientHeight && getComputedStyle(at).overflowY !== "visible")
+      return at;
+  }
+  return null;
+}
+
 /** What is wrong with the screen now. */
 function faults(openRequests: number) {
   const conflicts: string[] = [];
   const coveredRequests: string[] = [];
   const clippedControls: string[] = [];
   const shownCards = cards();
-  const rects = shownCards.map((card) => ({
-    id: card.dataset.agentId ?? "",
-    card,
-    box: card.getBoundingClientRect(),
-  }));
+  // The city may be a list's neighbour: under the desktop size the rows scroll.
+  const rects = shownCards
+    .map((card) => ({ id: card.dataset.agentId ?? "", card, box: seen(card) }))
+    .filter(({ box }) => box.bottom > box.top);
   const people = bodies();
   const overflow = all("[data-overflow-id]").map((e) => e.dataset.overflowId ?? "");
-  for (const [i, { id, card, box }] of rects.entries()) {
-    for (const other of rects.slice(i + 1)) {
-      if (overlap(box, other.box)) conflicts.push(`card ${id} over card ${other.id}`);
+  const counts = all('[data-testid="line-count"]').filter(shown);
+  const bubbles = all('[data-testid="quip-bubble"]').filter(shown);
+  const labels = [
+    ...rects.map(({ id, box }) => ({ what: `card ${id}`, box })),
+    ...counts.map((count) => ({ what: `count ${count.textContent}`, box: seen(count) })),
+    ...bubbles.map((b) => ({ what: `bubble ${b.dataset.agentId}`, box: seen(b) })),
+  ];
+  const root = document.querySelector('[data-testid="scene-root"]') as HTMLElement;
+  const origin = root.getBoundingClientRect();
+  const tops = landmarks(worldAnchors).map((r) => ({
+    left: r.left + origin.left,
+    top: r.top + origin.top,
+    right: r.right + origin.left,
+    bottom: r.bottom + origin.top,
+  }));
+  const places = signs().map((sign) => ({
+    name: sign.textContent,
+    box: sign.getBoundingClientRect(),
+  }));
+  const pieces = chrome().map((piece) => ({
+    name: piece.textContent?.slice(0, 30),
+    box: piece.getBoundingClientRect(),
+  }));
+  // Every control on the page that is not itself a card.
+  const controls = all("button, select, input")
+    .filter((c) => c.dataset.card === undefined && c.closest("[data-card]") === null && shown(c))
+    .map((c) => ({ c, box: seen(c) }))
+    .filter(({ box }) => box.bottom > box.top && box.right > box.left);
+  for (const [i, { what, box }] of labels.entries()) {
+    for (const other of labels.slice(i + 1)) {
+      if (overlap(box, other.box)) conflicts.push(`${what} over ${other.what}`);
     }
-    for (const [person, body] of people) {
-      if (overlap(box, body)) conflicts.push(`card ${id} over person ${person}`);
+    for (const [who, body] of people) {
+      if (overlap(box, body)) conflicts.push(`${what} over person ${who}`);
     }
-    for (const sign of signs()) {
-      if (overlap(box, sign.getBoundingClientRect())) {
-        conflicts.push(`card ${id} over sign ${sign.textContent}`);
+    for (const sign of places) {
+      if (overlap(box, sign.box)) conflicts.push(`${what} over sign ${sign.name}`);
+    }
+    // A bubble hangs from its speaker, wherever they stand.
+    if (!what.startsWith("bubble") && tops.some((top) => overlap(box, top))) {
+      conflicts.push(`${what} over a landmark`);
+    }
+    for (const { c, box: control } of controls) {
+      if (overlap(box, control)) {
+        conflicts.push(`${what} over ${c.getAttribute("aria-label") ?? c.textContent}`);
       }
     }
-    for (const piece of chrome()) {
-      if (overlap(box, piece.getBoundingClientRect())) {
-        conflicts.push(`card ${id} over ${piece.textContent?.slice(0, 30)}`);
-      }
+  }
+  for (const { id, card, box } of rects) {
+    for (const piece of pieces) {
+      if (overlap(box, piece.box)) conflicts.push(`card ${id} over ${piece.name}`);
     }
-    if (box.left < 0 || box.top < 0 || box.right > WIDTH || box.bottom > HEIGHT) {
+    const whole = card.getBoundingClientRect();
+    if (whole.left < 0 || whole.right > window.innerWidth) {
       clippedControls.push(`${id} leaves the view`);
     }
-    if (box.width < 44 || box.height < 44) clippedControls.push(`${id} is under 44 px`);
+    if (whole.width < 44 || whole.height < 44) clippedControls.push(`${id} is under 44 px`);
     // A name, a time and a project of everyday length share the card's first line.
     const head = card.querySelector("bdi");
     const project = card.querySelectorAll("bdi")[1];
-    if (head && project && !head.textContent?.includes(" ")) {
+    if (desktop() && head && project && !head.textContent?.includes(" ")) {
       const a = head.getBoundingClientRect();
       const b = project.getBoundingClientRect();
       if (b.top >= a.bottom - 1) clippedControls.push(`${id}: the project wraps under the name`);
@@ -212,19 +287,27 @@ function faults(openRequests: number) {
     }
     for (const part of card.querySelectorAll<HTMLElement>("*")) {
       const inner = part.getBoundingClientRect();
-      if (inner.width > 0 && (inner.right > box.right + 1 || inner.bottom > box.bottom + 1)) {
+      if (inner.width > 0 && (inner.right > whole.right + 1 || inner.bottom > whole.bottom + 1)) {
         clippedControls.push(`${id}: ${part.textContent} runs out of its card`);
       }
     }
   }
   const requests = shownCards.filter((c) => c.dataset.request !== undefined);
-  if (requests.length !== openRequests) {
-    coveredRequests.push(`${requests.length} of ${openRequests} requests have a card`);
+  // Two slots and a "+1" where the window is short.
+  const more = all('button[aria-label*="open request"]').filter(shown);
+  const slots = document.querySelector('[data-testid="compact-slots"]') !== null;
+  const reachable = requests.length + (slots && more.length > 0 ? openRequests - 2 : 0);
+  if (reachable !== openRequests) {
+    coveredRequests.push(`${reachable} of ${openRequests} requests can be opened`);
   }
-  for (const card of requests) {
+  for (const card of [...requests, ...(slots ? more : [])]) {
+    const list = scroller(card);
+    const at = list?.scrollTop ?? 0;
+    if (!desktop()) card.scrollIntoView({ block: "nearest" });
     const box = card.getBoundingClientRect();
     const hit = document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2);
     if (!card.contains(hit)) coveredRequests.push(`${card.textContent} cannot be reached`);
+    if (list !== null) list.scrollTop = at;
   }
   // A line passes under a sign, never over its name.
   const holes = all('[data-testid="miniature-cut"]').map((hole) => ({
@@ -261,15 +344,16 @@ function faults(openRequests: number) {
       conflicts.push(`the line of ${id} does not start at its own figure`);
     }
   }
-  for (const bubble of all('[data-testid="quip-bubble"]').filter(shown)) {
-    const box = bubble.getBoundingClientRect();
-    for (const [person, body] of people) {
-      if (overlap(box, body)) conflicts.push(`bubble of ${bubble.dataset.agentId} over ${person}`);
+  const named = new Set([...shownCards.map((c) => c.dataset.agentId ?? ""), ...overflow]);
+  const rows = movementLabels.getSnapshot();
+  if (slots) {
+    // Only requests have slots; everyone is one press away, and counted on that control.
+    const agents = document.querySelector("[data-agents-button]")?.getAttribute("aria-label");
+    if (agents !== `Agents ${rows.length}`) conflicts.push(`"${agents}" for ${rows.length}`);
+  } else {
+    for (const row of rows) {
+      if (!named.has(row.id)) conflicts.push(`${row.id} is missing`);
     }
-  }
-  const named = new Set([...rects.map((r) => r.id), ...overflow]);
-  for (const row of movementLabels.getSnapshot()) {
-    if (!named.has(row.id)) conflicts.push(`${row.id} is missing`);
   }
   return [conflicts, coveredRequests, clippedControls] as const;
 }
@@ -290,65 +374,114 @@ afterEach(async () => {
   await page.viewport(viewport.width, viewport.height);
 });
 
-it("keeps every request and person readable through the Busy minute", async () => {
-  const moment = loadMoment("busy");
-  const starts = Date.parse(moment.startsAt);
-  // The app's clock is the recording's, moving on from the last beat.
-  const real = Date.now.bind(Date);
-  let beat = 0;
-  let since = real();
-  vi.spyOn(Date, "now").mockImplementation(() => starts + beat + (real() - since));
-  const engine = new FakeCityEngine();
-  for (const project of moment.projects) {
-    engine.add(
-      project.id,
-      moment.events
-        .filter((e) => e.atMs <= 0 && e.stored.projectId === project.id)
-        .map((e) => e.stored),
-    );
-    const held = engine.projects.get(project.id);
-    if (held) held.name = project.name;
-  }
-  vi.stubEnv("VITE_TV_TEST_HOOKS", "1");
-  vi.stubGlobal("fetch", appFetch(engine));
-  selectProject(moment.projects[0]?.id ?? DEFAULT_PROJECT_ID);
-  await page.viewport(WIDTH, HEIGHT);
-  const container = document.body.appendChild(document.createElement("div"));
-  container.id = "root";
-  view = await render(
-    <StrictMode>
-      <App />
-    </StrictMode>,
-    { container },
-  );
-  await vi.waitFor(() => expect(cards().length).toBeGreaterThan(3), WAIT);
-  await document.fonts.ready;
+/** The sizes of the design, and the desktop with the list of agents open over the city. */
+const BUSY = [
+  ["1440 x 900", 1440, 900, false],
+  ["2560 x 1440", 2560, 1440, false],
+  ["390 x 844", 390, 844, false],
+  ["480 x 360", 480, 360, false],
+  ["1440 x 900 with the list open", 1440, 900, true],
+] as const;
 
-  const beats = [...new Set(moment.events.map((e) => e.atMs).filter((at) => at > 0))];
-  const found: string[] = [];
-  let open = 0;
-  let seenOpen = 0;
-  for (const at of beats) {
-    beat = at;
-    since = real();
-    const events = moment.events.filter((e) => e.atMs === at).map((e) => e.stored);
-    engine.publish(...events);
-    open += events.filter((e) => e.type === "request.opened").length;
-    open -= events.filter(
-      (e) => e.type === "request.resolved" || e.type === "request.expired",
-    ).length;
-    seenOpen = Math.max(seenOpen, open);
-    // Sampled twice: as the news lands and once walking has begun.
-    for (const wait of [250, 650]) {
-      await pause(wait);
-      await frame();
-      await frame();
-      for (const list of faults(open)) found.push(...list.map((fault) => `${at}: ${fault}`));
+/** The recording is sampled this often, and at every moment something happens in it. */
+const SAMPLE_MS = 250;
+/** The least time between two placings of the cards (`Miniature.tsx`). */
+const PLACE_MS = 125;
+
+it.each(BUSY)(
+  "keeps every request and person readable through the Busy minute, %s",
+  async (_name, width, height, list) => {
+    const moment = loadMoment("busy");
+    const starts = Date.parse(moment.startsAt);
+    // The app's clock is the recording's.
+    let clock = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => starts + clock);
+    const engine = new FakeCityEngine();
+    for (const project of moment.projects) {
+      engine.add(
+        project.id,
+        moment.events
+          .filter((e) => e.atMs <= 0 && e.stored.projectId === project.id)
+          .map((e) => e.stored),
+      );
+      const held = engine.projects.get(project.id);
+      if (held) held.name = project.name;
     }
-  }
-  expect(seenOpen).toBe(3);
-  expect(found).toEqual([]);
-});
+    vi.stubEnv("VITE_TV_TEST_HOOKS", "1");
+    vi.stubGlobal("fetch", appFetch(engine));
+    selectProject(moment.projects[0]?.id ?? DEFAULT_PROJECT_ID);
+    await page.viewport(width, height);
+    const container = document.body.appendChild(document.createElement("div"));
+    container.id = "root";
+    view = await render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+      { container },
+    );
+    await vi.waitFor(() => expect(movementLabels.getSnapshot().length).toBeGreaterThan(3), WAIT);
+    await document.fonts.ready;
+    if (list) document.querySelector<HTMLElement>("[data-agents-button]")?.click();
+    await pause(500);
+    // Only the page is judged, so the city's pixels are not drawn while the minute runs.
+    for (const draw of ["drawArrays", "drawElements"] as const) {
+      vi.spyOn(WebGL2RenderingContext.prototype, draw).mockImplementation(() => {});
+      vi.spyOn(WebGL2RenderingContext.prototype, `${draw}Instanced`).mockImplementation(() => {});
+    }
+    // From here the clock is driven: walks, placing and ages all read it.
+    const began = performance.now();
+    vi.spyOn(performance, "now").mockImplementation(() => began + clock);
+
+    const beats = [...new Set(moment.events.map((e) => e.atMs).filter((at) => at > 0))];
+    const grid = Array.from({ length: moment.durationMs / SAMPLE_MS + 1 }, (_, i) => i * SAMPLE_MS);
+    const found = new Map<string, number[]>();
+    /** Judges the screen at the clock's moment; a still city draws seldom, so it is woken. */
+    const sample = async () => {
+      window.dispatchEvent(new PointerEvent("pointermove"));
+      await frame();
+      await frame();
+      return faults(open).flat();
+    };
+    /** Whether a fault is only that someone walks under a card which has not yet moved. */
+    const underfoot = (fault: string) =>
+      movementLabels
+        .getSnapshot()
+        .some((row) => row.onTheWay && fault.endsWith(`over person ${row.id}`));
+    let passing = 0;
+    let open = 0;
+    let seenOpen = 0;
+    for (const at of [...new Set([...grid, ...beats])].sort((a, b) => a - b)) {
+      clock = at;
+      if (beats.includes(at)) {
+        const events = moment.events.filter((e) => e.atMs === at).map((e) => e.stored);
+        engine.publish(...events);
+        open += events.filter((e) => e.type === "request.opened").length;
+        open -= events.filter(
+          (e) => e.type === "request.resolved" || e.type === "request.expired",
+        ).length;
+        seenOpen = Math.max(seenOpen, open);
+        // The news is read and drawn before the screen is judged.
+        await pause(50);
+      }
+      let wrong = await sample();
+      // A card is placed at most once in PLACE_MS, so somebody walking may be under one for
+      // that long and no longer: it is looked at again that much later.
+      if (wrong.some(underfoot)) {
+        clock = at + PLACE_MS;
+        const later = new Set(await sample());
+        passing += wrong.filter((fault) => underfoot(fault) && !later.has(fault)).length;
+        wrong = wrong.filter((fault) => !underfoot(fault) || later.has(fault));
+      }
+      for (const fault of wrong) found.set(fault, [...(found.get(fault) ?? []), at]);
+    }
+    expect(seenOpen).toBe(3);
+    // Measured: none, and two in a run where frames were slow. More would be a card left behind.
+    expect(passing).toBeLessThanOrEqual(4);
+    expect(
+      [...found].map(([fault, when]) => `${fault} [${when.length}: ${when.slice(0, 6)}]`),
+    ).toEqual([]);
+  },
+);
 
 /** The real app on one project's recorded events. */
 async function appOn(
