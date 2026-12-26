@@ -1,4 +1,11 @@
-import { type CSSProperties, useContext, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  type CSSProperties,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import {
   filterProject,
@@ -143,7 +150,10 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
   const listed = useListed();
   const city = useContext(ListSource)?.listed;
   // In a recording the choice is whose recording it is; the live filter stays as it was.
-  const { openProject } = useHistoryPresentation();
+  const { openProject, mode, pending } = useHistoryPresentation();
+  /** A recording asked for is the viewer's own choice of the project it is of. */
+  const recording = useRef(false);
+  recording.current = mode === "history" || pending;
   const offered = choices(projects, listed);
   /** Projects the city holds that the list read from the engine does not: it is read again. */
   const missing = offered
@@ -171,7 +181,8 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
         const open = selectionStore.getSnapshot() !== null;
         const applied = city !== undefined && defaulted.get(city) === secret;
         if (city !== undefined) defaulted.set(city, secret);
-        if (!applied && !viewerChose && !open && projectFilter.getState().projectId === null) {
+        const unchosen = !viewerChose && !open && !recording.current;
+        if (!applied && unchosen && projectFilter.getState().projectId === null) {
           applyingDefault = true;
           selectProject(pickDefaultProject(list, readRemembered()));
           applyingDefault = false;

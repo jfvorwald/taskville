@@ -103,16 +103,25 @@ export function recordedName(
   projectId: string,
   agentId: string,
   identity: Identity,
+  /** Who they are among the recording's names alone. */
+  apart: Identity,
   name: string,
   surface: Surface,
 ): string {
   const known = shownName(name) ?? "Unknown";
+  const plain = known === "Unknown" ? known : name;
+  // The recording names another the same, and who the page knows does not set them apart: by
+  // another name there, or with no sign because it knows the other by one.
+  if (apart.suffix !== undefined && (identity.name !== known || identity.suffix === undefined)) {
+    const said = namedAs(apart, true, withholds(surface, false));
+    return `${plain}${said.slice(apart.name.length)}`;
+  }
   // The page may know them by a name recorded at another point, whose sign is not this one's.
   const then =
     identity.name === known
       ? identity
       : (({ suffix, plain, bare, ...rest }) => ({ ...rest, name: known }))(identity);
-  return signed(projectId, then, agentId, known === "Unknown" ? known : name, surface);
+  return signed(projectId, then, agentId, plain, surface);
 }
 
 /** A name with the sign their card carries, the name itself kept whole where the card cuts it. */

@@ -189,6 +189,43 @@ describe("History of one project", () => {
     expect(recording()).toBe(true);
   });
 
+  // Breaks if a first project list that answers late applies its default over a recording that
+  // was asked for: History of the project already selected changes no selection by itself.
+  it.each(["open", "loading"])(
+    "keeps the recording of the selected project when the first list arrives, %s",
+    async (state) => {
+      const harness = appEngine();
+      const stray = eventLog("unsorted");
+      harness.engine.add("unsorted", [member(stray, "lead", "stray lead")], true);
+      harness.engine.add("alpha", [member(eventLog("alpha"), "lead", "alpha lead")]);
+      // Later than any time an earlier test's list left the page: History takes this project.
+      act(() =>
+        harness.engine.append(
+          stray("test.result", { passed: 1, failed: 0, skipped: 0 }, { at: 90_000 }),
+        ),
+      );
+      const list = harness.engine.hold((url) => url.endsWith("/v1/projects"));
+      await mount(harness, { list: false });
+      await openList();
+      await expect.poll(() => rows().length, WAIT).toBe(2);
+      await closeList();
+      expect(list.held()).toBeGreaterThan(0);
+      const events =
+        state === "loading"
+          ? harness.engine.hold((url) => url.includes("live%3Aunsorted/events"))
+          : undefined;
+      await openHistory();
+      if (events === undefined) await expect.poll(recording, WAIT).toBe(true);
+      else await expect.poll(() => events.held(), WAIT).toBeGreaterThan(0);
+      list.release();
+      // Long enough for the list to be read and a default to be applied.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      events?.release();
+      await expect.poll(recording, WAIT).toBe(true);
+      expect(projectSelection.getState().projectId).toBe("unsorted");
+    },
+  );
+
   it("has one way back to live, which says how many need you", async () => {
     const harness = neighbours();
     await mount(harness, { list: false });
@@ -582,6 +619,60 @@ describe("who History's picker and markers name", () => {
     expect(bars()[0]).toContain(`${blank} · `);
     expect(bars()[0]).not.toContain("id-");
   });
+
+  // Breaks if the city's earlier names leave two people reading as one where the recording
+  // names them the same.
+  it("tells apart two the recording names the same, known earlier by different names", async () => {
+    const harness = appEngine();
+    const emit = eventLog("alpha");
+    const joins = (agentId: string, displayName: string) =>
+      emit(
+        "agent.registered",
+        { sourceAgentId: agentId, displayName, role: "dev", kind: "session" },
+        { agentId },
+      );
+    harness.engine.add("alpha", [
+      joins("id-tern", "tern warden"),
+      joins("id-gull", "gull warden"),
+      joins("id-tern", "puffin warden"),
+      joins("id-gull", "puffin warden"),
+      // Each asks once, so that each has a marker.
+      ...["id-tern", "id-gull"].map((agentId) =>
+        emit(
+          "request.opened",
+          { requestId: `r-${agentId}`, kind: "permission", toolName: "Bash" },
+          { agentId, sessionId: `s-${agentId}`, sourceId: BRIDGE_SOURCE_ID },
+        ),
+      ),
+    ]);
+    await mount(harness, { list: false });
+    await openHistory();
+    await expect.poll(recording, WAIT).toBe(true);
+    // To where the city knows the two by their first names, and the cards say so.
+    (page.getByRole("slider", { name: "Timeline time" }).element() as HTMLElement).focus();
+    await userEvent.keyboard("{Home}");
+    await openList();
+    await expect.poll(listed, WAIT).toEqual(["tern warden"]);
+    await closeList();
+    (page.getByRole("slider", { name: "Timeline time" }).element() as HTMLElement).focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await openList();
+    await expect.poll(listed, WAIT).toEqual(["gull warden", "tern warden"]);
+    await closeList();
+
+    const picker = () => page.getByRole("combobox", { name: "Agent", exact: true });
+    const names = () =>
+      [...(picker().element() as HTMLSelectElement).options]
+        .slice(1)
+        .map((o) => o.textContent ?? "");
+    await expect.poll(() => names().length, WAIT).toBe(2);
+    for (const name of names()) expect(name).toMatch(/^puffin warden \S/u);
+    expect(new Set(names()).size).toBe(2);
+    const marked = [...document.querySelectorAll("button[data-marker]")].map(
+      (e) => e.getAttribute("aria-label") ?? "",
+    );
+    for (const name of names()) expect(marked.join()).toContain(name);
+  });
 });
 
 describe("which project History opens", () => {
@@ -636,6 +727,71 @@ describe("which project History opens", () => {
     await openList();
     await expect.poll(listed, WAIT).toEqual(["alpha lead"]);
   });
+
+  // Breaks if History chooses by the old times while what would give the new ones is still on
+  // its way: a paired window's tail, which may also never come, or the list.
+  it.each(["on its way", "not to be had", "never read, on a watch"])(
+    "opens the project a snapshot brought up to date, its tail %s",
+    async (tail) => {
+      const harness = appEngine();
+      const alpha = eventLog("alpha");
+      const beta = eventLog("beta");
+      const lead = (emit: typeof alpha, id: string, at: number) =>
+        emit(
+          "agent.registered",
+          { ...joins, sourceAgentId: "lead", displayName: `${id} lead` },
+          { agentId: "lead", at },
+        );
+      // Later than any time an earlier test's list left the page.
+      harness.engine.add("alpha", [lead(alpha, "alpha", 95_000)]);
+      harness.engine.add("beta", [lead(beta, "beta", 96_000)]);
+      const asked: string[] = [];
+      const fetcher: typeof fetch = (input, init) => {
+        asked.push(String(input));
+        return harness.fetch(input, init);
+      };
+      const watch = tail === "never read, on a watch" ? { surface: "watch" as const } : {};
+      await mount({ fetch: fetcher }, { list: false, ...watch });
+      await openList();
+      await expect.poll(() => rows().length, WAIT).toBe(2);
+      await closeList();
+      const of = (end: string) => asked.filter((url) => url.endsWith(end)).length;
+      const snapshots = of("/alpha/snapshot");
+      // Long enough for the lists the page reads at the start.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const lists = harness.engine.hold((url) => url.endsWith("/v1/projects"));
+      const isTail = (url: string) => url.includes("live%3Aalpha/events");
+      const held = tail === "on its way" ? harness.engine.hold(isTail) : undefined;
+      const unread = () => new Response("{}", { status: 503 });
+      let down = tail === "not to be had";
+      harness.engine.fail((url) => down && isTail(url), unread, 1_000);
+
+      act(() => {
+        harness.engine.append(
+          alpha(
+            "tool_call.started",
+            { toolCallId: "t9", toolName: "Bash", summary: "weigh the kites" },
+            { agentId: "lead", sessionId: "s1", at: 97_000 },
+          ),
+        );
+        harness.engine.gap("alpha");
+      });
+      await expect.poll(() => of("/alpha/snapshot"), WAIT).toBe(snapshots + 1);
+      // Long enough for the snapshot to be taken up.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await openHistory();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      // Up again for the recording alone, which is chosen once the list is read.
+      down = false;
+      lists.release();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      // The recording is read by the same address as the tail.
+      held?.release();
+      await expect.poll(recording, WAIT).toBe(true);
+      await openList();
+      await expect.poll(listed, WAIT).toEqual(["alpha lead"]);
+    },
+  );
 
   it("opens the project whose event the city applied last, its recent events not read", async () => {
     const harness = appEngine();

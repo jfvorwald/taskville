@@ -582,38 +582,42 @@ export function createLiveCity(surface: Surface) {
       const before = applied.get(projectId);
       if (before === undefined || Date.parse(at) > Date.parse(before)) applied.set(projectId, at);
     };
-    // Without a tail, as on a watch, a snapshot that replaced events says nothing of when the last
-    // of them was stored, and no frame of the city's does: the engine's list is read again, for
-    // History's choice alone.
+    // A snapshot that replaced events says nothing of when the last of them was stored, and no
+    // frame of the city's does. A watch reads no tail that would say, and a paired window's is
+    // still on its way and may not come: the engine's list is read again, for History's choice.
     const stopping = new AbortController();
-    let reading = false;
+    /** The read of the list under way, if one is. */
+    let listing: Promise<void> | undefined;
     let readAgain = false;
-    const readTimes = async () => {
+    const readTimes = () => {
       readAgain = true;
-      if (reading) return;
-      reading = true;
-      try {
-        while (readAgain) {
-          readAgain = false;
-          const response = await globalThis.fetch("/v1/projects", {
-            headers: { [SESSION_HEADER]: secret },
-            signal: stopping.signal,
-          });
-          if (!response.ok) break;
-          const { projects } = (await response.json()) as { projects: ProjectSummary[] };
-          for (const { id, lastEventAt } of projects) if (lastEventAt) heard(id, lastEventAt);
+      listing ??= (async () => {
+        try {
+          while (readAgain) {
+            readAgain = false;
+            const response = await globalThis.fetch("/v1/projects", {
+              headers: { [SESSION_HEADER]: secret },
+              signal: stopping.signal,
+            });
+            if (!response.ok) break;
+            const { projects } = (await response.json()) as { projects: ProjectSummary[] };
+            for (const { id, lastEventAt } of projects) if (lastEventAt) heard(id, lastEventAt);
+          }
+        } catch {
+          // The choice goes by what was heard.
+        } finally {
+          listing = undefined;
         }
-      } catch {
-        // The choice goes by what was heard.
-      } finally {
-        reading = false;
-      }
+      })();
     };
     city.setState({
       loadProject(projectId, loaded) {
-        const held = city.getState().projects.get(projectId)?.cursor ?? 0;
+        const before = city.getState().projects.get(projectId);
         loadProject(projectId, loaded);
-        if (loaded.recent.status === "unavailable" && loaded.state.head !== held) void readTimes();
+        const { status } = loaded.recent;
+        // At the start a paired window's own lists and tails say when.
+        const missed = status === "unavailable" || (status === "loading" && before?.state != null);
+        if (missed && loaded.state.head !== (before?.cursor ?? 0)) readTimes();
       },
       applyEvent(projectId, event, info) {
         heard(projectId, event.receivedAt);
@@ -700,16 +704,24 @@ export function createLiveCity(surface: Surface) {
     };
     // History's project: the filtered one, else that of whoever or whatever is open, else the one
     // that changed last.
-    const recordingProject = () => {
+    const namedProject = () => {
       const filter = projectFilter.getState().projectId;
       if (filter !== null) return filter;
       const selected = selectedAgent();
-      const owner = selected === null ? undefined : ids.ref(selected)?.projectId;
-      if (owner !== undefined) return owner;
-      return [...city.getState().projects.values()]
+      return selected === null ? undefined : ids.ref(selected)?.projectId;
+    };
+    const chosenProject = () =>
+      namedProject() ??
+      [...city.getState().projects.values()]
         .map((view) => activityOf(view, applied.get(view.projectId)))
         .sort((a, b) => Number(moreRecent(b, a)) - Number(moreRecent(a, b)))[0]?.id;
-    };
+    // Where only the times decide, a read of them under way is waited for, never for long.
+    const recordingProject = () =>
+      listing === undefined || namedProject() !== undefined
+        ? chosenProject()
+        : Promise.race([listing, new Promise((done) => setTimeout(done, 5_000))]).then(
+            chosenProject,
+          );
     recordingOf.choose = recordingProject;
     const offCity = city.subscribe(show);
     const sync = startCitySync({

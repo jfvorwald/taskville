@@ -297,6 +297,43 @@ describe("desktop notifications", () => {
     expect(body).not.toContain("b".repeat(60));
   });
 
+  // Breaks if the cut takes the start time or the sign that tells two long names apart.
+  it("keeps what tells two equal long names apart through the cut", async () => {
+    stubNotification("granted");
+    getSettingsStore().set("desktopNotifications", true);
+    const long = `Longwinded ${"n".repeat(80)}`;
+    holding("long", { "agent-1": long, "agent-2": long, "agent-3": long });
+    const held = states.get("long") as ProjectState;
+    const at = (agentId: string, startedAt: string) => ({
+      id: `s-${agentId}`,
+      agentId,
+      sourceId: "test",
+      startedAt,
+      startSeq: 1,
+    });
+    const later = "2026-10-30T11:05:00.000Z";
+    states.set("long", {
+      ...held,
+      // The first two started apart; the third has no session, so only a sign tells it apart.
+      sessions: { "s-agent-1": at("agent-1", T), "s-agent-2": at("agent-2", later) },
+      activity: {
+        "agent-1": { sessionId: "s-agent-1", activity: "working" },
+        "agent-2": { sessionId: "s-agent-2", activity: "working" },
+      },
+    } as unknown as ProjectState);
+    await render(<Effects store={store} />);
+    store.setState({ feed: feedOf(), ready: true });
+    const ids = ["agent-1", "agent-2", "agent-3"];
+    store.setState({ feed: feedOf(project("long", "Long", ...ids)) });
+
+    const who = calls.map((c) => c.options?.body?.replace(" is waiting for your answer", "") ?? "");
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(who[0]?.endsWith(` ${localTime(T, zone, false)}`)).toBe(true);
+    expect(who[1]?.endsWith(` ${localTime(later, zone, false)}`)).toBe(true);
+    expect(who[2]).toMatch(/ #\w+$/u);
+    for (const said of who) expect([...said].length).toBeLessThanOrEqual(60);
+  });
+
   it("leaves an ordinary project name and agent name as they are", async () => {
     stubNotification("granted");
     getSettingsStore().set("desktopNotifications", true);

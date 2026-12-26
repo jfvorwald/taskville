@@ -37,9 +37,9 @@ const TEXT_LIMIT = 60;
 /**
  * Project names and agent names are opaque text from outside, and an operating system shows a
  * notification outside the page. Control characters and bidi overrides are removed first, so the
- * characters kept are all visible ones, then the text is cut to `TEXT_LIMIT` characters.
+ * characters kept are all visible ones, then the text is cut to `limit` characters.
  */
-function plainText(text: string): string {
+function plainText(text: string, limit = TEXT_LIMIT): string {
   const kept = [...text].filter((ch) => {
     const c = ch.codePointAt(0) ?? 0;
     return !(
@@ -49,7 +49,7 @@ function plainText(text: string): string {
       (c >= 0x2066 && c <= 0x2069)
     );
   });
-  return kept.slice(0, TEXT_LIMIT).join("");
+  return kept.slice(0, limit).join("");
 }
 
 /** The viewer's `desktopNotifications` choice, read through the same shape the overlay host uses. */
@@ -106,6 +106,8 @@ function noticeName(known: Known, projectId: string, agentId: string): string {
       ? identity.name
       : (state?.agents[agentId]?.displayName?.trim() ?? identity.name);
   if (identity.suffix === undefined) return name;
+  // The name gives way, so the cut never takes what tells namesakes apart.
+  const told = (sign: string) => `${plainText(name, TEXT_LIMIT - sign.length - 1)} ${sign}`;
   const startOf = (of: { projectId: string; agentId: string }) => {
     const theirs = known.stateOf(of.projectId);
     const sessionId = theirs?.activity?.[of.agentId]?.sessionId;
@@ -119,16 +121,16 @@ function noticeName(known: Known, projectId: string, agentId: string): string {
       const theirs = startOf(other);
       return theirs !== undefined && localTime(theirs, TIME_ZONE, seconds) === at;
     });
-    if (!tied) return `${name} ${at}`;
+    if (!tied) return told(at);
   }
   // The sign the card shows, where it shows one.
   const shown = [identity.bare, identity.plain, identity.suffix].find((s) => s?.startsWith("#"));
-  if (shown !== undefined) return `${name} ${shown}`;
+  if (shown !== undefined) return told(shown);
   const hash = shortHash(JSON.stringify([projectId, agentId]));
   let length = 3;
   while (length < hash.length && others.some((o) => shortHash(o.key).endsWith(hash.slice(-length))))
     length++;
-  return `${name} #${hash.slice(-length)}`;
+  return told(`#${hash.slice(-length)}`);
 }
 
 function raise(notification: NewRequest, known: Known): Raised {

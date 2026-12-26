@@ -91,6 +91,20 @@ export function identitiesOf(projectId: string, recorded: readonly Recorded[]): 
   return scoped.map((one) => page.get(one.key) as Identity);
 }
 
+/**
+ * The same people told apart by the names the recording gives them, whatever the page calls them.
+ * The page's identities and numbers are left as they are.
+ */
+export function apartByRecordedName(projectId: string, recorded: readonly Recorded[]): Identity[] {
+  const scoped = recorded.map((one) => {
+    const agent = { ...one, displayName: one.name };
+    const key = keyOf(projectId, one.id);
+    return { projectId, agentId: one.id, key, agent, tools: [], requests: [] };
+  });
+  const apart = identify(scoped as unknown as ScopedAgent[], TIME_ZONE);
+  return scoped.map((one) => apart.get(one.key) as Identity);
+}
+
 /** What each person's card calls them, as the city last described everyone. Headings read it. */
 let cards: ReadonlyMap<string, string> = new Map();
 let said = 0;

@@ -697,9 +697,23 @@ export function HistoryProvider({
       ...fallback,
       enter: () => {
         if (value.pending || value.mode === "history") return;
-        const wanted = recordingOf.choose?.() ?? project;
-        if (wanted === project) void enter();
-        else move(wanted);
+        const open = (wanted = project) => {
+          if (wanted === project) void enter();
+          else move(wanted);
+        };
+        const choice = recordingOf.choose?.();
+        if (!(choice instanceof Promise)) {
+          open(choice);
+          return;
+        }
+        // The choice waits for what it goes by; whatever is left or asked meanwhile ends it.
+        publish({ pending: true });
+        const asked = generation;
+        void choice.then((wanted) => {
+          if (!active || generation !== asked) return;
+          publish({ pending: false });
+          open(wanted);
+        });
       },
       openProject: (next) => {
         if (value.mode !== "history") selectProject(next);

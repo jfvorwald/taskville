@@ -1,6 +1,11 @@
 import { useMemo, useState } from "react";
 import type { Surface } from "../../data/capabilities.ts";
-import { identitiesOf, privateName, type Recorded } from "../../data/naming.ts";
+import {
+  apartByRecordedName,
+  identitiesOf,
+  privateName,
+  type Recorded,
+} from "../../data/naming.ts";
 import { usePrivacy } from "../../overlays/settings/privacy.ts";
 import { recordedName, useCardNames } from "../../wiring/agentWords.ts";
 import { compressedGaps, GAP_PLAYBACK_MS, GIT_GLYPH } from "../archives/archive-timelines.ts";
@@ -107,12 +112,13 @@ export function HistoryTimeline({ surface }: { surface: Surface }) {
       })),
   ];
   const identities = identitiesOf(projectId, everyone);
+  const apart = apartByRecordedName(projectId, everyone);
   const names = new Map(
     everyone.map((one, i) => {
       const identity = identities[i] as (typeof identities)[number];
       const name = privacy
         ? privateName(identity)
-        : recordedName(projectId, one.id, identity, one.name, surface);
+        : recordedName(projectId, one.id, identity, apart[i] as typeof identity, one.name, surface);
       return [one.id, name];
     }),
   );

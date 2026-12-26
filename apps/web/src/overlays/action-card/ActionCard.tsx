@@ -3,6 +3,7 @@ import {
   type ReactNode,
   type RefObject,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -16,6 +17,7 @@ import { useData } from "../../data/react.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
 import { useOptionalSession } from "../../pairing/session.tsx";
 import { headingName, useCardNames } from "../../wiring/agentWords.ts";
+import { ListSource } from "../agent-list/source.ts";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import type { OverlayDefinition, OverlayMode, OverlayProps } from "../host/types.ts";
 import { projectNameOf } from "../project-picker/registry.ts";
@@ -369,6 +371,10 @@ function CardBody({
   const paired = secret !== "";
   /** A watch shows nothing of what was recorded, and no path (the spec's "Never"). */
   const fullSurface = surface === "browser" || surface === "desktop";
+  // A watch is told the project's name: as the paired city knows it, else as the list gave it.
+  const listed = useContext(ListSource)?.listed;
+  const projectName = (id: string) =>
+    listed?.().find((p) => p.projectId === id)?.name || projectNameOf(id) || "Unknown";
   /** The ceiling as it is this instant: a click can land before the card has redrawn. */
   const ceiling = () =>
     viewerCapabilities({
@@ -855,7 +861,7 @@ function CardBody({
         <dd>
           {projectId === null
             ? null
-            : visibleControls(fullSurface ? projectId : (projectNameOf(projectId) ?? "Unknown"))}
+            : visibleControls(fullSurface ? projectId : projectName(projectId))}
         </dd>
         {fullSurface && runtime !== undefined && (
           <>
