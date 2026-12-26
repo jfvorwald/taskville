@@ -65,6 +65,8 @@ export interface AgentPanelProps extends OverlayProps {
   feedFocus?: FeedFocus;
   /** M9.04: ids of agents the break plan has on a break; the header adds an "on break" note. */
   onBreak?: ReadonlySet<string>;
+  /** A line about why the panel opened. The eye only: whoever opened it has said it. */
+  notice?: string;
 }
 
 /** "handing_off" is read as "Handing off", the same words the world labels use. */
@@ -106,6 +108,7 @@ export function AgentPanel({
   costRefreshMs,
   feedFocus = sharedFeedFocus,
   onBreak,
+  notice,
 }: AgentPanelProps) {
   const state = useData((s) => s.state, store);
   const attention = useData((s) => s.attention, store);
@@ -259,6 +262,11 @@ export function AgentPanel({
       data-kind={agent.kind}
       data-readonly={mode === "history" ? "true" : undefined}
     >
+      {notice === undefined ? null : (
+        <p aria-hidden="true" className={styles.notice}>
+          {notice}
+        </p>
+      )}
       {crumbs.length < 2 ? null : (
         <nav aria-label="Family" className={styles.crumbs}>
           {crumbs.map((id, i) => {

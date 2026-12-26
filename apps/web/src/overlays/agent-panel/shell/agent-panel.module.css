@@ -62,6 +62,14 @@
   outline-offset: 2px;
 }
 
+/* Why the panel was opened, when that is worth a line. Clear of the sheet's way out. */
+.notice {
+  flex: none;
+  margin: 0;
+  padding-right: 40px;
+  color: var(--tv-text-muted);
+}
+
 .header {
   display: flex;
   flex: none;

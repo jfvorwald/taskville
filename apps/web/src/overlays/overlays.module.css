@@ -16,31 +16,17 @@
   font-size: 0.875rem;
 }
 
-/* A line said once, after a notification's request closed before the click. */
+/* What a screen reader watches for a notification whose request closed before the click. The same
+   words are shown in the open panel. In a corner no card reaches. */
 .notified {
   position: absolute;
-  bottom: 16px;
-  left: 50%;
-  z-index: 5;
-  width: max-content;
-  max-width: calc(100% - 32px);
-  margin: 0;
-  padding: 6px 12px;
-  transform: translateX(-50%);
-  border-radius: var(--tv-radius);
-  background: var(--tv-surface);
-  color: var(--tv-text);
-  font-size: 0.875rem;
-}
-
-/* Nothing to say: it stays for a screen reader to watch, in a corner no card reaches. */
-.notified:empty {
   top: 0;
-  bottom: auto;
   left: 0;
-  padding: 0;
-  transform: none;
-  background: none;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 /* Desktop (M11.18): one quiet row at the top and the camera at the lower right. */

@@ -3688,6 +3688,84 @@ describe("stage D: sound, title and notifications", () => {
     await expect.poll(() => notice().elements(), WAIT).toEqual([]);
   });
 
+  // Breaks if a click on a closed request picks another open one of that person for the viewer.
+  it("chooses no other request of that person when the one clicked is closed", async () => {
+    const harness = twins();
+    const { alpha } = harness.projects;
+    vi.spyOn(window, "focus").mockImplementation(() => {});
+    harness.hold("alpha", "r3", "echo still-waiting");
+    const shown = await listening(harness, 2);
+    act(() => harness.engine.publish(...asks(alpha.emit, "second", "r2")));
+    await expect.poll(() => shown.length, WAIT).toBe(1);
+    act(() => harness.engine.publish(bridged(alpha.emit, "second", "s1", "r3")));
+    await expect.poll(() => shown.length, WAIT).toBe(2);
+    act(() => harness.engine.publish(closedBy(alpha.emit, "second", "r2")));
+    await expect.poll(() => shown[0]?.closed, WAIT).toBe(true);
+    const other = () =>
+      document.querySelector<HTMLElement>('[data-testid="agent-label"][data-request="r3"]');
+
+    act(() => shown[0]?.click());
+    await expect.element(notice(), WAIT).toHaveTextContent("That request is already closed.");
+    await expect.poll(panelName, WAIT).toBe("second");
+    expect(card()).toBeNull();
+    expect(selectionStore.getRequest()).toBeUndefined();
+    // It is still asked, on its own card in the city, and only the viewer chooses it.
+    expect(other()).not.toBeNull();
+    act(() => other()?.click());
+    await expect.poll(() => card()?.textContent, WAIT).toContain("echo still-waiting");
+    await expect.poll(() => notice().elements(), WAIT).toEqual([]);
+    expect(harness.commands).toEqual([]);
+  });
+
+  // Breaks if the line is not in the panel it belongs to, or a screen reader hears it twice.
+  it.each([
+    ["a short phone", 390, 560],
+    ["a phone on its side", 640, 360],
+    ["a desk", 1440, 900],
+  ])("says a request is closed where it can be seen on %s", async (_name, width, height) => {
+    await page.viewport(width, height);
+    const harness = twins();
+    const { alpha } = harness.projects;
+    vi.spyOn(window, "focus").mockImplementation(() => {});
+    const shown = await listening(harness, 2);
+    act(() => harness.engine.publish(...asks(alpha.emit, "second", "r2")));
+    await expect.poll(() => shown.length, WAIT).toBe(1);
+    act(() => harness.engine.publish(closedBy(alpha.emit, "second", "r2")));
+    await expect.poll(() => shown[0]?.closed, WAIT).toBe(true);
+    act(() => shown[0]?.click());
+    await expect.poll(panelName, WAIT).toBe("second");
+
+    const spoken = () =>
+      [...document.querySelectorAll('[role="status"], [aria-live]')].filter((one) =>
+        one.textContent?.includes("already closed"),
+      );
+    const seen = () =>
+      [...document.querySelectorAll<HTMLElement>("p")].filter((one) => {
+        if (one.textContent !== "That request is already closed.") return false;
+        const at = one.getBoundingClientRect();
+        if (at.width < 100 || at.height < 10) return false;
+        if (one.closest('[data-testid="agent-panel"]') === null) return false;
+        // The pointer passes through bare words, so they are asked for their turn to be hit.
+        const before = one.style.pointerEvents;
+        one.style.pointerEvents = "auto";
+        const top = document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2);
+        one.style.pointerEvents = before;
+        return top !== null && one.contains(top);
+      });
+    await expect.poll(() => seen().length, WAIT).toBe(1);
+    expect(spoken()).toHaveLength(1);
+    // It takes nothing from the way out.
+    const close = document.querySelector<HTMLElement>('button[aria-label^="Close"]');
+    if (close !== null) {
+      const a = close.getBoundingClientRect();
+      const b = (seen()[0] as HTMLElement).getBoundingClientRect();
+      expect(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top).toBe(
+        true,
+      );
+    }
+    expect(harness.commands).toEqual([]);
+  });
+
   // Breaks if a project that cannot be read silences, closes or drops the counts of the others.
   it("keeps the other projects' notifications and count while one is offline", async () => {
     const harness = twins();

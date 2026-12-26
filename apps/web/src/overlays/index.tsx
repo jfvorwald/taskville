@@ -122,6 +122,8 @@ const ENABLED = [
 
 const noIntent = () => {};
 
+const REQUEST_CLOSED = "That request is already closed.";
+
 /** The header's counts of what `store` holds, its needs-you by the viewer's strictness. */
 function attributedCounts(store: DataStore): OverlaySelectors["counts"] {
   const recorded = countsSelector(store);
@@ -252,6 +254,19 @@ export function OverlayRoot({
     mode === "history" || selection.selectedId === null
       ? projectId
       : (city?.ref(selection.selectedId)?.projectId ?? projectId);
+  // A notification whose request had closed: that person's panel, and no request of theirs chosen,
+  // remembered or picked until the viewer chooses one or goes elsewhere.
+  const [closedFor, setClosedFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (closedFor === null) return;
+    return selectionStore.subscribe(() => {
+      const moved = selectionStore.getSnapshot() !== closedFor;
+      if (moved || selectionStore.getRequest() !== undefined) setClosedFor(null);
+    });
+  }, [closedFor]);
+  const closed = closedFor !== null && selection.selectedId === closedFor;
+  /** Whose request the sidebar may take: nobody's, after a closed one was clicked. */
+  const askingId = closed ? null : selection.selectedId;
   const selectedAgent =
     selection.selectedId !== null &&
     agents !== undefined &&
@@ -260,13 +275,13 @@ export function OverlayRoot({
   // recording and replay facts never become the remembered target.
   const liveTarget = useCardTarget(
     city?.scene ?? dataStore,
-    city !== null && mode === "history" && selection.selectedId !== null
-      ? city.sceneId(projectId, selection.selectedId)
-      : selection.selectedId,
+    city !== null && mode === "history" && askingId !== null
+      ? city.sceneId(projectId, askingId)
+      : askingId,
     asked === undefined || city === null ? asked : city.sceneId(askedOwner, asked),
   );
   const liveCard = liveTarget !== null;
-  const recordedTarget = useRecordedTarget(store, mode, selection.selectedId, asked);
+  const recordedTarget = useRecordedTarget(store, mode, askingId, asked);
   // Settings opened on purpose takes the single sidebar. Otherwise needs-you takes it ahead of the
   // selected agent, and settings shows when neither applies. A request that arrives behind open
   // settings is still counted by the header.
@@ -353,19 +368,12 @@ export function OverlayRoot({
     selectionStore.select(agent, requestId);
     return agent;
   };
-  // Who was opened from a notification whose request had closed by then.
-  const [closedFor, setClosedFor] = useState<string | null>(null);
-  useEffect(() => {
-    if (closedFor === null) return;
-    // It goes with what it opened.
-    return selectionStore.subscribe(() => {
-      if (selectionStore.getSnapshot() !== closedFor) setClosedFor(null);
-    });
-  }, [closedFor]);
   useDesktopNotifications(undefined, ({ projectId: of, agentId, requestId }) => {
     // What was asked for takes the sidebar, or the reading area.
     setSettingsOpen(false);
     drawer.set(false);
+    // A request asked for earlier is not asked for again by opening the same person.
+    if (requestId === undefined) selectionStore.select(null);
     const agent = openLive(of, agentId, requestId);
     setClosedFor(requestId === undefined ? agent : null);
   });
@@ -480,6 +488,8 @@ export function OverlayRoot({
     return undefined;
   };
   // What is open carries its own way out, at every size.
+  const notice =
+    closed && sidebar === AGENT_PANEL_ID ? { notice: REQUEST_CLOSED } : undefined;
   const closable = (id: string, sheet: ReactNode) =>
     id === ACTION_CARD_ID || id === AGENT_PANEL_ID ? (
       <>
@@ -498,7 +508,8 @@ export function OverlayRoot({
     [city],
   );
   let render: RenderOverlay = (id, Overlay, props) =>
-    shared(id, props) ?? closable(id, <Overlay {...props} />);
+    shared(id, props) ??
+    closable(id, <Overlay {...props} {...(id === AGENT_PANEL_ID ? notice : {})} />);
   if (city !== null) {
     const ownSelection = live
       ? {
@@ -521,6 +532,7 @@ export function OverlayRoot({
           ? {
               costSource: sole ? undefined : noCost,
               ...(live ? { feedFocus: city.feedFocus(owner) } : {}),
+              ...notice,
             }
           : {};
       return closable(
@@ -565,10 +577,9 @@ export function OverlayRoot({
             </ListSource.Provider>
           </PresentedSidebar>
           {sidebar === SETTINGS_OVERLAY_ID ? null : <SettingsToggle />}
+          {/* Said here, once; the open panel shows the same words to the eye. */}
           <p role="status" className={styles.notified}>
-            {closedFor !== null && selection.selectedId === closedFor
-              ? "That request is already closed."
-              : null}
+            {closed ? REQUEST_CLOSED : null}
           </p>
           <Shortcuts
             {...words}
