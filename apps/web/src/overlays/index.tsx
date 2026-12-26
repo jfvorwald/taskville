@@ -56,6 +56,7 @@ import { CountsHeader } from "./header/CountsHeader.tsx";
 import { useSize } from "./header/desktop.ts";
 import {
   countsHeaderOverlay,
+  type NotificationTarget,
   useAttentionTabTitle,
   useDesktopNotifications,
 } from "./header/index.ts";
@@ -368,7 +369,7 @@ export function OverlayRoot({
     selectionStore.select(agent, requestId);
     return agent;
   };
-  useDesktopNotifications(undefined, ({ projectId: of, agentId, requestId }) => {
+  const notified = ({ projectId: of, agentId, requestId }: NotificationTarget) => {
     // What was asked for takes the sidebar, or the reading area.
     setSettingsOpen(false);
     drawer.set(false);
@@ -376,6 +377,10 @@ export function OverlayRoot({
     if (requestId === undefined) selectionStore.select(null);
     const agent = openLive(of, agentId, requestId);
     setClosedFor(requestId === undefined ? agent : null);
+  };
+  useDesktopNotifications(undefined, notified, {
+    stateOf: (of) => (city?.project(of) ?? dataStore).getState().state,
+    surface,
   });
   const waiting = (): Waiting[] => {
     const { feed, ready } = attentionStore.getState();
@@ -488,8 +493,7 @@ export function OverlayRoot({
     return undefined;
   };
   // What is open carries its own way out, at every size.
-  const notice =
-    closed && sidebar === AGENT_PANEL_ID ? { notice: REQUEST_CLOSED } : undefined;
+  const notice = closed && sidebar === AGENT_PANEL_ID ? { notice: REQUEST_CLOSED } : undefined;
   const closable = (id: string, sheet: ReactNode) =>
     id === ACTION_CARD_ID || id === AGENT_PANEL_ID ? (
       <>

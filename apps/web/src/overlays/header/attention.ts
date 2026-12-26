@@ -193,8 +193,6 @@ export function createRequestNews() {
 export interface NotificationView {
   visible: boolean;
   focused: boolean;
-  /** The project the city is showing. */
-  projectId: string | null;
 }
 
 export interface NotificationDecision {
@@ -205,11 +203,11 @@ export interface NotificationDecision {
 }
 
 /**
- * The new requests to notify of, one each. Silent for a project the viewer is already looking at
- * in a visible, focused tab.
+ * The new requests to notify of, one each. Silent for every project while the tab is visible and
+ * focused: a notification is for a tab nobody is using (ARCHITECTURE 2.8).
  */
 export function decideDesktopNotifications(input: NotificationDecision): NewRequest[] {
   const { news, enabled, permission, view } = input;
   if (!enabled || permission !== "granted") return [];
-  return news.filter((n) => !(view.visible && view.focused && view.projectId === n.projectId));
+  return view.visible && view.focused ? [] : [...news];
 }

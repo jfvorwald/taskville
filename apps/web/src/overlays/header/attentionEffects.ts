@@ -1,6 +1,9 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
+import type { Surface } from "../../data/capabilities.ts";
+import type { ProjectState } from "../../data/domain.ts";
 import { identityOnPage, privateName } from "../../data/naming.ts";
-import { projectSelection, selectProject } from "../../data/project.ts";
+import { selectProject } from "../../data/project.ts";
+import { headingName } from "../../wiring/agentWords.ts";
 import { projectLabel } from "../project-picker/registry.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import {
@@ -32,7 +35,7 @@ export function useAttentionTabTitle(store: AttentionStore = attentionStore): vo
 const TEXT_LIMIT = 60;
 
 /**
- * Project names and agent IDs are opaque text from outside, and an operating system shows a
+ * Project names and agent names are opaque text from outside, and an operating system shows a
  * notification outside the page. Control characters and bidi overrides are removed first, so the
  * characters kept are all visible ones, then the text is cut to `TEXT_LIMIT` characters.
  */
@@ -80,13 +83,24 @@ interface Raised {
 const idsOf = ({ requestId, mergedRequestIds = [] }: FeedRecord) =>
   requestId === undefined ? mergedRequestIds : [requestId, ...mergedRequestIds];
 
-function raise(notification: NewRequest): Raised {
+/** What the page holds of each project, for a notification to say who as a card does. */
+export interface Known {
+  stateOf(projectId: string): ProjectState | null;
+  surface: Surface;
+}
+
+const NOTHING_KNOWN: Known = { stateOf: () => null, surface: "browser" };
+
+function raise(notification: NewRequest, known: Known): Raised {
   const { privacyMode } = getSettingsStore().getSnapshot();
   const name = projectLabel(notification.projectId, notification.projectName, privacyMode);
-  // An agent's ID can be its name, so under privacy it is said by its number, or not at all.
-  const identity = identityOnPage(notification.projectId, notification.agentId);
+  // Who is said as the heading of the card says it, never by an ID; under privacy by their number.
+  const { agentId } = notification;
+  const identity = identityOnPage(notification.projectId, agentId);
+  const state = known.stateOf(notification.projectId);
+  const plain = state?.agents[agentId]?.displayName?.trim() || agentId;
   const who = !privacyMode
-    ? plainText(notification.agentId)
+    ? plainText(headingName(state, agentId, false, plain, known.surface))
     : identity === undefined
       ? "An agent"
       : privateName(identity);
@@ -104,17 +118,20 @@ function raise(notification: NewRequest): Raised {
 
 /**
  * Raises a desktop notification for each new request in any project (opt-in, and only once the
- * browser granted permission). Stays quiet while the tab is visible and focused on that project.
+ * browser granted permission). Stays quiet while the tab is visible and focused.
  * A notification is closed with its request, and one that carries names when privacy is turned
  * on. A click only shows: `open` is told where the request is now, and nothing is answered.
  */
 export function useDesktopNotifications(
   store: AttentionStore = attentionStore,
   open: (target: NotificationTarget) => void = ({ projectId }) => selectProject(projectId),
+  known: Known = NOTHING_KNOWN,
 ): void {
   const opener = useRef(open);
+  const held = useRef(known);
   useLayoutEffect(() => {
     opener.current = open;
+    held.current = known;
   });
   useEffect(() => {
     if (typeof Notification === "undefined") return;
@@ -143,7 +160,7 @@ export function useDesktopNotifications(
       }
     };
     const show = (request: NewRequest) => {
-      const entry = raise(request);
+      const entry = raise(request, held.current);
       entry.notification.onclick = () => {
         window.focus();
         const record = recordOf(entry);
@@ -179,7 +196,6 @@ export function useDesktopNotifications(
         view: {
           visible: document.visibilityState === "visible",
           focused: document.hasFocus(),
-          projectId: projectSelection.getState().projectId,
         },
       });
       for (const request of fired) show(request);

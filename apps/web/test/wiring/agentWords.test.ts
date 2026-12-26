@@ -115,7 +115,12 @@ describe("the city's words", () => {
       ...twin("b", "Sails"),
       emit(
         "request.opened",
-        { requestId: "r1", kind: "permission", toolName: "Bash", inputPreview: JSON.stringify({ command: "npm test" }) },
+        {
+          requestId: "r1",
+          kind: "permission",
+          toolName: "Bash",
+          inputPreview: JSON.stringify({ command: "npm test" }),
+        },
         { ...of(1), sourceId: "taskville:bridge" },
       ),
       emit(

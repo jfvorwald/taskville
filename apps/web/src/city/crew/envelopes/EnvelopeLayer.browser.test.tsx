@@ -149,7 +149,9 @@ describe("teammate message envelopes in the city", () => {
     const scene = await mount({ surface: "watch" });
     try {
       // The sender's own words for who it wrote to, which here is a path.
-      scene.store.getState().applyEvent(message("pip", "/synthetic/harbour/secret-ledger.ts", "hi"));
+      scene.store
+        .getState()
+        .applyEvent(message("pip", "/synthetic/harbour/secret-ledger.ts", "hi"));
       scene.clock.now = ENVELOPE_FLIGHT_MS / 2;
       await vi.waitFor(() => expect(scene.envelopes()).toHaveLength(1), FRAME_WAIT);
       await scene.frames(3);

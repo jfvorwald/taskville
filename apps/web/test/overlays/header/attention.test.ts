@@ -308,7 +308,7 @@ describe("decideDesktopNotifications", () => {
     project("alpha", [needsYou("a1", "r1")], "Alpha"),
     project("beta", [needsYou("b1", "r2")], "Beta"),
   );
-  const hidden = { visible: false, focused: false, projectId: "alpha" };
+  const hidden = { visible: false, focused: false };
 
   const base = {
     previous: before,
@@ -334,7 +334,7 @@ describe("decideDesktopNotifications", () => {
     const [first] = decide(base);
     const [second] = decide({
       ...base,
-      view: { ...hidden, projectId: "beta" },
+      view: { visible: true, focused: false },
     });
     expect(first?.key).toBe(second?.key);
     const other = feedOf(project("beta", [needsYou("b2", "r9")], "Beta"));
@@ -431,29 +431,17 @@ describe("decideDesktopNotifications", () => {
     expect(decide({ ...base, permission: "denied" })).toEqual([]);
   });
 
-  it("stays quiet when the tab is visible and focused on that project", () => {
-    const view = { visible: true, focused: true, projectId: "beta" };
+  // ARCHITECTURE 2.8: notifications are for a tab nobody is using.
+  it("stays quiet while the tab is visible and focused, whichever project is read", () => {
+    const view = { visible: true, focused: true };
     expect(decide({ ...base, view })).toEqual([]);
+    const both = feedOf(project("alpha", [needsYou("a2", "r9")], "Alpha"));
+    expect(decide({ ...base, previous: EMPTY_ATTENTION_FEED, next: both, view })).toEqual([]);
   });
 
-  it("still fires when the tab is visible and focused but on a different project", () => {
-    const view = { visible: true, focused: true, projectId: "alpha" };
-    expect(decide({ ...base, view })).toHaveLength(1);
-  });
-
-  it("fires when the tab is visible but not focused, or hidden, even on that project", () => {
-    expect(
-      decide({
-        ...base,
-        view: { visible: true, focused: false, projectId: "beta" },
-      }),
-    ).toHaveLength(1);
-    expect(
-      decide({
-        ...base,
-        view: { visible: false, focused: false, projectId: "beta" },
-      }),
-    ).toHaveLength(1);
+  it("fires when the tab is visible but not focused, or hidden", () => {
+    expect(decide({ ...base, view: { visible: true, focused: false } })).toHaveLength(1);
+    expect(decide({ ...base, view: { visible: false, focused: false } })).toHaveLength(1);
   });
 });
 

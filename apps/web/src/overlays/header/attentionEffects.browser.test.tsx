@@ -1,7 +1,9 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
+import { initialState, type ProjectState } from "../../data/domain.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
+import { headingName } from "../../wiring/agentWords.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import type { AttentionFeed } from "./attention.ts";
 import {
@@ -32,9 +34,36 @@ const project = (projectId: string, name: string, ...agents: string[]) => ({
 const feedOf = (...projects: ReturnType<typeof project>[]): AttentionFeed =>
   Object.fromEntries(projects.map((p) => [p.projectId, p]));
 
+/** What the app's stores hold of each project, for the words of a notification. */
+const states = new Map<string, ProjectState>();
+/** A project whose agents are these, by ID and name. */
+const holding = (projectId: string, agents: Record<string, string | undefined>) =>
+  states.set(projectId, {
+    ...initialState(projectId),
+    agents: Object.fromEntries(
+      Object.entries(agents).map(([id, displayName]) => [
+        id,
+        {
+          id,
+          sourceId: "test",
+          sourceAgentId: id,
+          ...(displayName === undefined ? {} : { displayName }),
+          kind: "session",
+          registered: true,
+          connection: "connected",
+          firstSeenAt: T,
+          lastSeenAt: T,
+          toolCallCount: 0,
+          consecutiveToolFailures: 0,
+        },
+      ]),
+    ),
+  } as ProjectState);
+const ABOUT = { stateOf: (id: string) => states.get(id) ?? null, surface: "browser" as const };
+
 function Effects({ store }: { store: AttentionStore }) {
   useAttentionTabTitle(store);
-  useDesktopNotifications(store);
+  useDesktopNotifications(store, undefined, ABOUT);
   return null;
 }
 
@@ -163,7 +192,33 @@ describe("desktop notifications", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("shows the project name and agent ID cut to 60 characters with control and bidi characters removed (security L2)", async () => {
+  // Breaks if a notification names by an ID, or other than the heading of the card does.
+  it("says who as the card's heading does: the name and which namesake (M11.19)", async () => {
+    stubNotification("granted");
+    getSettingsStore().set("desktopNotifications", true);
+    holding("twins", { "agent-7": "Ada", "agent-8": "Ada", "agent-9": undefined });
+    await render(<Effects store={store} />);
+    store.setState({ feed: feedOf(), ready: true });
+    const asked = (...ids: string[]) =>
+      store.setState({
+        feed: feedOf({
+          projectId: "twins",
+          name: "Twins",
+          attention: ids.map((id) => record(id, `r-${id}`)),
+        }),
+      });
+    asked("agent-7", "agent-9", "nobody-10");
+    expect(calls).toHaveLength(3);
+    const bodies = calls.map((c) => c.options?.body ?? "");
+    const heading = headingName(states.get("twins") ?? null, "agent-7", false, "Ada", "browser");
+    expect(heading).toMatch(/^Ada \S+$/u);
+    expect(bodies[0]).toBe(`${heading} is waiting for your answer`);
+    expect(bodies[1]).toMatch(/^Unknown.* is waiting for your answer$/u);
+    expect(bodies[2]).toBe("Unknown is waiting for your answer");
+    expect(bodies.join(" ")).not.toMatch(/agent-|nobody-/u);
+  });
+
+  it("shows the project name and agent name cut to 60 characters with control and bidi characters removed (security L2)", async () => {
     stubNotification("granted");
     getSettingsStore().set("desktopNotifications", true);
     await render(<Effects store={store} />);
@@ -171,9 +226,9 @@ describe("desktop notifications", () => {
 
     // Stripping comes first, so the 60 characters kept are all visible ones.
     const name = `\u0000\u0007x‮y⁦z\u007F${"n".repeat(80)}`;
-    const agentId = `‮a\u0001${"b".repeat(80)}⁩`;
+    holding("evil", { mallory: `‮a\u0001${"b".repeat(80)}⁩` });
     store.setState({
-      feed: feedOf({ projectId: "evil", name, attention: [record(agentId, "req-evil")] }),
+      feed: feedOf({ projectId: "evil", name, attention: [record("mallory", "req-evil")] }),
     });
 
     expect(calls).toHaveLength(1);
@@ -193,14 +248,15 @@ describe("desktop notifications", () => {
     expect(body).not.toContain("b".repeat(60));
   });
 
-  it("leaves an ordinary project name and agent ID as they are", async () => {
+  it("leaves an ordinary project name and agent name as they are", async () => {
     stubNotification("granted");
     getSettingsStore().set("desktopNotifications", true);
     await render(<Effects store={store} />);
     store.setState({ feed: feedOf(), ready: true });
+    holding("beta", { "agent-7": "Seven" });
     store.setState({ feed: feedOf(project("beta", "Beta app", "agent-7")) });
     expect(calls[0]?.title).toBe("Beta app needs you");
-    expect(calls[0]?.options?.body).toContain("agent-7");
+    expect(calls[0]?.options?.body).toBe("Seven is waiting for your answer");
   });
 });
 

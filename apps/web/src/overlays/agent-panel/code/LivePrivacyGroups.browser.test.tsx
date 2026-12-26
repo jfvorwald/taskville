@@ -84,7 +84,9 @@ describe("grouped Read card under privacy", () => {
 describe("grouped Read card that reads a file more than once", () => {
   const twice = [read(1, "/r/src/first-file.ts"), read(2, "/r/src/first-file.ts")];
   const detailed = async () => {
-    await articles().getByRole("button", { name: /details/i }).click();
+    await articles()
+      .getByRole("button", { name: /details/i })
+      .click();
     await paint();
     return slot().element().textContent ?? "";
   };

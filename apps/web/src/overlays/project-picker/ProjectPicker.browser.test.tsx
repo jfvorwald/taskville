@@ -4,8 +4,8 @@ import { render } from "vitest-browser-react";
 import { projectNumber } from "../../data/identity.ts";
 import { DEFAULT_PROJECT_ID, projectSelection, selectProject } from "../../data/project.ts";
 import { SessionProvider } from "../../pairing/session.tsx";
-import { getSettingsStore } from "../settings/store.ts";
 import { ListSource } from "../agent-list/source.ts";
+import { getSettingsStore } from "../settings/store.ts";
 import { ProjectPicker } from "./ProjectPicker.tsx";
 
 // M7.21: the header's project picker. It reads GET /v1/projects, opens the city on the default

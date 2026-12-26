@@ -3649,6 +3649,8 @@ describe("stage D: sound, title and notifications", () => {
       ),
     );
     await expect.poll(() => shown.length, WAIT).toBe(1);
+    // Said by name, as the card's heading says it, never by an ID.
+    expect(shown[0]?.body).toBe("second is waiting for your answer");
     act(() => filterProject("beta"));
     await page.getByRole("button", { name: "History", exact: true }).click();
     await expect.element(page.getByRole("slider", { name: "Timeline time" }), WAIT).toBeVisible();
