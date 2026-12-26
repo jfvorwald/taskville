@@ -273,16 +273,17 @@ function five() {
   for (let i = 0; i < 5; i++) {
     const project = `p${i}`;
     const emit = eventLog(project);
-    const ids = { agentId: `a${i}`, sessionId: `s${i}` };
+    const agentId = `asker-${i + 1}`;
+    const ids = { agentId, sessionId: `session-${agentId}` };
     engine.add(project, [
-      register(emit, `a${i}`),
+      register(emit, agentId),
       emit("session.started", {}, ids),
       ...(i < 2
         ? [
             emit(
               "request.opened",
               {
-                requestId: `r${i}`,
+                requestId: `${agentId}-first`,
                 kind: "permission",
                 toolName: "Bash",
                 inputPreview: JSON.stringify({ command: `echo ${i}` }),
@@ -333,6 +334,10 @@ it.each([
       expect(first.texts).toBeGreaterThan(8);
       all("[data-agents-button]")[0]?.click();
       all('[data-testid="agent-label"][data-request]')[0]?.click();
+      await vi.waitFor(() => {
+        const allow = all("button").find((b) => b.textContent === "Allow once");
+        expect(allow?.matches(":disabled, [data-disabled]")).toBe(false);
+      }, WAIT);
       await settle();
       const second = faint();
       expect(second.marks).toBeGreaterThan(3);
