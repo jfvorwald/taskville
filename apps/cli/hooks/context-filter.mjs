@@ -1007,8 +1007,10 @@ const NAMED = /([A-Za-z_][A-Za-z0-9_.-]*)((?:\[[^\]\s]{0,32}\])?\]?\s*[+?]?[=:])
 const PRIVATE_KEY_HEADER = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----/gu;
 const MARKER = /\[REDACTED:[a-z-]{1,32}\]/gu;
 const TOKEN_START = /(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|sk-(?!learn)|[srp]k_(?:live|test)_|(?:xox[a-z]|xapp)-|eyJ[A-Za-z0-9]|(?:AKIA|ASIA|ABIA|ACCA)(?![a-z]))/u;
-const KEY_WORDS = /(?<![A-Za-z])(api|access|private|secret|client|encryption|signing)[\s-]+(?=keys?(?![A-Za-z]))/giu;
-const CREDENTIAL_WORD = /^(?:bearer|passcode|(?:.*[^A-Za-z])?(?:password|passwd|passphrase|passcode|secret|[a-z]+_key)s)$/iu;
+const CAMEL_CASE = /(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/gu;
+const CREDENTIAL_WORD = /^(?:bearer|otp)$|(?:password|passwd|passphrase|passcode|secret|credential|apikey)s?$|token$/u;
+const KEY_KIND = /^(?:activation|admin|decryption|deploy|gpg|pgp|recovery|root|ssh)$/u;
+const CODE_KIND = /^(?:access|activation|backup|confirmation|login|recovery|reset|security|time|verification)$/u;
 const JOINED_PASS = /(?<!(?:^|[^A-Za-z])(?:by|com|encom|over|sur|tres|under))(?<=[A-Za-z0-9])pass$/iu;
 const VALUE_FIELD = /(?<![A-Za-z])value["'`]?\s*[:=]/iu;
 const CONTINUATION = /\||[\\&]$/u;
@@ -1017,14 +1019,23 @@ const TOKEN_RUN = /[A-Za-z0-9+/=_-]{20,256}/gu;
 const hasOpaqueRun = (line) => (line.match(TOKEN_RUN) ?? []).some(isHighEntropyToken);
 /**
 * True when a text names a credential. The name of a feature, such as `password reset`, counts too:
-* its code or link can stand anywhere in the text and be spelled in any way.
+* its code or link can stand anywhere in the text and be spelled in any way. So does any joining
+* of the words, such as `password-reset` or `API` and `key` on two lines.
 */
 function mentionsCredential(value) {
-	const text = value.replace(PRIVATE_KEY_HEADER, "").replace(MARKER, "").replace(KEY_WORDS, "$1_");
+	const text = value.replace(PRIVATE_KEY_HEADER, " ").replace(MARKER, " ");
 	for (const [, name = "", assigned] of text.matchAll(NAMED)) {
 		if (assigned && /(?:cookie|(?:^|[_-])auth)$/iu.test(name)) return true;
-		const word = name.replace(/(?<![._-])[._-]+$/u, "");
-		if (isSensitiveName(word) || CREDENTIAL_WORD.test(word) || JOINED_PASS.test(word)) return true;
+		const whole = name.replace(/(?<![._-])[._-]+$/u, "");
+		if (isSensitiveName(whole) || /[a-z]_keys$/iu.test(whole) || JOINED_PASS.test(whole)) return true;
+	}
+	let before = "";
+	for (const word of text.replace(CAMEL_CASE, " ").toLowerCase().split(/[^a-z]+/u)) {
+		if (isSensitiveName(word) || CREDENTIAL_WORD.test(word)) return true;
+		if (/^(?:keys?|tokens)$/u.test(word)) {
+			if (KEY_KIND.test(before) || isSensitiveName(`${before}_key`)) return true;
+		} else if (/^codes?$/u.test(word) && CODE_KIND.test(before)) return true;
+		before = word;
 	}
 	return false;
 }
@@ -1080,7 +1091,7 @@ function localLine(value) {
 	const first = value.slice(0, boundary);
 	if (UNSAFE.test(first) || first.trim() === "" || hasAmbiguousContextText(value)) return;
 	const plain = normalizeControls(first);
-	if (boundary < value.length && (VALUE_FIELD.test(plain) || CONTINUATION.test(plain.trimEnd()) || mentionsCredential(value) || mayPassCredential(value.slice(boundary))) || mayPassCredential(plain)) return void 0;
+	if (boundary < value.length && (VALUE_FIELD.test(plain) || CONTINUATION.test(plain.trimEnd()) || readings(value).some(mentionsCredential) || mayPassCredential(value.slice(boundary))) || mayPassCredential(plain)) return void 0;
 	const redacted = redactText(value.replaceAll("", "\n"));
 	if (redacted.spans.some(({ start, kind }) => start < boundary && !FIXED_FORMATS.has(kind))) return;
 	const pieces = (text) => text.replace(BETWEEN_STRINGS, "").split(WRAP).filter((piece) => /[^.&]/u.test(piece));

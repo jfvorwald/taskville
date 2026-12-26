@@ -40,6 +40,45 @@ describe("localLine", () => {
     expect(localLine(text)).toBeUndefined();
   });
 
+  // Review 420: a credential is found by the words of the text, not by how they are joined.
+  it.each([
+    ["a hyphen", "Use 482913 as the password-reset code"],
+    ["another qualifier", "orchid is the license key"],
+    ["a qualifier and a plural", "The access tokens are orchid and plum"],
+    ["a word inside a name", "orchid goes into passwordResetValue"],
+    ["an acronym", "orchid goes into DBTokenValue"],
+    ["a joined lowercase name", "orchid is the authtoken"],
+    ["a file name", "orchid is in token.txt"],
+    ["a deploy key", "orchid opens it as the deploy key"],
+    ["a recovery code", "482913 is the recovery code"],
+    ["a one-time code", "482913 is the one-time code"],
+    ["an OTP", "482913 is the OTP"],
+    ["a digit after the word", "orchid is password1"],
+    ["a plural setting name", "Put orchid into STRIPE_KEYS"],
+  ])("omits a line that names a credential with %s", (_name, line) => {
+    expect(localLine(line)).toBeUndefined();
+  });
+
+  it.each([
+    ["a file name after the word", "orchid opens it.\nUse that as the secret\nkey.pem comes later"],
+    ["U+0085 inside the name", "orchid is the new API\u0085key."],
+    ["quotes around its second word", "orchid is the new API\n`key`."],
+    ["a list between its words", "orchid is the new API\n- key"],
+    ["quotes inside the word", 'orchid opens it.\nIt is the pass""word'],
+  ])("omits a first line when a later line names a credential with %s", (_name, text) => {
+    expect(localLine(text)).toBeUndefined();
+  });
+
+  it.each([
+    "Sort the rows by the primary key",
+    "Use the cache key of the project",
+    "Which error code should the page show?",
+    "How many tokens did this session use?",
+    "Reset the code owners file",
+  ])("keeps a line with an ordinary key, code or count: %s", (line) => {
+    expect(localLine(`${line}\nThen run the tests.`)).toBe(line);
+  });
+
   it("omits text when no string was supplied", () => {
     for (const value of [undefined, null, 123, ["synthetic"], { title: "synthetic" }]) {
       expect(localLine(value)).toBeUndefined();
@@ -272,6 +311,7 @@ describe("localLine", () => {
     "Fix the password form, then deploy",
     "Update the API key docs: they're out of date",
     "Set up token refresh",
+    "Write tests for src/auth/token.ts",
     "Fix the password reset email and its tests",
   ])("prefers to omit the harmless mention %j over guessing", (prompt) => {
     expect(localLine(prompt)).toBeUndefined();
@@ -403,7 +443,6 @@ describe("localLine", () => {
     "Make the author name bold",
     "Review PR 594 and tell me what's left",
     "mysql migrations are slow",
-    "Write tests for src/auth/token.ts",
     'Let\'s ship "dark mode" today',
     "tokens: how many did we use?",
     "key: value parsing is wrong in config.ts",

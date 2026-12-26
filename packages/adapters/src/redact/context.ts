@@ -79,11 +79,15 @@ const MARKER = /\[REDACTED:[a-z-]{1,32}\]/gu;
 // A known token's first letters with no complete token: the rest may be anywhere below.
 const TOKEN_START =
   /(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|sk-(?!learn)|[srp]k_(?:live|test)_|(?:xox[a-z]|xapp)-|eyJ[A-Za-z0-9]|(?:AKIA|ASIA|ABIA|ACCA)(?![a-z]))/u;
-const KEY_WORDS =
-  /(?<![A-Za-z])(api|access|private|secret|client|encryption|signing)[\s-]+(?=keys?(?![A-Za-z]))/giu;
-// Credential words that are not sensitive names on their own. Plain `tokens` is usually a count.
+// Two capitals and a small letter start a new word, as in `DBToken`.
+const CAMEL_CASE = /(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/gu;
+// Words that name a credential on their own. Plain `tokens` is usually a count.
 const CREDENTIAL_WORD =
-  /^(?:bearer|passcode|(?:.*[^A-Za-z])?(?:password|passwd|passphrase|passcode|secret|[a-z]+_key)s)$/iu;
+  /^(?:bearer|otp)$|(?:password|passwd|passphrase|passcode|secret|credential|apikey)s?$|token$/u;
+// What makes a key or a code a secret, next to the words `isSensitiveName` knows for keys.
+const KEY_KIND = /^(?:activation|admin|decryption|deploy|gpg|pgp|recovery|root|ssh)$/u;
+const CODE_KIND =
+  /^(?:access|activation|backup|confirmation|login|recovery|reset|security|time|verification)$/u;
 // `requirepass`, `SSHPASS`, `dbpass`, and not the ordinary words that end the same way.
 const JOINED_PASS =
   /(?<!(?:^|[^A-Za-z])(?:by|com|encom|over|sur|tres|under))(?<=[A-Za-z0-9])pass$/iu;
@@ -101,15 +105,28 @@ const hasOpaqueRun = (line: string): boolean =>
 
 /**
  * True when a text names a credential. The name of a feature, such as `password reset`, counts too:
- * its code or link can stand anywhere in the text and be spelled in any way.
+ * its code or link can stand anywhere in the text and be spelled in any way. So does any joining
+ * of the words, such as `password-reset` or `API` and `key` on two lines.
  */
 function mentionsCredential(value: string): boolean {
-  const text = value.replace(PRIVATE_KEY_HEADER, "").replace(MARKER, "").replace(KEY_WORDS, "$1_");
+  const text = value.replace(PRIVATE_KEY_HEADER, " ").replace(MARKER, " ");
   for (const [, name = "", assigned] of text.matchAll(NAMED)) {
     if (assigned && /(?:cookie|(?:^|[_-])auth)$/iu.test(name)) return true;
     // The lookbehind keeps a long run from being tried again at each of its characters.
-    const word = name.replace(/(?<![._-])[._-]+$/u, "");
-    if (isSensitiveName(word) || CREDENTIAL_WORD.test(word) || JOINED_PASS.test(word)) return true;
+    const whole = name.replace(/(?<![._-])[._-]+$/u, "");
+    if (isSensitiveName(whole) || /[a-z]_keys$/iu.test(whole) || JOINED_PASS.test(whole))
+      return true;
+  }
+  let before = "";
+  for (const word of text
+    .replace(CAMEL_CASE, " ")
+    .toLowerCase()
+    .split(/[^a-z]+/u)) {
+    if (isSensitiveName(word) || CREDENTIAL_WORD.test(word)) return true;
+    if (/^(?:keys?|tokens)$/u.test(word)) {
+      if (KEY_KIND.test(before) || isSensitiveName(`${before}_key`)) return true;
+    } else if (/^codes?$/u.test(word) && CODE_KIND.test(before)) return true;
+    before = word;
   }
   return false;
 }
@@ -208,7 +225,7 @@ export function localLine(value: unknown): string | undefined {
     (VALUE_FIELD.test(plain) ||
       CONTINUATION.test(plain.trimEnd()) ||
       // A name can wrap from the first line onto the next.
-      mentionsCredential(value) ||
+      readings(value).some(mentionsCredential) ||
       mayPassCredential(value.slice(boundary)));
   if (explainedLater || mayPassCredential(plain)) return undefined;
 
