@@ -18,10 +18,10 @@ import {
 import { highlightStore } from "../../../city/crew/highlight/highlightStore.ts";
 import { shouldClearOnEscape } from "../../../city/interaction/escape.ts";
 import type { Agent } from "../../../data/domain.ts";
-import { familyName, headingName } from "../../../data/naming.ts";
 import { useData } from "../../../data/react.ts";
 import { type DataStore, dataStore } from "../../../data/store.ts";
 import { HowDidWeGetHere } from "../../../history/ui/how-did-we.tsx";
+import { familyName, headingName } from "../../../wiring/agentWords.ts";
 import { InteractiveRegion } from "../../host/InteractiveRegion.tsx";
 import type { OverlayDefinition, OverlayProps } from "../../host/types.ts";
 import { getSettingsStore } from "../../settings/store.ts";
@@ -39,7 +39,6 @@ export const AGENT_PANEL_ID = "agent-panel";
 
 /** How often the elapsed time is recomputed from the store clock. */
 const CLOCK_TICK_MS = 1000;
-const ID_SHORT = 8;
 
 const TAB_LABEL: Record<PanelTab, string> = { live: "Live", files: "Files", crew: "Crew" };
 const KIND_LABEL: Record<Agent["kind"], string> = {
@@ -75,9 +74,7 @@ function activityText(activity: string): string {
 
 function nameOf(agent: Agent): string {
   const name = agent.displayName;
-  return name !== undefined && name.trim() !== ""
-    ? name
-    : Array.from(agent.id).slice(0, ID_SHORT).join("");
+  return name !== undefined && name.trim() !== "" ? name : "Unknown";
 }
 
 /**

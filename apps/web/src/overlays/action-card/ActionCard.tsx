@@ -12,10 +12,10 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type ViewerContext, viewerCapabilities } from "../../data/capabilities.ts";
-import { headingName } from "../../data/naming.ts";
 import { useData } from "../../data/react.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
 import { useOptionalSession } from "../../pairing/session.tsx";
+import { headingName } from "../../wiring/agentWords.ts";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import type { OverlayDefinition, OverlayMode, OverlayProps } from "../host/types.ts";
 import { getSettingsStore } from "../settings/store.ts";

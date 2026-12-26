@@ -139,7 +139,7 @@ function targetOf(
 ): CardTarget {
   return {
     agentId,
-    agentName: state.agents[agentId]?.displayName ?? agentId,
+    agentName: state.agents[agentId]?.displayName ?? "Unknown",
     requestId: request.id,
     requestKind: request.kind,
     sessionId: request.sessionId,

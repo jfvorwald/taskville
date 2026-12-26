@@ -1,15 +1,16 @@
 import { useFrame, useThree } from "@react-three/fiber";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BoxGeometry, type Group, type Object3D } from "three";
+import { identityIn, privateName } from "../../../data/naming.ts";
 import { type DataStore, dataStore } from "../../../data/store.ts";
 import { worldAnchors } from "../../../overlays/host/index.ts";
 import type { AnchorSource } from "../../../overlays/host/types.ts";
 import { getSettingsStore } from "../../../overlays/settings/store.ts";
+import { type ProjectsSource, storeProjects } from "../../../wiring/agentWords.ts";
 import { colorMaterial } from "../../agents/resources.ts";
 import { collectPickables, createPicker } from "../../interaction/pick.ts";
 import { type SelectionStore, selectionStore } from "../../interaction/selection.ts";
 import { agentAnchorId } from "../../movement/AgentLabels.tsx";
-import { movementLabels } from "../../movement/labels.ts";
 import {
   createEnvelopeLog,
   ENVELOPE_FLIGHT_MS,
@@ -45,6 +46,8 @@ export interface EnvelopeLayerProps {
   selection?: SelectionStore;
   feedFocus?: FeedFocus;
   reducedMotion?: boolean;
+  /** Where the city shows several projects: who each drawn person is. */
+  projects?: ProjectsSource | undefined;
 }
 
 /**
@@ -98,6 +101,7 @@ export function EnvelopeLayer({
   selection = selectionStore,
   feedFocus = sharedFeedFocus,
   reducedMotion = false,
+  projects,
 }: EnvelopeLayerProps) {
   const { gl, camera, scene } = useThree();
   const log = useMemo(() => createEnvelopeLog(), []);
@@ -154,14 +158,24 @@ export function EnvelopeLayer({
       tooltip.current?.remove();
       tooltip.current = null;
     };
+    const read = projects ?? storeProjects(store);
+    // Asked of the numbering itself: a published row may still hold the name from before.
+    const numbered = (drawnId: string) => {
+      for (const { state, labelId } of read()) {
+        for (const id of Object.keys(state.agents)) {
+          if ((labelId?.(id) ?? id) !== drawnId) continue;
+          const identity = identityIn(state, id);
+          return identity === undefined ? "An agent" : privateName(identity);
+        }
+      }
+      return "An agent";
+    };
     // Under Hide code the message text stays out of the tooltip: only who wrote to whom.
     const tooltipText = (envelope: Envelope) => {
       const agents = store.getState().state?.agents ?? {};
       if (!settings.getSnapshot().privacyMode) return envelopeLabel(envelope, agents);
       const { summary: _text, ...bare } = envelope;
-      // The rows call each drawn person by their number then.
-      const rows = movementLabels.getSnapshot();
-      return envelopeLabel(bare, agents, (id) => rows.find((r) => r.id === id)?.name ?? "An agent");
+      return envelopeLabel(bare, agents, numbered);
     };
     // The setting can change under an open tooltip; it is rewritten at once.
     const unsubscribe = settings.subscribe(() => {
@@ -222,7 +236,7 @@ export function EnvelopeLayer({
       unsubscribe();
       hideTooltip();
     };
-  }, [gl, camera, scene, log, store, selection, feedFocus]);
+  }, [gl, camera, scene, log, store, selection, feedFocus, projects]);
 
   const position: [number, number, number] = useMemo(() => [0, 0, 0], []);
   useFrame(() => {

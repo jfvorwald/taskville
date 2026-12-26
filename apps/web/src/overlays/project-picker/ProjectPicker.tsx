@@ -1,7 +1,6 @@
 import { type CSSProperties, useContext, useEffect, useState, useSyncExternalStore } from "react";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import {
-  DEFAULT_PROJECT_ID,
   filterProject,
   noteListed,
   type ProjectSummary,
@@ -75,23 +74,24 @@ const unfollowed = () => () => {};
 function useListed(): string {
   const listed = useContext(ListSource)?.listed;
   return useSyncExternalStore(listed?.subscribe ?? unfollowed, () =>
-    JSON.stringify((listed?.() ?? []).map((p) => [p.projectId, p.name ?? p.projectId])),
+    JSON.stringify(
+      (listed?.() ?? []).map((p) => [
+        p.projectId,
+        p.name ?? p.projectId,
+        p.builtin ?? false,
+        // Only whether anything was ever said matters here, so ordinary events render nothing.
+        Math.min(p.state.head, 2),
+      ]),
+    ),
   );
 }
 
 /** What was read, and whatever else the city holds: that can be chosen with no second read. */
 function choices(read: ProjectSummary[], held: string): ProjectSummary[] {
   const known = new Set(read.map((p) => p.id));
-  const added = (JSON.parse(held) as [string, string][])
+  const added = (JSON.parse(held) as [string, string, boolean, number][])
     .filter(([id]) => !known.has(id))
-    .map(([id, name]) => ({
-      id,
-      name,
-      roots: [],
-      builtin: id === DEFAULT_PROJECT_ID,
-      // It has said something, or the city would not hold it beside the built-in one.
-      head: id === DEFAULT_PROJECT_ID ? 1 : 2,
-    }));
+    .map(([id, name, builtin, head]) => ({ id, name, roots: [], builtin, head }));
   return added.length === 0 ? read : [...read, ...added];
 }
 

@@ -2,7 +2,6 @@ import type { Agent } from "../../../data/domain.ts";
 import { elapsedMs, formatElapsed } from "../shell/facts.ts";
 import { type FamilyTeams, familyOrder, familyPath } from "../shell/family.ts";
 
-const ID_SHORT = 8;
 const NOT_REPORTED = "not reported";
 
 export type CrewStatus = "active" | "idle" | "unknown" | "finished";
@@ -44,9 +43,7 @@ function activityText(activity: string): string {
 
 function nameOf(agent: Agent): string {
   const name = agent.displayName;
-  return name !== undefined && name.trim() !== ""
-    ? name
-    : Array.from(agent.id).slice(0, ID_SHORT).join("");
+  return name !== undefined && name.trim() !== "" ? name : "Unknown";
 }
 
 /** The ids of the agent's direct children, in family order (registration, then id). */

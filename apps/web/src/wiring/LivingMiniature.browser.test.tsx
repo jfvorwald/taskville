@@ -2454,6 +2454,90 @@ describe("review of stage B", () => {
   });
 });
 
+describe("review of stage C", () => {
+  const joins = { role: "dev", kind: "session" } as const;
+
+  it("opens the project whose event the city applied last, its recent events not read", async () => {
+    const harness = appEngine();
+    const alpha = eventLog("alpha");
+    const beta = eventLog("beta");
+    harness.engine.add("alpha", [
+      alpha(
+        "agent.registered",
+        { ...joins, sourceAgentId: "lead", displayName: "alpha lead" },
+        { agentId: "lead", at: 5 },
+      ),
+    ]);
+    harness.engine.add("beta", [
+      beta(
+        "agent.registered",
+        { ...joins, sourceAgentId: "lead", displayName: "beta lead" },
+        { agentId: "lead", at: 20 },
+      ),
+    ]);
+    const held = harness.engine.hold((url) => url.includes("/events?") && url.includes("limit="));
+    await mount(harness, { list: false });
+    await openList();
+    await expect.poll(() => rows().length, WAIT).toBe(2);
+    // Heard by the city after the list was read, and after beta's.
+    act(() =>
+      harness.engine.publish(
+        alpha(
+          "tool_call.started",
+          { toolCallId: "t9", toolName: "Bash", summary: "weigh the kites" },
+          { agentId: "lead", sessionId: "s1", at: 40 },
+        ),
+      ),
+    );
+    await expect
+      .poll(
+        () =>
+          rows()
+            .map((r) => r.textContent)
+            .join(),
+        WAIT,
+      )
+      .toContain("kites");
+    await closeList();
+    await openHistory();
+    await expect.poll(recording, WAIT).toBe(true);
+    await openList();
+    await expect.poll(listed, WAIT).toEqual(["alpha lead"]);
+    held.release();
+  });
+
+  it.each([
+    [1440, 900, true],
+    [1440, 900, false],
+  ])(
+    "offers an Unsorted that has said something, the list never read (%i x %i, %s)",
+    async (width, height, active) => {
+      await page.viewport(width, height);
+      const harness = appEngine();
+      const stray = eventLog("unsorted");
+      harness.engine.add(
+        "unsorted",
+        active
+          ? [member(stray, "lead", "stray lead"), stray("agent.connected", {}, { agentId: "lead" })]
+          : [],
+        true,
+      );
+      harness.engine.add("alpha", [member(eventLog("alpha"), "lead", "alpha lead")]);
+      harness.engine.add("beta", [member(eventLog("beta"), "lead", "beta lead")]);
+      harness.engine.fail(
+        (url) => url.endsWith("/v1/projects"),
+        () => new Response("{}", { status: 503 }),
+        1_000,
+      );
+      await mount(harness, { list: false });
+      await expect.element(filterButton("alpha"), WAIT).toBeVisible();
+      await expect.element(filterButton("beta"), WAIT).toBeVisible();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(filterButton("unsorted").query() !== null).toBe(active);
+    },
+  );
+});
+
 describe("the pictures of stage B", () => {
   const COMMAND = "pnpm test -- canopy";
   const NAME = "Brindlefin the cartographer";

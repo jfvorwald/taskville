@@ -88,7 +88,7 @@ function closedTarget(
   if (agentId === undefined || (id === requestId && agentId !== selectedId)) return null;
   return {
     agentId,
-    agentName: recordOf(agents, agentId)?.displayName ?? agentId,
+    agentName: recordOf(agents, agentId)?.displayName ?? "Unknown",
     requestId: id,
     requestKind: request.kind,
     sessionId: request.sessionId,
@@ -147,7 +147,7 @@ export function cardTarget(args: {
   const agentId = record.agentId;
   return {
     agentId,
-    agentName: recordOf(agents, agentId)?.displayName ?? agentId,
+    agentName: recordOf(agents, agentId)?.displayName ?? "Unknown",
     requestId: record.requestId,
     requestKind: request?.kind,
     sessionId: request?.sessionId,

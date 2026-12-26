@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer } from "react";
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef } from "react";
 import { buildLabelEntries } from "../../city/agents/labelEntries.ts";
 import { useAttributedView } from "../../city/crew/strict-attribution/index.ts";
 import {
@@ -53,12 +53,11 @@ export function UndrawnRows({
   );
   useEffect(() => () => describer.dispose(), [describer]);
   useEffect(() => projects?.subscribe?.(repaint), [projects]);
-  // Privacy must not leave a name on screen.
-  useEffect(() => getSettingsStore().subscribe(repaint), []);
   const table = useMemo(areas, []);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `painted` says the words are due.
-  useEffect(() => {
+  /** Writes the rows as they stand, in the words of this moment. */
+  const publish = useRef(() => {});
+  publish.current = () => {
     if (state === null || state.activity === undefined) {
       labels.set([]);
       return;
@@ -83,7 +82,11 @@ export function UndrawnRows({
         describer.words(),
       ),
     );
-  }, [state, agents, attention, table, describer, painted, labels]);
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `painted` says the words are due.
+  useEffect(() => publish.current(), [state, agents, attention, table, describer, painted, labels]);
+  // Privacy must not leave a name on screen: rewritten at once, not a render later.
+  useLayoutEffect(() => getSettingsStore().subscribe(() => publish.current()), []);
   useEffect(() => () => labels.set([]), [labels]);
   return null;
 }

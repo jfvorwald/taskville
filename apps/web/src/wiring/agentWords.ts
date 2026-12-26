@@ -13,7 +13,14 @@ import {
   type ProjectState,
   type StoredEnvelope,
 } from "../data/domain.ts";
-import { identifyOnPage, scopedAgents } from "../data/naming.ts";
+import {
+  identifyOnPage,
+  identityIn,
+  identityOnPage,
+  plainAgents,
+  privateName,
+  scopedAgents,
+} from "../data/naming.ts";
 import type { DataStore } from "../data/store.ts";
 import { getSettingsStore, type SettingsStore } from "../overlays/settings/store.ts";
 
@@ -24,6 +31,8 @@ import { getSettingsStore, type SettingsStore } from "../overlays/settings/store
 export interface DescribedProject {
   readonly projectId: string;
   readonly name?: string;
+  /** Whether it is the engine's own project for what belongs nowhere else. */
+  readonly builtin?: boolean;
   readonly state: ProjectState;
   readonly attention: readonly Attention[];
   /** The recent events, where the store keeps them: they hold why a turn failed. */
@@ -70,6 +79,66 @@ function failureOf(project: DescribedProject, { agentId, agent }: ScopedAgent): 
       event.occurredAt === agent.lastTurnAt,
   );
   return failed?.type === "session.turn_failed" ? failed.payload.reason?.text : undefined;
+}
+
+/** What the card of one agent calls them: the same name and, by what its line quotes, the same
+ * sign for which namesake. */
+function cardName(state: ProjectState, agentId: string): string | undefined {
+  const scoped = plainAgents(state).find((one) => one.agentId === agentId);
+  if (scoped === undefined) return undefined;
+  const strict = getSettingsStore().getSnapshot().strictAttribution;
+  const requests = Object.values(state.requests ?? {}).filter(
+    (request) => !(strict && request.heuristic === true),
+  );
+  const askedAt = lastAskedAt(agentId, requests);
+  const identity = identityOnPage(state.projectId, agentId);
+  return describeAgent(
+    { ...scoped, requests: scoped.requests.filter((one) => requests.includes(one)) },
+    {
+      now: Date.now(),
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      privacy: false,
+      identities: new Map(identity === undefined ? [] : [[scoped.key, identity]]),
+      sessions: Object.values(state.sessions ?? {}).filter((one) => one.agentId === agentId),
+      ...(askedAt === undefined ? {} : { askedAt }),
+    },
+  ).name;
+}
+
+/** What a heading calls someone: under privacy their numbers, else what their card says, with a
+ * name the card cuts short kept whole. */
+export function headingName(
+  state: ProjectState | null,
+  agentId: string,
+  privacy: boolean,
+  plain: string,
+): string {
+  const identity = state === null ? undefined : identityIn(state, agentId);
+  if (privacy) {
+    return identity === undefined
+      ? "An agent"
+      : `Project ${identity.projectNumber} · ${privateName(identity)}`;
+  }
+  if (state === null || identity === undefined) return plain;
+  const unnamed = identity.name === "Unknown";
+  if (!unnamed && identity.suffix === undefined) return plain;
+  const card = cardName(state, agentId);
+  if (card === undefined) return plain;
+  return unnamed ? card : `${plain}${card.slice(identity.name.length)}`;
+}
+
+/** The same without the project, for a list within one. */
+export function familyName(
+  state: ProjectState | null,
+  agentId: string,
+  privacy: boolean,
+  plain: string,
+): string {
+  const identity = state === null ? undefined : identityIn(state, agentId);
+  if (privacy) return identity === undefined ? "An agent" : privateName(identity);
+  // One with no name is called what their card says, not the start of their ID.
+  if (state === null || identity?.name !== "Unknown") return plain;
+  return cardName(state, agentId) ?? plain;
 }
 
 export interface AgentWordsOptions {

@@ -191,10 +191,16 @@ function createMerge(ids: ReturnType<typeof createIds>) {
 
 /**
  * When the project last did anything and how far its log goes, by the engine's own times only: a
- * source's clock may be far ahead. Without a recent event at hand, what the list said.
+ * source's clock may be far ahead. The latest of the recent events, the last one the city applied
+ * (`applied`, kept whether or not those events were read) and what the list said.
  */
-function activityOf({ projectId, recent, cursor }: ProjectView) {
-  const lastEventAt = recent.events.at(-1)?.receivedAt ?? listedLastEventAt(projectId);
+function activityOf({ projectId, recent, cursor }: ProjectView, applied: string | undefined) {
+  const times = [recent.events.at(-1)?.receivedAt, applied, listedLastEventAt(projectId)];
+  const lastEventAt = times.reduce<string | null>(
+    (latest, at) =>
+      at != null && (latest === null || Date.parse(at) > Date.parse(latest)) ? at : latest,
+    null,
+  );
   return { id: projectId, lastEventAt, head: cursor };
 }
 
@@ -417,7 +423,9 @@ export function createLiveCity(surface: Surface) {
         const attention = attentionOf(view);
         const { status } = recent;
         const read = status === "loading" || status === "unavailable" ? status : "read";
-        held = { projectId, name, state, attention, events: recent.events, labelId, recent: read };
+        const { builtin } = view;
+        const { events } = recent;
+        held = { projectId, name, builtin, state, attention, events, labelId, recent: read };
         described.set(view, held);
       }
       return [held];
@@ -545,8 +553,14 @@ export function createLiveCity(surface: Surface) {
 
     // Told apart here, where `live` is known, before the store's subscribers hear of the change.
     const { applyEvent } = city.getState();
+    /** When the engine received the last event applied to each project. */
+    const applied = new Map<string, string>();
     city.setState({
       applyEvent(projectId, event, info) {
+        const before = applied.get(projectId);
+        if (before === undefined || Date.parse(event.receivedAt) > Date.parse(before)) {
+          applied.set(projectId, event.receivedAt);
+        }
         if (info.live) pending = { projectId, event };
         try {
           applyEvent(projectId, event, info);
@@ -637,7 +651,7 @@ export function createLiveCity(surface: Surface) {
       const owner = selected === null ? undefined : ids.ref(selected)?.projectId;
       if (owner !== undefined) return owner;
       return [...city.getState().projects.values()]
-        .map(activityOf)
+        .map((view) => activityOf(view, applied.get(view.projectId)))
         .sort((a, b) => Number(moreRecent(b, a)) - Number(moreRecent(a, b)))[0]?.id;
     };
     recordingOf.choose = recordingProject;

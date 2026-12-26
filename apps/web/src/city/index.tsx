@@ -65,7 +65,9 @@ export function CityRoot({
         reducedMotion={reducedMotion || mode === "history"}
       />
       <CrewHighlight store={store} reducedMotion={reducedMotion || mode === "history"} />
-      {mode === "live" && <EnvelopeLayer store={store} reducedMotion={reducedMotion} />}
+      {mode === "live" && (
+        <EnvelopeLayer store={store} projects={wordsFrom} reducedMotion={reducedMotion} />
+      )}
       <Celebrations
         key={`${mode}:${mode === "history" ? presentation.fidelity.epoch : "live"}`}
         store={store}
