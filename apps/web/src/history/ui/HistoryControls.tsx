@@ -143,18 +143,21 @@ export function HistoryControls({ surface }: { surface: Surface }) {
           <button type="button" onClick={history.playing ? history.pause : history.play}>
             {history.playing ? "Pause" : "Play"}
           </button>
-          <label htmlFor="history-speed">Playback speed</label>
-          <select
-            id="history-speed"
-            value={history.rate}
-            onChange={(event) => history.setRate(Number(event.currentTarget.value) as ReplayRate)}
-          >
-            {[1, 10, 60, 600].map((rate) => (
-              <option key={rate} value={rate}>
-                {rate}x
-              </option>
-            ))}
-          </select>
+          {/* The name stays with its list: the two take a new line together. */}
+          <span className={styles.speed}>
+            <label htmlFor="history-speed">Playback speed</label>
+            <select
+              id="history-speed"
+              value={history.rate}
+              onChange={(event) => history.setRate(Number(event.currentTarget.value) as ReplayRate)}
+            >
+              {[1, 10, 60, 600].map((rate) => (
+                <option key={rate} value={rate}>
+                  {rate}x
+                </option>
+              ))}
+            </select>
+          </span>
         </div>
       ) : null}
     </>

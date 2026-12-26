@@ -416,6 +416,17 @@
     min-width: 0;
     min-height: 44px;
   }
+
+  /* This row ends where "Back to live" does, 48 px past the bar, which stops short of Settings. */
+  .layer :global([data-history-bar] > select),
+  .layer :global([data-history-bar] > select ~ span:not([role="status"])) {
+    max-width: calc(100% + 48px);
+    margin-right: -48px;
+  }
+
+  .layer :global([data-history-bar] > select:has(~ span:not([role="status"]))) {
+    margin-right: 0;
+  }
 }
 
 /* Too narrow for both beside the button: the choice of recording says its name and its kind. */

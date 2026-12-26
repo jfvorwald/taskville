@@ -2641,6 +2641,40 @@ describe("the pictures of stage B", () => {
     await expect.poll(inset, WAIT).toBeGreaterThanOrEqual(8);
   });
 
+  async function recordedWithArchive(width: number, height: number) {
+    await page.viewport(width, height);
+    const harness = waiting();
+    await recorded({ ...harness, fetch: withArchive(harness.fetch, "kite-fen") });
+    await expect.poll(() => document.querySelector("#history-speed"), WAIT).not.toBeNull();
+    await document.fonts.ready;
+  }
+
+  // Both rows under the header end where "Back to live" does.
+  it.each([
+    [768, 1024],
+    [390, 844],
+  ])("ends the recording's choice where the row above ends at %i x %i", async (width, height) => {
+    await recordedWithArchive(width, height);
+    const choice = () => page.getByLabelText("Timeline", { exact: true }).element();
+    const back = () => page.getByRole("button", { name: /^Back to live/u }).element();
+    await expect.poll(() => Math.round(box(choice()).right - box(back()).right), WAIT).toBe(0);
+  });
+
+  it("keeps playback speed beside its list at every width", async () => {
+    await recordedWithArchive(768, 1024);
+    const middle = (element: Element) => (box(element).top + box(element).bottom) / 2;
+    const list = () => document.querySelector("#history-speed") as Element;
+    const label = () => document.querySelector('label[for="history-speed"]') as Element;
+    const apart: number[] = [];
+    // A row of controls is full at one width or another, whatever stands in it.
+    for (let width = 320; width <= 1180; width += 20) {
+      await page.viewport(width, 1024);
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+      if (Math.abs(middle(list()) - middle(label())) > 2) apart.push(width);
+    }
+    expect(apart).toEqual([]);
+  });
+
   it.each([
     [1440, 900],
     [1190, 720],

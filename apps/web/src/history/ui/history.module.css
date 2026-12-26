@@ -36,6 +36,12 @@
   min-width: 0;
 }
 
+.speed {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
 .header button,
 .timeline button {
   color: inherit;
