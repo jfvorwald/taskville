@@ -14,6 +14,9 @@ export function publishProjectNames(projects: readonly { id: string; name: strin
   presentProjects(projects.map((project) => project.id));
 }
 
+/** The name the engine's list gave the project, where it has been read. */
+export const projectNameOf = (projectId: string): string | undefined => names.get(projectId);
+
 /** What a project may be called: under privacy its number, never its name. */
 export function projectLabel(projectId: string, name: string, privacy: boolean): string {
   return privacy ? `Project ${projectNumber(projectId)}` : name;

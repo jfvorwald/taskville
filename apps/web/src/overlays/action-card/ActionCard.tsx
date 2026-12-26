@@ -18,6 +18,7 @@ import { useOptionalSession } from "../../pairing/session.tsx";
 import { headingName } from "../../wiring/agentWords.ts";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import type { OverlayDefinition, OverlayMode, OverlayProps } from "../host/types.ts";
+import { projectNameOf } from "../project-picker/registry.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import styles from "./action-card.module.css";
 import {
@@ -849,14 +850,18 @@ function CardBody({
       {target.heuristic === true && <p className={styles.hint}>{POSSIBLY_TEXT}</p>}
       <dl className={styles.facts}>
         <dt>Project</dt>
-        <dd>{projectId === null ? null : visibleControls(projectId)}</dd>
-        {runtime !== undefined && (
+        <dd>
+          {projectId === null
+            ? null
+            : visibleControls(fullSurface ? projectId : (projectNameOf(projectId) ?? "Unknown"))}
+        </dd>
+        {fullSurface && runtime !== undefined && (
           <>
             <dt>Runtime</dt>
             <dd>{runtime}</dd>
           </>
         )}
-        {sessionId !== undefined && (
+        {fullSurface && sessionId !== undefined && (
           <>
             <dt>Session</dt>
             <dd>{visibleControls(sessionId)}</dd>
@@ -864,7 +869,9 @@ function CardBody({
         )}
         {waiting}
       </dl>
-      {toolName !== undefined && (
+      {/* A watch is told what kind of request it is, never which tool. */}
+      {!fullSurface && <p className={styles.tool}>{category}</p>}
+      {fullSurface && toolName !== undefined && (
         <p className={styles.tool}>
           {visibleControls(toolName)}
           {shownInput === null ? "" : " \u00b7 Exact input"}

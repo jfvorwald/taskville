@@ -8,6 +8,7 @@ import { createDataStore, type DataStore } from "../../data/store.ts";
 import { SessionProvider } from "../../pairing/session.tsx";
 import { createAnchorSource } from "../host/anchors.ts";
 import type { OverlayMode, OverlayProps } from "../host/types.ts";
+import { publishProjectNames } from "../project-picker/registry.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import { ActionCard, type ActionCardProps } from "./ActionCard.tsx";
 
@@ -1410,6 +1411,48 @@ describe("what a watch may see of a live request", () => {
     expectNowhere("/work/a");
     expectNowhere("directory");
     expect(gets(engine)).toHaveLength(0);
+  });
+
+  // Breaks if a watch is told an ID, a tool's name or what runs the agent: on a small shared
+  // screen a request is its category, who asks, how long and in which project.
+  const facts = () => [...(card()?.querySelectorAll("dt, dd") ?? [])].map((e) => e.textContent);
+  const written = ["proj-1", "sess-1", "req-1", "Bash", "Claude Code", "AskUserQuestion"];
+
+  it.each([
+    ["a command", {}, "live", "Permission needed"],
+    ["a question", { toolName: "AskUserQuestion" }, "live", "Session question"],
+    ["a plan", { toolName: "ExitPlanMode" }, "live", "Plan review"],
+    ["an answer", { kind: "question", toolName: "kite_tool" }, "live", "Answer needed"],
+    ["a recorded command", {}, "history", "Permission needed"],
+  ])("says of %s the category, who, how long and the project", async (_, request, mode, says) => {
+    publishProjectNames([{ id: "proj-1", name: "Kite Fen" }]);
+    await mount({ store: makeStore(request), surface: "watch", mode: mode as OverlayMode });
+    await waitFor(() => expect(text()).toContain(says));
+    expect(card()?.querySelector("h2")?.textContent).toBe("Ada");
+    expect(facts()).toEqual(["Project", "Kite Fen", "Waiting", expect.stringMatching(/\d/u)]);
+    for (const one of [...written, "kite_tool"]) expectNowhere(one);
+  });
+
+  it("says Unknown of a project it has no name for, never its ID", async () => {
+    publishProjectNames([]);
+    await mount({ store: makeStore(), surface: "watch" });
+    await waitFor(() => expect(facts()).toContain("Unknown"));
+    expectNowhere("proj-1");
+  });
+
+  it("keeps the project, runtime, session and tool on a browser", async () => {
+    publishProjectNames([{ id: "proj-1", name: "Kite Fen" }]);
+    await mount();
+    await waitFor(() => expect(facts()).toContain("sess-1"));
+    expect(facts().slice(0, 6)).toEqual([
+      "Project",
+      "proj-1",
+      "Runtime",
+      "Claude Code",
+      "Session",
+      "sess-1",
+    ]);
+    expect(text()).toContain("Bash");
   });
 });
 
