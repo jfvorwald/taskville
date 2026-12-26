@@ -55,6 +55,12 @@ describe("localLine", () => {
     ["an OTP", "482913 is the OTP"],
     ["a digit after the word", "orchid is password1"],
     ["a plural setting name", "Put orchid into STRIPE_KEYS"],
+    ["a capital inside the word", "PassCode: 482913"],
+    ["a joined lowercase phrase", "Set passwordresetcode to 482913"],
+    ["a joined token name", "Set tokenvalue to orchid"],
+    ["refresh tokens", "The refresh tokens are orchid and plum"],
+    ["an MFA code", "482913 is the MFA code"],
+    ["a pairing code", "482913 is the pairing code"],
   ])("omits a line that names a credential with %s", (_name, line) => {
     expect(localLine(line)).toBeUndefined();
   });
@@ -65,6 +71,7 @@ describe("localLine", () => {
     ["quotes around its second word", "orchid is the new API\n`key`."],
     ["a list between its words", "orchid is the new API\n- key"],
     ["quotes inside the word", 'orchid opens it.\nIt is the pass""word'],
+    ["a program and its flag on two lines", "Use orchid as the mysql\n-p argument"],
   ])("omits a first line when a later line names a credential with %s", (_name, text) => {
     expect(localLine(text)).toBeUndefined();
   });
@@ -75,6 +82,8 @@ describe("localLine", () => {
     "Which error code should the page show?",
     "How many tokens did this session use?",
     "Reset the code owners file",
+    "The tokenizer splits the words",
+    "Forward it with ssh -p 2222 host",
   ])("keeps a line with an ordinary key, code or count: %s", (line) => {
     expect(localLine(`${line}\nThen run the tests.`)).toBe(line);
   });

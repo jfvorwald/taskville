@@ -1008,9 +1008,9 @@ const PRIVATE_KEY_HEADER = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----/gu;
 const MARKER = /\[REDACTED:[a-z-]{1,32}\]/gu;
 const TOKEN_START = /(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|sk-(?!learn)|[srp]k_(?:live|test)_|(?:xox[a-z]|xapp)-|eyJ[A-Za-z0-9]|(?:AKIA|ASIA|ABIA|ACCA)(?![a-z]))/u;
 const CAMEL_CASE = /(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/gu;
-const CREDENTIAL_WORD = /^(?:bearer|otp)$|(?:password|passwd|passphrase|passcode|secret|credential|apikey)s?$|token$/u;
-const KEY_KIND = /^(?:activation|admin|decryption|deploy|gpg|pgp|recovery|root|ssh)$/u;
-const CODE_KIND = /^(?:access|activation|backup|confirmation|login|recovery|reset|security|time|verification)$/u;
+const CREDENTIAL_WORD = /^(?:bearer|otp)$|password|passwd|passphrase|passcode|secret|credential|apikey|token(?!s|i[sz])/iu;
+const KEY_KIND = /^(?:activation|admin|decryption|deploy|gpg|pgp|recovery|refresh|reset|root|session|ssh)$/u;
+const CODE_KIND = /^(?:access|activation|auth|authentication|backup|confirmation|fa|login|mfa|pairing|recovery|reset|security|sms|time|totp|unlock|verification)$/u;
 const JOINED_PASS = /(?<!(?:^|[^A-Za-z])(?:by|com|encom|over|sur|tres|under))(?<=[A-Za-z0-9])pass$/iu;
 const VALUE_FIELD = /(?<![A-Za-z])value["'`]?\s*[:=]/iu;
 const CONTINUATION = /\||[\\&]$/u;
@@ -1027,7 +1027,7 @@ function mentionsCredential(value) {
 	for (const [, name = "", assigned] of text.matchAll(NAMED)) {
 		if (assigned && /(?:cookie|(?:^|[_-])auth)$/iu.test(name)) return true;
 		const whole = name.replace(/(?<![._-])[._-]+$/u, "");
-		if (isSensitiveName(whole) || /[a-z]_keys$/iu.test(whole) || JOINED_PASS.test(whole)) return true;
+		if (isSensitiveName(whole) || CREDENTIAL_WORD.test(whole) || /[a-z]_keys$/iu.test(whole) || JOINED_PASS.test(whole)) return true;
 	}
 	let before = "";
 	for (const word of text.replace(CAMEL_CASE, " ").toLowerCase().split(/[^a-z]+/u)) {
@@ -1091,7 +1091,7 @@ function localLine(value) {
 	const first = value.slice(0, boundary);
 	if (UNSAFE.test(first) || first.trim() === "" || hasAmbiguousContextText(value)) return;
 	const plain = normalizeControls(first);
-	if (boundary < value.length && (VALUE_FIELD.test(plain) || CONTINUATION.test(plain.trimEnd()) || readings(value).some(mentionsCredential) || mayPassCredential(value.slice(boundary))) || mayPassCredential(plain)) return void 0;
+	if (boundary < value.length && (VALUE_FIELD.test(plain) || CONTINUATION.test(plain.trimEnd()) || mayPassCredential(value)) || mayPassCredential(plain)) return void 0;
 	const redacted = redactText(value.replaceAll("", "\n"));
 	if (redacted.spans.some(({ start, kind }) => start < boundary && !FIXED_FORMATS.has(kind))) return;
 	const pieces = (text) => text.replace(BETWEEN_STRINGS, "").split(WRAP).filter((piece) => /[^.&]/u.test(piece));

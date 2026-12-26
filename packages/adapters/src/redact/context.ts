@@ -81,13 +81,14 @@ const TOKEN_START =
   /(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|sk-(?!learn)|[srp]k_(?:live|test)_|(?:xox[a-z]|xapp)-|eyJ[A-Za-z0-9]|(?:AKIA|ASIA|ABIA|ACCA)(?![a-z]))/u;
 // Two capitals and a small letter start a new word, as in `DBToken`.
 const CAMEL_CASE = /(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/gu;
-// Words that name a credential on their own. Plain `tokens` is usually a count.
+// What names a credential wherever it stands in a word. Plain `tokens` is usually a count.
 const CREDENTIAL_WORD =
-  /^(?:bearer|otp)$|(?:password|passwd|passphrase|passcode|secret|credential|apikey)s?$|token$/u;
-// What makes a key or a code a secret, next to the words `isSensitiveName` knows for keys.
-const KEY_KIND = /^(?:activation|admin|decryption|deploy|gpg|pgp|recovery|root|ssh)$/u;
+  /^(?:bearer|otp)$|password|passwd|passphrase|passcode|secret|credential|apikey|token(?!s|i[sz])/iu;
+// What makes a key, tokens or a code a secret, next to the words `isSensitiveName` knows for keys.
+const KEY_KIND =
+  /^(?:activation|admin|decryption|deploy|gpg|pgp|recovery|refresh|reset|root|session|ssh)$/u;
 const CODE_KIND =
-  /^(?:access|activation|backup|confirmation|login|recovery|reset|security|time|verification)$/u;
+  /^(?:access|activation|auth|authentication|backup|confirmation|fa|login|mfa|pairing|recovery|reset|security|sms|time|totp|unlock|verification)$/u;
 // `requirepass`, `SSHPASS`, `dbpass`, and not the ordinary words that end the same way.
 const JOINED_PASS =
   /(?<!(?:^|[^A-Za-z])(?:by|com|encom|over|sur|tres|under))(?<=[A-Za-z0-9])pass$/iu;
@@ -114,7 +115,12 @@ function mentionsCredential(value: string): boolean {
     if (assigned && /(?:cookie|(?:^|[_-])auth)$/iu.test(name)) return true;
     // The lookbehind keeps a long run from being tried again at each of its characters.
     const whole = name.replace(/(?<![._-])[._-]+$/u, "");
-    if (isSensitiveName(whole) || /[a-z]_keys$/iu.test(whole) || JOINED_PASS.test(whole))
+    if (
+      isSensitiveName(whole) ||
+      CREDENTIAL_WORD.test(whole) ||
+      /[a-z]_keys$/iu.test(whole) ||
+      JOINED_PASS.test(whole)
+    )
       return true;
   }
   let before = "";
@@ -224,9 +230,8 @@ export function localLine(value: unknown): string | undefined {
     boundary < value.length &&
     (VALUE_FIELD.test(plain) ||
       CONTINUATION.test(plain.trimEnd()) ||
-      // A name can wrap from the first line onto the next.
-      readings(value).some(mentionsCredential) ||
-      mayPassCredential(value.slice(boundary)));
+      // The whole text, because a name or a command can go on from the first line to the next.
+      mayPassCredential(value));
   if (explainedLater || mayPassCredential(plain)) return undefined;
 
   // Give the redactor a recognized line break without moving the original boundary.
