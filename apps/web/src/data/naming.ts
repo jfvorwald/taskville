@@ -80,5 +80,33 @@ export function identityOf(
   return identifyOnPage([scoped as unknown as ScopedAgent], TIME_ZONE).get(key) as Identity;
 }
 
+/** What each person's card calls them, as the city last described everyone. Headings read it. */
+let cards: ReadonlyMap<string, string> = new Map();
+let said = 0;
+const readers = new Set<() => void>();
+
+/** Told by the one that describes everyone, keyed by `ScopedAgent.key`. */
+export function tellCardNames(names: ReadonlyMap<string, string>): void {
+  if (names.size === cards.size && [...names].every(([key, name]) => cards.get(key) === name))
+    return;
+  cards = names;
+  said += 1;
+  for (const reader of [...readers]) reader();
+}
+
+export const cardNameOf = (projectId: string, agentId: string): string | undefined =>
+  cards.get(keyOf(projectId, agentId));
+
+/** For a heading to render again when a card's name changes. */
+export const cardNames = {
+  subscribe(reader: () => void): () => void {
+    readers.add(reader);
+    return () => {
+      readers.delete(reader);
+    };
+  },
+  version: (): number => said,
+};
+
 /** Under privacy, where the project is said beside it or is the same all round. */
 export const privateName = ({ role, number }: Identity): string => `${role} ${number}`;

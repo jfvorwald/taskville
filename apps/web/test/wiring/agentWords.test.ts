@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { loadMoment } from "../../../../fixtures/moments/index.ts";
 import { attention } from "../../../../packages/domain/src/selectors/index.ts";
 import {
   initialState,
@@ -6,10 +7,12 @@ import {
   reduce,
   type StoredEnvelope,
 } from "../../src/data/domain.ts";
+import { identityOnPage } from "../../src/data/naming.ts";
 import { createSettingsStore } from "../../src/overlays/settings/store.ts";
 import {
   createAgentWords,
   type DescribedProject,
+  familyName,
   headingName,
 } from "../../src/wiring/agentWords.ts";
 import { at, type Emit, eventLog } from "../data/fake-city-engine.ts";
@@ -305,5 +308,83 @@ describe("quick calls", () => {
     shown.say();
     shown.painter.dispose();
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+// M11.19: a heading does not work a name out again. It reads what the card says, so the sign that
+// tells namesakes apart is one in the panel, the crew, the review card and the city.
+describe("a heading and a card carry the same sign", () => {
+  const scoped = (held: DescribedProject): DescribedProject => ({
+    ...held,
+    labelId: (id) => `${held.projectId}/${id}`,
+  });
+
+  /** Holds for everyone in `projects`; returns the signs the cards gave. */
+  function same(projects: readonly DescribedProject[]): string[] {
+    const shown = setup(projects.map(scoped));
+    const words = shown.painter.words();
+    return projects.flatMap(({ projectId, state }) =>
+      Object.values(state.agents).map((one) => {
+        const card = words.of(`${projectId}/${one.id}`)?.name ?? "";
+        const identity = identityOnPage(projectId, one.id);
+        const sign = card.slice(identity?.name.length ?? 0);
+        const plain = one.displayName?.trim() || "Unknown";
+        const expected = identity?.name === "Unknown" ? card : `${plain}${sign}`;
+        const at = `${projectId}/${one.id} as ${card}`;
+        expect(headingName(state, one.id, false, plain, "browser"), at).toBe(expected);
+        expect(familyName(state, one.id, false, plain, "browser"), at).toBe(expected);
+        return sign;
+      }),
+    );
+  }
+
+  it.each(["quiet", "everyday", "busy"] as const)("in the %s moment, as it goes", (name) => {
+    const moment = loadMoment(name);
+    for (const atMs of [0, 10_000, 30_000, 60_000]) {
+      const states = moment.stateAt(atMs);
+      same(
+        Object.entries(states).map(([projectId, state]) => ({
+          projectId,
+          state,
+          attention: attention(state, Date.parse(at(30))),
+          events: moment.events.map((e) => e.stored).filter((e) => e.projectId === projectId),
+        })),
+      );
+    }
+  });
+
+  it("among namesakes: a failed turn, nobody's name, and two projects", () => {
+    const emit = eventLog("same");
+    const far = eventLog("far");
+    const started = (e: Emit, id: string, name: string | undefined, title: string) => [
+      e(
+        "agent.registered",
+        {
+          sourceAgentId: id,
+          displayName: name ?? " ",
+          role: "main",
+          kind: "session",
+        },
+        of(0, id),
+      ),
+      e("session.started", { workingDirectory: "/synthetic/one", title }, of(0, id)),
+    ];
+    const events = [
+      ...started(emit, "a", "Ada", "Kites"),
+      ...started(emit, "b", "Ada", "Sails"),
+      ...started(emit, "c", undefined, "Ropes"),
+      ...started(emit, "d", undefined, "Masts"),
+      // Why the turn failed is quoted, so no title stands beside it.
+      emit(
+        "session.turn_failed",
+        { reason: { text: "“interrupted”", masked: false, truncated: false } },
+        of(2),
+      ),
+    ];
+    const signs = same([
+      project(events, { projectId: "same" }),
+      project(started(far, "e", "Ada", "Oars"), { projectId: "far" }),
+    ]);
+    expect(signs.filter((sign) => sign !== "")).toHaveLength(5);
   });
 });

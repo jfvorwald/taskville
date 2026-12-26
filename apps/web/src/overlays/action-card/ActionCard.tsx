@@ -15,7 +15,7 @@ import { type ViewerContext, viewerCapabilities } from "../../data/capabilities.
 import { useData } from "../../data/react.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
 import { useOptionalSession } from "../../pairing/session.tsx";
-import { headingName } from "../../wiring/agentWords.ts";
+import { headingName, useCardNames } from "../../wiring/agentWords.ts";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import type { OverlayDefinition, OverlayMode, OverlayProps } from "../host/types.ts";
 import { projectNameOf } from "../project-picker/registry.ts";
@@ -446,6 +446,8 @@ function CardBody({
   const noteId = useId();
   const [now, setNow] = useState(() => store.now());
   const storeState = useData((s) => s.state, store);
+  // The title reads what the city's card calls them.
+  useCardNames();
 
   useEffect(() => {
     mounted.current = true;

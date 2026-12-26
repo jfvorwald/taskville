@@ -22,7 +22,7 @@ import type { Agent } from "../../../data/domain.ts";
 import { useData } from "../../../data/react.ts";
 import { type DataStore, dataStore } from "../../../data/store.ts";
 import { HowDidWeGetHere } from "../../../history/ui/how-did-we.tsx";
-import { familyName, headingName } from "../../../wiring/agentWords.ts";
+import { familyName, headingName, useCardNames } from "../../../wiring/agentWords.ts";
 import { InteractiveRegion } from "../../host/InteractiveRegion.tsx";
 import type { OverlayDefinition, OverlayProps } from "../../host/types.ts";
 import { getSettingsStore } from "../../settings/store.ts";
@@ -208,10 +208,13 @@ export function AgentPanel({
     return out;
   }, [agents, privacyMode, surface]);
 
+  // The crew and the crumbs are built again when a card says someone's name otherwise.
+  const said = useCardNames();
   // Under privacy nobody is called by a recorded name, anywhere in the panel.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `said` stands for what is read of the cards
   const inFamily = useCallback(
     (member: Agent) => familyName(state, member.id, privacyMode, nameOf(member), surface),
-    [state, privacyMode, surface],
+    [state, privacyMode, surface, said],
   );
 
   const openId = known && chosen === "crew" ? agent.id : null;

@@ -1,5 +1,6 @@
+import { useSyncExternalStore } from "react";
 import type { Words } from "../city/agents/label.ts";
-import type { Surface } from "../data/capabilities.ts";
+import { type Surface, withholds } from "../data/capabilities.ts";
 import type { ScopedAgent } from "../data/cityTypes.ts";
 import {
   type Description,
@@ -15,13 +16,15 @@ import {
   type ProjectState,
   type StoredEnvelope,
 } from "../data/domain.ts";
+import { type Identity, namedAs } from "../data/identity.ts";
 import {
+  cardNameOf,
+  cardNames,
   identifyOnPage,
   identityIn,
-  identityOnPage,
-  plainAgents,
   privateName,
   scopedAgents,
+  tellCardNames,
 } from "../data/naming.ts";
 import type { DataStore } from "../data/store.ts";
 import { getSettingsStore, type SettingsStore } from "../overlays/settings/store.ts";
@@ -94,30 +97,24 @@ function failureOf(project: DescribedProject, { agentId, agent }: ScopedAgent): 
   return failed?.type === "session.turn_failed" ? failed.payload.reason?.text : undefined;
 }
 
-/** What the card of one agent calls them: the same name and, by what its line quotes, the same
- * sign for which namesake. */
-function cardName(state: ProjectState, agentId: string, surface: Surface): string | undefined {
-  const scoped = plainAgents(state).find((one) => one.agentId === agentId);
-  if (scoped === undefined) return undefined;
-  const strict = getSettingsStore().getSnapshot().strictAttribution;
-  const requests = Object.values(state.requests ?? {}).filter(
-    (request) => !(strict && request.heuristic === true),
-  );
-  const from = describedFrom(scoped, requests);
-  const identity = identityOnPage(state.projectId, agentId);
-  return describeAgent(from.agent, {
-    now: Date.now(),
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    privacy: false,
-    surface,
-    identities: new Map(identity === undefined ? [] : [[scoped.key, identity]]),
-    sessions: Object.values(state.sessions ?? {}).filter((one) => one.agentId === agentId),
-    ...from.asked,
-  }).name;
+/** A name with the sign their card carries, the name itself kept whole where the card cuts it. */
+function signed(
+  state: ProjectState,
+  identity: Identity,
+  agentId: string,
+  plain: string,
+  surface: Surface,
+): string {
+  const card = cardNameOf(state.projectId, agentId);
+  // Someone the city describes no longer, as in an archive, goes by who they are alone: no line
+  // of theirs is quoted.
+  const said = card?.startsWith(identity.name)
+    ? card
+    : namedAs(identity, true, withholds(surface, false));
+  return identity.name === "Unknown" ? said : `${plain}${said.slice(identity.name.length)}`;
 }
 
-/** What a heading calls someone: under privacy their numbers, else what their card says, with a
- * name the card cuts short kept whole. */
+/** What a heading calls someone: under privacy their numbers, else what their card says. */
 export function headingName(
   state: ProjectState | null,
   agentId: string,
@@ -133,11 +130,7 @@ export function headingName(
   }
   // Someone the state does not hold is called by their ID by some callers: that is no name.
   if (state === null || identity === undefined) return plain === agentId ? "Unknown" : plain;
-  const unnamed = identity.name === "Unknown";
-  if (!unnamed && identity.suffix === undefined) return plain;
-  const card = cardName(state, agentId, surface);
-  if (card === undefined) return plain;
-  return unnamed ? card : `${plain}${card.slice(identity.name.length)}`;
+  return signed(state, identity, agentId, plain, surface);
 }
 
 /** The same without the project, for a list within one. */
@@ -150,10 +143,13 @@ export function familyName(
 ): string {
   const identity = state === null ? undefined : identityIn(state, agentId);
   if (privacy) return identity === undefined ? "An agent" : privateName(identity);
-  // One with no name is called what their card says, not the start of their ID.
-  if (state === null || identity?.name !== "Unknown") return plain;
-  return cardName(state, agentId, surface) ?? plain;
+  if (state === null || identity === undefined) return plain;
+  return signed(state, identity, agentId, plain, surface);
 }
+
+/** Renders a heading again when what a card calls someone changes. */
+export const useCardNames = (): number =>
+  useSyncExternalStore(cardNames.subscribe, cardNames.version);
 
 export interface AgentWordsOptions {
   readonly read: ProjectsSource;
@@ -179,6 +175,8 @@ export function createAgentWords({
   let inputs: readonly unknown[] = [];
   let described = new Map<string, Description>();
   let painted = new Map<string, Painted>();
+  /** Which person each label stands for. */
+  let people = new Map<string, string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function describeAll(
@@ -200,6 +198,7 @@ export function createAgentWords({
       timeZone,
     );
     const next = new Map<string, Description>();
+    people = new Map();
     // A file is told apart from every other in view, whichever project it is in.
     const knownPaths = parts.flatMap(({ agents }) =>
       agents.flatMap((a) => a.tools.flatMap((call) => call.filePaths)),
@@ -227,7 +226,9 @@ export function createAgentWords({
           ...from.asked,
           ...(failureReason === undefined ? {} : { failureReason }),
         });
-        next.set(project.labelId?.(agent.agentId) ?? agent.agentId, description);
+        const label = project.labelId?.(agent.agentId) ?? agent.agentId;
+        next.set(label, description);
+        people.set(label, agent.key);
       }
     }
     return next;
@@ -259,6 +260,13 @@ export function createAgentWords({
         if (sentence.dueAt !== undefined) due = Math.min(due ?? sentence.dueAt, sentence.dueAt);
       }
       painted = shown;
+      // Under privacy a heading goes by numbers, and reads none of these.
+      if (!privacyMode) {
+        const said = [...shown].map(
+          ([id, one]) => [people.get(id) as string, one.description.name] as const,
+        );
+        tellCardNames(new Map(said));
+      }
       dispose();
       if (due !== undefined) timer = setTimeout(repaint, due - clock);
       return { privacy: privacyMode, of: (id) => shown.get(id)?.description };
