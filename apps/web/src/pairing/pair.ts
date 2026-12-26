@@ -82,18 +82,22 @@ async function resumeStored(env: PairingEnv): Promise<PairingState> {
   } catch {
     return { status: "failed", reason: "network" };
   }
-  if (response.status === 401) {
-    // The engine does not know this session (revoked by `taskville unpair`, or a new home).
-    // Only if it is still the stored value: a fresh pairing may have replaced it meanwhile.
-    try {
-      if (env.storage.getItem(SESSION_KEY) === secret) env.storage.removeItem(SESSION_KEY);
-    } catch {
-      // Nothing more to do; the page is unpaired either way.
-    }
-    return { status: "unpaired" };
-  }
+  if (response.status === 401) return endSession(env.storage, secret);
   if (!response.ok) return { status: "failed", reason: "network" };
   return { status: "paired", secret };
+}
+
+/**
+ * The engine does not know this session (revoked by `taskville unpair`, or a new home). It is
+ * forgotten only if it is still the stored value: a fresh pairing may have replaced it meanwhile.
+ */
+export function endSession(storage: PairingEnv["storage"], secret: string): PairingState {
+  try {
+    if (storage.getItem(SESSION_KEY) === secret) storage.removeItem(SESSION_KEY);
+  } catch {
+    // Nothing more to do; the page is unpaired either way.
+  }
+  return { status: "unpaired" };
 }
 
 /** Failed states from a pairing link remember whether the link said the engine listens for p. */

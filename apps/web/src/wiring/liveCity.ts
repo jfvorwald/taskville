@@ -35,7 +35,7 @@ import { type AttentionFeed, asksYou, EMPTY_ATTENTION_FEED } from "../overlays/h
 import { attentionStore } from "../overlays/header/attentionSync.ts";
 import { getSettingsStore } from "../overlays/settings/store.ts";
 import { SESSION_HEADER } from "../pairing/pair.ts";
-import { useSession } from "../pairing/session.tsx";
+import { useSession, useSessionEnd } from "../pairing/session.tsx";
 import type { DescribedProject } from "./agentWords.ts";
 
 // M11.19: the live view, a city of every project. One city stream feeds it (never a stream per
@@ -559,7 +559,7 @@ export function createLiveCity(surface: Surface) {
     if (wanted !== null) selectProject(wanted);
   }
 
-  function start(secret: string, onOld: () => void): () => void {
+  function start(secret: string, onOld: () => void, onUnknown = () => {}): () => void {
     running?.stop();
     ids = createIds();
     const merge = createMerge(ids);
@@ -631,6 +631,8 @@ export function createLiveCity(surface: Surface) {
         onOld();
         return;
       }
+      // The page's pairing is over, not the city's alone.
+      if (state.error === "unauthorized") onUnknown();
       if (state.mode === "city" && state.connection === "live") dropMissing(state.projects);
       showFocus();
       for (const [projectId, held] of stores) {
@@ -895,13 +897,18 @@ export function createLiveCity(surface: Surface) {
  */
 export function useLiveCity(history: boolean, surface: Surface): { city: LiveCity; old: boolean } {
   const secret = useSession();
+  const end = useSessionEnd();
   const [city] = useState(() => createLiveCity(surface));
   const [old, setOld] = useState(false);
   // Before paint, so a restated selection is never shown against the other IDs.
   useLayoutEffect(() => city.setHistory(history), [city, history]);
   useEffect(() => {
     if (old) return;
-    return city.start(secret, () => setOld(true));
-  }, [city, secret, old]);
+    return city.start(
+      secret,
+      () => setOld(true),
+      () => end(secret),
+    );
+  }, [city, secret, old, end]);
   return { city, old };
 }
