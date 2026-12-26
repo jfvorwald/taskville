@@ -15,6 +15,8 @@ export interface RequestLike {
   answerable: boolean;
   state: string;
   heuristic?: boolean | undefined;
+  agentId?: string | undefined;
+  openedAt?: string | undefined;
   /** Observations of this request that the engine folded into it. */
   mergedRequestIds?: readonly string[] | undefined;
 }
@@ -67,6 +69,38 @@ function holding(requests: Requests, asked: string): string {
   if (Object.hasOwn(requests, asked)) return asked;
   const into = Object.entries(requests).find(([, r]) => r.mergedRequestIds?.includes(asked));
   return into?.[0] ?? asked;
+}
+
+/**
+ * The card of a request that was asked for by number and is no longer open, from its record. It
+ * answers nothing.
+ */
+function closedTarget(
+  selectedId: string | null,
+  requestId: string,
+  requests: Requests,
+  agents: Agents,
+): CardTarget | null {
+  const id = holding(requests, requestId);
+  const request = recordOf(requests, id);
+  if (selectedId === null || request === undefined || request.state === "open") return null;
+  const agentId = request.agentId;
+  if (agentId === undefined || (id === requestId && agentId !== selectedId)) return null;
+  return {
+    agentId,
+    agentName: recordOf(agents, agentId)?.displayName ?? agentId,
+    requestId: id,
+    requestKind: request.kind,
+    sessionId: request.sessionId,
+    toolName: request.toolName,
+    inputPreview: request.inputPreview,
+    reason: request.reason?.text,
+    sinceMs: Date.parse(request.openedAt ?? ""),
+    answerable: false,
+    requestState: request.state,
+    stale: true,
+    ...(request.heuristic === true ? { heuristic: true } : {}),
+  };
 }
 
 /** Why the bridge's held input cannot be shown as `live`'s, or null when it can. */
@@ -130,7 +164,8 @@ export function cardTarget(args: {
 /**
  * The card's target for the selected agent. When the request leaves attention (answered, expired)
  * the card stays up showing its final state until the selection or the project changes, so a
- * "Sent, unconfirmed" is never taken away by the event that follows it.
+ * "Sent, unconfirmed" is never taken away by the event that follows it. A request asked for by
+ * number is found again in its record, as after a look into History.
  */
 export function useCardTarget(
   store: DataStore,
@@ -164,6 +199,12 @@ export function useCardTarget(
       kept.current.target.requestId !== requestId)
   ) {
     kept.current = null;
+  }
+  if (live === null && kept.current === null && requestId !== undefined) {
+    const closed = closedTarget(selectedId, requestId, requests ?? {}, agents ?? {});
+    if (closed !== null) {
+      kept.current = { projectId, selectedId, asked: requestId, target: closed };
+    }
   }
   const held = kept.current?.target;
   if (live !== null || held === undefined) return live;

@@ -826,6 +826,52 @@ describe("the all-project city preview", () => {
     expect(selectionStore.getRequest()).toBe("r1");
   });
 
+  it("keeps a closed numbered request's final state through History and back (M11.18)", async () => {
+    const harness = appEngine();
+    const alpha = eventLog("alpha");
+    const beta = twin("beta");
+    const second = beta.emit(
+      "request.opened",
+      {
+        requestId: "r2",
+        kind: "permission",
+        toolName: "Bash",
+        inputPreview: JSON.stringify({ command: "echo second" }),
+      },
+      { ...beta.ids, sourceId: BRIDGE_SOURCE_ID },
+    );
+    // Both projects call their agent "lead" and their first request "r1".
+    harness.engine.add("alpha", asks(alpha, "lead", "r1"));
+    harness.engine.add("beta", [...beta.events, second]);
+    harness.hold("beta", "r1", "echo beta");
+    harness.hold("beta", "r2", "echo second");
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(2);
+    const scoped = JSON.stringify(["beta", "lead"]);
+    act(() => selectionStore.select(scoped, "r1"));
+    await expect.poll(() => card()?.textContent, WAIT).toContain("echo beta");
+    const closed = "Answered in the terminal, or its turn ended.";
+    act(() =>
+      harness.engine.publish(
+        beta.emit(
+          "request.resolved",
+          { requestId: "r1", resolution: "answered_elsewhere" },
+          { ...beta.ids, sourceId: BRIDGE_SOURCE_ID },
+        ),
+      ),
+    );
+    await expect.poll(() => card()?.textContent, WAIT).toContain(closed);
+
+    await page.getByRole("button", { name: "History", exact: true }).click();
+    await expect.poll(() => card()?.getAttribute("data-readonly"), WAIT).toBe("true");
+    expect(card()?.textContent).toContain("echo beta");
+    await page.getByRole("button", { name: /^Back to live/ }).click(WAIT);
+
+    await expect.poll(() => card()?.getAttribute("data-readonly"), WAIT).not.toBe("true");
+    await expect.poll(() => card()?.textContent, WAIT).toContain(closed);
+    expect(card()?.textContent).not.toContain("echo second");
+  });
+
   it("fits five projects and a long name in the header at 1190 px (M11.18)", async () => {
     await page.viewport(1190, 705);
     const harness = appEngine();

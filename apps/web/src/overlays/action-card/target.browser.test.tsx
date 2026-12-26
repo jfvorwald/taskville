@@ -17,6 +17,7 @@ const record = (requestId: string) => ({
 });
 const request = (state: string) => ({
   agentId: "a1",
+  openedAt: "2026-11-01T11:55:00.000Z",
   sessionId: "s1",
   kind: "permission",
   toolName: "Bash",
@@ -94,5 +95,12 @@ describe("useCardTarget", () => {
     await expect.element(page.getByText("first open")).toBeVisible();
     show(["other"], { hold: "expired", other: "open" }, { hold: ["first"] });
     await expect.element(page.getByText("hold expired")).toBeVisible();
+  });
+
+  it("says a closed numbered request's final state to a card that did not see it close", async () => {
+    const { store, show } = storeWith("older", "newer");
+    show(["older"], { older: "open", newer: "allowed" });
+    await render(<Card store={store} asked="newer" />);
+    await expect.element(page.getByText("newer allowed")).toBeVisible();
   });
 });
