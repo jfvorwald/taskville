@@ -25,6 +25,8 @@ export interface CardRequest {
   readonly id: string;
   /** Kept for as long as the request is open (design "Size, density and access"). */
   readonly number: number;
+  /** Its own for as long as it is open, under whatever ID, and never given to another. */
+  readonly mark: number;
   readonly openedAt: string;
   /** Where it can be answered, as an invitation. Never an answer in itself. */
   readonly offer?: string;
@@ -126,9 +128,15 @@ function offerFor(
   return sessionId === undefined ? undefined : "Open session only";
 }
 
+/** What an open request keeps. */
+type Held = Pick<CardRequest, "number" | "mark">;
+
+/** Every mark given on this page. */
+let marks = 0;
+
 export interface KeptNumbers {
-  readonly live: Map<string, number>;
-  readonly history: Map<string, number>;
+  readonly live: Map<string, Held>;
+  readonly history: Map<string, Held>;
 }
 
 interface Person {
@@ -179,6 +187,10 @@ function requestSentence(
 /** Whether two lists hold the very same things. */
 const same = (a: readonly unknown[], b: readonly unknown[]): boolean =>
   a.length === b.length && a.every((one, i) => one === b[i]);
+
+/** The marks of the requests among these cards, for the button that stands for them. */
+export const marksOf = (cards: readonly Card[]): string =>
+  cards.flatMap((card) => card.request?.mark ?? []).join(" ");
 
 /**
  * `numbers` holds each open request's number, so that a caller can keep it for longer than the
@@ -264,7 +276,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
    * `recording` is of one project alone, and keeps nothing for another.
    */
   function number(
-    numbers: Map<string, number>,
+    numbers: Map<string, Held>,
     keys: readonly string[],
     projects: ModelInput["projects"],
     recording: boolean,
@@ -278,12 +290,13 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
       // A notice that became the bridge's request is the same prompt, under the same number.
       if (typeof as === "string" && !numbers.has(as)) numbers.set(as, held);
     }
-    const taken = new Set(numbers.values());
+    const taken = new Set([...numbers.values()].map((held) => held.number));
     let next = 1;
     for (const key of keys) {
       if (numbers.has(key)) continue;
       while (taken.has(next)) next++;
-      numbers.set(key, next);
+      marks += 1;
+      numbers.set(key, { number: next, mark: marks });
       taken.add(next);
     }
   }
@@ -292,7 +305,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
     const known = people(input);
     dueAt = Number.POSITIVE_INFINITY;
     const painted = new Map<string, Under>();
-    const requests: { card: Omit<Card, "request">; request: Omit<CardRequest, "number"> }[] = [];
+    const requests: { card: Omit<Card, "request">; request: Omit<CardRequest, keyof Held> }[] = [];
     const others: { card: Card; rank: number }[] = [];
 
     for (const row of input.rows) {
@@ -405,7 +418,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
     return [
       ...requests.map(({ card, request }) => ({
         ...card,
-        request: { ...request, number: numbers.get(card.key) as number },
+        request: { ...request, ...(numbers.get(card.key) as Held) },
       })),
       ...others.map(({ card }) => card),
     ];

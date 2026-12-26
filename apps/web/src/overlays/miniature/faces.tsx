@@ -65,6 +65,7 @@ export const CardFace = memo(function CardFace(props: CardFaceProps) {
       data-state={card.state}
       data-urgent={card.urgent ? "true" : undefined}
       data-request={request?.id}
+      data-mark={request?.mark}
       aria-keyshortcuts={key === null ? undefined : String(key)}
       data-lit={lit ? "true" : undefined}
       onClick={() => onPick(card)}

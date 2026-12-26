@@ -7,12 +7,12 @@ import { type ProjectsSource, storeProjects } from "../../wiring/agentWords.ts";
 import { formatWaiting } from "../action-card/format.ts";
 import { named } from "../project-picker/registry.ts";
 import { getSettingsStore } from "../settings/store.ts";
-import { type Card, createCardModel } from "./model.ts";
+import { type Card, createCardModel, type KeptNumbers } from "./model.ts";
 
 // M11.18: the cards, whatever size draws them: beside the city, or as a list and slots under it.
 
 /** One set of request numbers for the page, so that a request keeps its number at every size. */
-const NUMBERS = { live: new Map<string, number>(), history: new Map<string, number>() };
+const NUMBERS: KeptNumbers = { live: new Map(), history: new Map() };
 
 /** For a test that shares its page with others: no number has been given yet. */
 export function forgetNumbers(): void {

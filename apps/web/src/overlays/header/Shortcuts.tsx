@@ -36,15 +36,15 @@ export interface ShortcutsProps extends CardListProps {
 
 const compareText = (a: string, b: string) => (a < b ? -1 : Number(a > b));
 
-/** A request being opened by a key, and its project: no control was pressed to go back to. */
-let keyed: string | undefined;
+/** Set while a key opens a request: no control was pressed to go back to. */
+let keyed = false;
 
-function byKey(project: string, open: () => void) {
-  keyed = project;
+function byKey(open: () => void) {
+  keyed = true;
   try {
     open();
   } finally {
-    keyed = undefined;
+    keyed = false;
   }
 }
 
@@ -57,80 +57,84 @@ const shown = (node: HTMLElement | null): node is HTMLElement =>
 const find = (selector: string): HTMLElement | null =>
   [...document.querySelectorAll<HTMLElement>(selector)].find(shown) ?? null;
 
-/** What a card, a row of the list or a line of it is marked with, and the compact list's button. */
+/**
+ * What a card, a row of the list or a line of it is marked with, and the button of the cards that
+ * have no place: those behind "+N" in a compact window, and those without a card beside the city.
+ */
 const OPENERS = "[data-card], [data-agent-id], [data-holds]";
 const CARD = '[data-testid="agent-label"]';
-const COMPACT_LIST = '[data-testid="compact-rest"]';
+const BUTTON = "[data-holds]";
+/** The lists those buttons open, which go as a row of theirs is pressed. */
+const ITS_LIST = '[data-testid="compact-rest"], [data-testid="miniature-overflow-list"]';
 
+/** What was open last. */
 interface Left {
   readonly agent: string;
   readonly request: string | undefined;
-  /** Set for a request opened by a key: its project. */
-  readonly key: string | undefined;
+  readonly byKey: boolean;
+  /** Pressed in the list of a button, so that the button stands for the row. */
+  readonly listed: boolean;
 }
 
 /** Where the keyboard goes back to, when what opened the sheet is gone. */
-function backFrom({ agent, request, key }: Left): HTMLElement | null {
-  const agents = `[data-agent-id="${CSS.escape(agent)}"]`;
-  const asked = request === undefined ? "" : `[data-request="${CSS.escape(request)}"]`;
-  // The compact size's button for the requests with no slot, while this one is among them.
-  const holding = () =>
-    request === undefined ? null : find(`[data-holds~="${CSS.escape(request)}"]`);
-  // Opened by a key: that very request, else the row of those without a card, else the list.
-  if (key !== undefined) {
-    return (
-      find(`${CARD}[data-project="${CSS.escape(key)}"]${agents}${asked}`) ??
-      holding() ??
-      find('[data-testid="miniature-overflow"]') ??
-      find(`[${AGENTS_BUTTON}]`)
-    );
-  }
+function backFrom(left: Left, mark: number | undefined): HTMLElement | null {
+  // The request itself, wherever it is shown by now: its mark is its own, whatever its ID.
+  const itself =
+    mark === undefined
+      ? null
+      : (find(`${CARD}[data-mark="${mark}"]`) ?? find(`[data-holds~="${mark}"]`));
+  if (itself !== null || left.byKey) return itself ?? find(`[${AGENTS_BUTTON}]`);
   return (
-    (asked === "" ? null : find(`${CARD}${asked}`)) ??
-    holding() ??
-    find(`${CARD}${agents}`) ??
+    (left.listed ? find(BUTTON) : null) ??
+    find(`${CARD}[data-agent-id="${CSS.escape(left.agent)}"]`) ??
     find(CARD) ??
     find(`[${AGENTS_BUTTON}]`)
   );
 }
 
 /**
- * Gives the keyboard back when what was open goes: to what opened it, else the card of the same
- * request or person, else the nearest control. Never to the page. `requestNow` gives the ID that
- * the request on the open card has by now: a notice can have become the bridge's request.
+ * Gives the keyboard back when what was open goes: to what opened it, else to the same request or
+ * person, else to the nearest control. Never to the page. `markOf` finds an open request.
  */
-function useWayBack(requestNow: () => string | undefined) {
-  const current = useRef(requestNow);
-  current.current = requestNow;
+function useWayBack(markOf: (agentId: string, requestId: string) => number | undefined) {
+  const latest = useRef(markOf);
+  latest.current = markOf;
   useEffect(() => {
     let was = selectionStore.getSnapshot();
     let opener: HTMLElement | null = null;
     // The row a key led away from. The keyboard still on it was left there, not put there.
     let passed: HTMLElement | null = null;
-    let last: Left = { agent: "", request: undefined, key: undefined };
+    let last: Left = { agent: "", request: undefined, byKey: false, listed: false };
+    let mark: number | undefined;
     let frame = 0;
+    const marked = () =>
+      last.request === undefined ? undefined : latest.current(last.agent, last.request);
     const unsubscribe = selectionStore.subscribe(() => {
       const next = selectionStore.getSnapshot();
       const active = document.activeElement;
       const held = active instanceof HTMLElement && active !== document.body ? active : null;
       if (next !== null) {
-        if (keyed !== undefined) {
+        let { listed } = last;
+        if (keyed) {
           opener = null;
+          listed = false;
           passed = held?.matches(OPENERS) ? held : null;
         } else if (was === null || held?.matches(OPENERS)) {
-          // The compact list goes as its row is pressed: its button stands for it.
-          opener = held?.closest(COMPACT_LIST) ? find("[data-holds]") : held;
+          opener = held;
+          listed = held?.closest(ITS_LIST) != null;
           passed = null;
         }
         was = next;
-        last = { agent: next, request: selectionStore.getRequest(), key: keyed };
+        last = { agent: next, request: selectionStore.getRequest(), byKey: keyed, listed };
+        mark = marked();
         return;
       }
       if (was === null) return;
       was = null;
       const from = opener;
-      const left =
-        last.request === undefined ? last : { ...last, request: current.current() ?? last.request };
+      const left = last;
+      // By the ID it was opened with, else by the mark it had then: its ID can have changed.
+      const its = marked() ?? mark;
       opener = null;
       // After what was open has been taken away.
       cancelAnimationFrame(frame);
@@ -140,7 +144,7 @@ function useWayBack(requestNow: () => string | undefined) {
           // Something else opened meanwhile keeps the keyboard where it is.
           if (selectionStore.getSnapshot() !== null) return;
           if (now !== null && now !== document.body && now !== passed) return;
-          ((shown(from) ? from : null) ?? backFrom(left))?.focus();
+          ((shown(from) ? from : null) ?? backFrom(left, its))?.focus();
         });
       });
     });
@@ -169,7 +173,12 @@ export function Shortcuts(props: ShortcutsProps) {
   const closeSettings = useToggleSettings(settings);
   const latest = useRef({ props, listed, settingsOpen, setSettingsOpen, closeSettings });
   latest.current = { props, listed, settingsOpen, setSettingsOpen, closeSettings };
-  useWayBack(props.shown);
+  useWayBack(
+    (agentId, requestId) =>
+      listed(props.store.now()).find(
+        (card) => card.agentId === agentId && card.request?.id === requestId,
+      )?.request?.mark,
+  );
   useEffect(() => {
     // The card stands where the settings and the list would.
     const clear = () => {
@@ -181,9 +190,7 @@ export function Shortcuts(props: ShortcutsProps) {
       const { request } = card;
       if (request === undefined) return;
       clear();
-      byKey(card.projectId ?? projectSelection.getState().projectId, () =>
-        selectionStore.select(card.agentId, request.id),
-      );
+      byKey(() => selectionStore.select(card.agentId, request.id));
     };
     const cards = () =>
       latest.current
@@ -218,9 +225,7 @@ export function Shortcuts(props: ShortcutsProps) {
             since: one.since,
             open: () => {
               clear();
-              byKey(one.of, () =>
-                latest.current.props.openLive(one.of, one.agentId, one.requestId),
-              );
+              byKey(() => latest.current.props.openLive(one.of, one.agentId, one.requestId));
             },
           })),
       ].sort(

@@ -427,7 +427,10 @@ it("goes to the slot of the request a key opened, not back to the button of the 
   await vi.waitFor(() => expect(document.activeElement).toBe(slot()), SOON);
 });
 
-it("goes back to the button of the list when the request opened from it has closed", async () => {
+it.each([
+  ["to the button of the list when the request opened from it has closed", "asker-3-first"],
+  ["to the slot that the request opened from the list has come into", "asker-1-first"],
+])("goes back %s", async (_name, gone) => {
   const { engine } = askers(4);
   await appOn(engine, "p", COMPACT);
   await vi.waitFor(() => expect(button(/^3 more requests$/u)).toBeDefined(), WAIT);
@@ -438,13 +441,19 @@ it("goes back to the button of the list when the request opened from it has clos
   publish(
     engine,
     "request.resolved",
-    { requestId: "asker-3-first", resolution: "answered_elsewhere" },
-    { agentId: "asker-3", sessionId: "session-asker-3", sourceId: BRIDGE_SOURCE_ID, at: 20 },
+    { requestId: gone, resolution: "answered_elsewhere" },
+    {
+      agentId: gone.slice(0, "asker-1".length),
+      sessionId: `session-${gone.slice(0, "asker-1".length)}`,
+      sourceId: BRIDGE_SOURCE_ID,
+      at: 20,
+    },
   );
   await vi.waitFor(() => expect(button(/^2 more requests$/u)).toBeDefined(), WAIT);
   await userEvent.click(button(/^Close$/u) as HTMLElement);
-  const more = () => button(/^2 more requests$/u);
-  await vi.waitFor(() => expect(document.activeElement).toBe(more()), SOON);
+  const back = () =>
+    all('[data-request="asker-3-first"]')[0] ?? button(/^2 more requests$/u) ?? null;
+  await vi.waitFor(() => expect(document.activeElement).toBe(back()), SOON);
 });
 
 it("keeps the keyboard in the open compact list, so nothing opens behind it", async () => {

@@ -341,6 +341,22 @@ describe("the numbers on the requests", () => {
     expect(see(asking("p", ["r1", "r2"], ["r1", "r2"]))).toEqual([]);
     expect(see(asking("p", ["r1", "r2", "r3"], ["r1", "r2"]))).toEqual(["1 r3"]);
   });
+
+  it("are given again, but a request's own mark never is", () => {
+    const cards = createCardModel();
+    const mark = (...asked: Parameters<typeof asking>) =>
+      cards(
+        input({
+          projects: [asking(...asked)],
+          rows: [{ ...(rows[0] as MovementLabel), id: `${asked[0]}-agent` }],
+        }),
+      ).flatMap(({ request }) => (request === undefined ? [] : [request]));
+    const [first] = mark("p", ["r1"]);
+    expect(mark("p", ["r1"])[0]?.mark).toBe(first?.mark);
+    const [second] = mark("p", ["r1", "r2"], ["r1"]);
+    expect(second).toMatchObject({ id: "r2", number: first?.number });
+    expect(second?.mark).not.toBe(first?.mark);
+  });
 });
 
 describe("a numbered notice that becomes the bridge's request", () => {
