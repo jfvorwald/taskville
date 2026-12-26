@@ -177,7 +177,8 @@ export function AgentList({ mode, selection, store }: OverlayProps & { store?: D
               data-urgent={row.urgent ? "true" : undefined}
             >
               <span className={styles.name}>
-                {row.name}
+                {/* A right-to-left name keeps its direction to itself. */}
+                <bdi>{row.name}</bdi>
                 {row.kind !== undefined && <span className={styles.kind}> {row.kind}</span>}
               </span>
               <span className={styles.status}>{row.detail}</span>

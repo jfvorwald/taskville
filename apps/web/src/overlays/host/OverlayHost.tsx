@@ -61,11 +61,13 @@ export function OverlayHost(props: OverlayHostProps) {
 
   return (
     <div className={styles.host} data-testid="overlay-host" data-mode={mode}>
+      {/* First in the page, so that the keyboard takes the header first (M11.18). What is drawn
+          over what is the styles' business. */}
+      {slot("header", styles.header)}
       {slot("world-labels", styles.worldLabels)}
       {slot("bubbles", styles.bubbles)}
       {slot("timeline", styles.timeline)}
       {slot("sidebar", styles.sidebar)}
-      {slot("header", styles.header)}
     </div>
   );
 }
