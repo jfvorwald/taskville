@@ -77,6 +77,8 @@ describe("localLine", () => {
     ["quotes inside the word", 'orchid opens it.\nIt is the pass""word'],
     ["a program and its flag on two lines", "Use orchid as the mysql\n-p argument"],
     ["a continued command", 'DB=orchid\nredis-cli \\\n  auth "$DB"'],
+    ["a word that wraps", "Use 482913 as your pass\ncode."],
+    ["a basic header below the word itself", "Use plumword for HTTP Basic\nBasic QTpBQUFB"],
   ])("omits a first line when a later line names a credential with %s", (_name, text) => {
     expect(localLine(text)).toBeUndefined();
   });
@@ -373,6 +375,11 @@ describe("localLine", () => {
     "Fix the password reset email and its tests",
   ])("prefers to omit the harmless mention %j over guessing", (prompt) => {
     expect(localLine(prompt)).toBeUndefined();
+  });
+
+  it("shows a complete fine-grained GitHub token as its mask", () => {
+    const token = `github_pat_${"a1B2c3D4e5F".repeat(2)}_${"a1B2c3D4e5F6g7H8".repeat(4).slice(0, 59)}`;
+    expect(localLine(`Check ${token} now`)).toBe(`Check ${maskMarker("github-token")} now`);
   });
 
   it("shows a fixed-format token in place only when nothing else can pass a credential", () => {

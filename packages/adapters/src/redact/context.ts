@@ -93,8 +93,8 @@ const CODE_KINDS =
 // `key` on two lines. Plain `tokens` is usually a count, and a bare key or code is no secret.
 const CREDENTIAL_NAME = new RegExp(
   [
-    "pass[ _-]?(?:word|wd|phrase|code)|secret|credential|api[ _-]?key|token(?!s|i[sz])",
-    "(?<![a-z])(?:authorization|bearer|otp|pat)(?![a-z])",
+    "pass(?:[ _-]?w(?:or)?d|[\\s_-]{0,8}(?:phrase|code))|secret|credential|api[ _-]?key|token(?!s|i[sz])",
+    "(?<![a-z_])(?:authorization|bearer|otp|pat)(?![a-z_])",
     `(?<![a-z])(?:${KEY_KINDS.join("|")})[^a-z]{0,64}(?:keys?|tokens)(?![a-z])`,
     `(?<![a-z])(?:${CODE_KINDS.replaceAll(" ", "|")})[^a-z]{0,64}codes?(?![a-z])`,
   ].join("|"),
@@ -135,7 +135,7 @@ function mentionsCredential(value: string): boolean {
 
 /** A basic header value decodes to `user:password`. `basic authentication` does not. */
 function hasBasicPair(line: string): boolean {
-  for (const [, value = ""] of line.matchAll(/(?<![A-Za-z])basic\s+([A-Za-z0-9+/]{4,})/giu)) {
+  for (const [, value = ""] of line.matchAll(/(?<![A-Za-z])basic\s+(?=([A-Za-z0-9+/]{4,}))/giu)) {
     try {
       // Two characters hold a byte, so a value cut short still shows its separator.
       if (atob(value.slice(0, value.length - (value.length % 4 === 1 ? 1 : 0))).includes(":"))

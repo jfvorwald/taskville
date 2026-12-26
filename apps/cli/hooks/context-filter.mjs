@@ -1010,8 +1010,8 @@ const TOKEN_START = /(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_|sk-(?!learn)|[srp
 const CAMEL_CASE = /(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/gu;
 const KEY_KINDS = [...KEY_QUALIFIERS, ..."activation admin decryption deploy gpg pgp recovery refresh reset root session ssh".split(" ")];
 const CREDENTIAL_NAME = new RegExp([
-	"pass[ _-]?(?:word|wd|phrase|code)|secret|credential|api[ _-]?key|token(?!s|i[sz])",
-	"(?<![a-z])(?:authorization|bearer|otp|pat)(?![a-z])",
+	"pass(?:[ _-]?w(?:or)?d|[\\s_-]{0,8}(?:phrase|code))|secret|credential|api[ _-]?key|token(?!s|i[sz])",
+	"(?<![a-z_])(?:authorization|bearer|otp|pat)(?![a-z_])",
 	`(?<![a-z])(?:${KEY_KINDS.join("|")})[^a-z]{0,64}(?:keys?|tokens)(?![a-z])`,
 	`(?<![a-z])(?:${"access activation auth authentication backup confirmation fa login mfa pairing recovery reset security sms time totp unlock verification".replaceAll(" ", "|")})[^a-z]{0,64}codes?(?![a-z])`
 ].join("|"), "iu");
@@ -1038,7 +1038,7 @@ function mentionsCredential(value) {
 }
 /** A basic header value decodes to `user:password`. `basic authentication` does not. */
 function hasBasicPair(line) {
-	for (const [, value = ""] of line.matchAll(/(?<![A-Za-z])basic\s+([A-Za-z0-9+/]{4,})/giu)) try {
+	for (const [, value = ""] of line.matchAll(/(?<![A-Za-z])basic\s+(?=([A-Za-z0-9+/]{4,}))/giu)) try {
 		if (atob(value.slice(0, value.length - (value.length % 4 === 1 ? 1 : 0))).includes(":")) return true;
 	} catch {}
 	return false;
