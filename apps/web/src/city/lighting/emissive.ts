@@ -12,3 +12,15 @@ export function emissiveLevel(nightness: number): number {
   const n = Math.min(1, Math.max(0, nightness));
   return n >= 1 ? 1 : DAY_EMISSIVE + (1 - DAY_EMISSIVE) * n;
 }
+
+/** What a window pane is lifted by in full day. */
+const PANE_DAY_BOOST = 2.1;
+
+/**
+ * What a window pane's own color is multiplied by at a shared level. Panes differ in color, and at
+ * the day level alone they read as holes in the wall: by day they are lifted to half their color,
+ * and by night they are their color as it is, never past it.
+ */
+export function paneBoost(level: number): number {
+  return Math.min(PANE_DAY_BOOST, 1 / Math.max(level, 1 / PANE_DAY_BOOST));
+}

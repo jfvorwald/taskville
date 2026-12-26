@@ -46,6 +46,11 @@ function subscribeEmissiveLevel(listener: () => void): () => void {
 
 const readEmissiveLevel = () => sharedEmissiveLevel;
 
+/** The shared emissive level, for what is colored by more than the two glow materials. */
+export function useEmissiveLevel(): number {
+  return useSyncExternalStore(subscribeEmissiveLevel, readEmissiveLevel);
+}
+
 /** Shared materials for the whole city, created once per palette and disposed on change. */
 export function useCityMaterials(palette: CityPalette): CityMaterials {
   const materials = useMemo(() => {
@@ -61,7 +66,7 @@ export function useCityMaterials(palette: CityPalette): CityMaterials {
       roofDayGlow: new Color(roofDayGlow ?? 0),
     };
   }, [palette]);
-  const level = useSyncExternalStore(subscribeEmissiveLevel, readEmissiveLevel);
+  const level = useEmissiveLevel();
   // A layout effect: materials made for a new palette are scaled before their first paint.
   useLayoutEffect(() => {
     applyEmissiveLevel(materials, level, palette);

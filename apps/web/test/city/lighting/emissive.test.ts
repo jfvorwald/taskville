@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createLightingController } from "../../../src/city/lighting/controller.ts";
-import { emissiveLevel } from "../../../src/city/lighting/emissive.ts";
+import { DAY_EMISSIVE, emissiveLevel, paneBoost } from "../../../src/city/lighting/emissive.ts";
 import { createThemeController } from "../../../src/themes/core/index.ts";
 import { cyberpunkTheme } from "../../../src/themes/cyberpunk/index.ts";
 
@@ -97,5 +97,21 @@ describe("emissiveLevel driven by an injected time", () => {
     expect(emissiveLevel(lighting.state().nightness)).toBe(1);
     lighting.setSetting("always-day");
     expect(emissiveLevel(lighting.state().nightness)).toBeLessThanOrEqual(0.25);
+  });
+});
+
+describe("paneBoost", () => {
+  it("shows a pane by day at half its color, and by night as its color is", () => {
+    expect(DAY_EMISSIVE * paneBoost(DAY_EMISSIVE)).toBeCloseTo(0.5, 1);
+    expect(paneBoost(1)).toBe(1);
+  });
+
+  it("never drives a pane past its color, brightens toward night and is safe in the dark", () => {
+    const shown = Array.from({ length: 21 }, (_, i) =>
+      Number(((i / 20) * paneBoost(i / 20)).toFixed(9)),
+    );
+    expect(Math.max(...shown)).toBe(1);
+    expect(shown).toEqual([...shown].sort((a, b) => a - b));
+    expect(Number.isFinite(paneBoost(0))).toBe(true);
   });
 });
