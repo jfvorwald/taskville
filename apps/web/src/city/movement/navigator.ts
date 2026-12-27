@@ -8,6 +8,7 @@ import {
   type WorkAreaLayout,
   type WorkstationSlot,
 } from "../layout/index.ts";
+import { REBUILD_AFTER_MS } from "../runtime/rebuild.ts";
 import { silhouettes } from "./silhouette.ts";
 import { turnBetween, turnMs } from "./turn.ts";
 
@@ -105,6 +106,8 @@ export interface SyncOptions {
    * Without it, from the next tick.
    */
   nowMs?: number;
+  /** The helpers the crew layer draws, which `drawnAt` cannot say before its first frame. */
+  crew?: ReadonlySet<string>;
 }
 
 export interface Navigator {
@@ -178,6 +181,8 @@ interface Walker {
   hold: boolean;
   /** A request cancelled its trip, and no new one has been taken up since. */
   halted: boolean;
+  /** The crew layer had no body for it at the last look. */
+  bodiless: boolean;
   /** Where the crew layer last drew it, and whether it was moving then. */
   drawn: { readonly x: number; readonly z: number; readonly moving: boolean } | null;
   /** It stops behind itself: it steps back there facing as it was. */
@@ -253,6 +258,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   );
   const plazaNodes = layout.graph.nodes.filter((n) => n.kind === "plaza").map((n) => n.id);
   let lastTick: number | undefined;
+  let crew: ReadonlySet<string> = new Set();
 
   const pos = (node: string) => {
     const n = nodeById(layout, node);
@@ -543,11 +549,26 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   // Plaza reservations: the one source of truth for who holds a plaza node. A node is held by the
   // agent heading to it or standing on it for any reason: a plaza break, the walk home of an agent
   // with no area, or an agent told to stay or stopped by a request on it. Claims follow
-  // goals, so leaving, a new goal or departing releases them. Every chooser asks `heldByOther`, and
-  // `reconcile` gives a freed node to an agent that was denied one.
+  // goals, so leaving, a new goal or departing releases them, and a helper with no body holds
+  // none. Every chooser asks `heldByOther`, and `reconcile` gives a freed node to an agent that was
+  // denied one.
 
   /** The plaza node `w` holds or is heading to, or null. */
   function plazaClaim(w: Walker): string | null {
+    const node = boundFor(w);
+    // Asked only of a claim: this runs for everyone at every point a walker might stop.
+    return node === null || w.bodiless || bodiless(w) ? null : node;
+  }
+
+  /** Whether `o` has no body anywhere, as one of the crew layer's has none before it has drawn. */
+  function bodiless(o: Walker): boolean {
+    const drawn = options.drawnAt?.(o.view.id);
+    if (drawn !== undefined) return drawn === null;
+    return crew.has(o.view.id);
+  }
+
+  /** The plaza node `w`'s way or stop is at, body or none. */
+  function boundFor(w: Walker): string | null {
     if (w.departing || w.view.gone) return null;
     const g = w.goal;
     // A request cancels the destination, so what counts then is where the walker stops.
@@ -639,7 +660,9 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   /** A helper the crew layer draws: by its parent, and for as long as it works once that has left. */
   function byCrew(o: Walker): boolean {
     if (o.parentId === undefined) return false;
-    return walkers.has(o.parentId) || options.drawnAt?.(o.view.id) !== undefined;
+    return (
+      crew.has(o.view.id) || walkers.has(o.parentId) || options.drawnAt?.(o.view.id) !== undefined
+    );
   }
 
   /**
@@ -652,11 +675,25 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     return o.path.length === 0 ? o.view : undefined;
   }
 
+  /**
+   * Where `o` has a say in the place `w` stops at. Its own helpers have none unless they ask:
+   * they are planned around it, and step out of the way of its request.
+   */
+  function counts(o: Walker, w: Walker): { readonly x: number; readonly z: number } | undefined {
+    // A parent chain is short; the bound only ends one that loops.
+    let up = o.hold ? undefined : o.parentId;
+    for (let n = 0; up !== undefined && n < walkers.size; n++) {
+      if (up === w.view.id) return undefined;
+      up = walkers.get(up)?.parentId;
+    }
+    return standsAt(o);
+  }
+
   /** May `w` stand at this point of its street? Its lane offset moves the body with it. */
   function clearToStand(w: Walker, x: number, z: number): boolean {
     const body = { x: x + w.offX, z: z + w.offZ };
     for (const o of walkers.values()) {
-      const there = o === w ? undefined : standsAt(o);
+      const there = o === w ? undefined : counts(o, w);
       if (there && dist(there, body) < spacing) return false;
     }
     return plazaNodes.every((n) => !heldByOther(w, n) || dist(pos(n), { x, z }) >= spacing);
@@ -666,7 +703,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   function inTheWay(w: Walker, x: number, z: number): boolean {
     const body = { x: x + w.offX, z: z + w.offZ };
     for (const o of walkers.values()) {
-      const there = o === w ? undefined : standsAt(o);
+      const there = o === w ? undefined : counts(o, w);
       if (there && covers(body, there, o.hold)) return true;
     }
     return false;
@@ -678,7 +715,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     let head = false;
     let area = 0;
     for (const o of walkers.values()) {
-      const there = o === w ? undefined : standsAt(o);
+      const there = o === w ? undefined : counts(o, w);
       if (!there) continue;
       const by = covers.hides(body, there, o.hold);
       head ||= by.head;
@@ -775,7 +812,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   function headHidden(w: Walker, x: number, z: number): boolean {
     const body = { x: x + w.offX, z: z + w.offZ };
     for (const o of walkers.values()) {
-      const there = o === w ? undefined : standsAt(o);
+      const there = o === w ? undefined : counts(o, w);
       if (there && covers.inFront(body, there) && covers.hides(body, there, o.hold).head) {
         return true;
       }
@@ -887,6 +924,25 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     const moving = at !== undefined && (was === null || dist(was, at) > 1e-3);
     w.drawn = at === undefined ? null : { x: at.x, z: at.z, moving };
     return was?.moving === true && !moving;
+  }
+
+  /**
+   * Whether a helper has just lost its body, and with it its plaza point. One whose body comes
+   * back has that point again only once nobody else holds it, and counts as without till then.
+   */
+  function lostBody(w: Walker): boolean {
+    const was = w.bodiless;
+    const none = bodiless(w);
+    const node = was && !none ? boundFor(w) : null;
+    w.bodiless = none || (node !== null && heldByOther(w, node));
+    return w.bodiless && !was;
+  }
+
+  /** Looks who has a body now, before anything else is decided. True if one was lost. */
+  function lookAtBodies(): boolean {
+    let freed = false;
+    for (const w of walkers.values()) if (lostBody(w)) freed = true;
+    return freed;
   }
 
   /** Steps those who need it to where they are seen, or out of the way of one who asks. */
@@ -1011,7 +1067,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   function spawnPoint(w: Walker, parentId: string | undefined, asks: boolean): Waypoint {
     const taken = (at: { x: number; z: number }) => {
       for (const o of walkers.values()) {
-        if (o !== w && !o.view.gone && dist(o.view, at) < spacing * 1.5) return true;
+        if (o !== w && !o.view.gone && !bodiless(o) && dist(o.view, at) < spacing * 1.5)
+          return true;
       }
       return false;
     };
@@ -1090,6 +1147,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       area: intent.area ?? intent.initialArea ?? null,
       hold: false,
       halted: false,
+      bodiless: false,
       drawn: null,
       backing: false,
       aside: null,
@@ -1348,6 +1406,25 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     if (changed) reconcile();
   }
 
+  /** Walks everyone on by `ms`, in short steps. */
+  function walk(ms: number) {
+    for (let left = ms; left > 0; left -= STEP_MS) {
+      for (const w of walkers.values()) step(w, Math.min(STEP_MS, left));
+    }
+    for (const w of walkers.values()) settle(w);
+  }
+
+  /** Walks everyone on to `nowMs`, `ms` later, and takes up what has lasted by then. */
+  function advance(ms: number, nowMs: number) {
+    if (reducedMotion) {
+      confirm(nowMs);
+      for (const w of walkers.values()) snap(w);
+    } else {
+      walk(ms);
+      confirm(nowMs);
+    }
+  }
+
   /** Somebody finished a walk since the last look for room. */
   let arrived = false;
 
@@ -1356,6 +1433,17 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
 
   return {
     sync(intents, syncOptions = {}) {
+      crew = syncOptions.crew ?? crew;
+      // A point freed is given out below, once it is known who is new and who has left.
+      lookAtBodies();
+      // The walk up to this moment first, so that what is new takes effect where each one is now.
+      // A long gap is a hidden page, which `tick` or the rebuild takes up.
+      const { nowMs, place } = syncOptions;
+      const ms = nowMs === undefined || lastTick === undefined ? 0 : nowMs - lastTick;
+      if (nowMs !== undefined && ms > 0 && ms < REBUILD_AFTER_MS && place !== true) {
+        advance(ms, nowMs);
+        lastTick = nowMs;
+      }
       const seen = new Set<string>();
       const fresh: Walker[] = [];
       for (const intent of intents) {
@@ -1420,6 +1508,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
           w.view.gone = false;
         }
         if (isNew) {
+          // So that a first frame drawn before the first `tick` counts as a body come back.
+          w.bodiless = bodiless(w);
           w.guessed = guessed;
           w.hold = false;
           retarget(w);
@@ -1469,20 +1559,10 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     tick(nowMs) {
       const dt = lastTick === undefined ? 0 : Math.max(0, nowMs - lastTick);
       lastTick = nowMs;
-      if (reducedMotion) {
-        confirm(nowMs);
-        for (const w of walkers.values()) snap(w);
-      } else {
-        let left = dt;
-        while (left > 0) {
-          const ms = Math.min(STEP_MS, left);
-          for (const w of walkers.values()) step(w, ms);
-          left -= ms;
-        }
-        for (const w of walkers.values()) settle(w);
-        confirm(nowMs);
-      }
+      const freed = lookAtBodies();
+      advance(dt, nowMs);
       for (const w of walkers.values()) if (helperArrived(w)) arrived = true;
+      if (freed) reconcile();
       // One who has just come to rest may stand over one who asks, and no new intent says so.
       if (arrived) {
         arrived = false;

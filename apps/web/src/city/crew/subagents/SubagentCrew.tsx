@@ -23,7 +23,8 @@ import type { WorkArea } from "../../agents/workLoop.ts";
 import { useAttentionMarks } from "../../attention/useAttentionMarks.ts";
 import { CITY_LAYOUT } from "../../layout/index.ts";
 import { agentAnchorId } from "../../movement/AgentLabels.tsx";
-import { drawnHelpers } from "./bodies.ts";
+import { type Aside, createAside, type Drawn, walkAside } from "./aside.ts";
+import { drawnHelpers, restingSessions } from "./bodies.ts";
 import { collapseCrew, crewMarkerLabel, recordedWork } from "./crew.ts";
 import { crewLineage, HELPER_SCALE } from "./generation.ts";
 import { createHelperWalk, type HelperWalk } from "./helperWalk.ts";
@@ -195,6 +196,8 @@ interface BotHandle {
   footing: { x: number; z: number; detouring: boolean } | undefined;
   /** Where it is drawn between the places planned for it. */
   walk: HelperWalk;
+  /** Its way out of its parent's request's way. */
+  aside: Aside;
 }
 
 interface CrewFamilyViewProps {
@@ -500,6 +503,35 @@ function CrewFamilyView({
       if (standsBy(point, point.asking)) beside.push(point);
     }
     const around = workSpots.map((spot) => groundSpot(spot, reach, 1));
+    // A parent that asks where it stands: its helpers leave its head and raised hand in view.
+    const stands = restingSessions(anchors);
+    const calls =
+      asking.has(family.parentId) &&
+      (family.parentGeneration > 0 || stands.has(family.parentId)) &&
+      anchors.getAnchor(agentAnchorId(family.parentId)) !== undefined;
+    const parentSize = family.parentGeneration > 0 ? HELPER_SCALE : 1;
+    /** Who else has a say in where the helper at `index` steps to. */
+    const othersThan = (index: number) => (): Drawn[] => [
+      ...sessions.flatMap((id) => {
+        const there = id !== family.parentId && (asking.has(id) || stands.has(id));
+        const at = there ? anchors.getAnchor(agentAnchorId(id)) : undefined;
+        return at === undefined ? [] : [{ x: at[0], z: at[2], size: 1 }];
+      }),
+      ...around.flatMap((spot, other) => {
+        if (other === index) return [];
+        // One that asks itself stands where it asked, not where it is planned.
+        const sibling = view.individual[other] as string;
+        const stood = tracker.holds(sibling) ? drawnHelpers(anchors).get(sibling) : undefined;
+        const x = stood?.x ?? doorX + spot.x;
+        const z = stood?.z ?? doorZ + spot.z;
+        return [{ x, z, size: HELPER_SCALE }];
+      }),
+      ...[...drawnHelpers(anchors)].flatMap(([id, at]) =>
+        at === null || id === family.parentId || bots.current.has(id)
+          ? []
+          : [{ ...at, size: HELPER_SCALE }],
+      ),
+    ];
     // With no walking, those that finish together all arrive at the door at once.
     const home: { x: number; z: number }[] = [];
 
@@ -553,7 +585,24 @@ function CrewFamilyView({
         turned,
         reducedMotion && homeward ? home : [],
       );
-      around[index] = { x, z, angle: spot.angle };
+      // One that asks itself stays where it asked.
+      if (!tracker.holds(id)) {
+        walkAside(
+          bot.aside,
+          nowMs,
+          reducedMotion,
+          { x: bot.input.x - doorX - x, z: bot.input.z - doorZ - z },
+          // With reduced motion it stands at its spot before its walk out is over.
+          calls && (f.phase === "working" || (reducedMotion && f.phase === "walking_out"))
+            ? {
+                parent: { x: doorX, z: doorZ, size: parentSize },
+                planned: { x: doorX + x, z: doorZ + z },
+                others: othersThan(index),
+              }
+            : undefined,
+        );
+      }
+      around[index] = { x: x + bot.aside.toX, z: z + bot.aside.toZ, angle: spot.angle };
       if (homeward) home.push({ x, z });
       const signal = signalsRef.current.get(id);
       // The parent can walk on while it takes the result: the helper turns to it, and backs off
@@ -561,8 +610,8 @@ function CrewFamilyView({
       const faces = f.phase === "handing_over" ? Math.atan2(-x, -z) : undefined;
       const asking = signal === "needs_you";
       const at = bot.walk.step({
-        x: doorX + x,
-        z: doorZ + z,
+        x: doorX + x + bot.aside.x,
+        z: doorZ + z + bot.aside.z,
         parentX: doorX,
         parentZ: doorZ,
         heading: bot.input.heading,
@@ -804,6 +853,7 @@ function CrewBot({ member, projectId, record, reducedMotion, now, register }: Cr
       trouble: false,
       footing: undefined,
       walk: createHelperWalk(),
+      aside: createAside(),
     });
     return () => register(member.id, null);
   }, [register, member.id, robot, suit]);

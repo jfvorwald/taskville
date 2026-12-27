@@ -24,7 +24,7 @@ import { troubleDetail } from "../attention/detail.ts";
 import { breakSpots, useBreakPlan } from "../breaks/usePlan.ts";
 import { crewAttribution } from "../crew/attention/attribution.ts";
 import { useAttributedView } from "../crew/strict-attribution/index.ts";
-import { drawnHelpers } from "../crew/subagents/bodies.ts";
+import { drawnHelpers, restingSessions } from "../crew/subagents/bodies.ts";
 import { TeamDecorations } from "../crew/teams/TeamDecorations.tsx";
 import { CITY_LAYOUT } from "../layout/index.ts";
 import { presentationEpoch } from "../runtime/epoch.ts";
@@ -340,6 +340,9 @@ function ProjectAgents({
       p.z = a.z;
       p.heading = a.heading;
       p.facesWay = a.facesWay;
+      // The crew layer steps aside only from where a session stands.
+      if (a.facesWay) restingSessions(anchors).delete(a.id);
+      else restingSessions(anchors).add(a.id);
       if (undrawn.current.has(a.id)) {
         // No body, so no name over one and nothing to point at.
         anchors.removeAnchor(agentAnchorId(a.id));
@@ -371,9 +374,13 @@ function ProjectAgents({
   const placedOnce = useRef(false);
   useLayoutEffect(() => {
     if (models === null) return;
-    nav.sync(models.intents, { place: !placedOnce.current, nowMs: navNow(clock) });
-    placedOnce.current = true;
     activeCrewIds.current = new Set(models.crew.map((v) => v.id));
+    nav.sync(models.intents, {
+      place: !placedOnce.current,
+      nowMs: navNow(clock),
+      crew: activeCrewIds.current,
+    });
+    placedOnce.current = true;
     // Crew owns its return/fade clock. Keep its last list row while its drawn anchor exists.
     const retained = crewEntries.current
       .filter(
@@ -438,7 +445,10 @@ function ProjectAgents({
   // A layout effect, so the project being left clears its rows before the next one adds its own.
   useLayoutEffect(
     () => () => {
-      for (const id of lastViews.current.keys()) anchors.removeAnchor(agentAnchorId(id));
+      for (const id of lastViews.current.keys()) {
+        anchors.removeAnchor(agentAnchorId(id));
+        restingSessions(anchors).delete(id);
+      }
       labels.set([]);
       lineCounts.set([]);
     },
@@ -510,6 +520,7 @@ function ProjectAgents({
       placements.current.delete(a.id);
       shown.current.delete(a.id);
       if (ownedAnchor) anchors.removeAnchor(agentAnchorId(a.id));
+      restingSessions(anchors).delete(a.id);
     }
     nav.prune();
     setPruned((n) => n + 1);
