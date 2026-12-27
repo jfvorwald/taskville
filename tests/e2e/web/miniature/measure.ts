@@ -93,6 +93,7 @@ function labels(page: Page): Promise<Seen[]> {
  * window over it, nor a request's card with its sheen. While it looks, the drawing (canvas and
  * pointer lines, no text) is taken away; so is the box of each such layer, its words kept; and so
  * is the sheen, which leaves the plain amber: the darker end, so the worse one for its dark ink.
+ * The gradient as drawn is judged by `written`, from the pixels.
  * What is written straight on the city (place signs, header) is then judged against the page
  * behind it, not against the drawing: `written` below judges it against the drawing.
  */
@@ -208,7 +209,7 @@ export async function written(page: Page, selector: string) {
       const { fontSize, fontWeight, webkitTextFillColor: color } = getComputedStyle(element);
       const size = Number.parseFloat(fontSize);
       const least = size >= 24 || (size >= 18.66 && Number(fontWeight) >= 700) ? 3 : 4.5;
-      const name = element.textContent?.trim().slice(0, 30) ?? "";
+      const name = element.textContent?.trim().slice(0, 60) ?? "";
       return { name, color, least, box: element.getBoundingClientRect().toJSON() as DOMRect };
     });
   }, selector);

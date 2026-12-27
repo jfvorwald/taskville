@@ -1,5 +1,5 @@
 // The Everyday minute, played as it happens into a throwaway engine while a paired page watches.
-// It plays to 00:30, the fixture's score time, and keeps what the page showed on the way.
+// It plays to 00:30, the fixture's score time, keeps what the page showed on the way, and watches on.
 
 import { shortHash } from "../../../../apps/engine/src/sources/git/watcher.ts";
 import {
@@ -10,7 +10,7 @@ import {
 } from "../../../../fixtures/moments/index.ts";
 import { fixtureUuid, PROJECTS, timestamp } from "../../../../fixtures/moments/sources.ts";
 import type { Browser } from "../playwright.ts";
-import { type Engine, startEngine } from "./engine.ts";
+import { type Engine, startEngine, started } from "./engine.ts";
 import { type CityPage, openCity } from "./page.ts";
 import type { Awaited_, Probe } from "./probe.ts";
 import { type Held, hold, ingest, ingested, play, register } from "./replay.ts";
@@ -33,6 +33,11 @@ export const STARTED = { codex: 540, walker: 480, layer: 420, asker: 360, palett
 const EBB = "Note the ebb marks";
 const ebbSha = "bb22000000000000000000000000000000000001";
 export const EBB_AT = 5_000;
+/**
+ * How long the page is watched: past the last update's second, and long enough after the request
+ * to see whether the one who asks walks again.
+ */
+const WATCHED_MS = 38_000;
 const ebb = {
   atMs: EBB_AT,
   input: {
@@ -88,7 +93,8 @@ export function updates(): Awaited_[] {
     {
       id: "request at 00:24",
       frame: ['"type":"request.opened"', SESSION.walker],
-      selector: card(SESSION.walker),
+      // The card that asks: the command was recorded at 00:21, and only this card shows the request.
+      selector: `${card(SESSION.walker)}[data-request]`,
       words: ["pnpm test -- canopy"],
     },
     {
@@ -112,8 +118,10 @@ export interface Read {
   recent: string;
   /** The page's accessibility tree. */
   tree: string;
-  probe: Probe;
 }
+
+const probeOf = ({ page }: CityPage): Promise<Probe> =>
+  page.evaluate(() => (window as unknown as { tvProbe(): Probe }).tvProbe());
 
 export async function read({ page }: CityPage): Promise<Read> {
   const tree = await page.locator("body").ariaSnapshot();
@@ -128,8 +136,7 @@ export async function read({ page }: CityPage): Promise<Read> {
     // biome-ignore lint/performance/useDomNodeTextContent: the words a person can see, not the markup's
     recent: document.querySelector<HTMLElement>('[data-testid="recent-line"]')?.innerText ?? "",
   }));
-  const probe = await page.evaluate(() => (window as unknown as { tvProbe(): Probe }).tvProbe());
-  return { cards, recent, tree, probe };
+  return { cards, recent, tree };
 }
 
 export interface Minute {
@@ -140,6 +147,8 @@ export interface Minute {
   epoch: number;
   /** The fixture's three walk times, then its score time. */
   frames: Map<number, Read>;
+  /** What the page received and showed until it was no longer watched. */
+  probe: Probe;
   /** How far behind its time each beat was sent, ms. */
   late: number[];
   stop(): Promise<void>;
@@ -147,74 +156,77 @@ export interface Minute {
 
 export async function playEveryday(browser: Browser): Promise<Minute> {
   const moment = loadMoment("everyday");
-  const engine = await startEngine();
-  await register(engine, moment.projects);
-  // Time to pair and draw before the opening frame.
-  const epoch = Date.now() + 8_000;
-  const events = ingested(moment);
-  await ingest(
-    engine,
-    events.filter((e) => e.atMs <= 0),
-    epoch,
-  );
-  const city = await openCity(browser, engine, { probe: true, dayNight: "day" });
-  await city.page.waitForFunction(
-    () => document.querySelectorAll('[data-testid="agent-label"]').length >= 6,
-    undefined,
-    { timeout: 30_000 },
-  );
-  await city.page.evaluate(
-    (next) => (window as unknown as { tvWait(w: Awaited_[]): void }).tvWait(next),
-    updates(),
-  );
-  if (Date.now() > epoch) throw new Error("the page was not ready by the opening frame");
+  return started(async (onStop) => {
+    const engine = await startEngine();
+    onStop(engine.stop);
+    await register(engine, moment.projects);
+    // Time to pair and draw before the opening frame.
+    const epoch = Date.now() + 8_000;
+    const events = ingested(moment);
+    await ingest(
+      engine,
+      events.filter((e) => e.atMs <= 0),
+      epoch,
+    );
+    const city = await openCity(browser, engine, { probe: true, dayNight: "day" });
+    onStop(city.close);
+    await city.page.waitForFunction(
+      () => document.querySelectorAll('[data-testid="agent-label"]').length >= 6,
+      undefined,
+      { timeout: 30_000 },
+    );
+    await city.page.evaluate(
+      (next) => (window as unknown as { tvWait(w: Awaited_[]): void }).tvWait(next),
+      updates(),
+    );
+    if (Date.now() > epoch) throw new Error("the page was not ready by the opening frame");
 
-  let held: Held | undefined;
-  const frames = new Map<number, Read>();
-  const late: number[] = [];
-  const later = [...events.filter((e) => e.atMs > 0 && e.atMs <= EVERYDAY_SCORE_MS), ebb];
-  const times = [...new Set(later.map((e) => e.atMs))];
-  await play(
-    [
-      ...times.map((atMs) => ({
-        atMs,
-        run: () =>
-          ingest(
-            engine,
-            later.filter((e) => e.atMs === atMs),
-            epoch,
-          ),
-      })),
-      {
-        atMs: 24_000,
-        run: async () => {
-          held = hold(engine, moment);
+    let held: Held | undefined;
+    const frames = new Map<number, Read>();
+    let probe: Probe | undefined;
+    const late: number[] = [];
+    const later = [...events.filter((e) => e.atMs > 0 && e.atMs <= EVERYDAY_SCORE_MS), ebb];
+    const times = [...new Set(later.map((e) => e.atMs))];
+    await play(
+      [
+        ...times.map((atMs) => ({
+          atMs,
+          run: () =>
+            ingest(
+              engine,
+              later.filter((e) => e.atMs === atMs),
+              epoch,
+            ),
+        })),
+        {
+          atMs: 24_000,
+          run: async () => {
+            held = hold(engine, moment);
+            onStop(held.abort);
+          },
         },
-      },
-      ...[...EVERYDAY_WALK_FRAMES_MS, EVERYDAY_SCORE_MS + 200].map((atMs) => ({
-        atMs,
-        run: async () => {
-          frames.set(atMs === EVERYDAY_SCORE_MS + 200 ? EVERYDAY_SCORE_MS : atMs, await read(city));
+        ...[...EVERYDAY_WALK_FRAMES_MS, EVERYDAY_SCORE_MS + 200].map((atMs) => ({
+          atMs,
+          run: async () => {
+            frames.set(
+              atMs === EVERYDAY_SCORE_MS + 200 ? EVERYDAY_SCORE_MS : atMs,
+              await read(city),
+            );
+          },
+        })),
+        {
+          atMs: WATCHED_MS,
+          run: async () => {
+            probe = await probeOf(city);
+          },
         },
-      })),
-    ],
-    epoch,
-    (_, by) => late.push(by),
-  );
-  if (held === undefined) throw new Error("no request was held");
-  return {
-    engine,
-    city,
-    held,
-    epoch,
-    frames,
-    late,
-    stop: async () => {
-      held?.abort();
-      await city.close();
-      await engine.stop();
-    },
-  };
+      ],
+      epoch,
+      (_, by) => late.push(by),
+    );
+    if (held === undefined || probe === undefined) throw new Error("the minute was not played out");
+    return { engine, city, held, epoch, frames, probe, late };
+  });
 }
 
 export { kite, lantern };

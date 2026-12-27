@@ -4,7 +4,7 @@
 import { loadMoment, type MomentName } from "../../../../fixtures/moments/index.ts";
 import { PROJECTS } from "../../../../fixtures/moments/sources.ts";
 import { type Browser, expect } from "../playwright.ts";
-import { type Engine, sessionOf, startEngine } from "./engine.ts";
+import { type Engine, sessionOf, startEngine, started } from "./engine.ts";
 import { card, SESSION } from "./everyday.ts";
 import { type CityPage, type Look, openCity } from "./page.ts";
 import { hold, ingest, ingested, register, watch } from "./replay.ts";
@@ -23,34 +23,28 @@ export interface City {
 /** An engine holding `moment` as it stands at 00:30; with no moment, a project and nobody. */
 export async function city(browser: Browser, moment: MomentName | null): Promise<City> {
   const played = loadMoment(moment ?? "quiet");
-  const engine = await startEngine();
-  await register(engine, played.projects);
-  const epoch = Date.now() - AT_MS;
-  if (moment !== null) {
-    const events = ingested(played).filter((e) => e.atMs <= AT_MS);
-    await ingest(engine, events, epoch);
-  }
-  const session = await sessionOf(engine);
-  const pages: CityPage[] = [];
-  const open = async (look: Look = {}) => {
-    const page = await openCity(browser, engine, { ...look, session });
-    pages.push(page);
-    return page;
-  };
-  const bridged = moment !== null && played.sources.some((s) => s.kind === "bridge");
-  const leave = bridged ? await watch(engine, session) : undefined;
-  const held = bridged ? hold(engine, played) : undefined;
-  return {
-    engine,
-    epoch,
-    open,
-    stop: async () => {
-      held?.abort();
-      leave?.();
-      for (const page of pages) await page.close().catch(() => {});
-      await engine.stop();
-    },
-  };
+  return started(async (onStop) => {
+    const engine = await startEngine();
+    onStop(engine.stop);
+    await register(engine, played.projects);
+    const epoch = Date.now() - AT_MS;
+    if (moment !== null) {
+      const events = ingested(played).filter((e) => e.atMs <= AT_MS);
+      await ingest(engine, events, epoch);
+    }
+    const session = await sessionOf(engine);
+    const open = async (look: Look = {}) => {
+      const page = await openCity(browser, engine, { ...look, session });
+      onStop(() => page.close().catch(() => {}));
+      return page;
+    };
+    if (moment !== null && played.sources.some((s) => s.kind === "bridge")) {
+      onStop(await watch(engine, session));
+      const held = hold(engine, played);
+      onStop(held.abort);
+    }
+    return { engine, epoch, open };
+  });
 }
 
 export interface State {
@@ -143,16 +137,25 @@ export const STATES: State[] = [
   }),
 ];
 
-/** Runs `work` over `items`, `width` at a time. */
+/**
+ * Runs `work` over `items`, `width` at a time. After a failure nothing more is begun, and it is
+ * thrown once what was running has ended.
+ */
 export async function sideBySide<T>(
   items: readonly T[],
   width: number,
   work: (item: T) => Promise<void>,
 ): Promise<void> {
   const waiting = [...items];
-  await Promise.all(
+  const ran = await Promise.allSettled(
     Array.from({ length: width }, async () => {
-      for (let item = waiting.shift(); item !== undefined; item = waiting.shift()) await work(item);
+      for (let item = waiting.shift(); item !== undefined; item = waiting.shift()) {
+        await work(item).catch((error: unknown) => {
+          waiting.length = 0;
+          throw error;
+        });
+      }
     }),
   );
+  for (const one of ran) if (one.status === "rejected") throw one.reason;
 }

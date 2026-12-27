@@ -53,7 +53,14 @@ export async function startEngine(spec = "miniature"): Promise<Engine> {
     errors = (errors + chunk.toString("utf8")).slice(-4000);
   });
   const exited = new Promise<void>((done) => child.once("exit", () => done()));
-  await new Promise<void>((done, fail) => {
+  const stop = async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGTERM");
+      await exited;
+    }
+    rmSync(folder, { recursive: true, force: true });
+  };
+  const listening = new Promise<void>((done, fail) => {
     let out = "";
     child.stdout.on("data", (chunk: Buffer) => {
       out += chunk.toString("utf8");
@@ -61,23 +68,53 @@ export async function startEngine(spec = "miniature"): Promise<Engine> {
     });
     child.once("exit", (code) => fail(new Error(`engine exited ${code}:\n${errors}`)));
   });
-  const { home, ...codes } = JSON.parse(readFileSync(codesFile, "utf8")) as Record<string, string>;
-  if (home === undefined) throw new Error("the engine wrote no home");
-  const token = (name: string) => readFileSync(join(home, name), "utf8").trim();
-  return {
-    url: `http://127.0.0.1:${port}`,
-    home,
-    codes,
-    cliToken: token("token"),
-    bridgeToken: token("bridge-token"),
-    stop: async () => {
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill("SIGTERM");
-        await exited;
+  try {
+    await listening;
+    const { home, ...codes } = JSON.parse(readFileSync(codesFile, "utf8")) as Record<
+      string,
+      string
+    >;
+    if (home === undefined) throw new Error("the engine wrote no home");
+    const token = (name: string) => readFileSync(join(home, name), "utf8").trim();
+    return {
+      url: `http://127.0.0.1:${port}`,
+      home,
+      codes,
+      cliToken: token("token"),
+      bridgeToken: token("bridge-token"),
+      stop,
+    };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+}
+
+/**
+ * Runs `setUp`. What it hands to `onStop` is stopped by `stop`, newest first and each even when
+ * another fails; a setup that fails has all of it stopped at once.
+ */
+export async function started<T>(
+  setUp: (onStop: (undo: () => unknown) => void) => Promise<T>,
+): Promise<T & { stop(): Promise<void> }> {
+  const undos: (() => unknown)[] = [];
+  const stop = async () => {
+    const failed: unknown[] = [];
+    for (const undo of undos.splice(0).reverse()) {
+      try {
+        await undo();
+      } catch (error) {
+        failed.push(error);
       }
-      rmSync(folder, { recursive: true, force: true });
-    },
+    }
+    if (failed.length > 0) throw new AggregateError(failed, "not everything was stopped");
   };
+  try {
+    return { ...(await setUp((undo) => undos.push(undo))), stop };
+  } catch (error) {
+    await stop().catch(() => {});
+    throw error;
+  }
 }
 
 /** Exchanges a one-time code, as the page does. */

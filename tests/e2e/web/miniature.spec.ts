@@ -38,6 +38,15 @@ test("the miniature code and the web code both survive the limit of outstanding 
   } finally {
     await engine.stop();
   }
+  // Started for no spec of its own, it keeps the five codes it kept before this spec had one.
+  const other = await startEngine("");
+  try {
+    for (const name of ["accessibility", "movement", "breaks", "lighting", "web"]) {
+      expect(await pair(other, other.codes[name] as string), `pairing with \`${name}\``).toBe(200);
+    }
+  } finally {
+    await other.stop();
+  }
 });
 
 /** A request cancels the trip; the step to a safe place takes this long at most. */
@@ -57,7 +66,7 @@ test.describe("the Everyday minute, played as it happens", () => {
   });
 
   test("a request, a label and a change in the other project show within a second, mid-walk", () => {
-    const { probe } = minute.frames.get(EVERYDAY_SCORE_MS) as Read;
+    const { probe } = minute;
     const walker = probe.samples.find((s) => s.agent.endsWith(SESSION.walker))?.agent ?? "";
     const measured = updates().map(({ id }) => {
       const { received, shown } = probe.seen[id] ?? {};
@@ -81,6 +90,10 @@ test.describe("the Everyday minute, played as it happens", () => {
     expect(
       measured.filter((m) => m.ms === undefined).map((m) => m.id),
       "updates received and shown",
+    ).toEqual([]);
+    expect(
+      measured.filter((m) => (m.ms ?? 0) < 0).map((m) => m.id),
+      "painted before the page had received them",
     ).toEqual([]);
     expect(
       MID_WALK.filter((id) => !measured.find((m) => m.id === id)?.midWalk),
@@ -118,7 +131,9 @@ test.describe("the Everyday minute, played as it happens", () => {
       ),
     );
     // The two at Workshop, and what each does with which file. Where a robot stands is told by
-    // the picture alone, so nothing here names a place on the screen for one.
+    // the picture alone, so nothing here names a place on the screen for one. The helper reads at
+    // Archives in the table of fixtures/moments/README.md, but a helper stands with the one it
+    // works for: at 00:30 it is beside the one who asks.
     soft(of(SESSION.layer)?.text).toBe(
       `Brindlefin ${clock(STARTED.layer)} Kite Fen Editing canopy-layer.ts`,
     );
@@ -145,7 +160,7 @@ test.describe("the Everyday minute, played as it happens", () => {
 
   /** The moving moments of the minute at which no card of that figure said it was on the way. */
   function unsaid() {
-    const { probe } = minute.frames.get(EVERYDAY_SCORE_MS) as Read;
+    const { probe } = minute;
     const stopped = probe.seen["request at 00:24"]?.shown ?? Number.NaN;
     const walker = probe.samples.find((s) => s.agent.endsWith(SESSION.walker))?.agent ?? "";
     const moved = movements(probe.samples);
@@ -436,7 +451,7 @@ test("the measuring sees a request that is cut, covered or faint", async ({ brow
   }
 });
 
-test("what is written straight on the city has AA contrast in every theme, day and night", async ({
+test("what is written on the city and on a card that asks has AA contrast in every theme", async ({
   browser,
 }) => {
   test.setTimeout(150_000);
@@ -444,23 +459,27 @@ test("what is written straight on the city has AA contrast in every theme, day a
   try {
     const { page } = await stage.open();
     await expect(page.locator("[data-place-sign]:visible")).toHaveCount(6, { timeout: 30_000 });
-    const texts = '[data-place-sign], [data-slot="header"] *';
+    await expect(page.locator("[data-request]")).toHaveCount(2);
+    // axe cannot judge the signs, the header on the city, or a card's words on its gradient.
+    const texts = '[data-place-sign], [data-slot="header"] *, [data-request] *';
     const faint: string[] = [];
-    let count = 0;
+    let read: Awaited<ReturnType<typeof written>> = [];
     let closest = { times: Number.POSITIVE_INFINITY, text: "" };
     for (const { theme, dayNight } of LOOKS) {
       await wear(page, theme, dayNight);
-      const read = await written(page, texts);
-      count = read.length;
+      read = await written(page, texts);
       for (const { name, ratio, least } of read) {
         const text = `${theme} ${dayNight} | ${name}: ${ratio.toFixed(2)} of ${least}`;
         if (ratio < least) faint.push(text);
         if (ratio / least < closest.times) closest = { times: ratio / least, text };
       }
     }
-    console.log(`texts read from the pixels in each look: ${count}`);
+    console.log(`texts read from the pixels in each look: ${read.length}`);
     console.log(`closest to its limit: ${closest.text}`);
-    expect(count, "the six places and the header's words").toBeGreaterThan(6);
+    const names = read.map((t) => t.name).join("\n");
+    expect(names, "the words of both cards that ask").toMatch(/pnpm test -- canopy/);
+    expect(names).toMatch(/Input unknown/);
+    expect(read.length, "the six places, the header's words and the cards'").toBeGreaterThan(20);
     for (const line of faint) console.log(`fault: ${line}`);
     expect(faint).toEqual([]);
     // It does see a faint one: a sign in grey on a grey halo.
@@ -472,6 +491,16 @@ test("what is written straight on the city has AA contrast in every theme, day a
     });
     const workshop = (await written(page, texts)).find((t) => t.name === "Workshop");
     expect(workshop?.ratio).toBeLessThan(4.5);
+    // And a gradient too dark for the card's dark ink, which axe never sees: it is taken away
+    // before axe looks.
+    await page.evaluate(() => {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(`[data-request] { background-image:
+        linear-gradient(#5c4a24, #5c4a24) !important; }`);
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    });
+    const unread = (await written(page, "[data-request] *")).filter((t) => t.ratio < t.least);
+    expect(unread.map((t) => t.name).join("\n")).toMatch(/pnpm test -- canopy/);
   } finally {
     await stage.stop();
   }
@@ -513,7 +542,8 @@ test("in four themes, day and night, every state shows its requests clear and re
       await view.close();
     });
   } finally {
-    for (const stage of cities.values()) await (await stage).stop();
+    // One that failed to start has stopped itself; each of the others is stopped whatever it does.
+    await Promise.allSettled([...cities.values()].map(async (stage) => (await stage).stop()));
   }
   console.log(`states measured in ${Math.round((Date.now() - began) / 1000)} s`);
   console.log(`elements axe could not judge, most in one look: ${unjudged.join(", ")}`);

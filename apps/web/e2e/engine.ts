@@ -27,7 +27,9 @@ mkdirSync(dirname(CODES_FILE), { recursive: true });
 // the oldest, so the codes of the spec this run is for (E2E_SPEC, set by e2e/run.ts) are issued
 // last and always survive; the smoke spec uses `paired` and `fresh`, every other spec its own name.
 // The root web config (E2E_SPEC `web`) runs the miniature spec too, so both its codes survive.
+// `miniature` is issued first, so that it pushes no other spec's code out of the default order.
 const CODE_NAMES = [
+  "miniature",
   "paired",
   "fresh",
   "interaction",
@@ -36,7 +38,6 @@ const CODE_NAMES = [
   "movement",
   "breaks",
   "lighting",
-  "miniature",
   "web",
 ];
 const spec = process.env.E2E_SPEC ?? "";

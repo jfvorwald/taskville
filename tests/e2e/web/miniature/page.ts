@@ -45,6 +45,16 @@ export async function openCity(
     timezoneId: look.timeZone ?? "UTC",
     reducedMotion: look.reducedMotion ? "reduce" : "no-preference",
   });
+  try {
+    return await drawn(context, engine, look);
+  } catch (error) {
+    await context.close().catch(() => {});
+    throw error;
+  }
+}
+
+/** The page of `context`, paired with `engine` and drawn. */
+async function drawn(context: BrowserContext, engine: Engine, look: Look): Promise<CityPage> {
   const commands: string[] = [];
   // Nothing here ever allows: such a command is stopped before it leaves the page, and recorded.
   await context.route("**/v1/commands**", async (route) => {
