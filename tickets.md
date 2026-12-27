@@ -37,4 +37,5 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M11.28 | [Keep the mark when one of two side-by-side requests is answered](https://github.com/jfvorwald/taskville/issues/619) | open | lead | 27 | Pending | See the ticket |
 | M11.29 | [Same standing places on every run, and a hidden helper holds none](https://github.com/jfvorwald/taskville/issues/620) | open | lead | 18, 24 | Pending | See the ticket |
 | M11.30 | [Bring the running city to the approved look](https://github.com/jfvorwald/taskville/issues/621) | in progress | lead | 14, 15 | Pending | See the ticket |
-| M11.31 | [Announce a request that opened while the page was disconnected](https://github.com/jfvorwald/taskville/issues/623) | open | lead | 19 | Pending | See the ticket |
+| M11.31 | [Announce a request that opened while the page was disconnected](https://github.com/jfvorwald/taskville/issues/623) | done | lead | 19 | c421116c | `LivingMiniature.attention` and `connect` tests in 8,781 workspace and 1,893 browser tests. Merged #647 at 718bc213 |
+| M11.33 | [Jump to latest: a browser test fails now and then on a busy machine](https://github.com/jfvorwald/taskville/issues/614) | done | lead | none | 40b3799a | `LiveRowGrowth` and `LiveTouchScroll` in 1,876 browser tests, 8,761 workspace tests. Merged #646 at c421116c |

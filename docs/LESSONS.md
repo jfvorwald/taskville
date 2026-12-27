@@ -20,6 +20,12 @@ Entry format:
 
 ## Entries
 
+### L-263. A test that fails now and then may be right
+- **Date** 2026-12-26 · **Milestone** M11 · **Ticket** #614 · **Recorded by** lead
+- **What happened** A scroll test failed once on a busy machine and was filed as too slow. Slowing the browser up to 50 times never made it fail. The log of the failed run listed the rows on screen, and they were those of the bottom. The page had put a reader back who had scrolled up.
+- **Lesson** Slowness is a guess until slowing the machine makes the test fail. The picture or the log of the failed run says more than a rerun.
+- **Action** Before giving a flaky test more time, make it fail on purpose and compare that with what the failed run left behind.
+
 ### L-262. Review the whole branch once more before the merge
 - **Date** 2026-12-26 · **Milestone** M11 · **Ticket** #587 · **Recorded by** lead
 - **What happened** The whole branch was reviewed once when its four stages were done. After that only each round of fixes was reviewed. A second review of the whole branch, before the merge, found nine more. One left a recording on screen after the window was unpaired.
