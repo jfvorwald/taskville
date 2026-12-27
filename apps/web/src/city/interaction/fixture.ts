@@ -62,7 +62,8 @@ export function installFixtureProbe(agents: readonly AgentView[]): () => void {
   const points: Record<string, readonly [number, number, number]> = {
     "fixture:empty": [0, 0, 14],
   };
-  for (const a of agents) points[`fixture:${a.id}`] = [a.placement.x, 0.55, a.placement.z];
+  // At the chest: lower down, a robot seen from the front has a gap between its legs.
+  for (const a of agents) points[`fixture:${a.id}`] = [a.placement.x, 1.2, a.placement.z];
   const review = CITY_LAYOUT.areas.find((a) => a.id === "review");
   if (review) points["fixture:review"] = [review.footprint.cx, 2, review.footprint.cz];
   worldAnchors.replaceAnchors("fixture:", points);
