@@ -1316,3 +1316,43 @@ describe("a demo's Bash request", () => {
     expect(asking(requestId, toolName, "pnpm lint")).toBe("Permission needed · Input unknown");
   });
 });
+
+// M11.30 (#621): the team is said in words, as a helper says whose it is.
+describe("a teammate", () => {
+  const emit = eventLog("p");
+  const member = (id: string, kind: "lead" | "teammate", name: string) =>
+    emit(
+      "agent.registered",
+      { sourceAgentId: id, displayName: name, role: "main", kind, teamId: "t1" },
+      of(0, id, `s-${id}`),
+    );
+  const agents = scoped({
+    p: [member("lin", "lead", "Lin"), member("bo", "teammate", "Bo")],
+  });
+  const identities = identify(agents, "UTC");
+  const say = (id: string, over: Partial<DescriptionOptions> = {}) =>
+    describeAgent(agents.find((a) => a.agentId === id) as ScopedAgent, {
+      now: Date.parse(at(5)),
+      timeZone: "UTC",
+      privacy: false,
+      surface: "browser",
+      identities,
+      ...over,
+    });
+
+  it("names the recorded lead as the lead's own card does", () => {
+    expect(say("bo", { leadAgentId: "lin" }).parent).toBe(`Teammate of ${say("lin").name}`);
+    expect(say("lin").parent).toBeUndefined();
+  });
+
+  it("says only Teammate where no lead is recorded or known", () => {
+    expect(say("bo").parent).toBe("Teammate");
+    expect(say("bo", { leadAgentId: "nobody" }).parent).toBe("Teammate");
+  });
+
+  it("follows a helper's rules under privacy", () => {
+    const lead = say("lin", { privacy: true }).name;
+    expect(lead).toMatch(/^Session \d+$/u);
+    expect(say("bo", { privacy: true, leadAgentId: "lin" }).parent).toBe(`Teammate of ${lead}`);
+  });
+});

@@ -43,6 +43,8 @@ export interface DescriptionOptions {
   readonly askedAt?: string;
   /** Every session the agent owns. Without it only `ScopedAgent.session` is known. */
   readonly sessions?: readonly Session[];
+  /** A teammate's lead, by the agent panel's family rule. Absent where none is recorded. */
+  readonly leadAgentId?: string;
 }
 
 export type DescriptionState =
@@ -417,6 +419,13 @@ export function describeAgent(agent: ScopedAgent, options: DescriptionOptions): 
       ? `You asked ${asked}`
       : undefined);
   const quoting = `${line} ${second ?? ""}`.includes("“");
+  // Whose they are, with the other's name as its own card says it.
+  const under = (word: "Helper" | "Teammate", id: string | undefined): string | undefined => {
+    if (id === undefined) return undefined;
+    const key = JSON.stringify([agent.projectId, id]);
+    const other = nameOf(key, quoting || name.includes("“"));
+    return other === undefined ? undefined : `${word} of ${other}`;
+  };
   const name = nameOf(
     agent.key,
     quoting,
@@ -440,13 +449,9 @@ export function describeAgent(agent: ScopedAgent, options: DescriptionOptions): 
       title: withheld ? undefined : localQuote(session?.title),
       task: withheld ? undefined : localQuote(options.task),
       parent:
-        record.parentAgentId === undefined
-          ? undefined
-          : (() => {
-              const key = JSON.stringify([agent.projectId, record.parentAgentId]);
-              const parent = nameOf(key, quoting || name.includes("“"));
-              return parent === undefined ? undefined : `Helper of ${parent}`;
-            })(),
+        record.kind === "teammate"
+          ? (under("Teammate", options.leadAgentId) ?? "Teammate")
+          : under("Helper", record.parentAgentId),
       folder:
         withheld || session?.workingDirectory === undefined
           ? undefined
