@@ -47,7 +47,8 @@ const CLOCK_TICK_MS = 1000;
 /** Why Live and Files read nothing of a project that is not up to date. */
 const UNREAD = {
   connecting: "Connecting to Taskville...",
-  stale: "Connection lost.",
+  // Also while a gap is filled with the connection fine, so not that it is lost.
+  stale: "Not up to date.",
   failed: "Taskville cannot be reached.",
 } as const;
 

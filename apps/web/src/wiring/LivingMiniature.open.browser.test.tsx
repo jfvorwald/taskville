@@ -98,7 +98,8 @@ describe("what is open and its project", () => {
 
       const beta = harness.engine.hold((url) => url.includes("/projects/beta/snapshot"));
       act(() => harness.engine.gap("beta"));
-      await expect.poll(shown, WAIT).toBe("Connection lost.");
+      // A gap being filled: the connection may be fine, so it is not said to be lost.
+      await expect.poll(shown, WAIT).toBe("Not up to date.");
       expect(harness.listening()).toEqual([]);
       await expect
         .element(page.getByRole("tab", { name }))
