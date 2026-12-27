@@ -1065,7 +1065,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   function spawnPoint(w: Walker, parentId: string | undefined, asks: boolean): Waypoint {
     const taken = (at: { x: number; z: number }) => {
       for (const o of walkers.values()) {
-        if (o !== w && !o.view.gone && !bodiless(o) && dist(o.view, at) < spacing * 1.5) return true;
+        if (o !== w && !o.view.gone && !bodiless(o) && dist(o.view, at) < spacing * 1.5)
+          return true;
       }
       return false;
     };
