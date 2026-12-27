@@ -702,16 +702,17 @@ describe("sound, title and notifications", () => {
       act(() => harness.engine.publish(member(harness.projects.alpha.emit, "mate", "Mate")));
       await expect.poll(() => rows().length, WAIT).toBe(3);
     };
-    const noticed = (harness: Harness, heuristic: boolean) =>
+    /** What the teammate's session asks, as `sourceId` tells it. */
+    const mateAsks = (
+      harness: Harness,
+      requestId: string,
+      more: Record<string, unknown> = {},
+      sourceId = "claude-code",
+    ) =>
       harness.projects.alpha.emit(
         "request.opened",
-        {
-          requestId: "notice",
-          kind: "permission",
-          toolName: "Bash",
-          ...(heuristic ? { heuristic } : {}),
-        },
-        { agentId: "mate", sessionId: "s2", sourceId: "claude-code" },
+        { requestId, kind: "permission", ...more },
+        { agentId: "mate", sessionId: "s2", sourceId },
       );
     const mates = () =>
       attentionStore.getState().feed.alpha?.attention.filter((r) => r.agentId === "mate");
@@ -722,7 +723,7 @@ describe("sound, title and notifications", () => {
       const { alpha } = harness.projects;
       const shown = await listening(harness, 2);
       await teammate(harness);
-      act(() => harness.engine.publish(noticed(harness, false)));
+      act(() => harness.engine.publish(mateAsks(harness, "notice", { toolName: "Bash" })));
       await expect.poll(() => shown.length, WAIT).toBe(1);
       await reconnected(harness, missed(harness, bridged(alpha.emit, "mate", "s2", "hold")));
       await expect.poll(() => mates()?.map((r) => r.requestId), WAIT).toEqual(["hold"]);
@@ -738,16 +739,17 @@ describe("sound, title and notifications", () => {
     it("says nothing of a missed guess under strict attribution, until it is confirmed", async () => {
       getSettingsStore().set("strictAttribution", true);
       const harness = twins();
-      const { alpha } = harness.projects;
       const shown = await listening(harness, 2);
       await teammate(harness);
-      await reconnected(harness, missed(harness, noticed(harness, true)));
+      // Without a tool name, so the request that confirms it merges into it.
+      await reconnected(harness, missed(harness, mateAsks(harness, "notice", { heuristic: true })));
       await expect.poll(() => mates()?.map((r) => r.requestId), WAIT).toEqual(["notice"]);
       await after(harness, shown);
       expect(told(shown)).toEqual([["alpha", "now"]]);
       expect(audio.cues).toEqual(["chime"]);
-      act(() => harness.engine.publish(bridged(alpha.emit, "mate", "s2", "hold")));
+      act(() => harness.engine.publish(mateAsks(harness, "hold", {}, BRIDGE_SOURCE_ID)));
       await expect.poll(() => told(shown), WAIT).toContainEqual(["alpha", "hold"]);
+      expect(mates()).toMatchObject([{ requestId: "hold", mergedRequestIds: ["notice"] }]);
       expect(audio.cues).toEqual(["chime", "chime"]);
     });
 
