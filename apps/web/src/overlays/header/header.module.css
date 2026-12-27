@@ -182,6 +182,13 @@
   background: var(--tv-project);
 }
 
+.unread {
+  flex: none;
+  font-size: 0.75rem;
+  font-style: italic;
+  white-space: nowrap;
+}
+
 .waiting {
   flex: none;
   min-width: 20px;
@@ -221,6 +228,16 @@
   color: var(--tv-need-text);
 }
 
+/* By day those words turn olive or brown on the light themes' skies and read as switched off, so
+   the button wears the request colour itself there. */
+:global(
+    :root[data-mode="day"]:is([data-theme="aero"], [data-theme="solarpunk"], [data-theme="steampunk"])
+  )
+  .need {
+  background: var(--tv-need-bg);
+  color: var(--tv-need-ink);
+}
+
 .number {
   font-variant-numeric: tabular-nums;
 }
@@ -253,6 +270,22 @@
   position: fixed;
   top: 16px;
   right: 68px;
+}
+
+/* History stands beside it at a fixed place: the mark alone, however large the window. */
+.sound .action {
+  width: 44px;
+  padding: 0;
+}
+
+/* History is drawn into the header by its owner, and takes the bar's type and spacing. */
+@media (min-width: 1190px) and (min-height: 705px) {
+  :global([data-history-bar] > button[aria-label="History"]) {
+    padding: 0 10px;
+    font-family: inherit;
+    font-weight: inherit;
+    line-height: inherit;
+  }
 }
 
 .sound::before {
@@ -436,10 +469,28 @@
     font-size: 0.875rem;
   }
 
-  .recent span {
+  .recent .words {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+}
+
+/* The smallest windows' foot is one line: the sentence is cut there, and its age is not. */
+@media (max-height: 539px) {
+  .recent .words {
+    display: flex;
+  }
+
+  .recent .what {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .recent .age {
+    flex: none;
+    white-space: pre;
   }
 }
 

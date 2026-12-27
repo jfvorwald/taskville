@@ -48,12 +48,13 @@ const OFFLINE = "Engine offline. This is what was last known.";
 const BEHIND = "Not up to date. This is what was last known.";
 
 /** Two projects with one person each, and the city over both. */
-async function city() {
+async function city(before?: (engine: FakeCityEngine) => void, { streamed = true } = {}) {
   const engine = new FakeCityEngine();
   for (const project of ["p", "q"]) {
     const emit = eventLog(project);
     engine.add(project, [register(emit, `${project}-person`)]);
   }
+  before?.(engine);
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), location.origin);
     if (url.pathname !== "/v1/attention/events" || url.searchParams.has("view")) {
@@ -79,7 +80,7 @@ async function city() {
     </StrictMode>,
     { container },
   );
-  await vi.waitFor(() => expect(engine.openStreams).toBe(1), WAIT);
+  if (streamed) await vi.waitFor(() => expect(engine.openStreams).toBe(1), WAIT);
   await expect.element(page.getByRole("button", { name: /^Agents/u }), WAIT).toBeVisible();
   return engine;
 }
@@ -139,4 +140,163 @@ it("says the engine is offline, also after one project could not be read", async
   engine.fail(isStream, () => new Response("{}", { status: 503 }), 1_000);
   engine.drop();
   await expect.element(page.getByText(OFFLINE), WAIT).toBeVisible();
+});
+
+// M11.39: a project that was not read has nobody who needs anything, and must not look like that.
+const snapshotOfQ = (url: string) => isSnapshot(url) && url.includes("/q/");
+const gone = () => new Response("{}", { status: 503 });
+// An answer that is no snapshot: the project is given up, where a 503 would be asked again.
+const garbled = () => Response.json({ not: "a snapshot" });
+const partialSign = () => page.getByRole("img", { name: "Totals are partial" });
+const tab = (name: string) => page.getByRole("button", { name, exact: true });
+
+it("says on its tab that a project was not loaded", async () => {
+  await page.viewport(1440, 900);
+  await city((engine) => engine.fail(snapshotOfQ, garbled, 1_000));
+  await expect.element(tab("Project q: not loaded"), WAIT).toBeVisible();
+  expect(tab("Project q: not loaded").element().textContent).toContain("not loaded");
+  // The one that was read is called by its name, and the totals still say they are short.
+  await expect.element(tab("Project p")).toBeVisible();
+  await expect.element(partialSign()).toBeVisible();
+});
+
+it("says on its tab that a project is still being read, and no longer once it is", async () => {
+  await page.viewport(1440, 900);
+  let release = () => {};
+  await city((engine) => {
+    release = engine.hold(snapshotOfQ).release;
+  });
+  await expect.element(tab("Project q: loading"), WAIT).toBeVisible();
+  release();
+  await expect.element(tab("Project q"), WAIT).toBeVisible();
+  expect(tab("Project q").element().textContent).not.toContain("loading");
+});
+
+it("says so in the list of projects on a small window", async () => {
+  await page.viewport(390, 844);
+  await city((engine) => engine.fail(snapshotOfQ, garbled, 1_000));
+  await expect
+    .element(page.getByRole("option", { name: "Project q (not loaded)" }), WAIT)
+    .toBeInTheDocument();
+  await expect.element(page.getByRole("option", { name: "Project p" })).toBeInTheDocument();
+});
+
+it.each([
+  ["at desktop size", 1440, 900],
+  ["on a phone", 390, 844],
+])(
+  "does not call the totals partial while the engine is offline, %s",
+  async (_n, width, height) => {
+    await page.viewport(width, height);
+    const engine = await city();
+    engine.fail(isStream, gone, 1_000);
+    engine.drop();
+    await expect.element(page.getByText(OFFLINE), WAIT).toBeVisible();
+    expect(partialSign().elements()).toEqual([]);
+  },
+);
+
+it("does not say a project is being read while the engine is offline", async () => {
+  await page.viewport(1440, 900);
+  const engine = await city((made) => {
+    made.hold(snapshotOfQ);
+  });
+  await expect.element(tab("Project q: loading"), WAIT).toBeVisible();
+  engine.fail(isStream, gone, 1_000);
+  engine.drop();
+  await expect.element(tab("Project q: not loaded"), WAIT).toBeVisible();
+});
+
+/** What a CSS colour paints, whichever way the browser spells it. */
+function painted(colour: string): number[] {
+  const context = document.createElement("canvas").getContext("2d") as CanvasRenderingContext2D;
+  context.fillStyle = colour;
+  context.fillRect(0, 0, 1, 1);
+  return [...context.getImageData(0, 0, 1, 1).data];
+}
+/** Close to the request colour, #ffb657. */
+const amber = (colour: string): boolean => {
+  const [r = 0, g = 0, b = 0, alpha = 0] = painted(colour);
+  return alpha > 200 && Math.hypot(r - 255, g - 182, b - 87) < 100;
+};
+
+it("shows who needs you in the request colour, in every theme by day and by night", async () => {
+  await page.viewport(1440, 900);
+  await city((engine) => {
+    const emit = eventLog("p");
+    const person = register(emit, "p-person");
+    const asks = emit(
+      "request.opened",
+      { requestId: "r1", kind: "input" },
+      { agentId: "p-person" },
+    );
+    engine.add("p", [person, asks]);
+  });
+  // The header's own button: its whole name is the count.
+  const button = page.getByRole("button", { name: "1 needs you", exact: true });
+  await expect.element(button, WAIT).toBeVisible();
+  const root = document.documentElement;
+  const before = { theme: root.dataset.theme, mode: root.dataset.mode };
+  const unlike: string[] = [];
+  for (const theme of ["cyberpunk", "aero", "solarpunk", "steampunk"]) {
+    for (const mode of ["day", "night"]) {
+      Object.assign(root.dataset, { theme, mode });
+      const style = getComputedStyle(button.element());
+      // Filled with it, or written in it. Its dark ink is checked where it is the fill.
+      const filled = amber(style.backgroundColor) && painted(style.color)[0] === 12;
+      if (!filled && !amber(style.color)) unlike.push(`${theme} ${mode}: ${style.color}`);
+    }
+  }
+  Object.assign(root.dataset, before);
+  expect(unlike).toEqual([]);
+});
+
+it.each([
+  [1440, 900],
+  [2560, 1440],
+])("sets History in the type and spacing of the rest of the bar, %i x %i", async (w, h) => {
+  await page.viewport(w, h);
+  await city();
+  const history = page.getByRole("button", { name: "History", exact: true });
+  await expect.element(history, WAIT).toBeVisible();
+  await document.fonts.ready;
+  const agents = page.getByRole("button", { name: /^Agents/u }).element();
+  const type = (element: Element) => {
+    const s = getComputedStyle(element);
+    return [s.fontFamily, s.fontSize, s.fontWeight, s.paddingLeft, s.paddingRight, s.columnGap];
+  };
+  expect(type(history.element())).toEqual(type(agents));
+  // Room on both sides of the rule that sets sound and settings apart.
+  const sound = page.getByRole("button", { name: "Sound", exact: true }).element();
+  const gap = sound.getBoundingClientRect().left - history.element().getBoundingClientRect().right;
+  expect(gap).toBeGreaterThanOrEqual(12);
+});
+
+// The list of projects can be answered before the city's stream has named any.
+const cityStream = (url: string) => url.includes("view=city");
+
+it("says a project only the engine's list names is being read, before the stream does", async () => {
+  await page.viewport(1440, 900);
+  let release = () => {};
+  await city(
+    (engine) => {
+      release = engine.hold(cityStream).release;
+    },
+    { streamed: false },
+  );
+  await expect.element(tab("Project q: loading"), WAIT).toBeVisible();
+  release();
+  await expect.element(tab("Project q"), WAIT).toBeVisible();
+});
+
+it("says such a project is not loaded while the engine is offline", async () => {
+  await page.viewport(1440, 900);
+  const engine = await city();
+  engine.fail(isStream, gone, 1_000);
+  engine.drop();
+  await expect.element(page.getByText(OFFLINE), WAIT).toBeVisible();
+  engine.add("r", [register(eventLog("r"), "r-person")]);
+  // The list is read again when a project's tab is reached.
+  (tab("Project p").element() as HTMLElement).focus();
+  await expect.element(tab("Project r: not loaded"), WAIT).toBeVisible();
 });

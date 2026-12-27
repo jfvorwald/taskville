@@ -321,6 +321,43 @@
   white-space: nowrap;
 }
 
+/* The card's number on the robot that asks: small, in the request's colour, with a dark edge. */
+.askMark {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  min-width: calc(20 * var(--tv-u, 1px));
+  height: calc(20 * var(--tv-u, 1px));
+  padding-inline: 4px;
+  border: 1.5px solid var(--tv-need-ink);
+  border-radius: 999px;
+  color: var(--tv-need-ink);
+  background: var(--tv-need-bg);
+  font-size: calc(13 * var(--tv-u, 1px));
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+/* Under the desktop size the city is a band under the header, and its drawing starts there. */
+.layer.small {
+  top: var(--tv-head, 56px);
+  bottom: auto;
+  height: var(--tv-city, 34vh);
+}
+
+/* The robots are small there, and the number with them. */
+.small .askMark {
+  min-width: 16px;
+  height: 16px;
+  padding-inline: 3px;
+  border-width: 1px;
+  font-size: 12px;
+}
+
 /* The waiting lines' counts: a name's plate, with a number for a name. */
 .count {
   min-width: 44px;
