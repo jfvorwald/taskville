@@ -362,7 +362,8 @@ export function buildCityLayout(): CityLayout {
 
   // Plaza: a center node and four doors, each joined to the street midpoint beside it.
   const plazaNodeId = "plaza:center";
-  addNode({ id: plazaNodeId, x: 0, z: 0, kind: "plaza" });
+  // Off the exact middle, so the raised hand of one who asks here lies on no Workshop desk.
+  addNode({ id: plazaNodeId, x: 0.3, z: 0.65, kind: "plaza" });
   addEdge(plazaNodeId, northeastApproach);
   // Serve the Workshop bays from the plaza side without crossing the queue
   // or sending visitors through an occupied plaza door.
