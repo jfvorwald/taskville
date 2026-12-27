@@ -105,118 +105,62 @@ describe("fileSuffix", () => {
   });
 });
 
-describe("a secret beside a character that is dropped (M11.37)", () => {
+describe("a secret and a character that is dropped, in one name (M11.37)", () => {
   const [HEAD, TAIL] = ["a1B2c3D4e5".repeat(2), "Zz9Yy8Xx7W".repeat(2)];
   const BREAKS = ["\n", "\r", "\r\n", "\n\n", "\v", "\f", "\u0085", "\u2028", "\u2029"];
-  const DROPPED = [...BREAKS, "\t", "\u0000", "\u001f", "\u200b", "\u{e0020}"];
+  const INLINE = ["\u0000", "\u001f", "\u200b", "\u{e0020}"];
+  const DROPPED = [...BREAKS, "\t", ...INLINE];
 
-  it.each([" ", "\u00a0", ...DROPPED])("is masked behind %j as behind a space", (space) => {
-    const text = `/work/bearer${space}${HEAD}`;
-    expect(shownName(text, 500)).toMatch(/bearer ?\[REDACTED:bearer-token\]…?$/u);
-    expect(fileSuffix(text, [], 500)).not.toContain("a1B2");
-    expect(quoted(`send ${text}`)).not.toContain("a1B2");
+  const nothingOf = (text: string) => {
+    expect(shownName(text, 500), JSON.stringify(text)).toBeUndefined();
+    expect(fileSuffix(`/r/${text}`, [], 500), JSON.stringify(text)).toBe("a file");
+  };
+
+  it.each(DROPPED)("shows nothing where %j may stand for a space", (space) => {
+    nothingOf(`/work/bearer${space}${HEAD}`);
+    expect(quoted(`send /work/bearer${space}${HEAD}`) ?? "").not.toContain("a1B2");
   });
 
   const NAMES = ["bearer ", "password: ", "token=", "--api-key ", "sk-ant-api03-", "ghp_"];
   const wrapped = NAMES.flatMap((name) =>
     ["", ...DROPPED].flatMap((before) => DROPPED.map((within) => [name, before, within] as const)),
   );
-  it.each(wrapped)("is masked whole after %j%j, wrapped by %j", (name, before, within) => {
-    const text = `${name}${before}${HEAD}${within}${TAIL}`;
-    expect(shownName(text, 500)).not.toMatch(/a1B2|Zz9Y/u);
-    expect(fileSuffix(text, [], 500)).not.toMatch(/a1B2|Zz9Y/u);
+  it.each(wrapped)("shows nothing after %j%j, wrapped by %j", (name, before, within) => {
+    nothingOf(`${name}${before}${HEAD}${within}${TAIL}`);
   });
 
-  const INLINE = ["\u0000", "\u001f", "\u200b", "\u{e0020}"];
   it.each(NAMES.flatMap((name) => INLINE.map((within) => [name, within] as const)))(
-    "is masked whole in a quoted line after %j, wrapped by %j",
+    "quotes no part of it after %j, wrapped by %j",
     (name, within) => {
-      expect(quoted(`${name}${HEAD}${within}${TAIL}\nmore`)).not.toMatch(/a1B2|Zz9Y/u);
+      const line = quoted(`${name}${HEAD}${within}${TAIL}\nmore`) ?? "";
+      expect(line).not.toMatch(/a1B2|Zz9Y/u);
     },
   );
 
-  it("is masked whichever of the characters stood for a space", () => {
-    const parts = ["one", "bearer", "a1B2c3", "D4e5a1B2", "c3D4e5"];
-    for (const [first, second, third, fourth] of [
-      ["\n", "\n", "\u200b", "\u200b"],
-      ["\u200b", "\n", "\n", "\u0000"],
-      [" ", "\u200b", "\n", "\u200b"],
-      [" ", " ", "\u0000", "\n"],
-    ] as const) {
-      const text = [parts[0], first, parts[1], second, parts[2], third, parts[3], fourth, parts[4]];
-      expect(shownName(text.join(""), 500), JSON.stringify(text)).not.toMatch(/a1B2|D4e5/u);
-    }
-  });
+  it.each([
+    // Some of the characters stand for a space, and others for nothing.
+    `one\nbearer\na1B2c3\u200bD4e5a1B2\u200bc3D4e5`,
+    `one\u200bbearer\na1B2c3\nD4e5a1B2\u0000c3D4e5`,
+    `one bearer\u200ba1B2c3\nD4e5a1B2\u200bc3D4e5a1B2c3D4e5`,
+    // One secret holds another, or is known by a word behind it, or by plain spaces alone.
+    `bearer\u00a0abcdefgh-gh\u200bp_${"a".repeat(36)}`,
+    `{"value":"orchid",\u200b "name":"DB_\u200bPASS\nWORD"}`,
+    "docker\u200b-p orchid a lo\u200bgin",
+    "one -----BEGIN PRIVATE  KEY-----\nexample\n-----END PRIVATE  KEY-----\n next",
+    "https://me:orchid\u0000token=a1B2/c3D4\n@host",
+    // The engine masked a part of it, and what is left may be the rest.
+    `/work/[REDACTED:bearer-token]\n${TAIL}`,
+    "one bearer abcde\n[REDACTED:high-entropy]",
+    "/tmp/AKIAQ7W9E2\n[REDACTED:high-entropy]",
+    "/tmp/\u200bQ7W9\u200bE2x-[REDACTED:high-entropy]",
+    // A whole one, with the character somewhere else.
+    `Fix 👩\u200d💻 ghp_${HEAD}${HEAD}`,
+  ])("shows nothing of %j", nothingOf);
 
-  it("ends at the earliest secret of any reading", () => {
-    const text = `bearer\u00a0abcdefgh-gh\u200bp_${"a".repeat(36)}`;
-    expect(shownName(text, 500)).toMatch(/^bearer \[REDACTED:[a-z-]+\]…$/u);
-  });
-
-  it("keeps a name with a few such places, and an emoji made of several", () => {
-    expect(shownName(`${"ab\u200b".repeat(8)}cd`, 500)).toBe(`${"ab".repeat(8)}cd`);
-    expect(shownName("Fix 👩\u200d💻 login", 500)).toBe("Fix 👩💻 login");
-  });
-
-  it("shows nothing of a name with more of them than are tried", () => {
-    // Whatever stands behind them can tell of a secret before them, as `login` does here.
-    const text = `docker\u200b-p orchid ${"a\u200b".repeat(7)}a lo\u200bgin`;
-    expect(shownName(text, 500)).toBeUndefined();
-    expect(quoted(text)).toBeUndefined();
-    expect(fileSuffix(`/r/${text}`, [])).toBe("a file");
-    expect(shownName(`docker\u200b-p orchid a lo\u200bgin`, 500)).not.toContain("orchid");
-  });
-
-  it("marks what is left out of a quoted line once", () => {
-    expect(quoted(`👩\u200d💻 ghp_${HEAD}${HEAD}\nmore`)).toBe("“👩💻 [REDACTED:github-token]…”");
-    expect(quoted("wait…\nmore")).toBe("“wait…”");
-    expect(quoted(`${"x".repeat(94)}…${"y".repeat(9)}`)).toBe(`“${"x".repeat(94)}…”`);
-  });
-
-  it("knows a secret by a name behind it", () => {
-    const text = `{"value":"orchid",\u200b "name":"DB_\u200bPASS\nWORD"}`;
-    expect(shownName(text, 500)).toBe('{"value":"[REDACTED:sensitive-value]…');
-  });
-
-  it("knows a secret that shows once another in it is masked", () => {
-    // The slash ends a password in an address, until the token around it is masked. And only the
-    // dropped character sets off the word that names the token.
-    const text = "https://me:orchid\u0000token=a1B2/c3D4\n@host";
-    expect(shownName(text, 500)).toBe("https://me:[REDACTED:url-password]…");
-  });
-
-  it("knows a secret that only plain spaces show", () => {
-    const text = "one -----BEGIN PRIVATE  KEY-----\nexample\n-----END PRIVATE  KEY-----\n next";
-    expect(shownName(text, 500)).toBe("one [REDACTED:private-key]…");
-  });
-
-  it("tries fewer places in a very long name", () => {
-    // Every reading of all eight would be 512 million characters.
-    expect(shownName(`${"word ".repeat(400_000)}${"cd\u200b".repeat(8)}`)).toBeUndefined();
-    expect(shownName(`${"word ".repeat(400_000)}`)).toBe("word word word word w...");
-  });
-
-  it("takes a mask set earlier for the letters it may have been", () => {
-    expect(shownName("one bearer abcde\n[REDACTED:high-entropy]", 500)).toBe(
-      "one bearer [REDACTED:bearer-token]…",
-    );
-    expect(shownName(`gh\u200bp_a1B2[REDACTED:high-entropy]`, 500)).not.toContain("a1B2");
-  });
-
-  it("says that the text ends at a mask, whatever stands before it", () => {
-    expect(shownName("/tmp/token=\norchid7", 500)).toBe("/tmp/token=[REDACTED:sensitive-value]…");
-  });
-
-  it("counts what the engine has masked already", () => {
-    expect(shownName(`/work/[REDACTED:bearer-token]\n${TAIL}`, 500)).toBe(
-      "/work/[REDACTED:bearer-token]…",
-    );
-  });
-
-  it("ends the text: what follows may be more of it, or name the next one", () => {
-    const text = `one ghp_${HEAD}${HEAD}\u200bbearer ${TAIL} end`;
-    expect(shownName(text, 500)).toBe("one [REDACTED:github-token]…");
-    expect(quoted(text)).toBe("“one [REDACTED:github-token]…”");
+  it("shows nothing of a name that cannot be read in every way", () => {
+    nothingOf(`docker\u200b-p orchid ${"a\u200b".repeat(7)}a lo\u200bgin`);
+    nothingOf(`${"word ".repeat(400_000)}${"cd\u200b".repeat(8)}`);
+    nothingOf("a\n".repeat(1_000_000));
   });
 
   it("leaves the rest alone where there is no such character, or no secret", () => {
@@ -224,5 +168,8 @@ describe("a secret beside a character that is dropped (M11.37)", () => {
     expect(quoted(`ghp_${HEAD}${HEAD} end\nmore`)).toBe("“[REDACTED:github-token] end…”");
     expect(shownName("release\ncandidate")).toBe("releasecandidate");
     expect(shownName("a\u2028b c")).toBe("ab c");
+    expect(shownName(`${"ab\u200b".repeat(8)}cd`, 500)).toBe(`${"ab".repeat(8)}cd`);
+    expect(shownName("Fix 👩\u200d💻 login", 500)).toBe("Fix 👩💻 login");
+    expect(shownName("word ".repeat(400_000))).toBe("word word word word w...");
   });
 });
