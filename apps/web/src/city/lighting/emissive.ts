@@ -1,8 +1,9 @@
 /**
  * The shared emissive level for window and lamp glow: one number in 0..1 that every glow material
  * is scaled by (ARCHITECTURE.md section 2.5, "one shared uniform for the emissives"). Pure: the
- * lighting controller's `nightness` in, a level out. A dim glow remains by day, so lit windows
- * read as lit, and it ramps to full as night falls.
+ * lighting controller's `nightness` in, a level out. A dim glow remains by day on the lights of the
+ * roofs, and it ramps to full as night falls. The street lamps are off by day (`duskShare`); some
+ * windows and the light at each door have a day level of their own (`openLevel`).
  */
 
 /** The glow level in full day: at most a quarter of the night level. */
@@ -25,12 +26,16 @@ export function paneBoost(level: number): number {
   return Math.min(PANE_DAY_BOOST, 1 / Math.max(level, 1 / PANE_DAY_BOOST));
 }
 
+/** How far the evening has come at a shared level: 0 in full day, 1 at night. */
+export function duskShare(level: number): number {
+  return Math.min(1, Math.max(0, (level - DAY_EMISSIVE) / (1 - DAY_EMISSIVE)));
+}
+
 /**
  * The level of windows and doors at a shared level. A palette may give them a day level of its
  * own, from which they rise to full as the street lamps do; without one they follow the lamps.
  */
 export function openLevel(level: number, openDay?: number): number {
   if (openDay === undefined) return level;
-  const night = Math.min(1, Math.max(0, (level - DAY_EMISSIVE) / (1 - DAY_EMISSIVE)));
-  return openDay + (1 - openDay) * night;
+  return openDay + (1 - openDay) * duskShare(level);
 }

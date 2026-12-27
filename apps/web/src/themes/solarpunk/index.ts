@@ -35,6 +35,7 @@ const tokens: ThemeTokens = {
   "--tv-city-bar-stool": "#d9a441",
   "--tv-city-smoke-bench": "#8a6a44",
   "--tv-city-window-glow": "#ffe9a8",
+  "--tv-city-open-day": "0.6",
   "--tv-city-halo": "#fffefa",
   "--tv-city-shade": "#aeb39a",
   "--tv-city-rim": "#c9efb4",

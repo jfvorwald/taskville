@@ -16,9 +16,16 @@ import {
 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { CityLayout } from "../layout/index.ts";
+import { duskShare } from "../lighting/emissive.ts";
 import { Instances } from "./Instances.tsx";
-import type { CityMaterials } from "./materials.ts";
-import { type BuildingPart, buildingParts, type PartShape, windowSites } from "./parts.ts";
+import { type CityMaterials, useEmissiveLevel } from "./materials.ts";
+import {
+  type BuildingPart,
+  buildingParts,
+  DARK_PANE,
+  type PartShape,
+  windowSites,
+} from "./parts.ts";
 
 const DOME_SEGMENTS = 48;
 const DOME_ROWS = 8;
@@ -339,6 +346,14 @@ export function Buildings({ layout, materials }: { layout: CityLayout; materials
   // The same list for as long as the layout: placing it again would show a faded building's
   // windows, which the fader has scaled to nothing.
   const windows = useMemo(() => windowSites(layout), [layout]);
+  // More windows come on as the evening does. Only their colors change.
+  const dusk = duskShare(useEmissiveLevel());
+  const panes = useMemo(() => {
+    const dark = new Color(DARK_PANE);
+    return windows.map(({ color, byDay }) =>
+      byDay ? new Color(color) : dark.clone().lerp(new Color(color), dusk),
+    );
+  }, [windows, dusk]);
   return (
     <group name="buildings" matrixAutoUpdate={false}>
       {buildings.map((building) => (
@@ -351,7 +366,12 @@ export function Buildings({ layout, materials }: { layout: CityLayout; materials
           />
         </group>
       ))}
-      <Instances geometry={windowGeometry} material={materials.windowGlow} items={windows} />
+      <Instances
+        geometry={windowGeometry}
+        material={materials.windowGlow}
+        items={windows}
+        tints={panes}
+      />
     </group>
   );
 }
