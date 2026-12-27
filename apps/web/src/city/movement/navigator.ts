@@ -8,6 +8,7 @@ import {
   type WorkAreaLayout,
   type WorkstationSlot,
 } from "../layout/index.ts";
+import { REBUILD_AFTER_MS } from "../runtime/rebuild.ts";
 import { silhouettes } from "./silhouette.ts";
 import { turnBetween, turnMs } from "./turn.ts";
 
@@ -1378,6 +1379,14 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     if (changed) reconcile();
   }
 
+  /** Walks everyone on by `ms`, in short steps. */
+  function walk(ms: number) {
+    for (let left = ms; left > 0; left -= STEP_MS) {
+      for (const w of walkers.values()) step(w, Math.min(STEP_MS, left));
+    }
+    for (const w of walkers.values()) settle(w);
+  }
+
   /** Somebody finished a walk since the last look for room. */
   let arrived = false;
 
@@ -1387,6 +1396,14 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   return {
     sync(intents, syncOptions = {}) {
       crew = syncOptions.crew ?? crew;
+      // The walk up to this moment first, so that what is new takes effect where each one is now.
+      // A long gap is a hidden page, which `tick` or the rebuild takes up.
+      const { nowMs, place } = syncOptions;
+      const ms = nowMs === undefined || lastTick === undefined ? 0 : nowMs - lastTick;
+      if (ms > 0 && ms < REBUILD_AFTER_MS && place !== true && !reducedMotion) {
+        walk(ms);
+        lastTick = nowMs;
+      }
       const seen = new Set<string>();
       const fresh: Walker[] = [];
       for (const intent of intents) {
@@ -1504,13 +1521,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         confirm(nowMs);
         for (const w of walkers.values()) snap(w);
       } else {
-        let left = dt;
-        while (left > 0) {
-          const ms = Math.min(STEP_MS, left);
-          for (const w of walkers.values()) step(w, ms);
-          left -= ms;
-        }
-        for (const w of walkers.values()) settle(w);
+        walk(dt);
         confirm(nowMs);
       }
       let freed = false;
