@@ -574,7 +574,7 @@ function put(board: Board, card: LayoutCard, found: Candidate): void {
  */
 type Price = readonly [
   requests: number,
-  waited: number,
+  waited: bigint,
   others: number,
   settled: number,
   cost: number,
@@ -582,7 +582,7 @@ type Price = readonly [
 
 function less(a: Price, b: Price): boolean {
   const at = a.findIndex((value, index) => value !== b[index]);
-  return at >= 0 && (a[at] as number) < (b[at] as number);
+  return at >= 0 && (a[at] as number | bigint) < (b[at] as number | bigint);
 }
 
 /** A layout, whose card stands where the viewer holds it, and who had to leave their place. */
@@ -627,7 +627,7 @@ function run(
   const costs = new Map<string, number>();
   const requests = request.cards.filter((card) => card.decision === true);
   let cost = 0;
-  const left = { requests: 0, waited: 0, others: 0, settled: 0 };
+  const left = { requests: 0, waited: 0n, others: 0, settled: 0 };
   const price = (): Price => [left.requests, left.waited, left.others, left.settled, cost];
   const beaten = () => limit !== undefined && !less(price(), limit);
   const down = (card: LayoutCard, found: Candidate) => {
@@ -660,7 +660,7 @@ function run(
       overflow.add(card.id);
       if (card.decision === true) {
         left.requests += 1;
-        left.waited += 2 ** (requests.length - requests.indexOf(card));
+        left.waited += 1n << BigInt(requests.length - requests.indexOf(card));
       } else {
         left.others += 1;
         if (stood?.has(card.id) === true) left.settled += 1;
@@ -736,7 +736,7 @@ function fresh(
       ...cards.filter((card) => card.id !== worst),
     ];
     found = run({ ...request, cards }, reserved, { ...choices, keep: false });
-    if (found.overflow.length === 0 && excess(found) < excess(best)) best = found;
+    if (less(found.price, best.price)) best = found;
   }
   return best;
 }

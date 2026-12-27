@@ -978,6 +978,33 @@ describe("a crowd in which somebody is left out whatever is tried", () => {
     expect(found).toMatchObject({ placed: [{ id: "1" }, { id: "4" }], overflow: ["2", "3"] });
   });
 
+  it("does not take a place beside a robot from its own card to shorten another's line a little", () => {
+    const near = body(725, 468);
+    const beside: Rect = { left: 600, top: 300, right: 850, bottom: 374 };
+    const far: Rect = { left: 552, top: 756, right: 802, bottom: 830 };
+    const between = { left: 0, top: beside.bottom + 5, right: 1440, bottom: far.top - 5 };
+    const found = layoutCards({
+      viewport: VIEW,
+      reserved: [
+        ...but(beside).filter((wall) => wall.top === 0 && wall.bottom < 300),
+        ...but(far).filter((wall) => wall.top > 0),
+        between,
+        ...[beside, far].flatMap(({ left, top, right, bottom }) => [
+          { left: 0, top: top - 5, right: left - 5, bottom: bottom + 5 },
+          { left: right + 5, top: top - 5, right: 1440, bottom: bottom + 5 },
+        ]),
+      ],
+      cards: [
+        { id: "near", width: 250, height: 74, body: near },
+        { id: "other", width: 250, height: 74, body: body(460, 470) },
+      ],
+    });
+    expect(found.placed).toMatchObject([
+      { id: "near", left: 600, top: 300 },
+      { id: "other", left: 552, top: 756 },
+    ]);
+  });
+
   it("does not take the last place from a card that stands there for one that lost its own", () => {
     const settled: LayoutCard = { id: "settled", width: 300, height: 90, body: body(200, 450) };
     const covered: LayoutCard = { id: "covered", width: 300, height: 90, body: body(1000, 470) };
