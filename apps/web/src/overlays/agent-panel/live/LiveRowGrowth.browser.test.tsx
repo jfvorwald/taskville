@@ -337,6 +337,30 @@ describe("a row above the view changes size in the frame of a reader's scroll", 
     expect(top(index) - viewport().getBoundingClientRect().top).toBeCloseTo(offset, -1);
   });
 
+  // Breaks if a correction that follow has already overruled still passes for the last place the
+  // view was put.
+  it("a reader who goes where a row above put the view for a moment ends following", async () => {
+    await mount();
+    const before = viewport().scrollTop;
+    const target = row(above())?.querySelector("article") as HTMLElement;
+    const newest = row(59)?.querySelector("article") as HTMLElement;
+    target.style.marginBottom = "40px";
+    newest.style.marginBottom = `${GROWTH}px`;
+    // The newest observer runs last: the feed has corrected and pinned, and no scroll is reported.
+    await new Promise<void>((done) => {
+      const probe = new ResizeObserver(() => {
+        probe.disconnect();
+        expect(viewport().scrollTop - before).toBeGreaterThan(GROWTH);
+        viewport().scrollTop = before + 40;
+        done();
+      });
+      probe.observe(document.documentElement);
+    });
+    await paint();
+    expect(viewport().scrollTop - before).toBeCloseTo(40, 0);
+    await expect.element(jump()).toBeVisible();
+  });
+
   // The virtualizer looks at the view by itself 150 ms after the last scroll. A move it has seen
   // that way must not be told to it again.
   it("a move is counted once where the virtualizer saw it first", async () => {
@@ -344,29 +368,18 @@ describe("a row above the view changes size in the frame of a reader's scroll", 
     await mount();
     await scrollTo(0);
     await new Promise((r) => setTimeout(r, 200));
-    let asked = Number.NaN;
-    const once = { once: true, capture: true };
-    // Set before and after the virtualizer sets its own, so they run right around it.
-    window.addEventListener(
-      "scroll",
-      () =>
-        setTimeout(() => {
-          viewport().scrollTop += 1200;
-          asked = viewport().scrollTop;
-        }, 150),
-      once,
-    );
-    viewport().addEventListener(
-      "scroll",
-      () =>
-        // The rows met on the way are drawn and measured before the browser reports the scroll.
-        setTimeout(() => act(() => getSettingsStore().set("strictAttribution", true)), 150),
-      { once: true },
-    );
-    viewport().scrollTop += 100;
-    await expect.poll(() => asked).toBeGreaterThan(0);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    await scrollTo(100);
+    // All in one task, so the browser cannot report the move in between.
+    viewport().scrollTop += 1200;
+    const asked = viewport().scrollTop;
+    vi.advanceTimersByTime(150);
+    act(() => getSettingsStore().set("strictAttribution", true));
+    // The rows met on the way are drawn and measured, a few pixels for each of them.
     await paint();
-    // A few pixels for each of them.
     expect(Math.abs(viewport().scrollTop - asked)).toBeLessThan(150);
   });
 

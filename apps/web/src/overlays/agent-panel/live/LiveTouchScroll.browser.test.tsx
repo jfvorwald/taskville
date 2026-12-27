@@ -76,3 +76,24 @@ it("lets a fling run on where a row grew before the drag was reported", async ()
   expect(view().scrollTop).toBe(flung);
   expect(Math.abs(at(row) - place)).toBeLessThanOrEqual(4);
 });
+
+// A fling can also start slowly, after its drag has been reported and has come to rest.
+it("lets a fling run on where its first step is a single pixel", async () => {
+  await renderConstrained(specs);
+  await paint();
+  view().dispatchEvent(new TouchEvent("touchstart", { bubbles: true }));
+  view().scrollTop -= 200;
+  await paint();
+  view().dispatchEvent(new TouchEvent("touchend", { bubbles: true }));
+  await turn(220);
+  // To a frame's own callbacks: what moves here is reported only in the next frame.
+  await paint();
+  view().scrollTop -= 1;
+  const flung = view().scrollTop;
+  const row = firstSeen();
+  const place = at(row);
+  grow(above().at(-1), 90);
+  await paint();
+  expect(view().scrollTop).toBe(flung);
+  expect(Math.abs(at(row) - place)).toBeLessThanOrEqual(4);
+});
