@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { redactText } from "../../../../packages/adapters/src/redact/text.ts";
 import { fileSuffix, localQuote, quoted, shownName } from "../../src/data/privacy.ts";
 
 // M11.13: what may be shown of recorded text (design "Recorded words", "Local evidence").
@@ -166,6 +167,47 @@ describe("a secret and a character that is dropped, in one name (M11.37)", () =>
     // A whole one, with the character somewhere else.
     `Fix 👩\u200d💻 ghp_${HEAD}${HEAD}`,
   ])("shows nothing of %j", nothingOf);
+
+  it.each(DROPPED)("shows nothing where a backslash stands before %j", (within) => {
+    nothingOf(`docker login \\${within} -p orchid`);
+    nothingOf(`docker login \\ ${within}-p orchid`);
+    nothingOf(`release\\${within}candidate`);
+  });
+
+  // Every gap of up to three characters, read in every way a person could read it.
+  const GAPS = [" ", "\t", "\n", "\r\n", "\u200b"].flatMap((a, _, all) => [
+    [a],
+    ...all.flatMap((b) => [[a, b], ...all.map((c) => [a, b, c])]),
+  ]);
+  const dropped = (gap: string[]) => gap.some((unit) => unit !== " ");
+  const readings = (gap: string[]) =>
+    gap.reduce<string[]>(
+      (so, unit) => {
+        const ways = unit === " " ? [" "] : unit === "\u200b" ? ["", " "] : ["", " ", unit];
+        return so.flatMap((one) => ways.map((way) => one + way));
+      },
+      [""],
+    );
+  it.each([
+    ["docker login \\", "-p orchid"],
+    ["docker login", "-p orchid"],
+    ["docker login -p", "orchid"],
+    ["mysql \\", "-porchid"],
+    ["sshpass -p", "orchid mysql"],
+    ["curl -u", "me:orchid https://x.example"],
+    ["https://me:or", "chid@host/x"],
+    ["export API_TOKEN=", "orchid"],
+    ["bearer", HEAD],
+    [`ghp_${HEAD}`, HEAD],
+    ["-----BEGIN PRIVATE", "KEY-----\nexample\n-----END PRIVATE KEY-----"],
+  ])("shows nothing of %j and %j if they hold a secret with any gap between them", (a, b) => {
+    const holding = GAPS.filter(dropped).filter((gap) =>
+      readings(gap).some((way) => redactText(`${a}${way}${b}`).spans.length > 0),
+    );
+    expect(holding.length).toBeGreaterThan(0);
+    const shown = holding.map((gap) => `${a}${gap.join("")}${b}`).filter((name) => shownName(name));
+    expect(shown).toEqual([]);
+  });
 
   it("shows nothing of a name that cannot be read in every way", () => {
     nothingOf(`docker\u200b-p orchid ${"a\u200b".repeat(7)}a lo\u200bgin`);
