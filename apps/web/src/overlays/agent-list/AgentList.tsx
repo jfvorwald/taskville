@@ -164,7 +164,8 @@ export function AgentList({
     if (event.key !== "Enter" || id === undefined) return;
     event.preventDefault();
     event.stopPropagation();
-    choose(id);
+    // Held down, it must not open a request that comes in meanwhile.
+    if (!event.repeat) choose(id);
   };
   return (
     <InteractiveRegion

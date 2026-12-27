@@ -122,6 +122,18 @@ describe("AgentList selection state", () => {
       expect(picked).toEqual(["a1"]);
     });
 
+    it("selects nothing more while Enter is held down", async () => {
+      const picked = await picking("a1");
+      const enter = (repeat: boolean) =>
+        row(/Brook/).dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, repeat }),
+        );
+      row(/Brook/).focus();
+      enter(false);
+      enter(true);
+      expect(picked).toEqual(["b2"]);
+    });
+
     it("still selects on Space and on a click", async () => {
       const picked = await picking("a1");
       row(/Brook/).focus();
