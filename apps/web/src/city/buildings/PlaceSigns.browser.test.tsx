@@ -60,9 +60,10 @@ it("writes a place's name on the city without a box, after a small dot", async (
     // stay where they were.
     const at = Number.parseFloat(dot.left);
     expect(at).toBeGreaterThanOrEqual(0);
-    expect(at + Number.parseFloat(dot.width)).toBeLessThanOrEqual(
-      Number.parseFloat(style.paddingLeft),
-    );
+    // With air between the dot and the name (M11.30).
+    expect(
+      Number.parseFloat(style.paddingLeft) - at - Number.parseFloat(dot.width),
+    ).toBeGreaterThanOrEqual(6);
   } finally {
     root.removeProperty("--tv-surface");
     root.removeProperty("--tv-text");

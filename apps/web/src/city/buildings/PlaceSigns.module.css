@@ -10,7 +10,8 @@
 .sign {
   position: absolute;
   transform: translate(-50%, -100%);
-  padding-inline: 8px;
+  /* The wider side holds the dot and the air after it; both together are as wide as before. */
+  padding-inline: 12px 4px;
   font-family: var(--tv-font, system-ui, sans-serif);
   font-size: clamp(14px, 1.11vw, 26px);
   line-height: 1.5;
@@ -29,7 +30,7 @@
   content: "";
   position: absolute;
   top: calc(50% - min(0.14em, 3px));
-  /* Inside the padding (8 px), so that a sign at the city's left edge keeps its dot. */
+  /* Inside the padding (12 px), so that a sign at the city's left edge keeps its dot. */
   left: 0;
   width: min(0.34em, 6px);
   height: min(0.34em, 6px);
