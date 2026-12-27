@@ -96,7 +96,7 @@ Open session: copies the session ID and working directory, and runs a user-confi
 
 ### 2.5 Day and night
 
-Lighting follows the viewer's local clock in the browser's time zone (`Intl.DateTimeFormat().resolvedOptions().timeZone`). Sun angle, sky color, and ambient intensity interpolate through dawn, day, dusk, and night. Window emissives and street lamps switch on at dusk. Each theme supplies a night palette, so cyberpunk gets brighter neon at night and solarpunk gets warm lanterns.
+Lighting follows the viewer's local clock in the browser's time zone (`Intl.DateTimeFormat().resolvedOptions().timeZone`). Sun angle, sky color, and ambient intensity interpolate through dawn, day, dusk, and night. Some windows and the light at each door stay on by day, dimmer than at night. More windows and the street lamps switch on at dusk. Each theme supplies a night palette, so cyberpunk gets brighter neon at night and solarpunk gets warm lanterns.
 
 Settings: **cycle on** (default), **always day**, **always night**. In history mode the lighting follows the replayed timestamp, so a replay of 2 a.m. looks like 2 a.m. Cost: a hemisphere light, one directional light, and one shared uniform for the emissives. No post-processing.
 
