@@ -22,7 +22,9 @@ describe("the raised hand on the plaza", () => {
     const at = screenOf(center.x, center.z);
     const others = [
       ...L.slots.map((slot) => {
-        const work = EVERY_POSE.find((pose) => pose.work === WORK[slot.area as keyof typeof WORK]);
+        const work = EVERY_POSE.find(
+          (pose) => pose.work === WORK[slot.id.split(":")[0] as keyof typeof WORK],
+        );
         return { name: slot.id, ...slot, pixels: pixelsOf(slot.facing, [{}, work ?? {}]) };
       }),
       ...L.graph.nodes

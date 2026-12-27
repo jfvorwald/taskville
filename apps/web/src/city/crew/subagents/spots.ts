@@ -982,8 +982,12 @@ export class CrewFormation {
   private readonly hands = new Map<string, number | undefined>();
   private readonly straight = new Set<string>();
 
-  /** `chooses` is set on the one that picks the standing places: it walks nobody. */
-  constructor(private readonly chooses = false) {}
+  /** Set on the one that picks the standing places: it walks nobody. */
+  private readonly chooses: boolean;
+
+  constructor(chooses = false) {
+    this.chooses = chooses;
+  }
 
   at(
     parent: Point,
