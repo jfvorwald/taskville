@@ -300,11 +300,12 @@
       center / contain no-repeat;
   }
 
-  /* The sheet stands under the city, so the figure it is about stays in sight. */
+  /* The sheet stands under the city, so the figure it is about stays in sight, and above a
+     recording's own controls, which move the moment it shows. */
   .layer :global([data-slot="sidebar"]) {
     top: calc(var(--tv-head, 56px) + var(--tv-city, 34vh));
     right: 0;
-    bottom: 0;
+    bottom: var(--tv-past, 0px);
     left: 0;
     width: auto;
   }

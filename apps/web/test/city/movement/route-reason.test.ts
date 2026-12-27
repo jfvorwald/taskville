@@ -1148,17 +1148,22 @@ describe("the label of a walk", () => {
     )[0]?.status;
 
   it("says on the way only where it names no destination", () => {
-    const mark = (toward: "archives" | null, crew = new Set<string>()) =>
+    const mark = (toward: "archives" | null, crew = new Set<string>(), walking?: Set<string>) =>
       labelRows(
         [entry as never],
         () => ({ state: "walking", onTheWay: true, toward, guessed: false }),
         new Set(),
         crew,
+        new Set(),
+        undefined,
+        walking,
       )[0]?.onTheWay;
     expect(mark("archives")).toBe(false);
     expect(mark(null)).toBe(true);
-    // A helper's row does not name the place.
-    expect(mark("archives", new Set(["a"]))).toBe(true);
+    // A helper's row does not name the place, and only the crew layer knows that it walks
+    // (M11.36): navigation's own route for it is drawn by nobody.
+    expect(mark("archives", new Set(["a"]), new Set(["a"]))).toBe(true);
+    expect(mark(null, new Set(["a"]))).toBe(false);
   });
 
   it("says where it is heading, and that it is a guess when it is one", () => {

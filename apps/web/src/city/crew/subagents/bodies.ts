@@ -17,13 +17,23 @@ export function drawnHelpers(anchors: AnchorSource) {
 }
 
 const resting = new WeakMap<AnchorSource, Set<string>>();
+const moving = new WeakMap<AnchorSource, Set<string>>();
+const walking = new WeakMap<AnchorSource, Set<string>>();
+
+function setOf(cities: WeakMap<AnchorSource, Set<string>>, anchors: AnchorSource) {
+  let ids = cities.get(anchors);
+  if (ids === undefined) {
+    ids = new Set();
+    cities.set(anchors, ids);
+  }
+  return ids;
+}
 
 /** The sessions of the city that shares `anchors` that stand, on no way anywhere. */
-export function restingSessions(anchors: AnchorSource) {
-  let stand = resting.get(anchors);
-  if (stand === undefined) {
-    stand = new Set();
-    resting.set(anchors, stand);
-  }
-  return stand;
-}
+export const restingSessions = (anchors: AnchorSource) => setOf(resting, anchors);
+
+/** The sessions that are walking to their work now, as their labels say it (M11.36). */
+export const movingSessions = (anchors: AnchorSource) => setOf(moving, anchors);
+
+/** The helpers that are walking with their parent now, or after it (M11.36). */
+export const walkingHelpers = (anchors: AnchorSource) => setOf(walking, anchors);

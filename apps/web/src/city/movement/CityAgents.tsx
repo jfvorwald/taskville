@@ -24,7 +24,12 @@ import { troubleDetail } from "../attention/detail.ts";
 import { breakSpots, useBreakPlan } from "../breaks/usePlan.ts";
 import { crewAttribution } from "../crew/attention/attribution.ts";
 import { useAttributedView } from "../crew/strict-attribution/index.ts";
-import { drawnHelpers, restingSessions } from "../crew/subagents/bodies.ts";
+import {
+  drawnHelpers,
+  movingSessions,
+  restingSessions,
+  walkingHelpers,
+} from "../crew/subagents/bodies.ts";
 import { TeamDecorations } from "../crew/teams/TeamDecorations.tsx";
 import { CITY_LAYOUT } from "../layout/index.ts";
 import { presentationEpoch } from "../runtime/epoch.ts";
@@ -230,6 +235,7 @@ function ProjectAgents({
     return group;
   }, []);
   const activeCrewIds = useRef<ReadonlySet<string>>(new Set());
+  const walked = useRef<ReadonlySet<string>>(new Set());
   const urgent = useRef<ReadonlySet<string>>(new Set());
   const onBreak = useRef<ReadonlySet<string>>(new Set());
   const bodyIds = useCallback(() => lastViews.current.keys(), []);
@@ -280,9 +286,10 @@ function ProjectAgents({
         new Set([...crewIds.current, ...closedCrewIds.current]),
         onBreak.current,
         describer.words(),
+        walkingHelpers(anchors),
       ),
     );
-  }, [labels, nav, bodiless, describer]);
+  }, [labels, nav, bodiless, describer, anchors]);
   repaint.current = publishLabels;
   // Before the effects that publish, so that a second run of them finds the city standing again.
   // Its own bots still report as they are taken away, after the next city has written.
@@ -343,6 +350,8 @@ function ProjectAgents({
       // The crew layer steps aside only from where a session stands.
       if (a.facesWay) restingSessions(anchors).delete(a.id);
       else restingSessions(anchors).add(a.id);
+      if (a.onTheWay) movingSessions(anchors).add(a.id);
+      else movingSessions(anchors).delete(a.id);
       if (undrawn.current.has(a.id)) {
         // No body, so no name over one and nothing to point at.
         anchors.removeAnchor(agentAnchorId(a.id));
@@ -448,6 +457,7 @@ function ProjectAgents({
       for (const id of lastViews.current.keys()) {
         anchors.removeAnchor(agentAnchorId(id));
         restingSessions(anchors).delete(id);
+        movingSessions(anchors).delete(id);
       }
       labels.set([]);
       lineCounts.set([]);
@@ -473,6 +483,12 @@ function ProjectAgents({
     nav.tick(frame.clock.elapsedTime * 1000);
     countLines();
     publishPositions();
+    // The crew layer says who of its helpers is walking; that changes with no domain event.
+    const walks = walkingHelpers(anchors);
+    if (walks.size !== walked.current.size || [...walks].some((id) => !walked.current.has(id))) {
+      walked.current = new Set(walks);
+      publishLabels();
+    }
     // A clock-only fade can remove a crew anchor without another domain event.
     let crewGone = false;
     for (const entry of crewEntries.current) {
@@ -521,6 +537,7 @@ function ProjectAgents({
       shown.current.delete(a.id);
       if (ownedAnchor) anchors.removeAnchor(agentAnchorId(a.id));
       restingSessions(anchors).delete(a.id);
+      movingSessions(anchors).delete(a.id);
     }
     nav.prune();
     setPruned((n) => n + 1);

@@ -804,7 +804,7 @@ it("leaves History by Escape when the selected person is not in the shown moment
   await vi.waitFor(() => expect(button(/^Back to live/u)).toBeUndefined(), WAIT);
 });
 
-it("puts the keyboard on the same request after it was opened by key, or else on Agents", async () => {
+it("puts the keyboard on the same request after it was opened by key, or else in the header", async () => {
   const { engine, last } = await app();
   press("3");
   await shows(`${last}-second`);
@@ -829,7 +829,54 @@ it("puts the keyboard on the same request after it was opened by key, or else on
   (document.activeElement as HTMLElement | null)?.blur();
   selectionStore.select(null);
   // The same person still asks something else: that is another request, so it is not taken.
+  // The way to whoever still waits is the header's count (M11.36).
+  await vi.waitFor(() => expect(document.activeElement).toBe(button(/^\d+ needs? you$/u)), WAIT);
+
+  // With nobody waiting there is no count, and Agents is the nearest thing.
+  press("1");
+  await shows("asker-1-first");
+  for (const [i, [agentId, requestId]] of [
+    ["asker-1", "asker-1-first"],
+    [last, `${last}-first`],
+  ].entries()) {
+    engine.publish({
+      ...emit(
+        "request.resolved",
+        { requestId, resolution: "answered_elsewhere" },
+        { agentId, sourceId: BRIDGE_SOURCE_ID, at: 21 + i },
+      ),
+      ingestSequence: engine.log("p").length + 1,
+      sourceEventId: `gone-${i}`,
+    });
+  }
+  await vi.waitFor(() => expect(button(/^\d+ needs? you$/u)).toBeUndefined(), WAIT);
+  (document.activeElement as HTMLElement | null)?.blur();
+  selectionStore.select(null);
   await vi.waitFor(() => expect(document.activeElement).toBe(button(/^Agents/u)), WAIT);
+});
+
+it("goes to the header's count when the one whose card was pressed has gone", async () => {
+  const { engine } = askers(2);
+  const emit = eventLog("p");
+  const idle = { agentId: "idle-1", sessionId: "session-idle-1" };
+  const next = (event: ReturnType<typeof emit>, id: string) => ({
+    ...event,
+    ingestSequence: engine.log("p").length + 1,
+    sourceEventId: id,
+  });
+  engine.publish(next(register(emit, "idle-1"), "idle-registered"));
+  engine.publish(next(emit("session.started", {}, idle), "idle-started"));
+  await appOn(engine, "p", DESKTOP);
+  const card = () =>
+    document.querySelector<HTMLElement>('[data-testid="agent-label"][data-agent-id="idle-1"]');
+  await vi.waitFor(() => expect(card()).not.toBeNull(), WAIT);
+  await userEvent.click(card() as HTMLElement);
+  await vi.waitFor(() => expect(one("agent-panel")).not.toBeNull(), WAIT);
+  engine.publish(next(emit("session.ended", {}, { ...idle, at: 20 }), "idle-ended"));
+  await vi.waitFor(() => expect(card()).toBeNull(), WAIT);
+  (document.activeElement as HTMLElement | null)?.blur();
+  selectionStore.select(null);
+  await vi.waitFor(() => expect(document.activeElement).toBe(button(/^\d+ needs? you$/u)), WAIT);
 });
 
 const picker = () => document.querySelector<HTMLSelectElement>('select[aria-label="Project"]');
@@ -858,3 +905,267 @@ it.each([
     await vi.waitFor(() => expect(seen(picker())).toBe(true), WAIT);
   },
 );
+
+// M11.36: opened by key, the keyboard goes to what was opened, and never to an answer.
+
+const heading = () => one("action-card")?.querySelector<HTMLElement>("h2") ?? null;
+const onHeading = () => vi.waitFor(() => expect(document.activeElement).toBe(heading()), QUICK);
+const enterOn = async (element: HTMLElement | null | undefined, key = "{Enter}") => {
+  expect(element).toBeTruthy();
+  element?.focus();
+  await userEvent.keyboard(key);
+};
+
+/** The app, and what it sends the engine from here on: nothing, unless somebody answers. */
+async function watched(size = DESKTOP) {
+  const made = await app(size);
+  const sent: string[] = [];
+  const fetching = appFetch(made.engine);
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method !== undefined && init.method !== "GET") sent.push(String(input));
+    return fetching(input, init);
+  });
+  return { ...made, sent };
+}
+
+it.each([
+  ["Enter on its card", DESKTOP, () => enterOn(requestRow("asker-1-first"))],
+  ["Space on its card", DESKTOP, () => enterOn(requestRow("asker-1-first"), " ")],
+  ["its number", DESKTOP, async () => press("1")],
+  ["N", DESKTOP, async () => press("n")],
+  ["Enter on the header's count", DESKTOP, () => enterOn(button(/^\d+ needs? you$/u))],
+  [
+    "Enter on its row in the list",
+    DESKTOP,
+    async () => {
+      press("l");
+      const row = () =>
+        document.querySelector<HTMLElement>('[data-testid="agent-list"] [data-agent-id="asker-1"]');
+      await vi.waitFor(() => expect(row()?.textContent).toContain("Review here"), WAIT);
+      await enterOn(row());
+    },
+  ],
+  ["Enter on its row on a phone", PHONE, () => enterOn(requestRow("asker-1-first"))],
+  ["its number on a phone", PHONE, async () => press("1")],
+])("puts the keyboard on the card's heading, opened by %s", async (_name, size, open) => {
+  const { sent } = await watched(size);
+  await open();
+  await shows("asker-1-first");
+  await onHeading();
+  expect(heading()?.getAttribute("tabindex")).toBe("-1");
+  await settle();
+  expect(document.activeElement).toBe(heading());
+  // Tab goes on to the card's own controls.
+  await userEvent.tab();
+  expect(one("action-card")?.contains(document.activeElement)).toBe(true);
+  expect(sent).toEqual([]);
+});
+
+/** The app with a request the session's own notice told of, which the bridge can take over. */
+async function noticed() {
+  const emit = eventLog("p");
+  const asks = (agentId: string, requestId: string, at: number, sourceId?: string) =>
+    emit(
+      "request.opened",
+      { requestId, kind: "permission", toolName: "Bash" },
+      { agentId, sessionId: "s", at, ...(sourceId === undefined ? {} : { sourceId }) },
+    );
+  const engine = new FakeCityEngine();
+  engine.add("p", [
+    register(emit, "asker-1"),
+    emit("session.started", {}, { agentId: "asker-1", sessionId: "s" }),
+    asks("asker-1", "asker-1-notice", 1),
+  ]);
+  await appOn(engine, "p", DESKTOP);
+  await vi.waitFor(() => expect(requestRow("asker-1-notice")).not.toBeNull(), WAIT);
+  return { engine, asks };
+}
+
+it("moves to the heading of the next one as N goes on", async () => {
+  const { last } = await app();
+  press("n");
+  await shows("asker-1-first");
+  await onHeading();
+  press("n", {}, heading() as HTMLElement);
+  await shows(`${last}-first`);
+  await onHeading();
+});
+
+it("leaves the keyboard where a click leaves it", async () => {
+  await app();
+  // By its request's words: its whole name also says how long it has waited, which moves on.
+  await page.getByRole("button", { name: /echo asker-1-first/u }).click();
+  await shows("asker-1-first");
+  await settle();
+  expect(document.activeElement).toBe(requestRow("asker-1-first"));
+});
+
+it.each(["{Escape}", "Close"])(
+  "gives the keyboard back to what opened it, from inside the card, by %s",
+  async (way) => {
+    await app();
+    await enterOn(requestRow("asker-1-first"));
+    await shows("asker-1-first");
+    await onHeading();
+    await vi.waitFor(() => expect(button(/^Open session$/u)).toBeDefined(), WAIT);
+    if (way === "Close") await enterOn(button(/^Close$/u));
+    else {
+      button(/^Open session$/u)?.focus();
+      await userEvent.keyboard(way);
+    }
+    await closed();
+    await vi.waitFor(() => expect(document.activeElement).toBe(requestRow("asker-1-first")), QUICK);
+  },
+);
+
+it("never takes the keyboard for a request that only arrives", async () => {
+  const made = askers(1);
+  const emit = eventLog("p");
+  made.engine.publish(
+    ...[
+      register(emit, "quiet"),
+      emit("session.started", {}, { agentId: "quiet", sessionId: "session-quiet" }),
+    ].map((event, i) => ({
+      ...event,
+      ingestSequence: made.engine.log("p").length + i + 1,
+      sourceEventId: `quiet-${i}`,
+    })),
+  );
+  await appOn(made.engine, "p", DESKTOP);
+  const person = () =>
+    document.querySelector<HTMLElement>('[data-testid="agent-label"][data-agent-id="quiet"]');
+  await vi.waitFor(() => expect(person()).not.toBeNull(), WAIT);
+  // Their panel is open by key when they come to need somebody: the card takes its place.
+  await enterOn(person());
+  await vi.waitFor(() => expect(one("agent-panel")).not.toBeNull(), WAIT);
+  person()?.focus();
+  await settle();
+  made.engine.publish({
+    ...emit(
+      "request.opened",
+      { requestId: "quiet-asks", kind: "permission", toolName: "Bash" },
+      { agentId: "quiet", sessionId: "session-quiet", sourceId: BRIDGE_SOURCE_ID, at: 20 },
+    ),
+    ingestSequence: made.engine.log("p").length + 1,
+    sourceEventId: "quiet-asks",
+  });
+  await vi.waitFor(() => expect(one("action-card")).not.toBeNull(), WAIT);
+  await settle();
+  expect(document.activeElement).not.toBe(heading());
+  expect(one("action-card")?.contains(document.activeElement)).toBe(false);
+});
+
+it("stays on the heading when the notice on the card becomes the bridge's request", async () => {
+  const { engine, asks } = await noticed();
+  press("1");
+  await shows("asker-1");
+  await onHeading();
+  const before = heading();
+  engine.publish(asks("asker-1", "asker-1-first", 3, BRIDGE_SOURCE_ID));
+  await vi.waitFor(() => expect(heading()).not.toBe(before), WAIT);
+  await onHeading();
+});
+
+it("takes the keyboard to a card that is open already, each time its key is pressed", async () => {
+  await app();
+  // Its person was chosen, and no request of theirs by name.
+  selectionStore.select("asker-1");
+  await shows("asker-1-first");
+  for (const time of ["first", "again"]) {
+    button(/^Agents/u)?.focus();
+    press("1");
+    await vi.waitFor(() => expect(document.activeElement, time).toBe(heading()), QUICK);
+  }
+  // Nothing is left for a card that comes later: History opened by hand keeps the keyboard.
+  button(/^Agents/u)?.focus();
+  await userEvent.click(button(/^History$/u) as HTMLElement);
+  await vi.waitFor(() => expect(one("action-card")?.dataset.readonly).toBe("true"), WAIT);
+  await settle();
+  expect(document.activeElement).not.toBe(heading());
+});
+
+it("leaves the keyboard where it is for a request asked for from outside the page", async () => {
+  await app();
+  press("1");
+  await shows("asker-1-first");
+  await onHeading();
+  button(/^Agents/u)?.focus();
+  // As a click on a desktop notification asks: the last thing pressed in the page was a key.
+  const outside = new EventTarget();
+  outside.addEventListener("click", () => selectionStore.select("asker-1", "asker-1-first"));
+  outside.dispatchEvent(new Event("click"));
+  await settle();
+  expect(document.activeElement).toBe(button(/^Agents/u));
+});
+
+it("leaves the keyboard elsewhere when the request on the card is replaced", async () => {
+  const { engine, asks } = await noticed();
+  await userEvent.click(requestRow("asker-1-notice") as HTMLElement);
+  await shows("asker-1");
+  button(/^Agents/u)?.focus();
+  const before = heading();
+  engine.publish(asks("asker-1", "asker-1-first", 3, BRIDGE_SOURCE_ID));
+  await vi.waitFor(() => expect(heading()).not.toBe(before), WAIT);
+  await settle();
+  expect(document.activeElement).toBe(button(/^Agents/u));
+});
+
+it("does not take going into History for opening the request that is open", async () => {
+  const { engine } = askers(1);
+  // Another project repeats its ID, so one of the two has another ID in the city than in its own
+  // recording, and History says the selection again in that one.
+  const emit = eventLog("q");
+  const ids = { agentId: "asker-1", sessionId: "session-asker-1" };
+  engine.add("q", [
+    register(emit, "asker-1"),
+    emit("session.started", {}, ids),
+    emit(
+      "request.opened",
+      { requestId: "asker-1-first", kind: "permission", toolName: "Bash" },
+      { ...ids, sourceId: BRIDGE_SOURCE_ID, at: 9 },
+    ),
+  ]);
+  await appOn(engine, "p", DESKTOP);
+  const repeated = () =>
+    document.querySelector<HTMLElement>('[data-testid="agent-label"][data-agent-id^="["]');
+  await vi.waitFor(() => expect(repeated()?.dataset.request).toBeDefined(), WAIT);
+  selectProject(repeated()?.dataset.project as string);
+  await userEvent.click(repeated() as HTMLElement);
+  await vi.waitFor(() => expect(one("action-card")).not.toBeNull(), WAIT);
+  const inCity = selectionStore.getSnapshot();
+  button(/^Agents/u)?.focus();
+  press("h");
+  await vi.waitFor(() => expect(one("action-card")?.dataset.readonly).toBe("true"), WAIT);
+  expect(selectionStore.getSnapshot()).not.toBe(inCity);
+  await settle();
+  expect(document.activeElement).toBe(button(/^Agents/u));
+});
+
+it.each([
+  ["the list", false],
+  ["the drawer over it", true],
+])("keeps %s out of reach while a sheet covers it, and gives it back", async (_name, drawn) => {
+  await app(PHONE);
+  if (drawn) {
+    button(/^Agents/u)?.click();
+    await vi.waitFor(() => expect(drawerOpen()).toBe(true), WAIT);
+  }
+  const row = () =>
+    drawn
+      ? document.querySelector<HTMLElement>('[data-testid="agent-list"] [data-agent-id="asker-1"]')
+      : requestRow("asker-1-first");
+  await vi.waitFor(() => expect(row()?.textContent).toContain("Review here"), WAIT);
+  await userEvent.click(row() as HTMLElement);
+  await shows("asker-1-first");
+  // The row pressed is under the sheet now, so the keyboard goes with what covers it.
+  await onHeading();
+  button(/^Agents/u)?.focus();
+  const under = '[data-testid="reading-list"], [data-testid="agent-list"]';
+  for (let i = 0; i < 14; i += 1) {
+    await userEvent.tab();
+    expect(document.activeElement?.closest(under) ?? null, `Tab ${i + 1}`).toBeNull();
+  }
+  await userEvent.click(button(/^Close$/u) as HTMLElement);
+  await closed();
+  await vi.waitFor(() => expect(document.activeElement).toBe(row()), QUICK);
+});

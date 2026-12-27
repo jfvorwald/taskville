@@ -5,6 +5,9 @@ import { getSettingsStore } from "../settings/store.ts";
 
 const NOT_TYPED = new Set(["range", "button", "checkbox", "radio", "submit", "reset"]);
 
+/** Marks the header's count of requests, which can take the keyboard back (M11.36). */
+export const REQUESTS_BUTTON = "data-requests-button";
+
 /** Whether a key press here is somebody's typing, or a dialog's own. */
 export function typing(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;

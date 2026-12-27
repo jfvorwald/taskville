@@ -551,7 +551,9 @@ describe("review 396 and the small sizes", () => {
       harness.engine.down = true;
       harness.engine.drop();
     });
-    const banner = page.getByText(/^Connection lost|^Taskville cannot be reached/);
+    const banner = page.getByText(
+      /^Engine offline|^Not up to date\. This|^Taskville cannot be reached/,
+    );
     await expect.element(banner, WAIT).toBeVisible();
     await expect
       .poll(() => tops() - banner.element().getBoundingClientRect().bottom, WAIT)

@@ -9,6 +9,7 @@ import { useDesktop } from "../header/desktop.ts";
 import { singleKey } from "../header/keys.ts";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import type { OverlayDefinition, OverlayProps } from "../host/types.ts";
+import { useCovered } from "../miniature/covered.ts";
 import { tinted } from "../miniature/faces.tsx";
 import { useCardList } from "../miniature/list.ts";
 import type { Card } from "../miniature/model.ts";
@@ -81,6 +82,7 @@ export function AgentList({
   const desktop = wide || hosted;
   const open = useSyncExternalStore(drawer.subscribe, drawer.getSnapshot);
   const list = useRef<HTMLDivElement>(null);
+  const covered = useCovered(list);
   // Closed at the start, and again for whoever mounts it next.
   useEffect(() => () => drawer.set(false), []);
   // L opens the list and hands it the keyboard; pressed again, it closes it.
@@ -154,7 +156,7 @@ export function AgentList({
       className={desktop ? `${styles.panel} ${styles.drawer}` : styles.panel}
       hidden={desktop && !open}
     >
-      <div ref={list} className={styles.body}>
+      <div ref={list} className={styles.body} inert={covered}>
         {desktop && (
           <div className={styles.head}>
             <h2>Agents</h2>

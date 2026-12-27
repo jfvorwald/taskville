@@ -24,7 +24,7 @@ import { useAttentionMarks } from "../../attention/useAttentionMarks.ts";
 import { CITY_LAYOUT } from "../../layout/index.ts";
 import { agentAnchorId } from "../../movement/AgentLabels.tsx";
 import { type Aside, createAside, type Drawn, walkAside } from "./aside.ts";
-import { drawnHelpers, restingSessions } from "./bodies.ts";
+import { drawnHelpers, movingSessions, restingSessions, walkingHelpers } from "./bodies.ts";
 import { collapseCrew, crewMarkerLabel, recordedWork } from "./crew.ts";
 import { crewLineage, HELPER_SCALE } from "./generation.ts";
 import { createHelperWalk, type HelperWalk } from "./helperWalk.ts";
@@ -304,6 +304,7 @@ function CrewFamilyView({
         bots.current.delete(id);
         anchors.removeAnchor(agentAnchorId(id));
         drawnHelpers(anchors).delete(id);
+        walkingHelpers(anchors).delete(id);
       } else bots.current.set(id, handle);
     },
     [anchors],
@@ -320,6 +321,7 @@ function CrewFamilyView({
         places.delete(id);
         anchors.removeAnchor(agentAnchorId(id));
         drawnHelpers(anchors).delete(id);
+        walkingHelpers(anchors).delete(id);
       }
     }
     placed.current = ids;
@@ -330,6 +332,7 @@ function CrewFamilyView({
         places.delete(id);
         anchors.removeAnchor(agentAnchorId(id));
         drawnHelpers(anchors).delete(id);
+        walkingHelpers(anchors).delete(id);
       }
     },
     [places, anchors],
@@ -379,8 +382,21 @@ function CrewFamilyView({
     phases.current.length = 0;
     // Whether the waiting sign says something that no card does (M11.19).
     let unsaid = family.deepIds.some((id) => !carded.ids.has(id));
+    // Its parent is on its way: a helper that is one, or a session.
+    const parentWalks =
+      walkingHelpers(anchors).has(family.parentId) || movingSessions(anchors).has(family.parentId);
     for (const member of family.members) {
       const frame = tracker.frame(member.id, nowMs);
+      // With it on the whole way, or after it along that way once its own request is answered. Not
+      // on the way back with a result, and not while its own request holds it: those are short, or
+      // no walk at all.
+      const out = frame?.phase === "walking_out" || frame?.phase === "working";
+      const after = bots.current.get(member.id)?.walk.trailing === true;
+      // Behind the crew's marker nobody is seen to walk, and a trail is only kept.
+      const drawn = (drawnHelpers(anchors).get(member.id) ?? null) !== null;
+      if (!reducedMotion && drawn && out && !tracker.holds(member.id) && (parentWalks || after))
+        walkingHelpers(anchors).add(member.id);
+      else walkingHelpers(anchors).delete(member.id);
       if (frame === undefined) continue;
       if (frame.phase === "gone" && !settled.current) {
         settled.current = true;

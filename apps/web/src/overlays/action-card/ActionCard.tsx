@@ -39,6 +39,7 @@ import {
 } from "./api.ts";
 import { copyOnlyText, formatWaiting, visibleControls } from "./format.ts";
 import { inputText } from "./input.ts";
+import { keyedOpenings, takeKeyedOpening } from "./keyedOpening.ts";
 import { type Ledger, ledgerFor } from "./ledger.ts";
 import { inputMaskSpans, type MaskSpan, markControls } from "./mask.ts";
 import { isSessionOnlyTool, recordedSessionLine } from "./sessionPreview.ts";
@@ -363,6 +364,12 @@ export function ActionCard({
 }: ActionCardProps) {
   const secret = useOptionalSession() ?? "";
   const projectId = useData((s) => s.projectId, store);
+  // Whether the keyboard was on a card that has just gone: the one drawn in its place in the same
+  // step takes it, and nobody after that. A card's effects run before its parent's.
+  const held = useRef(false);
+  useLayoutEffect(() => {
+    held.current = false;
+  });
   // A recorded card never feeds the live kept target, and a live one never shows in its place.
   const recorded = mode === "history" && recordedTarget !== undefined;
   const kept = liveTarget !== undefined;
@@ -378,6 +385,7 @@ export function ActionCard({
       fetch={fetch}
       secret={secret}
       surface={surface}
+      held={held}
     />
   );
 }
@@ -403,6 +411,7 @@ function CardBody({
   fetch,
   secret,
   surface,
+  held,
 }: {
   target: CardTarget;
   mode: OverlayMode;
@@ -410,6 +419,7 @@ function CardBody({
   fetch: Fetch;
   secret: string;
   surface: ViewerContext["surface"];
+  held: RefObject<boolean>;
 }) {
   const readOnly = mode === "history";
   const short = useSyncExternalStore(shortWindow.subscribe, shortWindow.matches);
@@ -519,6 +529,7 @@ function CardBody({
   const boxRef = useRef<HTMLPreElement>(null);
   const cwdRef = useRef<HTMLParagraphElement>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const focusAfterReveal = useRef<number | null>(null);
   const noteId = useId();
   const [now, setNow] = useState(() => store.now());
@@ -659,6 +670,24 @@ function CardBody({
     const next = buttons.find((b) => Number(b.dataset.mask) > index) ?? buttons[0];
     (next ?? box.querySelector<HTMLElement>(`[data-revealed="${index}"]`))?.focus();
   }, [revealed]);
+
+  // Asked for by key, the keyboard goes to the heading, from where Tab reaches the card's own
+  // controls: never to an answer (M11.36). Once for each time a key asks, also of an open card.
+  const keyed = useSyncExternalStore(keyedOpenings.subscribe, keyedOpenings.getSnapshot);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `keyed` says that a key has asked
+  useEffect(() => {
+    if (takeKeyedOpening()) headingRef.current?.focus();
+  }, [keyed]);
+
+  // A notice becomes the bridge's request, or one request gives way to the next, on a card of its
+  // own: the keyboard that was on the old one is not dropped on the page (M11.36).
+  useLayoutEffect(() => {
+    if (held.current) headingRef.current?.focus();
+    return () => {
+      const card = headingRef.current?.closest('[data-testid="action-card"]');
+      held.current = card?.contains(document.activeElement) ?? false;
+    };
+  }, [held]);
 
   // After a send the status line takes focus, so a screen reader reads the result.
   useEffect(() => {
@@ -821,7 +850,7 @@ function CardBody({
   const statusText = state !== "open" ? STATUS_TEXT[state] : notice;
   // Which namesake, as their card says it.
   const title = (
-    <h2 className={styles.title}>
+    <h2 ref={headingRef} className={styles.title} tabIndex={-1}>
       {visibleControls(headingName(projectState, target.agentId, false, target.agentName, surface))}
     </h2>
   );
@@ -902,7 +931,7 @@ function CardBody({
   if (privacyMode) {
     return (
       <InteractiveRegion className={styles.card} {...region}>
-        <h2 className={styles.title}>
+        <h2 ref={headingRef} className={styles.title} tabIndex={-1}>
           {headingName(projectState, target.agentId, true, "", surface)} · {category}
         </h2>
         {waited}

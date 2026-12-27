@@ -53,6 +53,7 @@ import {
   useStrictAttribution,
 } from "./header/attentionSync.ts";
 import { CountsHeader } from "./header/CountsHeader.tsx";
+import { EngineStream } from "./header/DesktopHeader.tsx";
 import { useSize } from "./header/desktop.ts";
 import {
   countsHeaderOverlay,
@@ -72,6 +73,7 @@ import {
   worldAnchors,
 } from "./host/index.ts";
 import type { RenderOverlay } from "./host/OverlayHost.tsx";
+import { Covered } from "./miniature/covered.ts";
 import { drawing } from "./miniature/drawing.ts";
 import { Reading } from "./miniature/Reading.tsx";
 import { SheetClose } from "./miniature/SheetClose.tsx";
@@ -247,6 +249,8 @@ export function OverlayRoot({
   useAttentionTabTitle();
   useSoundscape();
   const connection = useData((s) => s.connection);
+  // The engine's own stream, which one project's view can be behind.
+  const engine = useData((s) => s.connection, city?.scene ?? store);
   const selection = useSelection();
   const agents = useData((s) => s.state?.agents, store);
   // A numbered card asks for one request of the agent, in that agent's project's IDs.
@@ -489,15 +493,17 @@ export function OverlayRoot({
       // The live city holds every project; a recording is of one.
       const everyProject = city !== null && live;
       return (
-        <CountsHeader
-          {...props}
-          onOldest={openOldest}
-          small={size !== "desktop"}
-          liveStore={liveStore}
-          everyProject={everyProject}
-          partial={partial}
-          city={city !== null}
-        />
+        <EngineStream.Provider value={city === null ? undefined : engine}>
+          <CountsHeader
+            {...props}
+            onOldest={openOldest}
+            small={size !== "desktop"}
+            liveStore={liveStore}
+            everyProject={everyProject}
+            partial={partial}
+            city={city !== null}
+          />
+        </EngineStream.Provider>
       );
     }
     if (id === recentLineOverlay.id) return listing ? null : recent;
@@ -565,6 +571,7 @@ export function OverlayRoot({
   }
 
   const storage = useMemo(localStorageOrNull, []);
+  const covered = size !== "desktop" && (sidebar === ACTION_CARD_ID || sidebar === AGENT_PANEL_ID);
   return (
     <div
       ref={layer}
@@ -575,20 +582,22 @@ export function OverlayRoot({
         <SettingsOpenContext.Provider value={settingsOpen}>
           <PresentedSidebar store={store} recordedTarget={recordedTarget} liveTarget={liveTarget}>
             <ListSource.Provider value={words}>
-              <OverlayHost
-                registry={registry}
-                enabled={ENABLED}
-                sidebar={sidebar}
-                sidebarFirst={sidebar === SETTINGS_OVERLAY_ID}
-                mode={mode}
-                surface={surface}
-                selectors={selectors}
-                selection={selection}
-                anchors={worldAnchors}
-                runIntent={noIntent}
-                storage={storage}
-                render={render}
-              />
+              <Covered.Provider value={covered}>
+                <OverlayHost
+                  registry={registry}
+                  enabled={ENABLED}
+                  sidebar={sidebar}
+                  sidebarFirst={sidebar === SETTINGS_OVERLAY_ID}
+                  mode={mode}
+                  surface={surface}
+                  selectors={selectors}
+                  selection={selection}
+                  anchors={worldAnchors}
+                  runIntent={noIntent}
+                  storage={storage}
+                  render={render}
+                />
+              </Covered.Provider>
             </ListSource.Provider>
           </PresentedSidebar>
           {sidebar === SETTINGS_OVERLAY_ID ? null : <SettingsToggle />}

@@ -26,14 +26,15 @@ function Composition() {
   const { store, mode } = useHistoryPresentation();
   const view = useSyncExternalStore(store.subscribe, store.getState);
   return (
-    <>
+    // As tall as the window, as the scene is: the recording's controls stand at its foot.
+    <div style={{ position: "relative", height: "100vh" }}>
       <output aria-label="Selected recording">
         {mode}:{view.state?.head ?? 0}
       </output>
       <OverlayRoot surface="browser" store={store} mode={mode} />
       <OneProjectFeeds />
       <HistoryControls surface="browser" />
-    </>
+    </div>
   );
 }
 const cleanups: Array<() => Promise<void>> = [];
