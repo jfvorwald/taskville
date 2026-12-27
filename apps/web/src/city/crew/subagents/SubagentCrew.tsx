@@ -517,9 +517,15 @@ function CrewFamilyView({
         const at = there ? anchors.getAnchor(agentAnchorId(id)) : undefined;
         return at === undefined ? [] : [{ x: at[0], z: at[2], size: 1 }];
       }),
-      ...around.flatMap((spot, other) =>
-        other === index ? [] : [{ x: doorX + spot.x, z: doorZ + spot.z, size: HELPER_SCALE }],
-      ),
+      ...around.flatMap((spot, other) => {
+        if (other === index) return [];
+        // One that asks itself stands where it asked, not where it is planned.
+        const sibling = view.individual[other] as string;
+        const stood = tracker.holds(sibling) ? bots.current.get(sibling)?.input : undefined;
+        const x = stood?.x ?? doorX + spot.x;
+        const z = stood?.z ?? doorZ + spot.z;
+        return [{ x, z, size: HELPER_SCALE }];
+      }),
       ...[...drawnHelpers(anchors)].flatMap(([id, at]) =>
         at === null || id === family.parentId || bots.current.has(id)
           ? []
