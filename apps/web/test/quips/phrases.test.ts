@@ -74,7 +74,7 @@ describe("banter and activity phrases", () => {
 // a turn that ended, finished or not. A line may not claim more than every cause of its level says.
 const CLAIMS: Readonly<Record<(typeof LEVELS)[number], RegExp>> = {
   needs_you: /denied|refused|blocked|failed|\bdone\b/i,
-  trouble: /did not go|reboot|\bICE\b|stack trace|crash|denied|\bagain\b/i,
+  trouble: /did not go|reboot|\bICE\b|stack trace|crash|denied|\bagain\b|\blost\b/i,
   waiting: /all done|finished|complete|success|shipped/i,
 };
 
