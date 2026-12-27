@@ -22,9 +22,12 @@ const work = (id: string, area: NavIntent["area"], extra: Partial<NavIntent> = {
 });
 
 /** A helper whose lead has left, and somebody else who wants the same plaza point for a break. */
-function onePoint() {
+function onePoint(confirmMs = 0) {
   let drawn: Point | null | undefined;
-  const nav = createNavigator({ drawnAt: (id) => (id === "l:h" ? drawn : undefined) });
+  const nav = createNavigator({
+    confirmMs,
+    drawnAt: (id) => (id === "l:h" ? drawn : undefined),
+  });
   const helper = work("l:h", null, { parentId: "l", breakSpot });
   const other = work("q", "review", { rest: "waiting", breakSpot });
   let now = 0;
@@ -141,6 +144,38 @@ describe("a helper whose lead has left, out of sight and back again", () => {
     nav.sync([helper, away, next]);
     run(30_000);
     expect(dist(at("r"), NODE)).toBeGreaterThan(1);
+  });
+
+  it("has the point back before a break that comes due in the same frame", () => {
+    const { nav, run, at, helper, other, draw } = onePoint(350);
+    draw({ x: 0, z: 0 });
+    nav.sync([helper, away], { place: true, nowMs: 0 });
+    run(1_000);
+    draw(null);
+    run(1_000);
+    nav.sync([helper, other], { nowMs: 2_000 });
+    run(300);
+    draw({ x: 0, z: 0 });
+    nav.sync([helper, other], { nowMs: 2_400 });
+    nav.tick(2_400);
+    run(30_000);
+    expect(dist(at("q"), NODE)).toBeGreaterThan(1);
+  });
+
+  it("gives the point to somebody new, not to the one who waited for it and is leaving", () => {
+    const { nav, run, at, draw } = onePoint();
+    const center = { kind: "plaza", index: 0 } as const;
+    const helper = work("l:h", null, { parentId: "l", breakSpot: center });
+    draw({ x: 0, z: 0 });
+    nav.sync([helper, work("q", "review", { rest: "waiting", breakSpot: center })], {
+      place: true,
+    });
+    run(1_000);
+    draw(null);
+    nav.sync([helper, work("n", null)]);
+    expect(dist(at("n"), L.graph.nodes.find((n) => n.kind === "plaza") as Point)).toBeLessThan(
+      0.01,
+    );
   });
 
   it("has the point back where nobody took it", () => {

@@ -938,11 +938,11 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     return w.bodiless && !was;
   }
 
-  /** Looks who has a body now, and hands on the points of those who have lost theirs. */
-  function lookAtBodies() {
+  /** Looks who has a body now, before anything else is decided. True if one was lost. */
+  function lookAtBodies(): boolean {
     let freed = false;
     for (const w of walkers.values()) if (lostBody(w)) freed = true;
-    if (freed) reconcile();
+    return freed;
   }
 
   /** Steps those who need it to where they are seen, or out of the way of one who asks. */
@@ -1434,6 +1434,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   return {
     sync(intents, syncOptions = {}) {
       crew = syncOptions.crew ?? crew;
+      // A point freed is given out below, once it is known who is new and who has left.
+      lookAtBodies();
       // The walk up to this moment first, so that what is new takes effect where each one is now.
       // A long gap is a hidden page, which `tick` or the rebuild takes up.
       const { nowMs, place } = syncOptions;
@@ -1442,7 +1444,6 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         advance(ms, nowMs);
         lastTick = nowMs;
       }
-      lookAtBodies();
       const seen = new Set<string>();
       const fresh: Walker[] = [];
       for (const intent of intents) {
@@ -1558,9 +1559,10 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     tick(nowMs) {
       const dt = lastTick === undefined ? 0 : Math.max(0, nowMs - lastTick);
       lastTick = nowMs;
+      const freed = lookAtBodies();
       advance(dt, nowMs);
       for (const w of walkers.values()) if (helperArrived(w)) arrived = true;
-      lookAtBodies();
+      if (freed) reconcile();
       // One who has just come to rest may stand over one who asks, and no new intent says so.
       if (arrived) {
         arrived = false;
