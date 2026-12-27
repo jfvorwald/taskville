@@ -195,32 +195,21 @@ export const recordsPlainCommand = (requestId: string, toolName: string | undefi
 
 const PATCH_HEADER = /^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$/;
 /** In the order they are said: what is lost comes first, where a card cuts nothing off. */
-const PATCH_VERBS = ["delete", "edit and move", "move", "edit", "write"] as const;
-
-/** Whether two paths may be one file, as far as they say: no folder they start from is known here. */
-function mayBeOneFile(a: string, b: string): boolean {
-  const parts = (path: string) => {
-    const [root = "", ...rest] = path.toLowerCase().split(/[\\/]/);
-    const absolute = root === "" || root.endsWith(":");
-    const names = (absolute ? rest : [root, ...rest]).filter((p) => p !== "" && p !== ".");
-    return { absolute, names, whole: `${absolute ? root : "."}/${names.join("/")}` };
-  };
-  const [one, two] = [parts(a), parts(b)];
-  if (one.names.at(-1) !== two.names.at(-1)) return false;
-  if (one.absolute !== two.absolute || one.whole === two.whole) return true;
-  return [...one.names, ...two.names].includes("..");
-}
+const PATCH_VERBS = ["delete", "edit", "write"] as const;
 
 /**
  * What a complete Codex patch does to which files. It never says less than the patch does: one with
- * a line it cannot place, or with something masked, which may have been a header, says nothing.
+ * a line it cannot place, or with something masked, which may have been a header, says nothing. A
+ * move is what Codex makes of it, the new file written and the old one removed: were both the same
+ * file, by a link or another spelling, it would be gone, and "move" would not say so.
  */
 function patchInput(patch: string | undefined, known: readonly string[]): string | undefined {
   const lines = patch?.trim().split(/\r?\n/) ?? [];
   if (lines.shift() !== "*** Begin Patch" || lines.pop() !== "*** End Patch") return undefined;
-  const files: { verb: (typeof PATCH_VERBS)[number]; path: string; to?: string }[] = [];
+  const files: { verb: (typeof PATCH_VERBS)[number]; path: string }[] = [];
   let fresh = false;
   let hunk = false;
+  let moved = false;
   for (const line of lines) {
     if (line.includes("[REDACTED:")) return undefined;
     // A hunk's mark with nothing under it.
@@ -230,42 +219,31 @@ function patchInput(patch: string | undefined, known: readonly string[]): string
     const file = files.at(-1);
     if (header === "Move to") {
       if (!fresh || file?.verb !== "edit") return undefined;
-      file.verb = "move";
-      file.to = path;
+      file.verb = "delete";
+      files.push({ verb: "write", path });
+      moved = true;
     } else if (header !== undefined) {
       const verb = header === "Add File" ? "write" : header === "Delete File" ? "delete" : "edit";
       files.push({ verb, path });
-    } else if (file?.verb === "write") {
+      moved = false;
+    } else if (file?.verb === "write" && !moved) {
       if (!line.startsWith("+")) return undefined;
     } else if (file === undefined || file.verb === "delete") return undefined;
     // A space before the stars may be Codex's own leniency or a line of the file.
     else if (line !== "*** End of File" && !/^(?:$|@@|[+-]| (?!\s*\*\*\* ))/u.test(line)) {
       return undefined;
-    } else if (file.verb === "move" && /^[+-]/u.test(line)) file.verb = "edit and move";
+    }
     fresh = header !== undefined && header !== "Move to";
   }
   if (hunk) return undefined;
-  // Codex writes a moved file and then removes the old one, so what else touches either matters.
-  const places = files.map(({ path, to }) => (to === undefined ? [path] : [path, to]));
-  for (const [i, own] of places.entries()) {
-    const [from = "", to] = own;
-    if (to === undefined) continue;
-    const others = places.filter((_, j) => j !== i).flat();
-    if (mayBeOneFile(from, to)) return undefined;
-    if (others.some((other) => own.some((path) => mayBeOneFile(path, other)))) return undefined;
-  }
-  const all = [
-    ...known,
-    ...files.flatMap(({ path, to }) => (to === undefined ? path : [path, to])),
-  ];
+  const all = [...known, ...files.map(({ path }) => path)];
   const name = (path: string) => fileSuffix(path, all);
   const said = PATCH_VERBS.flatMap((verb) => {
     const those = files.filter((file) => file.verb === verb);
     const [first] = those;
     if (first === undefined) return [];
-    const distinct = new Set(those.map(({ path, to }) => `${path}\n${to}`)).size;
-    if (distinct > 1) return `${verb} ${distinct} files`;
-    return `${verb} ${name(first.path)}${first.to === undefined ? "" : ` to ${name(first.to)}`}`;
+    const distinct = new Set(those.map(({ path }) => path)).size;
+    return distinct > 1 ? `${verb} ${distinct} files` : `${verb} ${name(first.path)}`;
   });
   const line = said.join(", ");
   return line === "" ? undefined : `${line.charAt(0).toUpperCase()}${line.slice(1)}`;
