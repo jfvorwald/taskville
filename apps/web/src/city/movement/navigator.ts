@@ -136,6 +136,8 @@ interface Waypoint {
   free?: boolean;
   /** A place where a walk was stopped also leads on to this node, the other end of its street. */
   via?: string;
+  /** Where a walk turns in to its workstation, the access node it goes by if that way is taken. */
+  door?: Waypoint;
 }
 
 type Goal =
@@ -601,9 +603,11 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
 
   /**
    * Where the walk to a workstation would pass it and come back from its access node, it turns in
-   * from the street abreast of it instead, if the way in from there is free (M11.43).
+   * from the street abreast of it instead, if the way in from there is free (M11.43). `step` looks
+   * again where it turns: whoever is planned around may only have come to stand there since.
    */
   function turnIn(w: Walker, path: Waypoint[], slot: WorkstationSlot) {
+    if (!(speed > 0)) return;
     const [door, to] = [path.at(-2), path.at(-1)];
     if (door?.node !== slot.anchorId || door.free || to?.node !== slot.nodeId) return;
     const from = path.at(-3) ?? { x: w.lx, z: w.lz };
@@ -611,7 +615,13 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     const along = ((to.x - from.x) * dx + (to.z - from.z) * dz) / (dx * dx + dz * dz);
     if (!(along > 0 && along < 1 - 1e-6)) return;
     // Of the access node, so that one who turns back on the way in goes by there.
-    const turn = { x: from.x + dx * along, z: from.z + dz * along, node: door.node, free: true };
+    const turn = {
+      x: from.x + dx * along,
+      z: from.z + dz * along,
+      node: door.node,
+      free: true,
+      door,
+    };
     if (freeWayIn(w, [...path.slice(0, -2), turn, to], slot)) path.splice(-2, 1, turn);
   }
 
@@ -1422,6 +1432,10 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       const p = w.path[0] as Waypoint;
       const d = Math.hypot(p.x - w.lx, p.z - w.lz);
       if (d <= budget) {
+        if (p.door && w.goal.kind === "slot" && w.path[1] && !freeWayIn(w, w.path, w.goal.slot)) {
+          w.path[0] = p.door;
+          continue;
+        }
         moveTo(w, p);
         w.path.shift();
         budget -= d;

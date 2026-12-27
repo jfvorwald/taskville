@@ -105,13 +105,17 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  min-width: 0;
 }
 
 /* Where the row is short of room, a long name is shortened first and further; short ones give way
    only once that is not enough, so that no filter lies over the controls beside them. */
 .filters > .filter {
+  /* Never narrower than its mark, two letters of its name and the words after it. */
+  display: inline-grid;
   flex: 0 1 auto;
+  grid-auto-flow: column;
+  grid-template-columns: auto minmax(2.5ch, auto);
+  min-width: auto;
 }
 
 .filters > .filter[data-long] {

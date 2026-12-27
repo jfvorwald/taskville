@@ -385,6 +385,34 @@ describe("the last leg of a walk", () => {
     },
   );
 
+  // Looked at again where it turns: whoever is planned around has often not arrived yet.
+  it.each([
+    ["goes round by the door", { x: PLACE.x, z: 4.4 }, true],
+    ["still turns in", { x: PLACE.x + 1.2, z: 4.4 }, false],
+  ])("%s when somebody comes to stand at %o on the way there", (_, at, round) => {
+    let there: { x: number; z: number } | null = null;
+    const nav = toArchives([{ id: "h", area: null, parentId: "first", rest: "working" }], {
+      drawnAt: (id) => (id === "h" ? there : undefined),
+    });
+    expect(nav.route("a")?.at(-2)?.x).toBe(PLACE.x);
+    run(nav, { t: 0 }, 3000);
+    there = at;
+    let west = Number.POSITIVE_INFINITY;
+    let closest = Number.POSITIVE_INFINITY;
+    run(nav, { t: 3000 }, 40_000, () => {
+      west = Math.min(west, must(nav, "a").x);
+      closest = Math.min(closest, dist(must(nav, "a"), at));
+    });
+    expect(must(nav, "a")).toMatchObject({ x: PLACE.x, z: PLACE.z, onTheWay: false });
+    // The door is 1.4 m further west than the place.
+    expect(west < PLACE.x - 1).toBe(round);
+    expect(closest).toBeGreaterThan(0.7);
+  });
+
+  it("plans a walk for someone who does not move at all", () => {
+    expect(toArchives([], { speed: 0 }).route("a")?.at(-1)).toMatchObject({ x: PLACE.x });
+  });
+
   it("goes round by the door where the way in would cross a waiting line's place", () => {
     const place = slot("dispatch:1");
     const access = nodeById(L, place.anchorId);

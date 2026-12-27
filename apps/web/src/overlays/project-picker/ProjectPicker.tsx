@@ -272,7 +272,9 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
       .filter((other) => !known.has(other.projectId))
       .map(({ projectId, name }) => ({ id: projectId, name, roots: [], builtin: false, head: 1 })),
   ];
-  const room = wide ? undefined : FEW_FILTERS - (crowded ? 1 : 0);
+  // Three filters or more with "not loaded" beside the name leave no room for the names.
+  const wordy = unread.size > 2 && [...unread.values()].includes("not loaded");
+  const room = wide ? (wordy ? FEW_FILTERS : undefined) : FEW_FILTERS - (crowded || wordy ? 1 : 0);
   const chips = filtered(all, chosen ?? "", needs, room);
   return (
     <InteractiveRegion className={styles.filters} role="group" aria-label="Projects">

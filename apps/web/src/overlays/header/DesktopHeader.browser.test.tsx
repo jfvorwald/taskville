@@ -374,7 +374,7 @@ const type = (element: Element) => {
 /** The boxes of the header's row that meet one another or leave the window. */
 function crowding(): string[] {
   const boxes = [
-    ...document.querySelectorAll('[data-whole] :is(button, select, [role="img"])'),
+    ...document.querySelectorAll('[data-whole] :is(button, select, [role="img"], [data-trouble])'),
   ].flatMap((element) => {
     const box = element.getBoundingClientRect();
     return box.width === 0 ? [] : [{ name: element.textContent || element.ariaLabel, box }];
@@ -503,4 +503,56 @@ it.each([
   stream.release();
   await expect.poll(said, WAIT).toBe("");
   quiet();
+});
+
+// The same with names that give way unevenly, and the longest words beside them.
+it.each([
+  [1190, 705],
+  [1280, 720],
+  [1440, 900],
+])(
+  "keeps each filter's words in it where no project was loaded, %i x %i",
+  async (width, height) => {
+    await page.viewport(width, height);
+    await city((engine) => {
+      const names = [
+        "A project with a rather long name",
+        "WWWWWWWWW1",
+        "WWWWWWWWW2",
+        "WWWWWWWWW3",
+        "Q",
+      ];
+      for (const project of ["r", "s", "t"]) {
+        engine.add(project, [register(eventLog(project), `${project}-person`)]);
+      }
+      for (const project of engine.projects.values()) project.name = names.shift() ?? "";
+      engine.fail(isSnapshot, garbled, 1_000);
+    });
+    const chips = () => page.getByRole("button", { name: /: not loaded$/u }).elements();
+    await expect.poll(() => chips().length, WAIT).toBeGreaterThanOrEqual(2);
+    await expect.element(partialSign()).toBeVisible();
+    await document.fonts.ready;
+    expect(crowding()).toEqual([]);
+    for (const chip of chips()) {
+      expect(chip.scrollWidth, `${chip.textContent}`).toBeLessThanOrEqual(chip.clientWidth + 1);
+      const name = chip.querySelector("bdi") as Element;
+      expect(name.clientWidth, `${name.textContent}`).toBeGreaterThan(
+        name.textContent === "Q" ? 8 : 20,
+      );
+    }
+  },
+);
+
+it("keeps the sides of a filter even, with and without a word after its name", async () => {
+  await page.viewport(1440, 900);
+  await city((engine) => engine.fail(snapshotOfQ, garbled, 1_000));
+  await expect.element(tab("Project q: not loaded"), WAIT).toBeVisible();
+  for (const chip of [tab("Project p").element(), tab("Project q: not loaded").element()]) {
+    const box = chip.getBoundingClientRect();
+    const first = (chip.firstElementChild as Element).getBoundingClientRect();
+    const last = (chip.lastElementChild as Element).getBoundingClientRect();
+    // The mark is a square of 8 px, turned: measured from its middle.
+    const left = (first.left + first.right) / 2 - 4 - box.left;
+    expect(left, `${chip.textContent}`).toBeCloseTo(box.right - last.right, 0);
+  }
 });
