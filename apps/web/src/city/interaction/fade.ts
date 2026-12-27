@@ -67,6 +67,18 @@ export function createBuildingFader(options: BuildingFaderOptions): BuildingFade
   let seconds = options.seconds ?? 0.25;
   const states = new Map<string, BuildingState>();
   let windowsMesh: InstancedMesh | null = null;
+  let bound: Object3D | null = null;
+
+  /** The one instanced mesh with a window for every site. */
+  const findWindows = (root: Object3D): InstancedMesh | null => {
+    let found: InstancedMesh | null = null;
+    root.traverse((o) => {
+      const mesh = o as InstancedMesh;
+      if (mesh.isInstancedMesh !== true || found !== null) return;
+      if (mesh.count === options.sites.length) found = mesh;
+    });
+    return found;
+  };
 
   const writeWindows = (state: BuildingState, hidden: boolean) => {
     const mesh = windowsMesh;
@@ -136,6 +148,14 @@ export function createBuildingFader(options: BuildingFaderOptions): BuildingFade
     }
   };
 
+  // A theme change gives the windows a new material, and that rebuilds their mesh with every
+  // window in place. Take the new one and hide again what was hidden.
+  const adoptReplacedWindows = () => {
+    if (bound === null || windowsMesh === null || windowsMesh.parent !== null) return;
+    windowsMesh = findWindows(bound);
+    for (const state of states.values()) if (state.windowsHidden) writeWindows(state, true);
+  };
+
   const swapOut = (state: BuildingState) => {
     state.meshes.forEach((m, i) => {
       const o = state.originals[i];
@@ -147,11 +167,9 @@ export function createBuildingFader(options: BuildingFaderOptions): BuildingFade
   return {
     bind(root) {
       states.clear();
-      windowsMesh = null;
+      bound = root;
+      windowsMesh = findWindows(root);
       root.traverse((o) => {
-        if ((o as InstancedMesh).isInstancedMesh === true && windowsMesh === null) {
-          if ((o as InstancedMesh).count === options.sites.length) windowsMesh = o as InstancedMesh;
-        }
         if (!o.name.startsWith(PREFIX)) return;
         const id = o.name.slice(PREFIX.length);
         const meshes: Mesh[] = [];
@@ -176,6 +194,7 @@ export function createBuildingFader(options: BuildingFaderOptions): BuildingFade
     },
     update(dt, wanted) {
       let changed = false;
+      adoptReplacedWindows();
       for (const state of states.values()) {
         adoptReplacedMaterials(state);
         const target = wanted(state.id) ? faded : 1;
@@ -204,6 +223,8 @@ export function createBuildingFader(options: BuildingFaderOptions): BuildingFade
         if (state.windowsHidden) writeWindows(state, false);
       }
       states.clear();
+      bound = null;
+      windowsMesh = null;
     },
   };
 }
