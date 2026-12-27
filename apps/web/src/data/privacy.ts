@@ -1,4 +1,5 @@
 import { localLine } from "../../../../packages/adapters/src/redact/context.ts";
+import { type MaskKind, maskMarker } from "../../../../packages/adapters/src/redact/rules.ts";
 import { redactText } from "../../../../packages/adapters/src/redact/text.ts";
 
 // What may be shown of recorded text (design "Recorded words", "Local evidence and privacy"). Every
@@ -8,6 +9,7 @@ import { redactText } from "../../../../packages/adapters/src/redact/text.ts";
 
 const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/gu;
 const LINE_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/u;
+const MASK = /\[REDACTED:([a-z-]+)\]/g;
 const NAME_MAX = 24;
 const QUOTE_MAX = 96;
 const PATH_MAX = 48;
@@ -17,8 +19,31 @@ const mask = (text: string): string => redactText(text).text;
 const collapse = (text: string): string =>
   text.replace(UNPRINTABLE, "").replace(/\s+/g, " ").trim();
 
-/** Masked again after the characters are dropped, which may have split a secret. */
-const clean = (text: string): string => mask(collapse(mask(text)));
+/**
+ * `text` up to its first secret, or all of it. A character that will be dropped can split a secret
+ * or stand between it and the word that names it, and nobody can tell which. So it is read as
+ * recorded, with spaces for those characters, and without them, and nothing past a secret is safe.
+ */
+function toFirstSecret(text: string): string {
+  const marked = text.replace(UNPRINTABLE, (one) => "\0".repeat(one.length));
+  const kept = Array.from(marked.matchAll(/[^\0]/g), (one) => one.index);
+  const found = [
+    // What was masked before has its rest in here too.
+    ...Array.from(text.matchAll(MASK), (one) => ({ kind: one[1] as MaskKind, start: one.index })),
+    ...redactText(text).spans,
+    ...redactText(marked.replaceAll("\0", " ")).spans,
+    ...redactText(marked.replaceAll("\0", "")).spans.map(({ kind, start }) => ({
+      kind,
+      start: kept[start] as number,
+    })),
+  ].sort((a, b) => a.start - b.start);
+  const [first] = found;
+  return first === undefined ? text : `${text.slice(0, first.start)}${maskMarker(first.kind)}…`;
+}
+
+/** Masked again after the characters are dropped and the spaces made one. */
+const clean = (text: string): string =>
+  mask(collapse(text.search(UNPRINTABLE) === -1 ? mask(text) : toFirstSecret(text)));
 
 /** The longest prefix of at most `max` UTF-16 code units that never splits a surrogate pair. */
 function cutUnits(text: string, max: number): string {

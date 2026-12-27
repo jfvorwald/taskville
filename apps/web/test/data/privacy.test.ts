@@ -104,3 +104,53 @@ describe("fileSuffix", () => {
     expect(fileSuffix("/", [])).toBe("a file");
   });
 });
+
+describe("a secret beside a character that is dropped (M11.37)", () => {
+  const [HEAD, TAIL] = ["a1B2c3D4e5".repeat(2), "Zz9Yy8Xx7W".repeat(2)];
+  const BREAKS = ["\n", "\r", "\r\n", "\n\n", "\v", "\f", "\u0085", "\u2028", "\u2029"];
+  const DROPPED = [...BREAKS, "\t", "\u0000", "\u001f", "\u200b", "\u{e0020}"];
+
+  it.each([" ", "\u00a0", ...DROPPED])("is masked behind %j as behind a space", (space) => {
+    const text = `/work/bearer${space}${HEAD}`;
+    expect(shownName(text, 500)).toMatch(/bearer ?\[REDACTED:bearer-token\]…?$/u);
+    expect(fileSuffix(text, [], 500)).not.toContain("a1B2");
+    expect(quoted(`send ${text}`)).not.toContain("a1B2");
+  });
+
+  const NAMES = ["bearer ", "password: ", "token=", "--api-key ", "sk-ant-api03-", "ghp_"];
+  const wrapped = NAMES.flatMap((name) =>
+    ["", ...DROPPED].flatMap((before) => DROPPED.map((within) => [name, before, within] as const)),
+  );
+  it.each(wrapped)("is masked whole after %j%j, wrapped by %j", (name, before, within) => {
+    const text = `${name}${before}${HEAD}${within}${TAIL}`;
+    expect(shownName(text, 500)).not.toMatch(/a1B2|Zz9Y/u);
+    expect(fileSuffix(text, [], 500)).not.toMatch(/a1B2|Zz9Y/u);
+  });
+
+  const INLINE = ["\u0000", "\u001f", "\u200b", "\u{e0020}"];
+  it.each(NAMES.flatMap((name) => INLINE.map((within) => [name, within] as const)))(
+    "is masked whole in a quoted line after %j, wrapped by %j",
+    (name, within) => {
+      expect(quoted(`${name}${HEAD}${within}${TAIL}\nmore`)).not.toMatch(/a1B2|Zz9Y/u);
+    },
+  );
+
+  it("counts what the engine has masked already", () => {
+    expect(shownName(`/work/[REDACTED:bearer-token]\n${TAIL}`, 500)).toBe(
+      "/work/[REDACTED:bearer-token]…",
+    );
+  });
+
+  it("ends the text: what follows may be more of it, or name the next one", () => {
+    const text = `one ghp_${HEAD}${HEAD}\u200bbearer ${TAIL} end`;
+    expect(shownName(text, 500)).toBe("one [REDACTED:github-token]…");
+    expect(quoted(text)).toBe("“one [REDACTED:github-token]…”");
+  });
+
+  it("leaves the rest alone where there is no such character, or no secret", () => {
+    expect(shownName(`ghp_${HEAD}${HEAD} end`, 500)).toBe("[REDACTED:github-token] end");
+    expect(quoted(`ghp_${HEAD}${HEAD} end\nmore`)).toBe("“[REDACTED:github-token] end…”");
+    expect(shownName("release\ncandidate")).toBe("releasecandidate");
+    expect(shownName("a\u2028b c")).toBe("ab c");
+  });
+});
