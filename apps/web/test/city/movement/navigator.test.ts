@@ -344,6 +344,47 @@ describe("the last leg of a walk", () => {
     expect(nav.route("a")?.at(-2)).toMatchObject({ x: ACCESS?.x, z: ACCESS?.z });
   });
 
+  // The body keeps to the right of its way, so it comes nearer than the way itself does.
+  const standing = (at: { x: number; z: number }) =>
+    toArchives([{ id: "h", area: null, parentId: "first", rest: "working" }], {
+      drawnAt: (id) => (id === "h" ? at : undefined),
+    });
+
+  it("goes round by the door where its body, in its lane, would come too near", () => {
+    // 0.75 m west of the way in, and the body keeps 0.3 m west of that way.
+    const nav = standing({ x: PLACE.x - 0.75, z: 4.45 });
+    expect(nav.route("a")?.at(-2)).toMatchObject({ x: ACCESS?.x, z: ACCESS?.z });
+  });
+
+  it.each([16, 100])(
+    "never brings its body within 0.7 m of one standing by the way in, at %i ms a tick",
+    (frame) => {
+      const near: string[] = [];
+      let taken = 0;
+      for (let x = PLACE.x - 1.3; x <= PLACE.x + 1.3; x += 0.1) {
+        for (let z = 3; z <= 6; z += 0.15) {
+          const nav = standing({ x, z });
+          if (nav.route("a")?.at(-2)?.x !== PLACE.x) continue;
+          taken++;
+          let closest = Number.POSITIVE_INFINITY;
+          for (let t = frame; t <= 30_000 && nav.route("a"); t += frame) {
+            nav.tick(t);
+            // On the way in: off the street, or turning off it.
+            if ((nav.route("a")?.length ?? 0) === 1) {
+              closest = Math.min(closest, dist(must(nav, "a"), { x, z }));
+            }
+          }
+          if (closest < 0.7 - 1e-3) {
+            near.push(`(${x.toFixed(2)}, ${z.toFixed(2)}): ${closest.toFixed(2)}`);
+          }
+        }
+      }
+      expect(near).toEqual([]);
+      // And the way in is still taken where it is clear.
+      expect(taken).toBeGreaterThan(100);
+    },
+  );
+
   it("goes round by the door where the way in would cross a waiting line's place", () => {
     const place = slot("dispatch:1");
     const access = nodeById(L, place.anchorId);
