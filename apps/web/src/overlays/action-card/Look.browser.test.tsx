@@ -278,6 +278,30 @@ describe("the review card's order", () => {
     );
   });
 
+  // The bridge records both tools as requests for permission.
+  it.each([
+    [
+      "Answer needed",
+      "Which lantern first?",
+      {
+        toolName: "AskUserQuestion",
+        inputPreview: '{"questions":[{"question":"Which lantern first?"}]}',
+      },
+    ],
+    [
+      "Plan review",
+      "Hang the lanterns",
+      { toolName: "ExitPlanMode", inputPreview: '{"plan":"Hang the lanterns"}' },
+    ],
+  ])("says %s for a tool answered in the session", async (asked, recorded, request) => {
+    await mount({ request: { ...request, kind: "permission" } });
+    expect(part("action-card-action").textContent).toBe(asked);
+    expect(card().textContent).toContain(recorded);
+    expect(card().textContent).not.toMatch(/Input unknown|Permission needed/u);
+    expect(button("Allow once")).toBeUndefined();
+    expect(button("Open session")).toBeDefined();
+  });
+
   it("puts Open session and the preview first in a short window, which shows that much", async () => {
     const before = { width: window.innerWidth, height: window.innerHeight };
     await page.viewport(480, 360);
@@ -359,6 +383,21 @@ describe("the review card's order", () => {
     expect(card().textContent).not.toContain("Needs you");
     expectInOrder("Brindlefin", RUN, "Waiting", "Answered in the terminal", "Started", "sess-1");
   });
+
+  it.each([false, true])(
+    "keeps that the agent was guessed, not that it needs you, once it has ended (privacy %s)",
+    async (privacy) => {
+      const { store } = await mount({ request: { heuristic: true } });
+      getSettingsStore().set("privacyMode", privacy);
+      store.setState({
+        attention: [],
+        state: worldOf({ heuristic: true, state: "answered_elsewhere" }),
+      });
+      await vi.waitFor(() => expect(card().textContent).toContain("Answered in the terminal"));
+      expect(card().textContent).not.toMatch(/needs you/iu);
+      expect(card().textContent).toContain("guessed which agent this request belongs to");
+    },
+  );
 
   it("is in the same order, with no answer, in History", async () => {
     await mount({ mode: "history" });

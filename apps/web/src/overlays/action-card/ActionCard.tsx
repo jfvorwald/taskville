@@ -55,7 +55,7 @@ export const ACTION_CARD_ID = "action-card";
 /** How often the waiting time is recomputed from the store clock. */
 const TICK_MS = 1000;
 
-const POSSIBLY_TEXT = "Possibly needs you: the source guessed which agent this request belongs to.";
+const GUESSED_TEXT = "the source guessed which agent this request belongs to.";
 
 /** How long Allow stays off after an exact input renders, so a click made as it appears is not taken. */
 const SETTLE_MS = 500;
@@ -834,6 +834,12 @@ function CardBody({
         : asksPermission
           ? "Permission needed"
           : "Answer needed";
+  // Ended, it needs nobody any more, but whose it was is still a guess.
+  const guess = target.heuristic === true && (
+    <p className={styles.hint}>
+      {state === "open" ? `${GUESSED_NEED}: ${GUESSED_TEXT}` : `Note: ${GUESSED_TEXT}`}
+    </p>
+  );
   // Only what is available now is shown; an answered or ended request keeps Open session, off.
   const actions = !readOnly && (
     <div className={styles.actions}>
@@ -896,7 +902,7 @@ function CardBody({
           {headingName(projectState, target.agentId, true, "", surface)} · {category}
         </h2>
         {waited}
-        {target.heuristic === true && <p className={styles.hint}>{POSSIBLY_TEXT}</p>}
+        {guess}
         {status}
         <p className={styles.reason}>{PRIVACY_TEXT}</p>
       </InteractiveRegion>
@@ -950,13 +956,16 @@ function CardBody({
   let action: string | undefined = category;
   if (described !== undefined) {
     if (state !== "open") action = described.input;
-    else if (asksPermission) {
+    else if (asksPermission && !sessionOnly) {
       action = described.input ?? described.line;
       // The exact input stands below it by then, though the recorded one could not be read.
       if (shownInput !== null && action.endsWith(INPUT_UNKNOWN))
         action = action.slice(0, -INPUT_UNKNOWN.length);
-    } else if (target.heuristic === true) action = `${GUESSED_NEED} \u00b7 Answer needed`;
-    else action = "Answer needed";
+    } else {
+      // The bridge records a question and a plan as requests for permission too.
+      action = toolName === "ExitPlanMode" ? "Plan review" : "Answer needed";
+      if (target.heuristic === true) action = `${GUESSED_NEED} \u00b7 ${action}`;
+    }
   }
   return (
     <InteractiveRegion
@@ -981,7 +990,7 @@ function CardBody({
         </p>
       )}
       {waited}
-      {target.heuristic === true && <p className={styles.hint}>{POSSIBLY_TEXT}</p>}
+      {guess}
 
       {status}
 
