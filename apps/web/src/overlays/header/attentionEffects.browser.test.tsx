@@ -331,6 +331,42 @@ describe("desktop notifications", () => {
     expect(calls.map((c) => `${c.title} ${c.options?.body}`).join(" ")).not.toContain("MK");
   });
 
+  // Breaks if what a source wrote is taken for a generated sign because it reads like one
+  // (review 483): a folder or a title may begin with "#" too.
+  it.each([
+    ["a folder", "hash-folder", { workingDirectory: "/work/#client", startedAt: T }],
+    ["a title", "hash-title", { title: "#client" }],
+  ] as const)("never says %s that reads like a sign", async (_, projectId, words) => {
+    stubNotification("granted");
+    getSettingsStore().set("desktopNotifications", true);
+    holding(projectId, { m1: "MKHASH", m2: "MKHASH" }, "session");
+    const held = states.get(projectId) as ProjectState;
+    const sessionOf = (agentId: string, more: object) => ({
+      id: `s-${agentId}`,
+      agentId,
+      sourceId: "claude-code",
+      startSeq: 1,
+      ...more,
+    });
+    states.set(projectId, {
+      ...held,
+      sessions: {
+        "s-m1": sessionOf("m1", words),
+        "s-m2": sessionOf("m2", "startedAt" in words ? { startedAt: T } : {}),
+      },
+      activity: {
+        m1: { sessionId: "s-m1", activity: "working" },
+        m2: { sessionId: "s-m2", activity: "working" },
+      },
+    } as unknown as ProjectState);
+    // The card may tell the two apart by it, on the paired page.
+    identityIn(states.get(projectId) as ProjectState, "m1");
+    expect(identityOnPage(projectId, "m1")?.suffix).toContain("#client");
+    const [who] = await announced(projectId, ["m1"]);
+    expect(who).toMatch(/^Claude Code #[0-9a-z]{3,}$/u);
+    expect(who).not.toContain("client");
+  });
+
   it("says the sign the card was given, also where start times could tell them apart now", async () => {
     stubNotification("granted");
     getSettingsStore().set("desktopNotifications", true);

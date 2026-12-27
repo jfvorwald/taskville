@@ -132,7 +132,8 @@ function noticeName(known: Known, projectId: string, agentId: string): string {
     return sessionId === undefined ? undefined : theirs?.sessions?.[sessionId]?.startedAt;
   };
   // A main session's card carries its sign: that one is said, whatever else could tell it apart.
-  if (!given && identity.suffix.startsWith("#")) return told(identity.suffix);
+  // A sign is known by where it comes from, never by how it reads: a folder may be called "#1".
+  if (!given && identity.from === "sign") return told(identity.suffix);
   const others = namesakesOnPage(projectId, agentId);
   const own = startOf({ projectId, agentId });
   for (const seconds of own === undefined ? [] : [false, true]) {
@@ -143,8 +144,8 @@ function noticeName(known: Known, projectId: string, agentId: string): string {
     });
     if (!tied) return told(at);
   }
-  // The sign the card shows, where it shows one.
-  const shown = [identity.bare, identity.plain, identity.suffix].find((s) => s?.startsWith("#"));
+  // The sign the card shows, where it shows one: `bare` and `plain` are always generated.
+  const shown = identity.from === "sign" ? identity.suffix : (identity.bare ?? identity.plain);
   if (shown !== undefined) return told(shown);
   const hash = shortHash(JSON.stringify([projectId, agentId]));
   let length = 3;
