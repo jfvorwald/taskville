@@ -1,7 +1,6 @@
 import { type BufferGeometry, MeshStandardMaterial } from "three";
 import {
   chestGeometry,
-  collarGeometry,
   disposeRobotGeometry,
   helmetGeometry,
   type RobotKind,
@@ -18,15 +17,12 @@ export interface BodyShapes {
   /** Never drawn: what the pointer hits and the hover glow outlines. */
   readonly torso: BufferGeometry;
   readonly head: BufferGeometry;
-  /** The collar, drawn in the color of the team or the parent. */
-  readonly scarf: BufferGeometry;
 }
 
 export function sharedGeometries(kind: RobotKind = "courier"): BodyShapes {
   return {
     torso: chestGeometry(kind),
     head: helmetGeometry(kind),
-    scarf: collarGeometry(kind),
   };
 }
 

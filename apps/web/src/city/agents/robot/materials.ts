@@ -12,10 +12,8 @@ export const TROUBLE = "#ff5d6c";
 const OUTLINE = "#0b1426";
 
 export interface RobotLook {
-  /** `#rrggbb` */
+  /** `#rrggbb`: the project's color, on the suit, the strap and the clasp. */
   readonly suit: string;
-  /** `#rrggbb` of the project, on the clasp. The suit's color without one. */
-  readonly mark?: string;
   readonly trouble?: boolean;
   /** 0 to 1. */
   readonly opacity?: number;
@@ -23,18 +21,6 @@ export interface RobotLook {
 
 const lists = new Map<string, Material[]>();
 const shared = new Map<string, Material>();
-const hsl = { h: 0, s: 0, l: 0 };
-
-/**
- * An identity color as a suit: the same hue, light enough to stand out from the street at night
- * and beside the dark joints.
- */
-export function suitColor(hex: string): string {
-  const color = new Color(hex);
-  color.getHSL(hsl);
-  return `#${color.setHSL(hsl.h, Math.min(1, hsl.s * 1.15), 0.68).getHexString()}`;
-}
-
 function sharedMaterial(key: string, make: () => Material): Material {
   let m = shared.get(key);
   if (m === undefined) {
@@ -53,28 +39,39 @@ function hidden(): Material {
 }
 
 /**
- * A little light of its own, in the color of each part, so that the side away from the sun still
- * stands out from the street at night while the visor stays dark. three.js adds one flat emissive
- * color otherwise.
+ * Light of their own, which does not follow the sun: whatever a shell or a suit is left short of
+ * its own color by the lights is made up to this share of the way. At night people are then the
+ * brightest thing in the city after a request, the dark visor stays dark, and by day, when the
+ * sun already gives most of it, nothing burns out.
  */
-function glowInOwnColor(m: MeshStandardMaterial): MeshStandardMaterial {
-  m.onBeforeCompile = tintGlow;
-  m.customProgramCacheKey = glowKey;
+const FLOOR = { shell: 0.76, suit: 0.55 } as const;
+
+/** One function per floor, so that a copy compiles as its source does. */
+function withFloor(floor: number) {
+  return (shader: Parameters<MeshStandardMaterial["onBeforeCompile"]>[0]) => {
+    shader.uniforms.ownLight = { value: floor };
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform float ownLight;")
+      .replace(
+        "#include <opaque_fragment>",
+        "outgoingLight += ownLight * max(min(diffuseColor.rgb, 1.0) - outgoingLight, 0.0);\n#include <opaque_fragment>",
+      );
+  };
+}
+
+const FLOORS = { shell: withFloor(FLOOR.shell), suit: withFloor(FLOOR.suit) } as const;
+
+function lit(m: MeshStandardMaterial, part: keyof typeof FLOORS): MeshStandardMaterial {
+  m.onBeforeCompile = FLOORS[part];
+  m.customProgramCacheKey = floorKey;
   // three.js leaves both out of a copy, and Crew view fades copies.
-  m.clone = () => glowInOwnColor(new MeshStandardMaterial().copy(m));
+  m.clone = () => lit(new MeshStandardMaterial().copy(m), part);
   return m;
 }
 
-function tintGlow(shader: { fragmentShader: string }): void {
-  shader.fragmentShader = shader.fragmentShader.replace(
-    "#include <emissivemap_fragment>",
-    "#include <emissivemap_fragment>\n\ttotalEmissiveRadiance *= vColor.rgb;",
-  );
-}
+const floorKey = () => "robot-own-light";
 
-const glowKey = () => "robot-glow";
-
-function make(role: Role, suit: string, mark: string, trouble: boolean, step: number): Material {
+function make(role: Role, suit: string, trouble: boolean, step: number): Material {
   const solid = step >= FADE_STEPS;
   const fading = solid ? {} : { transparent: true, opacity: step / FADE_STEPS, depthWrite: false };
   switch (role) {
@@ -105,42 +102,32 @@ function make(role: Role, suit: string, mark: string, trouble: boolean, step: nu
     }
     case "shell":
       return sharedMaterial(`shell:${step}`, () => {
-        return glowInOwnColor(
+        return lit(
           new MeshStandardMaterial({
             vertexColors: true,
             // A little over white: enamel stays pale at night, and the dark visor stays dark.
             color: new Color(1.18, 1.18, 1.18),
             roughness: 0.42,
             metalness: 0.06,
-            emissive: "#dfe9ff",
-            emissiveIntensity: 0.3,
             ...fading,
           }),
+          "shell",
         );
       });
     case "suit":
-      return sharedMaterial(`suit:${suit}:${step}`, () => {
-        const color = suitColor(suit);
-        return new MeshStandardMaterial({
-          vertexColors: true,
-          color,
-          roughness: 0.4,
-          metalness: 0.05,
-          emissive: color,
-          emissiveIntensity: 0.12,
-          ...fading,
-        });
-      });
     case "mark":
-      return sharedMaterial(`mark:${mark}:${step}`, () => {
-        const color = suitColor(mark);
-        return new MeshStandardMaterial({
-          color,
-          roughness: 0.4,
-          emissive: color,
-          emissiveIntensity: 0.25,
-          ...fading,
-        });
+      return sharedMaterial(`${role}:${suit}:${step}`, () => {
+        return lit(
+          new MeshStandardMaterial({
+            // The strap and the clasp are the suit's color exactly; the suit is shaded by part.
+            vertexColors: role === "suit",
+            color: suit,
+            roughness: 0.4,
+            metalness: 0.05,
+            ...fading,
+          }),
+          "suit",
+        );
       });
     case "light":
       return sharedMaterial(`light:${step}`, () => {
@@ -150,17 +137,12 @@ function make(role: Role, suit: string, mark: string, trouble: boolean, step: nu
 }
 
 /** The shared materials for a look, one per group of `robotGeometry`. */
-export function robotMaterials({
-  suit,
-  mark = suit,
-  trouble = false,
-  opacity = 1,
-}: RobotLook): Material[] {
+export function robotMaterials({ suit, trouble = false, opacity = 1 }: RobotLook): Material[] {
   const step = Math.round(Math.min(1, Math.max(0, opacity)) * FADE_STEPS);
-  const key = `${suit}:${mark}:${trouble}:${step}`;
+  const key = `${suit}:${trouble}:${step}`;
   let list = lists.get(key);
   if (list === undefined) {
-    list = ROLES.map((role) => make(role, suit, mark, trouble, step));
+    list = ROLES.map((role) => make(role, suit, trouble, step));
     lists.set(key, list);
   }
   return list;

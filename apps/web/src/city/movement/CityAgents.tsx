@@ -536,7 +536,7 @@ function ProjectAgents({
       />
       <primitive object={bodiless} />
       <RouteLines nav={nav} ids={bodyIds} />
-      <TeamDecorations views={decorated} store={store} surface={surface} />
+      <TeamDecorations views={decorated} store={store} surface={surface} projectOf={projectOf} />
     </>
   );
 }

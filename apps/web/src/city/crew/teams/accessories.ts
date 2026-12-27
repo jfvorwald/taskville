@@ -1,5 +1,4 @@
 import type { AgentView } from "../../agents/types.ts";
-import { teamScarfColor } from "./color.ts";
 
 export function teamAccessories(agents: readonly AgentView[]) {
   const seen = new Set<string>();
@@ -14,7 +13,6 @@ export function teamAccessories(agents: readonly AgentView[]) {
     return [
       {
         agentId: agent.id,
-        scarf: teamScarfColor(agent.teamId),
         hardHat: agent.kind === "lead",
         ...(agent.kind === "lead" ? { home: "dispatch" as const } : {}),
         ...(agent.displayName === undefined ? {} : { nameTag: agent.displayName }),

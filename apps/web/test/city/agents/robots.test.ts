@@ -1,4 +1,13 @@
-import { type Bone, Box3, type BoxGeometry, Mesh, Raycaster, Sprite, Vector3 } from "three";
+import {
+  type Bone,
+  Box3,
+  type BoxGeometry,
+  Mesh,
+  type MeshStandardMaterial,
+  Raycaster,
+  Sprite,
+  Vector3,
+} from "three";
 import { describe, expect, it } from "vitest";
 import { projectColor } from "../../../src/city/agents/identity.ts";
 import { LABEL_SIZE } from "../../../src/city/agents/LabelSprite.tsx";
@@ -711,24 +720,20 @@ describe("shared parts", () => {
     }
   });
 
-  it("wears the color of its project on the chest, whoever it is and whatever happens", () => {
-    const mark = projectColor("kite-fen");
-    expect(projectColor("kite-fen")).toBe(mark);
-    expect(projectColor("lantern-shoal")).not.toBe(mark);
-    const at = ROLES.indexOf("mark");
-    const looks = [
-      { suit: "#6f7de0" },
-      { suit: "#5fbf83" },
-      { suit: "#6f7de0", trouble: true },
-    ].map((look) => robotMaterials({ ...look, mark })[at]);
-    expect(looks[0]).toBeDefined();
-    expect(new Set(looks).size).toBe(1);
-    expect(robotMaterials({ suit: "#6f7de0", mark: projectColor("lantern-shoal") })[at]).not.toBe(
-      looks[0],
-    );
+  it("wears its project's color as suit, strap and clasp, whoever it is and whatever happens", () => {
+    const project = projectColor("kite-fen");
+    expect(projectColor("kite-fen")).toBe(project);
+    expect(projectColor("lantern-shoal")).not.toBe(project);
+    const roles = [ROLES.indexOf("suit"), ROLES.indexOf("mark")];
+    for (const at of roles) {
+      const calm = robotMaterials({ suit: project })[at] as MeshStandardMaterial;
+      expect(`#${calm.color.getHexString()}`).toBe(project);
+      expect(robotMaterials({ suit: project, trouble: true })[at]).toBe(calm);
+      expect(robotMaterials({ suit: projectColor("lantern-shoal") })[at]).not.toBe(calm);
+    }
     for (const kind of ["courier", "pip"] as const) {
       const { geometry } = createRobot(kind).mesh;
-      expect(geometry.groups[at]?.count).toBeGreaterThan(0);
+      for (const at of roles) expect(geometry.groups[at]?.count).toBeGreaterThan(0);
     }
   });
 

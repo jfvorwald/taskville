@@ -686,15 +686,6 @@ export function chestGeometry(kind: RobotKind): BufferGeometry {
   );
 }
 
-/** The collar around the neck, on its own: a team or a family shares its color. */
-export function collarGeometry(kind: RobotKind): BufferGeometry {
-  return pooled(`collar:${kind}`, () =>
-    kind === "pip"
-      ? normalized(new CylinderGeometry(0.106, 0.109, 0.05, 14), { at: [0, 0.22, 0] })
-      : normalized(block(0.231, 0.06, 0.184, 0.021), { at: [0, 0.25, 0] }),
-  );
-}
-
 /** Around one part of a leg in any pose: for the pointer. */
 export function legGeometry(kind: RobotKind, part: "thigh" | "shin" | "foot"): BufferGeometry {
   return pooled(`${part}:${kind}`, () => {

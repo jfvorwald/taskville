@@ -3,7 +3,6 @@ import { expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
 import { projectColor } from "../../agents/identity.ts";
 import { ROLES } from "../../agents/robot/geometry.ts";
-import { suitColor } from "../../agents/robot/materials.ts";
 import { materialsOf, raisesPalm, robotIn } from "../../agents/robot/testRobot.ts";
 import { agentAnchorId } from "../../movement/anchorId.ts";
 import { RETURN_MS } from "./lifecycle.ts";
@@ -79,7 +78,7 @@ it("is selected by a click on its raised palm, and wears its project's color", a
       color: { getHexString(): string };
     };
     const { projectId } = scene.store.getState();
-    expect(`#${mark.color.getHexString()}`).toBe(suitColor(projectColor(projectId ?? "")));
+    expect(`#${mark.color.getHexString()}`).toBe(projectColor(projectId ?? ""));
 
     const palm = robotIn(bot).skeleton.getBoneByName("palm");
     if (palm === undefined) throw new Error("No palm");

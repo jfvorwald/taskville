@@ -12,6 +12,8 @@ import {
 import { dataStore } from "../../../data/store.ts";
 import { worldAnchors } from "../../../overlays/host/index.ts";
 import { sharedGeometries } from "../../agents/resources.ts";
+import { ROLES } from "../../agents/robot/geometry.ts";
+import { materialsOf } from "../../agents/robot/testRobot.ts";
 import { CityRoot } from "../../index.tsx";
 import { CITY_LAYOUT } from "../../layout/index.ts";
 import { agentAnchorId } from "../../movement/AgentLabels.tsx";
@@ -229,17 +231,13 @@ async function visitQueue(s: Stage, expected: string[]) {
 // hardHat=true, taskId/state for queue entries, teammateId/state for progress pips.
 // Assertions require mounted drawable objects, not just selector return values or metadata.
 describe("team visuals mounted through CityRoot", () => {
-  it("draws full-size teammates with a shared scarf and a visible hard hat above the lead", async () => {
+  it("draws full-size teammates in their project's suit and a visible hard hat above the lead", async () => {
     const s = await stage();
     try {
-      const scarves = s
-        .bodies()
-        .map(
-          (g) => g.children.find((c) => (c as Mesh).geometry === sharedGeometries().scarf) as Mesh,
-        );
+      const suits = s.bodies().map((g) => materialsOf(g)[ROLES.indexOf("suit")]);
       expect(s.bodies().every((g) => g.scale.x === 1)).toBe(true);
-      expect(new Set(scarves.map((m) => m.material)).size).toBe(1);
-      expect(scarves.every(isDrawn)).toBe(true);
+      expect(new Set(suits).size).toBe(1);
+      expect(suits[0]?.visible).toBe(true);
       const lead = s.bodies().find((g) => g.userData.agentId === "lead");
       const hats = s.all().filter((o) => o.userData.hardHat === true && isDrawn(o));
       expect(hats).toHaveLength(1);

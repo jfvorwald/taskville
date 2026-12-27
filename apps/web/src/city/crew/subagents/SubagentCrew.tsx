@@ -6,15 +6,10 @@ import { useData } from "../../../data/react.ts";
 import { type DataStore, dataStore } from "../../../data/store.ts";
 import { type AnchorSource, worldAnchors } from "../../../overlays/host/index.ts";
 import { carded } from "../../../overlays/miniature/occupied.ts";
-import { agentColors, projectColor } from "../../agents/identity.ts";
+import { NO_PROJECT, projectColor } from "../../agents/identity.ts";
 import { LABEL_HEIGHT } from "../../agents/labelEntries.ts";
 import { colorMaterial, sharedGeometries } from "../../agents/resources.ts";
-import {
-  FADE_STEPS,
-  pointerMaterial,
-  robotMaterials,
-  suitColor,
-} from "../../agents/robot/materials.ts";
+import { FADE_STEPS, pointerMaterial, robotMaterials } from "../../agents/robot/materials.ts";
 import {
   createRobot,
   MAX_STEP,
@@ -191,11 +186,8 @@ interface BotHandle {
   robot: Robot;
   torso: Mesh;
   head: Mesh;
-  scarf: Mesh;
   cube: Mesh;
   suitHex: string;
-  markHex: string;
-  trimHex: string;
   input: RobotInput;
   /** The look last put on, so a frame with the same one assigns nothing. */
   fade: number;
@@ -628,7 +620,6 @@ function CrewFamilyView({
       input.still = reducedMotion;
       bot.robot.update(input);
       bot.robot.follow("body", bot.torso);
-      bot.robot.follow("body", bot.scarf);
       bot.robot.follow("head", bot.head);
       if (f.carrying) bot.robot.follow("grip", bot.cube);
       const fade = Math.round(f.opacity * FADE_STEPS);
@@ -636,12 +627,8 @@ function CrewFamilyView({
       if (fade !== bot.fade || trouble !== bot.trouble) {
         bot.fade = fade;
         bot.trouble = trouble;
-        bot.robot.setMaterials(
-          robotMaterials({ suit: bot.suitHex, mark: bot.markHex, trouble, opacity: f.opacity }),
-        );
-        const trim = crewMaterial(bot.trimHex, f.opacity);
-        bot.scarf.material = trim;
-        bot.cube.material = trim;
+        bot.robot.setMaterials(robotMaterials({ suit: bot.suitHex, trouble, opacity: f.opacity }));
+        bot.cube.material = crewMaterial(bot.suitHex, f.opacity);
       }
       // The hands are up while it asks: nothing holds the cube.
       bot.cube.visible = f.carrying && !input.asking;
@@ -760,19 +747,16 @@ interface CrewBotProps {
   register: (id: string, handle: BotHandle | null) => void;
 }
 
-/** One subagent: the same Pip as in `AgentBlock`, its collar in the parent's color, and a result cube. */
+/** One subagent: the same Pip as in `AgentBlock`, in its project's suit, and a result cube. */
 function CrewBot({ member, projectId, record, reducedMotion, now, register }: CrewBotProps) {
   const geo = sharedGeometries("pip");
-  const { body: suit, trim } = agentColors(member.view);
-  const mark = projectId === null ? suit : projectColor(projectId);
-  // The parent wears this color as its suit.
-  const collar = suitColor(trim);
+  // Its parent's project, so its parent's suit.
+  const suit = projectId === null ? NO_PROJECT : projectColor(projectId);
   const robot = useMemo(() => createRobot("pip"), []);
   useEffect(() => () => robot.dispose(), [robot]);
   const root = useRef<Group>(null);
   const torso = useRef<Mesh>(null);
   const head = useRef<Mesh>(null);
-  const scarf = useRef<Mesh>(null);
   const cube = useRef<Mesh>(null);
 
   // A waiting subagent waits for its parent, not for you, so it gets no emote.
@@ -794,17 +778,14 @@ function CrewBot({ member, projectId, record, reducedMotion, now, register }: Cr
 
   useLayoutEffect(() => {
     if (root.current === null || torso.current === null || head.current === null) return;
-    if (scarf.current === null || cube.current === null) return;
+    if (cube.current === null) return;
     register(member.id, {
       root: root.current,
       robot,
       torso: torso.current,
       head: head.current,
-      scarf: scarf.current,
       cube: cube.current,
       suitHex: suit,
-      markHex: mark,
-      trimHex: collar,
       input: {
         x: 0,
         z: 0,
@@ -821,18 +802,17 @@ function CrewBot({ member, projectId, record, reducedMotion, now, register }: Cr
       walk: createHelperWalk(),
     });
     return () => register(member.id, null);
-  }, [register, member.id, robot, suit, mark, collar]);
+  }, [register, member.id, robot, suit]);
 
   return (
     <group ref={root} visible={false} scale={HELPER_SCALE} userData={{ agentId: member.id }}>
       <primitive object={robot.root} dispose={null} />
       <mesh ref={torso} geometry={geo.torso} material={pointerMaterial()} />
       <mesh ref={head} geometry={geo.head} material={pointerMaterial()} />
-      <mesh ref={scarf} geometry={geo.scarf} material={colorMaterial(collar)} />
       <mesh
         ref={cube}
         geometry={crewGeometries().cube}
-        material={colorMaterial(collar)}
+        material={colorMaterial(suit)}
         visible={false}
       />
     </group>

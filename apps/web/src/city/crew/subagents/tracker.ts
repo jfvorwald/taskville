@@ -1,6 +1,5 @@
 import type { Agent } from "../../../data/domain.ts";
 import type { AgentView } from "../../agents/types.ts";
-import { identityOf } from "../../movement/models.ts";
 import { crewLineage, MAX_BOT_GENERATION, splitByGeneration } from "./generation.ts";
 import { GAP_MS } from "./helperWalk.ts";
 import {
@@ -23,7 +22,7 @@ export interface CrewMember {
   readonly id: string;
   /** 1 for a subagent of the family's parent, 2 for its subagent, and so on. */
   readonly generation: number;
-  /** What `agentColors` reads: body color by type, trim color by the parent. */
+  /** What the bot is drawn from. */
   readonly view: AgentView;
 }
 
@@ -59,7 +58,7 @@ export interface CrewTracker {
 const NO_POSITION = { x: 0, y: 0, z: 0, heading: 0 };
 const NOBODY: ReadonlySet<string> = new Set();
 
-function viewOf(agent: Agent, parent: Agent | undefined): AgentView {
+function viewOf(agent: Agent): AgentView {
   return {
     id: agent.id,
     kind: "subagent",
@@ -69,7 +68,6 @@ function viewOf(agent: Agent, parent: Agent | undefined): AgentView {
     ...(agent.sourceAgentId === undefined ? {} : { sourceAgentId: agent.sourceAgentId }),
     ...(agent.displayName === undefined ? {} : { displayName: agent.displayName }),
     ...(agent.role === undefined ? {} : { agentType: agent.role }),
-    ...(parent === undefined ? {} : { parentIdentity: identityOf(parent) }),
   };
 }
 
@@ -158,7 +156,7 @@ export function createCrewTracker(): CrewTracker {
           member: {
             id: agent.id,
             generation,
-            view: viewOf(agent, byId.get(agent.parentAgentId)),
+            view: viewOf(agent),
           },
           generation,
           lineage,

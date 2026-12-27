@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { AgentView } from "../../../../src/city/agents/types.ts";
 import { teamAccessories } from "../../../../src/city/crew/teams/accessories.ts";
-import { teamScarfColor } from "../../../../src/city/crew/teams/color.ts";
 
 // The block-agent layer (CityAgents / buildModels) already draws teammates and leads as full-size
-// bots. This layer only adds what is team-specific: the shared scarf color, the name tag, and the
-// lead's hard hat at Dispatch. It returns one accessory record per existing agent and carries no
+// bots. This layer only adds what is team-specific: the name tag and the lead's hard hat at
+// Dispatch. It returns one accessory record per existing agent and carries no
 // body of its own, so nothing is drawn twice (M5.02 hit that bug with subagents).
 
 const TEAM = "claude-code:team:session-b4395a96";
@@ -24,10 +23,10 @@ const pip = view({ id: "pip", kind: "teammate", teamId: TEAM, displayName: "pip"
 const bo = view({ id: "bo", kind: "teammate", teamId: TEAM, displayName: "bo" });
 
 describe("teamAccessories", () => {
-  it("gives every teammate and the lead the team's scarf color", () => {
+  it("returns a record for every teammate and the lead, and no color of their own", () => {
     const out = teamAccessories([lead, pip, bo]);
     expect(out.map((a) => a.agentId)).toEqual(["lead", "pip", "bo"]);
-    for (const a of out) expect(a.scarf).toBe(teamScarfColor(TEAM));
+    for (const a of out) expect(a).not.toHaveProperty("scarf");
   });
 
   it("names a teammate by its recorded name", () => {
@@ -57,16 +56,6 @@ describe("teamAccessories", () => {
       pip,
     ]);
     expect(out.map((a) => a.agentId)).toEqual(["pip"]);
-  });
-
-  it("keeps different teams' scarves apart", () => {
-    const other = view({
-      id: "zed",
-      kind: "teammate",
-      teamId: "claude-code:team:session-0d2f9c11",
-    });
-    const out = teamAccessories([pip, other]);
-    expect(out[0]?.scarf).not.toBe(out[1]?.scarf);
   });
 
   it("returns at most one record per agent id, only for ids it was given, and no body", () => {

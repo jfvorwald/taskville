@@ -8,7 +8,6 @@ import { createDataStore } from "../../data/store.ts";
 import { createAnchorSource } from "../../overlays/host/index.ts";
 import { projectColor } from "../agents/identity.ts";
 import { ROLES } from "../agents/robot/geometry.ts";
-import { suitColor } from "../agents/robot/materials.ts";
 import { materialsOf } from "../agents/robot/testRobot.ts";
 import { SubagentCrew } from "../crew/subagents/SubagentCrew.tsx";
 import { CityAgents } from "./CityAgents.tsx";
@@ -72,7 +71,7 @@ it.each([
     try {
       for (const [id, project] of Object.entries(expected)) {
         await vi.waitFor(
-          () => expect(mark(root as RootState, id)).toBe(suitColor(projectColor(project))),
+          () => expect(mark(root as RootState, id)).toBe(projectColor(project)),
           WAIT,
         );
       }

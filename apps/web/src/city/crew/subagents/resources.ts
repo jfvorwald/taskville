@@ -18,7 +18,7 @@ import { EMOTE_Y } from "../../attention/marks.ts";
 import { CITY_CAMERA } from "../../layout/index.ts";
 
 // Pooled GPU resources for the crew beside the robot itself: the result cube, the dot, the
-// stepped materials of a fading collar and the pills. Nothing is allocated per frame.
+// stepped materials of a fading cube and the pills. Nothing is allocated per frame.
 
 interface CrewGeometries {
   /** The result cube a returning bot carries. */
@@ -42,7 +42,7 @@ export function crewGeometries(): CrewGeometries {
   return geometries;
 }
 
-/** The collar's material at `opacity`: the shared opaque one when solid, a stepped one while fading. */
+/** The result cube's material at `opacity`: the shared opaque one when solid, a stepped one while fading. */
 export function crewMaterial(hex: string, opacity: number): MeshStandardMaterial {
   const step = Math.round(Math.min(1, Math.max(0, opacity)) * FADE_STEPS);
   if (step >= FADE_STEPS) return colorMaterial(hex);
