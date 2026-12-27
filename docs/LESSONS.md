@@ -20,6 +20,18 @@ Entry format:
 
 ## Entries
 
+### L-273. Ask the tool, once and small
+- **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #619 · **Recorded by** lead
+- **What happened** Whether a tool can have two permission requests open at once stood as a limit through two tickets. The recorded sessions never did two things side by side, so they could not say. One short real session of each tool settled it in a few minutes, and the fault was real.
+- **Lesson** When a rule rests on what another tool does, and no recording shows it, ask the owner for one small real session with the exact question written down first.
+- **Action** The table of what each tool did is in `docs/tasks/M11.28.md`.
+
+### L-272. The fault of a card can be in a sign
+- **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #669 · **Recorded by** lead
+- **What happened** In one theme a request's card stood far from its robot. Two changes to how cards look for a place did not help. The page's own numbers showed why: a sign is placed first, missed its place by 0.6 px, and stood where the card belonged.
+- **Lesson** Before changing how something finds its place, record what it was given in the running page and replay that. Look at what was placed before it.
+- **Action** Signs shift up to 12 px along their roof. The page test wears steampunk too, and puts a turned city back before it judges the default view.
+
 ### L-271. "The event just before" is not evidence
 - **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #664 · **Recorded by** lead
 - **What happened** The last change named a file by pairing an activity with the call told just before it. A guess from another source would then have been shown as a fact, with the wrong file.
