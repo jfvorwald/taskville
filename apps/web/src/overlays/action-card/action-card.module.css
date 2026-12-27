@@ -28,6 +28,9 @@
 }
 
 .title {
+  /* No wider than its words, so its focus ring stays clear of the close button. */
+  width: fit-content;
+  max-width: 100%;
   margin: 0;
   font-size: 1.3125rem;
   line-height: 1.25;
@@ -138,6 +141,7 @@
   font-variant-ligatures: none;
 }
 
+.title:focus-visible,
 .cwd:focus-visible,
 .input:focus-visible,
 .card button:focus-visible,
