@@ -600,7 +600,8 @@ function Opening({ store, opened }: { store: AttentionStore; opened: Notificatio
 // M11.19: a request goes by more than one ID. A telemetry notice and the request of its bridge are
 // merged, and may be told apart again.
 describe("desktop notifications of a request that is merged and split", () => {
-  const shown: { closed: boolean; click(): void }[] = [];
+  type Seen = NotificationOptions & { closed: boolean; click(): void };
+  const shown: Seen[] = [];
   const opened: NotificationTarget[] = [];
   let store: AttentionStore;
 
@@ -614,8 +615,9 @@ describe("desktop notifications of a request that is merged and split", () => {
     class FakeNotification {
       static permission = "granted";
       onclick: (() => void) | null = null;
-      private readonly entry = { closed: false, click: () => this.onclick?.() };
-      constructor() {
+      private readonly entry: Seen;
+      constructor(_: string, options?: NotificationOptions) {
+        this.entry = { ...options, closed: false, click: () => this.onclick?.() };
         shown.push(this.entry);
       }
       close() {
@@ -644,6 +646,45 @@ describe("desktop notifications of a request that is merged and split", () => {
     told(notice);
     expect(shown).toHaveLength(1);
   }
+
+  // Breaks if a notification goes on stating as fact what has since become a guess, or names
+  // whom the request no longer is (review 483).
+  it("says a request that turned into a guess as one, in its place and with no other sound", async () => {
+    await announced();
+    const guess = {
+      ...record("worker", "worker-r"),
+      mergedRequestIds: ["notice"],
+      heuristic: true,
+    };
+    told(guess);
+    expect(shown).toHaveLength(2);
+    expect(shown[1]).toMatchObject({ tag: shown[0]?.tag, silent: true, closed: false });
+    expect(shown[1]?.body).toMatch(/^Possibly needs you · /u);
+    told(guess);
+    expect(shown).toHaveLength(2);
+    // And back again, once the source says whose it is.
+    told({ ...guess, heuristic: false });
+    expect(shown).toHaveLength(3);
+    expect(shown[2]).toMatchObject({ tag: shown[0]?.tag, silent: true, closed: false });
+    expect(shown[2]?.body).toMatch(/is waiting for your answer$/u);
+    act(() => shown[2]?.click());
+    expect(opened).toEqual([{ projectId: "beta", agentId: "worker", requestId: "worker-r" }]);
+  });
+
+  it("only closes it where notifications have been turned off meanwhile", async () => {
+    await announced();
+    getSettingsStore().set("desktopNotifications", false);
+    told({ ...record("worker", "worker-r"), mergedRequestIds: ["notice"], heuristic: true });
+    expect(shown.map((n) => n.closed)).toEqual([true]);
+  });
+
+  it("closes it under strict attribution, saying nothing in its place", async () => {
+    getSettingsStore().set("strictAttribution", true);
+    onTestFinished(() => getSettingsStore().set("strictAttribution", false));
+    await announced();
+    told({ ...record("worker", "worker-r"), mergedRequestIds: ["notice"], heuristic: true });
+    expect(shown.map((n) => n.closed)).toEqual([true]);
+  });
 
   // Breaks if a request that was announced twice keeps both after the two are known to be one.
   it.each([

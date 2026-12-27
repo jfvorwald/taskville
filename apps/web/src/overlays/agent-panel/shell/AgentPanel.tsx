@@ -24,6 +24,8 @@ import { type DataStore, dataStore } from "../../../data/store.ts";
 import { HowDidWeGetHere } from "../../../history/ui/how-did-we.tsx";
 import { useOptionalSession } from "../../../pairing/session.tsx";
 import { familyName, headingName, useCardNames } from "../../../wiring/agentWords.ts";
+import { asksYou } from "../../header/attention.ts";
+import { useStrictAttribution } from "../../header/attentionSync.ts";
 import { InteractiveRegion } from "../../host/InteractiveRegion.tsx";
 import type { OverlayDefinition, OverlayProps } from "../../host/types.ts";
 import { getSettingsStore } from "../../settings/store.ts";
@@ -123,6 +125,7 @@ export function AgentPanel({
   // Of the project the panel is about: the store it is handed is that project's.
   const connection = useData((s) => s.connection, store);
   const paired = (useOptionalSession() ?? "") !== "";
+  const strict = useStrictAttribution();
   const settings = getSettingsStore();
   const { privacyMode, breakTime } = useSyncExternalStore(
     settings.subscribe,
@@ -245,7 +248,7 @@ export function AgentPanel({
 
   if (agent === undefined || state === null) return null;
 
-  const urgent = attention.find((a) => a.agentId === agent.id && a.level === "needs_you");
+  const urgent = attention.find((a) => a.agentId === agent.id && asksYou(a, strict));
   const needsYou = urgent !== undefined;
   const recorded = state.activity[agent.id];
   // A heuristic activity is a guess (constitution IV), so the header says so.

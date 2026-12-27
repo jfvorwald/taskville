@@ -154,7 +154,7 @@ function noticeName(known: Known, projectId: string, agentId: string): string {
   return told(`#${hash.slice(-length)}`);
 }
 
-function raise(notification: NewRequest, known: Known): Raised {
+function raise(notification: NewRequest, known: Known, silent: boolean): Raised {
   const { privacyMode } = getSettingsStore().getSnapshot();
   const { projectId, agentId, heuristic } = notification;
   const name = plainText(projectLabel(projectId, notification.projectName, privacyMode));
@@ -168,8 +168,9 @@ function raise(notification: NewRequest, known: Known): Raised {
   // A guess is never told as a fact: it is said in the card's own words.
   const shown = new Notification(heuristic ? name : `${name} needs you`, {
     body: heuristic ? `${GUESSED_NEED} · ${who}` : `${who} is waiting for your answer`,
-    // One per request: a new one shows beside the old, never in its place.
+    // One per request: another request's shows beside it, and only its own takes its place.
     tag: notification.key,
+    silent,
   });
   return {
     notification: shown,
@@ -215,7 +216,9 @@ export function useDesktopNotifications(
     };
     /**
      * Closes what no longer asks, and all but one of what is found to be one request: the one
-     * raised under the ID it is held under now. A feed that is not trusted says nothing of either.
+     * raised under the ID it is held under now. What is left, and is now a guess, or no longer
+     * one, or asks for somebody else, is said again in its own place, without a sound. A feed
+     * that is not trusted says nothing of any of this.
      */
     const review = () => {
       if (!store.getState().ready) return;
@@ -233,9 +236,21 @@ export function useDesktopNotifications(
           kept.set(record, [key, entry]);
         } else close(key);
       }
+      for (const [record, [, { news }]] of kept) {
+        const guessed = record.heuristic === true;
+        if (record.agentId === news.agentId && guessed === (news.heuristic === true)) continue;
+        // New words are a new notification, for which the viewer may no longer be asking.
+        if (!desktopNotificationsEnabled() || Notification.permission !== "granted") {
+          close(news.key);
+          continue;
+        }
+        const { heuristic: _, ...rest } = news;
+        const now = { ...rest, agentId: record.agentId };
+        show(guessed ? { ...now, heuristic: true } : now, true);
+      }
     };
-    const show = (request: NewRequest) => {
-      const entry = raise(request, held.current);
+    const show = (request: NewRequest, silent: boolean) => {
+      const entry = raise(request, held.current, silent);
       entry.notification.onclick = () => {
         window.focus();
         const record = recordOf(entry);
@@ -273,7 +288,7 @@ export function useDesktopNotifications(
           focused: document.hasFocus(),
         },
       });
-      for (const request of fired) show(request);
+      for (const request of fired) show(request, false);
     });
     return () => {
       offSettings();

@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { act } from "react";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { getSettingsStore } from "../../settings/store.ts";
 import { AGENT, type CallSpec, constrained, paint, seedStore } from "./liveKit.tsx";
 
 // M10.04 (#489) item 2, red first. A pending permission request records its tool name, not a
@@ -20,7 +22,7 @@ const states = () =>
 
 describe("a pending permission request with no identifiable running call", () => {
   const SINCE = "2026-11-08T12:00:00Z";
-  function pending(tool: string | undefined) {
+  function pending(tool: string | undefined, guess = false) {
     const store = seedStore();
     const state = store.getState().state;
     if (!state) throw new Error("seed state absent");
@@ -51,6 +53,7 @@ describe("a pending permission request with no identifiable running call", () =>
           state: "open",
           late: false,
           mergedRequestIds: [],
+          ...(guess ? { heuristic: true as const } : {}),
         },
       },
     });
@@ -62,7 +65,7 @@ describe("a pending permission request with no identifiable running call", () =>
           kind: "permission",
           since: SINCE,
           requestId: "nm-request",
-          heuristic: false,
+          heuristic: guess,
         },
       ],
     });
@@ -114,5 +117,26 @@ describe("a pending permission request with no identifiable running call", () =>
     ]);
     expect(all.at(-1)?.sentence).toBe("Needs you");
     expect(all.filter((s) => s.state === "running")).toHaveLength(0);
+  });
+
+  // Breaks if the feed states a guess as a fact, or shows one that strict attribution sets aside
+  // (review 483).
+  it.each([
+    ["as an entry of its own", [done("nm-f")]],
+    ["on the running call", [{ ...done("nm-g"), phase: "running" as const }]],
+  ])("says a guess is only possibly waiting, %s, and nothing under strict", async (_, specs) => {
+    onTestFinished(() => getSettingsStore().set("strictAttribution", false));
+    await render(constrained(specs, pending("Bash", true), 1200));
+    await paint();
+    const waiting = () =>
+      page
+        .getByText(/needs you/i)
+        .elements()
+        .map((el) => el.textContent);
+    await expect.poll(() => waiting().length).toBeGreaterThan(1);
+    for (const said of waiting()) expect(said).toMatch(/^Possibly needs you/);
+    act(() => getSettingsStore().set("strictAttribution", true));
+    await expect.poll(waiting).toEqual([]);
+    await expect.element(page.getByText("Open request action card")).not.toBeInTheDocument();
   });
 });

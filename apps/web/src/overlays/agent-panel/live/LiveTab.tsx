@@ -32,6 +32,7 @@ import { useData } from "../../../data/react.ts";
 import type { DataStore } from "../../../data/store.ts";
 import { visibleControls } from "../../action-card/format.ts";
 import { cardTarget } from "../../action-card/target.ts";
+import { useStrictAttribution } from "../../header/attentionSync.ts";
 import { getSettingsStore } from "../../settings/store.ts";
 import { ExpandableCode } from "../code/ExpandableCode.tsx";
 import { buildEditorLink } from "../code/editorLink.ts";
@@ -52,6 +53,7 @@ import {
   stateOf,
   TURN_GAP_MS,
   turnTime,
+  type Waiting,
 } from "./logbook.ts";
 
 export interface LiveTabProps {
@@ -333,6 +335,7 @@ const GLYPH: Readonly<Record<EntryState, string>> = {
   unfinished: "dash",
   returned: "arrow",
   "needs-you": "alert",
+  "maybe-needs-you": "alert",
 };
 
 /**
@@ -451,7 +454,7 @@ const OpenToolCard = memo(function OpenToolCard({
   toggleExpanded,
   open,
   toggleOpen,
-  needsYou,
+  waiting,
   position,
   size,
   highlighter,
@@ -468,7 +471,7 @@ const OpenToolCard = memo(function OpenToolCard({
   toggleExpanded: (id: string) => void;
   open: boolean;
   toggleOpen: (id: string, next: boolean) => void;
-  needsYou: boolean;
+  waiting: Waiting | undefined;
   position: number;
   size: number;
   highlighter: CodeHighlighter | undefined;
@@ -691,7 +694,7 @@ const OpenToolCard = memo(function OpenToolCard({
       headingId={heading}
       position={position}
       size={size}
-      state={needsYou ? "needs-you" : state}
+      state={waiting ?? state}
       sentence={sentenceFor(call, input, paths, state, false)}
       duration={durationFor(call)}
       secondary={secondaryFor(call, input, output, state, false)}
@@ -711,14 +714,14 @@ function HiddenToolCard({
   call,
   open,
   toggleOpen,
-  needsYou,
+  waiting,
   position,
   size,
 }: {
   call: ToolCallFrame;
   open: boolean;
   toggleOpen: (id: string, next: boolean) => void;
-  needsYou: boolean;
+  waiting: Waiting | undefined;
   position: number;
   size: number;
 }) {
@@ -728,7 +731,7 @@ function HiddenToolCard({
       headingId={heading}
       position={position}
       size={size}
-      state={needsYou ? "needs-you" : stateOf(call.phase)}
+      state={waiting ?? stateOf(call.phase)}
       sentence={sentenceFor(
         call,
         {},
@@ -762,7 +765,7 @@ function ToolCard({ privacy, ...props }: ToolCardProps) {
       call={props.call}
       open={props.open}
       toggleOpen={props.toggleOpen}
-      needsYou={props.needsYou}
+      waiting={props.waiting}
       position={props.position}
       size={props.size}
     />
@@ -775,15 +778,26 @@ function ToolCard({ privacy, ...props }: ToolCardProps) {
  * A pending request that no single call can be matched to. It marks no call. A request that names
  * no tool (an elicitation, or a teammate notification) reads plainly "Needs you".
  */
-function RequestEntry({ tool, position, size }: { tool: string; position: number; size: number }) {
+function RequestEntry({
+  tool,
+  waiting,
+  position,
+  size,
+}: {
+  tool: string;
+  waiting: Waiting;
+  position: number;
+  size: number;
+}) {
   const heading = useId();
+  const need = STATE_LABEL[waiting];
   return (
     <Entry
       headingId={heading}
       position={position}
       size={size}
-      state="needs-you"
-      sentence={[tool === "" ? "Needs you" : `Needs you: ${tool}`]}
+      state={waiting}
+      sentence={[tool === "" ? need : `${need}: ${tool}`]}
     />
   );
 }
@@ -1134,12 +1148,16 @@ function LiveFeed({
   const page = viewport && isPage(viewport) ? viewport.ownerDocument.defaultView : null;
   const state = useData((s) => s.state, store);
   const attention = useData((s) => s.attention, store);
+  const strict = useStrictAttribution();
   const target = cardTarget({
     selectedId: agentId,
     attention,
     requests: state?.requests ?? {},
     agents: state?.agents ?? {},
+    strict,
   });
+  // A guess at who asks is never said as a fact.
+  const waiting: Waiting = target?.heuristic === true ? "maybe-needs-you" : "needs-you";
   const grouped = useMemo(() => group(calls), [calls]);
   // A pending permission request names a tool, not a call. Exactly one running call of that tool is
   // the one waiting, and takes the needs-you node. With several, or only inside a group, the call
@@ -1531,7 +1549,9 @@ function LiveFeed({
     <div ref={feed} className={styles.feed}>
       {target ? (
         <article className={styles.card}>
-          <h3>Needs you: {safe(target.toolName ?? "not reported")}</h3>
+          <h3>
+            {STATE_LABEL[waiting]}: {safe(target.toolName ?? "not reported")}
+          </h3>
           <p>{safe(target.requestId)}</p>
           <p>Session: {safe(target.sessionId ?? "not reported")}</p>
           <Button onPress={() => select(target.agentId)}>Open request action card</Button>
@@ -1595,7 +1615,7 @@ function LiveFeed({
                   {...common}
                   open={opened.get(item.key) ?? autoOpen.current.has(item.key)}
                   toggleOpen={toggleOpen}
-                  needsYou={item.key === needs.key}
+                  waiting={item.key === needs.key ? waiting : undefined}
                   {...{
                     call,
                     inputBody,
@@ -1612,6 +1632,7 @@ function LiveFeed({
               ) : item.kind === "request" ? (
                 <RequestEntry
                   tool={needs.tool ?? ""}
+                  waiting={waiting}
                   position={common.position}
                   size={common.size}
                 />

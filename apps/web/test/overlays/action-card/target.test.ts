@@ -35,6 +35,7 @@ describe("cardTarget", () => {
   it("is null with nothing selected", () => {
     expect(
       cardTarget({
+        strict: false,
         selectedId: null,
         attention: [record("a1")],
         requests: { "req-a1": request() },
@@ -74,12 +75,15 @@ describe("cardTarget", () => {
     ["a trouble agent", { level: "trouble", kind: "tool_failures" }],
   ])("is null for %s: only needs-you opens the card", (_name, over) => {
     const attention = [record("a1", { ...over, requestId: undefined } as Partial<Attn>)];
-    expect(cardTarget({ selectedId: "a1", attention, requests: {}, agents: {} })).toBeNull();
+    expect(
+      cardTarget({ strict: false, selectedId: "a1", attention, requests: {}, agents: {} }),
+    ).toBeNull();
   });
 
   it("is null when the selected agent has no record, even if another agent needs you", () => {
     expect(
       cardTarget({
+        strict: false,
         selectedId: "a2",
         attention: [record("a1")],
         requests: { "req-a1": request() },
@@ -90,6 +94,7 @@ describe("cardTarget", () => {
 
   it("describes a bridge-held permission request", () => {
     const target = cardTarget({
+      strict: false,
       selectedId: "a1",
       attention: [record("a1")],
       requests: { "req-a1": request() },
@@ -109,6 +114,7 @@ describe("cardTarget", () => {
 
   it("names the agent by its id when it has no display name", () => {
     const target = cardTarget({
+      strict: false,
       selectedId: "a1",
       attention: [record("a1")],
       requests: { "req-a1": request() },
@@ -119,6 +125,7 @@ describe("cardTarget", () => {
 
   it("is not answerable for a telemetry-only request, and carries its reason text", () => {
     const target = cardTarget({
+      strict: false,
       selectedId: "a1",
       attention: [record("a1", { kind: "input" })],
       requests: {
@@ -136,6 +143,7 @@ describe("cardTarget", () => {
 
   it("is not answerable when the request is missing from state (never offer a decision on a guess)", () => {
     const target = cardTarget({
+      strict: false,
       selectedId: "a1",
       attention: [record("a1")],
       requests: {},
@@ -150,6 +158,7 @@ describe("cardTarget", () => {
       record("a1", { requestId: "req-old" }),
     ];
     const target = cardTarget({
+      strict: false,
       selectedId: "a1",
       attention,
       requests: { "req-new": request({ id: "req-new" }), "req-old": request({ id: "req-old" }) },
@@ -160,6 +169,7 @@ describe("cardTarget", () => {
 
   it("reports the recorded request state when it is not open", () => {
     const target = cardTarget({
+      strict: false,
       selectedId: "a1",
       attention: [record("a1")],
       requests: { "req-a1": request({ state: "expired" }) },
@@ -172,6 +182,7 @@ describe("cardTarget", () => {
   // panel and the history card do. The flag comes from the request record the store holds.
   it("marks the target heuristic when the request record is heuristic", () => {
     const target = cardTarget({
+      strict: false,
       selectedId: "a1",
       attention: [record("a1")],
       requests: { "req-a1": request({ heuristic: true, answerable: false }) },
@@ -182,6 +193,7 @@ describe("cardTarget", () => {
 
   it("does not mark the target heuristic for an ordinary request", () => {
     const target = cardTarget({
+      strict: false,
       selectedId: "a1",
       attention: [record("a1")],
       requests: { "req-a1": request({ heuristic: false }) },
@@ -241,6 +253,7 @@ describe("cardTarget (M11.17): an ID that is a name every object has", () => {
     "reads a request and an agent called %s as unknown when state holds none",
     (id) => {
       const target = cardTarget({
+        strict: false,
         selectedId: id,
         attention: [record(id, { requestId: id })],
         requests: {},
@@ -260,6 +273,7 @@ describe("cardTarget (M11.17): an ID that is a name every object has", () => {
 
   it("never reads a request or an agent that state only inherits", () => {
     const target = cardTarget({
+      strict: false,
       selectedId: "a1",
       attention: [record("a1")],
       requests: Object.create({ "req-a1": request() }),
@@ -276,7 +290,8 @@ describe("cardTarget (M11.18): a numbered card asks for its own request", () => 
     record("a2", { requestId: "theirs" }),
   ];
   const chosen = (requestId: string | undefined) =>
-    cardTarget({ selectedId: "a1", requestId, attention, requests: {}, agents: {} })?.requestId;
+    cardTarget({ strict: false, selectedId: "a1", requestId, attention, requests: {}, agents: {} })
+      ?.requestId;
 
   it("opens the request that was asked for", () => {
     expect(chosen("newer")).toBe("newer");
@@ -301,6 +316,7 @@ describe("cardTarget, for a request the engine folded into another", () => {
 
   it("is the record that holds the asked ID among its merged ones", () => {
     const target = cardTarget({
+      strict: false,
       selectedId: "a1",
       requestId: "first",
       attention,
@@ -312,6 +328,7 @@ describe("cardTarget, for a request the engine folded into another", () => {
 
   it("is never a different request", () => {
     const target = cardTarget({
+      strict: false,
       selectedId: "a1",
       requestId: "unknown",
       attention,

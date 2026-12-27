@@ -12,7 +12,7 @@ export interface SoundscapeSources {
     subscribe(listener: (state: { feed: AttentionFeed; ready: boolean }) => void): () => void;
   };
   /** The viewer's strict teammate attribution, which the chime follows like the count does. */
-  strict?: () => boolean;
+  strict: () => boolean;
   data: {
     onEvent(listener: (event: StoredEnvelope) => void): () => void;
   };
@@ -44,7 +44,7 @@ export function connectSoundscape(
   const news = createRequestNews();
   // Several requests in one update make one sound.
   const follow = (state: { feed: AttentionFeed; ready: boolean }) => {
-    if (news(state, strict?.() ?? false).length > 0) soundscape.chime();
+    if (news(state, strict()).length > 0) soundscape.chime();
   };
   follow(attention.getState());
 
