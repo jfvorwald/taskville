@@ -2,9 +2,11 @@ import {
   type Bone,
   Box3,
   type BoxGeometry,
+  type Intersection,
   Mesh,
   type MeshStandardMaterial,
   Raycaster,
+  SkinnedMesh,
   Sprite,
   Vector3,
 } from "three";
@@ -42,6 +44,7 @@ import { CrewFormation, groundSpot, reachOf } from "../../../src/city/crew/subag
 import {
   CITY_CAMERA,
   CITY_LAYOUT,
+  cameraPosition,
   fitZoom,
   projectToScreen,
 } from "../../../src/city/layout/index.ts";
@@ -110,7 +113,74 @@ function extent(points: readonly Vector3[], camera = CITY_CAMERA) {
 
 const worldOf = (bone: Bone) => bone.getWorldPosition(new Vector3());
 
+/**
+ * How much of each eye's face the default view sees: the share of rays from the camera to points
+ * of it that nothing else of the robot stops.
+ */
+function eyesSeen(robot: Robot): number[] {
+  const { mesh } = robot;
+  mesh.computeBoundingSphere();
+  const { position, skinIndex } = mesh.geometry.attributes;
+  if (position === undefined || skinIndex === undefined) throw new Error("No skinned geometry");
+  const light = ROLES.indexOf("light");
+  const group = mesh.geometry.groups.find((g) => g.materialIndex === light);
+  if (group === undefined) throw new Error("No lit group");
+  const head = robot.boneIndex("head");
+  const index = mesh.geometry.index;
+  const used = new Set<number>();
+  for (let i = group.start; i < group.start + group.count; i++) {
+    const v = index === null ? i : index.getX(i);
+    if (skinIndex.getX(v) === head) used.add(v);
+  }
+  const { x, y, z } = cameraPosition(CITY_CAMERA);
+  const { target } = CITY_CAMERA;
+  const toCamera = new Vector3(x - target.x, y - target.y, z - target.z).normalize();
+  const ray = new Raycaster();
+  return [-1, 1].map((side) => {
+    const eye = [...used].filter((v) => Math.sign(position.getX(v)) === side);
+    const front = Math.max(...eye.map((v) => position.getZ(v)));
+    const face = eye.filter((v) => position.getZ(v) > front - 0.004);
+    const points = face.map((v) => mesh.getVertexPosition(v, new Vector3()));
+    const middle = points
+      .reduce((sum, p) => sum.add(p), new Vector3())
+      .divideScalar(points.length);
+    const open = points.filter((p) => {
+      // A little inside the rim, and seen from far off along the camera's line.
+      const spot = p.lerp(middle, 0.15).applyMatrix4(mesh.matrixWorld);
+      ray.set(spot.clone().addScaledVector(toCamera, 30), toCamera.clone().negate());
+      // The drawn triangles: the robot's own `raycast` is what a pointer may hit.
+      const hits: Intersection[] = [];
+      SkinnedMesh.prototype.raycast.call(mesh, ray, hits);
+      const [first] = hits.sort((a, b) => a.distance - b.distance).filter((hit) => {
+        const drawn = (mesh.material as { visible: boolean }[])[hit.face?.materialIndex ?? 0];
+        return drawn?.visible === true;
+      });
+      return first !== undefined && first.distance > 30 - 0.03;
+    });
+    expect(points.length).toBeGreaterThan(8);
+    return open.length / points.length;
+  });
+}
+
 describe.each(KINDS)("$kind at scale $scale", ({ kind, scale }) => {
+  // M11.30: the ways a workstation turns somebody, from the default view. The one desk that is
+  // side on shows one eye whatever the head does.
+  it.each(
+    (["workshop", "testLab", "archives"] as const).flatMap((work) =>
+      [22.5, 45, 67.5, 90].map((turned) => ({ work, turned })),
+    ),
+  )("shows both eyes at work in $work, turned $turned degrees", ({ work, turned }) => {
+    const robot = createRobot(kind);
+    for (const seconds of [0, 0.4, 0.8, 1.2]) {
+      pose(robot, scale, { work, heading: (turned * Math.PI) / 180, seconds });
+      const seen = eyesSeen(robot);
+      expect(Math.min(...seen), `at ${seconds} s: ${seen}`).toBeGreaterThan(0.8);
+      // Nor is the head bowed: from above, a bowed visor is mostly forehead.
+      expect(robot.bone("head").getWorldDirection(new Vector3()).y).toBeGreaterThan(-0.1);
+    }
+  });
+
+
   it.each([0, 0.9, Math.PI / 2, Math.PI, -2.2])(
     "raises an open palm that clears the visor, whatever way it stood (heading %f)",
     (heading) => {

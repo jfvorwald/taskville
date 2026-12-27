@@ -449,9 +449,9 @@ export function createRobot(kind: RobotKind): Robot {
       asking
         ? -0.21
         : reading
-          ? 0.241 + 0.02 * beat
+          ? 0.02 + 0.01 * beat
           : work !== undefined
-            ? 0.12
+            ? -0.08
             : walking
               ? -0.148
               : -0.16,
@@ -542,8 +542,9 @@ export function createRobot(kind: RobotKind): Robot {
       } else if (work === "workshop") {
         pole.set(s * 0.5, -1, -0.2);
         if (s === -1) {
-          // Raise the hammer, strike, recover; the other hand steadies the work.
-          palm.set(-0.16, 0.2 + 0.13 * beat, 0.22);
+          // Raise the hammer, strike, recover; the other hand steadies the work. The top of the
+          // swing stays under the eyes, seen from the default view.
+          palm.set(-0.16, 0.13 + 0.09 * beat, 0.22);
           hand.rotation.set(-0.35 - 0.75 * beat, 0, 0);
         } else {
           palm.set(0.11, -0.01, 0.23);
