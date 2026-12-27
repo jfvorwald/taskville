@@ -50,10 +50,10 @@ const needsYou: Attention = {
   heuristic: false,
 };
 
-const worldOf = (request: Over) =>
+const worldOf = (request: Over, displayName = "Brindlefin") =>
   ({
     projectId: "kite-fen",
-    agents: { a1: { id: "a1", kind: "session", displayName: "Brindlefin" } },
+    agents: { a1: { id: "a1", kind: "session", displayName } },
     requests: { "req-1": requestOf(request) },
     sessions: {
       "sess-1": {
@@ -65,13 +65,13 @@ const worldOf = (request: Over) =>
     },
   }) as never;
 
-function makeStore(request: Over = {}): DataStore {
+function makeStore(request: Over = {}, name?: string): DataStore {
   const store = createDataStore();
   store.setState({
     projectId: "kite-fen",
     connection: "live",
     attention: [{ ...needsYou, heuristic: request.heuristic === true }],
-    state: worldOf(request),
+    state: worldOf(request, name),
   });
   return store;
 }
@@ -88,6 +88,7 @@ const held = (over: Over = {}) => ({
 
 interface Options {
   request?: Over;
+  name?: string;
   input?: () => Response | Promise<Response>;
   mode?: OverlayMode;
   surface?: ActionCardProps["surface"];
@@ -96,7 +97,7 @@ interface Options {
 
 async function mount(options: Options = {}) {
   const { mode = "live", surface, frame = { width: 360, height: 800 } } = options;
-  const store = makeStore(options.request);
+  const store = makeStore(options.request, options.name);
   const toolName = (options.request?.toolName as string | undefined) ?? "Bash";
   const input = options.input ?? (() => json(200, held({ toolName })));
   const fetch = (async (_url: RequestInfo | URL, init?: RequestInit) =>
@@ -211,8 +212,25 @@ describe("the review card's order", () => {
   );
 
   it("says in the presenter's words that the operation is unknown", async () => {
-    await mount({ request: { inputPreview: undefined } });
+    await mount({
+      request: { inputPreview: undefined },
+      input: () => new Promise<Response>(() => {}),
+    });
     expect(part("action-card-action").textContent).toBe("Permission needed · Input unknown");
+  });
+
+  it.each([
+    ["", false],
+    ["Possibly needs you · ", true],
+  ])("no longer calls the input unknown once it shows it (%s)", async (guess, heuristic) => {
+    // The recorded preview is cut, so nothing can be read from it.
+    const command = `echo ${"kite ".repeat(500)}`;
+    await mount({
+      request: { heuristic, inputPreview: JSON.stringify({ command }).slice(0, 2000) },
+      input: () => json(200, held({ toolInput: { command } })),
+    });
+    await vi.waitFor(() => expect(card().textContent).toContain("Exact input"), SETTLE);
+    expect(part("action-card-action").textContent).toBe(`${guess}Permission needed`);
   });
 
   it("says it once, not again with the reason it cannot be answered", async () => {
@@ -268,6 +286,24 @@ describe("the review card's order", () => {
         request: { toolName: "AskUserQuestion", kind: "question", inputPreview: "{}" },
       });
       expectInOrder("Brindlefin", "Open session", "Recorded preview", "Kite Fen", "Started");
+    } finally {
+      await page.viewport(before.width, before.height);
+    }
+  });
+
+  it("keeps Open session in a short window beside a name of any length", async () => {
+    const before = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(480, 360);
+    try {
+      await mount({
+        name: "Brindlefin counts the lanterns along the whole of the north quay",
+        request: { toolName: "AskUserQuestion", kind: "question", inputPreview: "{}" },
+      });
+      const open = (button("Open session") as HTMLElement).getBoundingClientRect();
+      const inside = card().getBoundingClientRect();
+      expect(open.width).toBeGreaterThanOrEqual(44);
+      expect(open.right).toBeLessThanOrEqual(inside.left + card().clientWidth);
+      expect(card().scrollWidth).toBe(card().clientWidth);
     } finally {
       await page.viewport(before.width, before.height);
     }

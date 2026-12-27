@@ -84,4 +84,15 @@ describe("one colour everywhere", () => {
     publishProjectNames(listed(["aaa", "lantern", "kite"]));
     expect(["kite", "lantern"].map(projectColor)).toEqual(told);
   });
+
+  // M11.30: a number remembered before the hues were put in their order means another hue now.
+  it("starts at the first hue, whatever was remembered of the hues before these", () => {
+    const old = JSON.stringify([["kite", 4]]);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => (key === "taskville.projectColours" ? old : null),
+      setItem: () => {},
+    });
+    publishProjectNames(listed(["kite"]));
+    expect(projectColor("kite")).toBe(PROJECT_HUES[0]);
+  });
 });

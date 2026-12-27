@@ -14,7 +14,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type ViewerContext, viewerCapabilities } from "../../data/capabilities.ts";
-import { describeAgent, GUESSED_NEED } from "../../data/describe.ts";
+import { describeAgent, GUESSED_NEED, INPUT_UNKNOWN } from "../../data/describe.ts";
 import type { Agent, Session } from "../../data/domain.ts";
 import { RUNTIMES } from "../../data/naming.ts";
 import { useData } from "../../data/react.ts";
@@ -950,8 +950,12 @@ function CardBody({
   let action: string | undefined = category;
   if (described !== undefined) {
     if (state !== "open") action = described.input;
-    else if (asksPermission) action = described.input ?? described.line;
-    else if (target.heuristic === true) action = `${GUESSED_NEED} \u00b7 Answer needed`;
+    else if (asksPermission) {
+      action = described.input ?? described.line;
+      // The exact input stands below it by then, though the recorded one could not be read.
+      if (shownInput !== null && action.endsWith(INPUT_UNKNOWN))
+        action = action.slice(0, -INPUT_UNKNOWN.length);
+    } else if (target.heuristic === true) action = `${GUESSED_NEED} \u00b7 Answer needed`;
     else action = "Answer needed";
   }
   return (

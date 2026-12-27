@@ -228,13 +228,17 @@ export const setAside = (
 /** How a request whose agent was guessed is said to need the viewer. */
 export const GUESSED_NEED = "Possibly needs you";
 
+/** Ends the line of a request when nothing can be read from its recorded input. */
+export const INPUT_UNKNOWN = " · Input unknown";
+
 function asking(agent: ScopedAgent, options: DescriptionOptions): Doing {
   const [first] = [...agent.requests].sort(
     (a, b) => compareTimestamps(a.openedAt, b.openedAt) || (a.id < b.id ? -1 : 1),
   ) as [PendingRequest];
   const need = first.kind === "permission" ? "Permission needed" : "Answer needed";
   const input = options.privacy ? undefined : requestInput(first, options);
-  const line = options.privacy ? need : `${need} · ${input ?? "Input unknown"}`;
+  const operation = input === undefined ? INPUT_UNKNOWN : ` · ${input}`;
+  const line = options.privacy ? need : `${need}${operation}`;
   const guessed = first.heuristic === true;
   return {
     state: "needs_you",

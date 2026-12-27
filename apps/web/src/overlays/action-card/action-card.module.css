@@ -264,9 +264,12 @@
     min-width: 0;
   }
 
+  .sessionOnly > .title {
+    flex-shrink: 0;
+  }
+
   /* One line, so that what follows stays in view. */
   .sessionOnly .title {
-    flex-shrink: 0;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
