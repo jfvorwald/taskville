@@ -20,6 +20,12 @@ Entry format:
 
 ## Entries
 
+### L-269. When each review finds another mixture, remove what can be wrong
+- **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #657 · **Recorded by** lead
+- **What happened** A mask had to say where a secret begins in a name with invisible characters. Five reviews in a row found one more name for which it said the wrong place.
+- **Lesson** Each fix added a case. The better rule dropped the question: show nothing of such a name when it may hold a secret, and check exactly the text that is shown. For the sixth example, checking every short gap against a reading of its own took minutes, showed the one cause (a backslash in front), and proved a wrong first fix wrong.
+- **Action** After the second finding of one kind, look for the rule that makes the kind impossible, and try every small case by program before asking a reviewer for the next one.
+
 ### L-268. Compare a changed mask with the old one on random text
 - **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #654, #657 · **Recorded by** lead
 - **What happened** Keeping a folder's double spaces looked harmless and opened a gap in the mask twice. Then four versions of a better mask passed every example and still showed more than the old one on some random text.
