@@ -7,6 +7,12 @@ import { redactText } from "../../../../packages/adapters/src/redact/text.ts";
 // setting is decided where the words are put together (describe.ts).
 
 const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/gu;
+/** Characters that will be dropped, and white space. */
+const GAP = /[\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]+/gu;
+/** Ways to read one text: eight runs of dropped characters, or five with a line break in each. */
+const READINGS_MAX = 256;
+/** Units read in all those ways together. A long text reaches it with fewer runs. */
+const READ_MAX = 262_144;
 const LINE_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/u;
 const NAME_MAX = 24;
 const QUOTE_MAX = 96;
@@ -17,8 +23,52 @@ const mask = (text: string): string => redactText(text).text;
 const collapse = (text: string): string =>
   text.replace(UNPRINTABLE, "").replace(/\s+/g, " ").trim();
 
-/** Masked again after the characters are dropped, which may have split a secret. */
-const clean = (text: string): string => mask(collapse(mask(text)));
+/**
+ * Whether a text with characters that will be dropped may hold a secret. Such a character can split
+ * one, or stand between it and the word that names it, and nobody can tell which. So each run of
+ * them, with the space around it, is read as nothing, as one space, as its own spaces, and as a
+ * line break if it holds one, in every combination. A mask set earlier counts too, for what is left
+ * may be the rest of what it hid. So does a text that cannot be read in every way, and one with
+ * such a run right after a backslash, which changes the meaning of what follows it.
+ */
+function mayHoldSecret(text: string): boolean {
+  if (text.length > READ_MAX || text.includes("[REDACTED:")) return true;
+  let readings = [""];
+  let from = 0;
+  for (const { 0: gap, index } of text.matchAll(GAP)) {
+    if (gap.search(UNPRINTABLE) === -1) continue;
+    if (text[index - 1] === "\\") return true;
+    const ways = new Set(["", " ", gap.replace(UNPRINTABLE, "")]);
+    if (LINE_BREAK.test(gap)) ways.add("\n");
+    const next = readings.length * ways.size;
+    if (next > READINGS_MAX || next * text.length > READ_MAX) return true;
+    const part = text.slice(from, index);
+    readings = readings.flatMap((so) => Array.from(ways, (way) => `${so}${part}${way}`));
+    from = index + gap.length;
+  }
+  const rest = text.slice(from);
+  readings = readings.map((so) => `${so}${rest}`);
+  const all = new Set([
+    text,
+    // Just as it will be shown.
+    collapse(text),
+    ...readings,
+    ...readings.map((reading) => reading.replace(/\p{Zs}+/gu, " ")),
+  ]);
+  // A part of a path can be shown without what is in front of it.
+  return [...all].some((reading) =>
+    [reading, ...reading.split(/[\\/]+/u)].some((one) => redactText(one).spans.length > 0),
+  );
+}
+
+/**
+ * Masked again after white space is made plain. Where characters are dropped nobody can tell what a
+ * mask should cover, so of a text with those and a secret nothing is left.
+ */
+function clean(text: string): string {
+  if (text.search(UNPRINTABLE) === -1) return mask(collapse(mask(text)));
+  return mayHoldSecret(text) ? "" : collapse(text);
+}
 
 /** The longest prefix of at most `max` UTF-16 code units that never splits a surrogate pair. */
 function cutUnits(text: string, max: number): string {
