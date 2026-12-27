@@ -7,8 +7,9 @@ import { redactText } from "../../../../packages/adapters/src/redact/text.ts";
 // setting is decided where the words are put together (describe.ts).
 
 const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/gu;
-const UNPRINTABLE_RUN = new RegExp(`${UNPRINTABLE.source}+`, "gu");
-/** Ways to read one text: eight runs of such characters, for each one doubles them. */
+/** Characters that will be dropped, and white space. */
+const GAP = /[\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]+/gu;
+/** Ways to read one text: eight runs of dropped characters, or five with a line break in each. */
 const READINGS_MAX = 256;
 /** Units read in all those ways together. A long text reaches it with fewer runs. */
 const READ_MAX = 262_144;
@@ -25,23 +26,29 @@ const collapse = (text: string): string =>
 /**
  * Whether a text with characters that will be dropped may hold a secret. Such a character can split
  * one, or stand between it and the word that names it, and nobody can tell which. So each run of
- * them is read as nothing and as a space, in every combination. A mask set earlier counts too, for
- * what is left may be the rest of what it hid, and so does a text with too many runs to try.
+ * them, with the space around it, is read as nothing, as a space, and as a line break if one is in
+ * it, in every combination. A mask set earlier counts too, for what is left may be the rest of what
+ * it hid, and so does a text that cannot be read in every way.
  */
 function mayHoldSecret(text: string): boolean {
   if (text.length > READ_MAX || text.includes("[REDACTED:")) return true;
+  const plain = text.replace(/\p{Zs}+/gu, " ");
   let readings = [""];
   let from = 0;
-  for (const { 0: run, index } of text.matchAll(UNPRINTABLE_RUN)) {
-    if (readings.length * 2 * text.length > READ_MAX || readings.length === READINGS_MAX)
-      return true;
-    const part = text.slice(from, index);
-    readings = readings.flatMap((so) => [`${so}${part}`, `${so}${part} `]);
-    from = index + run.length;
+  for (const { 0: gap, index } of plain.matchAll(GAP)) {
+    if (gap.search(UNPRINTABLE) === -1) continue;
+    const ways = LINE_BREAK.test(gap) ? ["", " ", "\n"] : ["", " "];
+    const next = readings.length * ways.length;
+    if (next > READINGS_MAX || next * plain.length > READ_MAX) return true;
+    const part = plain.slice(from, index);
+    readings = readings.flatMap((so) => ways.map((way) => `${so}${part}${way}`));
+    from = index + gap.length;
   }
-  const rest = text.slice(from);
-  readings = readings.map((so) => `${so}${rest}`.replace(/\s+/g, " "));
-  return [text, ...readings].some((reading) => redactText(reading).spans.length > 0);
+  const rest = plain.slice(from);
+  // As recorded, and just as it will be shown, besides.
+  return [text, collapse(text), ...readings.map((so) => `${so}${rest}`)].some(
+    (reading) => redactText(reading).spans.length > 0,
+  );
 }
 
 /**

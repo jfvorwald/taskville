@@ -148,6 +148,11 @@ describe("a secret and a character that is dropped, in one name (M11.37)", () =>
     "docker\u200b-p orchid a lo\u200bgin",
     "one -----BEGIN PRIVATE  KEY-----\nexample\n-----END PRIVATE  KEY-----\n next",
     "https://me:orchid\u0000token=a1B2/c3D4\n@host",
+    // A line break with its indentation, one that ends a command, and a space that is cut off.
+    `ghp_${HEAD}\n    ${HEAD}`,
+    `ghp_${HEAD} \u200b ${HEAD}`,
+    "sshpass\nmysql\n-porchid",
+    "docker -p orchid login\\\n ",
     // The engine masked a part of it, and what is left may be the rest.
     `/work/[REDACTED:bearer-token]\n${TAIL}`,
     "one bearer abcde\n[REDACTED:high-entropy]",
