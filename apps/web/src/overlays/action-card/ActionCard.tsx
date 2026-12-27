@@ -296,6 +296,17 @@ function describeRequest(
   return description;
 }
 
+/** A window too short for the whole of a card, as the style sheet has it too. */
+const SHORT_WINDOW = "(max-height: 540px)";
+const shortWindow = {
+  subscribe(changed: () => void) {
+    const query = window.matchMedia(SHORT_WINDOW);
+    query.addEventListener("change", changed);
+    return () => query.removeEventListener("change", changed);
+  },
+  matches: () => window.matchMedia(SHORT_WINDOW).matches,
+};
+
 /** A scroll area must be reachable by keyboard, or its overflow cannot be read without a mouse. */
 const FOCUSABLE = { tabIndex: 0 };
 
@@ -400,6 +411,7 @@ function CardBody({
   surface: ViewerContext["surface"];
 }) {
   const readOnly = mode === "history";
+  const short = useSyncExternalStore(shortWindow.subscribe, shortWindow.matches);
   const projectId = useData((s) => s.projectId, store);
   const projectState = useData((s) => s.state, store);
   const resetGeneration = useData((s) => s.resetGeneration, store);
@@ -912,6 +924,14 @@ function CardBody({
           surface,
         })
       : undefined;
+  // A short window shows little more than the top of the card: for a request that can only be
+  // opened, the name, Open session and the recorded line come first there (M11.08).
+  const actionsFirst = short && sessionOnly && !readOnly;
+  const preview = sessionOnly && (readOnly || state === "open") && (
+    <SessionOnlyPreview
+      line={fullSurface ? recordedSessionLine(toolName, target.inputPreview) : undefined}
+    />
+  );
   /**
    * What is asked. An answer request has no input to know of. Once a request has ended nothing is
    * needed any more, so only an operation that was recorded is still said. A watch is told the kind.
@@ -928,7 +948,7 @@ function CardBody({
       className={sessionOnly ? `${styles.card} ${styles.sessionOnly}` : styles.card}
       {...region}
     >
-      {sessionOnly && !readOnly ? (
+      {actionsFirst ? (
         <div className={styles.sessionHeader}>
           {title}
           {actions}
@@ -936,12 +956,7 @@ function CardBody({
       ) : (
         title
       )}
-      {/* First under the name and Open session: a short window shows this much (M11.08). */}
-      {sessionOnly && (readOnly || state === "open") && (
-        <SessionOnlyPreview
-          line={fullSurface ? recordedSessionLine(toolName, target.inputPreview) : undefined}
-        />
-      )}
+      {short && preview}
       <p className={styles.from} data-testid="action-card-from">
         {from}
       </p>
@@ -961,6 +976,7 @@ function CardBody({
           {shownInput === null ? "" : " \u00b7 Exact input"}
         </p>
       )}
+      {!short && preview}
 
       {readOnly ? (
         !sessionOnly &&
@@ -1037,7 +1053,7 @@ function CardBody({
         </p>
       )}
 
-      {!sessionOnly && actions}
+      {!actionsFirst && actions}
 
       {fullSurface && (described?.started !== undefined || sessionId !== undefined) && (
         <dl className={styles.last}>

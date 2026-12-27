@@ -234,13 +234,6 @@
   gap: 8px;
 }
 
-.sessionOnly .title {
-  flex-shrink: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
 .sessionOnly .actions {
   flex-shrink: 0;
 }
@@ -269,6 +262,14 @@
   .sessionHeader .title {
     flex-shrink: 1;
     min-width: 0;
+  }
+
+  /* One line, so that what follows stays in view. */
+  .sessionOnly .title {
+    flex-shrink: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
 }
 

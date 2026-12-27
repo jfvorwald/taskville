@@ -247,18 +247,28 @@ describe("the review card's order", () => {
 
   it("is in the same order when only the session can be opened", async () => {
     await mount({ request: { toolName: "AskUserQuestion", kind: "question", inputPreview: "{}" } });
-    // Open session stays at the top, where a short window always shows it (M11.08).
     expectInOrder(
       "Brindlefin",
-      "Open session",
-      "Recorded preview",
       "Kite Fen · Claude Code · Session",
       "Answer needed",
       "Needs you for",
+      "Recorded preview",
       "Answer in the originating session.",
+      "Open session",
       "Started",
       "sess-1",
     );
+  });
+
+  it("puts Open session and the preview first in a short window, which shows that much", async () => {
+    const before = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(480, 360);
+    try {
+      await mount({ request: { toolName: "AskUserQuestion", kind: "question", inputPreview: "{}" } });
+      expectInOrder("Brindlefin", "Open session", "Recorded preview", "Kite Fen", "Started");
+    } finally {
+      await page.viewport(before.width, before.height);
+    }
   });
 
   it.each([
