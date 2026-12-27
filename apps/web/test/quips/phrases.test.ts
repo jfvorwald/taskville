@@ -88,7 +88,6 @@ describe("phrase data files", () => {
     });
   }
 
-
   for (const name of FILES) {
     describe(name, () => {
       for (const level of LEVELS) {
