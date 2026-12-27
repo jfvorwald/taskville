@@ -1,5 +1,5 @@
 import { act } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { eventLog, SECRET } from "../../test/data/fake-city-engine.ts";
@@ -269,7 +269,11 @@ describe("review 396 and the small sizes", () => {
     harness.engine.add("beta", team("beta", 8));
     vi.stubGlobal("fetch", harness.fetch);
     const city = createLiveCity("browser");
-    const stop = city.start(SECRET, () => {});
+    const stop = city.start(
+      SECRET,
+      () => {},
+      () => {},
+    );
     const queues = (store: DataStore) => {
       const state = store.getState().state;
       return Object.keys(state?.teams ?? {}).map(
@@ -334,7 +338,11 @@ describe("review 396 and the small sizes", () => {
     harness.engine.add("beta", harbour("beta", [1, 2, 5]));
     vi.stubGlobal("fetch", harness.fetch);
     const city = createLiveCity("browser");
-    const stop = city.start(SECRET, () => {});
+    const stop = city.start(
+      SECRET,
+      () => {},
+      () => {},
+    );
     const queues = (store: DataStore) => {
       const state = store.getState().state;
       return Object.keys(state?.teams ?? {}).map(
@@ -357,6 +365,39 @@ describe("review 396 and the small sizes", () => {
 
   // Breaks if a count over every project is shown as whole while one of them, or the city's own
   // stream, is behind or not read yet (review 477).
+  // Breaks if whoever asks before the engine has listed anything is told the counts are whole, or
+  // is not told at all once the city has started.
+  it("is behind before it starts, and says so to whoever listens as it does", () => {
+    vi.stubGlobal("fetch", () => new Promise(() => {}));
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const live = createLiveCity("browser");
+    expect(live.behind()).toBe(true);
+    const said: boolean[] = [];
+    onTestFinished(live.subscribe(() => said.push(live.behind())));
+    onTestFinished(
+      live.start(
+        SECRET,
+        () => {},
+        () => {},
+      ),
+    );
+    expect(said.at(-1)).toBe(true);
+  });
+
+  // Breaks if a header that has heard nothing yet shows its empty counts as the whole (review 483).
+  it("marks the header's totals partial before the first list of projects is in", async () => {
+    const harness = neighbours();
+    const partial = () => page.getByRole("img", { name: "Totals are partial" }).elements().length;
+    const stream = harness.engine.hold((url) => url.includes("view=city"));
+    await mount(harness, { list: false });
+    await expect.poll(() => stream.held(), WAIT).toBe(1);
+    await expect.poll(partial, WAIT).toBe(1);
+    stream.release();
+    await expect.poll(partial, WAIT).toBe(0);
+  });
+
   it("marks the header's totals partial while any project is behind or still loading", async () => {
     const harness = neighbours();
     const partial = () => page.getByRole("img", { name: "Totals are partial" }).elements().length;

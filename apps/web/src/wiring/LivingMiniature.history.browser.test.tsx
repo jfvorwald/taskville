@@ -344,7 +344,11 @@ describe("History across projects", () => {
     const texts = drawnText();
     filterProject("beta");
     const city = createLiveCity("browser");
-    const stop = city.start(SECRET, () => {});
+    const stop = city.start(
+      SECRET,
+      () => {},
+      () => {},
+    );
     try {
       const sceneId = (id: string) =>
         Object.keys(city.scene.getState().state?.agents ?? {}).find((key) => {

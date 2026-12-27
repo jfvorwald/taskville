@@ -19,13 +19,16 @@ export function useOptionalSession(): string | null {
   return useContext(SessionContext);
 }
 
-const EndContext = createContext<(secret: string) => void>(() => {});
+const EndContext = createContext<((secret: string) => void) | null>(null);
 
 export const SessionEndProvider = EndContext.Provider;
 
 /** Ends the page's pairing, for whoever hears that the engine no longer knows the session. */
 export function useSessionEnd(): (secret: string) => void {
-  return useContext(EndContext);
+  const end = useContext(EndContext);
+  // Silently doing nothing would leave a pairing that is over on the page.
+  if (end === null) throw new Error("useSessionEnd outside a paired app");
+  return end;
 }
 
 const attempts = new Attempts();

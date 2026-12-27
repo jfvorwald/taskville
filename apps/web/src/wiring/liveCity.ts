@@ -568,7 +568,7 @@ export function createLiveCity(surface: Surface) {
     if (wanted !== null) selectProject(wanted);
   }
 
-  function start(secret: string, onOld: () => void, onUnknown = () => {}): () => void {
+  function start(secret: string, onOld: () => void, onUnknown: () => void): () => void {
     running?.stop();
     ids = createIds();
     const merge = createMerge(ids);
@@ -802,6 +802,8 @@ export function createLiveCity(surface: Surface) {
       changed();
     }
     running = { city: city.getState, audience: () => sync.setAudience(audience()), stop };
+    // What was told while the city started was told before it could be asked about.
+    changed();
     return stop;
   }
 
@@ -849,14 +851,14 @@ export function createLiveCity(surface: Surface) {
 
     /**
      * Whether a count over every project may be short or out of date: the city's stream or one
-     * of its projects is not up to date, or not read yet.
+     * of its projects is not up to date, or not read yet, or the city has not started.
      */
     behind(): boolean {
       const state = running?.city();
       return (
-        state !== undefined &&
-        (state.connection !== "live" ||
-          [...state.projects.values()].some((view) => view.connection !== "live"))
+        state === undefined ||
+        state.connection !== "live" ||
+        [...state.projects.values()].some((view) => view.connection !== "live")
       );
     },
 
