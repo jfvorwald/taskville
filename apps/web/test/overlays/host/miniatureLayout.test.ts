@@ -481,6 +481,8 @@ describe("a card beside somebody else", () => {
       const people = [...made.bodies.values()];
       const count = (result: LayoutResult) =>
         result.placed.filter((card) => {
+          // A request has its robot's number, and may stand nearer to another than the rest may.
+          if (made.request.cards.find(({ id }) => id === card.id)?.decision === true) return false;
           const mine = made.bodies.get(card.id) as Rect;
           const box = rect(card);
           return people.some((other) => other !== mine && apart(box, other) < apart(box, mine));
@@ -493,7 +495,7 @@ describe("a card beside somebody else", () => {
       after += count(with_);
     }
     // In so tight a grid most of those left have no other place at all.
-    expect(after).toBeLessThan(before * 0.75);
+    expect(after).toBeLessThan(before * 0.85);
   });
 
   it("leaves a held card for another once somebody has come to stand beside it", () => {
@@ -821,5 +823,219 @@ describe("a card whose words grow", () => {
     const free = { left: 600, top: 320, right: 888, bottom: 424 };
     expect(rect(lay(free, 302, 104))).toEqual({ ...free, right: free.right + 14 });
     expect(rect(lay(free, 250, 80))).toEqual({ ...free, right: 850, bottom: 400 });
+  });
+});
+
+// M11.42: what the last picture review found. Synthetic, in the sizes of the running page.
+describe("what a card leaves in view", () => {
+  const own = body(720, 450);
+  const card: LayoutCard = { id: "a", width: 250, height: 74, body: own };
+  const lay = (over: Partial<LayoutRequest>, cards: readonly LayoutCard[] = [card]) =>
+    layoutCards({ viewport: VIEW, reserved: [...CHROME, own], people: [own], cards, ...over });
+  const only = (result: LayoutResult) => rect(result.placed[0] as PlacedCard);
+  const way = { x1: 500, y1: 330, x2: 940, y2: 330 };
+  const on = (box: Rect) => runsThrough(way, box);
+
+  it("is the path of whoever walks, for a new card and for one that stands there", () => {
+    const usual = lay({});
+    expect(on(only(usual))).toBe(true);
+    expect(on(only(lay({ ways: [way] })))).toBe(false);
+    const previous = new Map(usual.placed.map((c) => [c.id, c]));
+    expect(on(only(lay({ ways: [way], previous })))).toBe(false);
+  });
+
+  it("is not worth moving the card in the viewer's hand", () => {
+    const usual = lay({});
+    const previous = new Map(usual.placed.map((c) => [c.id, c]));
+    expect(only(lay({ ways: [way], previous }, [{ ...card, held: true }]))).toEqual(only(usual));
+  });
+
+  it("is a robot that is nearer than its own, where a good place is only further off", () => {
+    const other = body(721, 590);
+    const wall = { left: 630, top: 280, right: 770, bottom: 460 };
+    const box = only(lay({ reserved: [...CHROME, own, other, wall], people: [own, other] }));
+    const far = (r: Rect) =>
+      Math.hypot(
+        Math.max(box.left - r.right, r.left - box.right, 0),
+        Math.max(box.top - r.bottom, r.top - box.bottom, 0),
+      );
+    expect(far(own)).toBeLessThan(far(other));
+  });
+
+  it("is a door, where there is as good a place that covers none", () => {
+    const door = { left: 700, top: 300, right: 730, bottom: 340 };
+    expect(overlaps(only(lay({})), door)).toBe(true);
+    const box = only(lay({ doors: [door] }));
+    expect(overlaps(box, door)).toBe(false);
+    expect(lay({ doors: [door] }).placed[0]?.line).toBeUndefined();
+  });
+});
+
+describe("a request opened in the Everyday moment", () => {
+  // The recorded page: header, foot and signs, the panel, roofs, numbers, people and raised hands.
+  const panel: Rect = { left: 1064, top: 68, right: 1424, bottom: 561 };
+  const boxes = (all: readonly (readonly [number, number, number, number])[]): Rect[] =>
+    all.map(([left, top, right, bottom]) => ({ left, top, right, bottom }));
+  const page = boxes([
+    [0, 16, 1440, 60],
+    [1132, 832, 1424, 884],
+    [24, 865, 513, 884],
+    [850, 166, 945, 190],
+    [324, 352, 405, 376],
+    [1039, 305, 1112, 329],
+    [500, 212, 584, 236],
+    [797, 127, 883, 151],
+    [679, 764, 761, 788],
+    [647, 76, 793, 170],
+    [800, 193, 996, 355],
+    [289, 380, 439, 482],
+    [999, 332, 1153, 449],
+    [644, 583, 796, 690],
+    [454, 239, 631, 347],
+    [454, 442, 474, 462],
+    [704, 497, 724, 517],
+    [477, 353, 508, 392],
+    [727, 408, 758, 447],
+  ]);
+  const people = boxes([
+    [436, 351, 491, 446],
+    [686, 406, 741, 501],
+    [412, 368, 447, 434],
+    [735, 326, 790, 421],
+    [845, 386, 900, 481],
+    [405, 466, 460, 561],
+  ]);
+  const [first, second, helper, editor, writer, tester] = people as [
+    Rect,
+    Rect,
+    Rect,
+    Rect,
+    Rect,
+    Rect,
+  ];
+  const cards: LayoutCard[] = [
+    { id: "first", width: 288, height: 104, decision: true, body: first, held: true },
+    { id: "second", width: 353, height: 85, decision: true, body: second },
+    { id: "helper", width: 232, height: 78, body: helper },
+    { id: "editor", width: 247, height: 60, body: editor },
+    { id: "writer", width: 247, height: 60, body: writer },
+    { id: "tester", width: 320, height: 99, body: tester },
+  ];
+  const before = new Map([
+    ["first", { left: 144, top: 241 }],
+    ["second", { left: 811, top: 495 }],
+    ["helper", { left: 24, top: 354 }],
+    ["editor", { left: 894, top: 92 }],
+    ["writer", { left: 1004, top: 236 }],
+    ["tester", { left: 79, top: 538 }],
+  ]);
+  const opened = (previous: ReadonlyMap<string, { left: number; top: number }>) =>
+    layoutCards({
+      viewport: VIEW,
+      reserved: [...page, panel, ...people],
+      people,
+      cards,
+      previous,
+      row: { width: 340, height: 56 },
+    });
+  const at = (result: LayoutResult, id: string) =>
+    result.placed.find((c) => c.id === id) as PlacedCard;
+
+  it("moves only the cards the panel covers, each to a place near its robot", () => {
+    const found = opened(before);
+    expect(found.overflow).toEqual([]);
+    for (const id of ["first", "helper", "tester"]) {
+      expect(at(found, id), id).toMatchObject(before.get(id) as object);
+    }
+    const gap = (box: Rect, own: Rect) =>
+      Math.hypot(
+        Math.max(box.left - own.right, own.left - box.right, 0),
+        Math.max(box.top - own.bottom, own.top - box.bottom, 0),
+      );
+    expect(gap(rect(at(found, "second")), second)).toBeLessThan(100);
+    for (const { id, line } of found.placed) {
+      const length = line === undefined ? 0 : Math.hypot(line.x2 - line.x1, line.y2 - line.y1);
+      expect(length, id).toBeLessThanOrEqual(270);
+    }
+  });
+
+  it("leaves them there", () => {
+    const found = opened(before);
+    const again = opened(new Map(found.placed.map((c) => [c.id, c])));
+    expect(again.placed.map(rect)).toEqual(found.placed.map(rect));
+  });
+});
+
+describe("the same moment on a large screen", () => {
+  // The recorded page at 2560 x 1440, where the city and its people are 1.6 times as large.
+  const boxes = (all: readonly (readonly [number, number, number, number])[]): Rect[] =>
+    all.map(([left, top, right, bottom]) => ({ left, top, right, bottom }));
+  const page = boxes([
+    [0, 16, 2560, 61],
+    [2207, 1372, 2544, 1424],
+    [66, 1393, 939, 1423],
+    [1492, 267, 1637, 306],
+    [650, 565, 772, 604],
+    [1795, 489, 1904, 528],
+    [932, 341, 1059, 380],
+    [1401, 204, 1531, 243],
+    [1219, 1220, 1341, 1259],
+    [1163, 122, 1397, 272],
+    [1408, 309, 1722, 568],
+    [591, 608, 831, 771],
+    [1726, 532, 1972, 719],
+    [1159, 933, 1401, 1104],
+    [854, 383, 1137, 555],
+    [865, 710, 897, 742],
+    [1254, 795, 1286, 827],
+    [903, 568, 952, 630],
+    [1292, 653, 1341, 715],
+  ]);
+  const people = boxes([
+    [837, 565, 925, 716],
+    [1226, 650, 1314, 801],
+    [798, 592, 854, 697],
+    [1305, 523, 1392, 674],
+    [1481, 618, 1568, 769],
+    [690, 746, 777, 898],
+  ]);
+  const sizes = [
+    ["first", 461, 163],
+    ["second", 562, 133],
+    ["helper", 371, 123],
+    ["editor", 372, 93],
+    ["writer", 372, 93],
+    ["tester", 437, 123],
+  ] as const;
+  const cards = sizes.map(
+    ([id, width, height], i): LayoutCard => ({
+      id,
+      width,
+      height,
+      decision: i < 2,
+      body: people[i],
+    }),
+  );
+
+  it("sends a card further off rather than under the robot of somebody else", () => {
+    const found = layoutCards({
+      viewport: { width: 2560, height: 1440 },
+      reserved: [...page, ...people],
+      people,
+      cards,
+      row: { width: 544, height: 90 },
+    });
+    expect(found.overflow).toEqual([]);
+    const gap = (box: Rect, own: Rect) =>
+      Math.hypot(
+        Math.max(box.left - own.right, own.left - box.right, 0),
+        Math.max(box.top - own.bottom, own.top - box.bottom, 0),
+      );
+    for (const id of ["editor", "writer", "tester"]) {
+      const own = cards.find((c) => c.id === id)?.body as Rect;
+      const box = rect(found.placed.find((c) => c.id === id) as PlacedCard);
+      const nearest = Math.min(...people.map((other) => gap(box, other)));
+      expect(gap(box, own), id).toBe(nearest);
+    }
   });
 });

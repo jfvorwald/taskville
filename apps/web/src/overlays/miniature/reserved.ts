@@ -1,8 +1,9 @@
-import { buildingParts } from "../../city/buildings/parts.ts";
+import { type BuildingPart, buildingParts } from "../../city/buildings/parts.ts";
 import { CITY_CAMERA, CITY_LAYOUT, fitZoom } from "../../city/layout/index.ts";
 import { agentAnchorId } from "../../city/movement/anchorId.ts";
+import { drawnWays } from "../../city/movement/ways.ts";
 import type { PointSource } from "../host/anchors.ts";
-import type { Rect } from "./layout.ts";
+import type { Rect, Segment } from "./layout.ts";
 
 // M11.18: what on screen a card must keep clear of, in the layer's own pixels.
 
@@ -60,11 +61,33 @@ export function person(anchors: PointSource, id: string, asking: boolean): Perso
   return feet.visible ? { body } : { body, out: true };
 }
 
+/** The paths on the ground of those who walk to their work, from their feet to its end. */
+export function ways(anchors: PointSource): Segment[] {
+  return [...drawnWays(anchors)].flatMap(([id, way]) => {
+    const head = anchors.getAnchor(agentAnchorId(id));
+    if (head === undefined) return [];
+    let from = anchors.projectPoint([head[0], 0, head[2]]);
+    return way.flatMap(({ x, z }) => {
+      const to = anchors.projectPoint([x, 0, z]);
+      const leg =
+        from === null || to === null ? [] : [{ x1: from.x, y1: from.y, x2: to.x, y2: to.y }];
+      from = to;
+      return leg;
+    });
+  });
+}
+
 /** Each place's roof and what stands on it, which is how a building is told apart. */
-export function landmarks(anchors: PointSource): Rect[] {
+export const landmarks = (anchors: PointSource): Rect[] => drawn(anchors, ["roof", "feature"]);
+
+/** The way into each place. */
+export const doors = (anchors: PointSource): Rect[] => drawn(anchors, ["door"]);
+
+/** What the parts of those roles take on screen, one box for each place. */
+function drawn(anchors: PointSource, roles: readonly BuildingPart["role"][]): Rect[] {
   return CITY_LAYOUT.areas.flatMap((area) => {
     const points = buildingParts(area)
-      .filter((part) => part.role === "roof" || part.role === "feature")
+      .filter((part) => roles.includes(part.role))
       .flatMap(({ position, size }) =>
         [-1, 1].flatMap((i) =>
           [-1, 1].flatMap((j) =>
