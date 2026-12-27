@@ -1,6 +1,18 @@
 // A picture is of its moment or it is not kept.
 
+import * as nodePath from "node:path";
 import type { Page } from "../playwright.ts";
+
+/** Whether `folder` is `checkout` or in it, both with their links already followed. */
+export function within(
+  checkout: string,
+  folder: string,
+  { relative, isAbsolute, sep }: typeof nodePath.win32 = nodePath,
+): boolean {
+  const under = relative(checkout, folder);
+  // Across two Windows drives `relative` gives the whole path of the other one.
+  return !isAbsolute(under) && under !== ".." && !under.startsWith(`..${sep}`);
+}
 
 export interface Due {
   /** Seconds from the opening before which it is not begun. */

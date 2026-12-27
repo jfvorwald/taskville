@@ -4,7 +4,7 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix, win32 } from "node:path";
 import { EVERYDAY_SCORE_MS } from "../../../fixtures/moments/index.ts";
 import { pair, startEngine } from "./miniature/engine.ts";
 import {
@@ -23,7 +23,7 @@ import { type Faults, LOOKS, measure, wear, written } from "./miniature/measure.
 import { buildingAt } from "./miniature/places.ts";
 import { type Awaited_, movements, type Probe, walking } from "./miniature/probe.ts";
 import { type City, city, STATES, type State, sideBySide } from "./miniature/states.ts";
-import { missing, take } from "./miniature/take.ts";
+import { missing, take, within } from "./miniature/take.ts";
 import { cardBoxes, end, sheet, uncovered, WINDOWS } from "./miniature/windows.ts";
 import { expect, type Page, test } from "./playwright.ts";
 import { CODES_FILE } from "./support.ts";
@@ -72,6 +72,22 @@ test("an engine that cannot start leaves nothing behind", async () => {
     else process.env.TMPDIR = before;
     holder.close();
     rmSync(kept, { recursive: true, force: true });
+  }
+});
+
+test("pictures are refused a folder of the checkout, and no other", () => {
+  for (const [paths, checkout, inside, outside] of [
+    [posix, "/work/repo", ["/work/repo", "/work/repo/..tmp/a"], ["/work", "/work/repo-2", "/tmp"]],
+    [
+      win32,
+      "D:\\work\\repo",
+      ["D:\\work\\repo", "d:\\work\\repo\\tmp"],
+      // Across two drives `relative` gives the whole path of the other one.
+      ["D:\\work", "C:\\Temp", "\\\\server\\share\\tmp"],
+    ],
+  ] as const) {
+    for (const folder of inside) expect(within(checkout, folder, paths), folder).toBe(true);
+    for (const folder of outside) expect(within(checkout, folder, paths), folder).toBe(false);
   }
 });
 

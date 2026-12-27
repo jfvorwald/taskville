@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadMoment, type MomentName } from "../../../../fixtures/moments/index.ts";
 import { PROJECTS } from "../../../../fixtures/moments/sources.ts";
@@ -26,7 +26,7 @@ import { card, SESSION } from "./everyday.ts";
 import { LOOKS, wear } from "./measure.ts";
 import { type CityPage, type Look, openCity } from "./page.ts";
 import { type Beat, hold, ingest, ingested, play, register, watch } from "./replay.ts";
-import { type Due, missing, type Need, take } from "./take.ts";
+import { type Due, missing, type Need, take, within } from "./take.ts";
 
 const DESKTOP = { width: 1440, height: 900 };
 const [, lantern] = PROJECTS;
@@ -155,8 +155,7 @@ const frames: Frame[] = [];
 
 async function main(study: string, only: string[]) {
   const checkout = realpathSync(fileURLToPath(new URL("../../../..", import.meta.url)));
-  const under = relative(checkout, realpathSync(tmpdir()));
-  if (under !== ".." && !under.startsWith(`..${sep}`)) {
+  if (within(checkout, realpathSync(tmpdir()))) {
     throw new Error(`TMPDIR is inside the checkout: ${tmpdir()}`);
   }
   // New and the user's alone: nothing in it can have been laid there by another.
