@@ -11,6 +11,10 @@ export interface SelectionStore extends Selector<string | null> {
    * alone leaves what was asked, and another selection drops it.
    */
   select(id: string | null, requestId?: string): void;
+  /** The same choice in other IDs, as a recording has its own: nobody asked for anything. */
+  restate(id: string | null, requestId?: string): void;
+  /** Whether the last change only said the same choice in other IDs. */
+  isRestated(): boolean;
   /** The request asked for beside the selected agent, if one was. */
   getRequest(): string | undefined;
 }
@@ -18,7 +22,15 @@ export interface SelectionStore extends Selector<string | null> {
 export function createSelectionStore(initial: string | null = null): SelectionStore {
   let current = initial;
   let request: string | undefined;
+  let restated = false;
   const listeners = new Set<() => void>();
+  const change = (id: string | null, requestId: string | undefined, again: boolean) => {
+    if (id === current && (requestId === undefined || requestId === request)) return;
+    current = id;
+    request = requestId;
+    restated = again;
+    for (const listener of [...listeners]) listener();
+  };
   return {
     getSnapshot: () => current,
     subscribe(listener) {
@@ -28,12 +40,9 @@ export function createSelectionStore(initial: string | null = null): SelectionSt
       };
     },
     getRequest: () => request,
-    select(id, requestId) {
-      if (id === current && (requestId === undefined || requestId === request)) return;
-      current = id;
-      request = requestId;
-      for (const listener of [...listeners]) listener();
-    },
+    isRestated: () => restated,
+    select: (id, requestId) => change(id, requestId, false),
+    restate: (id, requestId) => change(id, requestId, true),
   };
 }
 

@@ -25,6 +25,8 @@ window.addEventListener(
 );
 
 selectionStore.subscribe(() => {
+  // Going into a recording, or out of it, says the same choice in other IDs.
+  if (selectionStore.isRestated()) return;
   const asks = byKey && selectionStore.getRequest() !== undefined;
   askedAt = asks ? performance.now() : undefined;
 });

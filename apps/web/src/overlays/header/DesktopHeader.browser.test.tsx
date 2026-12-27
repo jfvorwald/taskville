@@ -110,15 +110,17 @@ it.each([
   expect(page.getByText(/Connection lost/u).elements()).toEqual([]);
 });
 
-it("does not call the engine offline for one project that could not be read", async () => {
+it.each([
+  ["is not answered", () => new Response("{}", { status: 503 })],
+  ["is answered with something else", () => Response.json({ not: "a snapshot" })],
+])("does not call the engine offline for one project whose reading %s", async (_name, answer) => {
   await page.viewport(1440, 900);
   const engine = await city();
-  engine.fail(
-    (url) => isSnapshot(url) && url.includes("/p/"),
-    () => new Response("{}", { status: 503 }),
-    1_000,
-  );
+  engine.fail((url) => isSnapshot(url) && url.includes("/p/"), answer, 1_000);
   engine.gap("p");
   await expect.element(page.getByText(BEHIND), WAIT).toBeVisible();
-  expect(page.getByText(/Engine offline|Connection lost/u).elements()).toEqual([]);
+  // It is behind at once, and given up for good a moment later.
+  await new Promise((done) => setTimeout(done, 1_500));
+  await expect.element(page.getByText(BEHIND)).toBeVisible();
+  expect(page.getByText(/Engine offline|cannot be reached/u).elements()).toEqual([]);
 });

@@ -391,7 +391,10 @@ function CrewFamilyView({
       // on the way back with a result, and not while its own request holds it: those are short, or
       // no walk at all.
       const out = frame?.phase === "walking_out" || frame?.phase === "working";
-      const after = bots.current.get(member.id)?.walk.trailing === true;
+      // Behind the crew's marker its trail is kept and nobody walks it.
+      const after =
+        (drawnHelpers(anchors).get(member.id) ?? null) !== null &&
+        bots.current.get(member.id)?.walk.trailing === true;
       if (!reducedMotion && out && !tracker.holds(member.id) && (parentWalks || after))
         walkingHelpers(anchors).add(member.id);
       else walkingHelpers(anchors).delete(member.id);

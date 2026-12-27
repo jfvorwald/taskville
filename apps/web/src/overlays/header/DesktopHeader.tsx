@@ -41,7 +41,7 @@ export interface DesktopHeaderProps {
 const TROUBLE: Readonly<Record<string, string>> = {
   connecting: "Connecting to Taskville...",
   stale: "Engine offline. This is what was last known.",
-  // The engine answers, and this project has not been read up to date.
+  // The engine answers, and this project has not been read up to date, or cannot be.
   behind: "Not up to date. This is what was last known.",
   failed: "Taskville cannot be reached. This is what was last known.",
 };
@@ -126,7 +126,8 @@ export function DesktopHeader(props: DesktopHeaderProps) {
     settings.getSnapshot,
   );
   const stream = useContext(EngineStream);
-  const trouble = TROUBLE[connection === "stale" && stream === "live" ? "behind" : connection];
+  const own = stream === "live" && (connection === "stale" || connection === "failed");
+  const trouble = TROUBLE[own ? "behind" : connection];
   const { needsYou } = counts;
   const recorded = liveNeedsYou !== undefined;
   const waiting = liveNeedsYou ?? needsYou;

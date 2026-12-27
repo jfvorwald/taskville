@@ -966,3 +966,23 @@ it.each([
     }
   },
 );
+
+it.each([
+  ["a phone", PHONE],
+  ["a small window", { width: 1024, height: 768 }],
+  ["a short window", COMPACT],
+])("leaves a recording's own controls in sight under an open sheet on %s", async (_name, size) => {
+  const { engine } = askers(2);
+  await appOn(engine, "p", size);
+  await vi.waitFor(() => expect(button(/^History$/u)).toBeDefined(), WAIT);
+  button(/^History$/u)?.click();
+  const slider = () => document.querySelector<HTMLElement>('input[type="range"]');
+  await vi.waitFor(() => expect(slider()).not.toBeNull(), WAIT);
+  selectionStore.select("asker-1");
+  await vi.waitFor(() => expect(one("action-card")?.dataset.readonly).toBe("true"), WAIT);
+  const controls = slider()?.parentElement?.getBoundingClientRect() as DOMRect;
+  const sheet = one("action-card")?.getBoundingClientRect() as DOMRect;
+  expect(sheet.bottom).toBeLessThanOrEqual(controls.top);
+  // It still has room to be read in.
+  expect(sheet.height).toBeGreaterThan(100);
+});

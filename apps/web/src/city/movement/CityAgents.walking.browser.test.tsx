@@ -5,7 +5,7 @@ import { PROJECT } from "../../../test/data/fake-engine.ts";
 import { type Agent, initialState, type ProjectState } from "../../data/domain.ts";
 import { createDataStore } from "../../data/store.ts";
 import { createAnchorSource } from "../../overlays/host/index.ts";
-import { restingSessions } from "../crew/subagents/bodies.ts";
+import { drawnHelpers, restingSessions } from "../crew/subagents/bodies.ts";
 import { SubagentCrew } from "../crew/subagents/SubagentCrew.tsx";
 import { CityAgents } from "./CityAgents.tsx";
 import { createLabelStore } from "./labels.ts";
@@ -152,6 +152,32 @@ it("says it too of a helper that walks after its parent once its own request is 
     await vi.waitFor(() => expect(scene.said.kid?.at(-1)).toBe(false), WAIT);
     await pause(1000);
     expect(scene.said.kid).toEqual([false, true, false]);
+  } finally {
+    await scene.unmount();
+  }
+});
+
+it("says nothing of a helper that goes behind the crew's marker once its parent has arrived", {
+  timeout: 90_000,
+}, async () => {
+  const crew = ["a", "b", "c"].map((id) =>
+    agent(id, { kind: "subagent", parentAgentId: "lead", role: "Explore" }),
+  );
+  // After the others, so that it is the one without a place of its own.
+  const everyone = [LEAD, ...crew, { ...HELPER, id: "z", sourceAgentId: "z", displayName: "z" }];
+  const scene = await city(everyone);
+  try {
+    await vi.waitFor(() => expect(restingSessions(scene.anchors).has("lead")).toBe(true), WAIT);
+    await pause(3000);
+    // It asks, so it has a place, and stays there while the lead crosses the city without it.
+    scene.set(everyone, "testing", ["z"]);
+    scene.set(everyone, "researching", ["z"]);
+    await vi.waitFor(() => expect(scene.said.lead?.at(-1)).toBe(true), WAIT);
+    await vi.waitFor(() => expect(scene.said.lead?.at(-1)).toBe(false), WAIT);
+    scene.set(everyone, "researching");
+    await pause(3000);
+    expect(drawnHelpers(scene.anchors).get("z") ?? null).toBeNull();
+    expect(scene.said.z?.at(-1)).toBe(false);
   } finally {
     await scene.unmount();
   }

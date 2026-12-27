@@ -79,7 +79,8 @@ function Composition() {
   const history = useHistoryPresentation();
   const view = useSyncExternalStore(history.store.subscribe, history.store.getState);
   return (
-    <>
+    // As tall as the window, as the scene is: the recording's controls stand at its foot.
+    <div style={{ position: "relative", height: "100vh" }}>
       <output aria-label="Task history position">
         {history.mode}:{view.state?.head ?? 0}
       </output>
@@ -87,7 +88,7 @@ function Composition() {
       <OverlayRoot surface="browser" store={history.store} mode={history.mode} />
       <OneProjectFeeds />
       <HistoryControls surface="browser" />
-    </>
+    </div>
   );
 }
 

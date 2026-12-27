@@ -961,6 +961,26 @@ it.each([
   expect(sent).toEqual([]);
 });
 
+/** The app with a request the session's own notice told of, which the bridge can take over. */
+async function noticed() {
+  const emit = eventLog("p");
+  const asks = (agentId: string, requestId: string, at: number, sourceId?: string) =>
+    emit(
+      "request.opened",
+      { requestId, kind: "permission", toolName: "Bash" },
+      { agentId, sessionId: "s", at, ...(sourceId === undefined ? {} : { sourceId }) },
+    );
+  const engine = new FakeCityEngine();
+  engine.add("p", [
+    register(emit, "asker-1"),
+    emit("session.started", {}, { agentId: "asker-1", sessionId: "s" }),
+    asks("asker-1", "asker-1-notice", 1),
+  ]);
+  await appOn(engine, "p", DESKTOP);
+  await vi.waitFor(() => expect(requestRow("asker-1-notice")).not.toBeNull(), WAIT);
+  return { engine, asks };
+}
+
 it("moves to the heading of the next one as N goes on", async () => {
   const { last } = await app();
   press("n");
@@ -1033,4 +1053,87 @@ it("never takes the keyboard for a request that only arrives", async () => {
   await settle();
   expect(document.activeElement).not.toBe(heading());
   expect(one("action-card")?.contains(document.activeElement)).toBe(false);
+});
+
+it("stays on the heading when the notice on the card becomes the bridge's request", async () => {
+  const { engine, asks } = await noticed();
+  press("1");
+  await shows("asker-1");
+  await onHeading();
+  const before = heading();
+  engine.publish(asks("asker-1", "asker-1-first", 3, BRIDGE_SOURCE_ID));
+  await vi.waitFor(() => expect(heading()).not.toBe(before), WAIT);
+  await onHeading();
+});
+
+it("leaves the keyboard elsewhere when the request on the card is replaced", async () => {
+  const { engine, asks } = await noticed();
+  await userEvent.click(requestRow("asker-1-notice") as HTMLElement);
+  await shows("asker-1");
+  button(/^Agents/u)?.focus();
+  const before = heading();
+  engine.publish(asks("asker-1", "asker-1-first", 3, BRIDGE_SOURCE_ID));
+  await vi.waitFor(() => expect(heading()).not.toBe(before), WAIT);
+  await settle();
+  expect(document.activeElement).toBe(button(/^Agents/u));
+});
+
+it("does not take going into History for opening the request that is open", async () => {
+  const { engine } = askers(1);
+  // Another project repeats its ID, so one of the two has another ID in the city than in its own
+  // recording, and History says the selection again in that one.
+  const emit = eventLog("q");
+  const ids = { agentId: "asker-1", sessionId: "session-asker-1" };
+  engine.add("q", [
+    register(emit, "asker-1"),
+    emit("session.started", {}, ids),
+    emit(
+      "request.opened",
+      { requestId: "asker-1-first", kind: "permission", toolName: "Bash" },
+      { ...ids, sourceId: BRIDGE_SOURCE_ID, at: 9 },
+    ),
+  ]);
+  await appOn(engine, "p", DESKTOP);
+  const repeated = () =>
+    document.querySelector<HTMLElement>('[data-testid="agent-label"][data-agent-id^="["]');
+  await vi.waitFor(() => expect(repeated()?.dataset.request).toBeDefined(), WAIT);
+  selectProject(repeated()?.dataset.project as string);
+  await userEvent.click(repeated() as HTMLElement);
+  await vi.waitFor(() => expect(one("action-card")).not.toBeNull(), WAIT);
+  const inCity = selectionStore.getSnapshot();
+  button(/^Agents/u)?.focus();
+  press("h");
+  await vi.waitFor(() => expect(one("action-card")?.dataset.readonly).toBe("true"), WAIT);
+  expect(selectionStore.getSnapshot()).not.toBe(inCity);
+  await settle();
+  expect(document.activeElement).toBe(button(/^Agents/u));
+});
+
+it.each([
+  ["the list", false],
+  ["the drawer over it", true],
+])("keeps %s out of reach while a sheet covers it, and gives it back", async (_name, drawn) => {
+  await app(PHONE);
+  if (drawn) {
+    button(/^Agents/u)?.click();
+    await vi.waitFor(() => expect(drawerOpen()).toBe(true), WAIT);
+  }
+  const row = () =>
+    drawn
+      ? document.querySelector<HTMLElement>('[data-testid="agent-list"] [data-agent-id="asker-1"]')
+      : requestRow("asker-1-first");
+  await vi.waitFor(() => expect(row()?.textContent).toContain("Review here"), WAIT);
+  await userEvent.click(row() as HTMLElement);
+  await shows("asker-1-first");
+  // The row pressed is under the sheet now, so the keyboard goes with what covers it.
+  await onHeading();
+  button(/^Agents/u)?.focus();
+  const under = '[data-testid="reading-list"], [data-testid="agent-list"]';
+  for (let i = 0; i < 14; i += 1) {
+    await userEvent.tab();
+    expect(document.activeElement?.closest(under) ?? null, `Tab ${i + 1}`).toBeNull();
+  }
+  await userEvent.click(button(/^Close$/u) as HTMLElement);
+  await closed();
+  await vi.waitFor(() => expect(document.activeElement).toBe(row()), QUICK);
 });

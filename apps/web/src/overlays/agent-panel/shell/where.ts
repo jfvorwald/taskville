@@ -2,6 +2,7 @@ import type { Surface } from "../../../data/capabilities.ts";
 import { describeAgent } from "../../../data/describe.ts";
 import type { ProjectState } from "../../../data/domain.ts";
 import { identityIn, plainAgents, RUNTIMES } from "../../../data/naming.ts";
+import { shownName } from "../../../data/privacy.ts";
 
 /** Where somebody works, a line each. What is not recorded has no line. */
 export interface Where {
@@ -66,12 +67,17 @@ export function whereOf(
     said.started === undefined
       ? undefined
       : `${session?.agentId === agentId ? "Started" : "Session started"} ${said.started}`;
+  const folder =
+    said.folder === undefined
+      ? undefined
+      : shownName(session?.workingDirectory, Number.POSITIVE_INFINITY);
   const line = [said.project, RUNTIMES.get(agent.sourceId), started]
     .filter((part) => part !== undefined)
     .join(" · ");
   return {
     ...(line === "" ? {} : { line }),
-    ...(said.folder === undefined ? {} : { folder: said.folder }),
+    // Whole, where a card cuts a long one: two worktrees can differ in their last part alone.
+    ...(folder === undefined ? {} : { folder }),
     ...(said.title === undefined ? {} : { title: said.title }),
     // Without a recorded lead a teammate is only "Teammate", which the panel says already.
     ...(said.parent === undefined || parentId === undefined ? {} : { parent: said.parent }),
