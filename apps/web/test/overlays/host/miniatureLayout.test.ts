@@ -542,6 +542,30 @@ describe("the card the viewer holds", () => {
     expect(moved).toEqual([]);
   });
 
+  it("stays however far its robot walks, and moves nobody else for it", () => {
+    const own = body(1300, 700);
+    const size = { width: 250, height: 74 };
+    const other = body(700, 400);
+    const cards: LayoutCard[] = [
+      { id: "held", ...size, body: own, held: true },
+      { id: "b", ...size, body: other },
+    ];
+    const previous = new Map([
+      ["held", { left: 24, top: 80, ...size }],
+      ["b", { left: 575, top: 232, ...size }],
+    ]);
+    const found = layoutCards({
+      viewport: VIEW,
+      reserved: [...CHROME, own, other],
+      cards,
+      previous,
+    });
+    expect(found.placed).toMatchObject([
+      { left: 24, top: 80 },
+      { left: 575, top: 232 },
+    ]);
+  });
+
   it("gives way to a request that would have no card at all", () => {
     const size = { width: 250, height: 74 };
     const found = layoutCards({
@@ -614,6 +638,25 @@ describe("the row beside a held card", () => {
     expect(squeezed.placed[0]).toMatchObject({ left: 280, top: 24 });
     expect(squeezed.row).toMatchObject({ left: 24 });
   });
+});
+
+it("keeps the row off two held cards of which one has to grow round the other", () => {
+  const size = { width: 200, height: 74 };
+  const found = layoutCards({
+    viewport: { width: 800, height: 170 },
+    reserved: [],
+    cards: [
+      { id: "focused", ...size, held: true },
+      { id: "hovered", width: 260, height: 74, held: true },
+    ],
+    previous: new Map([
+      ["focused", { left: 520, top: 84, ...size }],
+      ["hovered", { left: 300, top: 84, ...size }],
+    ]),
+    row: { width: 226, height: 48 },
+    listed: true,
+  });
+  expect(found.placed).toMatchObject([{ left: 520 }, { left: 240, top: 84 }]);
 });
 
 describe("a request that had to open away from its robot", () => {

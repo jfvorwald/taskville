@@ -257,6 +257,9 @@ const squared = (a: Rect, b: Rect): number => {
   return x * x + y * y;
 };
 
+/** Whether a request's card stands further from its robot than it should for long. */
+export const isAway = (body: Rect, box: Rect): boolean => distance(body, box) > CLOSE_BY;
+
 /** Whether `box` is nearer to another of `people` than to the person whose `body` it is. */
 export function nearerAnother(box: Rect, body: Rect, people: readonly Rect[]): boolean {
   const own = squared(box, body);
@@ -418,13 +421,13 @@ function kept(board: Board, card: LayoutCard): Candidate | undefined {
     (stuck ? cheapest(board, card, regrown(card, last), card.held !== true) : undefined) ?? corner;
   if (found === undefined) return undefined;
   const { body } = card;
-  if (card.back === true && body !== undefined && distance(body, found.box) > CLOSE_BY) {
+  if (card.back === true && body !== undefined && isAway(body, found.box)) {
     const home =
       cheapest(board, card, beside(card, body), true) ?? nearby(board, card, body, true, CLOSE_BY);
     if (home !== undefined) return home;
   }
   const length = found.line === undefined ? 0 : lengthOf(found.line);
-  if (length > KEEP_WITHIN) return undefined;
+  if (length > KEEP_WITHIN && card.held !== true) return undefined;
   const wrong = found.crowds || (card.settle === true && length > LONG);
   if (!wrong || (card.settle !== true && card.arrival !== true)) return found;
   const better = place(board, card);
@@ -534,9 +537,11 @@ function longest({ placed }: LayoutResult): string | undefined {
   return worst;
 }
 
-/** Whether somebody's card is further off than one is ever held. */
-const stranded = ({ placed }: LayoutResult): boolean =>
-  placed.some(({ line }) => line !== undefined && lengthOf(line) > KEEP_WITHIN);
+/** Whether somebody's card is further off than one is kept that the viewer does not hold. */
+const stranded = ({ placed }: LayoutResult, held: ReadonlySet<string>): boolean =>
+  placed.some(
+    ({ id, line }) => line !== undefined && lengthOf(line) > KEEP_WITHIN && !held.has(id),
+  );
 
 function settle(request: LayoutRequest, reserved: readonly Rect[]): LayoutResult {
   // Neither holding places nor keeping cards close may be why somebody is left out.
@@ -547,15 +552,17 @@ function settle(request: LayoutRequest, reserved: readonly Rect[]): LayoutResult
     () => fresh(request, reserved),
     () => run(request, reserved, false, false),
   ];
+  const inHand = new Set(request.cards.filter((c) => c.held === true).map((c) => c.id));
+  const far = (result: LayoutResult) => stranded(result, inHand);
   let best: LayoutResult | undefined;
   for (const attempt of tries) {
     const found = attempt();
     const fewer = best === undefined ? 1 : best.overflow.length - found.overflow.length;
-    if (best === undefined || fewer > 0 || (fewer === 0 && stranded(best) && !stranded(found))) {
+    if (best === undefined || fewer > 0 || (fewer === 0 && far(best) && !far(found))) {
       best = found;
     }
     // Held places may strand somebody where choosing again together would not.
-    if (best.overflow.length === 0 && !stranded(best)) break;
+    if (best.overflow.length === 0 && !far(best)) break;
   }
   return best as LayoutResult;
 }
@@ -576,7 +583,9 @@ function rowPlace(request: LayoutRequest, size: { width: number; height: number 
     const last = card.held === true ? request.previous?.get(card.id) : undefined;
     if (last === undefined) return [];
     const stays = candidate(board, card, last) ?? cheapest(board, card, regrown(card, last));
-    return stays === undefined ? [] : [stays.box];
+    if (stays === undefined) return [];
+    put(board, card, stays);
+    return [stays.box];
   });
   for (const taken of [[...request.reserved, ...held], request.reserved]) {
     for (let top = height - EDGE - size.height; top >= EDGE; top -= 8) {

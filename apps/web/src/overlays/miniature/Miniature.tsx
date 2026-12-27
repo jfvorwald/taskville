@@ -22,6 +22,7 @@ import { CardFace, CardLine, Cuts, Sentence, tinted } from "./faces.tsx";
 import { samePlaces, useFrames, viewKey, writeLines } from "./frame.ts";
 import {
   type Before,
+  isAway,
   type LayoutResult,
   layoutCards,
   lineBetween,
@@ -233,7 +234,7 @@ export function Miniature({
   const watch = useResized(resized);
   const [layout, setLayout] = useState<LayoutResult>(EMPTY);
   const shownLayout = useRef(EMPTY);
-  /** The requests whose card stands away from its robot, and since when. */
+  /** The requests whose card stands well away from its robot, and since when. */
   const apart = useRef<ReadonlyMap<string, number>>(new Map());
   const standing = useRef(new Map<string, Standing>());
   const seenFrom = useRef<{ x: number; y: number } | null>(null);
@@ -410,11 +411,12 @@ export function Miniature({
       listed: elsewhere.length > 0,
     });
     apart.current = new Map(
-      next.placed.flatMap(({ id, line }) =>
-        line !== undefined && decisions.some((card) => card.id === id)
-          ? [[id, apart.current.get(id) ?? performance.now()]]
-          : [],
-      ),
+      next.placed.flatMap(({ id, left, top, width, height }) => {
+        const body = decisions.find((card) => card.id === id)?.body;
+        const box = { left, top, right: left + width, bottom: top + height };
+        if (body === undefined || !isAway(body, box)) return [];
+        return [[id, apart.current.get(id) ?? performance.now()]];
+      }),
     );
     const left = [...next.overflow, ...elsewhere.filter((key) => !next.overflow.includes(key))];
     // A count with no free place stands on its own: nobody it counts may go unsaid.
