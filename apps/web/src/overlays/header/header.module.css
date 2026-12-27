@@ -344,6 +344,8 @@
   /* The chips stand over the camera at the foot of the short city. */
   position: relative;
   z-index: 1;
+  /* No lower than the city, less the row's gap: a sheet over the reading area starts there. */
+  max-height: max(96px, calc(var(--tv-city, 34vh) - 4px));
 }
 
 .bar.small .under:empty {
@@ -362,7 +364,9 @@
 }
 
 .bar.small .under .chips {
+  flex: 0 1 auto;
   justify-content: center;
+  min-height: 44px;
 }
 
 .bar.small .actions {
