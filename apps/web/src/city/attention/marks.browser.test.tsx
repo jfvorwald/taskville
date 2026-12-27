@@ -162,7 +162,7 @@ describe("attention marks on a live agent", () => {
     }
     expect(new Set(samples).size).toBe(1);
     // Over the trough of the pulse.
-    expect(samples[0]).toBeGreaterThan(0.55);
+    expect(samples[0]).toBeGreaterThan(0.78);
     await stage.unmount();
   }, 30_000);
 });

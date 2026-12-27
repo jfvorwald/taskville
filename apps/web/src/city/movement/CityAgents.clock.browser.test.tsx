@@ -76,7 +76,7 @@ async function ringStepAt(now: number): Promise<number | undefined> {
   const alpha = ringOf()?.alpha;
   await screen.unmount();
   // In twelfths of the way from the trough of the pulse to its peak.
-  return alpha === undefined ? undefined : Math.round(((alpha - 0.55) / 0.45) * 12);
+  return alpha === undefined ? undefined : Math.round(((alpha - 0.78) / 0.22) * 12);
 }
 
 describe("CityAgents attention clock", () => {

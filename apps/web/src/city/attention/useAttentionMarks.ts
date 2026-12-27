@@ -9,7 +9,7 @@ import { attentionPulse, type PulseInput, type PulseState } from "./pulse.ts";
 import { addGroundRing, type GroundRing } from "./rings.ts";
 
 /** The request ring at the trough of its pulse; at the peak it is full. */
-const RING_TROUGH = 0.55;
+const RING_TROUGH = 0.78;
 
 /** The scene a body stands in, once it is in one. */
 function sceneOf(body: Object3D): Scene | null {

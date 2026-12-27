@@ -14,14 +14,15 @@ import type { Emote } from "./emote.ts";
 /** The color of a request: the ring, the raised palm and the crew's pills. */
 export const REQUEST = "#ffb657";
 
-// Radius and strength from the feet outwards: a warm pool of light, then the ring itself.
+// Radius and strength from the feet outwards: a warm pool of light, the ring, and its glow.
 const RING_PROFILE = [
-  [0, 0.42],
-  [0.75, 0.2],
-  [1.14, 0.1],
+  [0, 0.62],
+  [0.75, 0.45],
+  [1.12, 0.3],
   [1.16, 1],
   [1.46, 1],
-  [1.48, 0],
+  [1.52, 0.36],
+  [1.95, 0],
 ] as const;
 const RING_SIDES = 40;
 
