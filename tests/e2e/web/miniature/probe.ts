@@ -131,6 +131,14 @@ export function installProbe(): void {
     }
     return true;
   };
+  /** How much of `element` the opacities around it leave to be seen. */
+  const opacity = (element: Element): number => {
+    let left = 1;
+    for (let box: Element | null = element; box; box = box.parentElement) {
+      left *= Number(getComputedStyle(box).opacity);
+    }
+    return left;
+  };
   /**
    * Whether every letter of `words` is inside what `element` shows: a clamp or an ellipsis hides
    * words that its text still gives.
@@ -153,11 +161,13 @@ export function installProbe(): void {
       const rects = [...range.getClientRects()].filter((r) => r.width > 0);
       const holder = node.parentElement as Element;
       // Only the space between words may have nothing drawn: a copy with no box, or one that is
-      // not to be seen, is not there.
+      // not to be seen, is not there. A fade on its way is seen; only next to nothing is not.
       const space = node.data.slice(first, last).trim() === "";
-      if (!space && (rects.length === 0 || getComputedStyle(holder).visibility !== "visible")) {
-        return false;
-      }
+      const unseen = () =>
+        rects.length === 0 ||
+        getComputedStyle(holder).visibility !== "visible" ||
+        opacity(holder) < 0.05;
+      if (!space && unseen()) return false;
       return rects.every((rect) => inside(rect, holder));
     };
     for (let from = text.indexOf(words); from >= 0; from = text.indexOf(words, from + 1)) {

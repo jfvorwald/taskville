@@ -719,11 +719,13 @@ test("an update that its card cuts off does not count as shown", async ({ browse
     // Cuts that leave the words in the card's text: a clamp after its first line; an ellipsis
     // over the end of one line, by two pixels, one and less than one, where the letters it takes
     // are still inside the box; words in two nodes, the second cut by a box of its own; and a
-    // cut copy beside one that is not drawn or not seen, which is all there in the text.
+    // cut copy beside one that is not drawn or not seen (hidden, or wholly faded out around it),
+    // which is all there in the text.
     const added: Record<string, string> = {
       "second node": "pnpm test -- ninety",
       "display: none copy": "pnpm test -- eighty",
       "visibility: hidden copy": "pnpm test -- sixty",
+      "opacity: 0 copy": "pnpm test -- forty",
     };
     for (const cut of [
       "clamp",
@@ -752,8 +754,11 @@ test("an update that its card cuts off does not count as shown", async ({ browse
               split.append("pnpm test -- ", tail);
             } else {
               const copy = document.createElement("span");
-              copy.style.cssText = cut.startsWith("display") ? "display:none" : "visibility:hidden";
-              copy.textContent = said;
+              copy.style.cssText = cut.slice(0, cut.indexOf(" copy")).replace(" ", "");
+              // In a child of it: what hides the words need not be their own element.
+              const words = document.createElement("span");
+              words.textContent = said;
+              copy.append(words);
               tail.textContent = said;
               split.append(copy, tail);
             }
@@ -793,6 +798,15 @@ test("an update that its card cuts off does not count as shown", async ({ browse
         .locator(asked)
         .evaluate((button) => button.querySelector("[data-added]")?.remove());
     }
+    // A fade on its way in is not a cut: only next to nothing is unseen.
+    await page.locator(asked).evaluate((button) => {
+      (button.children[1] as HTMLElement).style.opacity = "0.2";
+    });
+    await page.evaluate(
+      (next) => (window as unknown as { tvWait(w: Awaited_[]): void }).tvWait(next),
+      [{ id: "fading", frame: ["never"], selector: asked, words }],
+    );
+    await expect.poll(() => shown("fading"), { message: "shown while it fades" }).toBe(true);
   } finally {
     await stage.stop();
   }
