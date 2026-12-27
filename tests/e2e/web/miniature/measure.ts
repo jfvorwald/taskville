@@ -94,7 +94,7 @@ function labels(page: Page): Promise<Seen[]> {
  * pointer lines, no text) is taken away; so is the box of each such layer, its words kept; and so
  * is the sheen, which leaves the plain amber: the darker end, so the worse one for its dark ink.
  * What is written straight on the city (place signs, header) is then judged against the page
- * behind it, not against the drawing.
+ * behind it, not against the drawing: `written` below judges it against the drawing.
  */
 async function contrast(page: Page) {
   const restore = await page.evaluateHandle(() => {
@@ -187,4 +187,85 @@ export async function wear(page: Page, theme: string, dayNight: string): Promise
   await page.waitForFunction((id) => document.documentElement.dataset.theme === id, theme);
   // The light and the cards' places follow over the next frames.
   await page.waitForTimeout(600);
+}
+
+/**
+ * Text written straight on the city has no box for axe to read it against, so its ground is taken
+ * from the screen's pixels: its glyphs are found by painting them black and then white, and what
+ * is behind them by not painting them (a halo stays). Nine in ten of those pixels reach `ratio`.
+ */
+export async function written(page: Page, selector: string) {
+  const texts = await page.evaluate((selector) => {
+    const read = [...document.querySelectorAll<HTMLElement>(selector)].filter(
+      (e) =>
+        e.checkVisibility({ visibilityProperty: true }) &&
+        // Words for a screen reader alone are in a box of a pixel.
+        e.getBoundingClientRect().width > 2 &&
+        [...e.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim()),
+    );
+    return read.map((element) => {
+      element.dataset.written = "";
+      const { fontSize, fontWeight, webkitTextFillColor: color } = getComputedStyle(element);
+      const size = Number.parseFloat(fontSize);
+      const least = size >= 24 || (size >= 18.66 && Number(fontWeight) >= 700) ? 3 : 4.5;
+      const name = element.textContent?.trim().slice(0, 30) ?? "";
+      return { name, color, least, box: element.getBoundingClientRect().toJSON() as DOMRect };
+    });
+  }, selector);
+  const sheet = await page.evaluateHandle(() => {
+    const made = new CSSStyleSheet();
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, made];
+    return made;
+  });
+  const shots: string[] = [];
+  for (const fill of ["#000", "#fff", "transparent"]) {
+    const rule = `[data-written] { -webkit-text-fill-color: ${fill} !important; transition: none !important; }`;
+    await sheet.evaluate((made, rule) => made.replaceSync(rule), rule);
+    shots.push((await page.screenshot()).toString("base64"));
+  }
+  await sheet.evaluate((made) => made.replaceSync(""));
+  return page.evaluate(
+    async ({ texts, shots }) => {
+      const context = new OffscreenCanvas(innerWidth, innerHeight).getContext("2d", {
+        willReadFrequently: true,
+      }) as OffscreenCanvasRenderingContext2D;
+      const pixels: Uint8ClampedArray[] = [];
+      for (const png of shots) {
+        const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
+        context.drawImage(await createImageBitmap(new Blob([bytes], { type: "image/png" })), 0, 0);
+        pixels.push(context.getImageData(0, 0, innerWidth, innerHeight).data);
+      }
+      const [black, white, bare] = pixels as [
+        Uint8ClampedArray,
+        Uint8ClampedArray,
+        Uint8ClampedArray,
+      ];
+      const light = (rgb: number[]) =>
+        [0.2126, 0.7152, 0.0722].reduce((sum, part, i) => {
+          const c = (rgb[i] as number) / 255;
+          return sum + part * (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+        }, 0.05);
+      return texts.map(({ name, color, least, box }) => {
+        context.clearRect(0, 0, 1, 1);
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        const [r = 0, g = 0, b = 0, a = 0] = context.getImageData(0, 0, 1, 1).data;
+        const found: number[] = [];
+        for (let y = Math.max(0, Math.floor(box.top)); y < box.bottom; y++) {
+          for (let x = Math.max(0, Math.floor(box.left)); x < box.right; x++) {
+            const at = (y * innerWidth + x) * 4;
+            if ((white[at + 1] ?? 0) - (black[at + 1] ?? 0) < 128) continue;
+            const ground = [bare[at] ?? 0, bare[at + 1] ?? 0, bare[at + 2] ?? 0];
+            const ink = [r, g, b].map((c, i) => c * (a / 255) + (ground[i] ?? 0) * (1 - a / 255));
+            const [one, two] = [light(ink), light(ground)];
+            found.push(Math.max(one, two) / Math.min(one, two));
+          }
+        }
+        found.sort((one, two) => one - two);
+        // No pixel of it found: nothing could be said, which is not a pass.
+        return { name, least, ratio: found[Math.floor(found.length / 10)] ?? 0 };
+      });
+    },
+    { texts, shots },
+  );
 }

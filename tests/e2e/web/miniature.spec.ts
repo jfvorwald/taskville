@@ -16,7 +16,7 @@ import {
   updates,
 } from "./miniature/everyday.ts";
 import { focused, type Stop, tabTo } from "./miniature/keyboard.ts";
-import { type Faults, LOOKS, measure, wear } from "./miniature/measure.ts";
+import { type Faults, LOOKS, measure, wear, written } from "./miniature/measure.ts";
 import { movements, walking } from "./miniature/probe.ts";
 import { type City, city, STATES, type State, sideBySide } from "./miniature/states.ts";
 import { expect, test } from "./playwright.ts";
@@ -65,15 +65,16 @@ test.describe("the Everyday minute, played as it happens", () => {
         id,
         ms:
           received === undefined || shown === undefined ? undefined : Math.round(shown - received),
+        // The walker's own request ends its walk, so that one is asked about its arrival only.
         midWalk:
           received !== undefined &&
           shown !== undefined &&
           walking(probe.samples, walker, received) &&
-          walking(probe.samples, walker, shown),
+          (id === "request at 00:24" || walking(probe.samples, walker, shown)),
       };
     });
     for (const m of measured) {
-      const walk = m.midWalk ? "while the walker walked" : "walker standing";
+      const walk = m.midWalk ? "mid-walk" : "walker standing";
       console.log(`receipt to visible: ${m.id}: ${m.ms} ms, ${walk}`);
     }
     console.log(`beats sent late by at most ${Math.max(...minute.late)} ms`);
@@ -155,7 +156,7 @@ test.describe("the Everyday minute, played as it happens", () => {
     };
     const silent = moved
       .filter(({ agent, t }) => !said(agent, t - 1500, t + 1500).some((s) => ON_THE_WAY.test(s)))
-      // What the one who asks does after its request showed is the matter of the last test.
+      // What the one who asks does after its request showed has a test of its own below.
       .filter(({ agent, t }) => !(agent === walker && t > stopped - 1500))
       .map(({ agent, t }) => ({
         agent,
@@ -178,7 +179,7 @@ test.describe("the Everyday minute, played as it happens", () => {
     soft(walkerAt(29_500)).not.toMatch(ON_THE_WAY);
 
     // All through the minute: a session that is moving has a card that says it is on the way.
-    // The helper is the matter of the last test.
+    // The helper has a test of its own below.
     const { silent, moved, walker } = unsaid();
     soft(
       silent.filter((m) => !m.agent.includes(HELPER)).map((m) => m.line),
@@ -215,7 +216,7 @@ test.describe("the Everyday minute, played as it happens", () => {
       [SESSION.codex, "Possibly testing", /^/, "Bash"],
     ];
     // The whole path is in the line's text. The screen cuts its start, so the folder is asked
-    // for in the last test.
+    // for in a test of its own below.
     for (const [who, doing, file, tool] of told) {
       await pick(who).click();
       await soft(panel()).toContainText(doing);
@@ -304,6 +305,7 @@ test.describe("the Everyday minute, played as it happens", () => {
     expect(held.answered(), "answered before anyone did").toBeUndefined();
     await tabTo(page, (s) => s.name === 'button "Deny"');
     await page.keyboard.press("Enter");
+    await expect.poll(held.answered, { message: "the held request is answered" }).toBeDefined();
     const answer = await held.answer;
     expect(answer.status).toBe(200);
     expect(JSON.parse(answer.body)).toMatchObject({
@@ -326,48 +328,44 @@ test.describe("the Everyday minute, played as it happens", () => {
     expect(minute.city.errors, "errors in the page").toEqual([]);
   });
 
-  // Red on dc121972: faults of the product. Together and last, so that a failure here does not
-  // have the minute played again for the tests above.
-  test("what the product does not do yet", async () => {
-    const soft = expect.configure({ soft: true });
+  // One rule each, and last: a test that fails has the minute played again for those after it.
+  test("the one who asks stays where its request stopped it", () => {
+    const { moved, walker, stopped } = unsaid();
+    const after = moved.filter((m) => m.agent === walker && m.t > stopped + SETTLE_MS);
+    console.log(`quarter seconds the one who asks walked on: ${after.length}`);
+    expect(after.length, "walking again after its request stopped it").toBe(0);
+  });
+
+  test("a helper that walks with its parent says it is on the way", () => {
+    const silent = unsaid().silent.filter((m) => m.agent.includes(HELPER));
+    console.log(`quarter seconds the helper moved unsaid: ${silent.length}`);
+    expect(silent.length, "quarter seconds the helper moved with no word of it").toBe(0);
+  });
+
+  test("selection shows the folder, the project and the runtime", async () => {
     const { page } = minute.city;
+    const soft = expect.configure({ soft: true });
+    await pick(SESSION.layer).click();
+    await expect(panel()).toContainText("Implementing");
+    // biome-ignore lint/performance/useDomNodeTextContent: the words a person can see, not the markup's
+    const said = await panel().innerText();
+    soft(said, "the folder, on a line of its own").toMatch(/^\/synthetic\/kite-fen$/m);
+    soft(said, "the project").toContain("Kite Fen");
+    soft(said, "the runtime").toContain("Claude Code");
+    await page.keyboard.press("Escape");
+  });
 
-    await test.step("the one who asks stays where its request stopped it", () => {
-      // Not on every run: it walks on when another comes to rest over it.
-      const { moved, walker, stopped } = unsaid();
-      const after = moved.filter((m) => m.agent === walker && m.t > stopped + SETTLE_MS);
-      console.log(`quarter seconds the one who asks walked on: ${after.length}`);
-      soft(after.length, "walking again after its request stopped it").toBe(0);
-    });
-
-    await test.step("a helper that walks with its parent says it is on the way", () => {
-      const silent = unsaid().silent.filter((m) => m.agent.includes(HELPER));
-      console.log(`quarter seconds the helper moved unsaid: ${silent.length}`);
-      soft(silent.length, "quarter seconds the helper moved with no word of it").toBe(0);
-    });
-
-    await test.step("selection shows the folder, the project and the runtime", async () => {
-      await pick(SESSION.layer).click();
-      await expect(panel()).toContainText("Implementing");
-      // biome-ignore lint/performance/useDomNodeTextContent: the words a person can see, not the markup's
-      const said = await panel().innerText();
-      soft(said, "the folder, on a line of its own").toMatch(/^\/synthetic\/kite-fen$/m);
-      soft(said, "the project").toContain("Kite Fen");
-      soft(said, "the runtime").toContain("Claude Code");
-      await page.keyboard.press("Escape");
-    });
-
-    await test.step("Escape from inside the review card gives the keyboard back", async () => {
-      await pick(SESSION.asker).focus();
-      await page.keyboard.press("Enter");
-      await expect(review()).toContainText("Lantern Shoal");
-      await tabTo(page, (s) => s.name === 'button "Open session"');
-      await page.keyboard.press("Escape");
-      await expect(review()).toHaveCount(0);
-      soft((await focused(page))?.name ?? "nothing", "focus after Escape").toContain(
-        "Lantern Shoal",
-      );
-    });
+  test("Escape from inside the review card gives the keyboard back", async () => {
+    const { page } = minute.city;
+    await pick(SESSION.asker).focus();
+    await page.keyboard.press("Enter");
+    await expect(review()).toContainText("Lantern Shoal");
+    await tabTo(page, (s) => s.name === 'button "Open session"');
+    await page.keyboard.press("Escape");
+    await expect(review()).toHaveCount(0);
+    expect((await focused(page))?.name ?? "nothing", "focus after Escape").toContain(
+      "Lantern Shoal",
+    );
   });
 });
 
@@ -433,6 +431,47 @@ test("the measuring sees a request that is cut, covered or faint", async ({ brow
     expect(faults.cut).not.toEqual([]);
     expect(faults.overlapping).not.toEqual([]);
     expect(faults.contrast).not.toEqual([]);
+  } finally {
+    await stage.stop();
+  }
+});
+
+test("what is written straight on the city has AA contrast in every theme, day and night", async ({
+  browser,
+}) => {
+  test.setTimeout(150_000);
+  const stage = await city(browser, "everyday");
+  try {
+    const { page } = await stage.open();
+    await expect(page.locator("[data-place-sign]:visible")).toHaveCount(6, { timeout: 30_000 });
+    const texts = '[data-place-sign], [data-slot="header"] *';
+    const faint: string[] = [];
+    let count = 0;
+    let closest = { times: Number.POSITIVE_INFINITY, text: "" };
+    for (const { theme, dayNight } of LOOKS) {
+      await wear(page, theme, dayNight);
+      const read = await written(page, texts);
+      count = read.length;
+      for (const { name, ratio, least } of read) {
+        const text = `${theme} ${dayNight} | ${name}: ${ratio.toFixed(2)} of ${least}`;
+        if (ratio < least) faint.push(text);
+        if (ratio / least < closest.times) closest = { times: ratio / least, text };
+      }
+    }
+    console.log(`texts read from the pixels in each look: ${count}`);
+    console.log(`closest to its limit: ${closest.text}`);
+    expect(count, "the six places and the header's words").toBeGreaterThan(6);
+    for (const line of faint) console.log(`fault: ${line}`);
+    expect(faint).toEqual([]);
+    // It does see a faint one: a sign in grey on a grey halo.
+    await page.evaluate(() => {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(`[data-place-sign="workshop"] { color: #8a8a8a !important;
+        text-shadow: 0 0 3px #777, 0 0 3px #777, 0 0 6px #777, 0 0 6px #777 !important; }`);
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    });
+    const workshop = (await written(page, texts)).find((t) => t.name === "Workshop");
+    expect(workshop?.ratio).toBeLessThan(4.5);
   } finally {
     await stage.stop();
   }
