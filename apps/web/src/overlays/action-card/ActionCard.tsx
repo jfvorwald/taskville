@@ -825,15 +825,19 @@ function CardBody({
       {visibleControls(headingName(projectState, target.agentId, false, target.agentName, surface))}
     </h2>
   );
-  /** All that names a request under privacy. */
+  /** All that names a request under privacy and to a watch. Ended, it asks for nothing. */
   const category =
     toolName === "AskUserQuestion"
       ? "Session question"
       : toolName === "ExitPlanMode"
         ? "Plan review"
-        : asksPermission
-          ? "Permission needed"
-          : "Answer needed";
+        : state === "open"
+          ? asksPermission
+            ? "Permission needed"
+            : "Answer needed"
+          : asksPermission
+            ? "Permission request"
+            : "Question";
   // Ended, it needs nobody any more, but whose it was is still a guess.
   const guess = target.heuristic === true && (
     <p className={styles.hint}>
