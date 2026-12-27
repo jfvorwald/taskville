@@ -64,6 +64,10 @@ interface Tracked {
   target: number;
   /** The next read must be a snapshot. */
   full: boolean;
+  /** The log was found to be another one than what is held was read from. */
+  replaced: boolean;
+  /** The latest city stream that found it behind; 0 where none did since it was last caught up. */
+  foundBy: number;
   failed: boolean;
   /** Stream events not yet applied. */
   buffer: StoredEnvelope[];
@@ -103,6 +107,8 @@ export function startCitySync(options: CitySyncOptions): CitySync {
   let attempt = 0;
   /** Whether the latest city stream has listed the projects. */
   let registered = false;
+  /** How many city streams have listed the projects. */
+  let lists = 0;
   /** Running while a reconnect the page asked for is not yet counted as contact lost. */
   let grace: ReturnType<typeof setTimeout> | undefined;
 
@@ -127,6 +133,8 @@ export function startCitySync(options: CitySyncOptions): CitySync {
       generation: new AbortController(),
       target: 0,
       full: true,
+      replaced: false,
+      foundBy: 0,
       failed: false,
       buffer: [],
       since: [],
@@ -336,11 +344,13 @@ export function startCitySync(options: CitySyncOptions): CitySync {
 
   /** Puts a snapshot in the store. The project does not wait for its tail. */
   function load(project: Tracked, state: ProjectState, observedAt: string | null): void {
+    const anotherLog = project.replaced || state.head < cursorOf(project.id);
+    project.replaced = false;
     project.since = [];
     project.loads += 1;
     const status = keepsTail ? "loading" : "unavailable";
     const recent = keepsTail && state.head === 0 ? asRecent([]) : ({ status, events: [] } as const);
-    store.getState().loadProject(project.id, { state, observedAt, recent });
+    store.getState().loadProject(project.id, { state, observedAt, recent, anotherLog });
   }
 
   async function readRange(
@@ -366,6 +376,8 @@ export function startCitySync(options: CitySyncOptions): CitySync {
   }
 
   function live(project: Tracked): void {
+    project.foundBy = 0;
+    store.getState().setCatchingUp(project.id, undefined);
     store.getState().setProjectConnection(project.id, "live");
     fetchTail(project, stream);
   }
@@ -378,6 +390,7 @@ export function startCitySync(options: CitySyncOptions): CitySync {
 
   /** Reads until the project has everything known to exist. */
   async function catchUp(project: Tracked, signal: AbortSignal): Promise<void> {
+    store.getState().setCatchingUp(project.id, project.foundBy);
     // Fetching what came while the page reconnected is not yet being behind. A gap is.
     const excused = grace !== undefined && !project.full && view(project.id)?.connection === "live";
     if (!excused) behind(project);
@@ -427,8 +440,8 @@ export function startCitySync(options: CitySyncOptions): CitySync {
 
   // --- The city stream ---
 
-  function list({ id, name, builtin, head }: CityProject): Tracked {
-    store.getState().addProject(id, name, builtin);
+  function list({ id, name, builtin, head }: CityProject, born: boolean): Tracked {
+    store.getState().addProject(id, name, builtin, born);
     const project = projects.get(id);
     if (project) return project;
     const added = track(id);
@@ -437,12 +450,25 @@ export function startCitySync(options: CitySyncOptions): CitySync {
   }
 
   function registry(listed: readonly CityProject[]): void {
-    const ids = new Set(listed.map((p) => p.id));
-    for (const id of [...projects.keys()]) if (!ids.has(id)) remove(id);
+    const heads = new Map(listed.map((p) => [p.id, p.head]));
+    // Whether this list follows from the last one: every project is there still, none shorter.
+    // Only then is one it did not have known to be new, not one of other logs than were read.
+    const follows =
+      lists > 0 && [...projects.values()].every((p) => (heads.get(p.id) ?? -1) >= p.target);
+    lists += 1;
+    for (const id of [...projects.keys()]) if (!heads.has(id)) remove(id);
     const found = listed.map((entry) => {
-      const project = list(entry);
-      // A head below the cursor is another log: nothing held carries over.
-      if (entry.head < cursorOf(entry.id)) project.full = true;
+      const project = list(entry, follows);
+      // A head below what was known is another log: nothing held carries over.
+      if (entry.head < project.target) {
+        project.full = true;
+        project.replaced = true;
+      }
+      const behind = project.full || entry.head > cursorOf(entry.id);
+      if (behind || view(entry.id)?.catchingUp !== undefined) {
+        project.foundBy = lists;
+        store.getState().setCatchingUp(entry.id, lists);
+      }
       project.target = entry.head;
       return project;
     });
@@ -478,7 +504,8 @@ export function startCitySync(options: CitySyncOptions): CitySync {
         buffer(frame.data);
         break;
       case "project": {
-        const project = list(frame.data);
+        // Sent only for a project made since the registry.
+        const project = list(frame.data, true);
         project.target = Math.max(project.target, frame.data.head);
         kick(project);
         break;
