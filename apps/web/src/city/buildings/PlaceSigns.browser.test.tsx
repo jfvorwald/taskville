@@ -88,6 +88,7 @@ it("keeps a name above its roof when its letters are a little wider", async () =
     sign().style.width = `${width}px`;
     // The observer tells the new size, and the next frame places the signs.
     await new Promise((done) => setTimeout(done, 200));
+    expect(sign().hidden).toBe(false);
     return sign().getBoundingClientRect();
   };
   const before = await at(80);
