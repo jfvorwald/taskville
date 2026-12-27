@@ -141,9 +141,7 @@ function eyesSeen(robot: Robot): number[] {
     const front = Math.max(...eye.map((v) => position.getZ(v)));
     const face = eye.filter((v) => position.getZ(v) > front - 0.004);
     const points = face.map((v) => mesh.getVertexPosition(v, new Vector3()));
-    const middle = points
-      .reduce((sum, p) => sum.add(p), new Vector3())
-      .divideScalar(points.length);
+    const middle = points.reduce((sum, p) => sum.add(p), new Vector3()).divideScalar(points.length);
     const open = points.filter((p) => {
       // A little inside the rim, and seen from far off along the camera's line.
       const spot = p.lerp(middle, 0.15).applyMatrix4(mesh.matrixWorld);
@@ -151,10 +149,12 @@ function eyesSeen(robot: Robot): number[] {
       // The drawn triangles: the robot's own `raycast` is what a pointer may hit.
       const hits: Intersection[] = [];
       SkinnedMesh.prototype.raycast.call(mesh, ray, hits);
-      const [first] = hits.sort((a, b) => a.distance - b.distance).filter((hit) => {
-        const drawn = (mesh.material as { visible: boolean }[])[hit.face?.materialIndex ?? 0];
-        return drawn?.visible === true;
-      });
+      const [first] = hits
+        .sort((a, b) => a.distance - b.distance)
+        .filter((hit) => {
+          const drawn = (mesh.material as { visible: boolean }[])[hit.face?.materialIndex ?? 0];
+          return drawn?.visible === true;
+        });
       return first !== undefined && first.distance > 30 - 0.03;
     });
     expect(points.length).toBeGreaterThan(8);
@@ -179,7 +179,6 @@ describe.each(KINDS)("$kind at scale $scale", ({ kind, scale }) => {
       expect(robot.bone("head").getWorldDirection(new Vector3()).y).toBeGreaterThan(-0.1);
     }
   });
-
 
   it.each([0, 0.9, Math.PI / 2, Math.PI, -2.2])(
     "raises an open palm that clears the visor, whatever way it stood (heading %f)",
