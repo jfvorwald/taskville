@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EVERYDAY_SCORE_MS, loadMoment } from "../../../../fixtures/moments/index.ts";
+import { redactText } from "../../../../packages/adapters/src/redact/index.ts";
 import { CALM, generateDemo } from "../../../../packages/demo/src/index.ts";
 import { initialState, reduce } from "../../../../packages/domain/src/reducer/index.ts";
 import { attention } from "../../../../packages/domain/src/selectors/index.ts";
@@ -634,12 +635,12 @@ describe("requests", () => {
     expect(asking({ kind: "input" }, {}, { privacy: true }).line).toBe("Answer needed");
   });
 
-  const codexAsking = (requestId: string, inputPreview: string) => {
+  const codexAsking = (requestId: string, inputPreview: string, toolName = "Bash") => {
     const emit = eventLog("p");
     const events = [
       emit(
         "request.opened",
-        { requestId, kind: "permission", toolName: "Bash", inputPreview },
+        { requestId, kind: "permission", toolName, inputPreview },
         { agentId: "c", sessionId: "s", sourceId: "codex", at: 1 },
       ),
     ];
@@ -660,6 +661,117 @@ describe("requests", () => {
     expect(codexAsking("bridge:request:2", '{"command":"rm -rf /tm')).toBe(
       "Permission needed · Input unknown",
     );
+  });
+
+  // M11.34: a patch names its files in its own headers.
+  const patch = (...lines: string[]) => ["*** Begin Patch", ...lines, "*** End Patch"].join("\n");
+  const EDIT = ["*** Update File: /p/src/greet.py", "@@", "-a", "+b"];
+
+  it.each([
+    ["an edit", EDIT, "Edit greet.py"],
+    ["a new file", ["*** Add File: /p/new.py", "+print(1)"], "Write new.py"],
+    ["a deletion", ["*** Delete File: /p/old.py"], "Delete old.py"],
+    ["one file in two parts", [...EDIT, ...EDIT], "Edit greet.py"],
+    [
+      "one file in two spellings",
+      ["*** Update File: ./p/x.py", "@@", "-a", "+b", "*** Update File: p/x.py", "@@", "+b"],
+      "Edit x.py",
+    ],
+    [
+      "two files, one from the root",
+      ["*** Update File: /p/x.py", "@@", "-a", "+b", "*** Update File: ./p/x.py", "@@", "+b"],
+      "Edit 2 files",
+    ],
+    [
+      "one kind in several files",
+      [...EDIT, "*** Update File: /p/src/main.py", "@@", "-a", "+b"],
+      "Edit 2 files",
+    ],
+    [
+      "several kinds",
+      [
+        ...EDIT,
+        "*** Add File: /p/a.py",
+        "+a",
+        "*** Add File: /p/b.py",
+        "+b",
+        "*** Delete File: /p/old.py",
+      ],
+      "Delete old.py, edit greet.py, write 2 files",
+    ],
+    [
+      "two files of one name",
+      ["*** Update File: /p/a/x.py", "@@", "-a", "+b", "*** Delete File: /p/b/x.py"],
+      "Delete b/x.py, edit a/x.py",
+    ],
+    [
+      "text that looks like a header",
+      ["*** Add File: /p/notes.md", "+*** Delete File: /p/keep.py", "+done"],
+      "Write notes.md",
+    ],
+  ])("says what a patch does: %s", (_, lines, says) => {
+    const text = patch(...lines);
+    expect(asking(input("apply_patch", { command: text })).line).toBe(
+      `Permission needed · ${says}`,
+    );
+    expect(codexAsking("codex:request:e1", text, "apply_patch")).toBe(
+      `Permission needed · ${says}`,
+    );
+  });
+
+  it.each([
+    ["clipped", patch(...EDIT).slice(0, -15)],
+    ["without a file", patch("@@", "-a", "+b")],
+    ["not a patch", "rm -rf /tmp/x"],
+    // Codex writes the new file and then removes the old one. If both paths lead to one file it is
+    // gone, and no short line says that.
+    ["a move", patch("*** Update File: /p/a.py", "*** Move to: /p/b.py", "@@", " a", "+b")],
+    ["a move without a file", patch("*** Move to: /p/a.py")],
+    ["a move after an edit", patch(...EDIT, "*** Move to: /p/a.py")],
+    // Codex takes an indented header too, where the lines above it are not an edit's.
+    ["one with an indented header", patch("*** Add File: /p/a", "+a", " *** Delete File: /p/b")],
+    ["one with a header among an edit's lines", patch(...EDIT, " *** Delete File: /p/b")],
+    ["one that seems to end early", patch(...EDIT, "*** End", "*** Delete File: /p/b")],
+    ["one that ends twice", patch(...EDIT, "*** End Patch", "*** Delete File: /p/b")],
+    ["one that ends in an empty hunk", patch(...EDIT, "@@")],
+    ["one with an empty hunk before another", patch(EDIT[0] as string, "@@", "@@ x", "-a", "+b")],
+    ["one with an empty hunk before a file", patch(...EDIT, "@@ x", "*** Delete File: /p/b")],
+    ["one with a line that starts with a tab", patch(...EDIT, "\tc")],
+    ["one with other text", patch("*** Delete File: /p/old.py", "and tidy up")],
+    ["one with an unsigned line", patch("*** Add File: /p/a", "+a", "b")],
+  ])("says Input unknown when a patch is %s", (_, text) => {
+    expect(asking(input("apply_patch", { command: text })).line).toBe(
+      "Permission needed · Input unknown",
+    );
+  });
+
+  it("says Input unknown for a patch with something masked, which may have been a header", () => {
+    const key = [
+      "+-----BEGIN PRIVATE KEY-----",
+      "*** Delete File: /p/b",
+      "+-----END PRIVATE KEY-----",
+    ];
+    const text = patch("*** Add File: /p/a", key[0] as string, ...key.slice(1));
+    const masked = redactText(text).text;
+    expect(masked).not.toContain("Delete File");
+    const token = patch("*** Delete File: /p/ghp_abcdefghijklmnopqrstuvwxyz0123456789");
+    for (const shown of [masked, redactText(token).text]) {
+      expect(asking(input("apply_patch", { command: shown })).line).toBe(
+        "Permission needed · Input unknown",
+      );
+    }
+  });
+
+  it("masks a secret in a patch's path, also one that came unmasked", () => {
+    const secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+    const asked = asking(input("apply_patch", { command: patch(`*** Delete File: /p/${secret}`) }));
+    expect(asked.line).toMatch(/^Permission needed · Delete /u);
+    expect(asked.line).not.toContain(secret);
+  });
+
+  it("names no file of a patch under privacy", () => {
+    const asked = input("apply_patch", { command: patch("*** Delete File: /p/old.py") });
+    expect(asking(asked, {}, { privacy: true }).line).toBe("Permission needed");
   });
 
   it("stays cautious where nothing says the preview is a plain command", () => {

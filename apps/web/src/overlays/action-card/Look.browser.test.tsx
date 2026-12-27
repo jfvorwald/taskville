@@ -278,6 +278,14 @@ describe("the review card's order", () => {
     );
   });
 
+  it("says which file a Codex patch is about (M11.34)", async () => {
+    const command = "*** Begin Patch\n*** Delete File: /synthetic/kite-fen/quay.ts\n*** End Patch";
+    await mount({
+      request: { toolName: "apply_patch", inputPreview: JSON.stringify({ command }) },
+    });
+    expect(part("action-card-action").textContent).toBe("Delete quay.ts");
+  });
+
   // The bridge records both tools as requests for permission.
   it.each([
     [

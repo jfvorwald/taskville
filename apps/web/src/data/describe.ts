@@ -193,6 +193,53 @@ export const recordsPlainCommand = (requestId: string, toolName: string | undefi
   requestId.startsWith(PLAIN_COMMAND_ID) ||
   (toolName === "Bash" && DEMO_REQUEST_ID.test(requestId));
 
+const PATCH_HEADER = /^\*\*\* (Add|Update|Delete) File: (.+)$/;
+/** In the order they are said: what is lost comes first, where a card cuts nothing off. */
+const PATCH_VERBS = ["delete", "edit", "write"] as const;
+
+/**
+ * What a complete Codex patch does to which files. It never says less than the patch does: one with
+ * a line it cannot place, or with something masked, which may have been a header, says nothing. So
+ * does one with a move: Codex writes the new file and then removes the old, so if both paths lead
+ * to one file it is gone, and no short line says that.
+ */
+function patchInput(patch: string | undefined, known: readonly string[]): string | undefined {
+  const lines = patch?.trim().split(/\r?\n/) ?? [];
+  if (lines.shift() !== "*** Begin Patch" || lines.pop() !== "*** End Patch") return undefined;
+  const files: { verb: (typeof PATCH_VERBS)[number]; path: string }[] = [];
+  let hunk = false;
+  for (const line of lines) {
+    if (line.includes("[REDACTED:")) return undefined;
+    // A hunk's mark with nothing under it.
+    if (hunk && /^(?:\*\*\* |@@)/u.test(line)) return undefined;
+    hunk = line.startsWith("@@");
+    const [, header, path = ""] = PATCH_HEADER.exec(line) ?? [];
+    const file = files.at(-1);
+    if (header !== undefined) {
+      const verb = header === "Add" ? "write" : header === "Delete" ? "delete" : "edit";
+      files.push({ verb, path: path.replace(/^(?:\.\/+)+/u, "") });
+    } else if (file?.verb === "write") {
+      if (!line.startsWith("+")) return undefined;
+    } else if (file === undefined || file.verb === "delete") return undefined;
+    // A space before the stars may be Codex's own leniency or a line of the file.
+    else if (line !== "*** End of File" && !/^(?:$|@@|[+-]| (?!\s*\*\*\* ))/u.test(line)) {
+      return undefined;
+    }
+  }
+  if (hunk) return undefined;
+  const all = [...known, ...files.map(({ path }) => path)];
+  const name = (path: string) => fileSuffix(path, all);
+  const said = PATCH_VERBS.flatMap((verb) => {
+    const those = files.filter((file) => file.verb === verb);
+    const [first] = those;
+    if (first === undefined) return [];
+    const distinct = new Set(those.map(({ path }) => path)).size;
+    return distinct > 1 ? `${verb} ${distinct} files` : `${verb} ${name(first.path)}`;
+  });
+  const line = said.join(", ");
+  return line === "" ? undefined : `${line.charAt(0).toUpperCase()}${line.slice(1)}`;
+}
+
 /** A command or file from input that is complete and of a known shape. */
 function requestInput(request: PendingRequest, options: DescriptionOptions): string | undefined {
   const { id, kind, toolName, inputPreview } = request;
@@ -213,6 +260,9 @@ function requestInput(request: PendingRequest, options: DescriptionOptions): str
     return command === undefined ? undefined : `Run ${command}`;
   }
   if (category === "other" || category === "search") return undefined;
+  if (toolName === "apply_patch") {
+    return patchInput(plain ? inputPreview : field("command"), options.knownPaths ?? []);
+  }
   const path = field("file_path") ?? field("notebook_path");
   return path === undefined
     ? undefined
