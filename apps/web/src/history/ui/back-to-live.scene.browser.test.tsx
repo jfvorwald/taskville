@@ -10,7 +10,7 @@ import { selectionStore } from "../../city/interaction/selection.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
 import { dataStore } from "../../data/store.ts";
 import { attentionStore } from "../../overlays/header/attentionSync.ts";
-import { SessionProvider } from "../../pairing/session.tsx";
+import { SessionEndProvider, SessionProvider } from "../../pairing/session.tsx";
 import { SceneRoot } from "../../SceneRoot.tsx";
 import { themeController } from "../../themes/core/index.ts";
 import { HistoryProvider } from "./HistoryProvider.tsx";
@@ -59,11 +59,13 @@ it("keeps the pill separate from the real header and receives one live chime in 
   attentionStore.setState({ ready: false, feed: {} });
   audio.cues.length = 0;
   const view = await render(
-    <SessionProvider value={SECRET}>
-      <HistoryProvider>
-        <SceneRoot surface="browser" />
-      </HistoryProvider>
-    </SessionProvider>,
+    <SessionEndProvider value={() => {}}>
+      <SessionProvider value={SECRET}>
+        <HistoryProvider>
+          <SceneRoot surface="browser" />
+        </HistoryProvider>
+      </SessionProvider>
+    </SessionEndProvider>,
   );
   const feed = (...ids: string[]) =>
     act(() =>
