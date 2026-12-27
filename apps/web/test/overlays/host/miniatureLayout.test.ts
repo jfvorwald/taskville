@@ -960,6 +960,40 @@ describe("a crowd in which somebody is left out whatever is tried", () => {
     expect(next).toMatchObject({ placed: [{ id: "older" }], overflow: ["newer"] });
   });
 
+  it("keeps the oldest of four requests where there is room for two, whoever is nearer", () => {
+    // The one place takes the first with the last, or the two between them.
+    const four = [
+      { id: "1", width: 300, height: 110, body: body(200, 500) },
+      { id: "2", width: 300, height: 90, body: body(750, 300) },
+      { id: "3", width: 300, height: 90, body: body(750, 760) },
+      { id: "4", width: 200, height: 60, body: body(1100, 700) },
+    ].map((card): LayoutCard => ({ ...card, decision: true }));
+    const found = layoutCards({
+      viewport: VIEW,
+      reserved: but({ left: 600, top: 396, right: 903, bottom: 600 }),
+      people: four.map((card) => card.body as Rect),
+      cards: four,
+      previous: new Map([["1", { left: 600, top: 396 }]]),
+    });
+    expect(found).toMatchObject({ placed: [{ id: "1" }, { id: "4" }], overflow: ["2", "3"] });
+  });
+
+  it("does not take the last place from a card that stands there for one that lost its own", () => {
+    const settled: LayoutCard = { id: "settled", width: 300, height: 90, body: body(200, 450) };
+    const covered: LayoutCard = { id: "covered", width: 300, height: 90, body: body(1000, 470) };
+    const found = layoutCards({
+      viewport: VIEW,
+      reserved: but(one),
+      people: [settled.body as Rect, covered.body as Rect],
+      cards: [covered, settled],
+      previous: new Map([
+        ["settled", { left: 610, top: 410 }],
+        ["covered", { left: 1040, top: 410 }],
+      ]),
+    });
+    expect(found).toMatchObject({ placed: [{ id: "settled" }], overflow: ["covered"] });
+  });
+
   it("leaves a card with a long line where it is, when somebody else has lost their place", () => {
     const own = body(700, 450);
     const other = body(1000, 700);

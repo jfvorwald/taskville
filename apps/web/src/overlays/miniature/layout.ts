@@ -118,13 +118,10 @@ const OVER_A_WAY = 500;
 const ON_A_SIDE = 40;
 /** How many orders a fresh layout tries while a line stays long. */
 const TURNS = 5;
-/** What it costs to move a card, and more the further it goes; to leave one far off, or out. */
+/** What it costs to move a card, and more the further it goes, and to leave one far off. */
 const MOVED = 150;
 const PER_PIXEL = 0.25;
 const STRANDED = 2000;
-const LEFT_OUT = 20000;
-/** A request left out costs more than everybody else together, and one that has waited longer more. */
-const UNASKED = 100 * LEFT_OUT;
 /** A settled card moves only for a place that much better. */
 const WORTH_MOVING = 40;
 
@@ -570,14 +567,32 @@ function put(board: Board, card: LayoutCard, found: Candidate): void {
   });
 }
 
+/**
+ * What an arrangement is judged by, the first thing that differs deciding: how many requests are left
+ * out, and which, the longest waiting before all the others together; how many others are left out, and
+ * how many of those had a good place; then what everybody's place costs.
+ */
+type Price = readonly [
+  requests: number,
+  waited: number,
+  others: number,
+  settled: number,
+  cost: number,
+];
+
+function less(a: Price, b: Price): boolean {
+  const at = a.findIndex((value, index) => value !== b[index]);
+  return at >= 0 && (a[at] as number) < (b[at] as number);
+}
+
 /** A layout, whose card stands where the viewer holds it, and who had to leave their place. */
 interface Run extends LayoutResult {
   readonly scale: number;
   readonly inHand: ReadonlySet<string>;
   readonly put_out: readonly string[];
-  /** What everybody's place costs, and all of them together. */
+  /** What everybody's place costs. */
   readonly costs: ReadonlyMap<string, number>;
-  readonly price: number;
+  readonly price: Price;
 }
 
 interface Choices {
@@ -595,14 +610,14 @@ interface Choices {
 }
 
 /**
- * One run over the cards. It stops unfinished once it costs `limit`, since a price only grows: the
- * arrangement that costs that much is as good.
+ * One run over the cards. It stops unfinished once it is no better than `limit`, since a price only
+ * grows.
  */
 function run(
   request: LayoutRequest,
   reserved: readonly Rect[],
   choices: Choices,
-  limit = Number.POSITIVE_INFINITY,
+  limit?: Price,
 ): Run {
   const { keep, first, loose, stood } = choices;
   const board = emptyBoard(request, reserved, choices);
@@ -611,7 +626,10 @@ function run(
   const put_out: string[] = [];
   const costs = new Map<string, number>();
   const requests = request.cards.filter((card) => card.decision === true);
-  let price = 0;
+  let cost = 0;
+  const left = { requests: 0, waited: 0, others: 0, settled: 0 };
+  const price = (): Price => [left.requests, left.waited, left.others, left.settled, cost];
+  const beaten = () => limit !== undefined && !less(price(), limit);
   const down = (card: LayoutCard, found: Candidate) => {
     put(board, card, found);
     if (inHand.has(card.id) || card.pinned === true) return;
@@ -619,11 +637,11 @@ function run(
     const moved =
       last !== undefined && (last.left !== found.box.left || last.top !== found.box.top);
     costs.set(card.id, found.cost);
-    price += moved ? MOVED + Math.max(found.cost, stood?.get(card.id) ?? 0) : found.cost;
+    cost += moved ? MOVED + Math.max(found.cost, stood?.get(card.id) ?? 0) : found.cost;
     // Whoever chose without a thought for where they were has moved all the same.
-    if (board.anywhere) price += wayFrom(board, card, found.box);
+    if (board.anywhere) cost += wayFrom(board, card, found.box);
     if (found.line !== undefined && lengthOf(found.line) > KEEP_WITHIN * board.scale) {
-      price += STRANDED;
+      cost += STRANDED;
     }
   };
   const inHand = new Set<string>();
@@ -640,13 +658,18 @@ function run(
     const found = (card.pinned ? kept(board, card) : undefined) ?? place(board, card);
     if (found === undefined) {
       overflow.add(card.id);
-      const place = requests.indexOf(card);
-      price += place < 0 ? LEFT_OUT : UNASKED * (2 - place / requests.length);
+      if (card.decision === true) {
+        left.requests += 1;
+        left.waited += 2 ** (requests.length - requests.indexOf(card));
+      } else {
+        left.others += 1;
+        if (stood?.has(card.id) === true) left.settled += 1;
+      }
     } else down(card, found);
   };
   hold(request.cards.filter((card) => card.held === true));
   for (const decision of [true, false]) {
-    if (price >= limit) break;
+    if (beaten()) break;
     const group = request.cards.filter(
       (card) => (card.decision === true) === decision && !stays.has(card),
     );
@@ -662,7 +685,7 @@ function run(
       hold(group.filter((one) => !stays.has(one)).sort((a, b) => moves(a) - moves(b)));
     }
     for (const card of group.filter((one) => !stays.has(one))) {
-      if (price >= limit) break;
+      if (beaten()) break;
       put_out.push(card.id);
       choose(card);
     }
@@ -674,7 +697,7 @@ function run(
     inHand,
     put_out,
     costs,
-    price,
+    price: price(),
   };
 }
 
@@ -698,10 +721,10 @@ function fresh(
   request: LayoutRequest,
   reserved: readonly Rect[],
   choices: Omit<Choices, "keep"> = {},
-  limit = Number.POSITIVE_INFINITY,
+  limit?: Price,
 ): Run {
   const first = run(request, reserved, { ...choices, keep: false }, limit);
-  if (first.price >= limit) return first;
+  if (limit !== undefined && !less(first.price, limit)) return first;
   let { cards } = request;
   let best = first;
   let found = first;
@@ -752,7 +775,7 @@ function settle(request: LayoutRequest, reserved: readonly Rect[]): LayoutResult
   const held = request.cards.some((c) => c.pinned !== true && request.previous?.has(c.id));
   let best = held ? run(request, reserved, { keep: true }) : fresh(request, reserved);
   const better = (found: Run) => {
-    if (found.price < best.price) best = found;
+    if (less(found.price, best.price)) best = found;
   };
   // Who has kept a good place is not moved for a better one while somebody else looks for theirs.
   const { costs, put_out } = best;
