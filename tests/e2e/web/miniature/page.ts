@@ -17,6 +17,8 @@ export interface Look {
   probe?: boolean;
   /** A session already paired: a code is good once, and the engine keeps five. */
   session?: string;
+  /** The page's query, which turns on a test hook of the built client. */
+  query?: string;
   /** Runs on the context before the page loads. */
   before?(context: BrowserContext): Promise<unknown>;
 }
@@ -96,7 +98,8 @@ async function drawn(context: BrowserContext, engine: Engine, look: Look): Promi
   const page = await context.newPage();
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(look.session === undefined ? `/#pair=${engine.codes.miniature}` : "/");
+  const path = `/${look.query ?? ""}`;
+  await page.goto(look.session === undefined ? `${path}#pair=${engine.codes.miniature}` : path);
   await page.getByRole("button", { name: "History", exact: true }).waitFor({ timeout: 30_000 });
   await page.evaluate(() => document.fonts.ready);
   return { page, context, errors, commands, close: () => context.close() };

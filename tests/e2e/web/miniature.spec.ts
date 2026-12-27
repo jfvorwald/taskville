@@ -5,6 +5,12 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
+import {
+  CITY_CAMERA,
+  CITY_LAYOUT,
+  fitZoom,
+  projectToScreen,
+} from "../../../apps/web/src/city/layout/index.ts";
 import { EVERYDAY_SCORE_MS, loadMoment, type TimedEvent } from "../../../fixtures/moments/index.ts";
 import { PROJECTS } from "../../../fixtures/moments/sources.ts";
 import { pair, startEngine } from "./miniature/engine.ts";
@@ -812,41 +818,105 @@ test("an update that its card cuts off does not count as shown", async ({ browse
   }
 });
 
+/** A session's robot as drawn around its feet in the desktop view (`drawnRobot.ts`). */
+const ROBOT = { left: -27, top: -84, right: 27, bottom: 10 };
+
+type Area = { left: number; top: number; right: number; bottom: number };
+
+const gap = (a: Area, b: Area) =>
+  Math.max(0, b.left - a.right, a.left - b.right, b.top - a.bottom, a.top - b.bottom);
+
+const apart = (a: Area, b: Area) =>
+  Math.hypot(a.left + a.right - b.left - b.right, a.top + a.bottom - b.top - b.bottom) / 2;
+
 /**
  * Each card that asks whose number is not on its robot: the mark missing or saying another, not
- * whole in the window, or with a card over it.
+ * whole in the window, with a card over it, or not where its own robot stands. The robot's place
+ * is its place in the world, seen through the city's camera: nothing the numbers are placed by.
  */
-const unmarked = (page: Page) =>
-  page.evaluate(() => {
+async function unmarked(page: Page): Promise<string[]> {
+  const seen = await page.evaluate(() => {
+    const hook = window as unknown as {
+      __taskvilleMovement(): { id: string; x: number; z: number }[];
+    };
     const asking = [...document.querySelectorAll<HTMLElement>("[data-request]")];
     const boxes = asking
       .concat([...document.querySelectorAll<HTMLElement>('[data-testid="agent-label"]')])
       .filter((c) => c.checkVisibility({ visibilityProperty: true }))
       .map((c) => c.getBoundingClientRect());
-    return asking.flatMap((card) => {
+    const city = (document.querySelector("canvas") as HTMLCanvasElement).getBoundingClientRect();
+    const faults: string[] = [];
+    const marked = asking.flatMap((card) => {
       const number = card.firstElementChild?.firstElementChild?.textContent ?? "";
+      const agent = card.dataset.agentId ?? "";
       const mark = document.querySelector<HTMLElement>(
-        `[data-testid="need-mark"][data-mark="${CSS.escape(card.dataset.agentId ?? "")}"]`,
+        `[data-testid="need-mark"][data-mark="${CSS.escape(agent)}"]`,
       );
-      if (!mark?.checkVisibility({ visibilityProperty: true })) return [`${number}: no mark`];
+      if (!mark?.checkVisibility({ visibilityProperty: true })) {
+        faults.push(`${number}: no mark`);
+        return [];
+      }
       const { left, top, right, bottom } = mark.getBoundingClientRect();
-      if (mark.textContent !== number) return [`${number}: its mark says ${mark.textContent}`];
+      if (mark.textContent !== number) faults.push(`${number}: its mark says ${mark.textContent}`);
       if (left < 0 || top < 0 || right > innerWidth || bottom > innerHeight) {
-        return [`${number}: its mark is cut by the window`];
+        faults.push(`${number}: its mark is cut by the window`);
       }
       const under = boxes.some(
         (b) => left < b.right && right > b.left && top < b.bottom && bottom > b.top,
       );
-      return under ? [`${number}: a card is over its mark`] : [];
+      if (under) faults.push(`${number}: a card is over its mark`);
+      return [{ agent, number, at: { left, top, right, bottom } }];
     });
+    return {
+      faults,
+      marked,
+      walkers: hook.__taskvilleMovement().map(({ id, x, z }) => ({ id, x, z })),
+      view: { left: city.left, top: city.top, width: city.width, height: city.height },
+      // As `desktop.ts` has it: under it the camera leaves less around the city (`CityCamera`).
+      desktop: matchMedia("(min-width: 1190px) and (min-height: 705px)").matches,
+    };
   });
+  const { view } = seen;
+  const framing = seen.desktop ? CITY_CAMERA : { ...CITY_CAMERA, margin: 0.04 };
+  const zoom = fitZoom(view, framing, CITY_LAYOUT);
+  const scale = zoom / fitZoom({ width: 1440, height: 900 }, CITY_CAMERA, CITY_LAYOUT);
+  const robots = new Map(
+    seen.walkers.map(({ id, x, z }) => {
+      const feet = projectToScreen({ x, y: 0, z }, zoom, view, CITY_CAMERA);
+      const left = view.left + feet.x;
+      const top = view.top + feet.y;
+      const body = {
+        left: left + ROBOT.left * scale,
+        top: top + ROBOT.top * scale,
+        right: left + ROBOT.right * scale,
+        bottom: top + ROBOT.bottom * scale,
+      };
+      return [id, body] as const;
+    }),
+  );
+  return seen.faults.concat(
+    seen.marked.flatMap(({ agent, number, at }) => {
+      const own = robots.get(agent);
+      if (own === undefined) return [`${number}: no robot`];
+      // Under its feet, at a side, over its head or moved in from an edge, it touches the robot.
+      const away = gap(at, own);
+      if (away > 1) return [`${number}: its mark is ${Math.round(away)} px from its robot`];
+      return seen.marked.flatMap((other) => {
+        const theirs = other.agent === agent ? undefined : robots.get(other.agent);
+        return theirs !== undefined && apart(at, theirs) < apart(at, own)
+          ? [`${number}: its mark is nearer the robot of ${other.number}`]
+          : [];
+      });
+    }),
+  );
+}
 
 for (const viewport of [{ width: 1440, height: 900 }, ...WINDOWS]) {
   const size = `${viewport.width}x${viewport.height}`;
   test(`each asking robot carries its card's number, ${size}`, async ({ browser }) => {
     const stage = await city(browser, "everyday");
     try {
-      const { page } = await stage.open({ viewport });
+      const { page } = await stage.open({ viewport, query: "?debug=movement" });
       await expect(page.locator("[data-request]")).toHaveCount(2, { timeout: 30_000 });
       await expect.poll(() => unmarked(page)).toEqual([]);
     } finally {
@@ -958,6 +1028,22 @@ test("the smallest window cuts the sentence of the last change and keeps its age
     await expect(page.getByTestId("recent-line")).toContainText(subject);
     const age = { selector: '[data-testid="recent-age"]', count: 1, text: /ago$/ };
     await expect.poll(() => missing(page, [age])).toBeNull();
+    // Its span being whole says nothing of the letters: they have to fit it, and what clips it.
+    const spilt = await page.getByTestId("recent-age").evaluate((span) => {
+      const words = document.createRange();
+      words.selectNodeContents(span);
+      const text = words.getBoundingClientRect();
+      const over: string[] = [];
+      for (let box: Element | null = span; box; box = box.parentElement) {
+        if (box === document.body) break;
+        if (box !== span && getComputedStyle(box).overflowX === "visible") continue;
+        const { left, right } = box.getBoundingClientRect();
+        const by = Math.max(left - text.left, text.right - right);
+        if (by > 0.5) over.push(`${box.tagName} by ${by.toFixed(1)} px`);
+      }
+      return over;
+    });
+    expect(spilt, "the age's letters are all inside").toEqual([]);
     const over = await page
       .getByTestId("recent-what")
       .first()
