@@ -972,7 +972,8 @@ it("keeps the number on its robot when the city is turned", async () => {
   await vi.waitFor(() => expect(markFaults(expected)).toEqual([]), WAIT);
 });
 
-it("puts no card of the Everyday moment beside somebody else", async () => {
+/** The page as the Everyday moment has it after 30 seconds, with the clock stopped there. */
+async function halfWay() {
   const moment = loadMoment("everyday");
   const starts = Date.parse(moment.startsAt);
   let clock = 0;
@@ -1009,6 +1010,10 @@ it("puts no card of the Everyday moment beside somebody else", async () => {
     await frame();
     await frame();
   }
+}
+
+it("puts no card of the Everyday moment beside somebody else", async () => {
+  await halfWay();
   const faulty = () => {
     const found: string[] = [];
     const people = [...bodies()].filter(([id]) => !id.endsWith("hand"));
@@ -1065,9 +1070,29 @@ it("brings the whole note field and its ring into view when Tab reaches it, at 4
 
 // M11.39: one who settled under the pointer counted as an arrival at every placing after, so any
 // card beside anybody walking past jumped.
-it("counts an arrival once, and moves only a card the newcomer crowds", async () => {
+/** Where a card is, to the pixel. */
+const cornerOf = (card: HTMLElement | undefined) => {
+  const box = card?.getBoundingClientRect();
+  return box === undefined ? undefined : [Math.round(box.left), Math.round(box.top)];
+};
+const numbered = (number: string) =>
+  cards().find((card) => card.dataset.request !== undefined && card.innerText.startsWith(number));
+
+it("keeps the card that was clicked where it is while its panel opens", async () => {
+  await halfWay();
+  const before = cornerOf(numbered("1"));
+  expect(before).toBeDefined();
+  await userEvent.click(numbered("1") as HTMLElement);
+  await vi.waitFor(() => expect(cardText()).toContain("pnpm test -- canopy"), WAIT);
+  await frame();
+  await frame();
+  expect(cornerOf(numbered("1"))).toEqual(before);
+  expect(cards().filter((card) => card.dataset.lit === "true")).toEqual([numbered("1")]);
+});
+
+/** The cards alone over a flat view: 20 px to the meter over the ground, 30 to a meter of height. */
+async function flatCity(places: Readonly<Record<string, readonly [number, number]>>) {
   await page.viewport(WIDTH, HEIGHT);
-  // A flat view: 20 px to the meter over the ground, and 30 to a meter of height.
   const anchors = createAnchorSource();
   const down = -40 / HEIGHT;
   anchors.setProjection(
@@ -1076,19 +1101,19 @@ it("counts an arrival once, and moves only a card the newcomer crowds", async ()
   );
   const stand = (id: string, x: number, y: number) =>
     anchors.setAnchor(agentAnchorId(id), [(x - WIDTH / 2) / 20, 4.4, (y - HEIGHT / 2) / 20]);
-  stand("a1", 350, 400);
-  stand("b1", 700, 400);
-  stand("c1", 1100, 650);
-  movementLabels.set(
-    ["a1", "b1", "c1"].map((id) => ({
-      id,
-      name: id,
-      status: "Editing",
-      onTheWay: false,
-      state: "idle",
-      urgent: false,
-    })),
-  );
+  for (const [id, [x, y]] of Object.entries(places)) stand(id, x, y);
+  const say = (words: Readonly<Record<string, string>> = {}) =>
+    movementLabels.set(
+      Object.keys(places).map((id) => ({
+        id,
+        name: id,
+        status: words[id] ?? "Editing",
+        onTheWay: false,
+        state: "idle",
+        urgent: false,
+      })),
+    );
+  say();
   const props = { anchors, mode: "live", selection: { selectedId: null, select: () => {} } };
   view = await render(
     <div data-testid="overlay-root" style={{ position: "relative", width: WIDTH, height: HEIGHT }}>
@@ -1107,9 +1132,39 @@ it("counts an arrival once, and moves only a card the newcomer crowds", async ()
       left: Math.round(box.left - from.left),
       top: Math.round(box.top - from.top),
       right: Math.round(box.right - from.left),
+      bottom: Math.round(box.bottom - from.top),
     };
   };
-  await vi.waitFor(() => expect(cards()).toHaveLength(3), WAIT);
+  const body = (id: string) => person(anchors, id, false)?.body as Box;
+  const width = (id: string) => body(id).right - body(id).left;
+  await vi.waitFor(() => expect(cards()).toHaveLength(Object.keys(places).length), WAIT);
+  return { stand, say, card, at, body, width };
+}
+
+it("grows a card away from whoever stands at its end when its words get longer", async () => {
+  const { stand, say, at, body, width } = await flatCity({ a1: [800, 500], b1: [1150, 700] });
+  await pause(1000);
+  const before = at("a1");
+  // In the way of a wider card, and not nearer to it than its own robot. No sign is at its left.
+  const gap = body("a1").top - before.bottom;
+  expect(gap).toBeGreaterThan(0);
+  stand("b1", before.right + gap + 8 + width("b1") / 2, before.top + 50);
+  await pause(1500);
+  expect(at("a1")).toEqual(before);
+  say({ a1: "Editing the longest file name of the whole canopy" });
+  await vi.waitFor(() => expect(at("a1").right - at("a1").left).toBeGreaterThan(300), WAIT);
+  await pause(400);
+  expect(at("a1").right).toBe(before.right);
+  expect(at("a1").bottom).toBeLessThanOrEqual(before.bottom);
+  movementLabels.set([]);
+});
+
+it("counts an arrival once, and moves only a card the newcomer crowds", async () => {
+  const { stand, card, at, width } = await flatCity({
+    a1: [350, 400],
+    b1: [700, 400],
+    c1: [1100, 650],
+  });
   // Everybody has stood long enough to have arrived.
   await pause(1500);
 
@@ -1121,8 +1176,7 @@ it("counts an arrival once, and moves only a card the newcomer crowds", async ()
 
   // Somebody walks down the right side of b1's card, near enough to be crowded by it.
   const beside = at("b1");
-  const walker = person(anchors, "c1", false)?.body;
-  const half = ((walker?.right ?? 0) - (walker?.left ?? 0)) / 2;
+  const half = width("c1") / 2;
   for (let step = 0; step < 15; step += 1) {
     stand("c1", beside.right + 6 + half, beside.top + 40 + step * 4);
     await pause(100);

@@ -20,7 +20,14 @@ import type { OverlayProps } from "../host/types.ts";
 import { countKey, countText } from "./counts.tsx";
 import { CardFace, CardLine, Cuts, Sentence, tinted } from "./faces.tsx";
 import { samePlaces, useFrames, viewKey, writeLines } from "./frame.ts";
-import { type LayoutResult, layoutCards, lineBetween, nearerAnother, type Rect } from "./layout.ts";
+import {
+  type Before,
+  type LayoutResult,
+  layoutCards,
+  lineBetween,
+  nearerAnother,
+  type Rect,
+} from "./layout.ts";
 import { useCardList, waited } from "./list.ts";
 import { Marks, writeMarks } from "./Marks.tsx";
 import { askers } from "./marks.ts";
@@ -327,7 +334,7 @@ export function Miniature({
     const last = seenFrom.current;
     const jumped = origin !== null && last !== null && distance(origin, last) > JUMP;
     seenFrom.current = origin;
-    const previous = new Map<string, { left: number; top: number }>(
+    const previous = new Map<string, Before>(
       jumped ? [] : shownLayout.current.placed.map((c) => [c.id, c]),
     );
     for (const { key, size, at } of tallies) {
@@ -364,6 +371,7 @@ export function Miniature({
           mark: marks.get(card.agentId),
           settle,
           arrival,
+          held: !free,
         };
       });
     const decisions = wanted.filter((card) => card.decision);

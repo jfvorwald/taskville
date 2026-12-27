@@ -31,6 +31,16 @@ export interface LayoutCard {
   readonly arrival?: boolean | undefined;
   /** A count, whose place is its own: it is held there whatever else is tried. */
   readonly pinned?: boolean | undefined;
+  /** Under the pointer, in focus or selected: it stays where it is, whoever else has to move. */
+  readonly held?: boolean | undefined;
+}
+
+/** Where a card was, and how large: one of another size now may have to grow the other way. */
+export interface Before {
+  readonly left: number;
+  readonly top: number;
+  readonly width?: number | undefined;
+  readonly height?: number | undefined;
 }
 
 export interface LayoutRequest {
@@ -42,7 +52,7 @@ export interface LayoutRequest {
   /** Every person's body: a card nearer to another of them than to its own reads as theirs. */
   readonly people?: readonly Rect[];
   /** Where each card was last. A card stays there while the place is still good. */
-  readonly previous?: ReadonlyMap<string, { readonly left: number; readonly top: number }>;
+  readonly previous?: ReadonlyMap<string, Before>;
   /** The row naming whoever does not fit, kept free when somebody does not. */
   readonly row?: { readonly width: number; readonly height: number };
   /** Somebody is named in the row whatever fits, so its place is kept from the start. */
@@ -372,11 +382,23 @@ function place(board: Board, card: LayoutCard): Candidate | undefined {
   );
 }
 
+/** The places a card of another size than before can have on the edges it had. */
+function regrown(card: LayoutCard, { left, top, width, height }: Before): Point[] {
+  if (width === undefined || height === undefined) return [];
+  const right = left + width - card.width;
+  const low = top + height - card.height;
+  return [
+    { left: right, top },
+    { left, top: low },
+    { left: right, top: low },
+  ].filter((at) => at.left !== left || at.top !== top);
+}
+
 /** The place it had, while nothing lies there and its line is still short enough. */
 function kept(board: Board, card: LayoutCard): Candidate | undefined {
   const last = board.request.previous?.get(card.id);
   if (last === undefined) return undefined;
-  const found = candidate(board, card, last);
+  const found = candidate(board, card, last) ?? cheapest(board, card, regrown(card, last));
   if (found === undefined) return undefined;
   const length = found.line === undefined ? 0 : lengthOf(found.line);
   if (length > KEEP_WITHIN) return undefined;
@@ -408,22 +430,26 @@ function run(
 ): LayoutResult {
   const board: Board = { request, reserved, placed: [], close };
   const overflow = new Set<string>();
+  const stays = new Set<LayoutCard>();
+  const hold = (cards: readonly LayoutCard[]) => {
+    for (const card of cards) {
+      const found = kept(board, card);
+      if (found === undefined) continue;
+      put(board, card, found);
+      stays.add(card);
+    }
+  };
+  hold(request.cards.filter((card) => card.held === true));
   for (const decision of [true, false]) {
-    let waiting = request.cards.filter((card) => (card.decision === true) === decision);
+    const group = request.cards.filter(
+      (card) => (card.decision === true) === decision && !stays.has(card),
+    );
     if (keep) {
       // One that may move chooses after those that stay, so that it moves nobody else.
       const moves = (card: LayoutCard) => Number(card.settle === true || card.arrival === true);
-      const last = [...waiting].sort((a, b) => moves(a) - moves(b));
-      const held = new Set<LayoutCard>();
-      for (const card of last) {
-        const found = kept(board, card);
-        if (found === undefined) continue;
-        put(board, card, found);
-        held.add(card);
-      }
-      waiting = waiting.filter((card) => !held.has(card));
+      hold([...group].sort((a, b) => moves(a) - moves(b)));
     }
-    for (const card of waiting) {
+    for (const card of group.filter((one) => !stays.has(one))) {
       const found = (card.pinned ? kept(board, card) : undefined) ?? place(board, card);
       if (found === undefined) overflow.add(card.id);
       else put(board, card, found);
@@ -507,10 +533,17 @@ function settle(request: LayoutRequest, reserved: readonly Rect[]): LayoutResult
     // Held places may strand somebody where choosing again together would not.
     if (best.overflow.length === 0 && !stranded(best)) break;
   }
-  return best as LayoutResult;
+  const result = best as LayoutResult;
+  // Nor may the card the viewer holds be why a request has none.
+  const unasked = ({ overflow }: LayoutResult) =>
+    request.cards.filter((c) => c.decision === true && overflow.includes(c.id)).length;
+  if (unasked(result) === 0 || !request.cards.some((c) => c.held === true)) return result;
+  const cards = request.cards.map((card) => ({ ...card, held: false }));
+  const free = settle({ ...request, cards }, reserved);
+  return unasked(free) < unasked(result) ? free : result;
 }
 
-/** A free place for the row, low in the view, at an edge if it can be. */
+/** A free place for the row, low in the view, at an edge if it can be, and off a held card. */
 function rowPlace(request: LayoutRequest, size: { width: number; height: number }): Rect {
   const { width, height } = request.viewport;
   const lefts = [width - MARGIN - size.width, MARGIN, (width - size.width) / 2];
@@ -520,10 +553,16 @@ function rowPlace(request: LayoutRequest, size: { width: number; height: number 
     right: Math.round(left) + size.width,
     bottom: top + size.height,
   });
-  for (let top = height - EDGE - size.height; top >= EDGE; top -= 8) {
-    for (const left of lefts) {
-      const rect = at(left, top);
-      if (!request.reserved.some((r) => overlaps(rect, r, CLEARANCE))) return rect;
+  const held = request.cards.flatMap((card) => {
+    const last = card.held === true ? request.previous?.get(card.id) : undefined;
+    return last === undefined ? [] : [boxAt(card, last)];
+  });
+  for (const taken of [[...request.reserved, ...held], request.reserved]) {
+    for (let top = height - EDGE - size.height; top >= EDGE; top -= 8) {
+      for (const left of lefts) {
+        const rect = at(left, top);
+        if (!taken.some((r) => overlaps(rect, r, CLEARANCE))) return rect;
+      }
     }
   }
   return at(lefts[0] as number, height - EDGE - size.height);
