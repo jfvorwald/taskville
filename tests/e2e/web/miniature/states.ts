@@ -111,7 +111,7 @@ export const STATES: State[] = [
     reach: async (page, { engine }) => {
       await cards(page, 6);
       await engine.stop();
-      await expect(page.page.locator("body")).toContainText("Connection lost", { timeout: 30_000 });
+      await expect(page.page.locator("body")).toContainText("Engine offline", { timeout: 30_000 });
     },
   },
   {

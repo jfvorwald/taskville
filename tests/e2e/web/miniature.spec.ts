@@ -15,7 +15,7 @@ import {
   STARTED,
   updates,
 } from "./miniature/everyday.ts";
-import { focused, type Stop, tabTo } from "./miniature/keyboard.ts";
+import { type Stop, tabTo } from "./miniature/keyboard.ts";
 import { type Faults, LOOKS, measure, wear, written } from "./miniature/measure.ts";
 import { buildingAt } from "./miniature/places.ts";
 import { movements, walking } from "./miniature/probe.ts";
@@ -271,12 +271,12 @@ test.describe("the Everyday minute, played as it happens", () => {
 
     await page.keyboard.press("Enter");
     await expect(button("Deny")).toBeEnabled();
+    // Opened by key, the keyboard starts on the card's heading, so never on an answer.
+    await expect(review().getByRole("heading")).toBeFocused();
     const through = await tabTo(page, (s) => s.name === 'button "Open session"');
     soft(unfit(through), "through the card").toEqual([]);
     console.log(`Tab through the card: ${through.map((s) => s.name.slice(0, 40)).join(" | ")}`);
-    const inside = through.slice(through.findIndex((s) => s.name.startsWith('button "Close"')));
-    soft(inside.map((s) => s.name.replace(/:.*/, ""))).toEqual([
-      'button "Close"',
+    soft(through.map((s) => s.name.replace(/:.*/, ""))).toEqual([
       "paragraph",
       "text",
       'textbox "Note for the agent (optional, sent with Deny)"',
@@ -284,6 +284,10 @@ test.describe("the Everyday minute, played as it happens", () => {
       'button "Deny"',
       'button "Open session"',
     ]);
+    // Close comes before the heading, so it is behind: reached by going back.
+    const back = await tabTo(page, (s) => s.name.startsWith('button "Close"'), { back: true });
+    soft(unfit(back), "back to Close").toEqual([]);
+    await tabTo(page, (s) => s.name === 'button "Open session"');
 
     // Nothing holds the keyboard: on from the last control to the top, and back again.
     const round = await tabTo(page, (s) => first(1).test(s.name));
@@ -294,7 +298,7 @@ test.describe("the Everyday minute, played as it happens", () => {
     // From the request's own card, Escape closes and the keyboard stays there.
     await page.keyboard.press("Escape");
     await expect(review()).toHaveCount(0);
-    expect((await focused(page))?.name).toMatch(first(1));
+    await expect(pick(SESSION.walker), "focus after Escape").toBeFocused();
   });
 
   test("Allow once stays off until the exact input shows, and Deny answers the held request", async () => {
@@ -383,9 +387,8 @@ test.describe("the Everyday minute, played as it happens", () => {
     await tabTo(page, (s) => s.name === 'button "Open session"');
     await page.keyboard.press("Escape");
     await expect(review()).toHaveCount(0);
-    expect((await focused(page))?.name ?? "nothing", "focus after Escape").toContain(
-      "Lantern Shoal",
-    );
+    // The app gives the keyboard back two frames after the card goes.
+    await expect(pick(SESSION.asker), "focus after Escape").toBeFocused();
   });
 });
 
