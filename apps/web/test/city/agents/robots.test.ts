@@ -386,6 +386,50 @@ describe.each(KINDS)("$kind at scale $scale", ({ kind, scale }) => {
     }
   });
 
+  // M11.30: nobody at rest shows only a back. The city asks for this; whoever was stopped facing
+  // away turns round until it is three quarters from a face to face view.
+  it.each([0, 0.9, Math.PI / 2, Math.PI, -Math.PI / 2, -2.4, 2.6])(
+    "does not rest with its back to the viewer (%f)",
+    (heading) => {
+      for (const viewer of [DEFAULT_VIEWER, DEFAULT_VIEWER + Math.PI, -1.9]) {
+        const robot = createRobot(kind);
+        pose(robot, scale, { heading, viewer, front: true, still: true });
+        const front = robot.bone("ground").getWorldDirection(new Vector3());
+        const toViewer = front.x * Math.sin(viewer) + front.z * Math.cos(viewer);
+        expect(toViewer, `viewer ${viewer}`).toBeGreaterThan(Math.cos((2 * Math.PI) / 3) - 1e-6);
+      }
+    },
+  );
+
+  it("faces where it goes while it walks, and turns round once it has stopped", () => {
+    const robot = createRobot(kind);
+    const north = Math.PI;
+    const front = () => robot.bone("ground").getWorldDirection(new Vector3());
+    for (let i = 0; i < 40; i++) {
+      pose(robot, scale, { z: -i * 0.02, heading: north, front: true, seconds: i / 60 });
+      if (i > 0) expect(front().z).toBeCloseTo(-1, 6);
+    }
+    for (let i = 40; i < 100; i++)
+      pose(robot, scale, { z: -0.78, heading: north, front: true, seconds: i / 60 });
+    // Round the side it was stopped toward: three quarters, to the east.
+    expect(front().x).toBeCloseTo(1, 6);
+    expect(robot.bone("footLeft").getWorldDirection(new Vector3()).x).toBeGreaterThan(0.8);
+  });
+
+  it("stands the way its place says while at rest, and faces where it goes on the way", () => {
+    const robot = createRobot(kind);
+    const front = () => robot.bone("ground").getWorldDirection(new Vector3());
+    const stands = 0.4;
+    for (let i = 0; i < 40; i++) {
+      pose(robot, scale, { z: -i * 0.02, heading: Math.PI, stands, front: true, seconds: i / 60 });
+      if (i > 0) expect(front().z).toBeCloseTo(-1, 6);
+    }
+    for (let i = 40; i < 100; i++)
+      pose(robot, scale, { z: -0.78, heading: Math.PI, stands, front: true, seconds: i / 60 });
+    expect(front().x).toBeCloseTo(Math.sin(stands), 6);
+    expect(front().z).toBeCloseTo(Math.cos(stands), 6);
+  });
+
   it("wears its project's color on its back too", () => {
     const robot = createRobot(kind);
     pose(robot, scale, {});

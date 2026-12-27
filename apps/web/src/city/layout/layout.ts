@@ -71,6 +71,10 @@ interface AreaSpec {
     offset: number,
     from?: Offset,
   ])[];
+  // The way each of them is drawn to stand there, in the same order, in degrees: 0 is south, 90
+  // east. All but one show the default view their front, three quarters or better, and the mix
+  // keeps tools and raised palms clear of the neighbors and of the buildings.
+  turned: readonly number[];
 }
 
 const AREA_SPECS: AreaSpec[] = [
@@ -92,6 +96,8 @@ const AREA_SPECS: AreaSpec[] = [
       // Taken when the others are full: nearest the Workshop's first place on screen.
       ["east", 3.5, -1.4, [STREET_STEP, 3.9]],
     ],
+    // The first desk is side on: turned further this way, the building hides part of it.
+    turned: [-45, 67.5, 90, 22.5],
   },
   {
     id: "workshop",
@@ -114,6 +120,7 @@ const AREA_SPECS: AreaSpec[] = [
       ["south", 6.3, -0.2, [STREET_STEP, STREET_STEP]],
       ["east", -0.3, -1.1],
     ],
+    turned: [90, 90, 90, 45, 45],
   },
   {
     id: "test_lab",
@@ -131,6 +138,7 @@ const AREA_SPECS: AreaSpec[] = [
       ["south", 1.2, -1.6],
       ["south", -2.8, -1.8, [0, STREET_STEP]],
     ],
+    turned: [45, 22.5, 90, 90],
   },
   {
     id: "review",
@@ -149,6 +157,7 @@ const AREA_SPECS: AreaSpec[] = [
       ["east", -3.6, -1.4],
       ["south", 0.2, -0.3],
     ],
+    turned: [45, 90, 22.5, 90],
   },
   {
     id: "security",
@@ -164,6 +173,7 @@ const AREA_SPECS: AreaSpec[] = [
       ["south", 3.8, -1.6],
       ["east", -3.6, -1.6],
     ],
+    turned: [90, 45, 22.5, 0],
   },
   {
     id: "archives",
@@ -179,6 +189,7 @@ const AREA_SPECS: AreaSpec[] = [
       ["east", -2, -1.2, [STREET_STEP, -2.2]],
       ["south", -2.6, -1.6, [0, STREET_STEP]],
     ],
+    turned: [22.5, 90, 22.5, 90],
   },
 ];
 
@@ -473,6 +484,7 @@ export function buildCityLayout(): CityLayout {
         x,
         z,
         facing: Math.atan2(footprint.cx - x, footprint.cz - z),
+        turned: ((spec.turned[i] ?? 45) * Math.PI) / 180,
         nodeId,
         anchorId: access,
       });
@@ -583,3 +595,11 @@ export function buildCityLayout(): CityLayout {
 }
 
 export const CITY_LAYOUT: CityLayout = buildCityLayout();
+
+/** The workstation at this spot of the ground, if there is one. */
+export function slotAt(x: number, z: number): WorkstationSlot | undefined {
+  for (const slot of CITY_LAYOUT.slots) {
+    if (Math.abs(slot.x - x) < 1e-3 && Math.abs(slot.z - z) < 1e-3) return slot;
+  }
+  return undefined;
+}

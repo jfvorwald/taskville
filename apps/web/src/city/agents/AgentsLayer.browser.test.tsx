@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { emoteMaterial } from "../attention/resources.ts";
+import { CITY_LAYOUT } from "../layout/index.ts";
 import { AgentsLayer } from "./AgentsLayer.tsx";
 import { createRobot } from "./robot/robot.ts";
 import { raisesPalm, robotIn, showsTrouble } from "./robot/testRobot.ts";
@@ -196,5 +197,37 @@ describe("AgentsLayer", () => {
     expect(live.framesDrawn).toBe(live.samples.length);
     // The hand travels about 0.9 m per loop; 0.8 s covers most of a 1.2 s loop.
     expect(spread(live.samples)).toBeGreaterThan(0.5);
+  }, 30_000);
+});
+
+describe("AgentsLayer at a workstation", () => {
+  // M11.30: the city stands a session toward its building; it is drawn front to the viewer.
+  it("draws whoever works there the way the place says", async () => {
+    const slot = CITY_LAYOUT.slots[1] as (typeof CITY_LAYOUT.slots)[number];
+    let scene: Scene | undefined;
+    const screen = await render(
+      <Canvas
+        onCreated={(state) => {
+          scene = state.scene;
+        }}
+      >
+        <AgentsLayer
+          agents={[
+            {
+              ...agent({ id: "w1" }, 0),
+              placement: { x: slot.x, y: 0, z: slot.z, heading: slot.facing },
+            },
+          ]}
+          onLabels={() => {}}
+        />
+      </Canvas>,
+    );
+    await vi.waitFor(() => {
+      const ground = scene?.getObjectByName("ground");
+      const front = ground?.getWorldDirection(new Vector3());
+      expect(front?.x).toBeCloseTo(Math.sin(slot.turned), 5);
+      expect(front?.z).toBeCloseTo(Math.cos(slot.turned), 5);
+    }, FRAME_WAIT);
+    await screen.unmount();
   }, 30_000);
 });

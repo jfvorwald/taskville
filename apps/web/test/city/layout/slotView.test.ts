@@ -26,7 +26,7 @@ describe("a clear view of the workstations", () => {
     const behind = new Set<string>();
     const ray = new Ray(new Vector3(), TOWARD_EYE);
     const hit = new Vector3();
-    eachTriangle(slot.facing, [{}, { asking: true }], "courier", 1, (...corners) => {
+    eachTriangle(slot.turned, [{}, { asking: true }], "courier", 1, (...corners) => {
       for (const corner of corners) {
         ray.origin.set(slot.x + corner.x, corner.y, slot.z + corner.z);
         for (const { id, box } of BUILDINGS) {

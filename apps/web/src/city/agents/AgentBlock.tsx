@@ -2,6 +2,7 @@ import { useFrame } from "@react-three/fiber";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { Group, Mesh } from "three";
 import { useAttentionMarks } from "../attention/useAttentionMarks.ts";
+import { slotAt } from "../layout/index.ts";
 import { NO_PROJECT, projectColor } from "./identity.ts";
 import { LabelSprite } from "./LabelSprite.tsx";
 import { agentLabel } from "./label.ts";
@@ -84,6 +85,8 @@ export function AgentBlock({
     next.viewer = viewerOf(state.camera);
     next.seconds = state.clock.elapsedTime;
     next.still = reducedMotion;
+    next.front = true;
+    next.stands = slotAt(p.x, p.z)?.turned;
     robot.update(next);
     if (torso.current !== null) robot.follow("body", torso.current);
     if (head.current !== null) robot.follow("head", head.current);

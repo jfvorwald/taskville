@@ -33,7 +33,7 @@ describe("a family as it is drawn", () => {
         const poses: Pose[] = outward === 1 ? [{}, { asking: true }] : [{}];
         for (const turn of outward === 1 ? [0] : [0, Math.PI]) {
           const bodies = [
-            { x: slot.x, z: slot.z, pixels: pixelsOf(slot.facing, poses) },
+            { x: slot.x, z: slot.z, pixels: pixelsOf(slot.turned, poses) },
             ...spots.map((spot) => {
               const way = groundSpot(spot, 1, outward, spot.handAngle);
               const at = clearOfParent(way, 0, spot.radius, undefined, spot.hand);
