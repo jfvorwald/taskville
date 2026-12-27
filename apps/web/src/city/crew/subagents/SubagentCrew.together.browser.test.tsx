@@ -58,7 +58,8 @@ describe("SubagentCrew, finishing together under reduced motion", () => {
         expect(px, `${bot.id} on the parent`).toBeLessThanOrEqual(BRUSH);
       }
       const first = bots[0] as (typeof bots)[number];
-      expect(Math.hypot(first.x - slot.x, first.z - slot.z)).toBeLessThan(1.5);
+      // M11.35: at some desks the first one's place moved out a little, to be seen whole.
+      expect(Math.hypot(first.x - slot.x, first.z - slot.z)).toBeLessThan(1.7);
     } finally {
       await scene.unmount();
     }

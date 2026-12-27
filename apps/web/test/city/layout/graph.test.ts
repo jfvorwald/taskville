@@ -98,8 +98,9 @@ describe("street graph structure", () => {
     const plaza = nodes.filter((n) => n.kind === "plaza");
     expect(plaza.length).toBeGreaterThan(0);
     const center = nodeById(L, L.plazaNodeId);
-    expect(center?.x).toBe(L.plaza.cx);
-    expect(center?.z).toBe(L.plaza.cz);
+    // M11.35: a step off the exact middle, so the hand of one who asks here lies on no desk.
+    expect(center?.x).toBe(L.plaza.cx + 0.3);
+    expect(center?.z).toBe(L.plaza.cz + 0.65);
   });
 });
 
