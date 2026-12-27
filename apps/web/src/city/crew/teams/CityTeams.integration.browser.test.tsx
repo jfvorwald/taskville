@@ -286,13 +286,20 @@ describe("team visuals mounted through CityRoot", () => {
       const anchor = worldAnchors.getAnchor(agentAnchorId("pip"));
       expect(anchor?.[0]).toBeCloseTo(walking.x);
       expect(anchor?.[2]).toBeCloseTo(walking.z);
-      for (let t = 1.7; t <= 120; t += 0.1) s.frame(t);
-      const end = world(pip);
-      expect(
-        CITY_LAYOUT.slots
+      const inTestLab = () => {
+        const at = world(pip);
+        return CITY_LAYOUT.slots
           .filter((slot) => slot.areaId === "test_lab")
-          .some((slot) => Math.hypot(slot.x - end.x, slot.z - end.z) < 0.01),
-      ).toBe(true);
+          .some((slot) => Math.hypot(slot.x - at.x, slot.z - at.z) < 0.01);
+      };
+      // Draw only until it arrives: closing the canvas waits for every frame asked of the software
+      // renderer. 120 ends the search, so a robot that never arrives still fails.
+      let t = 1.7;
+      for (; t <= 120 && !inTestLab(); t += 0.1) s.frame(t);
+      expect(inTestLab()).toBe(true);
+      // And it stays there.
+      for (let after = t; after <= t + 1; after += 0.1) s.frame(after);
+      expect(inTestLab()).toBe(true);
     } finally {
       await s.screen.unmount();
     }

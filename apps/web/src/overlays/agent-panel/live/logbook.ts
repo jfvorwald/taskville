@@ -1,4 +1,5 @@
 import type { ToolCallFrame } from "../../../../../engine/src/feed/subscriber.ts";
+import { GUESSED_NEED } from "../../../data/describe.ts";
 
 // Pure text for a logbook entry: its state, sentence, duration and secondary line. Everything here
 // returns raw recorded text; the caller redacts it and makes hidden characters visible.
@@ -9,7 +10,10 @@ export type EntryState =
   | "running"
   | "unfinished"
   | "returned"
-  | "needs-you";
+  | "needs-you"
+  | "maybe-needs-you";
+/** The two states of a call that waits for the viewer; which agent asks may be a guess. */
+export type Waiting = "needs-you" | "maybe-needs-you";
 export const STATE_LABEL: Readonly<Record<EntryState, string>> = {
   succeeded: "Succeeded",
   failed: "Failed",
@@ -17,6 +21,7 @@ export const STATE_LABEL: Readonly<Record<EntryState, string>> = {
   unfinished: "Unfinished",
   returned: "Returned",
   "needs-you": "Needs you",
+  "maybe-needs-you": GUESSED_NEED,
 };
 /** A sentence is plain text with at most one monospace part per piece. */
 export type Segment = string | { mono: string };
@@ -34,7 +39,7 @@ const object = (value: unknown): Record<string, unknown> =>
     ? (value as Record<string, unknown>)
     : {};
 
-export function stateOf(phase: ToolCallFrame["phase"] | string): Exclude<EntryState, "needs-you"> {
+export function stateOf(phase: ToolCallFrame["phase"] | string): Exclude<EntryState, Waiting> {
   return phase === "succeeded" || phase === "failed" || phase === "running" || phase === "returned"
     ? phase
     : "unfinished";
@@ -47,7 +52,7 @@ export function stateOf(phase: ToolCallFrame["phase"] | string): Exclude<EntrySt
 export function callState(
   call: ToolCallFrame,
   output: Record<string, unknown>,
-): Exclude<EntryState, "needs-you"> {
+): Exclude<EntryState, Waiting> {
   const state = stateOf(call.phase);
   const tool = String(call.toolName);
   return state === "succeeded" &&
@@ -106,7 +111,7 @@ export function sentenceFor(
   call: ToolCallFrame,
   input: Record<string, unknown>,
   paths: readonly string[],
-  state: Exclude<EntryState, "needs-you">,
+  state: Exclude<EntryState, Waiting>,
   privacy: boolean,
 ): Segment[] {
   const tool = typeof call.toolName === "string" ? call.toolName : "a tool";
@@ -201,7 +206,7 @@ export function secondaryFor(
   call: ToolCallFrame,
   input: Record<string, unknown>,
   output: Record<string, unknown>,
-  state: Exclude<EntryState, "needs-you">,
+  state: Exclude<EntryState, Waiting>,
   privacy: boolean,
 ): string | undefined {
   if (privacy) return undefined;

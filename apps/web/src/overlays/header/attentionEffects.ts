@@ -132,7 +132,8 @@ function noticeName(known: Known, projectId: string, agentId: string): string {
     return sessionId === undefined ? undefined : theirs?.sessions?.[sessionId]?.startedAt;
   };
   // A main session's card carries its sign: that one is said, whatever else could tell it apart.
-  if (!given && identity.suffix.startsWith("#")) return told(identity.suffix);
+  // A sign is known by where it comes from, never by how it reads: a folder may be called "#1".
+  if (!given && identity.from === "sign") return told(identity.suffix);
   const others = namesakesOnPage(projectId, agentId);
   const own = startOf({ projectId, agentId });
   for (const seconds of own === undefined ? [] : [false, true]) {
@@ -143,8 +144,8 @@ function noticeName(known: Known, projectId: string, agentId: string): string {
     });
     if (!tied) return told(at);
   }
-  // The sign the card shows, where it shows one.
-  const shown = [identity.bare, identity.plain, identity.suffix].find((s) => s?.startsWith("#"));
+  // The sign the card shows, where it shows one: `bare` and `plain` are always generated.
+  const shown = identity.from === "sign" ? identity.suffix : (identity.bare ?? identity.plain);
   if (shown !== undefined) return told(shown);
   const hash = shortHash(JSON.stringify([projectId, agentId]));
   let length = 3;
@@ -153,7 +154,7 @@ function noticeName(known: Known, projectId: string, agentId: string): string {
   return told(`#${hash.slice(-length)}`);
 }
 
-function raise(notification: NewRequest, known: Known): Raised {
+function raise(notification: NewRequest, known: Known, silent: boolean): Raised {
   const { privacyMode } = getSettingsStore().getSnapshot();
   const { projectId, agentId, heuristic } = notification;
   const name = plainText(projectLabel(projectId, notification.projectName, privacyMode));
@@ -167,8 +168,9 @@ function raise(notification: NewRequest, known: Known): Raised {
   // A guess is never told as a fact: it is said in the card's own words.
   const shown = new Notification(heuristic ? name : `${name} needs you`, {
     body: heuristic ? `${GUESSED_NEED} · ${who}` : `${who} is waiting for your answer`,
-    // One per request: a new one shows beside the old, never in its place.
+    // One per request: another request's shows beside it, and only its own takes its place.
     tag: notification.key,
+    silent,
   });
   return {
     notification: shown,
@@ -208,13 +210,26 @@ export function useDesktopNotifications(
         .feed[projectId]?.attention.find(
           (record) => record.level === "needs_you" && idsOf(record).includes(requestId),
         );
+    /** The one rule for whether anything may be told now, new or said again. */
+    const allowed = (requests: readonly NewRequest[]) =>
+      decideDesktopNotifications({
+        news: requests,
+        enabled: desktopNotificationsEnabled(),
+        permission: Notification.permission,
+        view: {
+          visible: document.visibilityState === "visible",
+          focused: document.hasFocus(),
+        },
+      });
     const close = (key: string) => {
       raised.get(key)?.notification.close();
       raised.delete(key);
     };
     /**
      * Closes what no longer asks, and all but one of what is found to be one request: the one
-     * raised under the ID it is held under now. A feed that is not trusted says nothing of either.
+     * raised under the ID it is held under now. What is left, and is now a guess, or no longer
+     * one, or asks for somebody else, is said again in its own place, without a sound. A feed
+     * that is not trusted says nothing of any of this.
      */
     const review = () => {
       if (!store.getState().ready) return;
@@ -232,9 +247,22 @@ export function useDesktopNotifications(
           kept.set(record, [key, entry]);
         } else close(key);
       }
+      for (const [record, [, { news }]] of kept) {
+        const guessed = record.heuristic === true;
+        if (record.agentId === news.agentId && guessed === (news.heuristic === true)) continue;
+        // New words are a new notification: the viewer may no longer ask for any, or be looking
+        // at the page.
+        if (allowed([news]).length === 0) {
+          close(news.key);
+          continue;
+        }
+        const { heuristic: _, ...rest } = news;
+        const now = { ...rest, agentId: record.agentId };
+        show(guessed ? { ...now, heuristic: true } : now, true);
+      }
     };
-    const show = (request: NewRequest) => {
-      const entry = raise(request, held.current);
+    const show = (request: NewRequest, silent: boolean) => {
+      const entry = raise(request, held.current, silent);
       entry.notification.onclick = () => {
         window.focus();
         const record = recordOf(entry);
@@ -244,6 +272,11 @@ export function useDesktopNotifications(
           requestId: record?.requestId,
         });
         close(request.key);
+      };
+      // Put away by the viewer, it does not come back. The one it took the place of may say so
+      // only now, and is no longer this request's.
+      entry.notification.onclose = () => {
+        if (raised.get(request.key) === entry) raised.delete(request.key);
       };
       raised.set(request.key, entry);
     };
@@ -263,16 +296,7 @@ export function useDesktopNotifications(
       // Followed while notifications are off too, so turning them on announces nothing old.
       const fresh = news(state, strict());
       review();
-      const fired = decideDesktopNotifications({
-        news: fresh,
-        enabled: desktopNotificationsEnabled(),
-        permission: Notification.permission,
-        view: {
-          visible: document.visibilityState === "visible",
-          focused: document.hasFocus(),
-        },
-      });
-      for (const request of fired) show(request);
+      for (const request of allowed(fresh)) show(request, false);
     });
     return () => {
       offSettings();

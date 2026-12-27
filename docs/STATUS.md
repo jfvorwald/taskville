@@ -2,7 +2,7 @@
 
 Lead-owned cross-session summary. Teammates write their own reports in [tasks/](tasks/).
 
-**Updated 2026-12-26 UTC.** The owner passed [G9](https://github.com/jfvorwald/taskville/issues/566) and chose **A, the living miniature**, with Courier for main sessions and Pip for helpers. The gate remains open by request. The [M11 ledger](../tickets.md) tracks the [design](superpowers/specs/2026-12-23-living-miniature-design.md) and [implementation plan](superpowers/plans/2026-12-23-living-miniature.md). Main at 82f790d5 has everything up to #586, #615 and #629: the data, the honest words, the exact review of a request, the moving city, and cards and lists that read at every size. The city with every project still shows only in test builds until #587 merges.
+**Updated 2026-12-26 UTC.** The owner passed [G9](https://github.com/jfvorwald/taskville/issues/566) and chose **A, the living miniature**, with Courier for main sessions and Pip for helpers. The gate remains open by request. The [M11 ledger](../tickets.md) tracks the [design](superpowers/specs/2026-12-23-living-miniature-design.md) and [implementation plan](superpowers/plans/2026-12-23-living-miniature.md). Main at 99807c0e has everything up to #587, #615 and #629. **The city with every project is now the live view**: the data, the honest words, the exact review of a request, the moving city, and cards and lists that read at every size. Its buildings, light and figures do not have the approved look yet; that is #621.
 
 ## M11 decisions and evidence
 
@@ -35,10 +35,11 @@ Lead-owned cross-session summary. Teammates write their own reports in [tasks/](
   - [#636](https://github.com/jfvorwald/taskville/pull/636) [M11.27](tasks/M11.27.md) keeps a Codex request open until its own command has finished.
   - [#637](https://github.com/jfvorwald/taskville/pull/637) [M11.24](tasks/M11.24.md) keeps crews and waiting lines clear of whoever asks.
   - [#638](https://github.com/jfvorwald/taskville/pull/638) [M11.32](tasks/M11.32.md) measures the preview filter's speed in processor time, so other work on the machine cannot fail it.
-- Of the page's tickets, #591 and #585 had the whole browser suite and the app tests on their own branch, #583 and #584 together, and #615 only the browser tests of the city. One full run on `main` comes with #587.
+- Of the page's tickets, #591 and #585 had the whole browser suite and the app tests on their own branch, #583 and #584 together, and #615 only the browser tests of the city. The full run on what `main` would become came with #587, below.
 - [#641](https://github.com/jfvorwald/taskville/pull/641) merged [M11.18](tasks/M11.18.md) at 82f790d5. Each open request is a numbered card that covers nobody, a phone gets a short city and then the list, and single keys open a request but never answer one. On Ubuntu under WSL2, 8,736 workspace tests passed on what `main` became, and 748 of 748 browser tests of the changed parts. The last review passed.
+- [#643](https://github.com/jfvorwald/taskville/pull/643) merged [M11.19](tasks/M11.19.md) at 99807c0e. The city with every project is the live view, and the old one-project view is gone. Projects are filters that never hide a request, History only watches and is one press away from the live card, and a request makes one chime and one notification. On Ubuntu under WSL2, 8,761 workspace tests passed on what `main` became. Just before the last small fixes, all 17 app scenarios, 5 crews scenarios and 1,861 browser tests passed, and after them the 804 browser tests of the changed parts. The last review's one open point is a known limit in the pull request.
 - [#640](https://github.com/jfvorwald/taskville/issues/640) asks the owner whether windows should also be lit by day. Until then they stay dark by day.
-- Left in M11: #587 is in review, #621 brings the running city to the approved look, then #588 proves it against the study. #619, #620 and #623 are small follow-ups. #612 waits for the owner. #567 governs the hosted half and #568 governs publishing. Write the retrospective at the end of each milestone.
+- Left in M11: #621 brings the running city to the approved look, then #588 proves it against the study. #619, #620 and #623 are small follow-ups. #612 waits for the owner. #567 governs the hosted half and #568 governs publishing. Write the retrospective at the end of each milestone.
 
 ## Earlier work
 

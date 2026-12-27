@@ -41,6 +41,7 @@ export const pairingSession = (actual: object) => ({
   usePairing: () => ({
     state: useSyncExternalStore(pairing.subscribe, pairing.get),
     retry: () => {},
+    end: () => {},
   }),
 });
 export const pairingNotice = { PairingNotice: () => <p>Not paired</p> };

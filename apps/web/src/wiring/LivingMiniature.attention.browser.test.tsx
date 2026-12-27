@@ -639,6 +639,10 @@ describe("the sidebar under strict attribution", () => {
     strict(true);
     await expect.poll(panelName, WAIT).toBe("alpha lead");
     expect(card()).toBeNull();
+    // Nor does the panel's own heading or its Live tab call them asking (review 483).
+    const panel = () => document.querySelector('[data-testid="agent-panel"]');
+    await expect.poll(() => panel()?.textContent, WAIT).not.toMatch(/needs you/i);
+    expect(panel()?.querySelector("[data-urgent]")).toBeNull();
     strict(false);
     await expect.poll(card, WAIT).not.toBeNull();
   });

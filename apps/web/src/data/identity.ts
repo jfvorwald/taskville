@@ -14,6 +14,8 @@ export interface Identity {
   readonly name: string;
   /** Present when another agent has the same name. */
   readonly suffix?: string;
+  /** Where `suffix` comes from: a "folder" or a "title" one quotes what a source recorded. */
+  readonly from?: "time" | "sign" | "folder" | "title";
   /** Stands for a `suffix` that quotes the title, beside another quoted line. */
   readonly plain?: string;
   /** Stands for a `suffix` made of a folder or a title, where neither may be read. */
@@ -104,8 +106,14 @@ function levels(timeZone: string): Level[] {
   ];
 }
 
-/** The levels above that quote a folder or a title. */
-const RECORDED: ReadonlySet<number> = new Set([0, 2, 4]);
+/** Where each level above gets its words from, in their order. */
+const FROM: readonly NonNullable<Identity["from"]>[] = [
+  "folder",
+  "time",
+  "folder",
+  "time",
+  "title",
+];
 
 /** A short suffix from the scoped ID that no namesake has. */
 function tag(key: string, taken: ReadonlySet<string>): string {
@@ -122,13 +130,15 @@ function disambiguate(
   taken: Set<string>,
   timeZone: string,
 ): void {
-  const give = (agent: ScopedAgent, suffix: string, recorded = false) => {
+  const give = (agent: ScopedAgent, suffix: string, from: NonNullable<Identity["from"]>) => {
+    const recorded = from === "folder" || from === "title";
     const plain = suffix.includes("“") ? tag(agent.key, taken) : undefined;
     // A folder or a title is recorded text: a tag stands for it where that may not be read.
     const bare = recorded ? (plain ?? tag(agent.key, taken)) : undefined;
     identities.set(agent.key, {
       ...(identities.get(agent.key) as Identity),
       suffix,
+      from,
       ...(plain === undefined ? {} : { plain }),
       ...(bare === undefined ? {} : { bare }),
     });
@@ -149,10 +159,10 @@ function disambiguate(
       const alone = values.filter((v) => v === value).length === 1;
       return value !== undefined && alone && !taken.has(value) ? [{ a, value }] : [];
     });
-    for (const { a, value } of accepted) give(a, value, RECORDED.has(depth));
+    for (const { a, value } of accepted) give(a, value, FROM[depth] as (typeof FROM)[number]);
     pending = pending.filter((a) => identities.get(a.key)?.suffix === undefined);
   }
-  for (const agent of pending) give(agent, tag(agent.key, taken));
+  for (const agent of pending) give(agent, tag(agent.key, taken), "sign");
 }
 
 /**

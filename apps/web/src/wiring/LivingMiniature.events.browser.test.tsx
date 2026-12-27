@@ -51,7 +51,11 @@ describe("the events the city scene hears", () => {
     const preview = createLiveCity("browser");
     const heard: StoredEnvelope[] = [];
     preview.scene.onEvent((event) => heard.push(event));
-    const stop = preview.start(SECRET, () => {});
+    const stop = preview.start(
+      SECRET,
+      () => {},
+      () => {},
+    );
     const agents = () => Object.values(preview.scene.getState().state?.agents ?? {});
     try {
       await expect.poll(() => agents().length, WAIT).toBe(4);
@@ -102,7 +106,11 @@ describe("the events the city scene hears", () => {
       const envelope = envelopeFor(event, agents(), 0);
       sent.push({ from: envelope?.fromAgentId, to: envelope?.toAgentId });
     });
-    const stop = preview.start(SECRET, () => {});
+    const stop = preview.start(
+      SECRET,
+      () => {},
+      () => {},
+    );
     const say = (emit: typeof alpha, to: string) =>
       emit("team.message", { to, kind: "message" }, { agentId: "lead" });
     try {
@@ -136,7 +144,11 @@ describe("the events the city scene hears", () => {
     vi.stubGlobal("fetch", harness.fetch);
 
     const preview = createLiveCity("browser");
-    const stop = preview.start(SECRET, () => {});
+    const stop = preview.start(
+      SECRET,
+      () => {},
+      () => {},
+    );
     const silent = () =>
       preview.scene
         .getState()
@@ -174,7 +186,11 @@ describe("the events the city scene hears", () => {
     vi.stubGlobal("fetch", harness.fetch);
 
     const preview = createLiveCity("browser");
-    const stop = preview.start(SECRET, () => {});
+    const stop = preview.start(
+      SECRET,
+      () => {},
+      () => {},
+    );
     const { getState } = preview.scene;
     const silent = () =>
       getState()
@@ -196,7 +212,11 @@ describe("the events the city scene hears", () => {
   it("leave no feed link behind when the city stops", async () => {
     const harness = twins();
     vi.stubGlobal("fetch", harness.fetch);
-    const stop = createLiveCity("browser").start(SECRET, () => {});
+    const stop = createLiveCity("browser").start(
+      SECRET,
+      () => {},
+      () => {},
+    );
     feedFocus.request("lead", "envelope-1");
     stop();
     expect(feedFocus.getSnapshot()).toBeNull();
@@ -206,7 +226,11 @@ describe("the events the city scene hears", () => {
     const harness = twins();
     vi.stubGlobal("fetch", harness.fetch);
     const preview = createLiveCity("browser");
-    const stop = preview.start(SECRET, () => {});
+    const stop = preview.start(
+      SECRET,
+      () => {},
+      () => {},
+    );
     const inBeta = (id: string) => JSON.stringify(["beta", id]);
     try {
       await expect

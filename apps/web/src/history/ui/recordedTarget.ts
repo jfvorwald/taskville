@@ -1,6 +1,6 @@
-import { setAside } from "../../data/describe.ts";
 import type { ProjectState } from "../../data/domain.ts";
 import type { CardTarget } from "../../overlays/action-card/index.ts";
+import { requestNow, setAsideNow } from "../../overlays/action-card/target.ts";
 
 /** The parts of a recorded moment the card needs: where it sits in the log and what it opened. */
 interface OpenedMoment {
@@ -28,10 +28,13 @@ function retainedFor(
   moment: OpenedMoment | undefined,
   agentId: string,
   requests: ProjectState["requests"],
+  strict: boolean,
 ): boolean {
   if (moment?.requestId === undefined || moment.agentId !== agentId) return false;
   return (
-    Object.hasOwn(requests, moment.requestId) && requests[moment.requestId]?.agentId === agentId
+    Object.hasOwn(requests, moment.requestId) &&
+    requests[moment.requestId]?.agentId === agentId &&
+    !setAsideNow(requests, moment.requestId, strict, undefined)
   );
 }
 
@@ -74,6 +77,7 @@ function latestRetained(
   moments: readonly OpenedMoment[],
   state: ProjectState,
   agentId: string,
+  strict: boolean,
 ): ProjectState["requests"][string] | undefined {
   const openings = openingIndex(moments).get(agentId);
   if (openings === undefined) return undefined;
@@ -81,7 +85,8 @@ function latestRetained(
     const requestId = openings[i]?.requestId;
     if (requestId === undefined || !Object.hasOwn(state.requests, requestId)) continue;
     const request = state.requests[requestId];
-    if (request?.agentId === agentId) return request;
+    if (request?.agentId !== agentId) continue;
+    if (!setAsideNow(state.requests, requestId, strict, undefined)) return request;
   }
   return undefined;
 }
@@ -100,17 +105,16 @@ export function recordedCardTarget(args: {
   moments: readonly OpenedMoment[];
   selectedId: string | null;
   requestId?: string | undefined;
-  strict?: boolean;
+  strict: boolean;
 }): CardTarget | null {
-  const { moments, selectedId, strict = false } = args;
-  if (args.state === null || selectedId === null) return null;
-  const state = strict ? withoutGuesses(args.state) : args.state;
+  const { state, moments, selectedId, strict } = args;
+  if (state === null || selectedId === null) return null;
   const asked =
-    args.requestId === undefined || setAside(askedFor(args.state.requests, args.requestId), strict)
+    args.requestId === undefined || setAsideNow(state.requests, args.requestId, strict, undefined)
       ? undefined
       : args.requestId;
   if (asked !== undefined) {
-    const held = askedFor(state.requests, asked);
+    const held = requestNow(state.requests, asked);
     return held?.agentId === selectedId ? targetOf(state, selectedId, held) : null;
   }
   const head = state.head;
@@ -124,27 +128,14 @@ export function recordedCardTarget(args: {
   let walked = false;
   for (let i = start - 1; i >= stop; i -= 1) {
     const candidate = moments[i];
-    if (!retainedFor(candidate, selectedId, state.requests)) continue;
+    if (!retainedFor(candidate, selectedId, state.requests, strict)) continue;
     const requestId = candidate?.requestId;
     request = requestId === undefined ? undefined : state.requests[requestId];
     walked = true;
     break;
   }
-  if (!walked) request = latestRetained(moments, state, selectedId);
+  if (!walked) request = latestRetained(moments, state, selectedId, strict);
   return request === undefined ? null : targetOf(state, selectedId, request);
-}
-
-const withoutGuesses = (state: ProjectState): ProjectState => ({
-  ...state,
-  requests: Object.fromEntries(
-    Object.entries(state.requests).filter(([, request]) => !setAside(request, true)),
-  ),
-});
-
-/** The request under this ID, or the one the engine folded it into. */
-function askedFor(requests: ProjectState["requests"], requestId: string) {
-  if (Object.hasOwn(requests, requestId)) return requests[requestId];
-  return Object.values(requests).find((r) => r.mergedRequestIds.includes(requestId));
 }
 
 function targetOf(

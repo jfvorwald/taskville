@@ -101,7 +101,7 @@ export function needingYou(
 export function selectAttentionHeader(
   feed: AttentionFeed,
   currentProjectId: string | null,
-  strict = false,
+  strict: boolean,
 ): AttentionHeader {
   let needsYouTotal = 0;
   const otherProjects: OtherProjectNeedsYou[] = [];

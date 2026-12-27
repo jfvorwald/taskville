@@ -105,7 +105,7 @@ describe("applyAttentionFrame", () => {
 
 describe("selectAttentionHeader", () => {
   it("is empty for an empty feed", () => {
-    expect(selectAttentionHeader(EMPTY_ATTENTION_FEED, "alpha")).toEqual({
+    expect(selectAttentionHeader(EMPTY_ATTENTION_FEED, "alpha", false)).toEqual({
       needsYouTotal: 0,
       otherProjects: [],
     });
@@ -116,7 +116,7 @@ describe("selectAttentionHeader", () => {
       project("alpha", [needsYou("a1", "r1")]),
       project("beta", [needsYou("b1", "r2"), needsYou("b2", "r3")], "Beta"),
     );
-    expect(selectAttentionHeader(feed, "alpha")).toEqual({
+    expect(selectAttentionHeader(feed, "alpha", false)).toEqual({
       needsYouTotal: 3,
       otherProjects: [{ projectId: "beta", name: "Beta", needsYou: 2 }],
     });
@@ -124,7 +124,7 @@ describe("selectAttentionHeader", () => {
 
   it("counts agents, not requests, like the status counts", () => {
     const feed = feedOf(project("beta", [needsYou("b1", "r1"), needsYou("b1", "r2")]));
-    expect(selectAttentionHeader(feed, "alpha")).toEqual({
+    expect(selectAttentionHeader(feed, "alpha", false)).toEqual({
       needsYouTotal: 1,
       otherProjects: [{ projectId: "beta", name: "beta", needsYou: 1 }],
     });
@@ -136,7 +136,7 @@ describe("selectAttentionHeader", () => {
       project("beta", [trouble("b1")]),
       project("gamma", [trouble("g1"), needsYou("g2", "r2")]),
     );
-    expect(selectAttentionHeader(feed, "alpha")).toEqual({
+    expect(selectAttentionHeader(feed, "alpha", false)).toEqual({
       needsYouTotal: 2,
       otherProjects: [{ projectId: "gamma", name: "gamma", needsYou: 1 }],
     });
@@ -148,7 +148,7 @@ describe("selectAttentionHeader", () => {
       project("p2", [needsYou("b", "r2"), needsYou("c", "r3")], "Mid"),
       project("p3", [needsYou("d", "r4")], "Amy"),
     );
-    expect(selectAttentionHeader(feed, "other").otherProjects.map((p) => p.name)).toEqual([
+    expect(selectAttentionHeader(feed, "other", false).otherProjects.map((p) => p.name)).toEqual([
       "Mid",
       "Amy",
       "Zed",
@@ -157,7 +157,7 @@ describe("selectAttentionHeader", () => {
 
   it("treats every project as another one when none is current", () => {
     const feed = feedOf(project("alpha", [needsYou("a1", "r1")]));
-    expect(selectAttentionHeader(feed, null).otherProjects).toEqual([
+    expect(selectAttentionHeader(feed, null, false).otherProjects).toEqual([
       { projectId: "alpha", name: "alpha", needsYou: 1 },
     ]);
   });
@@ -455,7 +455,7 @@ describe("strict attribution", () => {
   );
 
   it("leaves guessed requests out of the total and the projects", () => {
-    expect(selectAttentionHeader(feed, null).needsYouTotal).toBe(3);
+    expect(selectAttentionHeader(feed, null, false).needsYouTotal).toBe(3);
     expect(selectAttentionHeader(feed, null, true)).toEqual({
       needsYouTotal: 2,
       otherProjects: [

@@ -52,7 +52,11 @@ vi.mock("../../../../engine/src/sources/git/watcher.ts", () => ({
 }));
 vi.mock("../../pairing/session.tsx", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../pairing/session.tsx")>()),
-  usePairing: () => ({ state: { status: "paired", secret: SECRET }, retry: () => {} }),
+  usePairing: () => ({
+    state: { status: "paired", secret: SECRET },
+    retry: () => {},
+    end: () => {},
+  }),
 }));
 vi.mock("../../pairing/PairingNotice.tsx", () => ({ PairingNotice: () => null }));
 

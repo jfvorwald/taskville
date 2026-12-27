@@ -68,10 +68,47 @@ export function recordOf<T>(records: Readonly<Record<string, T>> | undefined, id
  * The ID under which the request once asked for is now recorded: its own, or that of the record
  * the engine folded it into, as when the hold arrives after the notice of it.
  */
-export function holding(requests: Requests, asked: string): string {
+export function holding(
+  requests: Readonly<Record<string, { readonly mergedRequestIds?: readonly string[] | undefined }>>,
+  asked: string,
+): string {
   if (Object.hasOwn(requests, asked)) return asked;
   const into = Object.entries(requests).find(([, r]) => r.mergedRequestIds?.includes(asked));
   return into?.[0] ?? asked;
+}
+
+/** What is recorded now of the request that goes by `id`, under whichever ID that is. */
+export function requestNow<R extends { readonly mergedRequestIds?: readonly string[] | undefined }>(
+  requests: Readonly<Record<string, R>>,
+  id: string,
+): R | undefined {
+  return recordOf(requests, holding(requests, id));
+}
+
+/**
+ * Whether strict attribution sets aside the request that goes by `id`, as it is recorded now, not
+ * as it was when the caller first met it. `seen`, what the caller holds of it, stands for it only
+ * where no record does any more.
+ */
+export function setAsideNow<
+  R extends {
+    readonly heuristic?: boolean | undefined;
+    readonly mergedRequestIds?: readonly string[] | undefined;
+  },
+>(
+  requests: Readonly<Record<string, R>>,
+  id: string,
+  strict: boolean,
+  seen: { readonly heuristic?: boolean | undefined } | undefined,
+): boolean {
+  return setAside(requestNow(requests, id) ?? seen, strict);
+}
+
+/** `card`, saying a guess or not by what is recorded of its request now. */
+function guessedNow(card: CardTarget, requests: Requests): CardTarget {
+  const { heuristic, ...rest } = card;
+  const now = requestNow(requests, card.requestId);
+  return (now ?? { heuristic }).heuristic === true ? { ...rest, heuristic: true } : rest;
 }
 
 /**
@@ -139,14 +176,14 @@ export function cardTarget(args: {
   attention: readonly Attention[];
   requests: Requests;
   agents: Agents;
-  strict?: boolean;
+  strict: boolean;
 }): CardTarget | null {
-  const { selectedId, attention, requests, agents, strict = false } = args;
+  const { selectedId, attention, requests, agents, strict } = args;
   if (selectedId === null) return null;
   const open = attention.filter((r) => asksYou(r, strict) && r.requestId !== undefined);
   const wanted = args.requestId === undefined ? undefined : holding(requests, args.requestId);
   const asked =
-    wanted !== undefined && setAside(recordOf(requests, wanted), strict) ? undefined : wanted;
+    wanted !== undefined && setAsideNow(requests, wanted, strict, undefined) ? undefined : wanted;
   // The record it was folded into may be another agent's: the hold knows better whose it is.
   const theirs = (r: Attention) =>
     r.agentId === selectedId || (asked !== undefined && asked !== args.requestId);
@@ -200,8 +237,12 @@ export function useCardTarget(
     agents: agents ?? {},
     strict,
   });
-  // Nor is a guess remembered from before strict attribution was turned on.
-  if (setAside(kept.current?.target, strict)) kept.current = null;
+  // Nor is a guess kept: one from before strict attribution was turned on, or a request that
+  // has become one since the card last saw it.
+  const before = kept.current?.target;
+  if (before !== undefined && setAsideNow(requests ?? {}, before.requestId, strict, before)) {
+    kept.current = null;
+  }
   if (live !== null) kept.current = { projectId, selectedId, asked: requestId, target: live };
   // Another project may use the same agent and request IDs for something else.
   else if (
@@ -228,9 +269,13 @@ export function useCardTarget(
     const facts = Object.entries(found).filter(
       ([, value]) => value !== undefined && !Number.isNaN(value),
     );
-    return { ...held, ...(Object.fromEntries(facts) as Partial<CardTarget>) };
+    return guessedNow(
+      { ...held, ...(Object.fromEntries(facts) as Partial<CardTarget>) },
+      requests ?? {},
+    );
   }
   const now = holding(requests ?? {}, held.requestId);
   const state = recordOf(requests, now)?.state;
-  return { ...held, requestId: now, requestState: state ?? held.requestState, stale: true };
+  const last = { ...held, requestId: now, requestState: state ?? held.requestState, stale: true };
+  return guessedNow(last, requests ?? {});
 }

@@ -107,6 +107,22 @@ describe("d0dd2c4: a group never presents running or failed calls as all succeed
       "Read 1 of 2 times",
     ],
     [
+      "a call that read two files was followed by a failed read of one",
+      [
+        { ...read(1, "succeeded"), filePaths: ["/p6/read/file-1.ts", "/p6/read/file-2.ts"] },
+        read(2, "failed"),
+      ],
+      "Read 1 of 2 times",
+    ],
+    [
+      "one call read two files and another none it recorded",
+      [
+        { ...read(1, "succeeded"), filePaths: ["/p6/read/file-1.ts", "/p6/read/file-2.ts"] },
+        { ...read(3, "failed"), filePaths: [] },
+      ],
+      "Read 1 of 2 times",
+    ],
+    [
       "a search failed",
       [search(1), search(2, { phase: "failed" }), search(3, { phase: "returned" })],
       "Searched 2 of 3 times",
