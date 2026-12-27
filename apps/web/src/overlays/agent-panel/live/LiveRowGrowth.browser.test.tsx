@@ -266,6 +266,58 @@ function LateBodies(props: {
   );
 }
 
+// #614: the browser reports a scroll on its next frame. A row above the view that changes size
+// before that is corrected for from the position before the scroll, which used to undo it.
+describe("a row above the view changes size in the frame of a reader's scroll", () => {
+  /** The last row that is wholly above the view, changed without any React render. */
+  const above = () => {
+    const clip = viewport().getBoundingClientRect().top;
+    const last = rowEls().findLast((el) => el.getBoundingClientRect().bottom <= clip);
+    if (!last) throw new Error("no row above the view");
+    return Number(last.dataset.index);
+  };
+  const jump = () => page.getByRole("button", { name: "Jump to latest" });
+
+  it.each([-6, 6, GROWTH])("a page up from the newest stays there, by %i px", async (by) => {
+    await mount();
+    expect(gap()).toBeLessThanOrEqual(1);
+    const target = row(above())?.querySelector("article") as HTMLElement;
+    viewport().scrollTop -= viewport().clientHeight;
+    const { index, offset } = firstVisible();
+    target.style.marginBottom = `${by}px`;
+    await paint();
+    expect(top(index) - viewport().getBoundingClientRect().top).toBeCloseTo(offset, -1);
+    expect(gap()).toBeGreaterThan(300);
+    await expect.element(jump()).toBeVisible();
+  });
+
+  it("a short way up from the newest stays there too, with the row still above", async () => {
+    await mount();
+    const first = above() - 4;
+    viewport().scrollTop -= 100;
+    expect(above()).toBeGreaterThan(first);
+    expect(gap()).toBeGreaterThan(50);
+    const { index, offset } = firstVisible();
+    const target = row(first)?.querySelector("article") as HTMLElement;
+    target.style.marginBottom = "40px";
+    await paint();
+    expect(top(index) - viewport().getBoundingClientRect().top).toBeCloseTo(offset, 0);
+    await expect.element(jump()).toBeVisible();
+  });
+
+  it("a reader who had stopped already is not put back either", async () => {
+    await mount();
+    await scrollTo(viewport().scrollTop - 1000);
+    const target = row(above())?.querySelector("article") as HTMLElement;
+    viewport().scrollTop -= 300;
+    const asked = viewport().scrollTop;
+    target.style.marginBottom = "40px";
+    await paint();
+    // The rows met on the way up are measured for the first time, a few pixels each.
+    expect(Math.abs(viewport().scrollTop - asked)).toBeLessThan(60);
+  });
+});
+
 describe("M10.01 rows that grow in a later React commit", () => {
   // The real-app case: rows mount before their evidence bodies arrive, are measured, then the
   // bodies render in a later commit. No painted frame may show the stale offsets.
