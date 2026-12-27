@@ -634,12 +634,12 @@ describe("requests", () => {
     expect(asking({ kind: "input" }, {}, { privacy: true }).line).toBe("Answer needed");
   });
 
-  const codexAsking = (requestId: string, inputPreview: string) => {
+  const codexAsking = (requestId: string, inputPreview: string, toolName = "Bash") => {
     const emit = eventLog("p");
     const events = [
       emit(
         "request.opened",
-        { requestId, kind: "permission", toolName: "Bash", inputPreview },
+        { requestId, kind: "permission", toolName, inputPreview },
         { agentId: "c", sessionId: "s", sourceId: "codex", at: 1 },
       ),
     ];
@@ -660,6 +660,75 @@ describe("requests", () => {
     expect(codexAsking("bridge:request:2", '{"command":"rm -rf /tm')).toBe(
       "Permission needed · Input unknown",
     );
+  });
+
+  // M11.34: a patch names its files in its own headers.
+  const patch = (...lines: string[]) => ["*** Begin Patch", ...lines, "*** End Patch"].join("\n");
+  const EDIT = ["*** Update File: /p/src/greet.py", "@@", "-a", "+b"];
+
+  it.each([
+    ["an edit", EDIT, "Edit greet.py"],
+    ["a new file", ["*** Add File: /p/new.py", "+print(1)"], "Write new.py"],
+    ["a deletion", ["*** Delete File: /p/old.py"], "Delete old.py"],
+    [
+      "a move",
+      ["*** Update File: /p/src/greet.py", "*** Move to: /p/src/hello.py", "@@", "-a", "+b"],
+      "Move greet.py to hello.py",
+    ],
+    [
+      "one kind in several files",
+      [...EDIT, "*** Update File: /p/src/main.py", "@@", "-a", "+b"],
+      "Edit 2 files",
+    ],
+    [
+      "several kinds",
+      [
+        ...EDIT,
+        "*** Add File: /p/a.py",
+        "+a",
+        "*** Add File: /p/b.py",
+        "+b",
+        "*** Delete File: /p/old.py",
+      ],
+      "Edit greet.py, write 2 files, delete old.py",
+    ],
+    [
+      "two files of one name",
+      ["*** Update File: /p/a/x.py", "@@", "-a", "+b", "*** Delete File: /p/b/x.py"],
+      "Edit a/x.py, delete b/x.py",
+    ],
+    [
+      "text that looks like a header",
+      ["*** Add File: /p/notes.md", "+*** Delete File: /p/keep.py", "+done"],
+      "Write notes.md",
+    ],
+  ])("says what a patch does: %s", (_, lines, says) => {
+    const text = patch(...lines);
+    expect(asking(input("apply_patch", { command: text })).line).toBe(
+      `Permission needed · ${says}`,
+    );
+    expect(codexAsking("codex:request:e1", text, "apply_patch")).toBe(
+      `Permission needed · ${says}`,
+    );
+  });
+
+  it.each([
+    ["clipped", patch(...EDIT).slice(0, -15)],
+    ["without a file", patch("@@", "-a", "+b")],
+    ["not a patch", "rm -rf /tmp/x"],
+    ["moved from nowhere", patch("*** Move to: /p/a.py")],
+  ])("says Input unknown when a patch is %s", (_, text) => {
+    expect(asking(input("apply_patch", { command: text })).line).toBe(
+      "Permission needed · Input unknown",
+    );
+  });
+
+  it("masks a secret in a patch's path, and names no file under privacy", () => {
+    const secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+    const asked = input("apply_patch", { command: patch(`*** Delete File: /p/${secret}.txt`) });
+    expect(asking(asked).line).toMatch(/^Permission needed · Delete /u);
+    expect(asking(asked).line).not.toContain(secret);
+    expect(asking(asked, {}, { privacy: true }).line).toBe("Permission needed");
   });
 
   it("stays cautious where nothing says the preview is a plain command", () => {

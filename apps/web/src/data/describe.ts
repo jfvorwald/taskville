@@ -193,6 +193,52 @@ export const recordsPlainCommand = (requestId: string, toolName: string | undefi
   requestId.startsWith(PLAIN_COMMAND_ID) ||
   (toolName === "Bash" && DEMO_REQUEST_ID.test(requestId));
 
+const PATCH_HEADER = /^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$/;
+const PATCH_VERBS = new Map([
+  ["Update File", "edit"],
+  ["Add File", "write"],
+  ["Move to", "move"],
+  ["Delete File", "delete"],
+]);
+
+/**
+ * What a complete Codex patch does to which files, by its own headers. A line of a file's content
+ * starts with a sign or a space there, so it is never taken for one.
+ */
+function patchInput(patch: string | undefined, known: readonly string[]): string | undefined {
+  const lines = patch?.trim().split(/\r?\n/) ?? [];
+  if (lines[0] !== "*** Begin Patch" || lines.at(-1) !== "*** End Patch") return undefined;
+  const files: { verb: string; path: string; to?: string }[] = [];
+  for (const line of lines) {
+    const [, header = "", path = ""] = PATCH_HEADER.exec(line) ?? [];
+    const verb = PATCH_VERBS.get(header);
+    if (verb === undefined) continue;
+    if (verb !== "move") {
+      files.push({ verb, path });
+      continue;
+    }
+    // Under the header of the file it moves.
+    const from = files.at(-1);
+    if (from?.verb !== "edit") return undefined;
+    from.verb = verb;
+    from.to = path;
+  }
+  if (files.length === 0) return undefined;
+  const all = [
+    ...known,
+    ...files.flatMap(({ path, to }) => (to === undefined ? path : [path, to])),
+  ];
+  const name = (path: string) => fileSuffix(path, all);
+  const said = [...PATCH_VERBS.values()].flatMap((verb) => {
+    const [first, ...others] = files.filter((file) => file.verb === verb);
+    if (first === undefined) return [];
+    if (others.length > 0) return `${verb} ${others.length + 1} files`;
+    return `${verb} ${name(first.path)}${first.to === undefined ? "" : ` to ${name(first.to)}`}`;
+  });
+  const line = said.join(", ");
+  return `${line.charAt(0).toUpperCase()}${line.slice(1)}`;
+}
+
 /** A command or file from input that is complete and of a known shape. */
 function requestInput(request: PendingRequest, options: DescriptionOptions): string | undefined {
   const { id, kind, toolName, inputPreview } = request;
@@ -213,6 +259,9 @@ function requestInput(request: PendingRequest, options: DescriptionOptions): str
     return command === undefined ? undefined : `Run ${command}`;
   }
   if (category === "other" || category === "search") return undefined;
+  if (toolName === "apply_patch") {
+    return patchInput(plain ? inputPreview : field("command"), options.knownPaths ?? []);
+  }
   const path = field("file_path") ?? field("notebook_path");
   return path === undefined
     ? undefined
