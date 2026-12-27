@@ -43,7 +43,8 @@ function Stage({ agents }: { agents: AgentView[] }) {
   );
 }
 
-const scene = () => (root as RootState).scene;
+const held = () => root as RootState;
+const scene = () => held().scene;
 const body = (id: string) => scene().children.find((o) => o.userData.agentId === id) as Object3D;
 const under = (id: string) => ringsAt(body(id));
 const kinds = (id: string) => under(id).map((r) => r.kind);
@@ -68,7 +69,7 @@ describe("ground rings", () => {
     ]);
     // Also as the renderer counts it: a see-through material with two sides is otherwise drawn
     // once for each.
-    const { gl, camera } = (root as RootState).get();
+    const { gl, camera } = held().get();
     const draw = gl.renderBufferDirect;
     const drawn: string[] = [];
     gl.renderBufferDirect = (...args) => {
