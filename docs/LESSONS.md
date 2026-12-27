@@ -20,6 +20,12 @@ Entry format:
 
 ## Entries
 
+### L-274. "Exit 0" was the exit of the last command
+- **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #670 · **Recorded by** lead
+- **What happened** A full check was reported as finished with exit 0. It had never run: the merge commit it should check could not be made, and the last command, a search in the log, succeeded. The log's own lines showed it.
+- **Lesson** Believe a check by what it says it did, the commit, the counts and its own exit line, and not by the exit of the command around it.
+- **Action** The lead reads the revision line and every count before a result goes into a pull request. The merge script already refuses a step without a recorded pass of the same content.
+
 ### L-273. Ask the tool, once and small
 - **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #619 · **Recorded by** lead
 - **What happened** Whether a tool can have two permission requests open at once stood as a limit through two tickets. The recorded sessions never did two things side by side, so they could not say. One short real session of each tool settled it in a few minutes, and the fault was real.

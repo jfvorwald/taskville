@@ -46,4 +46,4 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M11.38 | [Enter selects a row in the agent list while another agent is selected](https://github.com/jfvorwald/taskville/issues/606) | done | lead | none | c0f93324 | `AgentList` and `Keys` tests in 10,273 workspace and 2,052 browser tests. Merged #662 at 3883407e |
 | M11.39 | [What the picture review found](https://github.com/jfvorwald/taskville/issues/664) | done | lead | none | 41093598 | `pnpm check` 10,309 workspace and 2,083 browser tests. Merged #667 at 5659341f |
 | M11.40 | [The card you click stays where it is](https://github.com/jfvorwald/taskville/issues/669) | done | lead | none | 8a7a9b7a | `pnpm check` 10,327 workspace tests; 2,089 browser tests together with #619. Merged #671 at d62688ab |
-| M11.41 | [Lit windows and doors by day](https://github.com/jfvorwald/taskville/issues/670) | in progress | builder | none | 8a7a9b7a | See the ticket |
+| M11.41 | [Lit windows and doors by day](https://github.com/jfvorwald/taskville/issues/670) | done | builder | none | 8a7a9b7a | `pnpm check` 10,333 workspace and 2,102 browser tests. Merged #674 at 0f01573f |
