@@ -45,10 +45,10 @@ function places({ body }: Person, { width, height }: Size): Rect[] {
     [middle, under],
     [body.left - width, feet],
     [body.right, feet],
+    // Where a crowd stands round their feet: over the head. Lower, it is over somebody in front.
+    [middle, body.top - height],
     [body.left - width, under],
     [body.right, under],
-    // Where a crowd stands round their feet: over the head.
-    [middle, body.top - height],
   ].map(([x = 0, y = 0]) => {
     const left = Math.round(x);
     const top = Math.round(y);

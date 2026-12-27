@@ -19,6 +19,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { NO_PROJECT, PROJECT_HUES, projectColor } from "../agents/identity.ts";
 import type { Navigator } from "./navigator.ts";
 import { routeDots } from "./routeDots.ts";
+import { WAY_HEIGHT as Y } from "./ways.ts";
 
 // The reason for a walk, on the ground: a dotted route to the place of the agent's work, with an
 // arrowhead there, in the color of the walker's project, shown only while it walks to it (living
@@ -30,8 +31,6 @@ const SPACING = 0.65;
 const CLEAR = 0.6;
 const CAPACITY = 400;
 const HEADS = 40;
-/** Above the streets, the plaza and the light that lies on them. */
-const Y = 0.11;
 /** White, so that a mark's own color shows in it as it is. */
 const FILL = "#ffffff";
 /**
@@ -72,7 +71,7 @@ function chevron(scale: number): BufferGeometry {
   return new ShapeGeometry(shape);
 }
 
-const arrowhead = () => mark(chevron(1.35), chevron(1));
+export const arrowhead = () => mark(chevron(1.35), chevron(1));
 
 export function RouteLines({
   nav,

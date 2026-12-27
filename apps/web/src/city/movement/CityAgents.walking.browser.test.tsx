@@ -9,6 +9,7 @@ import { drawnHelpers, restingSessions } from "../crew/subagents/bodies.ts";
 import { SubagentCrew } from "../crew/subagents/SubagentCrew.tsx";
 import { CityAgents } from "./CityAgents.tsx";
 import { createLabelStore } from "./labels.ts";
+import { drawnWays } from "./ways.ts";
 
 // M11.36: a helper that crosses the city with its parent says it is on the way, as its parent does.
 
@@ -201,5 +202,30 @@ it("says nothing of a helper that goes behind the crew's marker once its parent 
     expect(scene.said.z?.at(-1)).toBe(false);
   } finally {
     await scene.unmount();
+  }
+});
+
+it("keeps the path of whoever walks for the cards, until they stand", {
+  timeout: 90_000,
+}, async () => {
+  const scene = await city([LEAD]);
+  let gone = false;
+  try {
+    await vi.waitFor(() => expect(restingSessions(scene.anchors).has("lead")).toBe(true), WAIT);
+    expect(drawnWays(scene.anchors).size).toBe(0);
+    scene.set([LEAD], "researching");
+    await vi.waitFor(() => expect(drawnWays(scene.anchors).get("lead")).toBeDefined(), WAIT);
+    const legs = drawnWays(scene.anchors).get("lead")?.length ?? 0;
+    expect(legs).toBeGreaterThan(0);
+    await vi.waitFor(() => expect(scene.said.lead?.at(-1)).toBe(false), WAIT);
+    expect(drawnWays(scene.anchors).size).toBe(0);
+    // A city that is taken down half way through a walk leaves no path behind.
+    scene.set([LEAD], "testing");
+    await vi.waitFor(() => expect(drawnWays(scene.anchors).size).toBe(1), WAIT);
+    await scene.unmount();
+    gone = true;
+    expect(drawnWays(scene.anchors).size).toBe(0);
+  } finally {
+    if (!gone) await scene.unmount();
   }
 });
