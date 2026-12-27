@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const WEB = fileURLToPath(new URL("../../../../apps/web", import.meta.url));
+const CLOCK = new URL("./clock-engine.ts", import.meta.url).href;
 
 export interface Engine {
   url: string;
@@ -31,12 +32,16 @@ const freePort = (): Promise<number> =>
     });
   });
 
-/** `spec` is the engine's E2E_SPEC: whose pairing codes it issues last, so that they survive. */
-export async function startEngine(spec = "miniature"): Promise<Engine> {
+/**
+ * `spec` is the engine's E2E_SPEC: whose pairing codes it issues last, so that they survive. With
+ * `shift`, the engine's wall clock is that many ms from this machine's (clock.ts).
+ */
+export async function startEngine(spec = "miniature", shift?: number): Promise<Engine> {
   const port = await freePort();
   const folder = mkdtempSync(join(tmpdir(), "taskville-miniature-"));
   const codesFile = join(folder, "codes.json");
-  const child = spawn(process.execPath, ["e2e/engine.ts"], {
+  const clock = shift === undefined ? [] : ["--import", CLOCK];
+  const child = spawn(process.execPath, [...clock, "e2e/engine.ts"], {
     cwd: WEB,
     env: {
       PATH: process.env.PATH ?? "",
@@ -45,6 +50,7 @@ export async function startEngine(spec = "miniature"): Promise<Engine> {
       E2E_PORT: String(port),
       E2E_SPEC: spec,
       E2E_CODES_FILE: codesFile,
+      ...(shift === undefined ? {} : { SHIFT_MS: String(shift) }),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });

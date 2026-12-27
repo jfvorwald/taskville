@@ -20,6 +20,7 @@ import { type Faults, LOOKS, measure, wear, written } from "./miniature/measure.
 import { buildingAt } from "./miniature/places.ts";
 import { movements, walking } from "./miniature/probe.ts";
 import { type City, city, STATES, type State, sideBySide } from "./miniature/states.ts";
+import { cardBoxes, end, sheet, uncovered, WINDOWS } from "./miniature/windows.ts";
 import { expect, test } from "./playwright.ts";
 import { CODES_FILE } from "./support.ts";
 
@@ -458,6 +459,154 @@ test("the measuring sees a request that is cut, covered or faint", async ({ brow
     await stage.stop();
   }
 });
+
+// Under the desktop size (M11.36), with a city of each window's own.
+for (const viewport of WINDOWS) {
+  const size = `${viewport.width} by ${viewport.height}`;
+
+  test(`a request opened by key and by click is a sheet over the reading area, ${size}`, async ({
+    browser,
+  }) => {
+    const stage = await city(browser, "everyday");
+    try {
+      const { page, commands, errors } = await stage.open({ viewport });
+      const asking = page.locator(card(SESSION.walker));
+      const review = page.getByTestId("action-card");
+      const button = (name: string) => review.getByRole("button", { name, exact: true });
+      const heading = review.getByRole("heading");
+      await expect(page.locator("[data-request]")).toHaveCount(2, { timeout: 30_000 });
+      await expect(asking).toContainText("Review here");
+      const before = await cardBoxes(page);
+      expect(before.length, "cards drawn before it opens").toBeGreaterThanOrEqual(2);
+
+      /** All of the window under the sheet's top is the sheet's, with every card under it. */
+      const fills = async (how: string) => {
+        await expect(review.getByTestId("action-card-input")).toContainText("canopy");
+        const lies = await sheet(page);
+        expect([lies.left, lies.right, lies.bottom], `the sheet's edges, ${how}`).toEqual([
+          0,
+          viewport.width,
+          viewport.height,
+        ]);
+        expect(lies.through, `seen through or over the sheet, ${how}`).toEqual([]);
+        const showing = before.filter((c) => c.top < lies.top || c.bottom > lies.bottom);
+        expect(showing, `cards the sheet leaves in sight, ${how}`).toEqual([]);
+      };
+
+      await tabTo(page, (s) => s.part === "agent-label" && /pnpm test -- canopy/.test(s.name));
+      await page.keyboard.press("Enter");
+      await expect(heading, "where the keyboard starts, opened by key").toBeFocused();
+      await fills("opened by key");
+      const passed: Stop[] = [];
+      // Where the window cuts the input, Allow once waits until it was scrolled to its end.
+      const cut = await review
+        .getByTestId("action-card-input")
+        .evaluate((e) => e.scrollHeight > e.clientHeight + 2);
+      console.log(
+        `${size}: the exact input is ${cut ? "cut, and scrolled by key" : "shown whole"}`,
+      );
+      // The card measures what it shows before it lets anyone allow.
+      await page.waitForTimeout(1_000);
+      expect(await button("Allow once").isDisabled(), "Allow once off while the input is cut").toBe(
+        cut,
+      );
+      if (cut) {
+        passed.push(...(await tabTo(page, (s) => s.name.startsWith("text:"))));
+        await page.keyboard.press("End");
+      }
+      await expect(button("Allow once")).toBeEnabled();
+      for (const name of ['button "Allow once"', 'button "Deny"', 'button "Open session"']) {
+        passed.push(...(await tabTo(page, (s) => s.name === name)));
+        expect(await uncovered(page), `${name} is not under anything`).toBe(true);
+      }
+      // All the way round: what lies under the sheet is out of reach.
+      passed.push(...(await tabTo(page, (s) => s.name.startsWith('button "Close"'))));
+      expect(await uncovered(page), "Close is not under anything").toBe(true);
+      // Whether the note field is wholly in the window has a test of its own below.
+      expect(
+        passed
+          .filter((s) => !s.ringed || !(s.onScreen || s.name.startsWith("textbox")))
+          .map((s) => `${s.name} ringed=${s.ringed} onScreen=${s.onScreen}`),
+        "focus that cannot be seen",
+      ).toEqual([]);
+      expect(
+        passed.filter((s) => s.part === "agent-label").map((s) => s.name),
+        "cards reached under the sheet",
+      ).toEqual([]);
+      await page.keyboard.press("Escape");
+      await expect(review).toHaveCount(0);
+      await expect(asking, "focus after Escape").toBeFocused();
+
+      await asking.click();
+      await fills("opened by click");
+      // What was pressed is under the sheet now, so the keyboard goes on to the heading.
+      await expect(heading, "where the keyboard is, opened by click").toBeFocused();
+      // Under the desktop size Close is the sheet's, not the card's.
+      await page.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(review).toHaveCount(0);
+      await expect(asking, "focus after Close").toBeFocused();
+      expect(commands, "commands sent").toEqual([]);
+      expect(errors, "errors in the page").toEqual([]);
+    } finally {
+      await stage.stop();
+    }
+  });
+
+  test(`the note for Deny is wholly in the window when Tab reaches it, ${size}`, async ({
+    browser,
+  }) => {
+    const stage = await city(browser, "everyday");
+    try {
+      const { page } = await stage.open({ viewport });
+      const asking = page.locator(card(SESSION.walker));
+      await expect(asking).toContainText("Review here", { timeout: 30_000 });
+      await asking.focus();
+      await page.keyboard.press("Enter");
+      const review = page.getByTestId("action-card");
+      await expect(review.getByTestId("action-card-input")).toContainText("canopy");
+      await tabTo(page, (s) => s.name.startsWith("textbox"));
+      const field = await review.getByRole("textbox").boundingBox();
+      expect(
+        (field?.y ?? 0) + (field?.height ?? 0),
+        "the foot of the focused note field, in the window",
+      ).toBeLessThanOrEqual(viewport.height);
+    } finally {
+      await stage.stop();
+    }
+  });
+
+  test(`with what opened a card gone, the header's count takes the keyboard, ${size}`, async ({
+    browser,
+  }) => {
+    for (const way of ["key", "click"]) {
+      const stage = await city(browser, "everyday");
+      try {
+        const { page, errors } = await stage.open({ viewport });
+        const asking = page.locator(card(SESSION.asker));
+        const review = page.getByTestId("action-card");
+        await expect(page.locator("[data-request]")).toHaveCount(2, { timeout: 30_000 });
+        if (way === "key") {
+          await tabTo(page, (s) => s.part === "agent-label" && /Input unknown/.test(s.name));
+          await page.keyboard.press("Enter");
+        } else {
+          await asking.click();
+        }
+        await expect(review).toContainText("Lantern Shoal");
+        await end(stage, SESSION.asker);
+        await expect(asking, `the card that was opened by ${way}`).toHaveCount(0);
+        const count = page.getByRole("button", { name: /^1 needs? you$/ });
+        await expect(count).toBeVisible();
+        const close = page.getByRole("button", { name: "Close", exact: true });
+        if (await close.isVisible()) await page.keyboard.press("Escape");
+        await expect(close).toHaveCount(0);
+        await expect(count, `focus, the card opened by ${way}`).toBeFocused();
+        expect(errors, "errors in the page").toEqual([]);
+      } finally {
+        await stage.stop();
+      }
+    }
+  });
+}
 
 /** The six signs, and the words by which each of the two requests is known. */
 const PLACES = ["Dispatch", "Workshop", "Test Lab", "Review", "Archives", "Security"];
