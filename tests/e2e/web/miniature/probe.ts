@@ -146,10 +146,19 @@ export function installProbe(): void {
     /** The letters of one node from `from` to `to` of the whole text: what cuts it cuts them. */
     const kept = ({ node, start }: (typeof nodes)[number], from: number, to: number) => {
       const range = document.createRange();
-      range.setStart(node, Math.max(0, from - start));
-      range.setEnd(node, Math.min(node.length, to - start));
+      const first = Math.max(0, from - start);
+      const last = Math.min(node.length, to - start);
+      range.setStart(node, first);
+      range.setEnd(node, last);
       const rects = [...range.getClientRects()].filter((r) => r.width > 0);
-      return rects.every((rect) => inside(rect, node.parentElement as Element));
+      const holder = node.parentElement as Element;
+      // Only the space between words may have nothing drawn: a copy with no box, or one that is
+      // not to be seen, is not there.
+      const space = node.data.slice(first, last).trim() === "";
+      if (!space && (rects.length === 0 || getComputedStyle(holder).visibility !== "visible")) {
+        return false;
+      }
+      return rects.every((rect) => inside(rect, holder));
     };
     for (let from = text.indexOf(words); from >= 0; from = text.indexOf(words, from + 1)) {
       const to = from + words.length;

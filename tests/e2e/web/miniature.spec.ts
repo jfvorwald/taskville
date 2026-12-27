@@ -695,34 +695,58 @@ test("an update that its card cuts off does not count as shown", async ({ browse
       );
     // Cuts that leave the words in the card's text: a clamp after its first line; an ellipsis
     // over the end of one line, by two pixels, one and less than one, where the letters it takes
-    // are still inside the box; and words in two nodes, the second cut by a box of its own.
-    for (const cut of ["clamp", "ellipsis 2", "ellipsis 1", "ellipsis 0.4", "second node"]) {
-      const said = cut === "second node" ? ["pnpm test -- ninety"] : words;
-      const hidden = await page.locator(asked).evaluate((button, cut) => {
-        const action = button.children[1] as HTMLElement;
-        if (cut === "clamp") {
-          action.style.width = "120px";
-          action.style.setProperty("-webkit-line-clamp", "1");
-          return action.scrollHeight - action.clientHeight;
-        }
-        if (cut === "second node") {
-          const split = document.createElement("span");
-          const tail = document.createElement("span");
-          tail.textContent = "ninety spools";
-          tail.style.cssText =
-            "display:inline-block; width:10px; overflow:hidden; white-space:nowrap";
-          split.append("pnpm test -- ", tail);
-          button.append(split);
-          return tail.scrollWidth - tail.clientWidth;
-        }
-        action.style.cssText =
-          "display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis";
-        // As wide as its words first: its own box is wider than they are.
-        action.style.width = "max-content";
-        const was = action.getBoundingClientRect().width;
-        action.style.width = `${was - Number(cut.split(" ")[1])}px`;
-        return was - action.getBoundingClientRect().width;
-      }, cut);
+    // are still inside the box; words in two nodes, the second cut by a box of its own; and a
+    // cut copy beside one that is not drawn or not seen, which is all there in the text.
+    const added: Record<string, string> = {
+      "second node": "pnpm test -- ninety",
+      "display: none copy": "pnpm test -- eighty",
+      "visibility: hidden copy": "pnpm test -- sixty",
+    };
+    for (const cut of [
+      "clamp",
+      "ellipsis 2",
+      "ellipsis 1",
+      "ellipsis 0.4",
+      ...Object.keys(added),
+    ]) {
+      const said = [added[cut] ?? (words[0] as string)];
+      const hidden = await page.locator(asked).evaluate(
+        (button, [cut, said]) => {
+          const action = button.children[1] as HTMLElement;
+          if (cut === "clamp") {
+            action.style.width = "120px";
+            action.style.setProperty("-webkit-line-clamp", "1");
+            return action.scrollHeight - action.clientHeight;
+          }
+          if (cut === "second node" || cut.endsWith("copy")) {
+            const split = document.createElement("span");
+            split.dataset.added = "";
+            const tail = document.createElement("span");
+            tail.style.cssText =
+              "display:inline-block; width:10px; overflow:hidden; white-space:nowrap";
+            if (cut === "second node") {
+              tail.textContent = "ninety spools";
+              split.append("pnpm test -- ", tail);
+            } else {
+              const copy = document.createElement("span");
+              copy.style.cssText = cut.startsWith("display") ? "display:none" : "visibility:hidden";
+              copy.textContent = said;
+              tail.textContent = said;
+              split.append(copy, tail);
+            }
+            button.append(split);
+            return tail.scrollWidth - tail.clientWidth;
+          }
+          action.style.cssText =
+            "display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis";
+          // As wide as its words first: its own box is wider than they are.
+          action.style.width = "max-content";
+          const was = action.getBoundingClientRect().width;
+          action.style.width = `${was - Number(cut.split(" ")[1])}px`;
+          return was - action.getBoundingClientRect().width;
+        },
+        [cut, said[0] as string] as const,
+      );
       expect(hidden, `the ${cut} hides some of it`).toBeGreaterThan(0);
       await expect(page.locator(asked), "the words are still in the card").toContainText(
         said[0] as string,
@@ -736,10 +760,15 @@ test("an update that its card cuts off does not count as shown", async ({ browse
       await page.locator(asked).evaluate((button) => {
         const action = button.children[1] as HTMLElement;
         action.removeAttribute("style");
-        button.querySelector("span > span[style]")?.removeAttribute("style");
+        for (const part of button.querySelectorAll("[data-added] > [style]")) {
+          part.removeAttribute("style");
+        }
       });
       // Whole again, the same wait sees it.
       await expect.poll(() => shown(cut), { message: `whole after the ${cut}` }).toBe(true);
+      await page
+        .locator(asked)
+        .evaluate((button) => button.querySelector("[data-added]")?.remove());
     }
   } finally {
     await stage.stop();
