@@ -135,6 +135,37 @@ describe("a secret beside a character that is dropped (M11.37)", () => {
     },
   );
 
+  it("is masked whichever of the characters stood for a space", () => {
+    const parts = ["one", "bearer", "a1B2c3", "D4e5a1B2", "c3D4e5"];
+    for (const [first, second, third, fourth] of [
+      ["\n", "\n", "\u200b", "\u200b"],
+      ["\u200b", "\n", "\n", "\u0000"],
+      [" ", "\u200b", "\n", "\u200b"],
+      [" ", " ", "\u0000", "\n"],
+    ] as const) {
+      const text = [parts[0], first, parts[1], second, parts[2], third, parts[3], fourth, parts[4]];
+      expect(shownName(text.join(""), 500), JSON.stringify(text)).not.toMatch(/a1B2|D4e5/u);
+    }
+  });
+
+  it("ends at the earliest secret of any reading", () => {
+    const text = `bearer\u00a0abcdefgh-gh\u200bp_${"a".repeat(36)}`;
+    expect(shownName(text, 500)).toMatch(/^bearer \[REDACTED:[a-z-]+\]…$/u);
+  });
+
+  it("keeps a name with a few such places, and an emoji made of several", () => {
+    expect(shownName(`${"ab\u200b".repeat(6)}cd`, 500)).toBe(`${"ab".repeat(6)}cd`);
+    expect(shownName("Fix 👩\u200d💻 login", 500)).toBe("Fix 👩💻 login");
+  });
+
+  it("ends a name with more of them than are tried, before the word they are in", () => {
+    const many = "ab\u200b".repeat(6);
+    expect(shownName(`one two ${many}ghp_${HEAD}\u200b${TAIL}`, 500)).toBe("one two…");
+    expect(shownName(`one two ${many}ab bearer\n${HEAD}`, 500)).toBe(`one two ${"ab".repeat(7)}…`);
+    expect(shownName(`${many}ghp_${HEAD}\n${TAIL}`, 500)).toBeUndefined();
+    expect(fileSuffix(`/r/${many}ghp_${HEAD}\u200b${TAIL}`, [])).toBe("a file");
+  });
+
   it("counts what the engine has masked already", () => {
     expect(shownName(`/work/[REDACTED:bearer-token]\n${TAIL}`, 500)).toBe(
       "/work/[REDACTED:bearer-token]…",

@@ -8,6 +8,11 @@ import { redactText } from "../../../../packages/adapters/src/redact/text.ts";
 // setting is decided where the words are put together (describe.ts).
 
 const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/gu;
+const UNPRINTABLE_RUN = new RegExp(`${UNPRINTABLE.source}+`, "gu");
+/** Runs tried both ways, for each one doubles the work. */
+const RUNS_MAX = 6;
+/** The space before the last word, where only a space that is shown ends a word. */
+const LAST_WORD = /\p{Zs}\P{Zs}*$/u;
 const LINE_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/u;
 const MASK = /\[REDACTED:([a-z-]+)\]/g;
 const NAME_MAX = 24;
@@ -19,26 +24,56 @@ const mask = (text: string): string => redactText(text).text;
 const collapse = (text: string): string =>
   text.replace(UNPRINTABLE, "").replace(/\s+/g, " ").trim();
 
+/** One way to read a recorded text. */
+interface Reading {
+  readonly text: string;
+  /** Where each unit stands in the recorded text. */
+  readonly places: readonly number[];
+}
+
+/** Every way to read `text`, each run of characters that will be dropped a space or nothing. */
+function readingsOf(text: string, runs: readonly RegExpExecArray[]): Reading[] {
+  const part = (from: number, to: number): Reading => ({
+    text: text.slice(from, to).replace(/\s/g, " "),
+    places: Array.from({ length: to - from }, (_, at) => from + at),
+  });
+  let readings = [part(0, runs[0]?.index ?? text.length)];
+  runs.forEach(({ 0: run, index }, at) => {
+    const next = part(index + run.length, runs[at + 1]?.index ?? text.length);
+    readings = readings.flatMap((so) => [
+      { text: so.text + next.text, places: [...so.places, ...next.places] },
+      { text: `${so.text} ${next.text}`, places: [...so.places, index, ...next.places] },
+    ]);
+  });
+  return readings;
+}
+
 /**
- * `text` up to its first secret, or all of it. A character that will be dropped can split a secret
- * or stand between it and the word that names it, and nobody can tell which. So it is read as
- * recorded, with spaces for those characters, and without them, and nothing past a secret is safe.
+ * `text` up to its first secret, or all of it. Characters that will be dropped can split a secret,
+ * or stand between it and the word that names it, and nobody can tell which: so every reading
+ * counts. What follows a secret may be the rest of it, so the text ends there. With more runs than
+ * are tried it ends before the word that the last one is in.
  */
-function toFirstSecret(text: string): string {
-  const marked = text.replace(UNPRINTABLE, (one) => "\0".repeat(one.length));
-  const kept = Array.from(marked.matchAll(/[^\0]/g), (one) => one.index);
-  const found = [
+function toFirstSecret(recorded: string): string {
+  const all = Array.from(recorded.matchAll(UNPRINTABLE_RUN));
+  const over = all[RUNS_MAX];
+  const text = over === undefined ? recorded : recorded.slice(0, over.index);
+  const end = over === undefined ? text.length : Math.max(0, text.search(LAST_WORD));
+  const [first] = [
     // What was masked before has its rest in here too.
     ...Array.from(text.matchAll(MASK), (one) => ({ kind: one[1] as MaskKind, start: one.index })),
-    ...redactText(text).spans,
-    ...redactText(marked.replaceAll("\0", " ")).spans,
-    ...redactText(marked.replaceAll("\0", "")).spans.map(({ kind, start }) => ({
-      kind,
-      start: kept[start] as number,
-    })),
-  ].sort((a, b) => a.start - b.start);
-  const [first] = found;
-  return first === undefined ? text : `${text.slice(0, first.start)}${maskMarker(first.kind)}…`;
+    ...redactText(recorded).spans,
+    ...readingsOf(text, all.slice(0, RUNS_MAX)).flatMap((reading) =>
+      redactText(reading.text).spans.map(({ kind, start }) => ({
+        kind,
+        start: reading.places[start] as number,
+      })),
+    ),
+  ]
+    .filter(({ start }) => start < end)
+    .sort((a, b) => a.start - b.start);
+  if (first !== undefined) return `${text.slice(0, first.start)}${maskMarker(first.kind)}…`;
+  return over === undefined || end === 0 ? text.slice(0, end) : `${text.slice(0, end)}…`;
 }
 
 /** Masked again after the characters are dropped and the spaces made one. */
