@@ -56,14 +56,15 @@ describe("FileScreen", () => {
     );
   });
 
-  it("follows the file as it changes, and shows the placeholder with no file", async () => {
+  it("follows the file as it changes, and is gone with no file", async () => {
     const source = ready();
     const view = await render(<Harness source={source} agentId="a1" path="/a/one.ts" />);
     await expect.element(page.getByTestId("file-screen")).toHaveTextContent("one.ts");
     await view.rerender(<Harness source={source} agentId="a1" path="/a/two.ts" />);
     await expect.element(page.getByTestId("file-screen")).toHaveTextContent("two.ts");
     await view.rerender(<Harness source={source} agentId="a1" path={null} />);
-    await expect.element(page.getByTestId("file-screen")).toHaveTextContent("no file");
+    await expect.element(page.getByText("bot")).toBeVisible();
+    expect(page.getByTestId("file-screen").elements()).toHaveLength(0);
   });
 
   it("renders nothing when no agent is selected", async () => {

@@ -11,17 +11,17 @@ describe("fileScreenLabel", () => {
     expect(fileScreenLabel("C:\\work\\app\\main.rs")).toBe("main.rs");
   });
 
-  it("shows a quiet placeholder when there is no current file", () => {
-    expect(fileScreenLabel(null)).toBe("no file");
-    expect(fileScreenLabel(undefined)).toBe("no file");
-    expect(fileScreenLabel("")).toBe("no file");
-    expect(fileScreenLabel("/a/b/")).toBe("no file");
+  it("has nothing to show when there is no current file", () => {
+    expect(fileScreenLabel(null)).toBeNull();
+    expect(fileScreenLabel(undefined)).toBeNull();
+    expect(fileScreenLabel("")).toBeNull();
+    expect(fileScreenLabel("/a/b/")).toBeNull();
   });
 
   it("makes hidden and reordering characters visible and keeps the label short", () => {
     const rlo = String.fromCodePoint(0x202e);
     expect(fileScreenLabel(`/a/evil${rlo}gnp.exe`)).toBe("evil<U+202E>gnp.exe");
-    const long = fileScreenLabel(`/a/${"x".repeat(200)}.ts`);
+    const long = fileScreenLabel(`/a/${"x".repeat(200)}.ts`) ?? "";
     expect(long.length).toBeLessThanOrEqual(32);
     expect(long.endsWith(".ts") || long.endsWith("\u2026")).toBe(true);
   });
