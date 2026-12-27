@@ -32,7 +32,13 @@ import {
 } from "../data/project.ts";
 import { createDataStore, type DataStore, dataStore, type SyncError } from "../data/store.ts";
 import type { CardTarget } from "../overlays/action-card/index.ts";
-import { type AttentionFeed, asksYou, EMPTY_ATTENTION_FEED } from "../overlays/header/attention.ts";
+import {
+  type AttentionFeed,
+  asksYou,
+  createProjectMarks,
+  EMPTY_ATTENTION_FEED,
+  type ProjectMark,
+} from "../overlays/header/attention.ts";
 import { attentionStore } from "../overlays/header/attentionSync.ts";
 import { getSettingsStore } from "../overlays/settings/store.ts";
 import { SESSION_HEADER } from "../pairing/pair.ts";
@@ -354,7 +360,10 @@ function mirrorInto(store: DataStore) {
 }
 
 /** What the engine's attention feed would say, from the projects the city holds. */
-function feedOf(projects: CityState["projects"]): AttentionFeed {
+function feedOf(
+  projects: CityState["projects"],
+  marks: ReadonlyMap<string, ProjectMark>,
+): AttentionFeed {
   return Object.fromEntries(
     [...projects.values()].flatMap((view) => {
       const { projectId, name } = view;
@@ -370,28 +379,29 @@ function feedOf(projects: CityState["projects"]): AttentionFeed {
         .map(known);
       return urgent.length === 0
         ? []
-        : [[projectId, { projectId, name, attention: urgent }] as const];
+        : [[projectId, { projectId, name, attention: urgent, ...marks.get(projectId) }] as const];
     }),
   );
 }
 
 /**
- * `news` is a change made by a live event; anything else was there to be read. The feed is trusted
- * once any project is read: a project's first snapshot is not news, so one still loading does not
- * hold back another's live request.
+ * Tells the attention store what the city holds. The feed is trusted as soon as the projects are
+ * listed, before any is read, so what is news never goes by whose snapshot comes first: that is
+ * said project by project (`createProjectMarks`).
  */
-function publishAttention(city: CityState, news: boolean): void {
+function publishAttention(
+  city: CityState,
+  marked: ReturnType<typeof createProjectMarks>,
+  live: string | undefined,
+): void {
   const before = attentionStore.getState();
-  const views = [...city.projects.values()];
-  const ready =
-    before.ready ||
-    (city.mode === "city" &&
-      (views.length === 0 || views.some((v) => v.state !== null || v.connection === "failed")));
-  const feed = feedOf(city.projects);
+  const ready = before.ready || city.mode === "city";
+  const readings = [...city.projects.values()].map((view) => ({
+    ...view,
+    read: view.state !== null,
+  }));
+  const feed = feedOf(city.projects, marked(readings, live));
   if (ready === before.ready && JSON.stringify(feed) === JSON.stringify(before.feed)) return;
-  // The chime and notifications compare with the last trusted feed. A feed that stops being
-  // trusted for a moment makes what follows that, unannounced.
-  if (!news && before.ready) attentionStore.setState({ ready: false });
   attentionStore.setState({ feed, ready });
 }
 
@@ -574,6 +584,7 @@ export function createLiveCity(surface: Surface) {
     const merge = createMerge(ids);
     let restated: HighlightInputs = { openAgentId: null, hoveredId: null };
     const city = createCityStore();
+    const marks = createProjectMarks();
     let pending: { projectId: string; event: StoredEnvelope } | undefined;
     let focus = mirrorInto(dataStore);
     emptyScene();
@@ -665,7 +676,7 @@ export function createLiveCity(surface: Surface) {
         }
       }
       showDrawn();
-      publishAttention(state, pending !== undefined);
+      publishAttention(state, marks, pending?.projectId);
       const selected = selectedAgent();
       const project = selected === null || history ? undefined : ids.ref(selected)?.projectId;
       if (project !== undefined && !state.projects.has(project)) selectionStore.select(null);

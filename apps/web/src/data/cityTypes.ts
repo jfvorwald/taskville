@@ -64,6 +64,14 @@ export interface ProjectView {
   readonly state: ProjectState | null;
   readonly attention: readonly Attention[];
   readonly recent: RecentEvents;
+  // The three below are for telling what the page missed from what was there to be read.
+  /** Set while events known to exist are still to be read into `state`: the number of the latest
+   * city stream that found the project behind, or 0 where no new stream did. */
+  readonly catchingUp?: number;
+  /** How often the state was found to be read from another log than before. */
+  readonly log?: number;
+  /** The last whole list of projects did not have it, so its whole log is new. */
+  readonly born?: true;
 }
 
 export interface CitySnapshot {

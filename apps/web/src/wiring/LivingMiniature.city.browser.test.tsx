@@ -237,7 +237,7 @@ describe("the all-project city", () => {
     await expect.poll(said, { timeout: 10_000 }).toContain(line);
   });
 
-  it("chimes once for a new live request, and never for what it reads to catch up", async () => {
+  it("chimes once for a new live request, and once for one missed while disconnected", async () => {
     const harness = twins();
     const { alpha, beta } = harness.projects;
     await mount(harness);
@@ -252,7 +252,7 @@ describe("the all-project city", () => {
     act(() => harness.engine.publish(...asks(alpha.emit, "second", "r2")));
     await expect.poll(() => audio.cues, WAIT).toEqual(["chime"]);
 
-    // Missed while disconnected: read from the timeline, so not announced.
+    // Missed while disconnected: read from the timeline, and announced once (M11.31).
     const reads = () => harness.engine.timelineUrls.length;
     const before = reads();
     act(() => {
@@ -262,7 +262,7 @@ describe("the all-project city", () => {
     await expect.poll(() => rows().length, WAIT).toBe(4);
     expect(reads()).toBeGreaterThan(before);
     await expect.poll(() => document.title, WAIT).toBe("(4) Taskville");
-    expect(audio.cues).toEqual(["chime"]);
+    await expect.poll(() => audio.cues, WAIT).toEqual(["chime", "chime"]);
 
     // The sounds of the project in the header work as today.
     const done = (taskId: string) =>
@@ -273,7 +273,7 @@ describe("the all-project city", () => {
         taskId,
       }) as StoredEnvelope;
     act(() => harness.engine.publish(done("k1")));
-    await expect.poll(() => audio.cues, WAIT).toEqual(["chime", "tick"]);
+    await expect.poll(() => audio.cues, WAIT).toEqual(["chime", "chime", "tick"]);
     const read = reads();
     act(() => {
       harness.engine.drop();
@@ -281,7 +281,7 @@ describe("the all-project city", () => {
     });
     await expect.poll(() => reads(), WAIT).toBeGreaterThan(read);
     await expect.poll(() => dataStore.getState().state?.tasks.k2?.status, WAIT).toBe("completed");
-    expect(audio.cues).toEqual(["chime", "tick"]);
+    expect(audio.cues).toEqual(["chime", "chime", "tick"]);
     expect(harness.peak()).toBe(1);
   });
 

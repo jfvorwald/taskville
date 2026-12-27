@@ -37,13 +37,20 @@ export interface CityState extends CitySnapshot {
 
   // Written by the sync (citySync.ts); not for UI code.
   setStream(change: Partial<Pick<CitySnapshot, "mode" | "connection" | "error">>): void;
-  /** Lists a project, or renames one already listed. */
-  addProject(projectId: string, name: string, builtin: boolean): void;
+  /** Lists a project, or renames one already listed. `born` counts only for one not yet listed. */
+  addProject(projectId: string, name: string, builtin: boolean, born?: boolean): void;
   removeProject(projectId: string): void;
   loadProject(
     projectId: string,
-    loaded: { state: ProjectState; observedAt: string | null; recent: RecentEvents },
+    loaded: {
+      state: ProjectState;
+      observedAt: string | null;
+      recent: RecentEvents;
+      /** The state is of another log than the one held before. */
+      anotherLog?: boolean;
+    },
   ): void;
+  setCatchingUp(projectId: string, stream: number | undefined): void;
   setRecent(projectId: string, recent: RecentEvents): void;
   setProjectConnection(
     projectId: string,
@@ -233,7 +240,7 @@ export function createCityStore(options: { now?: () => number } = {}): CityStore
 
       setStream: (next) => set(next),
 
-      addProject: (projectId, name, builtin) =>
+      addProject: (projectId, name, builtin, born) =>
         set((s) => {
           const view = s.projects.get(projectId);
           if (view?.name === name && view.builtin === builtin) return s;
@@ -250,6 +257,7 @@ export function createCityStore(options: { now?: () => number } = {}): CityStore
                 state: null,
                 attention: NONE,
                 recent: { status: "unavailable", events: NONE },
+                ...(born ? { born } : {}),
               };
           return derived(s, new Map(s.projects).set(projectId, next));
         }),
@@ -262,10 +270,20 @@ export function createCityStore(options: { now?: () => number } = {}): CityStore
           return derived(s, projects);
         }),
 
-      loadProject: (projectId, { state, observedAt, recent }) =>
+      loadProject: (projectId, { state, observedAt, recent, anotherLog }) =>
         change(projectId, (view) => {
-          const next = { ...view, state, cursor: state.head, observedAt, recent, error: null };
+          const held = { ...view, state, cursor: state.head, observedAt, recent, error: null };
+          // Another log is not the one that was new: nothing of it is known to be.
+          const { born: _, ...rest } = held;
+          const next: ProjectView = anotherLog ? { ...rest, log: (view.log ?? 0) + 1 } : held;
           return { ...next, attention: attentionOf(next) };
+        }),
+
+      setCatchingUp: (projectId, stream) =>
+        change(projectId, (view) => {
+          if (view.catchingUp === stream) return view;
+          const { catchingUp: _, ...rest } = view;
+          return stream === undefined ? rest : { ...rest, catchingUp: stream };
         }),
 
       setRecent: (projectId, recent) => change(projectId, (view) => ({ ...view, recent })),

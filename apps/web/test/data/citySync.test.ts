@@ -459,6 +459,102 @@ describe("a reconnect", () => {
     sameState(engine, store, "pa");
   });
 
+  // M11.31: what the page needs to tell a request it missed from one that was there to be read.
+  it("says which stream found a project behind, until it has caught up", async () => {
+    const { engine, emit } = engineWith("pa", "pb");
+    const first = engine.hold(isSnapshot);
+    const { store } = setup(engine);
+    await vi.waitFor(() => expect(first.held()).toBe(2));
+    expect(view(store, "pa").catchingUp).toBe(1);
+    first.release();
+    await settled(store, { pa: 1, pb: 1 });
+    expect(view(store, "pa").catchingUp).toBeUndefined();
+    expect(view(store, "pa").born).toBeUndefined();
+
+    const read = engine.hold(isTimeline);
+    miss(engine, emit.pa, 1);
+    engine.drop();
+    await vi.waitFor(() => expect(read.held()).toBe(1));
+    expect(view(store, "pa").catchingUp).toBe(2);
+    expect(view(store, "pb").catchingUp).toBeUndefined();
+    read.release();
+    await settled(store, { pa: 2 });
+    expect(view(store, "pa").catchingUp).toBeUndefined();
+
+    // Found by a heartbeat, on a stream that was never lost.
+    const missed = engine.hold(isTimeline);
+    miss(engine, emit.pa, 1);
+    engine.heartbeat();
+    await vi.waitFor(() => expect(missed.held()).toBe(1));
+    expect(view(store, "pa").catchingUp).toBe(0);
+    missed.release();
+    await settled(store, { pa: 3 });
+    expect(view(store, "pa").catchingUp).toBeUndefined();
+    expect(view(store, "pa").log).toBeUndefined();
+  });
+
+  it("gives a project the next stream's number where the catching up is cut off", async () => {
+    const { engine, emit } = engineWith("pa");
+    const { store } = setup(engine);
+    await settled(store, { pa: 1 });
+    const read = engine.hold(isTimeline);
+    miss(engine, emit.pa, 1);
+    engine.drop();
+    await vi.waitFor(() => expect(read.held()).toBe(1));
+    engine.drop();
+    await vi.waitFor(() => expect(view(store, "pa").catchingUp).toBe(3));
+    read.release();
+    await settled(store, { pa: 2 });
+    expect(view(store, "pa").catchingUp).toBeUndefined();
+  });
+
+  it("counts the logs a project's state was read from", async () => {
+    const { engine, emit } = engineWith("pa");
+    miss(engine, emit.pa, 5);
+    const { store } = setup(engine);
+    await settled(store, { pa: 6 });
+    engine.add("pa", [register(eventLog("pa"), "a2")]);
+    engine.drop();
+    await settled(store, { pa: 1 });
+    expect(view(store, "pa").log).toBe(1);
+  });
+
+  it("marks a project the last whole list did not have as born", async () => {
+    const { engine } = engineWith("pa");
+    const { store } = setup(engine);
+    await settled(store, { pa: 1 });
+    engine.add("pb", [register(eventLog("pb"), "a1")]);
+    engine.drop();
+    await settled(store, { pa: 1, pb: 1 });
+    expect(view(store, "pb").born).toBe(true);
+    expect(view(store, "pa").born).toBeUndefined();
+
+    engine.create("pc", [register(eventLog("pc"), "a1")]);
+    await settled(store, { pc: 1 });
+    expect(view(store, "pc").born).toBe(true);
+  });
+
+  // Breaks if a project is called new where the engine's logs are not the ones the page read.
+  it.each([
+    [
+      "a log it had started over",
+      (engine: Engine) => {
+        const project = engine.projects.get("pa");
+        if (project) project.log = [];
+      },
+    ],
+    ["a project it had is gone", (engine: Engine) => engine.projects.delete("pa")],
+  ])("calls no project born after %s", async (_, spoil) => {
+    const { engine } = engineWith("pa");
+    const { store } = setup(engine);
+    await settled(store, { pa: 1 });
+    spoil(engine);
+    engine.add("pb", [register(eventLog("pb"), "a1")]);
+    engine.drop();
+    await settled(store, { pb: 1 });
+    expect(view(store, "pb").born).toBeUndefined();
+  });
+
   it("adds, removes and renames projects from the new registry", async () => {
     const { engine } = engineWith("pa", "pb");
     const { store } = setup(engine);
