@@ -660,11 +660,25 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     return o.path.length === 0 ? o.view : undefined;
   }
 
+  /**
+   * Where `o` has a say in the place `w` stops at. Its own helpers have none unless they ask:
+   * they are planned around it, and step out of the way of its request.
+   */
+  function counts(o: Walker, w: Walker): { readonly x: number; readonly z: number } | undefined {
+    // A parent chain is short; the bound only ends one that loops.
+    let up = o.hold ? undefined : o.parentId;
+    for (let n = 0; up !== undefined && n < walkers.size; n++) {
+      if (up === w.view.id) return undefined;
+      up = walkers.get(up)?.parentId;
+    }
+    return standsAt(o);
+  }
+
   /** May `w` stand at this point of its street? Its lane offset moves the body with it. */
   function clearToStand(w: Walker, x: number, z: number): boolean {
     const body = { x: x + w.offX, z: z + w.offZ };
     for (const o of walkers.values()) {
-      const there = o === w ? undefined : standsAt(o);
+      const there = o === w ? undefined : counts(o, w);
       if (there && dist(there, body) < spacing) return false;
     }
     return plazaNodes.every((n) => !heldByOther(w, n) || dist(pos(n), { x, z }) >= spacing);
@@ -674,7 +688,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   function inTheWay(w: Walker, x: number, z: number): boolean {
     const body = { x: x + w.offX, z: z + w.offZ };
     for (const o of walkers.values()) {
-      const there = o === w ? undefined : standsAt(o);
+      const there = o === w ? undefined : counts(o, w);
       if (there && covers(body, there, o.hold)) return true;
     }
     return false;
@@ -686,7 +700,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     let head = false;
     let area = 0;
     for (const o of walkers.values()) {
-      const there = o === w ? undefined : standsAt(o);
+      const there = o === w ? undefined : counts(o, w);
       if (!there) continue;
       const by = covers.hides(body, there, o.hold);
       head ||= by.head;
@@ -783,7 +797,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   function headHidden(w: Walker, x: number, z: number): boolean {
     const body = { x: x + w.offX, z: z + w.offZ };
     for (const o of walkers.values()) {
-      const there = o === w ? undefined : standsAt(o);
+      const there = o === w ? undefined : counts(o, w);
       if (there && covers.inFront(body, there) && covers.hides(body, there, o.hold).head) {
         return true;
       }

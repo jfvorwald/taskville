@@ -120,3 +120,47 @@ describe("a fresh page load with a lead that has left", () => {
     expect(load([])).toEqual(withLead);
   });
 });
+
+// Its own helpers are planned around it and step out of the way of its request, so they have no
+// say in where it stops. One that asks itself stays where it is, and does.
+describe("a walker that asks, and its own helpers", () => {
+  /** Where the lead comes to rest for a request made on its way, with `others` drawn at `at`. */
+  function stopped(others: NavIntent[] = [], at: Record<string, Point> = {}) {
+    const nav = createNavigator({ drawnAt: (id) => at[id] });
+    const crew = new Set(others.map(({ id }) => id));
+    let now = 0;
+    const run = (ms: number) => {
+      const end = now + ms;
+      while (now < end) {
+        now += 50;
+        nav.tick(now);
+      }
+    };
+    nav.sync([work("l", "workshop"), ...others], { place: true, crew });
+    nav.tick(now);
+    nav.sync([work("l", "archives"), ...others], { nowMs: now, crew });
+    run(1_500);
+    nav.sync([work("l", "archives", { hold: true }), ...others], { nowMs: now, crew });
+    run(20_000);
+    const lead = nav.get("l");
+    if (!lead) throw new Error("no lead");
+    return { x: lead.x, z: lead.z };
+  }
+  const helper = work("l:h", null, { parentId: "l" });
+  const free = stopped();
+
+  it("stops where it would without one standing there", () => {
+    expect(stopped([helper], { "l:h": free })).toEqual(free);
+  });
+
+  it("stops where it would without a helper's helper standing there", () => {
+    const deeper = work("l:h:g", null, { parentId: "l:h" });
+    const away = { x: free.x + 8, z: free.z };
+    expect(stopped([helper, deeper], { "l:h": away, "l:h:g": free })).toEqual(free);
+  });
+
+  it("keeps off one that asks itself", () => {
+    const asking = work("l:h", null, { parentId: "l", hold: true });
+    expect(dist(stopped([asking], { "l:h": free }), free)).toBeGreaterThan(0.5);
+  });
+});
