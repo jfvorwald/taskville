@@ -259,6 +259,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   const plazaNodes = layout.graph.nodes.filter((n) => n.kind === "plaza").map((n) => n.id);
   let lastTick: number | undefined;
   let crew: ReadonlySet<string> = new Set();
+  /** Who the last `sync` named. */
+  let named: ReadonlySet<string> = new Set();
 
   const pos = (node: string) => {
     const n = nodeById(layout, node);
@@ -557,7 +559,17 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   function plazaClaim(w: Walker): string | null {
     const node = boundFor(w);
     // Asked only of a claim: this runs for everyone at every point a walker might stop.
-    return node === null || options.drawnAt?.(w.view.id) === null ? null : node;
+    return node === null || bodiless(w) ? null : node;
+  }
+
+  /**
+   * Whether `o` has no body anywhere: the crew layer says so, or, before it has drawn, `o` is one
+   * of its helpers whose parent has gone.
+   */
+  function bodiless(o: Walker): boolean {
+    const drawn = options.drawnAt?.(o.view.id);
+    if (drawn !== undefined) return drawn === null;
+    return crew.has(o.view.id) && o.parentId !== undefined && !named.has(o.parentId);
   }
 
   /** The plaza node `w`'s way or stop is at, body or none. */
@@ -922,7 +934,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   /** Whether the crew layer has just taken a helper's body away, and with it its plaza point. */
   function lostBody(w: Walker): boolean {
     const was = w.bodiless;
-    w.bodiless = options.drawnAt?.(w.view.id) === null;
+    w.bodiless = bodiless(w);
     return w.bodiless && !was;
   }
 
@@ -1048,7 +1060,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   function spawnPoint(w: Walker, parentId: string | undefined, asks: boolean): Waypoint {
     const taken = (at: { x: number; z: number }) => {
       for (const o of walkers.values()) {
-        if (o !== w && !o.view.gone && dist(o.view, at) < spacing * 1.5) return true;
+        if (o !== w && !o.view.gone && !bodiless(o) && dist(o.view, at) < spacing * 1.5) return true;
       }
       return false;
     };
@@ -1403,6 +1415,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   return {
     sync(intents, syncOptions = {}) {
       crew = syncOptions.crew ?? crew;
+      named = new Set(intents.map(({ id }) => id));
       // The walk up to this moment first, so that what is new takes effect where each one is now.
       // A long gap is a hidden page, which `tick` or the rebuild takes up.
       const { nowMs, place } = syncOptions;

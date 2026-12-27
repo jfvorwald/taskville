@@ -121,6 +121,38 @@ describe("a fresh page load with a lead that has left", () => {
   });
 });
 
+// With no area a walker waits on the plaza, where the points are few.
+describe("a fresh page load on the plaza, a helper's lead having left", () => {
+  const load = (before: NavIntent[], others: NavIntent[] = []) => {
+    const nav = createNavigator({ drawnAt: () => undefined });
+    nav.sync([...before, work("a", null, { hold: true }), ...others], {
+      place: true,
+      crew: new Set(before.map(({ id }) => id)),
+    });
+    nav.tick(0);
+    const a = nav.get("a");
+    if (!a) throw new Error("no asker");
+    return { x: a.x, z: a.z };
+  };
+  const helper = work("l:h", null, { parentId: "l" });
+
+  it("gives the asker the point a helper nobody draws would have taken", () => {
+    expect(load([helper])).toEqual(load([]));
+  });
+
+  it("does so for a helper that asks, too", () => {
+    expect(load([{ ...helper, hold: true }])).toEqual(load([]));
+  });
+
+  it("keeps a helper's place while its lead is there, whichever comes first", () => {
+    const nav = createNavigator({ drawnAt: () => undefined });
+    const intents = [helper, work("a", null), work("l", null)];
+    nav.sync(intents, { place: true, crew: new Set(["l:h"]) });
+    nav.tick(0);
+    expect(dist(nav.get("a") as Point, nav.get("l:h") as Point)).toBeGreaterThan(1);
+  });
+});
+
 // Its own helpers are planned around it and step out of the way of its request, so they have no
 // say in where it stops. One that asks itself stays where it is, and does.
 describe("a walker that asks, and its own helpers", () => {
