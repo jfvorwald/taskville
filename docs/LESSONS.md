@@ -20,6 +20,12 @@ Entry format:
 
 ## Entries
 
+### L-268. Compare a changed mask with the old one on random text
+- **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #654, #657 · **Recorded by** lead
+- **What happened** Keeping a folder's double spaces looked harmless and opened a gap in the mask twice. Then four versions of a better mask passed every example and still showed more than the old one on some random text.
+- **Lesson** Examples test what the author thought of. A mask fails on what nobody thought of.
+- **Action** For a change to a mask, run old and new on random texts of names, separators and secrets, and read every case where the new one shows more. To show text more exactly than its mask does, first prove that nothing else differs.
+
 ### L-267. A test that plays the real client finds what the parts do not
 - **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #588 · **Recorded by** lead
 - **What happened** Thousands of tests of the parts and many reviews had passed. The first test that played a whole minute on the built client, by eye and by keyboard, found five faults: a folder never shown, focus lost on Escape, a button too faint, a helper walking without a word and an asker that walked on.
