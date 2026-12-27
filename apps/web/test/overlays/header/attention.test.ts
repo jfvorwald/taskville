@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   type AttentionFeed,
   applyAttentionFrame,
+  createProjectMarks,
   createRequestNews,
   decideDesktopNotifications,
   EMPTY_ATTENTION_FEED,
@@ -285,6 +286,129 @@ describe("createRequestNews (M11.19)", () => {
     toggled(feedOf(), strict);
     toggled(guessed, strict);
     expect(toggled(guessed)).toEqual([]);
+  });
+});
+
+// M11.31 (decision #622): what opened while the page was away is announced.
+describe("createRequestNews over what the page missed (M11.31)", () => {
+  function follow(strict = false) {
+    const news = createRequestNews();
+    return (...projects: (ReturnType<typeof project> & Record<string, unknown>)[]) =>
+      news({ feed: feedOf(...projects), ready: true }, strict).map((n) => [
+        n.requestId,
+        n.reconnect,
+      ]);
+  }
+  const alpha = (...records: Attention[]) => project("alpha", records);
+
+  it("never announces what was there to be read, also when it is confirmed later", () => {
+    const next = follow(true);
+    next();
+    const read = { ...alpha(needsYou("a1", "r1"), guess("a2", "r2")), unannounced: true as const };
+    expect(next(read)).toEqual([]);
+    expect(next(alpha(needsYou("a1", "r1"), needsYou("a2", "r2")))).toEqual([]);
+    const later = alpha(needsYou("a1", "r1"), needsYou("a3", "r3"));
+    expect(next(later)).toEqual([["r3", undefined]]);
+  });
+
+  // Breaks if a half-read project is announced: what closed in the gap would sound.
+  it("says nothing of a project still catching up, and what is still open once it has", () => {
+    const next = follow();
+    next(alpha(needsYou("a1", "r1")));
+    const half = alpha(needsYou("a1", "r1"), needsYou("a2", "r2"), needsYou("a3", "r3"));
+    expect(next({ ...half, catching: true })).toEqual([]);
+    const caughtUp = alpha(needsYou("a1", "r1"), needsYou("a3", "r3"));
+    expect(next({ ...caughtUp, reconnect: 4 })).toEqual([["r3", 4]]);
+    expect(next(caughtUp)).toEqual([]);
+  });
+
+  it("calls a guess that was missed news once it is confirmed", () => {
+    const next = follow(true);
+    next();
+    expect(next({ ...alpha(guess("a1", "r1")), catching: true })).toEqual([]);
+    expect(next({ ...alpha(guess("a1", "r1")), reconnect: 2 })).toEqual([]);
+    expect(next(alpha(needsYou("a1", "r1")))).toEqual([["r1", undefined]]);
+  });
+
+  // Breaks if a subscriber that comes while a project catches up calls what it holds news later.
+  it("reads all there is at its first look, also of a project still catching up", () => {
+    const next = follow();
+    expect(next({ ...alpha(needsYou("a1", "r1")), catching: true })).toEqual([]);
+    expect(next(alpha(needsYou("a1", "r1")))).toEqual([]);
+  });
+});
+
+describe("createProjectMarks (M11.31)", () => {
+  const read = (projectId: string, more: Record<string, unknown> = {}) => ({
+    projectId,
+    read: true,
+    ...more,
+  });
+  const marks = () => {
+    const mark = createProjectMarks();
+    return (projects: Parameters<typeof mark>[0], live?: string) =>
+      Object.fromEntries(mark(projects, live));
+  };
+
+  it("reads a project's first state, and its catching up, as there to be read", () => {
+    const mark = marks();
+    expect(mark([{ projectId: "a", read: false, catchingUp: 1 }])).toEqual({});
+    expect(mark([read("a", { catchingUp: 1 })])).toEqual({ a: { unannounced: true } });
+    expect(mark([read("a")])).toEqual({ a: { unannounced: true } });
+    expect(mark([read("a")])).toEqual({});
+  });
+
+  // Breaks if a live change while the first read goes on is silenced, as it is not today.
+  it("takes a live change as news also while the first read goes on", () => {
+    const mark = marks();
+    mark([read("a", { catchingUp: 1 })]);
+    expect(mark([read("a", { catchingUp: 1 })], "a")).toEqual({});
+  });
+
+  it("holds a project back while it catches up, then says which reconnect brought it", () => {
+    const mark = marks();
+    mark([read("a"), read("b")]);
+    expect(mark([read("a", { catchingUp: 3 }), read("b")])).toEqual({ a: { catching: true } });
+    // Another project's live change leaves it held back.
+    expect(mark([read("a", { catchingUp: 3 }), read("b")], "b")).toEqual({
+      a: { catching: true },
+    });
+    expect(mark([read("a"), read("b")])).toEqual({ a: { reconnect: 3 } });
+    expect(mark([read("a"), read("b")])).toEqual({});
+    // No new stream found this one behind: it is told as a live request is.
+    mark([read("a", { catchingUp: 0 }), read("b")]);
+    expect(mark([read("a"), read("b")])).toEqual({});
+  });
+
+  // Breaks if a gone project's reconnect is handed to one made later under its ID (review 501).
+  it.each([
+    ["had been read whole", true],
+    ["was never caught up", false],
+  ])("keeps no reconnect of a project that left the list and %s", (_, whole) => {
+    const mark = marks();
+    if (whole) mark([read("a"), read("b")]);
+    mark([read("a", { catchingUp: 3 }), read("b")]);
+    mark([read("b")]);
+    expect(mark([read("a", { born: true, catchingUp: 0 }), read("b")])).toEqual({
+      a: { catching: true },
+    });
+    expect(mark([read("a", { born: true }), read("b")])).toEqual({});
+  });
+
+  it("reads another log as there to be read, and a new project as all new", () => {
+    const mark = marks();
+    mark([read("a", { log: 0 })]);
+    expect(mark([read("a", { log: 1, catchingUp: 2 })])).toEqual({ a: { unannounced: true } });
+    mark([read("a", { log: 1 })]);
+    expect(mark([read("a", { log: 1 }), read("b", { born: true, catchingUp: 4 })])).toEqual({
+      b: { catching: true },
+    });
+    expect(mark([read("a", { log: 1 }), read("b", { born: true })])).toEqual({
+      b: { reconnect: 4 },
+    });
+    // Gone and listed again, it is read as any project is.
+    mark([read("a", { log: 1 })]);
+    expect(mark([read("a", { log: 1 }), read("b")])).toEqual({ b: { unannounced: true } });
   });
 });
 

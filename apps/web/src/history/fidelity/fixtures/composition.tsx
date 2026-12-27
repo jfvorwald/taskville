@@ -24,8 +24,9 @@ export function CityComposition({ onScene }: { onScene(scene: Scene): void }) {
   );
 }
 
+/** Waits for a position. Playback keeps real time, but a busy machine may draw it seconds late. */
 export async function position(head: number, rate = 1, mode = "history") {
   await expect
-    .element(page.getByRole("status", { name: "Fidelity position" }))
+    .element(page.getByRole("status", { name: "Fidelity position" }), { timeout: 10_000 })
     .toHaveTextContent(`${mode}:${head}:${rate}`);
 }

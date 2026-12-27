@@ -138,7 +138,7 @@ Create a separate response view per credential. Leave the committed envelopes, s
 | No projects or empty | Distinguish connecting a project from a quiet connected city. Keep places and settings. Offer the existing setup steps and agent list. |
 | One or many projects | One person keeps the same scale and framing as six. With many projects keep compact filter counts, full project names in the list and global decisions. |
 | Busy | On desktop reserve all three numbered decisions and show all twelve people. Compact uses the two slots and count above. Keep the newest significant fact steady. No cycling or live auto-scroll. |
-| Stale or partial | Keep the last scene with an explicit project and observation time. Suspend the affected actions, chimes and silence inference. Mark aggregate counts partial. Never turn loss of contact into a failed turn. |
+| Stale or partial | Keep the last scene with an explicit project and observation time. Suspend the affected actions, chimes and silence inference. Once contact is back, chime once for all that opened meanwhile and is still open, and notify of each; what was already known, answered, there at the first read or from a replaced log stays silent (#622). Mark aggregate counts partial. Never turn loss of contact into a failed turn. |
 | Engine unavailable | Say “Engine offline”, keep safe last-known context, and retry with existing bounded backoff. Invalid pairing clears sensitive state and returns to pairing. Restore by cursor or snapshot, with no motion or alerts for old events. |
 | Selection or History | Preserve identity by project and agent, never screen position. Close or disable obsolete actions. Replay is explicitly dated, read-only and project-scoped. Return to current live state in one action. |
 

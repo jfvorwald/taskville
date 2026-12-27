@@ -22,14 +22,16 @@ const project = (projectId: string, ...records: FeedRecord[]) => ({
   name: projectId.toUpperCase(),
   attention: records,
 });
-const feedOf = (...projects: ReturnType<typeof project>[]): AttentionFeed =>
-  Object.fromEntries(projects.map((p) => [p.projectId, p]));
+const feedOf = (
+  ...projects: (ReturnType<typeof project> & { reconnect?: number })[]
+): AttentionFeed => Object.fromEntries(projects.map((p) => [p.projectId, p]));
 
 function rig() {
   const fake = fakeBackend();
+  const settings = fakeSettings();
   const soundscape = createSoundscape({
     backend: fake.backend,
-    settings: fakeSettings(),
+    settings,
     loadLoop: fakeLoader().instant,
     theme: "cyberpunk",
   });
@@ -61,7 +63,18 @@ function rig() {
   };
   /** Feed state as a snapshot from the engine delivers it: the feed, and ready. */
   const snapshot = (feed: AttentionFeed) => attention.setState({ feed, ready: true });
-  return { ...fake, soundscape, attention, theme, sources, emit, snapshot, listeners, strict };
+  return {
+    ...fake,
+    settings,
+    soundscape,
+    attention,
+    theme,
+    sources,
+    emit,
+    snapshot,
+    listeners,
+    strict,
+  };
 }
 
 /** Connected, the first snapshot in (so the feed is trusted), and sound enabled. */
@@ -212,6 +225,65 @@ describe("the chime follows the global attention feed", () => {
     r.snapshot(feedOf(project("alpha", needsYou("a1", "r1"))));
     r.snapshot(feedOf(project("alpha", needsYou("a1", "r1"))));
     expect(r.cues("chime")).toHaveLength(1);
+  });
+
+  // M11.31: one chime for everything one reconnect brings, also project by project.
+  it("chimes once for all that one reconnect brings, and for a live request as usual", async () => {
+    const r = await live();
+    const a = () => project("alpha", needsYou("a1", "r1"));
+    const b = () => project("beta", needsYou("b1", "r2"));
+    r.snapshot(feedOf({ ...a(), reconnect: 2 }));
+    r.snapshot(feedOf(a(), { ...b(), reconnect: 2 }));
+    expect(r.cues("chime")).toHaveLength(1);
+
+    r.snapshot(feedOf(project("alpha", needsYou("a1", "r1"), needsYou("a2", "r3")), b()));
+    expect(r.cues("chime")).toHaveLength(2);
+    r.snapshot(feedOf(project("gamma", needsYou("c1", "r4"))));
+    expect(r.cues("chime")).toHaveLength(3);
+
+    r.snapshot(feedOf({ ...project("alpha", needsYou("a3", "r5")), reconnect: 3 }));
+    expect(r.cues("chime")).toHaveLength(4);
+  });
+
+  // Breaks if a chime that could not sound uses up the reconnect's one (review 501).
+  it.each([
+    [
+      "muted",
+      (r: ReturnType<typeof rig>) => r.settings.patch({ muted: true }),
+      async (r: ReturnType<typeof rig>) => r.settings.patch({ muted: false }),
+    ],
+    [
+      "off",
+      (r: ReturnType<typeof rig>) => r.soundscape.disable(),
+      (r: ReturnType<typeof rig>) => r.soundscape.enable(),
+    ],
+  ])("chimes later for the same reconnect where the sound was %s", async (_, silence, restore) => {
+    const r = await live();
+    const a = () => project("alpha", needsYou("a1", "r1"));
+    const b = () => project("beta", needsYou("b1", "r2"));
+    silence(r);
+    r.snapshot(feedOf({ ...a(), reconnect: 2 }));
+    await restore(r);
+    await settle();
+    const before = r.cues("chime").length;
+    // What came while it could not sound is not played late.
+    r.snapshot(feedOf(a()));
+    expect(r.cues("chime")).toHaveLength(before);
+
+    r.snapshot(feedOf(a(), { ...b(), reconnect: 2 }));
+    expect(r.cues("chime")).toHaveLength(before + 1);
+  });
+
+  // Breaks if a city started anew, which counts its reconnects again, is taken for the old one.
+  it("chimes for a reconnect of a city started anew", async () => {
+    const r = await live();
+    r.snapshot(feedOf({ ...project("alpha", needsYou("a1", "r1")), reconnect: 2 }));
+
+    r.attention.setState({ feed: feedOf(), ready: false });
+    r.snapshot(feedOf());
+    r.snapshot(feedOf({ ...project("alpha", needsYou("a2", "r2")), reconnect: 2 }));
+
+    expect(r.cues("chime")).toHaveLength(2);
   });
 
   it("tells the same agent ID in two projects apart", async () => {

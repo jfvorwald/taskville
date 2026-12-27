@@ -47,14 +47,19 @@ vi.mock("../pairing/session.tsx", async (original) =>
 livingPage();
 
 /**
- * Makes a change that tells the engine by a new stream, such as a filter or History, and waits
- * until it is open: what is told before that is only read, and nothing read is announced.
+ * Makes a change that tells the engine by a new stream, such as a filter or History, does
+ * `meanwhile` while no stream is open, and waits until the new one is.
  */
-async function restreamed(harness: ReturnType<typeof appEngine>, change: () => unknown) {
+async function restreamed(
+  harness: ReturnType<typeof appEngine>,
+  change: () => unknown,
+  meanwhile = () => {},
+) {
   const stream = harness.engine.hold((url) => url.includes("view=city"));
   await change();
   await expect.poll(() => stream.held(), WAIT).toBe(1);
   await expect.poll(() => harness.engine.openStreams, WAIT).toBe(0);
+  act(meanwhile);
   stream.release();
   await expect.poll(() => harness.engine.openStreams, WAIT).toBe(1);
 }
@@ -78,8 +83,8 @@ describe("sound, title and notifications", () => {
   }
   const lost = () => page.getByText(/^Connection lost|^Taskville cannot be reached/).elements();
   /**
-   * Drops the city's stream and waits until another is live, with every project. What is told
-   * before its registry is in would be read while catching up, and nothing read so is announced.
+   * Drops the city's stream, does `meanwhile` while the page is away, and waits until another
+   * stream has listed the projects. What they missed may still be being read.
    */
   async function reconnected(harness: ReturnType<typeof appEngine>, meanwhile = () => {}) {
     await expect.poll(() => harness.engine.openStreams, WAIT).toBe(1);
@@ -153,25 +158,6 @@ describe("sound, title and notifications", () => {
     await expect.poll(() => shown.length, WAIT).toBe(3);
     expect(audio.cues).toEqual(["chime", "chime", "chime"]);
     expect(harness.commands).toEqual([]);
-  });
-
-  // Pins what is done today; whether it should change is the owner's to decide.
-  it("shows and counts what opened while the stream was away, without chime or notification", async () => {
-    const harness = twins();
-    const { alpha } = harness.projects;
-    const shown = await listening(harness, 2);
-    await expect.poll(() => document.title, WAIT).toBe("(2) Taskville");
-
-    await reconnected(harness, () => harness.engine.publish(...asks(alpha.emit, "third", "r3")));
-    const itsCard = () => document.querySelector('[data-testid="agent-label"][data-request="r3"]');
-    await expect.poll(itsCard, WAIT).not.toBeNull();
-    await expect.poll(() => document.title, WAIT).toBe("(3) Taskville");
-    expect(audio.cues).toEqual([]);
-    expect(shown).toHaveLength(0);
-    // The page is listening: what is heard live is announced.
-    act(() => harness.engine.publish(...asks(alpha.emit, "fourth", "r4")));
-    await expect.poll(() => shown.length, WAIT).toBe(1);
-    expect(audio.cues).toEqual(["chime"]);
   });
 
   // Breaks if the bridge's request is taken for a second one beside the notice it replaces.
@@ -503,6 +489,352 @@ describe("sound, title and notifications", () => {
     act(() => getSettingsStore().set("privacyMode", true));
     expect(shown.map((n) => n.closed)).toEqual([true, false]);
     expect(audio.cues).toEqual(["chime", "chime"]);
+  });
+
+  // M11.31 (decision #622): a request that opened while the page was away is announced.
+  describe("after the page was disconnected", () => {
+    type Harness = ReturnType<typeof twins>;
+    /** What was notified, as each request's project and ID. */
+    const told = (shown: ReturnType<typeof fakeNotifications>) =>
+      shown.map((n) => JSON.parse(n.tag) as string[]);
+    /** Events no stream tells of: what happens while the page is away. */
+    const missed =
+      (harness: Harness, ...events: Parameters<Harness["engine"]["append"]>) =>
+      () =>
+        harness.engine.append(...events);
+    /** A live request in alpha, waited for: what was to be told before it has been by then. */
+    async function after(
+      harness: Harness,
+      shown: ReturnType<typeof fakeNotifications>,
+      requestId = "now",
+    ) {
+      const { emit } = harness.projects.alpha;
+      act(() => harness.engine.publish(...asks(emit, `asks-${requestId}`, requestId)));
+      await expect.poll(() => told(shown), WAIT).toContainEqual(["alpha", requestId]);
+    }
+    /** Holds what beta is asked of its log, so it alone stays behind. */
+    const slowBeta = (harness: Harness) =>
+      harness.engine.hold((url) => url.includes("/v1/timelines/live%3Abeta/"));
+
+    // Breaks if what is read to catch up stays silent, or is announced again by the next one.
+    it("announces what is still open once, and nothing more after a second reconnect", async () => {
+      const harness = twins();
+      const { alpha } = harness.projects;
+      const shown = await listening(harness, 2);
+      await reconnected(harness, missed(harness, ...asks(alpha.emit, "third", "r3")));
+      await expect.poll(() => told(shown), WAIT).toEqual([["alpha", "r3"]]);
+      expect(audio.cues).toEqual(["chime"]);
+
+      await reconnected(harness);
+      await after(harness, shown);
+      expect(told(shown)).toEqual([
+        ["alpha", "r3"],
+        ["alpha", "now"],
+      ]);
+      expect(audio.cues).toEqual(["chime", "chime"]);
+    });
+
+    // Breaks if a half-read project is announced, or a known request counts as new.
+    it("says nothing of what closed in the gap, or of what was known before it", async () => {
+      const harness = twins();
+      const { alpha, beta } = harness.projects;
+      const shown = await listening(harness, 2);
+      const events = [
+        ...asks(alpha.emit, "third", "r3"),
+        closedBy(alpha.emit, "third", "r3"),
+        closedBy(beta.emit, "lead", "r1", "s1"),
+        ...asks(alpha.emit, "fourth", "r4"),
+      ];
+      await reconnected(harness, missed(harness, ...events));
+      await expect.poll(() => told(shown), WAIT).toEqual([["alpha", "r4"]]);
+      await after(harness, shown);
+      expect(told(shown)).toHaveLength(2);
+      expect(audio.cues).toEqual(["chime", "chime"]);
+    });
+
+    // Breaks if a first read is announced, also one that had to be asked again.
+    it("says nothing of what was open at the first load, also when a read of it failed", async () => {
+      const harness = twins();
+      harness.engine.fail(
+        (url) => url.includes("/projects/beta/snapshot"),
+        () => new Response(null, { status: 503 }),
+      );
+      const shown = await listening(harness, 2);
+      await after(harness, shown);
+      expect(told(shown)).toEqual([["alpha", "now"]]);
+      expect(audio.cues).toEqual(["chime"]);
+    });
+
+    it("says nothing of a project the page never read before it was disconnected", async () => {
+      const harness = twins();
+      const { alpha } = harness.projects;
+      const slow = harness.engine.hold((url) => url.includes("/projects/beta/snapshot"));
+      const shown = await listening(harness, 1);
+      await reconnected(harness, missed(harness, ...asks(alpha.emit, "third", "r3")));
+      await expect.poll(() => told(shown), WAIT).toEqual([["alpha", "r3"]]);
+      slow.release();
+      await expect.poll(() => document.title, WAIT).toBe("(3) Taskville");
+      await after(harness, shown);
+      expect(told(shown)).toHaveLength(2);
+    });
+
+    // Breaks if what is news is measured against whichever snapshot comes first (review 501).
+    it("tells a new project read before any of those the first list had", async () => {
+      const harness = twins();
+      const slow = harness.engine.hold((url) => /\/projects\/(alpha|beta)\/snapshot/.test(url));
+      const shown = await listening(harness, 0);
+      await expect.poll(() => slow.held(), WAIT).toBe(2);
+      // Nothing is read yet, so the page draws no line about its connection to wait for.
+      await restreamed(
+        harness,
+        () => act(() => harness.engine.drop()),
+        () => appears(harness, "gamma", "g1"),
+      );
+      await expect.poll(() => rows().length, WAIT).toBe(1);
+      await expect.poll(() => told(shown), WAIT).toEqual([["gamma", "g1"]]);
+      expect(audio.cues).toEqual(["chime"]);
+      slow.release();
+      await expect.poll(() => rows().length, WAIT).toBe(3);
+      await after(harness, shown);
+      expect(told(shown)).toEqual([
+        ["gamma", "g1"],
+        ["alpha", "now"],
+      ]);
+      expect(audio.cues).toEqual(["chime", "chime"]);
+    });
+
+    // Breaks if each project that catches up chimes by itself.
+    it("chimes once for projects that catch up one after the other, and tells each request", async () => {
+      const harness = twins();
+      const { alpha, beta } = harness.projects;
+      const shown = await listening(harness, 2);
+      const slow = slowBeta(harness);
+      const events = [...asks(alpha.emit, "third", "r3"), ...asks(beta.emit, "other", "r5")];
+      await reconnected(harness, missed(harness, ...events));
+      await expect.poll(() => told(shown), WAIT).toEqual([["alpha", "r3"]]);
+      expect(audio.cues).toEqual(["chime"]);
+      slow.release();
+      await expect.poll(() => told(shown), WAIT).toHaveLength(2);
+      expect(told(shown)[1]).toEqual(["beta", "r5"]);
+      expect(audio.cues).toEqual(["chime"]);
+    });
+
+    // Breaks if one project behind holds back the others, or is told before it has caught up.
+    it("tells the live projects while one is still behind, and it once it has caught up", async () => {
+      const harness = twins();
+      const { beta } = harness.projects;
+      const shown = await listening(harness, 2);
+      const slow = slowBeta(harness);
+      await reconnected(harness, missed(harness, ...asks(beta.emit, "other", "r5")));
+      await after(harness, shown);
+      expect(told(shown)).toEqual([["alpha", "now"]]);
+      expect(audio.cues).toEqual(["chime"]);
+      slow.release();
+      await expect.poll(() => told(shown), WAIT).toHaveLength(2);
+      expect(told(shown)[1]).toEqual(["beta", "r5"]);
+      expect(audio.cues).toEqual(["chime", "chime"]);
+    });
+
+    // Breaks if only a lost stream counts: a heartbeat can show what a live one never told.
+    it("tells what a heartbeat shows was missed, each time", async () => {
+      const harness = twins();
+      const { alpha } = harness.projects;
+      const shown = await listening(harness, 2);
+      for (const [agent, requestId, count] of [
+        ["third", "r3", 1],
+        ["fourth", "r4", 2],
+      ] as const) {
+        harness.engine.append(...asks(alpha.emit, agent, requestId));
+        act(() => harness.engine.heartbeat());
+        await expect.poll(() => told(shown), WAIT).toHaveLength(count);
+        expect(audio.cues).toHaveLength(count);
+      }
+    });
+
+    // A computer that slept: the stream said nothing while events went by, then ends.
+    it.each([
+      ["the connection has failed", (harness: Harness) => harness.engine.drop()],
+      ["the engine cut it off as too slow", (harness: Harness) => harness.engine.slowConsumer()],
+    ])("tells what was missed after a silent stream where %s", async (_, end) => {
+      const harness = twins();
+      const { alpha } = harness.projects;
+      const shown = await listening(harness, 2);
+      harness.engine.append(...asks(alpha.emit, "third", "r3"));
+      expect(shown).toHaveLength(0);
+      act(() => end(harness));
+      await expect.poll(() => told(shown), WAIT).toEqual([["alpha", "r3"]]);
+      expect(audio.cues).toEqual(["chime"]);
+    });
+
+    /** A project's log, started over and shorter than the page had read. */
+    const startedOver = (harness: Harness, projectId: string) => {
+      const emit = eventLog(projectId);
+      const events = asks(emit, "anew", "n1");
+      const project = harness.engine.projects.get(projectId);
+      if (project) project.log = events;
+      return emit;
+    };
+    /** A project of one request, made while nobody listens. */
+    const appears = (harness: Harness, projectId: string, requestId: string) =>
+      harness.engine.add(projectId, asks(eventLog(projectId), "anew", requestId));
+
+    // Breaks if another log's requests are taken for ones opened since.
+    it("says nothing of a log that was started over", async () => {
+      const harness = twins();
+      const { alpha } = harness.projects;
+      const shown = await listening(harness, 2);
+      let beta = eventLog("beta");
+      await reconnected(harness, () => {
+        beta = startedOver(harness, "beta");
+        harness.engine.append(...asks(alpha.emit, "third", "r3"));
+      });
+      await expect.poll(() => told(shown), WAIT).toEqual([["alpha", "r3"]]);
+      await expect.poll(() => rows().length, WAIT).toBe(3);
+      await after(harness, shown);
+      expect(told(shown)).toHaveLength(2);
+      // What the new log says from now on is told.
+      act(() => harness.engine.publish(...asks(beta, "later", "r6")));
+      await expect.poll(() => told(shown), WAIT).toContainEqual(["beta", "r6"]);
+    });
+
+    // Breaks if a project made since the last whole list is read as one always there.
+    it("tells what a project holds that was made while the page was away, or since", async () => {
+      const harness = twins();
+      const shown = await listening(harness, 2);
+      await reconnected(harness, () => appears(harness, "gamma", "g1"));
+      await expect.poll(() => told(shown), WAIT).toEqual([["gamma", "g1"]]);
+      expect(audio.cues).toEqual(["chime"]);
+      act(() => harness.engine.create("delta", asks(eventLog("delta"), "anew", "d1")));
+      await expect.poll(() => told(shown), WAIT).toContainEqual(["delta", "d1"]);
+      expect(audio.cues).toEqual(["chime", "chime"]);
+    });
+
+    // Breaks if a new project is believed although another's log was started over.
+    it("says nothing of a new project where the page cannot tell the engine is the same", async () => {
+      const harness = twins();
+      const shown = await listening(harness, 2);
+      await reconnected(harness, () => {
+        startedOver(harness, "beta");
+        appears(harness, "gamma", "g1");
+      });
+      await expect.poll(() => rows().length, WAIT).toBe(3);
+      await after(harness, shown);
+      expect(told(shown)).toEqual([["alpha", "now"]]);
+      expect(audio.cues).toEqual(["chime"]);
+    });
+
+    const teammate = async (harness: Harness) => {
+      act(() => harness.engine.publish(member(harness.projects.alpha.emit, "mate", "Mate")));
+      await expect.poll(() => rows().length, WAIT).toBe(3);
+    };
+    /** What the teammate's session asks, as `sourceId` tells it. */
+    const mateAsks = (
+      harness: Harness,
+      requestId: string,
+      more: Record<string, unknown> = {},
+      sourceId = "claude-code",
+    ) =>
+      harness.projects.alpha.emit(
+        "request.opened",
+        { requestId, kind: "permission", ...more },
+        { agentId: "mate", sessionId: "s2", sourceId },
+      );
+    const mates = () =>
+      attentionStore.getState().feed.alpha?.attention.filter((r) => r.agentId === "mate");
+
+    // Breaks if only the ID it goes by after the gap is looked for.
+    it("says nothing of a known request that comes back merged into another", async () => {
+      const harness = twins();
+      const { alpha } = harness.projects;
+      const shown = await listening(harness, 2);
+      await teammate(harness);
+      act(() => harness.engine.publish(mateAsks(harness, "notice", { toolName: "Bash" })));
+      await expect.poll(() => shown.length, WAIT).toBe(1);
+      await reconnected(harness, missed(harness, bridged(alpha.emit, "mate", "s2", "hold")));
+      await expect.poll(() => mates()?.map((r) => r.requestId), WAIT).toEqual(["hold"]);
+      await after(harness, shown);
+      expect(told(shown)).toEqual([
+        ["alpha", "notice"],
+        ["alpha", "now"],
+      ]);
+      expect(audio.cues).toEqual(["chime", "chime"]);
+    });
+
+    // Breaks if a missed guess is announced, or counts as heard once it is confirmed.
+    it("says nothing of a missed guess under strict attribution, until it is confirmed", async () => {
+      getSettingsStore().set("strictAttribution", true);
+      const harness = twins();
+      const shown = await listening(harness, 2);
+      await teammate(harness);
+      // Without a tool name, so the request that confirms it merges into it.
+      await reconnected(harness, missed(harness, mateAsks(harness, "notice", { heuristic: true })));
+      await expect.poll(() => mates()?.map((r) => r.requestId), WAIT).toEqual(["notice"]);
+      await after(harness, shown);
+      expect(told(shown)).toEqual([["alpha", "now"]]);
+      expect(audio.cues).toEqual(["chime"]);
+      act(() => harness.engine.publish(mateAsks(harness, "hold", {}, BRIDGE_SOURCE_ID)));
+      await expect.poll(() => told(shown), WAIT).toContainEqual(["alpha", "hold"]);
+      expect(mates()).toMatchObject([{ requestId: "hold", mergedRequestIds: ["notice"] }]);
+      expect(audio.cues).toEqual(["chime", "chime"]);
+    });
+
+    // Breaks if a reconnect the page asked for is told apart from the others either way.
+    it("says nothing known over a filter, History and privacy, and tells what opened in them", async () => {
+      const harness = twins();
+      const { alpha } = harness.projects;
+      const shown = await listening(harness, 2);
+      const history = () => page.getByRole("button", { name: "History", exact: true }).click();
+      const live = () => page.getByRole("button", { name: /^Back to live/ }).click(WAIT);
+      await restreamed(harness, () => act(() => filterProject("beta")));
+      await restreamed(harness, history);
+      await restreamed(harness, live);
+      act(() => getSettingsStore().set("privacyMode", true));
+      act(() => getSettingsStore().set("privacyMode", false));
+      await restreamed(harness, () => act(() => filterProject(null)));
+      expect(shown).toHaveLength(0);
+      expect(audio.cues).toEqual([]);
+
+      await restreamed(
+        harness,
+        () => act(() => filterProject("beta")),
+        missed(harness, ...asks(alpha.emit, "third", "r3")),
+      );
+      await expect.poll(() => told(shown), WAIT).toEqual([["alpha", "r3"]]);
+      expect(audio.cues).toEqual(["chime"]);
+      await restreamed(harness, history, missed(harness, ...asks(alpha.emit, "fourth", "r4")));
+      await expect.poll(() => told(shown), WAIT).toContainEqual(["alpha", "r4"]);
+      expect(audio.cues).toEqual(["chime", "chime"]);
+    });
+
+    // Breaks if "opened after" is judged by the time a source gave.
+    it.each([-3600, 3600])(
+      "goes by the engine's order with a source clock %i s off",
+      async (off) => {
+        const harness = twins();
+        const { alpha } = harness.projects;
+        const shown = await listening(harness, 2);
+        const skewed = (agentId: string, requestId: string, seconds: number) => [
+          member(alpha.emit, agentId, agentId),
+          alpha.emit(
+            "request.opened",
+            { requestId, kind: "permission", toolName: "Bash" },
+            { agentId, sourceId: BRIDGE_SOURCE_ID, at: 40, occurred: 40 + seconds },
+          ),
+        ];
+        act(() => harness.engine.publish(...skewed("third", "r3", -off)));
+        await expect.poll(() => shown.length, WAIT).toBe(1);
+        await reconnected(harness, missed(harness, ...skewed("fourth", "r4", off)));
+        await expect.poll(() => told(shown), WAIT).toContainEqual(["alpha", "r4"]);
+        await reconnected(harness);
+        await after(harness, shown);
+        expect(told(shown)).toEqual([
+          ["alpha", "r3"],
+          ["alpha", "r4"],
+          ["alpha", "now"],
+        ]);
+        expect(audio.cues).toEqual(["chime", "chime", "chime"]);
+      },
+    );
   });
 });
 describe("effects", () => {

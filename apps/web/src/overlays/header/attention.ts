@@ -10,8 +10,18 @@ import type { OverlaySettings } from "../host/types.ts";
 /** A record, with every other ID its request has been known under (one prompt, two paths). */
 export type FeedRecord = Attention & { mergedRequestIds?: readonly string[] };
 
+/** How what a project holds is to be taken for news. None of these: as it comes. */
+export interface ProjectMark {
+  /** It was there to be read: the project's first read, or another log's. Never news. */
+  unannounced?: true;
+  /** Events known to exist are still to be read, so a request here may be closed already. */
+  catching?: true;
+  /** The reconnect this was caught up after: one chime for all it brings. */
+  reconnect?: number;
+}
+
 /** One project's `needs_you` and `trouble` records. */
-export interface ProjectAttention {
+export interface ProjectAttention extends ProjectMark {
   projectId: string;
   name: string;
   attention: readonly FeedRecord[];
@@ -141,13 +151,63 @@ export interface NewRequest {
   requestId: string;
   /** Present when which agent asks was guessed. */
   heuristic?: true;
+  /** Present when it was found by catching up after this reconnect. */
+  reconnect?: number;
+}
+
+/** What the marks go by of one project. */
+export interface ProjectReading {
+  projectId: string;
+  /** A state of it is held. */
+  read: boolean;
+  catchingUp?: number;
+  log?: number;
+  born?: true;
+}
+
+/**
+ * Marks each project's part of the feed, one change of the city after another (decision #622).
+ * A project whose whole state was held, and whose log is the same, has only been told of later
+ * requests since: what it has and was not heard is news, once it has caught up. One read for the
+ * first time, or from another log, is only read, unless it is new: the last whole list did not have
+ * it. `live` is the project a live event made this change to: during a first read that is news.
+ */
+export function createProjectMarks() {
+  /** The log each project was caught up in last. */
+  const heldLog = new Map<string, number>();
+  /** The reconnect each project is being caught up after. */
+  const broughtBy = new Map<string, number>();
+  return (projects: Iterable<ProjectReading>, live?: string): Map<string, ProjectMark> => {
+    const marks = new Map<string, ProjectMark>();
+    const listed = new Set<string>();
+    for (const { projectId, read, catchingUp, log = 0, born } of projects) {
+      listed.add(projectId);
+      if (!read) continue;
+      const held = heldLog.get(projectId);
+      const known = held === undefined ? born === true : held === log;
+      if (catchingUp === undefined) heldLog.set(projectId, log);
+      else if (catchingUp > 0) broughtBy.set(projectId, catchingUp);
+      const reconnect = catchingUp === undefined ? broughtBy.get(projectId) : undefined;
+      if (catchingUp === undefined) broughtBy.delete(projectId);
+      if (!known) {
+        if (live !== projectId) marks.set(projectId, { unannounced: true });
+      } else if (catchingUp !== undefined) marks.set(projectId, { catching: true });
+      else if (reconnect !== undefined) marks.set(projectId, { reconnect });
+    }
+    // Nothing is kept of a project that is gone: one listed later under its ID is another.
+    for (const kept of [heldLog, broughtBy]) {
+      for (const projectId of kept.keys()) if (!listed.has(projectId)) kept.delete(projectId);
+    }
+    return marks;
+  };
 }
 
 /**
  * Follows the feed and says which requests each trusted update brought. A request is (project,
- * request) under any ID it has gone by. What is there in the first trusted feed, and in the one
- * after a gap, was there to be read and is never news. Under strict attribution a guess asks
- * nobody: it is news when it is confirmed, never because the setting changed.
+ * request) under any ID it has gone by. What is there in the first trusted feed, in the one after
+ * a gap, and in a project's part marked as there to be read is never news; a part still being
+ * caught up says nothing yet. Under strict attribution a guess asks nobody: it is news when it is
+ * confirmed, never because the setting changed.
  */
 export function createRequestNews() {
   /** Every ID met; true once its request can never be news again. */
@@ -163,6 +223,9 @@ export function createRequestNews() {
     }
     const news: NewRequest[] = [];
     for (const project of Object.values(feed)) {
+      // At the first look, all there is was there to be read.
+      if (trusted && project.catching) continue;
+      const read = !trusted || project.unannounced === true;
       for (const record of project.attention) {
         const { agentId, requestId, level, heuristic, since } = record;
         if (level !== "needs_you") continue;
@@ -176,7 +239,7 @@ export function createRequestNews() {
         const settled = known.includes(true);
         const asks = asksYou(record, strict);
         const first = known.length === 0 || !heuristic;
-        if (trusted && !settled && asks && first && requestId !== undefined) {
+        if (!read && !settled && asks && first && requestId !== undefined) {
           news.push({
             key: ids[0] as string,
             projectId: project.projectId,
@@ -184,9 +247,10 @@ export function createRequestNews() {
             agentId,
             requestId,
             ...(heuristic ? { heuristic: true as const } : {}),
+            ...(project.reconnect === undefined ? {} : { reconnect: project.reconnect }),
           });
         }
-        for (const id of ids) heard.set(id, !trusted || asks || settled);
+        for (const id of ids) heard.set(id, read || asks || settled);
       }
     }
     trusted = true;
