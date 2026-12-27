@@ -804,7 +804,7 @@ it("leaves History by Escape when the selected person is not in the shown moment
   await vi.waitFor(() => expect(button(/^Back to live/u)).toBeUndefined(), WAIT);
 });
 
-it("puts the keyboard on the same request after it was opened by key, or else on Agents", async () => {
+it("puts the keyboard on the same request after it was opened by key, or else in the header", async () => {
   const { engine, last } = await app();
   press("3");
   await shows(`${last}-second`);
@@ -829,7 +829,54 @@ it("puts the keyboard on the same request after it was opened by key, or else on
   (document.activeElement as HTMLElement | null)?.blur();
   selectionStore.select(null);
   // The same person still asks something else: that is another request, so it is not taken.
+  // The way to whoever still waits is the header's count (M11.36).
+  await vi.waitFor(() => expect(document.activeElement).toBe(button(/^\d+ needs? you$/u)), WAIT);
+
+  // With nobody waiting there is no count, and Agents is the nearest thing.
+  press("1");
+  await shows("asker-1-first");
+  for (const [i, [agentId, requestId]] of [
+    ["asker-1", "asker-1-first"],
+    [last, `${last}-first`],
+  ].entries()) {
+    engine.publish({
+      ...emit(
+        "request.resolved",
+        { requestId, resolution: "answered_elsewhere" },
+        { agentId, sourceId: BRIDGE_SOURCE_ID, at: 21 + i },
+      ),
+      ingestSequence: engine.log("p").length + 1,
+      sourceEventId: `gone-${i}`,
+    });
+  }
+  await vi.waitFor(() => expect(button(/^\d+ needs? you$/u)).toBeUndefined(), WAIT);
+  (document.activeElement as HTMLElement | null)?.blur();
+  selectionStore.select(null);
   await vi.waitFor(() => expect(document.activeElement).toBe(button(/^Agents/u)), WAIT);
+});
+
+it("goes to the header's count when the one whose card was pressed has gone", async () => {
+  const { engine } = askers(2);
+  const emit = eventLog("p");
+  const idle = { agentId: "idle-1", sessionId: "session-idle-1" };
+  const next = (event: ReturnType<typeof emit>, id: string) => ({
+    ...event,
+    ingestSequence: engine.log("p").length + 1,
+    sourceEventId: id,
+  });
+  engine.publish(next(register(emit, "idle-1"), "idle-registered"));
+  engine.publish(next(emit("session.started", {}, idle), "idle-started"));
+  await appOn(engine, "p", DESKTOP);
+  const card = () =>
+    document.querySelector<HTMLElement>('[data-testid="agent-label"][data-agent-id="idle-1"]');
+  await vi.waitFor(() => expect(card()).not.toBeNull(), WAIT);
+  await userEvent.click(card() as HTMLElement);
+  await vi.waitFor(() => expect(one("agent-panel")).not.toBeNull(), WAIT);
+  engine.publish(next(emit("session.ended", {}, { ...idle, at: 20 }), "idle-ended"));
+  await vi.waitFor(() => expect(card()).toBeNull(), WAIT);
+  (document.activeElement as HTMLElement | null)?.blur();
+  selectionStore.select(null);
+  await vi.waitFor(() => expect(document.activeElement).toBe(button(/^\d+ needs? you$/u)), WAIT);
 });
 
 const picker = () => document.querySelector<HTMLSelectElement>('select[aria-label="Project"]');
@@ -858,3 +905,132 @@ it.each([
     await vi.waitFor(() => expect(seen(picker())).toBe(true), WAIT);
   },
 );
+
+// M11.36: opened by key, the keyboard goes to what was opened, and never to an answer.
+
+const heading = () => one("action-card")?.querySelector<HTMLElement>("h2") ?? null;
+const onHeading = () => vi.waitFor(() => expect(document.activeElement).toBe(heading()), QUICK);
+const enterOn = async (element: HTMLElement | null | undefined, key = "{Enter}") => {
+  expect(element).toBeTruthy();
+  element?.focus();
+  await userEvent.keyboard(key);
+};
+
+/** The app, and what it sends the engine from here on: nothing, unless somebody answers. */
+async function watched(size = DESKTOP) {
+  const made = await app(size);
+  const sent: string[] = [];
+  const fetching = appFetch(made.engine);
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method !== undefined && init.method !== "GET") sent.push(String(input));
+    return fetching(input, init);
+  });
+  return { ...made, sent };
+}
+
+it.each([
+  ["Enter on its card", DESKTOP, () => enterOn(requestRow("asker-1-first"))],
+  ["Space on its card", DESKTOP, () => enterOn(requestRow("asker-1-first"), " ")],
+  ["its number", DESKTOP, async () => press("1")],
+  ["N", DESKTOP, async () => press("n")],
+  ["Enter on the header's count", DESKTOP, () => enterOn(button(/^\d+ needs? you$/u))],
+  [
+    "Enter on its row in the list",
+    DESKTOP,
+    async () => {
+      press("l");
+      const row = () =>
+        document.querySelector<HTMLElement>('[data-testid="agent-list"] [data-agent-id="asker-1"]');
+      await vi.waitFor(() => expect(row()?.textContent).toContain("Review here"), WAIT);
+      await enterOn(row());
+    },
+  ],
+  ["Enter on its row on a phone", PHONE, () => enterOn(requestRow("asker-1-first"))],
+  ["its number on a phone", PHONE, async () => press("1")],
+])("puts the keyboard on the card's heading, opened by %s", async (_name, size, open) => {
+  const { sent } = await watched(size);
+  await open();
+  await shows("asker-1-first");
+  await onHeading();
+  expect(heading()?.getAttribute("tabindex")).toBe("-1");
+  await settle();
+  expect(document.activeElement).toBe(heading());
+  // Tab goes on to the card's own controls.
+  await userEvent.tab();
+  expect(one("action-card")?.contains(document.activeElement)).toBe(true);
+  expect(sent).toEqual([]);
+});
+
+it("moves to the heading of the next one as N goes on", async () => {
+  const { last } = await app();
+  press("n");
+  await shows("asker-1-first");
+  await onHeading();
+  press("n", {}, heading() as HTMLElement);
+  await shows(`${last}-first`);
+  await onHeading();
+});
+
+it("leaves the keyboard where a click leaves it", async () => {
+  await app();
+  // By its request's words: its whole name also says how long it has waited, which moves on.
+  await page.getByRole("button", { name: /echo asker-1-first/u }).click();
+  await shows("asker-1-first");
+  await settle();
+  expect(document.activeElement).toBe(requestRow("asker-1-first"));
+});
+
+it.each(["{Escape}", "Close"])(
+  "gives the keyboard back to what opened it, from inside the card, by %s",
+  async (way) => {
+    await app();
+    await enterOn(requestRow("asker-1-first"));
+    await shows("asker-1-first");
+    await onHeading();
+    await vi.waitFor(() => expect(button(/^Open session$/u)).toBeDefined(), WAIT);
+    if (way === "Close") await enterOn(button(/^Close$/u));
+    else {
+      button(/^Open session$/u)?.focus();
+      await userEvent.keyboard(way);
+    }
+    await closed();
+    await vi.waitFor(() => expect(document.activeElement).toBe(requestRow("asker-1-first")), QUICK);
+  },
+);
+
+it("never takes the keyboard for a request that only arrives", async () => {
+  const made = askers(1);
+  const emit = eventLog("p");
+  made.engine.publish(
+    ...[
+      register(emit, "quiet"),
+      emit("session.started", {}, { agentId: "quiet", sessionId: "session-quiet" }),
+    ].map((event, i) => ({
+      ...event,
+      ingestSequence: made.engine.log("p").length + i + 1,
+      sourceEventId: `quiet-${i}`,
+    })),
+  );
+  await appOn(made.engine, "p", DESKTOP);
+  const person = () =>
+    document.querySelector<HTMLElement>('[data-testid="agent-label"][data-agent-id="quiet"]');
+  await vi.waitFor(() => expect(person()).not.toBeNull(), WAIT);
+  // Their panel is open by key when they come to need somebody: the card takes its place.
+  await enterOn(person());
+  await vi.waitFor(() => expect(one("agent-panel")).not.toBeNull(), WAIT);
+  person()?.focus();
+  await settle();
+  made.engine.publish({
+    ...emit(
+      "request.opened",
+      { requestId: "quiet-asks", kind: "permission", toolName: "Bash" },
+      { agentId: "quiet", sessionId: "session-quiet", sourceId: BRIDGE_SOURCE_ID, at: 20 },
+    ),
+    ingestSequence: made.engine.log("p").length + 1,
+    sourceEventId: "quiet-asks",
+  });
+  await vi.waitFor(() => expect(one("action-card")).not.toBeNull(), WAIT);
+  await settle();
+  expect(document.activeElement).not.toBe(heading());
+  expect(one("action-card")?.contains(document.activeElement)).toBe(false);
+});

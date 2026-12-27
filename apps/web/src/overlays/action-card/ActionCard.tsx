@@ -39,6 +39,7 @@ import {
 } from "./api.ts";
 import { copyOnlyText, formatWaiting, visibleControls } from "./format.ts";
 import { inputText } from "./input.ts";
+import { takeKeyedOpening } from "./keyedOpening.ts";
 import { type Ledger, ledgerFor } from "./ledger.ts";
 import { inputMaskSpans, type MaskSpan, markControls } from "./mask.ts";
 import { isSessionOnlyTool, recordedSessionLine } from "./sessionPreview.ts";
@@ -519,6 +520,7 @@ function CardBody({
   const boxRef = useRef<HTMLPreElement>(null);
   const cwdRef = useRef<HTMLParagraphElement>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const focusAfterReveal = useRef<number | null>(null);
   const noteId = useId();
   const [now, setNow] = useState(() => store.now());
@@ -659,6 +661,12 @@ function CardBody({
     const next = buttons.find((b) => Number(b.dataset.mask) > index) ?? buttons[0];
     (next ?? box.querySelector<HTMLElement>(`[data-revealed="${index}"]`))?.focus();
   }, [revealed]);
+
+  // Asked for by key, the keyboard goes to the heading, from where Tab reaches the card's own
+  // controls: never to an answer (M11.36). Once, and only for the card the key asked for.
+  useEffect(() => {
+    if (takeKeyedOpening()) headingRef.current?.focus();
+  }, []);
 
   // After a send the status line takes focus, so a screen reader reads the result.
   useEffect(() => {
@@ -821,7 +829,7 @@ function CardBody({
   const statusText = state !== "open" ? STATUS_TEXT[state] : notice;
   // Which namesake, as their card says it.
   const title = (
-    <h2 className={styles.title}>
+    <h2 ref={headingRef} className={styles.title} tabIndex={-1}>
       {visibleControls(headingName(projectState, target.agentId, false, target.agentName, surface))}
     </h2>
   );
@@ -902,7 +910,7 @@ function CardBody({
   if (privacyMode) {
     return (
       <InteractiveRegion className={styles.card} {...region}>
-        <h2 className={styles.title}>
+        <h2 ref={headingRef} className={styles.title} tabIndex={-1}>
           {headingName(projectState, target.agentId, true, "", surface)} · {category}
         </h2>
         {waited}

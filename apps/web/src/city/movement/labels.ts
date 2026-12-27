@@ -52,6 +52,7 @@ export function labelRows(
   crew: ReadonlySet<string> = new Set(),
   onBreak: ReadonlySet<string> = new Set(),
   words?: Words,
+  walking: ReadonlySet<string> = new Set(),
 ): MovementLabel[] {
   return entries.map((e) => {
     const p = presentationFor(e.id);
@@ -69,8 +70,9 @@ export function labelRows(
         to === undefined
           ? status
           : `${guessed ? "Possibly toward" : "Toward"} ${areaName(to)} · ${status}`,
-      // "Toward" already says it is on the way.
-      onTheWay: to === undefined && (p?.onTheWay ?? false),
+      // "Toward" already says it is on the way. A helper's own route is drawn by nobody: the crew
+      // layer knows whether it walks (M11.36).
+      onTheWay: crew.has(e.id) ? walking.has(e.id) : to === undefined && (p?.onTheWay ?? false),
       state: p?.state ?? "idle",
       urgent: urgent.has(e.id),
       ...(stop === undefined

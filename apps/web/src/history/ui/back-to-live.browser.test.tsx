@@ -12,6 +12,7 @@ import { attentionStore } from "../../overlays/header/attentionSync.ts";
 import { SessionProvider } from "../../pairing/session.tsx";
 import { HistoryControls } from "./HistoryControls.tsx";
 import { HistoryProvider, useHistoryPresentation } from "./HistoryProvider.tsx";
+import "../../styles/tokens.css";
 
 // Real composition: no new component import/API, mocked history context, or layout rectangles.
 function Presented() {
@@ -80,13 +81,18 @@ async function enter() {
   await recorded(); // Prove authenticated replay succeeded before the intended missing-pill red.
 }
 
-// Check the rendered affordance without requiring a particular CSS token, class or red shade.
-function isRed() {
+// Check the rendered affordance without requiring a particular CSS token or class: a request is
+// amber in every theme (M11.18), so its words or outline are warmer than plain text.
+function isWarm() {
   const style = getComputedStyle(pill().element());
+  // The pixel a colour paints, however the browser writes it: a mixed token is `color(srgb ...)`.
+  const paint = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
   return [style.color, style.backgroundColor, style.borderTopColor].some((color) => {
-    const channels = color.match(/[\d.]+/g)?.map(Number) ?? [];
-    const [r = 0, g = 0, b = 0, alpha = 1] = channels;
-    return alpha > 0 && r > 80 && r > g * 1.3 && r > b * 1.3;
+    paint?.clearRect(0, 0, 1, 1);
+    if (paint) paint.fillStyle = color;
+    paint?.fillRect(0, 0, 1, 1);
+    const [r = 0, g = 0, b = 0, alpha = 0] = paint?.getImageData(0, 0, 1, 1).data ?? [];
+    return alpha > 0 && r > 80 && r > g && r > b * 1.3;
   });
 }
 async function count(n: number) {
@@ -98,12 +104,12 @@ async function count(n: number) {
   await expect
     .element(pill())
     .toMatchTextContent(new RegExp(`\\b${n} ${n === 1 ? "needs" : "need"} you\\b`, "i"));
-  expect(isRed()).toBe(n > 0);
+  expect(isWarm()).toBe(n > 0);
 }
 async function clear() {
   await expect.element(pill()).toBeVisible();
   await expect.element(pill()).not.toHaveAccessibleName(/[1-9]\d* needs? you/i);
-  expect(isRed()).toBe(false);
+  expect(isWarm()).toBe(false);
 }
 
 describe("Back to live in the real history controls", () => {

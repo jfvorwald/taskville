@@ -53,6 +53,7 @@ import {
   useStrictAttribution,
 } from "./header/attentionSync.ts";
 import { CountsHeader } from "./header/CountsHeader.tsx";
+import { EngineStream } from "./header/DesktopHeader.tsx";
 import { useSize } from "./header/desktop.ts";
 import {
   countsHeaderOverlay,
@@ -247,6 +248,8 @@ export function OverlayRoot({
   useAttentionTabTitle();
   useSoundscape();
   const connection = useData((s) => s.connection);
+  // The engine's own stream, which one project's view can be behind.
+  const engine = useData((s) => s.connection, city?.scene ?? store);
   const selection = useSelection();
   const agents = useData((s) => s.state?.agents, store);
   // A numbered card asks for one request of the agent, in that agent's project's IDs.
@@ -489,15 +492,17 @@ export function OverlayRoot({
       // The live city holds every project; a recording is of one.
       const everyProject = city !== null && live;
       return (
-        <CountsHeader
-          {...props}
-          onOldest={openOldest}
-          small={size !== "desktop"}
-          liveStore={liveStore}
-          everyProject={everyProject}
-          partial={partial}
-          city={city !== null}
-        />
+        <EngineStream.Provider value={city === null ? undefined : engine}>
+          <CountsHeader
+            {...props}
+            onOldest={openOldest}
+            small={size !== "desktop"}
+            liveStore={liveStore}
+            everyProject={everyProject}
+            partial={partial}
+            city={city !== null}
+          />
+        </EngineStream.Provider>
       );
     }
     if (id === recentLineOverlay.id) return listing ? null : recent;

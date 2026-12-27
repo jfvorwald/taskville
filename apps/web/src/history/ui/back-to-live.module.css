@@ -17,9 +17,11 @@
   cursor: pointer;
 }
 
+/* A request, as every theme draws one (M11.18): amber with dark ink (M11.36). */
 .pill[data-needs-you="true"] {
-  color: #e13d4e;
-  border-color: currentColor;
+  background: var(--tv-need-bg);
+  color: var(--tv-need-ink);
+  border-color: var(--tv-need-ink);
 }
 
 .pill:focus-visible {
