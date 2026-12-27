@@ -185,6 +185,7 @@
 .folder {
   font-family: var(--tv-mono);
   font-size: 0.78rem;
+  white-space: pre-wrap;
 }
 
 .tabs {

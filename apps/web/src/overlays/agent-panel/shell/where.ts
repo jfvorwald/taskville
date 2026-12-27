@@ -14,6 +14,15 @@ export interface Where {
 }
 
 /**
+ * The whole folder, masked. Its own spaces stay, for two folders can differ in those alone, but
+ * only when nothing else is different in what the mask lets through: then nothing was hidden.
+ */
+function shownFolder(folder: string | undefined): string | undefined {
+  const shown = shownName(folder, Number.POSITIVE_INFINITY);
+  return folder?.replace(/\s+/gu, " ").trim() === shown ? folder : shown;
+}
+
+/**
  * In the presenter's words and under its masks (design "Short discriminator"). All of it is
  * recorded text or says whose work this is: ask it only for a viewer who may read that.
  */
@@ -67,10 +76,7 @@ export function whereOf(
     said.started === undefined
       ? undefined
       : `${session?.agentId === agentId ? "Started" : "Session started"} ${said.started}`;
-  const folder =
-    said.folder === undefined
-      ? undefined
-      : shownName(session?.workingDirectory, Number.POSITIVE_INFINITY);
+  const folder = said.folder === undefined ? undefined : shownFolder(session?.workingDirectory);
   const line = [said.project, RUNTIMES.get(agent.sourceId), started]
     .filter((part) => part !== undefined)
     .join(" · ");

@@ -25,6 +25,15 @@ const TITLE = "Mend the canopy";
 /** Longer than a card's own limit for a folder, with a credential past it. */
 const DEEP = `/synthetic/${"nested-worktree/".repeat(14)}`;
 const TOKEN = `ghp_${"a1B2c3D4e5".repeat(4)}`;
+/** Folders with more than one space in a row, and what the panel may say of each. */
+const SECRET = "a1B2c3D4e5".repeat(3);
+const SPACED: Record<string, readonly [folder: string, shown: string]> = {
+  Two: ["/synthetic/release  candidate", "/synthetic/release  candidate"],
+  One: ["/synthetic/release candidate", "/synthetic/release candidate"],
+  Key: [`/synthetic  x/bearer  ${SECRET}`, "/synthetic x/bearer [REDACTED:bearer-token]"],
+  Odd: [`/synthetic  x/bearer \u200b ${SECRET}`, "/synthetic x/bearer [REDACTED:bearer-token]"],
+  Break: ["/synthetic  x/re\nlease", "/synthetic x/release"],
+};
 const STARTED = localTime(at(1), Intl.DateTimeFormat().resolvedOptions().timeZone, true);
 
 const emit = eventLog("p");
@@ -64,6 +73,10 @@ const events = [
   ),
   member("Deep", { kind: "session" }),
   emit("session.started", { workingDirectory: `${DEEP}${TOKEN}/end-one` }, by("Deep", "s3")),
+  ...Object.entries(SPACED).flatMap(([id, [workingDirectory]]) => [
+    member(id, { kind: "session" }),
+    emit("session.started", { workingDirectory }, by(id, `s-${id}`)),
+  ]),
 ];
 const state = events.reduce(reduce, initialState("p"));
 
@@ -140,6 +153,14 @@ describe("where a session works", () => {
     expect(folder).not.toContain(TOKEN);
     expect(folder).not.toContain("a1B2c3");
   });
+
+  it.each(Object.entries(SPACED))(
+    "shows a folder's own spaces where nothing in it is hidden: %s",
+    async (id, [, shown]) => {
+      await panel(id);
+      expect(part("folder")?.innerText).toBe(shown);
+    },
+  );
 
   it("names the runtime of a session read from its transcript", async () => {
     await panel("Old");
