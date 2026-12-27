@@ -152,6 +152,31 @@
   content: "\200E";
 }
 
+/* Focused, a path is read whole, as it is under the pointer. */
+.file:focus {
+  direction: ltr;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.file:focus-visible {
+  outline: 2px solid var(--tv-focus);
+  outline-offset: 2px;
+}
+
+.where,
+.folder {
+  margin: 0;
+  color: var(--tv-text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* The folder is what tells two sessions of a project apart: wrapped, and none of it cut. */
+.folder {
+  font-family: var(--tv-mono);
+  font-size: 0.78rem;
+}
+
 .tabs {
   display: flex;
   flex: 1;
