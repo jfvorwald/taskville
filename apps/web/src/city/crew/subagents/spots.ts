@@ -15,6 +15,7 @@ import { CREW_INDIVIDUAL_LIMIT } from "./crew.ts";
 const FIRST_RADIUS = 1.5;
 // A little farther at a workstation, where the parent's tools and palm take room.
 const STATION_RADIUS = 1.66;
+const STATION_OUT = [0, 0.25];
 const ROW_STEP = 0.51;
 
 const DOOR_RADIUS = 0.7;
@@ -77,7 +78,7 @@ const DRAWN_HELPER = [-17, -58, 17, 7] as const;
 const DRAWN_HELPER_AT_WORK = [-29, -58, 29, 7] as const;
 // How far apart on screen two helpers, or a helper and its parent, have to stand to be drawn as
 // two bodies, from test/city/layout/drawnRobot.ts at every heading, an edge brushing at most.
-const PIP_APART = [28, 46] as const;
+const PIP_APART = [28, 48] as const;
 // Sideways, in front of its parent, behind it.
 const PARENT_APART = [32, 50, 70] as const;
 const HAND_STEP = 0.05;
@@ -465,8 +466,12 @@ const FIRST_CHOICES = firstChoices();
 
 function buildStationFormations() {
   const candidates = gridPoints(7);
+  // Nobody stands where somebody waits in line: the formation is the same whoever walked there.
   const safe = (parent: WorkstationSlot, point: Point) =>
-    clearApproach(parent, point, distance(point, ORIGIN), 1, parent, SLOT_CLEARANCE);
+    clearApproach(parent, point, distance(point, ORIGIN), 1, parent, SLOT_CLEARANCE) &&
+    WAITING_PLACES.every(
+      (place) => squaredGap(place, worldPoint(parent, point)) >= LINE_CLEARANCE ** 2,
+    );
 
   const stations = slots
     .map((station) => {
@@ -474,9 +479,11 @@ function buildStationFormations() {
       const available = candidates.filter(
         (point) => (!workshop || Math.abs(point.x) <= 2 * GRID_STEP) && safe(station, point),
       );
-      const first = firstChoices(STATION_RADIUS).find(
-        (point) => safe(station, point) && clearsAtWork(point, ORIGIN),
-      );
+      // Where the line beside a desk takes the place, farther out before anywhere else.
+      const outward = STATION_OUT.map((out) => firstChoices(STATION_RADIUS + out));
+      const first = outward[0]
+        .flatMap((_, turn) => outward.map((choices) => choices[turn]))
+        .find((point) => safe(station, point) && clearsAtWork(point, ORIGIN));
       return { station, available, points: [first ?? offset(FIRST_SPOT)] };
     })
     .sort((a, b) => a.available.length - b.available.length);
@@ -577,28 +584,13 @@ const FOLLOW_DIRECTIONS = Array.from({ length: 24 }, (_, index) =>
   offset({ angle: (index * Math.PI) / 12, radius: 1 }),
 );
 type Placement = (typeof FALLBACK_GRID)[number];
+// The usual ways round a parent, the closest for where a wall or a stop leaves no wider one.
+const WAYPOINTS = [
+  ...FIRST_CHOICES,
+  ...TRAVEL_FORMATION,
+  ...FOLLOW_DIRECTIONS.map(({ x, z }) => ({ x: x * 0.9, z: z * 0.9 })),
+];
 const AT_PARENT = asPlacement({ angle: FIRST_SPOT.angle, radius: 0 });
-
-/** Assign the small visible row together, so helpers do not trade places on arrival. */
-function parkingTargets(starts: readonly (Point | undefined)[], targets: readonly Placement[]) {
-  let best: Placement[] = [];
-  let shortest = Infinity;
-  const tryOrder = (path: Placement[], cost: number) => {
-    if (cost >= shortest) return;
-    if (path.length === starts.length) {
-      shortest = cost;
-      best = path;
-      return;
-    }
-    for (const target of targets) {
-      if (!path.includes(target)) {
-        tryOrder([...path, target], cost + distance(starts[path.length] ?? ORIGIN, target));
-      }
-    }
-  };
-  tryOrder([], 0);
-  return best;
-}
 
 function parkingPath(
   start: Point,
@@ -608,7 +600,21 @@ function parkingPath(
   if (clear(start, goal)) return [goal];
   // Search a fixed set of waypoints only when an arriving helper needs a detour. Keep the
   // resulting waypoints so it can round a corner without retargeting each frame.
-  const points = [start, goal, ...FIRST_CHOICES, ...TRAVEL_FORMATION];
+  const near = pathThrough(start, goal, WAYPOINTS, clear);
+  if (near.length) return near;
+  // Around a building or a stop the usual places give no way: every point of the ground will do.
+  const reach = Math.max(distance(start, ORIGIN), distance(goal, ORIGIN)) + 1.5;
+  const ground = FALLBACK_GRID.filter(({ radius }) => radius <= reach);
+  return pathThrough(start, goal, ground, clear);
+}
+
+function pathThrough(
+  start: Point,
+  goal: Point,
+  waypoints: readonly Point[],
+  clear: (from: Point, to: Point) => boolean,
+): Point[] {
+  const points = [start, goal, ...waypoints];
   const distances = points.map(() => Infinity);
   const parents = points.map(() => -1);
   const visited = points.map(() => false);
@@ -811,8 +817,14 @@ function handAt(angle: number, place: number, taken: readonly Point[]): number {
   return radius;
 }
 
-/** A family's reusable allocation for its current anchor and visible size. */
+/**
+ * A family's reusable allocation for its current anchor and visible size. Where it stands once its
+ * parent does is chosen by a second one that never sees it walk, so that it comes from where the
+ * parent stops and who is there, not from how often anybody looked on the way. The first walks
+ * its helpers to those places.
+ */
 export class CrewFormation {
+  private chooser: CrewFormation | undefined;
   private x = Infinity;
   private z = Infinity;
   private reach = 0;
@@ -824,6 +836,7 @@ export class CrewFormation {
   private following = false;
   private settling = false;
   private stepped = false;
+  /** The places to walk to while the parent stands; none while it is on its way. */
   private parkedTargets: readonly Placement[] = [];
   private readonly parkedPaths: (Point[] | undefined)[] = [];
   private parkedCount = 0;
@@ -847,9 +860,9 @@ export class CrewFormation {
   private readonly doors = new Map<string, number>();
   private readonly hands = new Map<string, number | undefined>();
   private readonly straight = new Set<string>();
-  private doorX = Infinity;
-  private doorZ = Infinity;
-  private doorReach = 0;
+
+  /** `chooses` is set on the one that picks the standing places: it walks nobody. */
+  constructor(private readonly chooses = false) {}
 
   at(
     parent: Point,
@@ -891,8 +904,6 @@ export class CrewFormation {
       !this.settling &&
       (continuous || !this.following)
     ) {
-      // The first quiet frame after the parent stops somewhere new.
-      if (!this.doorsAt(parent, reach)) this.assignDoors(parent, reach, false);
       return this.spots;
     }
 
@@ -914,8 +925,6 @@ export class CrewFormation {
           );
         })
       : undefined;
-    // The first still frame after a walk: what was carried there has not been looked at yet.
-    const arriving = this.stepped && !moved;
     this.stepped = moved && keepPlaces;
     const previousParent = { x: this.x, z: this.z };
     if (!keepPlaces) this.trail.length = 0;
@@ -943,17 +952,12 @@ export class CrewFormation {
     const line = lineAround(parent);
     // Standing, the family leaves every other desk and place in line to whoever may take it.
     const theirs =
-      moved || !keepPlaces
+      moved && keepPlaces
         ? []
         : [...slots, ...WAITING_PLACES].filter((place) => distance(place, parent) > OWN_PLACE);
     const leavesPlaces = (spot: Point) => {
       const at = atWorld(parent, spot, reach);
       return theirs.every((place) => distance(at, place) >= LINE_CLEARANCE);
-    };
-    // A place to draw up to that is somebody else's is looked for afresh, like any other.
-    const parkingFor = (index: number) => {
-      const target = this.parkedTargets[index];
-      return target && leavesPlaces(target) ? target : undefined;
     };
     const clear = (spot: Placement) => {
       if (!leavesPlaces(spot)) return false;
@@ -997,39 +1001,13 @@ export class CrewFormation {
     }
     this.memberIds = memberIds;
     this.placements.length = 0;
-    if (moved || !sameMembers || !keepPlaces) {
-      this.parkedTargets = [];
+    if (moved || courierMoved || !sameMembers || !keepPlaces) {
       this.parkedPaths.length = 0;
       this.parkedCount = 0;
     }
-    if (
-      !moved &&
-      keepPlaces &&
-      sameMembers &&
-      station &&
-      squaredGap(station.station, parent) < 1e-8 &&
-      reach === 1 &&
-      count <= CREW_INDIVIDUAL_LIMIT &&
-      station.spots.length >= count &&
-      this.parkedTargets.length === 0 &&
-      this.previous.some(
-        (spot, index) =>
-          spot &&
-          (!clearsOnScreen(spot, ORIGIN) ||
-            this.previous.slice(0, index).some((other) => other && !clearsOnScreen(spot, other))),
-      )
-    ) {
-      const targets = station.spots.slice(0, count);
-      if (
-        targets.every(
-          (spot, index) =>
-            clearsOnScreen(spot, ORIGIN) &&
-            targets.slice(0, index).every((other) => clearsOnScreen(spot, other)),
-        )
-      ) {
-        this.parkedTargets = parkingTargets(this.starts, targets);
-      }
-    }
+    // Still, or seen afresh after a gap: the places are the chosen ones.
+    const still = !this.chooses && (!keepPlaces || (!moved && !courierMoved));
+    this.parkedTargets = still ? this.choose(parent, reach, count, courier, memberIds) : [];
     const parked = this.parkedTargets.filter((target, index) => {
       const start = this.starts[index];
       return start && distance(start, target) < 1e-8;
@@ -1060,16 +1038,16 @@ export class CrewFormation {
       const start = this.starts[index];
       if (!spot || !start) continue;
       const firstRow = index < CREW_INDIVIDUAL_LIMIT;
-      const parking = parkingFor(index);
+      const parking = this.parkedTargets[index];
       if (
-        (preserveOffsets && (!arriving || leavesPlaces(spot))) ||
-        (parking
+        parking
           ? distance(parking, spot) < 1e-8
-          : (!firstRow || visible(spot)) &&
-            leavesPlaces(spot) &&
-            spot.radius <= this.assignedRadii[index] + MAX_OFFSET_DRIFT &&
-            clearFooting(parent, spot, reach, atWorld(previousParent, spot, reach), ownStop) &&
-            clearsSiblings(index, start, spot))
+          : preserveOffsets ||
+            ((!firstRow || visible(spot)) &&
+              leavesPlaces(spot) &&
+              spot.radius <= this.assignedRadii[index] + MAX_OFFSET_DRIFT &&
+              clearFooting(parent, spot, reach, atWorld(previousParent, spot, reach), ownStop) &&
+              clearsSiblings(index, start, spot))
       ) {
         this.placements[index] = spot;
         this.occupied.push(spot);
@@ -1078,12 +1056,11 @@ export class CrewFormation {
     }
 
     // Where the parent stands, spots and ways to the door are chosen together.
-    const planning = !keepPlaces || (!moved && this.doorsAt(parent, reach));
+    const planning = this.chooses;
     if (!keepPlaces) {
       this.doors.clear();
       this.hands.clear();
       this.straight.clear();
-      this.standAt(parent, reach);
     }
     const onFoot = onGround(parent, reach, ownStop);
     const taken: Point[][] = [];
@@ -1098,7 +1075,7 @@ export class CrewFormation {
       const held = this.placements[index];
       const travel = TRAVEL_FORMATION[index];
       const target = station?.spots[index];
-      const parking = parkingFor(index);
+      const parking = this.parkedTargets[index];
       const approach = target && (travel ? towardStation(travel, target, weight) : target);
       const firstRow = index < CREW_INDIVIDUAL_LIMIT;
       const plans = planning && !held && index < DOOR_GROUP_LIMIT;
@@ -1160,17 +1137,20 @@ export class CrewFormation {
         if (parking) {
           let path = this.parkedPaths[index];
           if (!path) {
-            path = parkingPath(
-              previous,
-              parking,
-              (start, end) =>
-                clearsDoor(start, end) &&
-                parked.every(
-                  (sibling) =>
-                    squaredDistanceToWalk(start, end, sibling) + 1e-8 >= HELPER_CLEARANCE ** 2,
-                ) &&
-                clearFooting(parent, end, reach, atWorld(parent, start, reach), ownStop),
-            );
+            const way = (besides: readonly Point[]) =>
+              parkingPath(
+                previous,
+                parking,
+                (start, end) =>
+                  clearsDoor(start, end) &&
+                  besides.every(
+                    (sibling) =>
+                      squaredDistanceToWalk(start, end, sibling) + 1e-8 >= HELPER_CLEARANCE ** 2,
+                  ) &&
+                  clearFooting(parent, end, reach, atWorld(parent, start, reach), ownStop),
+              );
+            path = way(parked);
+            if (!path.length) path = way([]);
             this.parkedPaths[index] = path;
           }
           if (path[0] && distance(previous, path[0]) < 1e-8) path.shift();
@@ -1178,20 +1158,21 @@ export class CrewFormation {
         } else if (displaced.radius > this.assignedRadii[index] + MAX_OFFSET_DRIFT) {
           aim = this.towardTrail(parent, goal, from, reach, ownStop);
         }
+        const step = (spacing: (point: Point) => boolean) =>
+          followStep(
+            previous,
+            aim,
+            stride,
+            (point) => spacing(point) && clearFooting(parent, point, reach, from, ownStop),
+            (point) => !!parking || !firstRow || visible(point),
+            !!parking,
+          );
         spot =
-          aim === previous
-            ? displaced
-            : followStep(
-                previous,
-                aim,
-                stride,
-                (point) =>
-                  clearsSiblings(index, previous, point) &&
-                  clearFooting(parent, point, reach, from, ownStop),
-                (point) => !!parking || !firstRow || visible(point),
-                !!parking,
-              );
-        this.settling ||= moved || distance(previous, spot) > 1e-8;
+          aim === previous ? displaced : step((point) => clearsSiblings(index, previous, point));
+        // Two that have to change sides pass each other: each must reach its chosen place.
+        if (parking && aim !== previous && distance(previous, spot) < 1e-8) spot = step(() => true);
+        this.settling ||=
+          moved || distance(previous, spot) > 1e-8 || (!!parking && distance(spot, parking) > 1e-8);
       }
       // Exceptionally large families can share reachable ground after exhausting the grid.
       // Keep their bots individually represented so their attention cues still draw.
@@ -1217,7 +1198,7 @@ export class CrewFormation {
     }
     this.assignedRadii.length = count;
     this.spots.length = count;
-    this.assignDoors(parent, reach, moved);
+    this.assignDoors(parent, reach);
     return this.spots;
   }
 
@@ -1225,23 +1206,43 @@ export class CrewFormation {
     return this.memberIds?.[index] ?? String(index);
   }
 
-  private doorsAt(parent: Point, reach: number): boolean {
-    return this.doorX === parent.x && this.doorZ === parent.z && this.doorReach === reach;
-  }
-
-  private standAt(parent: Point, reach: number): void {
-    this.doorX = parent.x;
-    this.doorZ = parent.z;
-    this.doorReach = reach;
+  /** The places the family stands in with its parent still here, and their ways to the door. */
+  private choose(
+    parent: Point,
+    reach: number,
+    count: number,
+    courier: Point | undefined,
+    memberIds: readonly string[] | undefined,
+  ): readonly Placement[] {
+    let chooser = this.chooser;
+    // Who comes and goes while the parent stands leaves the others where they are.
+    if (
+      !chooser ||
+      chooser.x !== parent.x ||
+      chooser.z !== parent.z ||
+      chooser.reach !== reach ||
+      chooser.courierX !== courier?.x ||
+      chooser.courierZ !== courier?.z
+    ) {
+      chooser = new CrewFormation(true);
+      this.chooser = chooser;
+    }
+    chooser.at(parent, reach, count, 0, courier, memberIds);
+    this.doors.clear();
+    for (const [id, door] of chooser.doors) this.doors.set(id, door);
+    this.hands.clear();
+    for (const [id, hand] of chooser.hands) this.hands.set(id, hand);
+    this.straight.clear();
+    for (const id of chooser.straight) this.straight.add(id);
+    return chooser.placements as Placement[];
   }
 
   /**
    * Give each helper of a group its own way to the door, clear of every other helper's whole
    * way, so the order and timing of their returns do not matter. A helper keeps its way while
-   * others come and go. Once the parent has stopped somewhere new, ways that no longer fit
-   * there are chosen again.
+   * others come and go.
    */
-  private assignDoors(parent: Point, reach: number, moving: boolean): void {
+  private assignDoors(parent: Point, reach: number): void {
     const ids = this.spots.map((_, index) => this.idAt(index));
     for (const id of this.doors.keys()) if (!ids.includes(id)) this.doors.delete(id);
     for (const id of this.hands.keys()) {
@@ -1250,18 +1251,11 @@ export class CrewFormation {
         this.straight.delete(id);
       }
     }
-    const recheck = !this.doorsAt(parent, reach) && !moving && !this.settling;
-    if (recheck) {
-      this.standAt(parent, reach);
-      this.hands.clear();
-      this.straight.clear();
-    }
-
     const pending: number[] = [];
     for (const [index, id] of ids.entries()) {
       const kept = this.doors.get(id);
       this.spots[index].doorAngle = kept;
-      if (index < DOOR_GROUP_LIMIT && (kept === undefined || recheck)) pending.push(index);
+      if (index < DOOR_GROUP_LIMIT && kept === undefined) pending.push(index);
     }
     if (pending.length === 0) {
       this.assignHands(ids);
@@ -1271,7 +1265,7 @@ export class CrewFormation {
     const spots = this.spots.map(({ angle, radius }) => ({ angle, radius: radius / reach }));
     const taken = spots.slice(0, DOOR_GROUP_LIMIT).flatMap((spot, index) => {
       const kept = this.doors.get(ids[index]);
-      return kept === undefined || recheck ? [] : [wayHome(spot, kept)];
+      return kept === undefined ? [] : [wayHome(spot, kept)];
     });
 
     const ownStop = this.ownStation ?? STOPS.find((stop) => distance(stop, parent) < 0.01);
