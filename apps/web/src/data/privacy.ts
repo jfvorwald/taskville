@@ -32,22 +32,29 @@ const collapse = (text: string): string =>
  */
 function mayHoldSecret(text: string): boolean {
   if (text.length > READ_MAX || text.includes("[REDACTED:")) return true;
-  const plain = text.replace(/\p{Zs}+/gu, " ");
   let readings = [""];
   let from = 0;
-  for (const { 0: gap, index } of plain.matchAll(GAP)) {
+  for (const { 0: gap, index } of text.matchAll(GAP)) {
     if (gap.search(UNPRINTABLE) === -1) continue;
     const ways = LINE_BREAK.test(gap) ? ["", " ", "\n"] : ["", " "];
     const next = readings.length * ways.length;
-    if (next > READINGS_MAX || next * plain.length > READ_MAX) return true;
-    const part = plain.slice(from, index);
+    if (next > READINGS_MAX || next * text.length > READ_MAX) return true;
+    const part = text.slice(from, index);
     readings = readings.flatMap((so) => ways.map((way) => `${so}${part}${way}`));
     from = index + gap.length;
   }
-  const rest = plain.slice(from);
-  // As recorded, and just as it will be shown, besides.
-  return [text, collapse(text), ...readings.map((so) => `${so}${rest}`)].some(
-    (reading) => redactText(reading).spans.length > 0,
+  const rest = text.slice(from);
+  readings = readings.map((so) => `${so}${rest}`);
+  const all = new Set([
+    text,
+    // Just as it will be shown.
+    collapse(text),
+    ...readings,
+    ...readings.map((reading) => reading.replace(/\p{Zs}+/gu, " ")),
+  ]);
+  // A part of a path can be shown without what is in front of it.
+  return [...all].some((reading) =>
+    [reading, ...reading.split(/[\\/]+/u)].some((one) => redactText(one).spans.length > 0),
   );
 }
 

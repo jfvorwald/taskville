@@ -70,6 +70,16 @@ describe("identify", () => {
     expect(named(agents)).toEqual(["Ada x/kite", "Ada y/kite", "Ada shoal"]);
   });
 
+  it("uses no folder that may not be shown (M11.37)", () => {
+    const hidden = `/work/bearer\n${"a1B2c3D4e5".repeat(2)}`;
+    const agents = [ada("1", { folder: hidden }), ada("2", { started: "11:53:00" })];
+    expect(named(agents)).toEqual(["Ada 11:52", "Ada kite"]);
+    expect(named([ada("1", { folder: "/work/a file" }), ada("2")])).toEqual([
+      "Ada a file",
+      "Ada kite",
+    ]);
+  });
+
   it("uses the local start time for the same folder", () => {
     const agents = [ada("1"), ada("2", { started: "11:53:00" })];
     expect(named(agents)).toEqual(["Ada 11:52", "Ada 11:53"]);
