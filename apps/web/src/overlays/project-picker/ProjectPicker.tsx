@@ -26,11 +26,12 @@ import type { OtherProjectNeedsYou } from "../header/attention.ts";
 import { useNarrow, useWide } from "../header/desktop.ts";
 import styles from "../header/header.module.css";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
-import { FEW_FILTERS, filtered, leftOut } from "./filtered.ts";
+import { FittedRow } from "./FittedRow.tsx";
+import { FEW_FILTERS, FILTERS, filtered, leftOut } from "./filtered.ts";
 import { projectTint, publishProjectNames, useProjectLabel } from "./registry.ts";
 
 const REMEMBERED_KEY = "taskville.project";
-/** A name over this many characters may be shortened further where the row is short of room. */
+/** A name over this many characters may be shortened where the row is short of room. */
 const LONG_NAME = 10;
 
 function readRemembered(): string | null {
@@ -62,6 +63,8 @@ export interface ProjectPickerProps {
   readonly everyProject?: boolean | undefined;
   /** The row has more to say (History, or the way back): where it is narrow, one filter less. */
   readonly crowded?: boolean | undefined;
+  /** What stands beside the filters: when it changes, they are fitted into the row again. */
+  readonly beside?: string | undefined;
   /** The engine is not reached, so nothing is being read. */
   readonly offline?: boolean | undefined;
 }
@@ -159,6 +162,7 @@ async function fetchProjects(
 
 function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
   const { secret, filters, everyProject = false, crowded = false, offline = false } = props;
+  const { beside = "" } = props;
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const currentProjectId = useCurrentProjectId();
   const filter = useProjectFilter();
@@ -272,46 +276,56 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
       .filter((other) => !known.has(other.projectId))
       .map(({ projectId, name }) => ({ id: projectId, name, roots: [], builtin: false, head: 1 })),
   ];
-  const room = wide ? undefined : FEW_FILTERS - (crowded ? 1 : 0);
-  let chips = filtered(all, chosen ?? "", needs, room);
-  // Three filters with words like "not loaded" leave no room for the names: then one fewer.
-  const notes = chips.flatMap((p) => unread.get(p.id) ?? []);
-  if (notes.length > 2 && notes.includes("not loaded")) {
-    chips = filtered(all, chosen ?? "", needs, FEW_FILTERS - (wide ? 0 : 1));
-  }
+  const most = wide ? FILTERS : FEW_FILTERS - (crowded ? 1 : 0);
+  const chips = (room: number) => filtered(all, chosen ?? "", needs, Math.max(1, room));
+  const words = chips(most).map((p) => [called(p.id, p.name), unread.get(p.id), needs.get(p.id)]);
   return (
-    <InteractiveRegion className={styles.filters} role="group" aria-label="Projects">
-      {chips.map((p) => {
-        const note = unread.get(p.id);
-        // Of a project that was not read, no count is shown: it could only be short.
-        const waiting = note === undefined ? needs.get(p.id) : undefined;
-        const said =
-          waiting === undefined ? note : `${waiting} need${waiting === 1 ? "s" : ""} you`;
-        const name = called(p.id, p.name);
-        return (
-          <button
-            type="button"
-            key={p.id}
-            className={styles.filter}
-            style={{ "--tv-project": projectTint(p.id) } as CSSProperties}
-            aria-pressed={p.id === chosen}
-            title={name}
-            data-long={name.length > LONG_NAME || undefined}
-            aria-label={said === undefined ? undefined : `${name}: ${said}`}
-            onFocus={refresh}
-            onClick={() => choose(p.id)}
-          >
-            <span className={styles.dot} aria-hidden="true" />
-            <bdi>{name}</bdi>
-            {/* A real space: a flex box draws none, but what is read as the chip's text has one. */}
-            {said !== undefined && " "}
-            {note !== undefined && <span className={styles.unread}>{note}</span>}
-            {waiting !== undefined && <span className={styles.waiting}>{waiting}</span>}
-          </button>
-        );
-      })}
-      {leftOut(offered, chips) && list("Project")}
-      {everyProject && filter !== null && <AllProjects />}
-    </InteractiveRegion>
+    <FittedRow
+      className={styles.filters}
+      role="group"
+      aria-label="Projects"
+      most={most}
+      watch={JSON.stringify([beside, chosen, words])}
+    >
+      {(room) => (
+        <>
+          {chips(room).map((p) => {
+            const note = unread.get(p.id);
+            // Of a project that was not read, no count is shown: it could only be short.
+            const waiting = note === undefined ? needs.get(p.id) : undefined;
+            const said =
+              waiting === undefined ? note : `${waiting} need${waiting === 1 ? "s" : ""} you`;
+            const name = called(p.id, p.name);
+            return (
+              <button
+                type="button"
+                key={p.id}
+                className={styles.filter}
+                style={{ "--tv-project": projectTint(p.id) } as CSSProperties}
+                aria-pressed={p.id === chosen}
+                title={name}
+                data-long={name.length > LONG_NAME || undefined}
+                data-last={room === 0 || undefined}
+                aria-label={said === undefined ? undefined : `${name}: ${said}`}
+                onFocus={refresh}
+                onClick={() => choose(p.id)}
+              >
+                <span className={styles.dot} aria-hidden="true" />
+                <bdi>{name}</bdi>
+                {/* A real space: a flex box draws none, but what is read as the chip's text has one. */}
+                {said !== undefined && " "}
+                {note !== undefined && <span className={styles.unread}>{note}</span>}
+                {waiting !== undefined && <span className={styles.waiting}>{waiting}</span>}
+              </button>
+            );
+          })}
+          {leftOut(offered, chips(room)) && list("Project")}
+          {/* The first choice of the list is the same way back, where the row has no room for both. */}
+          {everyProject && filter !== null && (room > 0 || !leftOut(offered, chips(room))) && (
+            <AllProjects />
+          )}
+        </>
+      )}
+    </FittedRow>
   );
 }

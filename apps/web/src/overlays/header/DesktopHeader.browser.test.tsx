@@ -417,8 +417,11 @@ it.each([
     engine.fail((url) => isSnapshot(url) && url.includes("/r/"), garbled, 1_000);
   });
   await expect.element(tab("Project q: loading"), WAIT).toBeVisible();
-  await expect.element(tab("Project r: not loaded"), WAIT).toBeVisible();
   await expect.element(tab("Project p: 1 needs you"), WAIT).toBeVisible();
+  // At the narrowest there is room for two, and the third is in the list.
+  const third = page.getByRole("option", { name: "Project r (not loaded)" });
+  if (width < 1280) await expect.element(third, WAIT).toBeInTheDocument();
+  else await expect.element(tab("Project r: not loaded"), WAIT).toBeVisible();
   await document.fonts.ready;
 
   const badge = tab("Project p: 1 needs you").element().lastElementChild as Element;
@@ -426,7 +429,9 @@ it.each([
     ["Project q: loading", "loading"],
     ["Project r: not loaded", "not loaded"],
   ] as const) {
-    const said = tab(name).element().lastElementChild as Element;
+    const said = tab(name).query()?.lastElementChild;
+    if (!said && mark === "not loaded" && width < 1280) continue;
+    if (!said) throw new Error(`${name} is not in the row`);
     expect(said.textContent).toBe(mark);
     expect(type(said)).toEqual(type(badge));
   }
@@ -452,10 +457,13 @@ it.each([
     engine.hold(isSnapshot);
   });
   const chips = () => page.getByRole("button", { name: /^WWWWWWWWW\d: loading$/u }).elements();
-  await expect.poll(() => chips().length, WAIT).toBeGreaterThanOrEqual(3);
+  await expect.poll(() => chips().length, WAIT).toBeGreaterThanOrEqual(1);
   await expect.element(partialSign()).toBeVisible();
   await document.fonts.ready;
   expect(crowding()).toEqual([]);
+  // Who is not in the row is in the list.
+  const others = page.getByRole("option", { name: /^WWWWWWWWW\d \(loading\)$/u });
+  expect(others.elements()).toHaveLength(5);
   // A filter that gave way ends its name with an ellipsis: nothing spills, and each still has some.
   for (const chip of chips()) {
     expect(chip.scrollWidth).toBeLessThanOrEqual(chip.clientWidth + 1);
@@ -529,7 +537,7 @@ it.each([
       engine.fail(isSnapshot, garbled, 1_000);
     });
     const chips = () => page.getByRole("button", { name: /: not loaded$/u }).elements();
-    await expect.poll(() => chips().length, WAIT).toBeGreaterThanOrEqual(2);
+    await expect.poll(() => chips().length, WAIT).toBeGreaterThanOrEqual(1);
     await expect.element(partialSign()).toBeVisible();
     await document.fonts.ready;
     expect(crowding()).toEqual([]);
@@ -543,8 +551,8 @@ it.each([
   },
 );
 
-it("keeps all four who ask in the row where only others were not loaded", async () => {
-  await page.viewport(1440, 900);
+it("keeps all four who ask in the row where others were not loaded and there is room", async () => {
+  await page.viewport(1600, 900);
   await city((engine) => {
     for (const project of ["a", "b", "c", "d"]) {
       const emit = eventLog(project);
@@ -563,6 +571,89 @@ it("keeps all four who ask in the row where only others were not loaded", async 
     .element(page.getByRole("option", { name: "Project e (not loaded)" }), WAIT)
     .toBeInTheDocument();
   expect(chips(/: 1 needs you$/u)).toHaveLength(4);
+  expect(crowding()).toEqual([]);
+});
+
+// Whatever stands in the row, and however long its words: nothing lies over anything.
+it.each(
+  [1190, 1280, 1365, 1440, 1600].flatMap((width) =>
+    [0, 1, 2, 3, 4].map((failed) => [failed, width] as const),
+  ),
+)(
+  "covers nothing with %i of six projects not loaded, any of them chosen, %i wide",
+  async (failed, width) => {
+    await page.viewport(width, width === 1190 ? 705 : 900);
+    await city((engine) => {
+      for (const project of ["a", "b"]) {
+        const emit = eventLog(project);
+        const agentId = `${project}-person`;
+        engine.add(project, [
+          register(emit, agentId),
+          emit("request.opened", { requestId: `${project}1`, kind: "input" }, { agentId }),
+        ]);
+      }
+      for (const project of ["e", "f"]) {
+        engine.add(project, [register(eventLog(project), `${project}-person`)]);
+      }
+      const lost = ["p", "e", "q", "f"].slice(0, failed);
+      engine.fail(
+        (url) => isSnapshot(url) && lost.some((id) => url.includes(`/${id}/`)),
+        garbled,
+        1e3,
+      );
+    });
+    await expect
+      .poll(() => document.querySelectorAll('[aria-label="Projects"] button').length, WAIT)
+      .toBeGreaterThan(1);
+    if (failed > 0) await expect.element(partialSign(), WAIT).toBeVisible();
+    await document.fonts.ready;
+    const list = page.getByRole("combobox", { name: "Project" });
+    const whole = () => {
+      expect(crowding()).toEqual([]);
+      const row = document.querySelector('[aria-label="Projects"]') as Element;
+      for (const chip of row.querySelectorAll("button")) {
+        expect(chip.scrollWidth, `${chip.textContent}`).toBeLessThanOrEqual(chip.clientWidth + 1);
+      }
+    };
+    whole();
+    for (const project of ["p", "b", "f"]) {
+      await list.selectOptions(project);
+      // The one chosen is always in the row, and so is the way back to all of them.
+      const chosen = () => document.querySelector('[aria-label="Projects"] [aria-pressed="true"]');
+      await expect.poll(() => chosen()?.textContent, WAIT).toContain(`Project ${project}`);
+      const back = page.getByRole("button", { name: "All projects" }).elements();
+      expect(back.length + list.elements().length).toBeGreaterThan(0);
+      whole();
+    }
+  },
+);
+
+it("shows the filters again that have room once the window grows or the projects are read", async () => {
+  await page.viewport(1190, 705);
+  let release = () => {};
+  await city((engine) => {
+    for (const project of ["r", "s"]) {
+      engine.add(project, [register(eventLog(project), `${project}-person`)]);
+    }
+    for (const project of engine.projects.values()) project.name = `WWWWWWWWW ${project.name}`;
+    release = engine.hold(isSnapshot).release;
+  });
+  const chips = () => document.querySelectorAll('[aria-label="Projects"] [aria-pressed]').length;
+  await expect.element(partialSign(), WAIT).toBeVisible();
+  const few = chips();
+  expect(few).toBeLessThan(3);
+  await page.viewport(1600, 900);
+  await expect.poll(chips, WAIT).toBe(4);
+  // Taller alone, the type is larger, and the row no wider.
+  await page.viewport(1600, 1400);
+  await expect.poll(chips, WAIT).toBe(3);
+  expect(crowding()).toEqual([]);
+  await page.viewport(1600, 900);
+  await expect.poll(chips, WAIT).toBe(4);
+  await page.viewport(1190, 705);
+  await expect.poll(chips, WAIT).toBe(few);
+  release();
+  await expect.poll(chips, WAIT).toBeGreaterThan(few);
   expect(crowding()).toEqual([]);
 });
 

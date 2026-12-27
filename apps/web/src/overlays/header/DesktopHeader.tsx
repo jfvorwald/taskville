@@ -170,6 +170,7 @@ export function DesktopHeader(props: DesktopHeaderProps) {
           filters={otherProjects}
           everyProject={everyProject}
           crowded={recorded || limited}
+          beside={[trouble, props.partial, waiting, agents, recorded && needsYou].join()}
           offline={offline}
         />
       )}
