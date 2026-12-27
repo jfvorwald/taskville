@@ -54,7 +54,8 @@ export async function startEngine(spec = "miniature"): Promise<Engine> {
   });
   const exited = new Promise<void>((done) => child.once("exit", () => done()));
   const stop = async () => {
-    if (child.exitCode === null && child.signalCode === null) {
+    // One that was never spawned has no exit to wait for.
+    if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
       child.kill("SIGTERM");
       await exited;
     }
@@ -67,6 +68,7 @@ export async function startEngine(spec = "miniature"): Promise<Engine> {
       if (out.includes("listening")) done();
     });
     child.once("exit", (code) => fail(new Error(`engine exited ${code}:\n${errors}`)));
+    child.on("error", fail);
   });
   try {
     await listening;

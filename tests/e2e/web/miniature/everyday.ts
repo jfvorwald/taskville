@@ -113,8 +113,11 @@ export function updates(): Awaited_[] {
 }
 
 export interface Read {
-  /** The visible text of every card, in the order of the page. */
-  cards: { agent: string; text: string }[];
+  /**
+   * The visible text of every card, in the order of the page, and where its line ends on its
+   * figure; null for a card with no line.
+   */
+  cards: { agent: string; text: string; body: { x: number; y: number } | null }[];
   recent: string;
   /** The page's accessibility tree. */
   tree: string;
@@ -125,17 +128,25 @@ const probeOf = ({ page }: CityPage): Promise<Probe> =>
 
 export async function read({ page }: CityPage): Promise<Read> {
   const tree = await page.locator("body").ariaSnapshot();
-  const { cards, recent } = await page.evaluate(() => ({
-    cards: [...document.querySelectorAll<HTMLElement>('[data-testid="agent-label"]')]
-      .filter((e) => e.checkVisibility({ visibilityProperty: true }))
-      .map((e) => ({
-        agent: e.dataset.agentId ?? "",
-        // biome-ignore lint/performance/useDomNodeTextContent: the words a person can see, not the markup's
-        text: e.innerText.replace(/\s+/g, " ").trim(),
-      })),
-    // biome-ignore lint/performance/useDomNodeTextContent: the words a person can see, not the markup's
-    recent: document.querySelector<HTMLElement>('[data-testid="recent-line"]')?.innerText ?? "",
-  }));
+  const { cards, recent } = await page.evaluate(() => {
+    const body = (agent: string) => {
+      const line = `[data-testid="miniature-line"][data-for="${CSS.escape(agent)}"]`;
+      const { x, y } = document.querySelector<SVGElement>(line)?.dataset ?? {};
+      return x === undefined ? null : { x: Number(x), y: Number(y) };
+    };
+    return {
+      cards: [...document.querySelectorAll<HTMLElement>('[data-testid="agent-label"]')]
+        .filter((e) => e.checkVisibility({ visibilityProperty: true }))
+        .map((e) => ({
+          agent: e.dataset.agentId ?? "",
+          // biome-ignore lint/performance/useDomNodeTextContent: the words a person can see, not the markup's
+          text: e.innerText.replace(/\s+/g, " ").trim(),
+          body: body(e.dataset.agentId ?? ""),
+        })),
+      // biome-ignore lint/performance/useDomNodeTextContent: the words a person can see, not the markup's
+      recent: document.querySelector<HTMLElement>('[data-testid="recent-line"]')?.innerText ?? "",
+    };
+  });
   return { cards, recent, tree };
 }
 

@@ -194,12 +194,13 @@ export async function wear(page: Page, theme: string, dayNight: string): Promise
  * Text written straight on the city has no box for axe to read it against, so its ground is taken
  * from the screen's pixels: its glyphs are found by painting them black and then white, and what
  * is behind them by not painting them (a halo stays). Nine in ten of those pixels reach `ratio`.
+ * The ink is as strong as the text's own opacity and every one it inherits leave it.
  */
 export async function written(page: Page, selector: string) {
   const texts = await page.evaluate((selector) => {
     const read = [...document.querySelectorAll<HTMLElement>(selector)].filter(
       (e) =>
-        e.checkVisibility({ visibilityProperty: true }) &&
+        e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
         // Words for a screen reader alone are in a box of a pixel.
         e.getBoundingClientRect().width > 2 &&
         [...e.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim()),
@@ -210,7 +211,12 @@ export async function written(page: Page, selector: string) {
       const size = Number.parseFloat(fontSize);
       const least = size >= 24 || (size >= 18.66 && Number(fontWeight) >= 700) ? 3 : 4.5;
       const name = element.textContent?.trim().slice(0, 60) ?? "";
-      return { name, color, least, box: element.getBoundingClientRect().toJSON() as DOMRect };
+      let opacity = 1;
+      for (let at: Element | null = element; at; at = at.parentElement) {
+        opacity *= Number(getComputedStyle(at).opacity);
+      }
+      const box = element.getBoundingClientRect().toJSON() as DOMRect;
+      return { name, color, least, opacity, box };
     });
   }, selector);
   const sheet = await page.evaluateHandle(() => {
@@ -246,18 +252,20 @@ export async function written(page: Page, selector: string) {
           const c = (rgb[i] as number) / 255;
           return sum + part * (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
         }, 0.05);
-      return texts.map(({ name, color, least, box }) => {
+      return texts.map(({ name, color, least, opacity, box }) => {
         context.clearRect(0, 0, 1, 1);
         context.fillStyle = color;
         context.fillRect(0, 0, 1, 1);
         const [r = 0, g = 0, b = 0, a = 0] = context.getImageData(0, 0, 1, 1).data;
+        const strong = (a / 255) * opacity;
         const found: number[] = [];
         for (let y = Math.max(0, Math.floor(box.top)); y < box.bottom; y++) {
           for (let x = Math.max(0, Math.floor(box.left)); x < box.right; x++) {
             const at = (y * innerWidth + x) * 4;
-            if ((white[at + 1] ?? 0) - (black[at + 1] ?? 0) < 128) continue;
+            // Half covered or more, however faint the whole is.
+            if ((white[at + 1] ?? 0) - (black[at + 1] ?? 0) < 128 * opacity) continue;
             const ground = [bare[at] ?? 0, bare[at + 1] ?? 0, bare[at + 2] ?? 0];
-            const ink = [r, g, b].map((c, i) => c * (a / 255) + (ground[i] ?? 0) * (1 - a / 255));
+            const ink = [r, g, b].map((c, i) => c * strong + (ground[i] ?? 0) * (1 - strong));
             const [one, two] = [light(ink), light(ground)];
             found.push(Math.max(one, two) / Math.min(one, two));
           }

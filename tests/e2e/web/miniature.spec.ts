@@ -17,6 +17,7 @@ import {
 } from "./miniature/everyday.ts";
 import { focused, type Stop, tabTo } from "./miniature/keyboard.ts";
 import { type Faults, LOOKS, measure, wear, written } from "./miniature/measure.ts";
+import { buildingAt } from "./miniature/places.ts";
 import { movements, walking } from "./miniature/probe.ts";
 import { type City, city, STATES, type State, sideBySide } from "./miniature/states.ts";
 import { expect, test } from "./playwright.ts";
@@ -130,10 +131,14 @@ test.describe("the Everyday minute, played as it happens", () => {
           "Permission needed · Input unknown Open session only$",
       ),
     );
-    // The two at Workshop, and what each does with which file. Where a robot stands is told by
-    // the picture alone, so nothing here names a place on the screen for one. The helper reads at
-    // Archives in the table of fixtures/moments/README.md, but a helper stands with the one it
-    // works for: at 00:30 it is beside the one who asks.
+    // The two at Workshop: where each stands, and what it does with which file. The helper reads
+    // at Archives in the table of fixtures/moments/README.md, but a helper stands with the one it
+    // works for: at 00:30 it is beside the one who asks, so no building is asked of it.
+    for (const session of [SESSION.layer, SESSION.palette]) {
+      const body = of(session)?.body;
+      const stands = body ? buildingAt(body) : "no line to its figure";
+      soft(stands, `the building ${session} stands at`).toBe("Workshop");
+    }
     soft(of(SESSION.layer)?.text).toBe(
       `Brindlefin ${clock(STARTED.layer)} Kite Fen Editing canopy-layer.ts`,
     );
@@ -451,6 +456,10 @@ test("the measuring sees a request that is cut, covered or faint", async ({ brow
   }
 });
 
+/** The six signs, and the words by which each of the two requests is known. */
+const PLACES = ["Dispatch", "Workshop", "Test Lab", "Review", "Archives", "Security"];
+const ASKED = ["pnpm test -- canopy", "Input unknown"];
+
 test("what is written on the city and on a card that asks has AA contrast in every theme", async ({
   browser,
 }) => {
@@ -468,6 +477,11 @@ test("what is written on the city and on a card that asks has AA contrast in eve
     for (const { theme, dayNight } of LOOKS) {
       await wear(page, theme, dayNight);
       read = await written(page, texts);
+      const missed = [
+        ...PLACES.filter((place) => !read.some((t) => t.name === place)),
+        ...ASKED.filter((words) => !read.some((t) => t.name.includes(words))),
+      ];
+      expect(missed, `not measured in ${theme} ${dayNight}`).toEqual([]);
       for (const { name, ratio, least } of read) {
         const text = `${theme} ${dayNight} | ${name}: ${ratio.toFixed(2)} of ${least}`;
         if (ratio < least) faint.push(text);
@@ -476,9 +490,6 @@ test("what is written on the city and on a card that asks has AA contrast in eve
     }
     console.log(`texts read from the pixels in each look: ${read.length}`);
     console.log(`closest to its limit: ${closest.text}`);
-    const names = read.map((t) => t.name).join("\n");
-    expect(names, "the words of both cards that ask").toMatch(/pnpm test -- canopy/);
-    expect(names).toMatch(/Input unknown/);
     expect(read.length, "the six places, the header's words and the cards'").toBeGreaterThan(20);
     for (const line of faint) console.log(`fault: ${line}`);
     expect(faint).toEqual([]);
@@ -491,6 +502,19 @@ test("what is written on the city and on a card that asks has AA contrast in eve
     });
     const workshop = (await written(page, texts)).find((t) => t.name === "Workshop");
     expect(workshop?.ratio).toBeLessThan(4.5);
+    // And request words faded to 60 percent: by their opacity alone they fall under 4.5 to 1.
+    // (At 68 percent the dark ink on the amber still reads 4.8.)
+    await page.evaluate((asked) => {
+      for (const e of document.querySelectorAll<HTMLElement>("[data-request] [data-written]")) {
+        if (asked.some((words) => e.textContent?.includes(words))) e.style.opacity = "0.6";
+      }
+    }, ASKED);
+    const faded = (await written(page, "[data-request] *")).filter((t) => t.ratio < t.least);
+    for (const words of ASKED) expect(faded.map((t) => t.name).join("\n")).toContain(words);
+    await page.evaluate(() => {
+      for (const e of document.querySelectorAll<HTMLElement>("[data-request] *"))
+        e.style.opacity = "";
+    });
     // And a gradient too dark for the card's dark ink, which axe never sees: it is taken away
     // before axe looks.
     await page.evaluate(() => {
