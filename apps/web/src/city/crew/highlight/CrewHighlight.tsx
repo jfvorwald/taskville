@@ -76,6 +76,8 @@ function fade(m: Material): Material {
  * each draw: a material that is not one of ours is taken as the new original and faded again.
  */
 function setDim(group: Object3D, dim: boolean) {
+  // The rings on the ground are drawn for everyone at once, so they read it from here.
+  group.userData.dimmed = dim;
   group.traverse((o) => {
     const mesh = o as Mesh;
     if (!mesh.isMesh) return;

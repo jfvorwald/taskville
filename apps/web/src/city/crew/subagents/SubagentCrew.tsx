@@ -528,6 +528,8 @@ function CrewFamilyView({
       const homeward =
         f.phase === "returning" || f.phase === "handing_over" || f.phase === "fading";
       bot.root.visible = f.opacity > 0;
+      // Its ring on the ground fades with it.
+      bot.root.userData.fade = f.opacity;
       bot.root.userData.crewRepresentative = bot.root.visible ? bot.root : null;
       const desired = groundSpot(spot, reach, f.outward, spot.handAngle);
       const prior = bot.footing;
@@ -774,7 +776,7 @@ function CrewBot({ member, projectId, record, reducedMotion, now, register }: Cr
   }, [member.view, record]);
   const latest = useRef(view);
   latest.current = view;
-  useAttentionMarks(root, latest, reducedMotion, now);
+  useAttentionMarks(root, latest, suit, reducedMotion, now);
 
   useLayoutEffect(() => {
     if (root.current === null || torso.current === null || head.current === null) return;

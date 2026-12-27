@@ -1,11 +1,11 @@
 import { Canvas, type RootState } from "@react-three/fiber";
-import type { Material, Mesh, Object3D } from "three";
+import type { Object3D } from "three";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { eventBuilder, PROJECT, registered } from "../../../test/data/fake-engine.ts";
 import { initialState, type ProjectState, reduce } from "../../data/domain.ts";
 import { createDataStore } from "../../data/store.ts";
-import { ringMaterial } from "../attention/resources.ts";
+import { ringsAt } from "../attention/testRings.ts";
 import { CityAgents } from "./CityAgents.tsx";
 import { createLabelStore } from "./labels.ts";
 
@@ -62,11 +62,9 @@ async function ringStepAt(now: number): Promise<number | undefined> {
       </Canvas>
     </div>,
   );
-  const ringOf = (): Mesh | undefined => {
+  const ringOf = () => {
     const g: Object3D | undefined = root?.scene.children.find((o) => o.userData.agentId === "a1");
-    return g?.children.find(
-      (c): c is Mesh => c.userData.isHull === true && (c as Mesh).geometry?.type === "RingGeometry",
-    );
+    return g === undefined ? undefined : ringsAt(g).find((r) => r.kind === "request");
   };
   await vi.waitFor(() => expect(ringOf()).toBeDefined(), FRAME_WAIT);
   // A few more frames, so the per-frame update has run on the final clock.
@@ -75,12 +73,10 @@ async function ringStepAt(now: number): Promise<number | undefined> {
     () => expect(root?.gl.info.render.frame).toBeGreaterThanOrEqual(target),
     FRAME_WAIT,
   );
-  const material = ringOf()?.material as Material | undefined;
+  const alpha = ringOf()?.alpha;
   await screen.unmount();
-  for (let step = 0; step <= 12; step++) {
-    if (ringMaterial(step) === material) return step;
-  }
-  return undefined;
+  // In twelfths of the way from the trough of the pulse to its peak.
+  return alpha === undefined ? undefined : Math.round(((alpha - 0.55) / 0.45) * 12);
 }
 
 describe("CityAgents attention clock", () => {

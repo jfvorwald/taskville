@@ -1,8 +1,9 @@
-import type { Mesh, Object3D, Sprite } from "three";
+import type { Object3D, Sprite } from "three";
 import { describe, expect, it, vi } from "vitest";
 import { ROLES } from "../../agents/robot/geometry.ts";
 import { materialsOf, raisesPalm, showsTrouble } from "../../agents/robot/testRobot.ts";
 import { emoteMaterial } from "../../attention/resources.ts";
+import { ringsAt } from "../../attention/testRings.ts";
 import { FADE_MS, HAND_OVER_MS, RETURN_MS } from "./lifecycle.ts";
 import { pillMaterial } from "./resources.ts";
 import { handoverRadius, workSpot } from "./spots.ts";
@@ -193,10 +194,7 @@ describe("a crew bot that needs you or is in trouble", () => {
       await scene.frames(2);
       scene.clock.now = WORKING_MS;
       const bot = (id: string) => scene.bot(id) as Object3D;
-      const ring = (id: string) =>
-        bot(id).children.some(
-          (o) => (o as Mesh).geometry?.type === "RingGeometry" && o.visible === true,
-        );
+      const ring = (id: string) => ringsAt(bot(id)).some((r) => r.kind === "request");
       for (const id of ["asks", "fails", "plain"]) {
         await vi.waitFor(() => expect(scene.shown(id), id).toBe(true), FRAME_WAIT);
       }

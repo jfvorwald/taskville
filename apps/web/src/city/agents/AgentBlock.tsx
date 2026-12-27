@@ -66,7 +66,7 @@ export function AgentBlock({
   const latest = useRef(agent);
   latest.current = agent;
 
-  useAttentionMarks(root, latest, reducedMotion, now);
+  useAttentionMarks(root, latest, suit, reducedMotion, now);
 
   useFrame((state) => {
     const g = root.current;
