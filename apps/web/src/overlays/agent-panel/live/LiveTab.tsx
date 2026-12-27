@@ -351,6 +351,7 @@ function Entry({
   sentence,
   duration,
   secondary,
+  guessed = false,
   details,
   open,
   onToggle,
@@ -363,6 +364,8 @@ function Entry({
   sentence: readonly Segment[];
   duration?: string | undefined;
   secondary?: string | undefined;
+  /** Said in sight on a call that may be what waits: its node looks as that of one that does. */
+  guessed?: boolean;
   details?: ReactNode;
   open?: boolean;
   onToggle?: () => void;
@@ -405,6 +408,12 @@ function Entry({
           </div>
         ) : null}
       </div>
+      {/* The node says it already to whoever does not see. */}
+      {guessed ? (
+        <small data-testid="entry-guessed" aria-hidden="true" className={styles.guessed}>
+          {STATE_LABEL[state]}
+        </small>
+      ) : null}
       {/* The secondary line and the toggle share a row, so the line reads on to Details. */}
       {secondary || details !== undefined ? (
         <div className={styles.meta}>
@@ -695,6 +704,7 @@ const OpenToolCard = memo(function OpenToolCard({
       position={position}
       size={size}
       state={waiting ?? state}
+      guessed={waiting === "maybe-needs-you"}
       sentence={sentenceFor(call, input, paths, state, false)}
       duration={durationFor(call)}
       secondary={secondaryFor(call, input, output, state, false)}
@@ -732,6 +742,7 @@ function HiddenToolCard({
       position={position}
       size={size}
       state={waiting ?? stateOf(call.phase)}
+      guessed={waiting === "maybe-needs-you"}
       sentence={sentenceFor(
         call,
         {},

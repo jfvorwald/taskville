@@ -210,6 +210,17 @@ export function useDesktopNotifications(
         .feed[projectId]?.attention.find(
           (record) => record.level === "needs_you" && idsOf(record).includes(requestId),
         );
+    /** The one rule for whether anything may be told now, new or said again. */
+    const allowed = (requests: readonly NewRequest[]) =>
+      decideDesktopNotifications({
+        news: requests,
+        enabled: desktopNotificationsEnabled(),
+        permission: Notification.permission,
+        view: {
+          visible: document.visibilityState === "visible",
+          focused: document.hasFocus(),
+        },
+      });
     const close = (key: string) => {
       raised.get(key)?.notification.close();
       raised.delete(key);
@@ -239,8 +250,9 @@ export function useDesktopNotifications(
       for (const [record, [, { news }]] of kept) {
         const guessed = record.heuristic === true;
         if (record.agentId === news.agentId && guessed === (news.heuristic === true)) continue;
-        // New words are a new notification, for which the viewer may no longer be asking.
-        if (!desktopNotificationsEnabled() || Notification.permission !== "granted") {
+        // New words are a new notification: the viewer may no longer ask for any, or be looking
+        // at the page.
+        if (allowed([news]).length === 0) {
           close(news.key);
           continue;
         }
@@ -261,6 +273,11 @@ export function useDesktopNotifications(
         });
         close(request.key);
       };
+      // Put away by the viewer, it does not come back. The one it took the place of may say so
+      // only now, and is no longer this request's.
+      entry.notification.onclose = () => {
+        if (raised.get(request.key) === entry) raised.delete(request.key);
+      };
       raised.set(request.key, entry);
     };
     // What waits already is read, not announced.
@@ -279,16 +296,7 @@ export function useDesktopNotifications(
       // Followed while notifications are off too, so turning them on announces nothing old.
       const fresh = news(state, strict());
       review();
-      const fired = decideDesktopNotifications({
-        news: fresh,
-        enabled: desktopNotificationsEnabled(),
-        permission: Notification.permission,
-        view: {
-          visible: document.visibilityState === "visible",
-          focused: document.hasFocus(),
-        },
-      });
-      for (const request of fired) show(request, false);
+      for (const request of allowed(fresh)) show(request, false);
     });
     return () => {
       offSettings();

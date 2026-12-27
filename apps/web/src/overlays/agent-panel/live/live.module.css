@@ -34,6 +34,7 @@
 .mono { font-family: var(--tv-mono, ui-monospace, "SF Mono", Menlo, Consolas, monospace); font-size: 12.5px; }
 .duration { flex: none; color: var(--tv-text-muted); font-size: 13px; font-variant-numeric: tabular-nums; text-align: right; }
 .meta { margin-top: 2px; }
+.guessed { display: block; margin-top: 2px; font-size: 13px; line-height: 18px; font-weight: 600; }
 .secondary { color: var(--tv-text-muted); font-size: 13px; line-height: 18px; }
 .toggle { margin: 0; padding: 0 6px; border: 0; border-radius: var(--tv-radius); background: none; color: var(--tv-text-muted); font: inherit; font-size: 13px; line-height: 18px; cursor: pointer; }
 .toggle i { font-style: normal; }

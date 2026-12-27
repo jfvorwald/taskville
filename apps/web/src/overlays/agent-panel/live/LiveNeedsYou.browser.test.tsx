@@ -135,6 +135,16 @@ describe("a pending permission request with no identifiable running call", () =>
         .map((el) => el.textContent);
     await expect.poll(() => waiting().length).toBeGreaterThan(1);
     for (const said of waiting()) expect(said).toMatch(/^Possibly needs you/);
+    // On the row itself too: the banner above may be scrolled away, and its mark is the same as
+    // that of a request known to be this agent's (review 486).
+    const row = page.getByTestId("logbook-entry").filter({ hasText: /needs you/i });
+    const seen = [...row.element().querySelectorAll("*")].filter(
+      (el) =>
+        el.childElementCount === 0 &&
+        el.textContent?.startsWith("Possibly needs you") &&
+        el.getBoundingClientRect().width > 1,
+    );
+    expect(seen).toHaveLength(1);
     act(() => getSettingsStore().set("strictAttribution", true));
     await expect.poll(waiting).toEqual([]);
     await expect.element(page.getByText("Open request action card")).not.toBeInTheDocument();

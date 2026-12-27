@@ -600,7 +600,7 @@ function Opening({ store, opened }: { store: AttentionStore; opened: Notificatio
 // M11.19: a request goes by more than one ID. A telemetry notice and the request of its bridge are
 // merged, and may be told apart again.
 describe("desktop notifications of a request that is merged and split", () => {
-  type Seen = NotificationOptions & { closed: boolean; click(): void };
+  type Seen = NotificationOptions & { closed: boolean; click(): void; dismiss(): void };
   const shown: Seen[] = [];
   const opened: NotificationTarget[] = [];
   let store: AttentionStore;
@@ -615,9 +615,15 @@ describe("desktop notifications of a request that is merged and split", () => {
     class FakeNotification {
       static permission = "granted";
       onclick: (() => void) | null = null;
+      onclose: (() => void) | null = null;
       private readonly entry: Seen;
       constructor(_: string, options?: NotificationOptions) {
-        this.entry = { ...options, closed: false, click: () => this.onclick?.() };
+        this.entry = {
+          ...options,
+          closed: false,
+          click: () => this.onclick?.(),
+          dismiss: () => this.onclose?.(),
+        };
         shown.push(this.entry);
       }
       close() {
@@ -676,6 +682,32 @@ describe("desktop notifications of a request that is merged and split", () => {
     getSettingsStore().set("desktopNotifications", false);
     told({ ...record("worker", "worker-r"), mergedRequestIds: ["notice"], heuristic: true });
     expect(shown.map((n) => n.closed)).toEqual([true]);
+  });
+
+  // Breaks if a change is told on the desktop to somebody who is looking at the page (review 486).
+  it("only closes it while the page is looked at, as it raises none then", async () => {
+    await announced();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    told({ ...record("worker", "worker-r"), mergedRequestIds: ["notice"], heuristic: true });
+    expect(shown.map((n) => n.closed)).toEqual([true]);
+  });
+
+  // Breaks if what the viewer put away comes back when its request changes (review 486).
+  it("does not bring back one that was dismissed", async () => {
+    await announced();
+    shown[0]?.dismiss();
+    told({ ...record("worker", "worker-r"), mergedRequestIds: ["notice"], heuristic: true });
+    expect(shown).toHaveLength(1);
+  });
+
+  // The browser closes the older of two under one tag, and may say so late.
+  it("still follows the one that took the place of another", async () => {
+    await announced();
+    const guess = { ...record("worker", "worker-r"), mergedRequestIds: ["notice"] };
+    told({ ...guess, heuristic: true });
+    shown[0]?.dismiss();
+    told();
+    expect(shown.map((n) => n.closed)).toEqual([false, true]);
   });
 
   it("closes it under strict attribution, saying nothing in its place", async () => {
