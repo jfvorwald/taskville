@@ -336,13 +336,17 @@ describe("the last leg of a walk", () => {
     expect(must(nav, "a")).toMatchObject({ x: PLACE.x, z: PLACE.z, onTheWay: false });
   });
 
-  it("goes round by the door where somebody stands in the way in", () => {
-    const helper: NavIntent = { id: "h", area: null, parentId: "first", rest: "working" };
-    const nav = toArchives([helper], {
-      drawnAt: (id) => (id === "h" ? { x: PLACE.x, z: 4.4 } : undefined),
-    });
-    expect(nav.route("a")?.at(-2)).toMatchObject({ x: ACCESS?.x, z: ACCESS?.z });
-  });
+  // Its own helper too: those are no reason to stop elsewhere, but it does not walk through them.
+  it.each(["first", "a"])(
+    "goes round by the door where a helper of %s stands in the way in",
+    (parentId) => {
+      const helper: NavIntent = { id: "h", area: null, parentId, rest: "working" };
+      const nav = toArchives([helper], {
+        drawnAt: (id) => (id === "h" ? { x: PLACE.x, z: 4.4 } : undefined),
+      });
+      expect(nav.route("a")?.at(-2)).toMatchObject({ x: ACCESS?.x, z: ACCESS?.z });
+    },
+  );
 
   // The body keeps to the right of its way, so it comes nearer than the way itself does.
   const standing = (at: { x: number; z: number }) =>
@@ -409,9 +413,14 @@ describe("the last leg of a walk", () => {
     expect(closest).toBeGreaterThan(0.7);
   });
 
-  it.each([16, 100])(
-    "nor of one who comes to stand there on the way, wherever it was still turning in, at %i ms",
-    (frame) => {
+  it.each([
+    ["16 ms", [16]],
+    ["50 ms", [50]],
+    ["100 ms", [100]],
+    ["uneven", [100, 50, 7, 33, 100, 16, 4, 80]],
+  ])(
+    "nor of one who comes to stand there on the way, wherever it was still turning in, frames %s",
+    (_, frames) => {
       const near: string[] = [];
       let taken = 0;
       // The tick in which it turns begins at another point of the street each time.
@@ -425,9 +434,11 @@ describe("the last leg of a walk", () => {
             const at = { x, z };
             let closest = Number.POSITIVE_INFINITY;
             let west = Number.POSITIVE_INFINITY;
-            nav.tick(1000 + start * frame);
+            let t = 1000 + start * (frames[0] as number);
+            nav.tick(t);
             there = at;
-            for (let t = 1000 + (start + 1) * frame; t <= 30_000 && nav.route("a"); t += frame) {
+            for (let n = Math.round(start * 8); t <= 30_000 && nav.route("a"); n++) {
+              t += frames[n % frames.length] as number;
               nav.tick(t);
               west = Math.min(west, must(nav, "a").x);
               if ((nav.route("a")?.length ?? 0) === 1) {

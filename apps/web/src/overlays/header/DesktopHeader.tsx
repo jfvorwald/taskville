@@ -50,7 +50,8 @@ export interface DesktopHeaderProps {
 /** What to say when the city may be behind. Nothing while it is live. */
 const TROUBLE: Readonly<Record<string, string>> = {
   connecting: "Connecting to Taskville...",
-  stale: "Engine offline. This is what was last known.",
+  // Followed by how old the picture is, outside of what is read aloud.
+  stale: "Engine offline.",
   // The engine answers, and this project has not been read up to date, or cannot be.
   behind: "Not up to date. This is what was last known.",
   failed: "Taskville cannot be reached. This is what was last known.",
@@ -62,13 +63,14 @@ const TROUBLE: Readonly<Record<string, string>> = {
  */
 export const EngineStream = createContext<string | undefined>(undefined);
 
-/** How old the picture is, by the page's own clock and counted on every second. */
-function LastKnown({ at }: { at: number }) {
+/** How old the picture is, where that is known, by the page's own clock and counted on every second. */
+function LastKnown({ at }: { at: number | undefined }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
+  if (at === undefined) return <> This is what was last known.</>;
   return <> Last known {formatWaiting(now - at)} ago.</>;
 }
 
@@ -151,9 +153,6 @@ export function DesktopHeader(props: DesktopHeaderProps) {
   const trouble =
     TROUBLE[stream === "stale" ? stream : troubled && stream === "live" ? "behind" : connection];
   const offline = trouble === TROUBLE.stale || trouble === TROUBLE.failed;
-  // Offline, the sentence says how old the picture is, where that is known.
-  const since = trouble === TROUBLE.stale ? props.contactAt : undefined;
-  const said = since === undefined ? trouble : "Engine offline.";
   const { needsYou } = counts;
   const recorded = liveNeedsYou !== undefined;
   const waiting = liveNeedsYou ?? needsYou;
@@ -185,8 +184,9 @@ export function DesktopHeader(props: DesktopHeaderProps) {
       >
         {/* The status stays, empty, so that what is written into it is heard: the age is not. */}
         <p className={trouble === undefined ? styles.quiet : styles.trouble} data-trouble="">
-          <span role="status">{said}</span>
-          {since !== undefined && <LastKnown at={since} />}
+          <span role="status">{trouble}</span>
+          {/* Of the live city only: a recording is not what was last known. */}
+          {trouble === TROUBLE.stale && !recorded && <LastKnown at={props.contactAt} />}
         </p>
         {small && others}
       </div>

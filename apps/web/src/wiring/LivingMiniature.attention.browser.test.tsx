@@ -1005,10 +1005,22 @@ it("dims the live city while the engine is offline, and no recording", async () 
   const stream = harness.engine.hold((url) => url.includes("view=city"));
   act(() => harness.engine.drop());
   await expect.poll(veiled, WAIT).toBe(true);
+  const told = document.querySelector('[data-trouble] [role="status"]') as Element;
+  expect(told.textContent).toBe("Engine offline.");
+  let again = 0;
+  const watched = new MutationObserver((records) => {
+    again += records.length;
+  });
+  watched.observe(told, { subtree: true, childList: true, characterData: true });
   await page.getByRole("button", { name: "History", exact: true }).click(WAIT);
   await expect.element(page.getByRole("slider", { name: "Timeline time" }), WAIT).toBeVisible();
   await expect.poll(veiled, WAIT).toBe(false);
   expect(offline()).toBe(1);
+  // Said once for the outage, and nothing about the recording's age.
+  expect(document.querySelector("[data-trouble]")?.textContent).toBe("Engine offline.");
+  expect(told.isConnected).toBe(true);
+  expect(again).toBe(0);
+  watched.disconnect();
   await page.getByRole("button", { name: /^Back to live/u }).click(WAIT);
   stream.release();
   await expect.poll(offline, WAIT).toBe(0);

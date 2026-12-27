@@ -218,10 +218,14 @@ interface Walker {
 }
 
 const STEP_MS = 100;
-/** The tick of a drawn frame, about: a walk is looked at ahead of time at this and at STEP_MS. */
-const FRAME_MS = 16;
-/** The shortest tick a walk is looked at in: a screen of 240 Hz. What is left of one can be less. */
-const LEAST_MS = 4;
+/** The ticks a walk is looked at in ahead of time: a fast screen's, a common one's, slow ones. */
+const LOOK_MS = [4, 16, 50, STEP_MS] as const;
+/** From how far before a turn a walk is looked at: it is settled in its lane by then, m. */
+const LOOK_BEFORE_M = 2;
+/** How far apart the points of a walk are that are looked at, m. */
+const LOOK_EVERY_M = 0.08;
+/** Real frames are uneven, so the body is not quite where any of those has it, m. */
+const LOOK_SLACK_M = 0.02;
 /** Steps in which a stopping walker looks ahead for a place to stand, m. */
 const STOP_STEP_M = 0.1;
 /** How far behind or beside itself it looks when nothing ahead will do, m. */
@@ -536,24 +540,36 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     return { x: x + sx * share, z: z + sz * share };
   }
 
+  /** `w` on `way` as it will be `LOOK_BEFORE_M` before the last turn, or as it is, if it is nearer. */
+  function beforeLastTurn(w: Walker, way: readonly Waypoint[]) {
+    let next = way.length - 2;
+    let back = LOOK_BEFORE_M;
+    for (; next >= 0; next--) {
+      const to = way[next] as Waypoint;
+      const from = way[next - 1] ?? { x: w.lx, z: w.lz };
+      const length = dist(from, to);
+      if (length > back) {
+        const [dx, dz] = [(to.x - from.x) / length, (to.z - from.z) / length];
+        const off = { x: dz * lane, z: -dx * lane };
+        return { x: to.x - dx * back, z: to.z - dz * back, off, walked: LOOK_BEFORE_M, next };
+      }
+      back -= length;
+    }
+    return { x: w.lx, z: w.lz, off: { x: w.offX, z: w.offZ }, walked: w.progressed, next: 0 };
+  }
+
   /**
-   * Where the body will be on the last leg of `way`, the turn onto it included, walked on from here
-   * in ticks of `ms` as `step` walks it, with `first` metres left of the tick it is in.
+   * Where the body will be on the last leg of `way`, the turn onto it included, walked in ticks of
+   * `ms` as `step` walks it: a point every `LOOK_EVERY_M`.
    */
-  function bodyOnLastLeg(
-    w: Walker,
-    way: readonly Waypoint[],
-    ms: number,
-    first = (speed * ms) / 1000,
-  ) {
+  function bodyOnLastLeg(w: Walker, way: readonly Waypoint[], ms: number) {
     const bodies: { x: number; z: number }[] = [];
-    let [x, z, walked, next, budget] = [w.lx, w.lz, w.progressed, 0, first];
-    let off = { x: w.offX, z: w.offZ };
+    let { x, z, off, walked, next } = beforeLastTurn(w, way);
     while (next < way.length) {
       const toward = way[next] as Waypoint;
       const length = Math.hypot(toward.x - x, toward.z - z);
       const [dx, dz] = length > 0 ? [(toward.x - x) / length, (toward.z - z) / length] : [0, 0];
-      while (budget > 0 && next < way.length) {
+      for (let budget = (speed * ms) / 1000; budget > 0 && next < way.length; ) {
         const p = way[next] as Waypoint;
         const d = Math.hypot(p.x - x, p.z - z);
         const gone = Math.min(d, budget);
@@ -567,7 +583,6 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         walked += gone;
         budget -= gone;
       }
-      budget = (speed * ms) / 1000;
       let left = 0;
       let from = { x, z };
       for (let i = next; i < way.length; i++) {
@@ -577,7 +592,10 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       const fade = Math.max(0, Math.min(1, Math.min(walked, left) / LANE_FADE_M));
       off = inLane(off.x, off.z, dx, dz, fade, ms);
       // It arrives at its place itself, out of the lane.
-      if (next >= way.length - 1 && next < way.length) bodies.push({ x: x + off.x, z: z + off.z });
+      if (next < way.length - 1 || next === way.length) continue;
+      const body = { x: x + off.x, z: z + off.z };
+      const last = bodies.at(-1);
+      if (last === undefined || dist(last, body) >= LOOK_EVERY_M) bodies.push(body);
     }
     return bodies;
   }
@@ -585,24 +603,19 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   /**
    * May it walk `way`, which ends straight from the street to its workstation? Not through a
    * building or a prop, nor past a place where somebody may stand, rest or wait in line, nor past
-   * anyone who stands there now: neither the way itself nor the body beside it in its lane. `tick`
-   * is the one it is walking in, with the metres left of it; without one, it has yet to set out.
+   * anyone who stands there now: neither the way itself nor the body beside it in its lane.
+   * Its own helpers stand there like anybody else.
    */
-  function freeWayIn(
-    w: Walker,
-    way: readonly Waypoint[],
-    slot: WorkstationSlot,
-    tick?: { readonly ms: number; readonly left: number },
-  ): boolean {
+  function freeWayIn(w: Walker, way: readonly Waypoint[], slot: WorkstationSlot): boolean {
     const turn = way.at(-2) as Waypoint;
-    const near = (to: { x: number; z: number }, at: { x: number; z: number }) =>
-      dist(to, at) < spacing - 1e-9;
-    const taken = (at: { x: number; z: number }) => {
+    const near = (to: { x: number; z: number }, at: { x: number; z: number }, slack = 0) =>
+      dist(to, at) < spacing + slack - 1e-9;
+    const taken = (at: { x: number; z: number }, slack = 0) => {
       if (offLimits(at.x, at.z) || spots.some((p) => near(p, at))) return true;
       if (layout.slots.some((s) => s !== slot && near(s, at))) return true;
       for (const o of walkers.values()) {
-        const there = o === w ? undefined : counts(o, w);
-        if (there && near(there, at)) return true;
+        const there = o === w ? undefined : standsAt(o);
+        if (there && near(there, at, slack)) return true;
       }
       return false;
     };
@@ -612,8 +625,9 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       const at = { x: slot.x + (turn.x - slot.x) * share, z: slot.z + (turn.z - slot.z) * share };
       if (taken(at)) return false;
     }
-    if (tick) return !bodyOnLastLeg(w, way, Math.max(LEAST_MS, tick.ms), tick.left).some(taken);
-    return [FRAME_MS, STEP_MS].every((ms) => !bodyOnLastLeg(w, way, ms).some(taken));
+    return LOOK_MS.every(
+      (ms) => !bodyOnLastLeg(w, way, ms).some((body) => taken(body, LOOK_SLACK_M)),
+    );
   }
 
   /**
@@ -1448,7 +1462,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       const d = Math.hypot(p.x - w.lx, p.z - w.lz);
       if (d <= budget) {
         const slot = p.door && w.path[1] && w.goal.kind === "slot" ? w.goal.slot : null;
-        if (p.door && slot && !freeWayIn(w, w.path, slot, { ms, left: budget })) {
+        if (p.door && slot && !freeWayIn(w, w.path, slot)) {
           w.path[0] = p.door;
           continue;
         }
