@@ -4,6 +4,7 @@ import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { mapCoreHook } from "@taskville/adapters/claude-code";
 import { projectStateHash, replay } from "@taskville/domain/reducer";
+import { INPUT_PREVIEW_MAX_CHARS } from "@taskville/protocol";
 import pino from "pino";
 import { afterEach, describe, expect, it } from "vitest";
 import { PairingStore } from "../../src/auth/pairing.ts";
@@ -48,6 +49,9 @@ import {
   wireBridge,
   within,
 } from "./helpers.ts";
+
+/** Two unheld waits share one mark only while their previews are the same (M11.28). */
+const SAME_START = "x".repeat(INPUT_PREVIEW_MAX_CHARS);
 
 const dbPath = useDbPath();
 let harness: BridgeHarness | undefined;
@@ -358,7 +362,7 @@ describe("PostToolUse through the Claude telemetry route for a folded permission
       const toolInput = (label: string) =>
         toolName === "Bash"
           ? { command: `echo ${label}` }
-          : { to: "teammate", message: label, summary: label };
+          : { to: "teammate", message: `${SAME_START}${label}`, summary: label };
       const firstInput = toolInput("first message");
       const heldInput = match === "ambiguous" ? firstInput : toolInput("held message");
       const first = await postPermission(
@@ -491,6 +495,11 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
   const otherProject = "other";
   const message = { to: "teammate", message: "first message", summary: "first message" };
   const siblingInput = { ...message, message: "sibling message" };
+  /** Two waits that share one mark: they differ only after the end of their preview (M11.28). */
+  const alike = [
+    { ...message, message: `${SAME_START}sibling message` },
+    { ...message, message: `${SAME_START}first message` },
+  ] as const;
   let cleanup: (() => void) | undefined;
   afterEach(() => {
     cleanup?.();
@@ -776,8 +785,8 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
       const folded = wait.startsWith("folded SendMessage");
       const tool = folded ? "SendMessage" : "Edit";
       const edit = { file_path: join(h.root, "example.txt"), old_string: "old", new_string: "new" };
-      const toolInput = folded ? message : edit;
-      if (folded) expect(await (await within(h.open(siblingInput))).text()).toBe("");
+      const toolInput = folded ? alike[1] : edit;
+      if (folded) expect(await (await within(h.open(alike[0]))).text()).toBe("");
       h.shiftWallClock(openingMs);
       const opening = await within(
         h.open(toolInput, tool, { ...attribution, prompt_id: promptId }),
@@ -795,7 +804,7 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
       const competingId = folded ? displayed.mergedRequestIds[0] : displayed.id;
       if (competingId === undefined) throw new Error("Expected a folded SendMessage wait");
       if (folded) {
-        const sibling = await within(h.complete(h.root, { tool_input: siblingInput }));
+        const sibling = await within(h.complete(h.root, { tool_input: alike[0] }));
         expect(sibling.status).toBe(200);
         expect(resolvedEvents(h.engine)).toMatchObject([{ payload: { requestId: displayed.id } }]);
         expect(projectState(h.engine).requests[displayed.id]?.state).toBe("answered_elsewhere");
@@ -1501,20 +1510,20 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
 
   it.each([
     { scenario: "an unrelated third Bash input", file: "unrelated.txt" },
-    { scenario: "the folded Bash input", file: "second.txt" },
+    { scenario: "the second Bash input", file: "second.txt" },
   ])("keeps two unheld Bash waits after a failure for $scenario", async ({ file }) => {
     const h = bootProjects();
     const heldInput = { command: "echo held" };
-    const aliasInput = { command: "cat second.txt" };
-    for (const toolInput of [{ command: "echo first wait" }, aliasInput]) {
+    const secondInput = { command: "cat second.txt" };
+    for (const toolInput of [{ command: "echo first wait" }, secondInput]) {
       const response = await h.open(toolInput, "Bash");
       expect(response.status).toBe(200);
       expect(await response.text()).toBe("");
     }
     const [first, second] = eventsOf(h.engine).filter((event) => event.type === "request.opened");
     if (first === undefined || second === undefined) throw new Error("Expected two unheld waits");
-    const unheldId = first.payload.requestId;
-    const aliasId = second.payload.requestId;
+    const firstId = first.payload.requestId;
+    const secondId = second.payload.requestId;
 
     h.connectViewer();
     const pending = h.open(heldInput, "Bash", {
@@ -1533,13 +1542,13 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
     expect(telemetry.results).toMatchObject([{ status: "accepted" }]);
 
     const before = projectState(h.engine);
-    expect(before.requests[unheldId]).toMatchObject({
-      state: "open",
-      answerable: false,
-      mergedRequestIds: [aliasId],
-    });
-    expect(before.bridgeAliases?.[aliasId]).toBeDefined();
-    expect(before.bridgeAliases?.[aliasId]?.closedAt).toBeUndefined();
+    for (const id of [firstId, secondId]) {
+      expect(before.requests[id]).toMatchObject({
+        state: "open",
+        answerable: false,
+        mergedRequestIds: [],
+      });
+    }
     expect(before.requests[heldId]).toMatchObject({ state: "open", answerable: true });
     expect(before.requests[requestId]).toMatchObject({ state: "open", answerable: false });
     const failure = {
@@ -1554,7 +1563,7 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
 
     const other = await h.complete(h.otherRoot, {
       ...failure,
-      tool_input: aliasInput,
+      tool_input: secondInput,
       tool_use_id: "toolu_failed_other_project",
       error: "Exit code 1\ncat: second.txt: No such file or directory",
     });
@@ -1580,8 +1589,8 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
     ]);
     const after = projectState(h.engine);
     expect(after.requests[requestId]?.state).toBe("answered_elsewhere");
-    expect.soft(after.requests[unheldId]).toEqual(before.requests[unheldId]);
-    expect.soft(after.bridgeAliases?.[aliasId]).toEqual(before.bridgeAliases?.[aliasId]);
+    expect.soft(after.requests[firstId]).toEqual(before.requests[firstId]);
+    expect.soft(after.requests[secondId]).toEqual(before.requests[secondId]);
     expect(after.requests[heldId]).toEqual(before.requests[heldId]);
     expect(resolvedEvents(h.engine)).toEqual([]);
     expect(h.bridge.lookup(heldId)).toMatchObject({ toolInput: heldInput });
@@ -1592,7 +1601,7 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
     expect(await (await within(pending)).text()).toBe("");
     expect
       .soft(restarted.expired.map((expired) => expired.requestId).sort())
-      .toEqual([unheldId, aliasId, heldId].sort());
+      .toEqual([firstId, secondId, heldId].sort());
     expect(resolvedEvents(restarted)).toEqual([]);
     const restartedEvents = eventsOf(restarted);
     expect(projectStateHash(replay(PROJECT, restartedEvents))).toBe(
@@ -1791,7 +1800,7 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
       matches: true,
     },
     {
-      wait: "an unrelated folded SendMessage",
+      wait: "an unrelated unheld SendMessage",
       tool: "SendMessage",
       toolInput: { ...message, message: "unheld sibling message" },
       matches: true,
@@ -1820,7 +1829,7 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
     const alias = before.bridgeAliases?.[aliasId];
     expect(alias).toBeDefined();
     expect(alias?.closedAt).toBeUndefined();
-    if (tool === "Bash") {
+    if (matches) {
       expect(before.requests[otherId]).toMatchObject({ state: "open", answerable: false });
     } else {
       expect(before.bridgeAliases?.[otherId]).toBeDefined();
@@ -1856,7 +1865,7 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
       expect.soft(atAck.bridgeAliases?.[aliasId]).toEqual(alias);
       expect.soft(outcomesAtAck).toEqual([]);
     }
-    if (tool === "Bash") {
+    if (matches) {
       expect.soft(atAck.requests[otherId]).toEqual(before.requests[otherId]);
     } else {
       expect.soft(atAck.bridgeAliases?.[otherId]).toEqual(before.bridgeAliases?.[otherId]);
