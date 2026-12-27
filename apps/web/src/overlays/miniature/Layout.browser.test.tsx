@@ -92,7 +92,10 @@ function appFetch(engine: FakeCityEngine) {
         requestId,
         sessionId: `session-${agentId}`,
         toolName: "Bash",
-        toolInput: { command: `echo ${requestId}` },
+        toolInput: {
+          command: `echo ${requestId}`,
+          description: "Check the canopy samples",
+        },
         cwd: "/synthetic",
       });
     }
@@ -1033,4 +1036,29 @@ it("puts no card of the Everyday moment beside somebody else", async () => {
     return found;
   };
   expect(faulty()).toEqual([]);
+});
+
+// M11.39: the field stood with its foot below the smallest window when the keyboard reached it.
+it("brings the whole note field and its ring into view when Tab reaches it, at 480 x 360", async () => {
+  // Its held input runs to four lines, so the card must scroll to reach the field.
+  const { engine, last } = askers(1);
+  await appOn(engine, "p", { width: 480, height: 360 });
+  await vi.waitFor(() => expect(requestCard(`${last}-first`)).not.toBeNull(), WAIT);
+  requestCard(`${last}-first`)?.click();
+  await vi.waitFor(() => expect(cardText()).toContain(`echo ${last}-first`), WAIT);
+  await document.fonts.ready;
+  const field = () => document.activeElement as HTMLElement;
+  for (let press = 0; press < 30 && field().tagName !== "TEXTAREA"; press += 1) {
+    await userEvent.tab();
+  }
+  expect(field().tagName).toBe("TEXTAREA");
+  await frame();
+  const style = getComputedStyle(field());
+  const ring = Number.parseFloat(style.outlineWidth) + Number.parseFloat(style.outlineOffset);
+  const box = field().getBoundingClientRect();
+  const in_view = seen(field());
+  expect(ring).toBeGreaterThan(0);
+  expect(box.bottom + ring).toBeLessThanOrEqual(window.innerHeight);
+  expect(box.top - ring).toBeGreaterThanOrEqual(0);
+  expect(in_view.bottom - in_view.top).toBeCloseTo(box.height, 0);
 });

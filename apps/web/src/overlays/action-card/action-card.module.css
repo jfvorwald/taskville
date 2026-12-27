@@ -11,6 +11,8 @@
   box-sizing: border-box;
   max-height: 100%;
   overflow-y: auto;
+  /* A text field is scrolled to only as far as its caret: this much brings its foot and ring. */
+  scroll-padding-bottom: 40px;
   padding: 16px 20px;
   border: 1px solid color-mix(in srgb, var(--tv-text-muted) 34%, transparent);
   border-radius: max(var(--tv-radius), 8px);
