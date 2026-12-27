@@ -893,10 +893,10 @@ export function createLiveCity(surface: Surface) {
         const ref = ids.ref(selected);
         // The request asked for goes along. Request IDs are already the project's own.
         const asked = selectionStore.getRequest();
-        if (next) selectionStore.select(ref?.projectId === projectId ? ref.id : null, asked);
+        if (next) selectionStore.restate(ref?.projectId === projectId ? ref.id : null, asked);
         // Chosen from the recording for the city, it is in the city's IDs already.
         else if (ref?.projectId !== projectId) {
-          selectionStore.select(ids.known(projectId, selected), asked);
+          selectionStore.restate(ids.known(projectId, selected), asked);
         }
       }
       dropLink();

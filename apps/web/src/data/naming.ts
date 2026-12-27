@@ -12,6 +12,8 @@ const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 /** What the tool behind an agent's source is called. */
 export const RUNTIMES: ReadonlyMap<string, string> = new Map([
   ["claude-code", "Claude Code"],
+  // Read afterwards from the session's own transcript.
+  ["claude-code:transcript", "Claude Code"],
   ["codex", "Codex"],
 ]);
 let page: Identities = new Map();

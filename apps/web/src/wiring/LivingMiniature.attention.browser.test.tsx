@@ -81,7 +81,10 @@ describe("sound, title and notifications", () => {
     await getSoundscape().enable();
     return shown;
   }
-  const lost = () => page.getByText(/^Connection lost|^Taskville cannot be reached/).elements();
+  const lost = () =>
+    page
+      .getByText(/^Engine offline|^Not up to date\. This|^Taskville cannot be reached/)
+      .elements();
   /**
    * Drops the city's stream, does `meanwhile` while the page is away, and waits until another
    * stream has listed the projects. What they missed may still be being read.

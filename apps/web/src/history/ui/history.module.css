@@ -92,12 +92,14 @@
 
 .markers button[data-marker="Needs you"],
 .markers button[data-marker="Possibly needs you"] {
-  color: #e13d4e;
-  border-color: currentColor;
+  /* A request, as every theme draws one (M11.36). */
+  background: var(--tv-need-bg);
+  color: var(--tv-need-ink);
+  border-color: var(--tv-need-ink);
 }
 
 .markers button[data-marker="Task completed"] {
-  color: #269653;
+  color: var(--tv-ok);
   border-color: currentColor;
 }
 

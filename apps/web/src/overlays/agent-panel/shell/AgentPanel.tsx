@@ -2,6 +2,7 @@ import {
   Fragment,
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -24,10 +25,12 @@ import { type DataStore, dataStore } from "../../../data/store.ts";
 import { HowDidWeGetHere } from "../../../history/ui/how-did-we.tsx";
 import { useOptionalSession } from "../../../pairing/session.tsx";
 import { familyName, headingName, useCardNames } from "../../../wiring/agentWords.ts";
+import { ListSource } from "../../agent-list/source.ts";
 import { asksYou } from "../../header/attention.ts";
 import { useStrictAttribution } from "../../header/attentionSync.ts";
 import { InteractiveRegion } from "../../host/InteractiveRegion.tsx";
 import type { OverlayDefinition, OverlayProps } from "../../host/types.ts";
+import { projectNameOf } from "../../project-picker/registry.ts";
 import { getSettingsStore } from "../../settings/store.ts";
 import { displayPath } from "../code/displayPath.ts";
 import { AgentCost, type CostSource, useAgentCost } from "../cost/index.ts";
@@ -38,8 +41,12 @@ import styles from "./agent-panel.module.css";
 import { currentFile, elapsedMs, formatElapsed } from "./facts.ts";
 import { familyPath, stepFamily } from "./family.ts";
 import { type PanelTab, visibleTabs } from "./tabs.ts";
+import { whereOf } from "./where.ts";
 
 export const AGENT_PANEL_ID = "agent-panel";
+
+/** A line cut short must be reachable by keyboard, to be read whole. */
+const FOCUSABLE = { tabIndex: 0 };
 
 /** How often the elapsed time is recomputed from the store clock. */
 const CLOCK_TICK_MS = 1000;
@@ -239,6 +246,25 @@ export function AgentPanel({
     return () => highlightStore.open(null);
   }, [openId]);
 
+  // Under privacy and on a watch none of it is shown, so none of it is read.
+  const told = agent !== undefined && !withholds(surface, privacyMode);
+  // As the city knows it, else as the list of projects gave it.
+  const listed = useContext(ListSource)?.listed;
+  const projectName =
+    state === null
+      ? undefined
+      : listed?.nameOf?.(state.projectId) || projectNameOf(state.projectId);
+  const where = useMemo(() => {
+    if (!told || state === null || selectedId === null) return {};
+    const family = familyPath(selectedId, agents, teams);
+    return whereOf(state, selectedId, {
+      now: store.now(),
+      surface,
+      projectName,
+      leadAgentId: family.at(-2),
+    });
+  }, [told, state, selectedId, agents, teams, store, surface, projectName]);
+
   const shownId = agent?.id;
   useEffect(() => {
     if (!crumbPressed.current || shownId === undefined) return;
@@ -324,6 +350,26 @@ export function AgentPanel({
         <h2 ref={nameRef} tabIndex={-1} className={styles.name} data-testid="agent-panel-name">
           {headingName(state, agent.id, privacyMode, nameOf(agent), surface)}
         </h2>
+        {where.line === undefined ? null : (
+          <p className={styles.where} data-testid="agent-panel-where">
+            {where.line}
+          </p>
+        )}
+        {where.folder === undefined ? null : (
+          <p className={styles.folder} data-testid="agent-panel-folder">
+            {where.folder}
+          </p>
+        )}
+        {where.title === undefined ? null : (
+          <p className={styles.where} data-testid="agent-panel-title">
+            {where.title}
+          </p>
+        )}
+        {where.parent === undefined ? null : (
+          <p className={styles.where} data-testid="agent-panel-parent">
+            {where.parent}
+          </p>
+        )}
         <p className={styles.factsLine}>
           <span className={styles.factType} data-testid="agent-panel-type">
             {(privacyMode ? undefined : agent.role) ?? KIND_LABEL[agent.kind]}
@@ -346,6 +392,7 @@ export function AgentPanel({
             className={styles.file}
             data-testid="agent-panel-file"
             title={displayPath(file, { privacy: withheld })}
+            {...(withheld ? {} : FOCUSABLE)}
           >
             {displayPath(file, { privacy: withheld })}
           </p>

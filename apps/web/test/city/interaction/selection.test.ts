@@ -47,6 +47,24 @@ describe("selection store", () => {
     expect(store.getRequest()).toBeUndefined();
   });
 
+  it("tells each time a request is asked for, and not when a choice is said again", () => {
+    const store = createSelectionStore();
+    const asked = vi.fn();
+    const off = store.onAsk(asked);
+    store.select("a");
+    expect(asked).not.toHaveBeenCalled();
+    store.select("a", "r1");
+    store.select("a", "r1");
+    expect(asked).toHaveBeenCalledTimes(2);
+    store.restate("p/a", "r1");
+    expect(store.getSnapshot()).toBe("p/a");
+    expect(store.getRequest()).toBe("r1");
+    expect(asked).toHaveBeenCalledTimes(2);
+    off();
+    store.select("a", "r2");
+    expect(asked).toHaveBeenCalledTimes(2);
+  });
+
   it("is usable as an overlay Selector (subscribe and getSnapshot only needed)", () => {
     const store = createSelectionStore("x");
     const selector: { subscribe(l: () => void): () => void; getSnapshot(): string | null } = store;

@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { BRIDGE_SOURCE_ID } from "../../../../../packages/domain/src/reducer/attention/index.ts";
+import { needsYou } from "../../../test/audio/fakes.ts";
 import {
   eventLog,
   FakeCityEngine,
@@ -10,12 +11,15 @@ import {
   SECRET,
   sse,
 } from "../../../test/data/fake-city-engine.ts";
+import { PROJECT as RECORDED } from "../../../test/data/fake-engine.ts";
+import { timelineEngine } from "../../../test/history/ui/timeline-fixture.ts";
 import { App } from "../../App.tsx";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import { movementLabels } from "../../city/movement/labels.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import "../../styles/tokens.css";
+import { attentionStore } from "../header/attentionSync.ts";
 
 // M11.18: contrast, measured from the colours the page computes, in every theme by day and by
 // night: 4.5 to 1 for text, 3 to 1 for marks and outlines. All data is synthetic.
@@ -370,4 +374,76 @@ it("gives the sound and notification switches a box that shows on or off, in eve
   ).toBeGreaterThanOrEqual(3);
   expect(named("Mute").dataset.focusVisible).toBe("true");
   expect(getComputedStyle(named("Mute")).outlineStyle).toBe("solid");
+});
+
+// M11.36: History's way back, which the walk above never reaches.
+it.each([
+  ["the desktop", 1440, 900],
+  ["a phone", 390, 844],
+])("keeps History's way back readable while somebody needs you, on %s", async (_n, w, h) => {
+  vi.stubEnv("VITE_TV_TEST_HOOKS", "1");
+  const city = appFetch(five());
+  const recording = timelineEngine();
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).includes("/timelines") ? recording.fetcher(input, init) : city(input, init),
+  );
+  // The project the recording is of.
+  selectProject(RECORDED);
+  await page.viewport(w, h);
+  const container = document.body.appendChild(document.createElement("div"));
+  container.id = "root";
+  view = await render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+    { container },
+  );
+  await vi.waitFor(() => expect(movementLabels.getSnapshot()).toHaveLength(5), WAIT);
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  // Two people wait in another project: the totals come from the stream this page keeps empty.
+  attentionStore.setState({
+    ready: true,
+    feed: {
+      p1: { projectId: "p1", name: "p1", attention: [needsYou("a1"), needsYou("a2")] },
+    },
+  });
+  const pill = await vi.waitFor(() => {
+    const found = all('button[data-needs-you="true"]').find((b) =>
+      b.textContent?.startsWith("Back to live"),
+    );
+    expect(found).toBeDefined();
+    return found as HTMLElement;
+  }, WAIT);
+  // The marks of its timeline, a sign each, are text of their own.
+  await vi.waitFor(
+    () => expect(new Set(all("[data-marker]").map((m) => m.dataset.marker)).size).toBe(3),
+    WAIT,
+  );
+  const faults: string[] = [];
+  for (const theme of THEMES) {
+    for (const mode of MODES) {
+      getSettingsStore().set("theme", theme);
+      getSettingsStore().set("dayNight", mode);
+      await new Promise((done) => setTimeout(done, 250));
+      for (const mark of all("[data-marker]")) {
+        const said = `${theme} ${mode} ${mark.dataset.marker}`;
+        const read = ratio(rgba(getComputedStyle(mark).color), behind(mark));
+        if (read < 4.5) faults.push(`${said}: ${read.toFixed(2)}`);
+        const edge = ratio(rgba(getComputedStyle(mark).borderTopColor), behind(mark));
+        if (edge < 3) faults.push(`${said} outline: ${edge.toFixed(2)}`);
+      }
+      for (const words of [pill, ...all("span", pill)]) {
+        const read = ratio(rgba(getComputedStyle(words).color), behind(words));
+        if (read < 4.5) faults.push(`${theme} ${mode} "${words.textContent}": ${read.toFixed(2)}`);
+      }
+      // Amber with dark ink, as a request is in every theme, so that it is seen to be one.
+      const [r, g, b] = rgba(getComputedStyle(pill).backgroundColor);
+      if (!(r > g && r > b * 1.5))
+        faults.push(`${theme} ${mode} fill: ${r},${g},${b} is not amber`);
+      // Its outline says where it ends, on a light sky too.
+      const edge = ratio(rgba(getComputedStyle(pill).borderTopColor), behind(pill));
+      if (edge < 3) faults.push(`${theme} ${mode} outline: ${edge.toFixed(2)}`);
+    }
+  }
+  expect(faults).toEqual([]);
 });
