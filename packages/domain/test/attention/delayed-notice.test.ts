@@ -919,7 +919,9 @@ describe("a delayed Claude permission notice", () => {
     );
   });
 
-  describe.each(["AskUserQuestion", "ExitPlanMode"])("two %s waits at once", (toolName) => {
+  // M11.28: Claude Code asks for two reads side by side, and Codex for two commands.
+  const together = ["AskUserQuestion", "ExitPlanMode", "Read", "Bash"];
+  describe.each(together)("two %s waits at once", (toolName) => {
     const ask = (emit: Emit, id: string, inputPreview: string, ms: number) =>
       bridge(emit, { id, sourceId: UNHELD, toolName, inputPreview, ms });
 
@@ -1837,7 +1839,8 @@ describe("a delayed Claude permission notice", () => {
           bridge(emit, {
             ...fields,
             toolName: "Edit",
-            inputPreview: JSON.stringify({ file_path: `example-${index}.txt` }),
+            // The unheld ones share a mark only while their previews are the same (M11.28).
+            inputPreview: JSON.stringify({ file_path: "example.txt" }),
             ms: index * 500,
           }),
       );

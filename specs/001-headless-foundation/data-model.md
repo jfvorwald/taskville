@@ -178,6 +178,8 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   the unheld bridge, `unheldBridge` preserves the engine ID and masked preview
   over ordinary same-tool telemetry. Keep the first opening time. This flag
   never makes a request answerable. Keep aliases in `mergedRequestIds`.
+  Two unheld bridge calls of one agent whose previews differ are two requests,
+  each with its own signal and its own answer (M11.28).
   A second bridge call folded into a record is also listed in
   `mergedBridgeRequestIds`. Its terminal outcome cannot close the other
   call. A folded bridge record cannot absorb a nameless notice. Each
