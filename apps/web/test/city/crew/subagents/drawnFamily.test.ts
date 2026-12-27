@@ -14,11 +14,11 @@ import { type Pose, pixelsOf, screenOf, shared } from "../../layout/drawnRobot.t
 const HELPER = agentScale("subagent");
 // An edge may brush: under a twentieth of a helper's 1,843 pixels.
 const BRUSH = 90;
-// What no place found so far keeps apart: raised palms in the back of the Workshop, and one
-// pixel too many at one Dispatch desk.
+// What no place found so far keeps apart: raised palms in the back of the Workshop, and at one
+// Archives desk the only first place that is off the waiting line and in view (M11.35).
 const LIMITS = [
-  "dispatch:0 at 1: the parent and helper 1 share 91 px",
   "workshop:1 at 1: helper 2 and helper 3 share 141 px",
+  "archives:2 at 1: the parent and helper 1 share 112 px",
 ];
 const NAMES = ["the parent", "helper 1", "helper 2", "helper 3"];
 

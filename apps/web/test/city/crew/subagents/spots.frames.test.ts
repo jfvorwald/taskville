@@ -5,52 +5,10 @@ import {
   drawnAside,
   groundSpot,
 } from "../../../../src/city/crew/subagents/spots.ts";
-import { CITY_LAYOUT as L } from "../../../../src/city/layout/index.ts";
-import {
-  CONFIRM_MS,
-  createNavigator,
-  type NavIntent,
-} from "../../../../src/city/movement/navigator.ts";
+import { type Point, walks } from "./walks.ts";
 
 // M11.35: where a family stands once its parent has stopped comes from where that is and who
 // stands there, not from how often the crew layer looked while the parent was on its way.
-
-interface Point {
-  readonly x: number;
-  readonly z: number;
-}
-
-/** Every walk from one area to another, stopped by a request at every second and a half. */
-function walks(): Point[][] {
-  const paths: Point[][] = [];
-  const areas = L.areas.map((a) => a.id);
-  for (const from of areas) {
-    for (const to of areas) {
-      if (from === to) continue;
-      for (let askAt = 1000; ; askAt += 1500) {
-        const work: NavIntent = { id: "a", area: from, rest: "working" };
-        const nav = createNavigator({ confirmMs: CONFIRM_MS });
-        nav.sync([work], { place: true });
-        nav.tick(0);
-        const path: Point[] = [];
-        let asked = false;
-        for (let now = 0; now <= 3000 + askAt + 8000; now += 1) {
-          if (now === 3000) nav.sync([{ ...work, area: to }], { nowMs: now });
-          if (now === 3000 + askAt) {
-            asked = nav.get("a")?.state === "walking";
-            nav.sync([{ ...work, area: to, hold: true }], { nowMs: now });
-          }
-          if (now % 10 === 0) nav.tick(now);
-          const at = nav.get("a") as Point;
-          path.push({ x: at.x, z: at.z });
-        }
-        if (!asked) break;
-        paths.push(path);
-      }
-    }
-  }
-  return paths;
-}
 
 const irregular = () => {
   let seed = 7;
