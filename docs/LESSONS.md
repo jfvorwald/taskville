@@ -20,6 +20,12 @@ Entry format:
 
 ## Entries
 
+### L-270. A place left over from a walk is a place nobody chose
+- **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #650 · **Recorded by** lead
+- **What happened** Two pictures of one moment showed a helper in two places, once almost hidden. Nothing had chosen its place: it kept what the walk had left it, and the walk depends on the frame rate.
+- **Lesson** An end state should come from the state, and the way there may depend on the frames. A test that compares walks at several frame rates with "nobody saw it walk" finds this at once.
+- **Action** `spots.frames.test.ts` compares 370 stops for families of one to three at four frame rates.
+
 ### L-269. When each review finds another mixture, remove what can be wrong
 - **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #657 · **Recorded by** lead
 - **What happened** A mask had to say where a secret begins in a name with invisible characters. Five reviews in a row found one more name for which it said the wrong place.
