@@ -1,4 +1,4 @@
-import { type ReactNode, useContext, useSyncExternalStore } from "react";
+import { createContext, type ReactNode, useContext, useSyncExternalStore } from "react";
 import { getSoundscape } from "../../audio/index.ts";
 import { getSoundSettingsStore } from "../../audio/settings.ts";
 import { movementLabels } from "../../city/movement/labels.ts";
@@ -39,9 +39,17 @@ export interface DesktopHeaderProps {
 /** What to say when the city may be behind. Nothing while it is live. */
 const TROUBLE: Readonly<Record<string, string>> = {
   connecting: "Connecting to Taskville...",
-  stale: "Connection lost. This is what was last known.",
+  stale: "Engine offline. This is what was last known.",
+  // The engine answers, and this project has not been read up to date.
+  behind: "Not up to date. This is what was last known.",
   failed: "Taskville cannot be reached. This is what was last known.",
 };
+
+/**
+ * How the city's own stream to the engine stands (M11.36). One project's view can be behind while
+ * it is live, and the engine is not offline then. Undefined where there is no city.
+ */
+export const EngineStream = createContext<string | undefined>(undefined);
 
 /**
  * Sound, on or off, from the header. The same soundscape and setting as the settings panel: the
@@ -116,7 +124,8 @@ export function DesktopHeader(props: DesktopHeaderProps) {
     settings.getSnapshot,
     settings.getSnapshot,
   );
-  const trouble = TROUBLE[connection];
+  const stream = useContext(EngineStream);
+  const trouble = TROUBLE[connection === "stale" && stream === "live" ? "behind" : connection];
   const { needsYou } = counts;
   const recorded = liveNeedsYou !== undefined;
   const waiting = liveNeedsYou ?? needsYou;
