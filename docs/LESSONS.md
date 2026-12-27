@@ -20,6 +20,12 @@ Entry format:
 
 ## Entries
 
+### L-267. A test that plays the real client finds what the parts do not
+- **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #588 · **Recorded by** lead
+- **What happened** Thousands of tests of the parts and many reviews had passed. The first test that played a whole minute on the built client, by eye and by keyboard, found five faults: a folder never shown, focus lost on Escape, a button too faint, a helper walking without a word and an asker that walked on.
+- **Lesson** Each part kept its own contract. What nobody had written down as a test was the row of the design that joins them.
+- **Action** Write the test of the whole minute from the design's table before the last visual ticket, not after it.
+
 ### L-266. A state that only the pointer makes needs its own check
 - **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #621 · **Recorded by** lead
 - **What happened** The new project colors were too faint on the agent list's hovered row in two themes. The contrast test passed many times and failed once, in a full run where the pointer happened to rest on such a row.
