@@ -165,7 +165,7 @@ export interface Minute {
   stop(): Promise<void>;
 }
 
-export async function playEveryday(browser: Browser): Promise<Minute> {
+export async function playEveryday(browser: Browser, query?: string): Promise<Minute> {
   const moment = loadMoment("everyday");
   return started(async (onStop) => {
     const engine = await startEngine();
@@ -179,7 +179,11 @@ export async function playEveryday(browser: Browser): Promise<Minute> {
       events.filter((e) => e.atMs <= 0),
       epoch,
     );
-    const city = await openCity(browser, engine, { probe: true, dayNight: "day" });
+    const city = await openCity(browser, engine, {
+      probe: true,
+      dayNight: "day",
+      ...(query === undefined ? {} : { query }),
+    });
     onStop(city.close);
     await city.page.waitForFunction(
       () => document.querySelectorAll('[data-testid="agent-label"]').length >= 6,

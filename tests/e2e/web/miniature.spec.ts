@@ -839,6 +839,34 @@ const gap = (a: Area, b: Area) =>
 const apart = (a: Area, b: Area) =>
   Math.hypot(a.left + a.right - b.left - b.right, a.top + a.bottom - b.top - b.bottom) / 2;
 
+/** What the robots' places on the screen are worked out from. */
+type Standing = {
+  walkers: { id: string; x: number; z: number }[];
+  view: { left: number; top: number; width: number; height: number };
+  desktop: boolean;
+};
+
+/** Each robot's body on the screen, from its place in the world. */
+function bodies({ walkers, view, desktop }: Standing): Map<string, Area> {
+  const framing = desktop ? CITY_CAMERA : { ...CITY_CAMERA, margin: 0.04 };
+  const zoom = fitZoom(view, framing, CITY_LAYOUT);
+  const scale = zoom / fitZoom({ width: 1440, height: 900 }, CITY_CAMERA, CITY_LAYOUT);
+  return new Map(
+    walkers.map(({ id, x, z }) => {
+      const feet = projectToScreen({ x, y: 0, z }, zoom, view, CITY_CAMERA);
+      const left = view.left + feet.x;
+      const top = view.top + feet.y;
+      const body = {
+        left: left + ROBOT.left * scale,
+        top: top + ROBOT.top * scale,
+        right: left + ROBOT.right * scale,
+        bottom: top + ROBOT.bottom * scale,
+      };
+      return [id, body] as const;
+    }),
+  );
+}
+
 /**
  * Each card that asks whose number is not on its robot: the mark missing or saying another, not
  * whole in the window, with a card over it, or not where its own robot stands. The robot's place
@@ -886,24 +914,7 @@ async function unmarked(page: Page): Promise<string[]> {
       desktop: matchMedia("(min-width: 1190px) and (min-height: 705px)").matches,
     };
   });
-  const { view } = seen;
-  const framing = seen.desktop ? CITY_CAMERA : { ...CITY_CAMERA, margin: 0.04 };
-  const zoom = fitZoom(view, framing, CITY_LAYOUT);
-  const scale = zoom / fitZoom({ width: 1440, height: 900 }, CITY_CAMERA, CITY_LAYOUT);
-  const robots = new Map(
-    seen.walkers.map(({ id, x, z }) => {
-      const feet = projectToScreen({ x, y: 0, z }, zoom, view, CITY_CAMERA);
-      const left = view.left + feet.x;
-      const top = view.top + feet.y;
-      const body = {
-        left: left + ROBOT.left * scale,
-        top: top + ROBOT.top * scale,
-        right: left + ROBOT.right * scale,
-        bottom: top + ROBOT.bottom * scale,
-      };
-      return [id, body] as const;
-    }),
-  );
+  const robots = bodies(seen);
   return seen.faults.concat(
     seen.marked.flatMap(({ agent, number, at }) => {
       const own = robots.get(agent);
@@ -934,6 +945,129 @@ for (const viewport of [{ width: 1440, height: 900 }, ...WINDOWS]) {
     }
   });
 }
+
+type Drawn = Area & { card: string; agent: string; chosen: boolean };
+
+/** Every card as drawn, and whether it looks chosen: under the pointer, or lit. */
+const drawnCards = (page: Page): Promise<Drawn[]> =>
+  page.getByTestId("agent-label").evaluateAll((cards) =>
+    (cards as HTMLElement[])
+      .filter((c) => c.checkVisibility({ visibilityProperty: true }))
+      .map((c) => {
+        const { left, top, right, bottom } = c.getBoundingClientRect();
+        const chosen = c.matches(":hover") || c.dataset.lit === "true";
+        const { card = "", agentId: agent = "" } = c.dataset;
+        return { card, agent, chosen, left, top, right, bottom };
+      }),
+  );
+
+/** The cards once two looks half a second apart find them in the same places. */
+async function settled(page: Page): Promise<Drawn[]> {
+  let before = "";
+  let cards: Drawn[] = [];
+  await expect
+    .poll(
+      async () => {
+        cards = await drawnCards(page);
+        const now = JSON.stringify(cards);
+        const same = now === before;
+        before = now;
+        return same;
+      },
+      { intervals: [500], message: "the cards have stopped moving" },
+    )
+    .toBe(true);
+  return cards;
+}
+
+// The two faults of M11.40 show only where cards were placed as their sessions arrived: in a city
+// loaded all at once no card moves. Each check plays a minute of its own, since either fault
+// leaves cards where the other check would find them already moved.
+test("a clicked request's card stays where it was, and only it looks chosen", async ({
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const minute = await playEveryday(browser);
+  try {
+    const { page } = minute.city;
+    for (const [who, session] of [
+      ["the held request", SESSION.walker],
+      ["the request that is not held", SESSION.asker],
+    ] as const) {
+      const key = (await page.locator(card(session)).getAttribute("data-card")) ?? "";
+      const own = (cards: Drawn[]) => cards.find((c) => c.card === key) as Drawn;
+      const was = own(await settled(page));
+      // By the pointer, which then rests where the card was.
+      await page.mouse.click((was.left + was.right) / 2, (was.top + was.bottom) / 2);
+      await expect(page.getByTestId("action-card"), who).toBeVisible();
+      const cards = await settled(page);
+      const is = own(cards);
+      const moved = Math.round(Math.hypot(is.left - was.left, is.top - was.top));
+      expect.soft(moved, `px its card moved, ${who}`).toBeLessThanOrEqual(2);
+      const chosen = cards.filter((c) => c.chosen).map((c) => c.card);
+      expect.soft(chosen, `cards that look chosen, ${who}`).toEqual([key]);
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("action-card"), who).toBeHidden();
+    }
+  } finally {
+    await minute.stop();
+  }
+});
+
+/** How far each card stands from its own robot's body, by card. */
+async function away(page: Page): Promise<Map<string, number>> {
+  const cards = await settled(page);
+  const robots = bodies(
+    await page.evaluate(() => {
+      const hook = window as unknown as { __taskvilleMovement(): Standing["walkers"] };
+      const city = (document.querySelector("canvas") as HTMLCanvasElement).getBoundingClientRect();
+      return {
+        walkers: hook.__taskvilleMovement().map(({ id, x, z }) => ({ id, x, z })),
+        view: { left: city.left, top: city.top, width: city.width, height: city.height },
+        desktop: matchMedia("(min-width: 1190px) and (min-height: 705px)").matches,
+      };
+    }),
+  );
+  return new Map(
+    cards.flatMap((c) => {
+      const own = robots.get(c.agent);
+      return own === undefined ? [] : [[c.card, Math.round(gap(c, own))] as const];
+    }),
+  );
+}
+
+test("steampunk, worn and taken off, leaves the cards by their robots", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const minute = await playEveryday(browser, "?debug=movement");
+  try {
+    const { page } = minute.city;
+    const was = await away(page);
+    expect(was.size, "cards with a robot").toBeGreaterThanOrEqual(4);
+    // A request's card that already stands far off cannot be seen to go farther. Beside its robot
+    // one stands up to 70 px off, on a short straight line; the faulty places were 140 px and more.
+    const far = (cards: Map<string, number>) => {
+      const asking = [...cards].filter(([key]) => key.startsWith("request:"));
+      return asking.length === 2 ? asking.filter(([, px]) => px > 80) : ["not two requests"];
+    };
+    expect.soft(far(was), "requests' cards far from their robot, before").toEqual([]);
+    await wear(page, "steampunk", "day");
+    // A card left behind has two seconds to come back: looked at well after that, still worn.
+    await page.waitForTimeout(4_000);
+    const worn = await away(page);
+    expect.soft(far(worn), "requests' cards far from their robot, under steampunk").toEqual([]);
+    await wear(page, "cyberpunk", "day");
+    const is = await away(page);
+    expect.soft(far(is), "requests' cards far from their robot, after").toEqual([]);
+    const further = [...was].flatMap(([key, px]) => {
+      const now = is.get(key);
+      if (now === undefined) return [`${key}: gone`];
+      return now > px + 8 ? [`${key}: ${px} px from its robot, then ${now} px`] : [];
+    });
+    expect(further, "cards further from their robot").toEqual([]);
+  } finally {
+    await minute.stop();
+  }
+});
 
 test("an unread project says loading, then not loaded, and offline nothing says partial", async ({
   browser,
