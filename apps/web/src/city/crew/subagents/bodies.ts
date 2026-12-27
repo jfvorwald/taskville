@@ -15,3 +15,15 @@ export function drawnHelpers(anchors: AnchorSource) {
   }
   return drawn;
 }
+
+const resting = new WeakMap<AnchorSource, Set<string>>();
+
+/** The sessions of the city that shares `anchors` that stand, on no way anywhere. */
+export function restingSessions(anchors: AnchorSource) {
+  let stand = resting.get(anchors);
+  if (stand === undefined) {
+    stand = new Set();
+    resting.set(anchors, stand);
+  }
+  return stand;
+}

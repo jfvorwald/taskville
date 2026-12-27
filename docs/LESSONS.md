@@ -20,6 +20,24 @@ Entry format:
 
 ## Entries
 
+### L-266. A state that only the pointer makes needs its own check
+- **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #621 · **Recorded by** lead
+- **What happened** The new project colors were too faint on the agent list's hovered row in two themes. The contrast test passed many times and failed once, in a full run where the pointer happened to rest on such a row.
+- **Lesson** A failure that comes once can be a real fault that the test meets by chance. Work out which state gives the measured number before calling it flaky.
+- **Action** The contrast test now looks at the hovered state for every project in every theme.
+
+### L-265. A summary beside an approval says everything or nothing
+- **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #649 · **Recorded by** lead
+- **What happened** The first version read a patch by the headers it knew and skipped the other lines. The review showed patches whose deletion it skipped as well, so the card would have said "Write new.py" above a request that also deletes a file.
+- **Lesson** Skipping what a parser does not know is right for a log and wrong beside an Allow button. Accept only lines the format allows at that place, and call the rest unknown.
+- **Action** `patchInput` in `apps/web/src/data/describe.ts` works that way, with a test for each kind of patch it refuses.
+
+### L-264. Before taking a cue away, look for the rule that asked for it
+- **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #621 · **Recorded by** lead
+- **What happened** The lead had the teammates' scarves removed for the look, because the study has none. They were the only sign of a team that ARCHITECTURE 2.9 requires. A review found it, and the sign came back in words.
+- **Lesson** The study shows how things look, not everything they must say. What seems like decoration may carry a rule.
+- **Action** Search ARCHITECTURE.md and the specification for a cue's name before removing it.
+
 ### L-263. A test that fails now and then may be right
 - **Date** 2026-12-26 · **Milestone** M11 · **Ticket** #614 · **Recorded by** lead
 - **What happened** A scroll test failed once on a busy machine and was filed as too slow. Slowing the browser up to 50 times never made it fail. The log of the failed run listed the rows on screen, and they were those of the bottom. The page had put a reader back who had scrolled up.
