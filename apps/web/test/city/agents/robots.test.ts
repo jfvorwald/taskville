@@ -470,6 +470,22 @@ describe.each(KINDS)("$kind at scale $scale", ({ kind, scale }) => {
     },
   );
 
+  it("turns with a viewer who orbits all the way round it, and never jumps", () => {
+    const robot = createRobot(kind);
+    const step = Math.PI / 360;
+    let last: number | undefined;
+    for (let i = 0; i <= 720; i++) {
+      pose(robot, scale, { heading: 1, viewer: i * step, front: true, seconds: i / 60 });
+      const front = robot.bone("ground").getWorldDirection(new Vector3());
+      const faces = Math.atan2(front.x, front.z);
+      if (last !== undefined) {
+        const turned = Math.atan2(Math.sin(faces - last), Math.cos(faces - last));
+        expect(Math.abs(turned), `after ${i / 2} degrees`).toBeLessThan(10 * step);
+      }
+      last = faces;
+    }
+  });
+
   it("faces where it goes while it walks, and turns round once it has stopped", () => {
     const robot = createRobot(kind);
     const north = Math.PI;

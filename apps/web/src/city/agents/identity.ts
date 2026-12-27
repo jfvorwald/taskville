@@ -42,7 +42,8 @@ export function assignColours(
   return next;
 }
 
-const COLOURS_KEY = "taskville.projectColours";
+/** Numbered with `PROJECT_HUES`: what is remembered is a place in them. */
+const COLOURS_KEY = "taskville.projectColours.2";
 let colours: Map<string, number> | null = null;
 /** The projects of the last list read, and those shown that no list has named. */
 let listed: readonly string[] = [];

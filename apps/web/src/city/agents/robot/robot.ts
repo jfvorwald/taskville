@@ -3,6 +3,7 @@ import {
   type BufferGeometry,
   Group,
   type Material,
+  MathUtils,
   Matrix4,
   Mesh,
   type Object3D,
@@ -64,12 +65,26 @@ const ASIDE_OF_VIEWER = -0.13;
 const AWAY = (2 * Math.PI) / 3;
 /** Whoever turns round from there ends three quarters towards the viewer. */
 const THREE_QUARTERS = Math.PI / 4;
+/** How far a viewer orbits while a robot turns round, or from one side to the other. */
+const TURNS_WITHIN = Math.PI / 18;
 /** The way to the viewer before any orbit. */
 export const DEFAULT_VIEWER = (CITY_CAMERA.azimuth * Math.PI) / 180;
 
 /** The short way around from one heading to another. */
 const turnBetween = (from: number, to: number) =>
   Math.atan2(Math.sin(to - from), Math.cos(to - from));
+
+/**
+ * How far from the viewer a robot rests that was stopped `off` from it: as it was, or three
+ * quarters toward the viewer, on the same side, if that would show its back. A viewer who orbits
+ * sees it turn between these; it does not jump.
+ */
+function restsAt(off: number): number {
+  const beyond = (Math.abs(off) - AWAY) / TURNS_WITHIN;
+  if (beyond <= 0) return off;
+  const round = MathUtils.lerp(AWAY, THREE_QUARTERS, Math.min(1, beyond));
+  return Math.sign(off) * round * Math.min(1, (Math.PI - Math.abs(off)) / TURNS_WITHIN);
+}
 
 /** The way from the city to `camera`, as a heading. */
 export function viewerOf({ matrixWorld: { elements } }: Object3D): number {
@@ -356,10 +371,8 @@ export function createRobot(kind: RobotKind): Robot {
     // On the way only the body turns to the viewer; the legs keep to the path.
     const viewer = input.viewer ?? DEFAULT_VIEWER;
     const toViewer = asking ? viewer + ASIDE_OF_VIEWER - input.heading : 0;
-    // Whoever was stopped facing away turns round, toward the side it was stopped at.
     const off = turnBetween(viewer, input.heading);
-    const round =
-      input.front === true && Math.abs(off) > AWAY ? Math.sign(off) * THREE_QUARTERS - off : 0;
+    const round = input.front === true ? restsAt(off) - off : 0;
     const rest = input.stands === undefined ? round : turnBetween(input.heading, input.stands);
     turn.rotation.y = walking ? 0 : asking ? toViewer : rest;
     const hips = input.heading + turn.rotation.y;
