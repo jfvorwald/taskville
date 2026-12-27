@@ -31,7 +31,7 @@ const SPACED: Record<string, readonly [folder: string, shown: string]> = {
   Two: ["/synthetic/release  candidate", "/synthetic/release  candidate"],
   One: ["/synthetic/release candidate", "/synthetic/release candidate"],
   Key: [`/synthetic  x/bearer  ${SECRET}`, "/synthetic x/bearer [REDACTED:bearer-token]"],
-  Odd: [`/synthetic  x/bearer \u200b ${SECRET}`, "/synthetic x/bearer [REDACTED:bearer-token]"],
+  Odd: [`/synthetic  x/bearer \u200b ${SECRET}`, "/synthetic x/bearer [REDACTED:bearer-token]…"],
   Break: ["/synthetic  x/re\nlease", "/synthetic x/release"],
   Ends: [" /synthetic/release  candidate ", " /synthetic/release  candidate "],
   Below: ["/synthetic/release  candidate\n", "/synthetic/release candidate"],
