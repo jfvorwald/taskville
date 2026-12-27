@@ -24,14 +24,32 @@ window.addEventListener(
   true,
 );
 
+let count = 0;
+const cards = new Set<() => void>();
+
+// Another choice, or the same one said again in a recording's IDs, is not what was asked for.
 selectionStore.subscribe(() => {
-  // Going into a recording, or out of it, says the same choice in other IDs.
-  if (selectionStore.isRestated()) return;
-  const asks = byKey && selectionStore.getRequest() !== undefined;
-  askedAt = asks ? performance.now() : undefined;
+  askedAt = undefined;
+});
+selectionStore.onAsk(() => {
+  if (!byKey) return;
+  askedAt = performance.now();
+  count += 1;
+  for (const changed of [...cards]) changed();
 });
 
-/** True once, for the card that comes up for what a key has just asked for. */
+/** How often a key has asked, for a card that is up already to look again. */
+export const keyedOpenings = {
+  subscribe(changed: () => void) {
+    cards.add(changed);
+    return () => {
+      cards.delete(changed);
+    };
+  },
+  getSnapshot: () => count,
+};
+
+/** True once, for the card that shows what a key has just asked for. */
 export function takeKeyedOpening(): boolean {
   const asked = askedAt;
   askedAt = undefined;

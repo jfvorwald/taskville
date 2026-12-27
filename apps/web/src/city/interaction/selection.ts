@@ -13,8 +13,8 @@ export interface SelectionStore extends Selector<string | null> {
   select(id: string | null, requestId?: string): void;
   /** The same choice in other IDs, as a recording has its own: nobody asked for anything. */
   restate(id: string | null, requestId?: string): void;
-  /** Whether the last change only said the same choice in other IDs. */
-  isRestated(): boolean;
+  /** Called each time somebody asks for a request, also for the one that is chosen already. */
+  onAsk(listener: () => void): () => void;
   /** The request asked for beside the selected agent, if one was. */
   getRequest(): string | undefined;
 }
@@ -22,13 +22,12 @@ export interface SelectionStore extends Selector<string | null> {
 export function createSelectionStore(initial: string | null = null): SelectionStore {
   let current = initial;
   let request: string | undefined;
-  let restated = false;
   const listeners = new Set<() => void>();
-  const change = (id: string | null, requestId: string | undefined, again: boolean) => {
+  const asking = new Set<() => void>();
+  const change = (id: string | null, requestId?: string) => {
     if (id === current && (requestId === undefined || requestId === request)) return;
     current = id;
     request = requestId;
-    restated = again;
     for (const listener of [...listeners]) listener();
   };
   return {
@@ -40,9 +39,17 @@ export function createSelectionStore(initial: string | null = null): SelectionSt
       };
     },
     getRequest: () => request,
-    isRestated: () => restated,
-    select: (id, requestId) => change(id, requestId, false),
-    restate: (id, requestId) => change(id, requestId, true),
+    select(id, requestId) {
+      change(id, requestId);
+      if (requestId !== undefined) for (const listener of [...asking]) listener();
+    },
+    restate: change,
+    onAsk(listener) {
+      asking.add(listener);
+      return () => {
+        asking.delete(listener);
+      };
+    },
   };
 }
 

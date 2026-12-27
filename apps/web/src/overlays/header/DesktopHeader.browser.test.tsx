@@ -124,3 +124,19 @@ it.each([
   await expect.element(page.getByText(BEHIND)).toBeVisible();
   expect(page.getByText(/Engine offline|cannot be reached/u).elements()).toEqual([]);
 });
+
+it("says the engine is offline, also after one project could not be read", async () => {
+  await page.viewport(1440, 900);
+  const engine = await city();
+  engine.fail(
+    (url) => isSnapshot(url) && url.includes("/p/"),
+    () => Response.json({ not: "a snapshot" }),
+    1_000,
+  );
+  engine.gap("p");
+  await expect.element(page.getByText(BEHIND), WAIT).toBeVisible();
+  await new Promise((done) => setTimeout(done, 1_500));
+  engine.fail(isStream, () => new Response("{}", { status: 503 }), 1_000);
+  engine.drop();
+  await expect.element(page.getByText(OFFLINE), WAIT).toBeVisible();
+});

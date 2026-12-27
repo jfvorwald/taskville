@@ -2,7 +2,7 @@ import type { Surface } from "../../../data/capabilities.ts";
 import { describeAgent } from "../../../data/describe.ts";
 import type { ProjectState } from "../../../data/domain.ts";
 import { identityIn, plainAgents, RUNTIMES } from "../../../data/naming.ts";
-import { shownName } from "../../../data/privacy.ts";
+import { wholeFolder } from "../../../data/privacy.ts";
 
 /** Where somebody works, a line each. What is not recorded has no line. */
 export interface Where {
@@ -67,10 +67,7 @@ export function whereOf(
     said.started === undefined
       ? undefined
       : `${session?.agentId === agentId ? "Started" : "Session started"} ${said.started}`;
-  const folder =
-    said.folder === undefined
-      ? undefined
-      : shownName(session?.workingDirectory, Number.POSITIVE_INFINITY);
+  const folder = said.folder === undefined ? undefined : wholeFolder(session?.workingDirectory);
   const line = [said.project, RUNTIMES.get(agent.sourceId), started]
     .filter((part) => part !== undefined)
     .join(" · ");

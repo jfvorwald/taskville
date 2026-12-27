@@ -37,6 +37,12 @@ export function shownName(name: string | undefined, max = NAME_MAX): string | un
   return cleaned.length > max ? `${cutUnits(cleaned, max - 3)}...` : cleaned;
 }
 
+/** A recorded folder, whole: its last part, or a space, can be all that tells two apart. */
+export function wholeFolder(path: string | undefined): string | undefined {
+  const cleaned = mask(mask(path ?? "").replace(UNPRINTABLE, ""));
+  return cleaned.trim() === "" ? undefined : cleaned;
+}
+
 /**
  * The first physical line of free text, quoted. An ellipsis marks what was left out, on that line
  * or after it. A blank first line gives nothing, never a later line.

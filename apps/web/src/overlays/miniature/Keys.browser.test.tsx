@@ -1066,6 +1066,24 @@ it("stays on the heading when the notice on the card becomes the bridge's reques
   await onHeading();
 });
 
+it("takes the keyboard to a card that is open already, each time its key is pressed", async () => {
+  await app();
+  // Its person was chosen, and no request of theirs by name.
+  selectionStore.select("asker-1");
+  await shows("asker-1-first");
+  for (const time of ["first", "again"]) {
+    button(/^Agents/u)?.focus();
+    press("1");
+    await vi.waitFor(() => expect(document.activeElement, time).toBe(heading()), QUICK);
+  }
+  // Nothing is left for a card that comes later: History opened by hand keeps the keyboard.
+  button(/^Agents/u)?.focus();
+  await userEvent.click(button(/^History$/u) as HTMLElement);
+  await vi.waitFor(() => expect(one("action-card")?.dataset.readonly).toBe("true"), WAIT);
+  await settle();
+  expect(document.activeElement).not.toBe(heading());
+});
+
 it("leaves the keyboard elsewhere when the request on the card is replaced", async () => {
   const { engine, asks } = await noticed();
   await userEvent.click(requestRow("asker-1-notice") as HTMLElement);

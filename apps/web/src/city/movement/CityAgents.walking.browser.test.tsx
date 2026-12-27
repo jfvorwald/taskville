@@ -157,24 +157,45 @@ it("says it too of a helper that walks after its parent once its own request is 
   }
 });
 
+// After the others, so that it is the one without a place of its own.
+const CROWD = [
+  LEAD,
+  ...["a", "b", "c", "z"].map((id) =>
+    agent(id, { kind: "subagent", parentAgentId: "lead", role: "Explore" }),
+  ),
+];
+
+it("says it only of the helpers the city draws, not of one behind the crew's marker", {
+  timeout: 90_000,
+}, async () => {
+  const scene = await city(CROWD);
+  try {
+    await vi.waitFor(() => expect(restingSessions(scene.anchors).has("lead")).toBe(true), WAIT);
+    await vi.waitFor(() => expect(drawnHelpers(scene.anchors).get("z")).toBeNull(), WAIT);
+    scene.set(CROWD, "researching");
+    await vi.waitFor(() => expect(scene.said.a?.at(-1)).toBe(true), WAIT);
+    await vi.waitFor(() => expect(scene.said.lead?.at(-1)).toBe(false), WAIT);
+    await vi.waitFor(() => expect(scene.said.a?.at(-1)).toBe(false), WAIT);
+    expect(scene.said.a).toEqual([false, true, false]);
+    expect(scene.said.z).toEqual([false]);
+  } finally {
+    await scene.unmount();
+  }
+});
+
 it("says nothing of a helper that goes behind the crew's marker once its parent has arrived", {
   timeout: 90_000,
 }, async () => {
-  const crew = ["a", "b", "c"].map((id) =>
-    agent(id, { kind: "subagent", parentAgentId: "lead", role: "Explore" }),
-  );
-  // After the others, so that it is the one without a place of its own.
-  const everyone = [LEAD, ...crew, { ...HELPER, id: "z", sourceAgentId: "z", displayName: "z" }];
-  const scene = await city(everyone);
+  const scene = await city(CROWD);
   try {
     await vi.waitFor(() => expect(restingSessions(scene.anchors).has("lead")).toBe(true), WAIT);
     await pause(3000);
     // It asks, so it has a place, and stays there while the lead crosses the city without it.
-    scene.set(everyone, "testing", ["z"]);
-    scene.set(everyone, "researching", ["z"]);
+    scene.set(CROWD, "testing", ["z"]);
+    scene.set(CROWD, "researching", ["z"]);
     await vi.waitFor(() => expect(scene.said.lead?.at(-1)).toBe(true), WAIT);
     await vi.waitFor(() => expect(scene.said.lead?.at(-1)).toBe(false), WAIT);
-    scene.set(everyone, "researching");
+    scene.set(CROWD, "researching");
     await pause(3000);
     expect(drawnHelpers(scene.anchors).get("z") ?? null).toBeNull();
     expect(scene.said.z?.at(-1)).toBe(false);

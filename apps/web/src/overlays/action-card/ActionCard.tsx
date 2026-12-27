@@ -39,7 +39,7 @@ import {
 } from "./api.ts";
 import { copyOnlyText, formatWaiting, visibleControls } from "./format.ts";
 import { inputText } from "./input.ts";
-import { takeKeyedOpening } from "./keyedOpening.ts";
+import { keyedOpenings, takeKeyedOpening } from "./keyedOpening.ts";
 import { type Ledger, ledgerFor } from "./ledger.ts";
 import { inputMaskSpans, type MaskSpan, markControls } from "./mask.ts";
 import { isSessionOnlyTool, recordedSessionLine } from "./sessionPreview.ts";
@@ -672,10 +672,12 @@ function CardBody({
   }, [revealed]);
 
   // Asked for by key, the keyboard goes to the heading, from where Tab reaches the card's own
-  // controls: never to an answer (M11.36). Once, and only for the card the key asked for.
+  // controls: never to an answer (M11.36). Once for each time a key asks, also of an open card.
+  const keyed = useSyncExternalStore(keyedOpenings.subscribe, keyedOpenings.getSnapshot);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `keyed` says that a key has asked
   useEffect(() => {
     if (takeKeyedOpening()) headingRef.current?.focus();
-  }, []);
+  }, [keyed]);
 
   // A notice becomes the bridge's request, or one request gives way to the next, on a card of its
   // own: the keyboard that was on the old one is not dropped on the page (M11.36).
