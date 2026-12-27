@@ -3,6 +3,9 @@ import type { AnchorSource } from "../../overlays/host/index.ts";
 // M11.42: the path on the ground that says where somebody walks (`RouteLines`), kept beside the
 // anchors for the cards, which leave it in view.
 
+/** Above the streets, the plaza and the light that lies on them. */
+export const WAY_HEIGHT = 0.11;
+
 export interface WayPoint {
   readonly x: number;
   readonly z: number;

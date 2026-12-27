@@ -1,9 +1,9 @@
 import { type BuildingPart, buildingParts } from "../../city/buildings/parts.ts";
 import { CITY_CAMERA, CITY_LAYOUT, fitZoom } from "../../city/layout/index.ts";
 import { agentAnchorId } from "../../city/movement/anchorId.ts";
-import { drawnWays } from "../../city/movement/ways.ts";
+import { drawnWays, WAY_HEIGHT } from "../../city/movement/ways.ts";
 import type { PointSource } from "../host/anchors.ts";
-import type { Rect, Segment } from "./layout.ts";
+import type { Rect, Way } from "./layout.ts";
 
 // M11.18: what on screen a card must keep clear of, in the layer's own pixels.
 
@@ -16,6 +16,8 @@ const DESKTOP_METER =
 const SESSION: Rect = { left: -27, top: -84, right: 27, bottom: 10 };
 const HELPER: Rect = { left: -17, top: -58, right: 17, bottom: 7 };
 const PALM: Rect = { left: 14, top: -82, right: 44, bottom: -44 };
+/** How far the marks of a path reach to either side of it: the arrowhead's. */
+const MARKS = 8;
 /** A helper's label point hangs lower than this, a session's higher (`LABEL_HEIGHT`). */
 const HELPER_BELOW = 3.5;
 
@@ -62,15 +64,19 @@ export function person(anchors: PointSource, id: string, asking: boolean): Perso
 }
 
 /** The paths on the ground of those who walk to their work, from their feet to its end. */
-export function ways(anchors: PointSource): Segment[] {
+export function ways(anchors: PointSource): Way[] {
   return [...drawnWays(anchors)].flatMap(([id, way]) => {
     const head = anchors.getAnchor(agentAnchorId(id));
     if (head === undefined) return [];
-    let from = anchors.projectPoint([head[0], 0, head[2]]);
+    const [left, , deep] = head;
+    let from = anchors.projectPoint([left, WAY_HEIGHT, deep]);
+    const meter = anchors.projectPoint([left, WAY_HEIGHT + 1, deep]);
+    const reach =
+      from === null || meter === null ? 0 : ((from.y - meter.y) / DESKTOP_METER) * MARKS;
     return way.flatMap(({ x, z }) => {
-      const to = anchors.projectPoint([x, 0, z]);
+      const to = anchors.projectPoint([x, WAY_HEIGHT, z]);
       const leg =
-        from === null || to === null ? [] : [{ x1: from.x, y1: from.y, x2: to.x, y2: to.y }];
+        from === null || to === null ? [] : [{ x1: from.x, y1: from.y, x2: to.x, y2: to.y, reach }];
       from = to;
       return leg;
     });

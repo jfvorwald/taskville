@@ -18,6 +18,7 @@ import {
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Navigator } from "./navigator.ts";
 import { routeDots } from "./routeDots.ts";
+import { WAY_HEIGHT as Y } from "./ways.ts";
 
 // The reason for a walk, on the ground: a dotted route to the place of the agent's work, with an
 // arrowhead there, shown only while it walks to it (living miniature design). It lies over the
@@ -28,8 +29,6 @@ const SPACING = 0.65;
 const CLEAR = 0.6;
 const CAPACITY = 400;
 const HEADS = 40;
-/** Above the streets, the plaza and the light that lies on them. */
-const Y = 0.11;
 const COLOR = "#35d6ff";
 /** A rim around each mark, so that the cyan reads on the pale grounds too. */
 const RIM = "#0b2a3d";

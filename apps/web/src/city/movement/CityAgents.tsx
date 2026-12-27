@@ -342,7 +342,11 @@ function ProjectAgents({
     const point = anchorPoint.current;
     for (const a of nav.list()) {
       // Crew has navigation intents too, but its visible bots own their anchors.
-      if (!lastViews.current.has(a.id)) continue;
+      if (!lastViews.current.has(a.id)) {
+        // Nor is its path drawn, which it may have had until its parent was known.
+        drawnWays(anchors).delete(a.id);
+        continue;
+      }
       const p = placementFor(a.id);
       p.x = a.x;
       p.z = a.z;

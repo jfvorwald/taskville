@@ -42,7 +42,7 @@ describe("person", () => {
 });
 
 describe("what a card leaves in view", () => {
-  it("is the path of whoever walks, leg by leg from their feet", () => {
+  it("is the path of whoever walks, leg by leg from their feet, as high as its marks lie", () => {
     const anchors = standing(-550);
     drawnWays(anchors).set("a", [
       { x: 5, z: 0 },
@@ -54,8 +54,8 @@ describe("what a card leaves in view", () => {
       Object.fromEntries(Object.entries(leg).map(([key, value]) => [key, Math.round(value)])),
     );
     expect(found).toEqual([
-      { x1: 720, y1: 350, x2: 820, y2: 450 },
-      { x1: 820, y1: 450, x2: 820, y2: 650 },
+      { x1: 720, y1: 348, x2: 820, y2: 448, reach: 8 },
+      { x1: 820, y1: 448, x2: 820, y2: 648, reach: 8 },
     ]);
   });
 
