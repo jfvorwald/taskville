@@ -72,6 +72,12 @@ describe("a fresh load with a lead that has left and four helpers at work", () =
       });
       // It stands there, so the crew layer may step a helper aside for its request.
       await vi.waitFor(() => expect(restingSessions(anchors).has("asker")).toBe(true));
+      // Gone from the city, it stands nowhere.
+      store.getState().applySnapshotState({
+        ...initialState(PROJECT),
+        agents: Object.fromEntries(all.filter(({ id }) => id !== "asker").map((a) => [a.id, a])),
+      } as unknown as ProjectState);
+      await vi.waitFor(() => expect(restingSessions(anchors).has("asker")).toBe(false));
     } finally {
       await screen.unmount();
     }

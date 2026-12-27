@@ -445,7 +445,10 @@ function ProjectAgents({
   // A layout effect, so the project being left clears its rows before the next one adds its own.
   useLayoutEffect(
     () => () => {
-      for (const id of lastViews.current.keys()) anchors.removeAnchor(agentAnchorId(id));
+      for (const id of lastViews.current.keys()) {
+        anchors.removeAnchor(agentAnchorId(id));
+        restingSessions(anchors).delete(id);
+      }
       labels.set([]);
       lineCounts.set([]);
     },
@@ -517,6 +520,7 @@ function ProjectAgents({
       placements.current.delete(a.id);
       shown.current.delete(a.id);
       if (ownedAnchor) anchors.removeAnchor(agentAnchorId(a.id));
+      restingSessions(anchors).delete(a.id);
     }
     nav.prune();
     setPruned((n) => n + 1);
