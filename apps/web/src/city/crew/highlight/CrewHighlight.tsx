@@ -37,6 +37,12 @@ function agentGroups(scene: Object3D): Groups {
   return found;
 }
 
+/** Takes a hop off where it was left, unless the bot's own system has already written over it. */
+function drop(bot: Object3D, lifted: Lifted): void {
+  delete bot.userData.lift;
+  if (bot.position.y === lifted.y) bot.position.y -= lifted.by;
+}
+
 /**
  * The id-to-group map, walked at most once per draw however many rings and tethers ask. It is
  * dropped after each draw of the scene, so it never outlives the frame (a stopped clock included).
@@ -207,12 +213,14 @@ export function CrewHighlight({
     const lift = b.id === null || latest.current.reducedMotion ? 0 : bounceLift(clock - b.start);
     if (b.lifted !== null) {
       const prev = groups.get(b.lifted.id);
-      if (prev !== undefined && prev.position.y === b.lifted.y) prev.position.y -= b.lifted.by;
+      if (prev !== undefined) drop(prev, b.lifted);
       b.lifted = null;
     }
     const g = b.id === null ? undefined : groups.get(b.id);
     if (b.id !== null && g !== undefined && lift > 0) {
       g.position.y += lift;
+      // For whatever stays on the ground while they hop.
+      g.userData.lift = lift;
       b.lifted = { id: b.id, by: lift, y: g.position.y };
     }
   };
@@ -245,7 +253,7 @@ export function CrewHighlight({
       const b = bounce.current;
       if (b.lifted !== null) {
         const prev = groups.get(b.lifted.id);
-        if (prev !== undefined && prev.position.y === b.lifted.y) prev.position.y -= b.lifted.by;
+        if (prev !== undefined) drop(prev, b.lifted);
         b.lifted = null;
       }
       for (const group of groups.values()) setDim(group, false);

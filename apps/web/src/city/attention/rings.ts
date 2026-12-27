@@ -149,7 +149,8 @@ function draw(scene: Scene, ground: Ground): void {
     const { root } = ring;
     if (!isDrawn(root, scene)) continue;
     root.matrixWorld.decompose(position, flat, scale);
-    position.y += RING_LIFT;
+    // Where they stand, not where a hop has them this frame.
+    position.y += RING_LIFT - ((root.userData.lift as number | undefined) ?? 0);
     matrix.makeScale(scale.x, 1, scale.x).setPosition(position);
     const fade = (root.userData.fade as number | undefined) ?? 1;
     const weight = fade * (root.userData.dimmed === true ? DIMMED : 1);

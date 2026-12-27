@@ -2,7 +2,9 @@ import { Canvas, useFrame } from "@react-three/fiber";
 import {
   BoxGeometry,
   Group,
+  type InstancedMesh,
   type Material,
+  Matrix4,
   Mesh,
   MeshStandardMaterial,
   type Object3D,
@@ -14,6 +16,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { PROJECT } from "../../../../test/data/fake-engine.ts";
 import { createDataStore } from "../../../data/store.ts";
+import { addGroundRing } from "../../attention/rings.ts";
 import { CameraDriver } from "../../interaction/CameraDriver.tsx";
 import { cameraRig } from "../../interaction/cameraRig.ts";
 import { selectionStore } from "../../interaction/selection.ts";
@@ -151,6 +154,44 @@ describe("a crew pick and the camera", () => {
     expect(h.focusLog.filter((p) => near(p, start) > 0.01)).toEqual([]);
     expect(cameraRig.getSnapshot()).toEqual(view);
   });
+});
+
+// M11.30: the ground ring says where somebody stands, so a hop leaves it where it was.
+it("keeps the ground ring of a hovered bot on the ground", { timeout: 120_000 }, async () => {
+  const h = await mount();
+  const stands = h.groups.c1?.position.y ?? 0;
+  const remove = addGroundRing(h.scene, {
+    root: h.groups.c1 as Object3D,
+    color: "#ffffff",
+    request: null,
+  });
+  h.inputs.open("L");
+  const matrix = new Matrix4();
+  const at = new Vector3();
+  const heights: number[] = [];
+  let hop = 0;
+  for (let attempt = 0; attempt < 10 && !(hop > 0.01); attempt++) {
+    h.inputs.hover(null);
+    const start = h.focusLog.length;
+    await vi.waitFor(() => expect(h.focusLog.length).toBeGreaterThanOrEqual(start + 3), {
+      timeout: 30_000,
+    });
+    h.inputs.hover("c1");
+    const after = h.focusLog.length;
+    await vi.waitFor(
+      () => {
+        hop = Math.max(hop, (h.groups.c1?.position.y ?? 0) - stands);
+        const rings = h.scene.getObjectByName("ground-rings-quiet") as InstancedMesh;
+        rings.getMatrixAt(0, matrix);
+        heights.push(at.setFromMatrixPosition(matrix).y);
+        expect(h.focusLog.length).toBeGreaterThanOrEqual(after + 40);
+      },
+      { timeout: 30_000, interval: 5 },
+    );
+  }
+  expect(hop).toBeGreaterThan(0.01);
+  expect(Math.max(...heights) - Math.min(...heights)).toBeLessThan(0.001);
+  remove();
 });
 
 describe("reduced motion", () => {
