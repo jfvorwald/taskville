@@ -156,8 +156,11 @@ describe("RenderPacer frame rate", () => {
 const IDLE_CALLBACKS_PER_SECOND_MAX = 22;
 const COUNT_WINDOW_MS = 1000;
 
-/** Animation-frame callbacks that ran during `ms` of wall time. */
-async function callbacksOver(ms: number): Promise<number> {
+/**
+ * Animation-frame callbacks a second over a window of about `ms`, counted against the time that
+ * really passed: beside other browser files the timer that ends the window runs late.
+ */
+async function callbackRate(ms: number): Promise<number> {
   const original = window.requestAnimationFrame.bind(window);
   let ran = 0;
   vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
@@ -175,9 +178,11 @@ async function callbacksOver(ms: number): Promise<number> {
   });
   // A callback already scheduled before the spy runs uncounted and schedules the next one through
   // the spy, so the chain is counted from its second callback on.
+  const from = performance.now();
   await sleep(ms);
+  const passed = performance.now() - from;
   vi.restoreAllMocks();
-  return ran;
+  return (ran * 1000) / passed;
 }
 
 describe("RenderPacer idle wakeups", () => {
@@ -185,8 +190,8 @@ describe("RenderPacer idle wakeups", () => {
     movementLabels.set([]);
     await mountCity();
     await settleFromFirstRender();
-    const ran = await callbacksOver(COUNT_WINDOW_MS);
-    expect(ran).toBeLessThanOrEqual(IDLE_CALLBACKS_PER_SECOND_MAX);
+    const rate = await callbackRate(COUNT_WINDOW_MS);
+    expect(rate).toBeLessThanOrEqual(IDLE_CALLBACKS_PER_SECOND_MAX);
   });
 });
 
