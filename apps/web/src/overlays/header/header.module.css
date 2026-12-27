@@ -443,10 +443,28 @@
     font-size: 0.875rem;
   }
 
-  .recent span {
+  .recent .words {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+}
+
+/* The smallest windows' foot is one line: the sentence is cut there, and its age is not. */
+@media (max-height: 539px) {
+  .recent .words {
+    display: flex;
+  }
+
+  .recent .what {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .recent .age {
+    flex: none;
+    white-space: pre;
   }
 }
 

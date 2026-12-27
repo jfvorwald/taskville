@@ -184,14 +184,17 @@ it("says so in the list of projects on a small window", async () => {
 it.each([
   ["at desktop size", 1440, 900],
   ["on a phone", 390, 844],
-])("does not call the totals partial while the engine is offline, %s", async (_n, width, height) => {
-  await page.viewport(width, height);
-  const engine = await city();
-  engine.fail(isStream, gone, 1_000);
-  engine.drop();
-  await expect.element(page.getByText(OFFLINE), WAIT).toBeVisible();
-  expect(partialSign().elements()).toEqual([]);
-});
+])(
+  "does not call the totals partial while the engine is offline, %s",
+  async (_n, width, height) => {
+    await page.viewport(width, height);
+    const engine = await city();
+    engine.fail(isStream, gone, 1_000);
+    engine.drop();
+    await expect.element(page.getByText(OFFLINE), WAIT).toBeVisible();
+    expect(partialSign().elements()).toEqual([]);
+  },
+);
 
 it("does not say a project is being read while the engine is offline", async () => {
   await page.viewport(1440, 900);

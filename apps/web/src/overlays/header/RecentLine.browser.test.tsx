@@ -236,4 +236,116 @@ describe("RecentLine", () => {
     expect(line()).toMatch(/Recent activity unavailable for Project \d+$/);
     expect(line()).not.toContain("Secret");
   });
+
+  const told = (shown: readonly (typeof events)[number][]) => {
+    const projects = (): readonly DescribedProject[] => [
+      {
+        projectId: "alpha",
+        name: "Kite Fen",
+        state: replay("alpha", shown),
+        attention: [],
+        events: shown,
+      },
+    ];
+    return <RecentLine everySize surface="browser" store={createDataStore()} projects={projects} />;
+  };
+
+  /** A log in which each of two agents has registered. */
+  const twoAgents = () => {
+    const log = eventLog("alpha");
+    const who = (agentId: string) => ({ agentId, sessionId: `s-${agentId}` });
+    const registered = ["ada", "bel"].map((agentId) =>
+      log(
+        "agent.registered",
+        { sourceAgentId: agentId, displayName: agentId, role: "dev", kind: "session" },
+        who(agentId),
+      ),
+    );
+    return { log, who, registered };
+  };
+
+  it("names the file a marker's own call reads, not the kind of work", async () => {
+    const { log, who, registered } = twoAgents();
+    const read = (agentId: string, id: string, file: string) =>
+      log(
+        "tool_call.started",
+        { toolCallId: id, toolName: "Read", filePaths: [`/synthetic/notes/${file}`] },
+        who(agentId),
+      );
+    const marker = (agentId: string) =>
+      log("activity.started", { activity: "researching" }, who(agentId));
+    // Another agent's call lands between this one and its marker.
+    const own = read("ada", "c1", "canopy-index.md");
+    const other = read("bel", "c2", "windward.md");
+    await render(paired(told([...registered, own, other, marker("ada")])));
+    await expect.poll(line, WAIT).toContain("Reading canopy-index.md");
+    expect(line()).not.toMatch(/Researching|windward/);
+  });
+
+  it("keeps the kind of work where no call of the agent stands before the marker", async () => {
+    const { log, who, registered } = twoAgents();
+    const shown = [
+      ...registered,
+      log(
+        "tool_call.started",
+        { toolCallId: "c1", toolName: "Read", filePaths: ["/synthetic/notes/old.md"] },
+        who("ada"),
+      ),
+      log("tool_call.finished", { toolCallId: "c1", phase: "succeeded" }, who("ada")),
+      log("activity.started", { activity: "documenting" }, who("ada")),
+    ];
+    await render(paired(told(shown)));
+    await expect.poll(line, WAIT).toContain("Documenting");
+    expect(line()).not.toContain("old.md");
+  });
+
+  const sign = () => document.querySelector('[data-testid="recent-line"] svg');
+
+  it("puts the commit sign beside a commit", async () => {
+    const { log, registered } = twoAgents();
+    const commit = log("git.commit", {
+      repo: "kite-fen",
+      sha: "a".repeat(40),
+      parents: [],
+      subject: "Add the windward panel",
+    });
+    await render(paired(told([...registered, commit])));
+    await expect.poll(line, WAIT).toContain("Add the windward panel");
+    expect(sign()).not.toBeNull();
+  });
+
+  it("puts no commit sign beside anything else", async () => {
+    await render(paired(told(events)));
+    await expect.poll(line, WAIT).toContain("Session started");
+    expect(sign()).toBeNull();
+  });
+
+  it("keeps the age on the smallest window and cuts the sentence before it", async () => {
+    await page.viewport(480, 360);
+    const { log, registered } = twoAgents();
+    const commit = log("git.commit", {
+      repo: "kite-fen",
+      sha: "a".repeat(40),
+      parents: [],
+      subject: "Redraw every windward panel of the seasonal kites for the woodland transect",
+    });
+    // The foot of the smallest window: one line that does not wrap.
+    await render(
+      paired(
+        <div data-testid="foot" style={{ width: 300, overflow: "hidden", whiteSpace: "nowrap" }}>
+          {told([...registered, commit])}
+        </div>,
+      ),
+    );
+    await expect.poll(line, WAIT).toContain("ago");
+    const found = (id: string) => document.querySelector(`[data-testid="${id}"]`) as HTMLElement;
+    const age = found("recent-age");
+    const what = found("recent-what");
+    expect(age.textContent).toMatch(/^ · \d+[smh] ago$/);
+    expect(age.getBoundingClientRect().right).toBeLessThanOrEqual(
+      found("foot").getBoundingClientRect().right,
+    );
+    expect(age.getBoundingClientRect().width).toBeGreaterThan(0);
+    expect(what.scrollWidth).toBeGreaterThan(what.clientWidth);
+  });
 });
