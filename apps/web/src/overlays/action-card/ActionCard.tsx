@@ -13,6 +13,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type ViewerContext, viewerCapabilities } from "../../data/capabilities.ts";
+import { describeAgent, GUESSED_NEED } from "../../data/describe.ts";
+import type { Agent, Session } from "../../data/domain.ts";
 import { RUNTIMES } from "../../data/naming.ts";
 import { useData } from "../../data/react.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
@@ -35,7 +37,7 @@ import {
   sendCommand,
 } from "./api.ts";
 import { copyOnlyText, formatWaiting, visibleControls } from "./format.ts";
-import { inputText, recordedOperation } from "./input.ts";
+import { inputText } from "./input.ts";
 import { type Ledger, ledgerFor } from "./ledger.ts";
 import { inputMaskSpans, type MaskSpan, markControls } from "./mask.ts";
 import { isSessionOnlyTool, recordedSessionLine } from "./sessionPreview.ts";
@@ -243,6 +245,57 @@ function inputNodes(
   return nodes;
 }
 
+/**
+ * The request in the presenter's words, as the amber label over the city says it, and when its
+ * session started. It is a summary: the exact input below is what counts.
+ */
+function describeRequest(
+  target: CardTarget,
+  known: {
+    projectId: string;
+    agent: Agent | undefined;
+    session: Session | undefined;
+    projectName: string | undefined;
+    knownPaths: readonly string[];
+    now: number;
+    surface: ViewerContext["surface"];
+  },
+) {
+  const { agentId, requestId, sessionId, toolName, inputPreview, heuristic } = target;
+  const { projectId, agent, session, projectName, knownPaths, now, surface } = known;
+  const openedAt = new Date(now).toISOString();
+  const request = {
+    id: requestId,
+    agentId,
+    sessionId,
+    kind: target.requestKind ?? "permission",
+    toolName,
+    inputPreview,
+    heuristic,
+    openedAt,
+  };
+  const description = describeAgent(
+    {
+      key: JSON.stringify([projectId, agentId]),
+      projectId,
+      agentId,
+      agent: agent ?? ({ id: agentId, kind: "session" } as Agent),
+      ...(session === undefined ? {} : { session }),
+      tools: [],
+      requests: [request as Parameters<typeof describeAgent>[0]["requests"][number]],
+    },
+    {
+      now,
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      privacy: false,
+      surface,
+      knownPaths,
+      ...(projectName === undefined ? {} : { projectName }),
+    },
+  );
+  return description;
+}
+
 /** A scroll area must be reachable by keyboard, or its overflow cannot be read without a mouse. */
 const FOCUSABLE = { tabIndex: 0 };
 
@@ -369,7 +422,7 @@ function CardBody({
   const fullSurface = surface === "browser" || surface === "desktop";
   // A watch is told the project's name: as the paired city knows it, else as the list gave it.
   const listed = useContext(ListSource)?.listed;
-  const projectName = (id: string) => listed?.nameOf?.(id) || projectNameOf(id) || "Unknown";
+  const nameOfProject = (id: string) => listed?.nameOf?.(id) || projectNameOf(id);
   /** The ceiling as it is this instant: a click can land before the card has redrawn. */
   const ceiling = () =>
     viewerCapabilities({
@@ -728,12 +781,7 @@ function CardBody({
         target.reason === undefined
           ? ""
           : `The agent said: \u201c${visibleControls(target.reason)}\u201d. `;
-      const unknown = !asksPermission
-        ? "Answer needed. "
-        : recordedOperation(requestId, toolName, target.inputPreview)
-          ? ""
-          : "Permission needed \u00b7 Input unknown. ";
-      blocked = `${said}${unknown}This prompt is not held by Taskville. Answer it in the terminal.`;
+      blocked = `${said}This prompt is not held by Taskville. Answer it in the terminal.`;
     } else if (live === null) blocked = UNKNOWN_TEXT;
     else if (ledger?.released === true) blocked = NOT_HELD_TEXT;
     else if (lookup.kind === "refused") blocked = REFUSAL_TEXT[lookup.why];
@@ -798,11 +846,12 @@ function CardBody({
       )}
     </div>
   );
-  const waiting = (
-    <>
-      <dt>Waiting</dt>
-      <dd>{formatWaiting(now - target.sinceMs)}</dd>
-    </>
+  const since = formatWaiting(now - target.sinceMs);
+  const need = target.heuristic === true ? "Possibly needs you" : "Needs you";
+  const waited = (
+    <p className={styles.waited} data-testid="action-card-waited">
+      {state === "open" ? `${need} for ${since}` : `Waiting ${since}`}
+    </p>
   );
   const status = (
     <p ref={statusRef} className={styles.status} role="status" tabIndex={-1}>
@@ -823,15 +872,57 @@ function CardBody({
         <h2 className={styles.title}>
           {headingName(projectState, target.agentId, true, "", surface)} · {category}
         </h2>
+        {waited}
         {target.heuristic === true && <p className={styles.hint}>{POSSIBLY_TEXT}</p>}
-        <dl className={styles.facts}>{waiting}</dl>
         {status}
         <p className={styles.reason}>{PRIVACY_TEXT}</p>
       </InteractiveRegion>
     );
   }
 
-  const runtime = session === undefined ? undefined : RUNTIMES.get(session.sourceId);
+  const agent = recordOf(projectState?.agents, agentId);
+  const project =
+    projectId === null
+      ? undefined
+      : nameOfProject(projectId) || (fullSurface ? projectId : "Unknown");
+  // A watch is told the project and nothing of the tool, the session or what was recorded.
+  const runtime = fullSurface && session !== undefined ? RUNTIMES.get(session.sourceId) : undefined;
+  const role =
+    !fullSurface || agent === undefined
+      ? undefined
+      : agent.kind === "subagent"
+        ? "Helper"
+        : agent.kind === "unknown"
+          ? "Agent"
+          : "Session";
+  const from = [project === undefined ? undefined : visibleControls(project), runtime, role]
+    .filter((part) => part !== undefined)
+    .join(" \u00b7 ");
+  const described =
+    fullSurface && projectId !== null
+      ? describeRequest(target, {
+          projectId,
+          agent,
+          session,
+          projectName: project,
+          knownPaths: Object.values(projectState?.toolCalls ?? {}).flatMap(
+            (call) => call.filePaths,
+          ),
+          now,
+          surface,
+        })
+      : undefined;
+  /**
+   * What is asked. An answer request has no input to know of. Once a request has ended nothing is
+   * needed any more, so only an operation that was recorded is still said. A watch is told the kind.
+   */
+  let action: string | undefined = category;
+  if (described !== undefined) {
+    if (state !== "open") action = described.input;
+    else if (asksPermission) action = described.input ?? described.line;
+    else if (target.heuristic === true) action = `${GUESSED_NEED} \u00b7 Answer needed`;
+    else action = "Answer needed";
+  }
   return (
     <InteractiveRegion
       className={sessionOnly ? `${styles.card} ${styles.sessionOnly}` : styles.card}
@@ -845,35 +936,25 @@ function CardBody({
       ) : (
         title
       )}
+      {/* First under the name and Open session: a short window shows this much (M11.08). */}
       {sessionOnly && (readOnly || state === "open") && (
         <SessionOnlyPreview
           line={fullSurface ? recordedSessionLine(toolName, target.inputPreview) : undefined}
         />
       )}
+      <p className={styles.from} data-testid="action-card-from">
+        {from}
+      </p>
+      {action !== undefined && (
+        <p className={styles.action} data-testid="action-card-action">
+          {visibleControls(action)}
+        </p>
+      )}
+      {waited}
       {target.heuristic === true && <p className={styles.hint}>{POSSIBLY_TEXT}</p>}
-      <dl className={styles.facts}>
-        <dt>Project</dt>
-        <dd>
-          {projectId === null
-            ? null
-            : visibleControls(fullSurface ? projectId : projectName(projectId))}
-        </dd>
-        {fullSurface && runtime !== undefined && (
-          <>
-            <dt>Runtime</dt>
-            <dd>{runtime}</dd>
-          </>
-        )}
-        {fullSurface && sessionId !== undefined && (
-          <>
-            <dt>Session</dt>
-            <dd>{visibleControls(sessionId)}</dd>
-          </>
-        )}
-        {waiting}
-      </dl>
-      {/* A watch is told what kind of request it is, never which tool. */}
-      {!fullSurface && <p className={styles.tool}>{category}</p>}
+
+      {status}
+
       {fullSurface && toolName !== undefined && (
         <p className={styles.tool}>
           {visibleControls(toolName)}
@@ -881,13 +962,10 @@ function CardBody({
         </p>
       )}
 
-      {status}
-
       {readOnly ? (
         !sessionOnly &&
         (fullSurface ? (
           <>
-            {!asksPermission && state === "open" && <p className={styles.reason}>Answer needed</p>}
             <p className={styles.hint}>Recorded preview</p>
             <InputBox boxRef={boxRef}>
               {visibleControls(target.inputPreview ?? "No input recorded.")}
@@ -942,7 +1020,7 @@ function CardBody({
               <textarea
                 id={noteId}
                 className={styles.noteBox}
-                rows={2}
+                rows={1}
                 maxLength={NOTE_MAX_CHARS}
                 value={ledger?.note ?? ""}
                 disabled={locked}
@@ -960,6 +1038,23 @@ function CardBody({
       )}
 
       {!sessionOnly && actions}
+
+      {fullSurface && (described?.started !== undefined || sessionId !== undefined) && (
+        <dl className={styles.last}>
+          {described?.started !== undefined && (
+            <>
+              <dt>Started</dt>
+              <dd>{described.started}</dd>
+            </>
+          )}
+          {sessionId !== undefined && (
+            <>
+              <dt>Session</dt>
+              <dd>{visibleControls(sessionId)}</dd>
+            </>
+          )}
+        </dl>
+      )}
     </InteractiveRegion>
   );
 }

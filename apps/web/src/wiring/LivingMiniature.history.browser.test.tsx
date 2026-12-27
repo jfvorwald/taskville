@@ -583,8 +583,8 @@ describe("a watch's card of a recorded request", () => {
     await expect.poll(recording, WAIT).toBe(true);
     await openList();
     await row(/^stray,/).click(WAIT);
-    const facts = () => [...(card()?.querySelectorAll("dt, dd") ?? [])].map((e) => e.textContent);
-    await expect.poll(() => facts().slice(0, 2), WAIT).toEqual(["Project", "Project crane"]);
+    const from = () => card()?.querySelector('[data-testid="action-card-from"]')?.textContent;
+    await expect.poll(from, WAIT).toBe("Project crane");
     snapshot.release();
   });
 });

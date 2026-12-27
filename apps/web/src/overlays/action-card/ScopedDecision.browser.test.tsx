@@ -1422,6 +1422,9 @@ describe("what a watch may see of a live request", () => {
 
   // Breaks if a watch is told an ID, a tool's name or what runs the agent: on a small shared
   // screen a request is its category, who asks, how long and in which project.
+  const part = (testid: string) =>
+    card()?.querySelector(`[data-testid="action-card-${testid}"]`)?.textContent;
+  /** The labelled facts under the answer: the start and the session ID. */
   const facts = () => [...(card()?.querySelectorAll("dt, dd") ?? [])].map((e) => e.textContent);
   const written = ["proj-1", "sess-1", "req-1", "Bash", "Claude Code", "AskUserQuestion"];
 
@@ -1436,14 +1439,16 @@ describe("what a watch may see of a live request", () => {
     await mount({ store: makeStore(request), surface: "watch", mode: mode as OverlayMode });
     await waitFor(() => expect(text()).toContain(says));
     expect(card()?.querySelector("h2")?.textContent).toBe("Ada");
-    expect(facts()).toEqual(["Project", "Kite Fen", "Waiting", expect.stringMatching(/\d/u)]);
+    expect(part("from")).toBe("Kite Fen");
+    expect(part("waited")).toMatch(/^Needs you for \d/u);
+    expect(facts()).toEqual([]);
     for (const one of [...written, "kite_tool"]) expectNowhere(one);
   });
 
   it("says Unknown of a project it has no name for, never its ID", async () => {
     publishProjectNames([]);
     await mount({ store: makeStore(), surface: "watch" });
-    await waitFor(() => expect(facts()).toContain("Unknown"));
+    await waitFor(() => expect(part("from")).toBe("Unknown"));
     expectNowhere("proj-1");
   });
 
@@ -1455,28 +1460,22 @@ describe("what a watch may see of a live request", () => {
     publishProjectNames(fetched);
     const listed = [{ projectId: "proj-1", name: "Kite Fen" }];
     await mount({ store: makeStore(), surface: "watch", listed });
-    await waitFor(() => expect(facts().slice(0, 2)).toEqual(["Project", name]));
+    await waitFor(() => expect(part("from")).toBe(name));
     expectNowhere("proj-1");
   });
 
   it("falls back to the fetched list where the city has no name for the project", async () => {
     publishProjectNames([{ id: "proj-1", name: "Kite Fen" }]);
     await mount({ store: makeStore(), surface: "watch", listed: [] });
-    await waitFor(() => expect(facts().slice(0, 2)).toEqual(["Project", "Kite Fen"]));
+    await waitFor(() => expect(part("from")).toBe("Kite Fen"));
   });
 
   it("keeps the project, runtime, session and tool on a browser", async () => {
     publishProjectNames([{ id: "proj-1", name: "Kite Fen" }]);
     await mount();
     await waitFor(() => expect(facts()).toContain("sess-1"));
-    expect(facts().slice(0, 6)).toEqual([
-      "Project",
-      "proj-1",
-      "Runtime",
-      "Claude Code",
-      "Session",
-      "sess-1",
-    ]);
+    expect(part("from")).toBe("Kite Fen · Claude Code · Session");
+    expect(facts().slice(-2)).toEqual(["Session", "sess-1"]);
     expect(text()).toContain("Bash");
   });
 });
