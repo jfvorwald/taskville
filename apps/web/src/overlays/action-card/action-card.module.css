@@ -42,9 +42,8 @@
 }
 
 .from {
-  margin-top: -6px;
+  margin-top: -4px;
   color: var(--tv-text-muted);
-  font-size: 0.8125rem;
 }
 
 /* The strongest line under the name. */
@@ -128,6 +127,7 @@
   padding: 8px;
   border-radius: calc(var(--tv-radius) - 2px);
   background: var(--tv-input-ground);
+  line-height: 1.5;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.8125rem;
   white-space: pre-wrap;
