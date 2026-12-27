@@ -264,7 +264,9 @@ describe("the review card's order", () => {
     const before = { width: window.innerWidth, height: window.innerHeight };
     await page.viewport(480, 360);
     try {
-      await mount({ request: { toolName: "AskUserQuestion", kind: "question", inputPreview: "{}" } });
+      await mount({
+        request: { toolName: "AskUserQuestion", kind: "question", inputPreview: "{}" },
+      });
       expectInOrder("Brindlefin", "Open session", "Recorded preview", "Kite Fen", "Started");
     } finally {
       await page.viewport(before.width, before.height);
