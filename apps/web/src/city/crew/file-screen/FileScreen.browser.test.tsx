@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import type { Surface } from "../../../data/capabilities.ts";
 import { Anchored, AnchorLayer } from "../../../overlays/host/AnchorLayer.tsx";
 import { createAnchorSource } from "../../../overlays/host/anchors.ts";
 import { agentAnchorId } from "../../movement/AgentLabels.tsx";
@@ -19,10 +20,12 @@ function Harness({
   source,
   agentId,
   path,
+  surface = "browser",
 }: {
   source: ReturnType<typeof createAnchorSource>;
   agentId: string | null;
   path: string | null;
+  surface?: Surface;
 }) {
   return (
     <div style={{ position: "relative", width: SIZE.width, height: SIZE.height }}>
@@ -30,7 +33,7 @@ function Harness({
         <Anchored id="marker" anchorId={agentAnchorId("a1")}>
           <span style={{ display: "block", width: 20, height: 20 }}>bot</span>
         </Anchored>
-        <FileScreen surface="browser" agentId={agentId} path={path} />
+        <FileScreen surface={surface} agentId={agentId} path={path} />
       </AnchorLayer>
     </div>
   );
@@ -63,6 +66,12 @@ describe("FileScreen", () => {
     await view.rerender(<Harness source={source} agentId="a1" path="/a/two.ts" />);
     await expect.element(page.getByTestId("file-screen")).toHaveTextContent("two.ts");
     await view.rerender(<Harness source={source} agentId="a1" path={null} />);
+    await expect.element(page.getByText("bot")).toBeVisible();
+    expect(page.getByTestId("file-screen").elements()).toHaveLength(0);
+  });
+
+  it.each(["/a/b/", "", null])("shows a watch no tag either when the file is %j", async (path) => {
+    await render(<Harness source={ready()} agentId="a1" path={path} surface="watch" />);
     await expect.element(page.getByText("bot")).toBeVisible();
     expect(page.getByTestId("file-screen").elements()).toHaveLength(0);
   });

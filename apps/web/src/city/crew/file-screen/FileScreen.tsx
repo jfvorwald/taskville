@@ -21,8 +21,9 @@ export interface FileScreenProps {
  */
 export function FileScreen({ agentId, path, surface }: FileScreenProps) {
   const privacy = usePrivacy();
+  const label = fileScreenLabel(path);
   // A path is recorded text: under privacy and on a watch only that there is one.
-  const shown = withholds(surface, privacy) && path ? "file hidden" : fileScreenLabel(path);
+  const shown = label !== null && withholds(surface, privacy) ? "file hidden" : label;
   if (agentId === null || shown === null) return null;
   return (
     <Anchored id="file-screen" anchorId={agentAnchorId(agentId)} priority={-1}>
