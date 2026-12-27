@@ -144,8 +144,9 @@ const MEASURED_METER =
 /** Each person on screen, measured here from their own anchor, not by the code under test. */
 function bodies(): Map<string, Box> {
   const found = new Map<string, Box>();
-  const root = document.querySelector('[data-testid="scene-root"]') as HTMLElement;
-  const origin = root.getBoundingClientRect();
+  // Points are projected onto the drawing, which under the desktop size starts under the header.
+  const drawing = document.querySelector('[data-testid="scene-root"] canvas') as HTMLElement;
+  const origin = drawing.getBoundingClientRect();
   for (const { id, urgent } of movementLabels.getSnapshot()) {
     const head = worldAnchors.getAnchor(`agent:${id}`);
     if (head === undefined) continue;
@@ -893,4 +894,143 @@ it("opens settings under its own button, which stays put and covers nothing in t
     expect(header.contains(top), String(name)).toBe(true);
   }
   toggle().click();
+});
+
+// M11.39: a card belongs to its robot at a glance.
+const marks = () => all('[data-testid="need-mark"]').filter(shown);
+const over = (a: Box, b: Box) =>
+  a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+const gapBetween = (a: Box, b: Box) =>
+  Math.hypot(
+    Math.max(a.left - b.right, b.left - a.right, 0),
+    Math.max(a.top - b.bottom, b.top - a.bottom, 0),
+  );
+
+/** What is wrong with the numbers on the robots, as drawn now. */
+function markFaults(expected: Readonly<Record<string, string>>): string[] {
+  const found: string[] = [];
+  const people = bodies();
+  const drawn = new Map(marks().map((mark) => [mark.dataset.mark as string, mark]));
+  const listed = all('[data-testid="agent-label"], [data-testid="agent-label"] *').filter(shown);
+  for (const [name, number] of Object.entries(expected)) {
+    const row = movementLabels.getSnapshot().find((r) => r.name.startsWith(name));
+    const mark = row === undefined ? undefined : drawn.get(row.id);
+    if (row === undefined || mark === undefined) {
+      found.push(`${name} has no number`);
+      continue;
+    }
+    if (mark.textContent !== number) found.push(`${name} says ${mark.textContent}, not ${number}`);
+    if (mark.getAttribute("aria-hidden") !== "true") found.push(`${name}'s number is read out`);
+    const style = getComputedStyle(mark);
+    if (parseFloat(style.fontSize) < 12) found.push(`${name}'s number is ${style.fontSize}`);
+    if (style.transitionDuration !== "0s" || style.animationName !== "none") {
+      found.push(`${name}'s number moves by itself`);
+    }
+    const box = mark.getBoundingClientRect();
+    if (box.width < 14 || box.height < 14) found.push(`${name}'s number is too small`);
+    const own = people.get(row.id) as Box;
+    if (gapBetween(box, own) > 8) found.push(`${name}'s number is not on its robot`);
+    // The face is the upper part of a robot; the feet and the ring are not.
+    const face = { ...own, bottom: own.top + (own.bottom - own.top) * 0.6 };
+    if (over(box, face)) found.push(`${name}'s number covers its face`);
+    for (const [who, body] of people) {
+      if (who !== row.id && over(box, body)) found.push(`${name}'s number covers ${who}`);
+    }
+    if (listed.some((card) => over(box, card.getBoundingClientRect()))) {
+      found.push(`${name}'s number and a card lie on one another`);
+    }
+  }
+  if (drawn.size !== Object.keys(expected).length) found.push(`${drawn.size} numbers are drawn`);
+  return found;
+}
+
+it.each([
+  ["at desktop size", 1440, 900],
+  ["on a large monitor", 2560, 1440],
+  ["on a phone", 390, 844],
+  ["in the smallest window", 480, 360],
+])("shows the card's number on each robot that asks, %s", async (_name, width, height) => {
+  const { engine } = askers(3);
+  await appOn(engine, "p", { width, height });
+  // The last of them has two requests, and shows the older one's number.
+  const expected = { "asker-1": "1", "asker-2": "2", "asker-3": "3" };
+  await vi.waitFor(() => expect(markFaults(expected)).toEqual([]), WAIT);
+});
+
+it("keeps the number on its robot when the city is turned", async () => {
+  const { engine } = askers(2);
+  await appOn(engine, "p", { width: 1440, height: 900 });
+  const expected = { "asker-1": "1", "asker-2": "2" };
+  await vi.waitFor(() => expect(markFaults(expected)).toEqual([]), WAIT);
+  const places = () => marks().map((m) => Math.round(m.getBoundingClientRect().left));
+  const before = places();
+  await userEvent.click(page.getByRole("button", { name: "Turn left" }));
+  await vi.waitFor(() => expect(places()).not.toEqual(before), WAIT);
+  await vi.waitFor(() => expect(markFaults(expected)).toEqual([]), WAIT);
+});
+
+it("puts no card of the Everyday moment beside somebody else", async () => {
+  const moment = loadMoment("everyday");
+  const starts = Date.parse(moment.startsAt);
+  let clock = 0;
+  vi.spyOn(Date, "now").mockImplementation(() => starts + clock);
+  const engine = new FakeCityEngine();
+  for (const project of moment.projects) {
+    engine.add(
+      project.id,
+      moment.events
+        .filter((e) => e.atMs <= 0 && e.stored.projectId === project.id)
+        .map((e) => e.stored),
+    );
+  }
+  await appOn(engine, moment.projects[0]?.id ?? DEFAULT_PROJECT_ID);
+  await vi.waitFor(() => expect(movementLabels.getSnapshot().length).toBeGreaterThan(3), WAIT);
+  await document.fonts.ready;
+  // Only the page is judged, so the city's pixels are not drawn while the moment plays.
+  for (const draw of ["drawArrays", "drawElements"] as const) {
+    vi.spyOn(WebGL2RenderingContext.prototype, draw).mockImplementation(() => {});
+    vi.spyOn(WebGL2RenderingContext.prototype, `${draw}Instanced`).mockImplementation(() => {});
+  }
+  // Half way through, with the walks driven by the same clock as the events: who asks stopped
+  // where the recording had them by then.
+  const began = performance.now();
+  vi.spyOn(performance, "now").mockImplementation(() => began + clock);
+  for (let at = 0; at <= 30_000; at += SAMPLE_MS) {
+    clock = at;
+    const events = moment.events.filter((e) => e.atMs > at - SAMPLE_MS && e.atMs <= at && at > 0);
+    if (events.length > 0) {
+      engine.publish(...events.map((e) => e.stored));
+      await pause(50);
+    }
+    window.dispatchEvent(new PointerEvent("pointermove"));
+    await frame();
+    await frame();
+  }
+  const faulty = () => {
+    const found: string[] = [];
+    const people = [...bodies()].filter(([id]) => !id.endsWith("hand"));
+    const asking = cards().filter((card) => card.dataset.request !== undefined);
+    if (asking.length !== 2) found.push(`${asking.length} requests have a card`);
+    for (const card of asking) {
+      const box = card.getBoundingClientRect();
+      const own = people.find(([id]) => id === card.dataset.agentId)?.[1] as Box;
+      for (const [id, body] of people) {
+        if (id === card.dataset.agentId) continue;
+        const who = movementLabels.getSnapshot().find((row) => row.id === id)?.name;
+        const said = card.textContent?.slice(0, 16);
+        if (gapBetween(box, body) < gapBetween(box, own)) found.push(`${said} is beside ${who}`);
+        // The ring is wider than its robot, and reaches lower.
+        const reach = (body.right - body.left) * 0.3;
+        const ring = {
+          left: body.left - reach,
+          right: body.right + reach,
+          top: body.bottom - reach * 1.6,
+          bottom: body.bottom + reach,
+        };
+        if (over(box, ring)) found.push(`${said} lies on the ring of ${who}`);
+      }
+    }
+    return found;
+  };
+  expect(faulty()).toEqual([]);
 });

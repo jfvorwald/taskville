@@ -481,6 +481,7 @@ export function OverlayRoot({
               : undefined
           }
           selection={selection}
+          anchors={props.anchors}
           mode={mode}
           surface={surface}
           recent={recent}

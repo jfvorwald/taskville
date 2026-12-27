@@ -14,20 +14,26 @@ import type { ViewerContext } from "../../data/capabilities.ts";
 import type { DataStore } from "../../data/store.ts";
 import type { ProjectsSource } from "../../wiring/agentWords.ts";
 import { AGENTS_BUTTON, drawer } from "../agent-list/drawer.ts";
+import { isPointSource } from "../host/anchors.ts";
 import type { OverlayProps } from "../host/types.ts";
 import { WaitingCount } from "./counts.tsx";
 import { useCovered } from "./covered.ts";
 import { CardFace } from "./faces.tsx";
+import { useFrames } from "./frame.ts";
 import { useCardList, waited } from "./list.ts";
+import { Marks, writeMarks } from "./Marks.tsx";
+import { askers } from "./marks.ts";
 import styles from "./miniature.module.css";
 import { type Card, refsOf } from "./model.ts";
 import { carded } from "./occupied.ts";
+import { type Person, person } from "./reserved.ts";
 
 // M11.18: the sizes under the one city (design "Size, density and access"): a reading list under a
 // short city, two slots under a compact one, and the list alone where nothing can be drawn. The
 // same cards, the same words and the same numbers; a row opens a look and answers nothing.
 
-export interface ReadingProps extends Pick<OverlayProps, "selection" | "mode" | "surface"> {
+export interface ReadingProps
+  extends Pick<OverlayProps, "selection" | "mode" | "surface" | "anchors"> {
   /** `compact` is the height below 540; `alone` is where the city cannot be drawn. */
   readonly size: "reading" | "compact";
   readonly alone: boolean;
@@ -46,10 +52,10 @@ const nothing = () => {};
 
 export function Reading(props: ReadingProps) {
   const { size, alone, store, projects, connectionOf, selection, mode, recent } = props;
-  const { surface } = props;
+  const { surface, anchors } = props;
   const { settingsOpen = false } = props;
   const { selectedId } = selection;
-  const { breakTime, listed } = useCardList({
+  const { rows, breakTime, listed } = useCardList({
     store,
     projects,
     connectionOf,
@@ -93,6 +99,28 @@ export function Reading(props: ReadingProps) {
       onPick={pick}
       onPoint={nothing}
     />
+  );
+  // The number on each robot that asks, put there again whenever the city moves.
+  const asking = alone ? [] : askers(cards);
+  const layer = useRef<HTMLDivElement>(null);
+  const draw = useRef(() => {});
+  useFrames(anchors, layer, draw);
+  useLayoutEffect(() => {
+    draw.current = () => {
+      if (layer.current === null || !isPointSource(anchors)) return;
+      const people = new Map<string, Person>();
+      for (const row of rows) {
+        const found = person(anchors, row.id, row.urgent);
+        if (found !== undefined) people.set(row.id, found);
+      }
+      writeMarks(layer.current, asking, people);
+    };
+    draw.current();
+  });
+  const marks = (
+    <div ref={layer} className={`${styles.layer} ${styles.small}`}>
+      <Marks asking={asking} />
+    </div>
   );
   // Who has a row or a slot here has a card: the city's signs give way to it.
   useLayoutEffect(() => {
@@ -145,48 +173,54 @@ export function Reading(props: ReadingProps) {
 
   if (compact) {
     return (
-      <div
-        ref={root}
-        className={`${styles.compact} ${mode === "history" ? styles.past : ""}`}
-        inert={covered}
-      >
-        <div className={styles.slots} data-testid="compact-slots">
-          {requests.slice(0, 2).map((card) => face(card))}
-          {requests.length === 0 && <p className={styles.quiet}>Nothing needs you</p>}
+      <>
+        {marks}
+        <div
+          ref={root}
+          className={`${styles.compact} ${mode === "history" ? styles.past : ""}`}
+          inert={covered}
+        >
+          <div className={styles.slots} data-testid="compact-slots">
+            {requests.slice(0, 2).map((card) => face(card))}
+            {requests.length === 0 && <p className={styles.quiet}>Nothing needs you</p>}
+          </div>
+          <div className={styles.foot}>
+            <div className={styles.change}>{recent}</div>
+            {waiting}
+            {rest.length > 0 && (
+              <DialogTrigger isOpen={open} onOpenChange={setAsked}>
+                <Button
+                  className={styles.more}
+                  data-holds={refsOf(rest)}
+                  aria-label={`${rest.length} more ${rest.length === 1 ? "request" : "requests"}`}
+                >
+                  +{rest.length}
+                </Button>
+                <Popover placement="top end" className={styles.waiting} data-testid="compact-rest">
+                  <Dialog aria-label="More requests">
+                    <ul className={styles.restRows}>
+                      {rest.map((card) => (
+                        <li key={card.key}>{face(card)}</li>
+                      ))}
+                    </ul>
+                  </Dialog>
+                </Popover>
+              </DialogTrigger>
+            )}
+          </div>
         </div>
-        <div className={styles.foot}>
-          <div className={styles.change}>{recent}</div>
-          {waiting}
-          {rest.length > 0 && (
-            <DialogTrigger isOpen={open} onOpenChange={setAsked}>
-              <Button
-                className={styles.more}
-                data-holds={refsOf(rest)}
-                aria-label={`${rest.length} more ${rest.length === 1 ? "request" : "requests"}`}
-              >
-                +{rest.length}
-              </Button>
-              <Popover placement="top end" className={styles.waiting} data-testid="compact-rest">
-                <Dialog aria-label="More requests">
-                  <ul className={styles.restRows}>
-                    {rest.map((card) => (
-                      <li key={card.key}>{face(card)}</li>
-                    ))}
-                  </ul>
-                </Dialog>
-              </Popover>
-            </DialogTrigger>
-          )}
-        </div>
-      </div>
+      </>
     );
   }
   return (
-    <div ref={root} className={frame} data-testid="reading-list" inert={covered}>
-      {undrawn}
-      {waiting}
-      {cards.map((card) => face(card))}
-      {recent}
-    </div>
+    <>
+      {marks}
+      <div ref={root} className={frame} data-testid="reading-list" inert={covered}>
+        {undrawn}
+        {waiting}
+        {cards.map((card) => face(card))}
+        {recent}
+      </div>
+    </>
   );
 }

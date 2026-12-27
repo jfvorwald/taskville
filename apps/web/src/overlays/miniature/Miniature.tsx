@@ -22,6 +22,8 @@ import { CardFace, CardLine, Cuts, Sentence, tinted } from "./faces.tsx";
 import { samePlaces, useFrames, viewKey, writeLines } from "./frame.ts";
 import { type LayoutResult, layoutCards, lineBetween, type Rect } from "./layout.ts";
 import { useCardList, waited } from "./list.ts";
+import { Marks, writeMarks } from "./Marks.tsx";
+import { askers } from "./marks.ts";
 import styles from "./miniature.module.css";
 import { type Card, refsOf } from "./model.ts";
 import { carded, crowd, occupied } from "./occupied.ts";
@@ -199,6 +201,7 @@ export function Miniature({
     JSON.stringify([all, all.map((card) => waited(card, at))]);
   const all = listed(now);
   const cards = all.filter((card) => !behind(card));
+  const asking = askers(cards);
   say.current = () => {
     const at = store.now();
     return written(listed(at), at);
@@ -241,9 +244,12 @@ export function Miniature({
     held.screen ??= fileScreen(root);
     const page = held.chrome;
     if (JSON.stringify(page) !== JSON.stringify(under)) setUnder(page);
+    // The numbers follow their robots at every step, and the cards keep off them.
+    const marks = writeMarks(root, asking, people);
+    const taken = () => [...solid(people), ...marks.values()];
     const view = viewKey(anchors);
     if (land.current.key !== view) land.current = { key: view, rects: landmarks(anchors) };
-    const reserved: Rect[] = [...page, ...held.screen, ...land.current.rects];
+    const reserved: Rect[] = [...page, ...held.screen, ...land.current.rects, ...marks.values()];
     for (const { body, palm } of people.values()) {
       reserved.push(body);
       if (palm !== undefined) reserved.push(palm);
@@ -285,7 +291,7 @@ export function Miniature({
     ]);
     const since = performance.now() - placedAt.current.at;
     if (placedFor === placedAt.current.for && since < PLACE_MS) {
-      crowd.set(solid(people));
+      crowd.set(taken());
       writeLines(root, followed(shownLayout.current, cards, people));
       owed.current ??= setTimeout(
         () => {
@@ -314,13 +320,22 @@ export function Miniature({
         // A card under the pointer, in focus or selected never moves under the viewer.
         const free = card.key !== pointed && card.agentId !== selection.selectedId;
         const settle = free && arrived.has(card.agentId);
+        // Whoever stands may also have to leave a place somebody else has just arrived at.
+        const stood = standing.current.get(card.agentId);
+        const arrival =
+          free &&
+          arrived.size > 0 &&
+          stood !== undefined &&
+          performance.now() - stood.since >= STOOD_MS;
         if (settle) (standing.current.get(card.agentId) as Standing).offered = true;
         return {
           id: card.key,
           ...(sizes.get(card.key) as Size),
           decision: card.request !== undefined,
           body: people.get(card.agentId)?.body,
+          mark: marks.get(card.agentId),
           settle,
+          arrival,
         };
       });
     // The camera jumped, as when the city makes room for the list: where the cards were says
@@ -339,6 +354,7 @@ export function Miniature({
     const next = layoutCards({
       viewport,
       reserved,
+      people: [...people.values()].map(({ body }) => body),
       cards: [
         ...decisions,
         ...tallies.map(({ key, size, at }) => ({
@@ -369,7 +385,7 @@ export function Miniature({
       overflow: all.filter((card) => left.includes(card.key)).map((card) => card.key),
       ...(next.row === undefined ? {} : { row: next.row }),
     };
-    crowd.set(solid(people));
+    crowd.set(taken());
     occupied.set([
       ...page,
       ...result.placed.map((c) => ({
@@ -468,6 +484,7 @@ export function Miniature({
           )}
         </g>
       </svg>
+      <Marks asking={asking} />
       {cards.map((card) => {
         const at = unplaced.has(card.key) ? undefined : placed.get(card.key);
         return (
