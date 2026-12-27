@@ -559,7 +559,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   function plazaClaim(w: Walker): string | null {
     const node = boundFor(w);
     // Asked only of a claim: this runs for everyone at every point a walker might stop.
-    return node === null || bodiless(w) ? null : node;
+    return node === null || w.bodiless || bodiless(w) ? null : node;
   }
 
   /**
@@ -931,10 +931,15 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     return was?.moving === true && !moving;
   }
 
-  /** Whether the crew layer has just taken a helper's body away, and with it its plaza point. */
+  /**
+   * Whether a helper has just lost its body, and with it its plaza point. One whose body comes
+   * back has that point again only once nobody else holds it, and counts as without till then.
+   */
   function lostBody(w: Walker): boolean {
     const was = w.bodiless;
-    w.bodiless = bodiless(w);
+    const none = bodiless(w);
+    const node = was && !none ? boundFor(w) : null;
+    w.bodiless = none || (node !== null && heldByOther(w, node));
     return w.bodiless && !was;
   }
 
@@ -1488,6 +1493,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
           w.view.gone = false;
         }
         if (isNew) {
+          // So that a first frame drawn before the first `tick` counts as a body come back.
+          w.bodiless = bodiless(w);
           w.guessed = guessed;
           w.hold = false;
           retarget(w);

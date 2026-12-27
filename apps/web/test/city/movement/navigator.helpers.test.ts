@@ -96,6 +96,54 @@ describe("a plaza point held by a helper whose lead has left", () => {
   });
 });
 
+// The crew layer folds its helpers behind the marker and fans them out again.
+describe("a helper whose lead has left, out of sight and back again", () => {
+  const next = work("r", "review", { rest: "waiting", breakSpot });
+  const away = work("q", "review", { rest: "waiting" });
+
+  it("leaves the point to the one who took it meanwhile, who frees it on leaving", () => {
+    const { nav, run, at, helper, other, draw } = onePoint();
+    draw({ x: 0, z: 0 });
+    nav.sync([helper, other], { place: true });
+    run(1_000);
+    draw(null);
+    run(30_000);
+    expect(dist(at("q"), NODE)).toBeLessThan(0.01);
+    draw({ x: 0, z: 0 });
+    run(1_000);
+    expect(dist(at("q"), NODE)).toBeLessThan(0.01);
+    nav.sync([helper, away, next]);
+    run(30_000);
+    expect(dist(at("r"), NODE)).toBeLessThan(0.01);
+  });
+
+  // The crew layer may draw its first frame before the navigator's first tick.
+  it("leaves it to the one placed there on a fresh load, once first drawn", () => {
+    const { nav, run, at, helper, other, draw } = onePoint();
+    nav.sync([helper, other], { place: true, crew: new Set(["l:h"]) });
+    draw({ x: 0, z: 0 });
+    run(1_000);
+    expect(dist(at("q"), NODE)).toBeLessThan(0.01);
+    nav.sync([helper, away, next]);
+    run(30_000);
+    expect(dist(at("r"), NODE)).toBeLessThan(0.01);
+  });
+
+  it("has the point back where nobody took it", () => {
+    const { nav, run, at, helper, draw } = onePoint();
+    draw({ x: 0, z: 0 });
+    nav.sync([helper], { place: true });
+    run(1_000);
+    draw(null);
+    run(1_000);
+    draw({ x: 0, z: 0 });
+    run(1_000);
+    nav.sync([helper, next]);
+    run(30_000);
+    expect(dist(at("r"), NODE)).toBeGreaterThan(1);
+  });
+});
+
 // The navigator places people before the crew layer has drawn a frame, so it is told who belongs
 // to the crew with the snapshot.
 describe("a fresh page load with a lead that has left", () => {
