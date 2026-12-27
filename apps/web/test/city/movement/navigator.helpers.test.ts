@@ -129,6 +129,20 @@ describe("a helper whose lead has left, out of sight and back again", () => {
     expect(dist(at("r"), NODE)).toBeLessThan(0.01);
   });
 
+  // The crew layer draws in its own frame, and what is new may come before the next tick.
+  it("has the point back before anybody new is given one", () => {
+    const { nav, run, at, helper, draw } = onePoint();
+    draw({ x: 0, z: 0 });
+    nav.sync([helper, away], { place: true });
+    run(1_000);
+    draw(null);
+    run(1_000);
+    draw({ x: 0, z: 0 });
+    nav.sync([helper, away, next]);
+    run(30_000);
+    expect(dist(at("r"), NODE)).toBeGreaterThan(1);
+  });
+
   it("has the point back where nobody took it", () => {
     const { nav, run, at, helper, draw } = onePoint();
     draw({ x: 0, z: 0 });
@@ -192,12 +206,11 @@ describe("a fresh page load on the plaza, a helper's lead having left", () => {
     expect(load([{ ...helper, hold: true }])).toEqual(load([]));
   });
 
-  it("keeps a helper's place while its lead is there, whichever comes first", () => {
-    const nav = createNavigator({ drawnAt: () => undefined });
-    const intents = [helper, work("a", null), work("l", null)];
-    nav.sync(intents, { place: true, crew: new Set(["l:h"]) });
-    nav.tick(0);
-    expect(dist(nav.get("a") as Point, nav.get("l:h") as Point)).toBeGreaterThan(1);
+  // The crew layer draws the first few beside their lead and the rest only as its marker.
+  it("does so for the helpers of a lead that is there", () => {
+    const helpers = Array.from({ length: 4 }, (_, i) => work(`l:h${i}`, null, { parentId: "l" }));
+    const lead = work("l", "test_lab");
+    expect(load(helpers, [lead])).toEqual(load([], [lead]));
   });
 });
 

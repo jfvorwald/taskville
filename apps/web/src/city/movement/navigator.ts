@@ -259,8 +259,6 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   const plazaNodes = layout.graph.nodes.filter((n) => n.kind === "plaza").map((n) => n.id);
   let lastTick: number | undefined;
   let crew: ReadonlySet<string> = new Set();
-  /** Who the last `sync` named. */
-  let named: ReadonlySet<string> = new Set();
 
   const pos = (node: string) => {
     const n = nodeById(layout, node);
@@ -562,14 +560,11 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     return node === null || w.bodiless || bodiless(w) ? null : node;
   }
 
-  /**
-   * Whether `o` has no body anywhere: the crew layer says so, or, before it has drawn, `o` is one
-   * of its helpers whose parent has gone.
-   */
+  /** Whether `o` has no body anywhere, as one of the crew layer's has none before it has drawn. */
   function bodiless(o: Walker): boolean {
     const drawn = options.drawnAt?.(o.view.id);
     if (drawn !== undefined) return drawn === null;
-    return crew.has(o.view.id) && o.parentId !== undefined && !named.has(o.parentId);
+    return crew.has(o.view.id);
   }
 
   /** The plaza node `w`'s way or stop is at, body or none. */
@@ -941,6 +936,13 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     const node = was && !none ? boundFor(w) : null;
     w.bodiless = none || (node !== null && heldByOther(w, node));
     return w.bodiless && !was;
+  }
+
+  /** Looks who has a body now, and hands on the points of those who have lost theirs. */
+  function lookAtBodies() {
+    let freed = false;
+    for (const w of walkers.values()) if (lostBody(w)) freed = true;
+    if (freed) reconcile();
   }
 
   /** Steps those who need it to where they are seen, or out of the way of one who asks. */
@@ -1432,7 +1434,6 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   return {
     sync(intents, syncOptions = {}) {
       crew = syncOptions.crew ?? crew;
-      named = new Set(intents.map(({ id }) => id));
       // The walk up to this moment first, so that what is new takes effect where each one is now.
       // A long gap is a hidden page, which `tick` or the rebuild takes up.
       const { nowMs, place } = syncOptions;
@@ -1441,6 +1442,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         advance(ms, nowMs);
         lastTick = nowMs;
       }
+      lookAtBodies();
       const seen = new Set<string>();
       const fresh: Walker[] = [];
       for (const intent of intents) {
@@ -1557,12 +1559,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       const dt = lastTick === undefined ? 0 : Math.max(0, nowMs - lastTick);
       lastTick = nowMs;
       advance(dt, nowMs);
-      let freed = false;
-      for (const w of walkers.values()) {
-        if (helperArrived(w)) arrived = true;
-        if (lostBody(w)) freed = true;
-      }
-      if (freed) reconcile();
+      for (const w of walkers.values()) if (helperArrived(w)) arrived = true;
+      lookAtBodies();
       // One who has just come to rest may stand over one who asks, and no new intent says so.
       if (arrived) {
         arrived = false;
