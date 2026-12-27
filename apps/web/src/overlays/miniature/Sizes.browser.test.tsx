@@ -301,6 +301,7 @@ it("holds the two oldest requests in two slots, and counts the rest behind one b
   expect(more).toBeDefined();
   more?.click();
   await vi.waitFor(() => expect(numbered(rest())).toEqual([`3 ${last}-second`]), WAIT);
+  expectUncutLight(rest());
   rows(rest())[0]?.click();
   await vi.waitFor(() => expect(cardText()).toContain(`${last}-second`), WAIT);
 });

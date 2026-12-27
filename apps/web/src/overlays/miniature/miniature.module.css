@@ -391,7 +391,8 @@
 
 /* A list scrolls, and cuts what passes its edge: a request's light there is close to it. */
 .reading .card.need:not(:hover, [data-lit="true"]),
-.slots .card.need:not(:hover, [data-lit="true"]) {
+.slots .card.need:not(:hover, [data-lit="true"]),
+.waiting .card.need:not(:hover, [data-lit="true"]) {
   box-shadow:
     0 0 0 1px var(--tv-need-ink),
     0 0 6px color-mix(in srgb, var(--tv-need-bg) 65%, transparent);
