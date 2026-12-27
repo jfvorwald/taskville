@@ -124,19 +124,23 @@ function useTail(
   return held !== undefined && held.of === projectId && held.store === store ? held.tail : LOADING;
 }
 
+const MARKER = ":activity.started";
+
 /**
- * The call an activity marker stands for: one hook tells both, so it is the agent's own event just
- * before the marker. A marker with anything else before it names only its kind of work.
+ * The call an activity marker stands for. The Claude Code and Codex adapters name each event of one
+ * hook `<hook>:<type>`, which is the only evidence that a start and a marker belong together. Any
+ * other marker names only its kind of work.
  */
 function markedCall(events: readonly StoredEnvelope[], change: Change): DescriptionOptions["call"] {
   if (change.kind !== "activity.started") return undefined;
-  const before = events.findLast(
-    (event) => event.agentId === change.agentId && event.ingestSequence < change.sequence,
+  const marker = events.findLast((event) => event.eventId === change.eventId);
+  if (marker === undefined || !marker.sourceEventId.endsWith(MARKER)) return undefined;
+  const start = `${marker.sourceEventId.slice(0, -MARKER.length)}:tool_call.started`;
+  const call = events.findLast(
+    (event) => event.sourceId === marker.sourceId && event.sourceEventId === start,
   );
-  if (before?.type !== "tool_call.started" || before.sessionId !== change.sessionId) {
-    return undefined;
-  }
-  return { ...before.payload, filePaths: before.payload.filePaths ?? [] };
+  if (call?.type !== "tool_call.started") return undefined;
+  return { ...call.payload, filePaths: call.payload.filePaths ?? [] };
 }
 
 /** The one project of `store`: what was recorded, then what has happened since. */

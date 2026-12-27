@@ -2,7 +2,13 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { mapCoreHook } from "../../../../../packages/adapters/src/claude-code/core/map.ts";
+import { mapCodexHook } from "../../../../../packages/adapters/src/codex/map.ts";
 import { replay } from "../../../../../packages/domain/src/reducer/index.ts";
+import {
+  type InputEventWire,
+  storedEnvelopeSchemas,
+} from "../../../../../packages/protocol/src/index.ts";
 import { eventLog } from "../../../test/data/fake-city-engine.ts";
 import { createDataStore } from "../../data/store.ts";
 import { SessionProvider } from "../../pairing/session.tsx";
@@ -264,38 +270,96 @@ describe("RecentLine", () => {
     return { log, who, registered };
   };
 
-  it("names the file a marker's own call reads, not the kind of work", async () => {
-    const { log, who, registered } = twoAgents();
-    const read = (agentId: string, id: string, file: string) =>
-      log(
-        "tool_call.started",
-        { toolCallId: id, toolName: "Read", filePaths: [`/synthetic/notes/${file}`] },
-        who(agentId),
-      );
-    const marker = (agentId: string) =>
-      log("activity.started", { activity: "researching" }, who(agentId));
-    // Another agent's call lands between this one and its marker.
-    const own = read("ada", "c1", "canopy-index.md");
-    const other = read("bel", "c2", "windward.md");
-    await render(paired(told([...registered, own, other, marker("ada")])));
-    await expect.poll(line, WAIT).toContain("Reading canopy-index.md");
-    expect(line()).not.toMatch(/Researching|windward/);
+  /** A log's events as the engine stores them, numbered without a break. */
+  const stored = (wire: readonly InputEventWire[]): (typeof events)[number][] =>
+    wire.map(
+      (event, i) =>
+        storedEnvelopeSchemas[event.type].parse({
+          ...event,
+          eventId: `00000000-0000-4000-9000-${(i + 1).toString(16).padStart(12, "0")}`,
+          receivedAt: event.occurredAt,
+          ingestSequence: i + 1,
+          evidenceIds: [],
+        }) as (typeof events)[number],
+    );
+
+  const hook = (tool_name: string, call: string, tool_input: object) => ({
+    hook_event_name: "PreToolUse",
+    session_id: "s1",
+    tool_use_id: call,
+    tool_name,
+    tool_input,
+  });
+  const context = (sourceEventId: string) => ({
+    projectId: "alpha",
+    sourceEventId,
+    receivedAt: "2026-01-15T12:00:00.000Z",
+    late: false,
+  });
+  const patch = (file: string) => ({
+    command: `*** Begin Patch\n*** Update File: notes/${file}\n*** End Patch`,
   });
 
-  it("keeps the kind of work where no call of the agent stands before the marker", async () => {
-    const { log, who, registered } = twoAgents();
-    const shown = [
-      ...registered,
-      log(
-        "tool_call.started",
-        { toolCallId: "c1", toolName: "Read", filePaths: ["/synthetic/notes/old.md"] },
-        who("ada"),
-      ),
-      log("tool_call.finished", { toolCallId: "c1", phase: "succeeded" }, who("ada")),
-      log("activity.started", { activity: "documenting" }, who("ada")),
-    ];
+  it.each([
+    [
+      "Claude Code",
+      "Reading canopy-index.md",
+      (id: string, file: string) =>
+        mapCoreHook(hook("Read", id, { file_path: `/synthetic/notes/${file}` }), context(id))
+          .events,
+    ],
+    [
+      "Codex",
+      "Editing canopy-index.md",
+      (id: string, file: string) =>
+        mapCodexHook(hook("apply_patch", id, patch(file)), context(id)).events,
+    ],
+  ])("names the file of a marker's own call, as %s tells it", async (_name, words, told_by) => {
+    const [ownStart, ownMarker] = told_by("h1", "canopy-index.md");
+    const [otherStart] = told_by("h2", "windward.md");
+    // A call made beside this one lands between it and its marker.
+    const shown = stored([ownStart, otherStart, ownMarker] as InputEventWire[]);
     await render(paired(told(shown)));
-    await expect.poll(line, WAIT).toContain("Documenting");
+    await expect.poll(line, WAIT).toContain(words);
+    expect(line()).not.toContain("windward");
+  });
+
+  const wire = (
+    sourceId: string,
+    sourceEventId: string,
+    type: "tool_call.started" | "activity.started",
+    payload: object,
+  ) =>
+    ({
+      schemaVersion: 1,
+      projectId: "alpha",
+      sourceId,
+      sourceEventId,
+      occurredAt: "2026-01-15T12:00:00.000Z",
+      agentId: "lead",
+      sessionId: "s1",
+      type,
+      payload,
+      provenance: "live",
+      late: false,
+    }) as InputEventWire;
+  const read = { toolCallId: "c1", toolName: "Read", filePaths: ["/synthetic/notes/old.md"] };
+  const guess = { activity: "documenting", heuristic: true };
+
+  it.each([
+    [
+      "a marker that no hook told with the call",
+      wire("cli", "run:1", "tool_call.started", read),
+      wire("cli", "run:2", "activity.started", guess),
+    ],
+    [
+      "another source's marker of the same name",
+      wire("codex", "h1:tool_call.started", "tool_call.started", read),
+      wire("claude-code", "h1:activity.started", "activity.started", guess),
+    ],
+  ])("keeps the marker's own words, and its doubt, for %s", async (_name, start, marker) => {
+    await render(paired(told(stored([start, marker]))));
+    await expect.poll(line, WAIT).toContain("Possibly documenting");
     expect(line()).not.toContain("old.md");
   });
 
