@@ -30,6 +30,8 @@ const READS_AT_ONCE = 3;
 const TAILS_AT_ONCE = 2;
 /** A read not answered in full by then is given up and asked again. */
 const READ_LIMIT_MS = 30_000;
+/** How long a reconnect the page asked for may take before it counts as contact lost. */
+const RECONNECT_GRACE_MS = 1000;
 /** Stream events held for projects still being read, in all. */
 const BUFFER_LIMIT = 1000;
 
@@ -99,6 +101,10 @@ export function startCitySync(options: CitySyncOptions): CitySync {
   let stream = AbortSignal.abort();
   /** Reconnects since the stream last held: until a live event or a heartbeat. */
   let attempt = 0;
+  /** Whether the latest city stream has listed the projects. */
+  let registered = false;
+  /** Running while a reconnect the page asked for is not yet counted as contact lost. */
+  let grace: ReturnType<typeof setTimeout> | undefined;
 
   store.getState().clear();
 
@@ -154,6 +160,7 @@ export function startCitySync(options: CitySyncOptions): CitySync {
     store.getState().clear();
     store.getState().setStream({ connection: "failed", error: "unauthorized" });
     root.abort();
+    excuse(undefined);
   }
 
   // --- Reads ---
@@ -363,11 +370,17 @@ export function startCitySync(options: CitySyncOptions): CitySync {
     fetchTail(project, stream);
   }
 
+  /** Says the project is not up to date. */
+  function behind(project: Tracked): void {
+    const connection = view(project.id)?.state ? "stale" : "loading";
+    store.getState().setProjectConnection(project.id, connection);
+  }
+
   /** Reads until the project has everything known to exist. */
   async function catchUp(project: Tracked, signal: AbortSignal): Promise<void> {
-    store
-      .getState()
-      .setProjectConnection(project.id, view(project.id)?.state ? "stale" : "loading");
+    // Fetching what came while the page reconnected is not yet being behind. A gap is.
+    const excused = grace !== undefined && !project.full && view(project.id)?.connection === "live";
+    if (!excused) behind(project);
     for (let tries = 0; ; tries += 1) {
       drain(project, signal);
       if (signal.aborted) return;
@@ -387,6 +400,7 @@ export function startCitySync(options: CitySyncOptions): CitySync {
         if (signal.aborted) return;
         if (error instanceof Fatal) return fail(project, error.code);
         if (error instanceof Gap) project.full = true;
+        behind(project);
       }
     }
     project.working = false;
@@ -493,6 +507,7 @@ export function startCitySync(options: CitySyncOptions): CitySync {
 
   /** One city stream until it ends; true when the engine has no city view. */
   async function follow(signal: AbortSignal): Promise<boolean> {
+    registered = false;
     const { selected, observer } = audience;
     const query = new URLSearchParams({ view: "city" });
     if (selected !== undefined && selected !== refused) query.set("selected", selected);
@@ -510,7 +525,6 @@ export function startCitySync(options: CitySyncOptions): CitySync {
       throw new Status(response.status);
     }
     stream = signal;
-    let registered = false;
     for await (const raw of readSseFrames(response.body, signal)) {
       if (signal.aborted) break;
       let data: unknown;
@@ -539,13 +553,17 @@ export function startCitySync(options: CitySyncOptions): CitySync {
     return false;
   }
 
-  /** Keeps the last view and says it is no longer current. */
-  function stale(): void {
+  /** Lets go of what was under way on a stream that has ended. */
+  function reset(): void {
     for (const project of projects.values()) {
       project.buffer = [];
       project.working = false;
       project.retrying = false;
     }
+  }
+
+  /** Keeps the last view and says it is no longer current. */
+  function stale(): void {
     const state = store.getState();
     if (state.mode === "connecting") return;
     state.setStream({ connection: "stale" });
@@ -554,6 +572,26 @@ export function startCitySync(options: CitySyncOptions): CitySync {
         state.setProjectConnection(found.projectId, "stale");
       }
     }
+  }
+
+  /** The time a reconnect the page asked for was given is up. */
+  function expire(): void {
+    grace = undefined;
+    if (!registered) {
+      stale();
+      return;
+    }
+    // In touch again, but what is still being fetched has had its time.
+    for (const project of projects.values()) if (project.working) behind(project);
+  }
+
+  function excuse(ms: number | undefined): void {
+    // Counted from the last contact: asking again before any stream has listed adds no time.
+    if (ms === undefined || registered) {
+      clearTimeout(grace);
+      grace = undefined;
+    }
+    if (ms !== undefined) grace ??= setTimeout(expire, ms);
   }
 
   /**
@@ -576,11 +614,15 @@ export function startCitySync(options: CitySyncOptions): CitySync {
         if (error instanceof Unauthorized && !root.signal.aborted) revoke();
       }
       closed.abort();
+      // A stream the page closed itself, to ask again, is not contact lost, or not yet.
+      const asked = wake.signal.aborted && !old && !root.signal.aborted;
+      excuse(asked ? RECONNECT_GRACE_MS : undefined);
       await idle();
       if (root.signal.aborted) return;
       if (old) return refuse();
+      reset();
+      if (asked) continue;
       stale();
-      if (wake.signal.aborted) continue;
       try {
         await sleep(backoffMs(attempt), AbortSignal.any([root.signal, wake.signal]));
       } catch {
@@ -595,6 +637,7 @@ export function startCitySync(options: CitySyncOptions): CitySync {
   return {
     stop: async () => {
       root.abort();
+      excuse(undefined);
       await done;
     },
     setAudience(wanted) {

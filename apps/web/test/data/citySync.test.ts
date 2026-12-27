@@ -788,6 +788,134 @@ describe("the audience", () => {
     expect(delays).toEqual([]);
   });
 
+  /** Every connection the city, the whole or a project, has said since this was called. */
+  function connections(store: Store) {
+    const said = new Set<string>();
+    store.subscribe((s) => {
+      said.add(s.connection);
+      for (const found of s.projects.values()) said.add(found.connection);
+    });
+    return said;
+  }
+
+  const isCity = (url: string) => url.includes("view=city");
+  const isStale = (store: Store) =>
+    store.getState().connection === "stale" && view(store, "pa").connection === "stale";
+
+  // A reconnect the page asks for is not contact lost: nothing is to flash or be dropped.
+  it("calls nothing stale over a reconnect it asks for, also with news to catch up", async () => {
+    const { engine, emit: emits } = engineWith("pa", "pb");
+    const { store, sync } = setup(engine);
+    await settled(store, { pa: 1, pb: 1 });
+    const said = connections(store);
+    const stream = engine.hold(isCity);
+
+    sync.setAudience({ selected: "pa", observer: false });
+    await vi.waitFor(() => expect(stream.held()).toBe(1));
+    engine.append(register(emits.pa as Emit, "a2"));
+    stream.release();
+    await settled(store, { pa: 2, pb: 1 });
+    expect([...said]).toEqual(["live"]);
+  });
+
+  it("calls everything stale once the new stream has not registered within 1 s", async () => {
+    const { engine } = engineWith("pa");
+    const { store, sync } = setup(engine);
+    await settled(store, { pa: 1 });
+    const stream = engine.hold(isCity);
+    const asked = performance.now();
+
+    sync.setAudience({ observer: true });
+    await vi.waitFor(() => expect(stream.held()).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(store.getState().connection).toBe("live");
+    await vi.waitFor(() => expect(isStale(store)).toBe(true), { timeout: 3000 });
+    expect(performance.now() - asked).toBeGreaterThan(900);
+
+    stream.release();
+    await settled(store, { pa: 1 });
+  });
+
+  // Asked twice before any stream has registered, the second does not start the second over.
+  it("counts the 1 s from the last contact, not from the last thing asked", async () => {
+    const { engine } = engineWith("pa");
+    const { store, sync } = setup(engine);
+    await settled(store, { pa: 1 });
+    const stream = engine.hold(isCity);
+    const asked = performance.now();
+
+    sync.setAudience({ observer: true });
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    sync.setAudience({ selected: "pa", observer: true });
+    await vi.waitFor(() => expect(isStale(store)).toBe(true), { timeout: 3000 });
+    expect(performance.now() - asked).toBeLessThan(1500);
+    stream.release();
+    await settled(store, { pa: 1 });
+  });
+
+  it("calls everything stale at once when the new stream fails", async () => {
+    const { engine } = engineWith("pa");
+    const { store, sync } = setup(engine);
+    await settled(store, { pa: 1 });
+    const said = connections(store);
+    engine.fail(isCity, () => new Response(null, { status: 503 }));
+    const asked = performance.now();
+
+    sync.setAudience({ observer: true });
+    await vi.waitFor(() => expect([...said]).toContain("stale"));
+    expect(performance.now() - asked).toBeLessThan(500);
+    await settled(store, { pa: 1 });
+  });
+
+  it.each([
+    [
+      "a read of what it missed fails",
+      (engine: Engine, emit: Emit) => {
+        engine.append(register(emit, "a2"));
+        engine.fail(isTimeline, () => new Response(null, { status: 503 }));
+      },
+    ],
+    [
+      "the log has started over",
+      (engine: Engine) => {
+        const project = engine.projects.get("pa");
+        if (project) project.log = [];
+      },
+    ],
+  ])("marks the project stale at once where %s, over such a reconnect", async (_, spoil) => {
+    const { engine, emit: emits } = engineWith("pa");
+    const { store, sync } = setup(engine);
+    await settled(store, { pa: 1 });
+    const said = connections(store);
+    const stream = engine.hold(isCity);
+    sync.setAudience({ observer: true });
+    await vi.waitFor(() => expect(stream.held()).toBe(1));
+    spoil(engine, emits.pa as Emit);
+    const asked = performance.now();
+    stream.release();
+    await vi.waitFor(() => expect([...said]).toContain("stale"));
+    expect(performance.now() - asked).toBeLessThan(500);
+    await vi.waitFor(() => expect(view(store, "pa").connection).toBe("live"));
+  });
+
+  it("calls a project stale that cannot be caught up within 1 s", async () => {
+    const { engine, emit: emits } = engineWith("pa", "pb");
+    const { store, sync } = setup(engine);
+    await settled(store, { pa: 1, pb: 1 });
+    const stream = engine.hold(isCity);
+    sync.setAudience({ observer: true });
+    await vi.waitFor(() => expect(stream.held()).toBe(1));
+    engine.append(register(emits.pa as Emit, "a2"));
+    const read = engine.hold(isTimeline);
+    stream.release();
+    await vi.waitFor(() => expect(read.held()).toBe(1));
+    expect(view(store, "pa").connection).toBe("live");
+    await vi.waitFor(() => expect(view(store, "pa").connection).toBe("stale"), { timeout: 3000 });
+    expect(view(store, "pb").connection).toBe("live");
+    read.release();
+    await settled(store, { pa: 2, pb: 1 });
+  });
+
   it("aborts the reads of the audience it replaces", async () => {
     const { engine } = engineWith("pa");
     const snapshot = engine.hold(isSnapshot);

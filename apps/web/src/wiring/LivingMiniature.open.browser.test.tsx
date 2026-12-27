@@ -1,5 +1,5 @@
 import { act } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { isSnapshot } from "../../test/data/fake-city-engine.ts";
 import { projectSelection } from "../data/project.ts";
@@ -108,6 +108,74 @@ describe("what is open and its project", () => {
       await expect.poll(shown, WAIT).toContain("kite-notes.ts");
     },
   );
+
+  const partial = () => page.getByRole("img", { name: "Totals are partial" }).elements().length;
+
+  // Breaks if a reconnect the page itself asks for, as on a change of filter, is taken for lost
+  // contact: the tab would drop what it read and lose its place, and the header would flash.
+  it("keeps an open Live tab, its place and whole totals over a change of filter", async () => {
+    const harness = neighbours();
+    for (let n = 1; n <= 30; n += 1) {
+      const file = `/synthetic/beta/kite-notes-${n}.ts`;
+      harness.told("lead", `f${n}`, "Edit", file, {
+        file_path: file,
+        old_string: "OLD",
+        new_string: "NEW",
+      });
+    }
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(5);
+    await row(/^beta lead,/).click();
+    await tab("Live");
+    const thread = () => document.querySelector<HTMLElement>('[data-testid="logbook-thread"]');
+    const scroller = () => {
+      for (let at = thread()?.parentElement; at; at = at.parentElement) {
+        const scrolls = /auto|scroll/.test(getComputedStyle(at).overflowY);
+        if (scrolls && at.scrollHeight > at.clientHeight + 100) return at;
+      }
+      return undefined;
+    };
+    await expect.poll(scroller, WAIT).toBeDefined();
+    await expect.poll(() => scroller()?.scrollTop ?? 0, WAIT).toBeGreaterThan(0);
+    const before = thread();
+    const view = scroller() as HTMLElement;
+    view.scrollTop = 40;
+    await expect.element(page.getByRole("button", { name: "Jump to latest" })).toBeVisible();
+
+    let flashed = false;
+    const watch = new MutationObserver(() => {
+      flashed ||= partial() > 0;
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+    onTestFinished(() => watch.disconnect());
+    const feeds = harness.panelFeeds.length;
+    const asked = harness.engine.cityUrls.length;
+    await filterButton("beta").click(WAIT);
+    await expect.poll(() => harness.engine.cityUrls.length, WAIT).toBe(asked + 1);
+    await expect.poll(() => harness.engine.openStreams, WAIT).toBeGreaterThan(0);
+    // Past the time such a reconnect is given.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+
+    expect(flashed).toBe(false);
+    expect(harness.panelFeeds).toHaveLength(feeds);
+    expect(thread()).toBe(before);
+    expect(view.scrollTop).toBe(40);
+  });
+
+  // Breaks if a reconnect that does not come back goes on reading as if it were in touch.
+  it("says the totals are partial once such a reconnect has hung for 1 s", async () => {
+    const harness = neighbours();
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(5);
+    await expect.poll(partial, WAIT).toBe(0);
+    const stream = harness.engine.hold((url) => url.includes("view=city"));
+    await filterButton("beta").click(WAIT);
+    await expect.poll(() => stream.held(), WAIT).toBe(1);
+    expect(partial()).toBe(0);
+    await expect.poll(partial, WAIT).toBe(1);
+    stream.release();
+    await expect.poll(partial, WAIT).toBe(0);
+  });
 
   it("asks nothing of another project's feed for the same agent in History", async () => {
     const harness = neighbours();
