@@ -3,6 +3,7 @@ import {
   type BufferGeometry,
   Group,
   type Material,
+  MathUtils,
   Matrix4,
   Mesh,
   type Object3D,
@@ -60,12 +61,30 @@ export const MAX_STEP = 1.5;
 export const STEP_EPSILON = 1e-4;
 /** Someone who needs you turns to the viewer, a little off so the visor keeps its depth. */
 const ASIDE_OF_VIEWER = -0.13;
+/** Turned further than this from the viewer, a robot shows mostly its back. */
+const AWAY = (2 * Math.PI) / 3;
+/** Whoever turns round from there ends three quarters towards the viewer. */
+const THREE_QUARTERS = Math.PI / 4;
+/** How far a viewer orbits while a robot turns round, or from one side to the other. */
+const TURNS_WITHIN = Math.PI / 18;
 /** The way to the viewer before any orbit. */
 export const DEFAULT_VIEWER = (CITY_CAMERA.azimuth * Math.PI) / 180;
 
 /** The short way around from one heading to another. */
 const turnBetween = (from: number, to: number) =>
   Math.atan2(Math.sin(to - from), Math.cos(to - from));
+
+/**
+ * How far from the viewer a robot rests that was stopped `off` from it: as it was, or three
+ * quarters toward the viewer, on the same side, if that would show its back. A viewer who orbits
+ * sees it turn between these; it does not jump.
+ */
+function restsAt(off: number): number {
+  const beyond = (Math.abs(off) - AWAY) / TURNS_WITHIN;
+  if (beyond <= 0) return off;
+  const round = MathUtils.lerp(AWAY, THREE_QUARTERS, Math.min(1, beyond));
+  return Math.sign(off) * round * Math.min(1, (Math.PI - Math.abs(off)) / TURNS_WITHIN);
+}
 
 /** The way from the city to `camera`, as a heading. */
 export function viewerOf({ matrixWorld: { elements } }: Object3D): number {
@@ -79,6 +98,10 @@ export interface RobotInput {
   heading: number;
   work: WorkArea | undefined;
   asking: boolean;
+  /** At rest, turn round if it would show the viewer its back. The city's two layers ask for it. */
+  front?: boolean;
+  /** At rest, stand this way instead of the heading: the place it stands at says so. */
+  stands?: number | undefined;
   /** Where the viewer looks from, as a heading (`viewerOf`). Default: the city's own view. */
   viewer?: number;
   /** Where the upper body turns to on the way, as a heading. Default: ahead. */
@@ -346,10 +369,12 @@ export function createRobot(kind: RobotKind): Robot {
     // Someone who backs off walks the same cycle the other way.
     const ahead = goneX * Math.sin(input.heading) + goneZ * Math.cos(input.heading);
     // On the way only the body turns to the viewer; the legs keep to the path.
-    const toViewer = asking
-      ? (input.viewer ?? DEFAULT_VIEWER) + ASIDE_OF_VIEWER - input.heading
-      : 0;
-    turn.rotation.y = walking ? 0 : toViewer;
+    const viewer = input.viewer ?? DEFAULT_VIEWER;
+    const toViewer = asking ? viewer + ASIDE_OF_VIEWER - input.heading : 0;
+    const off = turnBetween(viewer, input.heading);
+    const round = input.front === true ? restsAt(off) - off : 0;
+    const rest = input.stands === undefined ? round : turnBetween(input.heading, input.stands);
+    turn.rotation.y = walking ? 0 : asking ? toViewer : rest;
     const hips = input.heading + turn.rotation.y;
     const swing = facing === undefined ? 0 : turnBetween(facing, hips);
     facing = hips;
@@ -437,9 +462,9 @@ export function createRobot(kind: RobotKind): Robot {
       asking
         ? -0.21
         : reading
-          ? 0.241 + 0.02 * beat
+          ? 0.02 + 0.01 * beat
           : work !== undefined
-            ? 0.12
+            ? -0.08
             : walking
               ? -0.148
               : -0.16,
@@ -530,8 +555,9 @@ export function createRobot(kind: RobotKind): Robot {
       } else if (work === "workshop") {
         pole.set(s * 0.5, -1, -0.2);
         if (s === -1) {
-          // Raise the hammer, strike, recover; the other hand steadies the work.
-          palm.set(-0.16, 0.2 + 0.13 * beat, 0.22);
+          // Raise the hammer, strike, recover; the other hand steadies the work. The top of the
+          // swing stays under the eyes, seen from the default view.
+          palm.set(-0.16, 0.13 + 0.09 * beat, 0.22);
           hand.rotation.set(-0.35 - 0.75 * beat, 0, 0);
         } else {
           palm.set(0.11, -0.01, 0.23);

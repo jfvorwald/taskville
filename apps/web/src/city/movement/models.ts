@@ -6,7 +6,6 @@ import {
   presenceIndex,
 } from "../../data/domain.ts";
 import type { AgentCounts } from "../../overlays/host/types.ts";
-import { identityKey } from "../agents/identity.ts";
 import type { AgentView, AttentionView, Placement } from "../agents/types.ts";
 import { troubleDetail } from "../attention/detail.ts";
 import type { AgentBreak } from "../breaks/types.ts";
@@ -69,20 +68,6 @@ function attentionView(
     ...(detail === undefined ? {} : { detail: detail.text }),
     ...(breakActivity === undefined || record.level !== "waiting" ? {} : { breakActivity }),
   };
-}
-
-export function identityOf(agent: Agent): string {
-  return identityKey({
-    id: agent.id,
-    kind: agent.kind,
-    activity: "unknown",
-    placement: { x: 0, y: 0, z: 0, heading: 0 },
-    ...(agent.displayName === undefined ? {} : { displayName: agent.displayName }),
-    ...(agent.teamId === undefined ? {} : { teamId: agent.teamId }),
-    ...(agent.sourceAgentId === undefined
-      ? {}
-      : { sourceId: agent.sourceId, sourceAgentId: agent.sourceAgentId }),
-  });
 }
 
 /**
@@ -153,7 +138,6 @@ export function buildModels(
       sourceId: agent.sourceId,
       ...(agent.sourceAgentId === undefined ? {} : { sourceAgentId: agent.sourceAgentId }),
       ...(agentType === undefined ? {} : { agentType }),
-      ...(parent === undefined ? {} : { parentIdentity: identityOf(parent) }),
       ...(agent.teamId === undefined ? {} : { teamId: agent.teamId }),
       ...(attention === undefined ? {} : { attention }),
     };

@@ -118,6 +118,9 @@ const SUIT_BRIGHT = [1.5, 1.5, 1.5] as const;
 
 /** Outline widths in units of one robot: about 1.4 and 3 px on a session at 1440 by 900. */
 const OUTLINE = 0.016;
+/** A helper is two thirds as tall. Its dark outline stays over a pixel wide, so it is wider in its
+ * own units, or pale paving by day shows through where a small helmet should end. */
+const PIP_OUTLINE = 0.022;
 const WARNING = 0.036;
 
 const HELD: ReadonlySet<BoneName> = new Set(["palm", "book", "hammer", "beaker"]);
@@ -186,6 +189,12 @@ function normalized(source: BufferGeometry, place: Place): BufferGeometry {
 type Parts = Record<Role, BufferGeometry[]>;
 
 class Builder {
+  private readonly outline: number;
+
+  constructor(outline: number) {
+    this.outline = outline;
+  }
+
   readonly parts: Parts = {
     shadow: [],
     warning: [],
@@ -204,7 +213,7 @@ class Builder {
   /** A main part: it also draws the dark outline around the body, and the warning one. */
   main(role: Role, bone: BoneName, source: BufferGeometry, shade: Shade, place: Place = {}) {
     const g = normalized(source, place);
-    this.push("outline", bone, swollen(g, OUTLINE), BLACK);
+    this.push("outline", bone, swollen(g, this.outline), BLACK);
     // Nobody in trouble raises a palm or holds anything up.
     if (!HELD.has(bone)) this.push("warning", bone, swollen(g, WARNING), BLACK);
     this.push(role, bone, g, shade);
@@ -652,7 +661,7 @@ function pooled(key: string, make: () => BufferGeometry): BufferGeometry {
 export function robotGeometry(kind: RobotKind): BufferGeometry {
   return pooled(kind, () => {
     const pip = kind === "pip";
-    const b = new Builder();
+    const b = new Builder(pip ? PIP_OUTLINE : OUTLINE);
     addShadow(b, pip);
     addHelmet(b, pip);
     addTorso(b, pip);
@@ -674,15 +683,6 @@ export function helmetGeometry(kind: RobotKind): BufferGeometry {
 export function chestGeometry(kind: RobotKind): BufferGeometry {
   return pooled(`chest:${kind}`, () =>
     normalized(shell(kind === "pip" ? PIP_CHEST : COURIER_CHEST, 3.2, 12), { turn: UPRIGHT }),
-  );
-}
-
-/** The collar around the neck, on its own: a team or a family shares its color. */
-export function collarGeometry(kind: RobotKind): BufferGeometry {
-  return pooled(`collar:${kind}`, () =>
-    kind === "pip"
-      ? normalized(new CylinderGeometry(0.106, 0.109, 0.05, 14), { at: [0, 0.22, 0] })
-      : normalized(block(0.231, 0.06, 0.184, 0.021), { at: [0, 0.25, 0] }),
   );
 }
 

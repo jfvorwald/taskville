@@ -12,7 +12,7 @@ const FORECOURT = new Set(["dispatch", "workshop", "review"]);
 function overlap(a: WorkstationSlot, b: WorkstationSlot, poses: readonly Pose[]): number {
   const from = screenOf(a.x, a.z);
   const to = screenOf(b.x, b.z);
-  return shared(pixelsOf(a.facing, poses), pixelsOf(b.facing, poses), to.x - from.x, to.y - from.y);
+  return shared(pixelsOf(a.turned, poses), pixelsOf(b.turned, poses), to.x - from.x, to.y - from.y);
 }
 
 function pairs(area: string) {

@@ -887,6 +887,23 @@ describe("a new destination", () => {
     expect(nav.get("a")).toMatchObject({ state: "working", onTheWay: false });
   });
 
+  // The robot reads this: at rest it is drawn front to the viewer, on its way it is not (M11.30).
+  it("faces its way while it waits in the street for a destination to last", () => {
+    const { nav, run } = bench([work("a", "workshop")]);
+    expect(nav.get("a")?.facesWay).toBe(false);
+    nav.sync([work("a", "archives")]);
+    run(4_000);
+    expect(nav.get("a")?.facesWay).toBe(true);
+    nav.sync([work("a", "test_lab")]);
+    run(100);
+    expect(at(nav, "a")).toMatchObject({ walking: false });
+    expect(nav.get("a")?.facesWay).toBe(true);
+    nav.sync([work("a", "archives")]);
+    run(40_000);
+    expect(dist(at(nav, "a"), slot("archives:0"))).toBeLessThan(1e-6);
+    expect(nav.get("a")?.facesWay).toBe(false);
+  });
+
   it("starts with a turn on the spot", () => {
     const { nav, run } = bench([work("a", "workshop")]);
     const home = slot("workshop:0");
@@ -900,6 +917,21 @@ describe("a new destination", () => {
     run(1_500);
     expect(dist(at(nav, "a"), home)).toBeGreaterThan(0.5);
     expect(at(nav, "a").heading).toBeCloseTo(turned.heading);
+  });
+
+  // The third desk of the Workshop faces its way out, but whoever works there is drawn front to
+  // the viewer: a turn of 1.9, which takes two rounds of steps (M11.30).
+  it("turns for as long as it takes from the way it is drawn at its desk", () => {
+    const others = [work("a", "workshop"), work("b", "workshop")];
+    const { nav, run } = bench([...others, work("c", "workshop")]);
+    const home = slot("workshop:2");
+    expect(nav.get("c")?.slotId).toBe(home.id);
+    nav.sync([...others, work("c", "archives")]);
+    run(CONFIRM_MS + 800);
+    expect(at(nav, "c").state).toBe("walking");
+    expect(dist(at(nav, "c"), home)).toBeLessThan(1e-6);
+    run(1_000);
+    expect(dist(at(nav, "c"), home)).toBeGreaterThan(0.5);
   });
 });
 

@@ -68,9 +68,26 @@ export const REQUIRED_TOKENS: readonly TokenName[] = [
   ...CITY_PALETTE_KEYS.map(cityToken),
 ];
 
-const ROOF_DAY_GLOW = "--tv-city-roof-day-glow";
-/** Optional colors for panel success text and the daylight tint on roof lights. */
-export const OPTIONAL_TOKENS: readonly TokenName[] = ["--tv-ok", ROOF_DAY_GLOW];
+/** City colors a palette may leave out: daylight, and the light and shade around the city. */
+const OPTIONAL_CITY_KEYS = [
+  "roofDayGlow",
+  "halo",
+  "shade",
+  "rim",
+  "roofTop",
+  "roofPanel",
+] as const satisfies ReadonlyArray<keyof CityPalette>;
+/** The one palette entry that is a number: the day level of windows and doors, 0 to 1. */
+const OPEN_DAY_TOKEN = cityToken("openDay");
+/** Optional colors for panel success text and the city's depth, and the day level. */
+export const OPTIONAL_TOKENS: readonly TokenName[] = [
+  "--tv-ok",
+  ...OPTIONAL_CITY_KEYS.map(cityToken),
+  OPEN_DAY_TOKEN,
+];
+
+/** A number from 0 to 1 written out. */
+const isLevel = (value: string) => /^(0(\.\d+)?|1(\.0+)?)$/.test(value);
 
 /** Tokens whose value must be a `#rrggbb` color (everything but radius and font). */
 const NON_COLOR_TOKENS: ReadonlySet<string> = new Set(["--tv-radius", "--tv-font"]);
@@ -85,7 +102,7 @@ export type ThemeTokens = Record<TokenName, string>;
 export interface ThemeAccent {
   id: string;
   areas: readonly AreaId[] | "all";
-  tone: keyof Omit<CityPalette, "roofDayGlow"> | "neon";
+  tone: (typeof CITY_PALETTE_KEYS)[number] | "neon";
   glow: boolean;
   x: number;
   y: number;
@@ -125,7 +142,12 @@ export function resolveTokens(theme: ThemeDefinition, mode: ThemeMode): ThemeTok
 export function cityPaletteFromTokens(tokens: ThemeTokens): CityPalette {
   const palette = {} as CityPalette;
   for (const key of CITY_PALETTE_KEYS) palette[key] = tokens[cityToken(key)];
-  if (tokens[ROOF_DAY_GLOW] !== undefined) palette.roofDayGlow = tokens[ROOF_DAY_GLOW];
+  for (const key of OPTIONAL_CITY_KEYS) {
+    const value = tokens[cityToken(key)];
+    if (value !== undefined) palette[key] = value;
+  }
+  const openDay = tokens[OPEN_DAY_TOKEN];
+  if (openDay !== undefined) palette.openDay = Number(openDay);
   return palette;
 }
 
@@ -145,8 +167,11 @@ export function applyHistoryTint(palette: CityPalette, tint: string, amount: num
   if (amount <= 0) return palette;
   const out = {} as CityPalette;
   for (const key of CITY_PALETTE_KEYS) out[key] = tintHex(palette[key], tint, amount);
-  if (palette.roofDayGlow !== undefined)
-    out.roofDayGlow = tintHex(palette.roofDayGlow, tint, amount);
+  for (const key of OPTIONAL_CITY_KEYS) {
+    const value = palette[key];
+    if (value !== undefined) out[key] = tintHex(value, tint, amount);
+  }
+  if (palette.openDay !== undefined) out.openDay = palette.openDay;
   return out;
 }
 
@@ -154,24 +179,37 @@ export function applyHistoryTint(palette: CityPalette, tint: string, amount: num
 export function validateTheme(theme: ThemeDefinition): string[] {
   const problems: string[] = [];
   const known: ReadonlySet<string> = new Set([...REQUIRED_TOKENS, ...OPTIONAL_TOKENS]);
+  /** What is wrong with a token's value, if anything. */
+  const fault = (name: string, value: string): string | undefined => {
+    if (name === OPEN_DAY_TOKEN)
+      return isLevel(value) ? undefined : `is not a number from 0 to 1: ${value}`;
+    if (NON_COLOR_TOKENS.has(name) || HEX_COLOR.test(value)) return undefined;
+    return `is not a #rrggbb color: ${value}`;
+  };
   for (const name of OPTIONAL_TOKENS) {
     const value = theme.tokens[name];
-    if (value !== undefined && !HEX_COLOR.test(value))
-      problems.push(`token ${name} is not a #rrggbb color: ${value}`);
+    const wrong = value === undefined ? undefined : fault(name, value);
+    if (wrong !== undefined) problems.push(`token ${name} ${wrong}`);
   }
   for (const name of REQUIRED_TOKENS) {
     const value = theme.tokens[name];
-    if (value === undefined || value === "") problems.push(`missing token ${name}`);
-    else if (!NON_COLOR_TOKENS.has(name) && !HEX_COLOR.test(value))
-      problems.push(`token ${name} is not a #rrggbb color: ${value}`);
+    if (value === undefined || value === "") {
+      problems.push(`missing token ${name}`);
+      continue;
+    }
+    const wrong = fault(name, value);
+    if (wrong !== undefined) problems.push(`token ${name} ${wrong}`);
   }
   for (const name of Object.keys(theme.tokens)) {
     if (!known.has(name)) problems.push(`unknown token ${name}`);
   }
   for (const [name, value] of Object.entries(theme.night)) {
-    if (!known.has(name)) problems.push(`night overrides unknown token ${name}`);
-    else if (!NON_COLOR_TOKENS.has(name) && !HEX_COLOR.test(value ?? ""))
-      problems.push(`night token ${name} is not a #rrggbb color: ${value}`);
+    if (!known.has(name)) {
+      problems.push(`night overrides unknown token ${name}`);
+      continue;
+    }
+    const wrong = fault(name, value ?? "");
+    if (wrong !== undefined) problems.push(`night token ${name} ${wrong}`);
   }
   if (!HEX_COLOR.test(theme.history.tint)) problems.push("history.tint is not a #rrggbb color");
   if (!(theme.history.desaturate >= 0 && theme.history.desaturate <= 1))

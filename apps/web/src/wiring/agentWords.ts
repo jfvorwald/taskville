@@ -29,6 +29,11 @@ import {
 } from "../data/naming.ts";
 import { shownName } from "../data/privacy.ts";
 import type { DataStore } from "../data/store.ts";
+import {
+  type FamilyAgent,
+  type FamilyTeams,
+  familyPath,
+} from "../overlays/agent-panel/shell/family.ts";
 import { getSettingsStore, type SettingsStore } from "../overlays/settings/store.ts";
 
 // M11.13: the one place the city's words are built. The labels, the agent list and what a screen
@@ -57,6 +62,13 @@ export type ProjectsSource = (() => readonly DescribedProject[]) & {
   /** A project's name as the city lists it, also before its snapshot is in. */
   readonly nameOf?: (projectId: string) => string | undefined;
 };
+
+/** A teammate's lead for the presenter: the one the agent panel's family shows above it. */
+function leadOf(agent: ScopedAgent, family: readonly FamilyAgent[], teams?: FamilyTeams) {
+  if (agent.agent.kind !== "teammate") return {};
+  const leadAgentId = familyPath(agent.agentId, family, teams).at(-2);
+  return leadAgentId === undefined ? {} : { leadAgentId };
+}
 
 /** What one project's store holds: the ordinary view, and a recording. */
 export function storeProjects(store: DataStore): ProjectsSource {
@@ -239,6 +251,7 @@ export function createAgentWords({
     for (const { project, agents } of parts) {
       const requests = Object.values(project.state.requests).filter(counts);
       const sessions = Object.values(project.state.sessions);
+      const family = agents.map((one) => one.agent);
       for (const agent of agents) {
         const failureReason = failureOf(project, agent);
         const from = describedFrom(agent, requests);
@@ -251,6 +264,7 @@ export function createAgentWords({
           knownPaths,
           attention: project.attention,
           sessions: sessions.filter((session) => session.agentId === agent.agentId),
+          ...leadOf(agent, family, project.state.teams),
           ...(project.name === undefined ? {} : { projectName: project.name }),
           ...from.asked,
           ...(failureReason === undefined ? {} : { failureReason }),

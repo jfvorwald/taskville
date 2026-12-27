@@ -7,6 +7,12 @@ export type PartShape =
   | "box"
   | "door-frame"
   | "door-plinth"
+  // Pale stone that edges a roof or a canopy, and the darker floor inside a roof's rim.
+  | "coping"
+  | "floor"
+  | "panel"
+  // A strip of light under a roof's edge: a lamp of the city, not a door or a window.
+  | "eave-light"
   | "sawtooth"
   | "skylight-cap"
   | "roof-light"
@@ -93,8 +99,9 @@ export function buildingParts(area: WorkAreaLayout): BuildingPart[] {
   const top = h + ROOF_THICKNESS;
   const inset = wallInset(area.id);
   return [
-    part("trim", "accent", 0, 0.055, 0, w, 0.11, d, "door-plinth"),
-    part("trim", "dark", 0, 0.14, 0, w - 0.12, 0.14, d - 0.12),
+    // The raised plinth: a pale step that stands out past the walls all round.
+    part("trim", "accent", 0, 0.075, 0, w, 0.15, d, "door-plinth"),
+    part("trim", "dark", 0, 0.18, 0, w - inset, 0.06, d - 0.14),
     part("body", "wall", 0, (h + 0.21) / 2, 0, w - inset, h - 0.21, d - 0.14),
     part("roof", "roof", 0, h + ROOF_THICKNESS / 2, 0, w, ROOF_THICKNESS, d),
     // The wall is inset so the sill, frame and glass can stay within the plinth.
@@ -111,7 +118,9 @@ export function buildingParts(area: WorkAreaLayout): BuildingPart[] {
     ),
     part("trim", "glass", doorX, 0.74, halfZ + 0.032, 0.07, 1.18, 0.012, "box", 1.35),
     part("trim", "glass", doorX, 1.535, halfZ + 0.033, 0.88, 0.036, 0.013, "box", 0.88),
-    part("trim", "accent", doorX, 1.61, halfZ - 0.09, 1.18, 0.13, 0.26),
+    // The canopy over the door, and the strip of light under its front.
+    part("trim", "accent", doorX, 1.68, halfZ - 0.047, 1.38, 0.18, 0.19, "coping"),
+    part("trim", "glass", doorX, 1.565, halfZ + 0.029, 1.24, 0.05, 0.03, "box", 1.5),
     ...features(area.id, w, h, d, top, part),
     ...areaWindows(area).map(({ x, y, z, yaw }) => {
       const east = yaw !== 0;
@@ -140,7 +149,7 @@ function features(
   switch (id) {
     case "dispatch":
       return [
-        ...roofCourses(w, d, top, part),
+        ...roofRim(w, d, top, part),
         part("trim", "dark", -w / 2 + 0.38, h / 2, d / 2 - 0.05, 0.33, h - 0.58, 0.08),
         part(
           "trim",
@@ -168,7 +177,7 @@ function features(
             part("feature", "roof", x, top + 0.42, 0, w / 3 - 0.09, 0.7, d - 0.48, "sawtooth"),
             part(
               "feature",
-              "accent",
+              "dark",
               x,
               top + 0.455,
               0,
@@ -207,14 +216,17 @@ function features(
       ];
     case "test_lab":
       return [
+        ...roofRim(w, d, top, part),
         part("feature", "dark", 0.44, top + 0.11, 0.4, 3.23, 0.22, 3.23, "drum"),
-        part("feature", "glass", 0.44, top + 0.24, 0.4, 3.12, 0.12, 3.12, "drum", 0.45),
+        // The bright ring at the dome's foot.
+        part("feature", "glass", 0.44, top + 0.25, 0.4, 3.14, 0.14, 3.14, "drum", 1.35),
         part("feature", "glass", 0.44, top + 0.915, 0.4, 2.96, 1.25, 2.96, "dome"),
-        part("feature", "roof", 0.44, top + 1.56, 0.4, 0.28, 0.13, 0.28, "drum"),
+        part("feature", "glass", 0.44, top + 1.56, 0.4, 0.28, 0.13, 0.28, "drum", 1.1),
       ];
     case "review":
       return [
-        ...roofCourses(w, d, top, part),
+        // The dish stands on a darker deck.
+        ...roofRim(w, d, top, part, "panel"),
         part("trim", "dark", 0, h - 0.63, 0, w - 0.14, 0.88, d - 0.09),
         part("feature", "dark", -0.22, top + 0.21, -0.36, 0.44, 0.45, 0.45),
         part("feature", "glass", -0.12, top + 1.02, -0.14, 2.85, 1.48, 2.65, "dish"),
@@ -227,20 +239,43 @@ function features(
         ...[-2.32, -0.98, 0.98, 2.32].map((x) =>
           part("trim", "roof", x, h / 2, d / 2 - 0.045, 0.21, h - 0.34, 0.15),
         ),
-        part("feature", "dark", 0, top + 0.12, 0, w - 0.68, 0.24, d - 0.62),
-        part("feature", "roof", 0, top + 0.32, 0, w - 1.05, 0.21, d - 1),
-        part("feature", "accent", 0, top + 0.47, 0, w - 1.37, 0.14, d - 1.36),
+        ...roofRim(w, d, top, part),
+        part("feature", "dark", 0, top + 0.14, 0, w - 2.3, 0.2, d - 2.2, "panel"),
       ];
     case "security":
       return [];
   }
 }
 
-function roofCourses(w: number, d: number, top: number, part: Part): BuildingPart[] {
+/** A roof's parapet, set in from the edge where a theme lays its neon or brass. */
+const RIM = { inset: 0.13, width: 0.14, height: 0.12 };
+
+/** A rim round a flat roof, and a darker floor inside it. */
+function roofRim(
+  w: number,
+  d: number,
+  top: number,
+  part: Part,
+  deck: "floor" | "panel" = "floor",
+): BuildingPart[] {
+  const { inset, width, height } = RIM;
+  const outerW = w - inset * 2;
+  const outerD = d - inset * 2;
+  const innerW = outerW - width * 2;
+  const innerD = outerD - width * 2;
+  const y = top + height / 2;
   return [
-    part("feature", "dark", 0, top + 0.03, 0, w - 0.14, 0.1, d - 0.14),
-    part("feature", "wall", 0, top + 0.101, 0, w - 0.36, 0.063, d - 0.36),
+    part("feature", "dark", 0, top + 0.02, 0, innerW, 0.04, innerD, deck),
+    ...[-1, 1].flatMap((side) => [
+      part("feature", "roof", 0, y, (side * (outerD - width)) / 2, outerW, height, width, "coping"),
+      part("feature", "roof", (side * (outerW - width)) / 2, y, 0, width, height, innerD, "coping"),
+    ]),
   ];
+}
+
+/** A dark lid on a flat top, so that it does not catch the light as grey. */
+function lid(x: number, top: number, z: number, w: number, d: number, part: Part): BuildingPart {
+  return part("feature", "dark", x, top + 0.015, z, w, 0.03, d, "floor");
 }
 
 function securityGate(w: number, h: number, d: number, part: Part): BuildingPart[] {
@@ -249,15 +284,17 @@ function securityGate(w: number, h: number, d: number, part: Part): BuildingPart
     part("body", "dark", 0, 0.105, 0, w, 0.21, d),
     // One roof spans the passage; taller caps pick out the two side towers.
     part("roof", "roof", 0, h - drop, 0, w - 0.16, thickness, d - depthInset),
+    lid(0, h - drop + thickness / 2, -0.1, w - 0.4, d - depthInset - 0.4, part),
     part("trim", "glass", 0, h - 0.82, d / 2 - 0.26, 1.48, 0.04, 0.047, "box", 0.64),
     part("door", "door", 0, 0.72, d / 2 - 0.02, DOOR.w, 0.19, 0.06),
     part("trim", "glass", 0, 1.38, d / 2 + 0.02, 0.32, 0.13, 0.045, "box", 0.8),
     ...[-1.55, 1.55].flatMap((x) => [
       part("trim", "wall", x, h / 2, 0, 1.57, h, d - 0.18),
       part("feature", "roof", x, h + 0.12, 0, 1.95, 0.24, d),
+      lid(x, h + 0.24, 0, 1.67, d - 0.28, part),
       part("trim", "dark", x, h * 0.44, d / 2 - 0.095, 0.61, h * 0.53, 0.065),
-      part("trim", "glass", x, h - 0.22, d / 2 - 0.071, 1.44, 0.075, 0.065, "box", 0.7),
-      part("trim", "glass", x + 0.77, h - 0.22, 0, 0.1, 0.075, d - 0.32, "box", 0.7),
+      part("trim", "glass", x, h - 0.22, d / 2 - 0.071, 1.44, 0.075, 0.065, "eave-light", 0.7),
+      part("trim", "glass", x + 0.77, h - 0.22, 0, 0.1, 0.075, d - 0.32, "eave-light", 0.7),
     ]),
     ...[-0.45, 0, 0.45].map((x) => part("trim", "dark", x, 0.96, -0.08, 0.12, 1.51, 0.12)),
   ];
@@ -278,7 +315,7 @@ const WINDOW_MARGIN = 0.76;
 const ROW_START = 1.58;
 const ROW_STEP = 1.19;
 const ROW_TOP_CLEARANCE = 0.39;
-const PANE_COLORS = ["#fff2d6", "#9cc8df", "#e2eff6", "#25354a", "#34425b"];
+const PANE_COLORS = ["#ffe4af", "#43c9fa", "#d5f6ff", "#214665", "#2c3f5e"];
 
 /** How much narrower the wall is than the footprint, both sides together. */
 function wallInset(id: AreaId): number {

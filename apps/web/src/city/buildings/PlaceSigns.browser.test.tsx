@@ -32,3 +32,40 @@ it("looks at the line once for a frame's moved anchors, not once for each", asyn
   await new Promise((done) => setTimeout(done, 0));
   expect(looked).toHaveBeenCalledOnce();
 });
+
+it("writes a place's name on the city without a box, after a small dot", async () => {
+  const root = document.documentElement.style;
+  root.setProperty("--tv-surface", "#17263b");
+  root.setProperty("--tv-text", "#d8e6ff");
+  try {
+    await render(
+      <div style={{ width: 800, height: 600 }}>
+        <Canvas orthographic>
+          <PlaceSigns layout={CITY_LAYOUT} />
+        </Canvas>
+      </div>,
+    );
+    await vi.waitFor(() => expect(document.querySelector("[data-place-sign]")).not.toBeNull());
+    const sign = document.querySelector<HTMLElement>("[data-place-sign]") as HTMLElement;
+    const style = getComputedStyle(sign);
+    expect(style.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+    expect(style.borderTopStyle).toBe("none");
+    // The words keep a halo of the surface color, so that they read over any part of the city.
+    expect(style.textShadow).toContain("rgb(23, 38, 59)");
+    const dot = getComputedStyle(sign, "::before");
+    expect(dot.content).toBe('""');
+    expect(dot.borderRadius).toBe("50%");
+    expect(Number.parseFloat(dot.width)).toBeGreaterThanOrEqual(4);
+    // Inside the sign's own padding: a sign at the city's left edge keeps its dot, and the words
+    // stay where they were.
+    const at = Number.parseFloat(dot.left);
+    expect(at).toBeGreaterThanOrEqual(0);
+    // With air between the dot and the name (M11.30).
+    expect(
+      Number.parseFloat(style.paddingLeft) - at - Number.parseFloat(dot.width),
+    ).toBeGreaterThanOrEqual(6);
+  } finally {
+    root.removeProperty("--tv-surface");
+    root.removeProperty("--tv-text");
+  }
+});

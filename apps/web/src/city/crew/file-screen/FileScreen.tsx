@@ -8,7 +8,7 @@ import { fileScreenLabel } from "./label.ts";
 export interface FileScreenProps {
   /** The selected agent; nothing renders without one. */
   agentId: string | null;
-  /** The agent's current file. Only its base name is shown. */
+  /** The agent's current file. Only its base name is shown, and nothing without one. */
   path: string | null | undefined;
   /** What the page is: a watch is not shown a path. */
   surface: Surface;
@@ -21,12 +21,14 @@ export interface FileScreenProps {
  */
 export function FileScreen({ agentId, path, surface }: FileScreenProps) {
   const privacy = usePrivacy();
-  if (agentId === null) return null;
+  const label = fileScreenLabel(path);
+  // A path is recorded text: under privacy and on a watch only that there is one.
+  const shown = label !== null && withholds(surface, privacy) ? "file hidden" : label;
+  if (agentId === null || shown === null) return null;
   return (
     <Anchored id="file-screen" anchorId={agentAnchorId(agentId)} priority={-1}>
       <div className={styles.screen} data-testid="file-screen">
-        {/* A path is recorded text: under privacy and on a watch only that there is one. */}
-        {withholds(surface, privacy) && path ? "file hidden" : fileScreenLabel(path)}
+        {shown}
       </div>
     </Anchored>
   );

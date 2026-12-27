@@ -1,3 +1,4 @@
+import { Vector3 } from "three";
 import { expect, it } from "vitest";
 import { agentAnchorId } from "../../movement/anchorId.ts";
 import { WALK_OUT_MS } from "./lifecycle.ts";
@@ -219,6 +220,34 @@ it("hands over at the door however far it had to catch up, and only then fades",
     }
     expect(scene.shown("kid")).toBe(false);
     expect(last).toBeLessThan(1.5);
+  } finally {
+    await scene.unmount();
+  }
+}, 30_000);
+
+// M11.30: whoever rests is turned to the viewer. One that goes home is not at rest.
+it("faces its parent from its turn home until it has handed over, seen from behind too", async () => {
+  const scene = await started();
+  try {
+    scene.clock.now = WORKING_MS;
+    play(scene, 500);
+    const from = scene.at(helper(scene)).setY(0).normalize();
+    const { camera } = scene.root();
+    camera.position.copy(from).multiplyScalar(10).setY(6);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld();
+    scene.set([LEAD, DONE]);
+    await new Promise((r) => setTimeout(r, 50));
+    play(scene, STEP_MS);
+    let looks = 0;
+    for (let ms = 0; ms < 20_000 && scene.shown("kid"); ms += STEP_MS) {
+      const way = helper(scene).getObjectByName("ground")?.getWorldDirection(new Vector3());
+      const home = scene.at(helper(scene)).setY(0).normalize().negate();
+      expect(way?.dot(home), `after ${ms} ms`).toBeGreaterThan(0.7);
+      looks++;
+      play(scene, STEP_MS);
+    }
+    expect(looks).toBeGreaterThan(10);
   } finally {
     await scene.unmount();
   }

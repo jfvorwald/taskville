@@ -44,6 +44,8 @@ export interface Placement {
   z: number;
   /** Rotation about the vertical axis, radians. */
   heading: number;
+  /** On its way, moving or not: it is drawn along its heading. Otherwise it is at rest. */
+  facesWay?: boolean;
 }
 
 export interface AgentView {
@@ -55,9 +57,7 @@ export interface AgentView {
   readonly sourceAgentId?: string;
   /** `subagent` only: the `agent_type` the body color comes from. */
   readonly agentType?: string;
-  /** `subagent` only: the parent's identity key (see `identityKey`), source of the trim color. */
-  readonly parentIdentity?: string;
-  /** `teammate` and `lead`: the shared scarf color comes from the team. */
+  /** `teammate` and `lead`: the team they are in. */
   readonly teamId?: string;
   /** Subagent generation: 0 for a top-level agent, 1 for its subagent, and so on. */
   readonly depth?: number;

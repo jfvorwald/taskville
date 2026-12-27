@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { WORK_AREAS } from "../../../../engine/src/config/config.ts";
 import {
   AREA_IDS,
+  CITY_CAMERA,
   CITY_LAYOUT,
   type Footprint,
   findPath,
@@ -159,6 +160,18 @@ describe("city layout: workstation slots", () => {
       const toward = { x: Math.sin(slot.facing), z: Math.cos(slot.facing) };
       const toCenter = { x: f.cx - slot.x, z: f.cz - slot.z };
       expect(toward.x * toCenter.x + toward.z * toCenter.z, slot.id).toBeGreaterThan(0);
+    }
+  });
+
+  // M11.30: whoever works at a building shows the default view its front, three quarters or
+  // better. One desk is side on: turned further towards the view, the building hides part of it.
+  it("draws the viewer a front at every workstation", () => {
+    const viewer = (CITY_CAMERA.azimuth * Math.PI) / 180;
+    for (const slot of L.slots) {
+      const most = slot.id === "dispatch:0" ? 90 : 45;
+      expect(Math.abs(slot.turned - viewer), slot.id).toBeLessThanOrEqual(
+        (most * Math.PI) / 180 + 1e-9,
+      );
     }
   });
 

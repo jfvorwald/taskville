@@ -2,12 +2,13 @@ import { useFrame } from "@react-three/fiber";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { Group, Mesh } from "three";
 import { useAttentionMarks } from "../attention/useAttentionMarks.ts";
-import { agentColors, projectColor } from "./identity.ts";
+import { slotAt } from "../layout/index.ts";
+import { NO_PROJECT, projectColor } from "./identity.ts";
 import { LabelSprite } from "./LabelSprite.tsx";
 import { agentLabel } from "./label.ts";
 import { LABEL_HEIGHT } from "./labelEntries.ts";
-import { colorMaterial, sharedGeometries } from "./resources.ts";
-import { pointerMaterial, robotMaterials, suitColor } from "./robot/materials.ts";
+import { sharedGeometries } from "./resources.ts";
+import { pointerMaterial, robotMaterials } from "./robot/materials.ts";
 import { createRobot, type RobotInput, viewerOf } from "./robot/robot.ts";
 import { agentScale } from "./scale.ts";
 import type { AgentView } from "./types.ts";
@@ -15,7 +16,7 @@ import { workAreaOf } from "./workLoop.ts";
 
 export interface AgentBlockProps {
   agent: AgentView;
-  /** The project the agent works in: its color is on the chest. */
+  /** The project the agent works in: its color is the suit. */
   projectId?: string | null;
   /** Stand still: no walking, no work loops (reduced motion). */
   reducedMotion?: boolean;
@@ -38,28 +39,19 @@ export function AgentBlock({
 }: AgentBlockProps) {
   const kind = agent.kind === "subagent" ? "pip" : "courier";
   const geo = sharedGeometries(kind);
-  const colors = agentColors(agent);
-  // The collar shows the team or the parent. A session on its own has neither.
-  const collar = suitColor(
-    agent.kind === "subagent" || agent.teamId !== undefined ? colors.trim : colors.body,
-  );
+  const suit = projectId === null ? NO_PROJECT : projectColor(projectId);
   const scale = agentScale(agent.kind);
   const trouble = agent.attention?.level === "trouble";
 
   const robot = useMemo(() => createRobot(kind), [kind]);
   useEffect(() => () => robot.dispose(), [robot]);
-  const materials = robotMaterials({
-    suit: colors.body,
-    trouble,
-    ...(projectId === null ? {} : { mark: projectColor(projectId) }),
-  });
+  const materials = robotMaterials({ suit, trouble });
   // Only on a change: Crew view fades a bot by swapping its materials for copies (`setDim`).
   useLayoutEffect(() => robot.setMaterials(materials), [robot, materials]);
 
   const root = useRef<Group>(null);
   const torso = useRef<Mesh>(null);
   const head = useRef<Mesh>(null);
-  const scarf = useRef<Mesh>(null);
   const input = useRef<RobotInput>({
     x: 0,
     z: 0,
@@ -75,7 +67,7 @@ export function AgentBlock({
   const latest = useRef(agent);
   latest.current = agent;
 
-  useAttentionMarks(root, latest, reducedMotion, now);
+  useAttentionMarks(root, latest, suit, reducedMotion, now);
 
   useFrame((state) => {
     const g = root.current;
@@ -93,9 +85,10 @@ export function AgentBlock({
     next.viewer = viewerOf(state.camera);
     next.seconds = state.clock.elapsedTime;
     next.still = reducedMotion;
+    next.front = p.facesWay !== true;
+    next.stands = next.front ? slotAt(p.x, p.z)?.turned : undefined;
     robot.update(next);
     if (torso.current !== null) robot.follow("body", torso.current);
-    if (scarf.current !== null) robot.follow("body", scarf.current);
     if (head.current !== null) robot.follow("head", head.current);
   });
 
@@ -107,7 +100,6 @@ export function AgentBlock({
       <primitive object={robot.root} dispose={null} />
       <mesh ref={torso} geometry={geo.torso} material={pointerMaterial()} />
       <mesh ref={head} geometry={geo.head} material={pointerMaterial()} />
-      <mesh ref={scarf} geometry={geo.scarf} material={colorMaterial(collar)} />
       {localLabel && (
         <LabelSprite name={name} status={status} y={LABEL_HEIGHT + 0.1} inverseScale={1 / scale} />
       )}

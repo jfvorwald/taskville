@@ -1,4 +1,5 @@
 import { type CSSProperties, memo, type RefCallback, useSyncExternalStore } from "react";
+import { projectColor } from "../../city/agents/identity.ts";
 import { breakNote } from "../../city/agents/label.ts";
 import { projectTint } from "../project-picker/registry.ts";
 import { getSettingsStore } from "../settings/store.ts";
@@ -9,9 +10,17 @@ import type { Card } from "./model.ts";
 // M11.18: what is drawn of the cards. The city moves them on every step of a walk, so each is built
 // again only when what it says or where it is has changed.
 
-/** The card's project colour, for its time, its mark and its line. */
+/** How much of the suit's hue a mark and a line keep: the most that reads 3 to 1 everywhere. */
+export const MARK_SHARE = 0.75;
+
+/** The card's project colour: a tint that reads as text, and the suit's own for mark and line. */
 export const tinted = ({ projectId }: Card): CSSProperties =>
-  projectId === undefined ? {} : ({ "--tv-project": projectTint(projectId) } as CSSProperties);
+  projectId === undefined
+    ? {}
+    : ({
+        "--tv-project": projectTint(projectId),
+        "--tv-project-mark": `color-mix(in srgb, ${projectColor(projectId)} ${MARK_SHARE * 100}%, var(--tv-text))`,
+      } as CSSProperties);
 
 /** What the card says is happening, or is asked. */
 export function Sentence({ card }: { card: Card }) {

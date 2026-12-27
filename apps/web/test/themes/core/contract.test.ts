@@ -250,6 +250,39 @@ describe("theme contract", () => {
     expect([...CITY_PALETTE_KEYS].sort()).toEqual(Object.keys(DEFAULT_CITY_PALETTE).sort());
   });
 
+  it("reads a day level for windows and doors as a number, and history leaves it alone", () => {
+    const tokens = { ...cyberpunkTheme.tokens, "--tv-city-open-day": "0.6" } as const;
+    expect(validateTheme({ ...cyberpunkTheme, tokens })).toEqual([]);
+    const palette = cityPaletteFromTokens(tokens);
+    expect(palette.openDay).toBe(0.6);
+    expect(applyHistoryTint(palette, "#4aa8e8", 0.3).openDay).toBe(0.6);
+    expect(cityPaletteFromTokens(cyberpunkTheme.tokens).openDay).toBeUndefined();
+  });
+
+  it.each(["1.4", "-0.1", "bright", ""])("refuses %j as a day level", (value) => {
+    const tokens = { ...cyberpunkTheme.tokens, "--tv-city-open-day": value };
+    expect(validateTheme({ ...cyberpunkTheme, tokens }).join("\n")).toContain("--tv-city-open-day");
+  });
+
+  it("keeps the color of each light theme's roofs on the tops inside their rims", () => {
+    for (const theme of THEMES.filter(({ id }) => id !== "cyberpunk")) {
+      const own = cityPaletteFromTokens(theme.tokens);
+      expect(own.roofTop, theme.id).toBe(own.accent);
+      expect(own.roofPanel, theme.id).toBeUndefined();
+    }
+  });
+
+  it("gives cyberpunk's roofs a blue of their own, darker on the raised panel", () => {
+    for (const mode of ["day", "night"] as const) {
+      const own = cityPaletteFromTokens(resolveTokens(cyberpunkTheme, mode));
+      const sum = (hex = "#000000") =>
+        [1, 3, 5].reduce((total, i) => total + Number.parseInt(hex.slice(i, i + 2), 16), 0);
+      expect(sum(own.roofTop), mode).toBeGreaterThan(sum(own.wall));
+      expect(sum(own.roofPanel), mode).toBeLessThan(sum(own.roofTop));
+      expect(applyHistoryTint(own, "#4aa8e8", 0.3).roofPanel).not.toBe(own.roofPanel);
+    }
+  });
+
   it("reports a bad night color and names the token", () => {
     const broken = { ...cyberpunkTheme, night: { "--tv-neon": "cyan" } } as never;
     const problems = validateTheme(broken);

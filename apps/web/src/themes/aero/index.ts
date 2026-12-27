@@ -20,6 +20,7 @@ const tokens: ThemeTokens = {
   "--tv-city-wall": "#ffffff",
   "--tv-city-roof": "#eef6fd",
   "--tv-city-accent": "#46b4ee",
+  "--tv-city-roof-top": "#46b4ee",
   "--tv-city-dark": "#9fb9d0",
   "--tv-city-glass": "#5cc8f4",
   "--tv-city-door": "#58b6e6",
@@ -31,10 +32,13 @@ const tokens: ThemeTokens = {
   "--tv-city-lamp-glow": "#e6fbff",
   "--tv-city-tree-trunk": "#6b8a78",
   "--tv-city-tree-crown": "#3fae6a",
-  "--tv-city-bar-counter": "#7fa6c4",
+  "--tv-city-bar-counter": "#c09468",
   "--tv-city-bar-stool": "#e08a5c",
   "--tv-city-smoke-bench": "#b8a27a",
   "--tv-city-window-glow": "#fff4c2",
+  "--tv-city-halo": "#f6fcff",
+  "--tv-city-shade": "#86acce",
+  "--tv-city-rim": "#9fe2ff",
 };
 
 /** Night: a deeper dusk blue, the water and glass glow. */
@@ -50,12 +54,15 @@ const night: Partial<ThemeTokens> = {
   "--tv-city-wall": "#aec4da",
   "--tv-city-roof": "#92a9c2",
   "--tv-city-glass": "#7fe0ff",
-  "--tv-city-ground": "#7f9cba",
-  "--tv-city-street": "#6a89a9",
+  "--tv-city-ground": "#6d89a8",
+  "--tv-city-street": "#5b7998",
   "--tv-city-plaza": "#2d8fe0",
   "--tv-city-plaza-mark": "#9fe4ff",
   "--tv-city-lamp-glow": "#fffbe0",
   "--tv-city-window-glow": "#ffeaa0",
+  "--tv-city-halo": "#31649c",
+  "--tv-city-shade": "#08182e",
+  "--tv-city-rim": "#86d8ff",
 };
 
 const SKIRT = 1.65;

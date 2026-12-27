@@ -69,7 +69,11 @@ export function CityRoot({
         projectOf={projectOf}
         reducedMotion={reducedMotion || mode === "history"}
       />
-      <CrewHighlight store={store} reducedMotion={reducedMotion || mode === "history"} />
+      <CrewHighlight
+        store={store}
+        projectOf={projectOf}
+        reducedMotion={reducedMotion || mode === "history"}
+      />
       {mode === "live" && (
         <EnvelopeLayer
           store={store}

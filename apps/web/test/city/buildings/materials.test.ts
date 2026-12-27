@@ -1,7 +1,8 @@
-import { MeshBasicMaterial } from "three";
+import { Color, MeshBasicMaterial } from "three";
 import { describe, expect, it } from "vitest";
 import { applyEmissiveLevel } from "../../../src/city/buildings/materials.ts";
 import { DEFAULT_CITY_PALETTE } from "../../../src/city/buildings/palette.ts";
+import { DAY_EMISSIVE } from "../../../src/city/lighting/emissive.ts";
 
 const palette = DEFAULT_CITY_PALETTE;
 
@@ -67,5 +68,15 @@ describe("applyEmissiveLevel", () => {
     // #f2d48a: red > green > blue.
     expect(r).toBeGreaterThan(g);
     expect(g).toBeGreaterThan(b);
+  });
+});
+
+describe("a palette's day level for windows and doors", () => {
+  it("lights the windows by day and leaves the street lamps to the clock", () => {
+    const glow = glowMaterials();
+    applyEmissiveLevel(glow, DAY_EMISSIVE, { ...palette, openDay: 1 });
+    expect(glow.windowGlow.color.getHexString()).toBe(palette.windowGlow.slice(1));
+    const lamps = new Color(palette.lampGlow).multiplyScalar(DAY_EMISSIVE);
+    expect(glow.lampGlow.color.getHexString()).toBe(lamps.getHexString());
   });
 });

@@ -300,6 +300,19 @@ it.each([
       const second = faint();
       expect(second.marks).toBeGreaterThan(3);
       found.push(...[...first.faults, ...second.faults].map((f) => `${theme} ${mode}: ${f}`));
+      // The row under the pointer has a ground of its own, and any project may be on it.
+      const squares = all('[data-testid="agent-list"] [role="row"] bdi').filter(
+        (name) => getComputedStyle(name, "::before").content !== "none",
+      );
+      expect(squares).toHaveLength(5);
+      for (const name of squares) {
+        name.closest('[role="row"]')?.setAttribute("data-hovered", "true");
+        const square = rgba(getComputedStyle(name, "::before").backgroundColor);
+        const read = ratio(square, behind(name));
+        if (read < 3) {
+          found.push(`${theme} ${mode}, hovered: ${name.textContent} ${read.toFixed(2)} of 3`);
+        }
+      }
       all('button[aria-label="Close the agent list"]')[0]?.click();
       selectionStore.select(null);
       await settle();

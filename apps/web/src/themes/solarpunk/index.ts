@@ -19,6 +19,7 @@ const tokens: ThemeTokens = {
   "--tv-city-wall": "#fffdf4",
   "--tv-city-roof": "#8cc455",
   "--tv-city-accent": "#4f9a3f",
+  "--tv-city-roof-top": "#4f9a3f",
   "--tv-city-dark": "#cfc8b6",
   "--tv-city-glass": "#8fb9b0",
   "--tv-city-door": "#3f7a52",
@@ -34,6 +35,9 @@ const tokens: ThemeTokens = {
   "--tv-city-bar-stool": "#d9a441",
   "--tv-city-smoke-bench": "#8a6a44",
   "--tv-city-window-glow": "#ffe9a8",
+  "--tv-city-halo": "#fffefa",
+  "--tv-city-shade": "#aeb39a",
+  "--tv-city-rim": "#c9efb4",
 };
 
 /** Night: a deep green dusk, dimmer walls, warmer lamps and windows. */
@@ -54,6 +58,9 @@ const night: Partial<ThemeTokens> = {
   "--tv-city-tree-crown": "#3c7a2d",
   "--tv-city-lamp-glow": "#ffe58a",
   "--tv-city-window-glow": "#ffe08a",
+  "--tv-city-halo": "#35533f",
+  "--tv-city-shade": "#07100a",
+  "--tv-city-rim": "#9fe0ae",
 };
 
 const ROOF_THICKNESS = 0.25;

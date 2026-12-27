@@ -1,11 +1,11 @@
 import { Canvas, type RootState } from "@react-three/fiber";
-import type { Material, Mesh, Object3D } from "three";
+import { type Object3D, Vector3 } from "three";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { eventBuilder, PROJECT, registered } from "../../../test/data/fake-engine.ts";
 import { initialState, type ProjectState, reduce } from "../../data/domain.ts";
 import { createDataStore } from "../../data/store.ts";
-import { ringMaterial } from "../attention/resources.ts";
+import { ringsAt } from "../attention/testRings.ts";
 import { CityAgents } from "./CityAgents.tsx";
 import { createLabelStore } from "./labels.ts";
 
@@ -62,11 +62,9 @@ async function ringStepAt(now: number): Promise<number | undefined> {
       </Canvas>
     </div>,
   );
-  const ringOf = (): Mesh | undefined => {
+  const ringOf = () => {
     const g: Object3D | undefined = root?.scene.children.find((o) => o.userData.agentId === "a1");
-    return g?.children.find(
-      (c): c is Mesh => c.userData.isHull === true && (c as Mesh).geometry?.type === "RingGeometry",
-    );
+    return g === undefined ? undefined : ringsAt(g).find((r) => r.kind === "request");
   };
   await vi.waitFor(() => expect(ringOf()).toBeDefined(), FRAME_WAIT);
   // A few more frames, so the per-frame update has run on the final clock.
@@ -75,12 +73,10 @@ async function ringStepAt(now: number): Promise<number | undefined> {
     () => expect(root?.gl.info.render.frame).toBeGreaterThanOrEqual(target),
     FRAME_WAIT,
   );
-  const material = ringOf()?.material as Material | undefined;
+  const alpha = ringOf()?.alpha;
   await screen.unmount();
-  for (let step = 0; step <= 12; step++) {
-    if (ringMaterial(step) === material) return step;
-  }
-  return undefined;
+  // In twelfths of the way from the trough of the pulse to its peak.
+  return alpha === undefined ? undefined : Math.round(((alpha - 0.78) / 0.22) * 12);
 }
 
 describe("CityAgents attention clock", () => {
@@ -140,6 +136,54 @@ describe("CityAgents destination clock", () => {
       );
       root?.advance(10.4);
       expect(labels.getSnapshot()[0]?.status).toContain("Toward Test Lab");
+    } finally {
+      await screen.unmount();
+    }
+  }, 30_000);
+
+  // M11.30: at its desk a robot is drawn front to the viewer. It turns before it walks off.
+  it("faces the way it goes before its first step away from a desk", async () => {
+    const store = createDataStore({ now: () => SINCE_MS });
+    store.getState().reset(PROJECT);
+    store.getState().applySnapshotState(working("researching"));
+    const labels = createLabelStore();
+    let root: RootState | undefined;
+    const screen = await render(
+      <div style={{ width: 240, height: 180 }}>
+        <Canvas
+          frameloop="never"
+          onCreated={(s) => {
+            root = s;
+          }}
+        >
+          <CityAgents surface="browser" store={store} labels={labels} reducedMotion={false} />
+        </Canvas>
+      </div>,
+    );
+    const drawn = (seconds: number) => {
+      root?.advance(seconds);
+      const robot = root?.scene.children.find((o) => o.userData.agentId === "a1");
+      const way = robot?.getObjectByName("ground")?.getWorldDirection(new Vector3());
+      if (robot === undefined || way === undefined) throw new Error("No robot");
+      return { x: robot.position.x, z: robot.position.z, way };
+    };
+    try {
+      await vi.waitFor(() => expect(labels.getSnapshot()).toHaveLength(1), FRAME_WAIT);
+      const atDesk = drawn(10);
+      store.getState().applySnapshotState(working("testing"));
+      await vi.waitFor(
+        () => expect(labels.getSnapshot()[0]?.status).toContain("Testing"),
+        FRAME_WAIT,
+      );
+      let before = atDesk;
+      let now = atDesk;
+      for (let i = 1; i < 100 && now.x === atDesk.x && now.z === atDesk.z; i++) {
+        before = now;
+        now = drawn(10 + i * 0.05);
+      }
+      expect(Math.hypot(now.x - atDesk.x, now.z - atDesk.z)).toBeGreaterThan(0);
+      expect(before.way.angleTo(atDesk.way)).toBeGreaterThan(1);
+      expect(now.way.angleTo(before.way)).toBeLessThan(0.1);
     } finally {
       await screen.unmount();
     }

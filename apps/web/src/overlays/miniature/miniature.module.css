@@ -19,21 +19,21 @@
 /* A casing under each line, so that it reads on pale and dark ground alike. */
 .casing {
   stroke: var(--tv-surface);
-  stroke-width: 3.5;
-  opacity: 0.85;
+  stroke-width: 3;
+  opacity: 0.7;
 }
 
 .stroke {
-  stroke-width: 1.4;
+  stroke-width: 1.25;
 }
 
 /* A card's line and time carry its project's colour, where the project is known. */
 .line .stroke {
-  stroke: var(--tv-project, var(--tv-text-muted));
+  stroke: var(--tv-project-mark, var(--tv-text-muted));
 }
 
 .line circle {
-  fill: var(--tv-project, var(--tv-text-muted));
+  fill: var(--tv-project-mark, var(--tv-text-muted));
 }
 
 .needLine .stroke {
@@ -64,7 +64,8 @@
   font-variant-numeric: tabular-nums;
   color: var(--tv-text);
   background: var(--tv-surface);
-  border: 1px solid var(--tv-text-muted);
+  /* Quiet: the words say what a card is. Requests are the strongest thing on the screen. */
+  border: 1px solid color-mix(in srgb, var(--tv-text-muted) 34%, transparent);
   border-radius: max(var(--tv-radius), 8px);
   cursor: pointer;
   pointer-events: auto;
@@ -80,7 +81,15 @@
   max-width: calc(320 * var(--tv-u, 1px));
   min-height: 44px;
   padding: calc(7 * var(--tv-u, 1px)) calc(11 * var(--tv-u, 1px)) calc(8 * var(--tv-u, 1px));
-  box-shadow: 0 4px 12px rgb(8 19 38 / 20%);
+  /* Over the city an ordinary card is a panel with no outline and no shadow. It stays solid: in
+     the light themes a project's color cannot be read through it. */
+  border-color: transparent;
+}
+
+/* A row of a list has no city behind it, and its edge is what sets it off from its neighbors. */
+.reading :where(.card:not(.need)),
+.slots :where(.card:not(.need)) {
+  border-color: color-mix(in srgb, var(--tv-text-muted) 34%, transparent);
 }
 
 .card:hover,
@@ -101,9 +110,22 @@
 /* Amber and dark ink in every theme; the dark edge carries the outline on a pale city. */
 .need {
   color: var(--tv-need-ink);
-  background: var(--tv-need-bg);
+  background-color: var(--tv-need-bg);
   border: 2px solid var(--tv-need-edge);
   box-shadow: 0 0 0 1px var(--tv-need-ink);
+}
+
+/* A card that asks has a sheen and a warm light around it, which no other card has. */
+.card.need {
+  background-image: linear-gradient(
+    115deg,
+    color-mix(in srgb, var(--tv-need-bg) 80%, white),
+    var(--tv-need-bg) 70%
+  );
+  box-shadow:
+    0 0 0 1px var(--tv-need-ink),
+    0 8px 24px rgb(4 10 24 / 42%),
+    0 0 26px color-mix(in srgb, var(--tv-need-bg) 55%, transparent);
 }
 
 .card.need {
@@ -137,7 +159,7 @@
   width: 7px;
   height: 7px;
   margin-inline: 1px;
-  background: var(--tv-project, var(--tv-text-muted));
+  background: var(--tv-project-mark, var(--tv-text-muted));
   outline: 1px solid var(--tv-text);
   transform: rotate(45deg);
 }
@@ -359,12 +381,21 @@
 /* Close rows: two requests, four people and the last change stand on a phone at once. */
 .reading {
   gap: 6px;
-  padding-top: 4px;
+  padding-top: 6px;
 }
 
 .reading .card {
   padding-block: 6px;
   line-height: 1.3;
+}
+
+/* A list scrolls, and cuts what passes its edge: a request's light there is close to it. */
+.reading .card.need:not(:hover, [data-lit="true"]),
+.slots .card.need:not(:hover, [data-lit="true"]),
+.waiting .card.need:not(:hover, [data-lit="true"]) {
+  box-shadow:
+    0 0 0 1px var(--tv-need-ink),
+    0 0 6px color-mix(in srgb, var(--tv-need-bg) 65%, transparent);
 }
 
 .reading > *,
@@ -432,6 +463,9 @@
   gap: 8px;
   min-height: 0;
   overflow-y: auto;
+  /* Room inside the scrolled edge for a request's light, taken from the margins around. */
+  margin: -4px -8px;
+  padding: 6px 8px;
 }
 
 .foot {

@@ -12,3 +12,25 @@ export function emissiveLevel(nightness: number): number {
   const n = Math.min(1, Math.max(0, nightness));
   return n >= 1 ? 1 : DAY_EMISSIVE + (1 - DAY_EMISSIVE) * n;
 }
+
+/** What a window pane is lifted by in full day. */
+const PANE_DAY_BOOST = 2.1;
+
+/**
+ * What a window pane's own color is multiplied by at a shared level. Panes differ in color, and at
+ * the day level alone they read as holes in the wall: by day they are lifted to half their color,
+ * and by night they are their color as it is, never past it.
+ */
+export function paneBoost(level: number): number {
+  return Math.min(PANE_DAY_BOOST, 1 / Math.max(level, 1 / PANE_DAY_BOOST));
+}
+
+/**
+ * The level of windows and doors at a shared level. A palette may give them a day level of its
+ * own, from which they rise to full as the street lamps do; without one they follow the lamps.
+ */
+export function openLevel(level: number, openDay?: number): number {
+  if (openDay === undefined) return level;
+  const night = Math.min(1, Math.max(0, (level - DAY_EMISSIVE) / (1 - DAY_EMISSIVE)));
+  return openDay + (1 - openDay) * night;
+}

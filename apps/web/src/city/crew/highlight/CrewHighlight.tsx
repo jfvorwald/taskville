@@ -9,11 +9,9 @@ import {
   RingGeometry,
   Vector3,
 } from "three";
-import type { Agent } from "../../../data/domain.ts";
 import { useData } from "../../../data/react.ts";
 import { type DataStore, dataStore } from "../../../data/store.ts";
-import { agentColors } from "../../agents/identity.ts";
-import type { AgentView } from "../../agents/types.ts";
+import { NO_PROJECT, projectColor } from "../../agents/identity.ts";
 import { highlightState } from "./highlightState.ts";
 import { type HighlightStore, highlightStore } from "./highlightStore.ts";
 
@@ -28,23 +26,6 @@ function bounceLift(elapsedMs: number): number {
 }
 const RING_Y = 0.02;
 
-function viewOf(agent: Agent, parent: Agent | undefined): AgentView {
-  return {
-    id: agent.id,
-    kind: agent.kind,
-    activity: "unknown",
-    placement: { x: 0, y: 0, z: 0, heading: 0 },
-    sourceId: agent.sourceId,
-    ...(agent.sourceAgentId === undefined ? {} : { sourceAgentId: agent.sourceAgentId }),
-    ...(agent.displayName === undefined ? {} : { displayName: agent.displayName }),
-    ...(agent.role === undefined ? {} : { agentType: agent.role }),
-    ...(agent.teamId === undefined ? {} : { teamId: agent.teamId }),
-    ...(parent === undefined
-      ? {}
-      : { parentIdentity: `${parent.sourceId}:${parent.sourceAgentId ?? parent.id}` }),
-  };
-}
-
 type Groups = Map<string, Object3D>;
 
 function agentGroups(scene: Object3D): Groups {
@@ -54,6 +35,12 @@ function agentGroups(scene: Object3D): Groups {
     if (typeof id === "string") found.set(id, o);
   });
   return found;
+}
+
+/** Takes a hop off where it was left, unless the bot's own system has already written over it. */
+function drop(bot: Object3D, lifted: Lifted): void {
+  delete bot.userData.lift;
+  if (bot.position.y === lifted.y) bot.position.y -= lifted.by;
 }
 
 /**
@@ -95,6 +82,8 @@ function fade(m: Material): Material {
  * each draw: a material that is not one of ours is taken as the new original and faded again.
  */
 function setDim(group: Object3D, dim: boolean) {
+  // The rings on the ground are drawn for everyone at once, so they read it from here.
+  group.userData.dimmed = dim;
   group.traverse((o) => {
     const mesh = o as Mesh;
     if (!mesh.isMesh) return;
@@ -131,7 +120,7 @@ interface Lifted {
 
 /**
  * While a Crew tab is open: dims every bot outside the family, outlines the family on the ground
- * in the parent's trim color, draws dotted tethers parent to child and bounces the hovered bot. It
+ * in the project's color, draws dotted tethers parent to child and bounces the hovered bot. It
  * never moves the camera. Renders in the scene.
  *
  * Other layers (SubagentCrew, AgentBlock) rewrite a bot's height and materials in their own frame
@@ -142,8 +131,11 @@ export function CrewHighlight({
   store = dataStore,
   inputs = highlightStore,
   reducedMotion = false,
+  projectOf,
 }: {
   store?: DataStore;
+  /** Where one city shows several projects: the project of each agent. */
+  projectOf?: ((agentId: string) => string | undefined) | undefined;
   inputs?: HighlightStore;
   /** No bounce. */
   reducedMotion?: boolean;
@@ -164,12 +156,10 @@ export function CrewHighlight({
   const gl = useThree((s) => s.gl);
   const dimmed = useRef(new Set<string>());
   const ring = useMemo(() => new RingGeometry(0.45, 0.55, 32).rotateX(-Math.PI / 2), []);
-  const trim = useMemo(() => {
-    const parent = state.parentId === null ? undefined : agents?.[state.parentId];
-    if (parent === undefined) return "#ffffff";
-    const grand = parent.parentAgentId === undefined ? undefined : agents?.[parent.parentAgentId];
-    return agentColors(viewOf(parent, grand)).trim;
-  }, [state.parentId, agents]);
+  const storeProject = useData((s) => s.projectId, store);
+  const project =
+    state.parentId === null ? undefined : (projectOf?.(state.parentId) ?? storeProject);
+  const family = project === undefined || project === null ? NO_PROJECT : projectColor(project);
   const bounce = useRef<{ id: string | null; start: number; lifted: Lifted | null }>({
     id: null,
     start: 0,
@@ -223,12 +213,14 @@ export function CrewHighlight({
     const lift = b.id === null || latest.current.reducedMotion ? 0 : bounceLift(clock - b.start);
     if (b.lifted !== null) {
       const prev = groups.get(b.lifted.id);
-      if (prev !== undefined && prev.position.y === b.lifted.y) prev.position.y -= b.lifted.by;
+      if (prev !== undefined) drop(prev, b.lifted);
       b.lifted = null;
     }
     const g = b.id === null ? undefined : groups.get(b.id);
     if (b.id !== null && g !== undefined && lift > 0) {
       g.position.y += lift;
+      // For whatever stays on the ground while they hop.
+      g.userData.lift = lift;
       b.lifted = { id: b.id, by: lift, y: g.position.y };
     }
   };
@@ -261,7 +253,7 @@ export function CrewHighlight({
       const b = bounce.current;
       if (b.lifted !== null) {
         const prev = groups.get(b.lifted.id);
-        if (prev !== undefined && prev.position.y === b.lifted.y) prev.position.y -= b.lifted.by;
+        if (prev !== undefined) drop(prev, b.lifted);
         b.lifted = null;
       }
       for (const group of groups.values()) setDim(group, false);
@@ -278,7 +270,7 @@ export function CrewHighlight({
   });
 
   if (!state.active) return null;
-  const color = new Color(trim);
+  const color = new Color(family);
   return (
     <group name="crew-highlight">
       {state.familyIds.map((id) => (

@@ -1,4 +1,15 @@
-import { type Bone, Box3, type BoxGeometry, Mesh, Raycaster, Sprite, Vector3 } from "three";
+import {
+  type Bone,
+  Box3,
+  type BoxGeometry,
+  type Intersection,
+  Mesh,
+  type MeshStandardMaterial,
+  Raycaster,
+  SkinnedMesh,
+  Sprite,
+  Vector3,
+} from "three";
 import { describe, expect, it } from "vitest";
 import { projectColor } from "../../../src/city/agents/identity.ts";
 import { LABEL_SIZE } from "../../../src/city/agents/LabelSprite.tsx";
@@ -33,6 +44,7 @@ import { CrewFormation, groundSpot, reachOf } from "../../../src/city/crew/subag
 import {
   CITY_CAMERA,
   CITY_LAYOUT,
+  cameraPosition,
   fitZoom,
   projectToScreen,
 } from "../../../src/city/layout/index.ts";
@@ -101,7 +113,73 @@ function extent(points: readonly Vector3[], camera = CITY_CAMERA) {
 
 const worldOf = (bone: Bone) => bone.getWorldPosition(new Vector3());
 
+/**
+ * How much of each eye's face the default view sees: the share of rays from the camera to points
+ * of it that nothing else of the robot stops.
+ */
+function eyesSeen(robot: Robot): number[] {
+  const { mesh } = robot;
+  mesh.computeBoundingSphere();
+  const { position, skinIndex } = mesh.geometry.attributes;
+  if (position === undefined || skinIndex === undefined) throw new Error("No skinned geometry");
+  const light = ROLES.indexOf("light");
+  const group = mesh.geometry.groups.find((g) => g.materialIndex === light);
+  if (group === undefined) throw new Error("No lit group");
+  const head = robot.boneIndex("head");
+  const index = mesh.geometry.index;
+  const used = new Set<number>();
+  for (let i = group.start; i < group.start + group.count; i++) {
+    const v = index === null ? i : index.getX(i);
+    if (skinIndex.getX(v) === head) used.add(v);
+  }
+  const { x, y, z } = cameraPosition(CITY_CAMERA);
+  const { target } = CITY_CAMERA;
+  const toCamera = new Vector3(x - target.x, y - target.y, z - target.z).normalize();
+  const ray = new Raycaster();
+  return [-1, 1].map((side) => {
+    const eye = [...used].filter((v) => Math.sign(position.getX(v)) === side);
+    const front = Math.max(...eye.map((v) => position.getZ(v)));
+    const face = eye.filter((v) => position.getZ(v) > front - 0.004);
+    const points = face.map((v) => mesh.getVertexPosition(v, new Vector3()));
+    const middle = points.reduce((sum, p) => sum.add(p), new Vector3()).divideScalar(points.length);
+    const open = points.filter((p) => {
+      // A little inside the rim, and seen from far off along the camera's line.
+      const spot = p.lerp(middle, 0.15).applyMatrix4(mesh.matrixWorld);
+      ray.set(spot.clone().addScaledVector(toCamera, 30), toCamera.clone().negate());
+      // The drawn triangles: the robot's own `raycast` is what a pointer may hit.
+      const hits: Intersection[] = [];
+      SkinnedMesh.prototype.raycast.call(mesh, ray, hits);
+      const [first] = hits
+        .sort((a, b) => a.distance - b.distance)
+        .filter((hit) => {
+          const drawn = (mesh.material as { visible: boolean }[])[hit.face?.materialIndex ?? 0];
+          return drawn?.visible === true;
+        });
+      return first !== undefined && first.distance > 30 - 0.03;
+    });
+    expect(points.length).toBeGreaterThan(8);
+    return open.length / points.length;
+  });
+}
+
 describe.each(KINDS)("$kind at scale $scale", ({ kind, scale }) => {
+  // M11.30: the ways a workstation turns somebody, from the default view. The one desk that is
+  // side on shows one eye whatever the head does.
+  it.each(
+    (["workshop", "testLab", "archives"] as const).flatMap((work) =>
+      [22.5, 45, 67.5, 90].map((turned) => ({ work, turned })),
+    ),
+  )("shows both eyes at work in $work, turned $turned degrees", ({ work, turned }) => {
+    const robot = createRobot(kind);
+    for (const seconds of [0, 0.4, 0.8, 1.2]) {
+      pose(robot, scale, { work, heading: (turned * Math.PI) / 180, seconds });
+      const seen = eyesSeen(robot);
+      expect(Math.min(...seen), `at ${seconds} s: ${seen}`).toBeGreaterThan(0.8);
+      // Nor is the head bowed: from above, a bowed visor is mostly forehead.
+      expect(robot.bone("head").getWorldDirection(new Vector3()).y).toBeGreaterThan(-0.1);
+    }
+  });
+
   it.each([0, 0.9, Math.PI / 2, Math.PI, -2.2])(
     "raises an open palm that clears the visor, whatever way it stood (heading %f)",
     (heading) => {
@@ -375,6 +453,66 @@ describe.each(KINDS)("$kind at scale $scale", ({ kind, scale }) => {
         expect(gap, `${name}, viewer ${viewer}`).toBeLessThan(0.06 * scale);
       }
     }
+  });
+
+  // M11.30: nobody at rest shows only a back. The city asks for this; whoever was stopped facing
+  // away turns round until it is three quarters from a face to face view.
+  it.each([0, 0.9, Math.PI / 2, Math.PI, -Math.PI / 2, -2.4, 2.6])(
+    "does not rest with its back to the viewer (%f)",
+    (heading) => {
+      for (const viewer of [DEFAULT_VIEWER, DEFAULT_VIEWER + Math.PI, -1.9]) {
+        const robot = createRobot(kind);
+        pose(robot, scale, { heading, viewer, front: true, still: true });
+        const front = robot.bone("ground").getWorldDirection(new Vector3());
+        const toViewer = front.x * Math.sin(viewer) + front.z * Math.cos(viewer);
+        expect(toViewer, `viewer ${viewer}`).toBeGreaterThan(Math.cos((2 * Math.PI) / 3) - 1e-6);
+      }
+    },
+  );
+
+  it("turns with a viewer who orbits all the way round it, and never jumps", () => {
+    const robot = createRobot(kind);
+    const step = Math.PI / 360;
+    let last: number | undefined;
+    for (let i = 0; i <= 720; i++) {
+      pose(robot, scale, { heading: 1, viewer: i * step, front: true, seconds: i / 60 });
+      const front = robot.bone("ground").getWorldDirection(new Vector3());
+      const faces = Math.atan2(front.x, front.z);
+      if (last !== undefined) {
+        const turned = Math.atan2(Math.sin(faces - last), Math.cos(faces - last));
+        expect(Math.abs(turned), `after ${i / 2} degrees`).toBeLessThan(10 * step);
+      }
+      last = faces;
+    }
+  });
+
+  it("faces where it goes while it walks, and turns round once it has stopped", () => {
+    const robot = createRobot(kind);
+    const north = Math.PI;
+    const front = () => robot.bone("ground").getWorldDirection(new Vector3());
+    for (let i = 0; i < 40; i++) {
+      pose(robot, scale, { z: -i * 0.02, heading: north, front: true, seconds: i / 60 });
+      if (i > 0) expect(front().z).toBeCloseTo(-1, 6);
+    }
+    for (let i = 40; i < 100; i++)
+      pose(robot, scale, { z: -0.78, heading: north, front: true, seconds: i / 60 });
+    // Round the side it was stopped toward: three quarters, to the east.
+    expect(front().x).toBeCloseTo(1, 6);
+    expect(robot.bone("footLeft").getWorldDirection(new Vector3()).x).toBeGreaterThan(0.8);
+  });
+
+  it("stands the way its place says while at rest, and faces where it goes on the way", () => {
+    const robot = createRobot(kind);
+    const front = () => robot.bone("ground").getWorldDirection(new Vector3());
+    const stands = 0.4;
+    for (let i = 0; i < 40; i++) {
+      pose(robot, scale, { z: -i * 0.02, heading: Math.PI, stands, front: true, seconds: i / 60 });
+      if (i > 0) expect(front().z).toBeCloseTo(-1, 6);
+    }
+    for (let i = 40; i < 100; i++)
+      pose(robot, scale, { z: -0.78, heading: Math.PI, stands, front: true, seconds: i / 60 });
+    expect(front().x).toBeCloseTo(Math.sin(stands), 6);
+    expect(front().z).toBeCloseTo(Math.cos(stands), 6);
   });
 
   it("wears its project's color on its back too", () => {
@@ -711,24 +849,20 @@ describe("shared parts", () => {
     }
   });
 
-  it("wears the color of its project on the chest, whoever it is and whatever happens", () => {
-    const mark = projectColor("kite-fen");
-    expect(projectColor("kite-fen")).toBe(mark);
-    expect(projectColor("lantern-shoal")).not.toBe(mark);
-    const at = ROLES.indexOf("mark");
-    const looks = [
-      { suit: "#6f7de0" },
-      { suit: "#5fbf83" },
-      { suit: "#6f7de0", trouble: true },
-    ].map((look) => robotMaterials({ ...look, mark })[at]);
-    expect(looks[0]).toBeDefined();
-    expect(new Set(looks).size).toBe(1);
-    expect(robotMaterials({ suit: "#6f7de0", mark: projectColor("lantern-shoal") })[at]).not.toBe(
-      looks[0],
-    );
+  it("wears its project's color as suit, strap and clasp, whoever it is and whatever happens", () => {
+    const project = projectColor("kite-fen");
+    expect(projectColor("kite-fen")).toBe(project);
+    expect(projectColor("lantern-shoal")).not.toBe(project);
+    const roles = [ROLES.indexOf("suit"), ROLES.indexOf("mark")];
+    for (const at of roles) {
+      const calm = robotMaterials({ suit: project })[at] as MeshStandardMaterial;
+      expect(`#${calm.color.getHexString()}`).toBe(project);
+      expect(robotMaterials({ suit: project, trouble: true })[at]).toBe(calm);
+      expect(robotMaterials({ suit: projectColor("lantern-shoal") })[at]).not.toBe(calm);
+    }
     for (const kind of ["courier", "pip"] as const) {
       const { geometry } = createRobot(kind).mesh;
-      expect(geometry.groups[at]?.count).toBeGreaterThan(0);
+      for (const at of roles) expect(geometry.groups[at]?.count).toBeGreaterThan(0);
     }
   });
 

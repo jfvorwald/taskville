@@ -7,7 +7,7 @@ export {
   type Viewport,
 } from "./camera.ts";
 export { findPath, type GraphPath, nodeById, reachableFrom } from "./graph.ts";
-export { buildCityLayout, CITY_LAYOUT } from "./layout.ts";
+export { buildCityLayout, CITY_LAYOUT, slotAt } from "./layout.ts";
 export {
   AREA_IDS,
   type AreaId,

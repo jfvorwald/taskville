@@ -2,82 +2,50 @@ import {
   BufferAttribute,
   type BufferGeometry,
   CanvasTexture,
-  DoubleSide,
-  MeshBasicMaterial,
   RingGeometry,
   SpriteMaterial,
   SRGBColorSpace,
 } from "three";
 import type { Emote } from "./emote.ts";
 
-// Pooled GPU resources for the attention marks. The pulse is drawn by swapping a mesh between a
-// few shared materials of stepped opacity, so every agent, whatever its phase, shares them and
-// nothing is allocated per frame. Amber is one shared constant: it means a request in every theme.
-
-/** Number of opacity steps between the trough and the peak of the pulse. */
-export const PULSE_STEPS = 12;
-const MIN_OPACITY = 0.55;
-const MAX_OPACITY = 1;
+// Pooled GPU resources for the attention marks. Amber is one shared constant: it means a request
+// in every theme.
 
 /** The color of a request: the ring, the raised palm and the crew's pills. */
 export const REQUEST = "#ffb657";
 
-const ringMaterials: (MeshBasicMaterial | undefined)[] = [];
-let ring: BufferGeometry | undefined;
-
-/** The step (0..PULSE_STEPS) for an intensity in 0..1. */
-export function pulseStep(intensity: number): number {
-  return Math.round(Math.min(1, Math.max(0, intensity)) * PULSE_STEPS);
-}
-
-export function ringMaterial(step: number): MeshBasicMaterial {
-  let m = ringMaterials[step];
-  if (m === undefined) {
-    m = new MeshBasicMaterial({
-      color: REQUEST,
-      side: DoubleSide,
-      transparent: true,
-      vertexColors: true,
-      opacity: MIN_OPACITY + (MAX_OPACITY - MIN_OPACITY) * (step / PULSE_STEPS),
-      depthWrite: false,
-      toneMapped: false,
-    });
-    ringMaterials[step] = m;
-  }
-  return m;
-}
-
-// Radius and strength from the feet outwards: a warm pool of light, then the ring itself.
+// Radius and strength from the feet outwards: a warm pool of light, the ring, and its glow.
 const RING_PROFILE = [
-  [0, 0.42],
-  [0.75, 0.2],
-  [1.22, 0.1],
-  [1.24, 1],
-  [1.42, 1],
-  [1.44, 0],
+  [0, 0.62],
+  [0.75, 0.45],
+  [1.12, 0.3],
+  [1.16, 1],
+  [1.46, 1],
+  [1.52, 0.36],
+  [1.95, 0],
 ] as const;
 const RING_SIDES = 40;
 
-/** The ring on the ground around the feet, with its halo, at full agent size. */
-export function ringGeometry(): BufferGeometry {
-  if (ring === undefined) {
-    ring = new RingGeometry(0, 1, RING_SIDES, RING_PROFILE.length - 1);
-    const p = ring.getAttribute("position");
-    const colors = new Float32Array(p.count * 4).fill(1);
-    for (let i = 0; i < p.count; i++) {
-      // RingGeometry lists one circle after another, from the inside out.
-      const [radius, strength] = RING_PROFILE[
-        Math.floor(i / (RING_SIDES + 1))
-      ] as (typeof RING_PROFILE)[number];
-      const angle = ((i % (RING_SIDES + 1)) / RING_SIDES) * Math.PI * 2;
-      p.setXYZ(i, Math.cos(angle) * radius, Math.sin(angle) * radius, 0);
-      colors[i * 4 + 3] = strength;
-    }
-    ring.setAttribute("color", new BufferAttribute(colors, 4));
-    ring.computeBoundingSphere();
-    ring.rotateX(-Math.PI / 2);
+/**
+ * The ring on the ground around the feet of who asks, with its pool of light, at full agent size.
+ * A new one each call: the mesh that draws it gives it an opacity of its own for each instance.
+ */
+export function requestRingGeometry(): BufferGeometry {
+  const ring = new RingGeometry(0, 1, RING_SIDES, RING_PROFILE.length - 1);
+  const p = ring.getAttribute("position");
+  const colors = new Float32Array(p.count * 4).fill(1);
+  for (let i = 0; i < p.count; i++) {
+    // RingGeometry lists one circle after another, from the inside out.
+    const [radius, strength] = RING_PROFILE[
+      Math.floor(i / (RING_SIDES + 1))
+    ] as (typeof RING_PROFILE)[number];
+    const angle = ((i % (RING_SIDES + 1)) / RING_SIDES) * Math.PI * 2;
+    p.setXYZ(i, Math.cos(angle) * radius, Math.sin(angle) * radius, 0);
+    colors[i * 4 + 3] = strength;
   }
-  return ring;
+  ring.setAttribute("color", new BufferAttribute(colors, 4));
+  ring.computeBoundingSphere();
+  return ring.rotateX(-Math.PI / 2);
 }
 
 const EMOTE_SIZE = 64;
@@ -177,13 +145,9 @@ export function emoteMaterial(emote: Emote): SpriteMaterial {
 
 /** Drops every pooled resource. For tests and a full scene teardown. */
 export function disposeAttentionResources(): void {
-  for (const m of ringMaterials) m?.dispose();
-  ringMaterials.length = 0;
   for (const m of emoteMaterials.values()) {
     m.map?.dispose();
     m.dispose();
   }
   emoteMaterials.clear();
-  ring?.dispose();
-  ring = undefined;
 }

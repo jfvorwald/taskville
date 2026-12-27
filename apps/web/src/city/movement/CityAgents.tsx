@@ -339,6 +339,7 @@ function ProjectAgents({
       p.x = a.x;
       p.z = a.z;
       p.heading = a.heading;
+      p.facesWay = a.facesWay;
       if (undrawn.current.has(a.id)) {
         // No body, so no name over one and nothing to point at.
         anchors.removeAnchor(agentAnchorId(a.id));
@@ -536,7 +537,7 @@ function ProjectAgents({
       />
       <primitive object={bodiless} />
       <RouteLines nav={nav} ids={bodyIds} />
-      <TeamDecorations views={decorated} store={store} surface={surface} />
+      <TeamDecorations views={decorated} store={store} surface={surface} projectOf={projectOf} />
     </>
   );
 }

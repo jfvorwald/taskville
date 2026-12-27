@@ -42,6 +42,8 @@ interface BuildingState {
   swapped: boolean;
   windows: number[];
   windowsHidden: boolean;
+  /** What lies under it, drawn only while it is see-through. */
+  ground: Object3D | undefined;
 }
 
 const HIDE_WINDOWS_BELOW = 0.6;
@@ -171,6 +173,7 @@ export function createBuildingFader(options: BuildingFaderOptions): BuildingFade
           swapped: false,
           windows,
           windowsHidden: false,
+          ground: root.parent?.getObjectByName(`under-${id}`),
         });
       });
     },
@@ -188,6 +191,7 @@ export function createBuildingFader(options: BuildingFaderOptions): BuildingFade
           for (const c of state.clones ?? []) c.opacity = next;
         }
         if (next >= 1 && state.swapped) swapOut(state);
+        if (state.ground !== undefined) state.ground.visible = next < 1;
         const hide = next < HIDE_WINDOWS_BELOW;
         if (hide !== state.windowsHidden) writeWindows(state, hide);
       }
@@ -202,6 +206,7 @@ export function createBuildingFader(options: BuildingFaderOptions): BuildingFade
         if (state.swapped) swapOut(state);
         for (const c of state.clones ?? []) c.dispose();
         if (state.windowsHidden) writeWindows(state, false);
+        if (state.ground !== undefined) state.ground.visible = false;
       }
       states.clear();
     },

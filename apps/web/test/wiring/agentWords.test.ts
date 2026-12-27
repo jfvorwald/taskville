@@ -438,3 +438,50 @@ describe("what History calls two the recording names the same", () => {
     expect(new Set(said).size).toBe(2);
   });
 });
+
+// M11.30 (#621): what the labels, the list and a screen reader say comes from here. Whose
+// teammate somebody is follows the agent panel's family rule: recorded, never guessed.
+describe("whose teammate somebody is", () => {
+  const emit = eventLog("p");
+  const member = (id: string, kind: "lead" | "teammate", name: string, teamId?: string) =>
+    emit(
+      "agent.registered",
+      {
+        sourceAgentId: id,
+        displayName: name,
+        role: "main",
+        kind,
+        ...(teamId === undefined ? {} : { teamId }),
+      },
+      of(0, id),
+    );
+  const team = (teamId: string, leadAgentId: string) =>
+    emit("team.started", { teamId, leadAgentId }, of(1, leadAgentId));
+  const said = (events: Parameters<typeof project>[0]) => setup([project(events)]).say("b")?.parent;
+
+  it("is the lead of the recorded team", () => {
+    expect(
+      said([
+        member("a", "lead", "Lin", "t1"),
+        member("c", "lead", "Cy", "t1"),
+        team("t1", "c"),
+        member("b", "teammate", "Bo", "t1"),
+      ]),
+    ).toBe("Teammate of Cy");
+  });
+
+  it("else the registered lead of the same team", () => {
+    expect(said([member("a", "lead", "Lin", "t1"), member("b", "teammate", "Bo", "t1")])).toBe(
+      "Teammate of Lin",
+    );
+  });
+
+  it("is nobody where none is recorded", () => {
+    const bo = (teamId?: string) => member("b", "teammate", "Bo", teamId);
+    expect(said([bo()])).toBe("Teammate");
+    expect(said([bo("t1")])).toBe("Teammate");
+    const gone = emit("team.started", { teamId: "t1", leadAgentId: "gone" }, of(1, "b"));
+    expect(said([gone, bo("t1")])).toBe("Teammate");
+    expect(said([bo("t1"), team("t1", "b")])).toBe("Teammate");
+  });
+});

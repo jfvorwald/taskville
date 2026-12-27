@@ -62,6 +62,8 @@ export interface NavAgent {
   readonly state: PresentationState;
   /** Walking toward its work: the label's "on the way" mark. */
   readonly onTheWay: boolean;
+  /** On a way it has not finished, walking, turning or waiting there: it faces its heading. */
+  readonly facesWay: boolean;
   /** Reserved workstation slot, if any. */
   readonly slotId: string | null;
   /** Waiting in line for a slot in a full area. */
@@ -150,6 +152,7 @@ interface Walker {
     heading: number;
     state: PresentationState;
     onTheWay: boolean;
+    facesWay: boolean;
     slotId: string | null;
     queued: boolean;
     gone: boolean;
@@ -1065,6 +1068,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         heading: 0,
         state: "idle",
         onTheWay: false,
+        facesWay: false,
         slotId: null,
         queued: false,
         gone: false,
@@ -1222,6 +1226,9 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     if (w.still) {
       w.still = false;
       w.turnMs = turnMs(turnBetween(w.view.heading, to));
+      // At a workstation it is drawn front to the viewer, from where the turn can be longer.
+      const desk = layout.slots.find((s) => dist(s, { x: w.lx, z: w.lz }) < 1e-6);
+      if (desk) w.turnMs = Math.max(w.turnMs, turnMs(turnBetween(desk.turned, to)));
     }
     if (!(w.halted && w.backing)) w.view.heading = to;
     if (w.turnMs > 0) {
@@ -1287,6 +1294,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     // Waiting for a new destination to last, it stands, though the walk it paused is still there.
     const moving = w.path.length > 0 && w.pending === null;
     v.onTheWay = moving && !w.departing && !w.hold;
+    v.facesWay = w.path.length > 0;
     if (w.returnTotal > 0 && w.path.length > 0 && !w.departing) {
       v.returnProgress = Math.min(1, Math.max(0, 1 - remaining(w) / w.returnTotal));
     } else {

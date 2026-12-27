@@ -5,7 +5,6 @@ import {
   Color,
   DirectionalLight,
   Light,
-  type Material,
   Mesh,
   MeshBasicMaterial,
   type Object3D,
@@ -742,7 +741,7 @@ it.each(["day", "night"] as const)(
             const label = `${atMs} ms: ${helper.name} ${check.phase}`;
             const distance = Math.hypot(helper.x - parent.x, helper.z - parent.z);
             const bot = helper.crew.bot;
-            const { collar, cube } = partsOf(bot);
+            const { cube } = partsOf(bot);
             expect(cube.visible, `${label} result cube`).toBe(check.phase !== "fading");
             if (check.phase === "returning") {
               const startDistance = returnStart.get(helper.id);
@@ -756,7 +755,7 @@ it.each(["day", "night"] as const)(
             if (check.phase === "fading") {
               const expectedOpacity = 1 - (check.after - crewHome) / FADE_MS;
               const shell = materialsOf(bot)[ROLES.indexOf("shell")];
-              for (const material of [shell, collar.material as Material]) {
+              for (const material of [shell, materialsOf(bot)[ROLES.indexOf("suit")]]) {
                 expect
                   .soft(material?.opacity, `${label} body opacity`)
                   .toBeCloseTo(expectedOpacity, 1);

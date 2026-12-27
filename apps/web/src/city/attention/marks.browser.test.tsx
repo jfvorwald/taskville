@@ -1,16 +1,16 @@
 import { Canvas, type RootState } from "@react-three/fiber";
-import type { Material, Mesh, Object3D, Sprite } from "three";
+import type { Material, Object3D, Sprite } from "three";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { AgentsLayer } from "../agents/AgentsLayer.tsx";
 import { ROLES } from "../agents/robot/geometry.ts";
 import { materialsOf, raisesPalm, showsTrouble } from "../agents/robot/testRobot.ts";
 import type { AgentView } from "../agents/types.ts";
-import { ringMaterial } from "./resources.ts";
+import { type DrawnRing, ringsAt } from "./testRings.ts";
 
-// The attention marks' lifecycle on a live agent: the ring shows for needs-you, hides when the
-// attention clears or turns to waiting or trouble, comes back on the same object, and is taken off
-// the agent when it unmounts. The robot raises its palm for needs-you and wears a steady outline
+// The attention marks' lifecycle on a live agent: the amber ring shows for needs-you, gives way to
+// the quiet one when the attention clears or turns to waiting or trouble, comes back, and is gone
+// with the agent. The robot raises its palm for needs-you and wears a steady outline
 // in trouble. An unparseable `since` gives a steady ring, not a frozen trough.
 
 const FRAME_WAIT = { timeout: 10_000 };
@@ -69,10 +69,9 @@ async function frames(n: number): Promise<void> {
   });
 }
 
-function ringOf(g: Object3D | undefined): Mesh | undefined {
-  return g?.children.find(
-    (c): c is Mesh => c.userData.isHull === true && (c as Mesh).geometry?.type === "RingGeometry",
-  );
+/** The amber ring under the agent, if it is drawn. */
+function ringOf(g: Object3D | undefined): DrawnRing | undefined {
+  return g === undefined ? undefined : ringsAt(g).find((r) => r.kind === "request");
 }
 
 function emoteOf(g: Object3D | undefined): Sprite | undefined {
@@ -80,26 +79,22 @@ function emoteOf(g: Object3D | undefined): Sprite | undefined {
 }
 
 describe("attention marks on a live agent", () => {
-  it("shows for needs-you, hides when the attention clears or turns to waiting, and reuses its objects", async () => {
+  it("shows for needs-you and hides when the attention clears or turns to waiting", async () => {
     const stage = await mount({ level: "needs_you", kind: "permission", sinceMs: 0 }, true);
     await vi.waitFor(() => expect(ringOf(agentGroup())).toBeDefined(), FRAME_WAIT);
     await frames(2);
-    const ring = ringOf(agentGroup()) as Mesh;
-    expect(ring.visible).toBe(true);
 
     await stage.set({ level: "waiting", kind: "turn_ended", sinceMs: 0 });
     await frames(3);
-    expect(ring.visible).toBe(false);
+    expect(ringOf(agentGroup())).toBeUndefined();
 
     await stage.set({ level: "needs_you", kind: "permission", sinceMs: 0 });
     await frames(3);
-    expect(ring.visible).toBe(true);
-    // Shown again on the very same objects: nothing is rebuilt.
-    expect(ringOf(agentGroup())).toBe(ring);
+    expect(ringOf(agentGroup())).toBeDefined();
 
     await stage.set(undefined);
     await frames(3);
-    expect(ring.visible).toBe(false);
+    expect(ringOf(agentGroup())).toBeUndefined();
     await stage.unmount();
   }, 30_000);
 
@@ -108,12 +103,12 @@ describe("attention marks on a live agent", () => {
     await vi.waitFor(() => expect(ringOf(agentGroup())).toBeDefined(), FRAME_WAIT);
     await frames(2);
     const group = agentGroup() as Object3D;
-    const ring = ringOf(group) as Mesh;
-    expect([raisesPalm(group), showsTrouble(group), ring.visible]).toEqual([true, false, true]);
+    const amber = () => ringOf(group) !== undefined;
+    expect([raisesPalm(group), showsTrouble(group), amber()]).toEqual([true, false, true]);
 
     await stage.set({ level: "trouble", kind: "silent", sinceMs: 0 });
     await frames(3);
-    expect([raisesPalm(group), showsTrouble(group), ring.visible]).toEqual([false, true, false]);
+    expect([raisesPalm(group), showsTrouble(group), amber()]).toEqual([false, true, false]);
     const outline = materialsOf(group)[ROLES.indexOf("warning")] as Material;
     const { opacity } = outline;
     await frames(12);
@@ -141,7 +136,7 @@ describe("attention marks on a live agent", () => {
     const stage = await mount({ level: "needs_you", kind: "permission", sinceMs: 0 }, true);
     await vi.waitFor(() => expect(ringOf(agentGroup())).toBeDefined(), FRAME_WAIT);
     const group = agentGroup() as Object3D;
-    const ring = ringOf(group) as Mesh;
+    const scene = (root as RootState).scene;
     await stage.set({ level: "trouble", kind: "silent", sinceMs: 0 });
     await vi.waitFor(() => expect(emoteOf(group)).toBeDefined(), FRAME_WAIT);
     const emote = emoteOf(group) as Sprite;
@@ -149,7 +144,9 @@ describe("attention marks on a live agent", () => {
 
     await stage.remove();
     await vi.waitFor(() => expect(agentGroup()).toBeUndefined(), FRAME_WAIT);
-    expect(ring.parent).toBeNull();
+    await vi.waitFor(() => {
+      expect(scene.children.filter((o) => o.name.startsWith("ground-rings-"))).toEqual([]);
+    }, FRAME_WAIT);
     expect(emote.parent).toBeNull();
   }, 30_000);
 
@@ -158,16 +155,14 @@ describe("attention marks on a live agent", () => {
     const stage = await mount({ level: "needs_you", kind: "permission" }, false);
     await vi.waitFor(() => expect(ringOf(agentGroup())).toBeDefined(), FRAME_WAIT);
     await frames(2);
-    const ring = ringOf(agentGroup()) as Mesh;
-    const trough = ringMaterial(0).opacity;
     const samples: number[] = [];
     for (let i = 0; i < 4; i++) {
-      samples.push((ring.material as Material).opacity);
+      samples.push(ringOf(agentGroup())?.alpha ?? 0);
       await frames(8);
     }
-    expect(ring.visible).toBe(true);
     expect(new Set(samples).size).toBe(1);
-    expect(samples[0]).toBeGreaterThan(trough);
+    // Over the trough of the pulse.
+    expect(samples[0]).toBeGreaterThan(0.78);
     await stage.unmount();
   }, 30_000);
 });

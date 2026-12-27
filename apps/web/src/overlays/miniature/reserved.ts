@@ -127,6 +127,7 @@ export function fileScreen(layer: HTMLElement): Rect[] {
 /**
  * The header, the foot, an open sidebar, the history bar and the six place signs, relative to
  * `layer`. They are read from the page: the signs are the city's and the rest other overlays'.
+ * History's time and choice can stand on a second row, outside the header's own box.
  */
 export function chrome(layer: HTMLElement): Rect[] {
   const overlay = layer.closest('[data-testid="overlay-root"]') ?? layer;
@@ -134,7 +135,7 @@ export function chrome(layer: HTMLElement): Rect[] {
   const origin = layer.getBoundingClientRect();
   const found = [
     ...overlay.querySelectorAll(
-      '[data-slot="header"] > *, [data-slot="timeline"] > *, [data-slot="sidebar"] > *, [data-settings-floating], :scope > p',
+      '[data-slot="header"] > *, [data-history-bar] > *, [data-slot="timeline"] > *, [data-slot="sidebar"] > *, [data-settings-floating], :scope > p',
     ),
   ];
   // The history bar and the like sit beside the overlay layer, not in it.

@@ -111,6 +111,8 @@ export interface WorkstationSlot {
   x: number;
   z: number;
   facing: number;
+  /** The way one at work there is drawn to stand: its front to the default view. */
+  turned: number;
   nodeId: string;
   anchorId: string;
 }

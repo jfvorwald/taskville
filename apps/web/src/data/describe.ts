@@ -43,6 +43,8 @@ export interface DescriptionOptions {
   readonly askedAt?: string;
   /** Every session the agent owns. Without it only `ScopedAgent.session` is known. */
   readonly sessions?: readonly Session[];
+  /** A teammate's lead, by the agent panel's family rule. Absent where none is recorded. */
+  readonly leadAgentId?: string;
 }
 
 export type DescriptionState =
@@ -226,13 +228,17 @@ export const setAside = (
 /** How a request whose agent was guessed is said to need the viewer. */
 export const GUESSED_NEED = "Possibly needs you";
 
+/** Ends the line of a request when nothing can be read from its recorded input. */
+export const INPUT_UNKNOWN = " · Input unknown";
+
 function asking(agent: ScopedAgent, options: DescriptionOptions): Doing {
   const [first] = [...agent.requests].sort(
     (a, b) => compareTimestamps(a.openedAt, b.openedAt) || (a.id < b.id ? -1 : 1),
   ) as [PendingRequest];
   const need = first.kind === "permission" ? "Permission needed" : "Answer needed";
   const input = options.privacy ? undefined : requestInput(first, options);
-  const line = options.privacy ? need : `${need} · ${input ?? "Input unknown"}`;
+  const operation = input === undefined ? INPUT_UNKNOWN : ` · ${input}`;
+  const line = options.privacy ? need : `${need}${operation}`;
   const guessed = first.heuristic === true;
   return {
     state: "needs_you",
@@ -417,6 +423,13 @@ export function describeAgent(agent: ScopedAgent, options: DescriptionOptions): 
       ? `You asked ${asked}`
       : undefined);
   const quoting = `${line} ${second ?? ""}`.includes("“");
+  // Whose they are, with the other's name as its own card says it.
+  const under = (word: "Helper" | "Teammate", id: string | undefined): string | undefined => {
+    if (id === undefined) return undefined;
+    const key = JSON.stringify([agent.projectId, id]);
+    const other = nameOf(key, quoting || name.includes("“"));
+    return other === undefined ? undefined : `${word} of ${other}`;
+  };
   const name = nameOf(
     agent.key,
     quoting,
@@ -440,13 +453,9 @@ export function describeAgent(agent: ScopedAgent, options: DescriptionOptions): 
       title: withheld ? undefined : localQuote(session?.title),
       task: withheld ? undefined : localQuote(options.task),
       parent:
-        record.parentAgentId === undefined
-          ? undefined
-          : (() => {
-              const key = JSON.stringify([agent.projectId, record.parentAgentId]);
-              const parent = nameOf(key, quoting || name.includes("“"));
-              return parent === undefined ? undefined : `Helper of ${parent}`;
-            })(),
+        record.kind === "teammate"
+          ? (under("Teammate", options.leadAgentId) ?? "Teammate")
+          : under("Helper", record.parentAgentId),
       folder:
         withheld || session?.workingDirectory === undefined
           ? undefined
