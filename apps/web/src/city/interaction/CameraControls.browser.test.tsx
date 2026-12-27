@@ -38,3 +38,27 @@ describe("CameraControls reset", () => {
     await expect.element(reset).toBeDisabled();
   });
 });
+
+// M11.39: two curved arrows read as undo and redo, not as turning the city.
+describe("CameraControls turn buttons", () => {
+  it("draws the city with a way around it, the one button the mirror of the other", async () => {
+    render(<CameraControls {...props} />);
+    await expect.element(page.getByRole("button", { name: "Turn left" })).toBeVisible();
+    const sides: number[] = [];
+    for (const name of ["Turn left", "Turn right"]) {
+      const button = page.getByRole("button", { name }).element();
+      expect(button.textContent).toBe("");
+      const icon = button.querySelector("svg") as SVGSVGElement;
+      expect(icon.getAttribute("aria-hidden")).toBe("true");
+      const box = icon.getBoundingClientRect();
+      expect(box.width).toBeGreaterThanOrEqual(20);
+      const part = (which: string) =>
+        (icon.querySelector(`[data-part="${which}"]`) as SVGElement).getBoundingClientRect();
+      // The city stands in the middle, above the way round it.
+      expect(part("city").x + part("city").width / 2).toBeCloseTo(box.x + box.width / 2, 0);
+      expect(part("city").bottom).toBeLessThan(part("way").bottom);
+      sides.push(Math.sign(part("head").x + part("head").width / 2 - (box.x + box.width / 2)));
+    }
+    expect(sides).toEqual([-1, 1]);
+  });
+});
