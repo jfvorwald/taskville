@@ -1,6 +1,7 @@
 import { useFrame } from "@react-three/fiber";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import {
+  AlwaysDepth,
   type BufferGeometry,
   CircleGeometry,
   Color,
@@ -73,8 +74,9 @@ export function RouteLines({ nav, ids }: { nav: Navigator; ids: () => Iterable<s
     () =>
       new MeshBasicMaterial({
         vertexColors: true,
-        depthTest: false,
-        depthWrite: false,
+        // Over whatever is there, and then held: the ground is drawn after everything standing,
+        // in a group of its own, and would paint over marks that write no depth.
+        depthFunc: AlwaysDepth,
         toneMapped: false,
       }),
     [],
