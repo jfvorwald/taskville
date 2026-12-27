@@ -447,13 +447,13 @@ function put(board: Board, card: LayoutCard, found: Candidate): void {
   });
 }
 
+/** A layout, and whose card stands where the viewer holds it. */
+interface Run extends LayoutResult {
+  readonly inHand: ReadonlySet<string>;
+}
+
 /** One run over the cards; `keep` lets those with a good place hold it before the rest choose. */
-function run(
-  request: LayoutRequest,
-  reserved: readonly Rect[],
-  keep: boolean,
-  close = true,
-): LayoutResult {
+function run(request: LayoutRequest, reserved: readonly Rect[], keep: boolean, close = true): Run {
   const board: Board = { request, reserved, placed: [], close };
   const overflow = new Set<string>();
   const stays = new Set<LayoutCard>();
@@ -466,6 +466,7 @@ function run(
     }
   };
   hold(request.cards.filter((card) => card.held === true));
+  const inHand = new Set([...stays].map((card) => card.id));
   for (const decision of [true, false]) {
     const group = request.cards.filter(
       (card) => (card.decision === true) === decision && !stays.has(card),
@@ -486,12 +487,16 @@ function run(
   return {
     placed: board.placed.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0)),
     overflow: request.cards.filter((card) => overflow.has(card.id)).map((card) => card.id),
+    inHand,
   };
 }
 
+/** The cards that chose their place. One in the viewer's hand may have a line of any length. */
+const chosen = ({ placed, inHand }: Run) => placed.filter((card) => !inHand.has(card.id));
+
 /** How far the lines run past a long one, all together. */
-const excess = ({ placed }: LayoutResult): number =>
-  placed.reduce(
+const excess = (found: Run): number =>
+  chosen(found).reduce(
     (sum, { line }) => sum + (line === undefined ? 0 : Math.max(0, lengthOf(line) - LONG)),
     0,
   );
@@ -501,7 +506,7 @@ const excess = ({ placed }: LayoutResult): number =>
  * is long, the one with the longest is let choose first, since they have the fewest places near
  * them. The shortest of those is taken.
  */
-function fresh(request: LayoutRequest, reserved: readonly Rect[]): LayoutResult {
+function fresh(request: LayoutRequest, reserved: readonly Rect[]): Run {
   const first = run(request, reserved, false);
   let { cards } = request;
   let best = first;
@@ -525,10 +530,10 @@ function fresh(request: LayoutRequest, reserved: readonly Rect[]): LayoutResult 
 }
 
 /** Whose line is the longest. */
-function longest({ placed }: LayoutResult): string | undefined {
+function longest(found: Run): string | undefined {
   let worst: string | undefined;
   let length = 0;
-  for (const { id, line } of placed) {
+  for (const { id, line } of chosen(found)) {
     if (line !== undefined && lengthOf(line) > length) {
       worst = id;
       length = lengthOf(line);
@@ -537,11 +542,9 @@ function longest({ placed }: LayoutResult): string | undefined {
   return worst;
 }
 
-/** Whether somebody's card is further off than one is kept that the viewer does not hold. */
-const stranded = ({ placed }: LayoutResult, held: ReadonlySet<string>): boolean =>
-  placed.some(
-    ({ id, line }) => line !== undefined && lengthOf(line) > KEEP_WITHIN && !held.has(id),
-  );
+/** Whether somebody's card is further off than one is kept. */
+const stranded = (found: Run): boolean =>
+  chosen(found).some(({ line }) => line !== undefined && lengthOf(line) > KEEP_WITHIN);
 
 function settle(request: LayoutRequest, reserved: readonly Rect[]): LayoutResult {
   // Neither holding places nor keeping cards close may be why somebody is left out.
@@ -552,19 +555,18 @@ function settle(request: LayoutRequest, reserved: readonly Rect[]): LayoutResult
     () => fresh(request, reserved),
     () => run(request, reserved, false, false),
   ];
-  const inHand = new Set(request.cards.filter((c) => c.held === true).map((c) => c.id));
-  const far = (result: LayoutResult) => stranded(result, inHand);
-  let best: LayoutResult | undefined;
+  let best: Run | undefined;
   for (const attempt of tries) {
     const found = attempt();
     const fewer = best === undefined ? 1 : best.overflow.length - found.overflow.length;
-    if (best === undefined || fewer > 0 || (fewer === 0 && far(best) && !far(found))) {
+    if (best === undefined || fewer > 0 || (fewer === 0 && stranded(best) && !stranded(found))) {
       best = found;
     }
     // Held places may strand somebody where choosing again together would not.
-    if (best.overflow.length === 0 && !far(best)) break;
+    if (best.overflow.length === 0 && !stranded(best)) break;
   }
-  return best as LayoutResult;
+  const { placed, overflow } = best as Run;
+  return { placed, overflow };
 }
 
 /** A free place for the row, low in the view, at an edge if it can be, and off a held card. */

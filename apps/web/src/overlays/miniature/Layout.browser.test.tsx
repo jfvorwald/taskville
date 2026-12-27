@@ -16,6 +16,7 @@ import {
 import { App } from "../../App.tsx";
 import { CityScene } from "../../city/buildings/CityScene.tsx";
 import { fileScreenStore } from "../../city/crew/file-screen/fileScreenStore.ts";
+import { cameraRig } from "../../city/interaction/cameraRig.ts";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import { CITY_CAMERA, CITY_LAYOUT, fitZoom } from "../../city/layout/index.ts";
 import { AgentLabels, agentAnchorId } from "../../city/movement/AgentLabels.tsx";
@@ -379,6 +380,8 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   forgetNumbers();
+  // A turned city stays turned for the next page.
+  cameraRig.reset();
   localStorage.clear();
   sessionStorage.clear();
   selectProject(DEFAULT_PROJECT_ID);
@@ -1022,7 +1025,8 @@ it("puts no card of the Everyday moment beside somebody else", async () => {
     for (const card of asking) {
       const box = card.getBoundingClientRect();
       const own = people.find(([id]) => id === card.dataset.agentId)?.[1] as Box;
-      if (gapBetween(box, own) > 60) found.push(`${card.textContent?.slice(0, 16)} is far off`);
+      const gap = Math.round(gapBetween(box, own));
+      if (gap > 60) found.push(`${card.textContent?.slice(0, 16)} is ${gap} px off`);
       for (const [id, body] of people) {
         if (id === card.dataset.agentId) continue;
         const who = movementLabels.getSnapshot().find((row) => row.id === id)?.name;
@@ -1042,6 +1046,16 @@ it("puts no card of the Everyday moment beside somebody else", async () => {
     return found;
   };
   expect(faulty()).toEqual([]);
+  // Its wider letters put the Archives sign where the first request stands.
+  const themeId = themeController.theme().id;
+  themeController.setTheme("steampunk");
+  try {
+    await document.fonts.ready;
+    for (let turn = 0; turn < 10; turn += 1) await frame();
+    expect(faulty()).toEqual([]);
+  } finally {
+    themeController.setTheme(themeId);
+  }
 });
 
 // M11.39: the field stood with its foot below the smallest window when the keyboard reached it.

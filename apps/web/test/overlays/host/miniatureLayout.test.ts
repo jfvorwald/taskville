@@ -659,6 +659,55 @@ it("keeps the row off two held cards of which one has to grow round the other", 
   expect(found.placed).toMatchObject([{ left: 520 }, { left: 240, top: 84 }]);
 });
 
+describe("one place near two robots, and room for only one of them further off", () => {
+  const size = { width: 200, height: 74 };
+  const left = body(640, 385);
+  const right = body(1060, 385);
+  // A street between two walls: the place between the robots is the only one near the right one.
+  const reserved: Rect[] = [
+    ...CHROME,
+    left,
+    right,
+    { left: 590, top: 64, right: 1440, bottom: 300 },
+    { left: 590, top: 396, right: 1440, bottom: 850 },
+    { left: 1100, top: 300, right: 1440, bottom: 396 },
+  ];
+  const near = (found: LayoutResult) =>
+    expect(found.placed.find((card) => card.id === "right")?.left).toBeGreaterThan(660);
+
+  it("is for the card just clicked, when the panel has taken its own place", () => {
+    near(
+      layoutCards({
+        viewport: VIEW,
+        reserved,
+        cards: [
+          { id: "left", ...size, body: left },
+          { id: "right", ...size, body: right, held: true },
+        ],
+        previous: new Map([
+          ["left", { left: 740, top: 312, ...size }],
+          ["right", { left: 1150, top: 312, ...size }],
+        ]),
+      }),
+    );
+  });
+
+  it("is for the one that needs it, whatever the line of a held card is", () => {
+    near(
+      layoutCards({
+        viewport: VIEW,
+        reserved,
+        cards: [
+          { id: "held", ...size, body: body(1300, 830), held: true },
+          { id: "left", ...size, body: left },
+          { id: "right", ...size, body: right },
+        ],
+        previous: new Map([["held", { left: 24, top: 760, ...size }]]),
+      }),
+    );
+  });
+});
+
 describe("a request that had to open away from its robot", () => {
   const own = body(500, 400);
   const size = { width: 288, height: 104 };
