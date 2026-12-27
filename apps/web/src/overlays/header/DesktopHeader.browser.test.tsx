@@ -462,3 +462,45 @@ it.each([
     expect((chip.querySelector("bdi") as Element).clientWidth).toBeGreaterThan(24);
   }
 });
+
+// A status region that arrives already filled can go unheard: it is there, empty, beforehand.
+it.each([
+  ["at desktop size", 1440, 900],
+  ["on a phone", 390, 844],
+])("writes each trouble into a status that was there before it, %s", async (_n, width, height) => {
+  await page.viewport(width, height);
+  const engine = await city();
+  const empty = [...document.querySelectorAll('[data-slot="header"] [role="status"]')].filter(
+    (said) => said.textContent === "",
+  );
+  expect(empty).toHaveLength(1);
+  const region = empty[0] as Element;
+  const said = () => (region.isConnected ? region.textContent : "gone");
+  // Empty, it takes no room: no box, no row, and the camera stands where it did.
+  const quiet = () => {
+    const box = (region.parentElement as Element).getBoundingClientRect();
+    expect([box.width, box.height]).toEqual([0, 0]);
+    expect(document.querySelector("[data-header-under]")).toBeNull();
+    if (width >= 1190) return;
+    const camera = page.getByRole("group", { name: "Camera" }).element();
+    const head = document.querySelector("[data-whole]") as Element;
+    expect(camera.getBoundingClientRect().top).toBeCloseTo(head.getBoundingClientRect().bottom, 0);
+  };
+  quiet();
+
+  const answers = engine.hold((url) => isSnapshot(url) && url.includes("/p/"));
+  engine.gap("p");
+  await expect.poll(said, WAIT).toBe(BEHIND);
+  expect(document.querySelector("[data-header-under]")).not.toBeNull();
+  answers.release();
+  await expect.poll(said, WAIT).toBe("");
+  quiet();
+
+  const stream = engine.hold(isStream);
+  engine.drop();
+  await expect.poll(said, WAIT).toBe("Engine offline.");
+  expect(region.parentElement?.textContent).toMatch(OFFLINE);
+  stream.release();
+  await expect.poll(said, WAIT).toBe("");
+  quiet();
+});

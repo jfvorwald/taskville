@@ -200,6 +200,12 @@
   font-weight: 700;
 }
 
+/* With nothing wrong, the sentence's place is empty and takes no room. It stays in the page. */
+.quiet {
+  position: absolute;
+  margin: 0;
+}
+
 .trouble {
   margin: 0;
   padding: 8px 12px;
@@ -391,8 +397,9 @@
   max-height: max(96px, calc(var(--tv-city, 34vh) - 4px));
 }
 
-.bar.small .under:empty {
-  display: none;
+/* Holding nothing to see, out of the row without leaving the page, as a hidden box would. */
+.bar.small .under:not([data-header-under]) {
+  position: absolute;
 }
 
 .bar.small .under > * {
@@ -512,7 +519,7 @@
 /* A short window has no room in a recording for the live chips beside the recording's own row:
    "Live: N need you" in the header says it, and opens them. */
 @media (max-height: 539px) {
-  .bar.small .under[data-recorded] > :not([role="status"]) {
+  .bar.small .under[data-recorded] > :not([data-trouble]) {
     display: none;
   }
 }

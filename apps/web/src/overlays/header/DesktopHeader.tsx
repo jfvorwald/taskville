@@ -62,21 +62,14 @@ const TROUBLE: Readonly<Record<string, string>> = {
  */
 export const EngineStream = createContext<string | undefined>(undefined);
 
-/**
- * Offline, how old the picture is, by the page's own clock and counted on every second. Only the
- * first words are a live region, so that a screen reader is told once.
- */
-function OfflineSince({ at }: { at: number }) {
+/** How old the picture is, by the page's own clock and counted on every second. */
+function LastKnown({ at }: { at: number }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
-  return (
-    <p className={styles.trouble}>
-      <span role="status">Engine offline.</span> Last known {formatWaiting(now - at)} ago.
-    </p>
-  );
+  return <> Last known {formatWaiting(now - at)} ago.</>;
 }
 
 /**
@@ -158,6 +151,9 @@ export function DesktopHeader(props: DesktopHeaderProps) {
   const trouble =
     TROUBLE[stream === "stale" ? stream : troubled && stream === "live" ? "behind" : connection];
   const offline = trouble === TROUBLE.stale || trouble === TROUBLE.failed;
+  // Offline, the sentence says how old the picture is, where that is known.
+  const since = trouble === TROUBLE.stale ? props.contactAt : undefined;
+  const said = since === undefined ? trouble : "Engine offline.";
   const { needsYou } = counts;
   const recorded = liveNeedsYou !== undefined;
   const waiting = liveNeedsYou ?? needsYou;
@@ -181,16 +177,17 @@ export function DesktopHeader(props: DesktopHeaderProps) {
       {/* Under the desktop size the filter is a list, whose first choice is the way back. */}
       {small && <ProjectPicker everyProject={everyProject} offline={offline} />}
       {/* Under the row where it is short; in it at desktop size. */}
-      <div className={styles.under} data-header-under="" data-recorded={recorded || undefined}>
-        {trouble === TROUBLE.stale && props.contactAt !== undefined ? (
-          <OfflineSince at={props.contactAt} />
-        ) : (
-          trouble !== undefined && (
-            <p className={styles.trouble} role="status">
-              {trouble}
-            </p>
-          )
-        )}
+      {/* Marked only while it holds something to see, which makes room under the header. */}
+      <div
+        className={styles.under}
+        data-header-under={trouble !== undefined || (small && others) ? "" : undefined}
+        data-recorded={recorded || undefined}
+      >
+        {/* The status stays, empty, so that what is written into it is heard: the age is not. */}
+        <p className={trouble === undefined ? styles.quiet : styles.trouble} data-trouble="">
+          <span role="status">{said}</span>
+          {since !== undefined && <LastKnown at={since} />}
+        </p>
         {small && others}
       </div>
       <div className={styles.actions}>

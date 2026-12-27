@@ -1,5 +1,5 @@
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
 import { BRIDGE_SOURCE_ID } from "../../../../packages/domain/src/reducer/attention/index.ts";
 import { eventLog, isSnapshot } from "../../test/data/fake-city-engine.ts";
@@ -1013,4 +1013,22 @@ it("dims the live city while the engine is offline, and no recording", async () 
   stream.release();
   await expect.poll(offline, WAIT).toBe(0);
   expect(veiled()).toBe(false);
+});
+
+// The recording's row takes what else stands under a short window's header, never the sentence.
+it("keeps the offline sentence over a recording in a short window", async () => {
+  const { innerWidth: width, innerHeight: height } = window;
+  onTestFinished(() => page.viewport(width, height));
+  await page.viewport(480, 360);
+  const harness = appEngine();
+  harness.engine.add("alpha", [member(eventLog("alpha"), "lead", "lead")]);
+  await mount(harness);
+  harness.engine.hold((url) => url.includes("view=city"));
+  act(() => harness.engine.drop());
+  const sentence = () => page.getByText(/^Engine offline\./u).first();
+  await expect.element(sentence(), WAIT).toBeVisible();
+  await page.getByRole("button", { name: "History", exact: true }).click(WAIT);
+  await expect.element(page.getByRole("slider", { name: "Timeline time" }), WAIT).toBeVisible();
+  expect(document.querySelector("[data-header-under][data-recorded]")).not.toBeNull();
+  await expect.element(sentence()).toBeVisible();
 });
