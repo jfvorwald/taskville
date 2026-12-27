@@ -928,10 +928,55 @@ describe("what a card leaves in view", () => {
       ]),
     );
     expect(box).toMatchObject({ right: usual.right, top: usual.top });
+    // One line more, of the same width, over a door below it.
+    const beside = { left: own.right + 10, top: 376 };
+    const low = { left: 800, top: 460, right: 830, bottom: 500 };
+    const before = new Map([["a", { ...beside, width: 250, height: 74 }]]);
+    const taller = lay({ doors: [low], previous: before }, [{ ...card, height: 98 }]);
+    expect(taller.placed).toMatchObject([beside]);
   });
 });
 
 describe("a crowd in which somebody is left out whatever is tried", () => {
+  /** All of the view but one place. */
+  const but = ({ left, top, right, bottom }: Rect): Rect[] => [
+    { left: 0, top: 0, right: 1440, bottom: top - 5 },
+    { left: 0, top: bottom + 5, right: 1440, bottom: 900 },
+    { left: 0, top: 0, right: left - 5, bottom: 900 },
+    { left: right + 5, top: 0, right: 1440, bottom: 900 },
+  ];
+  const one = { left: 600, top: 400, right: 940, bottom: 510 };
+  const requests: LayoutCard[] = [
+    { id: "older", width: 300, height: 90, decision: true, body: body(300, 300) },
+    { id: "newer", width: 330, height: 100, decision: true, body: body(1000, 470) },
+  ];
+  const people = requests.map((card) => card.body as Rect);
+
+  it("gives the only place to the request that has waited longer, not to the nearer one", () => {
+    const usual = { viewport: VIEW, reserved: but(one), people, cards: requests };
+    expect(layoutCards(usual)).toMatchObject({ placed: [{ id: "older" }], overflow: ["newer"] });
+    const previous = new Map([["older", { left: 620, top: 410 }]]);
+    const next = layoutCards({ ...usual, previous });
+    expect(next).toMatchObject({ placed: [{ id: "older" }], overflow: ["newer"] });
+  });
+
+  it("leaves a card with a long line where it is, when somebody else has lost their place", () => {
+    const own = body(700, 450);
+    const other = body(1000, 700);
+    const far: LayoutCard = { id: "far", width: 250, height: 74, body: own };
+    const lost: LayoutCard = { id: "lost", width: 1100, height: 600, body: other };
+    const previous = new Map([["far", { left: 60, top: 410 }]]);
+    const found = layoutCards({
+      viewport: VIEW,
+      reserved: [...CHROME, own, other],
+      people: [own, other],
+      cards: [far, lost],
+      previous,
+    });
+    expect(found.overflow).toEqual(["lost"]);
+    expect(found.placed).toMatchObject([{ id: "far", left: 60, top: 410 }]);
+  });
+
   it("moves nobody the panel does not cover, when that gives no more of them a card", () => {
     const people = (made: Crowd) => [...made.bodies.values()];
     const usual = crowd(10, 24, { long: true, sidebar: true });

@@ -1,23 +1,22 @@
 import { type BuildingPart, buildingParts } from "../../city/buildings/parts.ts";
 import { CITY_CAMERA, CITY_LAYOUT, fitZoom } from "../../city/layout/index.ts";
 import { agentAnchorId } from "../../city/movement/anchorId.ts";
-import { drawnWays, WAY_HEIGHT } from "../../city/movement/ways.ts";
+import { drawnWays, WAY_HEIGHT, WAY_REACH } from "../../city/movement/ways.ts";
 import type { PointSource } from "../host/anchors.ts";
 import type { Rect, Way } from "./layout.ts";
 
 // M11.18: what on screen a card must keep clear of, in the layer's own pixels.
 
+/** What a meter of height takes on screen of one across. */
+const FORESHORTENED = Math.cos((CITY_CAMERA.elevation * Math.PI) / 180);
 /** Pixels a meter of height takes in the default desktop view, where the sizes were measured. */
 const DESKTOP_METER =
-  fitZoom({ width: 1440, height: 900 }, CITY_CAMERA, CITY_LAYOUT) *
-  Math.cos((CITY_CAMERA.elevation * Math.PI) / 180);
+  fitZoom({ width: 1440, height: 900 }, CITY_CAMERA, CITY_LAYOUT) * FORESHORTENED;
 
 /** The drawn sizes around the feet in that view (M11.16, `test/city/layout/drawnRobot.ts`). */
 const SESSION: Rect = { left: -27, top: -84, right: 27, bottom: 10 };
 const HELPER: Rect = { left: -17, top: -58, right: 17, bottom: 7 };
 const PALM: Rect = { left: 14, top: -82, right: 44, bottom: -44 };
-/** How far the marks of a path reach to either side of it: the arrowhead's. */
-const MARKS = 8;
 /** A helper's label point hangs lower than this, a session's higher (`LABEL_HEIGHT`). */
 const HELPER_BELOW = 3.5;
 
@@ -71,8 +70,9 @@ export function ways(anchors: PointSource): Way[] {
     const [left, , deep] = head;
     let from = anchors.projectPoint([left, WAY_HEIGHT, deep]);
     const meter = anchors.projectPoint([left, WAY_HEIGHT + 1, deep]);
-    const reach =
-      from === null || meter === null ? 0 : ((from.y - meter.y) / DESKTOP_METER) * MARKS;
+    const across = from === null || meter === null ? 0 : (from.y - meter.y) / FORESHORTENED;
+    // One pixel more, since a line along a card's very edge does not cross it.
+    const reach = across * WAY_REACH + 1;
     return way.flatMap(({ x, z }) => {
       const to = anchors.projectPoint([x, WAY_HEIGHT, z]);
       const leg =

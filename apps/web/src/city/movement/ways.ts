@@ -6,6 +6,9 @@ import type { AnchorSource } from "../../overlays/host/index.ts";
 /** Above the streets, the plaza and the light that lies on them. */
 export const WAY_HEIGHT = 0.11;
 
+/** How far the marks of a path reach from it, on the ground: the nose of the arrowhead. */
+export const WAY_REACH = 0.4;
+
 export interface WayPoint {
   readonly x: number;
   readonly z: number;

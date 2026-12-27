@@ -54,8 +54,8 @@ describe("what a card leaves in view", () => {
       Object.fromEntries(Object.entries(leg).map(([key, value]) => [key, Math.round(value)])),
     );
     expect(found).toEqual([
-      { x1: 720, y1: 348, x2: 820, y2: 448, reach: 8 },
-      { x1: 820, y1: 448, x2: 820, y2: 648, reach: 8 },
+      { x1: 720, y1: 348, x2: 820, y2: 448, reach: 11 },
+      { x1: 820, y1: 448, x2: 820, y2: 648, reach: 11 },
     ]);
   });
 

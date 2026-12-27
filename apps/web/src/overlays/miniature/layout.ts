@@ -123,6 +123,8 @@ const MOVED = 150;
 const PER_PIXEL = 0.25;
 const STRANDED = 2000;
 const LEFT_OUT = 20000;
+/** A request left out costs more than everybody else together, and one that has waited longer more. */
+const UNASKED = 100 * LEFT_OUT;
 /** A settled card moves only for a place that much better. */
 const WORTH_MOVING = 40;
 
@@ -538,7 +540,8 @@ function kept(board: Board, card: LayoutCard): Candidate | undefined {
       cheapest(board, card, beside(card, body), true) ?? nearby(board, card, body, true, CLOSE_BY);
     if (home !== undefined) return home;
   }
-  const same = found === corner && (last.width ?? card.width) === card.width;
+  const { width, height } = { ...card, ...last };
+  const same = found === corner && width === card.width && height === card.height;
   if (found.overDoor && same && card.held !== true && body !== undefined) {
     // Off the door again as soon as there is a place right beside them, but not for longer words.
     const free = cheapest(board, card, beside(card, body), true);
@@ -572,7 +575,8 @@ interface Run extends LayoutResult {
   readonly scale: number;
   readonly inHand: ReadonlySet<string>;
   readonly put_out: readonly string[];
-  /** What everybody's place costs, all together. */
+  /** What everybody's place costs, and all of them together. */
+  readonly costs: ReadonlyMap<string, number>;
   readonly price: number;
 }
 
@@ -584,6 +588,8 @@ interface Choices {
   readonly anywhere?: boolean;
   /** Chooses before all the others of its kind, also those that would hold their place. */
   readonly first?: string | undefined;
+  /** Who could stay where they were, and what that cost: moving them gains nothing. */
+  readonly stood?: ReadonlyMap<string, number>;
   /** Gives up its place and chooses with the rest. */
   readonly loose?: string | undefined;
 }
@@ -598,11 +604,13 @@ function run(
   choices: Choices,
   limit = Number.POSITIVE_INFINITY,
 ): Run {
-  const { keep, first, loose } = choices;
+  const { keep, first, loose, stood } = choices;
   const board = emptyBoard(request, reserved, choices);
   const overflow = new Set<string>();
   const stays = new Set<LayoutCard>();
   const put_out: string[] = [];
+  const costs = new Map<string, number>();
+  const requests = request.cards.filter((card) => card.decision === true);
   let price = 0;
   const down = (card: LayoutCard, found: Candidate) => {
     put(board, card, found);
@@ -610,7 +618,8 @@ function run(
     const last = request.previous?.get(card.id);
     const moved =
       last !== undefined && (last.left !== found.box.left || last.top !== found.box.top);
-    price += found.cost + (moved ? MOVED : 0);
+    costs.set(card.id, found.cost);
+    price += moved ? MOVED + Math.max(found.cost, stood?.get(card.id) ?? 0) : found.cost;
     // Whoever chose without a thought for where they were has moved all the same.
     if (board.anywhere) price += wayFrom(board, card, found.box);
     if (found.line !== undefined && lengthOf(found.line) > KEEP_WITHIN * board.scale) {
@@ -631,7 +640,8 @@ function run(
     const found = (card.pinned ? kept(board, card) : undefined) ?? place(board, card);
     if (found === undefined) {
       overflow.add(card.id);
-      price += card.decision === true ? 10 * LEFT_OUT : LEFT_OUT;
+      const place = requests.indexOf(card);
+      price += place < 0 ? LEFT_OUT : UNASKED * (2 - place / requests.length);
     } else down(card, found);
   };
   hold(request.cards.filter((card) => card.held === true));
@@ -663,6 +673,7 @@ function run(
     scale: board.scale,
     inHand,
     put_out,
+    costs,
     price,
   };
 }
@@ -686,10 +697,10 @@ const excess = (found: Run): number =>
 function fresh(
   request: LayoutRequest,
   reserved: readonly Rect[],
-  anywhere = false,
+  choices: Omit<Choices, "keep"> = {},
   limit = Number.POSITIVE_INFINITY,
 ): Run {
-  const first = run(request, reserved, { keep: false, anywhere }, limit);
+  const first = run(request, reserved, { ...choices, keep: false }, limit);
   if (first.price >= limit) return first;
   let { cards } = request;
   let best = first;
@@ -701,7 +712,7 @@ function fresh(
       ...cards.filter((card) => card.id === worst),
       ...cards.filter((card) => card.id !== worst),
     ];
-    found = run({ ...request, cards }, reserved, { keep: false, anywhere });
+    found = run({ ...request, cards }, reserved, { ...choices, keep: false });
     if (found.overflow.length === 0 && excess(found) < excess(best)) best = found;
   }
   return best;
@@ -743,8 +754,11 @@ function settle(request: LayoutRequest, reserved: readonly Rect[]): LayoutResult
   const better = (found: Run) => {
     if (found.price < best.price) best = found;
   };
+  // Who has kept a good place is not moved for a better one while somebody else looks for theirs.
+  const { costs, put_out } = best;
+  const stood = new Map([...costs].filter(([id]) => held && !put_out.includes(id)));
   const attempt = (choices: Choices, cards = request.cards) =>
-    better(run({ ...request, cards }, reserved, choices, best.price));
+    better(run({ ...request, cards }, reserved, { ...choices, stood }, best.price));
   const badly = held ? troubled(best) : [];
   if (badly.length > 0) {
     // Somebody had to go, and found no good place. Who chooses first, or makes room for them, so
@@ -761,7 +775,7 @@ function settle(request: LayoutRequest, reserved: readonly Rect[]): LayoutResult
     );
     for (const id of badly) attempt({ keep: true, first: id });
     for (const { id } of inTheWay) attempt({ keep: true, loose: id });
-    if (troubled(best).length > 0) better(fresh(request, reserved, false, best.price));
+    if (troubled(best).length > 0) better(fresh(request, reserved, { stood }, best.price));
   }
   // The margins pack tighter.
   if (best.overflow.length > 0 || stranded(best)) {
@@ -769,10 +783,14 @@ function settle(request: LayoutRequest, reserved: readonly Rect[]): LayoutResult
   }
   // Nor may the wish to stay near where they were be why somebody is left out.
   if (held && best.overflow.length > 0) {
-    better(fresh(request, reserved, true, best.price));
+    better(fresh(request, reserved, { stood, anywhere: true }, best.price));
   }
-  // The largest first packs tighter still.
-  const cards = [...request.cards].sort((a, b) => b.width * b.height - a.width * a.height);
+  // The largest first packs tighter still. Requests and counts keep their turn.
+  const size = ({ decision, pinned, width, height }: LayoutCard) =>
+    decision === true || pinned === true ? Number.POSITIVE_INFINITY : width * height;
+  const cards = [...request.cards].sort((a, b) =>
+    size(a) < size(b) ? 1 : size(a) > size(b) ? -1 : 0,
+  );
   for (const anywhere of [true, false]) {
     for (const close of [true, false]) {
       if (best.overflow.length === 0) break;

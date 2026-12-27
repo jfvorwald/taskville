@@ -63,7 +63,7 @@ function chevron(scale: number): BufferGeometry {
   return new ShapeGeometry(shape);
 }
 
-const arrowhead = () => mark(chevron(1.35), chevron(1));
+export const arrowhead = () => mark(chevron(1.35), chevron(1));
 
 export function RouteLines({ nav, ids }: { nav: Navigator; ids: () => Iterable<string> }) {
   const dotMesh = useRef<InstancedMesh>(null);
