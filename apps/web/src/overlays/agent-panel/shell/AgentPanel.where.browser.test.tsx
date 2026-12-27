@@ -33,6 +33,10 @@ const SPACED: Record<string, readonly [folder: string, shown: string]> = {
   Key: [`/synthetic  x/bearer  ${SECRET}`, "/synthetic x/bearer [REDACTED:bearer-token]"],
   Odd: [`/synthetic  x/bearer \u200b ${SECRET}`, "/synthetic x/bearer [REDACTED:bearer-token]"],
   Break: ["/synthetic  x/re\nlease", "/synthetic x/release"],
+  Beside: ["/synthetic/re \nlease", "/synthetic/re lease"],
+  Tab: ["/synthetic/re \tlease", "/synthetic/re lease"],
+  // Masked by the engine already: nothing here is hidden by the panel, so the spaces stay.
+  Told: ["/synthetic  x/[REDACTED:bearer-token]", "/synthetic  x/[REDACTED:bearer-token]"],
 };
 const STARTED = localTime(at(1), Intl.DateTimeFormat().resolvedOptions().timeZone, true);
 

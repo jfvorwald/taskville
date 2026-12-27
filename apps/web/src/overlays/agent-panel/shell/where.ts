@@ -19,7 +19,7 @@ export interface Where {
  */
 function shownFolder(folder: string | undefined): string | undefined {
   const shown = shownName(folder, Number.POSITIVE_INFINITY);
-  return folder?.replace(/\s+/gu, " ").trim() === shown ? folder : shown;
+  return folder?.replace(/ +/gu, " ") === shown ? folder : shown;
 }
 
 /**
