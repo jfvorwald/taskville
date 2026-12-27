@@ -941,6 +941,7 @@ function handAt(angle: number, place: number, taken: readonly Point[]): number {
  */
 export class CrewFormation {
   private chooser: CrewFormation | undefined;
+  private chosenFor: string | undefined;
   private x = Infinity;
   private z = Infinity;
   private reach = 0;
@@ -1394,8 +1395,14 @@ export class CrewFormation {
     ) {
       chooser = new CrewFormation(true);
       this.chooser = chooser;
+      this.chosenFor = undefined;
     }
-    chooser.at(parent, reach, count, 0, courier, memberIds);
+    // Asked on every frame it stands: the choosing is done again only for another crew.
+    const crew = `${count} ${memberIds?.join(" ") ?? ""}`;
+    if (crew !== this.chosenFor) {
+      chooser.at(parent, reach, count, 0, courier, memberIds);
+      this.chosenFor = crew;
+    }
     this.doors.clear();
     for (const [id, door] of chooser.doors) this.doors.set(id, door);
     this.hands.clear();
