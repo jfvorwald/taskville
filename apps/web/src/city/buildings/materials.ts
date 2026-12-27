@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import { Color, MeshBasicMaterial, MeshLambertMaterial } from "three";
-import { openLevel, paneBoost } from "../lighting/emissive.ts";
+import { duskShare, openLevel, paneBoost } from "../lighting/emissive.ts";
 import type { CityPalette } from "./palette.ts";
 
 /** Palette entries that no lit material is made from. */
@@ -10,6 +10,8 @@ export interface CityMaterials {
   lambert: Record<keyof Omit<CityPalette, ExtraColor>, MeshLambertMaterial>;
   windowGlow: MeshBasicMaterial;
   lampGlow: MeshBasicMaterial;
+  /** The heads of the street lamps: unlit by day, the color of their poles. */
+  streetGlow: MeshBasicMaterial;
   /** The lamps' color at the level of windows and doors: the light on and around a door. */
   doorGlow: Color;
   openDay: number | undefined;
@@ -74,6 +76,7 @@ export function useCityMaterials(palette: CityPalette): CityMaterials {
       lambert,
       windowGlow: new MeshBasicMaterial({ color: palette.windowGlow }),
       lampGlow: new MeshBasicMaterial({ color: palette.lampGlow }),
+      streetGlow: new MeshBasicMaterial({ color: palette.lampPole }),
       doorGlow: new Color(palette.lampGlow),
       openDay,
       roofTop: roofTop === undefined ? undefined : new Color(roofTop),
@@ -91,6 +94,9 @@ export function useCityMaterials(palette: CityPalette): CityMaterials {
     const open = openLevel(level, palette.openDay);
     if (palette.openDay === undefined) materials.windowGlow.color.multiplyScalar(paneBoost(open));
     materials.doorGlow.set(palette.lampGlow).multiplyScalar(open);
+    materials.streetGlow.color
+      .set(palette.lampPole)
+      .lerp(materials.lampGlow.color, duskShare(level));
     // The daylight tint tapers as the existing nighttime illumination takes over.
     materials.roofDayGlow.set(palette.roofDayGlow ?? 0).multiplyScalar(1 - level);
   }, [materials, level, palette]);
@@ -99,6 +105,7 @@ export function useCityMaterials(palette: CityPalette): CityMaterials {
       for (const m of Object.values(materials.lambert)) m.dispose();
       materials.windowGlow.dispose();
       materials.lampGlow.dispose();
+      materials.streetGlow.dispose();
     },
     [materials],
   );

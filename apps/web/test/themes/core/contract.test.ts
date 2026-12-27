@@ -256,7 +256,16 @@ describe("theme contract", () => {
     const palette = cityPaletteFromTokens(tokens);
     expect(palette.openDay).toBe(0.6);
     expect(applyHistoryTint(palette, "#4aa8e8", 0.3).openDay).toBe(0.6);
-    expect(cityPaletteFromTokens(cyberpunkTheme.tokens).openDay).toBeUndefined();
+    const { "--tv-city-open-day": _, ...without } = tokens;
+    expect(cityPaletteFromTokens(without).openDay).toBeUndefined();
+  });
+
+  it("has every theme light its windows and doors by day, dimmer than at night", () => {
+    for (const theme of THEMES) {
+      const { openDay } = cityPaletteFromTokens(theme.tokens);
+      expect(openDay, theme.id).toBeGreaterThan(0);
+      expect(openDay, theme.id).toBeLessThan(1);
+    }
   });
 
   it.each(["1.4", "-0.1", "bright", ""])("refuses %j as a day level", (value) => {

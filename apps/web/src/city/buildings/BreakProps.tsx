@@ -10,7 +10,7 @@ const STOOL_HEIGHT = 0.65;
 const BENCH_HEIGHT = 0.5;
 const BENCH_BACK = 0.95;
 export const LAMP_POLE_HEIGHT = 2.0;
-const LAMP_HEAD_SIZE = 0.3;
+export const LAMP_HEAD_SIZE = 0.3;
 
 type Kind = BreakProp["kind"];
 
@@ -74,7 +74,10 @@ function bench(x: number, z: number): BufferGeometry {
   ]);
 }
 
-/** The bar counter and stools, the smoke corner bench and lamp, one instanced mesh per shape. */
+/**
+ * The bar counter and stools, the smoke corner bench and lamp pole, one instanced mesh per shape.
+ * `Scenery` draws that lamp's head with the other lamps' heads.
+ */
 export function BreakProps({
   layout,
   materials,
@@ -97,14 +100,12 @@ export function BreakProps({
         stool: stool(half("stool").x),
         bench: bench(half("bench").x, half("bench").z),
         pole: new BoxGeometry(half("lamp").x * 2, LAMP_POLE_HEIGHT, half("lamp").z * 2),
-        head: new BoxGeometry(LAMP_HEAD_SIZE, LAMP_HEAD_SIZE, LAMP_HEAD_SIZE),
       },
       items: {
         counters: place("counter"),
         stools: place("stool"),
         benches: place("bench"),
         poles: place("lamp", LAMP_POLE_HEIGHT / 2),
-        heads: place("lamp", LAMP_POLE_HEIGHT + LAMP_HEAD_SIZE / 2),
       },
     };
   }, [layout]);
@@ -130,7 +131,6 @@ export function BreakProps({
         material={materials.lambert.lampPole}
         items={items.poles}
       />
-      <Instances geometry={geometry.head} material={materials.lampGlow} items={items.heads} />
     </group>
   );
 }

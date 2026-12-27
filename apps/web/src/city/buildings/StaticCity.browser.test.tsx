@@ -357,8 +357,8 @@ describe("a palette that lights windows and doors by day", () => {
       halos.getColorAt(i, color);
       return color.r;
     };
-    // Lamps come first in the list and doors last.
-    expect(strength(0)).toBeCloseTo(1, 5);
+    // Lamps come first in the list and doors last. By day no lamp is lit.
+    expect(strength(0)).toBe(0);
     expect(strength(halos.count - 1)).toBeCloseTo(0.7 / DAY_EMISSIVE, 5);
   });
 });
@@ -450,7 +450,7 @@ const changed = (a: number[], b: number[]) =>
   a.filter((value, i) => Math.abs(value - (b[i] as number)) > 6).length;
 
 describe("what a palette's day level lights", () => {
-  it("is doors and windows, and neither the beacon nor the dish", async () => {
+  it("is doors and windows, and neither the beacon, the dish nor the strip", async () => {
     const plain = await dayPicture(DEFAULT_CITY_PALETTE);
     const lit = await dayPicture({ ...DEFAULT_CITY_PALETTE, openDay: 1 });
     const area = (id: string) => {
@@ -473,6 +473,13 @@ describe("what a palette's day level lights", () => {
     );
     const step = doorThreshold(review);
     const door = new Vector3(step.x, 0.74, step.z + 0.05);
+    // Dispatch's strip up its front is one of the clock's lights, as the beacon over it is.
+    const strip = new Vector3(
+      dispatch.footprint.cx - dispatch.footprint.halfX + 0.38,
+      dispatch.height / 2,
+      dispatch.footprint.cz + dispatch.footprint.halfZ + 0.02,
+    );
+    expect(changed(plain.around(strip, 1), lit.around(strip, 1))).toBe(0);
     expect(changed(plain.around(door, 6), lit.around(door, 6))).toBeGreaterThan(20);
     expect(changed(plain.around(beacon, 6), lit.around(beacon, 6))).toBe(0);
     expect(changed(plain.around(dish, 30), lit.around(dish, 30))).toBe(0);

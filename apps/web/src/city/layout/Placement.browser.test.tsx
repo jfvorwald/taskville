@@ -597,8 +597,8 @@ it.each(["day", "night"] as const)(
             .soft(firstLampDraw?.frame, "street lamps draw on the first frame")
             .toBe(firstFrame);
           expect
-            .soft(firstLampDraw?.color, "street lamp color on the first daylight draw")
-            .toEqual(new Color(palette.lampGlow).multiplyScalar(DAY_EMISSIVE));
+            .soft(firstLampDraw?.color, "street lamps are unlit on the first daylight draw")
+            .toEqual(new Color(palette.lampPole));
           checkDaylightDoorSpill(state, layout, lighting);
           checkPlazaFooting(state, layout);
         }

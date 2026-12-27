@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { BoxGeometry, Color } from "three";
 import type { CityLayout } from "../layout/index.ts";
+import { LAMP_HEAD_SIZE, LAMP_POLE_HEIGHT } from "./BreakProps.tsx";
 import { PLAZA_HEIGHT } from "./Ground.tsx";
 import { Instances, type InstanceTransform } from "./Instances.tsx";
 import type { CityMaterials } from "./materials.ts";
@@ -31,6 +32,7 @@ export function Scenery({ layout, materials }: { layout: CityLayout; materials: 
   const items = useMemo(() => {
     const poles: InstanceTransform[] = [];
     const heads: InstanceTransform[] = [];
+    const frame: InstanceTransform[] = [];
     for (const lamp of layout.props.lamps) {
       poles.push(
         { ...lamp, y: POLE_HEIGHT / 2, scale: { x: 0.12, y: POLE_HEIGHT, z: 0.12 } },
@@ -43,6 +45,20 @@ export function Scenery({ layout, materials }: { layout: CityLayout; materials: 
         },
       );
       heads.push({ ...lamp, y: POLE_HEIGHT + 0.1, color: HEAD_TINT });
+    }
+    // The lamps of the smoke corners, a cube each.
+    for (const { x, z, kind } of layout.breakSites.flatMap(({ props }) => props)) {
+      if (kind !== "lamp") continue;
+      heads.push({
+        x,
+        y: LAMP_POLE_HEIGHT + LAMP_HEAD_SIZE / 2,
+        z,
+        scale: {
+          x: LAMP_HEAD_SIZE / HEAD.x,
+          y: LAMP_HEAD_SIZE / HEAD.y,
+          z: LAMP_HEAD_SIZE / HEAD.z,
+        },
+      });
     }
     const trunks: InstanceTransform[] = [];
     const crowns: InstanceTransform[] = [];
@@ -64,7 +80,7 @@ export function Scenery({ layout, materials }: { layout: CityLayout; materials: 
     const { plaza } = layout;
     for (const side of [-0.6, 0.6]) {
       const y = PLAZA_HEIGHT + 0.004;
-      heads.push(
+      frame.push(
         {
           x: plaza.cx + side,
           y,
@@ -79,7 +95,7 @@ export function Scenery({ layout, materials }: { layout: CityLayout; materials: 
         },
       );
     }
-    return { poles, heads, trunks, crowns };
+    return { poles, heads, frame, trunks, crowns };
   }, [layout, materials]);
   return (
     <group name="scenery" matrixAutoUpdate={false}>
@@ -88,7 +104,9 @@ export function Scenery({ layout, materials }: { layout: CityLayout; materials: 
         material={materials.lambert.lampPole}
         items={items.poles}
       />
-      <Instances geometry={geometry.head} material={materials.lampGlow} items={items.heads} />
+      <Instances geometry={geometry.head} material={materials.streetGlow} items={items.heads} />
+      {/* The plaza's frame is not a street lamp: it keeps its light by day. */}
+      <Instances geometry={geometry.head} material={materials.lampGlow} items={items.frame} />
       <Instances
         geometry={geometry.trunk}
         material={materials.lambert.treeTrunk}
