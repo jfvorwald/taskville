@@ -26,9 +26,9 @@ const collapse = (text: string): string =>
 /**
  * Whether a text with characters that will be dropped may hold a secret. Such a character can split
  * one, or stand between it and the word that names it, and nobody can tell which. So each run of
- * them, with the space around it, is read as nothing, as a space, and as a line break if one is in
- * it, in every combination. A mask set earlier counts too, for what is left may be the rest of what
- * it hid, and so does a text that cannot be read in every way.
+ * them, with the space around it, is read as nothing, as one space, as its own spaces, and as a
+ * line break if it holds one, in every combination. A mask set earlier counts too, for what is left
+ * may be the rest of what it hid, and so does a text that cannot be read in every way.
  */
 function mayHoldSecret(text: string): boolean {
   if (text.length > READ_MAX || text.includes("[REDACTED:")) return true;
@@ -36,11 +36,12 @@ function mayHoldSecret(text: string): boolean {
   let from = 0;
   for (const { 0: gap, index } of text.matchAll(GAP)) {
     if (gap.search(UNPRINTABLE) === -1) continue;
-    const ways = LINE_BREAK.test(gap) ? ["", " ", "\n"] : ["", " "];
-    const next = readings.length * ways.length;
+    const ways = new Set(["", " ", gap.replace(UNPRINTABLE, "")]);
+    if (LINE_BREAK.test(gap)) ways.add("\n");
+    const next = readings.length * ways.size;
     if (next > READINGS_MAX || next * text.length > READ_MAX) return true;
     const part = text.slice(from, index);
-    readings = readings.flatMap((so) => ways.map((way) => `${so}${part}${way}`));
+    readings = readings.flatMap((so) => Array.from(ways, (way) => `${so}${part}${way}`));
     from = index + gap.length;
   }
   const rest = text.slice(from);

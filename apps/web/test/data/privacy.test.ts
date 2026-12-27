@@ -155,6 +155,7 @@ describe("a secret and a character that is dropped, in one name (M11.37)", () =>
     "docker -p orchid login\\\n ",
     // Known only with its own spaces, or without the folder in front of it.
     "docker x\\  -p orchid lo\ngin",
+    "docker x\\  \u200b -p orchid lo\ngin",
     "/tmp/AKIA12345678\nABCDEFGH",
     "C:\\tmp\\AKIA12345678\u200bABCDEFGH\\a.ts",
     // The engine masked a part of it, and what is left may be the rest.
