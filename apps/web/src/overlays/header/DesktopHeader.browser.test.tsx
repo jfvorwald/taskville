@@ -435,3 +435,30 @@ it.each([
   expect(type(partialSign().element())).toEqual(type(agents));
   expect(crowding()).toEqual([]);
 });
+
+// Five projects still being read, each name as wide as a name of its length gets.
+it.each([
+  [1190, 705],
+  [1280, 720],
+  [1440, 900],
+])("covers nothing with five wide names still loading, %i x %i", async (width, height) => {
+  await page.viewport(width, height);
+  await city((engine) => {
+    for (const project of ["r", "s", "t"]) {
+      engine.add(project, [register(eventLog(project), `${project}-person`)]);
+    }
+    let count = 0;
+    for (const project of engine.projects.values()) project.name = `WWWWWWWWW${++count}`;
+    engine.hold(isSnapshot);
+  });
+  const chips = () => page.getByRole("button", { name: /^WWWWWWWWW\d: loading$/u }).elements();
+  await expect.poll(() => chips().length, WAIT).toBeGreaterThanOrEqual(3);
+  await expect.element(partialSign()).toBeVisible();
+  await document.fonts.ready;
+  expect(crowding()).toEqual([]);
+  // A filter that gave way ends its name with an ellipsis: nothing spills, and each still has some.
+  for (const chip of chips()) {
+    expect(chip.scrollWidth).toBeLessThanOrEqual(chip.clientWidth + 1);
+    expect((chip.querySelector("bdi") as Element).clientWidth).toBeGreaterThan(24);
+  }
+});

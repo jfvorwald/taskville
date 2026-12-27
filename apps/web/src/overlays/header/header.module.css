@@ -108,14 +108,14 @@
   min-width: 0;
 }
 
-/* A long name is shortened, and further where the row is short of room; a filter with a short
-   name is never squeezed below it. */
+/* Where the row is short of room, a long name is shortened first and further; short ones give way
+   only once that is not enough, so that no filter lies over the controls beside them. */
 .filters > .filter {
-  flex: none;
+  flex: 0 1 auto;
 }
 
 .filters > .filter[data-long] {
-  flex: 0 1 auto;
+  flex-shrink: 1000;
 }
 
 .filters > .picker {
