@@ -37,10 +37,14 @@ export function shownName(name: string | undefined, max = NAME_MAX): string | un
   return cleaned.length > max ? `${cutUnits(cleaned, max - 3)}...` : cleaned;
 }
 
-/** A recorded folder, whole: its last part, or a space, can be all that tells two apart. */
+/**
+ * A recorded folder, whole: its last part, or a space, can be all that tells two apart. Its own
+ * spaces are kept only where that hides as much as with plain ones, where a mask knows more.
+ */
 export function wholeFolder(path: string | undefined): string | undefined {
-  const cleaned = mask(mask(path ?? "").replace(UNPRINTABLE, ""));
-  return cleaned.trim() === "" ? undefined : cleaned;
+  const plain = shownName(path, Number.POSITIVE_INFINITY);
+  const spaced = mask(mask(path ?? "").replace(UNPRINTABLE, ""));
+  return collapse(spaced) === plain ? spaced : plain;
 }
 
 /**

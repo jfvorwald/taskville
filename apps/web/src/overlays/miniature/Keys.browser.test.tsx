@@ -1084,6 +1084,20 @@ it("takes the keyboard to a card that is open already, each time its key is pres
   expect(document.activeElement).not.toBe(heading());
 });
 
+it("leaves the keyboard where it is for a request asked for from outside the page", async () => {
+  await app();
+  press("1");
+  await shows("asker-1-first");
+  await onHeading();
+  button(/^Agents/u)?.focus();
+  // As a click on a desktop notification asks: the last thing pressed in the page was a key.
+  const outside = new EventTarget();
+  outside.addEventListener("click", () => selectionStore.select("asker-1", "asker-1-first"));
+  outside.dispatchEvent(new Event("click"));
+  await settle();
+  expect(document.activeElement).toBe(button(/^Agents/u));
+});
+
 it("leaves the keyboard elsewhere when the request on the card is replaced", async () => {
   const { engine, asks } = await noticed();
   await userEvent.click(requestRow("asker-1-notice") as HTMLElement);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fileSuffix, localQuote, quoted, shownName } from "../../src/data/privacy.ts";
+import { fileSuffix, localQuote, quoted, shownName, wholeFolder } from "../../src/data/privacy.ts";
 
 // M11.13: what may be shown of recorded text (design "Recorded words", "Local evidence").
 
@@ -102,5 +102,25 @@ describe("fileSuffix", () => {
     expect([...long].length).toBeLessThanOrEqual(48);
     expect(long).toMatch(/…n*\.ts$/);
     expect(fileSuffix("/", [])).toBe("a file");
+  });
+});
+
+describe("wholeFolder", () => {
+  it("keeps all of a folder, with its own spaces", () => {
+    const long = `/work/${"nested/".repeat(60)}release  candidate`;
+    expect(wholeFolder(long)).toBe(long);
+    expect(wholeFolder("/work/a\u0000b\nc")).toBe("/work/abc");
+    expect(wholeFolder(" \u0000 ")).toBeUndefined();
+    expect(wholeFolder(undefined)).toBeUndefined();
+  });
+
+  it("hides whatever is hidden once the spaces are made plain", () => {
+    const secret = "a1B2c3D4e5".repeat(3);
+    for (const space of [" ", "  ", "\t", "\u00a0", "\u2003", " \u00a0", "\u200b \u3000"]) {
+      const folder = wholeFolder(`/work/bearer${space}${secret}/end`);
+      expect(folder, JSON.stringify(space)).not.toContain("a1B2");
+      expect(folder).toContain("/work/");
+    }
+    expect(wholeFolder(`/work/${TOKEN}/two  spaces`)).not.toContain("a1B2");
   });
 });
