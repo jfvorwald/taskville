@@ -22,8 +22,9 @@ const project = (projectId: string, ...records: FeedRecord[]) => ({
   name: projectId.toUpperCase(),
   attention: records,
 });
-const feedOf = (...projects: ReturnType<typeof project>[]): AttentionFeed =>
-  Object.fromEntries(projects.map((p) => [p.projectId, p]));
+const feedOf = (
+  ...projects: (ReturnType<typeof project> & { reconnect?: number })[]
+): AttentionFeed => Object.fromEntries(projects.map((p) => [p.projectId, p]));
 
 function rig() {
   const fake = fakeBackend();
