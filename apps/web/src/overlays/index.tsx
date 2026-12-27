@@ -73,6 +73,7 @@ import {
   worldAnchors,
 } from "./host/index.ts";
 import type { RenderOverlay } from "./host/OverlayHost.tsx";
+import { Covered } from "./miniature/covered.ts";
 import { drawing } from "./miniature/drawing.ts";
 import { Reading } from "./miniature/Reading.tsx";
 import { SheetClose } from "./miniature/SheetClose.tsx";
@@ -570,6 +571,7 @@ export function OverlayRoot({
   }
 
   const storage = useMemo(localStorageOrNull, []);
+  const covered = size !== "desktop" && (sidebar === ACTION_CARD_ID || sidebar === AGENT_PANEL_ID);
   return (
     <div
       ref={layer}
@@ -580,20 +582,22 @@ export function OverlayRoot({
         <SettingsOpenContext.Provider value={settingsOpen}>
           <PresentedSidebar store={store} recordedTarget={recordedTarget} liveTarget={liveTarget}>
             <ListSource.Provider value={words}>
-              <OverlayHost
-                registry={registry}
-                enabled={ENABLED}
-                sidebar={sidebar}
-                sidebarFirst={sidebar === SETTINGS_OVERLAY_ID}
-                mode={mode}
-                surface={surface}
-                selectors={selectors}
-                selection={selection}
-                anchors={worldAnchors}
-                runIntent={noIntent}
-                storage={storage}
-                render={render}
-              />
+              <Covered.Provider value={covered}>
+                <OverlayHost
+                  registry={registry}
+                  enabled={ENABLED}
+                  sidebar={sidebar}
+                  sidebarFirst={sidebar === SETTINGS_OVERLAY_ID}
+                  mode={mode}
+                  surface={surface}
+                  selectors={selectors}
+                  selection={selection}
+                  anchors={worldAnchors}
+                  runIntent={noIntent}
+                  storage={storage}
+                  render={render}
+                />
+              </Covered.Provider>
             </ListSource.Provider>
           </PresentedSidebar>
           {sidebar === SETTINGS_OVERLAY_ID ? null : <SettingsToggle />}

@@ -7,6 +7,8 @@ import { initialState, reduce } from "../../../data/domain.ts";
 import { localTime } from "../../../data/identity.ts";
 import { createDataStore } from "../../../data/store.ts";
 import "../../../styles/tokens.css";
+import type { ProjectsSource } from "../../../wiring/agentWords.ts";
+import { ListSource } from "../../agent-list/source.ts";
 import { createAnchorSource } from "../../host/anchors.ts";
 import type { OverlayProps } from "../../host/types.ts";
 import { publishProjectNames } from "../../project-picker/registry.ts";
@@ -20,6 +22,24 @@ const FOLDER =
   "/synthetic/kite-fen/worktrees/a-rather-long-name-of-a-branch/packages/rendering/panels";
 const FILE = `${FOLDER}/windward/canopy-layer.ts`;
 const TITLE = "Mend the canopy";
+/** Longer than a card's own limit for a folder, with a credential past it. */
+const DEEP = `/synthetic/${"nested-worktree/".repeat(14)}`;
+const TOKEN = `ghp_${"a1B2c3D4e5".repeat(4)}`;
+/** Folders with more than one space in a row, and what the panel may say of each. */
+const SECRET = "a1B2c3D4e5".repeat(3);
+const SPACED: Record<string, readonly [folder: string, shown: string]> = {
+  Two: ["/synthetic/release  candidate", "/synthetic/release  candidate"],
+  One: ["/synthetic/release candidate", "/synthetic/release candidate"],
+  Key: [`/synthetic  x/bearer  ${SECRET}`, "/synthetic x/bearer [REDACTED:bearer-token]"],
+  Odd: [`/synthetic  x/bearer \u200b ${SECRET}`, "/synthetic x/bearer [REDACTED:bearer-token]"],
+  Break: ["/synthetic  x/re\nlease", "/synthetic x/release"],
+  Ends: [" /synthetic/release  candidate ", " /synthetic/release  candidate "],
+  Below: ["/synthetic/release  candidate\n", "/synthetic/release candidate"],
+  Beside: ["/synthetic/re \nlease", "/synthetic/re lease"],
+  Tab: ["/synthetic/re \tlease", "/synthetic/re lease"],
+  // Masked by the engine already: nothing here is hidden by the panel, so the spaces stay.
+  Told: ["/synthetic  x/[REDACTED:bearer-token]", "/synthetic  x/[REDACTED:bearer-token]"],
+};
 const STARTED = localTime(at(1), Intl.DateTimeFormat().resolvedOptions().timeZone, true);
 
 const emit = eventLog("p");
@@ -52,10 +72,26 @@ const events = [
   emit("team.started", { teamId: "t1", leadAgentId: "Lin" }, by("Lin", "s2")),
   member("Bo", { kind: "teammate", teamId: "t1" }),
   member("Nil", { kind: "session" }),
+  emit(
+    "agent.registered",
+    { sourceAgentId: "Old", displayName: "Old", role: "main", kind: "session" },
+    { agentId: "Old", sourceId: "claude-code:transcript" },
+  ),
+  member("Deep", { kind: "session" }),
+  emit("session.started", { workingDirectory: `${DEEP}${TOKEN}/end-one` }, by("Deep", "s3")),
+  ...Object.entries(SPACED).flatMap(([id, [workingDirectory]]) => [
+    member(id, { kind: "session" }),
+    emit("session.started", { workingDirectory }, by(id, `s-${id}`)),
+  ]),
 ];
 const state = events.reduce(reduce, initialState("p"));
 
-async function panel(agentId: string, surface: Surface = "browser", frame = { height: 700 }) {
+async function panel(
+  agentId: string,
+  surface: Surface = "browser",
+  frame = { height: 700 },
+  nameOf?: (projectId: string) => string | undefined,
+) {
   const store = createDataStore({ now: () => Date.parse(at(30)) });
   store.setState({ projectId: "p", connection: "live", attention: [], state });
   const props: OverlayProps = {
@@ -69,10 +105,13 @@ async function panel(agentId: string, surface: Surface = "browser", frame = { he
     intents: { available: true, run: () => {} },
     settings: { get: (_k, f) => f, set: () => {} },
   };
+  const listed = { all: () => [], nameOf } as unknown as ProjectsSource;
   return render(
-    <div style={{ position: "relative", width: "100%", height: frame.height }}>
-      <AgentPanel {...props} store={store} renderTab={() => <p>feed</p>} />
-    </div>,
+    <ListSource.Provider value={nameOf === undefined ? null : { store, listed }}>
+      <div style={{ position: "relative", width: "100%", height: frame.height }}>
+        <AgentPanel {...props} store={store} renderTab={() => <p>feed</p>} />
+      </div>
+    </ListSource.Provider>,
   );
 }
 
@@ -112,6 +151,28 @@ describe("where a session works", () => {
     expect(getComputedStyle(folder).direction).toBe("ltr");
   });
 
+  it("cuts none of a folder longer than a card would say, and still masks it", async () => {
+    await panel("Deep");
+    const folder = said("folder") ?? "";
+    expect(folder.startsWith(DEEP)).toBe(true);
+    expect(folder.endsWith("/end-one")).toBe(true);
+    expect(folder).not.toContain(TOKEN);
+    expect(folder).not.toContain("a1B2c3");
+  });
+
+  it.each(Object.entries(SPACED))(
+    "shows a folder's own spaces where nothing in it is hidden: %s",
+    async (id, [, shown]) => {
+      await panel(id);
+      expect(part("folder")?.innerText).toBe(shown);
+    },
+  );
+
+  it("names the runtime of a session read from its transcript", async () => {
+    await panel("Old");
+    expect(said("where")).toBe("Kite Fen · Claude Code");
+  });
+
   it("says whose helper somebody is, and that the start is the session's", async () => {
     await panel("scout");
     expect(said("where")).toBe(`Kite Fen · Claude Code · Session started ${STARTED}`);
@@ -141,6 +202,12 @@ describe("where a session works", () => {
     expect(said("where")).toBe("Claude Code");
   });
 
+  it("takes the project's name from the city where the list of projects was not read", async () => {
+    publishProjectNames([]);
+    await panel("Nil", "browser", { height: 700 }, (id) => (id === "p" ? "Kite Fen" : undefined));
+    expect(said("where")).toBe("Kite Fen · Claude Code");
+  });
+
   it.each([
     ["under privacy", "browser" as const, true],
     ["on a watch", "watch" as const, false],
@@ -158,7 +225,7 @@ describe("where a session works", () => {
   });
 
   it("shows the whole of a file path on focus, and its end otherwise", async () => {
-    await page.viewport(1024, 768);
+    await page.viewport(390, 844);
     await panel("Ada");
     const file = part("file") as HTMLElement;
     expect(file.textContent).toBe(FILE);

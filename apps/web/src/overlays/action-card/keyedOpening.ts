@@ -7,29 +7,40 @@ import { selectionStore } from "../../city/interaction/selection.ts";
 /** A card that comes later than this, out of a recording or another project, is left alone. */
 const COMES_WITHIN_MS = 5_000;
 
-let byKey = false;
 let askedAt: number | undefined;
+let count = 0;
+const cards = new Set<() => void>();
 
-const last = (key: boolean) => () => {
-  byKey = key;
-};
-window.addEventListener("keydown", last(true), true);
-window.addEventListener("pointerdown", last(false), true);
-// A button worked by a key, a switch or a screen reader is clicked with no count.
-window.addEventListener(
-  "click",
-  (event) => {
-    byKey = event.detail === 0;
-  },
-  true,
-);
+/**
+ * Whether what is being handled now is a key. A button worked by a key, a switch or a screen reader
+ * is clicked with no count. A click on a desktop notification is no event of the page's own.
+ */
+const byKey = (event: Event | undefined) =>
+  event instanceof KeyboardEvent || (event instanceof MouseEvent && event.detail === 0);
 
+// Another choice, or the same one said again in a recording's IDs, is not what was asked for.
 selectionStore.subscribe(() => {
-  const asks = byKey && selectionStore.getRequest() !== undefined;
-  askedAt = asks ? performance.now() : undefined;
+  askedAt = undefined;
+});
+selectionStore.onAsk(() => {
+  if (!byKey(window.event)) return;
+  askedAt = performance.now();
+  count += 1;
+  for (const changed of [...cards]) changed();
 });
 
-/** True once, for the card that comes up for what a key has just asked for. */
+/** How often a key has asked, for a card that is up already to look again. */
+export const keyedOpenings = {
+  subscribe(changed: () => void) {
+    cards.add(changed);
+    return () => {
+      cards.delete(changed);
+    };
+  },
+  getSnapshot: () => count,
+};
+
+/** True once, for the card that shows what a key has just asked for. */
 export function takeKeyedOpening(): boolean {
   const asked = askedAt;
   askedAt = undefined;

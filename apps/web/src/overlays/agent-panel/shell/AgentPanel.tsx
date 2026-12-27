@@ -2,6 +2,7 @@ import {
   Fragment,
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -24,6 +25,7 @@ import { type DataStore, dataStore } from "../../../data/store.ts";
 import { HowDidWeGetHere } from "../../../history/ui/how-did-we.tsx";
 import { useOptionalSession } from "../../../pairing/session.tsx";
 import { familyName, headingName, useCardNames } from "../../../wiring/agentWords.ts";
+import { ListSource } from "../../agent-list/source.ts";
 import { asksYou } from "../../header/attention.ts";
 import { useStrictAttribution } from "../../header/attentionSync.ts";
 import { InteractiveRegion } from "../../host/InteractiveRegion.tsx";
@@ -246,7 +248,12 @@ export function AgentPanel({
 
   // Under privacy and on a watch none of it is shown, so none of it is read.
   const told = agent !== undefined && !withholds(surface, privacyMode);
-  const projectName = state === null ? undefined : projectNameOf(state.projectId);
+  // As the city knows it, else as the list of projects gave it.
+  const listed = useContext(ListSource)?.listed;
+  const projectName =
+    state === null
+      ? undefined
+      : listed?.nameOf?.(state.projectId) || projectNameOf(state.projectId);
   const where = useMemo(() => {
     if (!told || state === null || selectedId === null) return {};
     const family = familyPath(selectedId, agents, teams);

@@ -16,6 +16,7 @@ import type { ProjectsSource } from "../../wiring/agentWords.ts";
 import { AGENTS_BUTTON, drawer } from "../agent-list/drawer.ts";
 import type { OverlayProps } from "../host/types.ts";
 import { WaitingCount } from "./counts.tsx";
+import { useCovered } from "./covered.ts";
 import { CardFace } from "./faces.tsx";
 import { useCardList, waited } from "./list.ts";
 import styles from "./miniature.module.css";
@@ -70,6 +71,7 @@ export function Reading(props: ReadingProps) {
   }, [store, projects]);
 
   const root = useRef<HTMLDivElement>(null);
+  const covered = useCovered(root);
   const pick = (card: Card) => {
     // The host's selection names a person only; a request goes to the store beside it.
     if (card.request === undefined) selection.select(card.agentId);
@@ -143,7 +145,11 @@ export function Reading(props: ReadingProps) {
 
   if (compact) {
     return (
-      <div ref={root} className={`${styles.compact} ${mode === "history" ? styles.past : ""}`}>
+      <div
+        ref={root}
+        className={`${styles.compact} ${mode === "history" ? styles.past : ""}`}
+        inert={covered}
+      >
         <div className={styles.slots} data-testid="compact-slots">
           {requests.slice(0, 2).map((card) => face(card))}
           {requests.length === 0 && <p className={styles.quiet}>Nothing needs you</p>}
@@ -176,7 +182,7 @@ export function Reading(props: ReadingProps) {
     );
   }
   return (
-    <div ref={root} className={frame} data-testid="reading-list">
+    <div ref={root} className={frame} data-testid="reading-list" inert={covered}>
       {undrawn}
       {waiting}
       {cards.map((card) => face(card))}

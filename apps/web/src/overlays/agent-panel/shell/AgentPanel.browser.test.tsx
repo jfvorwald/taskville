@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { replay } from "../../../../../../packages/domain/src/reducer/index.ts";
@@ -849,6 +849,10 @@ describe("AgentPanel in the sidebar slot", () => {
   it("keeps its margins inside the slot when its content is taller than the slot", async () => {
     const SLOT_HEIGHT = 300;
     const MARGIN = 16;
+    // Under the desktop size it is a sheet, which has no margins (M11.36).
+    const { innerWidth, innerHeight } = window;
+    onTestFinished(() => page.viewport(innerWidth, innerHeight));
+    await page.viewport(1440, 900);
     const view = await render(
       <div
         data-testid="slot"

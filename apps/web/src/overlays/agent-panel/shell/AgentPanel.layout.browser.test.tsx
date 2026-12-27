@@ -119,12 +119,13 @@ describe("agent panel size", () => {
     expect(panelEl().getBoundingClientRect().width).toBeLessThanOrEqual(444);
   });
 
-  it("is never wider than the viewport minus 32 px at a narrow viewport", async () => {
+  it("is a sheet as wide as a narrow viewport, and no wider", async () => {
     await page.viewport(400, 800);
     await mount(() => tall(2));
-    const width = panelEl().getBoundingClientRect().width;
-    expect(width).toBeLessThanOrEqual(400 - 32 + 1);
-    expect(width).toBeGreaterThan(300);
+    const { left, right } = panelEl().getBoundingClientRect();
+    const slot = page.getByTestId("slot-frame").element().getBoundingClientRect();
+    expect([left, right]).toEqual([slot.left, slot.right]);
+    expect(right).toBeLessThanOrEqual(400);
   });
 
   // Lead decision (M10.03 review): the panel is as tall as its content, capped at the slot, so

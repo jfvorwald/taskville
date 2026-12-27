@@ -2,6 +2,7 @@ import type { Surface } from "../../../data/capabilities.ts";
 import { describeAgent } from "../../../data/describe.ts";
 import type { ProjectState } from "../../../data/domain.ts";
 import { identityIn, plainAgents, RUNTIMES } from "../../../data/naming.ts";
+import { shownName } from "../../../data/privacy.ts";
 
 /** Where somebody works, a line each. What is not recorded has no line. */
 export interface Where {
@@ -10,6 +11,15 @@ export interface Where {
   readonly folder?: string;
   readonly title?: string;
   readonly parent?: string;
+}
+
+/**
+ * The whole folder, masked. Its own spaces stay, for two folders can differ in those alone, but
+ * only when nothing else is different in what the mask lets through: then nothing was hidden.
+ */
+function shownFolder(folder: string | undefined): string | undefined {
+  const shown = shownName(folder, Number.POSITIVE_INFINITY);
+  return folder?.replace(/ +/gu, " ").replace(/^ | $/gu, "") === shown ? folder : shown;
 }
 
 /**
@@ -66,12 +76,14 @@ export function whereOf(
     said.started === undefined
       ? undefined
       : `${session?.agentId === agentId ? "Started" : "Session started"} ${said.started}`;
+  const folder = said.folder === undefined ? undefined : shownFolder(session?.workingDirectory);
   const line = [said.project, RUNTIMES.get(agent.sourceId), started]
     .filter((part) => part !== undefined)
     .join(" · ");
   return {
     ...(line === "" ? {} : { line }),
-    ...(said.folder === undefined ? {} : { folder: said.folder }),
+    // Whole, where a card cuts a long one: two worktrees can differ in their last part alone.
+    ...(folder === undefined ? {} : { folder }),
     ...(said.title === undefined ? {} : { title: said.title }),
     // Without a recorded lead a teammate is only "Teammate", which the panel says already.
     ...(said.parent === undefined || parentId === undefined ? {} : { parent: said.parent }),
