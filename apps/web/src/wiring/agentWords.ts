@@ -63,7 +63,6 @@ export type ProjectsSource = (() => readonly DescribedProject[]) & {
   readonly nameOf?: (projectId: string) => string | undefined;
 };
 
-/** What one project's store holds: the ordinary view, and a recording. */
 /** A teammate's lead for the presenter: the one the agent panel's family shows above it. */
 function leadOf(agent: ScopedAgent, family: readonly FamilyAgent[], teams?: FamilyTeams) {
   if (agent.agent.kind !== "teammate") return {};
@@ -71,6 +70,7 @@ function leadOf(agent: ScopedAgent, family: readonly FamilyAgent[], teams?: Fami
   return leadAgentId === undefined ? {} : { leadAgentId };
 }
 
+/** What one project's store holds: the ordinary view, and a recording. */
 export function storeProjects(store: DataStore): ProjectsSource {
   let held: readonly DescribedProject[] = [];
   return () => {

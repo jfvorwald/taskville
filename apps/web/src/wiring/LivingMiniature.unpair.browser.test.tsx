@@ -37,6 +37,7 @@ const notPaired = () => page.getByRole("heading", { name: "Not paired" });
 
 afterEach(() => {
   window.localStorage.removeItem(SESSION_KEY);
+  window.localStorage.removeItem("taskville.filter");
   getSettingsStore().set("desktopNotifications", false);
   vi.restoreAllMocks();
 });
