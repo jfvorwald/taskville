@@ -24,6 +24,7 @@ function anchorsFor(ids: readonly string[]): AnchorSource {
 
 const props = (anchors: AnchorSource): OverlayProps => ({
   mode: "live",
+  surface: "browser",
   selectors: {
     counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
   },

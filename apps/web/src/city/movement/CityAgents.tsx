@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type Clock, Group } from "three";
+import type { Surface } from "../../data/capabilities.ts";
 import { useData } from "../../data/react.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
 import { type AnchorSource, worldAnchors } from "../../overlays/host/index.ts";
@@ -53,6 +54,8 @@ export interface CityAgentsProps {
   projectOf?: ((agentId: string) => string | undefined) | undefined;
   /** The projects the labels' words are read from, where `store` does not hold them as they are. */
   wordsFrom?: ProjectsSource | undefined;
+  /** What the page is: a watch is given no recorded text. */
+  surface: Surface;
   /** Overrides the system preference (the settings panel will pass its own). */
   reducedMotion?: boolean;
 }
@@ -99,6 +102,7 @@ function ProjectAgents({
   projectOf,
   wordsFrom,
   reducedMotion,
+  surface,
 }: CityAgentsProps) {
   const projectId = useData((s) => s.projectId, store);
   const state = useData((s) => s.state, store);
@@ -243,10 +247,11 @@ function ProjectAgents({
     () =>
       createAgentWords({
         read: wordsFrom ?? storeProjects(store),
+        surface,
         now: store.now,
         repaint: () => repaint.current(),
       }),
-    [wordsFrom, store],
+    [wordsFrom, store, surface],
   );
   useEffect(() => () => describer.dispose(), [describer]);
 
@@ -258,7 +263,10 @@ function ProjectAgents({
   const undrawn = useRef(waiting.ids);
   const countedKey = useRef("");
   const kept = useRef<ReadonlySet<string>>(new Set());
+  /** Set once this city is taken away: another may stand in its place and write the rows. */
+  const gone = useRef(false);
   const publishLabels = useCallback(() => {
+    if (gone.current) return;
     const drawnByCrew = new Set(crewEntries.current.map((entry) => entry.id));
     bodiless.userData.crewAgentIds = closedEntries.current
       .map((entry) => entry.id)
@@ -276,6 +284,14 @@ function ProjectAgents({
     );
   }, [labels, nav, bodiless, describer]);
   repaint.current = publishLabels;
+  // Before the effects that publish, so that a second run of them finds the city standing again.
+  // Its own bots still report as they are taken away, after the next city has written.
+  useLayoutEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+    };
+  }, []);
   // At once, not after a render: privacy must not leave a name on screen.
   useLayoutEffect(() => getSettingsStore().subscribe(publishLabels), [publishLabels]);
   // And what the words read that the drawn store does not hold.
@@ -520,7 +536,7 @@ function ProjectAgents({
       />
       <primitive object={bodiless} />
       <RouteLines nav={nav} ids={bodyIds} />
-      <TeamDecorations views={decorated} store={store} />
+      <TeamDecorations views={decorated} store={store} surface={surface} />
     </>
   );
 }

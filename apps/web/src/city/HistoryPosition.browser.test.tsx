@@ -27,7 +27,7 @@ describe("historical city positions with identical recorded times", () => {
           }}
         >
           <group name="clock-sample" userData={{ time }} />
-          <CityRoot store={store} mode="history" historyTime={time} />
+          <CityRoot surface="browser" store={store} mode="history" historyTime={time} />
         </Canvas>
       </div>
     );
@@ -75,7 +75,7 @@ describe("historical city positions with identical recorded times", () => {
             root = state;
           }}
         >
-          <CityRoot store={store} mode="history" historyTime={Date.parse(at)} />
+          <CityRoot surface="browser" store={store} mode="history" historyTime={Date.parse(at)} />
         </Canvas>
       </div>,
     );

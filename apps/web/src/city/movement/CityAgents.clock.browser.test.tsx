@@ -58,7 +58,7 @@ async function ringStepAt(now: number): Promise<number | undefined> {
           root = s;
         }}
       >
-        <CityAgents store={store} reducedMotion={false} />
+        <CityAgents surface="browser" store={store} reducedMotion={false} />
       </Canvas>
     </div>,
   );
@@ -126,7 +126,7 @@ describe("CityAgents destination clock", () => {
             root = s;
           }}
         >
-          <CityAgents store={store} labels={labels} reducedMotion={false} />
+          <CityAgents surface="browser" store={store} labels={labels} reducedMotion={false} />
         </Canvas>
       </div>,
     );

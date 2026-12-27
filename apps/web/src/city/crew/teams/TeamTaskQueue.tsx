@@ -1,22 +1,33 @@
+import { type Surface, withholds } from "../../../data/capabilities.ts";
 import { useData } from "../../../data/react.ts";
 import { type DataStore, dataStore } from "../../../data/store.ts";
+import { usePrivacy } from "../../../overlays/settings/privacy.ts";
 import { QUEUE_PAGE_SIZE, useQueuePage } from "./pages.ts";
-import { dispatchQueue } from "./queue.ts";
+import { dispatchQueue, taskTitle, teamTitle } from "./queue.ts";
 
-function TeamPage({ teamId, store }: { teamId: string; store: DataStore }) {
+function TeamPage({
+  teamId,
+  store,
+  surface,
+}: {
+  teamId: string;
+  store: DataStore;
+  surface: Surface;
+}) {
   const state = useData((s) => s.state, store);
   const { page, move } = useQueuePage(store, teamId);
+  const privacy = usePrivacy();
   if (!state) return null;
   const team = state.teams[teamId];
   const queue = dispatchQueue(state, teamId);
   const count = Math.max(1, Math.ceil(queue.length / QUEUE_PAGE_SIZE));
   return (
-    <section aria-label={`Team tasks: ${team?.name ?? teamId}`}>
-      <h3>{team?.name ?? "Team tasks"}</h3>
+    <section aria-label={privacy ? "Team tasks" : `Team tasks: ${team?.name ?? teamId}`}>
+      <h3>{teamTitle(team?.name, privacy)}</h3>
       <ul>
         {queue.slice(page * QUEUE_PAGE_SIZE, (page + 1) * QUEUE_PAGE_SIZE).map((task) => (
           <li key={task.taskId}>
-            <span>{task.title ?? task.taskId}</span> <span>({task.state})</span>
+            <span>{taskTitle(task, withholds(surface, privacy))}</span> <span>({task.state})</span>
           </li>
         ))}
       </ul>
@@ -36,9 +47,15 @@ function TeamPage({ teamId, store }: { teamId: string; store: DataStore }) {
 }
 
 /** Literal task text and native paging controls mirror each active team's scene queue. */
-export function TeamTaskQueue({ store = dataStore }: { store?: DataStore }) {
+export function TeamTaskQueue({
+  store = dataStore,
+  surface,
+}: {
+  store?: DataStore;
+  surface: Surface;
+}) {
   const state = useData((s) => s.state, store);
   return Object.values(state?.teams ?? {})
     .filter((team) => team.endedAt === undefined)
-    .map((team) => <TeamPage key={team.id} teamId={team.id} store={store} />);
+    .map((team) => <TeamPage key={team.id} teamId={team.id} store={store} surface={surface} />);
 }

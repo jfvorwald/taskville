@@ -176,7 +176,7 @@ async function mount(offsets: number[], suppliedLog?: readonly StoredEnvelope[])
   const view = await render(
     <SessionProvider value={SECRET}>
       <HistoryProvider>
-        <HistoryControls />
+        <HistoryControls surface="browser" />
         <Presented />
       </HistoryProvider>
     </SessionProvider>,
@@ -205,7 +205,7 @@ async function advance(ms: number) {
   });
 }
 
-function click(name: string) {
+function click(name: string | RegExp) {
   act(() => {
     (page.getByRole("button", { name, exact: true }).element() as HTMLButtonElement).click();
   });
@@ -394,7 +394,7 @@ describe("visible playback controls drive recorded presentation", () => {
       act(() => {
         dataStore.getState().applySnapshotState(transport.stateAt(6));
       });
-      click("Return live");
+      click(/^Back to live/);
       await advance(2000);
       expect(
         page.getByRole("status", { name: "Presented recording" }).element().textContent,
@@ -450,7 +450,7 @@ describe("visible playback controls drive recorded presentation", () => {
       click("Play");
       await advance(1000);
       expect(transport.pending.length).toBeGreaterThan(0);
-      if (action === "exit") click("Return live");
+      if (action === "exit") click(/^Back to live/);
       else await transport.view.unmount();
       const reads = transport.requests.length;
       await act(async () => {

@@ -38,3 +38,5 @@ function rectangles() {
 export const occupied = rectangles();
 /** Every person on screen, raised hand included: a bubble never covers one. */
 export const crowd = rectangles();
+/** Who has a card of their own on screen now: the city's signs give way to those (M11.19). */
+export const carded: { ids: ReadonlySet<string> } = { ids: new Set() };

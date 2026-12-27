@@ -28,7 +28,7 @@ describe("labelRows with described words", () => {
   });
 
   it("shows no recorded name under privacy when an agent has no words", () => {
-    expect(rows({ privacy: true, of: () => undefined })[0]?.name).toBe("Agent");
+    expect(rows({ privacy: true, of: () => undefined })[0]?.name).toBe("An agent");
     expect(rows({ privacy: false, of: () => undefined })[0]?.name).toBe("Recorded name");
   });
 

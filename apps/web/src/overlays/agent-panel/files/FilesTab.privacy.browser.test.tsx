@@ -38,18 +38,60 @@ describe("FilesTab privacy prop", () => {
     await expect.element(page.getByTestId("file-edits")).toMatchTextContent("BETA");
   });
 
-  it("hides every body but keeps file names and edit counts when privacy is on", async () => {
+  it("hides every body and path, keeping edit counts, when privacy is on", async () => {
     const view = await render(
       <FilesTab agentId={A} frames={fixture.frames} evidence={fixture.evidence} privacy />,
     );
-    const row = view.getByTestId("file-row").filter({ hasText: NOTES });
+    // notes.txt was touched first.
+    const row = view.getByTestId("file-row").filter({ hasText: "File 1" });
     await expect.element(row).toHaveAttribute("data-edit-count", "1");
     await row.click();
     const panel = page.getByTestId("file-edits");
     await expect.element(panel).toMatchTextContent("Code hidden by the privacy setting");
     expect(panel.element().textContent).not.toContain("BETA");
     expect(panel.element().querySelector("pre")).toBeNull();
+    expect(view.container.innerHTML).not.toMatch(/notes|hello|\.txt|spike-s2/u);
     expect(BODY).toContain("BETA");
+  });
+});
+
+// Breaks if a file's number under privacy moves while the tab is open: it is all that names it.
+describe("FilesTab numbers under privacy", () => {
+  /** `edits` edits of one file, told at `id` onwards. The count says which file a row is. */
+  const touched = (path: string, id: number, edits: number) =>
+    Array.from({ length: edits }, (_, n) => ({
+      id: id + n,
+      data: { ...edit.data, toolCallId: `${path}:${n}`, filePaths: [`/synthetic/${path}.ts`] },
+    }));
+  /** Each row as its number and its edit count. */
+  const numbered = () =>
+    [...document.querySelectorAll<HTMLElement>('[data-testid="file-row"]')]
+      .map((row) => `${row.dataset.filePath} ${row.dataset.editCount}`)
+      .sort();
+  const one = touched("one", 10, 1);
+  const two = touched("two", 20, 2);
+
+  it("keeps each file's number, and gives a late start one of its own", async () => {
+    const view = await render(<FilesTab agentId={A} frames={[...one, ...two]} privacy />);
+    await view.getByTestId("file-row").filter({ hasText: "File 2" }).click();
+    expect(numbered()).toEqual(["file-1 1", "file-2 2"]);
+
+    // Told late, of something before either.
+    await view.rerender(
+      <FilesTab agentId={A} frames={[...one, ...two, ...touched("early", 1, 3)]} privacy />,
+    );
+    expect(numbered()).toEqual(["file-1 1", "file-2 2", "file-3 3"]);
+    await expect
+      .element(page.getByTestId("file-edits"))
+      .toHaveAttribute("data-file-path", "file-2");
+
+    // The first has gone from what is held: nothing takes its number over.
+    await view.rerender(<FilesTab agentId={A} frames={[...two]} privacy />);
+    expect(numbered()).toEqual(["file-2 2"]);
+    await view.rerender(
+      <FilesTab agentId={A} frames={[...two, ...touched("new", 30, 4)]} privacy />,
+    );
+    expect(numbered()).toEqual(["file-2 2", "file-4 4"]);
   });
 });
 
@@ -94,7 +136,7 @@ describe("ConnectedFilesTab privacy", () => {
     selectProject(DEFAULT_PROJECT_ID);
   });
 
-  async function open() {
+  async function open(shown: string = NOTES) {
     const store = createDataStore();
     store.getState().reset("spike");
     store.getState().applySnapshotState({
@@ -113,9 +155,11 @@ describe("ConnectedFilesTab privacy", () => {
         },
       },
     });
+    store.getState().setConnection("live");
     const props: OverlayProps & { initialTab: "files" } = {
       initialTab: "files",
       mode: "live",
+      surface: "browser",
       selectors: {
         counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
       },
@@ -130,7 +174,7 @@ describe("ConnectedFilesTab privacy", () => {
       </SessionProvider>,
     );
     await page.getByRole("tab", { name: "Files", exact: true }).click();
-    const row = page.getByTestId("file-row").filter({ hasText: NOTES });
+    const row = page.getByTestId("file-row").filter({ hasText: shown });
     await expect.element(row, { timeout: 2500 }).toHaveAttribute("data-edit-count", "1");
     await row.click();
   }
@@ -142,7 +186,8 @@ describe("ConnectedFilesTab privacy", () => {
 
   it("hides bodies when Hide code is on, and keeps the file row", async () => {
     getSettingsStore().set("privacyMode", true);
-    await open();
+    await open("File 1");
+    expect(document.body.innerHTML).not.toMatch(/notes|hello|\.txt|spike-s2/u);
     const panel = page.getByTestId("file-edits");
     await expect.element(panel).toMatchTextContent("Code hidden by the privacy setting");
     expect(panel.element().textContent).not.toContain("BETA");

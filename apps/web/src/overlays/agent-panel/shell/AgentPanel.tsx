@@ -1,6 +1,7 @@
 import {
   Fragment,
   type ReactNode,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -16,10 +17,15 @@ import {
 } from "../../../city/crew/envelopes/feedFocus.ts";
 import { highlightStore } from "../../../city/crew/highlight/highlightStore.ts";
 import { shouldClearOnEscape } from "../../../city/interaction/escape.ts";
+import { viewerCapabilities, withholds } from "../../../data/capabilities.ts";
 import type { Agent } from "../../../data/domain.ts";
 import { useData } from "../../../data/react.ts";
 import { type DataStore, dataStore } from "../../../data/store.ts";
 import { HowDidWeGetHere } from "../../../history/ui/how-did-we.tsx";
+import { useOptionalSession } from "../../../pairing/session.tsx";
+import { familyName, headingName, useCardNames } from "../../../wiring/agentWords.ts";
+import { asksYou } from "../../header/attention.ts";
+import { useStrictAttribution } from "../../header/attentionSync.ts";
 import { InteractiveRegion } from "../../host/InteractiveRegion.tsx";
 import type { OverlayDefinition, OverlayProps } from "../../host/types.ts";
 import { getSettingsStore } from "../../settings/store.ts";
@@ -37,7 +43,14 @@ export const AGENT_PANEL_ID = "agent-panel";
 
 /** How often the elapsed time is recomputed from the store clock. */
 const CLOCK_TICK_MS = 1000;
-const ID_SHORT = 8;
+
+/** Why Live and Files read nothing of a project that is not up to date. */
+const UNREAD = {
+  connecting: "Connecting to Taskville...",
+  // Also while a gap is filled with the connection fine, so not that it is lost.
+  stale: "Not up to date.",
+  failed: "Taskville cannot be reached.",
+} as const;
 
 const TAB_LABEL: Record<PanelTab, string> = { live: "Live", files: "Files", crew: "Crew" };
 const KIND_LABEL: Record<Agent["kind"], string> = {
@@ -63,6 +76,8 @@ export interface AgentPanelProps extends OverlayProps {
   feedFocus?: FeedFocus;
   /** M9.04: ids of agents the break plan has on a break; the header adds an "on break" note. */
   onBreak?: ReadonlySet<string>;
+  /** A line about why the panel opened. The eye only: whoever opened it has said it. */
+  notice?: string;
 }
 
 /** "handing_off" is read as "Handing off", the same words the world labels use. */
@@ -73,9 +88,7 @@ function activityText(activity: string): string {
 
 function nameOf(agent: Agent): string {
   const name = agent.displayName;
-  return name !== undefined && name.trim() !== ""
-    ? name
-    : Array.from(agent.id).slice(0, ID_SHORT).join("");
+  return name !== undefined && name.trim() !== "" ? name : "Unknown";
 }
 
 /**
@@ -97,6 +110,7 @@ function isFree(event: KeyboardEvent): boolean {
  */
 export function AgentPanel({
   mode,
+  surface,
   selection,
   store = dataStore,
   initialTab = "live",
@@ -105,9 +119,14 @@ export function AgentPanel({
   costRefreshMs,
   feedFocus = sharedFeedFocus,
   onBreak,
+  notice,
 }: AgentPanelProps) {
   const state = useData((s) => s.state, store);
   const attention = useData((s) => s.attention, store);
+  // Of the project the panel is about: the store it is handed is that project's.
+  const connection = useData((s) => s.connection, store);
+  const paired = (useOptionalSession() ?? "") !== "";
+  const strict = useStrictAttribution();
   const settings = getSettingsStore();
   const { privacyMode, breakTime } = useSyncExternalStore(
     settings.subscribe,
@@ -194,11 +213,24 @@ export function AgentPanel({
     const out: Record<string, string> = {};
     for (const a of agents) {
       if (a.resultSummary !== undefined) {
-        out[a.id] = privacyMode ? "Summary hidden by the privacy setting" : a.resultSummary;
+        out[a.id] = !withholds(surface, privacyMode)
+          ? a.resultSummary
+          : privacyMode
+            ? "Summary hidden by the privacy setting"
+            : "Summary not shown on a watch";
       }
     }
     return out;
-  }, [agents, privacyMode]);
+  }, [agents, privacyMode, surface]);
+
+  // The crew and the crumbs are built again when a card says someone's name otherwise.
+  const said = useCardNames();
+  // Under privacy nobody is called by a recorded name, anywhere in the panel.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `said` stands for what is read of the cards
+  const inFamily = useCallback(
+    (member: Agent) => familyName(state, member.id, privacyMode, nameOf(member), surface),
+    [state, privacyMode, surface, said],
+  );
 
   const openId = known && chosen === "crew" ? agent.id : null;
   // The city dims everyone outside the family while this agent's Crew tab is open.
@@ -217,7 +249,7 @@ export function AgentPanel({
 
   if (agent === undefined || state === null) return null;
 
-  const urgent = attention.find((a) => a.agentId === agent.id && a.level === "needs_you");
+  const urgent = attention.find((a) => a.agentId === agent.id && asksYou(a, strict));
   const needsYou = urgent !== undefined;
   const recorded = state.activity[agent.id];
   // A heuristic activity is a guess (constitution IV), so the header says so.
@@ -231,9 +263,22 @@ export function AgentPanel({
   const note = breakTime ? breakNote(status, onBreak?.has(agent.id) === true) : null;
   const elapsed = elapsedMs(agent, nowMs);
   const file = currentFile(agent.id, state.toolCalls);
+  // Recorded text and paths are neither shown under privacy nor on a watch.
+  const withheld = withholds(surface, privacyMode);
   const crumbs = familyPath(agent.id, agents, teams);
-  const tabs = visibleTabs(agent.id, agents, teams);
-  const active = tabs.includes(chosen) ? chosen : "live";
+  // Live and Files read the agent's feed and evidence, which a watch never does: it has no such
+  // view, rather than a hidden one.
+  const inspects = surface === "browser" || surface === "desktop";
+  const tabs = visibleTabs(agent.id, agents, teams).filter((tab) => inspects || tab === "crew");
+  const active = tabs.includes(chosen) ? chosen : tabs[0];
+  // The viewer policy: a project that is behind or unreachable is not read, and what was read of
+  // it goes, with the tab's own reader. Privacy hides within the tabs, so it has no say here.
+  const unread =
+    paired &&
+    connection !== "live" &&
+    !viewerCapabilities({ surface, mode: "live", paired, connection, privacy: false }).readCode
+      ? UNREAD[connection]
+      : undefined;
 
   return (
     <InteractiveRegion
@@ -243,6 +288,11 @@ export function AgentPanel({
       data-kind={agent.kind}
       data-readonly={mode === "history" ? "true" : undefined}
     >
+      {notice === undefined ? null : (
+        <p aria-hidden="true" className={styles.notice}>
+          {notice}
+        </p>
+      )}
       {crumbs.length < 2 ? null : (
         <nav aria-label="Family" className={styles.crumbs}>
           {crumbs.map((id, i) => {
@@ -263,7 +313,7 @@ export function AgentPanel({
                     select(id);
                   }}
                 >
-                  {nameOf(member)}
+                  {inFamily(member)}
                 </Button>
               </Fragment>
             );
@@ -272,11 +322,11 @@ export function AgentPanel({
       )}
       <header className={styles.header}>
         <h2 ref={nameRef} tabIndex={-1} className={styles.name} data-testid="agent-panel-name">
-          {nameOf(agent)}
+          {headingName(state, agent.id, privacyMode, nameOf(agent), surface)}
         </h2>
         <p className={styles.factsLine}>
           <span className={styles.factType} data-testid="agent-panel-type">
-            {agent.role ?? KIND_LABEL[agent.kind]}
+            {(privacyMode ? undefined : agent.role) ?? KIND_LABEL[agent.kind]}
           </span>
           <span
             className={styles.status}
@@ -295,61 +345,66 @@ export function AgentPanel({
           <p
             className={styles.file}
             data-testid="agent-panel-file"
-            title={displayPath(file, { privacy: privacyMode })}
+            title={displayPath(file, { privacy: withheld })}
           >
-            {displayPath(file, { privacy: privacyMode })}
+            {displayPath(file, { privacy: withheld })}
           </p>
         )}
       </header>
       <HowDidWeGetHere agentId={agent.id} mode={mode} store={store} />
-      <Tabs
-        className={styles.tabs}
-        selectedKey={active}
-        onSelectionChange={(key) => setChosen(key as PanelTab)}
-      >
-        <TabList aria-label="Agent views" className={styles.tabList}>
-          {tabs.map((tab) => (
-            <Tab key={tab} id={tab} className={styles.tab}>
-              {TAB_LABEL[tab]}
-            </Tab>
-          ))}
-        </TabList>
-        <TabPanel
-          id={active}
-          className={styles.slot}
-          data-testid="agent-panel-tab-slot"
-          data-tab={active}
+      {active === undefined ? null : (
+        <Tabs
+          className={styles.tabs}
+          selectedKey={active}
+          onSelectionChange={(key) => setChosen(key as PanelTab)}
         >
-          {renderTab !== undefined ? (
-            renderTab(active, agent.id)
-          ) : active === "live" && mode === "live" ? (
-            <ConnectedLiveTab
-              agentId={agent.id}
-              store={store}
-              select={select}
-              {...(card?.agentId === agent.id ? { focusCall: card.toolCallId } : {})}
-              onFocusedCall={() => setCard(null)}
-            />
-          ) : active === "live" ? (
-            <p>Live cards are not available for this history view.</p>
-          ) : active === "files" && mode === "live" ? (
-            <ConnectedFilesTab agentId={agent.id} />
-          ) : active === "files" ? (
-            <p>Files are not available for this history view.</p>
-          ) : active === "crew" ? (
-            <CrewTab
-              parentId={agent.id}
-              agents={state.agents}
-              activity={state.activity}
-              results={results}
-              nowMs={nowMs}
-              teams={teams}
-              onSelect={select}
-              onHover={(id) => highlightStore.hover(id)}
-            />
-          ) : null}
-        </TabPanel>
-      </Tabs>
+          <TabList aria-label="Agent views" className={styles.tabList}>
+            {tabs.map((tab) => (
+              <Tab key={tab} id={tab} className={styles.tab}>
+                {TAB_LABEL[tab]}
+              </Tab>
+            ))}
+          </TabList>
+          <TabPanel
+            id={active}
+            className={styles.slot}
+            data-testid="agent-panel-tab-slot"
+            data-tab={active}
+          >
+            {renderTab !== undefined ? (
+              renderTab(active, agent.id)
+            ) : (active === "live" || active === "files") && mode === "live" && unread ? (
+              <p>{unread}</p>
+            ) : active === "live" && mode === "live" ? (
+              <ConnectedLiveTab
+                agentId={agent.id}
+                store={store}
+                select={select}
+                {...(card?.agentId === agent.id ? { focusCall: card.toolCallId } : {})}
+                onFocusedCall={() => setCard(null)}
+              />
+            ) : active === "live" ? (
+              <p>Live cards are not available for this history view.</p>
+            ) : active === "files" && mode === "live" ? (
+              <ConnectedFilesTab agentId={agent.id} />
+            ) : active === "files" ? (
+              <p>Files are not available for this history view.</p>
+            ) : active === "crew" ? (
+              <CrewTab
+                parentId={agent.id}
+                agents={state.agents}
+                activity={state.activity}
+                results={results}
+                nowMs={nowMs}
+                teams={teams}
+                called={inFamily}
+                onSelect={select}
+                onHover={(id) => highlightStore.hover(id)}
+              />
+            ) : null}
+          </TabPanel>
+        </Tabs>
+      )}
     </InteractiveRegion>
   );
 }

@@ -15,6 +15,7 @@ class MemoryStorage {
 function context(over: Partial<OverlayHostContext> = {}): OverlayHostContext {
   return {
     mode: "live",
+    surface: "browser",
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
     },

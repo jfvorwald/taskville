@@ -68,10 +68,12 @@ function seed(store: DataStore, project = PROJECT) {
       ]),
     ),
   });
+  store.getState().setConnection("live");
 }
 function props(id: string): OverlayProps {
   return {
     mode: "live",
+    surface: "browser",
     selection: { selectedId: id, select: vi.fn() },
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
@@ -97,6 +99,7 @@ async function mount() {
   const view = await render(panel(store));
   await expect.poll(() => feeds.length).toBe(1);
   await expect.poll(() => articles().elements().length).toBeGreaterThan(0);
+  await overflowing();
   await paint();
   return { store, view };
 }
@@ -115,6 +118,8 @@ function scroller(): HTMLElement {
   }
   throw new Error("Mounted constrained Live panel has no overflowing scroll viewport");
 }
+/** Under load the rows are not all laid out within the two frames `paint` gives them. */
+const overflowing = () => expect.poll(scroller, { timeout: 10_000 }).toBeDefined();
 function visible(n: number, viewport: HTMLElement) {
   const element = card(n).elements()[0];
   if (!element) return false;
@@ -323,6 +328,7 @@ describe("M5.06 follow geometry through default paired AgentPanel", () => {
       await expect.poll(() => old.cancelled && old.signal?.aborted).toBe(true);
       await expect.poll(() => feeds.length).toBe(2);
       await paint();
+      await overflowing();
       const viewport = scroller();
       await expect.poll(() => visible(123, viewport)).toBe(true);
       await paint();

@@ -6,6 +6,9 @@ export interface ViewerContext {
   readonly privacy: boolean;
 }
 
+/** What the page is shown on. `App` says it once, and everything below is handed it. */
+export type Surface = ViewerContext["surface"];
+
 export interface ViewerCapabilities {
   readonly answerRequests: boolean;
   readonly readCode: boolean;
@@ -55,3 +58,7 @@ export function viewerCapabilities(input: ViewerContext): ViewerCapabilities {
       return DENIED;
   }
 }
+
+/** Whether recorded text and paths are kept from being read: under privacy, and on a watch. */
+export const withholds = (surface: Surface, privacy: boolean): boolean =>
+  privacy || (surface !== "browser" && surface !== "desktop");

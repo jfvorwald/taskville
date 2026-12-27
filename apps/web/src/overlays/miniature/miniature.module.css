@@ -347,12 +347,12 @@
 /* A recording's own controls stand at the foot. */
 .reading.past,
 .compact.past {
-  bottom: 40vh;
+  bottom: var(--tv-past, 40vh);
 }
 
 @media (max-height: 539px) {
   .compact.past {
-    bottom: 30vh;
+    bottom: var(--tv-past, 30vh);
   }
 }
 
@@ -426,6 +426,8 @@
   display: grid;
   flex: 1;
   grid-template-columns: 1fr 1fr;
+  /* A row is as tall as its request's words: where that is too much, the slots scroll. */
+  grid-auto-rows: max-content;
   align-content: start;
   gap: 8px;
   min-height: 0;
@@ -438,6 +440,11 @@
   align-items: center;
   gap: 8px;
   min-height: 44px;
+}
+
+/* A recording's foot is short: with nothing to press it takes no more than its line. */
+.compact.past .foot:not(:has(button)) {
+  min-height: 0;
 }
 
 .change {

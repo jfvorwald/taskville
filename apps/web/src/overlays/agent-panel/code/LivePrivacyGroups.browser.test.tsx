@@ -47,28 +47,25 @@ async function show(specs: CallSpec[], privacy = true) {
 }
 
 describe("grouped Read card under privacy", () => {
-  it("keeps the count and the file names, and no body", async () => {
+  it("keeps the count, with no path and no body", async () => {
     const { text, html } = await show([
       read(1, "/r/src/first-file.ts"),
       read(2, "/r/src/second-file.ts"),
       read(3, "/r/src/third-file.ts"),
     ]);
     expect(text).toContain("Read 3 files");
-    for (const name of ["first-file.ts", "second-file.ts", "third-file.ts"])
-      expect(text).toContain(name);
+    for (const out of [text, html]) expect(out).not.toMatch(/-file|\/r\/|\.ts\b/u);
     for (const out of [text, html]) expect(out).not.toContain("BODY_SENTINEL_READ");
   });
 
-  it("bounds a long name and hides a multi-line name", async () => {
+  it("shows no part of a long or a multi-line path", async () => {
     const { text, html } = await show([
       read(1, LONG),
       read(2, MULTI),
       read(3, "/r/src/plain-file.ts"),
     ]);
     expect(text).toContain("Read 3 files");
-    expect(text).toContain("long-end.ts");
-    expect(text).toContain("path hidden");
-    expect(text).toContain("plain-file.ts");
+    for (const out of [text, html]) expect(out).not.toMatch(/long-end|plain-file|\/r\/|\.ts\b/u);
     for (const out of [text, html]) {
       expect(out).not.toContain(LONG);
       expect(out).not.toContain("PATH_SENTINEL_LONG");
@@ -83,17 +80,48 @@ describe("grouped Read card under privacy", () => {
   });
 });
 
+// M11.19: the sentence and Details count the same thing.
+describe("grouped Read card that reads a file more than once", () => {
+  const twice = [read(1, "/r/src/first-file.ts"), read(2, "/r/src/first-file.ts")];
+  const detailed = async () => {
+    await articles()
+      .getByRole("button", { name: /details/i })
+      .click();
+    await paint();
+    return slot().element().textContent ?? "";
+  };
+
+  for (const privacy of [true, false]) {
+    it(`says the file and the times, privacy ${privacy ? "on" : "off"}`, async () => {
+      const { text } = await show(twice, privacy);
+      expect(text).toContain("Read 1 file, 2 times");
+      expect(text).not.toContain("2 files");
+    });
+  }
+
+  it("counts the files of a longer run in both places", async () => {
+    await show([...twice, read(3, "/r/src/b.ts")]);
+    expect(slot().element().textContent).toContain("Read 2 files, 3 times");
+    expect((await detailed()).match(/\d+ files?/gu)).toEqual(["2 files", "2 files"]);
+  });
+
+  it("says only the times where a call records no file", async () => {
+    await show([read(1, "/r/src/b.ts"), read(2, "/r/src/c.ts", { filePaths: [] })]);
+    expect(slot().element().textContent).toContain("Read 2 times");
+    expect(await detailed()).not.toMatch(/\d+ files?/u);
+  });
+});
+
 describe("grouped Search card under privacy", () => {
-  it("keeps the count and bounded file names, no pattern and no body", async () => {
+  it("keeps the counts, with no path, pattern or body", async () => {
     const { text, html } = await show([
       grep(1, "/r/src/hit-one.ts"),
       grep(2, LONG),
       grep(3, MULTI),
     ]);
     expect(text).toContain("Searched 3 times");
-    expect(text).toContain("hit-one.ts");
-    expect(text).toContain("long-end.ts");
-    expect(text).toContain("path hidden");
+    expect(text).toContain("3 files");
+    for (const out of [text, html]) expect(out).not.toMatch(/hit-one|long-end|\/r\/|\.ts\b/u);
     for (const out of [text, html]) {
       expect(out).not.toContain("BODY_SENTINEL_GREP");
       expect(out).not.toContain("PATTERN_SENTINEL");

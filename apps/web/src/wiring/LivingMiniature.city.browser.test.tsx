@@ -1,393 +1,69 @@
-import { act, StrictMode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act } from "react";
+import { describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { render } from "vitest-browser-react";
-import { loadMoment } from "../../../../fixtures/moments/index.ts";
 import { BRIDGE_SOURCE_ID } from "../../../../packages/domain/src/reducer/attention/index.ts";
-import {
-  projectStateHash,
-  REDUCER_VERSION,
-  replay,
-} from "../../../../packages/domain/src/reducer/index.ts";
 import { storedEnvelopeSchemas } from "../../../../packages/protocol/src/index.ts";
-import { at, eventLog, FakeCityEngine, SECRET, sse } from "../../test/data/fake-city-engine.ts";
-import { App } from "../App.tsx";
+import { at, eventLog } from "../../test/data/fake-city-engine.ts";
 import { getSoundscape } from "../audio/index.ts";
-import { envelopeFor } from "../city/crew/envelopes/envelopes.ts";
 import { feedFocus } from "../city/crew/envelopes/feedFocus.ts";
 import { fileScreenStore } from "../city/crew/file-screen/fileScreenStore.ts";
 import { selectionStore } from "../city/interaction/selection.ts";
 import type { StoredEnvelope } from "../data/domain.ts";
-import { DEFAULT_PROJECT_ID, selectProject } from "../data/project.ts";
+import { filterProject } from "../data/project.ts";
 import { dataStore } from "../data/store.ts";
 import { attentionStore } from "../overlays/header/attentionSync.ts";
 import { getSettingsStore } from "../overlays/settings/store.ts";
 import { pickQuip } from "../quips/index.ts";
 import "../styles/tokens.css";
-import { createCityPreview } from "./cityPreview.ts";
+import {
+  ARCHIVE,
+  ARCHIVE_LABEL,
+  appEngine,
+  asks,
+  card,
+  controls,
+  crew,
+  everydayEngine,
+  highlight,
+  livingPage,
+  member,
+  mount,
+  panelCost,
+  panelName,
+  panelTab,
+  projectsShown,
+  row,
+  rowName,
+  rows,
+  twin,
+  twins,
+  WAIT,
+  withArchive,
+} from "./livingMiniature.fixture.tsx";
+import { audio, pairing } from "./livingMiniature.mocks.tsx";
 
-// M11.22: the all-project city, mounted in the test-hook build in place of the one-project view.
+// M11.19: what the live city of all projects shows.
 // The engine is scripted; all data is synthetic.
-
-const audio = vi.hoisted(() => ({ cues: [] as string[] }));
-vi.mock("../audio/backend.ts", () => ({
-  createWebAudioBackend: () => ({
-    async start() {},
-    setVolume() {},
-    playCue(cue: string) {
-      audio.cues.push(cue);
-    },
-    startLoop() {},
-    stopLoop() {},
-    silence() {},
-  }),
-}));
-vi.mock("../audio/loops.ts", () => ({ loadAmbientLoop: async () => new ArrayBuffer(0) }));
-
-// The Everyday fixture names its Git events with the watcher's hash, and the watcher runs git.
-vi.mock("../../../engine/src/sources/git/watcher.ts", () => ({
-  shortHash: (text: string) => `${text.length}`,
-}));
-
-const pairing = vi.hoisted(() => {
-  let state: { status: string; secret?: string } = { status: "paired", secret: "s3cret" };
-  const listeners = new Set<() => void>();
-  return {
-    get: () => state,
-    set(next: { status: string; secret?: string }) {
-      state = next;
-      for (const listener of listeners) listener();
-    },
-    subscribe(listener: () => void) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-  };
-});
-vi.mock("../pairing/session.tsx", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../pairing/session.tsx")>();
-  const { useSyncExternalStore } = await import("react");
-  return {
-    ...actual,
-    usePairing: () => ({
-      state: useSyncExternalStore(pairing.subscribe, pairing.get),
-      retry: () => {},
-    }),
-  };
-});
-vi.mock("../pairing/PairingNotice.tsx", () => ({ PairingNotice: () => <p>Not paired</p> }));
-
-const WAIT = { timeout: 30_000 };
-vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
-
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
-
-/**
- * The scripted city engine plus the routes the whole app also calls, and a count of the streams
- * that are open: the city stream, a project stream or the attention feed.
- */
-function appEngine(engine = new FakeCityEngine()) {
-  const feeds = new Set<AbortSignal>();
-  const commands: Record<string, unknown>[] = [];
-  const inputs = new Map<string, unknown>();
-  const costs: string[] = [];
-  let peak = 0;
-  const open = () => engine.openStreams + feeds.size;
-  const fetcher = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const url = new URL(String(input), location.origin);
-    const parts = url.pathname.split("/").slice(2).map(decodeURIComponent);
-    const [area, id = "", leaf] = parts;
-    if (url.pathname === "/v1/attention/events" && !url.searchParams.has("view")) {
-      engine.requests.push({ url: String(input), headers: new Headers(init?.headers) });
-      const signal = init?.signal as AbortSignal;
-      signal.throwIfAborted();
-      const body = new ReadableStream<Uint8Array>({
-        start(controller) {
-          feeds.add(signal);
-          const first = sse("snapshot", { projects: [], computedAt: at(30) });
-          controller.enqueue(new TextEncoder().encode(first));
-          signal.addEventListener("abort", () => {
-            feeds.delete(signal);
-            controller.error(new DOMException("aborted", "AbortError"));
-          });
-        },
-      });
-      peak = Math.max(peak, open());
-      return new Response(body);
-    }
-    if (area === "projects" && leaf === "timelines") {
-      const log = engine.log(id);
-      const timeline = {
-        id: `live:${id}`,
-        kind: "live",
-        projectId: id,
-        firstSequence: 1,
-        lastSequence: log.length,
-        firstAt: log[0]?.receivedAt,
-        lastAt: log.at(-1)?.receivedAt,
-        eventCount: log.length,
-      };
-      return json({ projectId: id, timelines: [timeline] });
-    }
-    if (area === "timelines" && leaf === "state") {
-      const projectId = id.slice("live:".length);
-      const cursor = Number(url.searchParams.get("at"));
-      const state = replay(projectId, engine.log(projectId).slice(0, cursor));
-      return json({
-        timelineId: id,
-        at: state.head,
-        cursor: state.head,
-        reducerVersion: REDUCER_VERSION,
-        stateHash: projectStateHash(state),
-        state,
-        attention: [],
-        computedAt: at(30),
-      });
-    }
-    if (area === "requests" && leaf === "input") {
-      const held = inputs.get(`${url.searchParams.get("projectId")} ${id}`);
-      return held === undefined ? new Response("{}", { status: 404 }) : json(held);
-    }
-    // The engine keys cost by agent ID alone.
-    if (area === "agents" && leaf === "cost") {
-      costs.push(id);
-      const tokens = { input: 1000, output: 200, cacheRead: 0, cacheCreation: 0 };
-      return json({ tokens, costUsd: 1.5 });
-    }
-    if (url.pathname === "/v1/commands") {
-      commands.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
-      return json({ command: { id: `c${commands.length}`, status: "delivered" } });
-    }
-    const response = await engine.fetch(input, init);
-    peak = Math.max(peak, open());
-    return response;
-  };
-  return {
-    engine,
-    commands,
-    /** The agent IDs whose cost was asked for. */
-    costs,
-    /** What the bridge holds for a project's request. */
-    hold(projectId: string, requestId: string, command: string) {
-      inputs.set(`${projectId} ${requestId}`, {
-        requestId,
-        projectId,
-        sessionId: "s1",
-        toolName: "Bash",
-        toolInput: { command },
-      });
-    },
-    fetch: fetcher,
-    urls: () => engine.requests.map((r) => r.url),
-    cityUrls: () => engine.requests.map((r) => r.url).filter((u) => u.includes("view=city")),
-    open,
-    peak: () => peak,
-  };
-}
-
-const everyday = loadMoment("everyday");
-const scored = everyday.events.filter((event) => event.atMs <= 30_000).map((event) => event.stored);
-/** Which project each Everyday agent belongs to. */
-const projectOfAgent = new Map(
-  scored.flatMap((e) => (e.agentId === undefined ? [] : [[e.agentId, e.projectId] as const])),
+vi.mock(
+  "../audio/backend.ts",
+  async () => (await import("./livingMiniature.mocks.tsx")).audioBackend,
+);
+vi.mock("../audio/loops.ts", async () => (await import("./livingMiniature.mocks.tsx")).audioLoops);
+vi.mock(
+  "../../../engine/src/sources/git/watcher.ts",
+  async () => (await import("./livingMiniature.mocks.tsx")).watcher,
+);
+vi.mock(
+  "../pairing/PairingNotice.tsx",
+  async () => (await import("./livingMiniature.mocks.tsx")).pairingNotice,
+);
+vi.mock("../pairing/session.tsx", async (original) =>
+  (await import("./livingMiniature.mocks.tsx")).pairingSession(await original()),
 );
 
-/** Both Everyday projects at 00:30. */
-function everydayEngine() {
-  const engine = new FakeCityEngine();
-  for (const project of everyday.projects) {
-    engine.add(
-      project.id,
-      scored.filter((event) => event.projectId === project.id),
-    );
-    const held = engine.projects.get(project.id);
-    if (held) held.name = project.name;
-  }
-  return appEngine(engine);
-}
+livingPage();
 
-/** A project whose agent, session and request IDs are the same as every other one's. */
-function twin(name: string) {
-  const emit = eventLog(name);
-  const ids = { agentId: "lead", sessionId: "s1" };
-  const events = [
-    emit(
-      "agent.registered",
-      { sourceAgentId: "lead", displayName: `${name} lead`, role: "dev", kind: "session" },
-      ids,
-    ),
-    emit("session.started", { workingDirectory: `/synthetic/${name}` }, ids),
-    emit(
-      "request.opened",
-      {
-        requestId: "r1",
-        kind: "permission",
-        toolName: "Bash",
-        inputPreview: JSON.stringify({ command: `echo ${name}` }),
-      },
-      { ...ids, sourceId: BRIDGE_SOURCE_ID },
-    ),
-  ];
-  return { emit, ids, events };
-}
-
-function twins() {
-  const harness = appEngine();
-  const projects = { alpha: twin("alpha"), beta: twin("beta") };
-  for (const [name, { events }] of Object.entries(projects)) {
-    harness.engine.add(name, events);
-    harness.hold(name, "r1", `echo exact-${name}`);
-  }
-  return { ...harness, projects };
-}
-
-/** A registered session agent. */
-const member = (emit: ReturnType<typeof eventLog>, id: string, displayName: string) =>
-  emit(
-    "agent.registered",
-    { sourceAgentId: id, displayName, role: "dev", kind: "session" },
-    { agentId: id },
-  );
-
-/** A new agent that asks for permission at once. */
-const asks = (emit: ReturnType<typeof eventLog>, agentId: string, requestId: string) => [
-  member(emit, agentId, agentId),
-  emit(
-    "request.opened",
-    { requestId, kind: "permission", toolName: "Bash" },
-    { agentId, sourceId: BRIDGE_SOURCE_ID },
-  ),
-];
-
-const panelName = () =>
-  document.querySelector('[data-testid="agent-panel-name"]')?.textContent ?? null;
-const panelCost = () => document.querySelector('[data-testid="agent-panel-cost"]');
-const panelTab = () =>
-  document.querySelector('[data-testid="agent-panel-tab-slot"]')?.getAttribute("data-tab");
-
-/** A lead with a subagent, editing a file: the same IDs in every project. */
-function crew(name: string) {
-  const emit = eventLog(name);
-  const agent = (id: string, displayName: string, kind: string, parentAgentId?: string) =>
-    emit(
-      "agent.registered",
-      {
-        sourceAgentId: id,
-        displayName,
-        role: "dev",
-        kind,
-        ...(parentAgentId === undefined ? {} : { parentAgentId }),
-      },
-      { agentId: id },
-    );
-  return [
-    agent("lead", `${name} lead`, "session"),
-    agent("helper", `${name} scout`, "subagent", "lead"),
-    emit("session.started", {}, { agentId: "lead", sessionId: "s1" }),
-    emit(
-      "tool_call.started",
-      { toolCallId: "t1", toolName: "Edit", filePaths: [`/synthetic/${name}/notes.md`] },
-      { agentId: "lead", sessionId: "s1" },
-    ),
-  ];
-}
-
-/** Everything that can be pressed along the top of the page. */
-const controls = () =>
-  [...document.querySelectorAll<HTMLElement>("button, select")].filter((element) => {
-    const box = element.getBoundingClientRect();
-    return box.height > 0 && box.top < 70;
-  });
-
-const highlight = () =>
-  (
-    window as unknown as {
-      __taskvilleCrewHighlight?: () => { parentId: string; familyIds: string[] } | null;
-    }
-  ).__taskvilleCrewHighlight?.();
-
-const rows = () => [
-  ...document.querySelectorAll<HTMLElement>('[data-testid="agent-list"] [data-agent-id]'),
-];
-const projectsShown = () =>
-  new Set(rows().flatMap((row) => projectOfAgent.get(row.dataset.agentId ?? "") ?? [])).size;
-const card = () => document.querySelector('[data-testid="action-card"]');
-/** The row's own name: a helper's row also names its parent. */
-const rowName = (r: HTMLElement) => r.querySelector("span")?.textContent ?? "";
-const row = (name: RegExp) => page.getByRole("row", { name });
-
-let view: Awaited<ReturnType<typeof render>> | undefined;
-const viewport = { width: window.innerWidth, height: window.innerHeight };
-
-const ARCHIVE = "archive:5f0d0000-0000-4000-8000-000000000001";
-const ARCHIVE_LABEL =
-  "Everything the harbour restoration team did before the autumn storms of 2025";
-
-/** One archive in every project: a copy of `project`'s record under its own ID. */
-function withArchive(served: typeof fetch, project: string): typeof fetch {
-  return async (input, init) => {
-    const asked = new URL(String(input), location.origin);
-    const path = decodeURIComponent(asked.pathname);
-    if (/^\/v1\/projects\/[^/]+\/timelines$/u.test(path)) {
-      const body = (await (await served(input, init)).json()) as { timelines: object[] };
-      const copy = {
-        ...body.timelines[0],
-        id: ARCHIVE,
-        kind: "archive",
-        archiveKind: "git",
-        label: ARCHIVE_LABEL,
-      };
-      return Response.json({ ...body, timelines: [...body.timelines, copy] });
-    }
-    if (!path.startsWith(`/v1/timelines/${ARCHIVE}/`)) return served(input, init);
-    asked.pathname = asked.pathname.replace(
-      encodeURIComponent(ARCHIVE),
-      encodeURIComponent(`live:${project}`),
-    );
-    const body = (await (await served(asked, init)).json()) as object;
-    return Response.json("timelineId" in body ? { ...body, timelineId: ARCHIVE } : body);
-  };
-}
-
-async function mount(harness: { fetch: typeof fetch }) {
-  vi.stubGlobal("fetch", harness.fetch);
-  // The page's own root, which the stylesheet gives the whole window.
-  const container = document.body.appendChild(document.createElement("div"));
-  container.id = "root";
-  view = await render(
-    <StrictMode>
-      <App />
-    </StrictMode>,
-    { container },
-  );
-  // The agent list is a drawer at this size (M11.18), closed until asked for.
-  await page.getByRole("button", { name: /^Agents \d+$/ }).click(WAIT);
-}
-
-beforeEach(async () => {
-  vi.stubEnv("VITE_TV_TEST_HOOKS", "1");
-  pairing.set({ status: "paired", secret: SECRET });
-  window.localStorage.removeItem("taskville.project");
-  selectProject(DEFAULT_PROJECT_ID);
-  selectionStore.select(null);
-  attentionStore.setState({ ready: false, feed: {} });
-  dataStore.getState().reset(DEFAULT_PROJECT_ID);
-  audio.cues.length = 0;
-  await page.viewport(1440, 900);
-});
-
-afterEach(async () => {
-  await view?.unmount();
-  view = undefined;
-  document.getElementById("root")?.remove();
-  getSoundscape().disable();
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
-  await page.viewport(viewport.width, viewport.height);
-});
-
-describe("the all-project city preview", () => {
+describe("the all-project city", () => {
   it("shows both projects and six agents over one subscription, also after a remount", async () => {
     const harness = everydayEngine();
     await mount(harness);
@@ -529,40 +205,6 @@ describe("the all-project city preview", () => {
     expect(heard()).not.toMatch(/later\.ts/);
   });
 
-  it("selects and answers by project and ID when every ID repeats", async () => {
-    const harness = twins();
-    await mount(harness);
-    await expect.poll(() => rows().length, WAIT).toBe(2);
-    expect(new Set(rows().map((r) => r.dataset.agentId)).size).toBe(2);
-
-    await row(/beta lead/).click();
-    await expect.poll(() => card()?.textContent, WAIT).toContain("echo exact-beta");
-    expect(card()?.textContent).not.toContain("alpha");
-    await expect.poll(() => harness.cityUrls().at(-1), WAIT).toContain("selected=beta");
-
-    const allow = page.getByRole("button", { name: "Allow once" });
-    await expect.element(allow, WAIT).toBeEnabled();
-    await allow.click();
-    await expect.poll(() => card()?.getAttribute("data-state"), WAIT).toBe("sent");
-    expect(harness.commands).toMatchObject([
-      { type: "permission.decide", projectId: "beta", requestId: "r1" },
-    ]);
-
-    await row(/alpha lead/).click();
-    await expect.poll(() => card()?.textContent, WAIT).toContain("echo exact-alpha");
-    expect(card()?.getAttribute("data-state")).toBe("open");
-    expect(card()?.textContent).not.toContain("beta");
-
-    // What the card was told stays with its project.
-    await row(/beta lead/).click();
-    await expect.poll(() => card()?.getAttribute("data-state"), WAIT).toBe("sent");
-    expect(harness.commands).toHaveLength(1);
-    expect(harness.peak()).toBe(1);
-    for (const bubble of document.querySelectorAll('[data-testid="quip-bubble"]')) {
-      expect(bubble.textContent).not.toContain("echo");
-    }
-  });
-
   it("says a live wait as its recording would, where projects share the IDs (M11.18)", async () => {
     await page.viewport(1440, 900);
     const harness = twins();
@@ -603,7 +245,7 @@ describe("the all-project city preview", () => {
     await getSoundscape().enable();
     // Reading what was already open makes no sound.
     await row(/beta lead/).click();
-    await expect.poll(() => harness.cityUrls().at(-1), WAIT).toContain("selected=beta");
+    await expect.poll(() => dataStore.getState().state?.projectId, WAIT).toBe("beta");
     await expect.poll(() => harness.open(), WAIT).toBe(1);
     expect(audio.cues).toEqual([]);
 
@@ -714,9 +356,9 @@ describe("the all-project city preview", () => {
     await expect.poll(() => harness.commands, WAIT).toMatchObject([{ projectId: "beta" }]);
 
     for (const name of ["impostor", "alpha lead"]) {
-      await row(new RegExp(name)).click();
+      await row(new RegExp(`^${name},`)).click();
       await expect.poll(panelName, WAIT).toBe(name);
-      await expect.poll(() => harness.cityUrls().at(-1), WAIT).toContain("selected=alpha");
+      await expect.poll(() => dataStore.getState().projectId, WAIT).toBe("alpha");
     }
   });
 
@@ -845,7 +487,7 @@ describe("the all-project city preview", () => {
       expect(page.getByRole("button", { name }).elements()).toEqual([]);
     }
 
-    await page.getByRole("button", { name: "Return live" }).click();
+    await page.getByRole("button", { name: /^Back to live/ }).click();
     await expect.poll(() => harness.cityUrls().at(-1), WAIT).not.toContain("observer=true");
     await expect.poll(() => rows().length, WAIT).toBe(2);
     await expect.poll(() => card()?.textContent, WAIT).toContain("echo exact-beta");
@@ -1008,53 +650,70 @@ describe("the all-project city preview", () => {
     expect(card()?.getAttribute("data-readonly")).not.toBe("true");
   });
 
-  it("fits five projects and a long name in the header at 1190 px (M11.18)", async () => {
-    await page.viewport(1190, 705);
-    const harness = appEngine();
-    const names = [
-      "Harbour Restoration and Lighthouse Maintenance Cooperative",
-      "Kite Fen",
-      "Orchard",
-      "Quartz Yard",
-      "Meadowlark",
-    ];
-    names.forEach((name, i) => {
-      const id = `p${i}`;
-      const emit = eventLog(id);
-      harness.engine.add(id, asks(emit, "lead", `r${i}`));
-      const held = harness.engine.projects.get(id);
-      if (held) held.name = name;
-    });
-    await mount(harness);
-    await expect.element(page.getByRole("button", { name: /^5 need you$/ }), WAIT).toBeVisible();
-    await expect.poll(() => controls().length, WAIT).toBeGreaterThan(6);
-    const shown = controls();
-    for (const name of document.querySelectorAll<HTMLElement>('[data-slot="header"] bdi')) {
-      // Only a long name may be shortened, and it says itself in full when pointed at.
-      if ((name.textContent ?? "").length <= 10) {
-        expect(name.scrollWidth, `${name.textContent} whole`).toBeLessThanOrEqual(name.clientWidth);
-      } else expect(name.closest("button")?.title).toBe(name.textContent);
-    }
-    for (const [i, one] of shown.entries()) {
-      const a = one.getBoundingClientRect();
-      const what = one.getAttribute("aria-label") ?? one.textContent;
-      expect(a.left, `${what} inside`).toBeGreaterThanOrEqual(0);
-      expect(a.right, `${what} inside`).toBeLessThanOrEqual(1190);
-      expect(a.width, `${what} wide`).toBeGreaterThanOrEqual(44);
-      // A filter's name may be shortened; nothing else is cut.
-      if (one.querySelector("bdi") === null) {
-        expect(one.scrollWidth, `${what} whole`).toBeLessThanOrEqual(one.clientWidth);
+  it.each([
+    [1190, 705, false, 1],
+    [1190, 705, true, 1],
+    [1440, 900, false, 4],
+    [1440, 900, true, 4],
+  ])(
+    "fits five projects and long names in the header at %i x %i, one chosen: %s, long: %i (M11.18)",
+    async (width, height, chosen, long) => {
+      await page.viewport(width, height);
+      const harness = appEngine();
+      const names = [
+        "Harbour Restoration and Lighthouse Maintenance Cooperative",
+        "Kite Fen",
+        "Orchard",
+        "Quartz Yard",
+        "Meadowlark",
+      ];
+      for (let i = 1; i < long; i++) names[i] = `${names[i]} Reclamation and Survey Works`;
+      names.forEach((name, i) => {
+        const id = `p${i}`;
+        const emit = eventLog(id);
+        harness.engine.add(id, asks(emit, "lead", `r${i}`));
+        const held = harness.engine.projects.get(id);
+        if (held) held.name = name;
+      });
+      await mount(harness);
+      await expect.element(page.getByRole("button", { name: /^5 need you$/ }), WAIT).toBeVisible();
+      await expect.poll(() => controls().length, WAIT).toBeGreaterThan(6);
+      if (chosen) {
+        await page.getByRole("button", { name: /^Harbour / }).click();
+        await expect
+          .element(page.getByRole("button", { name: "All projects" }), WAIT)
+          .toBeVisible();
       }
-      for (const two of shown.slice(i + 1)) {
-        const b = two.getBoundingClientRect();
-        const apart =
-          a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
-        expect(apart, `${what} over ${two.getAttribute("aria-label") ?? two.textContent}`).toBe(
-          true,
-        );
+      const shown = controls();
+      for (const name of document.querySelectorAll<HTMLElement>('[data-slot="header"] bdi')) {
+        // Only a long name may be shortened, and it says itself in full when pointed at.
+        if ((name.textContent ?? "").length <= 10) {
+          expect(name.scrollWidth, `${name.textContent} whole`).toBeLessThanOrEqual(
+            name.clientWidth,
+          );
+        } else expect(name.closest("button")?.title).toBe(name.textContent);
       }
-    }
-  });
+      for (const [i, one] of shown.entries()) {
+        const a = one.getBoundingClientRect();
+        const what = one.getAttribute("aria-label") ?? one.textContent;
+        expect(a.left, `${what} inside`).toBeGreaterThanOrEqual(0);
+        expect(a.right, `${what} inside`).toBeLessThanOrEqual(width);
+        expect(a.width, `${what} wide`).toBeGreaterThanOrEqual(44);
+        // A filter's name may be shortened; nothing else is cut.
+        if (one.querySelector("bdi") === null) {
+          expect(one.scrollWidth, `${what} whole`).toBeLessThanOrEqual(one.clientWidth);
+        }
+        for (const two of shown.slice(i + 1)) {
+          const b = two.getBoundingClientRect();
+          const apart =
+            a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+          expect(apart, `${what} over ${two.getAttribute("aria-label") ?? two.textContent}`).toBe(
+            true,
+          );
+        }
+      }
+    },
+  );
 
   it.each([true, false])(
     "overlaps nothing at 1190 px with an open request in History, a long archive: %s (M11.18)",
@@ -1130,7 +789,8 @@ describe("the all-project city preview", () => {
     await mount(harness);
     await expect.poll(() => rows().length, WAIT).toBe(2);
     await page.getByRole("button", { name: "Close the agent list" }).click();
-    act(() => selectProject(of));
+    // The filter says whose recording H opens (M11.19).
+    act(() => filterProject(of));
     await userEvent.keyboard("h");
     await expect.poll(() => document.querySelector('[title^="HISTORY"]'), WAIT).not.toBeNull();
     // Both projects call their agent "lead" and their request "r1".
@@ -1223,24 +883,19 @@ describe("the all-project city preview", () => {
     }
   });
 
-  it("falls back to the one-project view on an engine without the city view", async () => {
+  it("says so on an engine without the city view, and opens no second viewer", async () => {
     const harness = twins();
     harness.engine.old = true;
-    await mount(harness);
+    await mount(harness, { list: false });
 
-    // Today's two streams: the project shown and the attention feed.
-    await expect.poll(() => [rows().length, harness.open()], WAIT).toEqual([1, 2]);
-    await expect
-      .poll(() => harness.urls().some((u) => u.includes("/events?after=")), WAIT)
-      .toBe(true);
-    await expect.poll(() => harness.urls(), WAIT).toContain("/v1/attention/events");
-    // The city was asked at mount only (twice at most: StrictMode mounts twice).
-    const asked = harness.cityUrls().length;
-    expect(asked).toBeLessThanOrEqual(2);
-    await row(/lead/).click();
-    await expect.element(page.getByRole("button", { name: "Allow once" }), WAIT).toBeVisible();
-    expect([rows().length, harness.open()]).toEqual([1, 2]);
-    expect(harness.cityUrls()).toHaveLength(asked);
+    await expect.element(page.getByText(/too old to show the city/), WAIT).toBeVisible();
+    await expect.poll(() => harness.open(), WAIT).toBe(0);
+    const asked = harness.urls();
+    expect(asked.filter((u) => u.includes("/events?after="))).toEqual([]);
+    expect(asked.filter((u) => u === "/v1/attention/events")).toEqual([]);
+    expect(asked.filter((u) => u.includes("/snapshot"))).toEqual([]);
+    expect(card()).toBeNull();
+    expect(page.getByRole("button", { name: /^(Allow once|Deny)$/ }).elements()).toEqual([]);
   });
 
   it("closes the stream and empties what it held on unpair", async () => {
@@ -1274,221 +929,5 @@ describe("the all-project city preview", () => {
     expect(attentionStore.getState().feed).toEqual({});
     expect(dataStore.getState().state).toBeNull();
     expect(harness.open()).toBe(0);
-  });
-
-  it("changes nothing in an ordinary build", async () => {
-    vi.stubEnv("VITE_TV_TEST_HOOKS", "");
-    const harness = twins();
-    await mount(harness);
-
-    await expect.poll(() => [rows().length, harness.open()], WAIT).toEqual([1, 2]);
-    expect(harness.cityUrls()).toEqual([]);
-  });
-});
-
-describe("the events the city scene hears", () => {
-  it("are the live ones, and never let one project act on another's", async () => {
-    const alpha = eventLog("alpha");
-    const beta = eventLog("beta");
-    // A registered agent has a name; one only seen connecting has none.
-    const agent = (emit: typeof alpha, id: string) =>
-      emit(
-        "agent.registered",
-        { sourceAgentId: id, displayName: id, role: "dev", kind: "session" },
-        { agentId: id },
-      );
-    const unnamed = (emit: typeof alpha) => emit("agent.connected", {}, { agentId: "lead" });
-    const tests = (emit: typeof alpha, failed: number) =>
-      emit("test.result", { passed: 1, failed, skipped: 0 });
-    const harness = appEngine();
-    harness.engine.add("alpha", [unnamed(alpha), agent(alpha, "friend")]);
-    harness.engine.add("beta", [unnamed(beta), agent(beta, "helper")]);
-    vi.stubGlobal("fetch", harness.fetch);
-
-    const preview = createCityPreview();
-    const heard: StoredEnvelope[] = [];
-    preview.scene.onEvent((event) => heard.push(event));
-    const stop = preview.start(SECRET, () => {});
-    const agents = () => Object.values(preview.scene.getState().state?.agents ?? {});
-    try {
-      await expect.poll(() => agents().length, WAIT).toBe(4);
-      expect(heard).toEqual([]);
-      // Two agents, one ID, no name: the project put in front of the ID is never shown.
-      expect(
-        agents()
-          .filter((a) => a.id.includes("lead"))
-          .map((a) => a.displayName ?? "")
-          .sort(),
-      ).toEqual(["", "lead"]);
-
-      harness.engine.publish(tests(alpha, 1));
-      harness.engine.publish(tests(beta, 0));
-      await expect
-        .poll(() => heard.map((e) => e.type), WAIT)
-        .toEqual(["test.result", "test.result"]);
-      const [red, green] = heard;
-      expect(red?.agentId).toBeDefined();
-      expect(green?.agentId).toBeDefined();
-      expect(green?.agentId).not.toBe(red?.agentId);
-    } finally {
-      stop();
-    }
-  });
-
-  it("lead a message to the agent its sender's own project calls by that name", async () => {
-    const alpha = eventLog("alpha");
-    const beta = eventLog("beta");
-    const harness = appEngine();
-    harness.engine.add("alpha", [member(alpha, "lead", "lead"), member(alpha, "scout", "scout")]);
-    harness.engine.add("beta", [
-      member(beta, "lead", "lead"),
-      member(beta, "scout", "scout"),
-      member(beta, "helper", "helper"),
-    ]);
-    vi.stubGlobal("fetch", harness.fetch);
-
-    const preview = createCityPreview();
-    const agents = () => preview.scene.getState().state?.agents ?? {};
-    const sent: unknown[] = [];
-    // One broken listener does not starve the others, as the store promises.
-    preview.scene.onEvent(() => {
-      throw new Error("broken listener");
-    });
-    // As the envelope layer does it: the agents are read as the event is heard.
-    preview.scene.onEvent((event) => {
-      const envelope = envelopeFor(event, agents(), 0);
-      sent.push({ from: envelope?.fromAgentId, to: envelope?.toAgentId });
-    });
-    const stop = preview.start(SECRET, () => {});
-    const say = (emit: typeof alpha, to: string) =>
-      emit("team.message", { to, kind: "message" }, { agentId: "lead" });
-    try {
-      await expect.poll(() => Object.keys(agents()).length, WAIT).toBe(5);
-      harness.engine.publish(say(alpha, "scout"));
-      harness.engine.publish(say(beta, "scout"));
-      // Alpha has no helper, and beta's is not who it wrote to.
-      harness.engine.publish(say(alpha, "helper"));
-      const inBeta = (id: string) => JSON.stringify(["beta", id]);
-      await expect
-        .poll(() => sent, WAIT)
-        .toEqual([
-          { from: "lead", to: "scout" },
-          { from: inBeta("lead"), to: inBeta("scout") },
-          { from: "lead", to: null },
-        ]);
-      expect(Object.keys(agents())).toHaveLength(5);
-    } finally {
-      stop();
-    }
-  });
-
-  it("do not call a project that is still catching up quiet", async () => {
-    const alpha = eventLog("alpha");
-    const beta = eventLog("beta");
-    const connected = (emit: typeof alpha, agentId: string) =>
-      emit("agent.connected", {}, { agentId });
-    const harness = appEngine();
-    harness.engine.add("alpha", [connected(alpha, "a1")]);
-    harness.engine.add("beta", [connected(beta, "b1")]);
-    vi.stubGlobal("fetch", harness.fetch);
-
-    const preview = createCityPreview();
-    const stop = preview.start(SECRET, () => {});
-    const silent = () =>
-      preview.scene
-        .getState()
-        .attention.filter((record) => record.kind === "silent")
-        .map((record) => record.agentId)
-        .sort();
-    try {
-      await expect.poll(silent, WAIT).toEqual(["a1", "b1"]);
-      const slow = harness.engine.hold((url) => url.includes("beta") && !url.includes("view=city"));
-      harness.engine.drop();
-      harness.engine.append(connected(beta, "b2"));
-      await expect.poll(() => slow.held(), WAIT).toBeGreaterThan(0);
-      await expect.poll(() => preview.scene.getState().connection, WAIT).toBe("live");
-      await expect.poll(silent, WAIT).toEqual(["a1"]);
-      expect(preview.scene.getState().counts.trouble).toBe(1);
-
-      slow.release();
-      await expect.poll(silent, WAIT).toEqual(["a1", "b1", "b2"]);
-      expect(preview.scene.getState().counts.trouble).toBe(3);
-    } finally {
-      stop();
-    }
-  });
-
-  it("do not call a project quiet before its first catch-up ends", async () => {
-    const alpha = eventLog("alpha");
-    const beta = eventLog("beta");
-    const connected = (emit: typeof alpha, agentId: string) =>
-      emit("agent.connected", {}, { agentId });
-    const harness = appEngine();
-    harness.engine.add("alpha", [connected(alpha, "a1")]);
-    harness.engine.add("beta", [connected(beta, "b1"), connected(beta, "b2")]);
-    harness.engine.snapshotAt.set("beta", 1);
-    const slow = harness.engine.hold((url) => url.includes("/timelines/"));
-    vi.stubGlobal("fetch", harness.fetch);
-
-    const preview = createCityPreview();
-    const stop = preview.start(SECRET, () => {});
-    const { getState } = preview.scene;
-    const silent = () =>
-      getState()
-        .attention.filter((record) => record.kind === "silent")
-        .map((record) => record.agentId)
-        .sort();
-    try {
-      await expect.poll(() => slow.held(), WAIT).toBeGreaterThan(0);
-      await expect.poll(() => Object.keys(getState().state?.agents ?? {}), WAIT).toHaveLength(2);
-      await expect.poll(silent, WAIT).toEqual(["a1"]);
-      expect(Object.keys(attentionStore.getState().feed)).toEqual(["alpha"]);
-      slow.release();
-      await expect.poll(silent, WAIT).toEqual(["a1", "b1", "b2"]);
-    } finally {
-      stop();
-    }
-  });
-
-  it("leave no feed link behind when the preview stops", async () => {
-    const harness = twins();
-    vi.stubGlobal("fetch", harness.fetch);
-    const stop = createCityPreview().start(SECRET, () => {});
-    feedFocus.request("lead", "envelope-1");
-    stop();
-    expect(feedFocus.getSnapshot()).toBeNull();
-  });
-
-  it("name the requester of a card from the project that holds the request", async () => {
-    const harness = twins();
-    vi.stubGlobal("fetch", harness.fetch);
-    const preview = createCityPreview();
-    const stop = preview.start(SECRET, () => {});
-    const inBeta = (id: string) => JSON.stringify(["beta", id]);
-    try {
-      await expect
-        .poll(() => preview.scene.getState().state?.requests[inBeta("r1")]?.state, WAIT)
-        .toBe("open");
-      const target = preview.plain({
-        agentId: inBeta("lead"),
-        agentName: "someone else",
-        requestId: inBeta("r1"),
-        sessionId: inBeta("s1"),
-        toolName: "Bash",
-        inputPreview: undefined,
-        reason: undefined,
-        sinceMs: 0,
-        answerable: true,
-        requestState: "open",
-      });
-      expect(target).toMatchObject({
-        agentId: "lead",
-        agentName: "beta lead",
-        requestId: "r1",
-        sessionId: "s1",
-      });
-    } finally {
-      stop();
-    }
   });
 });

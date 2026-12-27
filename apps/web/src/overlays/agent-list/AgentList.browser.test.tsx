@@ -33,6 +33,7 @@ const rows = [
 function props(selectedId: string | null): OverlayProps {
   return {
     mode: "live",
+    surface: "browser",
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
     },

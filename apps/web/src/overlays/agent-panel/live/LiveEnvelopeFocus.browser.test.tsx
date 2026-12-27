@@ -57,6 +57,7 @@ function seedStore(): DataStore {
       [teammate("pip", "Pip"), teammate("bo", "Bo")].map((a) => [a.id, a]),
     ),
   } as unknown as ProjectState);
+  store.getState().setConnection("live");
   return store;
 }
 
@@ -146,6 +147,7 @@ afterEach(() => vi.unstubAllGlobals());
 function props(selectedId: string): OverlayProps {
   return {
     mode: "live",
+    surface: "browser",
     selection: { selectedId, select: vi.fn() },
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },

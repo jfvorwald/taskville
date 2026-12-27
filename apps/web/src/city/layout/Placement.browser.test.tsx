@@ -933,6 +933,7 @@ it("keeps fully framed landmark signs visible after four keyboard turns in eithe
           <CameraDriver />
         </Canvas>
         <CameraControls
+          surface="browser"
           mode="live"
           selectors={{
             counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
@@ -1535,7 +1536,7 @@ it("gives a Workshop parent and its first three helpers distinct projected space
           }}
         >
           <CityScene layout={layout} />
-          <CityAgents store={store} anchors={anchors} reducedMotion />
+          <CityAgents surface="browser" store={store} anchors={anchors} reducedMotion />
           <SubagentCrew store={store} anchors={anchors} />
         </Canvas>
       </div>,

@@ -1,9 +1,13 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { type Surface, withholds } from "../../data/capabilities.ts";
 import { drawer } from "../../overlays/agent-list/drawer.ts";
+import { useSize } from "../../overlays/header/desktop.ts";
 import { singleKey, typing } from "../../overlays/header/keys.ts";
 import { useHeaderSlot } from "../../overlays/header/slots.ts";
+import { usePrivacy } from "../../overlays/settings/privacy.ts";
 import { getSettingsStore } from "../../overlays/settings/store.ts";
+import { choiceName } from "../archives/archive-timelines.ts";
 import archiveStyles from "../archives/archives.module.css";
 import { TimelinePicker } from "../archives/TimelinePicker.tsx";
 import type { ReplayRate } from "../state/store.ts";
@@ -16,16 +20,45 @@ import styles from "./history.module.css";
 const ON_TOP =
   '[data-testid="action-card"], [data-testid="agent-panel"], [data-escape-first], #settings-panel-body';
 
-export function HistoryControls() {
+export function HistoryControls({ surface }: { surface: Surface }) {
   const slot = useHeaderSlot("history");
   const history = useHistoryPresentation();
   const range = history.range;
+  const privacy = usePrivacy();
+  // Which recording, where it is not the live one.
+  const archive =
+    history.timeline?.kind === "archive"
+      ? ` · ${choiceName(history.timeline, history.timelines, withholds(surface, privacy))}`
+      : "";
   const chipText =
-    history.time === null
-      ? ""
-      : `HISTORY · ${new Date(history.time).toLocaleString()}${
-          history.timeline?.kind === "archive" ? ` · ${history.timeline.label}` : ""
-        }`;
+    history.time === null ? "" : `HISTORY · ${new Date(history.time).toLocaleString()}${archive}`;
+  // Under the desktop size the row shares its width with the way back: a moment of today is said
+  // by its time of day alone. Another day keeps its date.
+  const small = useSize() !== "desktop";
+  const today =
+    history.time !== null && new Date(history.time).toDateString() === new Date().toDateString();
+  const chipShown =
+    small && today && history.time !== null
+      ? `HISTORY · ${new Date(history.time).toLocaleTimeString()}${archive}`
+      : chipText;
+  // The list under the city ends where the recording's controls begin.
+  const controls = useRef<HTMLDivElement>(null);
+  const controlled = history.mode === "history" && range !== null && history.time !== null;
+  useLayoutEffect(() => {
+    const panel = controls.current;
+    const root = panel?.parentElement;
+    if (!controlled || !panel || !root) return;
+    const place = () =>
+      root.style.setProperty("--tv-past", `${root.clientHeight - panel.offsetTop + 4}px`);
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(panel);
+    observer.observe(root);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--tv-past");
+    };
+  }, [controlled]);
   const settings = getSettingsStore();
   const { singleKeys } = useSyncExternalStore(
     settings.subscribe,
@@ -59,7 +92,7 @@ export function HistoryControls() {
       <button
         type="button"
         onClick={history.enter}
-        disabled={history.pending || history.mode === "history"}
+        disabled={(history.pending && !history.choosing) || history.mode === "history"}
         aria-label="History"
         aria-keyshortcuts={singleKeys ? "H" : undefined}
       >
@@ -71,11 +104,16 @@ export function HistoryControls() {
       </button>
       {history.mode === "history" && history.time !== null ? (
         <span className={archiveStyles.chip} title={chipText}>
-          {chipText}
+          {chipShown}
         </span>
       ) : null}
-      <TimelinePicker />
+      <TimelinePicker surface={surface} />
       {history.error ? <span role="status">{history.error}</span> : null}
+      {history.retry ? (
+        <button type="button" data-history-retry="" onClick={history.retry}>
+          Try again
+        </button>
+      ) : null}
     </div>
   );
   return (
@@ -83,7 +121,7 @@ export function HistoryControls() {
       <BackToLive />
       {slot === null ? bar : createPortal(bar, slot)}
       {history.mode === "history" && range && history.time !== null ? (
-        <div className={styles.timeline}>
+        <div className={styles.timeline} ref={controls}>
           <label htmlFor="history-time">Timeline time</label>
           <input
             id="history-time"
@@ -101,25 +139,25 @@ export function HistoryControls() {
               {new Date(history.time).toLocaleString()}
             </span>
           ) : null}
-          <HistoryTimeline />
+          <HistoryTimeline surface={surface} />
           <button type="button" onClick={history.playing ? history.pause : history.play}>
             {history.playing ? "Pause" : "Play"}
           </button>
-          <label htmlFor="history-speed">Playback speed</label>
-          <select
-            id="history-speed"
-            value={history.rate}
-            onChange={(event) => history.setRate(Number(event.currentTarget.value) as ReplayRate)}
-          >
-            {[1, 10, 60, 600].map((rate) => (
-              <option key={rate} value={rate}>
-                {rate}x
-              </option>
-            ))}
-          </select>
-          <button type="button" onClick={history.exit}>
-            Return live
-          </button>
+          {/* The name stays with its list: the two take a new line together. */}
+          <span className={styles.speed}>
+            <label htmlFor="history-speed">Playback speed</label>
+            <select
+              id="history-speed"
+              value={history.rate}
+              onChange={(event) => history.setRate(Number(event.currentTarget.value) as ReplayRate)}
+            >
+              {[1, 10, 60, 600].map((rate) => (
+                <option key={rate} value={rate}>
+                  {rate}x
+                </option>
+              ))}
+            </select>
+          </span>
         </div>
       ) : null}
     </>

@@ -52,6 +52,7 @@ function mount(path: string) {
   });
   const props: OverlayProps = {
     mode: "live",
+    surface: "browser",
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
     },
@@ -81,23 +82,18 @@ describe("AgentPanel header file under privacy", () => {
     expect(text).toContain("/r/src/a.ts");
   });
 
-  it("hides a multi-line path", async () => {
+  it.each([
+    ["a plain", "/r/src/a.ts"],
+    ["a multi-line", MULTI],
+    ["a 4,000 character", LONG],
+  ])("says only that there is a file, for %s path", async (_, path) => {
     getSettingsStore().set("privacyMode", true);
-    const { text, html } = await header(MULTI);
-    expect(text).toContain("path hidden");
+    const { text, html } = await header(path);
+    expect(text).toContain("a file");
     for (const out of [text, html]) {
-      expect(out).not.toContain("PATH_SENTINEL_HEADER");
-      expect(out).not.toContain("secret()");
+      for (const part of ["/r/", "src", "a.ts", "end.ts", "PATH_SENTINEL", "secret()"]) {
+        expect(out).not.toContain(part);
+      }
     }
-  });
-
-  it("bounds a 4,000 character path", async () => {
-    getSettingsStore().set("privacyMode", true);
-    const { text, html } = await header(LONG);
-    for (const out of [text, html]) {
-      expect(out).not.toContain(LONG);
-      expect(out).not.toContain("PATH_SENTINEL_LONG");
-    }
-    expect(text.length).toBeLessThan(300);
   });
 });

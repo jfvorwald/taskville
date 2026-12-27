@@ -48,6 +48,7 @@ function makeStore() {
 }
 const props = (selectedId: string): OverlayProps => ({
   mode: "live",
+  surface: "browser",
   selectors: {
     counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
   },

@@ -32,8 +32,8 @@ import { useData } from "../../../data/react.ts";
 import type { DataStore } from "../../../data/store.ts";
 import { visibleControls } from "../../action-card/format.ts";
 import { cardTarget } from "../../action-card/target.ts";
+import { useStrictAttribution } from "../../header/attentionSync.ts";
 import { getSettingsStore } from "../../settings/store.ts";
-import { displayPath } from "../code/displayPath.ts";
 import { ExpandableCode } from "../code/ExpandableCode.tsx";
 import { buildEditorLink } from "../code/editorLink.ts";
 import type { CodeHighlighter } from "../code/highlighter.ts";
@@ -53,6 +53,7 @@ import {
   stateOf,
   TURN_GAP_MS,
   turnTime,
+  type Waiting,
 } from "./logbook.ts";
 
 export interface LiveTabProps {
@@ -186,12 +187,11 @@ const isLinkablePath = (path: string) =>
   !path.includes("[REDACTED") &&
   !Array.from(path).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
 
-function Path({ path, privacy = false }: { path: string; privacy?: boolean }) {
-  const bounded = displayPath(path, { privacy });
-  const shown = safe(bounded);
+/** A recorded path. Never drawn under privacy, which shows no part of one. */
+function Path({ path }: { path: string }) {
+  const shown = safe(path);
   // A path with a hidden or reordering character is shown with markers, as text and not a link.
-  // Under privacy a path that was hidden or shortened is never a link.
-  const href = bounded === path && isLinkablePath(path) ? buildEditorLink(path) : null;
+  const href = isLinkablePath(path) ? buildEditorLink(path) : null;
   return href ? (
     <a href={href} rel="noopener noreferrer">
       {shown}
@@ -335,6 +335,7 @@ const GLYPH: Readonly<Record<EntryState, string>> = {
   unfinished: "dash",
   returned: "arrow",
   "needs-you": "alert",
+  "maybe-needs-you": "alert",
 };
 
 /**
@@ -350,6 +351,7 @@ function Entry({
   sentence,
   duration,
   secondary,
+  guessed = false,
   details,
   open,
   onToggle,
@@ -362,6 +364,8 @@ function Entry({
   sentence: readonly Segment[];
   duration?: string | undefined;
   secondary?: string | undefined;
+  /** Said in sight on a call that may be what waits: its node looks as that of one that does. */
+  guessed?: boolean;
   details?: ReactNode;
   open?: boolean;
   onToggle?: () => void;
@@ -404,6 +408,12 @@ function Entry({
           </div>
         ) : null}
       </div>
+      {/* The node says it already to whoever does not see. */}
+      {guessed ? (
+        <small data-testid="entry-guessed" aria-hidden="true" className={styles.guessed}>
+          {STATE_LABEL[state]}
+        </small>
+      ) : null}
       {/* The secondary line and the toggle share a row, so the line reads on to Details. */}
       {secondary || details !== undefined ? (
         <div className={styles.meta}>
@@ -453,7 +463,7 @@ const OpenToolCard = memo(function OpenToolCard({
   toggleExpanded,
   open,
   toggleOpen,
-  needsYou,
+  waiting,
   position,
   size,
   highlighter,
@@ -470,7 +480,7 @@ const OpenToolCard = memo(function OpenToolCard({
   toggleExpanded: (id: string) => void;
   open: boolean;
   toggleOpen: (id: string, next: boolean) => void;
-  needsYou: boolean;
+  waiting: Waiting | undefined;
   position: number;
   size: number;
   highlighter: CodeHighlighter | undefined;
@@ -693,7 +703,8 @@ const OpenToolCard = memo(function OpenToolCard({
       headingId={heading}
       position={position}
       size={size}
-      state={needsYou ? "needs-you" : state}
+      state={waiting ?? state}
+      guessed={waiting === "maybe-needs-you"}
       sentence={sentenceFor(call, input, paths, state, false)}
       duration={durationFor(call)}
       secondary={secondaryFor(call, input, output, state, false)}
@@ -713,14 +724,14 @@ function HiddenToolCard({
   call,
   open,
   toggleOpen,
-  needsYou,
+  waiting,
   position,
   size,
 }: {
   call: ToolCallFrame;
   open: boolean;
   toggleOpen: (id: string, next: boolean) => void;
-  needsYou: boolean;
+  waiting: Waiting | undefined;
   position: number;
   size: number;
 }) {
@@ -730,12 +741,13 @@ function HiddenToolCard({
       headingId={heading}
       position={position}
       size={size}
-      state={needsYou ? "needs-you" : stateOf(call.phase)}
+      state={waiting ?? stateOf(call.phase)}
+      guessed={waiting === "maybe-needs-you"}
       sentence={sentenceFor(
         call,
         {},
-        // A path that privacy hides or shortens is not named in the sentence either.
-        call.filePaths.filter((path) => displayPath(path, { privacy: true }) === path),
+        // No path is named under privacy.
+        [],
         stateOf(call.phase),
         true,
       )}
@@ -747,16 +759,6 @@ function HiddenToolCard({
             Status: {safe(string(call.phase) ?? "unknown")}. Timing:{" "}
             {reportedMs(call) === undefined ? "not reported" : `${reportedMs(call)} ms`}
           </p>
-          {call.filePaths.length ? (
-            <p>
-              Path:{" "}
-              {call.filePaths.map((path) => (
-                <Fragment key={path}>
-                  <Path path={path} privacy />{" "}
-                </Fragment>
-              ))}
-            </p>
-          ) : null}
           <p>{CODE_HIDDEN}</p>
         </>
       }
@@ -774,7 +776,7 @@ function ToolCard({ privacy, ...props }: ToolCardProps) {
       call={props.call}
       open={props.open}
       toggleOpen={props.toggleOpen}
-      needsYou={props.needsYou}
+      waiting={props.waiting}
       position={props.position}
       size={props.size}
     />
@@ -787,17 +789,49 @@ function ToolCard({ privacy, ...props }: ToolCardProps) {
  * A pending request that no single call can be matched to. It marks no call. A request that names
  * no tool (an elicitation, or a teammate notification) reads plainly "Needs you".
  */
-function RequestEntry({ tool, position, size }: { tool: string; position: number; size: number }) {
+function RequestEntry({
+  tool,
+  waiting,
+  position,
+  size,
+}: {
+  tool: string;
+  waiting: Waiting;
+  position: number;
+  size: number;
+}) {
   const heading = useId();
+  const need = STATE_LABEL[waiting];
   return (
     <Entry
       headingId={heading}
       position={position}
       size={size}
-      state="needs-you"
-      sentence={[tool === "" ? "Needs you" : `Needs you: ${tool}`]}
+      state={waiting}
+      sentence={[tool === "" ? need : `${need}: ${tool}`]}
     />
   );
+}
+
+const filesWords = (count: number) => (count === 1 ? "1 file" : `${count} files`);
+
+/**
+ * A run of Reads: how many files, and how often where one was read again. Where some did not come
+ * back, how many did of how many: of files where each call was of its own.
+ */
+function readWords(
+  calls: number,
+  done: number,
+  files: number,
+  known: boolean,
+  /** Every call records exactly one file and no two the same: a call is then a file. */
+  apart: boolean,
+): string {
+  if (done < calls) {
+    return `Read ${done} of ${apart ? filesWords(files) : `${calls} times`}`;
+  }
+  if (!known) return `Read ${calls} times`;
+  return files < calls ? `Read ${filesWords(files)}, ${calls} times` : `Read ${filesWords(files)}`;
 }
 
 /** A run of Read calls or of Search calls: one card that expands to the files or the patterns. */
@@ -847,8 +881,19 @@ function GroupCard({
         : (string(input.pattern) ?? string(input.query));
     return subject === undefined ? [] : [capLine(safe(subject))];
   });
+  // The heading and Details count the same thing: files, where every Read records its own.
+  const recorded = new Set(calls.flatMap((call) => call.filePaths)).size;
+  const known = calls.every((call) => call.filePaths.length > 0);
+  const apart = recorded === calls.length && calls.every((call) => call.filePaths.length === 1);
+  // A failed, running or unfinished call did not do what the heading would say of it.
+  const done = calls.filter((call) =>
+    ["succeeded", "returned"].includes(stateOf(call.phase)),
+  ).length;
+  const searched = done < calls.length ? `${done} of ${calls.length}` : `${calls.length}`;
   const sentence = [
-    kind === "read" ? `Read ${calls.length} files` : `Searched ${calls.length} times`,
+    kind === "search"
+      ? `Searched ${searched} times`
+      : readWords(calls.length, done, recorded, known, apart),
   ];
   const onToggle = () => toggleOpen(calls[0].toolCallId, !open);
   // The group's node is its least settled member: running, then failed, then unfinished.
@@ -856,8 +901,8 @@ function GroupCard({
     calls.some((call) => stateOf(call.phase) === phase),
   );
   if (privacy) {
-    // Only file names, each bounded and capped like the open cards; never a pattern, a matched
-    // line or a body. A search also contributes the hit filenames its loaded result lists.
+    // Only how many files; never a path, a pattern, a matched line or a body. A search also
+    // counts the files its loaded result lists.
     const all = [
       ...new Set(
         calls.flatMap((call) => [
@@ -868,13 +913,11 @@ function GroupCard({
         ]),
       ),
     ];
-    const names = all.slice(0, detailPageSize);
     // A search call counts as not loaded unless its output body is present now (past the cap,
     // beyond the shared budget, evicted, failed or pending). Their hits are unknown, so report
     // a count of searches, never filenames.
     const unloaded =
       kind === "search" ? calls.filter((call) => !bodyOfCall(call, "output", evidence)).length : 0;
-    const more = all.length - names.length;
     return (
       <Entry
         headingId={heading}
@@ -886,17 +929,7 @@ function GroupCard({
         onToggle={onToggle}
         details={
           <>
-            {names.length ? (
-              <p>
-                Path:{" "}
-                {names.map((path) => (
-                  <Fragment key={path}>
-                    <Path path={path} privacy />{" "}
-                  </Fragment>
-                ))}
-                {more > 0 ? `and ${more} more` : null}
-              </p>
-            ) : null}
+            {all.length && (kind === "search" || known) ? <p>{filesWords(all.length)}</p> : null}
             {unloaded > 0 ? (
               <p>{`results of ${unloaded} more ${unloaded === 1 ? "search" : "searches"} not loaded`}</p>
             ) : null}
@@ -1134,12 +1167,16 @@ function LiveFeed({
   const page = viewport && isPage(viewport) ? viewport.ownerDocument.defaultView : null;
   const state = useData((s) => s.state, store);
   const attention = useData((s) => s.attention, store);
+  const strict = useStrictAttribution();
   const target = cardTarget({
     selectedId: agentId,
     attention,
     requests: state?.requests ?? {},
     agents: state?.agents ?? {},
+    strict,
   });
+  // A guess at who asks is never said as a fact.
+  const waiting: Waiting = target?.heuristic === true ? "maybe-needs-you" : "needs-you";
   const grouped = useMemo(() => group(calls), [calls]);
   // A pending permission request names a tool, not a call. Exactly one running call of that tool is
   // the one waiting, and takes the needs-you node. With several, or only inside a group, the call
@@ -1531,7 +1568,9 @@ function LiveFeed({
     <div ref={feed} className={styles.feed}>
       {target ? (
         <article className={styles.card}>
-          <h3>Needs you: {safe(target.toolName ?? "not reported")}</h3>
+          <h3>
+            {STATE_LABEL[waiting]}: {safe(target.toolName ?? "not reported")}
+          </h3>
           <p>{safe(target.requestId)}</p>
           <p>Session: {safe(target.sessionId ?? "not reported")}</p>
           <Button onPress={() => select(target.agentId)}>Open request action card</Button>
@@ -1595,7 +1634,7 @@ function LiveFeed({
                   {...common}
                   open={opened.get(item.key) ?? autoOpen.current.has(item.key)}
                   toggleOpen={toggleOpen}
-                  needsYou={item.key === needs.key}
+                  waiting={item.key === needs.key ? waiting : undefined}
                   {...{
                     call,
                     inputBody,
@@ -1612,6 +1651,7 @@ function LiveFeed({
               ) : item.kind === "request" ? (
                 <RequestEntry
                   tool={needs.tool ?? ""}
+                  waiting={waiting}
                   position={common.position}
                   size={common.size}
                 />

@@ -16,10 +16,10 @@ export function CityComposition({ onScene }: { onScene(scene: Scene): void }) {
       <output aria-label="Fidelity position">{`${mode}:${view.state?.head ?? 0}:${rate}`}</output>
       <div style={{ width: 400, height: 300 }}>
         <Canvas camera={{ position: [16, 14, 16], fov: 45 }} onCreated={(s) => onScene(s.scene)}>
-          <CityRoot store={store} mode={mode} historyTime={time} />
+          <CityRoot surface="browser" store={store} mode={mode} historyTime={time} />
         </Canvas>
       </div>
-      <HistoryControls />
+      <HistoryControls surface="browser" />
     </>
   );
 }

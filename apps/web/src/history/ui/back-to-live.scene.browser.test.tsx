@@ -10,7 +10,7 @@ import { selectionStore } from "../../city/interaction/selection.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
 import { dataStore } from "../../data/store.ts";
 import { attentionStore } from "../../overlays/header/attentionSync.ts";
-import { SessionProvider } from "../../pairing/session.tsx";
+import { SessionEndProvider, SessionProvider } from "../../pairing/session.tsx";
 import { SceneRoot } from "../../SceneRoot.tsx";
 import { themeController } from "../../themes/core/index.ts";
 import { HistoryProvider } from "./HistoryProvider.tsx";
@@ -59,11 +59,13 @@ it("keeps the pill separate from the real header and receives one live chime in 
   attentionStore.setState({ ready: false, feed: {} });
   audio.cues.length = 0;
   const view = await render(
-    <SessionProvider value={SECRET}>
-      <HistoryProvider>
-        <SceneRoot />
-      </HistoryProvider>
-    </SessionProvider>,
+    <SessionEndProvider value={() => {}}>
+      <SessionProvider value={SECRET}>
+        <HistoryProvider>
+          <SceneRoot surface="browser" />
+        </HistoryProvider>
+      </SessionProvider>
+    </SessionEndProvider>,
   );
   const feed = (...ids: string[]) =>
     act(() =>
@@ -73,13 +75,13 @@ it("keeps the pill separate from the real header and receives one live chime in 
           [PROJECT]: {
             projectId: PROJECT,
             name: "Project",
-            attention: ids.map((id) => needsYou(id)),
+            attention: ids.map((id) => needsYou(id, `request-${id}`)),
           },
         },
       }),
     );
   try {
-    await vi.waitFor(() => expect(paths).toContain(`/v1/projects/${PROJECT}/snapshot`), WAIT);
+    await vi.waitFor(() => expect(paths).toContain("/v1/attention/events"), WAIT);
     act(() => dataStore.getState().applySnapshotState(stateAt(2)));
     feed("already");
     await getSoundscape().enable();
@@ -97,7 +99,7 @@ it("keeps the pill separate from the real header and receives one live chime in 
       .toBeGreaterThanOrEqual((bounds?.bottom ?? 0) + 8);
     expect(Math.abs(button.left + button.width / 2 - window.innerWidth / 2)).toBeLessThanOrEqual(2);
     feed("already", "new-live");
-    await expect.element(pill, WAIT).toHaveAccessibleName("Back to live · 2 needs you");
+    await expect.element(pill, WAIT).toHaveAccessibleName("Back to live · 2 need you");
     await vi.waitFor(() => expect(audio.cues).toEqual(["chime"]), WAIT);
     feed("already", "new-live");
     expect(audio.cues).toEqual(["chime"]);
@@ -116,7 +118,7 @@ it("keeps the pill separate from the real header and receives one live chime in 
         ),
       }),
     );
-    await expect.element(pill, WAIT).toHaveAccessibleName("Back to live · 6 needs you");
+    await expect.element(pill, WAIT).toHaveAccessibleName("Back to live · 6 need you");
     await expect
       .poll(() => header?.getBoundingClientRect().bottom, WAIT)
       .toBeGreaterThan(bounds?.bottom ?? 0);

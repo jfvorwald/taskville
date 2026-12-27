@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { OneProjectFeeds } from "../../../../test/wiring/one-project-feeds.tsx";
 import { selectionStore } from "../../../city/interaction/selection.ts";
 import { initialState } from "../../../data/domain.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../../data/project.ts";
@@ -63,11 +64,13 @@ function seed(store: DataStore, project = "spike") {
       ]),
     ),
   });
+  store.getState().setConnection("live");
 }
 function props(selectedId: string): OverlayProps & { initialTab: "files" } {
   return {
     initialTab: "files",
     mode: "live",
+    surface: "browser",
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
     },
@@ -373,7 +376,8 @@ describe("M5.07 production Files integration", () => {
   it("reaches Files through OverlayRoot selection and restores the existing settings sidebar on close", async () => {
     await render(
       <SessionProvider value={SECRET}>
-        <OverlayRoot />
+        <OverlayRoot surface="browser" />
+        <OneProjectFeeds />
       </SessionProvider>,
     );
     await expect

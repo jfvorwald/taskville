@@ -53,11 +53,13 @@ function seed(store: DataStore, project = "spike") {
       ]),
     ),
   });
+  store.getState().setConnection("live");
 }
 function props(selectedId: string): OverlayProps & { initialTab: "files" } {
   return {
     initialTab: "files",
     mode: "live",
+    surface: "browser",
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
     },

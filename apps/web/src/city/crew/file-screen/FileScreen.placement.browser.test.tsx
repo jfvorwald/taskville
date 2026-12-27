@@ -76,7 +76,7 @@ describe("file screen placement", () => {
     } as never);
     movementLabels.set([row("a1"), row("b1")]);
     selectionStore.select("a1");
-    const props = { anchors } as unknown as OverlayProps;
+    const props = { anchors, surface: "browser" } as unknown as OverlayProps;
     await render(
       <div style={{ position: "relative", width: SIZE.width, height: SIZE.height }}>
         <AgentLabels {...props} />

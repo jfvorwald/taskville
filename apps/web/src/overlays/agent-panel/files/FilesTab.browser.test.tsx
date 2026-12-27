@@ -69,6 +69,7 @@ function editFrame(
 function shellProps(selectedId: string): OverlayProps {
   return {
     mode: "live",
+    surface: "browser",
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
     },

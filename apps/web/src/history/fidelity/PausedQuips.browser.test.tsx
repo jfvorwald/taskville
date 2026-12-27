@@ -32,6 +32,7 @@ it("paused history quips retain recorded animation progress and follow recorded 
   const view = await render(
     <div style={{ position: "relative", width: 900, height: 600 }}>
       <Bubbles
+        surface="browser"
         mode="history"
         store={store}
         anchors={anchors}

@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { replay } from "../../../../../../packages/domain/src/reducer/index.ts";
+import { eventLog } from "../../../../test/data/fake-city-engine.ts";
 import type { Attention } from "../../../data/domain.ts";
 import { createDataStore, type DataStore } from "../../../data/store.ts";
+import { createAgentWords, storeProjects } from "../../../wiring/agentWords.ts";
 import { createAnchorSource } from "../../host/anchors.ts";
 import type { OverlayMode, OverlayProps } from "../../host/types.ts";
 import { AGENT_PANEL_ID, AgentPanel, agentPanelOverlay } from "./AgentPanel.tsx";
@@ -27,7 +30,7 @@ import { AGENT_PANEL_ID, AgentPanel, agentPanelOverlay } from "./AgentPanel.tsx"
 //              by the agent's name; the current agent's crumb has aria-current="true". Any crumb
 //              calls select(thatId). Separators are aria-hidden.
 //   header     data-testid agent-panel-name | -type | -status | -elapsed | -file
-//              name   displayName, else the first 8 characters of the id
+//              name   displayName, else what their card says (M11.19: never a start of the id)
 //              type   the recorded `role`, else the kind: Lead, Teammate, Subagent, Session, Unknown
 //              status the world-label words: "Needs you" while the agent has a needs_you
 //                     attention record, otherwise its recorded activity ("Testing", "Idle", ...)
@@ -121,6 +124,7 @@ function props(
 ): OverlayProps {
   return {
     mode,
+    surface: "browser",
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
     },
@@ -207,14 +211,13 @@ describe("AgentPanel header", () => {
     await expect.element(text("agent-panel-elapsed")).toHaveTextContent("2m 5s");
   });
 
-  it("falls back to the kind for the type and to a short id for the name", async () => {
+  it("falls back to the kind for the type, and names one with no name Unknown", async () => {
     const store = makeStore({
       agents: { abcdefghijkl: mk("abcdefghijkl", { kind: "session", registeredSeq: 1 }) },
       activity: {},
     });
     await render(<AgentPanel {...props("abcdefghijkl")} store={store} />);
-    await expect.element(text("agent-panel-name")).toHaveTextContent("abcdefgh");
-    await expect.element(text("agent-panel-name")).not.toHaveTextContent("abcdefghi");
+    await expect.poll(() => text("agent-panel-name").element().textContent).toBe("Unknown");
     await expect.element(text("agent-panel-type")).toHaveTextContent("Session");
   });
 
@@ -512,8 +515,8 @@ describe("AgentPanel keys", () => {
 //     registeredSeq, then id;
 //   - a teammate's lead is `state.teams[teamId].leadAgentId` when recorded (CTO decision): the panel
 //     passes `state.teams` to the family functions;
-//   - an empty displayName falls back to the first 8 characters of the id, in the header and the
-//     crumb, so every crumb button has an accessible name (CTO decision).
+//   - with no displayName the header and the crumb say what the card says, "Unknown" and its sign, so
+//     every crumb button has an accessible name (M11.19, brief 19d).
 
 describe("AgentPanel keys, depth first", () => {
   // L; t2 (2) with child c (9); t1 (3) with child s1 (4). The walk is L, t2, c, t1, s1.
@@ -716,25 +719,98 @@ describe("AgentPanel with an empty display name", () => {
     }),
   };
 
-  it("falls back to the first 8 characters of the id in the header", async () => {
+  it("calls one with no name what their card says, not the start of their id", async () => {
     await render(<AgentPanel {...props("matemate01")} store={makeStore({ agents: unnamed })} />);
-    expect(text("agent-panel-name").element().textContent).toBe("matemate");
+    expect(text("agent-panel-name").element().textContent).toMatch(/^Unknown( \S+)*$/u);
+    expect(text("agent-panel-name").element().textContent).not.toContain("matemate");
   });
 
-  it("gives every crumb button an accessible name", async () => {
+  it("gives every crumb button an accessible name, none made of an id", async () => {
     const { picked, select } = recorder();
     await render(
       <AgentPanel {...props("matemate01", select)} store={makeStore({ agents: unnamed })} />,
     );
     const nav = page.getByRole("navigation", { name: "Family" });
-    expect(
-      nav
-        .getByRole("button")
-        .elements()
-        .map((e) => e.textContent),
-    ).toEqual(["leadlead", "matemate"]);
-    await nav.getByRole("button", { name: "leadlead" }).click();
+    const crumbs = nav.getByRole("button").elements();
+    for (const crumb of crumbs) expect(crumb.textContent).toMatch(/^Unknown( \S+)*$/u);
+    expect(crumbs).toHaveLength(2);
+    await userEvent.click(crumbs[0] as Element);
     expect(picked).toEqual(["leadlead01"]);
+  });
+});
+
+// M11.19: the heading says what the card of the same agent says.
+describe("AgentPanel heading beside the card", () => {
+  /** Two sessions of one name, each at work on a command, started in the same second. */
+  function namesakes(name: string | undefined) {
+    const emit = eventLog("proj-1");
+    const events = ["first01", "second02"].flatMap((id, i) => {
+      const ids = { agentId: id, sessionId: `s-${id}` };
+      const shown = { displayName: name ?? "" };
+      return [
+        emit(
+          "agent.registered",
+          { sourceAgentId: id, kind: "session", role: "dev", ...shown },
+          ids,
+        ),
+        emit("session.started", { title: `errand ${i}` }, ids),
+        emit(
+          "tool_call.started",
+          { toolCallId: `t-${id}`, toolName: "Bash", summary: "weigh the kites" },
+          ids,
+        ),
+      ];
+    });
+    const store = createDataStore({ now: () => clock });
+    store.setState({ projectId: "proj-1", connection: "live" });
+    store.getState().applySnapshotState(replay("proj-1", events));
+    return store;
+  }
+
+  /** What the city and the list call them. */
+  function carded(store: DataStore, id: string): string {
+    const words = createAgentWords({
+      read: storeProjects(store),
+      now: store.now,
+      repaint: () => {},
+      surface: "browser",
+    });
+    const name = words.words().of(id)?.name as string;
+    words.dispose();
+    return name;
+  }
+
+  async function headed(store: DataStore, id: string): Promise<string> {
+    const view = await render(<AgentPanel {...props(id)} store={store} />);
+    const heading = text("agent-panel-name").element().textContent as string;
+    await view.unmount();
+    return heading;
+  }
+
+  it("uses the sign the card shows", async () => {
+    const store = namesakes("Ada");
+    for (const id of ["first01", "second02"]) {
+      const card = carded(store, id);
+      expect(card).toMatch(/^Ada .*#[0-9a-z]+$|^Ada [\d:]+$/u);
+      expect(await headed(store, id)).toBe(card);
+    }
+  });
+
+  it("keeps a long name whole where the card cuts it, with the card's sign", async () => {
+    const long = "Ada the keeper of the long synthetic ledger of kites and weights and more";
+    const store = namesakes(long);
+    const card = carded(store, "first01");
+    expect(card).toContain("...");
+    const heading = await headed(store, "first01");
+    expect(heading.startsWith(`${long} `)).toBe(true);
+    expect(heading.slice(long.length)).toBe(card.slice(card.indexOf("...") + 3));
+  });
+
+  it("says Unknown and the card's sign for one with no name", async () => {
+    const store = namesakes(undefined);
+    const card = carded(store, "first01");
+    expect(card).toMatch(/^Unknown /u);
+    expect(await headed(store, "first01")).toBe(card);
   });
 });
 

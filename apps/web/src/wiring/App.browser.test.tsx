@@ -11,7 +11,8 @@ const wiring = vi.hoisted(() => {
 vi.mock("./index.ts", () => ({ startWiring: wiring.start }));
 vi.mock("../pairing/session.tsx", () => ({
   SessionProvider: ({ children }: { children: unknown }) => children,
-  usePairing: () => ({ state: { status: "checking" }, retry: () => {} }),
+  SessionEndProvider: ({ children }: { children: unknown }) => children,
+  usePairing: () => ({ state: { status: "checking" }, retry: () => {}, end: () => {} }),
   // HistoryProvider (mounted by App) reads the session through this hook.
   useSession: () => "test-session",
 }));

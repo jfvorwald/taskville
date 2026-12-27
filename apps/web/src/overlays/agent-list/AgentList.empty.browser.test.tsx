@@ -25,6 +25,7 @@ const agent = {
 function props(mode: OverlayMode = "live"): OverlayProps {
   return {
     mode,
+    surface: "browser",
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
     },

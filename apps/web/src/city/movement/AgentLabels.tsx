@@ -67,7 +67,7 @@ export function AgentLabels(props: AgentLabelsProps) {
         <Miniature {...props} />
         {/* The screen is left out before it lies over a card. */}
         <AnchorLayer source={anchors} gap={4} margin={48} avoid={taken}>
-          <FileScreen agentId={screen.agentId} path={screen.path} />
+          <FileScreen agentId={screen.agentId} path={screen.path} surface={props.surface} />
         </AnchorLayer>
       </>
     );
@@ -114,7 +114,7 @@ export function AgentLabels(props: AgentLabelsProps) {
               </Anchored>
             );
           })}
-        <FileScreen agentId={screen.agentId} path={screen.path} />
+        <FileScreen agentId={screen.agentId} path={screen.path} surface={props.surface} />
       </AnchorLayer>
     </>
   );

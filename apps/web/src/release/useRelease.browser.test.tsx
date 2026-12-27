@@ -39,6 +39,7 @@ const counts: Selector<AgentCounts> = {
 };
 const headerProps: OverlayProps = {
   mode: "live",
+  surface: "browser",
   selectors: { counts },
   selection: { selectedId: null, select: () => {} },
   anchors: createAnchorSource(),

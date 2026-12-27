@@ -37,7 +37,7 @@ it.each(["history", "live"] as const)(
               root = state;
             }}
           >
-            <CityRoot store={store} mode={mode} />
+            <CityRoot surface="browser" store={store} mode={mode} />
           </Canvas>
         </div>,
       );

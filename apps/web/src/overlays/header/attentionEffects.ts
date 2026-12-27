@@ -1,12 +1,26 @@
-import { useEffect } from "react";
-import { projectSelection, selectProject } from "../../data/project.ts";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { GUESSED_NEED } from "../../data/describe.ts";
+import type { ProjectState } from "../../data/domain.ts";
+import { localTime } from "../../data/identity.ts";
+import {
+  identityIn,
+  identityOnPage,
+  namesakesOnPage,
+  privateName,
+  RUNTIMES,
+} from "../../data/naming.ts";
+import { shortHash } from "../../data/privacy.ts";
+import { selectProject } from "../../data/project.ts";
 import { projectLabel } from "../project-picker/registry.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import {
-  type DesktopNotification,
+  asksYou,
+  createRequestNews,
   decideDesktopNotifications,
+  type FeedRecord,
   formatTabTitle,
   isDesktopNotificationsEnabled,
+  type NewRequest,
 } from "./attention.ts";
 import { type AttentionStore, attentionStore, useNeedsYouTotal } from "./attentionSync.ts";
 
@@ -28,11 +42,11 @@ export function useAttentionTabTitle(store: AttentionStore = attentionStore): vo
 const TEXT_LIMIT = 60;
 
 /**
- * Project names and agent IDs are opaque text from outside, and an operating system shows a
+ * Project names and agent names are opaque text from outside, and an operating system shows a
  * notification outside the page. Control characters and bidi overrides are removed first, so the
- * characters kept are all visible ones, then the text is cut to `TEXT_LIMIT` characters.
+ * characters kept are all visible ones, then the text is cut to `limit` characters.
  */
-function plainText(text: string): string {
+function plainText(text: string, limit = TEXT_LIMIT): string {
   const kept = [...text].filter((ch) => {
     const c = ch.codePointAt(0) ?? 0;
     return !(
@@ -42,7 +56,7 @@ function plainText(text: string): string {
       (c >= 0x2066 && c <= 0x2069)
     );
   });
-  return kept.slice(0, TEXT_LIMIT).join("");
+  return kept.slice(0, limit).join("");
 }
 
 /** The viewer's `desktopNotifications` choice, read through the same shape the overlay host uses. */
@@ -57,42 +71,237 @@ function desktopNotificationsEnabled(): boolean {
   });
 }
 
-function raise(notification: DesktopNotification): void {
+/** What a click on a notification asks to see: the request as it is now. */
+export interface NotificationTarget {
+  projectId: string;
+  agentId: string;
+  /** Undefined when the request is closed: there is nothing to review, only who asked. */
+  requestId: string | undefined;
+}
+
+/** A notification on the desktop, and the request it was raised for. */
+interface Raised {
+  notification: Notification;
+  news: NewRequest;
+  /** Raised with privacy off, so it may carry names. */
+  named: boolean;
+}
+
+const idsOf = ({ requestId, mergedRequestIds = [] }: FeedRecord) =>
+  requestId === undefined ? mergedRequestIds : [requestId, ...mergedRequestIds];
+
+/** What the page holds of each project, for a notification to say who. */
+export interface Known {
+  stateOf(projectId: string): ProjectState | null;
+}
+
+const NOTHING_KNOWN: Known = { stateOf: () => null };
+
+const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** Who that is, numbered now where no card or row has named them yet. */
+function identityOf(known: Known, projectId: string, agentId: string) {
+  const state = known.stateOf(projectId);
+  return state === null ? identityOnPage(projectId, agentId) : identityIn(state, agentId);
+}
+
+/**
+ * Who a notification names with privacy off. The operating system may show or sync it elsewhere,
+ * so it is not the card's heading: a helper or teammate by their given name, and a main session
+ * by its tool alone, since the name recorded for it is the computer account's. Namesakes are told
+ * apart by their start time or, where that ties, a short sign. Never a title, prompt line,
+ * folder, path or command.
+ */
+function noticeName(known: Known, projectId: string, agentId: string): string {
+  const state = known.stateOf(projectId);
+  const identity = identityOf(known, projectId, agentId);
+  const agent = state?.agents[agentId];
+  if (identity === undefined || agent === undefined) return "Unknown";
+  const given = agent.kind === "subagent" || agent.kind === "teammate";
+  const name = !given
+    ? (RUNTIMES.get(agent.sourceId) ?? "Session")
+    : identity.name === "Unknown"
+      ? identity.name
+      : (agent.displayName?.trim() ?? identity.name);
+  if (identity.suffix === undefined) return name;
+  // The name gives way, so the cut never takes what tells namesakes apart.
+  const told = (sign: string) => `${plainText(name, TEXT_LIMIT - sign.length - 1)} ${sign}`;
+  const startOf = (of: { projectId: string; agentId: string }) => {
+    const theirs = known.stateOf(of.projectId);
+    const sessionId = theirs?.activity?.[of.agentId]?.sessionId;
+    return sessionId === undefined ? undefined : theirs?.sessions?.[sessionId]?.startedAt;
+  };
+  // A main session's card carries its sign: that one is said, whatever else could tell it apart.
+  // A sign is known by where it comes from, never by how it reads: a folder may be called "#1".
+  if (!given && identity.from === "sign") return told(identity.suffix);
+  const others = namesakesOnPage(projectId, agentId);
+  const own = startOf({ projectId, agentId });
+  for (const seconds of own === undefined ? [] : [false, true]) {
+    const at = localTime(own as string, TIME_ZONE, seconds);
+    const tied = others.some((other) => {
+      const theirs = startOf(other);
+      return theirs !== undefined && localTime(theirs, TIME_ZONE, seconds) === at;
+    });
+    if (!tied) return told(at);
+  }
+  // The sign the card shows, where it shows one: `bare` and `plain` are always generated.
+  const shown = identity.from === "sign" ? identity.suffix : (identity.bare ?? identity.plain);
+  if (shown !== undefined) return told(shown);
+  const hash = shortHash(JSON.stringify([projectId, agentId]));
+  let length = 3;
+  while (length < hash.length && others.some((o) => shortHash(o.key).endsWith(hash.slice(-length))))
+    length++;
+  return told(`#${hash.slice(-length)}`);
+}
+
+function raise(notification: NewRequest, known: Known, silent: boolean): Raised {
   const { privacyMode } = getSettingsStore().getSnapshot();
-  const name = projectLabel(notification.projectId, notification.projectName, privacyMode);
-  const shown = new Notification(`${plainText(name)} needs you`, {
-    body: `${plainText(notification.agentId)} is waiting for your answer`,
-    // The request that opened the entry makes the tag, so a re-entry (a new request) shows again.
+  const { projectId, agentId, heuristic } = notification;
+  const name = plainText(projectLabel(projectId, notification.projectName, privacyMode));
+  // Never by an ID; under privacy by their number.
+  const identity = identityOf(known, projectId, agentId);
+  const who = !privacyMode
+    ? plainText(noticeName(known, projectId, agentId))
+    : identity === undefined
+      ? "An agent"
+      : privateName(identity);
+  // A guess is never told as a fact: it is said in the card's own words.
+  const shown = new Notification(heuristic ? name : `${name} needs you`, {
+    body: heuristic ? `${GUESSED_NEED} · ${who}` : `${who} is waiting for your answer`,
+    // One per request: another request's shows beside it, and only its own takes its place.
     tag: notification.key,
+    silent,
   });
-  shown.onclick = () => {
-    window.focus();
-    selectProject(notification.projectId);
-    shown.close();
+  return {
+    notification: shown,
+    news: notification,
+    named: !privacyMode,
   };
 }
 
 /**
- * Raises a desktop notification for each new needs-you in any project (opt-in, and only once the
- * browser granted permission). Stays quiet while the tab is visible and focused on that project.
+ * Raises a desktop notification for each new request in any project (opt-in, and only once the
+ * browser granted permission). Stays quiet while the tab is visible and focused.
+ * A notification is closed with its request, and one that carries names when privacy is turned
+ * on. A click only shows: `open` is told where the request is now, and nothing is answered.
  */
-export function useDesktopNotifications(store: AttentionStore = attentionStore): void {
+export function useDesktopNotifications(
+  store: AttentionStore = attentionStore,
+  open: (target: NotificationTarget) => void = ({ projectId }) => selectProject(projectId),
+  known: Known = NOTHING_KNOWN,
+): void {
+  const opener = useRef(open);
+  const held = useRef(known);
+  useLayoutEffect(() => {
+    opener.current = open;
+    held.current = known;
+  });
   useEffect(() => {
     if (typeof Notification === "undefined") return;
-    return store.subscribe((state, before) => {
-      if (state.feed === before.feed) return;
-      const fired = decideDesktopNotifications({
-        previous: before.ready ? before.feed : undefined,
-        next: state.feed,
+    const settings = getSettingsStore();
+    const news = createRequestNews();
+    const strict = () => settings.getSnapshot().strictAttribution;
+    const raised = new Map<string, Raised>();
+    // Followed only through a record that holds that request still, under its own ID or merged
+    // into another's: told apart again, the other has no part in it.
+    const recordOf = ({ news: { projectId, requestId } }: Raised) =>
+      store
+        .getState()
+        .feed[projectId]?.attention.find(
+          (record) => record.level === "needs_you" && idsOf(record).includes(requestId),
+        );
+    /** The one rule for whether anything may be told now, new or said again. */
+    const allowed = (requests: readonly NewRequest[]) =>
+      decideDesktopNotifications({
+        news: requests,
         enabled: desktopNotificationsEnabled(),
         permission: Notification.permission,
         view: {
           visible: document.visibilityState === "visible",
           focused: document.hasFocus(),
-          projectId: projectSelection.getState().projectId,
         },
       });
-      for (const notification of fired) raise(notification);
+    const close = (key: string) => {
+      raised.get(key)?.notification.close();
+      raised.delete(key);
+    };
+    /**
+     * Closes what no longer asks, and all but one of what is found to be one request: the one
+     * raised under the ID it is held under now. What is left, and is now a guess, or no longer
+     * one, or asks for somebody else, is said again in its own place, without a sound. A feed
+     * that is not trusted says nothing of any of this.
+     */
+    const review = () => {
+      if (!store.getState().ready) return;
+      const kept = new Map<FeedRecord, [string, Raised]>();
+      for (const [key, entry] of raised) {
+        const record = recordOf(entry);
+        if (record === undefined || !asksYou(record, strict())) {
+          close(key);
+          continue;
+        }
+        const other = kept.get(record);
+        if (other === undefined) kept.set(record, [key, entry]);
+        else if (entry.news.requestId === record.requestId) {
+          close(other[0]);
+          kept.set(record, [key, entry]);
+        } else close(key);
+      }
+      for (const [record, [, { news }]] of kept) {
+        const guessed = record.heuristic === true;
+        if (record.agentId === news.agentId && guessed === (news.heuristic === true)) continue;
+        // New words are a new notification: the viewer may no longer ask for any, or be looking
+        // at the page.
+        if (allowed([news]).length === 0) {
+          close(news.key);
+          continue;
+        }
+        const { heuristic: _, ...rest } = news;
+        const now = { ...rest, agentId: record.agentId };
+        show(guessed ? { ...now, heuristic: true } : now, true);
+      }
+    };
+    const show = (request: NewRequest, silent: boolean) => {
+      const entry = raise(request, held.current, silent);
+      entry.notification.onclick = () => {
+        window.focus();
+        const record = recordOf(entry);
+        opener.current({
+          projectId: request.projectId,
+          agentId: record?.agentId ?? request.agentId,
+          requestId: record?.requestId,
+        });
+        close(request.key);
+      };
+      // Put away by the viewer, it does not come back. The one it took the place of may say so
+      // only now, and is no longer this request's.
+      entry.notification.onclose = () => {
+        if (raised.get(request.key) === entry) raised.delete(request.key);
+      };
+      raised.set(request.key, entry);
+    };
+    // What waits already is read, not announced.
+    news(store.getState(), strict());
+    let hidden = settings.getSnapshot().privacyMode;
+    const offSettings = settings.subscribe(() => {
+      const { privacyMode } = settings.getSnapshot();
+      if (privacyMode && !hidden) {
+        for (const [key, entry] of raised) if (entry.named) close(key);
+      }
+      hidden = privacyMode;
+      review();
     });
+    const offFeed = store.subscribe((state, before) => {
+      if (state === before) return;
+      // Followed while notifications are off too, so turning them on announces nothing old.
+      const fresh = news(state, strict());
+      review();
+      for (const request of allowed(fresh)) show(request, false);
+    });
+    return () => {
+      offSettings();
+      offFeed();
+      for (const key of [...raised.keys()]) close(key);
+    };
   }, [store]);
 }

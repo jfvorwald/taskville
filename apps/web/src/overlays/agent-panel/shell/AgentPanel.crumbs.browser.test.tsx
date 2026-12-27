@@ -52,6 +52,7 @@ const store = (() => {
 function props(selectedId: string, select: (id: string | null) => void = () => {}): OverlayProps {
   return {
     mode: "live",
+    surface: "browser",
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
     },

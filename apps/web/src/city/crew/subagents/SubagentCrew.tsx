@@ -5,6 +5,7 @@ import { type Agent, type Attention, presenceIndex } from "../../../data/domain.
 import { useData } from "../../../data/react.ts";
 import { type DataStore, dataStore } from "../../../data/store.ts";
 import { type AnchorSource, worldAnchors } from "../../../overlays/host/index.ts";
+import { carded } from "../../../overlays/miniature/occupied.ts";
 import { agentColors, projectColor } from "../../agents/identity.ts";
 import { LABEL_HEIGHT } from "../../agents/labelEntries.ts";
 import { colorMaterial, sharedGeometries } from "../../agents/resources.ts";
@@ -381,6 +382,8 @@ function CrewFamilyView({
     const nowMs = store.now();
     live.current.length = 0;
     phases.current.length = 0;
+    // Whether the waiting sign says something that no card does (M11.19).
+    let unsaid = family.deepIds.some((id) => !carded.ids.has(id));
     for (const member of family.members) {
       const frame = tracker.frame(member.id, nowMs);
       if (frame === undefined) continue;
@@ -389,6 +392,7 @@ function CrewFamilyView({
         onSettled();
       }
       phases.current.push(frame.phase);
+      if (parentIsWaiting([frame.phase]) && !carded.ids.has(member.id)) unsaid = true;
       if (frame.phase !== "absent" && frame.phase !== "gone") live.current.push(member.id);
     }
     // A family of a top-level parent follows the parent's anchor; one of a subagent follows that
@@ -664,6 +668,7 @@ function CrewFamilyView({
     if (waiting.current !== null) {
       waiting.current.visible =
         anchors.getAnchor(agentAnchorId(family.parentId)) !== undefined &&
+        unsaid &&
         (parentIsWaiting(phases.current) || family.deepCount > 0);
     }
   });

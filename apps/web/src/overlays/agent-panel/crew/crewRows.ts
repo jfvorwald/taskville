@@ -2,7 +2,6 @@ import type { Agent } from "../../../data/domain.ts";
 import { elapsedMs, formatElapsed } from "../shell/facts.ts";
 import { type FamilyTeams, familyOrder, familyPath } from "../shell/family.ts";
 
-const ID_SHORT = 8;
 const NOT_REPORTED = "not reported";
 
 export type CrewStatus = "active" | "idle" | "unknown" | "finished";
@@ -32,6 +31,8 @@ export interface CrewRowsInput {
   results?: Readonly<Record<string, string>> | undefined;
   nowMs: number;
   teams?: FamilyTeams | undefined;
+  /** What to call a child, where that is not its recorded name. */
+  called?: ((agent: Agent) => string) | undefined;
 }
 
 /** "handing_off" is read as "Handing off", the same words the world labels use. */
@@ -42,9 +43,7 @@ function activityText(activity: string): string {
 
 function nameOf(agent: Agent): string {
   const name = agent.displayName;
-  return name !== undefined && name.trim() !== ""
-    ? name
-    : Array.from(agent.id).slice(0, ID_SHORT).join("");
+  return name !== undefined && name.trim() !== "" ? name : "Unknown";
 }
 
 /** The ids of the agent's direct children, in family order (registration, then id). */
@@ -67,6 +66,7 @@ export function crewRows({
   results,
   nowMs,
   teams,
+  called = nameOf,
 }: CrewRowsInput): CrewRow[] {
   const rows = childIdsOf(parentId, agents, teams).flatMap((id): CrewRow[] => {
     const agent = agents[id];
@@ -92,7 +92,7 @@ export function crewRows({
     return [
       {
         id,
-        name: nameOf(agent),
+        name: called(agent),
         status,
         activity: finished ? null : label,
         elapsedMs: elapsed,

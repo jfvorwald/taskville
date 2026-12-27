@@ -108,9 +108,14 @@
   min-width: 0;
 }
 
-/* A long name is shortened; a filter is never squeezed below its name. */
+/* A long name is shortened, and further where the row is short of room; a filter with a short
+   name is never squeezed below it. */
 .filters > .filter {
   flex: none;
+}
+
+.filters > .filter[data-long] {
+  flex: 0 1 auto;
 }
 
 .filters > .picker {
@@ -232,6 +237,14 @@
   white-space: nowrap;
 }
 
+.partial {
+  align-self: center;
+  margin-inline-end: 4px;
+  font-size: 0.75rem;
+  font-style: italic;
+  white-space: nowrap;
+}
+
 .under {
   display: contents;
 }
@@ -289,6 +302,14 @@
 
   .filter bdi {
     max-width: 10ch;
+  }
+}
+
+/* Every project with someone waiting is marked, the chosen one too: less side room for them at the
+   narrowest desktop widths. */
+@media (max-width: 1279px) {
+  .filter {
+    padding-inline: 6px;
   }
 }
 
@@ -353,7 +374,8 @@
 .bar.small > :has(> .picker) {
   flex: 1 1 0;
   min-width: 44px;
-  max-width: 7.5rem;
+  /* Room for "All projects" whole, where the row has it. */
+  max-width: 8.75rem;
 }
 
 .bar.small .picker {
@@ -362,10 +384,19 @@
   text-overflow: ellipsis;
 }
 
-/* The name gives way to a list of projects, or to a very narrow window. */
+/* The name gives way to a list of projects, or to a very narrow window, and the list gets the
+   side room that "All projects" needs to be read whole. */
 @media (max-width: 439px) {
   .bar.small:has(select) .brand span {
     display: none;
+  }
+
+  .bar.small:has(select) {
+    padding-inline: 8px;
+  }
+
+  .bar.small .picker {
+    padding-inline: 6px;
   }
 }
 

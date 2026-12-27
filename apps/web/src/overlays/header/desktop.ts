@@ -29,3 +29,9 @@ export function useSize(): "desktop" | "reading" | "compact" {
 }
 /** Whether the desktop header has room for every filter. */
 export const useWide = (): boolean => useMatch("(min-width: 1440px)");
+/**
+ * Whether the header has too little room to say "All projects" whole: the narrowest phones, and
+ * the windows just wide enough to show the name beside the list again (header.module.css).
+ */
+export const useNarrow = (): boolean =>
+  useMatch("(max-width: 379px), (min-width: 440px) and (max-width: 499px)");

@@ -2,6 +2,7 @@ import { type Object3D, Vector3 } from "three";
 import { describe, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
 import { getSettingsStore } from "../../../overlays/settings/store.ts";
+import { movementLabels } from "../../movement/labels.ts";
 import { message, stored } from "./envelopeFixtures.ts";
 import { ENVELOPE_FLIGHT_MS } from "./envelopes.ts";
 import { FRAME_WAIT, type MountOptions, mount } from "./testScene.tsx";
@@ -11,6 +12,9 @@ import { FRAME_WAIT, type MountOptions, mount } from "./testScene.tsx";
 // clicking selects the sender and asks for the message in its feed (ARCHITECTURE 2.9).
 
 const tooltip = () => document.querySelector('[role="tooltip"]');
+
+/** Under Hide code a person goes by their number. */
+const NUMBERS = /^Session \d+ to Session \d+$/u;
 
 async function inFlight(options: MountOptions = {}) {
   const scene = await mount(options);
@@ -118,7 +122,7 @@ describe("teammate message envelopes in the city", () => {
       settings.set("privacyMode", true);
       await userEvent.hover(canvas, { position: { x: 4, y: 4 } });
       await userEvent.hover(canvas, { position: at });
-      await vi.waitFor(() => expect(tooltip()?.textContent).toBe("Pip to Bo"), FRAME_WAIT);
+      await vi.waitFor(() => expect(tooltip()?.textContent).toMatch(NUMBERS), FRAME_WAIT);
 
       settings.set("privacyMode", false);
       await userEvent.hover(canvas, { position: { x: 4, y: 4 } });
@@ -126,6 +130,62 @@ describe("teammate message envelopes in the city", () => {
       await vi.waitFor(() => expect(tooltip()?.textContent).toBe("Pip to Bo: hi bo"), FRAME_WAIT);
     } finally {
       settings.set("privacyMode", false);
+      await scene.unmount();
+    }
+  }, 60_000);
+
+  it("says who wrote to whom on a watch, never what, with the names", async () => {
+    const { scene } = await inFlight({ surface: "watch" });
+    try {
+      const canvas = scene.root().gl.domElement;
+      await userEvent.hover(canvas, { position: scene.onCanvas(scene.envelopes()[0] as Object3D) });
+      await vi.waitFor(() => expect(tooltip()?.textContent).toBe("Pip to Bo"), FRAME_WAIT);
+    } finally {
+      await scene.unmount();
+    }
+  }, 60_000);
+
+  it("repeats nothing on a watch of a recipient that is nobody here", async () => {
+    const scene = await mount({ surface: "watch" });
+    try {
+      // The sender's own words for who it wrote to, which here is a path.
+      scene.store
+        .getState()
+        .applyEvent(message("pip", "/synthetic/harbour/secret-ledger.ts", "hi"));
+      scene.clock.now = ENVELOPE_FLIGHT_MS / 2;
+      await vi.waitFor(() => expect(scene.envelopes()).toHaveLength(1), FRAME_WAIT);
+      await scene.frames(3);
+      const canvas = scene.root().gl.domElement;
+      await userEvent.hover(canvas, { position: scene.onCanvas(scene.envelopes()[0] as Object3D) });
+      await vi.waitFor(() => expect(tooltip()?.textContent).toBe("Pip to an agent"), FRAME_WAIT);
+    } finally {
+      await scene.unmount();
+    }
+  }, 60_000);
+
+  it("takes no name from rows published before Hide code was on", async () => {
+    const settings = getSettingsStore();
+    const { scene } = await inFlight();
+    try {
+      // What is published may not have caught up with the setting.
+      movementLabels.set(
+        ["pip", "bo"].map((id) => ({
+          id,
+          name: id === "pip" ? "Pip" : "Bo",
+          status: "",
+          onTheWay: false,
+          state: "idle" as const,
+          urgent: false,
+        })),
+      );
+      const canvas = scene.root().gl.domElement;
+      await userEvent.hover(canvas, { position: scene.onCanvas(scene.envelopes()[0] as Object3D) });
+      await vi.waitFor(() => expect(tooltip()?.textContent).toBe("Pip to Bo: hi bo"), FRAME_WAIT);
+      settings.set("privacyMode", true);
+      expect(tooltip()?.textContent).toMatch(NUMBERS);
+    } finally {
+      settings.set("privacyMode", false);
+      movementLabels.set([]);
       await scene.unmount();
     }
   }, 60_000);
@@ -141,7 +201,9 @@ describe("teammate message envelopes in the city", () => {
       // The pointer stays where it is: only the setting changes.
       settings.set("privacyMode", true);
       await scene.frames(2);
-      await vi.waitFor(() => expect(tooltip()?.textContent).toBe("Pip to Bo"), { timeout: 1_000 });
+      await vi.waitFor(() => expect(tooltip()?.textContent).toMatch(NUMBERS), {
+        timeout: 1_000,
+      });
     } finally {
       settings.set("privacyMode", false);
       await scene.unmount();

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { OneProjectFeeds } from "../../../../test/wiring/one-project-feeds.tsx";
 import { selectionStore } from "../../../city/interaction/selection.ts";
 import { initialState, type ProjectState } from "../../../data/domain.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../../data/project.ts";
@@ -129,7 +130,8 @@ describe("M5.07 production sidebar precedence", () => {
   it("gives needs-you the single sidebar ahead of Files, then restores panel and Settings", async () => {
     await render(
       <SessionProvider value={SECRET}>
-        <OverlayRoot />
+        <OverlayRoot surface="browser" />
+        <OneProjectFeeds />
       </SessionProvider>,
     );
     await expect

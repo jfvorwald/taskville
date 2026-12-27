@@ -19,6 +19,7 @@ import { CityRoot } from "../../index.tsx";
 const WAIT = { timeout: 10_000 };
 const props: OverlayProps = {
   mode: "live",
+  surface: "browser",
   selectors: {
     counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
   },
@@ -76,7 +77,7 @@ it("mirrors all 40 recorded team tasks between keyboard queue paging and mounted
             root = value;
           }}
         >
-          <CityRoot />
+          <CityRoot surface="browser" />
         </Canvas>
       </div>
     </>,

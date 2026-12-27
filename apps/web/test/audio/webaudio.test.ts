@@ -285,3 +285,30 @@ describe("suspend() (idle cost)", () => {
     expect(ctx.oscillators).toHaveLength(2);
   });
 });
+
+// M11.19: a request is heard above what merely happened.
+describe("the cues' levels", () => {
+  it("never rings a tick or a pop louder or longer than the chime", async () => {
+    const { backend, ctx } = await started();
+    /** The peak and the end of what one cue schedules. */
+    const played = (cue: "chime" | "tick" | "pop") => {
+      const before = ctx.gains.length;
+      backend.playCue(cue);
+      const ramps = ctx.gains
+        .slice(before)
+        .flatMap((gain) => gain.gain.calls)
+        .filter((call) => call.method === "exponentialRampToValueAtTime")
+        .map((call) => call.args as [number, number]);
+      return {
+        peak: Math.max(...ramps.map(([value]) => value)),
+        end: Math.max(...ramps.map(([, time]) => time)),
+      };
+    };
+    const chime = played("chime");
+    for (const effect of ["tick", "pop"] as const) {
+      const { peak, end } = played(effect);
+      expect(peak).toBeLessThan(chime.peak);
+      expect(end).toBeLessThan(chime.end);
+    }
+  });
+});

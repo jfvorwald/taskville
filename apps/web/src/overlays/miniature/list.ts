@@ -1,6 +1,6 @@
 import { useRef, useState, useSyncExternalStore } from "react";
-import { movementLabels } from "../../city/movement/labels.ts";
-import type { ViewerContext } from "../../data/capabilities.ts";
+import { type LabelStore, movementLabels } from "../../city/movement/labels.ts";
+import type { Surface, ViewerContext } from "../../data/capabilities.ts";
 import type { DataStore } from "../../data/store.ts";
 import { useOptionalSession } from "../../pairing/session.tsx";
 import { type ProjectsSource, storeProjects } from "../../wiring/agentWords.ts";
@@ -22,22 +22,22 @@ export function forgetNumbers(): void {
 
 export interface CardListProps {
   readonly store: DataStore;
+  /** Whose rows the cards are made from; the city's unless said. */
+  readonly labels?: LabelStore | undefined;
   /** The projects the words are read from, where `store` does not hold them as they are. */
   readonly projects?: ProjectsSource | undefined;
   /** How each project is connected, where `store` does not say. */
   readonly connectionOf?: ((projectId: string) => ViewerContext["connection"]) | undefined;
   readonly selectedId: string | null;
   readonly mode: "live" | "history";
+  readonly surface: Surface;
 }
 
 export function useCardList(props: CardListProps) {
-  const { store, projects, connectionOf, selectedId, mode } = props;
+  const { store, projects, connectionOf, selectedId, mode, labels = movementLabels } = props;
+  const { surface } = props;
   const paired = (useOptionalSession() ?? "") !== "";
-  const rows = useSyncExternalStore(
-    movementLabels.subscribe,
-    movementLabels.getSnapshot,
-    movementLabels.getSnapshot,
-  );
+  const rows = useSyncExternalStore(labels.subscribe, labels.getSnapshot, labels.getSnapshot);
   const settings = getSettingsStore();
   const { privacyMode, strictAttribution, breakTime } = useSyncExternalStore(
     settings.subscribe,
@@ -62,6 +62,7 @@ export function useCardList(props: CardListProps) {
       privacy: privacyMode,
       strict: strictAttribution,
       history: mode === "history",
+      surface,
       paired,
       connectionOf: connectionOf ?? (() => store.getState().connection),
       now: at,

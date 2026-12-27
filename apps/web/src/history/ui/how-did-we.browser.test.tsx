@@ -5,6 +5,7 @@ import { render } from "vitest-browser-react";
 import { storedEnvelopeSchema } from "../../../../../packages/protocol/src/index.ts";
 import { FakeEngine, frame, PROJECT, SECRET } from "../../../test/data/fake-engine.ts";
 import { stateAt, TIMELINE, timelineEngine } from "../../../test/history/ui/timeline-fixture.ts";
+import { OneProjectFeeds } from "../../../test/wiring/one-project-feeds.tsx";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
 import { dataStore } from "../../data/store.ts";
@@ -83,8 +84,9 @@ function Composition() {
         {history.mode}:{view.state?.head ?? 0}
       </output>
       <output aria-label="Task history state">{JSON.stringify(view.state)}</output>
-      <OverlayRoot store={history.store} mode={history.mode} />
-      <HistoryControls />
+      <OverlayRoot surface="browser" store={history.store} mode={history.mode} />
+      <OneProjectFeeds />
+      <HistoryControls surface="browser" />
     </>
   );
 }

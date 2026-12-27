@@ -208,6 +208,7 @@ const errorResponse = (status: number, code: string) =>
 function overlayProps(selectedId: string | null, mode: OverlayMode): OverlayProps {
   return {
     mode,
+    surface: "browser",
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
     },
@@ -395,11 +396,11 @@ describe("ActionCard: header", () => {
     await expect.poll(cardText, { timeout: 4000 }).toContain("3m 5s");
   });
 
-  it("falls back to the agent id when the agent has no display name", async () => {
+  it("says Unknown, never an id, when the agent has no display name", async () => {
     const store = makeStore({ agents: { a1: { id: "a1" } } });
     await mount({ store });
     await loaded();
-    expect(cardText()).toContain("a1");
+    expect(cardText().startsWith("Unknown")).toBe(true);
   });
 });
 

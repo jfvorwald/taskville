@@ -21,6 +21,7 @@ function host(over: Partial<OverlayHostProps> = {}): OverlayHostProps {
   return {
     registry: createOverlayRegistry(),
     mode: "live",
+    surface: "browser",
     enabled: [],
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },

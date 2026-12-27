@@ -78,7 +78,7 @@ async function mount(heuristic: boolean, silent = false) {
           root = s;
         }}
       >
-        <CityAgents store={store} labels={labels} reducedMotion={true} />
+        <CityAgents surface="browser" store={store} labels={labels} reducedMotion={true} />
       </Canvas>
     </div>,
   );

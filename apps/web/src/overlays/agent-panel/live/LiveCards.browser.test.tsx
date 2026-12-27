@@ -77,10 +77,12 @@ function seed(store: DataStore, project = "spike") {
       ]),
     ),
   });
+  store.getState().setConnection("live");
 }
 function props(id = A, mode: OverlayProps["mode"] = "live", select = vi.fn()): OverlayProps {
   return {
     mode,
+    surface: "browser",
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
     },
@@ -454,6 +456,7 @@ describe("M5.06 default Live card contracts (intentional red)", () => {
         },
       },
     });
+    store.getState().setConnection("live");
     store.setState({
       attention: [
         {

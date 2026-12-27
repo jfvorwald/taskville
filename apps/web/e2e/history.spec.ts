@@ -6,7 +6,7 @@ import { CODES_FILE } from "./codes.ts";
 
 // M6.03: real recorded states must replace the presentation during history, without
 // losing events arriving live. No fixture scene, controller double, or command route.
-test("clock entry scrubs recorded history, and Escape and Return live restore the latest live city", async ({
+test("clock entry scrubs recorded history, and Escape and Back to live restore the latest live city", async ({
   page,
   request,
 }) => {
@@ -115,7 +115,7 @@ test("clock entry scrubs recorded history, and Escape and Return live restore th
   await expect(agents).toBeVisible();
   await expect(chip).toBeVisible();
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Return live" }).click();
+  await page.getByRole("button", { name: /^Back to live/ }).click();
   await expect(chip).toHaveCount(0);
   await page.keyboard.press("l");
   await expect(recorder).toContainText("Documenting");

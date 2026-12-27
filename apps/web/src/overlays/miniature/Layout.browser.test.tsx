@@ -52,7 +52,11 @@ vi.mock("../../../../engine/src/sources/git/watcher.ts", () => ({
 }));
 vi.mock("../../pairing/session.tsx", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../pairing/session.tsx")>()),
-  usePairing: () => ({ state: { status: "paired", secret: SECRET }, retry: () => {} }),
+  usePairing: () => ({
+    state: { status: "paired", secret: SECRET },
+    retry: () => {},
+    end: () => {},
+  }),
 }));
 vi.mock("../../pairing/PairingNotice.tsx", () => ({ PairingNotice: () => null }));
 
@@ -809,7 +813,7 @@ it("has the approved header: mark, projects, who needs you, agents, sound and se
   expect(button(/^Sound$/u)?.getAttribute("aria-pressed")).toBe("false");
 
   // One row at the top, in order, none over another; the camera sits quietly at the lower right.
-  const names = [/need you$/u, /^Agents/u, /^History$/u, /^Sound$/u, /^Settings$/u];
+  const names = [/^\d+ needs? you$/u, /^Agents/u, /^History$/u, /^Sound$/u, /^Settings$/u];
   const row = names.map((name) => (button(name) as HTMLElement).getBoundingClientRect());
   for (const [i, box] of row.entries()) {
     expect(box.top, String(names[i])).toBeLessThan(80);
@@ -822,7 +826,7 @@ it("has the approved header: mark, projects, who needs you, agents, sound and se
   expect(zoom.left).toBeGreaterThan(WIDTH / 2);
 
   // "N need you" opens the oldest request.
-  button(/need you$/u)?.click();
+  button(/^\d+ needs? you$/u)?.click();
   await vi.waitFor(() => expect(cardText()).toContain(`asker-1-first`), WAIT);
   expect(selectionStore.getSnapshot()).toBe("asker-1");
   expect(last).toBe("asker-2");

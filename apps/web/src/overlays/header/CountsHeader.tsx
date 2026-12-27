@@ -7,9 +7,9 @@ import { ReleaseBadge, ReleaseBanner } from "../../release/ReleaseBadge.tsx";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import type { OverlayDefinition, OverlayProps } from "../host/types.ts";
 import { ProjectPicker } from "../project-picker/ProjectPicker.tsx";
-import { selectAttentionHeader } from "./attention.ts";
+import { needingYou, selectAttentionHeader } from "./attention.ts";
 import { AttentionChips } from "./attentionChips.tsx";
-import { useAttentionFeed, useAttentionReady } from "./attentionSync.ts";
+import { useAttentionFeed, useAttentionReady, useStrictAttribution } from "./attentionSync.ts";
 import { describeCounts, formatCounts } from "./counts.ts";
 import { DesktopHeader } from "./DesktopHeader.tsx";
 import { useDesktop } from "./desktop.ts";
@@ -23,15 +23,21 @@ export function CountsHeader({
   selectors,
   mode,
   onOldest,
+  partial,
   liveStore = dataStore,
   everyProject,
+  city = false,
   small = false,
 }: OverlayProps & {
+  /** The app's city of every project, live or in a recording: the header's list moves about it. */
+  city?: boolean | undefined;
   /** The app asks for the header of marks where the window is under the desktop size. */
   small?: boolean | undefined;
   /** The city shows every project at once. */
   everyProject?: boolean | undefined;
   onOldest?: (() => void) | undefined;
+  /** A project the counts include is behind or not read yet. */
+  partial?: boolean | undefined;
   /** What is live while the header's own counts are a recording's. */
   liveStore?: DataStore | undefined;
 }) {
@@ -41,8 +47,14 @@ export function CountsHeader({
   const feed = useAttentionFeed();
   const currentProjectId = useCurrentProjectId();
   const ready = useAttentionReady();
-  const { needsYouTotal, otherProjects } = selectAttentionHeader(feed, currentProjectId);
-  const stored = useData((s) => s.counts.needsYou, liveStore);
+  const strict = useStrictAttribution();
+  // Over every project at once, each with someone waiting is marked, the chosen one too.
+  const shownAlone = everyProject ? null : currentProjectId;
+  const { needsYouTotal, otherProjects } = selectAttentionHeader(feed, shownAlone, strict);
+  const stored = useData(
+    (s) => (strict ? needingYou(s.attention, true) : s.counts.needsYou),
+    liveStore,
+  );
   // Live needs-you totals span every project once the feed is ready. History keeps its
   // recorded count as text; the way to a request stays a matter of what is live.
   const needsYou = mode === "live" && ready ? needsYouTotal : value.needsYou;
@@ -72,12 +84,13 @@ export function CountsHeader({
     return (
       <DesktopHeader
         small={!desktop}
-        others={everyProject ? null : others}
+        others={city ? null : others}
         counts={shown}
         otherProjects={otherProjects}
         release={release}
         onOldest={onOldest}
         everyProject={everyProject}
+        partial={partial}
         liveNeedsYou={mode === "history" ? (ready ? needsYouTotal : stored) : undefined}
       />
     );

@@ -45,6 +45,7 @@ it("shows the way of a walk and names it, until the robot is there", async () =>
         }}
       >
         <CityAgents
+          surface="browser"
           store={store}
           labels={labels}
           anchors={createAnchorSource()}

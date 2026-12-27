@@ -1,12 +1,6 @@
 import { SESSION_HEADER } from "../pairing/pair.ts";
 import { isUnread, RECENT_LIMIT } from "./city.ts";
-import type {
-  CityAudience,
-  CitySync,
-  CitySyncOptions,
-  ProjectView,
-  RecentEvents,
-} from "./cityTypes.ts";
+import type { CityAudience, CitySync, CitySyncOptions, RecentEvents } from "./cityTypes.ts";
 import {
   attentionSchema,
   type CityFrame,
@@ -20,15 +14,15 @@ import {
   timestampSchema,
 } from "./domain.ts";
 import { readSseFrames } from "./sse.ts";
-import { createDataStore, type DataState, type SyncError } from "./store.ts";
-import { backoffMs, startSync } from "./sync.ts";
+import type { SyncError } from "./store.ts";
+import { backoffMs } from "./sync.ts";
 
 // Keeps a CityStore in step with the engine over one stream of every project
 // (`/v1/attention/events?view=city`, contracts/http-api.md). Each project has its own position:
 // snapshot at cursor N, then the stream's events above N, each once. The events up to N, for the
 // recent line, are read from its timeline once the project is live. The registry that opens a
 // stream says which projects fell behind while disconnected. An engine without the view is
-// followed one project at a time.
+// refused.
 
 /** Snapshot, timeline and project reads in progress at once, across all projects. */
 const READS_AT_ONCE = 3;
@@ -36,6 +30,8 @@ const READS_AT_ONCE = 3;
 const TAILS_AT_ONCE = 2;
 /** A read not answered in full by then is given up and asked again. */
 const READ_LIMIT_MS = 30_000;
+/** How long a reconnect the page asked for may take before it counts as contact lost. */
+const RECONNECT_GRACE_MS = 1000;
 /** Stream events held for projects still being read, in all. */
 const BUFFER_LIMIT = 1000;
 
@@ -80,7 +76,7 @@ interface Tracked {
 }
 
 export function startCitySync(options: CitySyncOptions): CitySync {
-  const { store, secret, fallbackProjectId } = options;
+  const { store, secret } = options;
   const doFetch = options.fetch ?? globalThis.fetch.bind(globalThis);
   const sleep = options.sleep ?? abortableSleep;
   const headers = { [SESSION_HEADER]: secret };
@@ -101,11 +97,14 @@ export function startCitySync(options: CitySyncOptions): CitySync {
   let refused: string | undefined;
   /** Aborted to reconnect at once, as for a changed audience. */
   let wake = new AbortController();
-  let single = false;
   /** The signal of the open city stream; its reads end with it. */
   let stream = AbortSignal.abort();
   /** Reconnects since the stream last held: until a live event or a heartbeat. */
   let attempt = 0;
+  /** Whether the latest city stream has listed the projects. */
+  let registered = false;
+  /** Running while a reconnect the page asked for is not yet counted as contact lost. */
+  let grace: ReturnType<typeof setTimeout> | undefined;
 
   store.getState().clear();
 
@@ -161,6 +160,7 @@ export function startCitySync(options: CitySyncOptions): CitySync {
     store.getState().clear();
     store.getState().setStream({ connection: "failed", error: "unauthorized" });
     root.abort();
+    excuse(undefined);
   }
 
   // --- Reads ---
@@ -370,11 +370,17 @@ export function startCitySync(options: CitySyncOptions): CitySync {
     fetchTail(project, stream);
   }
 
+  /** Says the project is not up to date. */
+  function behind(project: Tracked): void {
+    const connection = view(project.id)?.state ? "stale" : "loading";
+    store.getState().setProjectConnection(project.id, connection);
+  }
+
   /** Reads until the project has everything known to exist. */
   async function catchUp(project: Tracked, signal: AbortSignal): Promise<void> {
-    store
-      .getState()
-      .setProjectConnection(project.id, view(project.id)?.state ? "stale" : "loading");
+    // Fetching what came while the page reconnected is not yet being behind. A gap is.
+    const excused = grace !== undefined && !project.full && view(project.id)?.connection === "live";
+    if (!excused) behind(project);
     for (let tries = 0; ; tries += 1) {
       drain(project, signal);
       if (signal.aborted) return;
@@ -394,6 +400,7 @@ export function startCitySync(options: CitySyncOptions): CitySync {
         if (signal.aborted) return;
         if (error instanceof Fatal) return fail(project, error.code);
         if (error instanceof Gap) project.full = true;
+        behind(project);
       }
     }
     project.working = false;
@@ -500,6 +507,7 @@ export function startCitySync(options: CitySyncOptions): CitySync {
 
   /** One city stream until it ends; true when the engine has no city view. */
   async function follow(signal: AbortSignal): Promise<boolean> {
+    registered = false;
     const { selected, observer } = audience;
     const query = new URLSearchParams({ view: "city" });
     if (selected !== undefined && selected !== refused) query.set("selected", selected);
@@ -517,7 +525,6 @@ export function startCitySync(options: CitySyncOptions): CitySync {
       throw new Status(response.status);
     }
     stream = signal;
-    let registered = false;
     for await (const raw of readSseFrames(response.body, signal)) {
       if (signal.aborted) break;
       let data: unknown;
@@ -546,13 +553,17 @@ export function startCitySync(options: CitySyncOptions): CitySync {
     return false;
   }
 
-  /** Keeps the last view and says it is no longer current. */
-  function stale(): void {
+  /** Lets go of what was under way on a stream that has ended. */
+  function reset(): void {
     for (const project of projects.values()) {
       project.buffer = [];
       project.working = false;
       project.retrying = false;
     }
+  }
+
+  /** Keeps the last view and says it is no longer current. */
+  function stale(): void {
     const state = store.getState();
     if (state.mode === "connecting") return;
     state.setStream({ connection: "stale" });
@@ -563,96 +574,33 @@ export function startCitySync(options: CitySyncOptions): CitySync {
     }
   }
 
-  // --- An engine without the city view ---
-
-  /** Runs the single-project sync, mirrored into the city store, until `signal` aborts. */
-  async function mirror(id: string, signal: AbortSignal): Promise<void> {
-    const project = track(id);
-    store.getState().addProject(id, id, false);
-    const data = createDataStore({ now: store.now });
-    let computedAt: string | null = null;
-    /** Events above this head are new; those up to it are read to catch up. */
-    let head = 0;
-
-    const behind = () => Number.isFinite(head) && data.getState().cursor < head;
-    const reflect = ({ connection, error }: DataState) => {
-      if (signal.aborted) return;
-      if (error === "unauthorized") return revoke();
-      store.getState().setStream({ connection, error });
-      let shown: ProjectView["connection"] = connection === "connecting" ? "loading" : connection;
-      if (connection === "live" && behind()) shown = "stale";
-      store.getState().setProjectConnection(id, shown, error ?? undefined);
-    };
-    const { applySnapshotState } = data.getState();
-    data.setState({
-      applySnapshotState: (state) => {
-        applySnapshotState(state);
-        if (signal.aborted) return;
-        supersede(project);
-        load(project, state, computedAt);
-        fetchTail(project, signal);
-      },
-    });
-    data.onEvent((event) => {
-      if (signal.aborted) return;
-      apply(project, event, event.ingestSequence > head);
-      if (event.ingestSequence === head) reflect(data.getState());
-    });
-    const unsubscribe = data.subscribe((next, prev) => {
-      if (next.connection !== prev.connection) reflect(next);
-    });
-
-    const watched: typeof fetch = async (input, init) => {
-      const url = String(input);
-      if (url.includes("/events?after=")) {
-        const response = await doFetch(input, init);
-        if (!response.ok) return response;
-        // The project's name, and where catching up ends: read once the stream is open, so nothing
-        // recorded before that counts as new.
-        const body = await read("/v1/projects", init?.signal ?? signal).catch(
-          async (error: unknown) => {
-            await response.body?.cancel().catch(() => {});
-            if (error instanceof Unauthorized) revoke();
-            throw error;
-          },
-        );
-        const found = listedProject(body, id);
-        if (found && !signal.aborted) store.getState().addProject(id, found.name, found.builtin);
-        head = found?.head ?? Number.POSITIVE_INFINITY;
-        return response;
-      }
-      const response = await doFetch(input, { ...init, signal: limited(init?.signal ?? signal) });
-      if (!response.ok) return response;
-      const text = await response.text();
-      computedAt = computedAtOf(text);
-      return new Response(text, { status: response.status });
-    };
-    const sync = startSync({ store: data, projectId: id, secret, fetch: watched, sleep });
-    await aborted(signal);
-    await sync.stop();
-    unsubscribe();
-    supersede(project);
-    await idle();
-  }
-
-  async function followOne(): Promise<void> {
-    single = true;
-    if (options.surface === "watch") {
-      // Such an engine takes any stream for a window that can answer, and would hold permission
-      // prompts for one that cannot.
-      for (const id of [...projects.keys()]) remove(id);
-      const refusal = { connection: "failed", error: "bad_response" } as const;
-      store.getState().setStream({ mode: "single", ...refusal });
+  /** The time a reconnect the page asked for was given is up. */
+  function expire(): void {
+    grace = undefined;
+    if (!registered) {
+      stale();
       return;
     }
-    while (!root.signal.aborted) {
-      // Before a project is dropped or listed, so a live city is never an empty one.
-      store.getState().setStream({ mode: "single", connection: "connecting", error: null });
-      for (const id of [...projects.keys()]) remove(id);
-      wake = new AbortController();
-      const id = audience.selected ?? fallbackProjectId;
-      await mirror(id, AbortSignal.any([root.signal, wake.signal]));
+    // In touch again, but what is still being fetched has had its time.
+    for (const project of projects.values()) if (project.working) behind(project);
+  }
+
+  function excuse(ms: number | undefined): void {
+    // Counted from the last contact: asking again before any stream has listed adds no time.
+    if (ms === undefined || registered) {
+      clearTimeout(grace);
+      grace = undefined;
     }
+    if (ms !== undefined) grace ??= setTimeout(expire, ms);
+  }
+
+  /**
+   * An engine without the city view is not followed one project at a time: it takes any stream
+   * for a window that can answer, and would hold permission prompts for one that does not say so.
+   */
+  function refuse(): void {
+    for (const id of [...projects.keys()]) remove(id);
+    store.getState().setStream({ mode: "single", connection: "failed", error: "bad_response" });
   }
 
   async function run(): Promise<void> {
@@ -666,11 +614,15 @@ export function startCitySync(options: CitySyncOptions): CitySync {
         if (error instanceof Unauthorized && !root.signal.aborted) revoke();
       }
       closed.abort();
+      // A stream the page closed itself, to ask again, is not contact lost, or not yet.
+      const asked = wake.signal.aborted && !old && !root.signal.aborted;
+      excuse(asked ? RECONNECT_GRACE_MS : undefined);
       await idle();
       if (root.signal.aborted) return;
-      if (old) return followOne();
+      if (old) return refuse();
+      reset();
+      if (asked) continue;
       stale();
-      if (wake.signal.aborted) continue;
       try {
         await sleep(backoffMs(attempt), AbortSignal.any([root.signal, wake.signal]));
       } catch {
@@ -685,6 +637,7 @@ export function startCitySync(options: CitySyncOptions): CitySync {
   return {
     stop: async () => {
       root.abort();
+      excuse(undefined);
       await done;
     },
     setAudience(wanted) {
@@ -693,9 +646,7 @@ export function startCitySync(options: CitySyncOptions): CitySync {
       if (next.selected === before.selected && next.observer === before.observer) return;
       audience = next;
       if (next.selected !== before.selected) refused = undefined;
-      // Without the city view only the project shown can change.
-      const shown = (a: CityAudience) => a.selected ?? fallbackProjectId;
-      if (!single || shown(next) !== shown(before)) wake.abort();
+      wake.abort();
     },
   };
 }
@@ -719,25 +670,6 @@ function isAttentionSnapshot(data: unknown): boolean {
 /** `signal`, or the end of the time one read may take. */
 const limited = (signal: AbortSignal): AbortSignal =>
   AbortSignal.any([signal, AbortSignal.timeout(READ_LIMIT_MS)]);
-
-/** One row of an older engine's `GET /v1/projects`, whatever else it says. */
-function listedProject(body: unknown, id: string) {
-  const rows = (body as { projects?: unknown } | undefined)?.projects;
-  if (!Array.isArray(rows)) return undefined;
-  const row = (rows as Record<string, unknown>[]).find((p) => p?.id === id);
-  if (typeof row?.name !== "string" || typeof row.head !== "number") return undefined;
-  return { name: row.name, builtin: row.builtin === true, head: row.head };
-}
-
-/** The engine's clock in a snapshot body; the sync that reads it rejects what is not one. */
-function computedAtOf(body: string): string | null {
-  try {
-    const { computedAt } = JSON.parse(body) as { computedAt?: unknown };
-    return typeof computedAt === "string" ? computedAt : null;
-  } catch {
-    return null;
-  }
-}
 
 /** Runs at most `max` tasks at once, in the order asked. */
 function limiter(max: number) {
@@ -769,13 +701,6 @@ function limiter(max: number) {
       else running -= 1;
     }
   };
-}
-
-function aborted(signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal.aborted) return resolve();
-    signal.addEventListener("abort", () => resolve(), { once: true });
-  });
 }
 
 function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {

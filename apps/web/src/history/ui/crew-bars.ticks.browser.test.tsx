@@ -50,7 +50,7 @@ it("does not recompute crew filtering on sequence ticks when recording and selec
   const view = await render(
     <SessionProvider value={SECRET}>
       <HistoryProvider>
-        <HistoryControls />
+        <HistoryControls surface="browser" />
       </HistoryProvider>
     </SessionProvider>,
   );

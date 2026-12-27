@@ -1,8 +1,10 @@
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import { BoxGeometry, type Group } from "three";
+import { type Surface, withholds } from "../../../data/capabilities.ts";
 import { useData } from "../../../data/react.ts";
 import type { DataStore } from "../../../data/store.ts";
+import { usePrivacy } from "../../../overlays/settings/privacy.ts";
 import { LabelSprite } from "../../agents/LabelSprite.tsx";
 import { colorMaterial } from "../../agents/resources.ts";
 import type { AgentView } from "../../agents/types.ts";
@@ -12,8 +14,8 @@ import { TeamAttribution } from "../attention/TeamAttribution.tsx";
 import { teamAccessories } from "./accessories.ts";
 import { teamScarfColor } from "./color.ts";
 import { teammateIdle } from "./idle.ts";
-import { QUEUE_PAGE_SIZE as PAGE_SIZE, useQueuePage } from "./pages.ts";
-import { dispatchQueue, teamProgress } from "./queue.ts";
+import { QUEUE_PAGE_SIZE as PAGE_SIZE, type Paged, useQueuePage } from "./pages.ts";
+import { dispatchQueue, taskTitle, teamProgress, teamTitle } from "./queue.ts";
 
 const STATUS_COLOR = {
   pending: "#9aa7ad",
@@ -100,11 +102,14 @@ function AgentDecoration({
 export function TeamDecorations({
   views,
   store,
+  surface,
 }: {
   views: readonly AgentView[];
   store: DataStore;
+  surface: Surface;
 }) {
   const state = useData((s) => s.state, store);
+  const privacy = usePrivacy();
   const geometry = useMemo(() => new BoxGeometry(1, 1, 1), []);
   useEffect(() => () => geometry.dispose(), [geometry]);
   const accessories = teamAccessories(views);
@@ -112,7 +117,7 @@ export function TeamDecorations({
   if (state === null || dispatch === undefined) return null;
   return (
     <>
-      <TeamAttribution views={views} store={store} />
+      <TeamAttribution views={views} store={store} surface={surface} />
       {accessories.map((a) => {
         const view = views.find((v) => v.id === a.agentId);
         return view === undefined ? null : (
@@ -126,7 +131,7 @@ export function TeamDecorations({
         );
       })}
       {Object.values(state.teams)
-        .filter((t) => t.endedAt === undefined)
+        .filter((t) => t.endedAt === undefined && ((store as Paged).queued?.(t.id) ?? true))
         .map((team, i) => {
           const queue = dispatchQueue(state, team.id);
           const progress = teamProgress(state, team.id);
@@ -136,7 +141,8 @@ export function TeamDecorations({
               key={team.id}
               teamId={team.id}
               store={store}
-              name={team.name ?? "Team tasks"}
+              surface={surface}
+              name={teamTitle(team.name, privacy)}
               queue={queue}
               progress={progress}
               mates={mates}
@@ -164,8 +170,10 @@ function TeamQueue({
   geometry,
   position,
   rowZ,
+  surface,
 }: {
   store: DataStore;
+  surface: Surface;
   teamId: string;
   name: string;
   queue: ReturnType<typeof dispatchQueue>;
@@ -176,6 +184,7 @@ function TeamQueue({
   rowZ: number;
 }) {
   const { page, move } = useQueuePage(store, teamId);
+  const privacy = usePrivacy();
   const lastPage = Math.max(0, Math.ceil(queue.length / PAGE_SIZE) - 1);
   return (
     <group position={position}>
@@ -219,7 +228,7 @@ function TeamQueue({
             scale={[0.12, 0.12, 0.12]}
           />
           <LabelSprite
-            name={task.title ?? task.taskId}
+            name={taskTitle(task, withholds(surface, privacy))}
             status={task.state}
             y={0.12}
             inverseScale={1}

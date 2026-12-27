@@ -63,7 +63,7 @@ export function crewRuns(
     runs.push({
       agentId,
       parentId: agent.parentAgentId,
-      name: agent.displayName ?? agentId,
+      name: agent.displayName ?? "",
       startSequence: start.sequence,
       startedAt: start.at,
       ...(close ? { finishedSequence: close.sequence, finishedAt: close.at } : {}),

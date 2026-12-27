@@ -137,3 +137,38 @@ export function createLabelStore(): LabelStore {
 
 /** The app-wide label store: the city writes it, the agent-labels overlay reads it. */
 export const movementLabels: LabelStore = createLabelStore();
+
+/**
+ * Everyone's rows, each as the city says it where the city draws that one: walking, or on a break,
+ * is known only there. One row each, in `everyone`'s order; who is only drawn, as one walking out,
+ * follows.
+ */
+export function withDrawn(everyone: LabelStore, drawn: LabelStore): LabelStore {
+  let from: readonly [readonly MovementLabel[], readonly MovementLabel[]] | undefined;
+  let rows: readonly MovementLabel[] = [];
+  return {
+    set: everyone.set,
+    subscribe(listener) {
+      const offEveryone = everyone.subscribe(listener);
+      const offDrawn = drawn.subscribe(listener);
+      return () => {
+        offEveryone();
+        offDrawn();
+      };
+    },
+    getSnapshot() {
+      const all = everyone.getSnapshot();
+      const live = drawn.getSnapshot();
+      if (from?.[0] !== all || from[1] !== live) {
+        from = [all, live];
+        const own = new Map(live.map((row) => [row.id, row]));
+        const listed = new Set(all.map((row) => row.id));
+        rows = [
+          ...all.map((row) => own.get(row.id) ?? row),
+          ...live.filter((row) => !listed.has(row.id)),
+        ];
+      }
+      return rows;
+    },
+  };
+}

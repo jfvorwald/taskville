@@ -58,7 +58,13 @@ it.each([
             root = s;
           }}
         >
-          <CityAgents store={store} anchors={anchors} labels={createLabelStore()} {...of} />
+          <CityAgents
+            store={store}
+            anchors={anchors}
+            labels={createLabelStore()}
+            surface="browser"
+            {...of}
+          />
           <SubagentCrew store={store} anchors={anchors} {...of} />
         </Canvas>
       </div>,

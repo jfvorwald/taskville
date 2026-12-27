@@ -3,6 +3,7 @@ import {
   type ReactNode,
   type RefObject,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -12,11 +13,15 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type ViewerContext, viewerCapabilities } from "../../data/capabilities.ts";
+import { RUNTIMES } from "../../data/naming.ts";
 import { useData } from "../../data/react.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
 import { useOptionalSession } from "../../pairing/session.tsx";
+import { headingName, useCardNames } from "../../wiring/agentWords.ts";
+import { ListSource } from "../agent-list/source.ts";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import type { OverlayDefinition, OverlayMode, OverlayProps } from "../host/types.ts";
+import { projectNameOf } from "../project-picker/registry.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import styles from "./action-card.module.css";
 import {
@@ -47,6 +52,8 @@ export const ACTION_CARD_ID = "action-card";
 /** How often the waiting time is recomputed from the store clock. */
 const TICK_MS = 1000;
 
+const POSSIBLY_TEXT = "Possibly needs you: the source guessed which agent this request belongs to.";
+
 /** How long Allow stays off after an exact input renders, so a click made as it appears is not taken. */
 const SETTLE_MS = 500;
 
@@ -75,8 +82,6 @@ export type ActionCardProps = OverlayProps & {
    * the card reads and keeps its own from `store`.
    */
   liveTarget?: CardTarget | null | undefined;
-  /** Where the card is shown. Default: this client, a browser. It can only take actions away. */
-  surface?: ViewerContext["surface"] | undefined;
 };
 
 type Fetch = typeof fetch;
@@ -201,11 +206,6 @@ async function lookUp(
 const sameInput = (a: HeldRequest, b: HeldRequest) =>
   JSON.stringify([a.toolInput, a.cwd]) === JSON.stringify([b.toolInput, b.cwd]);
 
-const RUNTIMES = new Map([
-  ["claude-code", "Claude Code"],
-  ["codex", "Codex"],
-]);
-
 const nonBlank = (value: string | undefined) =>
   typeof value === "string" && value.trim() !== "" ? value : undefined;
 
@@ -294,7 +294,7 @@ export function ActionCard({
   fetch = defaultFetch,
   recordedTarget,
   liveTarget,
-  surface = "browser",
+  surface,
 }: ActionCardProps) {
   const secret = useOptionalSession() ?? "";
   const projectId = useData((s) => s.projectId, store);
@@ -348,6 +348,7 @@ function CardBody({
 }) {
   const readOnly = mode === "history";
   const projectId = useData((s) => s.projectId, store);
+  const projectState = useData((s) => s.state, store);
   const resetGeneration = useData((s) => s.resetGeneration, store);
   const connection = useData((s) => s.connection, store);
   const session = useData(
@@ -366,6 +367,9 @@ function CardBody({
   const paired = secret !== "";
   /** A watch shows nothing of what was recorded, and no path (the spec's "Never"). */
   const fullSurface = surface === "browser" || surface === "desktop";
+  // A watch is told the project's name: as the paired city knows it, else as the list gave it.
+  const listed = useContext(ListSource)?.listed;
+  const projectName = (id: string) => listed?.nameOf?.(id) || projectNameOf(id) || "Unknown";
   /** The ceiling as it is this instant: a click can land before the card has redrawn. */
   const ceiling = () =>
     viewerCapabilities({
@@ -443,6 +447,8 @@ function CardBody({
   const noteId = useId();
   const [now, setNow] = useState(() => store.now());
   const storeState = useData((s) => s.state, store);
+  // The title reads what the city's card calls them.
+  useCardNames();
 
   useEffect(() => {
     mounted.current = true;
@@ -742,7 +748,12 @@ function CardBody({
   // A notice can name the session and folder, so privacy never shows one.
   const notice = privacyMode ? "" : (review.notice ?? "");
   const statusText = state !== "open" ? STATUS_TEXT[state] : notice;
-  const title = <h2 className={styles.title}>{visibleControls(target.agentName)}</h2>;
+  // Which namesake, as their card says it.
+  const title = (
+    <h2 className={styles.title}>
+      {visibleControls(headingName(projectState, target.agentId, false, target.agentName, surface))}
+    </h2>
+  );
   /** All that names a request under privacy. */
   const category =
     toolName === "AskUserQuestion"
@@ -805,11 +816,14 @@ function CardBody({
     "data-readonly": readOnly ? "true" : undefined,
   };
 
-  // Privacy keeps only time and category: no name, id, path, request text or action.
+  // Privacy keeps the numbers, time and category: no name, id, path, request text or action.
   if (privacyMode) {
     return (
       <InteractiveRegion className={styles.card} {...region}>
-        <h2 className={styles.title}>{category}</h2>
+        <h2 className={styles.title}>
+          {headingName(projectState, target.agentId, true, "", surface)} · {category}
+        </h2>
+        {target.heuristic === true && <p className={styles.hint}>{POSSIBLY_TEXT}</p>}
         <dl className={styles.facts}>{waiting}</dl>
         {status}
         <p className={styles.reason}>{PRIVACY_TEXT}</p>
@@ -836,21 +850,21 @@ function CardBody({
           line={fullSurface ? recordedSessionLine(toolName, target.inputPreview) : undefined}
         />
       )}
-      {target.heuristic === true && (
-        <p className={styles.hint}>
-          Possibly needs you: the source guessed which agent this request belongs to.
-        </p>
-      )}
+      {target.heuristic === true && <p className={styles.hint}>{POSSIBLY_TEXT}</p>}
       <dl className={styles.facts}>
         <dt>Project</dt>
-        <dd>{projectId === null ? null : visibleControls(projectId)}</dd>
-        {runtime !== undefined && (
+        <dd>
+          {projectId === null
+            ? null
+            : visibleControls(fullSurface ? projectId : projectName(projectId))}
+        </dd>
+        {fullSurface && runtime !== undefined && (
           <>
             <dt>Runtime</dt>
             <dd>{runtime}</dd>
           </>
         )}
-        {sessionId !== undefined && (
+        {fullSurface && sessionId !== undefined && (
           <>
             <dt>Session</dt>
             <dd>{visibleControls(sessionId)}</dd>
@@ -858,7 +872,9 @@ function CardBody({
         )}
         {waiting}
       </dl>
-      {toolName !== undefined && (
+      {/* A watch is told what kind of request it is, never which tool. */}
+      {!fullSurface && <p className={styles.tool}>{category}</p>}
+      {fullSurface && toolName !== undefined && (
         <p className={styles.tool}>
           {visibleControls(toolName)}
           {shownInput === null ? "" : " \u00b7 Exact input"}

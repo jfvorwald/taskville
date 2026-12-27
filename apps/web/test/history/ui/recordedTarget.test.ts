@@ -47,12 +47,34 @@ const moment = (sequence: number, agentId: string | undefined, requestId?: strin
 });
 
 describe("recordedCardTarget", () => {
+  // Breaks if a recording's sidebar takes a guessed request that its header does not count under
+  // strict attribution (review 477).
+  it("sets a guessed request aside under strict attribution, asked for or not", () => {
+    const state = stateWith(2, [
+      request("r-sure", ADA),
+      request("r-guess", ADA, { heuristic: true, mergedRequestIds: ["r-notice"] }),
+      request("r-only", BEA, { heuristic: true }),
+    ]);
+    const moments = [moment(1, ADA, "r-sure"), moment(2, ADA, "r-guess"), moment(2, BEA, "r-only")];
+    const of = (selectedId: string, strict: boolean, requestId?: string) =>
+      recordedCardTarget({ state, moments, selectedId, requestId, strict })?.requestId;
+    expect(of(ADA, false)).toBe("r-guess");
+    expect(of(ADA, true)).toBe("r-sure");
+    expect(of(ADA, true, "r-guess")).toBe("r-sure");
+    // Asked for under an ID it went by before it was folded into the guess.
+    expect(of(ADA, false, "r-notice")).toBe("r-guess");
+    expect(of(ADA, true, "r-notice")).toBe("r-sure");
+    expect(of(BEA, false)).toBe("r-only");
+    expect(of(BEA, true)).toBeUndefined();
+  });
+
   it("never targets a late request: its moment carries no requestId", () => {
     const state = stateWith(3, [
       request("r-open", ADA),
       request("r-late", ADA, { late: true, state: "expired" }),
     ]);
     const target = recordedCardTarget({
+      strict: false,
       state,
       moments: [moment(1, ADA), moment(2, ADA, "r-open"), moment(3, ADA)],
       selectedId: ADA,
@@ -64,6 +86,7 @@ describe("recordedCardTarget", () => {
     const state = stateWith(2, [request("r-late", ADA, { late: true, state: "expired" })]);
     expect(
       recordedCardTarget({
+        strict: false,
         state,
         moments: [moment(1, ADA), moment(2, ADA)],
         selectedId: ADA,
@@ -75,19 +98,22 @@ describe("recordedCardTarget", () => {
     const requests = [request("a-first", ADA), request("a-second", ADA)];
     const moments = [moment(1, ADA, "a-first"), moment(2, ADA, "a-second")];
     expect(
-      recordedCardTarget({ state: stateWith(2, requests), moments, selectedId: ADA })?.requestId,
+      recordedCardTarget({ strict: false, state: stateWith(2, requests), moments, selectedId: ADA })
+        ?.requestId,
     ).toBe("a-second");
     // Rewound between them: the replayed state does not hold the later request, and a moment
     // past the head is not considered even if some state held the request.
     expect(
       recordedCardTarget({
+        strict: false,
         state: stateWith(1, [requests[0] as Request]),
         moments,
         selectedId: ADA,
       })?.requestId,
     ).toBe("a-first");
     expect(
-      recordedCardTarget({ state: stateWith(1, requests), moments, selectedId: ADA })?.requestId,
+      recordedCardTarget({ strict: false, state: stateWith(1, requests), moments, selectedId: ADA })
+        ?.requestId,
     ).toBe("a-first");
   });
 
@@ -95,14 +121,17 @@ describe("recordedCardTarget", () => {
     const requests = [request("a-first", ADA), request("b-only", BEA)];
     const moments = [moment(1, ADA, "a-first"), moment(2, BEA, "b-only")];
     expect(
-      recordedCardTarget({ state: stateWith(2, requests), moments, selectedId: ADA })?.requestId,
+      recordedCardTarget({ strict: false, state: stateWith(2, requests), moments, selectedId: ADA })
+        ?.requestId,
     ).toBe("a-first");
     expect(
-      recordedCardTarget({ state: stateWith(2, requests), moments, selectedId: BEA })?.requestId,
+      recordedCardTarget({ strict: false, state: stateWith(2, requests), moments, selectedId: BEA })
+        ?.requestId,
     ).toBe("b-only");
     // The moment names the selected agent but the replayed request belongs to another one.
     expect(
       recordedCardTarget({
+        strict: false,
         state: stateWith(1, [request("b-only", BEA)]),
         moments: [moment(1, ADA, "b-only")],
         selectedId: ADA,
@@ -136,6 +165,7 @@ describe("recordedCardTarget work bound", () => {
     });
     const head = 20_000; // the nearest ADA request at or before the head is sequence 19_998
     const target = recordedCardTarget({
+      strict: false,
       state: stateWith(head, requests),
       moments: counted,
       selectedId: ADA,
@@ -185,7 +215,12 @@ describe("recordedCardTarget work bound", () => {
   it("stays bounded per head change for an agent that never opened a request", () => {
     const { requests, counted, takeReads } = largeLog([]);
     const call = (head: number) =>
-      recordedCardTarget({ state: stateWith(head, requests), moments: counted, selectedId: ADA });
+      recordedCardTarget({
+        strict: false,
+        state: stateWith(head, requests),
+        moments: counted,
+        selectedId: ADA,
+      });
     call(1_000); // warm-up
     takeReads();
     for (const head of [29_999, 25_000, 20_001, 12_345, 7_000]) {
@@ -197,7 +232,12 @@ describe("recordedCardTarget work bound", () => {
   it("stays bounded per head change for an agent whose only request is early in the log", () => {
     const { requests, counted, takeReads } = largeLog([moment(5, ADA, "r-early")]);
     const call = (head: number) =>
-      recordedCardTarget({ state: stateWith(head, requests), moments: counted, selectedId: ADA });
+      recordedCardTarget({
+        strict: false,
+        state: stateWith(head, requests),
+        moments: counted,
+        selectedId: ADA,
+      });
     call(1_000); // warm-up
     takeReads();
     for (const head of [29_999, 25_000, 20_001, 12_345, 7_000]) {
@@ -217,7 +257,12 @@ describe("recordedCardTarget work bound", () => {
     ]);
     const held = requests.filter((r) => r.id !== "r-merged-away");
     const call = (head: number) =>
-      recordedCardTarget({ state: stateWith(head, held), moments: counted, selectedId: ADA });
+      recordedCardTarget({
+        strict: false,
+        state: stateWith(head, held),
+        moments: counted,
+        selectedId: ADA,
+      });
     call(29_995); // warm-up
     takeReads();
     for (const head of [30_000, 29_999, 29_995, 29_991, 29_990]) {
@@ -274,7 +319,12 @@ describe("recordedCardTarget merged openings", () => {
       ...bea.map((id) => request(id, BEA)),
     ];
     const call = (head: number) =>
-      recordedCardTarget({ state: stateWith(head, retained), moments, selectedId: ADA });
+      recordedCardTarget({
+        strict: false,
+        state: stateWith(head, retained),
+        moments,
+        selectedId: ADA,
+      });
 
     call(15_000); // warm-up: building a per-list index on first use is allowed
     for (const head of [last + 50, last, 15_000, 10_000, 5_000, 7]) {
@@ -331,6 +381,7 @@ describe("recordedCardTarget merged openings", () => {
       const present = all.filter((r) => Number(r.id.slice(2)) <= head);
       for (const agentId of [ADA, BEA]) {
         const got = recordedCardTarget({
+          strict: false,
           state: stateWith(head, present),
           moments,
           selectedId: agentId,
@@ -346,7 +397,9 @@ describe("recordedCardTarget merged openings", () => {
       request("r-2", ADA),
     ]);
     const moments = [moment(1, ADA, "r-1"), moment(2, ADA, "r-2"), moment(3, ADA, "m-3")];
-    expect(recordedCardTarget({ state, moments, selectedId: ADA })?.requestId).toBe("r-2");
+    expect(recordedCardTarget({ strict: false, state, moments, selectedId: ADA })?.requestId).toBe(
+      "r-2",
+    );
   });
 
   // Identity keying (second Scope bullet): a different array of the same length is a different
@@ -355,8 +408,12 @@ describe("recordedCardTarget merged openings", () => {
     const a = [moment(1, ADA, "r-a")];
     const b = [moment(1, ADA, "r-b")];
     const state = stateWith(1, [request("r-a", ADA), request("r-b", ADA)]);
-    expect(recordedCardTarget({ state, moments: a, selectedId: ADA })?.requestId).toBe("r-a");
-    expect(recordedCardTarget({ state, moments: b, selectedId: ADA })?.requestId).toBe("r-b");
+    expect(
+      recordedCardTarget({ strict: false, state, moments: a, selectedId: ADA })?.requestId,
+    ).toBe("r-a");
+    expect(
+      recordedCardTarget({ strict: false, state, moments: b, selectedId: ADA })?.requestId,
+    ).toBe("r-b");
   });
 });
 
@@ -382,42 +439,51 @@ describe("recordedCardTarget roborev 7803", () => {
       return null;
     };
     for (const head of [1, 100, 150, 199, 200, 201, 250, 300]) {
-      const got = recordedCardTarget({ state: stateWith(head, held), moments, selectedId: ADA });
+      const got = recordedCardTarget({
+        strict: false,
+        state: stateWith(head, held),
+        moments,
+        selectedId: ADA,
+      });
       expect(got?.requestId ?? null).toBe(oracle(head));
     }
     // Spelled out: between the openings the first one is the answer.
     expect(
-      recordedCardTarget({ state: stateWith(150, held), moments, selectedId: ADA })?.requestId,
+      recordedCardTarget({ strict: false, state: stateWith(150, held), moments, selectedId: ADA })
+        ?.requestId,
     ).toBe("r-dup");
   });
 
   // Finding 2. When the walk finds nothing, the fallback must not read other agents' requests.
-  it("reads a bounded number of request entries for an agent with only an old retained request", () => {
-    const OTHERS = 10_000;
-    const moments = [moment(5, ADA, "r-old")];
-    const requests: Request[] = [request("r-old", ADA)];
-    for (let i = 0; i < OTHERS; i += 1) {
-      const agent = `agent-other-${i}`;
-      const id = `o-${i}`;
-      moments.push(moment(10 + i, agent, id));
-      requests.push(request(id, agent));
-    }
-    const head = 10 + OTHERS;
-    let reads = 0;
-    const counted = new Proxy(Object.fromEntries(requests.map((r) => [r.id, r])), {
-      get(target, key, receiver) {
-        if (typeof key === "string") reads += 1;
-        return Reflect.get(target, key, receiver);
-      },
-    });
-    const state = { ...stateWith(head, requests), requests: counted } as ProjectState;
-    const call = (h: number) =>
-      recordedCardTarget({ state: { ...state, head: h }, moments, selectedId: ADA });
-    call(head - 1); // warm-up: building a per-list index on first use is allowed
-    for (const h of [head, head - 500, 5_000, 100]) {
-      reads = 0;
-      expect(call(h)?.requestId).toBe("r-old");
-      expect(reads).toBeLessThan(200);
-    }
-  });
+  it.each([false, true])(
+    "reads a bounded number of request entries for an agent with only an old retained request (strict %s)",
+    (strict) => {
+      const OTHERS = 10_000;
+      const moments = [moment(5, ADA, "r-old")];
+      const requests: Request[] = [request("r-old", ADA)];
+      for (let i = 0; i < OTHERS; i += 1) {
+        const agent = `agent-other-${i}`;
+        const id = `o-${i}`;
+        moments.push(moment(10 + i, agent, id));
+        requests.push(request(id, agent));
+      }
+      const head = 10 + OTHERS;
+      let reads = 0;
+      const counted = new Proxy(Object.fromEntries(requests.map((r) => [r.id, r])), {
+        get(target, key, receiver) {
+          if (typeof key === "string") reads += 1;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+      const state = { ...stateWith(head, requests), requests: counted } as ProjectState;
+      const call = (h: number) =>
+        recordedCardTarget({ state: { ...state, head: h }, moments, selectedId: ADA, strict });
+      call(head - 1); // warm-up: building a per-list index on first use is allowed
+      for (const h of [head, head - 500, 5_000, 100]) {
+        reads = 0;
+        expect(call(h)?.requestId).toBe("r-old");
+        expect(reads).toBeLessThan(200);
+      }
+    },
+  );
 });

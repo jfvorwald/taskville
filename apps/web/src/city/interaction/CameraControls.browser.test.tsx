@@ -10,6 +10,7 @@ import { cameraRig } from "./cameraRig.ts";
 // when the only change is a pan (a Crew pick). It is disabled at the default view.
 const props: OverlayProps = {
   mode: "live",
+  surface: "browser",
   selectors: {
     counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
   },

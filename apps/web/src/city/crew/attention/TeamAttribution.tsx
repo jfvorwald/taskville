@@ -1,8 +1,10 @@
 import { useFrame } from "@react-three/fiber";
 import { useMemo, useRef } from "react";
 import type { Group, Mesh } from "three";
+import { type Surface, withholds } from "../../../data/capabilities.ts";
 import { useData } from "../../../data/react.ts";
 import type { DataStore } from "../../../data/store.ts";
+import { usePrivacy } from "../../../overlays/settings/privacy.ts";
 import { LabelSprite } from "../../agents/LabelSprite.tsx";
 import { colorMaterial } from "../../agents/resources.ts";
 import { viewerOf } from "../../agents/robot/robot.ts";
@@ -62,12 +64,15 @@ function LeadMarks({
 export function TeamAttribution({
   views,
   store,
+  surface,
 }: {
   views: readonly AgentView[];
   store: DataStore;
+  surface: Surface;
 }) {
   const state = useData((s) => s.state, store);
   const attention = useData((s) => s.attention, store);
+  const withheld = withholds(surface, usePrivacy());
   const slice = useMemo(
     () => ({ agents: state?.agents ?? {}, teams: state?.teams ?? {}, attention }),
     [state, attention],
@@ -85,7 +90,9 @@ export function TeamAttribution({
         .map((v) => {
           // SubagentCrew dots a lead's own subagents; the lead's dot here is for the teammate side.
           const mates = leadDotTargets(out, state.agents, v.id);
-          const label = out.forLabels[v.id]?.text;
+          // The teammate's name is from a source's text.
+          const said = out.forLabels[v.id]?.text;
+          const label = said === undefined || !withheld ? said : "for: a teammate";
           return mates.length === 0 && label === undefined ? null : (
             <LeadMarks key={v.id} view={v} dot={mates.length > 0} label={label} />
           );

@@ -37,7 +37,7 @@ function Composition() {
       <output aria-label="Presented recording">
         {JSON.stringify({ mode, state: view.state })}
       </output>
-      <HistoryControls />
+      <HistoryControls surface="browser" />
     </>
   );
 }

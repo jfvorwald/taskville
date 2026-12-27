@@ -30,7 +30,12 @@ function rig() {
   });
   const attention = createAttentionStore();
   const theme = createStore(() => ({ themeId: "cyberpunk", history: true }));
-  const off = connectSoundscape(soundscape, { attention, theme, data: createDataStore() });
+  const off = connectSoundscape(soundscape, {
+    attention,
+    theme,
+    data: createDataStore(),
+    strict: () => false,
+  });
   cleanups.push(() => {
     off();
     soundscape.disable();

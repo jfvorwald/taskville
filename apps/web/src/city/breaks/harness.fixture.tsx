@@ -141,6 +141,7 @@ export async function mountCity(
           }}
         >
           <CityAgents
+            surface="browser"
             store={store}
             anchors={anchors}
             labels={labels}
@@ -240,6 +241,7 @@ export function overlayProps(
 ): OverlayProps {
   return {
     mode: "live",
+    surface: "browser",
     selectors: {
       counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
     },

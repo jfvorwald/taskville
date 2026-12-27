@@ -20,8 +20,9 @@ describe("agentLabel", () => {
     });
   });
 
-  it("falls back to a short id when there is no name", () => {
-    expect(agentLabel(view()).name).toBe("agent-ab");
+  // An ID can be a path or somebody's name: it is never said for one (M11.19).
+  it("says Unknown when there is no name, never an ID", () => {
+    expect(agentLabel(view()).name).toBe("Unknown");
   });
 
   it("maps every activity to words", () => {
@@ -88,8 +89,8 @@ describe("agentLabel", () => {
     expect(long.endsWith("...")).toBe(true);
   });
 
-  it("falls back to the id when the name cleans to nothing", () => {
-    expect(agentLabel(view({ displayName: "\u0000 " })).name).toBe("agent-ab");
+  it("says Unknown when the name cleans to nothing", () => {
+    expect(agentLabel(view({ displayName: "\u0000 " })).name).toBe("Unknown");
   });
 });
 
@@ -157,7 +158,7 @@ describe("withWords", () => {
   });
 
   it("never falls back to a recorded name under privacy", () => {
-    expect(withWords(recorded, "a", words(true))).toEqual({ name: "Agent", status: "Testing" });
+    expect(withWords(recorded, "a", words(true))).toEqual({ name: "An agent", status: "Testing" });
   });
 
   it("takes the described name, line and context", () => {
@@ -188,12 +189,5 @@ describe("agentLabel truncation keeps surrogate pairs whole", () => {
     const name = agentLabel(view({ displayName: `${"x".repeat(20)}😀😀😀😀😀😀` })).name;
     expect(name.startsWith("x".repeat(20))).toBe(true);
     expect(name.endsWith("...")).toBe(true);
-  });
-
-  it("does not split an emoji at the short-id fallback boundary", () => {
-    // ID_SHORT is 8: the pair sits at code units 7 and 8.
-    const name = agentLabel(view({ id: "abcdefg😀tail" })).name;
-    expect(name).not.toMatch(LONE_SURROGATE);
-    expect(name.startsWith("abcdefg")).toBe(true);
   });
 });

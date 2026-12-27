@@ -61,14 +61,19 @@ export function envelopeFor(
   };
 }
 
-/** Hover text: "<from> to <to>", with ": <summary>" when the message has one. */
-export function envelopeLabel(envelope: Envelope, agents: Agents): string {
-  const from = agents[envelope.fromAgentId]?.displayName ?? envelope.fromAgentId;
-  const to =
-    envelope.toAgentId === null
-      ? envelope.to
-      : (agents[envelope.toAgentId]?.displayName ?? envelope.toAgentId);
-  const head = `${from} to ${to}`;
+/**
+ * Hover text: "<from> to <to>", with ": <summary>" when the message has one. `numbered` names
+ * both under privacy, where a recipient that is nobody here is not repeated: it is recorded text.
+ */
+export function envelopeLabel(
+  envelope: Envelope,
+  agents: Agents,
+  numbered?: (agentId: string) => string,
+): string {
+  const called = numbered ?? ((id: string) => agents[id]?.displayName ?? id);
+  const unknown = numbered === undefined ? envelope.to : "an agent";
+  const to = envelope.toAgentId === null ? unknown : called(envelope.toAgentId);
+  const head = `${called(envelope.fromAgentId)} to ${to}`;
   return envelope.summary === undefined || envelope.summary === ""
     ? head
     : `${head}: ${envelope.summary}`;

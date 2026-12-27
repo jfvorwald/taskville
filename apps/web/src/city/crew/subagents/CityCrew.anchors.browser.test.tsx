@@ -24,7 +24,7 @@ it("anchors a needs-you crew bubble to its drawn bot through work and return, th
           root = state;
         }}
       >
-        <CityAgents store={store} anchors={anchors} reducedMotion={true} />
+        <CityAgents surface="browser" store={store} anchors={anchors} reducedMotion={true} />
         <SubagentCrew store={store} anchors={anchors} reducedMotion={true} />
       </Canvas>
     </div>,

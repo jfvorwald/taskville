@@ -53,14 +53,14 @@ describe("Live tab privacy", () => {
     expect(text).toContain("confidential text");
   });
 
-  it("hides Edit fragments and Write content when privacy is on, keeping file names", async () => {
+  it("hides Edit fragments, Write content and every path when privacy is on", async () => {
     await show(true);
     const text = slot().element().textContent ?? "";
     expect(text).not.toContain("oldSecretPlan");
     expect(text).not.toContain("newSecretPlan");
     expect(text).not.toContain("confidential text");
     expect(slot().element().querySelector("del, ins")).toBeNull();
-    expect(text).toContain("path.ts");
-    expect(text).toContain("x.md");
+    expect(slot().element().innerHTML).not.toMatch(/path\.ts|x\.md|\.ts\b/u);
+    expect(text).toContain("Edited a file");
   });
 });

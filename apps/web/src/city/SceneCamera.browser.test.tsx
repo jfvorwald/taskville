@@ -2,7 +2,7 @@ import { _roots } from "@react-three/fiber";
 import { Vector3 } from "three";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
-import { SessionProvider } from "../pairing/session.tsx";
+import { SessionEndProvider, SessionProvider } from "../pairing/session.tsx";
 import { SceneRoot } from "../SceneRoot.tsx";
 import { CITY_CAMERA, cameraPosition } from "./layout/index.ts";
 
@@ -16,9 +16,11 @@ describe("the drawn camera pose (SceneRoot with the city mounted)", () => {
   it("is the city's orthographic camera and looks at CITY_CAMERA.target after the first frames", async () => {
     await render(
       <div style={{ width: 800, height: 600 }}>
-        <SessionProvider value="test-session">
-          <SceneRoot />
-        </SessionProvider>
+        <SessionEndProvider value={() => {}}>
+          <SessionProvider value="test-session">
+            <SceneRoot surface="browser" />
+          </SessionProvider>
+        </SessionEndProvider>
       </div>,
     );
     // Wait for the condition, not a frame count: the root exists and has drawn, so its camera is

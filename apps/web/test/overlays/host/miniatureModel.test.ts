@@ -44,6 +44,7 @@ const input = (over: Partial<ModelInput> = {}): ModelInput => ({
   privacy: false,
   strict: false,
   history: false,
+  surface: "browser",
   paired: true,
   connectionOf: () => "live",
   now: Date.parse(at(30)),
@@ -161,6 +162,7 @@ describe("the lines under a card's sentence", () => {
       read: () => [project],
       now: () => Date.parse(at(30)),
       repaint: () => {},
+      surface: "browser",
       settings: createSettingsStore(null),
       timeZone: "UTC",
     });

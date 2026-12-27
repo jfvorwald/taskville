@@ -49,7 +49,7 @@ describe("RecentLine", () => {
   it("shows the latest recorded change right after the page opens", async () => {
     const asked = vi.fn(async (_input: RequestInfo | URL) => Response.json({ events }));
     vi.stubGlobal("fetch", asked);
-    await render(paired(<RecentLine store={storeWith(state)} />));
+    await render(paired(<RecentLine surface="browser" store={storeWith(state)} />));
     await expect.poll(line, WAIT).toContain("Session started");
     expect(asked).toHaveBeenCalledOnce();
     expect(String(asked.mock.calls[0]?.[0])).toBe(
@@ -60,7 +60,7 @@ describe("RecentLine", () => {
   it("says that nothing has happened where the record is empty", async () => {
     const asked = vi.fn();
     vi.stubGlobal("fetch", asked);
-    await render(paired(<RecentLine store={storeWith(replay("alpha", []))} />));
+    await render(paired(<RecentLine surface="browser" store={storeWith(replay("alpha", []))} />));
     await expect.poll(line, WAIT).toBe("No recent changes");
     expect(asked).not.toHaveBeenCalled();
   });
@@ -70,14 +70,14 @@ describe("RecentLine", () => {
       "fetch",
       vi.fn(async () => new Response("", { status: 500 })),
     );
-    await render(paired(<RecentLine store={storeWith(state)} />));
+    await render(paired(<RecentLine surface="browser" store={storeWith(state)} />));
     await expect.poll(line, WAIT).toBe("Recent activity unavailable");
   });
 
   it("reads nothing of the live record for a recording", async () => {
     const asked = vi.fn();
     vi.stubGlobal("fetch", asked);
-    await render(paired(<RecentLine store={storeWith(state)} replay />));
+    await render(paired(<RecentLine surface="browser" store={storeWith(state)} replay />));
     await new Promise((done) => setTimeout(done, 100));
     expect(asked).not.toHaveBeenCalled();
     expect(line()).toBeNull();
@@ -107,7 +107,9 @@ describe("RecentLine", () => {
             },
           },
         );
-        await render(paired(<RecentLine store={createDataStore()} projects={projects} />));
+        await render(
+          paired(<RecentLine surface="browser" store={createDataStore()} projects={projects} />),
+        );
         const after = async (ms: number, next?: typeof shown) => {
           await act(async () => {
             await vi.advanceTimersByTimeAsync(ms);
@@ -186,7 +188,7 @@ describe("RecentLine", () => {
     });
     vi.stubGlobal("fetch", asked);
     const store = storeWith(replay("alpha", before));
-    await render(paired(<RecentLine store={store} />));
+    await render(paired(<RecentLine surface="browser" store={store} />));
     await expect.poll(line, WAIT).toContain("first.ts");
 
     // A snapshot jumps past the end of the turn; what follows comes as events again.
@@ -207,7 +209,7 @@ describe("RecentLine", () => {
     const asked = serving([...before, ...missed]);
     vi.stubGlobal("fetch", asked);
     const store = storeWith(replay("alpha", before));
-    await render(paired(<RecentLine store={store} />));
+    await render(paired(<RecentLine surface="browser" store={store} />));
     await expect.poll(line, WAIT).toContain("first.ts");
     store.getState().applySnapshotState(replay("alpha", [...before, ...missed]));
     await expect.poll(line, WAIT).toContain("Turn ended");
@@ -227,7 +229,9 @@ describe("RecentLine", () => {
         recent: "unavailable",
       },
     ];
-    await render(paired(<RecentLine store={createDataStore()} projects={projects} />));
+    await render(
+      paired(<RecentLine surface="browser" store={createDataStore()} projects={projects} />),
+    );
     await expect.poll(line, WAIT).toContain("Session started");
     expect(line()).toMatch(/Recent activity unavailable for Project \d+$/);
     expect(line()).not.toContain("Secret");

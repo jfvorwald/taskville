@@ -36,6 +36,12 @@
   min-width: 0;
 }
 
+.speed {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
 .header button,
 .timeline button {
   color: inherit;
@@ -132,5 +138,17 @@
   .now {
     display: block;
     flex-basis: 100%;
+  }
+}
+
+/* Under the desktop size every control of the recording is a 44 px target (M11.19). */
+@media (max-width: 1189px), (max-height: 704px) {
+  .timeline button,
+  .timeline select {
+    min-height: 44px;
+  }
+
+  .markers button {
+    min-width: 44px;
   }
 }

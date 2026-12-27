@@ -7,17 +7,17 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import type { Surface } from "../../data/capabilities.ts";
 import { RECENT_LIMIT } from "../../data/city.ts";
 import { describeChange } from "../../data/describe.ts";
 import { type StoredEnvelope, storedEnvelopeSchema } from "../../data/domain.ts";
-import { type Identities, identify } from "../../data/identity.ts";
+import { identifyOnPage, scopedAgents } from "../../data/naming.ts";
 import { useData } from "../../data/react.ts";
 import { type Change, cityChanges } from "../../data/recent.ts";
 import type { DataStore } from "../../data/store.ts";
 import { SESSION_HEADER } from "../../pairing/pair.ts";
 import { useOptionalSession } from "../../pairing/session.tsx";
 import type { DescribedProject, ProjectsSource } from "../../wiring/agentWords.ts";
-import { scopedAgents } from "../miniature/model.ts";
 import { named, useProjectLabel } from "../project-picker/registry.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import { useDesktop } from "./desktop.ts";
@@ -38,6 +38,10 @@ export interface RecentLineProps {
   readonly projects?: ProjectsSource | undefined;
   /** `store` holds a recording: nothing of the live record is read into it. */
   readonly replay?: boolean | undefined;
+  /** The project the header's filter limits the city to: only its changes are told. */
+  readonly only?: string | null | undefined;
+  /** What the page is: a watch is given no recorded text. */
+  readonly surface: Surface;
 }
 
 /**
@@ -159,7 +163,8 @@ function useOwnProject(store: DataStore, live: boolean): () => readonly Describe
   });
 }
 
-function Line({ store, projects, replay = false }: RecentLineProps) {
+function Line(props: RecentLineProps) {
+  const { store, projects, replay = false, only = null, surface } = props;
   const [, bump] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
     const unsubscribe = projects?.subscribe?.(bump);
@@ -177,11 +182,12 @@ function Line({ store, projects, replay = false }: RecentLineProps) {
   );
   const own = useOwnProject(store, projects === undefined && !replay);
   const called = useProjectLabel();
-  const source = (projects ?? own)();
+  const everyone = (projects ?? own)();
+  // Names are told apart among everyone; what happened is told of what is shown.
+  const source = only === null ? everyone : everyone.filter((one) => one.projectId === only);
   const kept = useRef<{
     tails: readonly unknown[];
     latest: Change | undefined;
-    identities?: Identities;
   }>({ tails: [], latest: undefined });
   const tails = source.map((project) => project.events);
   if (
@@ -192,6 +198,12 @@ function Line({ store, projects, replay = false }: RecentLineProps) {
     kept.current.latest = cityChanges(tails.map((tail) => unbroken(tail ?? []))).at(-1);
   }
   const painted = useRef<PaintedChange<Change> | undefined>(undefined);
+  // Another filter is another line: the sentence held of the last one is let go at once.
+  const of = useRef(only);
+  if (of.current !== only) {
+    of.current = only;
+    painted.current = undefined;
+  }
   const { latest } = kept.current;
   painted.current =
     latest === undefined ? undefined : paceChange(painted.current, latest, performance.now());
@@ -211,18 +223,14 @@ function Line({ store, projects, replay = false }: RecentLineProps) {
     wait();
     return () => clearTimeout(timer);
   }, [dueAt]);
-  const states = source.map((project) => project.state);
+  const states = everyone.map((project) => project.state);
   const [timeZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
   // Telling namesakes apart is slow and changes only with the sentence.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the states are read with the change.
-  const identities = useMemo(() => {
-    kept.current.identities = identify(
-      states.flatMap(scopedAgents),
-      timeZone,
-      kept.current.identities,
-    );
-    return kept.current.identities;
-  }, [change?.eventId, states.length]);
+  const identities = useMemo(
+    () => identifyOnPage(states.flatMap(scopedAgents), timeZone),
+    [change?.eventId, states.length],
+  );
   const unread = source.filter((one) => one.recent === "unavailable");
   const unreadNames = unread.map((one) => called(one.projectId, one.name ?? "Project")).join(", ");
   const missing =
@@ -243,6 +251,7 @@ function Line({ store, projects, replay = false }: RecentLineProps) {
       now: store.now(),
       timeZone,
       privacy: privacyMode,
+      surface,
       identities,
       ...(project?.name === undefined ? {} : { projectName: project.name }),
     });

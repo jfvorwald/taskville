@@ -81,6 +81,7 @@ async function stage(stuckAgent: string | null) {
         }}
       >
         <TeamAttribution
+          surface="browser"
           store={store}
           views={[view("lead", "lead"), view("pip", "teammate"), view("scout", "subagent")]}
         />

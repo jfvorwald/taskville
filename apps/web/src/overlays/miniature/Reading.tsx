@@ -1,6 +1,7 @@
 import {
   type ReactNode,
   useEffect,
+  useLayoutEffect,
   useReducer,
   useRef,
   useState,
@@ -19,12 +20,13 @@ import { CardFace } from "./faces.tsx";
 import { useCardList, waited } from "./list.ts";
 import styles from "./miniature.module.css";
 import { type Card, refsOf } from "./model.ts";
+import { carded } from "./occupied.ts";
 
 // M11.18: the sizes under the one city (design "Size, density and access"): a reading list under a
 // short city, two slots under a compact one, and the list alone where nothing can be drawn. The
 // same cards, the same words and the same numbers; a row opens a look and answers nothing.
 
-export interface ReadingProps extends Pick<OverlayProps, "selection" | "mode"> {
+export interface ReadingProps extends Pick<OverlayProps, "selection" | "mode" | "surface"> {
   /** `compact` is the height below 540; `alone` is where the city cannot be drawn. */
   readonly size: "reading" | "compact";
   readonly alone: boolean;
@@ -43,6 +45,7 @@ const nothing = () => {};
 
 export function Reading(props: ReadingProps) {
   const { size, alone, store, projects, connectionOf, selection, mode, recent } = props;
+  const { surface } = props;
   const { settingsOpen = false } = props;
   const { selectedId } = selection;
   const { breakTime, listed } = useCardList({
@@ -51,6 +54,7 @@ export function Reading(props: ReadingProps) {
     connectionOf,
     selectedId,
     mode,
+    surface,
   });
   const [, bump] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
@@ -87,6 +91,20 @@ export function Reading(props: ReadingProps) {
       onPick={pick}
       onPoint={nothing}
     />
+  );
+  // Who has a row or a slot here has a card: the city's signs give way to it.
+  useLayoutEffect(() => {
+    const shown =
+      size === "compact" && !alone
+        ? cards.filter((card) => card.request !== undefined).slice(0, 2)
+        : cards;
+    carded.ids = new Set(shown.map((card) => card.agentId));
+  });
+  useEffect(
+    () => () => {
+      carded.ids = new Set();
+    },
+    [],
   );
   // The requests with no slot in the compact size, listed when asked for. The list is open only
   // while that is true and nothing else stands over it, and once shut it waits to be asked again.

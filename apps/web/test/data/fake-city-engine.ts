@@ -27,6 +27,7 @@ export const NOW = Date.parse(at(30));
 export interface Ids {
   agentId?: string;
   sessionId?: string;
+  taskId?: string;
   /** Seconds after 10:00:00, for both `occurredAt` and `receivedAt`. Default 0. */
   at?: number;
   /** When it happened, if that is not when it was received. */
@@ -66,6 +67,7 @@ export function eventLog(projectId: string) {
       ingestSequence: seq,
       ...(ids.agentId === undefined ? {} : { agentId: ids.agentId }),
       ...(ids.sessionId === undefined ? {} : { sessionId: ids.sessionId }),
+      ...(ids.taskId === undefined ? {} : { taskId: ids.taskId }),
     }) as StoredEnvelope;
   };
 }

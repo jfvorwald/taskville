@@ -18,6 +18,7 @@ vi.mock("../themes/core/themes.ts", async () => {
 
 const overlayProps: OverlayProps = {
   mode: "live",
+  surface: "browser",
   selectors: {
     counts: { subscribe: () => () => {}, getSnapshot: () => ({ active: 0, needsYou: 0 }) },
   },

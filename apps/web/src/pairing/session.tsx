@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { Attempts } from "./attempts.ts";
 import { browserEnv, watchPairingFragment } from "./browser-env.ts";
-import { establishSession, type PairingState } from "./pair.ts";
+import { endSession, establishSession, type PairingState } from "./pair.ts";
 
 const SessionContext = createContext<string | null>(null);
 
@@ -19,12 +19,28 @@ export function useOptionalSession(): string | null {
   return useContext(SessionContext);
 }
 
+const EndContext = createContext<((secret: string) => void) | null>(null);
+
+export const SessionEndProvider = EndContext.Provider;
+
+/** Ends the page's pairing, for whoever hears that the engine no longer knows the session. */
+export function useSessionEnd(): (secret: string) => void {
+  const end = useContext(EndContext);
+  // Silently doing nothing would leave a pairing that is over on the page.
+  if (end === null) throw new Error("useSessionEnd outside a paired app");
+  return end;
+}
+
 const attempts = new Attempts();
 
 export type PairingStatus = PairingState | { status: "checking" };
 
 /** Establishes the session once on load; `retry` starts a new attempt (stored session or fresh link). */
-export function usePairing(): { state: PairingStatus; retry: () => void } {
+export function usePairing(): {
+  state: PairingStatus;
+  retry: () => void;
+  end: (secret: string) => void;
+} {
   const [state, setState] = useState<PairingStatus>({ status: "checking" });
 
   // One attempt per page load: StrictMode runs effects twice in development, and a second run
@@ -44,8 +60,15 @@ export function usePairing(): { state: PairingStatus; retry: () => void } {
     );
   }, []);
 
+  // What a reload of a revoked page does, for a page already open: the stored session is
+  // forgotten, and the paired view goes with everything it holds.
+  const end = useCallback((secret: string) => {
+    const ended = endSession(browserEnv().storage, secret);
+    setState((now) => (now.status === "paired" && now.secret === secret ? ended : now));
+  }, []);
+
   // A new link pasted into this tab only changes the fragment; pair with it without a reload.
   useEffect(() => watchPairingFragment(window, retry), [retry]);
 
-  return { state, retry };
+  return { state, retry, end };
 }

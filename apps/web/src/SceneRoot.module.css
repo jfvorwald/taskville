@@ -19,3 +19,12 @@
     height: var(--tv-city, 34vh);
   }
 }
+
+/* An engine that cannot feed the city: one plain sentence in its place. */
+.old {
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 30vh 24px 0;
+  color: var(--tv-text);
+  text-align: center;
+}

@@ -128,7 +128,8 @@ test("the demo plays confetti or a high-five, spaced at least 2 s apart", async 
   await demo;
   const all = await played();
   expect(all.some((p) => p.kind === "confetti" || p.kind === "high-five")).toBe(true);
-  for (const p of all) expect(p.kind).not.toBe("sparkle");
+  // A still star may be among them: the demo has people asking, and a burst that could cover one is
+  // not thrown (M11.19; which bursts those are is tested in test/city/effects/rig.test.ts).
   for (let i = 1; i < all.length; i++) {
     const gap = (all[i] as Played).at - (all[i - 1] as Played).at;
     expect(gap, `celebration ${i} followed the previous one too soon`).toBeGreaterThanOrEqual(2000);

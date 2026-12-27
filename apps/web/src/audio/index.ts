@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { dataStore } from "../data/store.ts";
 import { attentionStore } from "../overlays/header/attentionSync.ts";
+import { getSettingsStore } from "../overlays/settings/store.ts";
 import { themeController } from "../themes/core/index.ts";
 import { createWebAudioBackend } from "./backend.ts";
 import { connectSoundscape } from "./connect.ts";
@@ -42,6 +43,7 @@ export function useSoundscape(): void {
     () =>
       connectSoundscape(getSoundscape(), {
         attention: attentionStore,
+        strict: () => getSettingsStore().getSnapshot().strictAttribution,
         data: dataStore,
         theme: themeController.store,
       }),

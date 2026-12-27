@@ -67,7 +67,7 @@ async function mount() {
   const view = await render(
     <SessionProvider value={SECRET}>
       <HistoryProvider>
-        <HistoryControls />
+        <HistoryControls surface="browser" />
         <Presented />
       </HistoryProvider>
     </SessionProvider>,
@@ -92,18 +92,24 @@ function isRed() {
 async function count(n: number) {
   await expect
     .element(pill())
-    .toHaveAccessibleName(new RegExp(`^Back to live.*\\b${n} needs you\\b`, "i"));
-  await expect.element(pill()).toMatchTextContent(new RegExp(`\\b${n} needs you\\b`, "i"));
+    .toHaveAccessibleName(
+      new RegExp(`^Back to live.*\\b${n} ${n === 1 ? "needs" : "need"} you\\b`, "i"),
+    );
+  await expect
+    .element(pill())
+    .toMatchTextContent(new RegExp(`\\b${n} ${n === 1 ? "needs" : "need"} you\\b`, "i"));
   expect(isRed()).toBe(n > 0);
 }
 async function clear() {
   await expect.element(pill()).toBeVisible();
-  await expect.element(pill()).not.toHaveAccessibleName(/[1-9]\d* needs you/i);
+  await expect.element(pill()).not.toHaveAccessibleName(/[1-9]\d* needs? you/i);
   expect(isRed()).toBe(false);
 }
 
 describe("Back to live in the real history controls", () => {
   it("is absent live, fixed at viewport top center in history, and removed on exit/unmount", async () => {
+    // Under the desktop size it stands in the recording's row instead (M11.19).
+    await page.viewport(1440, 900);
     const { view } = await mount();
     snapshot(project("other", "a"));
     expect(pill().elements()).toHaveLength(0);
@@ -120,7 +126,7 @@ describe("Back to live in the real history controls", () => {
     while (positioned && getComputedStyle(positioned).position !== "fixed")
       positioned = positioned.parentElement;
     expect(positioned, "pill or its positioning wrapper is fixed to the viewport").not.toBeNull();
-    await page.getByRole("button", { name: "Return live", exact: true }).click();
+    await pill().click();
     await expect.poll(() => read().mode).toBe("live");
     expect(pill().elements()).toHaveLength(0);
     await enter();

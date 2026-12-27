@@ -30,8 +30,6 @@ export interface CitySyncOptions {
   /** A watch is always an observer, reads no timelines and keeps no events. */
   readonly surface: ViewerContext["surface"];
   readonly audience?: CityAudience;
-  /** The project an engine without the city view shows when none is selected. */
-  readonly fallbackProjectId: string;
   /** Default `globalThis.fetch`. */
   readonly fetch?: typeof fetch;
   /** Waits `ms`, or rejects/returns early on abort. Default is an abortable timer. */
@@ -69,7 +67,7 @@ export interface ProjectView {
 }
 
 export interface CitySnapshot {
-  /** `single` is an engine without the city view: one project, read the older way. */
+  /** `single` is an engine without the city view, which is refused. */
   readonly mode: "connecting" | "city" | "single";
   readonly connection: Connection;
   readonly error: SyncError | null;

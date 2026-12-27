@@ -70,7 +70,7 @@ describe("CityRoot reduced motion", () => {
     os.matches = false;
     getSettingsStore().set("reducedMotion", "on");
 
-    await render(<CityRoot />);
+    await render(<CityRoot surface="browser" />);
 
     expect(seen.agents.at(-1)).toBe(true);
     expect(seen.celebrations.at(-1)).toBe(true);
@@ -81,7 +81,7 @@ describe("CityRoot reduced motion", () => {
     os.matches = true;
     getSettingsStore().set("reducedMotion", "off");
 
-    await render(<CityRoot />);
+    await render(<CityRoot surface="browser" />);
 
     expect(seen.agents.at(-1)).toBe(false);
     expect(seen.celebrations.at(-1)).toBe(false);

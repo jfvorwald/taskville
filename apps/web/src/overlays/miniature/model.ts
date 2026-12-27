@@ -1,15 +1,16 @@
 import type { MovementLabel } from "../../city/movement/labels.ts";
 import { type ViewerContext, viewerCapabilities } from "../../data/capabilities.ts";
-import { createCityStore, selectScopedAgents } from "../../data/city.ts";
 import type { ScopedAgent } from "../../data/cityTypes.ts";
 import {
   type Description,
   type DescriptionState,
   describeAgent,
   PAINT_MS,
+  setAside,
 } from "../../data/describe.ts";
 import { compareTimestamps, type PendingRequest, type ProjectState } from "../../data/domain.ts";
-import { type Identities, identify } from "../../data/identity.ts";
+import type { Identities } from "../../data/identity.ts";
+import { identifyOnPage, RUNTIMES, scopedAgents } from "../../data/naming.ts";
 import type { DescribedProject } from "../../wiring/agentWords.ts";
 import { isSessionOnlyTool } from "../action-card/sessionPreview.ts";
 import { holding, recordOf } from "../action-card/target.ts";
@@ -69,17 +70,13 @@ export interface ModelInput {
   readonly strict: boolean;
   /** A recording invites nothing. */
   readonly history: boolean;
+  readonly surface: ViewerContext["surface"];
   /** What the review card asks before it offers anything. */
   readonly paired: boolean;
   readonly connectionOf: (projectId: string) => ViewerContext["connection"];
   readonly now: number;
   readonly timeZone: string;
 }
-
-const RUNTIMES: ReadonlyMap<string, string> = new Map([
-  ["claude-code", "Claude Code"],
-  ["codex", "Codex"],
-]);
 
 /** Work, then trouble, then the rest. */
 const RANK: Record<DescriptionState, number> = {
@@ -94,25 +91,16 @@ const RANK: Record<DescriptionState, number> = {
   finished: 4,
 };
 
-/** A project's agents as the city store scopes them. */
-export function scopedAgents(state: ProjectState): readonly ScopedAgent[] {
-  const city = createCityStore();
-  city.getState().addProject(state.projectId, "", false);
-  const recent = { status: "unavailable" as const, events: [] };
-  city.getState().loadProject(state.projectId, { state, observedAt: null, recent });
-  return selectScopedAgents(city.getState());
-}
-
 const TIME = /^(.+?) (\d{2}:\d{2}(?::\d{2})?)$/u;
 
 /** The review card's own rules: an offer is made only for what it would let the viewer do. */
 function offerFor(
   request: PendingRequest,
   { agent, project }: Pick<Person, "agent" | "project">,
-  { privacy, history, paired, connectionOf }: ModelInput,
+  { privacy, history, surface, paired, connectionOf }: ModelInput,
 ): string | undefined {
   const caps = viewerCapabilities({
-    surface: "browser",
+    surface,
     mode: history ? "history" : "live",
     paired,
     connection: connectionOf(project.projectId),
@@ -218,10 +206,9 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
     const of = [input.timeZone, ...parts.map((part) => part.agents)];
     if (identities === undefined || !same(of, identified)) {
       identified = of;
-      identities = identify(
+      identities = identifyOnPage(
         parts.flatMap((part) => part.agents),
         input.timeZone,
-        identities,
       );
     }
     const knownPaths = parts.flatMap(({ agents }) =>
@@ -232,12 +219,13 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
       // A state still loading may hold none yet.
       const sessions = Object.values(project.state.sessions ?? {});
       for (const agent of agents) {
-        const requests = agent.requests.filter((r) => !(input.strict && r.heuristic === true));
+        const requests = agent.requests.filter((r) => !setAside(r, input.strict));
         const inWords = (one: ScopedAgent) =>
           describeAgent(one, {
             now: input.now,
             timeZone: input.timeZone,
             privacy: input.privacy,
+            surface: input.surface,
             identities: identities as Identities,
             knownPaths,
             attention: project.attention,

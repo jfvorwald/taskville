@@ -11,6 +11,7 @@ export interface CrewTabProps {
   results?: Readonly<Record<string, string>> | undefined;
   nowMs: number;
   teams?: FamilyTeams | undefined;
+  called?: ((agent: Agent) => string) | undefined;
   onSelect: (id: string) => void;
   onHover: (id: string | null) => void;
 }
@@ -77,12 +78,13 @@ export function CrewTab({
   results,
   nowMs,
   teams,
+  called,
   onSelect,
   onHover,
 }: CrewTabProps) {
   const rows = useMemo(
-    () => crewRows({ parentId, agents, activity, results, nowMs, teams }),
-    [parentId, agents, activity, results, nowMs, teams],
+    () => crewRows({ parentId, agents, activity, results, nowMs, teams, called }),
+    [parentId, agents, activity, results, nowMs, teams, called],
   );
   if (rows.length === 0) {
     return (

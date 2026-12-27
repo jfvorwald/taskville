@@ -76,7 +76,12 @@ async function scene(reducedMotion = true) {
             root = s;
           }}
         >
-          <CityAgents store={store} anchors={anchors} reducedMotion={reducedMotion} />
+          <CityAgents
+            surface="browser"
+            store={store}
+            anchors={anchors}
+            reducedMotion={reducedMotion}
+          />
           <SubagentCrew store={store} anchors={anchors} reducedMotion={reducedMotion} />
           <InteractionLayer store={selection} reducedMotion={true} />
         </Canvas>

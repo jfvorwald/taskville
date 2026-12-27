@@ -492,14 +492,15 @@ describe("M10.02 privacy mode", () => {
     await expect.poll(() => entries().elements().length).toBe(4);
   }
 
-  it("keeps sentences with file names and counts but no bodies, even with Details opened", async () => {
+  it("keeps sentences and counts with no path and no body, even with Details opened", async () => {
     await showPrivate();
-    expect(sentenceOf(entryWith("path.ts"))).toMatch(/^Edited path\.ts/);
-    expect(sentenceOf(entryWith("x.md"))).toBe("Wrote x.md");
+    expect(sentenceOf(entryWith("Edited a file"))).toBe("Edited a file");
+    expect(sentenceOf(entryWith("Wrote a file"))).toBe("Wrote a file");
     expect(sentenceOf(entries().nth(2))).toMatch(/^Ran/);
     expect(sentenceOf(entryWith("Read 3 files"))).toBe("Read 3 files");
     for (const entry of entries().elements()) await openDetails(page.elementLocator(entry));
     const text = slot().element().textContent ?? "";
+    expect(slot().element().innerHTML).not.toMatch(/path\.ts|x\.md|\/r\/|\.ts\b/u);
     for (const secret of [
       "oldSecretPlan",
       "newSecretPlan",

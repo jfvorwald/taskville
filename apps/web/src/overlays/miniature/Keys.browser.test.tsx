@@ -43,7 +43,11 @@ vi.mock("../../../../engine/src/sources/git/watcher.ts", () => ({
 }));
 vi.mock("../../pairing/session.tsx", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../pairing/session.tsx")>()),
-  usePairing: () => ({ state: { status: "paired", secret: SECRET }, retry: () => {} }),
+  usePairing: () => ({
+    state: { status: "paired", secret: SECRET },
+    retry: () => {},
+    end: () => {},
+  }),
 }));
 vi.mock("../../pairing/PairingNotice.tsx", () => ({ PairingNotice: () => null }));
 
@@ -274,7 +278,7 @@ it("turns the single keys off with one setting, which is kept, and leaves Alt+Sh
   expect(requestRow("asker-1-first")?.getAttribute("aria-keyshortcuts")).toBe("1");
   expect(button(/^Agents/u)?.getAttribute("aria-keyshortcuts")).toBe("L");
   expect(button(/^History$/u)?.getAttribute("aria-keyshortcuts")).toBe("H");
-  expect(button(/need you$/u)?.getAttribute("aria-keyshortcuts")).toBe("N Alt+Shift+N");
+  expect(button(/^\d+ needs? you$/u)?.getAttribute("aria-keyshortcuts")).toBe("N Alt+Shift+N");
 
   button(/^Settings$/u)?.click();
   const keys = () =>
@@ -506,34 +510,7 @@ it("goes back to the counted button when the request a key opened stands behind 
   await vi.waitFor(() => expect(document.activeElement).toBe(more()), QUICK);
 });
 
-/** The app as it is served: one project's city, and the feed that names every project's requests. */
-async function served(engine: FakeCityEngine, feed: readonly object[]) {
-  const fetching = appFetch(engine);
-  vi.stubEnv("VITE_TV_TEST_HOOKS", "");
-  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new URL(String(input), location.origin);
-    if (url.pathname !== "/v1/attention/events" || url.searchParams.has("view")) {
-      return fetching(input, init);
-    }
-    const first = sse("snapshot", { projects: feed, computedAt: new Date().toISOString() });
-    return new Response(
-      new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(new TextEncoder().encode(first));
-          init?.signal?.addEventListener("abort", () => {
-            controller.error(new DOMException("aborted", "AbortError"));
-          });
-        },
-      }),
-    );
-  });
-  localStorage.setItem("taskville.project", "p");
-  selectProject("p");
-  await page.viewport(DESKTOP.width, DESKTOP.height);
-  await mount();
-}
-
-it("cycles N through every project's open requests in the view of one project", async () => {
+it("cycles N through every project's open requests, whichever is read", async () => {
   const made = askers(2);
   // Another project repeats an agent's ID and its request's.
   const emit = eventLog("q");
@@ -552,27 +529,7 @@ it("cycles N through every project's open requests in the view of one project", 
       { ...ids, sourceId: BRIDGE_SOURCE_ID, at: 9 },
     ),
   ]);
-  const record = (agentId: string, requestId: string, seconds: number) => ({
-    agentId,
-    level: "needs_you",
-    reason: "permission",
-    requestId,
-    // On the event log's own clock: the news gives a request the time it was opened.
-    since: new Date(Date.UTC(2026, 9, 30, 10, 0, seconds)).toISOString(),
-  });
-  const feed = [
-    {
-      projectId: "p",
-      name: "Project p",
-      attention: [
-        record("asker-1", "asker-1-first", 1),
-        record("asker-2", "asker-2-first", 2),
-        record("asker-2", "asker-2-second", 3),
-      ],
-    },
-    { projectId: "q", name: "Project q", attention: [record("asker-1", "asker-1-first", 9)] },
-  ];
-  await served(made.engine, feed);
+  await appOn(made.engine, "p", DESKTOP);
   await vi.waitFor(() => expect(requestRow("asker-2-second")).not.toBeNull(), WAIT);
   const at = async (project: string, request: string) => {
     press("n");
@@ -591,16 +548,12 @@ it("cycles N through every project's open requests in the view of one project", 
 });
 
 /**
- * Three projects, each with one request, all of them made at the same moment: `opened` and `told`
- * give the second a project's own record has, and the second the news gives.
+ * Three projects, each with one request: `opened` gives a request's second, and `guessed` names
+ * the projects whose agent the source only guessed.
  */
-function tied(
-  guessed: readonly string[] = [],
-  opened: Record<string, number> = {},
-  told: Record<string, number> = {},
-) {
+function tied(guessed: readonly string[] = [], opened: Record<string, number> = {}) {
   const engine = new FakeCityEngine();
-  const feed = ["p", "q", "r"].map((project) => {
+  for (const project of ["p", "q", "r"]) {
     const emit = eventLog(project);
     const ids = { agentId: `${project}-asker`, sessionId: `${project}-session` };
     engine.add(project, [
@@ -613,26 +566,13 @@ function tied(
           kind: "permission",
           toolName: "Bash",
           inputPreview: JSON.stringify({ command: `echo ${project}` }),
+          ...(guessed.includes(project) ? { heuristic: true } : {}),
         },
         { ...ids, sourceId: BRIDGE_SOURCE_ID, at: opened[project] ?? 9 },
       ),
     ]);
-    return {
-      projectId: project,
-      name: `Project ${project}`,
-      attention: [
-        {
-          agentId: ids.agentId,
-          level: "needs_you",
-          reason: "permission",
-          requestId: `${project}-request`,
-          since: new Date(Date.UTC(2026, 9, 30, 10, 0, told[project] ?? 9)).toISOString(),
-          heuristic: guessed.includes(project),
-        },
-      ],
-    };
-  });
-  return { engine, feed };
+  }
+  return engine;
 }
 
 /** The projects N goes to, one after the other. */
@@ -652,26 +592,24 @@ async function visits(times: number) {
 }
 
 it("reaches every one of several requests made at the same moment with N", async () => {
-  const { engine, feed } = tied();
-  await served(engine, feed);
+  await appOn(tied(), "p", DESKTOP);
   await vi.waitFor(() => expect(requestRow("p-request")).not.toBeNull(), WAIT);
   expect(await visits(4)).toEqual(["p", "q", "r", "p"]);
 });
 
-it("keeps one order with N where a project's own time for its request is not the news' time", async () => {
-  const { engine, feed } = tied([], { p: 8, q: 8, r: 10 }, { p: 9, q: 8, r: 10 });
-  await served(engine, feed);
+it("goes through every project's requests oldest first with N", async () => {
+  await appOn(tied([], { p: 9, q: 8, r: 10 }), "p", DESKTOP);
   await vi.waitFor(() => expect(requestRow("p-request")).not.toBeNull(), WAIT);
   expect(await visits(4)).toEqual(["q", "p", "r", "q"]);
 });
 
 it("passes over a guessed request elsewhere while strict attribution is on", async () => {
-  const { engine, feed } = tied(["q"]);
   getSettingsStore().set("strictAttribution", true);
-  await served(engine, feed);
+  await appOn(tied(["q"]), "p", DESKTOP);
   await vi.waitFor(() => expect(requestRow("p-request")).not.toBeNull(), WAIT);
   expect(await visits(3)).toEqual(["p", "r", "p"]);
   getSettingsStore().set("strictAttribution", false);
+  await vi.waitFor(() => expect(requestRow("q-request")).not.toBeNull(), WAIT);
   expect(await visits(2)).toEqual(["q", "r"]);
 });
 
@@ -711,7 +649,7 @@ it.each([
   await vi.waitFor(() => expect(requestRow("asker-2-first")).not.toBeNull(), WAIT);
   if (where.startsWith("in History")) {
     press("h");
-    await vi.waitFor(() => expect(button(/^Return live$/u)).toBeDefined(), WAIT);
+    await vi.waitFor(() => expect(button(/^Back to live/u)).toBeDefined(), WAIT);
     await vi.waitFor(() => expect(requestRow("asker-1-notice")).not.toBeNull(), WAIT);
   }
   press("1");
@@ -749,7 +687,7 @@ it("goes back to the request N left History for, which was replaced while it was
   await appOn(engine, "p", DESKTOP);
   await vi.waitFor(() => expect(one("agent-label")).not.toBeNull(), WAIT);
   press("h");
-  await vi.waitFor(() => expect(button(/^Return live$/u)).toBeDefined(), WAIT);
+  await vi.waitFor(() => expect(button(/^Back to live/u)).toBeDefined(), WAIT);
   // Asked after the recorded moment, so only the live city knows it.
   engine.publish(asks("asker-1-notice", 5));
   await vi.waitFor(() => {
@@ -809,7 +747,7 @@ it("opens from a row exactly the request whose offer the row shows", async () =>
 /** Makes a moment of History of the app at its latest, by the key. */
 async function inHistory() {
   press("h");
-  await vi.waitFor(() => expect(button(/^Return live$/u)).toBeDefined(), WAIT);
+  await vi.waitFor(() => expect(button(/^Back to live/u)).toBeDefined(), WAIT);
   await vi.waitFor(() => expect(requestRow("asker-1-first")).not.toBeNull(), WAIT);
 }
 
@@ -824,7 +762,7 @@ it("opens the read-only record by its number in History, and no key there offers
   await inHistory();
   const answers = () => all("button").filter((b) => /^(Allow|Deny)/u.test(b.textContent ?? ""));
   const stillRecorded = () => {
-    expect(button(/^Return live$/u), "still in History").toBeDefined();
+    expect(button(/^Back to live/u), "still in History").toBeDefined();
     expect(answers()).toEqual([]);
   };
   press("3");
@@ -844,7 +782,7 @@ it("opens the read-only record by its number in History, and no key there offers
   press("n");
   await shows("asker-1-first");
   await vi.waitFor(() => expect(button(/^Allow/u)).toBeDefined(), WAIT);
-  expect(button(/^Return live$/u)).toBeUndefined();
+  expect(button(/^Back to live/u)).toBeUndefined();
 });
 
 it("leaves History by Escape when the selected person is not in the shown moment", async () => {
@@ -863,7 +801,7 @@ it("leaves History by Escape when the selected person is not in the shown moment
   selectionStore.select("somebody-later");
   await settle();
   await escaping();
-  await vi.waitFor(() => expect(button(/^Return live$/u)).toBeUndefined(), WAIT);
+  await vi.waitFor(() => expect(button(/^Back to live/u)).toBeUndefined(), WAIT);
 });
 
 it("puts the keyboard on the same request after it was opened by key, or else on Agents", async () => {
@@ -902,18 +840,20 @@ it.each([
   ["a phone", PHONE],
   ["a short window", { width: 480, height: 360 }],
 ])(
-  "says Taskville, and names a project only for a recording, where all are shown, %s",
+  "lists the projects with none chosen until asked, live and in a recording, %s",
   async (_name, size) => {
     const made = askers(2);
     made.engine.add("q", [register(eventLog("q"), "other")]);
     localStorage.setItem("taskville.project", "q");
     await appOn(made.engine, "p", size);
-    await vi.waitFor(() => expect(button(/need you$/u)).toBeDefined(), WAIT);
-    // The remembered project is still the one chosen.
+    await vi.waitFor(() => expect(button(/^\d+ needs? you$/u)).toBeDefined(), WAIT);
+    // The remembered project is the one read; no filter is on.
     await vi.waitFor(() => expect(projectSelection.getState().projectId).toBe("q"), WAIT);
-    await settle();
-    expect(seen(picker())).toBe(false);
-    expect(seen(brand())).toBe(true);
+    await vi.waitFor(() => expect(picker()?.options).toHaveLength(3), WAIT);
+    expect(seen(picker())).toBe(true);
+    expect(picker()?.value).toBe("");
+    // The mark stays; under 440 px the name beside it gives way to the list.
+    expect(seen(brand())).toBe(size.width >= 440);
     press("h");
     await vi.waitFor(() => expect(seen(picker())).toBe(true), WAIT);
   },

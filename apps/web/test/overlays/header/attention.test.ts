@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   type AttentionFeed,
   applyAttentionFrame,
+  createRequestNews,
   decideDesktopNotifications,
   EMPTY_ATTENTION_FEED,
   formatTabTitle,
   isDesktopNotificationsEnabled,
+  needingYou,
   selectAttentionHeader,
 } from "../../../src/overlays/header/attention.ts";
 
@@ -42,6 +44,16 @@ const project = (projectId: string, attention: Attention[], name = projectId) =>
 
 const feedOf = (...projects: ReturnType<typeof project>[]): AttentionFeed =>
   Object.fromEntries(projects.map((p) => [p.projectId, p]));
+
+/** A record whose request has been known under other IDs too. */
+const merged = (agentId: string, requestId: string, ...ids: string[]) => ({
+  ...needsYou(agentId, requestId),
+  mergedRequestIds: ids,
+});
+const guess = (agentId: string, requestId: string) => ({
+  ...needsYou(agentId, requestId),
+  heuristic: true,
+});
 
 describe("applyAttentionFrame", () => {
   it("replaces the whole feed with a snapshot frame", () => {
@@ -93,7 +105,7 @@ describe("applyAttentionFrame", () => {
 
 describe("selectAttentionHeader", () => {
   it("is empty for an empty feed", () => {
-    expect(selectAttentionHeader(EMPTY_ATTENTION_FEED, "alpha")).toEqual({
+    expect(selectAttentionHeader(EMPTY_ATTENTION_FEED, "alpha", false)).toEqual({
       needsYouTotal: 0,
       otherProjects: [],
     });
@@ -104,7 +116,7 @@ describe("selectAttentionHeader", () => {
       project("alpha", [needsYou("a1", "r1")]),
       project("beta", [needsYou("b1", "r2"), needsYou("b2", "r3")], "Beta"),
     );
-    expect(selectAttentionHeader(feed, "alpha")).toEqual({
+    expect(selectAttentionHeader(feed, "alpha", false)).toEqual({
       needsYouTotal: 3,
       otherProjects: [{ projectId: "beta", name: "Beta", needsYou: 2 }],
     });
@@ -112,7 +124,7 @@ describe("selectAttentionHeader", () => {
 
   it("counts agents, not requests, like the status counts", () => {
     const feed = feedOf(project("beta", [needsYou("b1", "r1"), needsYou("b1", "r2")]));
-    expect(selectAttentionHeader(feed, "alpha")).toEqual({
+    expect(selectAttentionHeader(feed, "alpha", false)).toEqual({
       needsYouTotal: 1,
       otherProjects: [{ projectId: "beta", name: "beta", needsYou: 1 }],
     });
@@ -124,7 +136,7 @@ describe("selectAttentionHeader", () => {
       project("beta", [trouble("b1")]),
       project("gamma", [trouble("g1"), needsYou("g2", "r2")]),
     );
-    expect(selectAttentionHeader(feed, "alpha")).toEqual({
+    expect(selectAttentionHeader(feed, "alpha", false)).toEqual({
       needsYouTotal: 2,
       otherProjects: [{ projectId: "gamma", name: "gamma", needsYou: 1 }],
     });
@@ -136,7 +148,7 @@ describe("selectAttentionHeader", () => {
       project("p2", [needsYou("b", "r2"), needsYou("c", "r3")], "Mid"),
       project("p3", [needsYou("d", "r4")], "Amy"),
     );
-    expect(selectAttentionHeader(feed, "other").otherProjects.map((p) => p.name)).toEqual([
+    expect(selectAttentionHeader(feed, "other", false).otherProjects.map((p) => p.name)).toEqual([
       "Mid",
       "Amy",
       "Zed",
@@ -145,7 +157,7 @@ describe("selectAttentionHeader", () => {
 
   it("treats every project as another one when none is current", () => {
     const feed = feedOf(project("alpha", [needsYou("a1", "r1")]));
-    expect(selectAttentionHeader(feed, null).otherProjects).toEqual([
+    expect(selectAttentionHeader(feed, null, false).otherProjects).toEqual([
       { projectId: "alpha", name: "alpha", needsYou: 1 },
     ]);
   });
@@ -186,13 +198,117 @@ describe("isDesktopNotificationsEnabled", () => {
   });
 });
 
+describe("createRequestNews (M11.19)", () => {
+  /** Follows the feeds in order and says which requests each one brought. */
+  function follow() {
+    const news = createRequestNews();
+    return (feed: AttentionFeed, { ready = true, strict = false } = {}) =>
+      news({ feed, ready }, strict).map((n) => [n.projectId, n.requestId]);
+  }
+
+  // Breaks if what was waiting when the page opened is called new.
+  it("calls nothing new in the first trusted feed, and a later request new once", () => {
+    const next = follow();
+    expect(next(feedOf(project("alpha", [needsYou("a1", "r1")])))).toEqual([]);
+    const two = feedOf(project("alpha", [needsYou("a1", "r1"), needsYou("a2", "r2")]));
+    expect(next(two)).toEqual([["alpha", "r2"]]);
+    expect(next(two)).toEqual([]);
+  });
+
+  // Breaks if a request is told apart by its agent: the second one would be silent.
+  it("calls a second request from an agent that already needs you new", () => {
+    const next = follow();
+    next(feedOf(project("alpha", [needsYou("a1", "r1")])));
+    const two = feedOf(project("alpha", [needsYou("a1", "r1"), needsYou("a1", "r5")]));
+    expect(next(two)).toEqual([["alpha", "r5"]]);
+  });
+
+  // Breaks if the identity leaves the project out, or joins the two with a separator.
+  it("tells two projects apart that repeat each other's IDs", () => {
+    const next = follow();
+    next(feedOf(project("alpha", [needsYou("a1", "r1")])));
+    const both = feedOf(
+      project("alpha", [needsYou("a1", "r1")]),
+      project("beta", [needsYou("a1", "r1")]),
+    );
+    expect(next(both)).toEqual([["beta", "r1"]]);
+    const joined = follow();
+    joined(feedOf(project("a:b", [needsYou("x", "c")])));
+    const other = feedOf(
+      project("a:b", [needsYou("x", "c")]),
+      project("a", [needsYou("x", "b:c")]),
+    );
+    expect(joined(other)).toEqual([["a", "b:c"]]);
+  });
+
+  // Breaks if only the ID shown now is remembered: the bridge's request replaces the notice's.
+  it("calls a request seen through two paths one, whichever ID it goes by", () => {
+    const next = follow();
+    next(feedOf());
+    expect(next(feedOf(project("alpha", [needsYou("a1", "notice")])))).toEqual([
+      ["alpha", "notice"],
+    ]);
+    expect(next(feedOf(project("alpha", [merged("a1", "bridge", "notice")])))).toEqual([]);
+    // A notice split off again is still the request that was heard.
+    expect(next(feedOf(project("alpha", [needsYou("a1", "notice")])))).toEqual([]);
+  });
+
+  // Breaks if a reload that is not live news is compared with what was there before it.
+  it("calls nothing new that was there to be read after a gap, or that was heard before it", () => {
+    const next = follow();
+    next(feedOf(project("alpha", [needsYou("a1", "r1")])));
+    next(feedOf(), { ready: false });
+    const after = feedOf(project("alpha", [needsYou("a2", "r2")]));
+    expect(next(after)).toEqual([]);
+    expect(next(feedOf(project("alpha", [needsYou("a1", "r1")])))).toEqual([]);
+    expect(next(feedOf(project("alpha", [needsYou("a3", "r3")])))).toEqual([["alpha", "r3"]]);
+  });
+
+  // Breaks if strict attribution is left out, or if the setting's change is taken for news.
+  it("follows strict attribution as the count does", () => {
+    const next = follow();
+    const strict = { strict: true };
+    next(feedOf(), strict);
+    const guessed = feedOf(project("alpha", [guess("a1", "r1")]));
+    expect(next(guessed, strict)).toEqual([]);
+    // Confirmed: it asks for the first time.
+    expect(next(feedOf(project("alpha", [needsYou("a1", "r1")])), strict)).toEqual([
+      ["alpha", "r1"],
+    ]);
+    // Without strict attribution a guess asks, and confirming it says nothing again.
+    const loose = follow();
+    loose(feedOf());
+    expect(loose(guessed)).toEqual([["alpha", "r1"]]);
+    expect(loose(feedOf(project("alpha", [needsYou("a1", "r1")])))).toEqual([]);
+    // Turning the setting off brings no new request, only the old one into the count.
+    const toggled = follow();
+    toggled(feedOf(), strict);
+    toggled(guessed, strict);
+    expect(toggled(guessed)).toEqual([]);
+  });
+});
+
 describe("decideDesktopNotifications", () => {
+  /** What the app decides for a change from `previous`, which is undefined before the first feed. */
+  function decide({
+    previous,
+    next,
+    ...rest
+  }: Omit<Parameters<typeof decideDesktopNotifications>[0], "news"> & {
+    previous: AttentionFeed | undefined;
+    next: AttentionFeed;
+  }) {
+    const news = createRequestNews();
+    if (previous !== undefined) news({ feed: previous, ready: true }, false);
+    return decideDesktopNotifications({ ...rest, news: news({ feed: next, ready: true }, false) });
+  }
+
   const before = feedOf(project("alpha", [needsYou("a1", "r1")], "Alpha"));
   const after = feedOf(
     project("alpha", [needsYou("a1", "r1")], "Alpha"),
     project("beta", [needsYou("b1", "r2")], "Beta"),
   );
-  const hidden = { visible: false, focused: false, projectId: "alpha" };
+  const hidden = { visible: false, focused: false };
 
   const base = {
     previous: before,
@@ -203,7 +319,7 @@ describe("decideDesktopNotifications", () => {
   };
 
   it("raises one notification for a new needs-you, naming the project and agent", () => {
-    expect(decideDesktopNotifications(base)).toEqual([
+    expect(decide(base)).toEqual([
       {
         key: expect.any(String),
         projectId: "beta",
@@ -215,14 +331,14 @@ describe("decideDesktopNotifications", () => {
   });
 
   it("uses a key that is stable for the agent's entry, so a caller can dedupe", () => {
-    const [first] = decideDesktopNotifications(base);
-    const [second] = decideDesktopNotifications({
+    const [first] = decide(base);
+    const [second] = decide({
       ...base,
-      view: { ...hidden, projectId: "beta" },
+      view: { visible: true, focused: false },
     });
     expect(first?.key).toBe(second?.key);
     const other = feedOf(project("beta", [needsYou("b2", "r9")], "Beta"));
-    const [third] = decideDesktopNotifications({
+    const [third] = decide({
       ...base,
       previous: EMPTY_ATTENTION_FEED,
       next: other,
@@ -231,13 +347,13 @@ describe("decideDesktopNotifications", () => {
   });
 
   it("does not fire again when the same needs-you shows up in a later frame (a pulse)", () => {
-    expect(decideDesktopNotifications({ ...base, previous: after, next: after })).toEqual([]);
+    expect(decide({ ...base, previous: after, next: after })).toEqual([]);
     // A new frame object with equal content, as every attention frame produces.
     const copy = feedOf(
       project("alpha", [needsYou("a1", "r1")], "Alpha"),
       project("beta", [needsYou("b1", "r2")], "Beta"),
     );
-    expect(decideDesktopNotifications({ ...base, previous: after, next: copy })).toEqual([]);
+    expect(decide({ ...base, previous: after, next: copy })).toEqual([]);
   });
 
   it("does not fire for trouble, or for a needs-you that went away", () => {
@@ -245,10 +361,8 @@ describe("decideDesktopNotifications", () => {
       project("alpha", [needsYou("a1", "r1")]),
       project("beta", [trouble("b1")]),
     );
-    expect(decideDesktopNotifications({ ...base, previous: before, next: withTrouble })).toEqual(
-      [],
-    );
-    expect(decideDesktopNotifications({ ...base, previous: after, next: before })).toEqual([]);
+    expect(decide({ ...base, previous: before, next: withTrouble })).toEqual([]);
+    expect(decide({ ...base, previous: after, next: before })).toEqual([]);
   });
 
   it("fires once for each agent that enters needs-you when several arrive together", () => {
@@ -256,39 +370,34 @@ describe("decideDesktopNotifications", () => {
       project("alpha", [needsYou("a1", "r1"), needsYou("a2", "r3")], "Alpha"),
       project("beta", [needsYou("b1", "r2")], "Beta"),
     );
-    const fired = decideDesktopNotifications({ ...base, previous: before, next });
+    const fired = decide({ ...base, previous: before, next });
     expect(fired.map((n) => n.requestId).sort()).toEqual(["r2", "r3"]);
   });
 
-  it("fires once per entry into needs-you, not per request: an agent already needing you stays quiet", () => {
-    // A second request from an agent that was already in needs-you is not an entry.
+  it("fires once per request, also for an agent that already needs you", () => {
     const next = feedOf(project("alpha", [needsYou("a1", "r1"), needsYou("a1", "r5")], "Alpha"));
-    expect(decideDesktopNotifications({ ...base, previous: before, next })).toEqual([]);
+    expect(decide({ ...base, previous: before, next }).map((n) => n.requestId)).toEqual(["r5"]);
   });
 
-  it("does not notify again when the requestId changes for an agent that stays in needs-you", () => {
+  it("does not notify again when the bridge takes a prompt under a new requestId", () => {
     // Telemetry opened the prompt, then the bridge took it: same prompt, new requestId, so the
     // reducer replaces the record (ARCHITECTURE 2.2: one prompt, one red state).
     const telemetry = feedOf(project("alpha", [needsYou("a1", "tel-1")], "Alpha"));
-    const bridge = feedOf(project("alpha", [needsYou("a1", "bridge-1")], "Alpha"));
-    expect(decideDesktopNotifications({ ...base, previous: telemetry, next: bridge })).toEqual([]);
+    const bridge = feedOf(project("alpha", [merged("a1", "bridge-1", "tel-1")], "Alpha"));
+    expect(decide({ ...base, previous: telemetry, next: bridge })).toEqual([]);
   });
 
   it("notifies again when an agent leaves needs-you and later re-enters it", () => {
     const needing = feedOf(project("alpha", [needsYou("a1", "r1")], "Alpha"));
     const cleared = EMPTY_ATTENTION_FEED;
     const reentered = feedOf(project("alpha", [needsYou("a1", "r2")], "Alpha"));
-    expect(decideDesktopNotifications({ ...base, previous: needing, next: cleared })).toEqual([]);
-    expect(
-      decideDesktopNotifications({ ...base, previous: cleared, next: reentered }).map(
-        (n) => n.agentId,
-      ),
-    ).toEqual(["a1"]);
+    expect(decide({ ...base, previous: needing, next: cleared })).toEqual([]);
+    expect(decide({ ...base, previous: cleared, next: reentered }).map((n) => n.agentId)).toEqual([
+      "a1",
+    ]);
     // Trouble in between counts as having left needs-you.
     const troubled = feedOf(project("alpha", [trouble("a1")], "Alpha"));
-    expect(
-      decideDesktopNotifications({ ...base, previous: troubled, next: reentered }),
-    ).toHaveLength(1);
+    expect(decide({ ...base, previous: troubled, next: reentered })).toHaveLength(1);
   });
 
   it("notifies once for each of two different agents that enter needs-you together", () => {
@@ -296,7 +405,7 @@ describe("decideDesktopNotifications", () => {
       project("alpha", [needsYou("a1", "r1")], "Alpha"),
       project("beta", [needsYou("b1", "r2"), needsYou("b2", "r3")], "Beta"),
     );
-    const fired = decideDesktopNotifications({ ...base, previous: before, next });
+    const fired = decide({ ...base, previous: before, next });
     expect(fired.map((n) => n.agentId).sort()).toEqual(["b1", "b2"]);
   });
 
@@ -305,45 +414,60 @@ describe("decideDesktopNotifications", () => {
       project("alpha", [needsYou("a1", "r1")], "Alpha"),
       project("beta", [needsYou("a1", "r7")], "Beta"),
     );
-    const fired = decideDesktopNotifications({ ...base, previous: before, next });
+    const fired = decide({ ...base, previous: before, next });
     expect(fired.map((n) => n.projectId)).toEqual(["beta"]);
   });
 
   it("does nothing for the first snapshot, whose needs-you were already there when the page opened", () => {
-    expect(decideDesktopNotifications({ ...base, previous: undefined })).toEqual([]);
+    expect(decide({ ...base, previous: undefined })).toEqual([]);
   });
 
   it("does nothing while the setting is off, and the setting alone is not enough", () => {
-    expect(decideDesktopNotifications({ ...base, enabled: false })).toEqual([]);
+    expect(decide({ ...base, enabled: false })).toEqual([]);
   });
 
   it("does nothing unless the browser granted permission", () => {
-    expect(decideDesktopNotifications({ ...base, permission: "default" })).toEqual([]);
-    expect(decideDesktopNotifications({ ...base, permission: "denied" })).toEqual([]);
+    expect(decide({ ...base, permission: "default" })).toEqual([]);
+    expect(decide({ ...base, permission: "denied" })).toEqual([]);
   });
 
-  it("stays quiet when the tab is visible and focused on that project", () => {
-    const view = { visible: true, focused: true, projectId: "beta" };
-    expect(decideDesktopNotifications({ ...base, view })).toEqual([]);
+  // ARCHITECTURE 2.8: notifications are for a tab nobody is using.
+  it("stays quiet while the tab is visible and focused, whichever project is read", () => {
+    const view = { visible: true, focused: true };
+    expect(decide({ ...base, view })).toEqual([]);
+    const both = feedOf(project("alpha", [needsYou("a2", "r9")], "Alpha"));
+    expect(decide({ ...base, previous: EMPTY_ATTENTION_FEED, next: both, view })).toEqual([]);
   });
 
-  it("still fires when the tab is visible and focused but on a different project", () => {
-    const view = { visible: true, focused: true, projectId: "alpha" };
-    expect(decideDesktopNotifications({ ...base, view })).toHaveLength(1);
+  it("fires when the tab is visible but not focused, or hidden", () => {
+    expect(decide({ ...base, view: { visible: true, focused: false } })).toHaveLength(1);
+    expect(decide({ ...base, view: { visible: false, focused: false } })).toHaveLength(1);
+  });
+});
+
+// M11.19: under strict attribution a guess asks for nobody, wherever the number is used.
+describe("strict attribution", () => {
+  const guess = { ...needsYou("g", "r9"), heuristic: true };
+  const feed = feedOf(
+    project("alpha", [needsYou("a", "r1")]),
+    project("beta", [guess], "Beta"),
+    project("gamma", [needsYou("c", "r2"), { ...guess, agentId: "c" }]),
+  );
+
+  it("leaves guessed requests out of the total and the projects", () => {
+    expect(selectAttentionHeader(feed, null, false).needsYouTotal).toBe(3);
+    expect(selectAttentionHeader(feed, null, true)).toEqual({
+      needsYouTotal: 2,
+      otherProjects: [
+        { projectId: "alpha", name: "alpha", needsYou: 1 },
+        { projectId: "gamma", name: "gamma", needsYou: 1 },
+      ],
+    });
   });
 
-  it("fires when the tab is visible but not focused, or hidden, even on that project", () => {
-    expect(
-      decideDesktopNotifications({
-        ...base,
-        view: { visible: true, focused: false, projectId: "beta" },
-      }),
-    ).toHaveLength(1);
-    expect(
-      decideDesktopNotifications({
-        ...base,
-        view: { visible: false, focused: false, projectId: "beta" },
-      }),
-    ).toHaveLength(1);
+  it("counts the agents of the records it keeps", () => {
+    const records = [needsYou("a", "r1"), needsYou("a", "r2"), guess, trouble("t")];
+    expect(needingYou(records, false)).toBe(2);
+    expect(needingYou(records, true)).toBe(1);
   });
 });

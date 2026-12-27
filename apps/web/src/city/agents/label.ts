@@ -1,5 +1,5 @@
 import { activityWords, type Description } from "../../data/describe.ts";
-import { cutUnits, shownName } from "../../data/privacy.ts";
+import { shownName } from "../../data/privacy.ts";
 import type { AgentView, AttentionView } from "./types.ts";
 
 // Name and status text for the world-labels slot. Status updates the instant state changes, so
@@ -18,8 +18,6 @@ export interface Words {
   of(id: string): Pick<Description, "name" | "line" | "context" | "parent"> | undefined;
 }
 
-const ID_SHORT = 8;
-
 export function agentLabel(v: AgentView): AgentLabel {
   return { name: labelName(v), status: labelStatus(v) };
 }
@@ -27,7 +25,7 @@ export function agentLabel(v: AgentView): AgentLabel {
 /** `recorded` in the described words, when they are handed in. */
 export function withWords(recorded: AgentLabel, id: string, words?: Words): AgentLabel {
   const said = words?.of(id);
-  if (said === undefined) return words?.privacy ? { ...recorded, name: "Agent" } : recorded;
+  if (said === undefined) return words?.privacy ? { ...recorded, name: "An agent" } : recorded;
   const { name, line, context } = said;
   return { name, status: context === undefined ? line : `${line} · ${context}` };
 }
@@ -41,7 +39,8 @@ export function breakNote(status: string, onBreak: boolean): string | null {
 }
 
 function labelName(v: AgentView): string {
-  return shownName(v.displayName) ?? cutUnits(v.id, ID_SHORT);
+  // Never the ID: it can be a path or somebody's name.
+  return shownName(v.displayName) ?? "Unknown";
 }
 
 function labelStatus(v: AgentView): string {

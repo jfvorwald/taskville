@@ -1,21 +1,37 @@
-import { type CSSProperties, useEffect, useState } from "react";
 import {
+  type CSSProperties,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { selectionStore } from "../../city/interaction/selection.ts";
+import {
+  filterProject,
+  noteListed,
   type ProjectSummary,
   pickDefaultProject,
+  projectFilter,
   projectSelection,
   selectProject,
   useCurrentProjectId,
+  useProjectFilter,
 } from "../../data/project.ts";
+import { useHistoryPresentation } from "../../history/ui/HistoryProvider.tsx";
 import { SESSION_HEADER } from "../../pairing/pair.ts";
 import { useOptionalSession } from "../../pairing/session.tsx";
+import { ListSource } from "../agent-list/source.ts";
 import type { OtherProjectNeedsYou } from "../header/attention.ts";
-import { useWide } from "../header/desktop.ts";
+import { useNarrow, useWide } from "../header/desktop.ts";
 import styles from "../header/header.module.css";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import { FEW_FILTERS, filtered, leftOut } from "./filtered.ts";
 import { projectTint, publishProjectNames, useProjectLabel } from "./registry.ts";
 
 const REMEMBERED_KEY = "taskville.project";
+/** A name over this many characters may be shortened further where the row is short of room. */
+const LONG_NAME = 10;
 
 function readRemembered(): string | null {
   try {
@@ -39,15 +55,67 @@ export interface ProjectPickerProps {
    * to choose from.
    */
   readonly filters?: readonly OtherProjectNeedsYou[] | undefined;
-  /** The city shows every project at once, so that no filter is the one shown. */
+  /**
+   * The city shows every project at once: choosing limits it to one, choosing that again shows
+   * all. Without it, as in a recording, choosing changes which project is shown.
+   */
   readonly everyProject?: boolean | undefined;
-  /** Nothing to choose between is shown; the remembered project is chosen all the same. */
-  readonly silent?: boolean | undefined;
-  /** The row has more to say, as in History: where it is narrow, one filter less. */
+  /** The row has more to say (History, or the way back): where it is narrow, one filter less. */
   readonly crowded?: boolean | undefined;
 }
 
-/** The header's project switcher. Renders nothing until the app is paired. */
+/** The way back from a filter, there for as long as one is on. */
+export function AllProjects() {
+  return (
+    <InteractiveRegion>
+      <button type="button" className={styles.chip} onClick={() => filterProject(null)}>
+        All projects
+      </button>
+    </InteractiveRegion>
+  );
+}
+
+const unfollowed = () => () => {};
+
+/**
+ * The pairing each city has had its default project for. A picker is mounted again when the page
+ * crosses the desktop width, and must not move what is read or recorded then.
+ */
+const defaulted = new WeakMap<object, string>();
+
+/** The city's own projects, as one string so that only a change of them renders. */
+function useListed(): string {
+  const listed = useContext(ListSource)?.listed;
+  return useSyncExternalStore(listed?.subscribe ?? unfollowed, () =>
+    JSON.stringify(
+      (listed?.() ?? []).map((p) => [
+        p.projectId,
+        p.name ?? p.projectId,
+        p.builtin ?? false,
+        // Only whether anything was ever said matters here, so ordinary events render nothing.
+        Math.min(p.state.head, 2),
+      ]),
+    ),
+  );
+}
+
+/** What was read, and whatever else the city holds: that can be chosen with no second read. */
+function choices(read: ProjectSummary[], held: string): ProjectSummary[] {
+  const heard = JSON.parse(held) as [string, string, boolean, number][];
+  const heads = new Map(heard.map(([id, , , head]) => [id, head]));
+  // The city may have heard of an event since the list was read: the higher head counts.
+  const listed = read.map((p) => {
+    const head = heads.get(p.id) ?? 0;
+    return head > p.head ? { ...p, head } : p;
+  });
+  const known = new Set(read.map((p) => p.id));
+  const added = heard
+    .filter(([id]) => !known.has(id))
+    .map(([id, name, builtin, head]) => ({ id, name, roots: [], builtin, head }));
+  return [...listed, ...added];
+}
+
+/** The header's project filter. Renders nothing until the app is paired. */
 export function ProjectPicker(props: ProjectPickerProps = {}) {
   const secret = useOptionalSession();
   if (secret === null) return null;
@@ -65,26 +133,44 @@ async function fetchProjects(
   if (!response.ok) return null;
   const { projects } = (await response.json()) as { projects: ProjectSummary[] };
   publishProjectNames(projects);
+  noteListed(projects);
   return projects;
 }
 
 function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
-  const { secret, filters, everyProject = false, crowded = false, silent = false } = props;
+  const { secret, filters, everyProject = false, crowded = false } = props;
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const currentProjectId = useCurrentProjectId();
+  const filter = useProjectFilter();
+  /** What looks chosen: the filter, or the one project that is shown. */
+  const chosen = everyProject ? filter : currentProjectId;
   const called = useProjectLabel();
   const wide = useWide();
+  const narrow = useNarrow();
+  const listed = useListed();
+  const city = useContext(ListSource)?.listed;
+  // In a recording the choice is whose recording it is; the live filter stays as it was.
+  const { openProject, mode, pending } = useHistoryPresentation();
+  /** A recording asked for is the viewer's own choice of the project it is of. */
+  const recording = useRef(false);
+  recording.current = mode === "history" || pending;
+  const offered = choices(projects, listed);
+  /** Projects the city holds that the list read from the engine does not: it is read again. */
+  const missing = offered
+    .slice(projects.length)
+    .map((p) => p.id)
+    .join("\n");
 
   useEffect(() => {
     const controller = new AbortController();
-    // Every change from here on (picker, chip, Back to Unsorted) is the viewer's and is
-    // remembered, including changes made while the list is still loading. The fetched default
-    // applies only when the viewer made no choice at all before it arrived.
+    // Every change of the project read from here on is remembered, including changes made while
+    // the list is still loading. The fetched default applies only when nothing else chose one.
     let viewerChose = false;
     let applyingDefault = false;
     const unsubscribe = projectSelection.subscribe((state, previous) => {
       if (state.projectId === previous.projectId || applyingDefault) return;
       viewerChose = true;
+      if (city !== undefined) defaulted.set(city, secret);
       remember(state.projectId);
     });
     void (async () => {
@@ -92,7 +178,11 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
         const list = await fetchProjects(secret, controller.signal);
         if (list === null || controller.signal.aborted) return;
         setProjects(list);
-        if (!viewerChose) {
+        const open = selectionStore.getSnapshot() !== null;
+        const applied = city !== undefined && defaulted.get(city) === secret;
+        if (city !== undefined) defaulted.set(city, secret);
+        const unchosen = !viewerChose && !open && !recording.current;
+        if (!applied && unchosen && projectFilter.getState().projectId === null) {
           applyingDefault = true;
           selectProject(pickDefaultProject(list, readRemembered()));
           applyingDefault = false;
@@ -105,7 +195,7 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
       controller.abort();
       unsubscribe();
     };
-  }, [secret]);
+  }, [secret, city]);
 
   // Projects added with the CLI while the page is open show up the next time the picker is used.
   const refresh = () => {
@@ -116,15 +206,28 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
       .catch(() => {});
   };
 
+  // A project made while the page is open can be chosen at once, also where there was no picker.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `refresh` reads only the session.
+  useEffect(() => {
+    if (missing !== "") refresh();
+  }, [missing]);
+
+  const choose = (projectId: string) => {
+    if (!everyProject) openProject(projectId);
+    else filterProject(projectId === "" || projectId === filter ? null : projectId);
+  };
+
   const list = (label: string) => (
     <select
       className={styles.picker}
       aria-label={label}
-      value={currentProjectId}
+      value={chosen ?? ""}
       onFocus={refresh}
-      onChange={(event) => selectProject(event.target.value)}
+      onChange={(event) => choose(event.target.value)}
     >
-      {projects.map((p) => (
+      {/* Said short where the row has no room for it whole. */}
+      {everyProject && <option value="">{narrow ? "All" : "All projects"}</option>}
+      {offered.map((p) => (
         <option key={p.id} value={p.id}>
           {called(p.id, p.name)}
         </option>
@@ -132,21 +235,20 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
     </select>
   );
 
-  if (silent) return null;
   if (filters === undefined) {
-    return projects.length === 0 ? null : <InteractiveRegion>{list("Project")}</InteractiveRegion>;
+    return offered.length === 0 ? null : <InteractiveRegion>{list("Project")}</InteractiveRegion>;
   }
   const needs = new Map(filters.map((other) => [other.projectId, other.needsYou]));
   // Someone may wait in a project added since the list was read, or before it was.
-  const known = new Set(projects.map((p) => p.id));
+  const known = new Set(offered.map((p) => p.id));
   const all = [
-    ...projects,
+    ...offered,
     ...filters
       .filter((other) => !known.has(other.projectId))
       .map(({ projectId, name }) => ({ id: projectId, name, roots: [], builtin: false, head: 1 })),
   ];
   const room = wide ? undefined : FEW_FILTERS - (crowded ? 1 : 0);
-  const chips = filtered(all, currentProjectId, needs, room);
+  const chips = filtered(all, chosen ?? "", needs, room);
   return (
     <InteractiveRegion className={styles.filters} role="group" aria-label="Projects">
       {chips.map((p) => {
@@ -158,23 +260,27 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
             key={p.id}
             className={styles.filter}
             style={{ "--tv-project": projectTint(p.id) } as CSSProperties}
-            aria-pressed={everyProject ? undefined : p.id === currentProjectId}
+            aria-pressed={p.id === chosen}
             title={name}
+            data-long={name.length > LONG_NAME || undefined}
             aria-label={
               waiting === undefined
                 ? undefined
                 : `${name}: ${waiting} need${waiting === 1 ? "s" : ""} you`
             }
             onFocus={refresh}
-            onClick={() => selectProject(p.id)}
+            onClick={() => choose(p.id)}
           >
             <span className={styles.dot} aria-hidden="true" />
             <bdi>{name}</bdi>
+            {/* A real space: a flex box draws none, but what is read as the chip's text has one. */}
+            {waiting !== undefined && " "}
             {waiting !== undefined && <span className={styles.waiting}>{waiting}</span>}
           </button>
         );
       })}
-      {leftOut(projects, chips) && list("Project")}
+      {leftOut(offered, chips) && list("Project")}
+      {everyProject && filter !== null && <AllProjects />}
     </InteractiveRegion>
   );
 }

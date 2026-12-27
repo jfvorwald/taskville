@@ -1,3 +1,4 @@
+import { setAside } from "../../data/describe.ts";
 import type { Attention } from "../../data/domain.ts";
 import type { OverlaySettings } from "../host/types.ts";
 
@@ -6,11 +7,14 @@ import type { OverlaySettings } from "../host/types.ts";
 // is pure; `attentionSync.ts` reads the engine's `GET /v1/attention/events` and these functions
 // turn its frames into what the header, the tab title and desktop notifications show.
 
+/** A record, with every other ID its request has been known under (one prompt, two paths). */
+export type FeedRecord = Attention & { mergedRequestIds?: readonly string[] };
+
 /** One project's `needs_you` and `trouble` records. */
 export interface ProjectAttention {
   projectId: string;
   name: string;
-  attention: readonly Attention[];
+  attention: readonly FeedRecord[];
 }
 
 /** The latest records per project that has any, keyed by project ID. */
@@ -77,23 +81,32 @@ export interface AttentionHeader {
   otherProjects: OtherProjectNeedsYou[];
 }
 
-/** How many distinct agents of the project have a `needs_you` record (agents, not requests). */
-function needsYouAgents(project: ProjectAttention): number {
-  const agents = new Set<string>();
-  for (const record of project.attention) {
-    if (record.level === "needs_you") agents.add(record.agentId);
-  }
-  return agents.size;
+/**
+ * Whether a record asks for the viewer. Under strict attribution a request whose agent or whose
+ * request is a guess asks for nobody: the count, what it opens, the page title and N all follow.
+ */
+export const asksYou = (
+  { level, heuristic }: Pick<Attention, "level" | "heuristic">,
+  strict: boolean,
+): boolean => level === "needs_you" && !setAside({ heuristic }, strict);
+
+/** How many distinct agents the records ask for the viewer (agents, not requests). */
+export function needingYou(
+  records: readonly Pick<Attention, "level" | "heuristic" | "agentId">[],
+  strict: boolean,
+): number {
+  return new Set(records.filter((r) => asksYou(r, strict)).map((r) => r.agentId)).size;
 }
 
 export function selectAttentionHeader(
   feed: AttentionFeed,
   currentProjectId: string | null,
+  strict: boolean,
 ): AttentionHeader {
   let needsYouTotal = 0;
   const otherProjects: OtherProjectNeedsYou[] = [];
   for (const project of Object.values(feed)) {
-    const needsYou = needsYouAgents(project);
+    const needsYou = needingYou(project.attention, strict);
     needsYouTotal += needsYou;
     if (needsYou > 0 && project.projectId !== currentProjectId) {
       otherProjects.push({ projectId: project.projectId, name: project.name, needsYou });
@@ -118,68 +131,87 @@ export function isDesktopNotificationsEnabled(settings: OverlaySettings): boolea
 
 export type NotificationPermissionState = "default" | "granted" | "denied";
 
-export interface DesktopNotification {
-  /** Stable for the entry (the project and the request that opened it): the notification `tag`. */
+/** A request that is news: the one identity its chime and its notification go by. */
+export interface NewRequest {
+  /** The project and the request, JSON-encoded: no separator can make two requests one. */
   key: string;
   projectId: string;
   projectName: string;
   agentId: string;
   requestId: string;
+  /** Present when which agent asks was guessed. */
+  heuristic?: true;
+}
+
+/**
+ * Follows the feed and says which requests each trusted update brought. A request is (project,
+ * request) under any ID it has gone by. What is there in the first trusted feed, and in the one
+ * after a gap, was there to be read and is never news. Under strict attribution a guess asks
+ * nobody: it is news when it is confirmed, never because the setting changed.
+ */
+export function createRequestNews() {
+  /** Every ID met; true once its request can never be news again. */
+  const heard = new Map<string, boolean>();
+  let trusted = false;
+  return (
+    { feed, ready }: { feed: AttentionFeed; ready: boolean },
+    strict: boolean,
+  ): NewRequest[] => {
+    if (!ready) {
+      trusted = false;
+      return [];
+    }
+    const news: NewRequest[] = [];
+    for (const project of Object.values(feed)) {
+      for (const record of project.attention) {
+        const { agentId, requestId, level, heuristic, since } = record;
+        if (level !== "needs_you") continue;
+        const ids =
+          requestId === undefined
+            ? [JSON.stringify([project.projectId, null, agentId, since])]
+            : [requestId, ...(record.mergedRequestIds ?? [])].map((id) =>
+                JSON.stringify([project.projectId, id]),
+              );
+        const known = ids.flatMap((id) => heard.get(id) ?? []);
+        const settled = known.includes(true);
+        const asks = asksYou(record, strict);
+        const first = known.length === 0 || !heuristic;
+        if (trusted && !settled && asks && first && requestId !== undefined) {
+          news.push({
+            key: ids[0] as string,
+            projectId: project.projectId,
+            projectName: project.name,
+            agentId,
+            requestId,
+            ...(heuristic ? { heuristic: true as const } : {}),
+          });
+        }
+        for (const id of ids) heard.set(id, !trusted || asks || settled);
+      }
+    }
+    trusted = true;
+    return news;
+  };
 }
 
 export interface NotificationView {
   visible: boolean;
   focused: boolean;
-  /** The project the city is showing. */
-  projectId: string | null;
 }
 
 export interface NotificationDecision {
-  /** The feed before the change; undefined before the first snapshot, which notifies nothing. */
-  previous: AttentionFeed | undefined;
-  next: AttentionFeed;
+  news: readonly NewRequest[];
   enabled: boolean;
   permission: NotificationPermissionState;
   view: NotificationView;
 }
 
-const requestKey = (projectId: string, requestId: string) => `${projectId}:${requestId}`;
-// IDs are opaque text, so a separator could collide; a JSON-encoded tuple cannot.
-const agentKey = (projectId: string, agentId: string) => JSON.stringify([projectId, agentId]);
-
 /**
- * One notification per agent that enters `needs_you` in a project: it has a `needs_you` record in
- * `next` and none in `previous`. A request swap while the agent stays in needs-you (the bridge's
- * request replacing the telemetry one) is not an entry, and neither is a second request from an
- * agent that already needs you. Leaving and re-entering is a new entry. The notification names the
- * request that opened the entry. Silent when the viewer is already looking at that project in a
- * visible, focused tab.
+ * The new requests to notify of, one each. Silent for every project while the tab is visible and
+ * focused: a notification is for a tab nobody is using (ARCHITECTURE 2.8).
  */
-export function decideDesktopNotifications(input: NotificationDecision): DesktopNotification[] {
-  const { previous, next, enabled, permission, view } = input;
-  if (previous === undefined || !enabled || permission !== "granted") return [];
-  const known = new Set<string>();
-  for (const project of Object.values(previous)) {
-    for (const record of project.attention) {
-      if (record.level === "needs_you") known.add(agentKey(project.projectId, record.agentId));
-    }
-  }
-  const fired: DesktopNotification[] = [];
-  for (const project of Object.values(next)) {
-    if (view.visible && view.focused && view.projectId === project.projectId) continue;
-    for (const record of project.attention) {
-      if (record.level !== "needs_you" || record.requestId === undefined) continue;
-      const entered = agentKey(project.projectId, record.agentId);
-      if (known.has(entered)) continue;
-      known.add(entered);
-      fired.push({
-        key: requestKey(project.projectId, record.requestId),
-        projectId: project.projectId,
-        projectName: project.name,
-        agentId: record.agentId,
-        requestId: record.requestId,
-      });
-    }
-  }
-  return fired;
+export function decideDesktopNotifications(input: NotificationDecision): NewRequest[] {
+  const { news, enabled, permission, view } = input;
+  if (!enabled || permission !== "granted") return [];
+  return view.visible && view.focused ? [] : [...news];
 }

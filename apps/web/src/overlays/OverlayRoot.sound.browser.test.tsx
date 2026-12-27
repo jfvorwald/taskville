@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { needsYou, trouble } from "../../test/audio/fakes.ts";
+import { OneProjectFeeds } from "../../test/wiring/one-project-feeds.tsx";
 import { getSoundscape } from "../audio/index.ts";
 import { selectionStore } from "../city/interaction/selection.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../data/project.ts";
@@ -43,7 +44,7 @@ const OTHER = "other-project";
 const project = (projectId: string, ...agents: string[]) => ({
   projectId,
   name: projectId,
-  attention: agents.map((a) => needsYou(a)),
+  attention: agents.map((a) => needsYou(a, `req-${a}`)),
 });
 const feedOf = (...projects: ReturnType<typeof project>[]): AttentionFeed =>
   Object.fromEntries(projects.map((p) => [p.projectId, p]));
@@ -80,7 +81,8 @@ afterEach(() => {
 const mount = () =>
   render(
     <SessionProvider value="test-session">
-      <OverlayRoot />
+      <OverlayRoot surface="browser" />
+      <OneProjectFeeds />
     </SessionProvider>,
   );
 
@@ -116,7 +118,11 @@ describe("OverlayRoot sound wiring", () => {
 
     // The same agents again in a new feed, and a drop to trouble: no further chime.
     snapshot(project(OTHER, "a1", "a2"));
-    snapshot({ projectId: OTHER, name: OTHER, attention: [trouble("a1"), needsYou("a2")] });
+    snapshot({
+      projectId: OTHER,
+      name: OTHER,
+      attention: [trouble("a1"), needsYou("a2", "req-a2")],
+    });
     await new Promise((r) => setTimeout(r, 50));
     expect(chimes()).toHaveLength(1);
   });

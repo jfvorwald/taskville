@@ -30,6 +30,7 @@ const COUNTS = { active: 1, needsYou: 0 };
 function props(mode: OverlayMode, counts = COUNTS): OverlayProps {
   return {
     mode,
+    surface: "browser",
     selectors: {
       counts: {
         subscribe: () => () => {},
@@ -116,7 +117,9 @@ describe("CountsHeader: the desktop header while replaying (M11.18)", () => {
     await render(
       <CountsHeader {...props("history", { active: 1, needsYou: 2 })} onOldest={onOldest} />,
     );
-    await expect.element(page.getByTestId("recorded-needs")).toHaveTextContent("2 need you");
+    await expect
+      .element(page.getByTestId("recorded-needs"))
+      .toHaveTextContent("Recorded: 2 need you");
     expect(needButtons().elements()).toHaveLength(0);
   });
 
@@ -140,6 +143,8 @@ describe("CountsHeader: the desktop header while replaying (M11.18)", () => {
       <CountsHeader {...props("history", { active: 1, needsYou: 3 })} liveStore={live} />,
     );
     await expect.element(page.getByRole("button", { name: "Live: 1 needs you" })).toBeVisible();
-    await expect.element(page.getByTestId("recorded-needs")).toHaveTextContent("3 need you");
+    await expect
+      .element(page.getByTestId("recorded-needs"))
+      .toHaveTextContent("Recorded: 3 need you");
   });
 });

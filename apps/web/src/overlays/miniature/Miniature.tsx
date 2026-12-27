@@ -24,7 +24,7 @@ import { type LayoutResult, layoutCards, lineBetween, type Rect } from "./layout
 import { useCardList, waited } from "./list.ts";
 import styles from "./miniature.module.css";
 import { type Card, refsOf } from "./model.ts";
-import { crowd, occupied } from "./occupied.ts";
+import { carded, crowd, occupied } from "./occupied.ts";
 import { chrome, fileScreen, landmarks, type Person, person } from "./reserved.ts";
 
 // M11.18: the cards beside the city at desktop size. A card invites a look; it answers nothing.
@@ -150,6 +150,7 @@ export function Miniature({
   anchors,
   selection,
   mode,
+  surface,
   store = dataStore,
   projects,
   connectionOf,
@@ -161,6 +162,7 @@ export function Miniature({
     connectionOf,
     selectedId: selection.selectedId,
     mode,
+    surface,
   });
   const [, bump] = useReducer((n: number) => n + 1, 0);
   // The frame's work and the words, as of the last render. The camera and every walker move the
@@ -401,6 +403,7 @@ export function Miniature({
       clearTimeout(owed.current);
       occupied.clear();
       crowd.clear();
+      carded.ids = new Set();
     },
     [],
   );
@@ -409,6 +412,10 @@ export function Miniature({
   const placed = new Map(layout.placed.map((c) => [c.id, c]));
   const unplaced = new Set(layout.overflow);
   const rest = all.filter((card) => unplaced.has(card.key));
+  useLayoutEffect(() => {
+    const on = cards.filter((card) => !unplaced.has(card.key) && placed.has(card.key));
+    carded.ids = new Set(on.map((card) => card.agentId));
+  });
   const open = listOpen && rest.length > 0;
   // With nobody left to list, it waits to be asked for again.
   useEffect(() => {

@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { act } from "react";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { createDataStore } from "../../data/store.ts";
+import { getSettingsStore } from "../settings/store.ts";
 import { useCardTarget } from "./target.ts";
 
 // M11.18: a numbered card's request stays the card's after it leaves attention, with its own
@@ -65,6 +67,11 @@ function Facts({ store }: { store: ReturnType<typeof createDataStore> }) {
   );
 }
 
+function Guess({ store }: { store: ReturnType<typeof createDataStore> }) {
+  const target = useCardTarget(store, "a1", "r1");
+  return <p>{target === null ? "none" : target.heuristic === true ? "a guess" : "sure"}</p>;
+}
+
 describe("useCardTarget", () => {
   it("keeps the numbered request and its final state while another is still open", async () => {
     const { store, show } = storeWith("older", "newer");
@@ -114,6 +121,53 @@ describe("useCardTarget", () => {
     await render(<Card store={store} asked="newer" />);
     await expect.element(page.getByText("newer allowed")).toBeVisible();
   });
+
+  // Breaks if a card kept from before goes on showing a request that has since become a guess
+  // about somebody else (review 483).
+  it("lets go of a kept card once its request is a guess, under strict attribution", async () => {
+    getSettingsStore().set("strictAttribution", true);
+    onTestFinished(() => getSettingsStore().set("strictAttribution", false));
+    const { store } = storeWith("notice");
+    await render(<Card store={store} asked="notice" />);
+    await expect.element(page.getByText("notice open")).toBeVisible();
+    const worker = { ...request("open"), agentId: "w1", heuristic: true };
+    act(() =>
+      store.setState({
+        attention: [{ ...record("worker"), agentId: "w1", heuristic: true }],
+        state: {
+          agents: {},
+          requests: { worker: { ...worker, mergedRequestIds: ["notice"] } },
+        } as never,
+      }),
+    );
+    await expect.element(page.getByText("none")).toBeVisible();
+  });
+
+  // Breaks if a kept card goes by what was known of its request when it was last open.
+  it.each([
+    [true, "a guess", false, "sure"],
+    [false, "sure", true, "a guess"],
+  ])(
+    "says a request first known as %s (%s) as it is recorded now",
+    async (before, _, after, said) => {
+      const { store } = storeWith("r1");
+      const show = (heuristic: boolean, state: string) =>
+        act(() =>
+          store.setState({
+            attention: state === "open" ? [{ ...record("r1"), heuristic }] : [],
+            state: {
+              agents: {},
+              requests: { r1: { ...request(state), heuristic, mergedRequestIds: [] } },
+            } as never,
+          }),
+        );
+      show(before, "open");
+      await render(<Guess store={store} />);
+      await expect.element(page.getByText(before ? "a guess" : "sure")).toBeVisible();
+      show(after, "allowed");
+      await expect.element(page.getByText(said)).toBeVisible();
+    },
+  );
 
   it("says the closed hold's facts for a notice that named nothing and merged into it", async () => {
     const { store } = storeWith("notice");

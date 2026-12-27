@@ -3,7 +3,7 @@ import { createStore } from "zustand/vanilla";
 import { connectSoundscape, type SoundscapeSources } from "../../src/audio/connect.ts";
 import { createSoundscape } from "../../src/audio/soundscape.ts";
 import type { StoredEnvelope } from "../../src/data/domain.ts";
-import type { AttentionFeed } from "../../src/overlays/header/attention.ts";
+import type { AttentionFeed, FeedRecord } from "../../src/overlays/header/attention.ts";
 import { createAttentionStore } from "../../src/overlays/header/attentionSync.ts";
 import { handoff, taskCompleted } from "../city/effects/events.ts";
 import { fakeBackend, fakeLoader, fakeSettings, needsYou, settle, trouble } from "./fakes.ts";
@@ -17,7 +17,7 @@ import { fakeBackend, fakeLoader, fakeSettings, needsYou, settle, trouble } from
 // source standing in for the data store's `onEvent`, and a theme store. The soundscape is real,
 // on a recording backend, so these pin behaviour and not the soundscape's internal call shape.
 
-const project = (projectId: string, ...records: ReturnType<typeof needsYou>[]) => ({
+const project = (projectId: string, ...records: FeedRecord[]) => ({
   projectId,
   name: projectId.toUpperCase(),
   attention: records,
@@ -39,8 +39,13 @@ function rig() {
     themeId: "cyberpunk",
     history: false,
   }));
+  let strictOn = false;
+  const strict = (on: boolean) => {
+    strictOn = on;
+  };
   const sources: SoundscapeSources = {
     attention,
+    strict: () => strictOn,
     data: {
       onEvent(listener) {
         listeners.add(listener);
@@ -56,7 +61,7 @@ function rig() {
   };
   /** Feed state as a snapshot from the engine delivers it: the feed, and ready. */
   const snapshot = (feed: AttentionFeed) => attention.setState({ feed, ready: true });
-  return { ...fake, soundscape, attention, theme, sources, emit, snapshot, listeners };
+  return { ...fake, soundscape, attention, theme, sources, emit, snapshot, listeners, strict };
 }
 
 /** Connected, the first snapshot in (so the feed is trusted), and sound enabled. */
@@ -90,14 +95,18 @@ describe("the chime follows the global attention feed", () => {
   });
 
   it("chimes for a newcomer in another project while an old agent stays red", async () => {
-    const r = await live(feedOf(project("alpha", needsYou("a1"))));
+    const r = await live(feedOf(project("alpha", needsYou("a1", "r1"))));
     expect(r.cues("chime")).toHaveLength(0);
 
-    r.snapshot(feedOf(project("alpha", needsYou("a1")), project("beta", needsYou("b1"))));
+    r.snapshot(
+      feedOf(project("alpha", needsYou("a1", "r1")), project("beta", needsYou("b1", "r2"))),
+    );
     expect(r.cues("chime")).toHaveLength(1);
 
     // The old agent alone, again, in a new feed object: nobody new.
-    r.snapshot(feedOf(project("alpha", needsYou("a1")), project("beta", needsYou("b1"))));
+    r.snapshot(
+      feedOf(project("alpha", needsYou("a1", "r1")), project("beta", needsYou("b1", "r2"))),
+    );
     expect(r.cues("chime")).toHaveLength(1);
   });
 
@@ -113,14 +122,18 @@ describe("the chime follows the global attention feed", () => {
     expect(r.cues("chime")).toHaveLength(3);
   });
 
-  it("does not chime for agents already red when sound is enabled", async () => {
+  it("does not chime for requests already open when sound is enabled", async () => {
     const r = rig();
     connectSoundscape(r.soundscape, r.sources);
-    r.snapshot(feedOf(project("alpha", needsYou("a1")), project("beta", needsYou("b1"))));
+    r.snapshot(
+      feedOf(project("alpha", needsYou("a1", "r1")), project("beta", needsYou("b1", "r2"))),
+    );
 
     await r.soundscape.enable();
     await settle();
-    r.snapshot(feedOf(project("alpha", needsYou("a1")), project("beta", needsYou("b1"))));
+    r.snapshot(
+      feedOf(project("alpha", needsYou("a1", "r1")), project("beta", needsYou("b1", "r2"))),
+    );
 
     expect(r.cues("chime")).toHaveLength(0);
   });
@@ -155,31 +168,70 @@ describe("the chime follows the global attention feed", () => {
     expect(r.cues("chime")).toHaveLength(0);
   });
 
-  it("does not chime when the feed is replaced by the same agents, as a reconnect snapshot does", async () => {
-    const r = await live(feedOf(project("alpha", needsYou("a1")), project("beta", needsYou("b1"))));
+  it("does not chime when the feed is replaced by the same requests, as a reconnect snapshot does", async () => {
+    const held = () =>
+      feedOf(project("beta", needsYou("b1", "r2")), project("alpha", needsYou("a1", "r1")));
+    const r = await live(held());
 
-    r.snapshot(
-      feedOf(project("beta", needsYou("b1", "fresh-request")), project("alpha", needsYou("a1"))),
-    );
+    r.attention.setState({ ready: false });
+    r.snapshot(held());
+    r.snapshot(held());
 
     expect(r.cues("chime")).toHaveLength(0);
   });
 
-  it("tells the same agent ID in two projects apart", async () => {
-    const r = await live(feedOf(project("alpha", needsYou("worker"))));
+  // Breaks if a request is told apart by its agent.
+  it("chimes for a second request from an agent that already needs you", async () => {
+    const r = await live(feedOf(project("alpha", needsYou("a1", "r1"))));
 
-    r.snapshot(feedOf(project("alpha", needsYou("worker")), project("beta", needsYou("worker"))));
+    r.snapshot(feedOf(project("alpha", needsYou("a1", "r1"), needsYou("a1", "r2"))));
+
+    expect(r.cues("chime")).toHaveLength(1);
+  });
+
+  // Breaks if only the ID a request goes by now is remembered.
+  it("chimes once for one request seen through two paths", async () => {
+    const r = await live();
+
+    r.snapshot(feedOf(project("alpha", needsYou("a1", "notice"))));
+    r.snapshot(
+      feedOf(project("alpha", { ...needsYou("a1", "bridge"), mergedRequestIds: ["notice"] })),
+    );
+
+    expect(r.cues("chime")).toHaveLength(1);
+  });
+
+  // Breaks if the chime ignores strict attribution, which the count and the title follow.
+  it("stays silent for a guess under strict attribution, and chimes once when it is confirmed", async () => {
+    const r = await live();
+    r.strict(true);
+
+    r.snapshot(feedOf(project("alpha", { ...needsYou("a1", "r1"), heuristic: true })));
+    expect(r.cues("chime")).toHaveLength(0);
+
+    r.snapshot(feedOf(project("alpha", needsYou("a1", "r1"))));
+    r.snapshot(feedOf(project("alpha", needsYou("a1", "r1"))));
+    expect(r.cues("chime")).toHaveLength(1);
+  });
+
+  it("tells the same agent ID in two projects apart", async () => {
+    const r = await live(feedOf(project("alpha", needsYou("worker", "r"))));
+
+    r.snapshot(
+      feedOf(project("alpha", needsYou("worker", "r")), project("beta", needsYou("worker", "r"))),
+    );
 
     expect(r.cues("chime")).toHaveLength(1);
   });
 
   it.each([":", "|", "/", ",", "-", "_", ".", "#", " ", "\u0000", "\t"])(
-    "keys agents by (project, agent), never a string joined with %j",
+    "keys requests by (project, request), never a string joined with %j",
     async (sep) => {
       // Joined with `sep`, ("a" + sep + "b", "c") and ("a", "b" + sep + "c") are the same string.
-      const r = await live(feedOf(project(`a${sep}b`, needsYou("c"))));
+      const first = () => project(`a${sep}b`, needsYou("x", "c"));
+      const r = await live(feedOf(first()));
 
-      r.snapshot(feedOf(project(`a${sep}b`, needsYou("c")), project("a", needsYou(`b${sep}c`))));
+      r.snapshot(feedOf(first(), project("a", needsYou("x", `b${sep}c`))));
 
       expect(r.cues("chime")).toHaveLength(1);
     },
@@ -205,7 +257,7 @@ describe("the chime follows the global attention feed", () => {
   });
 
   it("keeps replay silent in history while chiming once for a new global live entry", async () => {
-    const r = await live(feedOf(project("alpha", needsYou("a1"))));
+    const r = await live(feedOf(project("alpha", needsYou("a1", "r1"))));
     r.theme.setState({ history: true });
 
     // Recorded city attention and events are replay, never global live alerts (ARCHITECTURE 3).
@@ -215,10 +267,14 @@ describe("the chime follows the global attention feed", () => {
     expect(r.cues()).toHaveLength(0);
 
     // The existing global connection still observes a new agent in another project.
-    r.snapshot(feedOf(project("alpha", needsYou("a1")), project("beta", needsYou("b1"))));
+    r.snapshot(
+      feedOf(project("alpha", needsYou("a1", "r1")), project("beta", needsYou("b1", "r2"))),
+    );
     expect(r.cues("chime")).toHaveLength(1);
 
-    r.snapshot(feedOf(project("alpha", needsYou("a1")), project("beta", needsYou("b1"))));
+    r.snapshot(
+      feedOf(project("alpha", needsYou("a1", "r1")), project("beta", needsYou("b1", "r2"))),
+    );
     expect(r.cues("chime")).toHaveLength(1);
     expect(r.cues("tick")).toHaveLength(0);
     expect(r.cues("pop")).toHaveLength(0);

@@ -11,6 +11,7 @@ import {
   TEAM,
   teamEngine,
 } from "../../../test/history/ui/team-fixture.ts";
+import { OneProjectFeeds } from "../../../test/wiring/one-project-feeds.tsx";
 import { dispatchQueue } from "../../city/crew/teams/queue.ts";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
@@ -31,8 +32,9 @@ function Composition() {
       <output aria-label="Selected recording">
         {mode}:{view.state?.head ?? 0}
       </output>
-      <OverlayRoot store={store} mode={mode} />
-      <HistoryControls />
+      <OverlayRoot surface="browser" store={store} mode={mode} />
+      <OneProjectFeeds />
+      <HistoryControls surface="browser" />
     </>
   );
 }
@@ -109,7 +111,7 @@ describe("team task queue in the sidebar agent list follows the replay head", ()
     await position(3);
     await expect.poll(() => task(LATE).elements().length).toBe(0);
     // The drawer stands over the timeline here, so the control is pressed where it is.
-    (page.getByRole("button", { name: "Return live" }).element() as HTMLElement).click();
+    (page.getByRole("button", { name: /^Back to live/ }).element() as HTMLElement).click();
     await position(5, "live");
     for (const title of [EARLY, LATE, LIVE_ONLY]) await expect.element(task(title)).toBeVisible();
   });
