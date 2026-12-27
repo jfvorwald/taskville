@@ -42,4 +42,4 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M11.34 | [Say which file a Codex patch request is about](https://github.com/jfvorwald/taskville/issues/649) | done | lead | 30 | dc121972 | `describe` and `Look` tests in 8,892 workspace and 1,974 browser tests. Merged #652 at fb096c11 |
 | M11.35 | [Helpers end in the same places whatever the frame rate](https://github.com/jfvorwald/taskville/issues/650) | open | lead | 29 | Pending | See the ticket |
 | M11.36 | [What the proof of the running client found](https://github.com/jfvorwald/taskville/issues/654) | done | lead | 29 | 6f44d154 | Panel, `Sizes`, `Keys`, `Contrast` and walking tests in 8,926 workspace and 2,047 browser tests. Merged #658 at c30d2506 |
-| M11.37 | [Mask a secret beside a line break in a recorded name](https://github.com/jfvorwald/taskville/issues/657) | in progress | lead | 36 | c30d2506 | See the ticket |
+| M11.37 | [Mask a secret beside a line break in a recorded name](https://github.com/jfvorwald/taskville/issues/657) | done | lead | 36 | 573c71d2 | `privacy` and `identity` tests in 10,273 workspace and 2,047 browser tests. Merged #660 at 065a7bbe |
