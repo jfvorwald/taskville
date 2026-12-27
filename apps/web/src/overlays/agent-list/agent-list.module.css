@@ -30,7 +30,7 @@
 }
 
 .row[data-hovered] {
-  background: color-mix(in srgb, var(--tv-accent) 25%, transparent);
+  background: color-mix(in srgb, var(--tv-accent) 18%, transparent);
 }
 
 .row[data-focus-visible] {
