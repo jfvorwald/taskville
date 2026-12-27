@@ -196,6 +196,17 @@ describe("a secret beside a character that is dropped (M11.37)", () => {
     expect(shownName(`${"word ".repeat(400_000)}`)).toBe("word word word word w...");
   });
 
+  it("takes a mask set earlier for the letters it may have been", () => {
+    expect(shownName("one bearer abcde\n[REDACTED:high-entropy]", 500)).toBe(
+      "one bearer [REDACTED:bearer-token]…",
+    );
+    expect(shownName(`gh\u200bp_a1B2[REDACTED:high-entropy]`, 500)).not.toContain("a1B2");
+  });
+
+  it("says that the text ends at a mask, whatever stands before it", () => {
+    expect(shownName("/tmp/token=\norchid7", 500)).toBe("/tmp/token=[REDACTED:sensitive-value]…");
+  });
+
   it("counts what the engine has masked already", () => {
     expect(shownName(`/work/[REDACTED:bearer-token]\n${TAIL}`, 500)).toBe(
       "/work/[REDACTED:bearer-token]…",

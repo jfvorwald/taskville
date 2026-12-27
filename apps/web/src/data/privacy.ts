@@ -15,6 +15,9 @@ const RUNS_MAX = 8;
 const READ_MAX = 262_144;
 const LINE_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/u;
 const MASK = /\[REDACTED:([a-z-]+)\]/;
+const MASKS = new RegExp(MASK, "g");
+/** What a mask may have stood for: long enough for every token, and no secret by itself. */
+const LETTERS = "x1".repeat(20);
 const NAME_MAX = 24;
 const QUOTE_MAX = 96;
 const PATH_MAX = 48;
@@ -45,36 +48,42 @@ function cutAfter(cleaned: string, units: number): string {
  * than can be tried nothing is shown.
  */
 function toFirstSecret(recorded: string): string {
-  const runs = Array.from(recorded.matchAll(UNPRINTABLE_RUN));
-  if (runs.length > RUNS_MAX || recorded.length * 2 ** runs.length > READ_MAX) return "";
-  let readings = [""];
-  let from = 0;
-  for (const { 0: run, index } of runs) {
-    const part = recorded.slice(from, index);
-    readings = readings.flatMap((so) => [`${so}${part}`, `${so}${part} `]);
-    from = index + run.length;
+  if (recorded.length > READ_MAX) return "";
+  const runs: RegExpExecArray[] = [];
+  for (const run of recorded.matchAll(UNPRINTABLE_RUN)) {
+    if (runs.push(run) > RUNS_MAX) return "";
   }
-  const rest = recorded.slice(from);
-  readings = readings.map((so) => `${so}${rest}`.replace(/\s+/g, " "));
-
+  if (recorded.length * 2 ** runs.length > READ_MAX) return "";
   const cleaned = collapse(recorded);
-  // What was masked before has its rest in here too.
   const masked = MASK.exec(cleaned);
   let kind = masked?.[1] as MaskKind | undefined;
   let units = masked === null ? Infinity : shownUnits(cleaned.slice(0, masked.index));
+
+  // What was masked before may be the end of a secret that begins in front of it.
+  const text = recorded.replace(MASKS, LETTERS);
+  let readings = [""];
+  let from = 0;
+  for (const { 0: run, index } of text.matchAll(UNPRINTABLE_RUN)) {
+    const part = text.slice(from, index);
+    readings = readings.flatMap((so) => [`${so}${part}`, `${so}${part} `]);
+    from = index + run.length;
+  }
+  const rest = text.slice(from);
+  readings = [text, ...readings.map((so) => `${so}${rest}`.replace(/\s+/g, " "))];
   // A secret can show only once another inside it is masked, which moves nothing before it.
-  const all = [recorded, ...readings].flatMap((reading) => [reading, collapse(mask(reading))]);
+  const all = readings.flatMap((reading) => [reading, collapse(mask(reading))]);
   for (const reading of new Set(all)) {
     const [first] = redactText(reading).spans;
     const before = first === undefined ? Infinity : shownUnits(reading.slice(0, first.start));
     if (before < units) [units, kind] = [before, first?.kind];
   }
-  return kind === undefined ? cleaned : `${cutAfter(cleaned, units)}${maskMarker(kind)}…`;
+  if (kind === undefined) return mask(cleaned);
+  return `${mask(`${cutAfter(cleaned, units)}${maskMarker(kind)}`)}…`;
 }
 
 /** Masked again after the characters are dropped and the spaces made one. */
 const clean = (text: string): string =>
-  mask(text.search(UNPRINTABLE) === -1 ? collapse(mask(text)) : toFirstSecret(text));
+  text.search(UNPRINTABLE) === -1 ? mask(collapse(mask(text))) : toFirstSecret(text);
 
 /** The longest prefix of at most `max` UTF-16 code units that never splits a surrogate pair. */
 function cutUnits(text: string, max: number): string {
