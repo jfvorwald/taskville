@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EVERYDAY_SCORE_MS, loadMoment } from "../../../../fixtures/moments/index.ts";
+import { redactText } from "../../../../packages/adapters/src/redact/index.ts";
 import { CALM, generateDemo } from "../../../../packages/demo/src/index.ts";
 import { initialState, reduce } from "../../../../packages/domain/src/reducer/index.ts";
 import { attention } from "../../../../packages/domain/src/selectors/index.ts";
@@ -690,12 +691,12 @@ describe("requests", () => {
         "+b",
         "*** Delete File: /p/old.py",
       ],
-      "Edit greet.py, write 2 files, delete old.py",
+      "Delete old.py, edit greet.py, write 2 files",
     ],
     [
       "two files of one name",
       ["*** Update File: /p/a/x.py", "@@", "-a", "+b", "*** Delete File: /p/b/x.py"],
-      "Edit a/x.py, delete b/x.py",
+      "Delete b/x.py, edit a/x.py",
     ],
     [
       "text that looks like a header",
@@ -717,17 +718,44 @@ describe("requests", () => {
     ["without a file", patch("@@", "-a", "+b")],
     ["not a patch", "rm -rf /tmp/x"],
     ["moved from nowhere", patch("*** Move to: /p/a.py")],
+    ["moved after its lines", patch(...EDIT, "*** Move to: /p/a.py")],
+    // Codex takes an indented header too, where the lines above it are not an edit's.
+    ["one with an indented header", patch("*** Add File: /p/a", "+a", " *** Delete File: /p/b")],
+    ["one with a header among an edit's lines", patch(...EDIT, " *** Delete File: /p/b")],
+    ["one with other text", patch("*** Delete File: /p/old.py", "and tidy up")],
+    ["one with an unsigned line", patch("*** Add File: /p/a", "+a", "b")],
   ])("says Input unknown when a patch is %s", (_, text) => {
     expect(asking(input("apply_patch", { command: text })).line).toBe(
       "Permission needed · Input unknown",
     );
   });
 
-  it("masks a secret in a patch's path, and names no file under privacy", () => {
+  it("says Input unknown for a patch with something masked, which may have been a header", () => {
+    const key = [
+      "+-----BEGIN PRIVATE KEY-----",
+      "*** Delete File: /p/b",
+      "+-----END PRIVATE KEY-----",
+    ];
+    const text = patch("*** Add File: /p/a", key[0] as string, ...key.slice(1));
+    const masked = redactText(text).text;
+    expect(masked).not.toContain("Delete File");
+    const token = patch("*** Delete File: /p/ghp_abcdefghijklmnopqrstuvwxyz0123456789");
+    for (const shown of [masked, redactText(token).text]) {
+      expect(asking(input("apply_patch", { command: shown })).line).toBe(
+        "Permission needed · Input unknown",
+      );
+    }
+  });
+
+  it("masks a secret in a patch's path, also one that came unmasked", () => {
     const secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
-    const asked = input("apply_patch", { command: patch(`*** Delete File: /p/${secret}.txt`) });
-    expect(asking(asked).line).toMatch(/^Permission needed · Delete /u);
-    expect(asking(asked).line).not.toContain(secret);
+    const asked = asking(input("apply_patch", { command: patch(`*** Delete File: /p/${secret}`) }));
+    expect(asked.line).toMatch(/^Permission needed · Delete /u);
+    expect(asked.line).not.toContain(secret);
+  });
+
+  it("names no file of a patch under privacy", () => {
+    const asked = input("apply_patch", { command: patch("*** Delete File: /p/old.py") });
     expect(asking(asked, {}, { privacy: true }).line).toBe("Permission needed");
   });
 

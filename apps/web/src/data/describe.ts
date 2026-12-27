@@ -194,49 +194,51 @@ export const recordsPlainCommand = (requestId: string, toolName: string | undefi
   (toolName === "Bash" && DEMO_REQUEST_ID.test(requestId));
 
 const PATCH_HEADER = /^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$/;
-const PATCH_VERBS = new Map([
-  ["Update File", "edit"],
-  ["Add File", "write"],
-  ["Move to", "move"],
-  ["Delete File", "delete"],
-]);
+/** In the order they are said: what is lost comes first, where a card cuts nothing off. */
+const PATCH_VERBS = ["delete", "move", "edit", "write"] as const;
 
 /**
- * What a complete Codex patch does to which files, by its own headers. A line of a file's content
- * starts with a sign or a space there, so it is never taken for one.
+ * What a complete Codex patch does to which files. It never says less than the patch does: one with
+ * a line it cannot place, or with something masked, which may have been a header, says nothing.
  */
 function patchInput(patch: string | undefined, known: readonly string[]): string | undefined {
   const lines = patch?.trim().split(/\r?\n/) ?? [];
-  if (lines[0] !== "*** Begin Patch" || lines.at(-1) !== "*** End Patch") return undefined;
-  const files: { verb: string; path: string; to?: string }[] = [];
+  if (lines.shift() !== "*** Begin Patch" || lines.pop() !== "*** End Patch") return undefined;
+  const files: { verb: (typeof PATCH_VERBS)[number]; path: string; to?: string }[] = [];
+  let fresh = false;
   for (const line of lines) {
-    const [, header = "", path = ""] = PATCH_HEADER.exec(line) ?? [];
-    const verb = PATCH_VERBS.get(header);
-    if (verb === undefined) continue;
-    if (verb !== "move") {
+    if (line.includes("[REDACTED:")) return undefined;
+    const [, header, path = ""] = PATCH_HEADER.exec(line) ?? [];
+    const file = files.at(-1);
+    if (header === "Move to") {
+      if (!fresh || file?.verb !== "edit") return undefined;
+      file.verb = "move";
+      file.to = path;
+    } else if (header !== undefined) {
+      const verb = header === "Add File" ? "write" : header === "Delete File" ? "delete" : "edit";
       files.push({ verb, path });
-      continue;
+    } else if (file?.verb === "write") {
+      if (!line.startsWith("+")) return undefined;
+    } else if (file === undefined || file.verb === "delete") return undefined;
+    // A space before the stars may be Codex's own leniency or a line of the file.
+    else if (line !== "*** End of File" && !/^(?:$|@@|[+-]|\s(?!\s*\*\*\* ))/u.test(line)) {
+      return undefined;
     }
-    // Under the header of the file it moves.
-    const from = files.at(-1);
-    if (from?.verb !== "edit") return undefined;
-    from.verb = verb;
-    from.to = path;
+    fresh = header !== undefined && header !== "Move to";
   }
-  if (files.length === 0) return undefined;
   const all = [
     ...known,
     ...files.flatMap(({ path, to }) => (to === undefined ? path : [path, to])),
   ];
   const name = (path: string) => fileSuffix(path, all);
-  const said = [...PATCH_VERBS.values()].flatMap((verb) => {
+  const said = PATCH_VERBS.flatMap((verb) => {
     const [first, ...others] = files.filter((file) => file.verb === verb);
     if (first === undefined) return [];
     if (others.length > 0) return `${verb} ${others.length + 1} files`;
     return `${verb} ${name(first.path)}${first.to === undefined ? "" : ` to ${name(first.to)}`}`;
   });
   const line = said.join(", ");
-  return `${line.charAt(0).toUpperCase()}${line.slice(1)}`;
+  return line === "" ? undefined : `${line.charAt(0).toUpperCase()}${line.slice(1)}`;
 }
 
 /** A command or file from input that is complete and of a known shape. */
