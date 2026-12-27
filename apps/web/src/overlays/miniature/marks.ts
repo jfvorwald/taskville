@@ -54,14 +54,44 @@ function places({ body }: Person, { width, height }: Size): Rect[] {
   });
 }
 
+const whole = (at: Rect, view: Size) =>
+  at.left >= 0 && at.top >= 0 && at.right <= view.width && at.bottom <= view.height;
+
+/** Whether at least half of a person is in view. */
+function mostlySeen({ body }: Person, view: Size): boolean {
+  const across = Math.min(body.right, view.width) - Math.max(body.left, 0);
+  const down = Math.min(body.bottom, view.height) - Math.max(body.top, 0);
+  const seen = Math.max(across, 0) * Math.max(down, 0);
+  return seen * 2 >= (body.right - body.left) * (body.bottom - body.top);
+}
+
+/** The place moved just far enough to be whole in view. */
+function within({ left, top, right, bottom }: Rect, view: Size): Rect {
+  const x = Math.max(0, Math.min(left, view.width - (right - left))) - left;
+  const y = Math.max(0, Math.min(top, view.height - (bottom - top))) - top;
+  return { left: left + x, top: top + y, right: right + x, bottom: bottom + y };
+}
+
 /**
- * Each number's place: clear of everybody else, of every raised hand and of the other numbers
- * where one such is by its person, and under its feet where none is.
+ * Where a number may be by its person: the places that are whole in view. With none such it is
+ * brought in for a person who is mostly seen, and stays by one who is not.
+ */
+function inView(person: Person, size: Size, view: Size): Rect[] {
+  const all = places(person, size);
+  const seen = all.filter((place) => whole(place, view));
+  if (seen.length > 0) return seen;
+  return mostlySeen(person, view) ? all.map((place) => within(place, view)) : all;
+}
+
+/**
+ * Each number's place: whole in view, and clear of everybody else, of every raised hand and of the
+ * other numbers where one such is by its person.
  */
 export function markPlaces(
   people: ReadonlyMap<string, Person>,
   asking: readonly Asker[],
   size: Size,
+  view: Size,
 ): Map<string, Rect> {
   const found = new Map<string, Rect>();
   for (const { agentId } of asking) {
@@ -72,9 +102,9 @@ export function markPlaces(
       if (id !== agentId) taken.push(body);
       if (palm !== undefined) taken.push(palm);
     }
-    const all = places(person, size);
-    const clear = all.find((place) => !taken.some((other) => overlap(place, other)));
-    found.set(agentId, clear ?? (all[0] as Rect));
+    const open = inView(person, size, view);
+    const clear = open.find((place) => !taken.some((other) => overlap(place, other)));
+    found.set(agentId, clear ?? (open[0] as Rect));
   }
   return found;
 }

@@ -26,11 +26,13 @@ const face = ({ body }: Person): Rect => ({
   bottom: body.top + (body.bottom - body.top) * 0.6,
 });
 
+const VIEW = { width: 1000, height: 700 };
 const placed = (people: Record<string, Person>, asking: string[]) =>
   markPlaces(
     new Map(Object.entries(people)),
     asking.map((agentId, i) => ({ agentId, number: i + 1 })),
     SIZE,
+    VIEW,
   );
 
 describe("who asks, and by which number", () => {
@@ -73,6 +75,32 @@ describe("where the number goes", () => {
     const places = placed({ a: tiny(500, 400), b: tiny(513, 400) }, ["a", "b"]);
     const [a, b] = [...places.values()].map(box) as [Rect, Rect];
     expect(overlaps(a, b)).toBe(false);
+  });
+
+  const whole = (at: Rect) =>
+    at.left >= 0 && at.top >= 0 && at.right <= VIEW.width && at.bottom <= VIEW.height;
+
+  it.each([
+    ["the feet in the last pixels at the bottom", session(500, VIEW.height - 13)],
+    ["the feet in the last pixels, in the smallest window", tiny(500, VIEW.height - 5)],
+    ["half past the left side", session(2, 400)],
+    ["half past the right side", session(VIEW.width - 2, 400)],
+    ["at the bottom left corner", session(10, VIEW.height - 13)],
+    ["at the bottom right corner", session(VIEW.width - 10, VIEW.height - 13)],
+    ["taller than the view", { body: { left: 470, top: -10, right: 530, bottom: 705 } }],
+    // Mostly in view, and yet none of the places beside it is.
+    ["cornered", { body: { left: -8, top: 637, right: 22, bottom: 697 } }],
+  ])("is whole inside the view and off the face, %s", (_name, person) => {
+    const found = box(placed({ a: person }, ["a"]).get("a") as { left: number; top: number });
+    expect(whole(found)).toBe(true);
+    // A robot that fills the view has its face over most of it.
+    if (person.body.top > 0) expect(overlaps(found, face(person))).toBe(false);
+  });
+
+  it("stays by a robot that is mostly out of view, not dragged into it", () => {
+    const person = session(-60, 400);
+    const found = placed({ a: person }, ["a"]).get("a") as { left: number; top: number };
+    expect(found.left + SIZE.width / 2).toBe(-60);
   });
 
   it("is nowhere for somebody who is not drawn", () => {

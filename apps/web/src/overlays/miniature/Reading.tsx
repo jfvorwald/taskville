@@ -107,13 +107,14 @@ export function Reading(props: ReadingProps) {
   useFrames(anchors, layer, draw);
   useLayoutEffect(() => {
     draw.current = () => {
-      if (layer.current === null || !isPointSource(anchors)) return;
+      const view = anchors.getViewport();
+      if (layer.current === null || view === null || !isPointSource(anchors)) return;
       const people = new Map<string, Person>();
       for (const row of rows) {
         const found = person(anchors, row.id, row.urgent);
         if (found !== undefined) people.set(row.id, found);
       }
-      writeMarks(layer.current, asking, people);
+      writeMarks(layer.current, asking, people, view);
     };
     draw.current();
   });

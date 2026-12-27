@@ -245,7 +245,7 @@ export function Miniature({
     const page = held.chrome;
     if (JSON.stringify(page) !== JSON.stringify(under)) setUnder(page);
     // The numbers follow their robots at every step, and the cards keep off them.
-    const marks = writeMarks(root, asking, people);
+    const marks = writeMarks(root, asking, people, viewport);
     const taken = () => [...solid(people), ...marks.values()];
     const view = viewKey(anchors);
     if (land.current.key !== view) land.current = { key: view, rects: landmarks(anchors) };

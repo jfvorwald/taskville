@@ -28,13 +28,14 @@ export function writeMarks(
   layer: Element,
   asking: readonly Asker[],
   people: ReadonlyMap<string, Person>,
+  view: { readonly width: number; readonly height: number },
 ): ReturnType<typeof markPlaces> {
   const drawn = [...layer.querySelectorAll<HTMLElement>("[data-mark]")];
   const size = {
     width: Math.max(0, ...drawn.map((mark) => mark.offsetWidth)),
     height: Math.max(0, ...drawn.map((mark) => mark.offsetHeight)),
   };
-  const places = markPlaces(people, asking, size);
+  const places = markPlaces(people, asking, size, view);
   for (const mark of drawn) {
     const at = places.get(mark.dataset.mark as string);
     mark.style.visibility = at === undefined ? "hidden" : "visible";
