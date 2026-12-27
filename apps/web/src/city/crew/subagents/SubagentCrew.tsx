@@ -23,14 +23,8 @@ import type { WorkArea } from "../../agents/workLoop.ts";
 import { useAttentionMarks } from "../../attention/useAttentionMarks.ts";
 import { CITY_LAYOUT } from "../../layout/index.ts";
 import { agentAnchorId } from "../../movement/AgentLabels.tsx";
-import {
-  type Aside,
-  createAside,
-  type Drawn,
-  drawnHelpers,
-  restingSessions,
-  walkAside,
-} from "./bodies.ts";
+import { type Aside, createAside, type Drawn, walkAside } from "./aside.ts";
+import { drawnHelpers, restingSessions } from "./bodies.ts";
 import { collapseCrew, crewMarkerLabel, recordedWork } from "./crew.ts";
 import { crewLineage, HELPER_SCALE } from "./generation.ts";
 import { createHelperWalk, type HelperWalk } from "./helperWalk.ts";

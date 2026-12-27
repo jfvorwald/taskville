@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { agentScale } from "../../../../src/city/agents/scale.ts";
-import { stepAside } from "../../../../src/city/crew/subagents/bodies.ts";
+import { stepAside } from "../../../../src/city/crew/subagents/aside.ts";
 import {
   asideOfSessions,
   CrewFormation,
