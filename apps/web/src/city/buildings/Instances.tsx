@@ -23,8 +23,8 @@ const tint = new Color();
 
 /**
  * One instanced mesh for a repeated part (windows, lamps, trees). Transforms are written once
- * when the list changes, or when the mesh is rebuilt for a new geometry or material (they are
- * constructor arguments); nothing is allocated per frame.
+ * when the list changes; nothing is allocated per frame. A new geometry or material is set on the
+ * same mesh, so that what somebody wrote to it since stays (a faded building's windows).
  */
 export function Instances({
   geometry,
@@ -35,8 +35,7 @@ export function Instances({
   material: Material;
   items: readonly InstanceTransform[];
 }) {
-  // A ref callback, not an effect: a new geometry or material rebuilds the mesh (they are
-  // constructor arguments) and React calls the ref with the new one.
+  // A ref callback, not an effect: a new count rebuilds the mesh and React calls it with that one.
   const place = useCallback(
     (mesh: InstancedMesh | null) => {
       if (!mesh) return;
@@ -64,7 +63,10 @@ export function Instances({
     <instancedMesh
       key={items.length}
       ref={place}
-      args={[geometry, material, Math.max(items.length, 1)]}
+      // Props, not constructor arguments: a palette change then keeps the mesh.
+      args={[undefined, undefined, Math.max(items.length, 1)]}
+      geometry={geometry}
+      material={material}
       frustumCulled={false}
       matrixAutoUpdate={false}
     />

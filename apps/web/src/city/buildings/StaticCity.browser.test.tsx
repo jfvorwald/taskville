@@ -15,6 +15,7 @@ import {
   Vector3,
 } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { createBuildingFader } from "../interaction/fade.ts";
 import { CITY_LAYOUT } from "../layout/index.ts";
@@ -23,8 +24,9 @@ import { CityScene } from "./CityScene.tsx";
 import { setGroundLightKey } from "./GroundLight.tsx";
 import { Halos } from "./Halos.tsx";
 import { setSharedEmissiveLevel, useCityMaterials } from "./materials.ts";
-import { DEFAULT_CITY_PALETTE } from "./palette.ts";
-import { doorThreshold, windowSites } from "./parts.ts";
+import { type CityPalette, DEFAULT_CITY_PALETTE } from "./palette.ts";
+import { doorThreshold, ROOF_THICKNESS, windowSites } from "./parts.ts";
+import { CROWN_SIZE, TRUNK_HEIGHT } from "./Scenery.tsx";
 
 // W1.05 (#549): the static city (ground, streets, plaza, buildings, windows, scenery, break props)
 // on the demo layout with no agents draws in at most 25 calls (69 drawables today), and its objects
@@ -103,6 +105,37 @@ describe("static city draw cost", () => {
   });
 });
 
+interface Quad {
+  west: number;
+  north: number;
+  east: number;
+  south: number;
+}
+
+const covers = (q: Quad, x: number, z: number) =>
+  x >= q.west && x <= q.east && z >= q.north && z <= q.south;
+
+/** The quads of every visible mesh that wears the shadow layer's material. */
+function shadowQuads(s: RootState): Quad[] {
+  const ground = s.scene.getObjectByName("ground-light") as Object3D;
+  const { material } = ground.children[0] as Mesh;
+  const quads: Quad[] = [];
+  ground.traverseVisible((o) => {
+    const mesh = o as Mesh;
+    if (mesh.material !== material) return;
+    const at = mesh.geometry.getAttribute("position");
+    // Four corners to a quad, the first and the last opposite each other.
+    for (let i = 0; i < mesh.geometry.drawRange.count / 6; i++)
+      quads.push({
+        west: at.getX(i * 4),
+        north: at.getZ(i * 4),
+        east: at.getX(i * 4 + 3),
+        south: at.getZ(i * 4 + 3),
+      });
+  });
+  return quads;
+}
+
 const breakLamps = () =>
   CITY_LAYOUT.breakSites.flatMap((site) => site.props).filter(({ kind }) => kind === "lamp");
 
@@ -143,15 +176,7 @@ describe("ground light", () => {
         ({ footprint: f }) => Math.abs(x - f.cx) < f.halfX && Math.abs(z - f.cz) < f.halfZ,
       );
     const check = () => {
-      const { geometry } = contact;
-      const at = geometry.getAttribute("position");
-      // Four corners to a quad, the first and the last opposite each other.
-      const quads = Array.from({ length: geometry.drawRange.count / 6 }, (_, i) => ({
-        west: at.getX(i * 4),
-        north: at.getZ(i * 4),
-        east: at.getX(i * 4 + 3),
-        south: at.getZ(i * 4 + 3),
-      }));
+      const quads = shadowQuads(s);
       const drawn = quads.reduce((sum, q) => sum + (q.east - q.west) * (q.south - q.north), 0);
       expect(drawn / ((maxX - minX) * (maxZ - minZ))).toBeGreaterThan(0.05);
       expect(drawn / ((maxX - minX) * (maxZ - minZ))).toBeLessThan(0.5);
@@ -163,10 +188,9 @@ describe("ground light", () => {
           if ((pixels[(py * canvas.width + px) * 4 + 3] ?? 0) < 4) continue;
           const x = minX + ((px + 0.5) / canvas.width) * (maxX - minX);
           const z = minZ + ((py + 0.5) / canvas.height) * (maxZ - minZ);
-          // Under a building nothing is seen.
+          // Under a building nothing is seen, so nothing is drawn there.
           if (inBuilding(x, z)) continue;
-          if (!quads.some((q) => x >= q.west && x <= q.east && z >= q.north && z <= q.south))
-            bare.push(`${x.toFixed(2)},${z.toFixed(2)}`);
+          if (!quads.some((q) => covers(q, x, z))) bare.push(`${x.toFixed(2)},${z.toFixed(2)}`);
         }
       }
       expect(bare).toEqual([]);
@@ -175,6 +199,78 @@ describe("ground light", () => {
     // A low evening sun throws long shadows the other way.
     setGroundLightKey(s.scene, [0.8, 0.45, -0.4]);
     check();
+  });
+
+  it("shows the shadow under a building while it is faded, and only then", async () => {
+    const s = await mountCity();
+    const contact = s.scene.getObjectByName("ground-light")?.children[0] as Mesh;
+    const canvas = ((contact.material as MeshBasicMaterial).map as CanvasTexture)
+      .image as HTMLCanvasElement;
+    const pixels = canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data;
+    if (!pixels) throw new Error("no shadow canvas");
+    const { minX, maxX, minZ, maxZ } = CITY_LAYOUT.bounds;
+    /** The shaded places of a footprint that no visible quad covers. */
+    const bare = (id: string) => {
+      const f = CITY_LAYOUT.areas.find((a) => a.id === id)?.footprint;
+      if (!f) throw new Error(`no ${id}`);
+      const quads = shadowQuads(s);
+      let shaded = 0;
+      let uncovered = 0;
+      for (let py = 1; py < canvas.height; py += 3) {
+        for (let px = 1; px < canvas.width; px += 3) {
+          if ((pixels[(py * canvas.width + px) * 4 + 3] ?? 0) < 4) continue;
+          const x = minX + ((px + 0.5) / canvas.width) * (maxX - minX);
+          const z = minZ + ((py + 0.5) / canvas.height) * (maxZ - minZ);
+          if (Math.abs(x - f.cx) >= f.halfX || Math.abs(z - f.cz) >= f.halfZ) continue;
+          shaded++;
+          if (!quads.some((q) => covers(q, x, z))) uncovered++;
+        }
+      }
+      return { shaded, uncovered };
+    };
+    const fader = createBuildingFader({ sites: windowSites(CITY_LAYOUT), seconds: 0 });
+    fader.bind(s.scene.getObjectByName("buildings") as Object3D);
+    const solid = bare("review");
+    expect(solid.shaded).toBeGreaterThan(50);
+    expect(solid.uncovered).toBeGreaterThan(solid.shaded / 2);
+    fader.update(1, (id) => id === "review");
+    expect(bare("review").uncovered).toBe(0);
+    expect(bare("archives").uncovered).toBeGreaterThan(0);
+    fader.update(1, () => false);
+    expect(bare("review")).toEqual(solid);
+    fader.dispose();
+  });
+
+  it("throws each tier of a tree's crown, no wider than the tier", async () => {
+    const s = await mountCity();
+    const contact = s.scene.getObjectByName("ground-light")?.children[0] as Mesh;
+    const canvas = ((contact.material as MeshBasicMaterial).map as CanvasTexture)
+      .image as HTMLCanvasElement;
+    const pixels = canvas.getContext("2d");
+    if (!pixels) throw new Error("no shadow canvas");
+    const { minX, maxX, minZ, maxZ } = CITY_LAYOUT.bounds;
+    const alpha = (x: number, z: number) =>
+      pixels.getImageData(
+        Math.floor(((x - minX) / (maxX - minX)) * canvas.width),
+        Math.floor(((z - minZ) / (maxZ - minZ)) * canvas.height),
+        1,
+        1,
+      ).data[3] ?? 0;
+    const open = CITY_LAYOUT.props.trees.filter((tree) =>
+      CITY_LAYOUT.areas.every(
+        ({ footprint: f }) =>
+          Math.abs(tree.x - f.cx) > f.halfX + 2.5 || Math.abs(tree.z - f.cz) > f.halfZ + 2.5,
+      ),
+    );
+    expect(open.length).toBeGreaterThan(0);
+    for (const { x, z, scale } of open) {
+      // Where the fallback light throws the crown's top: 0.44 m along x and 0.34 m back for each
+      // meter of height. A single box as wide as the lower tier would reach 1.36 here.
+      const top = (TRUNK_HEIGHT + CROWN_SIZE) * scale;
+      const at = (along: number) => alpha(x + along * scale, z - 0.344 * top);
+      expect(at(1.0), `inside, ${x},${z}`).toBeGreaterThan(40);
+      expect(at(1.36), `past the upper tier, ${x},${z}`).toBeLessThan(25);
+    }
   });
 
   it("draws a shadow at the foot of every lamp", async () => {
@@ -229,6 +325,122 @@ describe("a palette that lights windows and doors by day", () => {
     // Lamps come first in the list and doors last.
     expect(strength(0)).toBeCloseTo(1, 5);
     expect(strength(halos.count - 1)).toBeCloseTo(0.7 / DAY_EMISSIVE, 5);
+  });
+});
+
+/** The windows' own color as the city with `palette` draws them at `level`. */
+async function windowColor(palette: CityPalette, level: number): Promise<Color> {
+  setSharedEmissiveLevel(level);
+  const view = await render(
+    <Canvas
+      frameloop="never"
+      onCreated={(s) => {
+        state = s;
+      }}
+    >
+      <CityScene palette={palette} />
+    </Canvas>,
+  );
+  await vi.waitFor(() => expect(state?.scene.getObjectByName("buildings")).toBeDefined());
+  await new Promise((r) => setTimeout(r, 100));
+  const panes = state?.scene
+    .getObjectByName("buildings")
+    ?.children.find((o) => (o as InstancedMesh).isInstancedMesh) as InstancedMesh;
+  const color = (panes.material as MeshBasicMaterial).color.clone();
+  await view.unmount();
+  state = undefined;
+  return color;
+}
+
+describe("a palette's own day level for windows", () => {
+  it("is used as it is, and rises to full through dusk", async () => {
+    const palette = { ...DEFAULT_CITY_PALETTE, openDay: 0.6 };
+    const at = (share: number) =>
+      new Color(palette.windowGlow).multiplyScalar(share).getHexString();
+    expect((await windowColor(palette, DAY_EMISSIVE)).getHexString()).toBe(at(0.6));
+    expect((await windowColor(palette, (DAY_EMISSIVE + 1) / 2)).getHexString()).toBe(at(0.8));
+    expect((await windowColor(palette, 1)).getHexString()).toBe(at(1));
+  });
+});
+
+/** The drawn picture of the city by day, and how two of them differ around a point of the city. */
+async function dayPicture(palette: CityPalette) {
+  setSharedEmissiveLevel(DAY_EMISSIVE);
+  await page.viewport(1440, 900);
+  const view = await render(
+    <div style={{ width: 1440, height: 900 }}>
+      <Canvas
+        dpr={1}
+        frameloop="never"
+        onCreated={(s) => {
+          state = s;
+        }}
+      >
+        <ambientLight intensity={1} />
+        <CityScene palette={palette} />
+      </Canvas>
+    </div>,
+  );
+  await vi.waitFor(() => expect(state?.scene.getObjectByName("city")).toBeDefined());
+  await new Promise((r) => setTimeout(r, 300));
+  const { gl, scene, camera } = state as RootState;
+  camera.updateMatrixWorld();
+  gl.render(scene, camera);
+  const c = gl.getContext();
+  const width = c.drawingBufferWidth;
+  const height = c.drawingBufferHeight;
+  const pixels = new Uint8Array(width * height * 4);
+  c.readPixels(0, 0, width, height, c.RGBA, c.UNSIGNED_BYTE, pixels);
+  const seen = camera.clone();
+  await view.unmount();
+  state = undefined;
+  return {
+    pixels,
+    width,
+    /** The bytes of the square of `half` pixels each way around `point`. */
+    around(point: Vector3, half: number): number[] {
+      const at = point.clone().project(seen);
+      const x = Math.round(((at.x + 1) * width) / 2);
+      const y = Math.round(((at.y + 1) * height) / 2);
+      const out: number[] = [];
+      for (let row = y - half; row <= y + half; row++)
+        for (let i = (row * width + x - half) * 4; i < (row * width + x + half + 1) * 4; i++)
+          out.push(pixels[i] as number);
+      return out;
+    },
+  };
+}
+
+const changed = (a: number[], b: number[]) =>
+  a.filter((value, i) => Math.abs(value - (b[i] as number)) > 6).length;
+
+describe("what a palette's day level lights", () => {
+  it("is doors and windows, and neither the beacon nor the dish", async () => {
+    const plain = await dayPicture(DEFAULT_CITY_PALETTE);
+    const lit = await dayPicture({ ...DEFAULT_CITY_PALETTE, openDay: 1 });
+    const area = (id: string) => {
+      const found = CITY_LAYOUT.areas.find((a) => a.id === id);
+      if (!found) throw new Error(`no ${id}`);
+      return found;
+    };
+    const dispatch = area("dispatch");
+    const review = area("review");
+    const roof = (h: number) => h + ROOF_THICKNESS;
+    const beacon = new Vector3(
+      dispatch.footprint.cx,
+      roof(dispatch.height) + 2,
+      dispatch.footprint.cz,
+    );
+    const dish = new Vector3(
+      review.footprint.cx - 0.12,
+      roof(review.height) + 1.02,
+      review.footprint.cz - 0.14,
+    );
+    const step = doorThreshold(review);
+    const door = new Vector3(step.x, 0.74, step.z + 0.05);
+    expect(changed(plain.around(door, 6), lit.around(door, 6))).toBeGreaterThan(20);
+    expect(changed(plain.around(beacon, 6), lit.around(beacon, 6))).toBe(0);
+    expect(changed(plain.around(dish, 30), lit.around(dish, 30))).toBe(0);
   });
 });
 

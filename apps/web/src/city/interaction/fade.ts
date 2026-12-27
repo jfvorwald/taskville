@@ -42,6 +42,8 @@ interface BuildingState {
   swapped: boolean;
   windows: number[];
   windowsHidden: boolean;
+  /** What lies under it, drawn only while it is see-through. */
+  ground: Object3D | undefined;
 }
 
 const HIDE_WINDOWS_BELOW = 0.6;
@@ -67,18 +69,6 @@ export function createBuildingFader(options: BuildingFaderOptions): BuildingFade
   let seconds = options.seconds ?? 0.25;
   const states = new Map<string, BuildingState>();
   let windowsMesh: InstancedMesh | null = null;
-  let bound: Object3D | null = null;
-
-  /** The one instanced mesh with a window for every site. */
-  const findWindows = (root: Object3D): InstancedMesh | null => {
-    let found: InstancedMesh | null = null;
-    root.traverse((o) => {
-      const mesh = o as InstancedMesh;
-      if (mesh.isInstancedMesh !== true || found !== null) return;
-      if (mesh.count === options.sites.length) found = mesh;
-    });
-    return found;
-  };
 
   const writeWindows = (state: BuildingState, hidden: boolean) => {
     const mesh = windowsMesh;
@@ -148,14 +138,6 @@ export function createBuildingFader(options: BuildingFaderOptions): BuildingFade
     }
   };
 
-  // A theme change gives the windows a new material, and that rebuilds their mesh with every
-  // window in place. Take the new one and hide again what was hidden.
-  const adoptReplacedWindows = () => {
-    if (bound === null || windowsMesh === null || windowsMesh.parent !== null) return;
-    windowsMesh = findWindows(bound);
-    for (const state of states.values()) if (state.windowsHidden) writeWindows(state, true);
-  };
-
   const swapOut = (state: BuildingState) => {
     state.meshes.forEach((m, i) => {
       const o = state.originals[i];
@@ -167,9 +149,11 @@ export function createBuildingFader(options: BuildingFaderOptions): BuildingFade
   return {
     bind(root) {
       states.clear();
-      bound = root;
-      windowsMesh = findWindows(root);
+      windowsMesh = null;
       root.traverse((o) => {
+        if ((o as InstancedMesh).isInstancedMesh === true && windowsMesh === null) {
+          if ((o as InstancedMesh).count === options.sites.length) windowsMesh = o as InstancedMesh;
+        }
         if (!o.name.startsWith(PREFIX)) return;
         const id = o.name.slice(PREFIX.length);
         const meshes: Mesh[] = [];
@@ -189,12 +173,12 @@ export function createBuildingFader(options: BuildingFaderOptions): BuildingFade
           swapped: false,
           windows,
           windowsHidden: false,
+          ground: root.parent?.getObjectByName(`under-${id}`),
         });
       });
     },
     update(dt, wanted) {
       let changed = false;
-      adoptReplacedWindows();
       for (const state of states.values()) {
         adoptReplacedMaterials(state);
         const target = wanted(state.id) ? faded : 1;
@@ -207,6 +191,7 @@ export function createBuildingFader(options: BuildingFaderOptions): BuildingFade
           for (const c of state.clones ?? []) c.opacity = next;
         }
         if (next >= 1 && state.swapped) swapOut(state);
+        if (state.ground !== undefined) state.ground.visible = next < 1;
         const hide = next < HIDE_WINDOWS_BELOW;
         if (hide !== state.windowsHidden) writeWindows(state, hide);
       }
@@ -221,10 +206,9 @@ export function createBuildingFader(options: BuildingFaderOptions): BuildingFade
         if (state.swapped) swapOut(state);
         for (const c of state.clones ?? []) c.dispose();
         if (state.windowsHidden) writeWindows(state, false);
+        if (state.ground !== undefined) state.ground.visible = false;
       }
       states.clear();
-      bound = null;
-      windowsMesh = null;
     },
   };
 }

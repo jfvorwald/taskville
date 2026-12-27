@@ -10,6 +10,8 @@ export type PartShape =
   // Pale stone that edges a roof or a canopy, and the darker floor inside a roof's rim.
   | "coping"
   | "floor"
+  // A strip of light under a roof's edge: a lamp of the city, not a door or a window.
+  | "eave-light"
   | "sawtooth"
   | "skylight-cap"
   | "roof-light"
@@ -283,8 +285,8 @@ function securityGate(w: number, h: number, d: number, part: Part): BuildingPart
       part("feature", "roof", x, h + 0.12, 0, 1.95, 0.24, d),
       lid(x, h + 0.24, 0, 1.67, d - 0.28, part),
       part("trim", "dark", x, h * 0.44, d / 2 - 0.095, 0.61, h * 0.53, 0.065),
-      part("trim", "glass", x, h - 0.22, d / 2 - 0.071, 1.44, 0.075, 0.065, "box", 0.7),
-      part("trim", "glass", x + 0.77, h - 0.22, 0, 0.1, 0.075, d - 0.32, "box", 0.7),
+      part("trim", "glass", x, h - 0.22, d / 2 - 0.071, 1.44, 0.075, 0.065, "eave-light", 0.7),
+      part("trim", "glass", x + 0.77, h - 0.22, 0, 0.1, 0.075, d - 0.32, "eave-light", 0.7),
     ]),
     ...[-0.45, 0, 0.45].map((x) => part("trim", "dark", x, 0.96, -0.08, 0.12, 1.51, 0.12)),
   ];

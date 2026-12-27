@@ -17,7 +17,7 @@ import { PLAZA_HEIGHT } from "./Ground.tsx";
 import { Instances, type InstanceTransform } from "./Instances.tsx";
 import type { CityMaterials } from "./materials.ts";
 import { buildingParts, doorThreshold } from "./parts.ts";
-import { CROWN_SIZE, POLE_HEIGHT, TRUNK_HEIGHT } from "./Scenery.tsx";
+import { CROWN_SIZE, CROWN_TIERS, POLE_HEIGHT, TRUNK_HEIGHT } from "./Scenery.tsx";
 
 type LightPosition = readonly [x: number, y: number, z: number];
 const FALLBACK_KEY: LightPosition = [-0.44, 1, 0.34];
@@ -66,13 +66,8 @@ const breakLamps = (layout: CityLayout) =>
 /** The shadow texture is laid in cells of this many across the slab. */
 const CELLS = 64;
 
-/**
- * Quads over the cells that hold any shadow, a row's neighbors joined. A transparent sheet over
- * the whole slab costs every pixel of the city, and most of it shows nothing.
- */
-function shadowCells(layout: CityLayout) {
-  const { minX, minZ, maxX, maxZ } = layout.bounds;
-  const most = CELLS * Math.ceil(CELLS / 2);
+/** An empty list of quads that can be laid again. */
+function quadList(most: number) {
   const positions = new BufferAttribute(new Float32Array(most * 12), 3).setUsage(DynamicDrawUsage);
   const uvs = new BufferAttribute(new Float32Array(most * 8), 2).setUsage(DynamicDrawUsage);
   const index = new Uint16Array(most * 6);
@@ -84,14 +79,28 @@ function shadowCells(layout: CityLayout) {
   geometry.setAttribute("position", positions);
   geometry.setAttribute("uv", uvs);
   geometry.setIndex(new BufferAttribute(index, 1));
+  return { geometry, positions, uvs };
+}
+
+/**
+ * Quads over the cells that hold any shadow, a row's neighbors joined. A transparent sheet over
+ * the whole slab costs every pixel of the city, and most of it shows nothing. The cells wholly
+ * under a building are listed by themselves, one list each: they are drawn only while that
+ * building is faded and the ground it stands on shows.
+ */
+function shadowCells(layout: CityLayout) {
+  const { minX, minZ, maxX, maxZ } = layout.bounds;
+  const most = CELLS * Math.ceil(CELLS / 2);
+  const open = quadList(most);
+  const under = layout.areas.map(() => quadList(most));
 
   const cellW = (maxX - minX) / CELLS;
   const cellD = (maxZ - minZ) / CELLS;
-  // A cell wholly under a building is never seen.
-  const built = Array.from({ length: CELLS * CELLS }, (_, i) => {
+  /** The building each cell is wholly under, or -1. */
+  const owner = Array.from({ length: CELLS * CELLS }, (_, i) => {
     const west = minX + (i % CELLS) * cellW;
     const north = minZ + Math.floor(i / CELLS) * cellD;
-    return layout.areas.some(
+    return layout.areas.findIndex(
       ({ footprint: { cx, cz, halfX, halfZ } }) =>
         west >= cx - halfX &&
         west + cellW <= cx + halfX &&
@@ -103,7 +112,6 @@ function shadowCells(layout: CityLayout) {
   function lay(pixels: Uint8ClampedArray, size: number) {
     const texels = size / CELLS;
     const shaded = (column: number, row: number) => {
-      if (built[row * CELLS + column]) return false;
       for (let y = row * texels; y < (row + 1) * texels; y++) {
         for (let x = column * texels; x < (column + 1) * texels; x++) {
           // One step of 255 is no shadow anybody sees.
@@ -112,28 +120,34 @@ function shadowCells(layout: CityLayout) {
       }
       return false;
     };
-    let quads = 0;
-    for (let row = 0; row < CELLS; row++) {
-      for (let column = 0; column < CELLS; column++) {
-        if (!shaded(column, row)) continue;
-        const from = column;
-        while (column + 1 < CELLS && shaded(column + 1, row)) column++;
-        for (let corner = 0; corner < 4; corner++) {
-          const u = (corner % 2 ? column + 1 : from) / CELLS;
-          const down = (corner < 2 ? row : row + 1) / CELLS;
-          const v = quads * 4 + corner;
-          positions.setXYZ(v, minX + u * (maxX - minX), SHADOW_Y, minZ + down * (maxZ - minZ));
-          uvs.setXY(v, u, 1 - down);
+    const fill = ({ geometry, positions, uvs }: ReturnType<typeof quadList>, whose: number) => {
+      const own = (column: number, row: number) =>
+        owner[row * CELLS + column] === whose && shaded(column, row);
+      let quads = 0;
+      for (let row = 0; row < CELLS; row++) {
+        for (let column = 0; column < CELLS; column++) {
+          if (!own(column, row)) continue;
+          const from = column;
+          while (column + 1 < CELLS && own(column + 1, row)) column++;
+          for (let corner = 0; corner < 4; corner++) {
+            const u = (corner % 2 ? column + 1 : from) / CELLS;
+            const down = (corner < 2 ? row : row + 1) / CELLS;
+            const v = quads * 4 + corner;
+            positions.setXYZ(v, minX + u * (maxX - minX), SHADOW_Y, minZ + down * (maxZ - minZ));
+            uvs.setXY(v, u, 1 - down);
+          }
+          quads++;
         }
-        quads++;
       }
-    }
-    geometry.setDrawRange(0, quads * 6);
-    positions.needsUpdate = true;
-    uvs.needsUpdate = true;
+      geometry.setDrawRange(0, quads * 6);
+      positions.needsUpdate = true;
+      uvs.needsUpdate = true;
+    };
+    fill(open, -1);
+    under.forEach(fill);
   }
 
-  return { geometry, lay };
+  return { geometry: open.geometry, under: under.map((list) => list.geometry), lay };
 }
 
 /** The silhouettes share one slab-sized texture, redrawn only when the projection changes. */
@@ -202,9 +216,13 @@ function groundShadows(layout: CityLayout) {
     }
     for (const tree of layout.props.trees) {
       const trunk = TRUNK_HEIGHT * tree.scale;
-      const crown = CROWN_SIZE * tree.scale;
       silhouette(tree.x, tree.z, 0.25 * tree.scale, 0.25 * tree.scale, 0, trunk);
-      silhouette(tree.x, tree.z, crown, crown, trunk, trunk + crown);
+      let from = trunk;
+      for (const { height, width } of CROWN_TIERS) {
+        const across = CROWN_SIZE * width * tree.scale;
+        silhouette(tree.x, tree.z, across, across, from, from + height * tree.scale);
+        from += height * tree.scale;
+      }
     }
     for (const lamp of layout.props.lamps) {
       silhouette(lamp.x, lamp.z, 0.12, 0.12, 0, POLE_HEIGHT);
@@ -237,7 +255,7 @@ function groundShadows(layout: CityLayout) {
     cells.lay(ctx.getImageData(0, 0, size, size).data, size);
   }
 
-  return { texture, geometry: cells.geometry, project };
+  return { texture, geometry: cells.geometry, under: cells.under, project };
 }
 
 /** Projected contact shadows and two batches of local light on the ground. */
@@ -303,6 +321,7 @@ export function GroundLight({
     () => () => {
       shadows.texture.dispose();
       shadows.geometry.dispose();
+      for (const geometry of shadows.under) geometry.dispose();
       resources.spillMap.dispose();
       resources.thresholdMap.dispose();
       resources.plane.dispose();
@@ -355,6 +374,20 @@ export function GroundLight({
         material={resources.thresholds}
         items={items.thresholds}
       />
+      {/* The ground under each building, shown by the fader while that building is see-through. */}
+      <group matrixAutoUpdate={false}>
+        {layout.areas.map((area, i) => (
+          <mesh
+            key={area.id}
+            name={`under-${area.id}`}
+            visible={false}
+            geometry={shadows.under[i] as BufferGeometry}
+            material={resources.contact}
+            frustumCulled={false}
+            matrixAutoUpdate={false}
+          />
+        ))}
+      </group>
     </group>
   );
 }

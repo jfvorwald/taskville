@@ -13,6 +13,8 @@ const HEAD_TINT = new Color("#edf6ff").multiplyScalar(1.5);
 /** A tree's two tiers, together as tall as its crown; the upper is narrower and catches light. */
 const LOWER = { height: 0.62, width: 1 };
 const UPPER = { height: CROWN_SIZE - LOWER.height, width: 0.68 };
+/** From the lowest up; `width` is a share of `CROWN_SIZE`. Their shadows are thrown from these. */
+export const CROWN_TIERS = [LOWER, UPPER] as const;
 const UPPER_TINT = new Color(1.5, 1.5, 1.5);
 
 /** Lamps and trees, every repeated part drawn with one instanced mesh per shape. */

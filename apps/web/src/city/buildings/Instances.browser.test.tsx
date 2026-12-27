@@ -1,5 +1,5 @@
 import { Canvas, type RootState } from "@react-three/fiber";
-import { BoxGeometry, type InstancedMesh, MeshBasicMaterial } from "three";
+import { BoxGeometry, type InstancedMesh, Matrix4, MeshBasicMaterial } from "three";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { Instances, type InstanceTransform } from "./Instances.tsx";
@@ -66,5 +66,20 @@ describe("Instances", () => {
     expect(mesh.count).toBe(items.length);
     expect(translations(mesh)).toEqual(expected);
     expect(mesh.boundingSphere?.radius ?? 0).toBeGreaterThan(1);
+  });
+
+  // M11.30: whoever writes to an instance later (the fader hides a building's windows) holds it.
+  it("keeps the mesh, and what was written to it since, when the material changes", async () => {
+    const screen = await render(<Scene material={new MeshBasicMaterial()} />);
+    await vi.waitFor(() => expect(instancedMesh()).toBeDefined());
+    const first = instancedMesh();
+    first.setMatrixAt(1, new Matrix4().makeScale(0, 0, 0));
+
+    const next = new MeshBasicMaterial({ color: "#cc9933" });
+    await screen.rerender(<Scene material={next} />);
+    await vi.waitFor(() => expect(instancedMesh().material).toBe(next));
+
+    expect(instancedMesh()).toBe(first);
+    expect(translations(first)[1]).toEqual([0, 0, 0]);
   });
 });

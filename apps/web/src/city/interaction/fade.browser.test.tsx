@@ -71,8 +71,11 @@ describe("a theme change while a building is faded", () => {
     expect(shown()).toEqual({ own: 0, others: sites.length - ownSites });
 
     const before = windows();
+    const { material } = before;
     await screen.rerender(<Scene palette={night} />);
-    await vi.waitFor(() => expect(windows().material).not.toBe(before.material));
+    await vi.waitFor(() => expect(windows().material).not.toBe(material));
+    // Only its material is new: a mesh built again would show every window.
+    expect(windows()).toBe(before);
     // The next frame: the building is as faded as it was, so its windows stay hidden.
     fader.update(0.016, (id) => id === AREA);
     expect(shown()).toEqual({ own: 0, others: sites.length - ownSites });

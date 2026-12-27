@@ -64,6 +64,7 @@ function solid(shape: PartShape, door: boolean): BufferGeometry {
     case "roof-light":
     case "coping":
     case "floor":
+    case "eave-light":
     case "box":
       return door ? new BoxGeometry(1, 1, 1, 6, 3, 1) : new BoxGeometry(1, 1, 1);
     case "door-frame":
@@ -156,7 +157,10 @@ function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): B
     const normals = geometry.getAttribute("normal");
     const uv = geometry.getAttribute("uv");
     const colors: number[] = [];
-    const emission = new Float32Array(positions.count * 2);
+    const emission = new Float32Array(positions.count * 3);
+    // Doors and windows may have a day level of their own. What a building shows on its roof,
+    // the beacon and the dish among it, follows the clock with the street lamps.
+    const onTheClock = shape === "eave-light" || (role === "feature" && shape !== "sawtooth");
     for (let i = 0; i < positions.count; i++) {
       const face = i - (i % 3);
       let color = base;
@@ -234,11 +238,12 @@ function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): B
         }
       }
       colors.push(color.r * shade, color.g * shade, color.b * shade);
-      emission[i * 2] = strength;
-      emission[i * 2 + 1] = dayGlow;
+      emission[i * 3] = onTheClock ? 0 : strength;
+      emission[i * 3 + 1] = dayGlow;
+      emission[i * 3 + 2] = onTheClock ? strength : 0;
     }
     geometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
-    geometry.setAttribute("cityEmission", new Float32BufferAttribute(emission, 2));
+    geometry.setAttribute("cityEmission", new Float32BufferAttribute(emission, 3));
     geometry.translate(position.x, position.y, position.z);
     return geometry;
   });
@@ -251,37 +256,41 @@ function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): B
 class FacadeMaterial extends MeshLambertMaterial {
   private glow: Color;
   private roofDayGlow: Color;
+  private lamp: Color;
 
-  constructor(glow = new Color(0), roofDayGlow = new Color(0)) {
+  constructor(glow = new Color(0), roofDayGlow = new Color(0), lamp = new Color(0)) {
     super({ vertexColors: true });
     this.glow = glow;
     this.roofDayGlow = roofDayGlow;
+    this.lamp = lamp;
   }
 
   override copy(source: FacadeMaterial): this {
     super.copy(source);
     this.glow = source.glow;
     this.roofDayGlow = source.roofDayGlow;
+    this.lamp = source.lamp;
     return this;
   }
 
   override onBeforeCompile(shader: WebGLProgramParametersWithUniforms): void {
     shader.uniforms.cityGlow = { value: this.glow };
     shader.uniforms.roofDayGlow = { value: this.roofDayGlow };
+    shader.uniforms.cityLamp = { value: this.lamp };
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
-        "#include <common>\nattribute vec2 cityEmission;\nvarying vec2 vCityEmission;",
+        "#include <common>\nattribute vec3 cityEmission;\nvarying vec3 vCityEmission;",
       )
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvCityEmission = cityEmission;");
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
-        "#include <common>\nuniform vec3 cityGlow;\nuniform vec3 roofDayGlow;\nvarying vec2 vCityEmission;",
+        "#include <common>\nuniform vec3 cityGlow;\nuniform vec3 roofDayGlow;\nuniform vec3 cityLamp;\nvarying vec3 vCityEmission;",
       )
       .replace(
         "#include <emissivemap_fragment>",
-        "#include <emissivemap_fragment>\ntotalEmissiveRadiance += cityGlow * vCityEmission.x + roofDayGlow * vCityEmission.y;",
+        "#include <emissivemap_fragment>\ntotalEmissiveRadiance += cityGlow * vCityEmission.x + roofDayGlow * vCityEmission.y + cityLamp * vCityEmission.z;",
       );
   }
 }
@@ -297,7 +306,7 @@ export const shapesBuilding = ({ role, tone }: BuildingPart): boolean =>
 export function Buildings({ layout, materials }: { layout: CityLayout; materials: CityMaterials }) {
   const windowGeometry = useMemo(() => new BoxGeometry(0.27, 0.44, 0.055), []);
   const material = useMemo(
-    () => new FacadeMaterial(materials.doorGlow, materials.roofDayGlow),
+    () => new FacadeMaterial(materials.doorGlow, materials.roofDayGlow, materials.lampGlow.color),
     [materials],
   );
   const parts = useMemo(

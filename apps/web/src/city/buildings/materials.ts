@@ -83,9 +83,10 @@ export function useCityMaterials(palette: CityPalette): CityMaterials {
   useLayoutEffect(() => {
     applyEmissiveLevel(materials, level, palette);
     // Panes are lifted by day here, on the one material they share: a light change then leaves
-    // the window instances alone, and those of a faded building stay hidden.
+    // the window instances alone, and those of a faded building stay hidden. A palette with a
+    // day level of its own for them is taken at its word.
     const open = openLevel(level, palette.openDay);
-    materials.windowGlow.color.multiplyScalar(paneBoost(open));
+    if (palette.openDay === undefined) materials.windowGlow.color.multiplyScalar(paneBoost(open));
     materials.doorGlow.set(palette.lampGlow).multiplyScalar(open);
     // The daylight tint tapers as the existing nighttime illumination takes over.
     materials.roofDayGlow.set(palette.roofDayGlow ?? 0).multiplyScalar(1 - level);
