@@ -1180,6 +1180,20 @@ it("keeps the card that has the keyboard's focus, also when the mouse has passed
   movementLabels.set([]);
 });
 
+it("keeps the card under the mouse when the keyboard goes to another", async () => {
+  const { stand, card, at } = await flatCity({ a1: [350, 400], b1: [1100, 650] });
+  await pause(1000);
+  await userEvent.hover(card("a1"));
+  card("b1").focus();
+  const before = at("a1");
+  stand("a1", 350, 760);
+  await pause(1500);
+  expect(at("a1")).toEqual(before);
+  await userEvent.unhover(card("a1"));
+  await vi.waitFor(() => expect(at("a1").top).toBeGreaterThan(before.top + 200), WAIT);
+  movementLabels.set([]);
+});
+
 it("brings a request's card back to its robot once what was in the way has gone", async () => {
   const { engine, last } = askers(1);
   await appOn(engine, "p");

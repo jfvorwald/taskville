@@ -411,15 +411,17 @@ function regrown(card: LayoutCard, { left, top, width, height }: Before): Point[
 function kept(board: Board, card: LayoutCard): Candidate | undefined {
   const last = board.request.previous?.get(card.id);
   if (last === undefined) return undefined;
-  // Not up to somebody else, unless the viewer holds it.
+  const corner = candidate(board, card, last);
+  // It grows the other way where it must, and not up to somebody else unless the viewer holds it.
+  const stuck = corner === undefined || (corner.crowds && card.held !== true);
   const found =
-    candidate(board, card, last) ?? cheapest(board, card, regrown(card, last), card.held !== true);
+    (stuck ? cheapest(board, card, regrown(card, last), card.held !== true) : undefined) ?? corner;
   if (found === undefined) return undefined;
-  if (card.back === true && card.body !== undefined && found.line !== undefined) {
+  const { body } = card;
+  if (card.back === true && body !== undefined && distance(body, found.box) > CLOSE_BY) {
     const home =
-      cheapest(board, card, beside(card, card.body), true) ??
-      nearby(board, card, card.body, true, CLOSE_BY);
-    if (home !== undefined && home.cost < found.cost - WORTH_MOVING) return home;
+      cheapest(board, card, beside(card, body), true) ?? nearby(board, card, body, true, CLOSE_BY);
+    if (home !== undefined) return home;
   }
   const length = found.line === undefined ? 0 : lengthOf(found.line);
   if (length > KEEP_WITHIN) return undefined;
@@ -568,14 +570,13 @@ function rowPlace(request: LayoutRequest, size: { width: number; height: number 
     right: Math.round(left) + size.width,
     bottom: top + size.height,
   });
+  // Where each held card will be: `kept` finds the same place while the row is not on it.
+  const board: Board = { request, reserved: request.reserved, placed: [], close: true };
   const held = request.cards.flatMap((card) => {
     const last = card.held === true ? request.previous?.get(card.id) : undefined;
     if (last === undefined) return [];
-    // With the room it may need to grow either way.
-    const { left, top, right, bottom } = boxAt(card, last);
-    const wider = Math.max(0, card.width - (last.width ?? card.width));
-    const higher = Math.max(0, card.height - (last.height ?? card.height));
-    return [{ left: left - wider, top: top - higher, right, bottom }];
+    const stays = candidate(board, card, last) ?? cheapest(board, card, regrown(card, last));
+    return stays === undefined ? [] : [stays.box];
   });
   for (const taken of [[...request.reserved, ...held], request.reserved]) {
     for (let top = height - EDGE - size.height; top >= EDGE; top -= 8) {

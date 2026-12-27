@@ -344,13 +344,18 @@ export function Miniature({
     for (const { key, size, at } of tallies) {
       previous.set(key, { left: at.x - size.width / 2, top: at.y - size.height / 2 });
     }
-    const inFocus = root.querySelector<HTMLElement>("[data-card]:focus-visible")?.dataset.card;
+    // Read from the page: the pointer can be on one card and the keyboard's focus on another.
+    const inHand = new Set(
+      [...root.querySelectorAll<HTMLElement>("[data-card]:is(:hover, :focus-visible)")].map(
+        (card) => card.dataset.card,
+      ),
+    );
     const wanted = cards
       .filter((card) => away(card) === undefined && sizes.has(card.key))
       .map((card) => {
         // A card under the pointer, in focus or selected never moves under the viewer.
         const free =
-          card.key !== pointed && card.key !== inFocus && card.agentId !== selection.selectedId;
+          card.key !== pointed && !inHand.has(card.key) && card.agentId !== selection.selectedId;
         const settle = free && waiting.has(card.agentId);
         // Whoever stands may also have to leave a place somebody else has just arrived at.
         const stood = standing.current.get(card.agentId);

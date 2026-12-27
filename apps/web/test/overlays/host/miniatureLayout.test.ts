@@ -590,6 +590,32 @@ describe("the card the viewer holds", () => {
   });
 });
 
+describe("the row beside a held card", () => {
+  it("takes the place left of a card that can grow to the right", () => {
+    // The row fits only at the left edge, low down, just short of the card.
+    const found = layoutCards({
+      viewport: { width: 900, height: 120 },
+      reserved: [],
+      cards: [{ id: "held", width: 320, height: 74, held: true }],
+      previous: new Map([["held", { left: 280, top: 24, width: 200, height: 74 }]]),
+      row: { width: 240, height: 48 },
+      listed: true,
+    });
+    expect(found.placed[0]).toMatchObject({ left: 280, top: 24 });
+    expect(found.row).toMatchObject({ left: 636 });
+    const squeezed = layoutCards({
+      viewport: { width: 640, height: 120 },
+      reserved: [],
+      cards: [{ id: "held", width: 320, height: 74, held: true }],
+      previous: new Map([["held", { left: 280, top: 24, width: 200, height: 74 }]]),
+      row: { width: 240, height: 48 },
+      listed: true,
+    });
+    expect(squeezed.placed[0]).toMatchObject({ left: 280, top: 24 });
+    expect(squeezed.row).toMatchObject({ left: 24 });
+  });
+});
+
 describe("a request that had to open away from its robot", () => {
   const own = body(500, 400);
   const size = { width: 288, height: 104 };
@@ -611,6 +637,25 @@ describe("a request that had to open away from its robot", () => {
     const around = { left: 460, top: 296, right: 540, bottom: 430 };
     const found = lay({ back: true }, [around]);
     expect(found.left + found.width).toBeGreaterThan(400);
+  });
+
+  it("goes back above it too, from below", () => {
+    // Walls round it, 50 px deep below and 20 above: the free place above it needs a short line.
+    const below = { left: 356, top: own.bottom + 60, ...size };
+    const walls: Rect[] = [
+      { left: 0, top: own.top - 20, right: own.left - 8, bottom: own.bottom + 50 },
+      { left: own.right + 8, top: own.top - 20, right: 1440, bottom: own.bottom + 50 },
+      { left: own.left - 8, top: own.bottom + 4, right: own.right + 8, bottom: own.bottom + 50 },
+      { left: own.left - 8, top: own.top - 20, right: own.right + 8, bottom: own.top - 4 },
+    ];
+    const found = layoutCards({
+      viewport: VIEW,
+      reserved: [...CHROME, own, ...walls],
+      cards: [{ id: "a", ...size, decision: true, body: own, back: true }],
+      previous: new Map([["a", below]]),
+    }).placed[0] as PlacedCard;
+    expect(found.top + found.height).toBeLessThanOrEqual(own.top);
+    expect(own.top - found.top - found.height).toBeLessThanOrEqual(48);
   });
 
   it("stays where it is while there is none", () => {
@@ -645,6 +690,21 @@ describe("a card whose words grow", () => {
     expect(rect(lay(left, 302, 104))).toEqual({ ...left, left: left.left - 14 });
     const above = { left: 380, top: own.top - 8 - 104, right: 668, bottom: own.top - 8 };
     expect(rect(lay(above, 288, 126))).toEqual({ ...above, top: above.top - 22 });
+  });
+
+  it("grows the other way rather than up to somebody who stands at its end", () => {
+    const mine = body(500, 400);
+    // Above its robot, 14 px short of the other's side. Fifty more would end beside them.
+    const was = { left: 420, top: own.top - 10 - 74, width: 160, height: 74 };
+    const other = body(420 + 210 + 5 + 27, was.top + 80);
+    const found = layoutCards({
+      viewport: VIEW,
+      reserved: [...CHROME, mine, other],
+      people: [mine, other],
+      cards: [{ id: "a", width: 210, height: 74, body: mine }],
+      previous: new Map([["a", was]]),
+    }).placed[0] as PlacedCard;
+    expect(found).toMatchObject({ left: 370, top: was.top });
   });
 
   it("does not grow up to somebody else", () => {
