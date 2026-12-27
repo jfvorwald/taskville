@@ -90,11 +90,23 @@ describe("where the number goes", () => {
     ["taller than the view", { body: { left: 470, top: -10, right: 530, bottom: 705 } }],
     // Mostly in view, and yet none of the places beside it is.
     ["cornered", { body: { left: -8, top: 637, right: 22, bottom: 697 } }],
+    ["cornered, in the smallest window", tiny(VIEW.width - 4, VIEW.height - 3)],
   ])("is whole inside the view and off the face, %s", (_name, person) => {
     const found = box(placed({ a: person }, ["a"]).get("a") as { left: number; top: number });
     expect(whole(found)).toBe(true);
     // A robot that fills the view has its face over most of it.
     if (person.body.top > 0) expect(overlaps(found, face(person))).toBe(false);
+  });
+
+  it("moves up from the edge rather than onto a neighbour", () => {
+    const y = VIEW.height - 13;
+    const near = [session(446, y), session(554, y), session(500, 600)];
+    const people = { a: session(500, y), b: near[0], c: near[1], d: near[2] };
+    const found = box(
+      placed(people as Record<string, Person>, ["a"]).get("a") as { left: number; top: number },
+    );
+    expect(whole(found)).toBe(true);
+    expect(near.filter(({ body }) => overlaps(found, body))).toEqual([]);
   });
 
   it("stays by a robot that is mostly out of view, not dragged into it", () => {

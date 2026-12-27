@@ -357,8 +357,23 @@ describe("RecentLine", () => {
       wire("codex", "h1:tool_call.started", "tool_call.started", read),
       wire("claude-code", "h1:activity.started", "activity.started", guess),
     ],
-  ])("keeps the marker's own words, and its doubt, for %s", async (_name, start, marker) => {
-    await render(paired(told(stored([start, marker]))));
+    [
+      "another agent's call of the same name",
+      { ...wire("import", "h1:tool_call.started", "tool_call.started", read), agentId: "scout" },
+      wire("import", "h1:activity.started", "activity.started", guess),
+    ],
+    [
+      "another session's call of the same name",
+      { ...wire("import", "h1:tool_call.started", "tool_call.started", read), sessionId: "s0" },
+      wire("import", "h1:activity.started", "activity.started", guess),
+    ],
+    [
+      "a call told after the marker",
+      wire("import", "h1:activity.started", "activity.started", guess),
+      wire("import", "h1:tool_call.started", "tool_call.started", read),
+    ],
+  ])("keeps the marker's own words, and its doubt, for %s", async (_name, first, second) => {
+    await render(paired(told(stored([first, second] as InputEventWire[]))));
     await expect.poll(line, WAIT).toContain("Possibly documenting");
     expect(line()).not.toContain("old.md");
   });

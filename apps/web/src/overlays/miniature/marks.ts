@@ -32,6 +32,8 @@ const overlap = (a: Rect, b: Rect) =>
 const UNDER_FEET = 0.1;
 /** How much of the box the number under the feet may take: ring and floor, no more. */
 const ON_THE_RING = 0.04;
+/** How far down a person's box their face reaches. */
+const FACE = 0.6;
 
 /** Where a number may stand by its person, the best first. None reaches the face. */
 function places({ body }: Person, { width, height }: Size): Rect[] {
@@ -73,19 +75,26 @@ function within({ left, top, right, bottom }: Rect, view: Size): Rect {
 }
 
 /**
- * Where a number may be by its person: the places that are whole in view. With none such it is
- * brought in for a person who is mostly seen, and stays by one who is not.
+ * Where a number may be by its person: the places that are whole in view, then the others brought
+ * in for a person who is mostly seen. With no whole place it stays by one who is not.
  */
 function inView(person: Person, size: Size, view: Size): Rect[] {
   const all = places(person, size);
   const seen = all.filter((place) => whole(place, view));
-  if (seen.length > 0) return seen;
-  return mostlySeen(person, view) ? all.map((place) => within(place, view)) : all;
+  if (!mostlySeen(person, view)) return seen.length > 0 ? seen : all;
+  const cut = all.filter((place) => !whole(place, view));
+  return [...seen, ...cut.map((place) => within(place, view))];
 }
 
+/** The part of a person no number covers: a place brought in from the edge could. */
+const face = ({ body }: Person): Rect => ({
+  ...body,
+  bottom: body.top + (body.bottom - body.top) * FACE,
+});
+
 /**
- * Each number's place: whole in view, and clear of everybody else, of every raised hand and of the
- * other numbers where one such is by its person.
+ * Each number's place: whole in view, and clear of everybody else, of every raised hand, of its own
+ * person's face and of the other numbers where one such is by its person.
  */
 export function markPlaces(
   people: ReadonlyMap<string, Person>,
@@ -97,7 +106,7 @@ export function markPlaces(
   for (const { agentId } of asking) {
     const person = people.get(agentId);
     if (person === undefined || person.out === true) continue;
-    const taken = [...found.values()];
+    const taken = [...found.values(), face(person)];
     for (const [id, { body, palm }] of people) {
       if (id !== agentId) taken.push(body);
       if (palm !== undefined) taken.push(palm);

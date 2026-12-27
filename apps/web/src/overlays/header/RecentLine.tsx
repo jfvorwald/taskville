@@ -139,7 +139,11 @@ function markedCall(events: readonly StoredEnvelope[], change: Change): Descript
   const call = events.findLast(
     (event) => event.sourceId === marker.sourceId && event.sourceEventId === start,
   );
-  if (call?.type !== "tool_call.started") return undefined;
+  if (call?.type !== "tool_call.started" || call.ingestSequence > marker.ingestSequence) {
+    return undefined;
+  }
+  // An import can give any ID: one hook speaks of one agent in one session.
+  if (call.agentId !== marker.agentId || call.sessionId !== marker.sessionId) return undefined;
   return { ...call.payload, filePaths: call.payload.filePaths ?? [] };
 }
 
