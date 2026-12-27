@@ -27,11 +27,11 @@ const DEEP = `/synthetic/${"nested-worktree/".repeat(14)}`;
 const TOKEN = `ghp_${"a1B2c3D4e5".repeat(4)}`;
 /** Folders with more than one space in a row, and what the panel may say of each. */
 const SECRET = "a1B2c3D4e5".repeat(3);
-const SPACED: Record<string, readonly [folder: string, shown: string]> = {
+const SPACED: Record<string, readonly [folder: string, shown: string | undefined]> = {
   Two: ["/synthetic/release  candidate", "/synthetic/release  candidate"],
   One: ["/synthetic/release candidate", "/synthetic/release candidate"],
   Key: [`/synthetic  x/bearer  ${SECRET}`, "/synthetic x/bearer [REDACTED:bearer-token]"],
-  Odd: [`/synthetic  x/bearer \u200b ${SECRET}`, "/synthetic x/bearer [REDACTED:bearer-token]"],
+  Odd: [`/synthetic  x/bearer \u200b ${SECRET}`, undefined],
   Break: ["/synthetic  x/re\nlease", "/synthetic x/release"],
   Ends: [" /synthetic/release  candidate ", " /synthetic/release  candidate "],
   Below: ["/synthetic/release  candidate\n", "/synthetic/release candidate"],

@@ -71,6 +71,8 @@ const folderOf = (a: ScopedAgent): string | undefined => a.session?.workingDirec
 function folder(agent: ScopedAgent, others: readonly ScopedAgent[]): string | undefined {
   const own = folderOf(agent);
   if (own === undefined || others.some((o) => folderOf(o) === own)) return undefined;
+  // Nothing of it may be shown (M11.37), so it tells nobody apart.
+  if (shownName(own) === undefined) return undefined;
   return fileSuffix(
     own,
     others.flatMap((o) => folderOf(o) ?? []),

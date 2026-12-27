@@ -1,4 +1,11 @@
-import { useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import { Button, GridList, GridListItem } from "react-aria-components";
 import { TeamTaskQueue } from "../../city/crew/teams/TeamTaskQueue.tsx";
 import { shouldClearOnEscape } from "../../city/interaction/escape.ts";
@@ -151,12 +158,21 @@ export function AgentList({
     if (card?.request === undefined) selection.select(id);
     else selectionStore.select(card.agentId, card.request.id);
   };
+  // While a row is selected, React Aria's list no longer acts on Enter.
+  const onEnter = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const id = event.target instanceof HTMLElement ? event.target.dataset.agentId : undefined;
+    if (event.key !== "Enter" || id === undefined) return;
+    event.preventDefault();
+    event.stopPropagation();
+    // Held down, it must not open a request that comes in meanwhile.
+    if (!event.repeat) choose(id);
+  };
   return (
     <InteractiveRegion
       className={desktop ? `${styles.panel} ${styles.drawer}` : styles.panel}
       hidden={desktop && !open}
     >
-      <div ref={list} className={styles.body} inert={covered}>
+      <div ref={list} className={styles.body} inert={covered} onKeyDownCapture={onEnter}>
         {desktop && (
           <div className={styles.head}>
             <h2>Agents</h2>
