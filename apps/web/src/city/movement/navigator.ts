@@ -103,6 +103,8 @@ export interface SyncOptions {
    * Without it, from the next tick.
    */
   nowMs?: number;
+  /** The helpers the crew layer draws, which `drawnAt` cannot say before its first frame. */
+  crew?: ReadonlySet<string>;
 }
 
 export interface Navigator {
@@ -175,6 +177,8 @@ interface Walker {
   hold: boolean;
   /** A request cancelled its trip, and no new one has been taken up since. */
   halted: boolean;
+  /** The crew layer had no body for it at the last look. */
+  bodiless: boolean;
   /** Where the crew layer last drew it, and whether it was moving then. */
   drawn: { readonly x: number; readonly z: number; readonly moving: boolean } | null;
   /** It stops behind itself: it steps back there facing as it was. */
@@ -250,6 +254,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   );
   const plazaNodes = layout.graph.nodes.filter((n) => n.kind === "plaza").map((n) => n.id);
   let lastTick: number | undefined;
+  let crew: ReadonlySet<string> = new Set();
 
   const pos = (node: string) => {
     const n = nodeById(layout, node);
@@ -540,12 +545,13 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   // Plaza reservations: the one source of truth for who holds a plaza node. A node is held by the
   // agent heading to it or standing on it for any reason: a plaza break, the walk home of an agent
   // with no area, or an agent told to stay or stopped by a request on it. Claims follow
-  // goals, so leaving, a new goal or departing releases them. Every chooser asks `heldByOther`, and
-  // `reconcile` gives a freed node to an agent that was denied one.
+  // goals, so leaving, a new goal or departing releases them, and a helper with no body holds
+  // none. Every chooser asks `heldByOther`, and `reconcile` gives a freed node to an agent that was
+  // denied one.
 
   /** The plaza node `w` holds or is heading to, or null. */
   function plazaClaim(w: Walker): string | null {
-    if (w.departing || w.view.gone) return null;
+    if (w.departing || w.view.gone || options.drawnAt?.(w.view.id) === null) return null;
     const g = w.goal;
     // A request cancels the destination, so what counts then is where the walker stops.
     const node = !w.halted && (g.kind === "spot" || g.kind === "home") ? g.node : null;
@@ -636,7 +642,9 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   /** A helper the crew layer draws: by its parent, and for as long as it works once that has left. */
   function byCrew(o: Walker): boolean {
     if (o.parentId === undefined) return false;
-    return walkers.has(o.parentId) || options.drawnAt?.(o.view.id) !== undefined;
+    return (
+      crew.has(o.view.id) || walkers.has(o.parentId) || options.drawnAt?.(o.view.id) !== undefined
+    );
   }
 
   /**
@@ -886,6 +894,13 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     return was?.moving === true && !moving;
   }
 
+  /** Whether the crew layer has just taken a helper's body away, and with it its plaza point. */
+  function lostBody(w: Walker): boolean {
+    const was = w.bodiless;
+    w.bodiless = options.drawnAt?.(w.view.id) === null;
+    return w.bodiless && !was;
+  }
+
   /** Steps those who need it to where they are seen, or out of the way of one who asks. */
   function makeRoom(atOnce: (w: Walker) => boolean) {
     let moved = false;
@@ -1086,6 +1101,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       area: intent.area ?? intent.initialArea ?? null,
       hold: false,
       halted: false,
+      bodiless: false,
       drawn: null,
       backing: false,
       aside: null,
@@ -1351,6 +1367,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
 
   return {
     sync(intents, syncOptions = {}) {
+      crew = syncOptions.crew ?? crew;
       const seen = new Set<string>();
       const fresh: Walker[] = [];
       for (const intent of intents) {
@@ -1477,7 +1494,12 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         for (const w of walkers.values()) settle(w);
         confirm(nowMs);
       }
-      for (const w of walkers.values()) if (helperArrived(w)) arrived = true;
+      let freed = false;
+      for (const w of walkers.values()) {
+        if (helperArrived(w)) arrived = true;
+        if (lostBody(w)) freed = true;
+      }
+      if (freed) reconcile();
       // One who has just come to rest may stand over one who asks, and no new intent says so.
       if (arrived) {
         arrived = false;

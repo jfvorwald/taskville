@@ -371,9 +371,13 @@ function ProjectAgents({
   const placedOnce = useRef(false);
   useLayoutEffect(() => {
     if (models === null) return;
-    nav.sync(models.intents, { place: !placedOnce.current, nowMs: navNow(clock) });
-    placedOnce.current = true;
     activeCrewIds.current = new Set(models.crew.map((v) => v.id));
+    nav.sync(models.intents, {
+      place: !placedOnce.current,
+      nowMs: navNow(clock),
+      crew: activeCrewIds.current,
+    });
+    placedOnce.current = true;
     // Crew owns its return/fade clock. Keep its last list row while its drawn anchor exists.
     const retained = crewEntries.current
       .filter(

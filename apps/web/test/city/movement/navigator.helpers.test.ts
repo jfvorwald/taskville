@@ -1,0 +1,122 @@
+import { describe, expect, it } from "vitest";
+import { CITY_LAYOUT } from "../../../src/city/layout/index.ts";
+import { createNavigator, type NavIntent } from "../../../src/city/movement/navigator.ts";
+
+// M11.29: a helper with no body holds no standing place. The crew layer draws helpers, so the
+// navigator is told where each one is drawn: a point, `null` for no body (behind the crew marker),
+// or `undefined` when it has not drawn a frame yet.
+
+const L = CITY_LAYOUT;
+type Point = { x: number; z: number };
+
+const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
+const INDEX = 1;
+const NODE = L.graph.nodes.filter((n) => n.kind === "plaza")[INDEX] as Point;
+const breakSpot = { kind: "plaza", index: INDEX } as const;
+
+const work = (id: string, area: NavIntent["area"], extra: Partial<NavIntent> = {}): NavIntent => ({
+  id,
+  area,
+  rest: "working",
+  ...extra,
+});
+
+/** A helper whose lead has left, and somebody else who wants the same plaza point for a break. */
+function onePoint() {
+  let drawn: Point | null | undefined;
+  const nav = createNavigator({ drawnAt: (id) => (id === "l:h" ? drawn : undefined) });
+  const helper = work("l:h", null, { parentId: "l", breakSpot });
+  const other = work("q", "review", { rest: "waiting", breakSpot });
+  let now = 0;
+  const run = (ms: number) => {
+    const end = now + ms;
+    while (now < end) {
+      now += 50;
+      nav.tick(now);
+    }
+  };
+  const at = (id: string) => {
+    const a = nav.get(id);
+    if (!a) throw new Error(`no agent ${id}`);
+    return a;
+  };
+  return {
+    nav,
+    run,
+    at,
+    helper,
+    other,
+    draw: (body: Point | null | undefined) => {
+      drawn = body;
+    },
+  };
+}
+
+describe("a plaza point held by a helper whose lead has left", () => {
+  it("is free while the helper has no body", () => {
+    const { nav, run, at, helper, other, draw } = onePoint();
+    draw(null);
+    nav.sync([helper, other], { place: true });
+    run(1_000);
+    expect(dist(at("q"), NODE)).toBeLessThan(0.01);
+  });
+
+  it("is its own while it has a body", () => {
+    const { nav, run, at, helper, other, draw } = onePoint();
+    draw({ x: 0, z: 0 });
+    nav.sync([helper, other], { place: true });
+    run(1_000);
+    expect(dist(at("q"), NODE)).toBeGreaterThan(1);
+  });
+
+  it("is its own while it is still on its way there", () => {
+    const { nav, run, at, helper, other, draw } = onePoint();
+    draw({ x: 0, z: 0 });
+    const desk = work("q", "review", { rest: "waiting" });
+    const elsewhere = work("l:h", null, { parentId: "l" });
+    nav.sync([elsewhere, desk], { place: true });
+    run(1_000);
+    expect(dist(at("l:h"), NODE)).toBeGreaterThan(1);
+    nav.sync([helper, desk]);
+    run(100);
+    expect(at("l:h").state).toBe("walking");
+    nav.sync([helper, other]);
+    run(30_000);
+    expect(dist(at("q"), NODE)).toBeGreaterThan(1);
+  });
+
+  it("goes to whoever was denied it once the helper is out of sight, with no new intent", () => {
+    const { nav, run, at, helper, other, draw } = onePoint();
+    draw({ x: 0, z: 0 });
+    nav.sync([helper, other], { place: true });
+    run(1_000);
+    draw(null);
+    run(30_000);
+    expect(dist(at("q"), NODE)).toBeLessThan(0.01);
+  });
+});
+
+// The navigator places people before the crew layer has drawn a frame, so it is told who belongs
+// to the crew with the snapshot.
+describe("a fresh page load with a lead that has left", () => {
+  const helpers = Array.from({ length: 4 }, (_, i) =>
+    work(`l:h${i}`, "test_lab", { parentId: "l" }),
+  );
+  const asker = work("a", "test_lab", { hold: true });
+
+  const load = (present: NavIntent[]) => {
+    const nav = createNavigator({ drawnAt: () => undefined });
+    const intents = [...present, ...helpers, asker];
+    nav.sync(intents, { place: true, crew: new Set(helpers.map(({ id }) => id)) });
+    nav.tick(0);
+    const a = nav.get("a");
+    if (!a) throw new Error("no asker");
+    return { x: a.x, z: a.z };
+  };
+
+  it("does not move an asker aside for helpers nobody has drawn", () => {
+    // With their lead still there they were always the crew's: the asker stands as it does then.
+    const withLead = load([work("l", "security")]);
+    expect(load([])).toEqual(withLead);
+  });
+});
