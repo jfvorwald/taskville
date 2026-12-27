@@ -804,7 +804,7 @@ it("leaves History by Escape when the selected person is not in the shown moment
   await vi.waitFor(() => expect(button(/^Back to live/u)).toBeUndefined(), WAIT);
 });
 
-it("puts the keyboard on the same request after it was opened by key, or else on Agents", async () => {
+it("puts the keyboard on the same request after it was opened by key, or else in the header", async () => {
   const { engine, last } = await app();
   press("3");
   await shows(`${last}-second`);
@@ -829,7 +829,54 @@ it("puts the keyboard on the same request after it was opened by key, or else on
   (document.activeElement as HTMLElement | null)?.blur();
   selectionStore.select(null);
   // The same person still asks something else: that is another request, so it is not taken.
+  // The way to whoever still waits is the header's count (M11.36).
+  await vi.waitFor(() => expect(document.activeElement).toBe(button(/^\d+ needs? you$/u)), WAIT);
+
+  // With nobody waiting there is no count, and Agents is the nearest thing.
+  press("1");
+  await shows("asker-1-first");
+  for (const [i, [agentId, requestId]] of [
+    ["asker-1", "asker-1-first"],
+    [last, `${last}-first`],
+  ].entries()) {
+    engine.publish({
+      ...emit(
+        "request.resolved",
+        { requestId, resolution: "answered_elsewhere" },
+        { agentId, sourceId: BRIDGE_SOURCE_ID, at: 21 + i },
+      ),
+      ingestSequence: engine.log("p").length + 1,
+      sourceEventId: `gone-${i}`,
+    });
+  }
+  await vi.waitFor(() => expect(button(/^\d+ needs? you$/u)).toBeUndefined(), WAIT);
+  (document.activeElement as HTMLElement | null)?.blur();
+  selectionStore.select(null);
   await vi.waitFor(() => expect(document.activeElement).toBe(button(/^Agents/u)), WAIT);
+});
+
+it("goes to the header's count when the one whose card was pressed has gone", async () => {
+  const { engine } = askers(2);
+  const emit = eventLog("p");
+  const idle = { agentId: "idle-1", sessionId: "session-idle-1" };
+  const next = (event: ReturnType<typeof emit>, id: string) => ({
+    ...event,
+    ingestSequence: engine.log("p").length + 1,
+    sourceEventId: id,
+  });
+  engine.publish(next(register(emit, "idle-1"), "idle-registered"));
+  engine.publish(next(emit("session.started", {}, idle), "idle-started"));
+  await appOn(engine, "p", DESKTOP);
+  const card = () =>
+    document.querySelector<HTMLElement>('[data-testid="agent-label"][data-agent-id="idle-1"]');
+  await vi.waitFor(() => expect(card()).not.toBeNull(), WAIT);
+  await userEvent.click(card() as HTMLElement);
+  await vi.waitFor(() => expect(one("agent-panel")).not.toBeNull(), WAIT);
+  engine.publish(next(emit("session.ended", {}, { ...idle, at: 20 }), "idle-ended"));
+  await vi.waitFor(() => expect(card()).toBeNull(), WAIT);
+  (document.activeElement as HTMLElement | null)?.blur();
+  selectionStore.select(null);
+  await vi.waitFor(() => expect(document.activeElement).toBe(button(/^\d+ needs? you$/u)), WAIT);
 });
 
 const picker = () => document.querySelector<HTMLSelectElement>('select[aria-label="Project"]');

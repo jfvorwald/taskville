@@ -6,7 +6,7 @@ import { AGENTS_BUTTON, drawer } from "../agent-list/drawer.ts";
 import { type CardListProps, useCardList } from "../miniature/list.ts";
 import { type Card, requestRef } from "../miniature/model.ts";
 import { useSettingsOpen, useToggleSettings } from "../settings/open.tsx";
-import { singleKey, typing } from "./keys.ts";
+import { REQUESTS_BUTTON, singleKey, typing } from "./keys.ts";
 
 // M11.18: the keys that open a request (1 to 9, N, Alt+Shift+N), Escape for the settings, and the
 // way back for the keyboard from whatever was opened. None of them answers a request: they select,
@@ -83,10 +83,13 @@ function backFrom(left: Left, projectId: string): HTMLElement | null {
     ref === undefined
       ? null
       : (find(`${CARD}[data-refs~="${ref}"]`) ?? find(`[data-holds~="${ref}"]`));
-  if (itself !== null || left.byKey) return itself ?? find(`[${AGENTS_BUTTON}]`);
+  // The header's count leads on to whoever still waits; with nobody waiting there is none.
+  const header = () => find(`[${REQUESTS_BUTTON}]`);
+  if (itself !== null || left.byKey) return itself ?? header() ?? find(`[${AGENTS_BUTTON}]`);
   return (
     (left.listed ? find(BUTTON) : null) ??
     find(`${CARD}[data-agent-id="${CSS.escape(left.agent)}"]`) ??
+    header() ??
     find(CARD) ??
     find(`[${AGENTS_BUTTON}]`)
   );

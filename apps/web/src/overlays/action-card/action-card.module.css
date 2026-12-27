@@ -19,6 +19,16 @@
   font-size: 0.875rem;
 }
 
+/* Under the desktop size it is a sheet: all of the reading area, so no row of the list shows
+   under it. */
+@media (max-width: 1189px), (max-height: 704px) {
+  .card {
+    min-height: 100%;
+    border-width: 1px 0 0;
+    border-radius: 0;
+  }
+}
+
 /* A light theme's ground is only shaded, or its text would drown in it. */
 :global(
     :root[data-mode="day"]:is([data-theme="aero"], [data-theme="solarpunk"], [data-theme="steampunk"])

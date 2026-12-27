@@ -916,3 +916,53 @@ it.each([
     expect(onTop(closeSheet() as Element), "close").toBe(true);
   }, WAIT);
 });
+
+// M11.36: under the desktop size what is opened is one sheet over the reading area, not a box with
+// the list around it and its way out somewhere else.
+it.each([
+  ["a phone", PHONE],
+  ["a small window", { width: 1024, height: 768 }],
+  ["a short window", COMPACT],
+])(
+  "covers the reading area with the review card and the agent panel on %s",
+  async (_name, size) => {
+    const { engine } = askers(2);
+    const emit = eventLog("p");
+    const idle = { agentId: "idle-1", sessionId: "session-idle-1" };
+    const more = [register(emit, "idle-1"), emit("session.started", {}, idle)];
+    engine.add("p", [
+      ...engine.log("p"),
+      ...more.map((event, i) => ({
+        ...event,
+        ingestSequence: engine.log("p").length + i + 1,
+        sourceEventId: `idle-${i}`,
+      })),
+    ]);
+    await appOn(engine, "p", size);
+    await vi.waitFor(() => expect(movementLabels.getSnapshot()).toHaveLength(3), WAIT);
+
+    for (const [who, open] of [
+      ["asker-1", "action-card"],
+      ["idle-1", "agent-panel"],
+    ] as const) {
+      selectionStore.select(who);
+      await vi.waitFor(() => expect(one(open)).not.toBeNull(), WAIT);
+      await vi.waitFor(() => expect(closeSheet()).toBeDefined(), WAIT);
+      const sheet = one(open)?.getBoundingClientRect() as DOMRect;
+      expect([sheet.left, sheet.right, sheet.bottom], open).toEqual([0, size.width, size.height]);
+      // Nothing of the list beside it, above it or under it.
+      for (const row of rows()) {
+        const box = row.getBoundingClientRect();
+        if (box.height === 0) continue;
+        expect(box.top, `${open} ${row.textContent}`).toBeGreaterThanOrEqual(sheet.top);
+      }
+      // Its way out stands in its own corner.
+      const close = closeSheet()?.getBoundingClientRect() as DOMRect;
+      expect(close.top, open).toBeGreaterThanOrEqual(sheet.top);
+      expect(close.top - sheet.top, open).toBeLessThanOrEqual(8);
+      expect(sheet.right - close.right, open).toBeLessThanOrEqual(8);
+      selectionStore.select(null);
+      await vi.waitFor(() => expect(one(open)).toBeNull(), WAIT);
+    }
+  },
+);

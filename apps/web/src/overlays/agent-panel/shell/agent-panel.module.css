@@ -24,6 +24,16 @@
   overflow-y: auto;
 }
 
+/* Under the desktop size it is a sheet: all of the reading area, with Close in its corner. */
+@media (max-width: 1189px), (max-height: 704px) {
+  .panel {
+    width: auto;
+    min-height: 100%;
+    margin: 0;
+    border-radius: 0;
+  }
+}
+
 .crumbs {
   display: flex;
   flex: none;

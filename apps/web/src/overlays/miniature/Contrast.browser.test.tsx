@@ -414,12 +414,24 @@ it.each([
     expect(found).toBeDefined();
     return found as HTMLElement;
   }, WAIT);
+  // The marks of its timeline, a sign each, are text of their own.
+  await vi.waitFor(
+    () => expect(new Set(all("[data-marker]").map((m) => m.dataset.marker)).size).toBe(3),
+    WAIT,
+  );
   const faults: string[] = [];
   for (const theme of THEMES) {
     for (const mode of MODES) {
       getSettingsStore().set("theme", theme);
       getSettingsStore().set("dayNight", mode);
       await new Promise((done) => setTimeout(done, 250));
+      for (const mark of all("[data-marker]")) {
+        const said = `${theme} ${mode} ${mark.dataset.marker}`;
+        const read = ratio(rgba(getComputedStyle(mark).color), behind(mark));
+        if (read < 4.5) faults.push(`${said}: ${read.toFixed(2)}`);
+        const edge = ratio(rgba(getComputedStyle(mark).borderTopColor), behind(mark));
+        if (edge < 3) faults.push(`${said} outline: ${edge.toFixed(2)}`);
+      }
       for (const words of [pill, ...all("span", pill)]) {
         const read = ratio(rgba(getComputedStyle(words).color), behind(words));
         if (read < 4.5) faults.push(`${theme} ${mode} "${words.textContent}": ${read.toFixed(2)}`);

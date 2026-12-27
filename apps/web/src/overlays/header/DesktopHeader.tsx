@@ -16,6 +16,7 @@ import { getSettingsStore } from "../settings/store.ts";
 import type { OtherProjectNeedsYou } from "./attention.ts";
 import { describeCounts, formatCounts } from "./counts.ts";
 import styles from "./header.module.css";
+import { REQUESTS_BUTTON } from "./keys.ts";
 import { HEADER_SLOTS } from "./slots.ts";
 
 export interface DesktopHeaderProps {
@@ -193,6 +194,7 @@ export function DesktopHeader(props: DesktopHeaderProps) {
                     ? `${recorded ? "Live: " : ""}${waiting} ${waiting === 1 ? "needs you" : "need you"}`
                     : undefined
                 }
+                {...{ [REQUESTS_BUTTON]: "" }}
                 onClick={onOldest}
                 aria-keyshortcuts={singleKeys ? "N Alt+Shift+N" : "Alt+Shift+N"}
               >
