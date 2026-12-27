@@ -673,9 +673,15 @@ describe("requests", () => {
     ["a deletion", ["*** Delete File: /p/old.py"], "Delete old.py"],
     [
       "a move",
-      ["*** Update File: /p/src/greet.py", "*** Move to: /p/src/hello.py", "@@", "-a", "+b"],
+      ["*** Update File: /p/src/greet.py", "*** Move to: /p/src/hello.py", "@@", " a", " \tb"],
       "Move greet.py to hello.py",
     ],
+    [
+      "a move that changes the file",
+      ["*** Update File: /p/src/greet.py", "*** Move to: /p/src/hello.py", "@@", " a", "+b"],
+      "Edit and move greet.py to hello.py",
+    ],
+    ["one file in two parts", [...EDIT, ...EDIT], "Edit greet.py"],
     [
       "one kind in several files",
       [...EDIT, "*** Update File: /p/src/main.py", "@@", "-a", "+b"],
@@ -722,6 +728,7 @@ describe("requests", () => {
     // Codex takes an indented header too, where the lines above it are not an edit's.
     ["one with an indented header", patch("*** Add File: /p/a", "+a", " *** Delete File: /p/b")],
     ["one with a header among an edit's lines", patch(...EDIT, " *** Delete File: /p/b")],
+    ["one with a line that starts with a tab", patch(...EDIT, "\tc")],
     ["one with other text", patch("*** Delete File: /p/old.py", "and tidy up")],
     ["one with an unsigned line", patch("*** Add File: /p/a", "+a", "b")],
   ])("says Input unknown when a patch is %s", (_, text) => {

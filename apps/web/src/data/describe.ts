@@ -195,7 +195,7 @@ export const recordsPlainCommand = (requestId: string, toolName: string | undefi
 
 const PATCH_HEADER = /^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$/;
 /** In the order they are said: what is lost comes first, where a card cuts nothing off. */
-const PATCH_VERBS = ["delete", "move", "edit", "write"] as const;
+const PATCH_VERBS = ["delete", "edit and move", "move", "edit", "write"] as const;
 
 /**
  * What a complete Codex patch does to which files. It never says less than the patch does: one with
@@ -221,9 +221,9 @@ function patchInput(patch: string | undefined, known: readonly string[]): string
       if (!line.startsWith("+")) return undefined;
     } else if (file === undefined || file.verb === "delete") return undefined;
     // A space before the stars may be Codex's own leniency or a line of the file.
-    else if (line !== "*** End of File" && !/^(?:$|@@|[+-]|\s(?!\s*\*\*\* ))/u.test(line)) {
+    else if (line !== "*** End of File" && !/^(?:$|@@|[+-]| (?!\s*\*\*\* ))/u.test(line)) {
       return undefined;
-    }
+    } else if (file.verb === "move" && /^[+-]/u.test(line)) file.verb = "edit and move";
     fresh = header !== undefined && header !== "Move to";
   }
   const all = [
@@ -232,9 +232,11 @@ function patchInput(patch: string | undefined, known: readonly string[]): string
   ];
   const name = (path: string) => fileSuffix(path, all);
   const said = PATCH_VERBS.flatMap((verb) => {
-    const [first, ...others] = files.filter((file) => file.verb === verb);
+    const those = files.filter((file) => file.verb === verb);
+    const [first] = those;
     if (first === undefined) return [];
-    if (others.length > 0) return `${verb} ${others.length + 1} files`;
+    const distinct = new Set(those.map(({ path, to }) => `${path}\n${to}`)).size;
+    if (distinct > 1) return `${verb} ${distinct} files`;
     return `${verb} ${name(first.path)}${first.to === undefined ? "" : ` to ${name(first.to)}`}`;
   });
   const line = said.join(", ");
