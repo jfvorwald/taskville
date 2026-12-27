@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { type CallSpec, paint, renderConstrained, slot } from "./liveKit.tsx";
+import { type CallSpec, paint, renderConstrained, slot, turn } from "./liveKit.tsx";
 
 // #614: an iPhone ignores a scroll position set while a finger drags, so there the virtualizer
 // holds its corrections back until the drag is over. A file of its own: it asks for the browser
@@ -52,4 +52,27 @@ it("keeps the reader's row while a finger scrolls and rows above it grow one aft
   await paint();
   expect(Math.abs(at(row) - place)).toBeLessThanOrEqual(4);
   view().dispatchEvent(new TouchEvent("touchend", { bubbles: true }));
+});
+
+// Its first scroll event comes up to a quarter of a second after the finger has left. It is known
+// for a fling only because the finger was seen to drag.
+it("lets a fling run on where a row grew before the drag was reported", async () => {
+  await renderConstrained(specs);
+  await paint();
+  view().dispatchEvent(new TouchEvent("touchstart", { bubbles: true }));
+  const target = above().at(-1);
+  view().scrollTop -= 200;
+  grow(target, 40);
+  await paint();
+  view().dispatchEvent(new TouchEvent("touchend", { bubbles: true }));
+  await turn(220);
+  view().scrollTop -= 60;
+  await paint();
+  const flung = view().scrollTop;
+  const row = firstSeen();
+  const place = at(row);
+  grow(above().at(-1), 90);
+  await paint();
+  expect(view().scrollTop).toBe(flung);
+  expect(Math.abs(at(row) - place)).toBeLessThanOrEqual(4);
 });

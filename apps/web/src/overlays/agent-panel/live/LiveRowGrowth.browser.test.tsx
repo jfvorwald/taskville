@@ -337,6 +337,39 @@ describe("a row above the view changes size in the frame of a reader's scroll", 
     expect(top(index) - viewport().getBoundingClientRect().top).toBeCloseTo(offset, -1);
   });
 
+  // The virtualizer looks at the view by itself 150 ms after the last scroll. A move it has seen
+  // that way must not be told to it again.
+  it("a move is counted once where the virtualizer saw it first", async () => {
+    onTestFinished(() => getSettingsStore().set("strictAttribution", false));
+    await mount();
+    await scrollTo(0);
+    await new Promise((r) => setTimeout(r, 200));
+    let asked = Number.NaN;
+    const once = { once: true, capture: true };
+    // Set before and after the virtualizer sets its own, so they run right around it.
+    window.addEventListener(
+      "scroll",
+      () =>
+        setTimeout(() => {
+          viewport().scrollTop += 1200;
+          asked = viewport().scrollTop;
+        }, 150),
+      once,
+    );
+    viewport().addEventListener(
+      "scroll",
+      () =>
+        // The rows met on the way are drawn and measured before the browser reports the scroll.
+        setTimeout(() => act(() => getSettingsStore().set("strictAttribution", true)), 150),
+      { once: true },
+    );
+    viewport().scrollTop += 100;
+    await expect.poll(() => asked).toBeGreaterThan(0);
+    await paint();
+    // A few pixels for each of them.
+    expect(Math.abs(viewport().scrollTop - asked)).toBeLessThan(150);
+  });
+
   it("a reader who had stopped already is not put back either", async () => {
     await mount();
     await scrollTo(viewport().scrollTop - 1000);

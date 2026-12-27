@@ -1,5 +1,6 @@
 import {
   elementScroll,
+  observeElementOffset,
   observeWindowOffset,
   observeWindowRect,
   useVirtualizer,
@@ -1158,8 +1159,9 @@ function LiveFeed({
   // The offset the virtualizer last wrote, so its measurement corrections are not read as a
   // reader. Only until the browser reports a scroll: a reader may come back to the same place.
   const written = useRef<number | null>(null);
-  // Where the virtualizer takes the view to be: what it last asked for, or was last told.
-  const told = useRef<number | null>(null);
+  // Where the virtualizer last put the view or saw it, and how it is told of a scroll.
+  const seen = useRef<number | null>(null);
+  const report = useRef<((offset: number, isScrolling: boolean) => void) | null>(null);
   // The offset follow last pinned or a scroll event last reported. A move since then that no
   // event has reported yet is a reader's scroll still on its way.
   const settled = useRef<number | null>(null);
@@ -1246,10 +1248,18 @@ function LiveFeed({
   }, [items]);
   const virtualizer = useVirtualizer<HTMLElement, HTMLDivElement>({
     ...(page ? pageScroll : {}),
+    observeElementOffset: (instance, tell) => {
+      const heard = (offset: number, isScrolling: boolean) => {
+        seen.current = offset;
+        tell(offset, isScrolling);
+      };
+      report.current = heard;
+      return (page ? pageScroll.observeElementOffset : observeElementOffset)(instance, heard);
+    },
     scrollToFn: (offset, options, instance) => {
       (page ? pageScroll.scrollToFn : elementScroll)(offset, options, instance);
       written.current = viewport?.scrollTop ?? null;
-      told.current = offset + (options.adjustments ?? 0);
+      seen.current = written.current;
     },
     count: items.length,
     getScrollElement: () => (page as unknown as HTMLElement | null) ?? viewport,
@@ -1275,16 +1285,11 @@ function LiveFeed({
     // that correction for a re-measured row while the last scroll was upward and still settling,
     // so a row growing just after the reader scrolled up pushed the whole view down.
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) => {
-      // It corrects from the last offset it was told, which would undo a move not reported yet.
-      // Its offset may be ahead of the view by a correction it holds back while a finger scrolls,
-      // so it moves by as much as the view did.
+      // It corrects from the last offset it saw, which would undo a move the browser has not
+      // reported yet. It is told of that move first, as the browser will.
       noticeReader();
       const top = viewport?.scrollTop ?? 0;
-      const own = written.current !== null && Math.abs(top - written.current) <= 1;
-      if (!own && told.current !== null && instance.scrollOffset !== null) {
-        instance.scrollOffset += top - told.current;
-        told.current = top;
-      }
+      if (seen.current !== null && Math.abs(top - seen.current) > 1) report.current?.(top, true);
       // An earlier resize in the same observer delivery may already have moved the offset while
       // the cached positions, and so `item`, stayed stale. getTotalSize recomputes measurements
       // after a size change; judge this row by its current start and its not yet updated size.
@@ -1441,7 +1446,6 @@ function LiveFeed({
       // Something that scrolls inside a row says nothing of this view.
       if (event.target !== events) return;
       settled.current = viewport.scrollTop;
-      told.current = viewport.scrollTop;
       if (
         distanceFromBottom(viewport) > FOLLOW_THRESHOLD &&
         !(written.current !== null && Math.abs(viewport.scrollTop - written.current) <= 1)
