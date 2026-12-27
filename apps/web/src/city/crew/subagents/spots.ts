@@ -313,30 +313,25 @@ const RIGHT = { x: (screenX.x - screenOrigin.x) / ZOOM, z: (screenZ.x - screenOr
 /** Whether the default view shows the head and most of the body of a helper standing at `at`. */
 function inView(at: Point): boolean {
   const feet = projectToScreen({ x: at.x, y: 0, z: at.z }, ZOOM, DESKTOP, CITY_CAMERA);
-  const near = PART_OUTLINES.filter(
-    (part) =>
-      part.left < feet.x + 13 &&
-      part.right > feet.x - 13 &&
-      part.top < feet.y - 10 &&
-      part.bottom > feet.y - 60,
-  );
-  if (near.length === 0) return true;
+  // Asked for thousands of places where nothing near is in view: no list is made unless needed.
+  let near: typeof PART_OUTLINES | undefined;
+  for (const part of PART_OUTLINES) {
+    if (part.left >= feet.x + 13 || part.right <= feet.x - 13) continue;
+    if (part.top >= feet.y - 10 || part.bottom <= feet.y - 60) continue;
+    near ??= [];
+    near.push(part);
+  }
+  if (near === undefined) return true;
   const hidden = (across: number, up: number) => {
+    const x = at.x + (RIGHT.x * across) / ZOOM;
+    const z = at.z + (RIGHT.z * across) / ZOOM;
     const point = { x: feet.x + across, y: feet.y - up };
+    // The box first: it is the cheaper of the two, and rules most parts out.
     return near.some(
       ({ outline, box }) =>
+        rayHitsBox(x, up / UP_PX, z, TOWARD.x, TOWARD.y, TOWARD.z, box, 0) &&
         outline.every(
           (from, i) => turns(from, outline[(i + 1) % outline.length] as OnScreen, point) >= 0,
-        ) &&
-        rayHitsBox(
-          at.x + (RIGHT.x * across) / ZOOM,
-          up / UP_PX,
-          at.z + (RIGHT.z * across) / ZOOM,
-          TOWARD.x,
-          TOWARD.y,
-          TOWARD.z,
-          box,
-          0,
         ),
     );
   };
@@ -698,7 +693,7 @@ type Placement = (typeof FALLBACK_GRID)[number];
 // As far from the parent as a helper goes to stay in view.
 const NEAR_M = 4.2;
 const NEAR_GRID = [...FIRST_CHOICES, ...FALLBACK_GRID.filter(({ radius }) => radius <= NEAR_M)];
-const FINE_STEP = 0.1;
+const FINE_STEP = 0.2;
 const FINE_GRID = Array.from({ length: (2 * NEAR_M) / FINE_STEP + 1 }, (_, i) => i * FINE_STEP)
   .flatMap((x, _, steps) =>
     steps.map((z) => asPlacement(spotFrom({ x: x - NEAR_M, z: z - NEAR_M }))),
@@ -1082,7 +1077,7 @@ export class CrewFormation {
         : [...slots, ...WAITING_PLACES].filter((place) => distance(place, parent) > OWN_PLACE);
     const leavesPlaces = (spot: Point) => {
       const at = atWorld(parent, spot, reach);
-      return theirs.every((place) => distance(at, place) >= LINE_CLEARANCE);
+      return theirs.every((place) => squaredGap(at, place) >= LINE_CLEARANCE ** 2);
     };
     const clear = (spot: Placement) => {
       if (!leavesPlaces(spot)) return false;
@@ -1194,6 +1189,8 @@ export class CrewFormation {
       if (planning && spot && door !== undefined) taken.push(wayHome(spot, door));
     }
 
+    // Whether a point of the fine grid is shown and open ground: the same for every helper.
+    const open = new Map<Placement, boolean>();
     let cursor = 0;
     let overflow = 0;
     for (let index = 0; index < count; index++) {
@@ -1244,8 +1241,15 @@ export class CrewFormation {
         };
         const shown = (c: Placement | undefined) => !!c && fits(c);
         // In view, with a way home on the ground, whatever ways the others take.
-        const straightIn = (c: Placement) =>
-          spaced(c) && clear(c) && seen(c) && !!freeWay(c, [], onFoot, sideDoor(c, line));
+        const straightIn = (c: Placement) => {
+          if (!spaced(c)) return false;
+          let ground = open.get(c);
+          if (ground === undefined) {
+            ground = seen(c) && clear(c);
+            open.set(c, ground);
+          }
+          return ground && !!freeWay(c, [], onFoot, sideDoor(c, line));
+        };
         spot =
           usual.find(shown) ??
           NEAR_GRID.find((c) => roomy(c) && fits(c)) ??
