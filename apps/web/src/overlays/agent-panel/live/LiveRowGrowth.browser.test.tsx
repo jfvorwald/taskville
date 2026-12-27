@@ -1,11 +1,12 @@
-import { useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, useState } from "react";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import type { EvidenceResponse } from "../../../../../engine/src/feed/evidence.ts";
 import type { ToolCallFrame } from "../../../../../engine/src/feed/subscriber.ts";
 import { initialState } from "../../../data/domain.ts";
 import { createDataStore } from "../../../data/store.ts";
+import { getSettingsStore } from "../../settings/index.ts";
 import { LiveTab } from "./LiveTab.tsx";
 import { openDetails } from "./liveKit.tsx";
 
@@ -291,6 +292,20 @@ describe("a row above the view changes size in the frame of a reader's scroll", 
     await expect.element(jump()).toBeVisible();
   });
 
+  // As output streams in: what changes the row is a commit, and it comes before the scroll event.
+  it("a page up stays there also where a render comes between the two", async () => {
+    onTestFinished(() => getSettingsStore().set("strictAttribution", false));
+    await mount();
+    const target = row(above())?.querySelector("article") as HTMLElement;
+    viewport().scrollTop -= viewport().clientHeight;
+    const { index, offset } = firstVisible();
+    act(() => getSettingsStore().set("strictAttribution", true));
+    target.style.marginBottom = "40px";
+    await paint();
+    expect(top(index) - viewport().getBoundingClientRect().top).toBeCloseTo(offset, -1);
+    await expect.element(jump()).toBeVisible();
+  });
+
   it("a short way up from the newest stays there too, with the row still above", async () => {
     await mount();
     const first = above() - 4;
@@ -303,6 +318,23 @@ describe("a row above the view changes size in the frame of a reader's scroll", 
     await paint();
     expect(top(index) - viewport().getBoundingClientRect().top).toBeCloseTo(offset, 0);
     await expect.element(jump()).toBeVisible();
+  });
+
+  // Breaks if a correction made long ago still passes for one that the browser has yet to report.
+  it("a reader who comes back to where a row above once put the view stays there", async () => {
+    await mount();
+    await scrollTo(viewport().scrollTop - 1000);
+    const before = viewport().scrollTop;
+    await grow(above());
+    const corrected = viewport().scrollTop;
+    expect(corrected).toBeGreaterThan(before);
+    await scrollTo(corrected + 300);
+    const target = row(above() - 3)?.querySelector("article") as HTMLElement;
+    viewport().scrollTop = corrected;
+    const { index, offset } = firstVisible();
+    target.style.marginBottom = "40px";
+    await paint();
+    expect(top(index) - viewport().getBoundingClientRect().top).toBeCloseTo(offset, -1);
   });
 
   it("a reader who had stopped already is not put back either", async () => {

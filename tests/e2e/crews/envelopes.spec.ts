@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { type Engine, postHook, readRecording, startEngine, TEAM_FIXTURE } from "./harness.ts";
-import { expect, test } from "./playwright.ts";
+import { expect, type Page, test } from "./playwright.ts";
 
 // M5.04 (#63) clip: the recorded in-process team (fixtures/claude-code/team/in-process.jsonl) is
 // replayed untouched through the telemetry route with video on, and a paper envelope must appear
@@ -18,6 +18,17 @@ const FIRST_MESSAGE_SEQ = 40; // pip's SendMessage to bo; the crew mapper emits 
 const STEP_PX = 6;
 
 let engine: Engine;
+
+/** Stops the page's clock a little ahead of now; further ahead where the page was too slow. */
+async function pauseClock(page: Page) {
+  for (let ahead = 1_000; ; ahead *= 2) {
+    try {
+      return await page.clock.pauseAt((await page.evaluate(() => Date.now())) + ahead);
+    } catch (error) {
+      if (ahead > 8_000) throw error;
+    }
+  }
+}
 
 test.afterAll(async () => {
   test.setTimeout(30_000);
@@ -69,7 +80,7 @@ test("a teammate message flies as an envelope that says who wrote to whom", asyn
 
   const sent = recording.find((r) => r.seq === FIRST_MESSAGE_SEQ);
   if (sent === undefined) throw new Error("recording has no seq 40");
-  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
+  await pauseClock(page);
   await postHook(engine, sent);
   let label: string | null = null;
   const until = Date.now() + 60_000;

@@ -17,7 +17,8 @@ import { HistoryProvider } from "../ui/HistoryProvider.tsx";
 import { CityComposition, position } from "./fixtures/composition.tsx";
 
 const START = Date.parse("2026-10-30T12:00:00Z");
-// A merge needs no agent anchor. A later event leaves room to observe the crossing before EOF.
+// A merge needs no agent anchor. A much later event leaves a minute to observe the crossing before
+// EOF, also at 600x on a busy machine.
 const log = [
   LOG[0],
   {
@@ -34,8 +35,8 @@ const log = [
   storedEnvelopeSchema.parse({
     ...event,
     ingestSequence: i + 1,
-    occurredAt: new Date(START + [0, 500, 600_000][i]).toISOString(),
-    receivedAt: new Date(START + [0, 500, 600_000][i]).toISOString(),
+    occurredAt: new Date(START + [0, 500, 36_000_000][i]).toISOString(),
+    receivedAt: new Date(START + [0, 500, 36_000_000][i]).toISOString(),
   }),
 );
 const cleanups: Array<() => Promise<void>> = [];

@@ -1155,8 +1155,11 @@ function LiveFeed({
   const [scrollMargin, setScrollMargin] = useState(0);
   const [following, setFollowing] = useState(true);
   const followingRef = useRef(true);
-  // The offset the virtualizer last wrote, so its measurement corrections are not read as a reader.
+  // The offset the virtualizer last wrote, so its measurement corrections are not read as a
+  // reader. Only until the browser reports a scroll: a reader may come back to the same place.
   const written = useRef<number | null>(null);
+  // Where the virtualizer takes the view to be: what it last asked for, or was last told.
+  const told = useRef<number | null>(null);
   // The offset follow last pinned or a scroll event last reported. A move since then that no
   // event has reported yet is a reader's scroll still on its way.
   const settled = useRef<number | null>(null);
@@ -1167,18 +1170,18 @@ function LiveFeed({
     setFollowing(false);
   }, []);
   /**
-   * Whether the view stands where neither follow nor the virtualizer put it: a reader's scroll,
-   * which the browser reports only on its next frame. It is taken as reported, and following ends
-   * where the scroll event would end it.
+   * Takes note of a reader's scroll that the browser reports only on its next frame: the view
+   * stands where neither follow nor the virtualizer put it. Following ends where that report would
+   * end it.
    */
   const noticeReader = useCallback(() => {
-    if (!viewport || settled.current === null) return false;
+    if (!viewport || settled.current === null) return;
     const top = viewport.scrollTop;
-    if (Math.abs(top - settled.current) <= 1) return false;
-    if (written.current !== null && Math.abs(top - written.current) <= 1) return false;
+    if (Math.abs(top - settled.current) <= 1) return;
+    if (written.current !== null && Math.abs(top - written.current) <= 1) return;
     settled.current = top;
+    written.current = null;
     if (distanceFromBottom(viewport) > FOLLOW_THRESHOLD) pauseFollow();
-    return true;
   }, [viewport, pauseFollow]);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   // A reader's choice per entry. Without one, only the newest failed entry is open.
@@ -1246,6 +1249,7 @@ function LiveFeed({
     scrollToFn: (offset, options, instance) => {
       (page ? pageScroll.scrollToFn : elementScroll)(offset, options, instance);
       written.current = viewport?.scrollTop ?? null;
+      told.current = offset + (options.adjustments ?? 0);
     },
     count: items.length,
     getScrollElement: () => (page as unknown as HTMLElement | null) ?? viewport,
@@ -1271,8 +1275,16 @@ function LiveFeed({
     // that correction for a re-measured row while the last scroll was upward and still settling,
     // so a row growing just after the reader scrolled up pushed the whole view down.
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) => {
-      // It corrects from the last offset it heard of, which would undo a scroll not reported yet.
-      if (viewport && noticeReader()) instance.scrollOffset = viewport.scrollTop;
+      // It corrects from the last offset it was told, which would undo a move not reported yet.
+      // Its offset may be ahead of the view by a correction it holds back while a finger scrolls,
+      // so it moves by as much as the view did.
+      noticeReader();
+      const top = viewport?.scrollTop ?? 0;
+      const own = written.current !== null && Math.abs(top - written.current) <= 1;
+      if (!own && told.current !== null && instance.scrollOffset !== null) {
+        instance.scrollOffset += top - told.current;
+        told.current = top;
+      }
       // An earlier resize in the same observer delivery may already have moved the offset while
       // the cached positions, and so `item`, stayed stale. getTotalSize recomputes measurements
       // after a size change; judge this row by its current start and its not yet updated size.
@@ -1423,16 +1435,20 @@ function LiveFeed({
     if (!viewport) return;
     // Following is judged by the distance from the bottom, not by the direction of a change: a
     // measurement correction can move scrollTop up while the view is still at the bottom.
-    const onScroll = () => {
+    // The page scroller's scroll events are dispatched to its document, not to the element.
+    const events = isPage(viewport) ? viewport.ownerDocument : viewport;
+    const onScroll = (event: Event) => {
+      // Something that scrolls inside a row says nothing of this view.
+      if (event.target !== events) return;
       settled.current = viewport.scrollTop;
+      told.current = viewport.scrollTop;
       if (
         distanceFromBottom(viewport) > FOLLOW_THRESHOLD &&
         !(written.current !== null && Math.abs(viewport.scrollTop - written.current) <= 1)
       )
         pauseFollow();
+      written.current = null;
     };
-    // The page scroller's scroll events are dispatched to its document, not to the element.
-    const events = isPage(viewport) ? viewport.ownerDocument : viewport;
     events.addEventListener("scroll", onScroll, { passive: true, capture: true });
     return () => events.removeEventListener("scroll", onScroll, true);
   }, [viewport, pauseFollow]);
@@ -1479,7 +1495,6 @@ function LiveFeed({
       if (Math.abs(drift) > 0.5) {
         viewport.scrollTop += drift;
         held.at = viewport.scrollTop;
-        written.current = viewport.scrollTop;
         settled.current = viewport.scrollTop;
       }
     }
