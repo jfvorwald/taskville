@@ -363,3 +363,75 @@ it.each([
   await expect.poll(veil, WAIT).toBeUndefined();
   expect(aged()).toBeUndefined();
 });
+
+// M11.43: "partial" and "loading" qualify the count beside them, and are set like it.
+
+const type = (element: Element) => {
+  const { fontSize, fontStyle } = getComputedStyle(element);
+  return { fontSize, fontStyle };
+};
+
+/** The boxes of the header's row that meet one another or leave the window. */
+function crowding(): string[] {
+  const boxes = [
+    ...document.querySelectorAll('[data-whole] :is(button, select, [role="img"])'),
+  ].flatMap((element) => {
+    const box = element.getBoundingClientRect();
+    return box.width === 0 ? [] : [{ name: element.textContent || element.ariaLabel, box }];
+  });
+  return boxes.flatMap(({ name, box }, at) => [
+    ...(box.right > window.innerWidth + 0.5 || box.left < -0.5 ? [`${name} leaves`] : []),
+    ...(box.top > 44 ? [`${name} is on a second row`] : []),
+    ...boxes
+      .slice(at + 1)
+      .filter(
+        ({ box: other }) =>
+          Math.min(box.right, other.right) - Math.max(box.left, other.left) > 0.5 &&
+          Math.min(box.bottom, other.bottom) - Math.max(box.top, other.top) > 0.5,
+      )
+      .map((other) => `${name} covers ${other.name}`),
+  ]);
+}
+
+it.each([
+  [1440, 900],
+  [1190, 705],
+  [1280, 720],
+  [2560, 1440],
+])("sets partial and loading like the counts beside them, %i x %i", async (width, height) => {
+  await page.viewport(width, height);
+  await city((engine) => {
+    // Four projects: one asks, one is being read, one was not read.
+    const emit = eventLog("p");
+    const person = register(emit, "p-person");
+    const asks = emit(
+      "request.opened",
+      { requestId: "r1", kind: "input" },
+      { agentId: "p-person" },
+    );
+    engine.add("p", [person, asks]);
+    for (const project of ["r", "s"]) {
+      engine.add(project, [register(eventLog(project), `${project}-person`)]);
+    }
+    engine.hold(snapshotOfQ);
+    engine.fail((url) => isSnapshot(url) && url.includes("/r/"), garbled, 1_000);
+  });
+  await expect.element(tab("Project q: loading"), WAIT).toBeVisible();
+  await expect.element(tab("Project r: not loaded"), WAIT).toBeVisible();
+  await expect.element(tab("Project p: 1 needs you"), WAIT).toBeVisible();
+  await document.fonts.ready;
+
+  const badge = tab("Project p: 1 needs you").element().lastElementChild as Element;
+  for (const [name, mark] of [
+    ["Project q: loading", "loading"],
+    ["Project r: not loaded", "not loaded"],
+  ] as const) {
+    const said = tab(name).element().lastElementChild as Element;
+    expect(said.textContent).toBe(mark);
+    expect(type(said)).toEqual(type(badge));
+  }
+  const agents = page.getByRole("button", { name: /^Agents/u }).element();
+  expect(partialSign().element().textContent).toBe("partial");
+  expect(type(partialSign().element())).toEqual(type(agents));
+  expect(crowding()).toEqual([]);
+});

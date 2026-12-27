@@ -182,10 +182,10 @@
   background: var(--tv-project);
 }
 
+/* In the place of a project's count, so set like one. */
 .unread {
   flex: none;
-  font-size: 0.75rem;
-  font-style: italic;
+  font-size: 0.875rem;
   white-space: nowrap;
 }
 
@@ -255,11 +255,11 @@
   white-space: nowrap;
 }
 
+/* It qualifies the counts beside it, so set like them. */
 .partial {
   align-self: center;
   margin-inline-end: 4px;
-  font-size: 0.75rem;
-  font-style: italic;
+  font-size: calc(16 * var(--tv-u, 1px));
   white-space: nowrap;
 }
 
@@ -336,6 +336,15 @@
 
   .filter bdi {
     max-width: 10ch;
+  }
+}
+
+/* While the totals are partial, "partial" and a project's "loading" need room in the row: where
+   there are three filters or more on a narrow desktop, the name gives way to its mark, as it does
+   on a phone. */
+@media (max-width: 1365px) {
+  .bar:has(.partial):has(.filters > .filter:nth-of-type(3)) .brand span {
+    display: none;
   }
 }
 
