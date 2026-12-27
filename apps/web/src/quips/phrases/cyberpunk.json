@@ -1,15 +1,15 @@
 {
   "needs_you": [
-    "Access denied. Need your override.",
+    "Holding for your call on this one",
     "Authorization required, choom",
     "Waiting on your green light",
     "Need a sign-off to jack in"
   ],
   "trouble": [
-    "System fault. Rebooting my nerve",
+    "Running rough. Take a look?",
     "Signal lost in the static",
-    "ICE hit me hard. Need backup",
-    "Stack trace is screaming"
+    "Snagged in the wires. Need backup",
+    "My status light is red"
   ],
   "waiting": [
     "Idling in the neon",
