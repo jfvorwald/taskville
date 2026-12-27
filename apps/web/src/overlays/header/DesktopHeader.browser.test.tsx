@@ -48,7 +48,7 @@ const OFFLINE = "Engine offline. This is what was last known.";
 const BEHIND = "Not up to date. This is what was last known.";
 
 /** Two projects with one person each, and the city over both. */
-async function city(before?: (engine: FakeCityEngine) => void) {
+async function city(before?: (engine: FakeCityEngine) => void, { streamed = true } = {}) {
   const engine = new FakeCityEngine();
   for (const project of ["p", "q"]) {
     const emit = eventLog(project);
@@ -80,7 +80,7 @@ async function city(before?: (engine: FakeCityEngine) => void) {
     </StrictMode>,
     { container },
   );
-  await vi.waitFor(() => expect(engine.openStreams).toBe(1), WAIT);
+  if (streamed) await vi.waitFor(() => expect(engine.openStreams).toBe(1), WAIT);
   await expect.element(page.getByRole("button", { name: /^Agents/u }), WAIT).toBeVisible();
   return engine;
 }
@@ -270,4 +270,33 @@ it.each([
   const sound = page.getByRole("button", { name: "Sound", exact: true }).element();
   const gap = sound.getBoundingClientRect().left - history.element().getBoundingClientRect().right;
   expect(gap).toBeGreaterThanOrEqual(12);
+});
+
+// The list of projects can be answered before the city's stream has named any.
+const cityStream = (url: string) => url.includes("view=city");
+
+it("says a project only the engine's list names is being read, before the stream does", async () => {
+  await page.viewport(1440, 900);
+  let release = () => {};
+  await city(
+    (engine) => {
+      release = engine.hold(cityStream).release;
+    },
+    { streamed: false },
+  );
+  await expect.element(tab("Project q: loading"), WAIT).toBeVisible();
+  release();
+  await expect.element(tab("Project q"), WAIT).toBeVisible();
+});
+
+it("says such a project is not loaded while the engine is offline", async () => {
+  await page.viewport(1440, 900);
+  const engine = await city();
+  engine.fail(isStream, gone, 1_000);
+  engine.drop();
+  await expect.element(page.getByText(OFFLINE), WAIT).toBeVisible();
+  engine.add("r", [register(eventLog("r"), "r-person")]);
+  // The list is read again when a project's tab is reached.
+  (tab("Project p").element() as HTMLElement).focus();
+  await expect.element(tab("Project r: not loaded"), WAIT).toBeVisible();
 });

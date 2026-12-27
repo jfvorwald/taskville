@@ -102,21 +102,18 @@ function useListed(): string {
 }
 
 /**
- * The projects the city lists and has not read, each with what to say of it: one not read has
- * nobody who needs anything, and must not look like that.
+ * Of the projects offered, those the city has not read, each with what to say of it: one not read
+ * has nobody who needs anything, and must not look like that. A page of one project has none.
  */
 function useUnread(ids: readonly string[], offline: boolean): ReadonlyMap<string, string> {
-  const source = useContext(ListSource);
-  const listed = source?.listed;
+  const listed = useContext(ListSource)?.listed;
   const unread = useSyncExternalStore(listed?.subscribe ?? unfollowed, () => {
-    const read = new Set(listed?.().map((p) => p.projectId));
+    if (listed === undefined) return "[]";
+    const read = new Set(listed().map((p) => p.projectId));
     return JSON.stringify(
       ids
-        .filter((id) => listed?.nameOf?.(id) !== undefined && !read.has(id))
-        .map((id) => {
-          const reading = !offline && source?.connectionOf?.(id) === "connecting";
-          return [id, reading ? "loading" : "not loaded"];
-        }),
+        .filter((id) => !read.has(id))
+        .map((id) => [id, !offline && listed.reading?.(id) ? "loading" : "not loaded"]),
     );
   });
   return new Map(JSON.parse(unread) as [string, string][]);
