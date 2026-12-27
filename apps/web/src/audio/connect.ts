@@ -42,16 +42,15 @@ export function connectSoundscape(
   soundscape.setHistory(first.history);
 
   const news = createRequestNews();
-  /** The reconnect already chimed for. A city started anew counts again. */
+  /** The reconnect a chime has played for. A city started anew counts again. */
   let rung: number | undefined;
   // Several requests in one update make one sound.
   const follow = (state: { feed: AttentionFeed; ready: boolean }) => {
     if (!state.ready) rung = undefined;
     const fresh = news(state, strict());
-    if (fresh.some(({ reconnect }) => reconnect === undefined || reconnect !== rung)) {
-      soundscape.chime();
-    }
-    for (const { reconnect } of fresh) rung = reconnect ?? rung;
+    const due = fresh.some(({ reconnect }) => reconnect === undefined || reconnect !== rung);
+    // One that could not sound uses nothing up: what comes next for this reconnect may chime.
+    if (due && soundscape.chime()) for (const { reconnect } of fresh) rung = reconnect ?? rung;
   };
   follow(attention.getState());
 

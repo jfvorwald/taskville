@@ -578,6 +578,31 @@ describe("sound, title and notifications", () => {
       expect(told(shown)).toHaveLength(2);
     });
 
+    // Breaks if what is news is measured against whichever snapshot comes first (review 501).
+    it("tells a new project read before any of those the first list had", async () => {
+      const harness = twins();
+      const slow = harness.engine.hold((url) => /\/projects\/(alpha|beta)\/snapshot/.test(url));
+      const shown = await listening(harness, 0);
+      await expect.poll(() => slow.held(), WAIT).toBe(2);
+      // Nothing is read yet, so the page draws no line about its connection to wait for.
+      await restreamed(
+        harness,
+        () => act(() => harness.engine.drop()),
+        () => appears(harness, "gamma", "g1"),
+      );
+      await expect.poll(() => rows().length, WAIT).toBe(1);
+      await expect.poll(() => told(shown), WAIT).toEqual([["gamma", "g1"]]);
+      expect(audio.cues).toEqual(["chime"]);
+      slow.release();
+      await expect.poll(() => rows().length, WAIT).toBe(3);
+      await after(harness, shown);
+      expect(told(shown)).toEqual([
+        ["gamma", "g1"],
+        ["alpha", "now"],
+      ]);
+      expect(audio.cues).toEqual(["chime", "chime"]);
+    });
+
     // Breaks if each project that catches up chimes by itself.
     it("chimes once for projects that catch up one after the other, and tells each request", async () => {
       const harness = twins();

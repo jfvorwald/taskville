@@ -28,9 +28,10 @@ const feedOf = (
 
 function rig() {
   const fake = fakeBackend();
+  const settings = fakeSettings();
   const soundscape = createSoundscape({
     backend: fake.backend,
-    settings: fakeSettings(),
+    settings,
     loadLoop: fakeLoader().instant,
     theme: "cyberpunk",
   });
@@ -62,7 +63,18 @@ function rig() {
   };
   /** Feed state as a snapshot from the engine delivers it: the feed, and ready. */
   const snapshot = (feed: AttentionFeed) => attention.setState({ feed, ready: true });
-  return { ...fake, soundscape, attention, theme, sources, emit, snapshot, listeners, strict };
+  return {
+    ...fake,
+    settings,
+    soundscape,
+    attention,
+    theme,
+    sources,
+    emit,
+    snapshot,
+    listeners,
+    strict,
+  };
 }
 
 /** Connected, the first snapshot in (so the feed is trusted), and sound enabled. */
@@ -231,6 +243,35 @@ describe("the chime follows the global attention feed", () => {
 
     r.snapshot(feedOf({ ...project("alpha", needsYou("a3", "r5")), reconnect: 3 }));
     expect(r.cues("chime")).toHaveLength(4);
+  });
+
+  // Breaks if a chime that could not sound uses up the reconnect's one (review 501).
+  it.each([
+    [
+      "muted",
+      (r: ReturnType<typeof rig>) => r.settings.patch({ muted: true }),
+      async (r: ReturnType<typeof rig>) => r.settings.patch({ muted: false }),
+    ],
+    [
+      "off",
+      (r: ReturnType<typeof rig>) => r.soundscape.disable(),
+      (r: ReturnType<typeof rig>) => r.soundscape.enable(),
+    ],
+  ])("chimes later for the same reconnect where the sound was %s", async (_, silence, restore) => {
+    const r = await live();
+    const a = () => project("alpha", needsYou("a1", "r1"));
+    const b = () => project("beta", needsYou("b1", "r2"));
+    silence(r);
+    r.snapshot(feedOf({ ...a(), reconnect: 2 }));
+    await restore(r);
+    await settle();
+    const before = r.cues("chime").length;
+    // What came while it could not sound is not played late.
+    r.snapshot(feedOf(a()));
+    expect(r.cues("chime")).toHaveLength(before);
+
+    r.snapshot(feedOf(a(), { ...b(), reconnect: 2 }));
+    expect(r.cues("chime")).toHaveLength(before + 1);
   });
 
   // Breaks if a city started anew, which counts its reconnects again, is taken for the old one.

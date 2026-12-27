@@ -194,8 +194,9 @@ export function createProjectMarks() {
       } else if (catchingUp !== undefined) marks.set(projectId, { catching: true });
       else if (reconnect !== undefined) marks.set(projectId, { reconnect });
     }
-    for (const projectId of heldLog.keys()) {
-      if (!listed.has(projectId)) heldLog.delete(projectId);
+    // Nothing is kept of a project that is gone: one listed later under its ID is another.
+    for (const kept of [heldLog, broughtBy]) {
+      for (const projectId of kept.keys()) if (!listed.has(projectId)) kept.delete(projectId);
     }
     return marks;
   };

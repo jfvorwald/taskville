@@ -380,6 +380,21 @@ describe("createProjectMarks (M11.31)", () => {
     expect(mark([read("a"), read("b")])).toEqual({});
   });
 
+  // Breaks if a gone project's reconnect is handed to one made later under its ID (review 501).
+  it.each([
+    ["had been read whole", true],
+    ["was never caught up", false],
+  ])("keeps no reconnect of a project that left the list and %s", (_, whole) => {
+    const mark = marks();
+    if (whole) mark([read("a"), read("b")]);
+    mark([read("a", { catchingUp: 3 }), read("b")]);
+    mark([read("b")]);
+    expect(mark([read("a", { born: true, catchingUp: 0 }), read("b")])).toEqual({
+      a: { catching: true },
+    });
+    expect(mark([read("a", { born: true }), read("b")])).toEqual({});
+  });
+
   it("reads another log as there to be read, and a new project as all new", () => {
     const mark = marks();
     mark([read("a", { log: 0 })]);

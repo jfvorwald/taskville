@@ -40,8 +40,11 @@ export interface Soundscape {
 
 /** A soundscape that can also chime on demand, for a caller that decides itself who entered. */
 export interface ChimingSoundscape extends Soundscape {
-  /** One trusted global live needs-you chime, even in history, unless sound is off or muted. */
-  chime(): void;
+  /**
+   * One trusted global live needs-you chime, even in history, unless sound is off or muted. Says
+   * whether it was played.
+   */
+  chime(): boolean;
 }
 
 const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
@@ -233,7 +236,9 @@ export function createSoundscape(options: SoundscapeOptions): ChimingSoundscape 
     },
 
     chime() {
-      if (enabled && !settings.getSnapshot().muted) sound("chime");
+      if (!enabled || settings.getSnapshot().muted) return false;
+      sound("chime");
+      return true;
     },
 
     handleEvent(event) {

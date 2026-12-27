@@ -385,9 +385,9 @@ function feedOf(
 }
 
 /**
- * Tells the attention store what the city holds. The feed is trusted once any project is read: a
- * project's first snapshot is not news, so one still loading does not hold back another's live
- * request. What of it is news is said project by project (`createProjectMarks`).
+ * Tells the attention store what the city holds. The feed is trusted as soon as the projects are
+ * listed, before any is read, so what is news never goes by whose snapshot comes first: that is
+ * said project by project (`createProjectMarks`).
  */
 function publishAttention(
   city: CityState,
@@ -395,12 +395,11 @@ function publishAttention(
   live: string | undefined,
 ): void {
   const before = attentionStore.getState();
-  const views = [...city.projects.values()];
-  const ready =
-    before.ready ||
-    (city.mode === "city" &&
-      (views.length === 0 || views.some((v) => v.state !== null || v.connection === "failed")));
-  const readings = views.map((view) => ({ ...view, read: view.state !== null }));
+  const ready = before.ready || city.mode === "city";
+  const readings = [...city.projects.values()].map((view) => ({
+    ...view,
+    read: view.state !== null,
+  }));
   const feed = feedOf(city.projects, marked(readings, live));
   if (ready === before.ready && JSON.stringify(feed) === JSON.stringify(before.feed)) return;
   attentionStore.setState({ feed, ready });
