@@ -564,7 +564,7 @@ function ProjectAgents({
         now={store.now}
       />
       <primitive object={bodiless} />
-      <RouteLines nav={nav} ids={bodyIds} />
+      <RouteLines nav={nav} ids={bodyIds} projectOf={(id) => projectOf?.(id) ?? projectId} />
       <TeamDecorations views={decorated} store={store} surface={surface} projectOf={projectOf} />
     </>
   );
