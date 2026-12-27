@@ -132,8 +132,8 @@ describe("a helper steps aside for its parent's request", () => {
     );
     expect(before).toBeGreaterThan(0);
     expect(covering).toEqual([]);
-    // Here Dispatch and the other helpers leave no straight way aside: 19 px stay covered.
-    expect(kept).toEqual(["workshop:0 to dispatch:0, helper 1 of 3"]);
+    // None is left without a free place aside.
+    expect(kept).toEqual([]);
   });
 
   it("leaves a helper that hides nothing where it is", () => {

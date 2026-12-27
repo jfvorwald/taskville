@@ -47,7 +47,8 @@ it.each([
 
 it("keeps the plaza at the center and preserves the outer bounds", () => {
   expect(layout.plaza).toMatchObject({ cx: 0, cz: 0 });
-  expect(nodeById(layout, layout.plazaNodeId)).toMatchObject({ x: 0, z: 0, kind: "plaza" });
+  // M11.35: its node is a step off the exact middle, clear of the Workshop desk behind it.
+  expect(nodeById(layout, layout.plazaNodeId)).toMatchObject({ x: 0.3, z: 0.65, kind: "plaza" });
   expect(layout.bounds).toEqual({ minX: -17, maxX: 17, minZ: -17, maxZ: 17 });
 });
 
