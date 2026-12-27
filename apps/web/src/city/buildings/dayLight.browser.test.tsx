@@ -1,4 +1,5 @@
 import { Canvas, type RootState } from "@react-three/fiber";
+import { act } from "react";
 import { AdditiveBlending, Color, InstancedMesh, Matrix4, MeshBasicMaterial, Vector3 } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
@@ -12,7 +13,7 @@ import { CITY_LAYOUT } from "../layout/index.ts";
 import { emissiveLevel } from "../lighting/emissive.ts";
 import { CityScene } from "./CityScene.tsx";
 import { setSharedEmissiveLevel } from "./materials.ts";
-import { doorThreshold, windowSites } from "./parts.ts";
+import { DARK_PANE, doorThreshold, windowSites } from "./parts.ts";
 
 // #670: by day some windows of each building and the light at its door are on, dimmer than at
 // night, and the street lamps are off. At dusk more windows and the lamps come on.
@@ -151,3 +152,64 @@ describe.each(themeController.themes.map((theme) => [theme.id, theme] as const))
     });
   },
 );
+
+it("brings the evening's windows, halos and pools up on the meshes of the day", async () => {
+  const theme = themeController.themes[0] as (typeof themeController.themes)[number];
+  const palette = cityPaletteFromTokens(resolveTokens(theme, "day"));
+  setSharedEmissiveLevel(emissiveLevel(0));
+  await render(
+    <Canvas
+      frameloop="never"
+      onCreated={(s) => {
+        state = s;
+      }}
+    >
+      <CityScene palette={palette} />
+    </Canvas>,
+  );
+  await vi.waitFor(() => expect(state?.scene.getObjectByName("halos")).toBeDefined());
+  await new Promise((r) => setTimeout(r, 200));
+  const s = state as RootState;
+  const meshes = () => {
+    const out: InstancedMesh[] = [];
+    s.scene.traverse((o) => {
+      if (o instanceof InstancedMesh) out.push(o);
+    });
+    return out;
+  };
+  const before = meshes();
+  const panes = s.scene
+    .getObjectByName("buildings")
+    ?.children.find((o) => o instanceof InstancedMesh) as InstancedMesh;
+  const sites = windowSites(CITY_LAYOUT);
+  const dark = luminance(new Color(DARK_PANE));
+  const evening = sites.findIndex(
+    ({ byDay, color }) => !byDay && luminance(new Color(color)) > dark * 2.5,
+  );
+  const lamp = lamps[0] as (typeof lamps)[number];
+  const look = () => {
+    const pane = new Color();
+    panes.getColorAt(evening, pane);
+    const around = glowing(s).filter((g) => g.added && near(g.at, lamp, 0.1));
+    return {
+      pane: luminance(pane),
+      halo: around.find((g) => g.at.y > 1)?.light as number,
+      pool: around.find((g) => g.at.y < 1)?.light as number,
+    };
+  };
+  let last = look();
+  expect(last).toMatchObject({ halo: 0, pool: 0 });
+  for (const nightness of [0.3, 0.6, 1]) {
+    await act(async () => setSharedEmissiveLevel(emissiveLevel(nightness)));
+    const now = look();
+    expect(now.pane, `the pane at ${nightness}`).toBeGreaterThan(last.pane);
+    expect(now.halo, `the halo at ${nightness}`).toBeGreaterThan(last.halo);
+    expect(now.pool, `the pool at ${nightness}`).toBeGreaterThan(last.pool);
+    last = now;
+  }
+  const after = meshes();
+  expect(after).toHaveLength(before.length);
+  after.forEach((mesh, i) => {
+    expect(mesh).toBe(before[i]);
+  });
+});

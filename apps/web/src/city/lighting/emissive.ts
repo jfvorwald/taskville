@@ -33,7 +33,8 @@ export function duskShare(level: number): number {
 
 /**
  * The level of windows and doors at a shared level. A palette may give them a day level of its
- * own, from which they rise to full as the street lamps do; without one they follow the lamps.
+ * own, from which they rise to full as the evening comes; without one they are at the shared
+ * level itself, which keeps a dim glow by day.
  */
 export function openLevel(level: number, openDay?: number): number {
   if (openDay === undefined) return level;
