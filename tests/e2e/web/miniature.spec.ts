@@ -852,7 +852,7 @@ async function unmarked(page: Page): Promise<string[]> {
       const mark = document.querySelector<HTMLElement>(
         `[data-testid="need-mark"][data-mark="${CSS.escape(agent)}"]`,
       );
-      if (!mark?.checkVisibility({ visibilityProperty: true })) {
+      if (!mark?.checkVisibility({ opacityProperty: true, visibilityProperty: true })) {
         faults.push(`${number}: no mark`);
         return [];
       }
