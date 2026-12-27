@@ -297,3 +297,62 @@ describe("navigator", () => {
     expect(script(createNavigator())).toBe(script(createNavigator()));
   });
 });
+
+// M11.43: a walk does not go past its place to come back to it. Where the way straight in from
+// the street is free, it turns in abreast of the place, and the path it shows does too.
+describe("the last leg of a walk", () => {
+  const PLACE = slot("archives:1");
+  const NEAR = work("first", "archives");
+  /** The street Archives' second place is reached from, and where its walks used to turn. */
+  const STREET_Z = nodeById(L, PLACE.anchorId)?.z ?? Number.NaN;
+  const ACCESS = nodeById(L, PLACE.anchorId);
+
+  function toArchives(
+    others: readonly NavIntent[] = [],
+    options: Parameters<typeof createNavigator>[0] = {},
+  ) {
+    const nav = createNavigator(options);
+    const crew = new Set(others.map((intent) => intent.id));
+    nav.sync([NEAR, work("a", "dispatch"), ...others], { place: true, crew });
+    nav.tick(0);
+    nav.sync([NEAR, work("a", "archives"), ...others], { crew });
+    expect(must(nav, "a").slotId).toBe(PLACE.id);
+    return nav;
+  }
+
+  it("turns in from the street abreast of the place, where that way is free", () => {
+    const nav = toArchives();
+    const way = nav.route("a") ?? [];
+    expect(way.at(-1)).toMatchObject({ x: PLACE.x, z: PLACE.z });
+    expect(way.at(-2)).toMatchObject({ x: PLACE.x, z: STREET_Z });
+    // It never comes back: nowhere does the way go beyond the place to the west.
+    expect(Math.min(...way.map((p) => p.x))).toBeGreaterThanOrEqual(PLACE.x);
+    let west = Number.POSITIVE_INFINITY;
+    run(nav, { t: 0 }, 30_000, () => {
+      west = Math.min(west, must(nav, "a").x);
+    });
+    // Its body keeps to its lane, beside the centerline.
+    expect(west).toBeGreaterThanOrEqual(PLACE.x - 0.3 - 1e-9);
+    expect(must(nav, "a")).toMatchObject({ x: PLACE.x, z: PLACE.z, onTheWay: false });
+  });
+
+  it("goes round by the door where somebody stands in the way in", () => {
+    const helper: NavIntent = { id: "h", area: null, parentId: "first", rest: "working" };
+    const nav = toArchives([helper], {
+      drawnAt: (id) => (id === "h" ? { x: PLACE.x, z: 4.4 } : undefined),
+    });
+    expect(nav.route("a")?.at(-2)).toMatchObject({ x: ACCESS?.x, z: ACCESS?.z });
+  });
+
+  it("goes round by the door where the way in would cross a waiting line's place", () => {
+    const place = slot("dispatch:1");
+    const access = nodeById(L, place.anchorId);
+    const nav = createNavigator();
+    const first = work("first", "dispatch");
+    nav.sync([first, work("a", "workshop")], { place: true });
+    nav.tick(0);
+    nav.sync([first, work("a", "dispatch")]);
+    expect(must(nav, "a").slotId).toBe(place.id);
+    expect(nav.route("a")?.at(-2)).toMatchObject({ x: access?.x, z: access?.z });
+  });
+});

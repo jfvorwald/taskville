@@ -225,6 +225,8 @@ const CLEAR_STEP_M = 0.3;
 const CLEAR_REACH_M = 6;
 const CLEAR_WAYS = 16;
 const LANE_FADE_M = 1;
+/** The places of a waiting line that a walk which leaves the street early keeps clear of. */
+const LINE_PLACES = 12;
 const SPAWN_RING = 8;
 const SPAWN_RADIUS = 1.75;
 /** Closer than this, even the walker with the right of way waits. */
@@ -259,6 +261,20 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   const plazaNodes = layout.graph.nodes.filter((n) => n.kind === "plaza").map((n) => n.id);
   let lastTick: number | undefined;
   let crew: ReadonlySet<string> = new Set();
+
+  // Where somebody may stand or wait besides a workstation, and the posts.
+  const spots = [
+    ...layout.breakSites.flatMap((site) => site.spots),
+    ...layout.graph.nodes.filter((n) => n.kind === "plaza"),
+    ...layout.areas.flatMap(({ queue }) =>
+      Array.from({ length: LINE_PLACES }, (_, index) => {
+        const arm = queue[index % queue.length] as QueueArm;
+        return { x: arm.x + Math.floor(index / queue.length) * arm.step, z: arm.z };
+      }),
+    ),
+    ...layout.props.lamps,
+    ...layout.props.trees,
+  ];
 
   const pos = (node: string) => {
     const n = nodeById(layout, node);
@@ -503,6 +519,49 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     return [first ? { ...turn, x: spot.x } : turn, spot];
   }
 
+  /**
+   * May it walk straight from the street at `turn` to its workstation? Not through a building or a
+   * prop, nor past a place where somebody may stand, rest or wait in line, nor past anyone who
+   * stands there now.
+   */
+  function freeWayIn(w: Walker, turn: { x: number; z: number }, slot: WorkstationSlot): boolean {
+    const length = dist(turn, slot);
+    const [dx, dz] = [(slot.x - turn.x) / length, (slot.z - turn.z) / length];
+    const near = (to: { x: number; z: number }, at: { x: number; z: number }) =>
+      dist(to, at) < spacing - 1e-9;
+    for (let left = length; left > -STOP_STEP_M; left -= STOP_STEP_M) {
+      const rest = Math.max(0, left);
+      const at = { x: slot.x - dx * rest, z: slot.z - dz * rest };
+      // The body keeps to its lane, and leaves it again on reaching the place.
+      const aside = lane * Math.min(1, rest / LANE_FADE_M);
+      if (offLimits(at.x, at.z) || offLimits(at.x + dz * aside, at.z - dx * aside)) return false;
+      if (spots.some((p) => near(p, at))) return false;
+      if (layout.slots.some((s) => s !== slot && near(s, at))) return false;
+      for (const o of walkers.values()) {
+        const there = o === w ? undefined : counts(o, w);
+        if (there && near(there, at)) return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Where the walk to a workstation would pass it and come back from its access node, it turns in
+   * from the street abreast of it instead, if the way in from there is free (M11.43).
+   */
+  function turnIn(w: Walker, path: Waypoint[], slot: WorkstationSlot) {
+    const [door, to] = [path.at(-2), path.at(-1)];
+    if (door?.node !== slot.anchorId || door.free || to?.node !== slot.nodeId) return;
+    const from = path.at(-3) ?? { x: w.lx, z: w.lz };
+    const [dx, dz] = [door.x - from.x, door.z - from.z];
+    const along = ((to.x - from.x) * dx + (to.z - from.z) * dz) / (dx * dx + dz * dz);
+    if (!(along > 0 && along < 1 - 1e-6)) return;
+    const turn = { x: from.x + dx * along, z: from.z + dz * along };
+    if (!freeWayIn(w, turn, slot)) return;
+    // Of the access node, so that one who turns back on the way in goes by there.
+    path.splice(-2, 1, { ...turn, node: door.node, free: true });
+  }
+
   function plan(w: Walker) {
     w.noPath = false;
     w.progressed = 0;
@@ -543,6 +602,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     while (path.length > 0 && dist(path[0] as Waypoint, { x: w.lx, z: w.lz }) < 1e-9) {
       w.last = path.shift() as Waypoint;
     }
+    if (w.goal.kind === "slot") turnIn(w, path, w.goal.slot);
     w.path = path;
   }
 

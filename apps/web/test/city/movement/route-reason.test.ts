@@ -645,7 +645,7 @@ describe("a request stops clear of the workstations", () => {
 
   // Every point still ahead on these streets lies over someone or over a place.
   it.each([
-    ["a step back off a free place", "test_lab", "archives", 9_250, null],
+    ["a step back off a free place", "review", "archives", 18_250, null],
     ["a step aside off a free place", "workshop", "archives", 5_000, null],
     ["a step aside off someone standing", "review", "workshop", 19_000, "dispatch"],
   ] as const)("takes %s on its feet, without a jump", (kind, from, to, ms, standing) => {
