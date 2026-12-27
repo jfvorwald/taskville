@@ -96,6 +96,8 @@ export function stepAside(
 // finds it still out of the way.
 const PACE = 3;
 const HOLD_MS = 1000;
+// How often an open request looks whether anybody who matters has moved: not every frame.
+const LOOK_MS = 250;
 // Beyond this, nobody has a say in where a helper goes.
 const NEAR_M = 6;
 
@@ -109,6 +111,7 @@ export interface Aside {
   seen: string;
   called: boolean;
   calledMs: number;
+  lookedMs: number;
   lastMs: number;
 }
 
@@ -120,6 +123,7 @@ export const createAside = (): Aside => ({
   seen: "",
   called: false,
   calledMs: -Infinity,
+  lookedMs: -Infinity,
   lastMs: Number.NaN,
 });
 
@@ -129,18 +133,46 @@ const cm = <T extends Point>(at: T): T => ({
   z: Math.round(at.z * 100) / 100,
 });
 
+interface Call {
+  readonly parent: Drawn;
+  readonly planned: Point;
+  readonly others: () => readonly Drawn[];
+}
+
+/** Sets where `aside` is to end for the request of `call`. */
+function choose(aside: Aside, call: Call): void {
+  const planned = cm(call.planned);
+  if (!covers.hidesFace(call.parent, planned, call.parent.size)) {
+    aside.seen = "";
+    aside.toX = 0;
+    aside.toZ = 0;
+    return;
+  }
+  const parent = cm(call.parent);
+  const others = call
+    .others()
+    .filter((other) => gap(other, planned.x, planned.z) < NEAR_M)
+    .map(cm);
+  const seen = JSON.stringify([parent, planned, others]);
+  if (seen === aside.seen) return;
+  aside.seen = seen;
+  const to = stepAside(parent, planned, others) ?? planned;
+  aside.toX = to.x - planned.x;
+  aside.toZ = to.z - planned.z;
+}
+
 /**
  * Takes `aside` on to the frame at `nowMs`: out of the way of its parent's request while `call`
  * says there is one, back once there is none. `drawn` is how far from the planned place it was last
- * drawn: answered on the way, it goes no farther. The place is searched only when what it is chosen
- * from has changed.
+ * drawn: answered on the way, it goes no farther. An open request looks again every `LOOK_MS`, and
+ * searches only when what the place is chosen from has changed.
  */
 export function walkAside(
   aside: Aside,
   nowMs: number,
   still: boolean,
   drawn: Point,
-  call?: { parent: Drawn; planned: Point; others: () => readonly Drawn[] },
+  call?: Call,
 ): void {
   const ms = nowMs - aside.lastMs;
   aside.lastMs = nowMs;
@@ -149,26 +181,16 @@ export function walkAside(
     aside.x = drawn.x;
     aside.z = drawn.z;
   }
+  const opens = !aside.called;
   aside.called = call !== undefined;
-  if (call === undefined && nowMs - aside.calledMs < HOLD_MS) return;
-  const planned = call && cm(call.planned);
-  if (call && planned && covers.hidesFace(call.parent, planned, call.parent.size)) {
-    const parent = cm(call.parent);
-    const others = call
-      .others()
-      .filter((other) => gap(other, planned.x, planned.z) < NEAR_M)
-      .map(cm);
-    const seen = JSON.stringify([parent, planned, others]);
-    if (seen !== aside.seen) {
-      aside.seen = seen;
-      const to = stepAside(parent, planned, others) ?? planned;
-      aside.toX = to.x - planned.x;
-      aside.toZ = to.z - planned.z;
-    }
-  } else {
+  if (call === undefined) {
+    if (nowMs - aside.calledMs < HOLD_MS) return;
     aside.seen = "";
     aside.toX = 0;
     aside.toZ = 0;
+  } else if (opens || !(nowMs - aside.lookedMs >= 0 && nowMs - aside.lookedMs < LOOK_MS)) {
+    aside.lookedMs = nowMs;
+    choose(aside, call);
   }
   const x = aside.toX - aside.x;
   const z = aside.toZ - aside.z;
