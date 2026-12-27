@@ -39,7 +39,7 @@ export async function take(
 
 export interface Need {
   selector: string;
-  /** How many of them are seen. */
+  /** How many of them are seen whole: inside the window and inside what clips them. */
   count?: number;
   /** One of them reads this. */
   text?: RegExp;
@@ -52,7 +52,23 @@ export async function missing(page: Page, needs: readonly Need[]): Promise<strin
   for (const { selector, count, text, none } of needs) {
     const seen = await page.locator(selector).evaluateAll((elements) =>
       elements
-        .filter((e) => e.checkVisibility({ visibilityProperty: true }))
+        .filter((e) => {
+          if (!e.checkVisibility({ visibilityProperty: true })) return false;
+          const { left, top, right, bottom } = e.getBoundingClientRect();
+          let whole = left >= -1 && top >= -1 && right <= innerWidth + 1;
+          whole &&= bottom <= innerHeight + 1;
+          for (let box = e.parentElement; box && box !== document.body; box = box.parentElement) {
+            const { overflowX, overflowY } = getComputedStyle(box);
+            const around = box.getBoundingClientRect();
+            if (overflowX !== "visible") {
+              whole &&= left >= around.left - 1 && right <= around.right + 1;
+            }
+            if (overflowY !== "visible") {
+              whole &&= top >= around.top - 1 && bottom <= around.bottom + 1;
+            }
+          }
+          return whole;
+        })
         // biome-ignore lint/performance/useDomNodeTextContent: the words a person can see, not the markup's
         .map((e) => (e as HTMLElement).innerText.replace(/\s+/g, " ")),
     );

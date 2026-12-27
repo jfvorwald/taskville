@@ -6,9 +6,17 @@
 // prints its path: never into the repository. A picture that misses its moment is not saved, and
 // the run then ends with an error.
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { loadMoment, type MomentName } from "../../../../fixtures/moments/index.ts";
 import { PROJECTS } from "../../../../fixtures/moments/sources.ts";
 import { type Browser, chromium } from "../playwright.ts";
@@ -30,8 +38,8 @@ const asked = (count: number): Need => ({ selector: "[data-request]", count });
 const committed: Need = { selector: '[data-testid="recent-line"]', text: /windward color samples/ };
 const people = (count: number): Need => ({ selector: '[data-testid="agent-label"]', count });
 const SCORE: Due = { from: 30.3, late: 31.8, until: 35 };
-/** After the events have stopped: the same screen for as long as it is left. */
-const HELD: Due = { from: 30.3, late: Number.POSITIVE_INFINITY, until: Number.POSITIVE_INFINITY };
+/** After the events have stopped the screen keeps, so there is time; but not for ever. */
+const HELD: Due = { from: 30.3, late: 150, until: 180 };
 const WALK: Record<string, { due: Due; needs: Need[] }> = {
   "walk-1": {
     due: { from: 2, late: 3, until: 12 },
@@ -146,6 +154,11 @@ interface Frame {
 const frames: Frame[] = [];
 
 async function main(study: string, only: string[]) {
+  const checkout = realpathSync(fileURLToPath(new URL("../../../..", import.meta.url)));
+  const under = relative(checkout, realpathSync(tmpdir()));
+  if (under !== ".." && !under.startsWith(`..${sep}`)) {
+    throw new Error(`TMPDIR is inside the checkout: ${tmpdir()}`);
+  }
   // New and the user's alone: nothing in it can have been laid there by another.
   const OUT = mkdtempSync(join(tmpdir(), "taskville-shots-"));
   console.log(`pictures into ${OUT}`);
@@ -166,7 +179,6 @@ async function main(study: string, only: string[]) {
     theme = "cyberpunk",
     dayNight = "day",
   ) => {
-    for (const error of view.errors) errors.push(`${name}: ${error}`);
     let second = 0;
     try {
       const picture = await take(
@@ -183,6 +195,9 @@ async function main(study: string, only: string[]) {
       refused.push(`${name}: ${(error as Error).message}`);
       console.log(`refused ${refused.at(-1)}`);
       return;
+    } finally {
+      // Read once the attempt is over, kept or refused.
+      for (const error of view.errors) errors.push(`${name}: ${error}`);
     }
     const { width, height } = view.page.viewportSize() as { width: number; height: number };
     frames.push({ name, moment, width, height, theme, dayNight, second });

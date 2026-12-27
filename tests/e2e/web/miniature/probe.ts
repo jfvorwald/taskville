@@ -96,7 +96,9 @@ export function installProbe(): void {
   /** How much room an ellipsis takes in `box`'s letters. */
   const ellipsis = (box: Element): number => {
     const pen = new OffscreenCanvas(1, 1).getContext("2d") as OffscreenCanvasRenderingContext2D;
-    pen.font = getComputedStyle(box).font;
+    // The `font` shorthand reads as empty here, which would leave the canvas its own 10 px.
+    const { fontStyle, fontWeight, fontSize, fontFamily } = getComputedStyle(box);
+    pen.font = `${fontStyle} ${fontWeight} ${fontSize} ${fontFamily}`;
     return pen.measureText("…").width;
   };
   /** Whether the letters in `rect` are inside the window and all that cuts around `from`. */
@@ -114,12 +116,17 @@ export function installProbe(): void {
       const { left, right, top, bottom } = box.getBoundingClientRect();
       if (down && (middle < top || middle > bottom)) return false;
       // The ellipsis takes the room at the end of a cut line, and the letters there go with it.
-      const oneLine = style.textOverflow === "ellipsis" && box.scrollWidth > box.clientWidth + 1;
+      // It is drawn for any part of a pixel over, which scrollWidth's whole numbers do not say.
+      const edge = right - Number.parseFloat(style.paddingRight);
+      const words = document.createRange();
+      words.selectNodeContents(box);
+      const oneLine =
+        style.textOverflow === "ellipsis" && words.getBoundingClientRect().right > edge + 0.01;
       const clamped =
         style.getPropertyValue("-webkit-line-clamp") !== "none" &&
         box.scrollHeight > box.clientHeight + 1 &&
         bottom - rect.bottom < rect.height / 2;
-      const end = oneLine || clamped ? right - ellipsis(box) : right;
+      const end = oneLine || clamped ? edge - ellipsis(box) : right;
       if (across && (rect.left < left - 1 || rect.right > end + 1)) return false;
     }
     return true;
@@ -136,19 +143,18 @@ export function installProbe(): void {
       nodes.push({ node: node as Text, start: text.length });
       text += (node as Text).data;
     }
-    const at = (index: number) => {
-      const { node, start } = nodes.findLast((n) => n.start <= index) as (typeof nodes)[number];
-      return { node, offset: index - start };
+    /** The letters of one node from `from` to `to` of the whole text: what cuts it cuts them. */
+    const kept = ({ node, start }: (typeof nodes)[number], from: number, to: number) => {
+      const range = document.createRange();
+      range.setStart(node, Math.max(0, from - start));
+      range.setEnd(node, Math.min(node.length, to - start));
+      const rects = [...range.getClientRects()].filter((r) => r.width > 0);
+      return rects.every((rect) => inside(rect, node.parentElement as Element));
     };
     for (let from = text.indexOf(words); from >= 0; from = text.indexOf(words, from + 1)) {
-      const first = at(from);
-      const last = at(from + words.length - 1);
-      const range = document.createRange();
-      range.setStart(first.node, first.offset);
-      range.setEnd(last.node, last.offset + 1);
-      const rects = [...range.getClientRects()].filter((r) => r.width > 0);
-      const holder = first.node.parentElement as Element;
-      if (rects.length > 0 && rects.every((rect) => inside(rect, holder))) return true;
+      const to = from + words.length;
+      const holding = nodes.filter((n) => n.start < to && n.start + n.node.length > from);
+      if (holding.every((n) => kept(n, from, to))) return true;
     }
     return false;
   };

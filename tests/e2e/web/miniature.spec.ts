@@ -104,13 +104,21 @@ test("a picture is kept only when it is of its moment", async ({ page }) => {
   await expect(picture(25, [null, "two requests"])).rejects.toThrow("changed: two requests");
 
   // What the screen lacks is said from the page itself, of what can be seen.
+  // A card counts only whole, inside the window and inside what clips it: not one a scroll
+  // container cuts in half, and not one above the window.
   await page.setContent(
-    `<p data-request>pnpm test</p><p data-request style="display:none">hidden</p>`,
+    `<p data-request>pnpm test</p><p data-request style="display:none">hidden</p>
+     <div style="height:40px;overflow:auto"><p style="height:30px;margin:0">first</p>
+     <p data-request style="height:30px;margin:0">scrolled away</p></div>
+     <p data-request style="position:fixed;top:-60px">above the window</p>`,
   );
   const lacks = (needs: Parameters<typeof missing>[1]) => missing(page, needs);
   expect(await lacks([{ selector: "[data-request]", count: 1, text: /pnpm/ }])).toBeNull();
   expect(await lacks([{ selector: "[data-request]", count: 2 }])).toMatch(/1 of .*data-request/);
   expect(await lacks([{ selector: "[data-request]", text: /hidden/ }])).toMatch(/hidden/);
+  for (const cut of [/scrolled away/, /above the window/]) {
+    expect(await lacks([{ selector: "[data-request]", text: cut }]), `${cut}`).not.toBeNull();
+  }
   expect(await lacks([{ selector: "[data-request]", none: /pnpm/ }])).toMatch(/pnpm/);
 });
 
@@ -685,9 +693,11 @@ test("an update that its card cuts off does not count as shown", async ({ browse
         (id) => (window as unknown as { tvProbe(): Probe }).tvProbe().seen[id]?.shown !== undefined,
         id,
       );
-    // Two cuts that leave the words in the card's text: a clamp after its first line, and an
-    // ellipsis over the last two pixels of one line, where the letters it takes are inside the box.
-    for (const cut of ["clamp", "ellipsis"]) {
+    // Cuts that leave the words in the card's text: a clamp after its first line; an ellipsis
+    // over the end of one line, by two pixels, one and less than one, where the letters it takes
+    // are still inside the box; and words in two nodes, the second cut by a box of its own.
+    for (const cut of ["clamp", "ellipsis 2", "ellipsis 1", "ellipsis 0.4", "second node"]) {
+      const said = cut === "second node" ? ["pnpm test -- ninety"] : words;
       const hidden = await page.locator(asked).evaluate((button, cut) => {
         const action = button.children[1] as HTMLElement;
         if (cut === "clamp") {
@@ -695,36 +705,38 @@ test("an update that its card cuts off does not count as shown", async ({ browse
           action.style.setProperty("-webkit-line-clamp", "1");
           return action.scrollHeight - action.clientHeight;
         }
+        if (cut === "second node") {
+          const split = document.createElement("span");
+          const tail = document.createElement("span");
+          tail.textContent = "ninety spools";
+          tail.style.cssText =
+            "display:inline-block; width:10px; overflow:hidden; white-space:nowrap";
+          split.append("pnpm test -- ", tail);
+          button.append(split);
+          return tail.scrollWidth - tail.clientWidth;
+        }
         action.style.cssText =
           "display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis";
         // As wide as its words first: its own box is wider than they are.
         action.style.width = "max-content";
         const was = action.getBoundingClientRect().width;
-        action.style.width = `${was - 2}px`;
-        return action.scrollWidth - action.clientWidth;
+        action.style.width = `${was - Number(cut.split(" ")[1])}px`;
+        return was - action.getBoundingClientRect().width;
       }, cut);
       expect(hidden, `the ${cut} hides some of it`).toBeGreaterThan(0);
       await expect(page.locator(asked), "the words are still in the card").toContainText(
-        words[0] as string,
+        said[0] as string,
       );
       await page.evaluate(
         (next) => (window as unknown as { tvWait(w: Awaited_[]): void }).tvWait(next),
-        [{ id: cut, frame: ["never"], selector: asked, words }],
+        [{ id: cut, frame: ["never"], selector: asked, words: said }],
       );
       await page.waitForTimeout(500);
       expect(await shown(cut), `cut by the ${cut}`).toBe(false);
       await page.locator(asked).evaluate((button) => {
         const action = button.children[1] as HTMLElement;
-        for (const name of [
-          "width",
-          "display",
-          "white-space",
-          "overflow",
-          "text-overflow",
-          "-webkit-line-clamp",
-        ]) {
-          action.style.removeProperty(name);
-        }
+        action.removeAttribute("style");
+        button.querySelector("span > span[style]")?.removeAttribute("style");
       });
       // Whole again, the same wait sees it.
       await expect.poll(() => shown(cut), { message: `whole after the ${cut}` }).toBe(true);
@@ -822,7 +834,21 @@ const drawnAs = (page: Page) =>
           if (opacity !== "1" || filter !== "none") over += `${opacity} ${filter};`;
         }
         const s = getComputedStyle(part);
-        return [s.color, s.backgroundColor, s.backgroundImage, s.font, over].join("|");
+        // The letters' own properties, as the `font` shorthand reads as empty here.
+        return [
+          s.color,
+          s.webkitTextFillColor,
+          s.webkitTextStroke,
+          s.textShadow,
+          s.mixBlendMode,
+          s.backgroundColor,
+          s.backgroundImage,
+          s.fontStyle,
+          s.fontWeight,
+          s.fontSize,
+          s.fontFamily,
+          over,
+        ].join("|");
       }),
     );
     return [...new Set(ways)].sort().join("\n");
