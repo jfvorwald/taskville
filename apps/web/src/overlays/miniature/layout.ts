@@ -27,7 +27,7 @@ export interface LayoutCard {
   readonly mark?: Rect | undefined;
   /** Its person has arrived and stands still: a card far off may move to a better place. */
   readonly settle?: boolean | undefined;
-  /** Somebody has just arrived somewhere: a card that now stands beside them may move. */
+  /** Somebody has just arrived beside this card: it may move. */
   readonly arrival?: boolean | undefined;
   /** A count, whose place is its own: it is held there whatever else is tried. */
   readonly pinned?: boolean | undefined;
@@ -243,10 +243,15 @@ const squared = (a: Rect, b: Rect): number => {
   return x * x + y * y;
 };
 
-function crowding({ people }: LayoutRequest, { body, pinned }: LayoutCard, box: Rect): boolean {
-  if (body === undefined || pinned === true || people === undefined) return false;
+/** Whether `box` is nearer to another of `people` than to the person whose `body` it is. */
+export function nearerAnother(box: Rect, body: Rect, people: readonly Rect[]): boolean {
   const own = squared(box, body);
   return people.some((other) => other !== body && squared(box, other) < own);
+}
+
+function crowding({ people }: LayoutRequest, { body, pinned }: LayoutCard, box: Rect): boolean {
+  if (body === undefined || pinned === true || people === undefined) return false;
+  return nearerAnother(box, body, people);
 }
 
 const lengthOf = (line: Segment): number => Math.hypot(line.x2 - line.x1, line.y2 - line.y1);

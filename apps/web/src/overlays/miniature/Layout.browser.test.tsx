@@ -28,7 +28,7 @@ import { worldAnchors } from "../host/index.ts";
 import type { OverlayProps } from "../host/types.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import { forgetNumbers } from "./list.ts";
-import { landmarks } from "./reserved.ts";
+import { landmarks, person } from "./reserved.ts";
 import "../../styles/tokens.css";
 
 // M11.18: the Busy recording in the real app, at every size of the design. Every quarter second of
@@ -1061,4 +1061,76 @@ it("brings the whole note field and its ring into view when Tab reaches it, at 4
   expect(box.bottom + ring).toBeLessThanOrEqual(window.innerHeight);
   expect(box.top - ring).toBeGreaterThanOrEqual(0);
   expect(in_view.bottom - in_view.top).toBeCloseTo(box.height, 0);
+});
+
+// M11.39: one who settled under the pointer counted as an arrival at every placing after, so any
+// card beside anybody walking past jumped.
+it("counts an arrival once, and moves only a card the newcomer crowds", async () => {
+  await page.viewport(WIDTH, HEIGHT);
+  // A flat view: 20 px to the meter over the ground, and 30 to a meter of height.
+  const anchors = createAnchorSource();
+  const down = -40 / HEIGHT;
+  anchors.setProjection(
+    [40 / WIDTH, 0, 0, 0, 0, 60 / HEIGHT, 0, 0, 0, down, 0.001, 0, 0, 0, 0, 1] as number[],
+    { width: WIDTH, height: HEIGHT },
+  );
+  const stand = (id: string, x: number, y: number) =>
+    anchors.setAnchor(agentAnchorId(id), [(x - WIDTH / 2) / 20, 4.4, (y - HEIGHT / 2) / 20]);
+  stand("a1", 350, 400);
+  stand("b1", 700, 400);
+  stand("c1", 1100, 650);
+  movementLabels.set(
+    ["a1", "b1", "c1"].map((id) => ({
+      id,
+      name: id,
+      status: "Editing",
+      onTheWay: false,
+      state: "idle",
+      urgent: false,
+    })),
+  );
+  const props = { anchors, mode: "live", selection: { selectedId: null, select: () => {} } };
+  view = await render(
+    <div data-testid="overlay-root" style={{ position: "relative", width: WIDTH, height: HEIGHT }}>
+      <AgentLabels {...(props as unknown as OverlayProps)} />
+    </div>,
+  );
+  const card = (id: string) =>
+    document.querySelector<HTMLElement>(`[data-agent-id="${id}"]`) as HTMLElement;
+  /** A card's box as the layout means it: from the drawing's corner. */
+  const at = (id: string) => {
+    const from = (
+      document.querySelector('[data-testid="overlay-root"]') as HTMLElement
+    ).getBoundingClientRect();
+    const box = card(id).getBoundingClientRect();
+    return {
+      left: Math.round(box.left - from.left),
+      top: Math.round(box.top - from.top),
+      right: Math.round(box.right - from.left),
+    };
+  };
+  await vi.waitFor(() => expect(cards()).toHaveLength(3), WAIT);
+  // Everybody has stood long enough to have arrived.
+  await pause(1500);
+
+  await userEvent.hover(card("a1"));
+  const held = at("a1");
+  stand("a1", 350, 760);
+  await pause(1200);
+  expect(at("a1")).toEqual(held);
+
+  // Somebody walks down the right side of b1's card, near enough to be crowded by it.
+  const beside = at("b1");
+  const walker = person(anchors, "c1", false)?.body;
+  const half = ((walker?.right ?? 0) - (walker?.left ?? 0)) / 2;
+  for (let step = 0; step < 15; step += 1) {
+    stand("c1", beside.right + 6 + half, beside.top + 40 + step * 4);
+    await pause(100);
+  }
+  expect(at("b1")).toEqual(beside);
+
+  // The one who settled gets its own card's move once nothing holds it.
+  await userEvent.unhover(card("a1"));
+  await vi.waitFor(() => expect(at("a1").top).toBeGreaterThan(held.top + 200), WAIT);
+  movementLabels.set([]);
 });

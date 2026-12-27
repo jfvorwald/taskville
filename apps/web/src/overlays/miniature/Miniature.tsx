@@ -20,7 +20,7 @@ import type { OverlayProps } from "../host/types.ts";
 import { countKey, countText } from "./counts.tsx";
 import { CardFace, CardLine, Cuts, Sentence, tinted } from "./faces.tsx";
 import { samePlaces, useFrames, viewKey, writeLines } from "./frame.ts";
-import { type LayoutResult, layoutCards, lineBetween, type Rect } from "./layout.ts";
+import { type LayoutResult, layoutCards, lineBetween, nearerAnother, type Rect } from "./layout.ts";
 import { useCardList, waited } from "./list.ts";
 import { Marks, writeMarks } from "./Marks.tsx";
 import { askers } from "./marks.ts";
@@ -49,33 +49,40 @@ type Size = { readonly width: number; readonly height: number };
 /** How long somebody has to stand before their card may move to them. */
 const STOOD_MS = 700;
 
-/** Where somebody was last drawn, since when, and whether their card was offered a move since. */
+/** Where somebody was last drawn, since when, and what has been made of their standing since. */
 interface Standing {
   readonly x: number;
   readonly y: number;
   readonly since: number;
+  /** Their own card was offered its move. */
   offered: boolean;
+  /** The cards of others were told of the arrival. */
+  told: boolean;
 }
 
 /**
- * Those whose card may move now: each has arrived and stands still, and is asked once for that
- * arrival. `standing` remembers from one look to the next.
+ * Of those who have arrived and stand still: whose own card is still owed a move, however long it
+ * takes to be free, and the bodies of those who have only just arrived, which count once for the
+ * cards of others. `standing` remembers from one look to the next.
  */
 function settled(
   standing: Map<string, Standing>,
   people: ReadonlyMap<string, Person>,
   now: number,
-): Set<string> {
-  const found = new Set<string>();
+): { owed: ReadonlySet<string>; newcomers: readonly Rect[] } {
+  const owed = new Set<string>();
+  const newcomers: Rect[] = [];
   for (const [id, { body }] of people) {
     const held = standing.get(id);
     if (held === undefined || Math.hypot(body.left - held.x, body.top - held.y) > 2) {
-      standing.set(id, { x: body.left, y: body.top, since: now, offered: false });
-    } else if (!held.offered && now - held.since >= STOOD_MS) {
-      found.add(id);
+      standing.set(id, { x: body.left, y: body.top, since: now, offered: false, told: false });
+    } else if (now - held.since >= STOOD_MS) {
+      if (!held.offered) owed.add(id);
+      if (!held.told) newcomers.push(body);
+      held.told = true;
     }
   }
-  return found;
+  return { owed, newcomers };
 }
 
 /** What of everybody drawn a card must keep off. */
@@ -305,7 +312,7 @@ export function Miniature({
     placedAt.current = { at: performance.now(), for: placedFor };
     clearTimeout(owed.current);
     owed.current = undefined;
-    const arrived = settled(standing.current, people, performance.now());
+    const { owed: waiting, newcomers } = settled(standing.current, people, performance.now());
     // Each count is a card at its own place, after the requests and before everyone else.
     const tallies = counts.flatMap((line) => {
       const at = anchors.projectPoint([line.x, line.y, line.z]);
@@ -314,30 +321,6 @@ export function Miniature({
       if (at === null || !at.visible || size === undefined) return [];
       return [{ key, size, at }];
     });
-    const wanted = cards
-      .filter((card) => away(card) === undefined && sizes.has(card.key))
-      .map((card) => {
-        // A card under the pointer, in focus or selected never moves under the viewer.
-        const free = card.key !== pointed && card.agentId !== selection.selectedId;
-        const settle = free && arrived.has(card.agentId);
-        // Whoever stands may also have to leave a place somebody else has just arrived at.
-        const stood = standing.current.get(card.agentId);
-        const arrival =
-          free &&
-          arrived.size > 0 &&
-          stood !== undefined &&
-          performance.now() - stood.since >= STOOD_MS;
-        if (settle) (standing.current.get(card.agentId) as Standing).offered = true;
-        return {
-          id: card.key,
-          ...(sizes.get(card.key) as Size),
-          decision: card.request !== undefined,
-          body: people.get(card.agentId)?.body,
-          mark: marks.get(card.agentId),
-          settle,
-          arrival,
-        };
-      });
     // The camera jumped, as when the city makes room for the list: where the cards were says
     // nothing any more, and they choose again.
     const origin = anchors.projectPoint([0, 0, 0]);
@@ -350,6 +333,39 @@ export function Miniature({
     for (const { key, size, at } of tallies) {
       previous.set(key, { left: at.x - size.width / 2, top: at.y - size.height / 2 });
     }
+    const wanted = cards
+      .filter((card) => away(card) === undefined && sizes.has(card.key))
+      .map((card) => {
+        // A card under the pointer, in focus or selected never moves under the viewer.
+        const free = card.key !== pointed && card.agentId !== selection.selectedId;
+        const settle = free && waiting.has(card.agentId);
+        // Whoever stands may also have to leave a place somebody else has just arrived at.
+        const stood = standing.current.get(card.agentId);
+        const body = people.get(card.agentId)?.body;
+        const size = sizes.get(card.key) as Size;
+        const last = previous.get(card.key);
+        const arrival =
+          free &&
+          stood !== undefined &&
+          performance.now() - stood.since >= STOOD_MS &&
+          body !== undefined &&
+          last !== undefined &&
+          nearerAnother(
+            { ...last, right: last.left + size.width, bottom: last.top + size.height },
+            body,
+            newcomers,
+          );
+        if (settle) (standing.current.get(card.agentId) as Standing).offered = true;
+        return {
+          id: card.key,
+          ...size,
+          decision: card.request !== undefined,
+          body,
+          mark: marks.get(card.agentId),
+          settle,
+          arrival,
+        };
+      });
     const decisions = wanted.filter((card) => card.decision);
     const next = layoutCards({
       viewport,
