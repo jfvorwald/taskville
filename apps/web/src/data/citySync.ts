@@ -556,7 +556,6 @@ export function startCitySync(options: CitySyncOptions): CitySync {
     stream = signal;
     for await (const raw of readSseFrames(response.body, signal)) {
       if (signal.aborted) break;
-      heardAt = store.now();
       let data: unknown;
       try {
         data = raw.data === undefined ? undefined : JSON.parse(raw.data);
@@ -571,6 +570,7 @@ export function startCitySync(options: CitySyncOptions): CitySync {
         throw new Error("invalid frame");
       }
       registered = true;
+      heardAt = store.now();
       handle(frame.data);
       if (refused !== undefined && projects.has(refused)) {
         // The selected project exists by now: connect again, naming it. At once when it was just

@@ -220,6 +220,8 @@ interface Walker {
 const STEP_MS = 100;
 /** The tick of a drawn frame, about: a walk is looked at ahead of time at this and at STEP_MS. */
 const FRAME_MS = 16;
+/** The shortest tick a walk is looked at in: a screen of 240 Hz. What is left of one can be less. */
+const LEAST_MS = 4;
 /** Steps in which a stopping walker looks ahead for a place to stand, m. */
 const STOP_STEP_M = 0.1;
 /** How far behind or beside itself it looks when nothing ahead will do, m. */
@@ -535,18 +537,23 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   }
 
   /**
-   * Where the body will be on the last leg of `way`, the turn onto it included, walked from here
-   * in ticks of `ms` as `step` walks it.
+   * Where the body will be on the last leg of `way`, the turn onto it included, walked on from here
+   * in ticks of `ms` as `step` walks it, with `first` metres left of the tick it is in.
    */
-  function bodyOnLastLeg(w: Walker, way: readonly Waypoint[], ms: number) {
+  function bodyOnLastLeg(
+    w: Walker,
+    way: readonly Waypoint[],
+    ms: number,
+    first = (speed * ms) / 1000,
+  ) {
     const bodies: { x: number; z: number }[] = [];
-    let [x, z, walked, next] = [w.lx, w.lz, 0, 0];
+    let [x, z, walked, next, budget] = [w.lx, w.lz, w.progressed, 0, first];
     let off = { x: w.offX, z: w.offZ };
     while (next < way.length) {
       const toward = way[next] as Waypoint;
       const length = Math.hypot(toward.x - x, toward.z - z);
       const [dx, dz] = length > 0 ? [(toward.x - x) / length, (toward.z - z) / length] : [0, 0];
-      for (let budget = (speed * ms) / 1000; budget > 0 && next < way.length; ) {
+      while (budget > 0 && next < way.length) {
         const p = way[next] as Waypoint;
         const d = Math.hypot(p.x - x, p.z - z);
         const gone = Math.min(d, budget);
@@ -560,6 +567,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
         walked += gone;
         budget -= gone;
       }
+      budget = (speed * ms) / 1000;
       let left = 0;
       let from = { x, z };
       for (let i = next; i < way.length; i++) {
@@ -577,9 +585,15 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   /**
    * May it walk `way`, which ends straight from the street to its workstation? Not through a
    * building or a prop, nor past a place where somebody may stand, rest or wait in line, nor past
-   * anyone who stands there now: neither the way itself nor the body beside it in its lane.
+   * anyone who stands there now: neither the way itself nor the body beside it in its lane. `tick`
+   * is the one it is walking in, with the metres left of it; without one, it has yet to set out.
    */
-  function freeWayIn(w: Walker, way: readonly Waypoint[], slot: WorkstationSlot): boolean {
+  function freeWayIn(
+    w: Walker,
+    way: readonly Waypoint[],
+    slot: WorkstationSlot,
+    tick?: { readonly ms: number; readonly left: number },
+  ): boolean {
     const turn = way.at(-2) as Waypoint;
     const near = (to: { x: number; z: number }, at: { x: number; z: number }) =>
       dist(to, at) < spacing - 1e-9;
@@ -598,6 +612,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       const at = { x: slot.x + (turn.x - slot.x) * share, z: slot.z + (turn.z - slot.z) * share };
       if (taken(at)) return false;
     }
+    if (tick) return !bodyOnLastLeg(w, way, Math.max(LEAST_MS, tick.ms), tick.left).some(taken);
     return [FRAME_MS, STEP_MS].every((ms) => !bodyOnLastLeg(w, way, ms).some(taken));
   }
 
@@ -1432,7 +1447,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       const p = w.path[0] as Waypoint;
       const d = Math.hypot(p.x - w.lx, p.z - w.lz);
       if (d <= budget) {
-        if (p.door && w.goal.kind === "slot" && w.path[1] && !freeWayIn(w, w.path, w.goal.slot)) {
+        const slot = p.door && w.path[1] && w.goal.kind === "slot" ? w.goal.slot : null;
+        if (p.door && slot && !freeWayIn(w, w.path, slot, { ms, left: budget })) {
           w.path[0] = p.door;
           continue;
         }

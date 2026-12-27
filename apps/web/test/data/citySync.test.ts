@@ -1272,4 +1272,20 @@ describe("the time of the last contact", () => {
     await vi.waitFor(() => expect(store.getState().connection).toBe("stale"));
     expect(store.getState().contactAt).toBe(NOW + 20_000);
   });
+
+  it("is not that of an answer nothing could be read from", async () => {
+    const engine = new FakeCityEngine();
+    engine.add("pa", [register(eventLog("pa"), "a1")]);
+    let clock = NOW;
+    const store = createCityStore({ now: () => clock });
+    setup(engine, { store });
+    await settled(store, { pa: 1 });
+
+    clock = NOW + 60_000;
+    engine.fail(isStream, () => new Response("event: registry\ndata: {oops\n\n"), 1_000);
+    engine.drop();
+    await vi.waitFor(() => expect(engine.cityUrls.length).toBeGreaterThan(3));
+    await vi.waitFor(() => expect(store.getState().connection).toBe("stale"));
+    expect(store.getState().contactAt).toBe(NOW);
+  });
 });

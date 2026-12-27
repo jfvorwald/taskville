@@ -409,6 +409,44 @@ describe("the last leg of a walk", () => {
     expect(closest).toBeGreaterThan(0.7);
   });
 
+  it.each([16, 100])(
+    "nor of one who comes to stand there on the way, wherever it was still turning in, at %i ms",
+    (frame) => {
+      const near: string[] = [];
+      let taken = 0;
+      // The tick in which it turns begins at another point of the street each time.
+      for (const start of [0, 0.25, 0.5, 0.75]) {
+        for (let x = PLACE.x - 1.3; x <= PLACE.x + 1.3; x += 0.1) {
+          for (let z = 3; z <= 6; z += 0.15) {
+            let there: { x: number; z: number } | null = null;
+            const nav = toArchives([{ id: "h", area: null, parentId: "first", rest: "working" }], {
+              drawnAt: (id) => (id === "h" ? there : undefined),
+            });
+            const at = { x, z };
+            let closest = Number.POSITIVE_INFINITY;
+            let west = Number.POSITIVE_INFINITY;
+            nav.tick(1000 + start * frame);
+            there = at;
+            for (let t = 1000 + (start + 1) * frame; t <= 30_000 && nav.route("a"); t += frame) {
+              nav.tick(t);
+              west = Math.min(west, must(nav, "a").x);
+              if ((nav.route("a")?.length ?? 0) === 1) {
+                closest = Math.min(closest, dist(must(nav, "a"), at));
+              }
+            }
+            if (west < PLACE.x - 1) continue;
+            taken++;
+            if (closest < 0.7 - 1e-3) {
+              near.push(`(${x.toFixed(2)}, ${z.toFixed(2)}): ${closest.toFixed(3)}`);
+            }
+          }
+        }
+      }
+      expect(near).toEqual([]);
+      expect(taken).toBeGreaterThan(400);
+    },
+  );
+
   it("plans a walk for someone who does not move at all", () => {
     expect(toArchives([], { speed: 0 }).route("a")?.at(-1)).toMatchObject({ x: PLACE.x });
   });
