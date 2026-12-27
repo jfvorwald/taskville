@@ -20,6 +20,12 @@ Entry format:
 
 ## Entries
 
+### L-271. "The event just before" is not evidence
+- **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #664 · **Recorded by** lead
+- **What happened** The last change named a file by pairing an activity with the call told just before it. A guess from another source would then have been shown as a fact, with the wrong file.
+- **Lesson** Pair two events only by something their source wrote on both, and check that the same agent and session wrote it. Without that, show the vaguer line and its "Possibly".
+- **Action** `markedCall` in `RecentLine.tsx` pairs by the hook's ID, source, agent, session and order, with a test for each.
+
 ### L-270. A place left over from a walk is a place nobody chose
 - **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #650 · **Recorded by** lead
 - **What happened** Two pictures of one moment showed a helper in two places, once almost hidden. Nothing had chosen its place: it kept what the walk had left it, and the walk depends on the frame rate.
