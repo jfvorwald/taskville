@@ -193,47 +193,38 @@ export const recordsPlainCommand = (requestId: string, toolName: string | undefi
   requestId.startsWith(PLAIN_COMMAND_ID) ||
   (toolName === "Bash" && DEMO_REQUEST_ID.test(requestId));
 
-const PATCH_HEADER = /^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$/;
+const PATCH_HEADER = /^\*\*\* (Add|Update|Delete) File: (.+)$/;
 /** In the order they are said: what is lost comes first, where a card cuts nothing off. */
 const PATCH_VERBS = ["delete", "edit", "write"] as const;
 
 /**
  * What a complete Codex patch does to which files. It never says less than the patch does: one with
- * a line it cannot place, or with something masked, which may have been a header, says nothing. A
- * move is what Codex makes of it, the new file written and the old one removed: were both the same
- * file, by a link or another spelling, it would be gone, and "move" would not say so.
+ * a line it cannot place, or with something masked, which may have been a header, says nothing. So
+ * does one with a move: Codex writes the new file and then removes the old, so if both paths lead
+ * to one file it is gone, and no short line says that.
  */
 function patchInput(patch: string | undefined, known: readonly string[]): string | undefined {
   const lines = patch?.trim().split(/\r?\n/) ?? [];
   if (lines.shift() !== "*** Begin Patch" || lines.pop() !== "*** End Patch") return undefined;
   const files: { verb: (typeof PATCH_VERBS)[number]; path: string }[] = [];
-  let fresh = false;
   let hunk = false;
-  let moved = false;
   for (const line of lines) {
     if (line.includes("[REDACTED:")) return undefined;
     // A hunk's mark with nothing under it.
-    if (hunk && line.startsWith("*** ")) return undefined;
+    if (hunk && /^(?:\*\*\* |@@)/u.test(line)) return undefined;
     hunk = line.startsWith("@@");
     const [, header, path = ""] = PATCH_HEADER.exec(line) ?? [];
     const file = files.at(-1);
-    if (header === "Move to") {
-      if (!fresh || file?.verb !== "edit") return undefined;
-      file.verb = "delete";
-      files.push({ verb: "write", path });
-      moved = true;
-    } else if (header !== undefined) {
-      const verb = header === "Add File" ? "write" : header === "Delete File" ? "delete" : "edit";
-      files.push({ verb, path });
-      moved = false;
-    } else if (file?.verb === "write" && !moved) {
+    if (header !== undefined) {
+      const verb = header === "Add" ? "write" : header === "Delete" ? "delete" : "edit";
+      files.push({ verb, path: path.replace(/^(?:\.\/+)+/u, "") });
+    } else if (file?.verb === "write") {
       if (!line.startsWith("+")) return undefined;
     } else if (file === undefined || file.verb === "delete") return undefined;
     // A space before the stars may be Codex's own leniency or a line of the file.
     else if (line !== "*** End of File" && !/^(?:$|@@|[+-]| (?!\s*\*\*\* ))/u.test(line)) {
       return undefined;
     }
-    fresh = header !== undefined && header !== "Move to";
   }
   if (hunk) return undefined;
   const all = [...known, ...files.map(({ path }) => path)];

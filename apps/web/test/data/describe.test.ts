@@ -671,33 +671,17 @@ describe("requests", () => {
     ["an edit", EDIT, "Edit greet.py"],
     ["a new file", ["*** Add File: /p/new.py", "+print(1)"], "Write new.py"],
     ["a deletion", ["*** Delete File: /p/old.py"], "Delete old.py"],
-    [
-      "a move",
-      ["*** Update File: /p/src/greet.py", "*** Move to: /p/src/hello.py", "@@", " a", " \tb"],
-      "Delete greet.py, write hello.py",
-    ],
-    [
-      "a move to another folder",
-      ["*** Update File: src/greet.py", "*** Move to: lib/greet.py", "@@", " a"],
-      "Delete src/greet.py, write lib/greet.py",
-    ],
-    [
-      "a move that changes the file",
-      ["*** Update File: /p/src/greet.py", "*** Move to: /p/src/hello.py", "@@", " a", "+b"],
-      "Delete greet.py, write hello.py",
-    ],
-    [
-      // Codex reads both as one path, writes it and then removes it.
-      "a move onto itself",
-      ["*** Update File: /p/greet.py", "*** Move to: /p/greet.py ", "@@", " a"],
-      "Delete greet.py, write greet.py",
-    ],
-    [
-      "a move of a file that is edited too",
-      [...EDIT, "*** Update File: /p/src/greet.py", "*** Move to: /p/x.py", "@@", " a"],
-      "Delete greet.py, edit greet.py, write x.py",
-    ],
     ["one file in two parts", [...EDIT, ...EDIT], "Edit greet.py"],
+    [
+      "one file in two spellings",
+      ["*** Update File: ./p/x.py", "@@", "-a", "+b", "*** Update File: p/x.py", "@@", "+b"],
+      "Edit x.py",
+    ],
+    [
+      "two files, one from the root",
+      ["*** Update File: /p/x.py", "@@", "-a", "+b", "*** Update File: ./p/x.py", "@@", "+b"],
+      "Edit 2 files",
+    ],
     [
       "one kind in several files",
       [...EDIT, "*** Update File: /p/src/main.py", "@@", "-a", "+b"],
@@ -739,14 +723,18 @@ describe("requests", () => {
     ["clipped", patch(...EDIT).slice(0, -15)],
     ["without a file", patch("@@", "-a", "+b")],
     ["not a patch", "rm -rf /tmp/x"],
-    ["moved from nowhere", patch("*** Move to: /p/a.py")],
-    ["moved after its lines", patch(...EDIT, "*** Move to: /p/a.py")],
+    // Codex writes the new file and then removes the old one. If both paths lead to one file it is
+    // gone, and no short line says that.
+    ["a move", patch("*** Update File: /p/a.py", "*** Move to: /p/b.py", "@@", " a", "+b")],
+    ["a move without a file", patch("*** Move to: /p/a.py")],
+    ["a move after an edit", patch(...EDIT, "*** Move to: /p/a.py")],
     // Codex takes an indented header too, where the lines above it are not an edit's.
     ["one with an indented header", patch("*** Add File: /p/a", "+a", " *** Delete File: /p/b")],
     ["one with a header among an edit's lines", patch(...EDIT, " *** Delete File: /p/b")],
     ["one that seems to end early", patch(...EDIT, "*** End", "*** Delete File: /p/b")],
     ["one that ends twice", patch(...EDIT, "*** End Patch", "*** Delete File: /p/b")],
     ["one that ends in an empty hunk", patch(...EDIT, "@@")],
+    ["one with an empty hunk before another", patch(EDIT[0] as string, "@@", "@@ x", "-a", "+b")],
     ["one with an empty hunk before a file", patch(...EDIT, "@@ x", "*** Delete File: /p/b")],
     ["one with a line that starts with a tab", patch(...EDIT, "\tc")],
     ["one with other text", patch("*** Delete File: /p/old.py", "and tidy up")],
