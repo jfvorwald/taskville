@@ -44,7 +44,8 @@ vi.mock("../../pairing/PairingNotice.tsx", () => ({ PairingNotice: () => null })
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 const WAIT = { timeout: 60_000 };
-const OFFLINE = "Engine offline. This is what was last known.";
+// Offline, with how old the picture is, in the age format of the cards.
+const OFFLINE = /^Engine offline\. Last known (?:(\d+)m )?(\d+)s ago\.$/u;
 const BEHIND = "Not up to date. This is what was last known.";
 
 /** Two projects with one person each, and the city over both. */
@@ -299,4 +300,66 @@ it("says such a project is not loaded while the engine is offline", async () => 
   // The list is read again when a project's tab is reached.
   (tab("Project p").element() as HTMLElement).focus();
   await expect.element(tab("Project r: not loaded"), WAIT).toBeVisible();
+});
+
+// M11.43: offline looks offline, and says how old the picture is.
+
+/** The flat veil over the canvas, or undefined where there is none. */
+function veil(): CSSStyleDeclaration | undefined {
+  const under = document.querySelector("canvas")?.parentElement;
+  if (!under) throw new Error("no canvas");
+  const style = getComputedStyle(under, "::before");
+  return style.content === "none" ? undefined : style;
+}
+
+/** The age the header's sentence gives, in seconds, or undefined while it gives none. */
+function aged(): number | undefined {
+  const [said] = page.getByText(OFFLINE).elements();
+  const [, minutes = 0, seconds] = OFFLINE.exec(said?.textContent ?? "") ?? [];
+  return seconds === undefined ? undefined : Number(minutes) * 60 + Number(seconds);
+}
+
+it.each([
+  ["at desktop size", 1440, 900],
+  ["on a phone", 390, 844],
+])("dims the city and says how old the picture is, %s", async (_name, width, height) => {
+  await page.viewport(width, height);
+  const engine = await city();
+  expect(veil()).toBeUndefined();
+  const stream = engine.hold(isStream);
+  engine.drop();
+  await expect.element(page.getByText(OFFLINE), WAIT).toBeVisible();
+
+  // Flat and strong, over the whole canvas, with no filter on it.
+  const style = veil() as CSSStyleDeclaration;
+  expect(style.position).toBe("absolute");
+  const under = document.querySelector("canvas")?.parentElement as HTMLElement;
+  expect(Number.parseFloat(style.width)).toBeCloseTo(under.clientWidth, 0);
+  expect(Number.parseFloat(style.height)).toBeCloseTo(under.clientHeight, 0);
+  expect(style.backgroundImage).toBe("none");
+  const [, , , alpha = 255] = painted(style.backgroundColor);
+  expect(alpha / 255).toBeGreaterThanOrEqual(0.55);
+  expect(alpha / 255).toBeLessThan(0.8);
+  expect(getComputedStyle(under).filter).toBe("none");
+  expect(getComputedStyle(document.querySelector("canvas") as Element).filter).toBe("none");
+
+  // A screen reader is told once: what it listens to does not change as the age does.
+  const told = [...document.querySelectorAll('[role="status"]')].filter((said) =>
+    said.textContent?.startsWith("Engine offline"),
+  );
+  expect(told.map((said) => said.textContent)).toEqual(["Engine offline."]);
+  let changes = 0;
+  const watched = new MutationObserver((records) => {
+    changes += records.length;
+  });
+  watched.observe(told[0] as Element, { subtree: true, childList: true, characterData: true });
+  const before = aged() as number;
+  await expect.poll(aged, WAIT).toBeGreaterThan(before + 1);
+  watched.disconnect();
+  expect(changes).toBe(0);
+  expect((told[0] as Element).isConnected).toBe(true);
+
+  stream.release();
+  await expect.poll(veil, WAIT).toBeUndefined();
+  expect(aged()).toBeUndefined();
 });

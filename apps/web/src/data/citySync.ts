@@ -109,6 +109,8 @@ export function startCitySync(options: CitySyncOptions): CitySync {
   let registered = false;
   /** How many city streams have listed the projects. */
   let lists = 0;
+  /** When the engine was last heard, on whichever stream. Written to the store only once lost. */
+  let heardAt: number | undefined;
   /** Running while a reconnect the page asked for is not yet counted as contact lost. */
   let grace: ReturnType<typeof setTimeout> | undefined;
 
@@ -554,6 +556,7 @@ export function startCitySync(options: CitySyncOptions): CitySync {
     stream = signal;
     for await (const raw of readSseFrames(response.body, signal)) {
       if (signal.aborted) break;
+      heardAt = store.now();
       let data: unknown;
       try {
         data = raw.data === undefined ? undefined : JSON.parse(raw.data);
@@ -593,7 +596,7 @@ export function startCitySync(options: CitySyncOptions): CitySync {
   function stale(): void {
     const state = store.getState();
     if (state.mode === "connecting") return;
-    state.setStream({ connection: "stale" });
+    state.setStream({ connection: "stale", contactAt: heardAt });
     for (const found of state.projects.values()) {
       if (found.state && found.connection !== "failed") {
         state.setProjectConnection(found.projectId, "stale");

@@ -207,6 +207,7 @@
   background: var(--tv-surface);
   box-shadow: inset 0 0 0 1px var(--tv-need-bg);
   font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
   white-space: normal;
 }
 

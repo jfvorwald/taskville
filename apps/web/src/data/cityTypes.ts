@@ -79,6 +79,8 @@ export interface CitySnapshot {
   readonly mode: "connecting" | "city" | "single";
   readonly connection: Connection;
   readonly error: SyncError | null;
+  /** When the engine was last heard before contact was lost, by the page's own clock. */
+  readonly contactAt?: number | undefined;
   readonly projects: ReadonlyMap<string, ProjectView>;
   /** True while any listed project is not live. */
   readonly partial: boolean;

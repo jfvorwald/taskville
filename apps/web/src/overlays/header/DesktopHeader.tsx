@@ -1,4 +1,11 @@
-import { createContext, type ReactNode, useContext, useSyncExternalStore } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { getSoundscape } from "../../audio/index.ts";
 import { getSoundSettingsStore } from "../../audio/settings.ts";
 import { movementLabels } from "../../city/movement/labels.ts";
@@ -6,6 +13,7 @@ import { useProjectFilter } from "../../data/project.ts";
 import { useData } from "../../data/react.ts";
 import { type ReleaseIdentity, shortReleaseId } from "../../release/identity.ts";
 import { ReleaseBanner } from "../../release/ReleaseBadge.tsx";
+import { formatWaiting } from "../action-card/format.ts";
 import { AGENTS_BUTTON, drawer } from "../agent-list/drawer.ts";
 import { ListSource } from "../agent-list/source.ts";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
@@ -31,6 +39,8 @@ export interface DesktopHeaderProps {
   readonly everyProject?: boolean | undefined;
   /** A project the counts include is behind or not read yet. */
   readonly partial?: boolean | undefined;
+  /** When the engine was last heard, where the picture shown is the live one. */
+  readonly contactAt?: number | undefined;
   /** Under the desktop size: the same counts as marks, each named for a screen reader. */
   readonly small?: boolean | undefined;
   /** Under the desktop size, one project at a time: the others that wait on you. */
@@ -51,6 +61,23 @@ const TROUBLE: Readonly<Record<string, string>> = {
  * it is live, and the engine is not offline then. Undefined where there is no city.
  */
 export const EngineStream = createContext<string | undefined>(undefined);
+
+/**
+ * Offline, how old the picture is, by the page's own clock and counted on every second. Only the
+ * first words are a live region, so that a screen reader is told once.
+ */
+function OfflineSince({ at }: { at: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <p className={styles.trouble}>
+      <span role="status">Engine offline.</span> Last known {formatWaiting(now - at)} ago.
+    </p>
+  );
+}
 
 /**
  * Sound, on or off, from the header. The same soundscape and setting as the settings panel: the
@@ -155,10 +182,14 @@ export function DesktopHeader(props: DesktopHeaderProps) {
       {small && <ProjectPicker everyProject={everyProject} offline={offline} />}
       {/* Under the row where it is short; in it at desktop size. */}
       <div className={styles.under} data-header-under="" data-recorded={recorded || undefined}>
-        {trouble !== undefined && (
-          <p className={styles.trouble} role="status">
-            {trouble}
-          </p>
+        {trouble === TROUBLE.stale && props.contactAt !== undefined ? (
+          <OfflineSince at={props.contactAt} />
+        ) : (
+          trouble !== undefined && (
+            <p className={styles.trouble} role="status">
+              {trouble}
+            </p>
+          )
         )}
         {small && others}
       </div>

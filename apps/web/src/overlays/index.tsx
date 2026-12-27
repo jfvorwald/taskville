@@ -365,6 +365,10 @@ export function OverlayRoot({
     city?.subscribe ?? noSubscription,
     () => city?.behind() ?? false,
   );
+  // How old the picture is while the engine is offline.
+  const contactAt = useSyncExternalStore(city?.subscribe ?? noSubscription, () =>
+    city?.lastContact(),
+  );
   // "N need you" opens whoever has waited longest, in whichever project that is.
   const history = useHistoryPresentation();
   // What is live, also while a recording is shown.
@@ -502,6 +506,7 @@ export function OverlayRoot({
             liveStore={liveStore}
             everyProject={everyProject}
             partial={partial}
+            contactAt={live ? contactAt : undefined}
             city={city !== null}
           />
         </EngineStream.Provider>

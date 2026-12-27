@@ -990,3 +990,27 @@ describe("the sidebar under strict attribution", () => {
     expect(card()).toBeNull();
   });
 });
+
+// M11.43: the veil says "this is what was last known" of the live city. A recording is not that.
+it("dims the live city while the engine is offline, and no recording", async () => {
+  const harness = appEngine();
+  harness.engine.add("alpha", [member(eventLog("alpha"), "lead", "lead")]);
+  await mount(harness);
+  await expect.poll(() => rows().length, WAIT).toBe(1);
+  const veiled = () => {
+    const under = document.querySelector("canvas")?.parentElement;
+    return under ? getComputedStyle(under, "::before").content !== "none" : undefined;
+  };
+  const offline = () => page.getByText(/^Engine offline/u).elements().length;
+  const stream = harness.engine.hold((url) => url.includes("view=city"));
+  act(() => harness.engine.drop());
+  await expect.poll(veiled, WAIT).toBe(true);
+  await page.getByRole("button", { name: "History", exact: true }).click(WAIT);
+  await expect.element(page.getByRole("slider", { name: "Timeline time" }), WAIT).toBeVisible();
+  await expect.poll(veiled, WAIT).toBe(false);
+  expect(offline()).toBe(1);
+  await page.getByRole("button", { name: /^Back to live/u }).click(WAIT);
+  stream.release();
+  await expect.poll(offline, WAIT).toBe(0);
+  expect(veiled()).toBe(false);
+});
