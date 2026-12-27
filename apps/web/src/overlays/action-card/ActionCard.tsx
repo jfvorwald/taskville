@@ -8,6 +8,7 @@ import {
   useId,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   useSyncExternalStore,
@@ -490,10 +491,20 @@ function CardBody({
     idOf(fetch),
     attempt,
   ]);
-  const [held, setReview] = useState(() => freshReview(binding, wanted, ledger));
-  // Adjusted while rendering, so nothing of another binding reaches the screen for one paint.
-  const review = held.binding === binding ? held : freshReview(binding, wanted, ledger);
-  if (review !== held) setReview(review);
+  // Kept outside React's state. A state update it has queued is replayed from before a reset made
+  // while rendering, which would bring a dropped review back, revealed values and all.
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const kept = useRef<Review | null>(null);
+  // Dropped while rendering, so nothing of another binding reaches the screen for one paint.
+  if (kept.current?.binding !== binding) kept.current = freshReview(binding, wanted, ledger);
+  const review = kept.current;
+  const setReview = useCallback((update: (r: Review) => Review) => {
+    const before = kept.current as Review;
+    const next = update(before);
+    if (next === before) return;
+    kept.current = next;
+    redraw();
+  }, []);
   const { lookup, revealed, settled } = review;
   const shownInput = lookup.kind === "ok" ? lookup.input : null;
   /** The token on screen, for what finishes later. */
@@ -594,7 +605,7 @@ function CardBody({
     if (shownInput === null) return;
     const timer = setTimeout(() => setReview((r) => ({ ...r, settled: true })), SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [shownInput]);
+  }, [shownInput, setReview]);
 
   const shown = useMemo(() => {
     if (shownInput === null) return null;
@@ -624,7 +635,7 @@ function CardBody({
         ? r
         : { ...r, box: { drawn, overflow, atEnd, folderCut } },
     );
-  }, []);
+  }, [setReview]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the box changes size when its text or reveals change
   useLayoutEffect(measure, [measure, text, revealed]);
   const hasBox = text !== null;
