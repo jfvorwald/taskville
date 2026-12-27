@@ -339,7 +339,7 @@ function ProjectAgents({
       p.x = a.x;
       p.z = a.z;
       p.heading = a.heading;
-      p.underWay = a.state === "walking" || a.state === "arriving" || a.state === "departing";
+      p.facesWay = a.facesWay;
       if (undrawn.current.has(a.id)) {
         // No body, so no name over one and nothing to point at.
         anchors.removeAnchor(agentAnchorId(a.id));
