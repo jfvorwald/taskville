@@ -1,12 +1,13 @@
 import { Canvas, type RootState } from "@react-three/fiber";
-import type { Object3D } from "three";
+import type { Mesh, MeshBasicMaterial, Object3D } from "three";
 import { expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
+import { TASK, teamScenario } from "../../../test/city/crew/teams/integration.fixture.ts";
 import { eventBuilder, PROJECT, registered } from "../../../test/data/fake-engine.ts";
 import { initialState, reduce } from "../../data/domain.ts";
 import { createDataStore } from "../../data/store.ts";
 import { createAnchorSource } from "../../overlays/host/index.ts";
-import { projectColor } from "../agents/identity.ts";
+import { NO_PROJECT, projectColor } from "../agents/identity.ts";
 import { ROLES } from "../agents/robot/geometry.ts";
 import { materialsOf } from "../agents/robot/testRobot.ts";
 import { SubagentCrew } from "../crew/subagents/SubagentCrew.tsx";
@@ -76,6 +77,58 @@ it.each([
         );
       }
       expect(projectColor("p-kite")).not.toBe(projectColor("p-fen"));
+    } finally {
+      await screen.unmount();
+    }
+  },
+  30_000,
+);
+
+// M11.30 (#621): a team's queue wears its project's colour with no teammate to take it from. The
+// live city's store names no project at all.
+it.each([
+  ["its lead's project", (id: string) => (id === "lead" ? "p-kite" : undefined), null, "p-kite"],
+  ["the store's project", undefined, PROJECT, PROJECT],
+])(
+  "colours a queue that only its lead stands by from %s",
+  async (_, projectOf, storeProject, expected) => {
+    const { state } = teamScenario();
+    const lead = state.agents.lead as (typeof state.agents)[string];
+    const store = createDataStore({ now: () => 10_000 });
+    store.getState().reset(state.projectId);
+    store.getState().applySnapshotState({ ...state, agents: { lead } });
+    store.setState({ projectId: storeProject });
+
+    let root: RootState | undefined;
+    const screen = await render(
+      <div style={{ width: 240, height: 180 }}>
+        <Canvas
+          onCreated={(s) => {
+            root = s;
+          }}
+        >
+          <CityAgents
+            store={store}
+            anchors={createAnchorSource()}
+            labels={createLabelStore()}
+            surface="browser"
+            {...(projectOf === undefined ? {} : { projectOf })}
+          />
+        </Canvas>
+      </div>,
+    );
+    const mark = () => {
+      let found: string | undefined;
+      root?.scene.traverse((o) => {
+        if (o.userData.taskId !== TASK) return;
+        const mesh = o.children.find((c) => (c as Mesh).isMesh) as Mesh;
+        found = `#${(mesh.material as MeshBasicMaterial).color.getHexString()}`;
+      });
+      return found;
+    };
+    try {
+      await vi.waitFor(() => expect(mark()).toBe(projectColor(expected)), WAIT);
+      expect(projectColor(expected)).not.toBe(NO_PROJECT);
     } finally {
       await screen.unmount();
     }

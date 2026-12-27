@@ -140,7 +140,8 @@ export function TeamDecorations({
           const queue = dispatchQueue(state, team.id);
           const progress = teamProgress(state, team.id);
           const mates = views.filter((v) => v.teamId === team.id && v.kind === "teammate");
-          const project = (mates[0] && projectOf?.(mates[0].id)) ?? storeProject;
+          // The team's project is its lead's, whether or not anybody stands by the queue.
+          const project = projectOf?.(team.leadAgentId) ?? storeProject;
           return (
             <TeamQueue
               key={team.id}
