@@ -85,8 +85,8 @@ export function AgentBlock({
     next.viewer = viewerOf(state.camera);
     next.seconds = state.clock.elapsedTime;
     next.still = reducedMotion;
-    next.front = true;
-    next.stands = slotAt(p.x, p.z)?.turned;
+    next.front = p.underWay !== true;
+    next.stands = next.front ? slotAt(p.x, p.z)?.turned : undefined;
     robot.update(next);
     if (torso.current !== null) robot.follow("body", torso.current);
     if (head.current !== null) robot.follow("head", head.current);

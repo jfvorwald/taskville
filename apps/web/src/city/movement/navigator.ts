@@ -1222,6 +1222,9 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     if (w.still) {
       w.still = false;
       w.turnMs = turnMs(turnBetween(w.view.heading, to));
+      // At a workstation it is drawn front to the viewer, from where the turn can be longer.
+      const desk = layout.slots.find((s) => dist(s, { x: w.lx, z: w.lz }) < 1e-6);
+      if (desk) w.turnMs = Math.max(w.turnMs, turnMs(turnBetween(desk.turned, to)));
     }
     if (!(w.halted && w.backing)) w.view.heading = to;
     if (w.turnMs > 0) {

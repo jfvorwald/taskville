@@ -901,6 +901,21 @@ describe("a new destination", () => {
     expect(dist(at(nav, "a"), home)).toBeGreaterThan(0.5);
     expect(at(nav, "a").heading).toBeCloseTo(turned.heading);
   });
+
+  // The third desk of the Workshop faces its way out, but whoever works there is drawn front to
+  // the viewer: a turn of 1.9, which takes two rounds of steps (M11.30).
+  it("turns for as long as it takes from the way it is drawn at its desk", () => {
+    const others = [work("a", "workshop"), work("b", "workshop")];
+    const { nav, run } = bench([...others, work("c", "workshop")]);
+    const home = slot("workshop:2");
+    expect(nav.get("c")?.slotId).toBe(home.id);
+    nav.sync([...others, work("c", "archives")]);
+    run(CONFIRM_MS + 800);
+    expect(at(nav, "c").state).toBe("walking");
+    expect(dist(at(nav, "c"), home)).toBeLessThan(1e-6);
+    run(1_000);
+    expect(dist(at(nav, "c"), home)).toBeGreaterThan(0.5);
+  });
 });
 
 describe("a request on other walks", () => {

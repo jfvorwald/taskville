@@ -44,6 +44,8 @@ export interface Placement {
   z: number;
   /** Rotation about the vertical axis, radians. */
   heading: number;
+  /** It walks, or turns or waits on its way: it faces its heading. Otherwise it is at rest. */
+  underWay?: boolean;
 }
 
 export interface AgentView {

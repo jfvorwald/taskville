@@ -620,7 +620,8 @@ function CrewFamilyView({
       input.viewer = viewer;
       input.seconds = nowMs / 1000;
       input.still = reducedMotion;
-      input.front = true;
+      // On its way home, and in the turn before it sets off, it faces where it goes.
+      input.front = !homeward && at.turn === undefined;
       bot.robot.update(input);
       bot.robot.follow("body", bot.torso);
       bot.robot.follow("head", bot.head);
