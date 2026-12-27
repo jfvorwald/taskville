@@ -124,6 +124,24 @@ describe("a helper in the way of its parent's request", () => {
     for (const at of places) expect(gap(at, places[0] as Point)).toBeLessThan(1e-3);
   });
 
+  // A fresh load with the request already open: the helper is drawn at its spot, though its walk
+  // out is not yet over.
+  it("stands aside with reduced motion for a request open from the start", {
+    timeout: 60_000,
+  }, async () => {
+    const scene = await mount(AGENTS, { anchor: DESK, reducedMotion: true, needsYou: ["lead"] });
+    restingSessions(scene.anchors).add("lead");
+    scene.clock.now = 100;
+    await scene.frames(3);
+    const early = drawnHelpers(scene.anchors).get("s1");
+    scene.clock.now = WORKING_MS;
+    await scene.frames(3);
+    const late = drawnHelpers(scene.anchors).get("s1");
+    if (!early || !late) throw new Error("The helper is not drawn");
+    expect(gap(early, late)).toBeLessThan(1e-3);
+    await scene.unmount();
+  });
+
   it("stands aside at once with reduced motion", { timeout: 60_000 }, async () => {
     const crew = await family(true);
     const planned = crew.where();

@@ -586,7 +586,8 @@ function CrewFamilyView({
           nowMs,
           reducedMotion,
           { x: bot.input.x - doorX - x, z: bot.input.z - doorZ - z },
-          calls && f.phase === "working"
+          // With reduced motion it stands at its spot before its walk out is over.
+          calls && (f.phase === "working" || (reducedMotion && f.phase === "walking_out"))
             ? {
                 parent: { x: doorX, z: doorZ, size: parentSize },
                 planned: { x: doorX + x, z: doorZ + z },
