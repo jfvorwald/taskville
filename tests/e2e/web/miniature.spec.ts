@@ -1,0 +1,483 @@
+// M11.20: the built client, a throwaway engine and synthetic data only. Run it with the commands
+// in README.md.
+
+import { readFileSync } from "node:fs";
+import { EVERYDAY_SCORE_MS } from "../../../fixtures/moments/index.ts";
+import { pair, startEngine } from "./miniature/engine.ts";
+import {
+  card,
+  HELPER,
+  MID_WALK,
+  type Minute,
+  playEveryday,
+  type Read,
+  SESSION,
+  STARTED,
+  updates,
+} from "./miniature/everyday.ts";
+import { focused, type Stop, tabTo } from "./miniature/keyboard.ts";
+import { type Faults, LOOKS, measure, wear } from "./miniature/measure.ts";
+import { movements, walking } from "./miniature/probe.ts";
+import { type City, city, STATES, type State, sideBySide } from "./miniature/states.ts";
+import { expect, test } from "./playwright.ts";
+import { CODES_FILE } from "./support.ts";
+
+test("the miniature code and the web code both survive the limit of outstanding codes", async () => {
+  const shared = readFileSync(CODES_FILE, "utf8");
+  // As the root config starts it: E2E_SPEC is `web`.
+  const engine = await startEngine("web");
+  try {
+    // The config's own engine wrote that file, and the smoke spec reads it after this one.
+    expect(readFileSync(CODES_FILE, "utf8"), "the shared codes file").toBe(shared);
+    const { miniature, web, paired } = engine.codes;
+    expect(miniature, "a code named `miniature`").toBeTruthy();
+    expect(await pair(engine, miniature as string), "pairing with `miniature`").toBe(200);
+    expect(await pair(engine, web as string), "pairing with `web`").toBe(200);
+    // The limit is real: the engine issues more codes than it keeps, and the first is gone.
+    expect(await pair(engine, paired as string), "pairing with the oldest code").toBe(401);
+  } finally {
+    await engine.stop();
+  }
+});
+
+/** A request cancels the trip; the step to a safe place takes this long at most. */
+const SETTLE_MS = 4_000;
+const ON_THE_WAY = /toward|on the way/iu;
+
+test.describe("the Everyday minute, played as it happens", () => {
+  test.describe.configure({ mode: "default" });
+  let minute: Minute;
+
+  test.beforeAll(async ({ browser }) => {
+    test.setTimeout(120_000);
+    minute = await playEveryday(browser);
+  });
+  test.afterAll(async () => {
+    await minute?.stop();
+  });
+
+  test("a request, a label and a change in the other project show within a second, mid-walk", () => {
+    const { probe } = minute.frames.get(EVERYDAY_SCORE_MS) as Read;
+    const walker = probe.samples.find((s) => s.agent.endsWith(SESSION.walker))?.agent ?? "";
+    const measured = updates().map(({ id }) => {
+      const { received, shown } = probe.seen[id] ?? {};
+      return {
+        id,
+        ms:
+          received === undefined || shown === undefined ? undefined : Math.round(shown - received),
+        midWalk:
+          received !== undefined &&
+          shown !== undefined &&
+          walking(probe.samples, walker, received) &&
+          walking(probe.samples, walker, shown),
+      };
+    });
+    for (const m of measured) {
+      const walk = m.midWalk ? "while the walker walked" : "walker standing";
+      console.log(`receipt to visible: ${m.id}: ${m.ms} ms, ${walk}`);
+    }
+    console.log(`beats sent late by at most ${Math.max(...minute.late)} ms`);
+    expect(
+      measured.filter((m) => m.ms === undefined).map((m) => m.id),
+      "updates received and shown",
+    ).toEqual([]);
+    expect(
+      MID_WALK.filter((id) => !measured.find((m) => m.id === id)?.midWalk),
+      "measured while the walker was still walking",
+    ).toEqual([]);
+    const maxBrowserReceiptToVisibleMs = Math.max(...measured.map((m) => m.ms as number));
+    console.log(`maxBrowserReceiptToVisibleMs = ${maxBrowserReceiptToVisibleMs}`);
+    expect(maxBrowserReceiptToVisibleMs).toBeLessThanOrEqual(1000);
+  });
+
+  test("the 00:30 answers are read from the screen", () => {
+    const score = minute.frames.get(EVERYDAY_SCORE_MS) as Read;
+    const clock = (offset: number) =>
+      new Date(minute.epoch - offset * 1000).toISOString().slice(11, 16);
+    const of = (session: string) => score.cards.find((c) => c.agent.endsWith(session));
+    for (const c of score.cards) console.log(`00:30 card: ${c.text}`);
+    console.log(`00:30 foot: ${score.recent.replace(/\s+/g, " ")}`);
+    const soft = expect.configure({ soft: true });
+
+    soft(score.cards, "six agents").toHaveLength(6);
+    soft(score.tree).toContain("2 need you");
+
+    // Kite Fen, the 11:52 session: asks to run the command since 00:24, and was on its way.
+    soft(of(SESSION.walker)?.text).toMatch(
+      new RegExp(
+        `^1 Brindlefin ${clock(STARTED.walker)} Kite Fen [5-7]s Permission needed · ` +
+          "Run “pnpm test -- canopy” Review here · Open session Was possibly heading to Test Lab$",
+      ),
+    );
+    // Lantern Shoal, the 11:54 session: asks since 00:26, what for is unknown.
+    soft(of(SESSION.asker)?.text).toMatch(
+      new RegExp(
+        `^2 Brindlefin ${clock(STARTED.asker)} Lantern Shoal [3-5]s ` +
+          "Permission needed · Input unknown Open session only$",
+      ),
+    );
+    // The two at Workshop, and what each does with which file. Where a robot stands is told by
+    // the picture alone, so nothing here names a place on the screen for one.
+    soft(of(SESSION.layer)?.text).toBe(
+      `Brindlefin ${clock(STARTED.layer)} Kite Fen Editing canopy-layer.ts`,
+    );
+    soft(of(SESSION.palette)?.text).toBe(
+      `Brindlefin ${clock(STARTED.palette)} Kite Fen Writing windward-palette.ts`,
+    );
+    // The helper of the 11:52 session.
+    soft(of(HELPER)?.text).toBe(
+      `index-scout Kite Fen Reading ridge-notes.md Helper of Brindlefin ${clock(STARTED.walker)}`,
+    );
+    // Codex: a guess from the command, and no result.
+    soft(of(SESSION.codex)?.text).toBe(
+      `Brindlefin ${clock(STARTED.codex)} Lantern Shoal Possibly running tests Codex · “pnpm test -- tidepool”`,
+    );
+    // The commit at 00:29, of no agent.
+    soft(score.recent.replace(/\s+/g, " ")).toMatch(
+      /^Kite Fen · Commit aa11000 · “Add windward color samples” · [0-3]s ago$/,
+    );
+    // A screen reader is told the same words of each, as the name of its button.
+    const ageless = (text: string) => text.replace(/\b\d+s\b/, "");
+    const names = [...score.tree.matchAll(/- button "(.*)"$/gm)].map((m) => ageless(m[1] ?? ""));
+    for (const c of score.cards) soft(names).toContain(ageless(c.text));
+  });
+
+  /** The moving moments of the minute at which no card of that figure said it was on the way. */
+  function unsaid() {
+    const { probe } = minute.frames.get(EVERYDAY_SCORE_MS) as Read;
+    const stopped = probe.seen["request at 00:24"]?.shown ?? Number.NaN;
+    const walker = probe.samples.find((s) => s.agent.endsWith(SESSION.walker))?.agent ?? "";
+    const moved = movements(probe.samples);
+    const said = (agent: string, from: number, to: number) => {
+      const own = probe.samples.filter((s) => s.agent === agent);
+      const held = own.filter((s) => s.t <= from).at(-1);
+      return [held, ...own.filter((s) => s.t > from && s.t <= to)].map((s) => s?.said ?? "");
+    };
+    const silent = moved
+      .filter(({ agent, t }) => !said(agent, t - 1500, t + 1500).some((s) => ON_THE_WAY.test(s)))
+      // What the one who asks does after its request showed is the matter of the last test.
+      .filter(({ agent, t }) => !(agent === walker && t > stopped - 1500))
+      .map(({ agent, t }) => ({
+        agent,
+        line: `${agent} at ${Math.round(t)}: ${said(agent, t, t)[0]}`,
+      }));
+    return { silent, moved, walker, stopped };
+  }
+
+  test("whoever is on the way says so, and a request ends the trip", () => {
+    const frame = (ms: number) => minute.frames.get(ms) as Read;
+    const walkerAt = (ms: number) =>
+      frame(ms).cards.find((c) => c.agent.endsWith(SESSION.walker))?.text ?? "";
+    const soft = expect.configure({ soft: true });
+    // The three walk frames of the fixture.
+    soft(walkerAt(2_000)).toContain("Toward Archives · Reading canopy-index.md");
+    soft(walkerAt(19_000)).toContain("Reading canopy-index.md");
+    soft(walkerAt(19_000)).not.toMatch(ON_THE_WAY);
+    soft(walkerAt(29_500)).toContain("Run “pnpm test -- canopy”");
+    soft(walkerAt(29_500)).toContain("Was possibly heading to Test Lab");
+    soft(walkerAt(29_500)).not.toMatch(ON_THE_WAY);
+
+    // All through the minute: a session that is moving has a card that says it is on the way.
+    // The helper is the matter of the last test.
+    const { silent, moved, walker } = unsaid();
+    soft(
+      silent.filter((m) => !m.agent.includes(HELPER)).map((m) => m.line),
+      "sessions moving with no word of it",
+    ).toEqual([]);
+    const ownMoves = moved.filter((m) => m.agent === walker);
+    soft(ownMoves.length, "moments the walker was seen moving").toBeGreaterThan(20);
+  });
+
+  /** A person's card, by their session or helper id. */
+  const pick = (who: string) => minute.city.page.locator(card(who));
+  const panel = () => minute.city.page.getByTestId("agent-panel");
+  const review = () => minute.city.page.getByTestId("action-card");
+  const button = (name: string) => review().getByRole("button", { name, exact: true });
+
+  test("selecting a person tells what they do, with which tool and file", async () => {
+    const { page } = minute.city;
+    const soft = expect.configure({ soft: true });
+    const folder = "/synthetic/kite-fen";
+    const told: [string, string, RegExp, string][] = [
+      [
+        SESSION.layer,
+        "Implementing",
+        /^\/synthetic\/kite-fen\/src\/.+\/canopy-layer\.ts$/m,
+        "Edit",
+      ],
+      [
+        SESSION.palette,
+        "Implementing",
+        /^\/synthetic\/kite-fen\/src\/.+\/windward-palette\.ts$/m,
+        "Write",
+      ],
+      [HELPER, "Researching", new RegExp(`^${folder}/notes/ridge-notes\\.md$`, "m"), "Read"],
+      [SESSION.codex, "Possibly testing", /^/, "Bash"],
+    ];
+    // The whole path is in the line's text. The screen cuts its start, so the folder is asked
+    // for in the last test.
+    for (const [who, doing, file, tool] of told) {
+      await pick(who).click();
+      await soft(panel()).toContainText(doing);
+      await soft(panel()).toContainText(`Running ${tool}`);
+      // biome-ignore lint/performance/useDomNodeTextContent: the words a person can see, not the markup's
+      soft(await panel().innerText(), `the file of ${who}`).toMatch(file);
+      // A guess has no result, and none is shown.
+      if (who === SESSION.codex) await soft(panel()).not.toContainText(/succeeded|failed/i);
+      await page.keyboard.press("Escape");
+      await expect(panel()).toHaveCount(0);
+    }
+  });
+
+  test("the request and its card are reached from the first Tab, and left, without a mouse", async () => {
+    const { page } = minute.city;
+    await page.reload();
+    await expect(page.getByTestId("agent-label")).toHaveCount(6, { timeout: 30_000 });
+    const soft = expect.configure({ soft: true });
+    const unfit = (stops: Stop[]) =>
+      stops
+        .filter((s) => !s.ringed || !s.onScreen || !/"[^"]+/.test(s.name))
+        .map((s) => `${s.name} ringed=${s.ringed} onScreen=${s.onScreen}`);
+    const first = (request: 1 | 2) => new RegExp(`^button "${request} Brindlefin `);
+
+    const to = await tabTo(page, (s) => first(1).test(s.name));
+    soft(unfit(to), "on the way to the request").toEqual([]);
+    console.log(`Tab to the request: ${to.map((s) => s.name.slice(0, 40)).join(" | ")}`);
+    const cards = to.filter((s) => s.part === "agent-label");
+    soft(cards, "no other person before the first request").toHaveLength(1);
+    soft((await tabTo(page, () => true)).at(-1)?.name, "the next request").toMatch(first(2));
+    await tabTo(page, (s) => first(1).test(s.name), { back: true });
+
+    await page.keyboard.press("Enter");
+    await expect(button("Deny")).toBeEnabled();
+    const through = await tabTo(page, (s) => s.name === 'button "Open session"');
+    soft(unfit(through), "through the card").toEqual([]);
+    console.log(`Tab through the card: ${through.map((s) => s.name.slice(0, 40)).join(" | ")}`);
+    const inside = through.slice(through.findIndex((s) => s.name.startsWith('button "Close"')));
+    soft(inside.map((s) => s.name.replace(/:.*/, ""))).toEqual([
+      'button "Close"',
+      "paragraph",
+      "text",
+      'textbox "Note for the agent (optional, sent with Deny)"',
+      'button "Allow once"',
+      'button "Deny"',
+      'button "Open session"',
+    ]);
+
+    // Nothing holds the keyboard: on from the last control to the top, and back again.
+    const round = await tabTo(page, (s) => first(1).test(s.name));
+    soft(unfit(round), "round again").toEqual([]);
+    await tabTo(page, (s) => s.name === 'button "Open session"', { back: true });
+    await tabTo(page, (s) => first(1).test(s.name), { back: true });
+
+    // From the request's own card, Escape closes and the keyboard stays there.
+    await page.keyboard.press("Escape");
+    await expect(review()).toHaveCount(0);
+    expect((await focused(page))?.name).toMatch(first(1));
+  });
+
+  test("Allow once stays off until the exact input shows, and Deny answers the held request", async () => {
+    const { city, held } = minute;
+    const { page, commands } = city;
+    let show = () => {};
+    const gate = new Promise<void>((open) => {
+      show = open;
+    });
+    await page.route("**/v1/requests/*/input**", async (route) => {
+      await gate;
+      await route.fallback();
+    });
+    await pick(SESSION.walker).focus();
+    await page.keyboard.press("Enter");
+    await expect(review()).toContainText("Loading the exact input");
+    await expect(review().getByTestId("action-card-input")).toHaveCount(0);
+    await expect(button("Allow once")).toBeDisabled();
+    await expect(button("Deny")).toBeDisabled();
+    show();
+    await expect(review().getByTestId("action-card-input")).toContainText('"pnpm test -- canopy"');
+    await expect(review()).toContainText("Bash · Exact input");
+    await expect(review().getByTestId("action-card-cwd")).toHaveText(
+      "Working directory: /synthetic/kite-fen",
+    );
+    await expect(button("Allow once")).toBeEnabled();
+
+    expect(held.answered(), "answered before anyone did").toBeUndefined();
+    await tabTo(page, (s) => s.name === 'button "Deny"');
+    await page.keyboard.press("Enter");
+    const answer = await held.answer;
+    expect(answer.status).toBe(200);
+    expect(JSON.parse(answer.body)).toMatchObject({
+      hookSpecificOutput: { decision: { behavior: "deny" } },
+    });
+    expect(commands.map((c) => JSON.parse(c))).toMatchObject([
+      { type: "permission.decide", decision: { behavior: "deny" } },
+    ]);
+  });
+
+  test("the request that is not held offers Open session and nothing else", async () => {
+    await pick(SESSION.asker).click();
+    await expect(review()).toContainText("Lantern Shoal");
+    await expect(review()).toContainText("This prompt is not held by Taskville.");
+    await expect(button("Open session")).toBeEnabled();
+    await expect(button("Allow once")).toHaveCount(0);
+    await expect(button("Deny")).toHaveCount(0);
+    await minute.city.page.keyboard.press("Escape");
+    await expect(review()).toHaveCount(0);
+    expect(minute.city.errors, "errors in the page").toEqual([]);
+  });
+
+  // Red on dc121972: faults of the product. Together and last, so that a failure here does not
+  // have the minute played again for the tests above.
+  test("what the product does not do yet", async () => {
+    const soft = expect.configure({ soft: true });
+    const { page } = minute.city;
+
+    await test.step("the one who asks stays where its request stopped it", () => {
+      // Not on every run: it walks on when another comes to rest over it.
+      const { moved, walker, stopped } = unsaid();
+      const after = moved.filter((m) => m.agent === walker && m.t > stopped + SETTLE_MS);
+      console.log(`quarter seconds the one who asks walked on: ${after.length}`);
+      soft(after.length, "walking again after its request stopped it").toBe(0);
+    });
+
+    await test.step("a helper that walks with its parent says it is on the way", () => {
+      const silent = unsaid().silent.filter((m) => m.agent.includes(HELPER));
+      console.log(`quarter seconds the helper moved unsaid: ${silent.length}`);
+      soft(silent.length, "quarter seconds the helper moved with no word of it").toBe(0);
+    });
+
+    await test.step("selection shows the folder, the project and the runtime", async () => {
+      await pick(SESSION.layer).click();
+      await expect(panel()).toContainText("Implementing");
+      // biome-ignore lint/performance/useDomNodeTextContent: the words a person can see, not the markup's
+      const said = await panel().innerText();
+      soft(said, "the folder, on a line of its own").toMatch(/^\/synthetic\/kite-fen$/m);
+      soft(said, "the project").toContain("Kite Fen");
+      soft(said, "the runtime").toContain("Claude Code");
+      await page.keyboard.press("Escape");
+    });
+
+    await test.step("Escape from inside the review card gives the keyboard back", async () => {
+      await pick(SESSION.asker).focus();
+      await page.keyboard.press("Enter");
+      await expect(review()).toContainText("Lantern Shoal");
+      await tabTo(page, (s) => s.name === 'button "Open session"');
+      await page.keyboard.press("Escape");
+      await expect(review()).toHaveCount(0);
+      soft((await focused(page))?.name ?? "nothing", "focus after Escape").toContain(
+        "Lantern Shoal",
+      );
+    });
+  });
+});
+
+/** What one look of one state shows that it should not. */
+function told(where: string, faults: Faults): string[] {
+  return (["hidden", "cut", "overlapping", "contrast"] as const).flatMap((kind) =>
+    faults[kind].map((what) => `${where} | ${kind} | ${what}`),
+  );
+}
+
+test("another time zone shows the same minutes as its own local times", async ({ browser }) => {
+  const stage = await city(browser, "everyday");
+  // Nepal is 5 h 45 min ahead: no hour or half hour of UTC can pass for it.
+  const timeZone = "Asia/Kathmandu";
+  try {
+    const { page } = await stage.open({ timeZone });
+    const cards = page.getByTestId("agent-label");
+    await expect(cards).toHaveCount(6, { timeout: 30_000 });
+    const local = new Intl.DateTimeFormat("en-GB", {
+      timeZone,
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    const started = (who: keyof typeof STARTED) => local.format(stage.epoch - STARTED[who] * 1000);
+    for (const who of Object.keys(STARTED) as (keyof typeof STARTED)[]) {
+      await expect(page.locator(card(SESSION[who])), who).toContainText(started(who));
+    }
+    await expect(page.locator(card(HELPER))).toContainText(
+      `Helper of Brindlefin ${started("walker")}`,
+    );
+    // The review card says when the session started, to the second.
+    await page.locator(card(SESSION.walker)).click();
+    await expect(page.getByTestId("action-card")).toContainText(
+      new Intl.DateTimeFormat("en-GB", { timeZone, timeStyle: "medium" }).format(
+        stage.epoch - STARTED.walker * 1000,
+      ),
+    );
+  } finally {
+    await stage.stop();
+  }
+});
+
+test("the measuring sees a request that is cut, covered or faint", async ({ browser }) => {
+  const stage = await city(browser, "everyday");
+  try {
+    const { page } = await stage.open();
+    await expect(page.locator("[data-request]")).toHaveCount(2, { timeout: 30_000 });
+    // The page's content policy refuses a style element, so the sheet is made in script.
+    await page.evaluate(() => {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(`
+        [data-request] { width: 60px !important; overflow: hidden !important;
+          white-space: nowrap; }
+        [data-testid="recent-line"], [data-testid="recent-line"] * {
+          color: #888 !important; background: #777 !important; }
+        [data-testid="agent-label"] { transform: none !important; left: 400px !important;
+          top: 300px !important; }`);
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    });
+    const faults = await measure(page, 3);
+    expect(faults.hidden.join("\n")).toContain("2 of 3 requests are drawn");
+    expect(faults.hidden.join("\n")).toMatch(/: under /);
+    expect(faults.cut).not.toEqual([]);
+    expect(faults.overlapping).not.toEqual([]);
+    expect(faults.contrast).not.toEqual([]);
+  } finally {
+    await stage.stop();
+  }
+});
+
+test("in four themes, day and night, every state shows its requests clear and readable", async ({
+  browser,
+}) => {
+  test.setTimeout(400_000);
+  const began = Date.now();
+  const cities = new Map<string, Promise<City>>();
+  const cityOf = (state: State) => {
+    const key = state.alone ? state.name : String(state.moment);
+    const stage = cities.get(key) ?? city(browser, state.moment);
+    cities.set(key, stage);
+    return stage;
+  };
+  const found: string[] = [];
+  const unjudged: string[] = [];
+  try {
+    await sideBySide(STATES, 3, async (state) => {
+      const stage = await cityOf(state);
+      const view = await stage.open(state.look);
+      await state.reach(view, stage).catch((cause: unknown) => {
+        throw new Error(`the state ${state.name} was not reached`, { cause });
+      });
+      // Those who ask may still step to where they are seen.
+      await view.page.waitForTimeout(4_000);
+      let most = 0;
+      for (const { theme, dayNight } of LOOKS) {
+        await wear(view.page, theme, dayNight);
+        const where = `${state.name} | ${theme} ${dayNight}`;
+        const faults = await measure(view.page, state.requests);
+        found.push(...told(where, faults));
+        most = Math.max(most, faults.unjudged);
+      }
+      unjudged.push(`${state.name}: ${most}`);
+      for (const error of view.errors) found.push(`${state.name} | page error | ${error}`);
+      await view.close();
+    });
+  } finally {
+    for (const stage of cities.values()) await (await stage).stop();
+  }
+  console.log(`states measured in ${Math.round((Date.now() - began) / 1000)} s`);
+  console.log(`elements axe could not judge, most in one look: ${unjudged.join(", ")}`);
+  for (const line of found) console.log(`fault: ${line}`);
+  expect(found).toEqual([]);
+});
