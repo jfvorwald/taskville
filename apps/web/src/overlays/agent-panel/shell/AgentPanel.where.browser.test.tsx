@@ -57,8 +57,6 @@ const events = [
   emit("team.started", { teamId: "t1", leadAgentId: "Lin" }, by("Lin", "s2")),
   member("Bo", { kind: "teammate", teamId: "t1" }),
   member("Nil", { kind: "session" }),
-  member("Spaced", { kind: "session" }),
-  emit("session.started", { workingDirectory: "/work/release  \ncandidate" }, by("Spaced", "s4")),
   emit(
     "agent.registered",
     { sourceAgentId: "Old", displayName: "Old", role: "main", kind: "session" },
@@ -141,12 +139,6 @@ describe("where a session works", () => {
     expect(folder.endsWith("/end-one")).toBe(true);
     expect(folder).not.toContain(TOKEN);
     expect(folder).not.toContain("a1B2c3");
-  });
-
-  it("keeps the spaces of a folder, which can be all that tells two apart", async () => {
-    await panel("Spaced");
-    expect(said("folder")).toBe("/work/release  candidate");
-    expect(getComputedStyle(part("folder") as HTMLElement).whiteSpace).toBe("pre-wrap");
   });
 
   it("names the runtime of a session read from its transcript", async () => {

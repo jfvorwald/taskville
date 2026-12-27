@@ -351,8 +351,6 @@ function CrewFamilyView({
   // place and the way its parent goes on from it, and comes back there.
   function putAway(id: string, bot: BotHandle, nowMs: number) {
     bot.root.visible = false;
-    // In the same frame: what is not seen is not said to walk.
-    walkingHelpers(anchors).delete(id);
     const door = lastDoor.current;
     const holds = tracker.holds(id);
     if ((holds || bot.walk.owes) && bot.footing !== undefined && door !== undefined) {

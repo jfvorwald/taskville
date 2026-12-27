@@ -38,16 +38,6 @@ export function shownName(name: string | undefined, max = NAME_MAX): string | un
 }
 
 /**
- * A recorded folder, whole: its last part, or a space, can be all that tells two apart. Its own
- * spaces are kept only where that hides as much as with plain ones, where a mask knows more.
- */
-export function wholeFolder(path: string | undefined): string | undefined {
-  const plain = shownName(path, Number.POSITIVE_INFINITY);
-  const spaced = mask(mask(path ?? "").replace(UNPRINTABLE, ""));
-  return collapse(spaced) === plain ? spaced : plain;
-}
-
-/**
  * The first physical line of free text, quoted. An ellipsis marks what was left out, on that line
  * or after it. A blank first line gives nothing, never a later line.
  */
