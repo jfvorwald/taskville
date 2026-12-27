@@ -1,11 +1,12 @@
-import { useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, useState } from "react";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import type { EvidenceResponse } from "../../../../../engine/src/feed/evidence.ts";
 import type { ToolCallFrame } from "../../../../../engine/src/feed/subscriber.ts";
 import { initialState } from "../../../data/domain.ts";
 import { createDataStore } from "../../../data/store.ts";
+import { getSettingsStore } from "../../settings/index.ts";
 import { LiveTab } from "./LiveTab.tsx";
 import { openDetails } from "./liveKit.tsx";
 
@@ -265,6 +266,135 @@ function LateBodies(props: {
     </div>
   );
 }
+
+// #614: the browser reports a scroll on its next frame. A row above the view that changes size
+// before that is corrected for from the position before the scroll, which used to undo it.
+describe("a row above the view changes size in the frame of a reader's scroll", () => {
+  /** The last row that is wholly above the view, changed without any React render. */
+  const above = () => {
+    const clip = viewport().getBoundingClientRect().top;
+    const last = rowEls().findLast((el) => el.getBoundingClientRect().bottom <= clip);
+    if (!last) throw new Error("no row above the view");
+    return Number(last.dataset.index);
+  };
+  const jump = () => page.getByRole("button", { name: "Jump to latest" });
+
+  it.each([-6, 6, GROWTH])("a page up from the newest stays there, by %i px", async (by) => {
+    await mount();
+    expect(gap()).toBeLessThanOrEqual(1);
+    const target = row(above())?.querySelector("article") as HTMLElement;
+    viewport().scrollTop -= viewport().clientHeight;
+    const { index, offset } = firstVisible();
+    target.style.marginBottom = `${by}px`;
+    await paint();
+    expect(top(index) - viewport().getBoundingClientRect().top).toBeCloseTo(offset, -1);
+    expect(gap()).toBeGreaterThan(300);
+    await expect.element(jump()).toBeVisible();
+  });
+
+  // As output streams in: what changes the row is a commit, and it comes before the scroll event.
+  it("a page up stays there also where a render comes between the two", async () => {
+    onTestFinished(() => getSettingsStore().set("strictAttribution", false));
+    await mount();
+    const target = row(above())?.querySelector("article") as HTMLElement;
+    viewport().scrollTop -= viewport().clientHeight;
+    const { index, offset } = firstVisible();
+    act(() => getSettingsStore().set("strictAttribution", true));
+    target.style.marginBottom = "40px";
+    await paint();
+    expect(top(index) - viewport().getBoundingClientRect().top).toBeCloseTo(offset, -1);
+    await expect.element(jump()).toBeVisible();
+  });
+
+  it("a short way up from the newest stays there too, with the row still above", async () => {
+    await mount();
+    const first = above() - 4;
+    viewport().scrollTop -= 100;
+    expect(above()).toBeGreaterThan(first);
+    expect(gap()).toBeGreaterThan(50);
+    const { index, offset } = firstVisible();
+    const target = row(first)?.querySelector("article") as HTMLElement;
+    target.style.marginBottom = "40px";
+    await paint();
+    expect(top(index) - viewport().getBoundingClientRect().top).toBeCloseTo(offset, 0);
+    await expect.element(jump()).toBeVisible();
+  });
+
+  // Breaks if a correction made long ago still passes for one that the browser has yet to report.
+  it("a reader who comes back to where a row above once put the view stays there", async () => {
+    await mount();
+    await scrollTo(viewport().scrollTop - 1000);
+    const before = viewport().scrollTop;
+    await grow(above());
+    const corrected = viewport().scrollTop;
+    expect(corrected).toBeGreaterThan(before);
+    await scrollTo(corrected + 300);
+    const target = row(above() - 3)?.querySelector("article") as HTMLElement;
+    viewport().scrollTop = corrected;
+    const { index, offset } = firstVisible();
+    target.style.marginBottom = "40px";
+    await paint();
+    expect(top(index) - viewport().getBoundingClientRect().top).toBeCloseTo(offset, -1);
+  });
+
+  // Breaks if a correction that follow has already overruled still passes for the last place the
+  // view was put.
+  it("a reader who goes where a row above put the view for a moment ends following", async () => {
+    await mount();
+    const before = viewport().scrollTop;
+    const target = row(above())?.querySelector("article") as HTMLElement;
+    const newest = row(59)?.querySelector("article") as HTMLElement;
+    target.style.marginBottom = "40px";
+    newest.style.marginBottom = `${GROWTH}px`;
+    // The newest observer runs last: the feed has corrected and pinned, and no scroll is reported.
+    await new Promise<void>((done) => {
+      const probe = new ResizeObserver(() => {
+        probe.disconnect();
+        expect(viewport().scrollTop - before).toBeGreaterThan(GROWTH);
+        viewport().scrollTop = before + 40;
+        done();
+      });
+      probe.observe(document.documentElement);
+    });
+    await paint();
+    expect(viewport().scrollTop - before).toBeCloseTo(40, 0);
+    await expect.element(jump()).toBeVisible();
+  });
+
+  // The virtualizer looks at the view by itself 150 ms after the last scroll. A move it has seen
+  // that way must not be told to it again.
+  it("a move is counted once where the virtualizer saw it first", async () => {
+    onTestFinished(() => getSettingsStore().set("strictAttribution", false));
+    await mount();
+    await scrollTo(0);
+    await new Promise((r) => setTimeout(r, 200));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    await scrollTo(100);
+    // All in one task, so the browser cannot report the move in between.
+    viewport().scrollTop += 1200;
+    const asked = viewport().scrollTop;
+    vi.advanceTimersByTime(150);
+    act(() => getSettingsStore().set("strictAttribution", true));
+    // The rows met on the way are drawn and measured, a few pixels for each of them.
+    await paint();
+    expect(Math.abs(viewport().scrollTop - asked)).toBeLessThan(150);
+  });
+
+  it("a reader who had stopped already is not put back either", async () => {
+    await mount();
+    await scrollTo(viewport().scrollTop - 1000);
+    const target = row(above())?.querySelector("article") as HTMLElement;
+    viewport().scrollTop -= 300;
+    const asked = viewport().scrollTop;
+    target.style.marginBottom = "40px";
+    await paint();
+    // The rows met on the way up are measured for the first time, a few pixels each.
+    expect(Math.abs(viewport().scrollTop - asked)).toBeLessThan(60);
+  });
+});
 
 describe("M10.01 rows that grow in a later React commit", () => {
   // The real-app case: rows mount before their evidence bodies arrive, are measured, then the

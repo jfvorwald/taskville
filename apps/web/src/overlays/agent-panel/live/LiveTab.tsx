@@ -1,5 +1,6 @@
 import {
   elementScroll,
+  observeElementOffset,
   observeWindowOffset,
   observeWindowRect,
   useVirtualizer,
@@ -1155,11 +1156,29 @@ function LiveFeed({
   const [scrollMargin, setScrollMargin] = useState(0);
   const [following, setFollowing] = useState(true);
   const followingRef = useRef(true);
-  // The offset the virtualizer last wrote, so its measurement corrections are not read as a reader.
-  const written = useRef<number | null>(null);
-  // The offset follow last pinned or a scroll event last reported. A move since then that no
-  // event has reported yet is a reader's scroll still on its way.
+  // Where the virtualizer last put the view or saw it, and how it is told of a scroll.
+  const seen = useRef<number | null>(null);
+  const report = useRef<((offset: number, isScrolling: boolean) => void) | null>(null);
+  // Where follow or the virtualizer last put the view, or where the reader was last found. A view
+  // that stands elsewhere was moved by the reader.
   const settled = useRef<number | null>(null);
+  const focusNewest = useRef(false);
+  const pauseFollow = useCallback(() => {
+    followingRef.current = false;
+    focusNewest.current = false;
+    setFollowing(false);
+  }, []);
+  /**
+   * Takes note of a reader's scroll, which ends following away from the bottom. The browser reports
+   * a scroll only on its next frame, so whatever would move the view looks here first.
+   */
+  const noticeReader = useCallback(() => {
+    if (!viewport || settled.current === null) return;
+    const top = viewport.scrollTop;
+    if (Math.abs(top - settled.current) <= 1) return;
+    settled.current = top;
+    if (distanceFromBottom(viewport) > FOLLOW_THRESHOLD) pauseFollow();
+  }, [viewport, pauseFollow]);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   // A reader's choice per entry. Without one, only the newest failed entry is open.
   const [opened, setOpened] = useState<ReadonlyMap<string, boolean>>(() => new Map());
@@ -1221,12 +1240,20 @@ function LiveFeed({
     }
     return starts;
   }, [items]);
-  const focusNewest = useRef(false);
   const virtualizer = useVirtualizer<HTMLElement, HTMLDivElement>({
     ...(page ? pageScroll : {}),
+    observeElementOffset: (instance, tell) => {
+      const heard = (offset: number, isScrolling: boolean) => {
+        seen.current = viewport?.scrollTop ?? offset;
+        tell(offset, isScrolling);
+      };
+      report.current = heard;
+      return (page ? pageScroll.observeElementOffset : observeElementOffset)(instance, heard);
+    },
     scrollToFn: (offset, options, instance) => {
       (page ? pageScroll.scrollToFn : elementScroll)(offset, options, instance);
-      written.current = viewport?.scrollTop ?? null;
+      seen.current = viewport?.scrollTop ?? null;
+      settled.current = seen.current;
     },
     count: items.length,
     getScrollElement: () => (page as unknown as HTMLElement | null) ?? viewport,
@@ -1252,6 +1279,11 @@ function LiveFeed({
     // that correction for a re-measured row while the last scroll was upward and still settling,
     // so a row growing just after the reader scrolled up pushed the whole view down.
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) => {
+      // It corrects from the last offset it saw, which would undo a move the browser has not
+      // reported yet. It is told of that move first, as the browser will.
+      noticeReader();
+      const top = viewport?.scrollTop ?? 0;
+      if (seen.current !== null && top !== seen.current) report.current?.(top, true);
       // An earlier resize in the same observer delivery may already have moved the offset while
       // the cached positions, and so `item`, stayed stale. getTotalSize recomputes measurements
       // after a size change; judge this row by its current start and its not yet updated size.
@@ -1262,6 +1294,8 @@ function LiveFeed({
         ? current.start + current.size <= offset
         : current.start < offset;
     };
+  }, [virtualizer, viewport, noticeReader]);
+  useLayoutEffect(() => {
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const node = entry.target as HTMLDivElement;
@@ -1400,22 +1434,15 @@ function LiveFeed({
     if (!viewport) return;
     // Following is judged by the distance from the bottom, not by the direction of a change: a
     // measurement correction can move scrollTop up while the view is still at the bottom.
-    const onScroll = () => {
-      settled.current = viewport.scrollTop;
-      if (
-        distanceFromBottom(viewport) > FOLLOW_THRESHOLD &&
-        !(written.current !== null && Math.abs(viewport.scrollTop - written.current) <= 1)
-      ) {
-        followingRef.current = false;
-        focusNewest.current = false;
-        setFollowing(false);
-      }
-    };
     // The page scroller's scroll events are dispatched to its document, not to the element.
     const events = isPage(viewport) ? viewport.ownerDocument : viewport;
+    const onScroll = (event: Event) => {
+      // Something that scrolls inside a row says nothing of this view.
+      if (event.target === events) noticeReader();
+    };
     events.addEventListener("scroll", onScroll, { passive: true, capture: true });
     return () => events.removeEventListener("scroll", onScroll, true);
-  }, [viewport]);
+  }, [viewport, noticeReader]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target;
@@ -1459,7 +1486,6 @@ function LiveFeed({
       if (Math.abs(drift) > 0.5) {
         viewport.scrollTop += drift;
         held.at = viewport.scrollTop;
-        written.current = viewport.scrollTop;
         settled.current = viewport.scrollTop;
       }
     }
@@ -1476,20 +1502,9 @@ function LiveFeed({
         );
     }
     if (!following || !followingRef.current) return;
-    // The browser reports a scroll on its next frame, and a commit can land first. Judge that
-    // move as onScroll will, so the pin below does not overwrite it and hide it from onScroll.
-    const top = viewport.scrollTop;
-    if (
-      settled.current !== null &&
-      Math.abs(top - settled.current) > 1 &&
-      distanceFromBottom(viewport) > FOLLOW_THRESHOLD &&
-      !(written.current !== null && Math.abs(top - written.current) <= 1)
-    ) {
-      followingRef.current = false;
-      focusNewest.current = false;
-      setFollowing(false);
-      return;
-    }
+    // A commit can land before the browser reports a scroll. The pin below must not undo it.
+    noticeReader();
+    if (!followingRef.current) return;
     viewport.scrollTop = viewport.scrollHeight;
     settled.current = viewport.scrollTop;
     // After Jump to latest the button is gone. Put focus on the newest card once it is mounted.
@@ -1509,11 +1524,7 @@ function LiveFeed({
     if (focusCall === undefined || !viewport) return;
     const index = items.findIndex((item) => item.kind === "call" && item.key === focusCall);
     if (index < 0) return;
-    if (followingRef.current) {
-      followingRef.current = false;
-      focusNewest.current = false;
-      setFollowing(false);
-    }
+    if (followingRef.current) pauseFollow();
     const card = rows.current?.querySelector<HTMLElement>(`[data-index="${index}"] article`);
     if (!card) {
       virtualizer.scrollToIndex(index, { align: "center" });
@@ -1526,11 +1537,7 @@ function LiveFeed({
     (id: string, next: boolean) => {
       // Reading the details is the reader's act. Stop following the newest call, so the view is not
       // pinned to the bottom, and hold the toggled row where it is while its details resize.
-      if (followingRef.current) {
-        followingRef.current = false;
-        focusNewest.current = false;
-        setFollowing(false);
-      }
+      if (followingRef.current) pauseFollow();
       const index = itemsRef.current.findIndex((item) => item.key === id);
       const toggle = rows.current?.querySelector<HTMLElement>(`[data-index="${index}"] button`);
       const held =
@@ -1544,7 +1551,7 @@ function LiveFeed({
       }, 400);
       setOpened((old) => new Map(old).set(id, next));
     },
-    [viewport],
+    [viewport, pauseFollow],
   );
   const toggleExpanded = useCallback((id: string) => {
     setExpanded((old) => {
