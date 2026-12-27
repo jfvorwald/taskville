@@ -265,10 +265,21 @@ describe("theme contract", () => {
   });
 
   it("keeps the color of each light theme's roofs on the tops inside their rims", () => {
-    for (const theme of THEMES) {
+    for (const theme of THEMES.filter(({ id }) => id !== "cyberpunk")) {
       const own = cityPaletteFromTokens(theme.tokens);
-      // Cyberpunk's accent is a grey: its tops stay dark.
-      expect(own.roofTop, theme.id).toBe(theme.id === "cyberpunk" ? undefined : own.accent);
+      expect(own.roofTop, theme.id).toBe(own.accent);
+      expect(own.roofPanel, theme.id).toBeUndefined();
+    }
+  });
+
+  it("gives cyberpunk's roofs a blue of their own, darker on the raised panel", () => {
+    for (const mode of ["day", "night"] as const) {
+      const own = cityPaletteFromTokens(resolveTokens(cyberpunkTheme, mode));
+      const sum = (hex = "#000000") =>
+        [1, 3, 5].reduce((total, i) => total + Number.parseInt(hex.slice(i, i + 2), 16), 0);
+      expect(sum(own.roofTop), mode).toBeGreaterThan(sum(own.wall));
+      expect(sum(own.roofPanel), mode).toBeLessThan(sum(own.roofTop));
+      expect(applyHistoryTint(own, "#4aa8e8", 0.3).roofPanel).not.toBe(own.roofPanel);
     }
   });
 

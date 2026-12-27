@@ -64,6 +64,7 @@ function solid(shape: PartShape, door: boolean): BufferGeometry {
     case "roof-light":
     case "coping":
     case "floor":
+    case "panel":
     case "eave-light":
     case "box":
       return door ? new BoxGeometry(1, 1, 1, 6, 3, 1) : new BoxGeometry(1, 1, 1);
@@ -170,10 +171,12 @@ function mergeParts(parts: readonly BuildingPart[], materials: CityMaterials): B
       if (shape === "coping") {
         color = coping;
         shade = normals.getY(i) > 0.5 ? 1.3 : 0.9;
-      } else if (shape === "floor" || shape === "skylight-cap") {
+      } else if (shape === "floor" || shape === "panel" || shape === "skylight-cap") {
         // The palette's own roof color, or its dark: deeper on a flat floor than on a slope.
-        color = materials.roofTop ?? base;
-        shade = materials.roofTop === undefined && shape === "floor" ? 0.7 : 1;
+        const own =
+          shape === "panel" ? (materials.roofPanel ?? materials.roofTop) : materials.roofTop;
+        color = own ?? base;
+        shade = own === undefined && shape !== "skylight-cap" ? 0.7 : 1;
       } else if (role === "door" && normals.getZ(i) > 0.99) {
         // Both glass panes pick up the seam, with less light toward the jambs and canopy.
         const across = (2 * Math.abs(positions.getX(i))) / dimensions.x;

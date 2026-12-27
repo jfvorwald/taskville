@@ -10,6 +10,7 @@ export type PartShape =
   // Pale stone that edges a roof or a canopy, and the darker floor inside a roof's rim.
   | "coping"
   | "floor"
+  | "panel"
   // A strip of light under a roof's edge: a lamp of the city, not a door or a window.
   | "eave-light"
   | "sawtooth"
@@ -224,7 +225,8 @@ function features(
       ];
     case "review":
       return [
-        ...roofRim(w, d, top, part),
+        // The dish stands on a darker deck.
+        ...roofRim(w, d, top, part, "panel"),
         part("trim", "dark", 0, h - 0.63, 0, w - 0.14, 0.88, d - 0.09),
         part("feature", "dark", -0.22, top + 0.21, -0.36, 0.44, 0.45, 0.45),
         part("feature", "glass", -0.12, top + 1.02, -0.14, 2.85, 1.48, 2.65, "dish"),
@@ -238,7 +240,7 @@ function features(
           part("trim", "roof", x, h / 2, d / 2 - 0.045, 0.21, h - 0.34, 0.15),
         ),
         ...roofRim(w, d, top, part),
-        part("feature", "dark", 0, top + 0.14, 0, w - 1.7, 0.2, d - 1.6, "floor"),
+        part("feature", "dark", 0, top + 0.14, 0, w - 2.3, 0.2, d - 2.2, "panel"),
       ];
     case "security":
       return [];
@@ -249,7 +251,13 @@ function features(
 const RIM = { inset: 0.13, width: 0.14, height: 0.12 };
 
 /** A rim round a flat roof, and a darker floor inside it. */
-function roofRim(w: number, d: number, top: number, part: Part): BuildingPart[] {
+function roofRim(
+  w: number,
+  d: number,
+  top: number,
+  part: Part,
+  deck: "floor" | "panel" = "floor",
+): BuildingPart[] {
   const { inset, width, height } = RIM;
   const outerW = w - inset * 2;
   const outerD = d - inset * 2;
@@ -257,7 +265,7 @@ function roofRim(w: number, d: number, top: number, part: Part): BuildingPart[] 
   const innerD = outerD - width * 2;
   const y = top + height / 2;
   return [
-    part("feature", "dark", 0, top + 0.02, 0, innerW, 0.04, innerD, "floor"),
+    part("feature", "dark", 0, top + 0.02, 0, innerW, 0.04, innerD, deck),
     ...[-1, 1].flatMap((side) => [
       part("feature", "roof", 0, y, (side * (outerD - width)) / 2, outerW, height, width, "coping"),
       part("feature", "roof", (side * (outerW - width)) / 2, y, 0, width, height, innerD, "coping"),

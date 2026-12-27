@@ -24,6 +24,8 @@ export interface CityPalette extends Record<Tone, string> {
   rim?: string;
   /** A roof's top inside its rim, and the skylights' slopes. Without it, dark. */
   roofTop?: string;
+  /** A raised panel in the middle of a roof. Without it, as the top around it. */
+  roofPanel?: string;
   /** The level windows and doors show in full day, 0 to 1. Without it they follow the lamps. */
   openDay?: number;
 }

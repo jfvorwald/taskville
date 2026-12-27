@@ -75,6 +75,7 @@ const OPTIONAL_CITY_KEYS = [
   "shade",
   "rim",
   "roofTop",
+  "roofPanel",
 ] as const satisfies ReadonlyArray<keyof CityPalette>;
 /** The one palette entry that is a number: the day level of windows and doors, 0 to 1. */
 const OPEN_DAY_TOKEN = cityToken("openDay");
