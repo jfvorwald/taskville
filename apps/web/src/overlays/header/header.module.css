@@ -272,6 +272,22 @@
   right: 68px;
 }
 
+/* History stands beside it at a fixed place: the mark alone, however large the window. */
+.sound .action {
+  width: 44px;
+  padding: 0;
+}
+
+/* History is drawn into the header by its owner, and takes the bar's type and spacing. */
+@media (min-width: 1190px) and (min-height: 705px) {
+  :global([data-history-bar] > button[aria-label="History"]) {
+    padding: 0 10px;
+    font-family: inherit;
+    font-weight: inherit;
+    line-height: inherit;
+  }
+}
+
 .sound::before {
   content: "";
   position: absolute;

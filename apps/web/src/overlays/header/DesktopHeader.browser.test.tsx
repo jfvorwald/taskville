@@ -250,3 +250,24 @@ it("shows who needs you in the request colour, in every theme by day and by nigh
   Object.assign(root.dataset, before);
   expect(unlike).toEqual([]);
 });
+
+it.each([
+  [1440, 900],
+  [2560, 1440],
+])("sets History in the type and spacing of the rest of the bar, %i x %i", async (w, h) => {
+  await page.viewport(w, h);
+  await city();
+  const history = page.getByRole("button", { name: "History", exact: true });
+  await expect.element(history, WAIT).toBeVisible();
+  await document.fonts.ready;
+  const agents = page.getByRole("button", { name: /^Agents/u }).element();
+  const type = (element: Element) => {
+    const s = getComputedStyle(element);
+    return [s.fontFamily, s.fontSize, s.fontWeight, s.paddingLeft, s.paddingRight, s.columnGap];
+  };
+  expect(type(history.element())).toEqual(type(agents));
+  // Room on both sides of the rule that sets sound and settings apart.
+  const sound = page.getByRole("button", { name: "Sound", exact: true }).element();
+  const gap = sound.getBoundingClientRect().left - history.element().getBoundingClientRect().right;
+  expect(gap).toBeGreaterThanOrEqual(12);
+});
