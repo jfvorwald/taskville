@@ -399,6 +399,20 @@ describe("the review card's order", () => {
     },
   );
 
+  it.each([
+    ["a watch", { surface: "watch" }, false, "permission", "Permission request"],
+    ["privacy mode", {}, true, "permission", "Permission request"],
+    ["a watch", { surface: "watch" }, false, "question", "Question"],
+  ] as const)("asks %s for nothing once it has ended", async (_, options, privacy, kind, says) => {
+    const { store } = await mount({ ...options, request: { kind } });
+    getSettingsStore().set("privacyMode", privacy);
+    await vi.waitFor(() => expect(card().textContent).toMatch(/(Permission|Answer) needed/u));
+    store.setState({ attention: [], state: worldOf({ kind, state: "answered_elsewhere" }) });
+    await vi.waitFor(() => expect(card().textContent).toContain("Answered in the terminal"));
+    expect(card().textContent).not.toMatch(/needed|needs you/iu);
+    expect(card().textContent).toContain(says);
+  });
+
   it("is in the same order, with no answer, in History", async () => {
     await mount({ mode: "history" });
     expectInOrder(

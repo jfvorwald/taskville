@@ -887,6 +887,23 @@ describe("a new destination", () => {
     expect(nav.get("a")).toMatchObject({ state: "working", onTheWay: false });
   });
 
+  // The robot reads this: at rest it is drawn front to the viewer, on its way it is not (M11.30).
+  it("faces its way while it waits in the street for a destination to last", () => {
+    const { nav, run } = bench([work("a", "workshop")]);
+    expect(nav.get("a")?.facesWay).toBe(false);
+    nav.sync([work("a", "archives")]);
+    run(4_000);
+    expect(nav.get("a")?.facesWay).toBe(true);
+    nav.sync([work("a", "test_lab")]);
+    run(100);
+    expect(at(nav, "a")).toMatchObject({ walking: false });
+    expect(nav.get("a")?.facesWay).toBe(true);
+    nav.sync([work("a", "archives")]);
+    run(40_000);
+    expect(dist(at(nav, "a"), slot("archives:0"))).toBeLessThan(1e-6);
+    expect(nav.get("a")?.facesWay).toBe(false);
+  });
+
   it("starts with a turn on the spot", () => {
     const { nav, run } = bench([work("a", "workshop")]);
     const home = slot("workshop:0");
