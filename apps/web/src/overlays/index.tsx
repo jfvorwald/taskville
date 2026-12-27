@@ -356,6 +356,11 @@ export function OverlayRoot({
       }
     />
   );
+  // The header's counts are of every project, so one behind makes them partial.
+  const partial = useSyncExternalStore(
+    city?.subscribe ?? noSubscription,
+    () => city?.behind() ?? false,
+  );
   // "N need you" opens whoever has waited longest, in whichever project that is.
   const history = useHistoryPresentation();
   // What is live, also while a recording is shown.
@@ -364,6 +369,7 @@ export function OverlayRoot({
   const openLive = (of: string, agentId: string, requestId?: string) => {
     // A live request is answered live.
     if (mode === "history") history.exit();
+    else history.stayLive();
     if (of !== projectSelection.getState().projectId) selectProject(of);
     const agent = city === null ? agentId : city.sceneId(of, agentId);
     selectionStore.select(agent, requestId);
@@ -380,7 +386,6 @@ export function OverlayRoot({
   };
   useDesktopNotifications(undefined, notified, {
     stateOf: (of) => (city?.project(of) ?? dataStore).getState().state,
-    surface,
   });
   const waiting = (): Waiting[] => {
     const { feed, ready } = attentionStore.getState();
@@ -414,7 +419,11 @@ export function OverlayRoot({
   };
   const openOldest = () => {
     const oldest = waiting()[0];
-    if (oldest !== undefined) openLive(oldest.of, oldest.agentId, oldest.requestId);
+    if (oldest === undefined) return;
+    // As the keys do: the card takes the place of the settings and the list.
+    setSettingsOpen(false);
+    drawer.set(false);
+    openLive(oldest.of, oldest.agentId, oldest.requestId);
   };
   // The open card's request as it is now: a notice becomes the bridge's request under the card, and
   // a recording can show the notice still.
@@ -471,6 +480,7 @@ export function OverlayRoot({
           mode={mode}
           surface={surface}
           recent={recent}
+          settingsOpen={settingsShown}
         />
       );
     }
@@ -485,6 +495,7 @@ export function OverlayRoot({
           small={size !== "desktop"}
           liveStore={liveStore}
           everyProject={everyProject}
+          partial={partial}
           city={city !== null}
         />
       );
@@ -591,6 +602,7 @@ export function OverlayRoot({
             mode={mode}
             waiting={waiting}
             openLive={openLive}
+            stayLive={history.stayLive}
             // A recording's IDs are its project's own, which another project may repeat.
             shown={shown}
             current={(agentId) => (live ? city?.ref(agentId)?.projectId : projectId)}

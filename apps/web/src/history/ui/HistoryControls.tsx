@@ -92,7 +92,7 @@ export function HistoryControls({ surface }: { surface: Surface }) {
       <button
         type="button"
         onClick={history.enter}
-        disabled={history.pending || history.mode === "history"}
+        disabled={(history.pending && !history.choosing) || history.mode === "history"}
         aria-label="History"
         aria-keyshortcuts={singleKeys ? "H" : undefined}
       >
@@ -139,7 +139,7 @@ export function HistoryControls({ surface }: { surface: Surface }) {
               {new Date(history.time).toLocaleString()}
             </span>
           ) : null}
-          <HistoryTimeline />
+          <HistoryTimeline surface={surface} />
           <button type="button" onClick={history.playing ? history.pause : history.play}>
             {history.playing ? "Pause" : "Play"}
           </button>

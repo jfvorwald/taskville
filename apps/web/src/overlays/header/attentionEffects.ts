@@ -1,9 +1,16 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
-import type { Surface } from "../../data/capabilities.ts";
+import { GUESSED_NEED } from "../../data/describe.ts";
 import type { ProjectState } from "../../data/domain.ts";
-import { identityOnPage, privateName } from "../../data/naming.ts";
+import { localTime } from "../../data/identity.ts";
+import {
+  identityIn,
+  identityOnPage,
+  namesakesOnPage,
+  privateName,
+  RUNTIMES,
+} from "../../data/naming.ts";
+import { shortHash } from "../../data/privacy.ts";
 import { selectProject } from "../../data/project.ts";
-import { headingName } from "../../wiring/agentWords.ts";
 import { projectLabel } from "../project-picker/registry.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import {
@@ -37,9 +44,9 @@ const TEXT_LIMIT = 60;
 /**
  * Project names and agent names are opaque text from outside, and an operating system shows a
  * notification outside the page. Control characters and bidi overrides are removed first, so the
- * characters kept are all visible ones, then the text is cut to `TEXT_LIMIT` characters.
+ * characters kept are all visible ones, then the text is cut to `limit` characters.
  */
-function plainText(text: string): string {
+function plainText(text: string, limit = TEXT_LIMIT): string {
   const kept = [...text].filter((ch) => {
     const c = ch.codePointAt(0) ?? 0;
     return !(
@@ -49,7 +56,7 @@ function plainText(text: string): string {
       (c >= 0x2066 && c <= 0x2069)
     );
   });
-  return kept.slice(0, TEXT_LIMIT).join("");
+  return kept.slice(0, limit).join("");
 }
 
 /** The viewer's `desktopNotifications` choice, read through the same shape the overlay host uses. */
@@ -83,29 +90,83 @@ interface Raised {
 const idsOf = ({ requestId, mergedRequestIds = [] }: FeedRecord) =>
   requestId === undefined ? mergedRequestIds : [requestId, ...mergedRequestIds];
 
-/** What the page holds of each project, for a notification to say who as a card does. */
+/** What the page holds of each project, for a notification to say who. */
 export interface Known {
   stateOf(projectId: string): ProjectState | null;
-  surface: Surface;
 }
 
-const NOTHING_KNOWN: Known = { stateOf: () => null, surface: "browser" };
+const NOTHING_KNOWN: Known = { stateOf: () => null };
+
+const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** Who that is, numbered now where no card or row has named them yet. */
+function identityOf(known: Known, projectId: string, agentId: string) {
+  const state = known.stateOf(projectId);
+  return state === null ? identityOnPage(projectId, agentId) : identityIn(state, agentId);
+}
+
+/**
+ * Who a notification names with privacy off. The operating system may show or sync it elsewhere,
+ * so it is not the card's heading: a helper or teammate by their given name, and a main session
+ * by its tool alone, since the name recorded for it is the computer account's. Namesakes are told
+ * apart by their start time or, where that ties, a short sign. Never a title, prompt line,
+ * folder, path or command.
+ */
+function noticeName(known: Known, projectId: string, agentId: string): string {
+  const state = known.stateOf(projectId);
+  const identity = identityOf(known, projectId, agentId);
+  const agent = state?.agents[agentId];
+  if (identity === undefined || agent === undefined) return "Unknown";
+  const given = agent.kind === "subagent" || agent.kind === "teammate";
+  const name = !given
+    ? (RUNTIMES.get(agent.sourceId) ?? "Session")
+    : identity.name === "Unknown"
+      ? identity.name
+      : (agent.displayName?.trim() ?? identity.name);
+  if (identity.suffix === undefined) return name;
+  // The name gives way, so the cut never takes what tells namesakes apart.
+  const told = (sign: string) => `${plainText(name, TEXT_LIMIT - sign.length - 1)} ${sign}`;
+  const startOf = (of: { projectId: string; agentId: string }) => {
+    const theirs = known.stateOf(of.projectId);
+    const sessionId = theirs?.activity?.[of.agentId]?.sessionId;
+    return sessionId === undefined ? undefined : theirs?.sessions?.[sessionId]?.startedAt;
+  };
+  // A main session's card carries its sign: that one is said, whatever else could tell it apart.
+  if (!given && identity.suffix.startsWith("#")) return told(identity.suffix);
+  const others = namesakesOnPage(projectId, agentId);
+  const own = startOf({ projectId, agentId });
+  for (const seconds of own === undefined ? [] : [false, true]) {
+    const at = localTime(own as string, TIME_ZONE, seconds);
+    const tied = others.some((other) => {
+      const theirs = startOf(other);
+      return theirs !== undefined && localTime(theirs, TIME_ZONE, seconds) === at;
+    });
+    if (!tied) return told(at);
+  }
+  // The sign the card shows, where it shows one.
+  const shown = [identity.bare, identity.plain, identity.suffix].find((s) => s?.startsWith("#"));
+  if (shown !== undefined) return told(shown);
+  const hash = shortHash(JSON.stringify([projectId, agentId]));
+  let length = 3;
+  while (length < hash.length && others.some((o) => shortHash(o.key).endsWith(hash.slice(-length))))
+    length++;
+  return told(`#${hash.slice(-length)}`);
+}
 
 function raise(notification: NewRequest, known: Known): Raised {
   const { privacyMode } = getSettingsStore().getSnapshot();
-  const name = projectLabel(notification.projectId, notification.projectName, privacyMode);
-  // Who is said as the heading of the card says it, never by an ID; under privacy by their number.
-  const { agentId } = notification;
-  const identity = identityOnPage(notification.projectId, agentId);
-  const state = known.stateOf(notification.projectId);
-  const plain = state?.agents[agentId]?.displayName?.trim() || agentId;
+  const { projectId, agentId, heuristic } = notification;
+  const name = plainText(projectLabel(projectId, notification.projectName, privacyMode));
+  // Never by an ID; under privacy by their number.
+  const identity = identityOf(known, projectId, agentId);
   const who = !privacyMode
-    ? plainText(headingName(state, agentId, false, plain, known.surface))
+    ? plainText(noticeName(known, projectId, agentId))
     : identity === undefined
       ? "An agent"
       : privateName(identity);
-  const shown = new Notification(`${plainText(name)} needs you`, {
-    body: `${who} is waiting for your answer`,
+  // A guess is never told as a fact: it is said in the card's own words.
+  const shown = new Notification(heuristic ? name : `${name} needs you`, {
+    body: heuristic ? `${GUESSED_NEED} · ${who}` : `${who} is waiting for your answer`,
     // One per request: a new one shows beside the old, never in its place.
     tag: notification.key,
   });
@@ -151,12 +212,25 @@ export function useDesktopNotifications(
       raised.get(key)?.notification.close();
       raised.delete(key);
     };
-    /** Closes what no longer asks. A feed that is not trusted says nothing about that. */
+    /**
+     * Closes what no longer asks, and all but one of what is found to be one request: the one
+     * raised under the ID it is held under now. A feed that is not trusted says nothing of either.
+     */
     const review = () => {
       if (!store.getState().ready) return;
+      const kept = new Map<FeedRecord, [string, Raised]>();
       for (const [key, entry] of raised) {
         const record = recordOf(entry);
-        if (record === undefined || !asksYou(record, strict())) close(key);
+        if (record === undefined || !asksYou(record, strict())) {
+          close(key);
+          continue;
+        }
+        const other = kept.get(record);
+        if (other === undefined) kept.set(record, [key, entry]);
+        else if (entry.news.requestId === record.requestId) {
+          close(other[0]);
+          kept.set(record, [key, entry]);
+        } else close(key);
       }
     };
     const show = (request: NewRequest) => {

@@ -3,6 +3,7 @@ import {
   type ReactNode,
   type RefObject,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -12,12 +13,15 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type ViewerContext, viewerCapabilities } from "../../data/capabilities.ts";
+import { RUNTIMES } from "../../data/naming.ts";
 import { useData } from "../../data/react.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
 import { useOptionalSession } from "../../pairing/session.tsx";
-import { headingName } from "../../wiring/agentWords.ts";
+import { headingName, useCardNames } from "../../wiring/agentWords.ts";
+import { ListSource } from "../agent-list/source.ts";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import type { OverlayDefinition, OverlayMode, OverlayProps } from "../host/types.ts";
+import { projectNameOf } from "../project-picker/registry.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import styles from "./action-card.module.css";
 import {
@@ -202,11 +206,6 @@ async function lookUp(
 const sameInput = (a: HeldRequest, b: HeldRequest) =>
   JSON.stringify([a.toolInput, a.cwd]) === JSON.stringify([b.toolInput, b.cwd]);
 
-const RUNTIMES = new Map([
-  ["claude-code", "Claude Code"],
-  ["codex", "Codex"],
-]);
-
 const nonBlank = (value: string | undefined) =>
   typeof value === "string" && value.trim() !== "" ? value : undefined;
 
@@ -368,6 +367,9 @@ function CardBody({
   const paired = secret !== "";
   /** A watch shows nothing of what was recorded, and no path (the spec's "Never"). */
   const fullSurface = surface === "browser" || surface === "desktop";
+  // A watch is told the project's name: as the paired city knows it, else as the list gave it.
+  const listed = useContext(ListSource)?.listed;
+  const projectName = (id: string) => listed?.nameOf?.(id) || projectNameOf(id) || "Unknown";
   /** The ceiling as it is this instant: a click can land before the card has redrawn. */
   const ceiling = () =>
     viewerCapabilities({
@@ -445,6 +447,8 @@ function CardBody({
   const noteId = useId();
   const [now, setNow] = useState(() => store.now());
   const storeState = useData((s) => s.state, store);
+  // The title reads what the city's card calls them.
+  useCardNames();
 
   useEffect(() => {
     mounted.current = true;
@@ -849,14 +853,18 @@ function CardBody({
       {target.heuristic === true && <p className={styles.hint}>{POSSIBLY_TEXT}</p>}
       <dl className={styles.facts}>
         <dt>Project</dt>
-        <dd>{projectId === null ? null : visibleControls(projectId)}</dd>
-        {runtime !== undefined && (
+        <dd>
+          {projectId === null
+            ? null
+            : visibleControls(fullSurface ? projectId : projectName(projectId))}
+        </dd>
+        {fullSurface && runtime !== undefined && (
           <>
             <dt>Runtime</dt>
             <dd>{runtime}</dd>
           </>
         )}
-        {sessionId !== undefined && (
+        {fullSurface && sessionId !== undefined && (
           <>
             <dt>Session</dt>
             <dd>{visibleControls(sessionId)}</dd>
@@ -864,7 +872,9 @@ function CardBody({
         )}
         {waiting}
       </dl>
-      {toolName !== undefined && (
+      {/* A watch is told what kind of request it is, never which tool. */}
+      {!fullSurface && <p className={styles.tool}>{category}</p>}
+      {fullSurface && toolName !== undefined && (
         <p className={styles.tool}>
           {visibleControls(toolName)}
           {shownInput === null ? "" : " \u00b7 Exact input"}

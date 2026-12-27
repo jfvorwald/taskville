@@ -27,6 +27,7 @@ import { createAnchorSource } from "../host/anchors.ts";
 import { worldAnchors } from "../host/index.ts";
 import type { OverlayProps } from "../host/types.ts";
 import { getSettingsStore } from "../settings/store.ts";
+import { forgetNumbers } from "./list.ts";
 import { landmarks } from "./reserved.ts";
 import "../../styles/tokens.css";
 
@@ -294,9 +295,10 @@ function faults(openRequests: number) {
   }
   const requests = shownCards.filter((c) => c.dataset.request !== undefined);
   // Two slots and a "+1" where the window is short.
-  const more = all('button[aria-label*="open request"]').filter(shown);
+  const more = all('button[aria-label*=" more request"]').filter(shown);
   const slots = document.querySelector('[data-testid="compact-slots"]') !== null;
-  const reachable = requests.length + (slots && more.length > 0 ? openRequests - 2 : 0);
+  const counted = slots ? Number(more[0]?.textContent?.slice(1) ?? 0) : 0;
+  const reachable = requests.length + counted;
   if (reachable !== openRequests) {
     coveredRequests.push(`${reachable} of ${openRequests} requests can be opened`);
   }
@@ -368,6 +370,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+  forgetNumbers();
   localStorage.clear();
   sessionStorage.clear();
   selectProject(DEFAULT_PROJECT_ID);

@@ -1,3 +1,4 @@
+import { setAside } from "../../data/describe.ts";
 import type { Attention } from "../../data/domain.ts";
 import type { OverlaySettings } from "../host/types.ts";
 
@@ -87,7 +88,7 @@ export interface AttentionHeader {
 export const asksYou = (
   { level, heuristic }: Pick<Attention, "level" | "heuristic">,
   strict: boolean,
-): boolean => level === "needs_you" && !(strict && heuristic);
+): boolean => level === "needs_you" && !setAside({ heuristic }, strict);
 
 /** How many distinct agents the records ask for the viewer (agents, not requests). */
 export function needingYou(
@@ -138,6 +139,8 @@ export interface NewRequest {
   projectName: string;
   agentId: string;
   requestId: string;
+  /** Present when which agent asks was guessed. */
+  heuristic?: true;
 }
 
 /**
@@ -180,6 +183,7 @@ export function createRequestNews() {
             projectName: project.name,
             agentId,
             requestId,
+            ...(heuristic ? { heuristic: true as const } : {}),
           });
         }
         for (const id of ids) heard.set(id, !trusted || asks || settled);

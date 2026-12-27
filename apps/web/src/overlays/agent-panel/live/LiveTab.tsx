@@ -790,8 +790,14 @@ function RequestEntry({ tool, position, size }: { tool: string; position: number
 
 const filesWords = (count: number) => (count === 1 ? "1 file" : `${count} files`);
 
-/** A run of Reads: how many files, and how often where one was read again. */
-function readWords(calls: number, files: number, known: boolean): string {
+/**
+ * A run of Reads: how many files, and how often where one was read again. Where some did not come
+ * back, how many did of how many: of files where each call was of its own.
+ */
+function readWords(calls: number, done: number, files: number, known: boolean): string {
+  if (done < calls) {
+    return `Read ${done} of ${known && files === calls ? filesWords(files) : `${calls} times`}`;
+  }
   if (!known) return `Read ${calls} times`;
   return files < calls ? `Read ${filesWords(files)}, ${calls} times` : `Read ${filesWords(files)}`;
 }
@@ -846,8 +852,15 @@ function GroupCard({
   // The heading and Details count the same thing: files, where every Read records its own.
   const recorded = new Set(calls.flatMap((call) => call.filePaths)).size;
   const known = calls.every((call) => call.filePaths.length > 0);
+  // A failed, running or unfinished call did not do what the heading would say of it.
+  const done = calls.filter((call) =>
+    ["succeeded", "returned"].includes(stateOf(call.phase)),
+  ).length;
+  const searched = done < calls.length ? `${done} of ${calls.length}` : `${calls.length}`;
   const sentence = [
-    kind === "search" ? `Searched ${calls.length} times` : readWords(calls.length, recorded, known),
+    kind === "search"
+      ? `Searched ${searched} times`
+      : readWords(calls.length, done, recorded, known),
   ];
   const onToggle = () => toggleOpen(calls[0].toolCallId, !open);
   // The group's node is its least settled member: running, then failed, then unfinished.

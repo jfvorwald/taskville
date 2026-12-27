@@ -14,6 +14,12 @@ import { type Card, createCardModel } from "./model.ts";
 /** One set of request numbers for the page, so that a request keeps its number at every size. */
 const NUMBERS = { live: new Map<string, number>(), history: new Map<string, number>() };
 
+/** For a test that shares its page with others: no number has been given yet. */
+export function forgetNumbers(): void {
+  NUMBERS.live.clear();
+  NUMBERS.history.clear();
+}
+
 export interface CardListProps {
   readonly store: DataStore;
   /** Whose rows the cards are made from; the city's unless said. */

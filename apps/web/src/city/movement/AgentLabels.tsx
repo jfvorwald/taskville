@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from "react";
 import type { ViewerContext } from "../../data/capabilities.ts";
 import type { DataStore } from "../../data/store.ts";
-import { Anchored, AnchorLayer } from "../../overlays/host/index.ts";
+import { Anchored, AnchorLayer, InteractiveRegion } from "../../overlays/host/index.ts";
 import type { OverlayDefinition, OverlayProps } from "../../overlays/host/types.ts";
-import { PinnedCounts } from "../../overlays/miniature/counts.tsx";
+import { WaitingCount } from "../../overlays/miniature/counts.tsx";
 import { isDesktop, Miniature } from "../../overlays/miniature/Miniature.tsx";
 import { occupied } from "../../overlays/miniature/occupied.ts";
 import { getSettingsStore } from "../../overlays/settings/store.ts";
@@ -75,7 +75,9 @@ export function AgentLabels(props: AgentLabelsProps) {
   const counted = new Set(counts.flatMap((line) => line.ids));
   return (
     <>
-      <PinnedCounts counts={counts} anchors={anchors} />
+      <InteractiveRegion className={styles.waiting}>
+        <WaitingCount counts={counts} />
+      </InteractiveRegion>
       <AnchorLayer source={anchors} gap={4} margin={48}>
         {rows
           .filter((r) => r.kind === undefined && !counted.has(r.id))

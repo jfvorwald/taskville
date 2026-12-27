@@ -5,6 +5,7 @@ import {
   feedFocus,
 } from "../city/crew/envelopes/feedFocus.ts";
 import { type HighlightInputs, highlightStore } from "../city/crew/highlight/highlightStore.ts";
+import { matchByName, tasksByName } from "../city/crew/teams/queue.ts";
 import { parseSelectionId, selectionStore } from "../city/interaction/selection.ts";
 import type { Surface } from "../data/capabilities.ts";
 import { type CityState, createCityStore } from "../data/city.ts";
@@ -22,6 +23,7 @@ import {
   filterProject,
   listedLastEventAt,
   moreRecent,
+  type ProjectSummary,
   projectFilter,
   projectSelection,
   recordingOf,
@@ -33,7 +35,8 @@ import type { CardTarget } from "../overlays/action-card/index.ts";
 import { type AttentionFeed, asksYou, EMPTY_ATTENTION_FEED } from "../overlays/header/attention.ts";
 import { attentionStore } from "../overlays/header/attentionSync.ts";
 import { getSettingsStore } from "../overlays/settings/store.ts";
-import { useSession } from "../pairing/session.tsx";
+import { SESSION_HEADER } from "../pairing/pair.ts";
+import { useSession, useSessionEnd } from "../pairing/session.tsx";
 import type { DescribedProject } from "./agentWords.ts";
 
 // M11.19: the live view, a city of every project. One city stream feeds it (never a stream per
@@ -185,6 +188,14 @@ function createMerge(ids: ReturnType<typeof createIds>) {
         ]),
       ),
     };
+    // A team's tasks are matched among its own project's, in that project's IDs.
+    matchByName(merged.tasks, (teamId) => {
+      const team = ids.ref(teamId);
+      const own = states.find((state) => state.projectId === team?.projectId);
+      return team === undefined || own === undefined
+        ? []
+        : tasksByName(own, team.id).map((id) => ids.of(team.projectId, id));
+    });
     return merged;
   };
 }
@@ -260,6 +271,8 @@ function scopeEvent(event: StoredEnvelope, of: Of): StoredEnvelope {
 /** A store the city's readers follow: it holds what is put in it and tells of live events. */
 function createHeard(seedOf: (agentId: string, eventId: string) => object) {
   const listeners = new Set<(event: StoredEnvelope) => void>();
+  /** Told of live events that are not to be shown, by whoever must remember them. */
+  const unshown = new Set<(event: StoredEnvelope) => void>();
   /** While a message is heard: only its own project's agents, so a name means one of them. */
   let hearing: ProjectState | null = null;
   const base = createDataStore();
@@ -272,6 +285,12 @@ function createHeard(seedOf: (agentId: string, eventId: string) => object) {
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
+      };
+    },
+    onUnshown(listener: (event: StoredEnvelope) => void) {
+      unshown.add(listener);
+      return () => {
+        unshown.delete(listener);
       };
     },
   });
@@ -293,7 +312,10 @@ function createHeard(seedOf: (agentId: string, eventId: string) => object) {
       hearing = null;
     }
   }
-  return { store, tell };
+  const tellUnshown = (event: StoredEnvelope) => {
+    for (const listener of [...unshown]) listener(event);
+  };
+  return { store, tell, tellUnshown };
 }
 
 type Shown = DataStore["getState"] extends () => infer S
@@ -418,6 +440,7 @@ export function createLiveCity(surface: Surface) {
     // What the filter leaves out is ordinary work: nothing of it is acted out.
     const filter = projectFilter.getState().projectId;
     if (filter === null || filter === projectId) shown.tell(scoped, own);
+    else shown.tellUnshown(scoped);
   }
 
   /** Each project as the words read it, kept while the city's view of it is. */
@@ -445,7 +468,8 @@ export function createLiveCity(surface: Surface) {
       watchers.delete(watcher);
     };
   };
-  const projects = Object.assign(eachProject, { subscribe: watch });
+  const nameOf = (projectId: string) => running?.city().projects.get(projectId)?.name;
+  const projects = Object.assign(eachProject, { subscribe: watch, nameOf });
 
   /** One project's store, made when first asked for. */
   function project(projectId: string): DataStore {
@@ -544,7 +568,7 @@ export function createLiveCity(surface: Surface) {
     if (wanted !== null) selectProject(wanted);
   }
 
-  function start(secret: string, onOld: () => void): () => void {
+  function start(secret: string, onOld: () => void, onUnknown = () => {}): () => void {
     running?.stop();
     ids = createIds();
     const merge = createMerge(ids);
@@ -562,14 +586,15 @@ export function createLiveCity(surface: Surface) {
 
     // Told apart here, where `live` is known, before the store's subscribers hear of the change.
     const { applyEvent } = city.getState();
-    /** When the engine received the last event applied to each project. */
+    /** When the engine received the last event of each project that it has said of. */
     const applied = new Map<string, string>();
+    const heard = (projectId: string, at: string) => {
+      const before = applied.get(projectId);
+      if (before === undefined || Date.parse(at) > Date.parse(before)) applied.set(projectId, at);
+    };
     city.setState({
       applyEvent(projectId, event, info) {
-        const before = applied.get(projectId);
-        if (before === undefined || Date.parse(event.receivedAt) > Date.parse(before)) {
-          applied.set(projectId, event.receivedAt);
-        }
+        heard(projectId, event.receivedAt);
         if (info.live) pending = { projectId, event };
         try {
           applyEvent(projectId, event, info);
@@ -615,6 +640,8 @@ export function createLiveCity(surface: Surface) {
         onOld();
         return;
       }
+      // The page's pairing is over, not the city's alone.
+      if (state.error === "unauthorized") onUnknown();
       if (state.mode === "city" && state.connection === "live") dropMissing(state.projects);
       showFocus();
       for (const [projectId, held] of stores) {
@@ -653,16 +680,37 @@ export function createLiveCity(surface: Surface) {
     };
     // History's project: the filtered one, else that of whoever or whatever is open, else the one
     // that changed last.
-    const recordingProject = () => {
+    const namedProject = () => {
       const filter = projectFilter.getState().projectId;
       if (filter !== null) return filter;
       const selected = selectedAgent();
-      const owner = selected === null ? undefined : ids.ref(selected)?.projectId;
-      if (owner !== undefined) return owner;
-      return [...city.getState().projects.values()]
-        .map((view) => activityOf(view, applied.get(view.projectId)))
-        .sort((a, b) => Number(moreRecent(b, a)) - Number(moreRecent(a, b)))[0]?.id;
+      return selected === null ? undefined : ids.ref(selected)?.projectId;
     };
+    type Active = Pick<ProjectSummary, "id" | "lastEventAt" | "head">;
+    const latestOf = (projects: readonly Active[]) =>
+      [...projects].sort((a, b) => Number(moreRecent(b, a)) - Number(moreRecent(a, b)))[0]?.id;
+    const latestKnown = () =>
+      latestOf(
+        [...city.getState().projects.values()].map((view) =>
+          activityOf(view, applied.get(view.projectId)),
+        ),
+      );
+    // Only the engine knows when every project last did anything, so it is asked then: one read,
+    // of 5 s at most, and what the page knows where it gives nothing.
+    const latestListed = async (signal: AbortSignal) => {
+      try {
+        const response = await globalThis.fetch("/v1/projects", {
+          headers: { [SESSION_HEADER]: secret },
+          signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+        });
+        if (!response.ok) return latestKnown();
+        const { projects } = (await response.json()) as { projects: ProjectSummary[] };
+        return latestOf(projects) ?? latestKnown();
+      } catch {
+        return latestKnown();
+      }
+    };
+    const recordingProject = (signal: AbortSignal) => namedProject() ?? latestListed(signal);
     recordingOf.choose = recordingProject;
     const offCity = city.subscribe(show);
     const sync = startCitySync({
@@ -799,6 +847,19 @@ export function createLiveCity(surface: Surface) {
 
     subscribe: watch,
 
+    /**
+     * Whether a count over every project may be short or out of date: the city's stream or one
+     * of its projects is not up to date, or not read yet.
+     */
+    behind(): boolean {
+      const state = running?.city();
+      return (
+        state !== undefined &&
+        (state.connection !== "live" ||
+          [...state.projects.values()].some((view) => view.connection !== "live"))
+      );
+    },
+
     /** Whether what the engine says of this agent ID alone can only be about this project. */
     sole(projectId: string, agentId: string): boolean {
       const views = [...(running?.city().projects.values() ?? [])];
@@ -858,13 +919,18 @@ export function createLiveCity(surface: Surface) {
  */
 export function useLiveCity(history: boolean, surface: Surface): { city: LiveCity; old: boolean } {
   const secret = useSession();
+  const end = useSessionEnd();
   const [city] = useState(() => createLiveCity(surface));
   const [old, setOld] = useState(false);
   // Before paint, so a restated selection is never shown against the other IDs.
   useLayoutEffect(() => city.setHistory(history), [city, history]);
   useEffect(() => {
     if (old) return;
-    return city.start(secret, () => setOld(true));
-  }, [city, secret, old]);
+    return city.start(
+      secret,
+      () => setOld(true),
+      () => end(secret),
+    );
+  }, [city, secret, old, end]);
   return { city, old };
 }

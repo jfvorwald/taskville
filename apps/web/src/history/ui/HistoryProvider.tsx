@@ -1,7 +1,9 @@
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { storedEnvelopeSchema } from "../../../../../packages/protocol/src/index.ts";
+import { selectionStore } from "../../city/interaction/selection.ts";
 import type { Agent, StoredEnvelope } from "../../data/domain.ts";
 import {
+  projectFilter,
   projectSelection,
   recordingOf,
   selectProject,
@@ -73,10 +75,14 @@ interface Presentation {
   pause(): void;
   setRate(rate: ReplayRate): void;
   pending: boolean;
+  /** The engine is being asked which recording to open: History pressed again gives that up. */
+  choosing: boolean;
   error: string | null;
   /** Reads again a recording that could not be read on a change of project. */
   retry: (() => void) | null;
   enter(): void;
+  /** Something live was opened: a recording asked for and not yet shown is let go. */
+  stayLive(): void;
   /** Whose recording is shown; while one is, choosing another stays in History. */
   openProject(projectId: string): void;
   enterTask(agentId: string, taskId: string): void;
@@ -95,6 +101,7 @@ const live = {
   timelines: [] as readonly TimelineChoice[],
   timeline: null,
   retry: null,
+  choosing: false,
 };
 const fallback: Presentation = {
   ...live,
@@ -110,6 +117,7 @@ const fallback: Presentation = {
   pending: false,
   error: null,
   enter() {},
+  stayLive() {},
   openProject: selectProject,
   enterTask() {},
   seek() {},
@@ -195,7 +203,18 @@ export function HistoryProvider({
       value = { ...value, ...update };
       setCurrent({ projectId: project, secret, value });
     }
+    /** The question of which recording to open, while it is unanswered. */
+    let asking: AbortController | undefined;
+    /** Whatever the viewer does meanwhile ends it, and its late answer does nothing. */
+    function giveUp() {
+      if (asking === undefined) return;
+      asking.abort();
+      asking = undefined;
+      publish({ pending: false, choosing: false });
+    }
     function cancel() {
+      asking?.abort();
+      asking = undefined;
       generation += 1;
       seekGeneration += 1;
       explicitSeek = false;
@@ -224,6 +243,11 @@ export function HistoryProvider({
       cancel();
       themeController.setHistory(false);
       publish({ ...live, fidelity, pending: false, error: null });
+    }
+    function stayLive() {
+      giveUp();
+      // Still on its way from the live view: it is not to be put over what is opened now.
+      if (value.pending && value.mode === "live") exit();
     }
     function seek(sequence: number) {
       const range = value.range;
@@ -336,7 +360,7 @@ export function HistoryProvider({
             if (!before) {
               agents.set(event.agentId, {
                 id: event.agentId,
-                name: event.agentId,
+                name: "",
                 kind: "unknown",
                 firstSeenAt: seen,
               });
@@ -696,11 +720,31 @@ export function HistoryProvider({
     value = {
       ...fallback,
       enter: () => {
+        if (asking !== undefined) {
+          giveUp();
+          return;
+        }
         if (value.pending || value.mode === "history") return;
-        const wanted = recordingOf.choose?.() ?? project;
-        if (wanted === project) void enter();
-        else move(wanted);
+        const open = (wanted = project) => {
+          if (wanted === project) void enter();
+          else move(wanted);
+        };
+        const mine = new AbortController();
+        const choice = recordingOf.choose?.(mine.signal);
+        if (!(choice instanceof Promise)) {
+          open(choice);
+          return;
+        }
+        asking = mine;
+        publish({ pending: true, choosing: true });
+        void choice.then((wanted) => {
+          if (asking !== mine) return;
+          asking = undefined;
+          publish({ pending: false, choosing: false });
+          open(wanted);
+        });
       },
+      stayLive,
       openProject: (next) => {
         if (value.mode !== "history") selectProject(next);
         else if (next !== project) move(next);
@@ -747,9 +791,17 @@ export function HistoryProvider({
         if (active && project === next) void enter(undefined, undefined, from);
       });
     });
+    // Opening somebody or a request, and choosing a filter, are answers of the viewer's own.
+    const unsubscribeOpened = selectionStore.subscribe(() => {
+      if (selectionStore.getSnapshot() === null) giveUp();
+      else stayLive();
+    });
+    const unsubscribeFilter = projectFilter.subscribe(giveUp);
     return () => {
       active = false;
       cancel();
+      unsubscribeOpened();
+      unsubscribeFilter();
       unsubscribeLive();
       unsubscribeSelection();
       themeController.setHistory(false);

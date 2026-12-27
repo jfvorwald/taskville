@@ -18,6 +18,7 @@ import { DrawerHost, drawer, openList, returnFocus } from "./drawer.ts";
 import { agentListRows } from "./rows.ts";
 import { ListSource } from "./source.ts";
 
+const SHEETS = '[data-testid="action-card"], [data-testid="agent-panel"]';
 const GUIDE_URL = "https://github.com/jfvorwald/taskville#try-it";
 
 function Command({ command }: { command: string }) {
@@ -99,13 +100,15 @@ export function AgentList({
     if (!desktop || !open) return;
     const onKey = (event: KeyboardEvent) => {
       if (!shouldClearOnEscape(event)) return;
+      // Under the desktop size a request's sheet lies over the drawer: it is on top, and closes.
+      if (!wide && document.querySelector(SHEETS) !== null) return;
       event.preventDefault();
       event.stopPropagation();
       drawer.set(false);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [desktop, open]);
+  }, [desktop, open, wide]);
   useEffect(() => returnFocus(() => list.current?.parentElement ?? null), []);
   // What the cards say of each person, read only while the list shows.
   const source = useContext(ListSource);
@@ -170,6 +173,8 @@ export function AgentList({
           className={styles.list}
           selectionMode="single"
           selectionBehavior="toggle"
+          // Escape belongs to what is on top, not to the selection.
+          escapeKeyBehavior="none"
           selectedKeys={selectedKeys}
           onSelectionChange={(keys) => {
             // Emptying the set (clicking the selected row again) must not clear the city selection.

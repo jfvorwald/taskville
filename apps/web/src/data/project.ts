@@ -114,4 +114,7 @@ export function useProjectFilter(): string | null {
  * Which project History opens (M11.19). The live city says, knowing the filter, who is open and
  * what changed last; without it History opens the project being read.
  */
-export const recordingOf: { choose?: (() => string | undefined) | undefined } = {};
+export const recordingOf: {
+  /** `signal` ends a choice that has to ask the engine first. */
+  choose?: ((signal: AbortSignal) => string | undefined | Promise<string | undefined>) | undefined;
+} = {};

@@ -1,7 +1,10 @@
 import { useRef } from "react";
+import { setAside } from "../../data/describe.ts";
 import type { Attention } from "../../data/domain.ts";
 import { useData } from "../../data/react.ts";
 import type { DataStore } from "../../data/store.ts";
+import { asksYou } from "../header/attention.ts";
+import { useStrictAttribution } from "../header/attentionSync.ts";
 import type { HeldRequest } from "./api.ts";
 import { inputProblem } from "./input.ts";
 
@@ -80,10 +83,12 @@ function closedTarget(
   requestId: string,
   requests: Requests,
   agents: Agents,
+  strict: boolean,
 ): CardTarget | null {
   const id = holding(requests, requestId);
   const request = recordOf(requests, id);
   if (selectedId === null || request === undefined || request.state === "open") return null;
+  if (setAside(request, strict)) return null;
   const agentId = request.agentId;
   if (agentId === undefined || (id === requestId && agentId !== selectedId)) return null;
   return {
@@ -126,7 +131,7 @@ export function heldRefusal(
  * request: the one asked for, or, with none asked for, the first match, as `attention` is most
  * urgent first. One asked for is followed into the record it was folded into, and no other
  * stands in for it. A request that state does not hold is never answerable: a decision is not
- * offered on a guess.
+ * offered on a guess. Under strict attribution a guess asks nobody, asked for or not.
  */
 export function cardTarget(args: {
   selectedId: string | null;
@@ -134,13 +139,17 @@ export function cardTarget(args: {
   attention: readonly Attention[];
   requests: Requests;
   agents: Agents;
+  strict?: boolean;
 }): CardTarget | null {
-  const { selectedId, attention, requests, agents } = args;
+  const { selectedId, attention, requests, agents, strict = false } = args;
   if (selectedId === null) return null;
-  const open = attention.filter((r) => r.level === "needs_you" && r.requestId !== undefined);
-  const asked = args.requestId === undefined ? undefined : holding(requests, args.requestId);
+  const open = attention.filter((r) => asksYou(r, strict) && r.requestId !== undefined);
+  const wanted = args.requestId === undefined ? undefined : holding(requests, args.requestId);
+  const asked =
+    wanted !== undefined && setAside(recordOf(requests, wanted), strict) ? undefined : wanted;
   // The record it was folded into may be another agent's: the hold knows better whose it is.
-  const theirs = (r: Attention) => r.agentId === selectedId || asked !== args.requestId;
+  const theirs = (r: Attention) =>
+    r.agentId === selectedId || (asked !== undefined && asked !== args.requestId);
   const record = open.find((r) => (asked === undefined || r.requestId === asked) && theirs(r));
   if (record?.requestId === undefined) return null;
   const request = recordOf(requests, record.requestId);
@@ -157,7 +166,7 @@ export function cardTarget(args: {
     sinceMs: Date.parse(record.since),
     answerable: request?.answerable === true,
     requestState: request?.state ?? "open",
-    ...(request?.heuristic === true ? { heuristic: true } : {}),
+    ...(request?.heuristic === true || record.heuristic ? { heuristic: true } : {}),
   };
 }
 
@@ -176,6 +185,7 @@ export function useCardTarget(
   const attention = useData((s) => s.attention, store);
   const requests = useData((s) => s.state?.requests, store) as Requests | undefined;
   const agents = useData((s) => s.state?.agents, store) as Agents | undefined;
+  const strict = useStrictAttribution();
   const kept = useRef<{
     projectId: string | null;
     selectedId: string | null;
@@ -188,7 +198,10 @@ export function useCardTarget(
     attention,
     requests: requests ?? {},
     agents: agents ?? {},
+    strict,
   });
+  // Nor is a guess remembered from before strict attribution was turned on.
+  if (setAside(kept.current?.target, strict)) kept.current = null;
   if (live !== null) kept.current = { projectId, selectedId, asked: requestId, target: live };
   // Another project may use the same agent and request IDs for something else.
   else if (
@@ -201,7 +214,7 @@ export function useCardTarget(
     kept.current = null;
   }
   if (live === null && kept.current === null && requestId !== undefined) {
-    const closed = closedTarget(selectedId, requestId, requests ?? {}, agents ?? {});
+    const closed = closedTarget(selectedId, requestId, requests ?? {}, agents ?? {}, strict);
     if (closed !== null) {
       kept.current = { projectId, selectedId, asked: requestId, target: closed };
     }
@@ -210,7 +223,7 @@ export function useCardTarget(
   if (live !== null || held === undefined) return live;
   // What the records say now comes first: a notice that named nothing may since have merged into
   // a hold that names everything, and arrived closed.
-  const found = closedTarget(selectedId, held.requestId, requests ?? {}, agents ?? {});
+  const found = closedTarget(selectedId, held.requestId, requests ?? {}, agents ?? {}, strict);
   if (found !== null) {
     const facts = Object.entries(found).filter(
       ([, value]) => value !== undefined && !Number.isNaN(value),

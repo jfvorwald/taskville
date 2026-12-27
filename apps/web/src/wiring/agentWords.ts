@@ -1,11 +1,13 @@
+import { useSyncExternalStore } from "react";
 import type { Words } from "../city/agents/label.ts";
-import type { Surface } from "../data/capabilities.ts";
+import { type Surface, withholds } from "../data/capabilities.ts";
 import type { ScopedAgent } from "../data/cityTypes.ts";
 import {
   type Description,
   describeAgent,
   type Painted,
   paceDescription,
+  setAside,
 } from "../data/describe.ts";
 import {
   type Attention,
@@ -15,14 +17,17 @@ import {
   type ProjectState,
   type StoredEnvelope,
 } from "../data/domain.ts";
+import { type Identity, namedAs } from "../data/identity.ts";
 import {
+  cardNameOf,
+  cardNames,
   identifyOnPage,
   identityIn,
-  identityOnPage,
-  plainAgents,
   privateName,
   scopedAgents,
+  tellCardNames,
 } from "../data/naming.ts";
+import { shownName } from "../data/privacy.ts";
 import type { DataStore } from "../data/store.ts";
 import { getSettingsStore, type SettingsStore } from "../overlays/settings/store.ts";
 
@@ -49,6 +54,8 @@ export interface DescribedProject {
 export type ProjectsSource = (() => readonly DescribedProject[]) & {
   /** Tells of a change that no store the city draws from shows, such as recent events read late. */
   readonly subscribe?: (changed: () => void) => () => void;
+  /** A project's name as the city lists it, also before its snapshot is in. */
+  readonly nameOf?: (projectId: string) => string | undefined;
 };
 
 /** What one project's store holds: the ordinary view, and a recording. */
@@ -94,30 +101,50 @@ function failureOf(project: DescribedProject, { agentId, agent }: ScopedAgent): 
   return failed?.type === "session.turn_failed" ? failed.payload.reason?.text : undefined;
 }
 
-/** What the card of one agent calls them: the same name and, by what its line quotes, the same
- * sign for which namesake. */
-function cardName(state: ProjectState, agentId: string, surface: Surface): string | undefined {
-  const scoped = plainAgents(state).find((one) => one.agentId === agentId);
-  if (scoped === undefined) return undefined;
-  const strict = getSettingsStore().getSnapshot().strictAttribution;
-  const requests = Object.values(state.requests ?? {}).filter(
-    (request) => !(strict && request.heuristic === true),
-  );
-  const from = describedFrom(scoped, requests);
-  const identity = identityOnPage(state.projectId, agentId);
-  return describeAgent(from.agent, {
-    now: Date.now(),
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    privacy: false,
-    surface,
-    identities: new Map(identity === undefined ? [] : [[scoped.key, identity]]),
-    sessions: Object.values(state.sessions ?? {}).filter((one) => one.agentId === agentId),
-    ...from.asked,
-  }).name;
+/** What History's picker and markers call someone its log names, by the name it records. */
+export function recordedName(
+  projectId: string,
+  agentId: string,
+  identity: Identity,
+  /** Who they are among the recording's names alone. */
+  apart: Identity,
+  name: string,
+  surface: Surface,
+): string {
+  const known = shownName(name) ?? "Unknown";
+  const plain = known === "Unknown" ? known : name;
+  // The recording names another the same, and who the page knows does not set them apart: by
+  // another name there, or with no sign because it knows the other by one.
+  if (apart.suffix !== undefined && (identity.name !== known || identity.suffix === undefined)) {
+    const said = namedAs(apart, true, withholds(surface, false));
+    return `${plain}${said.slice(apart.name.length)}`;
+  }
+  // The page may know them by a name recorded at another point, whose sign is not this one's.
+  const then =
+    identity.name === known
+      ? identity
+      : (({ suffix, plain, bare, ...rest }) => ({ ...rest, name: known }))(identity);
+  return signed(projectId, then, agentId, plain, surface);
 }
 
-/** What a heading calls someone: under privacy their numbers, else what their card says, with a
- * name the card cuts short kept whole. */
+/** A name with the sign their card carries, the name itself kept whole where the card cuts it. */
+function signed(
+  projectId: string,
+  identity: Identity,
+  agentId: string,
+  plain: string,
+  surface: Surface,
+): string {
+  const card = cardNameOf(projectId, agentId);
+  // Someone the city describes no longer, as in an archive, goes by who they are alone: no line
+  // of theirs is quoted.
+  const said = card?.startsWith(identity.name)
+    ? card
+    : namedAs(identity, true, withholds(surface, false));
+  return identity.name === "Unknown" ? said : `${plain}${said.slice(identity.name.length)}`;
+}
+
+/** What a heading calls someone: under privacy their numbers, else what their card says. */
 export function headingName(
   state: ProjectState | null,
   agentId: string,
@@ -133,11 +160,7 @@ export function headingName(
   }
   // Someone the state does not hold is called by their ID by some callers: that is no name.
   if (state === null || identity === undefined) return plain === agentId ? "Unknown" : plain;
-  const unnamed = identity.name === "Unknown";
-  if (!unnamed && identity.suffix === undefined) return plain;
-  const card = cardName(state, agentId, surface);
-  if (card === undefined) return plain;
-  return unnamed ? card : `${plain}${card.slice(identity.name.length)}`;
+  return signed(state.projectId, identity, agentId, plain, surface);
 }
 
 /** The same without the project, for a list within one. */
@@ -150,10 +173,13 @@ export function familyName(
 ): string {
   const identity = state === null ? undefined : identityIn(state, agentId);
   if (privacy) return identity === undefined ? "An agent" : privateName(identity);
-  // One with no name is called what their card says, not the start of their ID.
-  if (state === null || identity?.name !== "Unknown") return plain;
-  return cardName(state, agentId, surface) ?? plain;
+  if (state === null || identity === undefined) return plain;
+  return signed(state.projectId, identity, agentId, plain, surface);
 }
+
+/** Renders a heading again when what a card calls someone changes. */
+export const useCardNames = (): number =>
+  useSyncExternalStore(cardNames.subscribe, cardNames.version);
 
 export interface AgentWordsOptions {
   readonly read: ProjectsSource;
@@ -179,6 +205,8 @@ export function createAgentWords({
   let inputs: readonly unknown[] = [];
   let described = new Map<string, Description>();
   let painted = new Map<string, Painted>();
+  /** Which person each label stands for. */
+  let people = new Map<string, string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function describeAll(
@@ -200,14 +228,14 @@ export function createAgentWords({
       timeZone,
     );
     const next = new Map<string, Description>();
+    people = new Map();
     // A file is told apart from every other in view, whichever project it is in.
     const knownPaths = parts.flatMap(({ agents }) =>
       agents.flatMap((a) => a.tools.flatMap((call) => call.filePaths)),
     );
     const at = now();
     // Strict attribution takes a guessed request away before it gets words (M5.13).
-    const counts = (request: { readonly heuristic?: boolean }) =>
-      !(strict && request.heuristic === true);
+    const counts = (request: { readonly heuristic?: boolean }) => !setAside(request, strict);
     for (const { project, agents } of parts) {
       const requests = Object.values(project.state.requests).filter(counts);
       const sessions = Object.values(project.state.sessions);
@@ -227,7 +255,9 @@ export function createAgentWords({
           ...from.asked,
           ...(failureReason === undefined ? {} : { failureReason }),
         });
-        next.set(project.labelId?.(agent.agentId) ?? agent.agentId, description);
+        const label = project.labelId?.(agent.agentId) ?? agent.agentId;
+        next.set(label, description);
+        people.set(label, agent.key);
       }
     }
     return next;
@@ -259,6 +289,13 @@ export function createAgentWords({
         if (sentence.dueAt !== undefined) due = Math.min(due ?? sentence.dueAt, sentence.dueAt);
       }
       painted = shown;
+      // Under privacy a heading goes by numbers, and reads none of these.
+      if (!privacyMode) {
+        const said = [...shown].map(
+          ([id, one]) => [people.get(id) as string, one.description.name] as const,
+        );
+        tellCardNames(new Map(said));
+      }
       dispose();
       if (due !== undefined) timer = setTimeout(repaint, due - clock);
       return { privacy: privacyMode, of: (id) => shown.get(id)?.description };

@@ -1,3 +1,4 @@
+import { setAside } from "../../data/describe.ts";
 import type { ProjectState } from "../../data/domain.ts";
 import type { CardTarget } from "../../overlays/action-card/index.ts";
 
@@ -92,15 +93,22 @@ function latestRetained(
  * The facts are the replayed state's own, so a closed request keeps its final state.
  *
  * With a `requestId`, a numbered card's choice, that request or none: never another in its place.
+ * Under strict attribution a guess asks nobody, as though the recording held no such request.
  */
 export function recordedCardTarget(args: {
   state: ProjectState | null;
   moments: readonly OpenedMoment[];
   selectedId: string | null;
   requestId?: string | undefined;
+  strict?: boolean;
 }): CardTarget | null {
-  const { state, moments, selectedId, requestId: asked } = args;
-  if (state === null || selectedId === null) return null;
+  const { moments, selectedId, strict = false } = args;
+  if (args.state === null || selectedId === null) return null;
+  const state = strict ? withoutGuesses(args.state) : args.state;
+  const asked =
+    args.requestId === undefined || setAside(askedFor(args.state.requests, args.requestId), strict)
+      ? undefined
+      : args.requestId;
   if (asked !== undefined) {
     const held = askedFor(state.requests, asked);
     return held?.agentId === selectedId ? targetOf(state, selectedId, held) : null;
@@ -125,6 +133,13 @@ export function recordedCardTarget(args: {
   if (!walked) request = latestRetained(moments, state, selectedId);
   return request === undefined ? null : targetOf(state, selectedId, request);
 }
+
+const withoutGuesses = (state: ProjectState): ProjectState => ({
+  ...state,
+  requests: Object.fromEntries(
+    Object.entries(state.requests).filter(([, request]) => !setAside(request, true)),
+  ),
+});
 
 /** The request under this ID, or the one the engine folded it into. */
 function askedFor(requests: ProjectState["requests"], requestId: string) {

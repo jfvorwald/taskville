@@ -68,6 +68,7 @@ function seed(store: DataStore, project = PROJECT) {
       ]),
     ),
   });
+  store.getState().setConnection("live");
 }
 function props(id: string): OverlayProps {
   return {

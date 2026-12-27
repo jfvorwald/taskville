@@ -57,6 +57,7 @@ function seedStore(): DataStore {
       [teammate("pip", "Pip"), teammate("bo", "Bo")].map((a) => [a.id, a]),
     ),
   } as unknown as ProjectState);
+  store.getState().setConnection("live");
   return store;
 }
 

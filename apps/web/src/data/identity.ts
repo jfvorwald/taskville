@@ -174,6 +174,8 @@ export function identify(
   agents: readonly ScopedAgent[],
   timeZone: string,
   previous?: Identities,
+  /** Signs somebody carries elsewhere, which none of these is to be given. */
+  reserved: readonly string[] = [],
 ): Identities {
   const identities = new Map(previous);
   let numbers = 0;
@@ -202,7 +204,7 @@ export function identify(
     if (namesakes.length < 2) continue;
     const group = ordered.filter((a) => identities.get(a.key)?.name === name);
     const signs = namesakes.flatMap((i) => [i.suffix ?? [], i.plain ?? [], i.bare ?? []].flat());
-    const taken = new Set(signs);
+    const taken = new Set([...reserved, ...signs]);
     disambiguate(group, identities, taken, timeZone);
   }
   return identities;

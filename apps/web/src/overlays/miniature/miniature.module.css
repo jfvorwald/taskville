@@ -348,11 +348,6 @@
   pointer-events: auto;
 }
 
-.pinned {
-  position: absolute;
-  transform: translate(-50%, -50%);
-}
-
 /* Under the city: a list that scrolls, or two slots and a line. The page never goes sideways. */
 .reading,
 .compact {
@@ -408,7 +403,8 @@
 }
 
 .reading .card,
-.slots .card {
+.slots .card,
+.waiting .card {
   position: static;
   width: 100%;
   min-width: 0;
@@ -420,6 +416,27 @@
   top: calc(var(--tv-head, 56px) + 12px);
   width: min(100%, 720px);
   margin-inline: auto;
+}
+
+/* The compact size's other requests, over the button that asked for them. */
+.waiting {
+  box-sizing: border-box;
+  width: calc(100vw - 16px);
+  padding: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--tv-surface);
+  border: 1px solid var(--tv-text-muted);
+  border-radius: max(var(--tv-radius), 8px);
+}
+
+.restRows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .undrawn,

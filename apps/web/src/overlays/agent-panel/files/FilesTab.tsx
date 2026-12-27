@@ -27,7 +27,7 @@ export const isEdit = (call: ToolCallFrame) =>
   call.toolName === "NotebookEdit";
 
 /** Fold updates without letting a completion or redelivery change a call's recorded order. */
-function filesFor(agentId: string, frames: FilesTabProps["frames"]) {
+function filesFor(agentId: string, frames: FilesTabProps["frames"], numbers: Map<string, number>) {
   const calls = new Map<string, RecordedCall>();
   for (const { id, data } of frames) {
     if (data.agentId !== agentId) continue;
@@ -48,14 +48,17 @@ function filesFor(agentId: string, frames: FilesTabProps["frames"]) {
       }
     }
   }
-  // Numbered in the order first touched, so that a number stays one file's.
+  // Numbered in the order first touched among those first seen together. A number stays one
+  // file's: a call told late, or one dropped from what is held, moves nobody's.
   type File = { path: string; number: number; newest: number; edits: RecordedCall[] };
   const files = new Map<string, File>();
   for (const call of [...calls.values()].sort((a, b) => a.first - b.first)) {
     for (const path of call.paths) {
       let file = files.get(path);
       if (file === undefined) {
-        file = { path, number: files.size + 1, newest: call.first, edits: [] };
+        const number = numbers.get(path) ?? numbers.size + 1;
+        numbers.set(path, number);
+        file = { path, number, newest: call.first, edits: [] };
         files.set(path, file);
       }
       file.newest = Math.max(file.newest, call.first);
@@ -110,7 +113,9 @@ function AgentFiles({
   onSelectionChange,
   privacy = false,
 }: FilesTabProps) {
-  const files = useMemo(() => filesFor(agentId, frames), [agentId, frames]);
+  /** The number each file was first shown with, for as long as this tab is open. */
+  const [numbers] = useState(() => new Map<string, number>());
+  const files = useMemo(() => filesFor(agentId, frames, numbers), [agentId, frames, numbers]);
   const [selected, setSelected] = useState<string | null>(null);
   const file = files.find((item) => item.path === selected);
   useEffect(() => {

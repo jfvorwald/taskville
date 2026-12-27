@@ -46,6 +46,18 @@ vi.mock("../pairing/session.tsx", async (original) =>
 
 livingPage();
 
+/**
+ * Makes a change that tells the engine by a new stream, such as a filter or History, and waits
+ * until it is open: what is told before that is only read, and nothing read is announced.
+ */
+async function restreamed(harness: ReturnType<typeof appEngine>, change: () => unknown) {
+  const stream = harness.engine.hold((url) => url.includes("view=city"));
+  await change();
+  await expect.poll(() => stream.held(), WAIT).toBe(1);
+  await expect.poll(() => harness.engine.openStreams, WAIT).toBe(0);
+  stream.release();
+  await expect.poll(() => harness.engine.openStreams, WAIT).toBe(1);
+}
 describe("sound, title and notifications", () => {
   afterEach(() => {
     getSettingsStore().set("desktopNotifications", false);
@@ -63,6 +75,22 @@ describe("sound, title and notifications", () => {
     await expect.poll(() => rows().length, WAIT).toBe(count);
     await getSoundscape().enable();
     return shown;
+  }
+  const lost = () => page.getByText(/^Connection lost|^Taskville cannot be reached/).elements();
+  /**
+   * Drops the city's stream and waits until another is live, with every project. What is told
+   * before its registry is in would be read while catching up, and nothing read so is announced.
+   */
+  async function reconnected(harness: ReturnType<typeof appEngine>, meanwhile = () => {}) {
+    await expect.poll(() => harness.engine.openStreams, WAIT).toBe(1);
+    const registry = harness.engine.hold((url) => url.includes("view=city"));
+    act(() => harness.engine.drop());
+    await expect.poll(() => registry.held(), WAIT).toBe(1);
+    await expect.poll(lost, WAIT).not.toEqual([]);
+    act(meanwhile);
+    registry.release();
+    // The registry is taken in at once: with nothing missed, every project is live with it.
+    await expect.poll(lost, WAIT).toEqual([]);
   }
   const bridged = (
     emit: ReturnType<typeof eventLog>,
@@ -113,20 +141,37 @@ describe("sound, title and notifications", () => {
     await page.getByRole("button", { name: /^Back to live/ }).click(WAIT);
     await row(/beta lead/).click();
     nothingNew();
-    const reads = () => harness.engine.requests.filter((r) => r.url.includes("events")).length;
-    const before = reads();
-    act(() => harness.engine.drop());
-    await expect.poll(reads, WAIT).toBeGreaterThan(before);
-    await expect.poll(() => attentionStore.getState().ready, WAIT).toBe(true);
-    await expect.poll(() => document.title, WAIT).toBe("(2) Taskville");
+    await reconnected(harness);
+    expect(document.title).toBe("(2) Taskville");
     nothingNew();
 
     // In History a new live request still chimes, once.
-    await page.getByRole("button", { name: "History", exact: true }).click();
+    await restreamed(harness, () =>
+      page.getByRole("button", { name: "History", exact: true }).click(),
+    );
     act(() => harness.engine.publish(...asks(beta.emit, "third", "r3")));
     await expect.poll(() => shown.length, WAIT).toBe(3);
     expect(audio.cues).toEqual(["chime", "chime", "chime"]);
     expect(harness.commands).toEqual([]);
+  });
+
+  // Pins what is done today; whether it should change is the owner's to decide.
+  it("shows and counts what opened while the stream was away, without chime or notification", async () => {
+    const harness = twins();
+    const { alpha } = harness.projects;
+    const shown = await listening(harness, 2);
+    await expect.poll(() => document.title, WAIT).toBe("(2) Taskville");
+
+    await reconnected(harness, () => harness.engine.publish(...asks(alpha.emit, "third", "r3")));
+    const itsCard = () => document.querySelector('[data-testid="agent-label"][data-request="r3"]');
+    await expect.poll(itsCard, WAIT).not.toBeNull();
+    await expect.poll(() => document.title, WAIT).toBe("(3) Taskville");
+    expect(audio.cues).toEqual([]);
+    expect(shown).toHaveLength(0);
+    // The page is listening: what is heard live is announced.
+    act(() => harness.engine.publish(...asks(alpha.emit, "fourth", "r4")));
+    await expect.poll(() => shown.length, WAIT).toBe(1);
+    expect(audio.cues).toEqual(["chime"]);
   });
 
   // Breaks if the bridge's request is taken for a second one beside the notice it replaces.
@@ -213,8 +258,9 @@ describe("sound, title and notifications", () => {
       ),
     );
     await expect.poll(() => shown.length, WAIT).toBe(1);
-    // Said by name, as the card's heading says it, never by an ID.
-    expect(shown[0]?.body).toBe("second is waiting for your answer");
+    // A main session is said by its tool, which for a made-up source is just "Session"; never by
+    // its recorded name, and never by an ID.
+    expect(shown[0]?.body).toBe("Session is waiting for your answer");
     act(() => filterProject("beta"));
     await page.getByRole("button", { name: "History", exact: true }).click();
     await expect.element(page.getByRole("slider", { name: "Timeline time" }), WAIT).toBeVisible();
@@ -321,8 +367,9 @@ describe("sound, title and notifications", () => {
       ),
     );
     await expect.poll(ids, WAIT).not.toContain("claude-code:request:n1");
-    await expect.poll(() => shown.map((n) => n.closed), WAIT).toEqual([false, true, false]);
-    act(() => shown[2]?.click());
+    // The unheld one is over, and the notice is the held request: one is left for it.
+    await expect.poll(() => shown.map((n) => n.closed), WAIT).toEqual([false, true, true]);
+    act(() => shown[0]?.click());
     await expect.poll(() => card()?.textContent, WAIT).toContain("echo held-one");
     expect(card()?.querySelector("h2")?.textContent).toContain("asker");
     expect(harness.commands).toEqual([]);
@@ -483,6 +530,47 @@ describe("effects", () => {
     window.history.replaceState(null, "", url);
   });
 
+  // Breaks if a test run that a filter keeps from the screen is kept from the memory of which
+  // runs were red too.
+  it("shows recovery by every live test result, also one the filter leaves out", async () => {
+    const harness = appEngine();
+    const alpha = eventLog("alpha");
+    const beta = eventLog("beta");
+    harness.engine.add("alpha", [member(alpha, "lead", "alpha lead")]);
+    harness.engine.add("beta", [member(beta, "lead", "beta lead")]);
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(2);
+    await expect.poll(() => "__taskvilleCelebrations" in window, WAIT).toBe(true);
+    const chosen = (projectId: string | null) =>
+      restreamed(harness, () => act(() => filterProject(projectId)));
+    const tested = (failed: number) =>
+      act(() =>
+        harness.engine.publish(
+          alpha("test.result", { passed: 1, failed, skipped: 0 }, { agentId: "lead" }),
+        ),
+      );
+
+    // Red while another project alone is shown, green while all are.
+    await chosen("beta");
+    tested(1);
+    await rested();
+    await chosen(null);
+    expect(played()).toEqual([]);
+    tested(0);
+    await expect.poll(played, WAIT).toEqual(["shimmer"]);
+
+    // Red in sight and green out of it: nothing is shown then, and nothing is owed afterwards.
+    await rested();
+    tested(1);
+    await chosen("beta");
+    tested(0);
+    await rested();
+    await chosen(null);
+    tested(0);
+    await rested();
+    expect(played()).toEqual(["shimmer"]);
+  });
+
   // Breaks if an effect plays for what is read to catch up, twice for one event, or for a
   // project the filter leaves out.
   it("plays one effect for one live event, none on catch-up, and follows the filter", async () => {
@@ -517,5 +605,49 @@ describe("effects", () => {
     await expect.poll(played, WAIT).toEqual(["merge-burst", "merge-burst"]);
     act(() => filterProject(null));
     expect(played()).toEqual(["merge-burst", "merge-burst"]);
+  });
+});
+
+describe("the sidebar under strict attribution", () => {
+  afterEach(() => {
+    getSettingsStore().set("strictAttribution", false);
+  });
+  const strict = (on: boolean) => act(() => getSettingsStore().set("strictAttribution", on));
+
+  /** Somebody whose only open request was attributed to them by a guess. */
+  async function guessing() {
+    const harness = appEngine();
+    const alpha = eventLog("alpha");
+    harness.engine.add("alpha", [
+      member(alpha, "lead", "alpha lead"),
+      alpha(
+        "request.opened",
+        { requestId: "g1", kind: "permission", toolName: "Bash", heuristic: true },
+        { agentId: "lead" },
+      ),
+    ]);
+    await mount(harness);
+    await expect.poll(() => rows().length, WAIT).toBe(1);
+  }
+
+  // Breaks if the sidebar takes a guessed request that the city, the header and the list set
+  // aside, the one it already shows included (review 477).
+  it("opens the panel of somebody who only may be asking, and keeps no card of theirs", async () => {
+    await guessing();
+    await row(/^alpha lead,/).click();
+    await expect.poll(card, WAIT).not.toBeNull();
+    strict(true);
+    await expect.poll(panelName, WAIT).toBe("alpha lead");
+    expect(card()).toBeNull();
+    strict(false);
+    await expect.poll(card, WAIT).not.toBeNull();
+  });
+
+  it("opens the panel at once where strict attribution is on already", async () => {
+    getSettingsStore().set("strictAttribution", true);
+    await guessing();
+    await row(/^alpha lead,/).click();
+    await expect.poll(panelName, WAIT).toBe("alpha lead");
+    expect(card()).toBeNull();
   });
 });

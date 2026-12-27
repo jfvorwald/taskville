@@ -1,9 +1,10 @@
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { render } from "vitest-browser-react";
-import { initialState, type ProjectState } from "../../data/domain.ts";
+import { type Agent, initialState, type ProjectState } from "../../data/domain.ts";
+import { localTime } from "../../data/identity.ts";
+import { identityIn, identityOnPage } from "../../data/naming.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
-import { headingName } from "../../wiring/agentWords.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import type { AttentionFeed } from "./attention.ts";
 import {
@@ -37,7 +38,12 @@ const feedOf = (...projects: ReturnType<typeof project>[]): AttentionFeed =>
 /** What the app's stores hold of each project, for the words of a notification. */
 const states = new Map<string, ProjectState>();
 /** A project whose agents are these, by ID and name. */
-const holding = (projectId: string, agents: Record<string, string | undefined>) =>
+const holding = (
+  projectId: string,
+  agents: Record<string, string | undefined>,
+  kind: Agent["kind"] = "teammate",
+  sourceId = "claude-code",
+) =>
   states.set(projectId, {
     ...initialState(projectId),
     agents: Object.fromEntries(
@@ -45,10 +51,10 @@ const holding = (projectId: string, agents: Record<string, string | undefined>) 
         id,
         {
           id,
-          sourceId: "test",
+          sourceId,
           sourceAgentId: id,
           ...(displayName === undefined ? {} : { displayName }),
-          kind: "session",
+          kind,
           registered: true,
           connection: "connected",
           firstSeenAt: T,
@@ -192,30 +198,214 @@ describe("desktop notifications", () => {
     expect(calls).toHaveLength(0);
   });
 
-  // Breaks if a notification names by an ID, or other than the heading of the card does.
-  it("says who as the card's heading does: the name and which namesake (M11.19)", async () => {
+  // Breaks if a notification says anything a source wrote but the display name: a folder or a
+  // title may tell namesakes apart on the paired page, and never outside it.
+  it("says a teammate by the given name, and which namesake by start time or short sign (M11.19)", async () => {
     stubNotification("granted");
     getSettingsStore().set("desktopNotifications", true);
-    holding("twins", { "agent-7": "Ada", "agent-8": "Ada", "agent-9": undefined });
+    const later = "2026-10-30T11:05:00.000Z";
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    holding("twins", {
+      "agent-7": "Ada",
+      "agent-8": "Ada",
+      "agent-20": "Bob",
+      "agent-21": "Bob",
+      "agent-9": undefined,
+      "agent-30": "Solo",
+    });
+    // Every other field a source wrote carries a marker.
+    const started = (agentId: string, startedAt: string, n: number) => {
+      const id = `s-${agentId}`;
+      const at = { id, agentId, sourceId: "test", startedAt, startSeq: n };
+      const words = {
+        title: `MKTITLE${n}`,
+        promptLine: `MKPROMPT${n}`,
+        workingDirectory: `/MKHOME/MKFOLDER${n}`,
+      };
+      const call = {
+        id: `c-${agentId}`,
+        agentId,
+        sessionId: id,
+        toolName: "Bash",
+        phase: "running",
+        startSeq: n,
+        startedAt,
+        filePaths: [`/MKHOME/MKPATH${n}.ts`],
+        summary: { text: `MKCOMMAND${n}` },
+      };
+      const held = states.get("twins") as ProjectState;
+      states.set("twins", {
+        ...held,
+        sessions: { ...held.sessions, [id]: { ...at, ...words } },
+        activity: { ...held.activity, [agentId]: { sessionId: id, activity: "working" } },
+        toolCalls: { ...held.toolCalls, [call.id]: call },
+      } as unknown as ProjectState);
+    };
+    // Ada's two started apart; Bob's two at the same moment; the unnamed one is alone.
+    started("agent-7", T, 1);
+    started("agent-8", later, 2);
+    started("agent-20", T, 3);
+    started("agent-21", T, 4);
+    started("agent-9", T, 5);
+    started("agent-30", T, 6);
     await render(<Effects store={store} />);
     store.setState({ feed: feedOf(), ready: true });
-    const asked = (...ids: string[]) =>
+    const ids = ["agent-7", "agent-8", "agent-20", "agent-21", "agent-9", "agent-30", "nobody-10"];
+    store.setState({
+      feed: feedOf({
+        projectId: "twins",
+        name: "Twins",
+        attention: ids.map((id) => record(id, `r-${id}`)),
+      }),
+    });
+    expect(calls).toHaveLength(ids.length);
+    const who = calls.map((c) =>
+      (c.options?.body ?? "").replace(" is waiting for your answer", ""),
+    );
+    expect(who[0]).toBe(`Ada ${localTime(T, zone)}`);
+    expect(who[1]).toBe(`Ada ${localTime(later, zone)}`);
+    expect(who[2]).toMatch(/^Bob #[0-9a-z]{3,}$/u);
+    expect(who[3]).toMatch(/^Bob #[0-9a-z]{3,}$/u);
+    expect(who[2]).not.toBe(who[3]);
+    expect(who.slice(4)).toEqual(["Unknown", "Solo", "Unknown"]);
+    expect(calls.map((c) => `${c.title} ${c.options?.body}`).join(" ")).not.toMatch(
+      /MK|agent-|nobody-/u,
+    );
+  });
+
+  /** Says of each agent ID of `states.get(projectId)` that it asks, and returns who was said. */
+  async function announced(projectId: string, ids: readonly string[], heuristic = false) {
+    await render(<Effects store={store} />);
+    store.setState({ feed: feedOf(), ready: true });
+    store.setState({
+      feed: feedOf({
+        projectId,
+        name: "Kite Fen",
+        attention: ids.map((id) => ({ ...record(id, `r-${id}`), heuristic })),
+      }),
+    });
+    return calls.map((c) => (c.options?.body ?? "").replace(" is waiting for your answer", ""));
+  }
+  const session = (agentId: string, startedAt: string) => ({
+    id: `s-${agentId}`,
+    agentId,
+    sourceId: "claude-code",
+    startedAt,
+    startSeq: 1,
+    workingDirectory: `/MKHOME/MKFOLDER-${agentId}`,
+  });
+  /** Gives each of these a session, so that start times and folders can tell them apart. */
+  const startedAt = (projectId: string, at: Record<string, string>) => {
+    const held = states.get(projectId) as ProjectState;
+    states.set(projectId, {
+      ...held,
+      sessions: Object.fromEntries(
+        Object.entries(at).map(([id, when]) => [`s-${id}`, session(id, when)]),
+      ),
+      activity: Object.fromEntries(
+        Object.keys(at).map((id) => [id, { sessionId: `s-${id}`, activity: "working" }]),
+      ),
+    } as unknown as ProjectState);
+  };
+
+  // Breaks if a main session's recorded name, which is the computer account's and the same for
+  // every session, leaves the page.
+  it("says a main session by its tool and the sign its card shows, never by its recorded name", async () => {
+    stubNotification("granted");
+    getSettingsStore().set("desktopNotifications", true);
+    const later = "2026-10-30T11:05:00.000Z";
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    holding("kites", { m1: "MKUSER", m2: "MKUSER", m3: "MKUSER", m4: "MKUSER" }, "session");
+    startedAt("kites", {
+      m1: T,
+      m2: later,
+      m3: "2026-10-30T11:09:00.000Z",
+      m4: "2026-10-30T11:09:00.000Z",
+    });
+    const who = await announced("kites", ["m1", "m2", "m3", "m4"]);
+    expect(who[0]).toBe(`Claude Code ${localTime(T, zone)}`);
+    expect(who[1]).toBe(`Claude Code ${localTime(later, zone)}`);
+    expect(who[2]).toMatch(/^Claude Code #[0-9a-z]{3,}$/u);
+    expect(who[3]).toMatch(/^Claude Code #[0-9a-z]{3,}$/u);
+    expect(who[2]).not.toBe(who[3]);
+    expect(calls.map((c) => `${c.title} ${c.options?.body}`).join(" ")).not.toContain("MK");
+  });
+
+  it("says the sign the card was given, also where start times could tell them apart now", async () => {
+    stubNotification("granted");
+    getSettingsStore().set("desktopNotifications", true);
+    holding("signed", { m1: "MKSIGNED", m2: "MKSIGNED" }, "session");
+    // The cards asked first, with nothing yet to tell the two apart but a sign.
+    identityIn(states.get("signed") as ProjectState, "m1");
+    const sign = identityOnPage("signed", "m1")?.suffix;
+    expect(sign).toMatch(/^#/u);
+    startedAt("signed", { m1: T, m2: "2026-10-30T11:05:00.000Z" });
+    expect(await announced("signed", ["m1"])).toEqual([`Claude Code ${sign}`]);
+  });
+
+  it.each([
+    ["codex", "lead", "Codex"],
+    ["claude-code", "unknown", "Claude Code"],
+    ["elsewhere", "session", "Session"],
+  ] as const)(
+    "says a lone main session of %s (%s) by its tool alone",
+    async (source, kind, tool) => {
+      stubNotification("granted");
+      getSettingsStore().set("desktopNotifications", true);
+      holding(`lone-${source}`, { m1: `MKLONE ${source}` }, kind, source);
+      expect(await announced(`lone-${source}`, ["m1"])).toEqual([tool]);
+    },
+  );
+
+  it("keeps a helper's given name", async () => {
+    stubNotification("granted");
+    getSettingsStore().set("desktopNotifications", true);
+    holding("helped", { h1: "Scout" }, "subagent");
+    expect(await announced("helped", ["h1"])).toEqual(["Scout"]);
+  });
+
+  // Breaks if a request whose agent was guessed is told as a fact (review 477).
+  it.each([false, true])(
+    "says a guess as a guess, as its card does, and nothing under strict attribution (privacy %s)",
+    async (privacy) => {
+      stubNotification("granted");
+      getSettingsStore().set("desktopNotifications", true);
+      getSettingsStore().set("privacyMode", privacy);
+      onTestFinished(() => {
+        getSettingsStore().set("privacyMode", false);
+        getSettingsStore().set("strictAttribution", false);
+      });
+      const projectId = `guess-${privacy}`;
+      holding(projectId, { g1: "Reviewer", g2: "Reviewer two" });
+      await announced(projectId, ["g1"], true);
+      const who = privacy ? `Session ${identityOnPage(projectId, "g1")?.number}` : "Reviewer";
+      expect(calls[0]?.title).not.toContain("needs you");
+      expect(calls[0]?.options?.body).toBe(`Possibly needs you · ${who}`);
+
+      getSettingsStore().set("strictAttribution", true);
       store.setState({
         feed: feedOf({
-          projectId: "twins",
-          name: "Twins",
-          attention: ids.map((id) => record(id, `r-${id}`)),
+          projectId,
+          name: "Kite Fen",
+          attention: [{ ...record("g2", "r-g2"), heuristic: true }],
         }),
       });
-    asked("agent-7", "agent-9", "nobody-10");
-    expect(calls).toHaveLength(3);
-    const bodies = calls.map((c) => c.options?.body ?? "");
-    const heading = headingName(states.get("twins") ?? null, "agent-7", false, "Ada", "browser");
-    expect(heading).toMatch(/^Ada \S+$/u);
-    expect(bodies[0]).toBe(`${heading} is waiting for your answer`);
-    expect(bodies[1]).toMatch(/^Unknown.* is waiting for your answer$/u);
-    expect(bodies[2]).toBe("Unknown is waiting for your answer");
-    expect(bodies.join(" ")).not.toMatch(/agent-|nobody-/u);
+      expect(calls).toHaveLength(1);
+    },
+  );
+
+  // Breaks if an agent whose first live event asks has no number yet, or gets another than its
+  // card's.
+  it("numbers whoever no card has named yet, under privacy, as the card will", async () => {
+    stubNotification("granted");
+    getSettingsStore().set("desktopNotifications", true);
+    getSettingsStore().set("privacyMode", true);
+    onTestFinished(() => getSettingsStore().set("privacyMode", false));
+    holding("fresh", { n1: "MKFRESH" }, "session");
+    expect(identityOnPage("fresh", "n1")).toBeUndefined();
+    const who = await announced("fresh", ["n1"]);
+    const identity = identityOnPage("fresh", "n1");
+    expect(who).toEqual([`${identity?.role} ${identity?.number}`]);
   });
 
   it("shows the project name and agent name cut to 60 characters with control and bidi characters removed (security L2)", async () => {
@@ -246,6 +436,43 @@ describe("desktop notifications", () => {
     expect(forbidden(body)).toBe(false);
     expect(body).toContain(`a${"b".repeat(59)}`);
     expect(body).not.toContain("b".repeat(60));
+  });
+
+  // Breaks if the cut takes the start time or the sign that tells two long names apart.
+  it("keeps what tells two equal long names apart through the cut", async () => {
+    stubNotification("granted");
+    getSettingsStore().set("desktopNotifications", true);
+    const long = `Longwinded ${"n".repeat(80)}`;
+    holding("long", { "agent-1": long, "agent-2": long, "agent-3": long });
+    const held = states.get("long") as ProjectState;
+    const at = (agentId: string, startedAt: string) => ({
+      id: `s-${agentId}`,
+      agentId,
+      sourceId: "test",
+      startedAt,
+      startSeq: 1,
+    });
+    const later = "2026-10-30T11:05:00.000Z";
+    states.set("long", {
+      ...held,
+      // The first two started apart; the third has no session, so only a sign tells it apart.
+      sessions: { "s-agent-1": at("agent-1", T), "s-agent-2": at("agent-2", later) },
+      activity: {
+        "agent-1": { sessionId: "s-agent-1", activity: "working" },
+        "agent-2": { sessionId: "s-agent-2", activity: "working" },
+      },
+    } as unknown as ProjectState);
+    await render(<Effects store={store} />);
+    store.setState({ feed: feedOf(), ready: true });
+    const ids = ["agent-1", "agent-2", "agent-3"];
+    store.setState({ feed: feedOf(project("long", "Long", ...ids)) });
+
+    const who = calls.map((c) => c.options?.body?.replace(" is waiting for your answer", "") ?? "");
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(who[0]?.endsWith(` ${localTime(T, zone, false)}`)).toBe(true);
+    expect(who[1]?.endsWith(` ${localTime(later, zone, false)}`)).toBe(true);
+    expect(who[2]).toMatch(/ #\w+$/u);
+    for (const said of who) expect([...said].length).toBeLessThanOrEqual(60);
   });
 
   it("leaves an ordinary project name and agent name as they are", async () => {
@@ -381,6 +608,33 @@ describe("desktop notifications of a request that is merged and split", () => {
     told(notice);
     expect(shown).toHaveLength(1);
   }
+
+  // Breaks if a request that was announced twice keeps both after the two are known to be one.
+  it.each([
+    ["the notice was announced first", [notice], [notice, bridge], 0],
+    ["the held request was announced first", [bridge], [bridge, notice], 1],
+  ])("keeps one notification when two become one: %s", async (_, first, both, ofNotice) => {
+    await render(<Opening store={store} opened={opened} />);
+    act(() => store.setState({ feed: {}, ready: true }));
+    told(...first);
+    told(...both);
+    expect(shown.map((n) => n.closed)).toEqual([false, false]);
+    told(takenOver);
+    expect(shown.map((n) => n.closed)).toEqual([0, 1].map((i) => i === ofNotice));
+    act(() => shown[1 - ofNotice]?.click());
+    expect(opened.map((t) => t.requestId)).toEqual(["bridge"]);
+  });
+
+  it("raises no second one when the two are told apart again, and two apart keep two", async () => {
+    await announced();
+    told(notice, bridge);
+    told(record("lead", "other"), notice, bridge);
+    expect(shown.map((n) => n.closed)).toEqual([false, false, false]);
+    told(record("lead", "other"), takenOver);
+    expect(shown.map((n) => n.closed)).toEqual([true, false, false]);
+    told(record("lead", "other"), bridge, notice);
+    expect(shown.map((n) => n.closed)).toEqual([true, false, false]);
+  });
 
   it("opens what its request is held in now, under whichever ID", async () => {
     await announced();

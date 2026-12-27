@@ -79,7 +79,7 @@ describe("d0dd2c4: a group never presents running or failed calls as all succeed
     ]);
     await expect.poll(() => articles().elements().length).toBe(1);
     const card = articles().element();
-    expect(card.textContent).toContain("Read 4 files");
+    expect(card.textContent).toContain("Read 1 of 4 files");
     // The card's text nodes run together without spaces, so only a digit may not precede a count.
     expect(card.textContent).toMatch(/(?<!\d)1 running/);
     expect(card.textContent).toMatch(/(?<!\d)2 failed/);
@@ -94,6 +94,29 @@ describe("d0dd2c4: a group never presents running or failed calls as all succeed
     expect(list[2]).toMatch(/failed/);
     expect(list[3]).toContain("file-4.ts");
     expect(list[3]).toMatch(/failed/);
+  });
+
+  // Breaks if a heading claims a file was read, or a search made, that was not (review 477).
+  it.each([
+    ["one failed", [read(1, "succeeded"), read(2, "failed")], "Read 1 of 2 files"],
+    ["none came back", [read(1, "failed"), read(2, "running")], "Read 0 of 2 files"],
+    ["all returned", [read(1, "returned"), read(2, "returned")], "Read 2 files"],
+    [
+      "one of one file read again failed",
+      [read(1, "succeeded"), { ...read(1, "failed"), id: "p6-read-again" }],
+      "Read 1 of 2 times",
+    ],
+    [
+      "a search failed",
+      [search(1), search(2, { phase: "failed" }), search(3, { phase: "returned" })],
+      "Searched 2 of 3 times",
+    ],
+    ["every search done", [search(1), search(2)], "Searched 2 times"],
+  ])("heads a group by what was done where %s", async (_, specs, heading) => {
+    await renderPlain(specs);
+    await expect.poll(() => articles().elements().length).toBe(1);
+    const sentence = articles().element().querySelector('[data-testid="entry-sentence"]');
+    expect(sentence?.textContent?.trim()).toBe(heading);
   });
 
   it("counts unfinished calls in a Search group too", async () => {

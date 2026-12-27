@@ -17,12 +17,13 @@ import {
 } from "../../../city/crew/envelopes/feedFocus.ts";
 import { highlightStore } from "../../../city/crew/highlight/highlightStore.ts";
 import { shouldClearOnEscape } from "../../../city/interaction/escape.ts";
-import { withholds } from "../../../data/capabilities.ts";
+import { viewerCapabilities, withholds } from "../../../data/capabilities.ts";
 import type { Agent } from "../../../data/domain.ts";
 import { useData } from "../../../data/react.ts";
 import { type DataStore, dataStore } from "../../../data/store.ts";
 import { HowDidWeGetHere } from "../../../history/ui/how-did-we.tsx";
-import { familyName, headingName } from "../../../wiring/agentWords.ts";
+import { useOptionalSession } from "../../../pairing/session.tsx";
+import { familyName, headingName, useCardNames } from "../../../wiring/agentWords.ts";
 import { InteractiveRegion } from "../../host/InteractiveRegion.tsx";
 import type { OverlayDefinition, OverlayProps } from "../../host/types.ts";
 import { getSettingsStore } from "../../settings/store.ts";
@@ -40,6 +41,13 @@ export const AGENT_PANEL_ID = "agent-panel";
 
 /** How often the elapsed time is recomputed from the store clock. */
 const CLOCK_TICK_MS = 1000;
+
+/** Why Live and Files read nothing of a project that is not up to date. */
+const UNREAD = {
+  connecting: "Connecting to Taskville...",
+  stale: "Connection lost.",
+  failed: "Taskville cannot be reached.",
+} as const;
 
 const TAB_LABEL: Record<PanelTab, string> = { live: "Live", files: "Files", crew: "Crew" };
 const KIND_LABEL: Record<Agent["kind"], string> = {
@@ -112,6 +120,9 @@ export function AgentPanel({
 }: AgentPanelProps) {
   const state = useData((s) => s.state, store);
   const attention = useData((s) => s.attention, store);
+  // Of the project the panel is about: the store it is handed is that project's.
+  const connection = useData((s) => s.connection, store);
+  const paired = (useOptionalSession() ?? "") !== "";
   const settings = getSettingsStore();
   const { privacyMode, breakTime } = useSyncExternalStore(
     settings.subscribe,
@@ -208,10 +219,13 @@ export function AgentPanel({
     return out;
   }, [agents, privacyMode, surface]);
 
+  // The crew and the crumbs are built again when a card says someone's name otherwise.
+  const said = useCardNames();
   // Under privacy nobody is called by a recorded name, anywhere in the panel.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `said` stands for what is read of the cards
   const inFamily = useCallback(
     (member: Agent) => familyName(state, member.id, privacyMode, nameOf(member), surface),
-    [state, privacyMode, surface],
+    [state, privacyMode, surface, said],
   );
 
   const openId = known && chosen === "crew" ? agent.id : null;
@@ -253,6 +267,14 @@ export function AgentPanel({
   const inspects = surface === "browser" || surface === "desktop";
   const tabs = visibleTabs(agent.id, agents, teams).filter((tab) => inspects || tab === "crew");
   const active = tabs.includes(chosen) ? chosen : tabs[0];
+  // The viewer policy: a project that is behind or unreachable is not read, and what was read of
+  // it goes, with the tab's own reader. Privacy hides within the tabs, so it has no say here.
+  const unread =
+    paired &&
+    connection !== "live" &&
+    !viewerCapabilities({ surface, mode: "live", paired, connection, privacy: false }).readCode
+      ? UNREAD[connection]
+      : undefined;
 
   return (
     <InteractiveRegion
@@ -347,6 +369,8 @@ export function AgentPanel({
           >
             {renderTab !== undefined ? (
               renderTab(active, agent.id)
+            ) : (active === "live" || active === "files") && mode === "live" && unread ? (
+              <p>{unread}</p>
             ) : active === "live" && mode === "live" ? (
               <ConnectedLiveTab
                 agentId={agent.id}

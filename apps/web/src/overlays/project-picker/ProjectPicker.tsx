@@ -1,4 +1,11 @@
-import { type CSSProperties, useContext, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  type CSSProperties,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import {
   filterProject,
@@ -70,6 +77,12 @@ export function AllProjects() {
 
 const unfollowed = () => () => {};
 
+/**
+ * The pairing each city has had its default project for. A picker is mounted again when the page
+ * crosses the desktop width, and must not move what is read or recorded then.
+ */
+const defaulted = new WeakMap<object, string>();
+
 /** The city's own projects, as one string so that only a change of them renders. */
 function useListed(): string {
   const listed = useContext(ListSource)?.listed;
@@ -135,8 +148,12 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
   const wide = useWide();
   const narrow = useNarrow();
   const listed = useListed();
+  const city = useContext(ListSource)?.listed;
   // In a recording the choice is whose recording it is; the live filter stays as it was.
-  const { openProject } = useHistoryPresentation();
+  const { openProject, mode, pending } = useHistoryPresentation();
+  /** A recording asked for is the viewer's own choice of the project it is of. */
+  const recording = useRef(false);
+  recording.current = mode === "history" || pending;
   const offered = choices(projects, listed);
   /** Projects the city holds that the list read from the engine does not: it is read again. */
   const missing = offered
@@ -153,6 +170,7 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
     const unsubscribe = projectSelection.subscribe((state, previous) => {
       if (state.projectId === previous.projectId || applyingDefault) return;
       viewerChose = true;
+      if (city !== undefined) defaulted.set(city, secret);
       remember(state.projectId);
     });
     void (async () => {
@@ -161,7 +179,10 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
         if (list === null || controller.signal.aborted) return;
         setProjects(list);
         const open = selectionStore.getSnapshot() !== null;
-        if (!viewerChose && !open && projectFilter.getState().projectId === null) {
+        const applied = city !== undefined && defaulted.get(city) === secret;
+        if (city !== undefined) defaulted.set(city, secret);
+        const unchosen = !viewerChose && !open && !recording.current;
+        if (!applied && unchosen && projectFilter.getState().projectId === null) {
           applyingDefault = true;
           selectProject(pickDefaultProject(list, readRemembered()));
           applyingDefault = false;
@@ -174,7 +195,7 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
       controller.abort();
       unsubscribe();
     };
-  }, [secret]);
+  }, [secret, city]);
 
   // Projects added with the CLI while the page is open show up the next time the picker is used.
   const refresh = () => {

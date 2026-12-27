@@ -55,6 +55,46 @@ describe("FilesTab privacy prop", () => {
   });
 });
 
+// Breaks if a file's number under privacy moves while the tab is open: it is all that names it.
+describe("FilesTab numbers under privacy", () => {
+  /** `edits` edits of one file, told at `id` onwards. The count says which file a row is. */
+  const touched = (path: string, id: number, edits: number) =>
+    Array.from({ length: edits }, (_, n) => ({
+      id: id + n,
+      data: { ...edit.data, toolCallId: `${path}:${n}`, filePaths: [`/synthetic/${path}.ts`] },
+    }));
+  /** Each row as its number and its edit count. */
+  const numbered = () =>
+    [...document.querySelectorAll<HTMLElement>('[data-testid="file-row"]')]
+      .map((row) => `${row.dataset.filePath} ${row.dataset.editCount}`)
+      .sort();
+  const one = touched("one", 10, 1);
+  const two = touched("two", 20, 2);
+
+  it("keeps each file's number, and gives a late start one of its own", async () => {
+    const view = await render(<FilesTab agentId={A} frames={[...one, ...two]} privacy />);
+    await view.getByTestId("file-row").filter({ hasText: "File 2" }).click();
+    expect(numbered()).toEqual(["file-1 1", "file-2 2"]);
+
+    // Told late, of something before either.
+    await view.rerender(
+      <FilesTab agentId={A} frames={[...one, ...two, ...touched("early", 1, 3)]} privacy />,
+    );
+    expect(numbered()).toEqual(["file-1 1", "file-2 2", "file-3 3"]);
+    await expect
+      .element(page.getByTestId("file-edits"))
+      .toHaveAttribute("data-file-path", "file-2");
+
+    // The first has gone from what is held: nothing takes its number over.
+    await view.rerender(<FilesTab agentId={A} frames={[...two]} privacy />);
+    expect(numbered()).toEqual(["file-2 2"]);
+    await view.rerender(
+      <FilesTab agentId={A} frames={[...two, ...touched("new", 30, 4)]} privacy />,
+    );
+    expect(numbered()).toEqual(["file-2 2", "file-4 4"]);
+  });
+});
+
 describe("ConnectedFilesTab privacy", () => {
   beforeEach(() => {
     selectProject("spike");
@@ -115,6 +155,7 @@ describe("ConnectedFilesTab privacy", () => {
         },
       },
     });
+    store.getState().setConnection("live");
     const props: OverlayProps & { initialTab: "files" } = {
       initialTab: "files",
       mode: "live",

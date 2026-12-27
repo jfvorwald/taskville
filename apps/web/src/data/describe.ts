@@ -217,6 +217,15 @@ function requestInput(request: PendingRequest, options: DescriptionOptions): str
     : `${VERBS[category][2]} ${fileSuffix(path, options.knownPaths ?? [])}`;
 }
 
+/** Whether strict attribution sets a request aside: a guess then asks nobody (M5.13). */
+export const setAside = (
+  of: { readonly heuristic?: boolean | undefined } | undefined,
+  strict: boolean,
+): boolean => strict && of?.heuristic === true;
+
+/** How a request whose agent was guessed is said to need the viewer. */
+export const GUESSED_NEED = "Possibly needs you";
+
 function asking(agent: ScopedAgent, options: DescriptionOptions): Doing {
   const [first] = [...agent.requests].sort(
     (a, b) => compareTimestamps(a.openedAt, b.openedAt) || (a.id < b.id ? -1 : 1),
@@ -228,7 +237,7 @@ function asking(agent: ScopedAgent, options: DescriptionOptions): Doing {
   return {
     state: "needs_you",
     input: guessed ? undefined : input,
-    line: guessed ? `Possibly needs you · ${line}` : line,
+    line: guessed ? `${GUESSED_NEED} · ${line}` : line,
     guessed,
     object: true,
     waitedMs: Math.max(0, options.now - Date.parse(first.openedAt)),
@@ -491,12 +500,15 @@ function happened(change: Change, options: DescriptionOptions): string {
     case "activity.started":
       return activityWords(change.activity, change.heuristic);
     case "request.opened":
+      // The state never opens it. Whether it ended, and how, a late event does not say.
+      if (change.late) return "Earlier request reported";
       return change.requestKind === "permission" ? "Permission needed" : "Answer needed";
     case "request.resolved":
       // Sent from here, and not yet confirmed by what the agent did (decision #116 D4).
       if (change.resolution === "answered_here") return "Sent, unconfirmed";
       if (change.decision === "allow") return "Permission allowed";
-      return change.decision === "deny" ? "Permission denied" : "Request answered";
+      // Without a decision only the end of the wait is known: an interrupt ends it too.
+      return change.decision === "deny" ? "Permission denied" : "Request closed";
     case "request.expired":
       return "Request expired";
     case "agent.finished": {

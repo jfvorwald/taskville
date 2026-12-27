@@ -237,6 +237,14 @@
   white-space: nowrap;
 }
 
+.partial {
+  align-self: center;
+  margin-inline-end: 4px;
+  font-size: 0.75rem;
+  font-style: italic;
+  white-space: nowrap;
+}
+
 .under {
   display: contents;
 }

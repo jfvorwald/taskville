@@ -18,6 +18,7 @@ import {
 import { App } from "../../App.tsx";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import { movementLabels } from "../../city/movement/labels.ts";
+import { movementLineCounts } from "../../city/movement/lineCounts.ts";
 import { DEFAULT_PROJECT_ID, projectSelection, selectProject } from "../../data/project.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import "../../styles/tokens.css";
@@ -47,6 +48,8 @@ vi.mock("../../pairing/session.tsx", async (importOriginal) => ({
 vi.mock("../../pairing/PairingNotice.tsx", () => ({ PairingNotice: () => null }));
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
+/** For what follows at once, so that a failure shows soon. */
+const SOON = { timeout: 10_000 };
 const WAIT = { timeout: 60_000 };
 
 /**
@@ -207,6 +210,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+  movementLineCounts.set([]);
   localStorage.clear();
   sessionStorage.clear();
   selectProject(DEFAULT_PROJECT_ID);
@@ -284,10 +288,221 @@ it("holds the two oldest requests in two slots, and counts the rest behind one b
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(COMPACT.width);
   expect(small()).toEqual([]);
   expect(slots().textContent).not.toMatch(/Allow once|Deny/u);
-  const more = button(/^1 more request: open request 3$/u);
+  const more = button(/^1 more request$/u);
   expect(more).toBeDefined();
   more?.click();
+  await vi.waitFor(() => expect(numbered(rest())).toEqual([`3 ${last}-second`]), WAIT);
+  rows(rest())[0]?.click();
   await vi.waitFor(() => expect(cardText()).toContain(`${last}-second`), WAIT);
+});
+
+/** The opened list of the requests with no slot. */
+const rest = () => one("compact-rest") as HTMLElement;
+
+it("opens every request with no slot by touch, also a later one from somebody in a slot", async () => {
+  const { engine } = askers(4);
+  await appOn(engine, "p", COMPACT);
+  const more = () => button(/^3 more requests$/u);
+  await vi.waitFor(() => expect(more()).toBeDefined(), WAIT);
+  expect(more()?.getAttribute("aria-expanded")).toBe("false");
+  expect(one("compact-rest")).toBeNull();
+  for (const [at, request] of ["asker-3-first", "asker-4-first", "asker-4-second"].entries()) {
+    await userEvent.click(more() as HTMLElement);
+    await vi.waitFor(
+      () =>
+        expect(numbered(rest())).toEqual([
+          "3 asker-3-first",
+          "4 asker-4-first",
+          "5 asker-4-second",
+        ]),
+      WAIT,
+    );
+    expect(more()?.getAttribute("aria-expanded")).toBe("true");
+    // The popover's own "Dismiss" is for a screen reader and clipped to nothing: no target.
+    expect(small().filter((name) => name !== "Dismiss")).toEqual([]);
+    // A real click: what lies under the row, or cut off outside the list, is not it.
+    await userEvent.click(rows(rest())[at] as HTMLElement);
+    await vi.waitFor(() => expect(cardText()).toContain(request), WAIT);
+    expect(one("compact-rest")).toBeNull();
+    selectionStore.select(null);
+    await vi.waitFor(() => expect(document.activeElement).toBe(more()), WAIT);
+  }
+  // Escape closes the list and nothing else.
+  await userEvent.click(more() as HTMLElement);
+  await vi.waitFor(() => expect(one("compact-rest")).not.toBeNull(), WAIT);
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(one("compact-rest")).toBeNull(), WAIT);
+  expect(document.activeElement).toBe(more());
+});
+
+it.each([
+  ["on a phone", PHONE],
+  ["in a compact window", COMPACT],
+])(
+  'counts every waiting line in one "+N waiting" %s, over nothing, and it opens the list',
+  async (_, size) => {
+    const { engine } = askers(2);
+    // The city writes this store on every frame: the test writes it in its place.
+    const write = movementLineCounts.set;
+    vi.spyOn(movementLineCounts, "set").mockImplementation(() => {});
+    await appOn(engine, "p", size);
+    await vi.waitFor(() => expect(document.querySelector("canvas")).not.toBeNull(), WAIT);
+    // Two crowds whose lines end at one place on screen.
+    write([
+      { area: "dispatch", count: 3, ids: ["w1", "w2", "w3"], x: 0, y: 0, z: 0 },
+      { area: "archives", count: 2, ids: ["w4", "w5"], x: 0.5, y: 0, z: 0.5 },
+    ]);
+    const counted = () => all('[data-testid="line-count"]');
+    await vi.waitFor(
+      () => expect(counted().map((count) => count.textContent)).toEqual(["+5 waiting"]),
+      WAIT,
+    );
+    const [count] = counted() as [HTMLElement];
+    const box = count.getBoundingClientRect();
+    expect(box.bottom).toBeLessThanOrEqual(size.height);
+    const under = all('button, [data-testid="agent-label"]')
+      .filter((other) => other !== count && getComputedStyle(other).visibility !== "hidden")
+      .filter((other) => {
+        const o = other.getBoundingClientRect();
+        return (
+          o.width > 1 &&
+          o.left < box.right - 0.5 &&
+          o.right > box.left + 0.5 &&
+          o.top < box.bottom - 0.5 &&
+          o.bottom > box.top + 0.5
+        );
+      });
+    expect(under.map((other) => other.getAttribute("aria-label") ?? other.textContent)).toEqual([]);
+    expect(small()).toEqual([]);
+    await userEvent.click(count);
+    await vi.waitFor(
+      () => expect(one("agent-list")?.getClientRects().length ?? 0).toBeGreaterThan(0),
+      WAIT,
+    );
+    write([]);
+    await vi.waitFor(() => expect(counted()).toEqual([]), WAIT);
+  },
+);
+
+/** One more event of the project `p`, as the engine would send it. */
+function publish(engine: FakeCityEngine, ...args: Parameters<ReturnType<typeof eventLog>>) {
+  const sequence = engine.log("p").length + 1;
+  engine.publish({
+    ...eventLog("p")(...args),
+    ingestSequence: sequence,
+    sourceEventId: `later-${sequence}`,
+  });
+}
+
+/** The compact app with three requests, and the list of the one without a slot open. */
+async function openedRest() {
+  const made = askers(2);
+  await appOn(made.engine, "p", COMPACT);
+  await vi.waitFor(() => expect(button(/^1 more request$/u)).toBeDefined(), WAIT);
+  await userEvent.click(button(/^1 more request$/u) as HTMLElement);
+  await vi.waitFor(() => expect(rows(rest())).toHaveLength(1), WAIT);
+  return made;
+}
+
+it("closes the compact list for good when nothing is left for it, and keeps the keyboard", async () => {
+  const { engine, last } = await openedRest();
+  (rows(rest())[0] as HTMLElement).focus();
+  const asked = { agentId: last, sessionId: `session-${last}`, sourceId: BRIDGE_SOURCE_ID, at: 20 };
+  publish(
+    engine,
+    "request.resolved",
+    { requestId: `${last}-second`, resolution: "answered_elsewhere" },
+    asked,
+  );
+  await vi.waitFor(() => expect(button(/^1 more request$/u)).toBeUndefined(), WAIT);
+  await vi.waitFor(() => expect(one("compact-rest")).toBeNull(), WAIT);
+  await vi.waitFor(
+    () => expect(one("compact-slots")?.contains(document.activeElement)).toBe(true),
+    WAIT,
+  );
+  // Another request is another occasion: the list waits to be asked for.
+  publish(
+    engine,
+    "request.opened",
+    { requestId: `${last}-third`, kind: "permission", toolName: "Bash" },
+    { ...asked, at: 21 },
+  );
+  await vi.waitFor(() => expect(button(/^1 more request$/u)).toBeDefined(), WAIT);
+  await new Promise((done) => setTimeout(done, 300));
+  expect(one("compact-rest")).toBeNull();
+  expect(button(/^1 more request$/u)?.getAttribute("aria-expanded")).toBe("false");
+});
+
+it("goes to the slot of the request a key opened, not back to the button of the list", async () => {
+  const { last } = await openedRest();
+  await userEvent.click(rows(rest())[0] as HTMLElement);
+  await vi.waitFor(() => expect(cardText()).toContain(`${last}-second`), WAIT);
+  await userEvent.keyboard("n");
+  await vi.waitFor(() => expect(cardText()).toContain("asker-1-first"), WAIT);
+  await userEvent.keyboard("{Escape}");
+  const slot = () => all('[data-request="asker-1-first"]')[0];
+  await vi.waitFor(() => expect(document.activeElement).toBe(slot()), SOON);
+});
+
+it.each([
+  [
+    "to the button of the list when the request opened from it has closed",
+    "asker-3-first",
+    "Close",
+  ],
+  ["to the slot that the request opened from the list has come into", "asker-1-first", "Close"],
+  [
+    "to the button of the list when the request opened from it has closed",
+    "asker-3-first",
+    "Escape",
+  ],
+  ["to the slot that the request opened from the list has come into", "asker-1-first", "Escape"],
+])("goes back %s (%s gone, by %s)", async (_name, gone, way) => {
+  const { engine } = askers(4);
+  await appOn(engine, "p", COMPACT);
+  await vi.waitFor(() => expect(button(/^3 more requests$/u)).toBeDefined(), WAIT);
+  await userEvent.click(button(/^3 more requests$/u) as HTMLElement);
+  await vi.waitFor(() => expect(rows(rest())).toHaveLength(3), WAIT);
+  await userEvent.click(rows(rest())[0] as HTMLElement);
+  await vi.waitFor(() => expect(cardText()).toContain("asker-3-first"), WAIT);
+  publish(
+    engine,
+    "request.resolved",
+    { requestId: gone, resolution: "answered_elsewhere" },
+    {
+      agentId: gone.slice(0, "asker-1".length),
+      sessionId: `session-${gone.slice(0, "asker-1".length)}`,
+      sourceId: BRIDGE_SOURCE_ID,
+      at: 20,
+    },
+  );
+  await vi.waitFor(() => expect(button(/^2 more requests$/u)).toBeDefined(), WAIT);
+  if (way === "Escape") await userEvent.keyboard("{Escape}");
+  else await userEvent.click(button(/^Close$/u) as HTMLElement);
+  const back = () =>
+    all('[data-request="asker-3-first"]')[0] ?? button(/^2 more requests$/u) ?? null;
+  await vi.waitFor(() => expect(document.activeElement).toBe(back()), SOON);
+});
+
+it("keeps the keyboard in the open compact list, so nothing opens behind it", async () => {
+  await openedRest();
+  for (let press = 0; press < 6; press += 1) {
+    await userEvent.tab();
+    expect(rest().contains(document.activeElement)).toBe(true);
+  }
+});
+
+it("closes the compact list when Settings opens, so that Escape then closes Settings", async () => {
+  await openedRest();
+  const toggle = () => document.querySelector<HTMLElement>("[data-settings-toggle]");
+  const settingsOpen = () => document.querySelector("#settings-panel-body") !== null;
+  // Pressed without a pointer, as assistive technology presses it.
+  toggle()?.click();
+  await vi.waitFor(() => expect(settingsOpen()).toBe(true), WAIT);
+  await vi.waitFor(() => expect(one("compact-rest")).toBeNull(), WAIT);
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(settingsOpen()).toBe(false), WAIT);
+  await vi.waitFor(() => expect(document.activeElement).toBe(toggle()), WAIT);
 });
 
 it("keeps the requests and the list where there is no WebGL 2, and says so", async () => {
@@ -432,17 +647,21 @@ it("chooses a project on a phone, and starts with all of them", async () => {
 it("returns the keyboard to the counted button it came from, or to a control", async () => {
   const { engine, last } = askers(2);
   await appOn(engine, "p", COMPACT);
-  const more = () => button(/^1 more request: open request 3$/u);
+  const more = () => button(/^1 more request$/u);
   await vi.waitFor(() => expect(more()).toBeDefined(), WAIT);
-  const opener = more() as HTMLElement;
-  opener.focus();
-  opener.click();
+  const open = async () => {
+    more()?.focus();
+    more()?.click();
+    await vi.waitFor(() => expect(rows(rest())).toHaveLength(1), WAIT);
+    rows(rest())[0]?.click();
+  };
+  await open();
   await vi.waitFor(() => expect(cardText()).toContain(`${last}-second`), WAIT);
   selectionStore.select(null);
   await vi.waitFor(() => expect(document.activeElement).toBe(more()), WAIT);
 
   // The request it opened goes, and the button with it.
-  more()?.click();
+  await open();
   await vi.waitFor(() => expect(cardText()).toContain(`${last}-second`), WAIT);
   const emit = eventLog("p");
   engine.publish({
