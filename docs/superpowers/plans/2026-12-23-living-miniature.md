@@ -25,7 +25,7 @@
 2. An unnamed notice races two bridge holds. There is no implicit authority and no collapsed pair of real holds (05).
 3. A failed post spools expanded multiline text before normal redaction. Preserve no raw prompt prefix, secret or following line (09, 10).
 4. A font loads or the inspector opens mid-walk. Anchor lines still identify the right body without overlapping a requester (16, 18, 20).
-5. Losing one project while in history must leave the others legible and live, with no catch-up chimes (12, 19).
+5. Losing one project while in history must leave the others legible and live (12, 19). Once it has caught up, one chime tells what opened meanwhile and is still open; nothing already known sounds again (#622).
 
 ## File boundaries and interfaces
 
