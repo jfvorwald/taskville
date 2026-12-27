@@ -44,6 +44,25 @@ const ABOVE_AND_UNDER: readonly Box[] = [
   [-22, -30, 22, 6],
 ];
 
+// M11.29: a helper as drawn at its own scale, its tools included, and of one that asks its head
+// and its raised hand, each as measured. Tighter than the boxes above: a helper steps aside only
+// where it would really cover one of the two.
+const HELPER: readonly Box[] = [
+  [-12, -62, 13, -50],
+  [-20, -50, 28, -36],
+  [-27, -36, 28, -2],
+  [-11, -2, 11, 7],
+];
+const FACE: readonly Box[] = [
+  [-22, -80, 20, -30],
+  [20, -73, 44, -44],
+];
+const WHOLE: readonly Box[] = [...FACE, [-22, -30, 22, 6]];
+// How much farther from the viewer a helper may stand and still reach in front, tools first.
+const REACH_PX = 8;
+// Behind a robot, a helper nearer than this on screen, across and up, hardly shows.
+const HIDDEN_PX = [28, 55] as const;
+
 /** How much of an asker somebody hides: whether its head or raised hand, and how many px. */
 export interface Hidden {
   readonly head: boolean;
@@ -109,7 +128,30 @@ export function silhouettes(layout: CityLayout) {
   const onGround = ({ x, z }: Point): boolean =>
     Math.min(layout.bounds.maxX - Math.abs(x), layout.bounds.maxZ - Math.abs(z)) >= BODY_ROOM_M;
 
-  return Object.assign(covers, { hides, clash, inFront, onGround });
+  const overlaps = (mine: readonly Box[], size: number, at: Point, helper: Point): boolean => {
+    const [dx, dy] = apart(at, helper);
+    return mine.some(([left, top, right, bottom]) =>
+      HELPER.some((theirs) =>
+        lies([left * size, top * size, right * size, bottom * size], theirs, dx, dy),
+      ),
+    );
+  };
+
+  /** Whether a helper at `helper` covers the head or raised hand of an asker of `size` at `at`. */
+  const hidesFace = (at: Point, helper: Point, size = 1): boolean =>
+    apart(at, helper)[1] > -REACH_PX && overlaps(FACE, size, at, helper);
+
+  /**
+   * Whether a helper at `helper` covers anything of a robot of `size` at `at`, or, standing
+   * behind it, is for the most part hidden by it.
+   */
+  const meets = (at: Point, helper: Point, size = 1): boolean => {
+    const [dx, dy] = apart(at, helper);
+    if (dy > -REACH_PX) return overlaps(size < 1 ? HELPER : WHOLE, 1, at, helper);
+    return Math.abs(dx) < HIDDEN_PX[0] * size && -dy < HIDDEN_PX[1] * size;
+  };
+
+  return Object.assign(covers, { hides, clash, inFront, onGround, hidesFace, meets });
 }
 
 /** How many places of a waiting line are ever drawn. */
