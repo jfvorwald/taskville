@@ -562,7 +562,7 @@ export function buildCityLayout(): CityLayout {
   // Lamps mark the outside pavement and the ends of the crossings.
   const lamps: Lamp[] = [
     { x: -13.5, z: -6.6 },
-    { x: -13.5, z: 6.6 },
+    { x: -13.5, z: 9.5 },
     { x: -7.4, z: 13.5 },
     { x: 3.25, z: 13.5 },
     { x: 13.5, z: 12.8 },

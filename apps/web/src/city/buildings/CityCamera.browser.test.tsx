@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { drawer } from "../../overlays/agent-list/drawer.ts";
+import { CITY_CAMERA, CITY_LAYOUT, fitZoom } from "../layout/index.ts";
 import { CityCamera } from "./CityCamera.tsx";
 
 // M11.18: the open list stands on the left, so the city moves right into the room that is left,
@@ -55,4 +56,20 @@ it("stays put below the desktop size, where the list is no drawer", async () => 
   drawer.set(true);
   await new Promise((done) => setTimeout(done, 100));
   expect(seen().x).toBeCloseTo(before.x, 0);
+});
+
+// M11.30: the camera buttons stand over the city's two empty corners, so under the desktop size
+// the city takes the room, with little left empty around it. The desktop keeps its margin.
+it("frames the city closer below the desktop size", async () => {
+  const phone = await stage(390, 262);
+  const fitted = fitZoom({ width: 390, height: 262 }, CITY_CAMERA, CITY_LAYOUT);
+  expect(phone.zoom / fitted).toBeCloseTo(0.96 / (1 - CITY_CAMERA.margin), 5);
+});
+
+it("keeps the desktop framing", async () => {
+  const desktop = await stage(1440, 900);
+  expect(desktop.zoom).toBeCloseTo(
+    fitZoom({ width: 1440, height: 900 }, CITY_CAMERA, CITY_LAYOUT),
+    5,
+  );
 });
