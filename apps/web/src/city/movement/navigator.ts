@@ -555,7 +555,14 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
 
   /** The plaza node `w` holds or is heading to, or null. */
   function plazaClaim(w: Walker): string | null {
-    if (w.departing || w.view.gone || options.drawnAt?.(w.view.id) === null) return null;
+    const node = boundFor(w);
+    // Asked only of a claim: this runs for everyone at every point a walker might stop.
+    return node === null || options.drawnAt?.(w.view.id) === null ? null : node;
+  }
+
+  /** The plaza node `w`'s way or stop is at, body or none. */
+  function boundFor(w: Walker): string | null {
+    if (w.departing || w.view.gone) return null;
     const g = w.goal;
     // A request cancels the destination, so what counts then is where the walker stops.
     const node = !w.halted && (g.kind === "spot" || g.kind === "home") ? g.node : null;
