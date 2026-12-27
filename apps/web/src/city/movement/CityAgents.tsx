@@ -24,7 +24,7 @@ import { troubleDetail } from "../attention/detail.ts";
 import { breakSpots, useBreakPlan } from "../breaks/usePlan.ts";
 import { crewAttribution } from "../crew/attention/attribution.ts";
 import { useAttributedView } from "../crew/strict-attribution/index.ts";
-import { drawnHelpers } from "../crew/subagents/bodies.ts";
+import { drawnHelpers, restingSessions } from "../crew/subagents/bodies.ts";
 import { TeamDecorations } from "../crew/teams/TeamDecorations.tsx";
 import { CITY_LAYOUT } from "../layout/index.ts";
 import { presentationEpoch } from "../runtime/epoch.ts";
@@ -340,6 +340,9 @@ function ProjectAgents({
       p.z = a.z;
       p.heading = a.heading;
       p.facesWay = a.facesWay;
+      // The crew layer steps aside only from where a session stands.
+      if (a.facesWay) restingSessions(anchors).delete(a.id);
+      else restingSessions(anchors).add(a.id);
       if (undrawn.current.has(a.id)) {
         // No body, so no name over one and nothing to point at.
         anchors.removeAnchor(agentAnchorId(a.id));

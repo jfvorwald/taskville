@@ -5,12 +5,14 @@ import { eventBuilder, PROJECT } from "../../../test/data/fake-engine.ts";
 import { type Agent, initialState, type ProjectState } from "../../data/domain.ts";
 import { createDataStore } from "../../data/store.ts";
 import { createAnchorSource } from "../../overlays/host/index.ts";
+import { restingSessions } from "../crew/subagents/bodies.ts";
 import { CITY_LAYOUT } from "../layout/index.ts";
 import { agentAnchorId } from "./AgentLabels.tsx";
 import { CityAgents } from "./CityAgents.tsx";
 
 // M11.29: the city places everybody on a fresh load before the crew layer has drawn a frame, so it
-// tells the navigator who the crew's helpers are. Here no crew layer draws at all.
+// tells the navigator who the crew's helpers are, and the crew layer who stands. Here no crew layer
+// draws at all.
 
 const T = "2026-10-31T10:00:00.000Z";
 
@@ -68,6 +70,8 @@ describe("a fresh load with a lead that has left and four helpers at work", () =
         const at = anchors.getAnchor(agentAnchorId("asker"));
         expect([at?.[0], at?.[2]]).toEqual([head?.x, head?.z]);
       });
+      // It stands there, so the crew layer may step a helper aside for its request.
+      await vi.waitFor(() => expect(restingSessions(anchors).has("asker")).toBe(true));
     } finally {
       await screen.unmount();
     }
