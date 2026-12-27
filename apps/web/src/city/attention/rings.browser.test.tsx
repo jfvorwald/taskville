@@ -66,6 +66,18 @@ describe("ground rings", () => {
       ["ground-rings-quiet", true, 2],
       ["ground-rings-request", true, 1],
     ]);
+    // Also as the renderer counts it: a see-through material with two sides is otherwise drawn
+    // once for each.
+    const { gl, camera } = (root as RootState).get();
+    const draw = gl.renderBufferDirect;
+    const drawn: string[] = [];
+    gl.renderBufferDirect = (...args) => {
+      if (args[4].name.startsWith("ground-rings-")) drawn.push(args[4].name);
+      draw(...args);
+    };
+    gl.render(scene(), camera);
+    gl.renderBufferDirect = draw;
+    expect(drawn.sort()).toEqual(["ground-rings-quiet", "ground-rings-request"]);
     const [quiet, asked, helper] = [under("a")[0], under("b")[0], under("c")[0]];
     expect(quiet?.color).toBe(NO_PROJECT);
     expect(asked?.color).toBe(REQUEST);

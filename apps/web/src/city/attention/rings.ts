@@ -67,6 +67,8 @@ function material(color: string, vertexColors: boolean): MeshBasicMaterial {
     vertexColors,
     depthWrite: false,
     toneMapped: false,
+    // Flat on the ground, one side at a time is ever seen: without this each kind is drawn twice.
+    forceSinglePass: true,
   });
   m.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
