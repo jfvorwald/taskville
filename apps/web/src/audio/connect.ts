@@ -29,9 +29,9 @@ export interface SoundscapeSources {
 
 /**
  * Feeds the global attention feed, live events and the current theme to the soundscape. The chime
- * follows the feed, so a new request in any project chimes once; the tick and pop
- * follow the selected project's events. Nothing sounds until the viewer enables sound. Returns
- * the disposer.
+ * follows the feed, so a new request in any project chimes once, and all that one reconnect
+ * brings chimes once together; the tick and pop follow the selected project's events. Nothing
+ * sounds until the viewer enables sound. Returns the disposer.
  */
 export function connectSoundscape(
   soundscape: ChimingSoundscape,
@@ -42,9 +42,16 @@ export function connectSoundscape(
   soundscape.setHistory(first.history);
 
   const news = createRequestNews();
+  /** The reconnect already chimed for. A city started anew counts again. */
+  let rung: number | undefined;
   // Several requests in one update make one sound.
   const follow = (state: { feed: AttentionFeed; ready: boolean }) => {
-    if (news(state, strict()).length > 0) soundscape.chime();
+    if (!state.ready) rung = undefined;
+    const fresh = news(state, strict());
+    if (fresh.some(({ reconnect }) => reconnect === undefined || reconnect !== rung)) {
+      soundscape.chime();
+    }
+    for (const { reconnect } of fresh) rung = reconnect ?? rung;
   };
   follow(attention.getState());
 

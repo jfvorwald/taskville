@@ -214,6 +214,36 @@ describe("the chime follows the global attention feed", () => {
     expect(r.cues("chime")).toHaveLength(1);
   });
 
+  // M11.31: one chime for everything one reconnect brings, also project by project.
+  it("chimes once for all that one reconnect brings, and for a live request as usual", async () => {
+    const r = await live();
+    const a = () => project("alpha", needsYou("a1", "r1"));
+    const b = () => project("beta", needsYou("b1", "r2"));
+    r.snapshot(feedOf({ ...a(), reconnect: 2 }));
+    r.snapshot(feedOf(a(), { ...b(), reconnect: 2 }));
+    expect(r.cues("chime")).toHaveLength(1);
+
+    r.snapshot(feedOf(project("alpha", needsYou("a1", "r1"), needsYou("a2", "r3")), b()));
+    expect(r.cues("chime")).toHaveLength(2);
+    r.snapshot(feedOf(project("gamma", needsYou("c1", "r4"))));
+    expect(r.cues("chime")).toHaveLength(3);
+
+    r.snapshot(feedOf({ ...project("alpha", needsYou("a3", "r5")), reconnect: 3 }));
+    expect(r.cues("chime")).toHaveLength(4);
+  });
+
+  // Breaks if a city started anew, which counts its reconnects again, is taken for the old one.
+  it("chimes for a reconnect of a city started anew", async () => {
+    const r = await live();
+    r.snapshot(feedOf({ ...project("alpha", needsYou("a1", "r1")), reconnect: 2 }));
+
+    r.attention.setState({ feed: feedOf(), ready: false });
+    r.snapshot(feedOf());
+    r.snapshot(feedOf({ ...project("alpha", needsYou("a2", "r2")), reconnect: 2 }));
+
+    expect(r.cues("chime")).toHaveLength(2);
+  });
+
   it("tells the same agent ID in two projects apart", async () => {
     const r = await live(feedOf(project("alpha", needsYou("worker", "r"))));
 
