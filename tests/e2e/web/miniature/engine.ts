@@ -36,8 +36,12 @@ const freePort = (): Promise<number> =>
  * `spec` is the engine's E2E_SPEC: whose pairing codes it issues last, so that they survive. With
  * `shift`, the engine's wall clock is that many ms from this machine's (clock.ts).
  */
-export async function startEngine(spec = "miniature", shift?: number): Promise<Engine> {
-  const port = await freePort();
+export async function startEngine(
+  spec = "miniature",
+  shift?: number,
+  taken?: number,
+): Promise<Engine> {
+  const port = taken ?? (await freePort());
   const folder = mkdtempSync(join(tmpdir(), "taskville-miniature-"));
   const codesFile = join(folder, "codes.json");
   const clock = shift === undefined ? [] : ["--import", CLOCK];
@@ -45,8 +49,8 @@ export async function startEngine(spec = "miniature", shift?: number): Promise<E
     cwd: WEB,
     env: {
       PATH: process.env.PATH ?? "",
-      // The engine's home goes where this run keeps its temporary files.
-      TMPDIR: tmpdir(),
+      // The engine's home goes into this folder, so that it goes with it, started or not.
+      TMPDIR: folder,
       E2E_PORT: String(port),
       E2E_SPEC: spec,
       E2E_CODES_FILE: codesFile,

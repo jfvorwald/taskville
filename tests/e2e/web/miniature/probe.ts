@@ -93,11 +93,72 @@ export function installProbe(): void {
       hit !== null && (element.contains(hit) || getComputedStyle(element).pointerEvents === "none")
     );
   };
+  /** How much room an ellipsis takes in `box`'s letters. */
+  const ellipsis = (box: Element): number => {
+    const pen = new OffscreenCanvas(1, 1).getContext("2d") as OffscreenCanvasRenderingContext2D;
+    pen.font = getComputedStyle(box).font;
+    return pen.measureText("…").width;
+  };
+  /** Whether the letters in `rect` are inside the window and all that cuts around `from`. */
+  const inside = (rect: DOMRect, from: Element): boolean => {
+    const middle = (rect.top + rect.bottom) / 2;
+    if (rect.left < 0 || rect.right > innerWidth + 1 || middle < 0 || middle > innerHeight) {
+      return false;
+    }
+    for (let box: Element | null = from; box; box = box.parentElement) {
+      if (box === document.body) break;
+      const style = getComputedStyle(box);
+      const across = style.overflowX !== "visible";
+      const down = style.overflowY !== "visible";
+      if (!across && !down) continue;
+      const { left, right, top, bottom } = box.getBoundingClientRect();
+      if (down && (middle < top || middle > bottom)) return false;
+      // The ellipsis takes the room at the end of a cut line, and the letters there go with it.
+      const oneLine = style.textOverflow === "ellipsis" && box.scrollWidth > box.clientWidth + 1;
+      const clamped =
+        style.getPropertyValue("-webkit-line-clamp") !== "none" &&
+        box.scrollHeight > box.clientHeight + 1 &&
+        bottom - rect.bottom < rect.height / 2;
+      const end = oneLine || clamped ? right - ellipsis(box) : right;
+      if (across && (rect.left < left - 1 || rect.right > end + 1)) return false;
+    }
+    return true;
+  };
+  /**
+   * Whether every letter of `words` is inside what `element` shows: a clamp or an ellipsis hides
+   * words that its text still gives.
+   */
+  const whole = (element: Element, words: string): boolean => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    const nodes: { node: Text; start: number }[] = [];
+    let text = "";
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      nodes.push({ node: node as Text, start: text.length });
+      text += (node as Text).data;
+    }
+    const at = (index: number) => {
+      const { node, start } = nodes.findLast((n) => n.start <= index) as (typeof nodes)[number];
+      return { node, offset: index - start };
+    };
+    for (let from = text.indexOf(words); from >= 0; from = text.indexOf(words, from + 1)) {
+      const first = at(from);
+      const last = at(from + words.length - 1);
+      const range = document.createRange();
+      range.setStart(first.node, first.offset);
+      range.setEnd(last.node, last.offset + 1);
+      const rects = [...range.getClientRects()].filter((r) => r.width > 0);
+      const holder = first.node.parentElement as Element;
+      if (rects.length > 0 && rects.every((rect) => inside(rect, holder))) return true;
+    }
+    return false;
+  };
   const reads = (wait: Awaited_) =>
     [...document.querySelectorAll<HTMLElement>(wait.selector)].some(
       (element) =>
-        // biome-ignore lint/performance/useDomNodeTextContent: the words a person can see, not the markup's
-        wait.words.every((word) => element.innerText.includes(word)) && onScreen(element),
+        wait.words.every(
+          // biome-ignore lint/performance/useDomNodeTextContent: the words a person can see, not the markup's
+          (word) => element.innerText.includes(word) && whole(element, word),
+        ) && onScreen(element),
     );
 
   const last = new Map<string, string>();

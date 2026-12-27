@@ -1,7 +1,10 @@
 // M11.20: the built client, a throwaway engine and synthetic data only. Run it with the commands
 // in README.md.
 
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { EVERYDAY_SCORE_MS } from "../../../fixtures/moments/index.ts";
 import { pair, startEngine } from "./miniature/engine.ts";
 import {
@@ -18,10 +21,11 @@ import {
 import { type Stop, tabTo } from "./miniature/keyboard.ts";
 import { type Faults, LOOKS, measure, wear, written } from "./miniature/measure.ts";
 import { buildingAt } from "./miniature/places.ts";
-import { movements, walking } from "./miniature/probe.ts";
+import { type Awaited_, movements, type Probe, walking } from "./miniature/probe.ts";
 import { type City, city, STATES, type State, sideBySide } from "./miniature/states.ts";
+import { missing, take } from "./miniature/take.ts";
 import { cardBoxes, end, sheet, uncovered, WINDOWS } from "./miniature/windows.ts";
-import { expect, test } from "./playwright.ts";
+import { expect, type Page, test } from "./playwright.ts";
 import { CODES_FILE } from "./support.ts";
 
 test("the miniature code and the web code both survive the limit of outstanding codes", async () => {
@@ -49,6 +53,65 @@ test("the miniature code and the web code both survive the limit of outstanding 
   } finally {
     await other.stop();
   }
+});
+
+test("an engine that cannot start leaves nothing behind", async () => {
+  // A temporary folder of this test's own, so that only what it left can be in it.
+  const kept = mkdtempSync(join(tmpdir(), "taskville-kept-"));
+  const holder = createServer();
+  await new Promise<void>((done) => holder.listen(0, "127.0.0.1", done));
+  const { port } = holder.address() as { port: number };
+  const before = process.env.TMPDIR;
+  process.env.TMPDIR = kept;
+  try {
+    // The engine has made its home by the time it finds its port taken.
+    await expect(startEngine("miniature", undefined, port)).rejects.toThrow(/engine exited/);
+    expect(readdirSync(kept), "what was left").toEqual([]);
+  } finally {
+    if (before === undefined) Reflect.deleteProperty(process.env, "TMPDIR");
+    else process.env.TMPDIR = before;
+    holder.close();
+    rmSync(kept, { recursive: true, force: true });
+  }
+});
+
+test("a picture is kept only when it is of its moment", async ({ page }) => {
+  let second = 0;
+  /** A screen which shows `shown` of it, and whose clock moves as it is read and looked at. */
+  const picture = (at: number, shown: (string | null)[], taking = 0.2) => {
+    second = at;
+    return take(
+      async () => {
+        second += taking;
+        return Buffer.from("picture");
+      },
+      async () => {
+        second += 0.1;
+        return shown.length > 1 ? (shown.shift() as string | null) : (shown[0] as string | null);
+      },
+      () => (second += 0.05),
+      { from: 25, late: 26, until: 27 },
+    );
+  };
+  expect(String(await picture(25, [null]))).toBe("picture");
+  // Not begun before its time, and begun once what it shows is there.
+  expect(String(await picture(24.5, ["not yet", "not yet", null]))).toBe("picture");
+  expect(second, "taken before its time").toBeGreaterThanOrEqual(25);
+  await expect(picture(25, ["one request"])).rejects.toThrow("never showed: one request");
+  await expect(picture(26.4, [null])).rejects.toThrow("too late");
+  // Begun in time and done after what it shows has gone.
+  await expect(picture(25.2, [null], 2)).rejects.toThrow("too late");
+  await expect(picture(25, [null, "two requests"])).rejects.toThrow("changed: two requests");
+
+  // What the screen lacks is said from the page itself, of what can be seen.
+  await page.setContent(
+    `<p data-request>pnpm test</p><p data-request style="display:none">hidden</p>`,
+  );
+  const lacks = (needs: Parameters<typeof missing>[1]) => missing(page, needs);
+  expect(await lacks([{ selector: "[data-request]", count: 1, text: /pnpm/ }])).toBeNull();
+  expect(await lacks([{ selector: "[data-request]", count: 2 }])).toMatch(/1 of .*data-request/);
+  expect(await lacks([{ selector: "[data-request]", text: /hidden/ }])).toMatch(/hidden/);
+  expect(await lacks([{ selector: "[data-request]", none: /pnpm/ }])).toMatch(/pnpm/);
 });
 
 /** A request cancels the trip; the step to a safe place takes this long at most. */
@@ -252,6 +315,8 @@ test.describe("the Everyday minute, played as it happens", () => {
   });
 
   test("the request and its card are reached from the first Tab, and left, without a mouse", async () => {
+    // It walks every stop there and back: 18 to 21 s alone, past the default 30 on a shared machine.
+    test.setTimeout(60_000);
     const { page } = minute.city;
     await page.reload();
     await expect(page.getByTestId("agent-label")).toHaveCount(6, { timeout: 30_000 });
@@ -608,6 +673,67 @@ for (const viewport of WINDOWS) {
   });
 }
 
+test("an update that its card cuts off does not count as shown", async ({ browser }) => {
+  const stage = await city(browser, "everyday");
+  try {
+    const { page } = await stage.open({ probe: true });
+    await expect(page.locator("[data-request]")).toHaveCount(2, { timeout: 30_000 });
+    const asked = `${card(SESSION.walker)}[data-request]`;
+    const words = ["pnpm test -- canopy"];
+    const shown = (id: string) =>
+      page.evaluate(
+        (id) => (window as unknown as { tvProbe(): Probe }).tvProbe().seen[id]?.shown !== undefined,
+        id,
+      );
+    // Two cuts that leave the words in the card's text: a clamp after its first line, and an
+    // ellipsis over the last two pixels of one line, where the letters it takes are inside the box.
+    for (const cut of ["clamp", "ellipsis"]) {
+      const hidden = await page.locator(asked).evaluate((button, cut) => {
+        const action = button.children[1] as HTMLElement;
+        if (cut === "clamp") {
+          action.style.width = "120px";
+          action.style.setProperty("-webkit-line-clamp", "1");
+          return action.scrollHeight - action.clientHeight;
+        }
+        action.style.cssText =
+          "display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis";
+        // As wide as its words first: its own box is wider than they are.
+        action.style.width = "max-content";
+        const was = action.getBoundingClientRect().width;
+        action.style.width = `${was - 2}px`;
+        return action.scrollWidth - action.clientWidth;
+      }, cut);
+      expect(hidden, `the ${cut} hides some of it`).toBeGreaterThan(0);
+      await expect(page.locator(asked), "the words are still in the card").toContainText(
+        words[0] as string,
+      );
+      await page.evaluate(
+        (next) => (window as unknown as { tvWait(w: Awaited_[]): void }).tvWait(next),
+        [{ id: cut, frame: ["never"], selector: asked, words }],
+      );
+      await page.waitForTimeout(500);
+      expect(await shown(cut), `cut by the ${cut}`).toBe(false);
+      await page.locator(asked).evaluate((button) => {
+        const action = button.children[1] as HTMLElement;
+        for (const name of [
+          "width",
+          "display",
+          "white-space",
+          "overflow",
+          "text-overflow",
+          "-webkit-line-clamp",
+        ]) {
+          action.style.removeProperty(name);
+        }
+      });
+      // Whole again, the same wait sees it.
+      await expect.poll(() => shown(cut), { message: `whole after the ${cut}` }).toBe(true);
+    }
+  } finally {
+    await stage.stop();
+  }
+});
+
 /** The six signs, and the words by which each of the two requests is known. */
 const PLACES = ["Dispatch", "Workshop", "Test Lab", "Review", "Archives", "Security"];
 const ASKED = ["pnpm test -- canopy", "Input unknown"];
@@ -680,6 +806,87 @@ test("what is written on the city and on a card that asks has AA contrast in eve
   } finally {
     await stage.stop();
   }
+});
+
+/**
+ * How the cards that ask are drawn now: each colour, ground, letter and strength in them, with
+ * whatever lies over them. Two looks that give the same are one drawing to read.
+ */
+const drawnAs = (page: Page) =>
+  page.locator("[data-request]").evaluateAll((cards) => {
+    const ways = cards.flatMap((card) =>
+      [card, ...card.querySelectorAll("*")].map((part) => {
+        let over = "";
+        for (let at: Element | null = part; at; at = at.parentElement) {
+          const { opacity, filter } = getComputedStyle(at);
+          if (opacity !== "1" || filter !== "none") over += `${opacity} ${filter};`;
+        }
+        const s = getComputedStyle(part);
+        return [s.color, s.backgroundColor, s.backgroundImage, s.font, over].join("|");
+      }),
+    );
+    return [...new Set(ways)].sort().join("\n");
+  });
+
+// The words of a card that asks, from the pixels, where the state changes the card or its words.
+// The live everyday state is above.
+const ELSEWHERE = ["History", "privacy", "offline"];
+
+test("a card that asks has AA contrast in History, in privacy and offline", async ({ browser }) => {
+  test.setTimeout(150_000);
+  const faint: string[] = [];
+  for (const state of STATES.filter((s) => ELSEWHERE.includes(s.name))) {
+    const stage = await city(browser, state.moment);
+    try {
+      const view = await stage.open(state.look);
+      await state.reach(view, stage);
+      const { page } = view;
+      const cards = page.locator("[data-request]:visible");
+      await expect(cards).toHaveCount(state.requests, { timeout: 30_000 });
+      // One look of each way the cards are drawn: a theme that changes them is read too.
+      const drawn = new Map<string, (typeof LOOKS)[number]>();
+      for (const look of LOOKS) {
+        await wear(page, look.theme, look.dayNight);
+        const way = await drawnAs(page);
+        if (!drawn.has(way)) drawn.set(way, look);
+      }
+      const read = [...drawn.values()];
+      console.log(
+        `${state.name}: read in ${read.map((l) => `${l.theme} ${l.dayNight}`).join(", ")}`,
+      );
+      for (const { theme, dayNight } of read) {
+        await wear(page, theme, dayNight);
+        const texts = await written(page, "[data-request] *");
+        const names = texts.map((t) => t.name);
+        // Each card's sentence is among what was measured.
+        for (const said of await cards.evaluateAll((all) =>
+          all.map((c) => c.children[1]?.textContent?.trim().slice(0, 60) ?? ""),
+        )) {
+          expect(names, `not measured in ${state.name}, ${theme} ${dayNight}`).toContain(said);
+        }
+        for (const { name, ratio, least } of texts) {
+          if (ratio < least) {
+            faint.push(
+              `${state.name} | ${theme} ${dayNight} | ${name}: ${ratio.toFixed(2)} of ${least}`,
+            );
+          }
+        }
+      }
+      // It does see a faint one here: the card's gradient made too dark for its dark ink.
+      await page.evaluate(() => {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(`[data-request] { background-image:
+          linear-gradient(#5c4a24, #5c4a24) !important; }`);
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+      });
+      const unread = (await written(page, "[data-request] *")).filter((t) => t.ratio < t.least);
+      expect(unread, `a dark card in ${state.name}`).not.toEqual([]);
+    } finally {
+      await stage.stop();
+    }
+  }
+  for (const line of faint) console.log(`fault: ${line}`);
+  expect(faint).toEqual([]);
 });
 
 test("in four themes, day and night, every state shows its requests clear and readable", async ({
