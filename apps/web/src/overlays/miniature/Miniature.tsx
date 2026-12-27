@@ -20,7 +20,15 @@ import type { OverlayProps } from "../host/types.ts";
 import { countKey, countText } from "./counts.tsx";
 import { CardFace, CardLine, Cuts, Sentence, tinted } from "./faces.tsx";
 import { samePlaces, useFrames, viewKey, writeLines } from "./frame.ts";
-import { type LayoutResult, layoutCards, lineBetween, nearerAnother, type Rect } from "./layout.ts";
+import {
+  type Before,
+  isAway,
+  type LayoutResult,
+  layoutCards,
+  lineBetween,
+  nearerAnother,
+  type Rect,
+} from "./layout.ts";
 import { useCardList, waited } from "./list.ts";
 import { Marks, writeMarks } from "./Marks.tsx";
 import { askers } from "./marks.ts";
@@ -48,6 +56,8 @@ function rowFor({ width, height }: { width: number; height: number }) {
 type Size = { readonly width: number; readonly height: number };
 /** How long somebody has to stand before their card may move to them. */
 const STOOD_MS = 700;
+/** How long a request stands away from its robot before it looks for a place by it again. */
+const AWAY_MS = 2000;
 
 /** Where somebody was last drawn, since when, and what has been made of their standing since. */
 interface Standing {
@@ -224,6 +234,8 @@ export function Miniature({
   const watch = useResized(resized);
   const [layout, setLayout] = useState<LayoutResult>(EMPTY);
   const shownLayout = useRef(EMPTY);
+  /** The requests whose card stands well away from its robot, and since when. */
+  const apart = useRef<ReadonlyMap<string, number>>(new Map());
   const standing = useRef(new Map<string, Standing>());
   const seenFrom = useRef<{ x: number; y: number } | null>(null);
   const [pointed, setPointed] = useState<string | null>(null);
@@ -327,27 +339,34 @@ export function Miniature({
     const last = seenFrom.current;
     const jumped = origin !== null && last !== null && distance(origin, last) > JUMP;
     seenFrom.current = origin;
-    const previous = new Map<string, { left: number; top: number }>(
+    const previous = new Map<string, Before>(
       jumped ? [] : shownLayout.current.placed.map((c) => [c.id, c]),
     );
     for (const { key, size, at } of tallies) {
       previous.set(key, { left: at.x - size.width / 2, top: at.y - size.height / 2 });
     }
+    // Read from the page: the pointer can be on one card and the keyboard's focus on another.
+    const inHand = new Set(
+      [...root.querySelectorAll<HTMLElement>("[data-card]:is(:hover, :focus-visible)")].map(
+        (card) => card.dataset.card,
+      ),
+    );
     const wanted = cards
       .filter((card) => away(card) === undefined && sizes.has(card.key))
       .map((card) => {
         // A card under the pointer, in focus or selected never moves under the viewer.
-        const free = card.key !== pointed && card.agentId !== selection.selectedId;
+        const free =
+          card.key !== pointed && !inHand.has(card.key) && card.agentId !== selection.selectedId;
         const settle = free && waiting.has(card.agentId);
         // Whoever stands may also have to leave a place somebody else has just arrived at.
         const stood = standing.current.get(card.agentId);
         const body = people.get(card.agentId)?.body;
         const size = sizes.get(card.key) as Size;
         const last = previous.get(card.key);
+        const stands = stood !== undefined && performance.now() - stood.since >= STOOD_MS;
         const arrival =
           free &&
-          stood !== undefined &&
-          performance.now() - stood.since >= STOOD_MS &&
+          stands &&
           body !== undefined &&
           last !== undefined &&
           nearerAnother(
@@ -364,6 +383,11 @@ export function Miniature({
           mark: marks.get(card.agentId),
           settle,
           arrival,
+          held: !free,
+          back:
+            free &&
+            stands &&
+            performance.now() - (apart.current.get(card.key) ?? Infinity) >= AWAY_MS,
         };
       });
     const decisions = wanted.filter((card) => card.decision);
@@ -386,6 +410,14 @@ export function Miniature({
       row: rowFor(viewport),
       listed: elsewhere.length > 0,
     });
+    apart.current = new Map(
+      next.placed.flatMap(({ id, left, top, width, height }) => {
+        const body = decisions.find((card) => card.id === id)?.body;
+        const box = { left, top, right: left + width, bottom: top + height };
+        if (body === undefined || !isAway(body, box)) return [];
+        return [[id, apart.current.get(id) ?? performance.now()]];
+      }),
+    );
     const left = [...next.overflow, ...elsewhere.filter((key) => !next.overflow.includes(key))];
     // A count with no free place stands on its own: nobody it counts may go unsaid.
     const crowded = tallies
