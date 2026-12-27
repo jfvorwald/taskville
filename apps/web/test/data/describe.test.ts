@@ -677,6 +677,11 @@ describe("requests", () => {
       "Move greet.py to hello.py",
     ],
     [
+      "a move to another folder",
+      ["*** Update File: src/greet.py", "*** Move to: lib/greet.py", "@@", " a"],
+      "Move src/greet.py to lib/greet.py",
+    ],
+    [
       "a move that changes the file",
       ["*** Update File: /p/src/greet.py", "*** Move to: /p/src/hello.py", "@@", " a", "+b"],
       "Edit and move greet.py to hello.py",
@@ -728,6 +733,35 @@ describe("requests", () => {
     // Codex takes an indented header too, where the lines above it are not an edit's.
     ["one with an indented header", patch("*** Add File: /p/a", "+a", " *** Delete File: /p/b")],
     ["one with a header among an edit's lines", patch(...EDIT, " *** Delete File: /p/b")],
+    ["one that seems to end early", patch(...EDIT, "*** End", "*** Delete File: /p/b")],
+    ["one that ends twice", patch(...EDIT, "*** End Patch", "*** Delete File: /p/b")],
+    ["one that ends in an empty hunk", patch(...EDIT, "@@")],
+    ["one with an empty hunk before a file", patch(...EDIT, "@@ x", "*** Delete File: /p/b")],
+    // Codex writes the new place and then removes the old one: here that may lose the file.
+    ...[
+      ["src/greet.py", "/p/src/greet.py"],
+      ["/p/src/greet.py", "/p/src/../src/greet.py"],
+      ["src/greet.py", "./src//Greet.py"],
+      ["C:\\p\\greet.py", "greet.py"],
+    ].map(([from, to]) => [
+      `a move from ${from} to ${to}, which may be one file`,
+      patch(`*** Update File: ${from}`, `*** Move to: ${to}`, "@@", " a"),
+    ]),
+    [
+      "one that moves a file it also edits elsewhere",
+      patch(...EDIT, "*** Update File: /p/src/greet.py", "*** Move to: /p/x.py", "@@", " a"),
+    ],
+    [
+      "one that moves a file onto another it writes",
+      patch(
+        "*** Update File: /p/a.py",
+        "*** Move to: /p/x.py",
+        "@@",
+        " a",
+        "*** Add File: /p/x.py",
+        "+a",
+      ),
+    ],
     ["one with a line that starts with a tab", patch(...EDIT, "\tc")],
     ["one with other text", patch("*** Delete File: /p/old.py", "and tidy up")],
     ["one with an unsigned line", patch("*** Add File: /p/a", "+a", "b")],

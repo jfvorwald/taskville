@@ -197,6 +197,20 @@ const PATCH_HEADER = /^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$/
 /** In the order they are said: what is lost comes first, where a card cuts nothing off. */
 const PATCH_VERBS = ["delete", "edit and move", "move", "edit", "write"] as const;
 
+/** Whether two paths may be one file, as far as they say: no folder they start from is known here. */
+function mayBeOneFile(a: string, b: string): boolean {
+  const parts = (path: string) => {
+    const [root = "", ...rest] = path.toLowerCase().split(/[\\/]/);
+    const absolute = root === "" || root.endsWith(":");
+    const names = (absolute ? rest : [root, ...rest]).filter((p) => p !== "" && p !== ".");
+    return { absolute, names, whole: `${absolute ? root : "."}/${names.join("/")}` };
+  };
+  const [one, two] = [parts(a), parts(b)];
+  if (one.names.at(-1) !== two.names.at(-1)) return false;
+  if (one.absolute !== two.absolute || one.whole === two.whole) return true;
+  return [...one.names, ...two.names].includes("..");
+}
+
 /**
  * What a complete Codex patch does to which files. It never says less than the patch does: one with
  * a line it cannot place, or with something masked, which may have been a header, says nothing.
@@ -206,8 +220,12 @@ function patchInput(patch: string | undefined, known: readonly string[]): string
   if (lines.shift() !== "*** Begin Patch" || lines.pop() !== "*** End Patch") return undefined;
   const files: { verb: (typeof PATCH_VERBS)[number]; path: string; to?: string }[] = [];
   let fresh = false;
+  let hunk = false;
   for (const line of lines) {
     if (line.includes("[REDACTED:")) return undefined;
+    // A hunk's mark with nothing under it.
+    if (hunk && line.startsWith("*** ")) return undefined;
+    hunk = line.startsWith("@@");
     const [, header, path = ""] = PATCH_HEADER.exec(line) ?? [];
     const file = files.at(-1);
     if (header === "Move to") {
@@ -225,6 +243,16 @@ function patchInput(patch: string | undefined, known: readonly string[]): string
       return undefined;
     } else if (file.verb === "move" && /^[+-]/u.test(line)) file.verb = "edit and move";
     fresh = header !== undefined && header !== "Move to";
+  }
+  if (hunk) return undefined;
+  // Codex writes a moved file and then removes the old one, so what else touches either matters.
+  const places = files.map(({ path, to }) => (to === undefined ? [path] : [path, to]));
+  for (const [i, own] of places.entries()) {
+    const [from = "", to] = own;
+    if (to === undefined) continue;
+    const others = places.filter((_, j) => j !== i).flat();
+    if (mayBeOneFile(from, to)) return undefined;
+    if (others.some((other) => own.some((path) => mayBeOneFile(path, other)))) return undefined;
   }
   const all = [
     ...known,
