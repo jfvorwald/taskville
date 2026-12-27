@@ -224,6 +224,9 @@ afterEach(async () => {
 const PHONE = { width: 390, height: 844 };
 const COMPACT = { width: 480, height: 360 };
 
+/** The mouse stays where the last test left it, and a row under it shows a ring, not its light. */
+const awayFromTheRows = () => userEvent.hover(button(/History/u) as HTMLElement);
+
 /** A list that scrolls cuts what passes its edge: the light around each request ends inside it. */
 function expectUncutLight(list: HTMLElement) {
   expect(getComputedStyle(list).overflowY).toBe("auto");
@@ -248,6 +251,7 @@ it("lists every request first on a phone, and opens its card from the row", asyn
   const list = one("reading-list") as HTMLElement;
   const drawn = rows(list);
   expect(drawn.slice(0, 3).every((row) => row.dataset.request !== undefined)).toBe(true);
+  await awayFromTheRows();
   expectUncutLight(list);
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(PHONE.width);
   // The header keeps the count of people who need you and the ways in, as marks with names.
@@ -279,6 +283,7 @@ it("holds the two oldest requests in two slots, and counts the rest behind one b
     () => expect(numbered(slots())).toEqual(["1 asker-1-first", `2 ${last}-first`]),
     WAIT,
   );
+  await awayFromTheRows();
   expectUncutLight(slots());
   // Nothing in a slot is cut off below.
   for (const slot of rows(slots())) {
