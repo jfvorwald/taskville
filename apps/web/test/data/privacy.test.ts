@@ -154,21 +154,35 @@ describe("a secret beside a character that is dropped (M11.37)", () => {
   });
 
   it("keeps a name with a few such places, and an emoji made of several", () => {
-    expect(shownName(`${"ab\u200b".repeat(6)}cd`, 500)).toBe(`${"ab".repeat(6)}cd`);
+    expect(shownName(`${"ab\u200b".repeat(8)}cd`, 500)).toBe(`${"ab".repeat(8)}cd`);
     expect(shownName("Fix 👩\u200d💻 login", 500)).toBe("Fix 👩💻 login");
   });
 
-  it("ends a name with more of them than are tried, before the word they are in", () => {
-    const many = "ab\u200b".repeat(6);
-    expect(shownName(`one two ${many}ghp_${HEAD}\u200b${TAIL}`, 500)).toBe("one two…");
-    expect(shownName(`one two ${many}ab bearer\n${HEAD}`, 500)).toBe(`one two ${"ab".repeat(7)}…`);
-    expect(shownName(`${many}ghp_${HEAD}\n${TAIL}`, 500)).toBeUndefined();
-    expect(fileSuffix(`/r/${many}ghp_${HEAD}\u200b${TAIL}`, [])).toBe("a file");
+  it("shows nothing of a name with more of them than are tried", () => {
+    // Whatever stands behind them can tell of a secret before them, as `login` does here.
+    const text = `docker\u200b-p orchid ${"a\u200b".repeat(7)}a lo\u200bgin`;
+    expect(shownName(text, 500)).toBeUndefined();
+    expect(quoted(text)).toBeUndefined();
+    expect(fileSuffix(`/r/${text}`, [])).toBe("a file");
+    expect(shownName(`docker\u200b-p orchid a lo\u200bgin`, 500)).not.toContain("orchid");
   });
 
-  it("knows a secret by a name far behind it, past all that is tried", () => {
-    const text = `{"value":"orchid",${"\u200b ".repeat(7)}"name":"DB_\u200bPASS\nWORD"}`;
+  it("marks what is left out of a quoted line once", () => {
+    expect(quoted(`👩\u200d💻 ghp_${HEAD}${HEAD}\nmore`)).toBe("“👩💻 [REDACTED:github-token]…”");
+    expect(quoted("wait…\nmore")).toBe("“wait…”");
+    expect(quoted(`${"x".repeat(94)}…${"y".repeat(9)}`)).toBe(`“${"x".repeat(94)}…”`);
+  });
+
+  it("knows a secret by a name behind it", () => {
+    const text = `{"value":"orchid",\u200b "name":"DB_\u200bPASS\nWORD"}`;
     expect(shownName(text, 500)).toBe('{"value":"[REDACTED:sensitive-value]…');
+  });
+
+  it("knows a secret that shows once another in it is masked", () => {
+    // The slash ends a password in an address, until the token around it is masked. And only the
+    // dropped character sets off the word that names the token.
+    const text = "https://me:orchid\u0000token=a1B2/c3D4\n@host";
+    expect(shownName(text, 500)).toBe("https://me:[REDACTED:url-password]…");
   });
 
   it("knows a secret that only plain spaces show", () => {
@@ -176,13 +190,10 @@ describe("a secret beside a character that is dropped (M11.37)", () => {
     expect(shownName(text, 500)).toBe("one [REDACTED:private-key]…");
   });
 
-  it("tries fewer places in a very long name, and ends it at the first that is not tried", () => {
-    // Every reading of all six would be 128 million characters.
-    const long = "word ".repeat(400_000);
-    expect(shownName(`${long}ab\n${"cd\u200b".repeat(5)} end`, 3_000_000)).toBe(
-      `${long.trimEnd()}…`,
-    );
-    expect(shownName(`ab\n${"cd\u200b".repeat(5)} end`, 500)).toBe(`ab${"cd".repeat(5)} end`);
+  it("tries fewer places in a very long name", () => {
+    // Every reading of all eight would be 512 million characters.
+    expect(shownName(`${"word ".repeat(400_000)}${"cd\u200b".repeat(8)}`)).toBeUndefined();
+    expect(shownName(`${"word ".repeat(400_000)}`)).toBe("word word word word w...");
   });
 
   it("counts what the engine has masked already", () => {

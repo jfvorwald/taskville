@@ -10,11 +10,9 @@ import { redactText } from "../../../../packages/adapters/src/redact/text.ts";
 const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/gu;
 const UNPRINTABLE_RUN = new RegExp(`${UNPRINTABLE.source}+`, "gu");
 /** Runs tried both ways, for each one doubles the work. */
-const RUNS_MAX = 6;
-/** Units read in all those ways together, so that a very long name has fewer runs tried. */
+const RUNS_MAX = 8;
+/** Units read in all those ways together. A very long name reaches it with fewer runs. */
 const READ_MAX = 262_144;
-/** The space before the last word, where only a space that is shown ends a word. */
-const LAST_WORD = /\p{Zs}\P{Zs}*$/u;
 const LINE_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/u;
 const MASK = /\[REDACTED:([a-z-]+)\]/;
 const NAME_MAX = 24;
@@ -44,46 +42,34 @@ function cutAfter(cleaned: string, units: number): string {
  * can split a secret, or stand between it and the word that names it, and nobody can tell which.
  * So each run of them is read as nothing and as a space, in every combination, and a secret in any
  * reading counts. What follows it may be the rest of it, so the text ends there. With more runs
- * than are tried it ends before the word that the first of the others is in.
+ * than can be tried nothing is shown.
  */
 function toFirstSecret(recorded: string): string {
-  const cleaned = collapse(recorded);
   const runs = Array.from(recorded.matchAll(UNPRINTABLE_RUN));
-  const tried = Math.min(RUNS_MAX, Math.floor(Math.log2(READ_MAX / recorded.length)));
-  const over = runs[Math.max(0, tried)];
-  const text = recorded.slice(0, over?.index);
-  let combined = [""];
+  if (runs.length > RUNS_MAX || recorded.length * 2 ** runs.length > READ_MAX) return "";
+  let readings = [""];
   let from = 0;
-  for (const { 0: run, index } of runs.slice(0, Math.max(0, tried))) {
-    const part = text.slice(from, index);
-    combined = combined.flatMap((so) => [`${so}${part}`, `${so}${part} `]);
+  for (const { 0: run, index } of runs) {
+    const part = recorded.slice(from, index);
+    readings = readings.flatMap((so) => [`${so}${part}`, `${so}${part} `]);
     from = index + run.length;
   }
-  const rest = text.slice(from);
-  const readings = [
-    recorded,
-    cleaned,
-    recorded.replace(UNPRINTABLE_RUN, " ").replace(/\s+/g, " "),
-    ...combined.map((so) => `${so}${rest}`.replace(/\s+/g, " ")),
-  ];
+  const rest = recorded.slice(from);
+  readings = readings.map((so) => `${so}${rest}`.replace(/\s+/g, " "));
 
-  let end = over === undefined ? Number.POSITIVE_INFINITY : 0;
-  if (over !== undefined) end = shownUnits(text.slice(0, Math.max(0, text.search(LAST_WORD))));
-  let kind: MaskKind | undefined;
-  const found = (at: number, what: MaskKind) => {
-    if (at < end) [end, kind] = [at, what];
-  };
+  const cleaned = collapse(recorded);
   // What was masked before has its rest in here too.
-  const before = MASK.exec(cleaned);
-  if (before !== null) found(shownUnits(cleaned.slice(0, before.index)), before[1] as MaskKind);
-  for (const reading of readings) {
+  const masked = MASK.exec(cleaned);
+  let kind = masked?.[1] as MaskKind | undefined;
+  let units = masked === null ? Infinity : shownUnits(cleaned.slice(0, masked.index));
+  // A secret can show only once another inside it is masked, which moves nothing before it.
+  const all = [recorded, ...readings].flatMap((reading) => [reading, collapse(mask(reading))]);
+  for (const reading of new Set(all)) {
     const [first] = redactText(reading).spans;
-    if (first !== undefined) found(shownUnits(reading.slice(0, first.start)), first.kind);
+    const before = first === undefined ? Infinity : shownUnits(reading.slice(0, first.start));
+    if (before < units) [units, kind] = [before, first?.kind];
   }
-  if (end === Number.POSITIVE_INFINITY) return cleaned;
-  const shown = cutAfter(cleaned, end);
-  if (kind !== undefined) return `${shown}${maskMarker(kind)}…`;
-  return shown === "" ? "" : `${shown.trimEnd()}…`;
+  return kind === undefined ? cleaned : `${cutAfter(cleaned, units)}${maskMarker(kind)}…`;
 }
 
 /** Masked again after the characters are dropped and the spaces made one. */
@@ -121,7 +107,11 @@ export function quoted(text: string | undefined): string | undefined {
   const points = Array.from(line);
   const more = end !== -1 && collapse(masked.slice(end)) !== "";
   if (points.length <= QUOTE_MAX && !more) return `“${line}”`;
-  return `“${points.slice(0, QUOTE_MAX - 1).join("")}…”`;
+  // The line may end in an ellipsis of its own.
+  return `“${points
+    .slice(0, QUOTE_MAX - 1)
+    .join("")
+    .replace(/…$/u, "")}…”`;
 }
 
 /**
