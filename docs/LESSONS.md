@@ -20,6 +20,12 @@ Entry format:
 
 ## Entries
 
+### L-262. Review the whole branch once more before the merge
+- **Date** 2026-12-26 · **Milestone** M11 · **Ticket** #587 · **Recorded by** lead
+- **What happened** The whole branch was reviewed once when its four stages were done. After that only each round of fixes was reviewed. A second review of the whole branch, before the merge, found nine more. One left a recording on screen after the window was unpaired.
+- **Lesson** Reviews of parts do not add up to a review of the whole, and rounds of fixes change the whole.
+- **Action** A branch that went through several rounds gets one more review from its base to its head before the last full check.
+
 ### L-261. After a third patch to one rule, change what it goes by
 - **Date** 2026-12-26 · **Milestone** M11 · **Ticket** #586 · **Recorded by** lead
 - **What happened** Six reviews in a row found another case where the keyboard went to the wrong place after a request closed. Each fix remembered one more thing: the pressed row, the ID it had by then, a mark of its own. The state already listed which requests had become one.
