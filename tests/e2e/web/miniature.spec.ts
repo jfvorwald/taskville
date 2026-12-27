@@ -534,6 +534,16 @@ test("another time zone shows the same minutes as its own local times", async ({
   }
 });
 
+test("a card's move alone is not read as its figure walking", () => {
+  const moving = (...points: [number, number, number][]) =>
+    movements(points.map(([t, x, y]) => ({ t, agent: "one", said: "", state: "idle", x, y })));
+  // As seen at a robot that stood: its grown card went from over it to under it.
+  expect(moving([0, 494, 380], [3_000, 502, 420], [6_000, 502, 420])).toEqual([]);
+  // The farthest a card can take the line's start: across the figure's outline.
+  expect(moving([0, 448, 370], [3_000, 470, 413], [6_000, 470, 413])).toEqual([]);
+  expect(moving([0, 100, 100], [3_000, 200, 100], [6_000, 200, 100])).not.toEqual([]);
+});
+
 test("the measuring sees a request that is cut, covered or faint", async ({ browser }) => {
   const stage = await city(browser, "everyday");
   try {

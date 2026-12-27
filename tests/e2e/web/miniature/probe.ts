@@ -261,8 +261,11 @@ export function walking(samples: readonly Sample[], agent: string, t: number): b
   );
 }
 
-/** A line starts inside its figure's outline and moves there with the card: up to about this. */
-const LINE_SHIFT_PX = 40;
+/**
+ * A line starts anywhere on its figure's outline, 22 by 42 px at the desktop size (`layout.ts`),
+ * wherever its card takes it: a card that moves can carry the start this far, and no farther.
+ */
+const LINE_SHIFT_PX = 49;
 
 /**
  * The moments at which a figure was plainly on the move: every quarter second where the end of its
