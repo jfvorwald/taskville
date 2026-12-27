@@ -961,6 +961,20 @@ it.each([
   expect(sent).toEqual([]);
 });
 
+it("opens another's request by Enter on its row while one is open (M11.38)", async () => {
+  const { last, sent } = await watched();
+  const row = (id: string) =>
+    document.querySelector<HTMLElement>(`[data-testid="agent-list"] [data-agent-id="${id}"]`);
+  press("l");
+  await vi.waitFor(() => expect(row(last)?.textContent).toContain("Review here"), WAIT);
+  for (const id of [last, "asker-1", last]) {
+    await enterOn(row(id));
+    await shows(`${id}-first`);
+    await onHeading();
+  }
+  expect(sent).toEqual([]);
+});
+
 /** The app with a request the session's own notice told of, which the bridge can take over. */
 async function noticed() {
   const emit = eventLog("p");

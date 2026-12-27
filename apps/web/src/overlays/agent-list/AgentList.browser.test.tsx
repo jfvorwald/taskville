@@ -93,4 +93,56 @@ describe("AgentList selection state", () => {
     await userEvent.keyboard("{Enter}");
     expect(picked).toEqual(["b2"]);
   });
+
+  describe("with an agent selected (M11.38)", () => {
+    const picking = async (selectedId: string | null) => {
+      movementLabels.set(rows);
+      const picked: (string | null)[] = [];
+      const p = props(selectedId);
+      p.selection = { selectedId, select: (id) => picked.push(id) };
+      await render(<AgentList {...p} />);
+      return picked;
+    };
+    const row = (name: RegExp) => page.getByRole("row", { name }).element() as HTMLElement;
+
+    it("selects the other agent on Enter, once", async () => {
+      const picked = await picking("a1");
+      row(/Ada/).focus();
+      await userEvent.keyboard("{ArrowDown}");
+      await expect.element(page.getByRole("row", { name: /Brook/ })).toHaveFocus();
+      expect(picked).toEqual([]);
+      await userEvent.keyboard("{Enter}");
+      expect(picked).toEqual(["b2"]);
+    });
+
+    it("keeps the selected one on Enter", async () => {
+      const picked = await picking("a1");
+      row(/Ada/).focus();
+      await userEvent.keyboard("{Enter}");
+      expect(picked).toEqual(["a1"]);
+    });
+
+    it("selects nothing more while Enter is held down", async () => {
+      const picked = await picking("a1");
+      const enter = (repeat: boolean) =>
+        row(/Brook/).dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, repeat }),
+        );
+      row(/Brook/).focus();
+      enter(false);
+      enter(true);
+      expect(picked).toEqual(["b2"]);
+    });
+
+    it("still selects on Space and on a click", async () => {
+      const picked = await picking("a1");
+      row(/Brook/).focus();
+      await userEvent.keyboard(" ");
+      expect(picked).toEqual(["b2"]);
+      await userEvent.click(page.getByRole("row", { name: /Brook/ }));
+      expect(picked).toEqual(["b2", "b2"]);
+      await userEvent.click(page.getByRole("row", { name: /Ada/ }));
+      expect(picked).toEqual(["b2", "b2", "a1"]);
+    });
+  });
 });
