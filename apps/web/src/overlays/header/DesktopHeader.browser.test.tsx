@@ -543,6 +543,29 @@ it.each([
   },
 );
 
+it("keeps all four who ask in the row where only others were not loaded", async () => {
+  await page.viewport(1440, 900);
+  await city((engine) => {
+    for (const project of ["a", "b", "c", "d"]) {
+      const emit = eventLog(project);
+      const agentId = `${project}-person`;
+      engine.add(project, [
+        register(emit, agentId),
+        emit("request.opened", { requestId: `${project}1`, kind: "input" }, { agentId }),
+      ]);
+    }
+    engine.add("e", [register(eventLog("e"), "e-person")]);
+    engine.fail((url) => isSnapshot(url) && /\/[pqe]\//u.test(url), garbled, 1_000);
+  });
+  const chips = (said: RegExp) => page.getByRole("button", { name: said }).elements();
+  await expect.poll(() => chips(/: 1 needs you$/u).length, WAIT).toBe(4);
+  await expect
+    .element(page.getByRole("option", { name: "Project e (not loaded)" }), WAIT)
+    .toBeInTheDocument();
+  expect(chips(/: 1 needs you$/u)).toHaveLength(4);
+  expect(crowding()).toEqual([]);
+});
+
 it("keeps the sides of a filter even, with and without a word after its name", async () => {
   await page.viewport(1440, 900);
   await city((engine) => engine.fail(snapshotOfQ, garbled, 1_000));
