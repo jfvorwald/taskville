@@ -470,6 +470,27 @@ describe("a clipped tail with a missing start", () => {
   });
 });
 
+describe("a change that is a call's marker", () => {
+  const change = () => {
+    const emit = eventLog("p");
+    return recentChanges([
+      emit("activity.started", { activity: "researching" }, of(1)),
+    ])[0] as never;
+  };
+  const call = { toolName: "Read", filePaths: ["/synthetic/p/notes/canopy-index.md"] };
+  const said = (over: Partial<DescriptionOptions>) =>
+    describeChange(change(), options(3, { call, ...over }));
+
+  it("names what the call is doing", () => {
+    expect(said({})).toBe("Unknown · Reading canopy-index.md · 2s ago");
+  });
+
+  it.each([{ privacy: true }, { surface: "watch" as const }])("keeps the file from %o", (over) => {
+    expect(said(over)).toContain("Reading a file");
+    expect(said(over)).not.toContain("canopy");
+  });
+});
+
 describe("turns", () => {
   const edited = (more: (e: Emit) => StoredEnvelope[]) =>
     one((e) => [

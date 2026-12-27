@@ -23,8 +23,12 @@ export interface LayoutCard {
   readonly decision?: boolean | undefined;
   /** The person on screen. Absent: nobody to point at. */
   readonly body?: Rect | undefined;
+  /** The number drawn on the person who asks, under their feet: its card below goes under it. */
+  readonly mark?: Rect | undefined;
   /** Its person has arrived and stands still: a card far off may move to a better place. */
   readonly settle?: boolean | undefined;
+  /** Somebody has just arrived beside this card: it may move. */
+  readonly arrival?: boolean | undefined;
   /** A count, whose place is its own: it is held there whatever else is tried. */
   readonly pinned?: boolean | undefined;
 }
@@ -35,6 +39,8 @@ export interface LayoutRequest {
   readonly reserved: readonly Rect[];
   /** Best first: requests by age, the selected person, work, trouble, idle. */
   readonly cards: readonly LayoutCard[];
+  /** Every person's body: a card nearer to another of them than to its own reads as theirs. */
+  readonly people?: readonly Rect[];
   /** Where each card was last. A card stays there while the place is still good. */
   readonly previous?: ReadonlyMap<string, { readonly left: number; readonly top: number }>;
   /** The row naming whoever does not fit, kept free when somebody does not. */
@@ -77,6 +83,8 @@ const PAST_LONG = 2;
 const OTHER_SIDE = 150;
 /** A request set apart belongs low, in the corners under its person. */
 const HIGH_REQUEST = 120;
+/** What a place beside somebody else costs: more than any good place further off. */
+const BESIDE_ANOTHER = 600;
 /** How far off the middle a person has to stand to be on a side. */
 const ON_A_SIDE = 40;
 /** How many orders a fresh layout tries while a line stays long. */
@@ -175,6 +183,8 @@ interface Candidate {
   readonly box: Rect;
   readonly line: Segment | undefined;
   readonly cost: number;
+  /** Nearer to somebody else than to its own person. */
+  readonly crowds: boolean;
 }
 
 /** The cards already down, and what the rest must keep clear of. */
@@ -186,12 +196,19 @@ interface Board {
   readonly placed: PlacedCard[];
 }
 
-/** The card at `at`, or nothing when that place will not do. */
-function candidate(board: Board, card: LayoutCard, at: Point): Candidate | undefined {
+/** The card at `at`, or nothing when that place will not do; `clear`: nor beside somebody else. */
+function candidate(
+  board: Board,
+  card: LayoutCard,
+  at: Point,
+  clear = false,
+): Candidate | undefined {
   const { width, height } = board.request.viewport;
   const box = boxAt(card, { left: Math.round(at.left), top: Math.round(at.top) });
   if (box.left < EDGE || box.top < EDGE) return undefined;
   if (box.right > width - EDGE || box.bottom > height - EDGE) return undefined;
+  const crowds = crowding(board.request, card, box);
+  if (clear && crowds) return undefined;
   if (board.reserved.some((r) => overlaps(box, r, CLEARANCE))) return undefined;
   const line = lineBetween(card.body, box);
   let cost = 0;
@@ -206,7 +223,9 @@ function candidate(board: Board, card: LayoutCard, at: Point): Candidate | undef
   if (line !== undefined && card.body !== undefined) {
     const length = lengthOf(line);
     cost += length + Math.max(0, length - LONG) * PAST_LONG;
-    for (const r of board.reserved) if (r !== card.body && crosses(line, r)) cost += 40;
+    for (const r of board.reserved) {
+      if (r !== card.body && r !== card.mark && crosses(line, r)) cost += 40;
+    }
     const side = card.body.left + card.body.right - width;
     if (Math.abs(side) > 2 * ON_A_SIDE && side * (box.left + box.right - width) < 0) {
       cost += OTHER_SIDE;
@@ -214,7 +233,25 @@ function candidate(board: Board, card: LayoutCard, at: Point): Candidate | undef
     const low = box.top + box.bottom > 2 * card.body.bottom;
     if (card.decision === true && !low) cost += HIGH_REQUEST;
   }
-  return { box, line, cost };
+  return { box, line, cost: crowds ? cost + BESIDE_ANOTHER : cost, crowds };
+}
+
+// Squares, not roots: this is asked of every place looked at.
+const squared = (a: Rect, b: Rect): number => {
+  const x = Math.max(a.left - b.right, b.left - a.right, 0);
+  const y = Math.max(a.top - b.bottom, b.top - a.bottom, 0);
+  return x * x + y * y;
+};
+
+/** Whether `box` is nearer to another of `people` than to the person whose `body` it is. */
+export function nearerAnother(box: Rect, body: Rect, people: readonly Rect[]): boolean {
+  const own = squared(box, body);
+  return people.some((other) => other !== body && squared(box, other) < own);
+}
+
+function crowding({ people }: LayoutRequest, { body, pinned }: LayoutCard, box: Rect): boolean {
+  if (body === undefined || pinned === true || people === undefined) return false;
+  return nearerAnother(box, body, people);
 }
 
 const lengthOf = (line: Segment): number => Math.hypot(line.x2 - line.x1, line.y2 - line.y1);
@@ -226,7 +263,8 @@ function beside(card: LayoutCard, body: Rect): Point[] {
   const centre = (body.left + body.right) / 2 - width / 2;
   const middle = (body.top + body.bottom) / 2 - height / 2;
   const above = { left: centre, top: body.top - gap - height };
-  const below = { left: centre, top: body.bottom + gap };
+  const marked = (card.mark?.bottom ?? body.bottom) + CLEARANCE;
+  const below = { left: centre, top: Math.max(body.bottom + gap, marked) };
   const left = { left: body.left - gap - width, top: middle };
   const right = { left: body.right + gap, top: middle };
   const corners = [
@@ -262,10 +300,15 @@ function everywhere({ viewport }: LayoutRequest, card: LayoutCard): Point[] {
   return out;
 }
 
-function cheapest(board: Board, card: LayoutCard, places: readonly Point[]): Candidate | undefined {
+function cheapest(
+  board: Board,
+  card: LayoutCard,
+  places: readonly Point[],
+  clear = false,
+): Candidate | undefined {
   let best: Candidate | undefined;
   for (const [order, at] of places.entries()) {
-    const found = candidate(board, card, at);
+    const found = candidate(board, card, at, clear);
     // Among equals the first of the list wins.
     if (found !== undefined && (best === undefined || found.cost < best.cost - 0.5)) best = found;
     if (order < 8 && best !== undefined && best.line === undefined && best.cost === 0) break;
@@ -274,7 +317,7 @@ function cheapest(board: Board, card: LayoutCard, places: readonly Point[]): Can
 }
 
 /** The best place whose line is not a long one, nearest places looked at first. */
-function nearby(board: Board, card: LayoutCard, body: Rect): Candidate | undefined {
+function nearby(board: Board, card: LayoutCard, body: Rect, clear = false): Candidate | undefined {
   const { width, height } = board.request.viewport;
   const centre = (body.left + body.right) / 2;
   const middle = (body.top + body.bottom) / 2;
@@ -292,26 +335,38 @@ function nearby(board: Board, card: LayoutCard, body: Rect): Candidate | undefin
   places.sort((a, b) => a.away - b.away);
   let best: Candidate | undefined;
   for (const { at, away } of places) {
-    // Nothing further out can cost less than its line is long.
-    if (best !== undefined && away >= best.cost) break;
-    const found = candidate(board, card, at);
+    // Nothing further out can cost less than its line is long; and where the best so far is beside
+    // somebody else, the search before this one found nothing further out that is not.
+    if (best !== undefined && away + (best.crowds ? BESIDE_ANOTHER : 0) >= best.cost) break;
+    const found = candidate(board, card, at, clear);
     if (found !== undefined && (best === undefined || found.cost < best.cost - 0.5)) best = found;
   }
   return best;
 }
 
+const short = (found: Candidate | undefined): found is Candidate =>
+  found !== undefined && (found.line === undefined || lengthOf(found.line) <= LONG);
+
 /**
  * Beside the person; else in a margin while its line stays short, since a card out there covers
- * none of the city; else near them; else in a margin all the same, or anywhere.
+ * none of the city; else near them; else in a margin all the same, or anywhere. A place beside
+ * somebody else is left for any of the good ones that is not.
  */
 function place(board: Board, card: LayoutCard): Candidate | undefined {
   const { body } = card;
   const next = body === undefined ? undefined : cheapest(board, card, beside(card, body));
-  if (next !== undefined) return next;
+  if (next !== undefined && !next.crowds) return next;
   const edge = cheapest(board, card, margins(board.request, card));
-  if (edge !== undefined && (edge.line === undefined || lengthOf(edge.line) <= LONG)) return edge;
+  if (short(edge) && !edge.crowds) return edge;
+  const near = body !== undefined && board.close;
+  if (near && (next !== undefined || short(edge))) {
+    const clear = nearby(board, card, body, true);
+    if (short(clear)) return clear;
+  }
   return (
-    (body !== undefined && board.close ? nearby(board, card, body) : undefined) ??
+    next ??
+    (short(edge) ? edge : undefined) ??
+    (near ? nearby(board, card, body) : undefined) ??
     edge ??
     cheapest(board, card, everywhere(board.request, card))
   );
@@ -322,10 +377,11 @@ function kept(board: Board, card: LayoutCard): Candidate | undefined {
   const last = board.request.previous?.get(card.id);
   if (last === undefined) return undefined;
   const found = candidate(board, card, last);
-  if (found?.line === undefined) return found;
-  const length = lengthOf(found.line);
+  if (found === undefined) return undefined;
+  const length = found.line === undefined ? 0 : lengthOf(found.line);
   if (length > KEEP_WITHIN) return undefined;
-  if (card.settle !== true || length <= LONG) return found;
+  const wrong = found.crowds || (card.settle === true && length > LONG);
+  if (!wrong || (card.settle !== true && card.arrival !== true)) return found;
   const better = place(board, card);
   return better !== undefined && better.cost < found.cost - WORTH_MOVING ? better : found;
 }
@@ -356,9 +412,8 @@ function run(
     let waiting = request.cards.filter((card) => (card.decision === true) === decision);
     if (keep) {
       // One that may move chooses after those that stay, so that it moves nobody else.
-      const last = [...waiting].sort(
-        (a, b) => Number(a.settle === true) - Number(b.settle === true),
-      );
+      const moves = (card: LayoutCard) => Number(card.settle === true || card.arrival === true);
+      const last = [...waiting].sort((a, b) => moves(a) - moves(b));
       const held = new Set<LayoutCard>();
       for (const card of last) {
         const found = kept(board, card);

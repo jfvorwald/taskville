@@ -9,7 +9,7 @@ import {
 } from "react";
 import type { Surface } from "../../data/capabilities.ts";
 import { RECENT_LIMIT } from "../../data/city.ts";
-import { describeChange } from "../../data/describe.ts";
+import { type DescriptionOptions, describeChange } from "../../data/describe.ts";
 import { type StoredEnvelope, storedEnvelopeSchema } from "../../data/domain.ts";
 import { identifyOnPage, scopedAgents } from "../../data/naming.ts";
 import { useData } from "../../data/react.ts";
@@ -122,6 +122,29 @@ function useTail(
     return () => controller.abort();
   }, [store, projectId, secret, wanted, reached, missed]);
   return held !== undefined && held.of === projectId && held.store === store ? held.tail : LOADING;
+}
+
+const MARKER = ":activity.started";
+
+/**
+ * The call an activity marker stands for. The Claude Code and Codex adapters name each event of one
+ * hook `<hook>:<type>`, which is the only evidence that a start and a marker belong together. Any
+ * other marker names only its kind of work.
+ */
+function markedCall(events: readonly StoredEnvelope[], change: Change): DescriptionOptions["call"] {
+  if (change.kind !== "activity.started") return undefined;
+  const marker = events.findLast((event) => event.eventId === change.eventId);
+  if (marker === undefined || !marker.sourceEventId.endsWith(MARKER)) return undefined;
+  const start = `${marker.sourceEventId.slice(0, -MARKER.length)}:tool_call.started`;
+  const call = events.findLast(
+    (event) => event.sourceId === marker.sourceId && event.sourceEventId === start,
+  );
+  if (call?.type !== "tool_call.started" || call.ingestSequence > marker.ingestSequence) {
+    return undefined;
+  }
+  // An import can give any ID: one hook speaks of one agent in one session.
+  if (call.agentId !== marker.agentId || call.sessionId !== marker.sessionId) return undefined;
+  return { ...call.payload, filePaths: call.payload.filePaths ?? [] };
 }
 
 /** The one project of `store`: what was recorded, then what has happened since. */
@@ -240,6 +263,9 @@ function Line(props: RecentLineProps) {
         ? UNREAD
         : `${UNREAD} for ${unreadNames}`;
   let sentence: string;
+  /** How long ago the change was: kept apart, so that a short line cuts what stands before it. */
+  let age: string | undefined;
+  let beside: string | undefined;
   if (change === undefined) {
     // A recording says only what it has shown; a read still going says nothing yet.
     const waiting = source.some((one) => one.recent === "loading");
@@ -253,17 +279,34 @@ function Line(props: RecentLineProps) {
       privacy: privacyMode,
       surface,
       identities,
+      call: markedCall(project?.events ?? [], change),
       ...(project?.name === undefined ? {} : { projectName: project.name }),
     });
-    sentence = missing === undefined || source.length === 1 ? said : `${said} · ${missing}`;
+    // The age is always the last of the sentence's parts.
+    const cut = said.lastIndexOf(" · ");
+    sentence = said.slice(0, cut);
+    age = said.slice(cut);
+    beside = missing === undefined || source.length === 1 ? undefined : ` · ${missing}`;
   }
   return (
     <p className={styles.recent} data-testid="recent-line">
-      <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M3 12h5M16 12h5" />
-        <circle cx="12" cy="12" r="4" />
-      </svg>
-      <span>{sentence}</span>
+      {change?.kind === "git.commit" && (
+        <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3 12h5M16 12h5" />
+          <circle cx="12" cy="12" r="4" />
+        </svg>
+      )}
+      <span className={styles.words}>
+        <span className={styles.what} data-testid="recent-what">
+          {sentence}
+        </span>
+        {age !== undefined && (
+          <span className={styles.age} data-testid="recent-age">
+            {age}
+          </span>
+        )}
+        {beside !== undefined && <span className={styles.what}>{beside}</span>}
+      </span>
     </p>
   );
 }

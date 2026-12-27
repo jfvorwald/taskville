@@ -62,6 +62,8 @@ export interface ProjectPickerProps {
   readonly everyProject?: boolean | undefined;
   /** The row has more to say (History, or the way back): where it is narrow, one filter less. */
   readonly crowded?: boolean | undefined;
+  /** The engine is not reached, so nothing is being read. */
+  readonly offline?: boolean | undefined;
 }
 
 /** The way back from a filter, there for as long as one is on. */
@@ -97,6 +99,24 @@ function useListed(): string {
       ]),
     ),
   );
+}
+
+/**
+ * Of the projects offered, those the city has not read, each with what to say of it: one not read
+ * has nobody who needs anything, and must not look like that. A page of one project has none.
+ */
+function useUnread(ids: readonly string[], offline: boolean): ReadonlyMap<string, string> {
+  const listed = useContext(ListSource)?.listed;
+  const unread = useSyncExternalStore(listed?.subscribe ?? unfollowed, () => {
+    if (listed === undefined) return "[]";
+    const read = new Set(listed().map((p) => p.projectId));
+    return JSON.stringify(
+      ids
+        .filter((id) => !read.has(id))
+        .map((id) => [id, !offline && listed.reading?.(id) ? "loading" : "not loaded"]),
+    );
+  });
+  return new Map(JSON.parse(unread) as [string, string][]);
 }
 
 /** What was read, and whatever else the city holds: that can be chosen with no second read. */
@@ -138,7 +158,7 @@ async function fetchProjects(
 }
 
 function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
-  const { secret, filters, everyProject = false, crowded = false } = props;
+  const { secret, filters, everyProject = false, crowded = false, offline = false } = props;
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const currentProjectId = useCurrentProjectId();
   const filter = useProjectFilter();
@@ -155,6 +175,10 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
   const recording = useRef(false);
   recording.current = mode === "history" || pending;
   const offered = choices(projects, listed);
+  const unread = useUnread(
+    offered.map((p) => p.id),
+    offline,
+  );
   /** Projects the city holds that the list read from the engine does not: it is read again. */
   const missing = offered
     .slice(projects.length)
@@ -230,6 +254,7 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
       {offered.map((p) => (
         <option key={p.id} value={p.id}>
           {called(p.id, p.name)}
+          {unread.has(p.id) && ` (${unread.get(p.id)})`}
         </option>
       ))}
     </select>
@@ -252,7 +277,11 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
   return (
     <InteractiveRegion className={styles.filters} role="group" aria-label="Projects">
       {chips.map((p) => {
-        const waiting = needs.get(p.id);
+        const note = unread.get(p.id);
+        // Of a project that was not read, no count is shown: it could only be short.
+        const waiting = note === undefined ? needs.get(p.id) : undefined;
+        const said =
+          waiting === undefined ? note : `${waiting} need${waiting === 1 ? "s" : ""} you`;
         const name = called(p.id, p.name);
         return (
           <button
@@ -263,18 +292,15 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
             aria-pressed={p.id === chosen}
             title={name}
             data-long={name.length > LONG_NAME || undefined}
-            aria-label={
-              waiting === undefined
-                ? undefined
-                : `${name}: ${waiting} need${waiting === 1 ? "s" : ""} you`
-            }
+            aria-label={said === undefined ? undefined : `${name}: ${said}`}
             onFocus={refresh}
             onClick={() => choose(p.id)}
           >
             <span className={styles.dot} aria-hidden="true" />
             <bdi>{name}</bdi>
             {/* A real space: a flex box draws none, but what is read as the chip's text has one. */}
-            {waiting !== undefined && " "}
+            {said !== undefined && " "}
+            {note !== undefined && <span className={styles.unread}>{note}</span>}
             {waiting !== undefined && <span className={styles.waiting}>{waiting}</span>}
           </button>
         );

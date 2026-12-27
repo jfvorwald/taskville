@@ -164,18 +164,20 @@ describe("what is open and its project", () => {
   });
 
   // Breaks if a reconnect that does not come back goes on reading as if it were in touch.
-  it("says the totals are partial once such a reconnect has hung for 1 s", async () => {
+  it("says the engine is offline once such a reconnect has hung for 1 s", async () => {
     const harness = neighbours();
     await mount(harness);
     await expect.poll(() => rows().length, WAIT).toBe(5);
     await expect.poll(partial, WAIT).toBe(0);
     const stream = harness.engine.hold((url) => url.includes("view=city"));
+    const offline = () => page.getByText(/^Engine offline\./).elements().length;
     await filterButton("beta").click(WAIT);
     await expect.poll(() => stream.held(), WAIT).toBe(1);
+    expect(offline()).toBe(0);
+    await expect.poll(offline, WAIT).toBe(1);
     expect(partial()).toBe(0);
-    await expect.poll(partial, WAIT).toBe(1);
     stream.release();
-    await expect.poll(partial, WAIT).toBe(0);
+    await expect.poll(offline, WAIT).toBe(0);
   });
 
   it("asks nothing of another project's feed for the same agent in History", async () => {

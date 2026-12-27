@@ -2,7 +2,13 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { mapCoreHook } from "../../../../../packages/adapters/src/claude-code/core/map.ts";
+import { mapCodexHook } from "../../../../../packages/adapters/src/codex/map.ts";
 import { replay } from "../../../../../packages/domain/src/reducer/index.ts";
+import {
+  type InputEventWire,
+  storedEnvelopeSchemas,
+} from "../../../../../packages/protocol/src/index.ts";
 import { eventLog } from "../../../test/data/fake-city-engine.ts";
 import { createDataStore } from "../../data/store.ts";
 import { SessionProvider } from "../../pairing/session.tsx";
@@ -235,5 +241,190 @@ describe("RecentLine", () => {
     await expect.poll(line, WAIT).toContain("Session started");
     expect(line()).toMatch(/Recent activity unavailable for Project \d+$/);
     expect(line()).not.toContain("Secret");
+  });
+
+  const told = (shown: readonly (typeof events)[number][]) => {
+    const projects = (): readonly DescribedProject[] => [
+      {
+        projectId: "alpha",
+        name: "Kite Fen",
+        state: replay("alpha", shown),
+        attention: [],
+        events: shown,
+      },
+    ];
+    return <RecentLine everySize surface="browser" store={createDataStore()} projects={projects} />;
+  };
+
+  /** A log in which each of two agents has registered. */
+  const twoAgents = () => {
+    const log = eventLog("alpha");
+    const who = (agentId: string) => ({ agentId, sessionId: `s-${agentId}` });
+    const registered = ["ada", "bel"].map((agentId) =>
+      log(
+        "agent.registered",
+        { sourceAgentId: agentId, displayName: agentId, role: "dev", kind: "session" },
+        who(agentId),
+      ),
+    );
+    return { log, who, registered };
+  };
+
+  /** A log's events as the engine stores them, numbered without a break. */
+  const stored = (wire: readonly InputEventWire[]): (typeof events)[number][] =>
+    wire.map(
+      (event, i) =>
+        storedEnvelopeSchemas[event.type].parse({
+          ...event,
+          eventId: `00000000-0000-4000-9000-${(i + 1).toString(16).padStart(12, "0")}`,
+          receivedAt: event.occurredAt,
+          ingestSequence: i + 1,
+          evidenceIds: [],
+        }) as (typeof events)[number],
+    );
+
+  const hook = (tool_name: string, call: string, tool_input: object) => ({
+    hook_event_name: "PreToolUse",
+    session_id: "s1",
+    tool_use_id: call,
+    tool_name,
+    tool_input,
+  });
+  const context = (sourceEventId: string) => ({
+    projectId: "alpha",
+    sourceEventId,
+    receivedAt: "2026-01-15T12:00:00.000Z",
+    late: false,
+  });
+  const patch = (file: string) => ({
+    command: `*** Begin Patch\n*** Update File: notes/${file}\n*** End Patch`,
+  });
+
+  it.each([
+    [
+      "Claude Code",
+      "Reading canopy-index.md",
+      (id: string, file: string) =>
+        mapCoreHook(hook("Read", id, { file_path: `/synthetic/notes/${file}` }), context(id))
+          .events,
+    ],
+    [
+      "Codex",
+      "Editing canopy-index.md",
+      (id: string, file: string) =>
+        mapCodexHook(hook("apply_patch", id, patch(file)), context(id)).events,
+    ],
+  ])("names the file of a marker's own call, as %s tells it", async (_name, words, told_by) => {
+    const [ownStart, ownMarker] = told_by("h1", "canopy-index.md");
+    const [otherStart] = told_by("h2", "windward.md");
+    // A call made beside this one lands between it and its marker.
+    const shown = stored([ownStart, otherStart, ownMarker] as InputEventWire[]);
+    await render(paired(told(shown)));
+    await expect.poll(line, WAIT).toContain(words);
+    expect(line()).not.toContain("windward");
+  });
+
+  const wire = (
+    sourceId: string,
+    sourceEventId: string,
+    type: "tool_call.started" | "activity.started",
+    payload: object,
+  ) =>
+    ({
+      schemaVersion: 1,
+      projectId: "alpha",
+      sourceId,
+      sourceEventId,
+      occurredAt: "2026-01-15T12:00:00.000Z",
+      agentId: "lead",
+      sessionId: "s1",
+      type,
+      payload,
+      provenance: "live",
+      late: false,
+    }) as InputEventWire;
+  const read = { toolCallId: "c1", toolName: "Read", filePaths: ["/synthetic/notes/old.md"] };
+  const guess = { activity: "documenting", heuristic: true };
+
+  it.each([
+    [
+      "a marker that no hook told with the call",
+      wire("cli", "run:1", "tool_call.started", read),
+      wire("cli", "run:2", "activity.started", guess),
+    ],
+    [
+      "another source's marker of the same name",
+      wire("codex", "h1:tool_call.started", "tool_call.started", read),
+      wire("claude-code", "h1:activity.started", "activity.started", guess),
+    ],
+    [
+      "another agent's call of the same name",
+      { ...wire("import", "h1:tool_call.started", "tool_call.started", read), agentId: "scout" },
+      wire("import", "h1:activity.started", "activity.started", guess),
+    ],
+    [
+      "another session's call of the same name",
+      { ...wire("import", "h1:tool_call.started", "tool_call.started", read), sessionId: "s0" },
+      wire("import", "h1:activity.started", "activity.started", guess),
+    ],
+    [
+      "a call told after the marker",
+      wire("import", "h1:activity.started", "activity.started", guess),
+      wire("import", "h1:tool_call.started", "tool_call.started", read),
+    ],
+  ])("keeps the marker's own words, and its doubt, for %s", async (_name, first, second) => {
+    await render(paired(told(stored([first, second] as InputEventWire[]))));
+    await expect.poll(line, WAIT).toContain("Possibly documenting");
+    expect(line()).not.toContain("old.md");
+  });
+
+  const sign = () => document.querySelector('[data-testid="recent-line"] svg');
+
+  it("puts the commit sign beside a commit", async () => {
+    const { log, registered } = twoAgents();
+    const commit = log("git.commit", {
+      repo: "kite-fen",
+      sha: "a".repeat(40),
+      parents: [],
+      subject: "Add the windward panel",
+    });
+    await render(paired(told([...registered, commit])));
+    await expect.poll(line, WAIT).toContain("Add the windward panel");
+    expect(sign()).not.toBeNull();
+  });
+
+  it("puts no commit sign beside anything else", async () => {
+    await render(paired(told(events)));
+    await expect.poll(line, WAIT).toContain("Session started");
+    expect(sign()).toBeNull();
+  });
+
+  it("keeps the age on the smallest window and cuts the sentence before it", async () => {
+    await page.viewport(480, 360);
+    const { log, registered } = twoAgents();
+    const commit = log("git.commit", {
+      repo: "kite-fen",
+      sha: "a".repeat(40),
+      parents: [],
+      subject: "Redraw every windward panel of the seasonal kites for the woodland transect",
+    });
+    // The foot of the smallest window: one line that does not wrap.
+    await render(
+      paired(
+        <div data-testid="foot" style={{ width: 300, overflow: "hidden", whiteSpace: "nowrap" }}>
+          {told([...registered, commit])}
+        </div>,
+      ),
+    );
+    await expect.poll(line, WAIT).toContain("ago");
+    const found = (id: string) => document.querySelector(`[data-testid="${id}"]`) as HTMLElement;
+    const age = found("recent-age");
+    const what = found("recent-what");
+    expect(age.textContent).toMatch(/^ · \d+[smh] ago$/);
+    expect(age.getBoundingClientRect().right).toBeLessThanOrEqual(
+      found("foot").getBoundingClientRect().right,
+    );
+    expect(age.getBoundingClientRect().width).toBeGreaterThan(0);
+    expect(what.scrollWidth).toBeGreaterThan(what.clientWidth);
   });
 });

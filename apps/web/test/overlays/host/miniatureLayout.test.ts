@@ -418,3 +418,85 @@ describe("a card stranded far from its person", () => {
     }
   });
 });
+
+// M11.39: a card belongs to its own person. A place nearer to somebody else costs, and is taken
+// only where there is no other good one.
+describe("a card beside somebody else", () => {
+  const apart = (a: Rect, b: Rect) =>
+    Math.hypot(
+      Math.max(a.left - b.right, b.left - a.right, 0),
+      Math.max(a.top - b.bottom, b.top - a.bottom, 0),
+    );
+  const request = { id: "a", width: 330, height: 108, decision: true };
+  const own = body(500, 400);
+  // Just past the end of the place below, which a request takes first.
+  const neighbour = body(700, 480);
+  const lay = (blocked: readonly Rect[], people: readonly Rect[]) =>
+    layoutCards({
+      viewport: VIEW,
+      reserved: [...CHROME, own, neighbour, ...blocked],
+      people,
+      cards: [{ ...request, body: own }],
+    });
+
+  it("goes to another good place instead", () => {
+    const [card] = lay([], [own, neighbour]).placed;
+    const box = rect(card as PlacedCard);
+    expect(apart(box, own)).toBeLessThan(apart(box, neighbour));
+    expect(card?.line).toBeUndefined();
+  });
+
+  it("goes there all the same where nothing else is free", () => {
+    const only = rect(lay([], [own]).placed[0] as PlacedCard);
+    const fill: Rect[] = [
+      { left: 0, top: 0, right: 1440, bottom: only.top - 5 },
+      { left: 0, top: only.bottom + 5, right: 1440, bottom: 900 },
+      { left: 0, top: 0, right: only.left - 5, bottom: 900 },
+      { left: only.right + 5, top: 0, right: 1440, bottom: 900 },
+    ];
+    const found = lay(fill, [own, neighbour]);
+    expect(found.overflow).toEqual([]);
+    expect(rect(found.placed[0] as PlacedCard)).toEqual(only);
+  });
+
+  it("drops nobody of twelve, and leaves fewer cards beside somebody else", () => {
+    let before = 0;
+    let after = 0;
+    for (let seed = 1; seed <= 15; seed++) {
+      const made = crowd(12, seed);
+      const people = [...made.bodies.values()];
+      const count = (result: LayoutResult) =>
+        result.placed.filter((card) => {
+          const mine = made.bodies.get(card.id) as Rect;
+          const box = rect(card);
+          return people.some((other) => other !== mine && apart(box, other) < apart(box, mine));
+        }).length;
+      const without = layoutCards(made.request);
+      const with_ = layoutCards({ ...made.request, people });
+      expect(with_.overflow, `seed ${seed}`).toEqual([]);
+      expect(faults(made.request, with_), `seed ${seed}`).toEqual([]);
+      before += count(without);
+      after += count(with_);
+    }
+    // In so tight a grid most of those left have no other place at all.
+    expect(after).toBeLessThan(before * 0.75);
+  });
+
+  it("leaves a held card for another once somebody has come to stand beside it", () => {
+    const first = lay([], [own]).placed[0] as PlacedCard;
+    const held = new Map([["a", first]]);
+    // Somebody is now just past the card's end, nearer to it than its own person.
+    const newcomer = body(first.left + first.width + 27 + 6, first.top + 60);
+    const again = (arrival: boolean) =>
+      layoutCards({
+        viewport: VIEW,
+        reserved: [...CHROME, own, newcomer],
+        people: [own, newcomer],
+        cards: [{ ...request, body: own, arrival }],
+        previous: held,
+      }).placed[0] as PlacedCard;
+    // Not while they walk by: only once they stand.
+    expect(rect(again(false))).toEqual(rect(first));
+    expect(apart(rect(again(true)), own)).toBeLessThan(apart(rect(again(true)), newcomer));
+  });
+});

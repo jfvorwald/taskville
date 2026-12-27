@@ -61,6 +61,8 @@ export type ProjectsSource = (() => readonly DescribedProject[]) & {
   readonly subscribe?: (changed: () => void) => () => void;
   /** A project's name as the city lists it, also before its snapshot is in. */
   readonly nameOf?: (projectId: string) => string | undefined;
+  /** Whether the city still has this one to read, heard of or not. It makes no store. */
+  readonly reading?: (projectId: string) => boolean;
 };
 
 /** A teammate's lead for the presenter: the one the agent panel's family shows above it. */

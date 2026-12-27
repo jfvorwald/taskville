@@ -479,7 +479,11 @@ export function createLiveCity(surface: Surface) {
     };
   };
   const nameOf = (projectId: string) => running?.city().projects.get(projectId)?.name;
-  const projects = Object.assign(eachProject, { subscribe: watch, nameOf });
+  const reading = (projectId: string) => {
+    const view = running?.city().projects.get(projectId);
+    return view === undefined || view.connection === "loading";
+  };
+  const projects = Object.assign(eachProject, { subscribe: watch, nameOf, reading });
 
   /** One project's store, made when first asked for. */
   function project(projectId: string): DataStore {

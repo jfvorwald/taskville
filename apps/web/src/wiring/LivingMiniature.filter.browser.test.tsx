@@ -418,13 +418,15 @@ describe("review 396 and the small sizes", () => {
     alpha.release();
     await expect.poll(partial, WAIT).toBe(0);
 
-    // And the city's own stream.
+    // The city's own stream is the engine itself: that is said instead, and "partial" adds nothing.
     await expect.poll(() => harness.engine.openStreams, WAIT).toBe(1);
+    const offline = () => page.getByText(/^Engine offline\./).elements().length;
     const stream = harness.engine.hold((url) => url.includes("view=city"));
     act(() => harness.engine.drop());
-    await expect.poll(partial, WAIT).toBe(1);
+    await expect.poll(offline, WAIT).toBe(1);
+    expect(partial()).toBe(0);
     stream.release();
-    await expect.poll(partial, WAIT).toBe(0);
+    await expect.poll(offline, WAIT).toBe(0);
   });
 
   it("keeps the live row of whoever a filter still draws, one row each", async () => {

@@ -20,6 +20,13 @@ import type { Change, FileOperation } from "./recent.ts";
 // the inspector, the list and the screen reader. Pure: time, time zone and privacy are options.
 // Privacy is applied here, so no string that leaves this module needs hiding afterwards.
 
+/** What a call's wording reads of it, from the state or from its start event. */
+type CalledWith = Pick<ToolCall, "filePaths"> & {
+  readonly toolName?: ToolCall["toolName"] | undefined;
+  readonly summary?: string | undefined;
+  readonly testRun?: boolean | undefined;
+};
+
 export interface DescriptionOptions {
   /** The live or replay clock. */
   readonly now: number;
@@ -41,6 +48,8 @@ export interface DescriptionOptions {
   readonly knownPaths?: readonly string[];
   /** When the agent's latest request opened, answered or not. */
   readonly askedAt?: string;
+  /** The call an activity marker of the change stands for, to name what it is doing. */
+  readonly call?: CalledWith | undefined;
   /** Every session the agent owns. Without it only `ScopedAgent.session` is known. */
   readonly sessions?: readonly Session[];
   /** A teammate's lead, by the agent panel's family rule. Absent where none is recorded. */
@@ -307,7 +316,7 @@ const failureWords = (reason: string | undefined, privacy: boolean): string => {
   return why === undefined ? "Turn failed" : `Turn failed · ${why}`;
 };
 
-function running(call: ToolCall, options: DescriptionOptions): Doing {
+function running(call: CalledWith, options: DescriptionOptions): Doing {
   const { privacy } = options;
   const category = categoryOf(call.toolName);
   const quote = privacy ? undefined : localQuote(call.summary);
@@ -557,7 +566,9 @@ function happened(change: Change, options: DescriptionOptions): string {
     case "activity.ended":
       return "Activity ended";
     case "activity.started":
-      return activityWords(change.activity, change.heuristic);
+      return options.call
+        ? running(options.call, options).line
+        : activityWords(change.activity, change.heuristic);
     case "request.opened":
       // The state never opens it. Whether it ended, and how, a late event does not say.
       if (change.late) return "Earlier request reported";

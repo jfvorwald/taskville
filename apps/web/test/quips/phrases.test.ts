@@ -69,7 +69,25 @@ describe("banter and activity phrases", () => {
   }
 });
 
+// M11.39: a bubble knows only the level, and each level has several causes. A request is a
+// permission or a question; trouble is a failed turn, failed tools or only a long silence; a wait is
+// a turn that ended, finished or not. A line may not claim more than every cause of its level says.
+const CLAIMS: Readonly<Record<(typeof LEVELS)[number], RegExp>> = {
+  needs_you: /denied|refused|blocked|failed|\bdone\b/i,
+  trouble: /did not go|reboot|\bICE\b|stack trace|crash|denied|\bagain\b|\blost\b/i,
+  waiting: /all done|finished|complete|success|shipped/i,
+};
+
 describe("phrase data files", () => {
+  for (const name of FILES) {
+    it(`says nothing in ${name} that may not have happened`, () => {
+      for (const level of LEVELS) {
+        const lines = load(name)[level] as string[];
+        expect(lines.filter((line) => CLAIMS[level].test(line))).toEqual([]);
+      }
+    });
+  }
+
   for (const name of FILES) {
     describe(name, () => {
       for (const level of LEVELS) {

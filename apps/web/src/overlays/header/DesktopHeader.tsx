@@ -130,6 +130,7 @@ export function DesktopHeader(props: DesktopHeaderProps) {
   const troubled = connection === "stale" || connection === "failed";
   const trouble =
     TROUBLE[stream === "stale" ? stream : troubled && stream === "live" ? "behind" : connection];
+  const offline = trouble === TROUBLE.stale || trouble === TROUBLE.failed;
   const { needsYou } = counts;
   const recorded = liveNeedsYou !== undefined;
   const waiting = liveNeedsYou ?? needsYou;
@@ -147,10 +148,11 @@ export function DesktopHeader(props: DesktopHeaderProps) {
           filters={otherProjects}
           everyProject={everyProject}
           crowded={recorded || limited}
+          offline={offline}
         />
       )}
       {/* Under the desktop size the filter is a list, whose first choice is the way back. */}
-      {small && <ProjectPicker everyProject={everyProject} />}
+      {small && <ProjectPicker everyProject={everyProject} offline={offline} />}
       {/* Under the row where it is short; in it at desktop size. */}
       <div className={styles.under} data-header-under="" data-recorded={recorded || undefined}>
         {trouble !== undefined && (
@@ -175,7 +177,8 @@ export function DesktopHeader(props: DesktopHeaderProps) {
             Recorded: <strong>{needsYou}</strong> {needsYou === 1 ? "needs you" : "need you"}
           </p>
         )}
-        {props.partial && (
+        {/* Offline, everything is as last known, and the sentence above says so. */}
+        {props.partial && !offline && (
           <span
             className={styles.partial}
             role="img"

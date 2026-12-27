@@ -33,3 +33,15 @@
   color: var(--tv-text-muted);
   cursor: default;
 }
+
+.turn {
+  display: block;
+  width: 24px;
+  height: 24px;
+  margin: auto;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}

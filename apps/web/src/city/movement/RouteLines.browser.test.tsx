@@ -1,5 +1,6 @@
 import { Canvas, type RootState } from "@react-three/fiber";
 import {
+  AlwaysDepth,
   type Box3,
   Color,
   type InstancedMesh,
@@ -14,6 +15,7 @@ import { eventBuilder, PROJECT, registered } from "../../../test/data/fake-engin
 import { initialState, type ProjectState, reduce } from "../../data/domain.ts";
 import { createDataStore } from "../../data/store.ts";
 import { createAnchorSource } from "../../overlays/host/index.ts";
+import { CityScene } from "../buildings/CityScene.tsx";
 import { CITY_LAYOUT } from "../layout/index.ts";
 import { CityAgents } from "./CityAgents.tsx";
 import { createLabelStore } from "./labels.ts";
@@ -104,7 +106,12 @@ it("shows the way of a walk and names it, until the robot is there", async () =>
       const box = mesh.geometry.boundingBox as Box3;
       expect(box.max.x - box.min.x).toBeGreaterThanOrEqual(0.42);
       const material = mesh.material as MeshBasicMaterial;
-      expect(material).toMatchObject({ depthTest: false, toneMapped: false, transparent: false });
+      expect(material).toMatchObject({
+        depthFunc: AlwaysDepth,
+        depthWrite: true,
+        toneMapped: false,
+        transparent: false,
+      });
       const colors = mesh.geometry.getAttribute("color");
       const cyan = new Color("#35d6ff");
       expect(
@@ -138,6 +145,86 @@ it("shows the way of a walk and names it, until the robot is there", async () =>
     expect(lines()?.count).toBe(0);
     expect(heads.count).toBe(0);
     expect(labels.getSnapshot()[0]?.status).toBe("Testing");
+  } finally {
+    await screen.unmount();
+  }
+}, 60_000);
+
+// M11.39: the ground is drawn after everything that stands, so a route that writes no depth is
+// painted over wherever it lies on the ground, which is nearly everywhere.
+it("shows the way on the ground it lies on", async () => {
+  const b = eventBuilder();
+  const first = registered(b, "a1").reduce(reduce, initialState(PROJECT));
+  const doing = (activity: string): ProjectState =>
+    ({
+      ...first,
+      activity: { ...first.activity, a1: { ...first.activity.a1, activity, heuristic: false } },
+    }) as ProjectState;
+  const store = createDataStore({ now: () => 0 });
+  store.getState().reset(PROJECT);
+  store.getState().applySnapshotState(doing("implementing"));
+
+  let root: RootState | undefined;
+  const screen = await render(
+    <div style={{ width: 800, height: 800 }}>
+      <Canvas
+        orthographic
+        camera={{ position: [30, 40, 30], zoom: 16 }}
+        onCreated={(s) => {
+          s.camera.lookAt(0, 0, 0);
+          root = s;
+        }}
+      >
+        <CityScene />
+        <CityAgents
+          surface="browser"
+          store={store}
+          labels={createLabelStore()}
+          anchors={createAnchorSource()}
+          reducedMotion={false}
+        />
+      </Canvas>
+    </div>,
+  );
+  try {
+    const dots = () => root?.scene.getObjectByName("route-lines") as InstancedMesh | undefined;
+    await vi.waitFor(() => expect(root?.scene.getObjectByName("ground")).toBeDefined(), WAIT);
+    await vi.waitFor(() => expect(dots()).toBeDefined(), WAIT);
+    root?.setFrameloop("never");
+    let seconds = root?.clock.elapsedTime ?? 0;
+    const play = (ms: number) => {
+      for (let t = 0; t < ms; t += 50) {
+        seconds += 0.05;
+        root?.advance(seconds);
+      }
+    };
+    play(200);
+    store.getState().applySnapshotState(doing("testing"));
+    await new Promise((r) => setTimeout(r, 50));
+    play(400);
+    const mesh = dots() as InstancedMesh;
+    expect(mesh.count).toBeGreaterThan(8);
+
+    // Read in the same task as the frame, while the drawing is still there to read.
+    const { gl, camera } = root as RootState;
+    const context = gl.getContext();
+    const { drawingBufferWidth: width, drawingBufferHeight: height } = context;
+    const pixels = new Uint8Array(width * height * 4);
+    play(50);
+    context.readPixels(0, 0, width, height, context.RGBA, context.UNSIGNED_BYTE, pixels);
+    const cyan = [0x35, 0xd6, 0xff];
+    const matrix = new Matrix4();
+    let seen = 0;
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, matrix);
+      const at = new Vector3().setFromMatrixPosition(matrix).project(camera);
+      const x = Math.floor(((at.x + 1) / 2) * width);
+      const y = Math.floor(((at.y + 1) / 2) * height);
+      const found = pixels.subarray((y * width + x) * 4, (y * width + x) * 4 + 3);
+      if (cyan.every((part, c) => Math.abs((found[c] as number) - part) < 40)) seen += 1;
+    }
+    // A dot or two may lie under the robot that walks them.
+    expect(seen / mesh.count).toBeGreaterThan(0.8);
   } finally {
     await screen.unmount();
   }

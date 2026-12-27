@@ -199,7 +199,11 @@ describe("ProjectPicker where the city shows every project", () => {
     let head = 1;
     const told = new Set<() => void>();
     const listed = Object.assign(
-      () => [{ projectId: "unsorted", name: "Unsorted", builtin: true, state: { head } }],
+      () => [
+        { projectId: "unsorted", name: "Unsorted", builtin: true, state: { head } },
+        // Read too: a project the city has not read is named with a word about that.
+        { projectId: "beta", name: "Beta", builtin: false, state: { head: 40 } },
+      ],
       {
         subscribe: (tell: () => void) => {
           told.add(tell);
