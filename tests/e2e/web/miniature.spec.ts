@@ -5,7 +5,8 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
-import { EVERYDAY_SCORE_MS } from "../../../fixtures/moments/index.ts";
+import { EVERYDAY_SCORE_MS, loadMoment, type TimedEvent } from "../../../fixtures/moments/index.ts";
+import { PROJECTS } from "../../../fixtures/moments/sources.ts";
 import { pair, startEngine } from "./miniature/engine.ts";
 import {
   card,
@@ -22,10 +23,11 @@ import { type Stop, tabTo } from "./miniature/keyboard.ts";
 import { type Faults, LOOKS, measure, wear, written } from "./miniature/measure.ts";
 import { buildingAt } from "./miniature/places.ts";
 import { type Awaited_, movements, type Probe, walking } from "./miniature/probe.ts";
+import { ingest, ingested } from "./miniature/replay.ts";
 import { type City, city, STATES, type State, sideBySide } from "./miniature/states.ts";
 import { missing, take, within } from "./miniature/take.ts";
 import { cardBoxes, end, sheet, uncovered, WINDOWS } from "./miniature/windows.ts";
-import { expect, type Page, test } from "./playwright.ts";
+import { type BrowserContext, expect, type Page, test } from "./playwright.ts";
 import { CODES_FILE } from "./support.ts";
 
 test("the miniature code and the web code both survive the limit of outstanding codes", async () => {
@@ -249,6 +251,11 @@ test.describe("the Everyday minute, played as it happens", () => {
     const ageless = (text: string) => text.replace(/\b\d+s\b/, "");
     const names = [...score.tree.matchAll(/- button "(.*)"$/gm)].map((m) => ageless(m[1] ?? ""));
     for (const c of score.cards) soft(names).toContain(ageless(c.text));
+  });
+
+  test("the last change names the file that is read, not the kind of work", () => {
+    const { recent } = minute.frames.get(2_000) as Read;
+    expect(recent.replace(/\s+/g, " ")).toContain("Reading canopy-index.md");
   });
 
   /** The moving moments of the minute at which no card of that figure said it was on the way. */
@@ -786,6 +793,162 @@ test("an update that its card cuts off does not count as shown", async ({ browse
         .locator(asked)
         .evaluate((button) => button.querySelector("[data-added]")?.remove());
     }
+  } finally {
+    await stage.stop();
+  }
+});
+
+/**
+ * Each card that asks whose number is not on its robot: the mark missing or saying another, not
+ * whole in the window, or with a card over it.
+ */
+const unmarked = (page: Page) =>
+  page.evaluate(() => {
+    const asking = [...document.querySelectorAll<HTMLElement>("[data-request]")];
+    const boxes = asking
+      .concat([...document.querySelectorAll<HTMLElement>('[data-testid="agent-label"]')])
+      .filter((c) => c.checkVisibility({ visibilityProperty: true }))
+      .map((c) => c.getBoundingClientRect());
+    return asking.flatMap((card) => {
+      const number = card.firstElementChild?.firstElementChild?.textContent ?? "";
+      const mark = document.querySelector<HTMLElement>(
+        `[data-testid="need-mark"][data-mark="${CSS.escape(card.dataset.agentId ?? "")}"]`,
+      );
+      if (!mark?.checkVisibility({ visibilityProperty: true })) return [`${number}: no mark`];
+      const { left, top, right, bottom } = mark.getBoundingClientRect();
+      if (mark.textContent !== number) return [`${number}: its mark says ${mark.textContent}`];
+      if (left < 0 || top < 0 || right > innerWidth || bottom > innerHeight) {
+        return [`${number}: its mark is cut by the window`];
+      }
+      const under = boxes.some(
+        (b) => left < b.right && right > b.left && top < b.bottom && bottom > b.top,
+      );
+      return under ? [`${number}: a card is over its mark`] : [];
+    });
+  });
+
+for (const viewport of [{ width: 1440, height: 900 }, ...WINDOWS]) {
+  const size = `${viewport.width}x${viewport.height}`;
+  test(`each asking robot carries its card's number, ${size}`, async ({ browser }) => {
+    const stage = await city(browser, "everyday");
+    try {
+      const { page } = await stage.open({ viewport });
+      await expect(page.locator("[data-request]")).toHaveCount(2, { timeout: 30_000 });
+      await expect.poll(() => unmarked(page)).toEqual([]);
+    } finally {
+      await stage.stop();
+    }
+  });
+}
+
+test("an unread project says loading, then not loaded, and offline nothing says partial", async ({
+  browser,
+}) => {
+  const [, lantern] = PROJECTS;
+  const stage = await city(browser, "everyday");
+  try {
+    const unread = {
+      before: (context: BrowserContext) =>
+        context.route(`**/v1/projects/${lantern.id}/snapshot**`, () => {}),
+    };
+    const { page } = await stage.open(unread);
+    const small = await stage.open({ ...unread, viewport: { width: 390, height: 844 } });
+    const tab = (said: string) =>
+      page.getByRole("button", { name: `Lantern Shoal: ${said}`, exact: true });
+    const listed = (said: string) =>
+      small.page.getByRole("option", { name: `Lantern Shoal (${said})`, exact: true });
+    await expect(tab("loading")).toBeVisible();
+    await expect(listed("loading")).toHaveCount(1);
+    // Read in part: the header says so while the engine is there.
+    const partial = page.getByRole("img", { name: "Totals are partial" });
+    await expect(partial).toBeVisible();
+    await stage.engine.stop();
+    await expect(page.locator("body")).toContainText("Engine offline", { timeout: 30_000 });
+    await expect(partial).toHaveCount(0);
+    await expect(tab("not loaded")).toBeVisible();
+    await expect(listed("not loaded")).toHaveCount(1, { timeout: 30_000 });
+  } finally {
+    await stage.stop();
+  }
+});
+
+test("the last change is named by its call only where both carry one hook's ID", async ({
+  browser,
+}) => {
+  const moment = loadMoment("everyday");
+  const stage = await city(browser, "everyday");
+  try {
+    const { page } = await stage.open();
+    const recent = page.getByTestId("recent-line");
+    // Both requests are in: what comes now is the last change.
+    await expect(page.locator("[data-request]")).toHaveCount(2, { timeout: 30_000 });
+    // The first read again, under new IDs: its start and its activity marker. A marker like the
+    // one before it is no change, so the second says another kind of work.
+    const run = ingested(moment).filter((e) => e.atMs === 1_000);
+    // Dated now: the held request is as young as the page, and these have to be younger.
+    const again = (
+      file: string,
+      [started, marked]: readonly [string, string],
+      activity: string,
+      toolName: string,
+    ) =>
+      run.map((event) => {
+        const marker = event.input.type === "activity.started";
+        const path = `/synthetic/kite-fen/notes/${file}.md`;
+        const input = {
+          ...event.input,
+          sourceEventId: `${marker ? marked : started}:${event.input.type}`,
+          payload: marker
+            ? { ...event.input.payload, activity }
+            : { ...event.input.payload, toolCallId: file, toolName, filePaths: [path] },
+        } as TimedEvent["input"];
+        return { ...event, atMs: Date.now() - stage.epoch, input };
+      });
+    // One hook's start and another's marker: only the kind of work can be said.
+    const apart = again("eelgrass", ["one", "other"], "researching", "Read");
+    await ingest(stage.engine, apart, stage.epoch);
+    await expect(recent).toContainText("Researching");
+    await expect(recent).not.toContainText("eelgrass");
+    const paired = again("samphire", ["both", "both"], "implementing", "Edit");
+    await ingest(stage.engine, paired, stage.epoch);
+    await expect(recent).toContainText("Editing samphire.md");
+  } finally {
+    await stage.stop();
+  }
+});
+
+test("the smallest window cuts the sentence of the last change and keeps its age whole", async ({
+  browser,
+}) => {
+  const stage = await city(browser, "everyday");
+  try {
+    const { page } = await stage.open({ viewport: { width: 480, height: 360 } });
+    await expect(page.locator("[data-request]")).toHaveCount(2, { timeout: 30_000 });
+    // The fixture's commit again, after both requests, with a subject too long for the line.
+    const subject = "Add windward color samples for every kite of the autumn shelf";
+    const commits = ingested(loadMoment("everyday")).filter((e) => e.input.type === "git.commit");
+    const sha = "cc33000000000000000000000000000000000001";
+    await ingest(
+      stage.engine,
+      commits.map((event) => {
+        const input = {
+          ...event.input,
+          sourceEventId: `commit:${sha}`,
+          payload: { ...event.input.payload, sha, subject },
+        } as TimedEvent["input"];
+        // Dated now, so that it is the last change.
+        return { ...event, atMs: Date.now() - stage.epoch, input };
+      }),
+      stage.epoch,
+    );
+    await expect(page.getByTestId("recent-line")).toContainText(subject);
+    const age = { selector: '[data-testid="recent-age"]', count: 1, text: /ago$/ };
+    await expect.poll(() => missing(page, [age])).toBeNull();
+    const over = await page
+      .getByTestId("recent-what")
+      .first()
+      .evaluate((what) => what.scrollWidth - what.clientWidth);
+    expect(over, "the sentence is what is cut").toBeGreaterThan(0);
   } finally {
     await stage.stop();
   }
