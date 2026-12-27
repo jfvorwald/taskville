@@ -1411,6 +1411,17 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     for (const w of walkers.values()) settle(w);
   }
 
+  /** Walks everyone on to `nowMs`, `ms` later, and takes up what has lasted by then. */
+  function advance(ms: number, nowMs: number) {
+    if (reducedMotion) {
+      confirm(nowMs);
+      for (const w of walkers.values()) snap(w);
+    } else {
+      walk(ms);
+      confirm(nowMs);
+    }
+  }
+
   /** Somebody finished a walk since the last look for room. */
   let arrived = false;
 
@@ -1425,8 +1436,8 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       // A long gap is a hidden page, which `tick` or the rebuild takes up.
       const { nowMs, place } = syncOptions;
       const ms = nowMs === undefined || lastTick === undefined ? 0 : nowMs - lastTick;
-      if (ms > 0 && ms < REBUILD_AFTER_MS && place !== true && !reducedMotion) {
-        walk(ms);
+      if (nowMs !== undefined && ms > 0 && ms < REBUILD_AFTER_MS && place !== true) {
+        advance(ms, nowMs);
         lastTick = nowMs;
       }
       const seen = new Set<string>();
@@ -1544,13 +1555,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     tick(nowMs) {
       const dt = lastTick === undefined ? 0 : Math.max(0, nowMs - lastTick);
       lastTick = nowMs;
-      if (reducedMotion) {
-        confirm(nowMs);
-        for (const w of walkers.values()) snap(w);
-      } else {
-        walk(dt);
-        confirm(nowMs);
-      }
+      advance(dt, nowMs);
       let freed = false;
       for (const w of walkers.values()) {
         if (helperArrived(w)) arrived = true;

@@ -103,10 +103,38 @@ describe("a sync between two frames", () => {
   });
 });
 
+// A new destination counts once it has lasted 350 ms. That wait may end between two frames.
+describe("a request after the wait for a destination ran out unseen", () => {
+  /** Asked at 400 ms, sent off at 0, with frames drawn up to `frameMs`. */
+  function asked(frameMs: number, reducedMotion = false) {
+    const nav = createNavigator({ confirmMs: CONFIRM_MS });
+    nav.sync([work("workshop")], { place: true });
+    nav.tick(0);
+    nav.sync([work("archives")], { nowMs: 0 });
+    nav.setReducedMotion(reducedMotion);
+    for (let now = 16; now <= frameMs; now += 16) nav.tick(now);
+    nav.sync([work("archives", true)], { nowMs: 400 });
+    for (let now = 400; now <= 30_000; now += 16) nav.tick(now);
+    const a = nav.get("a");
+    if (!a) throw new Error("no walker");
+    return { x: a.x, z: a.z, toward: a.stoppedToward };
+  }
+
+  it.each([false, true])(
+    "takes the trip up first, so that no frame between is needed (reduced motion: %s)",
+    (reducedMotion) => {
+      // A frame at 368 ms saw the wait run out; with the last one at 336 ms none did.
+      const seen = asked(368, reducedMotion);
+      const unseen = asked(336, reducedMotion);
+      expect(unseen.toward).toBe(seen.toward);
+      expect(gap(unseen, seen)).toBeLessThan(0.1);
+    },
+  );
+});
+
 // The same events at the same times, drawn at four frame lengths. They are not quite the same
-// places: `tick` takes up a destination only on a frame, so after its 350 ms wait a walk starts up
-// to one frame late, and a request then finds the walker elsewhere. Without that wait the same
-// recording ends within 17 cm at every length.
+// places: between two events a walk starts only on a frame, after its 350 ms wait, so it can start
+// up to one frame late, and a request then finds the walker elsewhere.
 describe("one recording at four frame lengths", () => {
   const START = ["workshop", "test_lab", "review", "security", "archives", "dispatch"] as const;
   // When, who, where to, and whether it asks there.
@@ -153,7 +181,7 @@ describe("one recording at four frame lengths", () => {
   it.each([
     ["50 ms", [50], 0.1],
     ["uneven", [33, 120, 16, 70], 0.2],
-    ["200 ms", [200], 0.8],
+    ["200 ms", [200], 0.25],
   ])("at %s frames stands everybody as near to the 16 ms places as said", (_, frames, limit) => {
     const fine = play([16]);
     const apart = play(frames).map((at, i) => gap(at, fine[i] as { x: number; z: number }));
