@@ -1022,6 +1022,7 @@ it("puts no card of the Everyday moment beside somebody else", async () => {
     for (const card of asking) {
       const box = card.getBoundingClientRect();
       const own = people.find(([id]) => id === card.dataset.agentId)?.[1] as Box;
+      if (gapBetween(box, own) > 60) found.push(`${card.textContent?.slice(0, 16)} is far off`);
       for (const [id, body] of people) {
         if (id === card.dataset.agentId) continue;
         const who = movementLabels.getSnapshot().find((row) => row.id === id)?.name;
@@ -1076,7 +1077,9 @@ const cornerOf = (card: HTMLElement | undefined) => {
   return box === undefined ? undefined : [Math.round(box.left), Math.round(box.top)];
 };
 const numbered = (number: string) =>
-  cards().find((card) => card.dataset.request !== undefined && card.innerText.startsWith(number));
+  cards().find(
+    (card) => card.dataset.request !== undefined && card.textContent?.startsWith(number),
+  );
 
 it("keeps the card that was clicked where it is while its panel opens", async () => {
   await halfWay();
@@ -1157,6 +1160,52 @@ it("grows a card away from whoever stands at its end when its words get longer",
   expect(at("a1").right).toBe(before.right);
   expect(at("a1").bottom).toBeLessThanOrEqual(before.bottom);
   movementLabels.set([]);
+});
+
+it("keeps the card that has the keyboard's focus, also when the mouse has passed over it", async () => {
+  const { stand, card, at } = await flatCity({ a1: [350, 400], b1: [1100, 650] });
+  await pause(1000);
+  await userEvent.keyboard("{Tab}");
+  card("a1").focus();
+  expect(card("a1").matches(":focus-visible")).toBe(true);
+  await userEvent.hover(card("a1"));
+  await userEvent.hover(card("b1"));
+  await userEvent.unhover(card("b1"));
+  const before = at("a1");
+  stand("a1", 350, 760);
+  await pause(1500);
+  expect(at("a1")).toEqual(before);
+  card("a1").blur();
+  await vi.waitFor(() => expect(at("a1").top).toBeGreaterThan(before.top + 200), WAIT);
+  movementLabels.set([]);
+});
+
+it("brings a request's card back to its robot once what was in the way has gone", async () => {
+  const { engine, last } = askers(1);
+  await appOn(engine, "p");
+  const card = () => requestCard(`${last}-first`) as HTMLElement;
+  const gap = () => {
+    const own = bodies().get(last) as Box;
+    return gapBetween(card().getBoundingClientRect(), own);
+  };
+  await vi.waitFor(() => expect(gap()).toBeLessThan(17), WAIT);
+  // Something lies all round the robot for a while.
+  const own = bodies().get(last) as Box;
+  const root = document.querySelector('[data-testid="overlay-root"]') as HTMLElement;
+  const from = root.getBoundingClientRect();
+  const block = document.createElement("p");
+  Object.assign(block.style, {
+    position: "absolute",
+    margin: "0",
+    left: `${own.left - from.left - 60}px`,
+    top: `${own.top - from.top - 60}px`,
+    width: `${own.right - own.left + 120}px`,
+    height: `${own.bottom - own.top + 120}px`,
+  });
+  root.append(block);
+  await vi.waitFor(() => expect(gap()).toBeGreaterThan(40), WAIT);
+  block.remove();
+  await vi.waitFor(() => expect(gap()).toBeLessThan(17), { timeout: 8_000 });
 });
 
 it("counts an arrival once, and moves only a card the newcomer crowds", async () => {

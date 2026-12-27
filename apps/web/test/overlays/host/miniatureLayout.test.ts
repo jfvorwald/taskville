@@ -336,6 +336,20 @@ describe("where a card set apart goes", () => {
     expect(length(middle)).toBeLessThanOrEqual(270);
   });
 
+  it("keeps a request close to its robot rather than in the margin", () => {
+    const person = body(400, 450);
+    const found = place(person, [around(person, 20)], { decision: true }) as PlacedCard;
+    const gap = Math.max(
+      person.left - found.left - found.width,
+      found.left - person.right,
+      person.top - found.top - found.height,
+      found.top - person.bottom,
+    );
+    expect(gap).toBeLessThanOrEqual(48);
+    // With nothing that close, the margin is as good for it as for anybody.
+    expect(place(person, [around(person, 60)], { decision: true })?.left).toBe(24);
+  });
+
   it("leaves a short line's card alone when its person settles", () => {
     const person = body(1000, 450);
     const first = place(person, [around(person, 60)]) as PlacedCard;
@@ -542,6 +556,67 @@ describe("the card the viewer holds", () => {
     expect(found.placed.map((c) => c.id)).toEqual(["asks"]);
     expect(found.overflow).toEqual(["held"]);
   });
+
+  it("gives way to such a request also where the row for the rest is in its place", () => {
+    // Two slots: the request fits only the upper one, and the row fits both.
+    const found = layoutCards({
+      viewport: { width: 420, height: 200 },
+      reserved: [
+        { left: 0, top: 96, right: 420, bottom: 106 },
+        { left: 0, top: 106, right: 20, bottom: 200 },
+        { left: 384, top: 106, right: 420, bottom: 200 },
+      ],
+      cards: [
+        { id: "asks", width: 360, height: 70, decision: true },
+        { id: "held", width: 250, height: 70, held: true },
+        { id: "rest", width: 250, height: 70 },
+      ],
+      previous: new Map([["held", { left: 40, top: 112, width: 250, height: 70 }]]),
+      row: { width: 340, height: 48 },
+    });
+    expect(found.placed.map((c) => c.id)).toEqual(["asks"]);
+  });
+
+  it("has room to grow the other way, which the row leaves free", () => {
+    const found = layoutCards({
+      viewport: { width: 600, height: 400 },
+      reserved: [{ left: 505, top: 0, right: 600, bottom: 400 }],
+      cards: [{ id: "held", width: 300, height: 74, held: true }],
+      previous: new Map([["held", { left: 300, top: 300, width: 200, height: 74 }]]),
+      row: { width: 240, height: 48 },
+      listed: true,
+    });
+    expect(found.placed[0]).toMatchObject({ left: 200, top: 300 });
+  });
+});
+
+describe("a request that had to open away from its robot", () => {
+  const own = body(500, 400);
+  const size = { width: 288, height: 104 };
+  const far = { left: 24, top: 80, ...size };
+  const lay = (options: Partial<LayoutCard>, blocked: readonly Rect[] = []) =>
+    layoutCards({
+      viewport: VIEW,
+      reserved: [...CHROME, own, ...blocked],
+      cards: [{ id: "a", ...size, decision: true, body: own, ...options }],
+      previous: new Map([["a", far]]),
+    }).placed[0] as PlacedCard;
+
+  it("goes back beside it once there is room, and not before it is asked to", () => {
+    expect(lay({})).toMatchObject({ left: 24, top: 80 });
+    expect(lay({ back: true }).line).toBeUndefined();
+  });
+
+  it("goes back close to it where there is none right beside it", () => {
+    const around = { left: 460, top: 296, right: 540, bottom: 430 };
+    const found = lay({ back: true }, [around]);
+    expect(found.left + found.width).toBeGreaterThan(400);
+  });
+
+  it("stays where it is while there is none", () => {
+    const around = { left: 180, top: 192, right: 820, bottom: 560 };
+    expect(lay({ back: true }, [around])).toMatchObject({ left: 24, top: 80 });
+  });
 });
 
 describe("a card whose words grow", () => {
@@ -570,6 +645,24 @@ describe("a card whose words grow", () => {
     expect(rect(lay(left, 302, 104))).toEqual({ ...left, left: left.left - 14 });
     const above = { left: 380, top: own.top - 8 - 104, right: 668, bottom: own.top - 8 };
     expect(rect(lay(above, 288, 126))).toEqual({ ...above, top: above.top - 22 });
+  });
+
+  it("does not grow up to somebody else", () => {
+    const mine = body(700, 400);
+    const other = body(398, 400);
+    const found = layoutCards({
+      viewport: VIEW,
+      reserved: [...CHROME, mine, other],
+      people: [mine, other],
+      cards: [{ id: "a", width: 230, height: 74, body: mine }],
+      previous: new Map([["a", { left: 500, top: 340, width: 160, height: 74 }]]),
+    }).placed[0] as PlacedCard;
+    const gap = (to: Rect) =>
+      Math.hypot(
+        Math.max(found.left - to.right, to.left - found.left - found.width, 0),
+        Math.max(found.top - to.bottom, to.top - found.top - found.height, 0),
+      );
+    expect(gap(mine)).toBeLessThan(gap(other));
   });
 
   it("keeps its first corner while there is room, and when it shrinks", () => {

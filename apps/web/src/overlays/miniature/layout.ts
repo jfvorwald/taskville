@@ -33,6 +33,8 @@ export interface LayoutCard {
   readonly pinned?: boolean | undefined;
   /** Under the pointer, in focus or selected: it stays where it is, whoever else has to move. */
   readonly held?: boolean | undefined;
+  /** A request that has stood away from its robot for a while: it goes back to it if it can. */
+  readonly back?: boolean | undefined;
 }
 
 /** Where a card was, and how large: one of another size now may have to grow the other way. */
@@ -88,6 +90,8 @@ const BESIDE = 16;
 const KEEP_WITHIN = 440;
 /** A line longer than this is a long one (the approved pictures). */
 const LONG = 270;
+/** How far from its robot a request may stand before a margin is as good. */
+const CLOSE_BY = 48;
 /** What a long line's card, and one across the city from its person, or above a request, cost. */
 const PAST_LONG = 2;
 const OTHER_SIDE = 150;
@@ -326,8 +330,14 @@ function cheapest(
   return best;
 }
 
-/** The best place whose line is not a long one, nearest places looked at first. */
-function nearby(board: Board, card: LayoutCard, body: Rect, clear = false): Candidate | undefined {
+/** The best place within `reach` of the person, nearest places looked at first. */
+function nearby(
+  board: Board,
+  card: LayoutCard,
+  body: Rect,
+  clear = false,
+  reach = LONG,
+): Candidate | undefined {
   const { width, height } = board.request.viewport;
   const centre = (body.left + body.right) / 2;
   const middle = (body.top + body.bottom) / 2;
@@ -339,7 +349,7 @@ function nearby(board: Board, card: LayoutCard, body: Rect, clear = false): Cand
     for (let top = middle - LONG - card.height; top <= middle + LONG; top += 12) {
       if (top < EDGE || top + card.height > height - EDGE) continue;
       const away = distance(body, boxAt(card, { left, top }));
-      if (away <= LONG) places.push({ at: { left, top }, away });
+      if (away <= reach) places.push({ at: { left, top }, away });
     }
   }
   places.sort((a, b) => a.away - b.away);
@@ -359,16 +369,19 @@ const short = (found: Candidate | undefined): found is Candidate =>
 
 /**
  * Beside the person; else in a margin while its line stays short, since a card out there covers
- * none of the city; else near them; else in a margin all the same, or anywhere. A place beside
- * somebody else is left for any of the good ones that is not.
+ * none of the city; else near them; else in a margin all the same, or anywhere. A request looks
+ * close to its robot before any margin. A place beside somebody else is left for any of the good
+ * ones that is not.
  */
 function place(board: Board, card: LayoutCard): Candidate | undefined {
   const { body } = card;
   const next = body === undefined ? undefined : cheapest(board, card, beside(card, body));
   if (next !== undefined && !next.crowds) return next;
+  const near = body !== undefined && board.close;
+  const by = near && card.decision === true ? nearby(board, card, body, true, CLOSE_BY) : undefined;
+  if (by !== undefined) return by;
   const edge = cheapest(board, card, margins(board.request, card));
   if (short(edge) && !edge.crowds) return edge;
-  const near = body !== undefined && board.close;
   if (near && (next !== undefined || short(edge))) {
     const clear = nearby(board, card, body, true);
     if (short(clear)) return clear;
@@ -398,8 +411,16 @@ function regrown(card: LayoutCard, { left, top, width, height }: Before): Point[
 function kept(board: Board, card: LayoutCard): Candidate | undefined {
   const last = board.request.previous?.get(card.id);
   if (last === undefined) return undefined;
-  const found = candidate(board, card, last) ?? cheapest(board, card, regrown(card, last));
+  // Not up to somebody else, unless the viewer holds it.
+  const found =
+    candidate(board, card, last) ?? cheapest(board, card, regrown(card, last), card.held !== true);
   if (found === undefined) return undefined;
+  if (card.back === true && card.body !== undefined && found.line !== undefined) {
+    const home =
+      cheapest(board, card, beside(card, card.body), true) ??
+      nearby(board, card, card.body, true, CLOSE_BY);
+    if (home !== undefined && home.cost < found.cost - WORTH_MOVING) return home;
+  }
   const length = found.line === undefined ? 0 : lengthOf(found.line);
   if (length > KEEP_WITHIN) return undefined;
   const wrong = found.crowds || (card.settle === true && length > LONG);
@@ -446,7 +467,8 @@ function run(
     );
     if (keep) {
       // One that may move chooses after those that stay, so that it moves nobody else.
-      const moves = (card: LayoutCard) => Number(card.settle === true || card.arrival === true);
+      const moves = ({ settle, arrival, back }: LayoutCard) =>
+        Number(settle === true || arrival === true || back === true);
       hold([...group].sort((a, b) => moves(a) - moves(b)));
     }
     for (const card of group.filter((one) => !stays.has(one))) {
@@ -533,14 +555,7 @@ function settle(request: LayoutRequest, reserved: readonly Rect[]): LayoutResult
     // Held places may strand somebody where choosing again together would not.
     if (best.overflow.length === 0 && !stranded(best)) break;
   }
-  const result = best as LayoutResult;
-  // Nor may the card the viewer holds be why a request has none.
-  const unasked = ({ overflow }: LayoutResult) =>
-    request.cards.filter((c) => c.decision === true && overflow.includes(c.id)).length;
-  if (unasked(result) === 0 || !request.cards.some((c) => c.held === true)) return result;
-  const cards = request.cards.map((card) => ({ ...card, held: false }));
-  const free = settle({ ...request, cards }, reserved);
-  return unasked(free) < unasked(result) ? free : result;
+  return best as LayoutResult;
 }
 
 /** A free place for the row, low in the view, at an edge if it can be, and off a held card. */
@@ -555,7 +570,12 @@ function rowPlace(request: LayoutRequest, size: { width: number; height: number 
   });
   const held = request.cards.flatMap((card) => {
     const last = card.held === true ? request.previous?.get(card.id) : undefined;
-    return last === undefined ? [] : [boxAt(card, last)];
+    if (last === undefined) return [];
+    // With the room it may need to grow either way.
+    const { left, top, right, bottom } = boxAt(card, last);
+    const wider = Math.max(0, card.width - (last.width ?? card.width));
+    const higher = Math.max(0, card.height - (last.height ?? card.height));
+    return [{ left: left - wider, top: top - higher, right, bottom }];
   });
   for (const taken of [[...request.reserved, ...held], request.reserved]) {
     for (let top = height - EDGE - size.height; top >= EDGE; top -= 8) {
@@ -569,6 +589,17 @@ function rowPlace(request: LayoutRequest, size: { width: number; height: number 
 }
 
 export function layoutCards(request: LayoutRequest): LayoutResult {
+  const found = arrange(request);
+  // The card the viewer holds may not be why a request has none.
+  const unasked = ({ overflow }: LayoutResult) =>
+    request.cards.filter((c) => c.decision === true && overflow.includes(c.id)).length;
+  if (unasked(found) === 0 || !request.cards.some((c) => c.held === true)) return found;
+  const cards = request.cards.map((card) => ({ ...card, held: false }));
+  const free = arrange({ ...request, cards });
+  return unasked(free) < unasked(found) ? free : found;
+}
+
+function arrange(request: LayoutRequest): LayoutResult {
   if (request.row === undefined) return settle(request, request.reserved);
   if (request.listed !== true) {
     const first = settle(request, request.reserved);
