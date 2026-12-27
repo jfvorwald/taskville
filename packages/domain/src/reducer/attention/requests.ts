@@ -614,21 +614,16 @@ function earliestNoticeTime(notice: PendingRequest, from: string): string {
   );
 }
 
-/** Two questions or plans from one agent, each waiting for its own answer in the session. */
-function differentQuestions(a: PendingRequest, b: PendingRequest): boolean {
-  return (
-    (a.toolName === "AskUserQuestion" || a.toolName === "ExitPlanMode") &&
-    a.unheldBridge === true &&
-    b.unheldBridge === true &&
-    a.inputPreview !== b.inputPreview
-  );
+/** Two requests of one agent for different things, each waiting for its own answer in the session. */
+function askDifferentThings(a: PendingRequest, b: PendingRequest): boolean {
+  return a.unheldBridge === true && b.unheldBridge === true && a.inputPreview !== b.inputPreview;
 }
 
 /**
  * "One prompt, one red state": an open permission request with the same session, agent, and tool
  * name (both absent counts as the same). A request without a session never merges, two
  * held requests stay separate, as do two heuristic worker prompts from different teammates and
- * two different questions or plans.
+ * two unheld requests for different things.
  * Among several candidates the earliest opened wins, then the smallest ID, independent of key
  * order. A bridge that also joins a nameless notice takes only a unique ordinary named record.
  */
@@ -660,7 +655,7 @@ function mergeTarget(
           (incoming.heuristic === true && isBridgeRequest(candidate)))) ||
       // Two worker prompts (#120) are two teammates' prompts, never one.
       (candidate.heuristic === true && incoming.heuristic === true) ||
-      differentQuestions(candidate, incoming)
+      askDifferentThings(candidate, incoming)
     ) {
       continue;
     }

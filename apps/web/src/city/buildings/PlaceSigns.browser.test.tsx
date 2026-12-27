@@ -5,6 +5,7 @@ import { worldAnchors } from "../../overlays/host/index.ts";
 import { CITY_LAYOUT } from "../layout/index.ts";
 import { agentAnchorId } from "../movement/anchorId.ts";
 import { movementLabels } from "../movement/labels.ts";
+import { CityCamera } from "./CityCamera.tsx";
 import { PlaceSigns } from "./PlaceSigns.tsx";
 
 // M11.18: the signs are placed by who waits at Security, which is looked at as anchors move.
@@ -67,5 +68,34 @@ it("writes a place's name on the city without a box, after a small dot", async (
   } finally {
     root.removeProperty("--tv-surface");
     root.removeProperty("--tv-text");
+  }
+});
+
+// M11.40: it went to the side of its roof for a clash of half a pixel, onto a request's place.
+it("keeps a name above its roof when its letters are a little wider", async () => {
+  await render(
+    <div style={{ width: 1440, height: 900 }}>
+      <Canvas orthographic>
+        <CityCamera layout={CITY_LAYOUT} />
+        <PlaceSigns layout={CITY_LAYOUT} />
+      </Canvas>
+    </div>,
+  );
+  const sign = () => document.querySelector('[data-place-sign="archives"]') as HTMLElement;
+  await vi.waitFor(() => expect(sign()?.style.left).toBeTruthy());
+  const at = async (width: number) => {
+    sign().style.boxSizing = "border-box";
+    sign().style.width = `${width}px`;
+    // The observer tells the new size, and the next frame places the signs.
+    await new Promise((done) => setTimeout(done, 200));
+    expect(sign().hidden).toBe(false);
+    return sign().getBoundingClientRect();
+  };
+  const before = await at(80);
+  for (const width of [84, 88, 92, 96]) {
+    const box = await at(width);
+    expect(box.width).toBeCloseTo(width, 0);
+    expect(box.bottom, `${width}`).toBeCloseTo(before.bottom, 0);
+    expect(Math.abs(box.left - before.left), `${width}`).toBeLessThanOrEqual(24);
   }
 });

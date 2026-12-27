@@ -5,23 +5,27 @@ import {
   BufferAttribute,
   BufferGeometry,
   CanvasTexture,
+  Color,
   DynamicDrawUsage,
   MeshBasicMaterial,
   PlaneGeometry,
   type Scene,
 } from "three";
 import type { CityLayout } from "../layout/index.ts";
+import { duskShare } from "../lighting/emissive.ts";
 import { LAMP_POLE_HEIGHT } from "./BreakProps.tsx";
 import { shapesBuilding } from "./Buildings.tsx";
 import { PLAZA_HEIGHT } from "./Ground.tsx";
 import { Instances, type InstanceTransform } from "./Instances.tsx";
-import type { CityMaterials } from "./materials.ts";
+import { type CityMaterials, useEmissiveLevel } from "./materials.ts";
 import { buildingParts, doorThreshold } from "./parts.ts";
 import { CROWN_SIZE, CROWN_TIERS, POLE_HEIGHT, TRUNK_HEIGHT } from "./Scenery.tsx";
 
 type LightPosition = readonly [x: number, y: number, z: number];
 const FALLBACK_KEY: LightPosition = [-0.44, 1, 0.34];
 const SHADOW_Y = PLAZA_HEIGHT + 0.002;
+/** As the spill's own color has it. */
+const PLAZA_TINT = new Color(1, 1, 1);
 const sceneKeys = new WeakMap<
   Scene,
   { position: LightPosition; listeners: Set<(position: LightPosition) => void> }
@@ -338,6 +342,9 @@ export function GroundLight({
     [resources, shadows],
   );
 
+  // The street lamps' pools come with the evening. The plaza's own light is on all day.
+  const street = duskShare(useEmissiveLevel());
+  const pools = useMemo(() => new Color().setScalar(street), [street]);
   const items = useMemo(() => {
     const thresholds = layout.areas.map((area): InstanceTransform => {
       const door = doorThreshold(area);
@@ -350,7 +357,12 @@ export function GroundLight({
     });
     const spills: InstanceTransform[] = [];
     for (const lamp of [...layout.props.lamps, ...breakLamps(layout)]) {
-      spills.push({ x: lamp.x, y: 0.085, z: lamp.z, scale: { x: 2.7, y: 1, z: 2.7 } });
+      spills.push({
+        x: lamp.x,
+        y: 0.085,
+        z: lamp.z,
+        scale: { x: 2.7, y: 1, z: 2.7 },
+      });
     }
     spills.push({
       x: layout.plaza.cx,
@@ -358,8 +370,9 @@ export function GroundLight({
       z: layout.plaza.cz,
       scale: { x: 4.8, y: 1, z: 4.8 },
     });
-    return { spills, thresholds };
-  }, [layout]);
+    const tints = spills.map((_, i) => (i < spills.length - 1 ? pools : PLAZA_TINT));
+    return { spills, thresholds, tints };
+  }, [layout, pools]);
 
   // Live colors, so that the light follows the same clock and palette: the lamps' own under the
   // lamps, the doors' on the steps.
@@ -375,7 +388,12 @@ export function GroundLight({
         frustumCulled={false}
         matrixAutoUpdate={false}
       />
-      <Instances geometry={resources.plane} material={resources.spill} items={items.spills} />
+      <Instances
+        geometry={resources.plane}
+        material={resources.spill}
+        items={items.spills}
+        tints={items.tints}
+      />
       <Instances
         geometry={resources.plane}
         material={resources.thresholds}

@@ -32,6 +32,8 @@ function inView(corners: readonly Vector3[], m: Matrix4["elements"]): boolean {
 }
 
 const SIGN_GAP = 4;
+/** How far a sign moves along its roof before it leaves the place above it. */
+const SIGN_NUDGE = 12;
 const MIN_SIGN_VIEW = 540;
 const COURIER_WIDTH = 36;
 const COURIER_HEIGHT = 70;
@@ -242,6 +244,8 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
       const front = screenY(low);
       const choices = [
         { center, bottom: above },
+        { center: center - SIGN_NUDGE, bottom: above },
+        { center: center + SIGN_NUDGE, bottom: above },
         { center: leftSide, bottom: screenY(top) + height },
         { center: rightSide, bottom: screenY(top) + height },
         { center: leftSide, bottom: above },

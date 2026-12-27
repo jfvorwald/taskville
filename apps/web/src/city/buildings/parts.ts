@@ -11,7 +11,7 @@ export type PartShape =
   | "coping"
   | "floor"
   | "panel"
-  // A strip of light under a roof's edge: a lamp of the city, not a door or a window.
+  // A strip of light on a building: a lamp of the city, not a door or a window.
   | "eave-light"
   | "sawtooth"
   | "skylight-cap"
@@ -160,7 +160,7 @@ function features(
           0.17,
           h - 0.8,
           0.02,
-          "box",
+          "eave-light",
           0.83,
         ),
         part("feature", "dark", 0, top + 0.115, 0, 2.65, 0.23, 2.6),
@@ -308,6 +308,8 @@ export interface WindowSite {
   z: number;
   yaw: number;
   color: string;
+  /** Lit by day already. The other panes with a light in them come on at dusk. */
+  byDay: boolean;
 }
 
 const WINDOW_SPACING = 0.94;
@@ -315,7 +317,10 @@ const WINDOW_MARGIN = 0.76;
 const ROW_START = 1.58;
 const ROW_STEP = 1.19;
 const ROW_TOP_CLEARANCE = 0.39;
-const PANE_COLORS = ["#ffe4af", "#43c9fa", "#d5f6ff", "#214665", "#2c3f5e"];
+/** A window with nobody's light on. */
+export const DARK_PANE = "#2c3f5e";
+const LIT_PANES = ["#ffe4af", "#43c9fa", "#d5f6ff"];
+const PANE_COLORS = [...LIT_PANES, "#214665", DARK_PANE];
 
 /** How much narrower the wall is than the footprint, both sides together. */
 function wallInset(id: AreaId): number {
@@ -326,11 +331,11 @@ function wallSites(
   areaId: AreaId,
   wallWidth: number,
   height: number,
-  place: (along: number, y: number) => Omit<WindowSite, "areaId" | "color">,
+  place: (along: number, y: number) => Omit<WindowSite, "areaId" | "color" | "byDay">,
   skip: (along: number) => boolean,
-): WindowSite[] {
+): Array<Omit<WindowSite, "byDay">> {
   const columns = Math.floor((wallWidth - WINDOW_MARGIN * 2) / WINDOW_SPACING) + 1;
-  const sites: WindowSite[] = [];
+  const sites: Array<Omit<WindowSite, "byDay">> = [];
   for (let y = ROW_START; y <= height - ROW_TOP_CLEARANCE; y += ROW_STEP) {
     for (let c = 0; c < columns; c++) {
       const along = (c - (columns - 1) / 2) * WINDOW_SPACING;
@@ -347,6 +352,7 @@ function wallSites(
 function areaWindows(area: WorkAreaLayout): WindowSite[] {
   if (area.id === "security") return [];
   const { cx, cz, halfX, halfZ } = area.footprint;
+  let lit = 0;
   return [
     ...wallSites(
       area.id,
@@ -367,7 +373,8 @@ function areaWindows(area: WorkAreaLayout): WindowSite[] {
       }),
       () => false,
     ),
-  ];
+    // Every other one of a building's lit panes is on by day.
+  ].map((site) => ({ ...site, byDay: LIT_PANES.includes(site.color) && lit++ % 2 === 0 }));
 }
 
 /** Keep the instanced panes in layout order so building fade can restore their transforms. */

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { projectStateHash, replay } from "@taskville/domain/reducer";
+import { INPUT_PREVIEW_MAX_CHARS } from "@taskville/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { createProject } from "../../src/projects/index.ts";
 import {
@@ -109,12 +110,34 @@ describe("an unheld Codex request while its agent runs two calls", () => {
     expect(states(h)).toEqual(["answered_elsewhere"]);
   });
 
+  // M11.28: a real Codex 0.179.0 session opened both within a millisecond.
+  it("keeps the second of two requests open when the first one's command finishes", async () => {
+    const { h, send, ask } = boot(bootBridge(dbPath()));
+    await send(codexPreToolUse("call-1"));
+    await send(codexPreToolUse("call-2", other));
+    await ask();
+    await ask(other);
+    expect(states(h)).toEqual(["open", "open"]);
+
+    await send(codexPostToolUse("call-1"));
+    expect(states(h).sort()).toEqual(["answered_elsewhere", "open"]);
+    const left = requestsOf(h.engine).find((request) => request.state === "open");
+    expect(left?.inputPreview).toContain("sleep 1");
+
+    await send(codexPostToolUse("call-2", other));
+    expect(states(h)).toEqual(["answered_elsewhere", "answered_elsewhere"]);
+  });
+
   it("records the finish of a command whose request shares another one's mark", async () => {
+    // Their previews are the same: they differ only after it ends.
+    const start = `echo ${"x".repeat(INPUT_PREVIEW_MAX_CHARS)}`;
+    const asked = { tool_input: { command: `${start}1` } };
+    const other = { tool_input: { command: `${start}2` } };
     let nowMs = Date.parse(T0);
     const now = () => new Date(++nowMs);
     const { h, send, ask } = boot(bootBridge(dbPath(), { now }), now);
-    await send(codexPreToolUse("call-asked"));
-    await ask();
+    await send(codexPreToolUse("call-asked", asked));
+    await ask(asked);
     await send(codexPreToolUse("call-other", other));
     await ask(other);
     const [first, second] = eventsOf(h.engine, "request.opened").map(

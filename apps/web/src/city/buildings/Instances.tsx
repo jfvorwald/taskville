@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import {
   type BufferGeometry,
   Color,
@@ -30,14 +30,19 @@ export function Instances({
   geometry,
   material,
   items,
+  tints,
 }: {
   geometry: BufferGeometry;
   material: Material;
   items: readonly InstanceTransform[];
+  /** Colors that change while the items stay put, one for each item. */
+  tints?: readonly Color[];
 }) {
+  const placed = useRef<InstancedMesh | null>(null);
   // A ref callback, not an effect: a new count rebuilds the mesh and React calls it with that one.
   const place = useCallback(
     (mesh: InstancedMesh | null) => {
+      placed.current = mesh;
       if (!mesh) return;
       // Static: the mesh sits at the origin, so its matrix is composed once and never again.
       mesh.updateMatrix();
@@ -59,6 +64,15 @@ export function Instances({
     },
     [items],
   );
+  // The colors alone are written again: the transforms keep what was done to them since.
+  useLayoutEffect(() => {
+    const mesh = placed.current;
+    if (!mesh || !tints) return;
+    tints.forEach((color, i) => {
+      mesh.setColorAt(i, color);
+    });
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }, [tints]);
   return (
     <instancedMesh
       key={items.length}

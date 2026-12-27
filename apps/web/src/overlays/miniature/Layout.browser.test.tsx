@@ -16,6 +16,7 @@ import {
 import { App } from "../../App.tsx";
 import { CityScene } from "../../city/buildings/CityScene.tsx";
 import { fileScreenStore } from "../../city/crew/file-screen/fileScreenStore.ts";
+import { cameraRig } from "../../city/interaction/cameraRig.ts";
 import { selectionStore } from "../../city/interaction/selection.ts";
 import { CITY_CAMERA, CITY_LAYOUT, fitZoom } from "../../city/layout/index.ts";
 import { AgentLabels, agentAnchorId } from "../../city/movement/AgentLabels.tsx";
@@ -379,6 +380,8 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   forgetNumbers();
+  // A turned city stays turned for the next page.
+  cameraRig.reset();
   localStorage.clear();
   sessionStorage.clear();
   selectProject(DEFAULT_PROJECT_ID);
@@ -972,7 +975,8 @@ it("keeps the number on its robot when the city is turned", async () => {
   await vi.waitFor(() => expect(markFaults(expected)).toEqual([]), WAIT);
 });
 
-it("puts no card of the Everyday moment beside somebody else", async () => {
+/** The page as the Everyday moment has it after 30 seconds, with the clock stopped there. */
+async function halfWay() {
   const moment = loadMoment("everyday");
   const starts = Date.parse(moment.startsAt);
   let clock = 0;
@@ -1009,6 +1013,10 @@ it("puts no card of the Everyday moment beside somebody else", async () => {
     await frame();
     await frame();
   }
+}
+
+it("puts no card of the Everyday moment beside somebody else", async () => {
+  await halfWay();
   const faulty = () => {
     const found: string[] = [];
     const people = [...bodies()].filter(([id]) => !id.endsWith("hand"));
@@ -1017,6 +1025,8 @@ it("puts no card of the Everyday moment beside somebody else", async () => {
     for (const card of asking) {
       const box = card.getBoundingClientRect();
       const own = people.find(([id]) => id === card.dataset.agentId)?.[1] as Box;
+      const gap = Math.round(gapBetween(box, own));
+      if (gap > 60) found.push(`${card.textContent?.slice(0, 16)} is ${gap} px off`);
       for (const [id, body] of people) {
         if (id === card.dataset.agentId) continue;
         const who = movementLabels.getSnapshot().find((row) => row.id === id)?.name;
@@ -1036,6 +1046,16 @@ it("puts no card of the Everyday moment beside somebody else", async () => {
     return found;
   };
   expect(faulty()).toEqual([]);
+  // Its wider letters put the Archives sign where the first request stands.
+  const themeId = themeController.theme().id;
+  themeController.setTheme("steampunk");
+  try {
+    await document.fonts.ready;
+    for (let turn = 0; turn < 10; turn += 1) await frame();
+    expect(faulty()).toEqual([]);
+  } finally {
+    themeController.setTheme(themeId);
+  }
 });
 
 // M11.39: the field stood with its foot below the smallest window when the keyboard reached it.
@@ -1065,9 +1085,31 @@ it("brings the whole note field and its ring into view when Tab reaches it, at 4
 
 // M11.39: one who settled under the pointer counted as an arrival at every placing after, so any
 // card beside anybody walking past jumped.
-it("counts an arrival once, and moves only a card the newcomer crowds", async () => {
+/** Where a card is, to the pixel. */
+const cornerOf = (card: HTMLElement | undefined) => {
+  const box = card?.getBoundingClientRect();
+  return box === undefined ? undefined : [Math.round(box.left), Math.round(box.top)];
+};
+const numbered = (number: string) =>
+  cards().find(
+    (card) => card.dataset.request !== undefined && card.textContent?.startsWith(number),
+  );
+
+it("keeps the card that was clicked where it is while its panel opens", async () => {
+  await halfWay();
+  const before = cornerOf(numbered("1"));
+  expect(before).toBeDefined();
+  await userEvent.click(numbered("1") as HTMLElement);
+  await vi.waitFor(() => expect(cardText()).toContain("pnpm test -- canopy"), WAIT);
+  await frame();
+  await frame();
+  expect(cornerOf(numbered("1"))).toEqual(before);
+  expect(cards().filter((card) => card.dataset.lit === "true")).toEqual([numbered("1")]);
+});
+
+/** The cards alone over a flat view: 20 px to the meter over the ground, 30 to a meter of height. */
+async function flatCity(places: Readonly<Record<string, readonly [number, number]>>) {
   await page.viewport(WIDTH, HEIGHT);
-  // A flat view: 20 px to the meter over the ground, and 30 to a meter of height.
   const anchors = createAnchorSource();
   const down = -40 / HEIGHT;
   anchors.setProjection(
@@ -1076,19 +1118,19 @@ it("counts an arrival once, and moves only a card the newcomer crowds", async ()
   );
   const stand = (id: string, x: number, y: number) =>
     anchors.setAnchor(agentAnchorId(id), [(x - WIDTH / 2) / 20, 4.4, (y - HEIGHT / 2) / 20]);
-  stand("a1", 350, 400);
-  stand("b1", 700, 400);
-  stand("c1", 1100, 650);
-  movementLabels.set(
-    ["a1", "b1", "c1"].map((id) => ({
-      id,
-      name: id,
-      status: "Editing",
-      onTheWay: false,
-      state: "idle",
-      urgent: false,
-    })),
-  );
+  for (const [id, [x, y]] of Object.entries(places)) stand(id, x, y);
+  const say = (words: Readonly<Record<string, string>> = {}) =>
+    movementLabels.set(
+      Object.keys(places).map((id) => ({
+        id,
+        name: id,
+        status: words[id] ?? "Editing",
+        onTheWay: false,
+        state: "idle",
+        urgent: false,
+      })),
+    );
+  say();
   const props = { anchors, mode: "live", selection: { selectedId: null, select: () => {} } };
   view = await render(
     <div data-testid="overlay-root" style={{ position: "relative", width: WIDTH, height: HEIGHT }}>
@@ -1107,9 +1149,99 @@ it("counts an arrival once, and moves only a card the newcomer crowds", async ()
       left: Math.round(box.left - from.left),
       top: Math.round(box.top - from.top),
       right: Math.round(box.right - from.left),
+      bottom: Math.round(box.bottom - from.top),
     };
   };
-  await vi.waitFor(() => expect(cards()).toHaveLength(3), WAIT);
+  const body = (id: string) => person(anchors, id, false)?.body as Box;
+  const width = (id: string) => body(id).right - body(id).left;
+  await vi.waitFor(() => expect(cards()).toHaveLength(Object.keys(places).length), WAIT);
+  return { stand, say, card, at, body, width };
+}
+
+it("grows a card away from whoever stands at its end when its words get longer", async () => {
+  const { stand, say, at, body, width } = await flatCity({ a1: [800, 500], b1: [1150, 700] });
+  await pause(1000);
+  const before = at("a1");
+  // In the way of a wider card, and not nearer to it than its own robot. No sign is at its left.
+  const gap = body("a1").top - before.bottom;
+  expect(gap).toBeGreaterThan(0);
+  stand("b1", before.right + gap + 8 + width("b1") / 2, before.top + 50);
+  await pause(1500);
+  expect(at("a1")).toEqual(before);
+  say({ a1: "Editing the longest file name of the whole canopy" });
+  await vi.waitFor(() => expect(at("a1").right - at("a1").left).toBeGreaterThan(300), WAIT);
+  await pause(400);
+  expect(at("a1").right).toBe(before.right);
+  expect(at("a1").bottom).toBeLessThanOrEqual(before.bottom);
+  movementLabels.set([]);
+});
+
+it("keeps the card that has the keyboard's focus, also when the mouse has passed over it", async () => {
+  const { stand, card, at } = await flatCity({ a1: [350, 400], b1: [1100, 650] });
+  await pause(1000);
+  await userEvent.keyboard("{Tab}");
+  card("a1").focus();
+  expect(card("a1").matches(":focus-visible")).toBe(true);
+  await userEvent.hover(card("a1"));
+  await userEvent.hover(card("b1"));
+  await userEvent.unhover(card("b1"));
+  const before = at("a1");
+  stand("a1", 350, 760);
+  await pause(1500);
+  expect(at("a1")).toEqual(before);
+  card("a1").blur();
+  await vi.waitFor(() => expect(at("a1").top).toBeGreaterThan(before.top + 200), WAIT);
+  movementLabels.set([]);
+});
+
+it("keeps the card under the mouse when the keyboard goes to another", async () => {
+  const { stand, card, at } = await flatCity({ a1: [350, 400], b1: [1100, 650] });
+  await pause(1000);
+  await userEvent.hover(card("a1"));
+  card("b1").focus();
+  const before = at("a1");
+  stand("a1", 350, 760);
+  await pause(1500);
+  expect(at("a1")).toEqual(before);
+  await userEvent.unhover(card("a1"));
+  await vi.waitFor(() => expect(at("a1").top).toBeGreaterThan(before.top + 200), WAIT);
+  movementLabels.set([]);
+});
+
+it("brings a request's card back to its robot once what was in the way has gone", async () => {
+  const { engine, last } = askers(1);
+  await appOn(engine, "p");
+  const card = () => requestCard(`${last}-first`) as HTMLElement;
+  const gap = () => {
+    const own = bodies().get(last) as Box;
+    return gapBetween(card().getBoundingClientRect(), own);
+  };
+  await vi.waitFor(() => expect(gap()).toBeLessThan(17), WAIT);
+  // Something lies all round the robot for a while.
+  const own = bodies().get(last) as Box;
+  const root = document.querySelector('[data-testid="overlay-root"]') as HTMLElement;
+  const from = root.getBoundingClientRect();
+  const block = document.createElement("p");
+  Object.assign(block.style, {
+    position: "absolute",
+    margin: "0",
+    left: `${own.left - from.left - 60}px`,
+    top: `${own.top - from.top - 60}px`,
+    width: `${own.right - own.left + 120}px`,
+    height: `${own.bottom - own.top + 120}px`,
+  });
+  root.append(block);
+  await vi.waitFor(() => expect(gap()).toBeGreaterThan(40), WAIT);
+  block.remove();
+  await vi.waitFor(() => expect(gap()).toBeLessThan(17), { timeout: 8_000 });
+});
+
+it("counts an arrival once, and moves only a card the newcomer crowds", async () => {
+  const { stand, card, at, width } = await flatCity({
+    a1: [350, 400],
+    b1: [700, 400],
+    c1: [1100, 650],
+  });
   // Everybody has stood long enough to have arrived.
   await pause(1500);
 
@@ -1121,8 +1253,7 @@ it("counts an arrival once, and moves only a card the newcomer crowds", async ()
 
   // Somebody walks down the right side of b1's card, near enough to be crowded by it.
   const beside = at("b1");
-  const walker = person(anchors, "c1", false)?.body;
-  const half = ((walker?.right ?? 0) - (walker?.left ?? 0)) / 2;
+  const half = width("c1") / 2;
   for (let step = 0; step < 15; step += 1) {
     stand("c1", beside.right + 6 + half, beside.top + 40 + step * 4);
     await pause(100);

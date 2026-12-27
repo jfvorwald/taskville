@@ -10,7 +10,7 @@ import {
   type WebGLProgramParametersWithUniforms,
 } from "three";
 import type { CityLayout } from "../layout/index.ts";
-import { DAY_EMISSIVE, openLevel } from "../lighting/emissive.ts";
+import { DAY_EMISSIVE, duskShare, openLevel } from "../lighting/emissive.ts";
 import { LAMP_POLE_HEIGHT } from "./BreakProps.tsx";
 import { type CityMaterials, useEmissiveLevel } from "./materials.ts";
 import { doorThreshold } from "./parts.ts";
@@ -25,8 +25,8 @@ interface Halo {
   strength: number;
 }
 
-/** `door` is how bright a door's light is beside a lamp's. */
-function halos(layout: CityLayout, door: number): Halo[] {
+/** `door` is how bright a door's light is beside a lamp's, `street` how far the lamps are on. */
+function halos(layout: CityLayout, door: number, street: number): Halo[] {
   const posts = layout.breakSites.flatMap(({ props }) => props.filter((p) => p.kind === "lamp"));
   return [
     ...layout.props.lamps.map(({ x, z }) => ({
@@ -34,9 +34,15 @@ function halos(layout: CityLayout, door: number): Halo[] {
       y: POLE_HEIGHT + 0.1,
       z,
       size: 2.1,
-      strength: 1,
+      strength: street,
     })),
-    ...posts.map(({ x, z }) => ({ x, y: LAMP_POLE_HEIGHT + 0.15, z, size: 2.1, strength: 1 })),
+    ...posts.map(({ x, z }) => ({
+      x,
+      y: LAMP_POLE_HEIGHT + 0.15,
+      z,
+      size: 2.1,
+      strength: street,
+    })),
     ...layout.areas.map((area) => {
       const { x, z } = doorThreshold(area);
       // Low and no wider than the door's surround: the canopy above it is seen.
@@ -84,7 +90,8 @@ export function Halos({ layout, materials }: { layout: CityLayout; materials: Ci
   const level = useEmissiveLevel();
   // 1 wherever the palette gives doors no day level of their own: the halos then stay put.
   const door = openLevel(level, materials.openDay) / Math.max(level, DAY_EMISSIVE);
-  const items = useMemo(() => halos(layout, door), [layout, door]);
+  const street = duskShare(level);
+  const items = useMemo(() => halos(layout, door, street), [layout, door, street]);
   const resources = useMemo(() => {
     const map = glowTexture();
     const material = new MeshBasicMaterial({
