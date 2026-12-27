@@ -166,6 +166,25 @@ describe("a secret beside a character that is dropped (M11.37)", () => {
     expect(fileSuffix(`/r/${many}ghp_${HEAD}\u200b${TAIL}`, [])).toBe("a file");
   });
 
+  it("knows a secret by a name far behind it, past all that is tried", () => {
+    const text = `{"value":"orchid",${"\u200b ".repeat(7)}"name":"DB_\u200bPASS\nWORD"}`;
+    expect(shownName(text, 500)).toBe('{"value":"[REDACTED:sensitive-value]…');
+  });
+
+  it("knows a secret that only plain spaces show", () => {
+    const text = "one -----BEGIN PRIVATE  KEY-----\nexample\n-----END PRIVATE  KEY-----\n next";
+    expect(shownName(text, 500)).toBe("one [REDACTED:private-key]…");
+  });
+
+  it("tries fewer places in a very long name, and ends it at the first that is not tried", () => {
+    // Every reading of all six would be 128 million characters.
+    const long = "word ".repeat(400_000);
+    expect(shownName(`${long}ab\n${"cd\u200b".repeat(5)} end`, 3_000_000)).toBe(
+      `${long.trimEnd()}…`,
+    );
+    expect(shownName(`ab\n${"cd\u200b".repeat(5)} end`, 500)).toBe(`ab${"cd".repeat(5)} end`);
+  });
+
   it("counts what the engine has masked already", () => {
     expect(shownName(`/work/[REDACTED:bearer-token]\n${TAIL}`, 500)).toBe(
       "/work/[REDACTED:bearer-token]…",

@@ -11,10 +11,12 @@ const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/gu;
 const UNPRINTABLE_RUN = new RegExp(`${UNPRINTABLE.source}+`, "gu");
 /** Runs tried both ways, for each one doubles the work. */
 const RUNS_MAX = 6;
+/** Units read in all those ways together, so that a very long name has fewer runs tried. */
+const READ_MAX = 262_144;
 /** The space before the last word, where only a space that is shown ends a word. */
 const LAST_WORD = /\p{Zs}\P{Zs}*$/u;
 const LINE_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/u;
-const MASK = /\[REDACTED:([a-z-]+)\]/g;
+const MASK = /\[REDACTED:([a-z-]+)\]/;
 const NAME_MAX = 24;
 const QUOTE_MAX = 96;
 const PATH_MAX = 48;
@@ -24,61 +26,69 @@ const mask = (text: string): string => redactText(text).text;
 const collapse = (text: string): string =>
   text.replace(UNPRINTABLE, "").replace(/\s+/g, " ").trim();
 
-/** One way to read a recorded text. */
-interface Reading {
-  readonly text: string;
-  /** Where each unit stands in the recorded text. */
-  readonly places: readonly number[];
-}
+/** How many units of `text` are shown and no space: the same place in every reading of it. */
+const shownUnits = (text: string): number =>
+  text.replace(UNPRINTABLE, "").replace(/\s+/g, "").length;
 
-/** Every way to read `text`, each run of characters that will be dropped a space or nothing. */
-function readingsOf(text: string, runs: readonly RegExpExecArray[]): Reading[] {
-  const part = (from: number, to: number): Reading => ({
-    text: text.slice(from, to).replace(/\s/g, " "),
-    places: Array.from({ length: to - from }, (_, at) => from + at),
-  });
-  let readings = [part(0, runs[0]?.index ?? text.length)];
-  runs.forEach(({ 0: run, index }, at) => {
-    const next = part(index + run.length, runs[at + 1]?.index ?? text.length);
-    readings = readings.flatMap((so) => [
-      { text: so.text + next.text, places: [...so.places, ...next.places] },
-      { text: `${so.text} ${next.text}`, places: [...so.places, index, ...next.places] },
-    ]);
-  });
-  return readings;
+/** `cleaned` up to its first `units` that are no space, and the space after them. */
+function cutAfter(cleaned: string, units: number): string {
+  let at = 0;
+  for (let seen = 0; at < cleaned.length && (seen < units || cleaned[at] === " "); at++) {
+    if (cleaned[at] !== " ") seen++;
+  }
+  return cleaned.slice(0, at);
 }
 
 /**
- * `text` up to its first secret, or all of it. Characters that will be dropped can split a secret,
- * or stand between it and the word that names it, and nobody can tell which: so every reading
- * counts. What follows a secret may be the rest of it, so the text ends there. With more runs than
- * are tried it ends before the word that the last one is in.
+ * A recorded text with characters that will be dropped, up to its first secret. Such a character
+ * can split a secret, or stand between it and the word that names it, and nobody can tell which.
+ * So each run of them is read as nothing and as a space, in every combination, and a secret in any
+ * reading counts. What follows it may be the rest of it, so the text ends there. With more runs
+ * than are tried it ends before the word that the first of the others is in.
  */
 function toFirstSecret(recorded: string): string {
-  const all = Array.from(recorded.matchAll(UNPRINTABLE_RUN));
-  const over = all[RUNS_MAX];
-  const text = over === undefined ? recorded : recorded.slice(0, over.index);
-  const end = over === undefined ? text.length : Math.max(0, text.search(LAST_WORD));
-  const [first] = [
-    // What was masked before has its rest in here too.
-    ...Array.from(text.matchAll(MASK), (one) => ({ kind: one[1] as MaskKind, start: one.index })),
-    ...redactText(recorded).spans,
-    ...readingsOf(text, all.slice(0, RUNS_MAX)).flatMap((reading) =>
-      redactText(reading.text).spans.map(({ kind, start }) => ({
-        kind,
-        start: reading.places[start] as number,
-      })),
-    ),
-  ]
-    .filter(({ start }) => start < end)
-    .sort((a, b) => a.start - b.start);
-  if (first !== undefined) return `${text.slice(0, first.start)}${maskMarker(first.kind)}…`;
-  return over === undefined || end === 0 ? text.slice(0, end) : `${text.slice(0, end)}…`;
+  const cleaned = collapse(recorded);
+  const runs = Array.from(recorded.matchAll(UNPRINTABLE_RUN));
+  const tried = Math.min(RUNS_MAX, Math.floor(Math.log2(READ_MAX / recorded.length)));
+  const over = runs[Math.max(0, tried)];
+  const text = recorded.slice(0, over?.index);
+  let combined = [""];
+  let from = 0;
+  for (const { 0: run, index } of runs.slice(0, Math.max(0, tried))) {
+    const part = text.slice(from, index);
+    combined = combined.flatMap((so) => [`${so}${part}`, `${so}${part} `]);
+    from = index + run.length;
+  }
+  const rest = text.slice(from);
+  const readings = [
+    recorded,
+    cleaned,
+    recorded.replace(UNPRINTABLE_RUN, " ").replace(/\s+/g, " "),
+    ...combined.map((so) => `${so}${rest}`.replace(/\s+/g, " ")),
+  ];
+
+  let end = over === undefined ? Number.POSITIVE_INFINITY : 0;
+  if (over !== undefined) end = shownUnits(text.slice(0, Math.max(0, text.search(LAST_WORD))));
+  let kind: MaskKind | undefined;
+  const found = (at: number, what: MaskKind) => {
+    if (at < end) [end, kind] = [at, what];
+  };
+  // What was masked before has its rest in here too.
+  const before = MASK.exec(cleaned);
+  if (before !== null) found(shownUnits(cleaned.slice(0, before.index)), before[1] as MaskKind);
+  for (const reading of readings) {
+    const [first] = redactText(reading).spans;
+    if (first !== undefined) found(shownUnits(reading.slice(0, first.start)), first.kind);
+  }
+  if (end === Number.POSITIVE_INFINITY) return cleaned;
+  const shown = cutAfter(cleaned, end);
+  if (kind !== undefined) return `${shown}${maskMarker(kind)}…`;
+  return shown === "" ? "" : `${shown.trimEnd()}…`;
 }
 
 /** Masked again after the characters are dropped and the spaces made one. */
 const clean = (text: string): string =>
-  mask(collapse(text.search(UNPRINTABLE) === -1 ? mask(text) : toFirstSecret(text)));
+  mask(text.search(UNPRINTABLE) === -1 ? collapse(mask(text)) : toFirstSecret(text));
 
 /** The longest prefix of at most `max` UTF-16 code units that never splits a surrogate pair. */
 function cutUnits(text: string, max: number): string {
