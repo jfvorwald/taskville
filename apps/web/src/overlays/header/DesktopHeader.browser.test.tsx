@@ -206,3 +206,47 @@ it("does not say a project is being read while the engine is offline", async () 
   engine.drop();
   await expect.element(tab("Project q: not loaded"), WAIT).toBeVisible();
 });
+
+/** What a CSS colour paints, whichever way the browser spells it. */
+function painted(colour: string): number[] {
+  const context = document.createElement("canvas").getContext("2d") as CanvasRenderingContext2D;
+  context.fillStyle = colour;
+  context.fillRect(0, 0, 1, 1);
+  return [...context.getImageData(0, 0, 1, 1).data];
+}
+/** Close to the request colour, #ffb657. */
+const amber = (colour: string): boolean => {
+  const [r = 0, g = 0, b = 0, alpha = 0] = painted(colour);
+  return alpha > 200 && Math.hypot(r - 255, g - 182, b - 87) < 100;
+};
+
+it("shows who needs you in the request colour, in every theme by day and by night", async () => {
+  await page.viewport(1440, 900);
+  await city((engine) => {
+    const emit = eventLog("p");
+    const person = register(emit, "p-person");
+    const asks = emit(
+      "request.opened",
+      { requestId: "r1", kind: "input" },
+      { agentId: "p-person" },
+    );
+    engine.add("p", [person, asks]);
+  });
+  // The header's own button: its whole name is the count.
+  const button = page.getByRole("button", { name: "1 needs you", exact: true });
+  await expect.element(button, WAIT).toBeVisible();
+  const root = document.documentElement;
+  const before = { theme: root.dataset.theme, mode: root.dataset.mode };
+  const unlike: string[] = [];
+  for (const theme of ["cyberpunk", "aero", "solarpunk", "steampunk"]) {
+    for (const mode of ["day", "night"]) {
+      Object.assign(root.dataset, { theme, mode });
+      const style = getComputedStyle(button.element());
+      // Filled with it, or written in it. Its dark ink is checked where it is the fill.
+      const filled = amber(style.backgroundColor) && painted(style.color)[0] === 12;
+      if (!filled && !amber(style.color)) unlike.push(`${theme} ${mode}: ${style.color}`);
+    }
+  }
+  Object.assign(root.dataset, before);
+  expect(unlike).toEqual([]);
+});

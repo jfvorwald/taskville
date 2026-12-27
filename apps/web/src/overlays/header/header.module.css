@@ -228,6 +228,16 @@
   color: var(--tv-need-text);
 }
 
+/* By day those words turn olive or brown on the light themes' skies and read as switched off, so
+   the button wears the request colour itself there. */
+:global(
+    :root[data-mode="day"]:is([data-theme="aero"], [data-theme="solarpunk"], [data-theme="steampunk"])
+  )
+  .need {
+  background: var(--tv-need-bg);
+  color: var(--tv-need-ink);
+}
+
 .number {
   font-variant-numeric: tabular-nums;
 }
