@@ -119,3 +119,11 @@ describe("where the number goes", () => {
     expect(placed({}, ["a"]).size).toBe(0);
   });
 });
+
+// M11.42: aside of the feet and low, the number stood by the head of a robot walking past.
+it("is over the head, not down by whoever walks past in front", () => {
+  const helper: Person = { body: { left: 415, top: 364, right: 450, bottom: 430 } };
+  const people = { a: session(465, 436), helper, passing: session(480, 520) };
+  const found = box(placed(people, ["a"]).get("a") as { left: number; top: number });
+  expect(found.bottom).toBeLessThanOrEqual(people.a.body.top);
+});

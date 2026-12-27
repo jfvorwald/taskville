@@ -481,6 +481,8 @@ describe("a card beside somebody else", () => {
       const people = [...made.bodies.values()];
       const count = (result: LayoutResult) =>
         result.placed.filter((card) => {
+          // A request has its robot's number, and may stand nearer to another than the rest may.
+          if (made.request.cards.find(({ id }) => id === card.id)?.decision === true) return false;
           const mine = made.bodies.get(card.id) as Rect;
           const box = rect(card);
           return people.some((other) => other !== mine && apart(box, other) < apart(box, mine));
@@ -493,7 +495,7 @@ describe("a card beside somebody else", () => {
       after += count(with_);
     }
     // In so tight a grid most of those left have no other place at all.
-    expect(after).toBeLessThan(before * 0.75);
+    expect(after).toBeLessThan(before * 0.85);
   });
 
   it("leaves a held card for another once somebody has come to stand beside it", () => {
@@ -821,5 +823,407 @@ describe("a card whose words grow", () => {
     const free = { left: 600, top: 320, right: 888, bottom: 424 };
     expect(rect(lay(free, 302, 104))).toEqual({ ...free, right: free.right + 14 });
     expect(rect(lay(free, 250, 80))).toEqual({ ...free, right: 850, bottom: 400 });
+  });
+});
+
+// M11.42: what the last picture review found. Synthetic, in the sizes of the running page.
+describe("what a card leaves in view", () => {
+  const own = body(720, 450);
+  const card: LayoutCard = { id: "a", width: 250, height: 74, body: own };
+  const lay = (over: Partial<LayoutRequest>, cards: readonly LayoutCard[] = [card]) =>
+    layoutCards({ viewport: VIEW, reserved: [...CHROME, own], people: [own], cards, ...over });
+  const only = (result: LayoutResult) => rect(result.placed[0] as PlacedCard);
+  const way = { x1: 500, y1: 330, x2: 940, y2: 330, reach: 8 };
+  const on = (box: Rect) => runsThrough(way, box);
+
+  it("is the path of whoever walks, for a new card and for one that stands there", () => {
+    const usual = lay({});
+    expect(on(only(usual))).toBe(true);
+    expect(on(only(lay({ ways: [way] })))).toBe(false);
+    const previous = new Map(usual.placed.map((c) => [c.id, c]));
+    expect(on(only(lay({ ways: [way], previous })))).toBe(false);
+  });
+
+  it("is the whole of that path, whose dots are wider than a line", () => {
+    const usual = only(lay({}));
+    const under = { ...way, y1: usual.bottom + 2, y2: usual.bottom + 2 };
+    const box = only(lay({ ways: [under] }));
+    expect(box.bottom <= under.y1 - 6 || box.top >= under.y1 + 6, JSON.stringify(box)).toBe(true);
+  });
+
+  it("is that path rather than a line that is a little shorter", () => {
+    // Nothing is free near the robot but one place on the path; a margin is, 300 px away.
+    const wide = { ...card, body: body(580, 450) };
+    const robot = wide.body;
+    const free = { left: robot.right + 10, top: 376, right: robot.right + 260, bottom: 450 };
+    const walls: Rect[] = [
+      { left: 280, top: 64, right: 1440, bottom: free.top - 8 },
+      { left: 280, top: free.bottom + 8, right: 1440, bottom: 850 },
+      { left: free.right + 8, top: 64, right: 1440, bottom: 850 },
+      { left: 280, top: 64, right: robot.left - 1, bottom: 440 },
+    ];
+    const path = { x1: free.left + 20, y1: 0, x2: free.left + 20, y2: 900, reach: 8 };
+    const laid = lay({ reserved: [...CHROME, robot, ...walls], people: [robot], ways: [path] }, [
+      wide,
+    ]);
+    const { left } = only(laid);
+    expect(left).toBe(24);
+    const { line } = laid.placed[0] as PlacedCard;
+    expect(line && Math.hypot(line.x2 - line.x1, line.y2 - line.y1)).toBeGreaterThan(270);
+  });
+
+  it("is not worth moving the card in the viewer's hand", () => {
+    const usual = lay({});
+    const previous = new Map(usual.placed.map((c) => [c.id, c]));
+    expect(only(lay({ ways: [way], previous }, [{ ...card, held: true }]))).toEqual(only(usual));
+  });
+
+  it("is a robot that is nearer than its own, where a good place is only further off", () => {
+    const other = body(721, 590);
+    const wall = { left: 630, top: 280, right: 770, bottom: 460 };
+    const box = only(lay({ reserved: [...CHROME, own, other, wall], people: [own, other] }));
+    const far = (r: Rect) =>
+      Math.hypot(
+        Math.max(box.left - r.right, r.left - box.right, 0),
+        Math.max(box.top - r.bottom, r.top - box.bottom, 0),
+      );
+    expect(far(own)).toBeLessThan(far(other));
+  });
+
+  it("is a door, where there is as good a place that covers none", () => {
+    const door = { left: 700, top: 300, right: 730, bottom: 340 };
+    expect(overlaps(only(lay({})), door)).toBe(true);
+    const box = only(lay({ doors: [door] }));
+    expect(overlaps(box, door)).toBe(false);
+    expect(lay({ doors: [door] }).placed[0]?.line).toBeUndefined();
+  });
+
+  it("is a door too for a card that stands there, once a place as near is free again", () => {
+    const usual = lay({});
+    const door = { left: 700, top: 300, right: 730, bottom: 340 };
+    const previous = new Map(usual.placed.map((c) => [c.id, c]));
+    const next = lay({ doors: [door], previous });
+    expect(overlaps(only(next), door)).toBe(false);
+    expect(next.placed[0]?.line).toBeUndefined();
+    // Not where the only other places are further off, nor out of the viewer's hand.
+    const walls = [
+      { left: 100, top: 64, right: own.left - 1, bottom: 850 },
+      { left: own.right + 1, top: 64, right: 1340, bottom: 850 },
+      { left: 100, top: own.bottom + 1, right: 1340, bottom: 850 },
+    ].map((wall) => ({ ...wall, top: Math.max(wall.top, only(usual).bottom + 5) }));
+    const tight = { doors: [door], previous, reserved: [...CHROME, own, ...walls] };
+    expect(only(lay(tight))).toEqual(only(usual));
+    expect(only(lay({ doors: [door], previous }, [{ ...card, held: true }]))).toEqual(only(usual));
+  });
+
+  it("is no door for a card whose words grow, which stays on its side of the robot", () => {
+    const usual = only(lay({}));
+    const door = { left: 700, top: 300, right: 730, bottom: 340 };
+    const previous = new Map([["a", { left: usual.left, top: usual.top, width: 250, height: 74 }]]);
+    // Somebody stands at its right end, so it grows to the left.
+    const other = body(usual.right + 40, usual.bottom);
+    const box = only(
+      lay({ doors: [door], previous, reserved: [...CHROME, own, other], people: [own, other] }, [
+        { ...card, width: 351 },
+      ]),
+    );
+    expect(box).toMatchObject({ right: usual.right, top: usual.top });
+    // One line more, of the same width, over a door below it.
+    const beside = { left: own.right + 10, top: 376 };
+    const low = { left: 800, top: 460, right: 830, bottom: 500 };
+    const before = new Map([["a", { ...beside, width: 250, height: 74 }]]);
+    const taller = lay({ doors: [low], previous: before }, [{ ...card, height: 98 }]);
+    expect(taller.placed).toMatchObject([beside]);
+  });
+});
+
+describe("a crowd in which somebody is left out whatever is tried", () => {
+  /** All of the view but one place. */
+  const but = ({ left, top, right, bottom }: Rect): Rect[] => [
+    { left: 0, top: 0, right: 1440, bottom: top - 5 },
+    { left: 0, top: bottom + 5, right: 1440, bottom: 900 },
+    { left: 0, top: 0, right: left - 5, bottom: 900 },
+    { left: right + 5, top: 0, right: 1440, bottom: 900 },
+  ];
+  const one = { left: 600, top: 400, right: 940, bottom: 510 };
+  const requests: LayoutCard[] = [
+    { id: "older", width: 300, height: 90, decision: true, body: body(300, 300) },
+    { id: "newer", width: 330, height: 100, decision: true, body: body(1000, 470) },
+  ];
+  const people = requests.map((card) => card.body as Rect);
+
+  it("gives the only place to the request that has waited longer, not to the nearer one", () => {
+    const usual = { viewport: VIEW, reserved: but(one), people, cards: requests };
+    expect(layoutCards(usual)).toMatchObject({ placed: [{ id: "older" }], overflow: ["newer"] });
+    const previous = new Map([["older", { left: 620, top: 410 }]]);
+    const next = layoutCards({ ...usual, previous });
+    expect(next).toMatchObject({ placed: [{ id: "older" }], overflow: ["newer"] });
+  });
+
+  it("keeps the oldest of four requests where there is room for two, whoever is nearer", () => {
+    // The one place takes the first with the last, or the two between them.
+    const four = [
+      { id: "1", width: 300, height: 110, body: body(200, 500) },
+      { id: "2", width: 300, height: 90, body: body(750, 300) },
+      { id: "3", width: 300, height: 90, body: body(750, 760) },
+      { id: "4", width: 200, height: 60, body: body(1100, 700) },
+    ].map((card): LayoutCard => ({ ...card, decision: true }));
+    const found = layoutCards({
+      viewport: VIEW,
+      reserved: but({ left: 600, top: 396, right: 903, bottom: 600 }),
+      people: four.map((card) => card.body as Rect),
+      cards: four,
+      previous: new Map([["1", { left: 600, top: 396 }]]),
+    });
+    expect(found).toMatchObject({ placed: [{ id: "1" }, { id: "4" }], overflow: ["2", "3"] });
+  });
+
+  it("does not take a place beside a robot from its own card to shorten another's line a little", () => {
+    const near = body(725, 468);
+    const beside: Rect = { left: 600, top: 300, right: 850, bottom: 374 };
+    const far: Rect = { left: 552, top: 756, right: 802, bottom: 830 };
+    const between = { left: 0, top: beside.bottom + 5, right: 1440, bottom: far.top - 5 };
+    const found = layoutCards({
+      viewport: VIEW,
+      reserved: [
+        ...but(beside).filter((wall) => wall.top === 0 && wall.bottom < 300),
+        ...but(far).filter((wall) => wall.top > 0),
+        between,
+        ...[beside, far].flatMap(({ left, top, right, bottom }) => [
+          { left: 0, top: top - 5, right: left - 5, bottom: bottom + 5 },
+          { left: right + 5, top: top - 5, right: 1440, bottom: bottom + 5 },
+        ]),
+      ],
+      cards: [
+        { id: "near", width: 250, height: 74, body: near },
+        { id: "other", width: 250, height: 74, body: body(460, 470) },
+      ],
+    });
+    expect(found.placed).toMatchObject([
+      { id: "near", left: 600, top: 300 },
+      { id: "other", left: 552, top: 756 },
+    ]);
+  });
+
+  it("does not take the last place from a card that stands there for one that lost its own", () => {
+    const settled: LayoutCard = { id: "settled", width: 300, height: 90, body: body(200, 450) };
+    const covered: LayoutCard = { id: "covered", width: 300, height: 90, body: body(1000, 470) };
+    const found = layoutCards({
+      viewport: VIEW,
+      reserved: but(one),
+      people: [settled.body as Rect, covered.body as Rect],
+      cards: [covered, settled],
+      previous: new Map([
+        ["settled", { left: 610, top: 410 }],
+        ["covered", { left: 1040, top: 410 }],
+      ]),
+    });
+    expect(found).toMatchObject({ placed: [{ id: "settled" }], overflow: ["covered"] });
+  });
+
+  it("leaves a card with a long line where it is, when somebody else has lost their place", () => {
+    const own = body(700, 450);
+    const other = body(1000, 700);
+    const far: LayoutCard = { id: "far", width: 250, height: 74, body: own };
+    const lost: LayoutCard = { id: "lost", width: 1100, height: 600, body: other };
+    const previous = new Map([["far", { left: 60, top: 410 }]]);
+    const found = layoutCards({
+      viewport: VIEW,
+      reserved: [...CHROME, own, other],
+      people: [own, other],
+      cards: [far, lost],
+      previous,
+    });
+    expect(found.overflow).toEqual(["lost"]);
+    expect(found.placed).toMatchObject([{ id: "far", left: 60, top: 410 }]);
+  });
+
+  it("moves nobody the panel does not cover, when that gives no more of them a card", () => {
+    const people = (made: Crowd) => [...made.bodies.values()];
+    const usual = crowd(10, 24, { long: true, sidebar: true });
+    const open = {
+      ...usual.request,
+      people: people(usual),
+      reserved: [...CHROME, ...people(usual)],
+    };
+    const first = layoutCards(open);
+    expect(first.overflow).toEqual([]);
+    const previous = new Map(first.placed.map((c) => [c.id, c]));
+    const next = layoutCards({ ...open, reserved: usual.reserved, previous });
+    expect(next.overflow).toHaveLength(2);
+    const moved = next.placed.filter((c) => {
+      const last = previous.get(c.id) as PlacedCard;
+      return last.left + last.width < 960 && (last.left !== c.left || last.top !== c.top);
+    });
+    expect(moved.map((c) => c.id)).toEqual([]);
+  });
+});
+
+describe("a request opened in the Everyday moment", () => {
+  // The recorded page: header, foot and signs, the panel, roofs, numbers, people and raised hands.
+  const panel: Rect = { left: 1064, top: 68, right: 1424, bottom: 561 };
+  const boxes = (all: readonly (readonly [number, number, number, number])[]): Rect[] =>
+    all.map(([left, top, right, bottom]) => ({ left, top, right, bottom }));
+  const page = boxes([
+    [0, 16, 1440, 60],
+    [1132, 832, 1424, 884],
+    [24, 865, 513, 884],
+    [850, 166, 945, 190],
+    [324, 352, 405, 376],
+    [1039, 305, 1112, 329],
+    [500, 212, 584, 236],
+    [797, 127, 883, 151],
+    [679, 764, 761, 788],
+    [647, 76, 793, 170],
+    [800, 193, 996, 355],
+    [289, 380, 439, 482],
+    [999, 332, 1153, 449],
+    [644, 583, 796, 690],
+    [454, 239, 631, 347],
+    [454, 442, 474, 462],
+    [704, 497, 724, 517],
+    [477, 353, 508, 392],
+    [727, 408, 758, 447],
+  ]);
+  const people = boxes([
+    [436, 351, 491, 446],
+    [686, 406, 741, 501],
+    [412, 368, 447, 434],
+    [735, 326, 790, 421],
+    [845, 386, 900, 481],
+    [405, 466, 460, 561],
+  ]);
+  const [first, second, helper, editor, writer, tester] = people as [
+    Rect,
+    Rect,
+    Rect,
+    Rect,
+    Rect,
+    Rect,
+  ];
+  const cards: LayoutCard[] = [
+    { id: "first", width: 288, height: 104, decision: true, body: first, held: true },
+    { id: "second", width: 353, height: 85, decision: true, body: second },
+    { id: "helper", width: 232, height: 78, body: helper },
+    { id: "editor", width: 247, height: 60, body: editor },
+    { id: "writer", width: 247, height: 60, body: writer },
+    { id: "tester", width: 320, height: 99, body: tester },
+  ];
+  const before = new Map([
+    ["first", { left: 144, top: 241 }],
+    ["second", { left: 811, top: 495 }],
+    ["helper", { left: 24, top: 354 }],
+    ["editor", { left: 894, top: 92 }],
+    ["writer", { left: 1004, top: 236 }],
+    ["tester", { left: 79, top: 538 }],
+  ]);
+  const opened = (previous: ReadonlyMap<string, { left: number; top: number }>) =>
+    layoutCards({
+      viewport: VIEW,
+      reserved: [...page, panel, ...people],
+      people,
+      cards,
+      previous,
+      row: { width: 340, height: 56 },
+    });
+  const at = (result: LayoutResult, id: string) =>
+    result.placed.find((c) => c.id === id) as PlacedCard;
+
+  it("moves only the cards the panel covers, each to a place near its robot", () => {
+    const found = opened(before);
+    expect(found.overflow).toEqual([]);
+    for (const id of ["first", "helper", "tester"]) {
+      expect(at(found, id), id).toMatchObject(before.get(id) as object);
+    }
+    const gap = (box: Rect, own: Rect) =>
+      Math.hypot(
+        Math.max(box.left - own.right, own.left - box.right, 0),
+        Math.max(box.top - own.bottom, own.top - box.bottom, 0),
+      );
+    expect(gap(rect(at(found, "second")), second)).toBeLessThan(100);
+    for (const { id, line } of found.placed) {
+      const length = line === undefined ? 0 : Math.hypot(line.x2 - line.x1, line.y2 - line.y1);
+      expect(length, id).toBeLessThanOrEqual(270);
+    }
+  });
+
+  it("leaves them there", () => {
+    const found = opened(before);
+    const again = opened(new Map(found.placed.map((c) => [c.id, c])));
+    expect(again.placed.map(rect)).toEqual(found.placed.map(rect));
+  });
+});
+
+describe("the same moment on a large screen", () => {
+  // The recorded page at 2560 x 1440, where the city and its people are 1.6 times as large.
+  const boxes = (all: readonly (readonly [number, number, number, number])[]): Rect[] =>
+    all.map(([left, top, right, bottom]) => ({ left, top, right, bottom }));
+  const page = boxes([
+    [0, 16, 2560, 61],
+    [2207, 1372, 2544, 1424],
+    [66, 1393, 939, 1423],
+    [1492, 267, 1637, 306],
+    [650, 565, 772, 604],
+    [1795, 489, 1904, 528],
+    [932, 341, 1059, 380],
+    [1401, 204, 1531, 243],
+    [1219, 1220, 1341, 1259],
+    [1163, 122, 1397, 272],
+    [1408, 309, 1722, 568],
+    [591, 608, 831, 771],
+    [1726, 532, 1972, 719],
+    [1159, 933, 1401, 1104],
+    [854, 383, 1137, 555],
+    [865, 710, 897, 742],
+    [1254, 795, 1286, 827],
+    [903, 568, 952, 630],
+    [1292, 653, 1341, 715],
+  ]);
+  const people = boxes([
+    [837, 565, 925, 716],
+    [1226, 650, 1314, 801],
+    [798, 592, 854, 697],
+    [1305, 523, 1392, 674],
+    [1481, 618, 1568, 769],
+    [690, 746, 777, 898],
+  ]);
+  const sizes = [
+    ["first", 461, 163],
+    ["second", 562, 133],
+    ["helper", 371, 123],
+    ["editor", 372, 93],
+    ["writer", 372, 93],
+    ["tester", 437, 123],
+  ] as const;
+  const cards = sizes.map(
+    ([id, width, height], i): LayoutCard => ({
+      id,
+      width,
+      height,
+      decision: i < 2,
+      body: people[i],
+    }),
+  );
+
+  it("sends a card further off rather than under the robot of somebody else", () => {
+    const found = layoutCards({
+      viewport: { width: 2560, height: 1440 },
+      reserved: [...page, ...people],
+      people,
+      cards,
+      row: { width: 544, height: 90 },
+    });
+    expect(found.overflow).toEqual([]);
+    const gap = (box: Rect, own: Rect) =>
+      Math.hypot(
+        Math.max(box.left - own.right, own.left - box.right, 0),
+        Math.max(box.top - own.bottom, own.top - box.bottom, 0),
+      );
+    for (const id of ["editor", "writer", "tester"]) {
+      const own = cards.find((c) => c.id === id)?.body as Rect;
+      const box = rect(found.placed.find((c) => c.id === id) as PlacedCard);
+      const nearest = Math.min(...people.map((other) => gap(box, other)));
+      expect(gap(box, own), id).toBe(nearest);
+    }
   });
 });

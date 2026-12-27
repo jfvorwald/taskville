@@ -42,6 +42,7 @@ import { CONFIRM_MS, createNavigator, type NavAgent, type Navigator } from "./na
 import { RouteLines } from "./RouteLines.tsx";
 import { loadActivityAreas, usePrefersReducedMotion } from "./settings.ts";
 import { countedInLine, lineEnd, silhouettes } from "./silhouette.ts";
+import { drawnWays } from "./ways.ts";
 import { wobbleOffset } from "./wobble.ts";
 
 const covers = silhouettes(CITY_LAYOUT);
@@ -341,7 +342,11 @@ function ProjectAgents({
     const point = anchorPoint.current;
     for (const a of nav.list()) {
       // Crew has navigation intents too, but its visible bots own their anchors.
-      if (!lastViews.current.has(a.id)) continue;
+      if (!lastViews.current.has(a.id)) {
+        // Nor is its path drawn, which it may have had until its parent was known.
+        drawnWays(anchors).delete(a.id);
+        continue;
+      }
       const p = placementFor(a.id);
       p.x = a.x;
       p.z = a.z;
@@ -352,6 +357,9 @@ function ProjectAgents({
       else restingSessions(anchors).add(a.id);
       if (a.onTheWay) movingSessions(anchors).add(a.id);
       else movingSessions(anchors).delete(a.id);
+      const way = a.toward === null ? null : nav.route(a.id);
+      if (way === null) drawnWays(anchors).delete(a.id);
+      else drawnWays(anchors).set(a.id, way);
       if (undrawn.current.has(a.id)) {
         // No body, so no name over one and nothing to point at.
         anchors.removeAnchor(agentAnchorId(a.id));
@@ -458,6 +466,7 @@ function ProjectAgents({
         anchors.removeAnchor(agentAnchorId(id));
         restingSessions(anchors).delete(id);
         movingSessions(anchors).delete(id);
+        drawnWays(anchors).delete(id);
       }
       labels.set([]);
       lineCounts.set([]);
@@ -538,6 +547,7 @@ function ProjectAgents({
       if (ownedAnchor) anchors.removeAnchor(agentAnchorId(a.id));
       restingSessions(anchors).delete(a.id);
       movingSessions(anchors).delete(a.id);
+      drawnWays(anchors).delete(a.id);
     }
     nav.prune();
     setPruned((n) => n + 1);

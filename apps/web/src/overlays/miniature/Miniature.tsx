@@ -35,7 +35,7 @@ import { askers } from "./marks.ts";
 import styles from "./miniature.module.css";
 import { type Card, refsOf } from "./model.ts";
 import { carded, crowd, occupied } from "./occupied.ts";
-import { chrome, fileScreen, landmarks, type Person, person } from "./reserved.ts";
+import { chrome, doors, fileScreen, landmarks, type Person, person, ways } from "./reserved.ts";
 
 // M11.18: the cards beside the city at desktop size. A card invites a look; it answers nothing.
 
@@ -242,7 +242,11 @@ export function Miniature({
   // The signs and the chrome: a line passes under them, so that their words stay readable.
   const [under, setUnder] = useState<readonly Rect[]>([]);
   const cut = useId();
-  const land = useRef<{ key: string; rects: Rect[] }>({ key: "", rects: [] });
+  const land = useRef<{ key: string; rects: Rect[]; doors: Rect[] }>({
+    key: "",
+    rects: [],
+    doors: [],
+  });
   // When the cards were last placed and what for, and the look that is owed after it.
   const placedAt = useRef({ at: Number.NEGATIVE_INFINITY, for: "" });
   const owed = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -267,7 +271,9 @@ export function Miniature({
     const marks = writeMarks(root, asking, people, viewport);
     const taken = () => [...solid(people), ...marks.values()];
     const view = viewKey(anchors);
-    if (land.current.key !== view) land.current = { key: view, rects: landmarks(anchors) };
+    if (land.current.key !== view) {
+      land.current = { key: view, rects: landmarks(anchors), doors: doors(anchors) };
+    }
     const reserved: Rect[] = [...page, ...held.screen, ...land.current.rects, ...marks.values()];
     for (const { body, palm } of people.values()) {
       reserved.push(body);
@@ -395,6 +401,8 @@ export function Miniature({
       viewport,
       reserved,
       people: [...people.values()].map(({ body }) => body),
+      ways: ways(anchors),
+      doors: land.current.doors,
       cards: [
         ...decisions,
         ...tallies.map(({ key, size, at }) => ({
