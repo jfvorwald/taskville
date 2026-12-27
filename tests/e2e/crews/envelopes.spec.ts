@@ -9,8 +9,9 @@ import { expect, test } from "./playwright.ts";
 //
 // The envelope is a 3D object with no DOM of its own, so the spec finds it the way a user does:
 // it sweeps the pointer over the canvas and waits for the hover tooltip ("who to whom"). The sweep
-// runs inside the page as synthetic pointermoves on the canvas, because the envelope is only in
-// flight for about two seconds.
+// runs inside the page as synthetic pointermoves on the canvas. The envelope is only in flight for
+// about two seconds, so the page's clock stands still while the pointer sweeps: how long a sweep
+// takes on a busy machine does not matter (#614).
 
 const OUT = process.env.ENVELOPES_OUT ?? join(import.meta.dirname, "test-results", "envelopes");
 const FIRST_MESSAGE_SEQ = 40; // pip's SendMessage to bo; the crew mapper emits team.message on its PostToolUse
@@ -33,6 +34,7 @@ test("a teammate message flies as an envelope that says who wrote to whom", asyn
     recordVideo: { dir: OUT, size: { width: 800, height: 512 } },
   });
   const page = await context.newPage();
+  await page.clock.install();
   await page.goto(`/#pair=${engine.pairingCode}`);
   await expect(page.getByTestId("scene-root")).toBeVisible({ timeout: 20_000 });
 
@@ -67,12 +69,18 @@ test("a teammate message flies as an envelope that says who wrote to whom", asyn
 
   const sent = recording.find((r) => r.seq === FIRST_MESSAGE_SEQ);
   if (sent === undefined) throw new Error("recording has no seq 40");
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
   await postHook(engine, sent);
   let label: string | null = null;
-  for (let i = 0; i < 10 && label === null; i++) label = await sweep();
+  const until = Date.now() + 60_000;
+  while (label === null && Date.now() < until) {
+    await page.clock.runFor(150);
+    label = await sweep();
+  }
   expect(label, "an envelope tooltip appears for the message").toMatch(/\bto\b/);
   console.log(`envelope tooltip: ${label}`);
 
+  await page.clock.resume();
   await page.waitForTimeout(2_500); // let the clip show the envelope land
   const video = page.video();
   await context.close();

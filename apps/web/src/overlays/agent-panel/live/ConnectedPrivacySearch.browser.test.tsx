@@ -338,7 +338,9 @@ interface Live {
 }
 
 /** A stream the test feeds one frame at a time, so a tail-following view can scroll through it. */
-function serveLive(delay: (id: string, nth: number) => number = () => 0): Live {
+function serveLive(
+  hold: (id: string, nth: number) => Promise<void> | undefined = () => undefined,
+): Live {
   const live: Live = { push: () => {}, fetches: new Map() };
   let next = 0;
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -364,8 +366,7 @@ function serveLive(delay: (id: string, nth: number) => number = () => 0): Live {
       const nth = (live.fetches.get(id) ?? 0) + 1;
       live.fetches.set(id, nth);
       hits.push(id);
-      const wait = delay(id, nth);
-      if (wait) await new Promise((r) => setTimeout(r, wait));
+      await hold(id, nth);
       const body = evidence[id];
       return body ? Response.json(body) : new Response(null, { status: 404 });
     }
@@ -411,14 +412,30 @@ function scroller(): HTMLElement {
 
 const pace = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** 90 calls one screen after another: seconds of real work, many more on a busy machine. */
+const LONG = 60_000;
+
+/**
+ * Streams standalone calls past the tail, a few at a time. The last of each few must be loading
+ * before the next few come, so a slow machine cannot skip their bodies.
+ */
+async function streamPast(live: Live, count: number) {
+  for (let n = 1; n <= count; n++) {
+    live.push(bash(n));
+    if (n % 5 !== 0 && n !== count) continue;
+    await expect
+      .poll(() => live.fetches.has(`cs-bash-${n}:output`), { timeout: 10_000 })
+      .toBe(true);
+  }
+}
+
 describe.each(["Grep", "Glob"] as const)("connected privacy %s window budget", (tool) => {
-  it("keeps loading a new group at the tail after 90 standalone calls stream past", async () => {
+  it("keeps loading a new group at the tail after 90 standalone calls stream past", {
+    timeout: LONG,
+  }, async () => {
     const live = serveLive();
     await mountLive(live);
-    for (let n = 1; n <= 90; n++) {
-      live.push(bash(n));
-      await pace(25);
-    }
+    await streamPast(live, 90);
     live.push(search(tool, 1));
     live.push(search(tool, 2));
     await expect.poll(counted, { timeout: 5000 }).toContain(2);
@@ -426,20 +443,23 @@ describe.each(["Grep", "Glob"] as const)("connected privacy %s window budget", (
     expect(text()).not.toMatch(/searches? not loaded/);
   });
 
-  it("refetches an evicted group when it is visible again and notes it meanwhile", async () => {
-    // The second and later fetches of a group output are slow, so the pending note is observable.
+  it("refetches an evicted group when it is visible again and notes it meanwhile", {
+    timeout: LONG,
+  }, async () => {
+    // The second and later fetches of a group output wait until the pending note was seen.
+    let answer = () => {};
+    const seen = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
     const live = serveLive((id, nth) =>
-      /^cs-(Grep|Glob)-\d+:output$/.test(id) && nth > 1 ? 600 : 0,
+      /^cs-(Grep|Glob)-\d+:output$/.test(id) && nth > 1 ? seen : undefined,
     );
     await mountLive(live);
     for (let n = 1; n <= 4; n++) live.push(search(tool, n));
     live.push(divider(1));
     await expect.poll(counted, { timeout: 4000 }).toContain(4);
     // 90 standalone calls (180 bodies) stream past the tail and push the group out of the cache.
-    for (let n = 1; n <= 90; n++) {
-      live.push(bash(n));
-      await pace(25);
-    }
+    await streamPast(live, 90);
     await pace(300);
     const before = live.fetches.get(`cs-${tool}-4:output`) ?? 0;
     const view = scroller();
@@ -454,6 +474,7 @@ describe.each(["Grep", "Glob"] as const)("connected privacy %s window budget", (
     await expect
       .poll(() => text(), { timeout: 4000 })
       .toContain("results of 4 more searches not loaded");
+    answer();
     await expect.poll(counted, { timeout: 5000 }).toContain(4);
     expect(text()).not.toMatch(/searches? not loaded/);
     expect(live.fetches.get(`cs-${tool}-4:output`)).toBeGreaterThan(before);
