@@ -369,6 +369,15 @@ describe("reaching the review card", () => {
     ]);
   });
 
+  it("has Allow once, Deny and Open session on one row in the desktop panel", async () => {
+    await mount();
+    await reviewable();
+    const tops = ["Allow once", "Deny", "Open session"].map(
+      (name) => (button(name) as HTMLButtonElement).getBoundingClientRect().top,
+    );
+    expect(new Set(tops).size, String(tops)).toBe(1);
+  });
+
   it("gives the note one line that grows", async () => {
     await mount();
     await reviewable();

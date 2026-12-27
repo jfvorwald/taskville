@@ -205,7 +205,7 @@
   /* A finger's room for what allows, denies or opens (M11.18). */
   min-width: 44px;
   min-height: 44px;
-  padding: 6px 14px;
+  padding: 6px 12px;
   border: 1px solid var(--tv-text-muted);
   border-radius: var(--tv-radius);
   background: transparent;
@@ -216,7 +216,6 @@
 
 /* The one filled button, amber like the label. Its edge is darker on a light card. */
 .actions .allow {
-  flex-grow: 1;
   border-color: color-mix(in srgb, var(--tv-need-bg) 45%, var(--tv-text));
   background: var(--tv-need-bg);
   color: var(--tv-need-ink);
