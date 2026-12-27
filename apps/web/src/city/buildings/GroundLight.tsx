@@ -258,6 +258,12 @@ function groundShadows(layout: CityLayout) {
   return { texture, geometry: cells.geometry, under: cells.under, project };
 }
 
+/**
+ * After the backdrop and before everything else that is see-through, a faded wall above all. Left
+ * to depth, the order turns on the middle of a shape whose unused points lie at the origin.
+ */
+const SHADOW_ORDER = -0.5;
+
 /** Projected contact shadows and two batches of local light on the ground. */
 export function GroundLight({
   layout,
@@ -365,6 +371,7 @@ export function GroundLight({
       <mesh
         geometry={shadows.geometry}
         material={resources.contact}
+        renderOrder={SHADOW_ORDER}
         frustumCulled={false}
         matrixAutoUpdate={false}
       />
@@ -383,6 +390,7 @@ export function GroundLight({
             visible={false}
             geometry={shadows.under[i] as BufferGeometry}
             material={resources.contact}
+            renderOrder={SHADOW_ORDER}
             frustumCulled={false}
             matrixAutoUpdate={false}
           />

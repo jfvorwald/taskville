@@ -241,6 +241,41 @@ describe("ground light", () => {
     fader.dispose();
   });
 
+  // The faded wall is see-through, so whatever is behind it has to be drawn before it.
+  it("is drawn before a faded building's walls, from every side", async () => {
+    const s = await mountCity();
+    const ground = s.scene.getObjectByName("ground-light") as Object3D;
+    const contact = (ground.children[0] as Mesh).material;
+    const fader = createBuildingFader({ sites: windowSites(CITY_LAYOUT), seconds: 0 });
+    fader.bind(s.scene.getObjectByName("buildings") as Object3D);
+    const draw = s.gl.renderBufferDirect;
+    const over: string[] = [];
+    for (const { id } of CITY_LAYOUT.areas) {
+      fader.update(1, (area) => area === id);
+      const walls = new Set<Object3D>();
+      s.scene.getObjectByName(`building-${id}`)?.traverse((o) => walls.add(o));
+      for (let turned = 0; turned < 360; turned += 15) {
+        const camera = s.camera.clone();
+        const turn = new Vector3(0, 1, 0);
+        camera.position.applyAxisAngle(turn, (turned * Math.PI) / 180);
+        camera.lookAt(0, 0, 0);
+        camera.updateMatrixWorld();
+        const order: ("wall" | "shadow")[] = [];
+        s.gl.renderBufferDirect = (...args) => {
+          if (walls.has(args[4])) order.push("wall");
+          else if (args[3] === contact) order.push("shadow");
+          draw(...args);
+        };
+        s.gl.render(s.scene, camera);
+        s.gl.renderBufferDirect = draw;
+        expect(order, `${id} draws both`).toEqual(expect.arrayContaining(["wall", "shadow"]));
+        if (order.lastIndexOf("shadow") > order.indexOf("wall")) over.push(`${id} at ${turned}`);
+      }
+    }
+    expect(over).toEqual([]);
+    fader.dispose();
+  }, 60_000);
+
   it("throws each tier of a tree's crown, no wider than the tier", async () => {
     const s = await mountCity();
     const contact = s.scene.getObjectByName("ground-light")?.children[0] as Mesh;
