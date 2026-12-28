@@ -47,7 +47,7 @@ const ABOVE_AND_UNDER: readonly Box[] = [
 // M11.29: a helper as drawn at its own scale, its tools included, and of one that asks its head
 // and its raised hand, each as measured. Tighter than the boxes above: a helper steps aside only
 // where it would really cover one of the two.
-const HELPER: readonly Box[] = [
+export const HELPER: readonly Box[] = [
   [-12, -62, 13, -50],
   [-20, -50, 28, -36],
   [-27, -36, 28, -2],
