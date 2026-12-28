@@ -1245,3 +1245,47 @@ describe("stop", () => {
     expect(view(store, "pa").cursor).toBe(2);
   });
 });
+
+// M11.43: the header says how old the picture is, from the last time the engine was heard.
+describe("the time of the last contact", () => {
+  it("is that of the last frame heard, a heartbeat too, not of noticing the loss", async () => {
+    const engine = new FakeCityEngine();
+    const a = eventLog("pa");
+    engine.add("pa", [register(a, "a1")]);
+    let clock = NOW;
+    const store = createCityStore({ now: () => clock });
+    setup(engine, { store });
+    await settled(store, { pa: 1 });
+
+    clock = NOW + 5_000;
+    engine.publish(a("agent.connected", {}, { agentId: "a1" }));
+    await settled(store, { pa: 2 });
+    clock = NOW + 20_000;
+    engine.heartbeat();
+    await new Promise((done) => setTimeout(done, 20));
+    // Nothing is written for it while the engine is there.
+    expect(store.getState().contactAt).toBeUndefined();
+
+    clock = NOW + 60_000;
+    engine.hold(isStream);
+    engine.drop();
+    await vi.waitFor(() => expect(store.getState().connection).toBe("stale"));
+    expect(store.getState().contactAt).toBe(NOW + 20_000);
+  });
+
+  it("is not that of an answer nothing could be read from", async () => {
+    const engine = new FakeCityEngine();
+    engine.add("pa", [register(eventLog("pa"), "a1")]);
+    let clock = NOW;
+    const store = createCityStore({ now: () => clock });
+    setup(engine, { store });
+    await settled(store, { pa: 1 });
+
+    clock = NOW + 60_000;
+    engine.fail(isStream, () => new Response("event: registry\ndata: {oops\n\n"), 1_000);
+    engine.drop();
+    await vi.waitFor(() => expect(engine.cityUrls.length).toBeGreaterThan(3));
+    await vi.waitFor(() => expect(store.getState().connection).toBe("stale"));
+    expect(store.getState().contactAt).toBe(NOW);
+  });
+});

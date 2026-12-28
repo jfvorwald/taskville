@@ -6,8 +6,10 @@ import { PROJECT } from "../../../test/data/fake-engine.ts";
 import { type Agent, initialState, type ProjectState } from "../../data/domain.ts";
 import { createDataStore } from "../../data/store.ts";
 import { createAnchorSource } from "../../overlays/host/index.ts";
+import { drawnHelpers, restingSessions } from "../crew/subagents/bodies.ts";
 import { SubagentCrew } from "../crew/subagents/SubagentCrew.tsx";
 import { CityAgents } from "./CityAgents.tsx";
+import { drawnWays } from "./ways.ts";
 
 // One drawing per subagent (roborev 6395 finding 1): a subagent whose parent is not known is
 // drawn as a block agent. When the parent shows up, the subagent becomes a crew bot, and the
@@ -44,6 +46,41 @@ function stateOf(agents: readonly Agent[]): ProjectState {
 }
 
 describe("a subagent that gains a known parent", () => {
+  it("leaves no path behind for the cards when it was walking", async () => {
+    let clock = 0;
+    const store = createDataStore({ now: () => clock });
+    const at = (agents: readonly Agent[], activity: string) =>
+      store.getState().applySnapshotState({
+        ...stateOf(agents),
+        activity: Object.fromEntries(agents.map((a) => [a.id, { activity, at: T }])),
+      } as unknown as ProjectState);
+    store.getState().reset(PROJECT);
+    at([KID], "testing");
+    const anchors = createAnchorSource();
+    const screen = await render(
+      <div style={{ width: 240, height: 180 }}>
+        <Canvas camera={{ position: [0, 3, 6], fov: 40 }}>
+          <CityAgents surface="browser" store={store} anchors={anchors} />
+          <SubagentCrew store={store} anchors={anchors} />
+        </Canvas>
+      </div>,
+    );
+    const ticks = setInterval(() => {
+      clock += 100;
+    }, 100);
+    try {
+      await vi.waitFor(() => expect(restingSessions(anchors).has("kid")).toBe(true), FRAME_WAIT);
+      at([KID], "researching");
+      await vi.waitFor(() => expect(drawnWays(anchors).has("kid")).toBe(true), FRAME_WAIT);
+      at([LEAD, KID], "researching");
+      await vi.waitFor(() => expect(drawnHelpers(anchors).get("kid")).toBeTruthy(), FRAME_WAIT);
+      expect(drawnWays(anchors).has("kid")).toBe(false);
+    } finally {
+      clearInterval(ticks);
+      await screen.unmount();
+    }
+  }, 60_000);
+
   it("is drawn once, as a crew bot only, with no cached block agent left behind", async () => {
     const store = createDataStore({ now: () => 0 });
     store.getState().reset(PROJECT);

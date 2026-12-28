@@ -877,6 +877,9 @@ export function createLiveCity(surface: Surface) {
       );
     },
 
+    /** When the engine was last heard before contact was lost; undefined where that is unknown. */
+    lastContact: (): number | undefined => running?.city().contactAt,
+
     /** Whether what the engine says of this agent ID alone can only be about this project. */
     sole(projectId: string, agentId: string): boolean {
       const views = [...(running?.city().projects.values() ?? [])];

@@ -297,3 +297,180 @@ describe("navigator", () => {
     expect(script(createNavigator())).toBe(script(createNavigator()));
   });
 });
+
+// M11.43: a walk does not go past its place to come back to it. Where the way straight in from
+// the street is free, it turns in abreast of the place, and the path it shows does too.
+describe("the last leg of a walk", () => {
+  const PLACE = slot("archives:1");
+  const NEAR = work("first", "archives");
+  /** The street Archives' second place is reached from, and where its walks used to turn. */
+  const STREET_Z = nodeById(L, PLACE.anchorId)?.z ?? Number.NaN;
+  const ACCESS = nodeById(L, PLACE.anchorId);
+
+  function toArchives(
+    others: readonly NavIntent[] = [],
+    options: Parameters<typeof createNavigator>[0] = {},
+  ) {
+    const nav = createNavigator(options);
+    const crew = new Set(others.map((intent) => intent.id));
+    nav.sync([NEAR, work("a", "dispatch"), ...others], { place: true, crew });
+    nav.tick(0);
+    nav.sync([NEAR, work("a", "archives"), ...others], { crew });
+    expect(must(nav, "a").slotId).toBe(PLACE.id);
+    return nav;
+  }
+
+  it("turns in from the street abreast of the place, where that way is free", () => {
+    const nav = toArchives();
+    const way = nav.route("a") ?? [];
+    expect(way.at(-1)).toMatchObject({ x: PLACE.x, z: PLACE.z });
+    expect(way.at(-2)).toMatchObject({ x: PLACE.x, z: STREET_Z });
+    // It never comes back: nowhere does the way go beyond the place to the west.
+    expect(Math.min(...way.map((p) => p.x))).toBeGreaterThanOrEqual(PLACE.x);
+    let west = Number.POSITIVE_INFINITY;
+    run(nav, { t: 0 }, 30_000, () => {
+      west = Math.min(west, must(nav, "a").x);
+    });
+    // Its body keeps to its lane, beside the centerline.
+    expect(west).toBeGreaterThanOrEqual(PLACE.x - 0.3 - 1e-9);
+    expect(must(nav, "a")).toMatchObject({ x: PLACE.x, z: PLACE.z, onTheWay: false });
+  });
+
+  // Its own helper too: those are no reason to stop elsewhere, but it does not walk through them.
+  it.each(["first", "a"])(
+    "goes round by the door where a helper of %s stands in the way in",
+    (parentId) => {
+      const helper: NavIntent = { id: "h", area: null, parentId, rest: "working" };
+      const nav = toArchives([helper], {
+        drawnAt: (id) => (id === "h" ? { x: PLACE.x, z: 4.4 } : undefined),
+      });
+      expect(nav.route("a")?.at(-2)).toMatchObject({ x: ACCESS?.x, z: ACCESS?.z });
+    },
+  );
+
+  // The body keeps to the right of its way, so it comes nearer than the way itself does.
+  const standing = (at: { x: number; z: number }) =>
+    toArchives([{ id: "h", area: null, parentId: "first", rest: "working" }], {
+      drawnAt: (id) => (id === "h" ? at : undefined),
+    });
+
+  it("goes round by the door where its body, in its lane, would come too near", () => {
+    // 0.75 m west of the way in, and the body keeps 0.3 m west of that way.
+    const nav = standing({ x: PLACE.x - 0.75, z: 4.45 });
+    expect(nav.route("a")?.at(-2)).toMatchObject({ x: ACCESS?.x, z: ACCESS?.z });
+  });
+
+  it.each([16, 100])(
+    "never brings its body within 0.7 m of one standing by the way in, at %i ms a tick",
+    (frame) => {
+      const near: string[] = [];
+      let taken = 0;
+      for (let x = PLACE.x - 1.3; x <= PLACE.x + 1.3; x += 0.1) {
+        for (let z = 3; z <= 6; z += 0.15) {
+          const nav = standing({ x, z });
+          if (nav.route("a")?.at(-2)?.x !== PLACE.x) continue;
+          taken++;
+          let closest = Number.POSITIVE_INFINITY;
+          for (let t = frame; t <= 30_000 && nav.route("a"); t += frame) {
+            nav.tick(t);
+            // On the way in: off the street, or turning off it.
+            if ((nav.route("a")?.length ?? 0) === 1) {
+              closest = Math.min(closest, dist(must(nav, "a"), { x, z }));
+            }
+          }
+          if (closest < 0.7 - 1e-3) {
+            near.push(`(${x.toFixed(2)}, ${z.toFixed(2)}): ${closest.toFixed(2)}`);
+          }
+        }
+      }
+      expect(near).toEqual([]);
+      // And the way in is still taken where it is clear.
+      expect(taken).toBeGreaterThan(100);
+    },
+  );
+
+  // Looked at again where it turns: whoever is planned around has often not arrived yet.
+  it.each([
+    ["goes round by the door", { x: PLACE.x, z: 4.4 }, true],
+    ["still turns in", { x: PLACE.x + 1.2, z: 4.4 }, false],
+  ])("%s when somebody comes to stand at %o on the way there", (_, at, round) => {
+    let there: { x: number; z: number } | null = null;
+    const nav = toArchives([{ id: "h", area: null, parentId: "first", rest: "working" }], {
+      drawnAt: (id) => (id === "h" ? there : undefined),
+    });
+    expect(nav.route("a")?.at(-2)?.x).toBe(PLACE.x);
+    run(nav, { t: 0 }, 3000);
+    there = at;
+    let west = Number.POSITIVE_INFINITY;
+    let closest = Number.POSITIVE_INFINITY;
+    run(nav, { t: 3000 }, 40_000, () => {
+      west = Math.min(west, must(nav, "a").x);
+      closest = Math.min(closest, dist(must(nav, "a"), at));
+    });
+    expect(must(nav, "a")).toMatchObject({ x: PLACE.x, z: PLACE.z, onTheWay: false });
+    // The door is 1.4 m further west than the place.
+    expect(west < PLACE.x - 1).toBe(round);
+    expect(closest).toBeGreaterThan(0.7);
+  });
+
+  it.each([
+    ["16 ms", [16]],
+    ["50 ms", [50]],
+    ["100 ms", [100]],
+    ["uneven", [100, 50, 7, 33, 100, 16, 4, 80]],
+  ])(
+    "nor of one who comes to stand there on the way, wherever it was still turning in, frames %s",
+    (_, frames) => {
+      const near: string[] = [];
+      let taken = 0;
+      // The tick in which it turns begins at another point of the street each time.
+      for (const start of [0, 0.25, 0.5, 0.75]) {
+        for (let x = PLACE.x - 1.3; x <= PLACE.x + 1.3; x += 0.1) {
+          for (let z = 3; z <= 6; z += 0.15) {
+            let there: { x: number; z: number } | null = null;
+            const nav = toArchives([{ id: "h", area: null, parentId: "first", rest: "working" }], {
+              drawnAt: (id) => (id === "h" ? there : undefined),
+            });
+            const at = { x, z };
+            let closest = Number.POSITIVE_INFINITY;
+            let west = Number.POSITIVE_INFINITY;
+            let t = 1000 + start * (frames[0] as number);
+            nav.tick(t);
+            there = at;
+            for (let n = Math.round(start * 8); t <= 30_000 && nav.route("a"); n++) {
+              t += frames[n % frames.length] as number;
+              nav.tick(t);
+              west = Math.min(west, must(nav, "a").x);
+              if ((nav.route("a")?.length ?? 0) === 1) {
+                closest = Math.min(closest, dist(must(nav, "a"), at));
+              }
+            }
+            if (west < PLACE.x - 1) continue;
+            taken++;
+            if (closest < 0.7 - 1e-3) {
+              near.push(`(${x.toFixed(2)}, ${z.toFixed(2)}): ${closest.toFixed(3)}`);
+            }
+          }
+        }
+      }
+      expect(near).toEqual([]);
+      expect(taken).toBeGreaterThan(400);
+    },
+  );
+
+  it("plans a walk for someone who does not move at all", () => {
+    expect(toArchives([], { speed: 0 }).route("a")?.at(-1)).toMatchObject({ x: PLACE.x });
+  });
+
+  it("goes round by the door where the way in would cross a waiting line's place", () => {
+    const place = slot("dispatch:1");
+    const access = nodeById(L, place.anchorId);
+    const nav = createNavigator();
+    const first = work("first", "dispatch");
+    nav.sync([first, work("a", "workshop")], { place: true });
+    nav.tick(0);
+    nav.sync([first, work("a", "dispatch")]);
+    expect(must(nav, "a").slotId).toBe(place.id);
+    expect(nav.route("a")?.at(-2)).toMatchObject({ x: access?.x, z: access?.z });
+  });
+});

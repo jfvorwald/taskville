@@ -24,6 +24,7 @@ export function CountsHeader({
   mode,
   onOldest,
   partial,
+  contactAt,
   liveStore = dataStore,
   everyProject,
   city = false,
@@ -38,6 +39,8 @@ export function CountsHeader({
   onOldest?: (() => void) | undefined;
   /** A project the counts include is behind or not read yet. */
   partial?: boolean | undefined;
+  /** When the engine was last heard, where the picture shown is the live one. */
+  contactAt?: number | undefined;
   /** What is live while the header's own counts are a recording's. */
   liveStore?: DataStore | undefined;
 }) {
@@ -91,6 +94,7 @@ export function CountsHeader({
         onOldest={onOldest}
         everyProject={everyProject}
         partial={partial}
+        contactAt={contactAt}
         liveNeedsYou={mode === "history" ? (ready ? needsYouTotal : stored) : undefined}
       />
     );

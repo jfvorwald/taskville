@@ -5,6 +5,8 @@ import { createLabelStore, movementLabels, withDrawn } from "./city/movement/lab
 import { RenderPacer } from "./city/runtime/index.ts";
 import type { Surface } from "./data/capabilities.ts";
 import { useProjectFilter } from "./data/project.ts";
+import { useData } from "./data/react.ts";
+import type { DataStore } from "./data/store.ts";
 import { HistoryControls, useHistoryPresentation } from "./history/index.ts";
 import { AnchorBridge, worldAnchors } from "./overlays/host/index.ts";
 import { OverlayRoot } from "./overlays/index.tsx";
@@ -14,6 +16,15 @@ import { UndrawnRows } from "./overlays/miniature/UndrawnRows.tsx";
 import styles from "./SceneRoot.module.css";
 import { readCssToken, themeController } from "./themes/index.ts";
 import { useLiveCity } from "./wiring/liveCity.ts";
+
+/**
+ * Marks the city while the engine is offline, for the veil the style draws over the canvas. Alone,
+ * so that losing the engine redraws nothing of the city.
+ */
+function Offline({ engine }: { engine: DataStore }) {
+  const connection = useData((s) => s.connection, engine);
+  return connection === "stale" ? <span data-offline="" hidden /> : null;
+}
 
 /**
  * The paired app: a WebGL canvas with the DOM overlay layer on top. Later tickets mount into
@@ -65,6 +76,8 @@ export function SceneRoot({ surface }: { surface: Surface }) {
     <div className={styles.root} data-testid="scene-root">
       {able && (
         <div className={styles.city} style={drawn ? undefined : { visibility: "hidden" }}>
+          {/* A recording is not what was last known of the live city. */}
+          {live && <Offline engine={city.scene} />}
           <CanvasBoundary onFail={() => setAble(false)}>
             <Canvas
               camera={{ position: [16, 14, 16], fov: 45 }}

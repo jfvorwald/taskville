@@ -20,6 +20,17 @@
   }
 }
 
+/* Offline, a flat veil in the sky's color lies over the city and its people. It is drawn first in
+   the canvas's own box: over the canvas, and under the signs put there, the cards and the header,
+   which keep their contrast. No filter, and nothing that asks for a frame. */
+.city:has(> [data-offline]) :has(> canvas)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--tv-scene-bg) 65%, transparent);
+  pointer-events: none;
+}
+
 /* An engine that cannot feed the city: one plain sentence in its place. */
 .old {
   max-width: 34rem;
