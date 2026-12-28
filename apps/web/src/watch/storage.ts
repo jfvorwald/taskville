@@ -28,9 +28,13 @@ export function ownStorage(real: Real | null): Storage {
   const held = new Map(readKept(real));
   const keep = (key: string) => {
     if (!SETTINGS.test(key)) return;
-    const settings = Object.fromEntries([...held].filter(([name]) => SETTINGS.test(name)));
+    // This change alone, onto what is kept now: another tab may have changed the rest since.
+    const latest = new Map(readKept(real));
+    const value = held.get(key);
+    if (value === undefined) latest.delete(key);
+    else latest.set(key, value);
     try {
-      real?.setItem(KEY, JSON.stringify(settings));
+      real?.setItem(KEY, JSON.stringify(Object.fromEntries(latest)));
     } catch {
       // Blocked or full: the settings last as long as the page.
     }

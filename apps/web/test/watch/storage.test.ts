@@ -45,6 +45,21 @@ describe("what the watch page keeps", () => {
     expect(ownStorage(real).getItem(THEME)).toBeNull();
   });
 
+  it("writes each change onto what the browser holds now, so that two tabs keep both", () => {
+    const real = memory();
+    const first = ownStorage(real);
+    const second = ownStorage(real);
+    first.setItem(THEME, '"aero"');
+    second.setItem("taskville.audio.muted", "true");
+    expect(ownStorage(real).getItem(THEME)).toBe('"aero"');
+    expect(ownStorage(real).getItem("taskville.audio.muted")).toBe("true");
+    // What one tab takes out, the other's next change does not bring back.
+    first.removeItem(THEME);
+    second.setItem("taskville.audio.volume", "0.2");
+    expect(ownStorage(real).getItem(THEME)).toBeNull();
+    expect(ownStorage(real).getItem("taskville.audio.muted")).toBe("true");
+  });
+
   it("does without where the browser keeps nothing, or what is kept cannot be read", () => {
     const refusing = {
       getItem: () => {
