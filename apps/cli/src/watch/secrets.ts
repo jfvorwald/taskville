@@ -14,7 +14,11 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { loadOrCreateToken } from "@taskville/engine/src/auth/token-file.ts";
-import { privateHomeProblem } from "@taskville/engine/src/config/private-files.ts";
+import {
+  type PrivateOptions,
+  privateHomeProblem,
+  type RunPowerShell,
+} from "@taskville/engine/src/config/private-files.ts";
 import { CliError, EXIT } from "../errors.ts";
 
 /** The rig's key, made at the relay (`relay add`). It can write this rig's state there. */
@@ -28,13 +32,17 @@ const ID_SECRET = /^[A-Za-z0-9_-]{43,}$/;
 const refused = (message: string) => new CliError(EXIT.auth, message);
 
 /** On Windows: throws unless the home's access list passes (`private-files.ts`). */
-function requirePrivateHome(home: string, platform: string): void {
-  const problem = privateHomeProblem(home, { platform });
+function requirePrivateHome(home: string, options: PrivateOptions): void {
+  const problem = privateHomeProblem(home, options);
   if (problem !== undefined) throw refused(problem);
 }
 
-export function storeRigKey(home: string, key: string, platform: string = process.platform): void {
-  requirePrivateHome(home, platform);
+export function storeRigKey(
+  home: string,
+  key: string,
+  platform: string = process.platform,
+  run?: RunPowerShell,
+): void {
   if (!RIG_KEY.test(key)) {
     throw refused(`Not a rig key: it is not what ${RIG_KEY_FILE} takes (tvw_ and 43 characters)`);
   }
@@ -42,6 +50,8 @@ export function storeRigKey(home: string, key: string, platform: string = proces
   // and not through a link.
   const path = join(home, RIG_KEY_FILE);
   const temp = `${path}.${process.pid}.tmp`;
+  // Looked up again right before: a person may take minutes to type the key.
+  requirePrivateHome(home, { platform, run, fresh: true });
   rmSync(temp, { force: true });
   writeFileSync(temp, `${key}\n`, { mode: 0o600, flag: "wx" });
   try {
@@ -74,7 +84,7 @@ function readKeyFile(path: string, platform: string): string {
   try {
     const stats = fstatSync(fd);
     if (!stats.isFile()) throw refused(`The key file ${path} is not a regular file`);
-    requirePrivateHome(dirname(path), platform);
+    requirePrivateHome(dirname(path), { platform });
     const uid = process.getuid?.();
     if (uid !== undefined && stats.uid !== uid) {
       throw refused(`The key file ${path} is owned by another user`);

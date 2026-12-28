@@ -12,6 +12,7 @@ import {
   closeSync,
   constants,
   fstatSync,
+  lstatSync,
   lutimesSync,
   openSync,
   readFileSync,
@@ -77,6 +78,8 @@ export function readPlain(
 ): { text: string; at: number } | undefined {
   let fd: number;
   try {
+    // Windows has no O_NOFOLLOW, and a file link there may name a path on the network.
+    if (!lstatSync(path).isFile()) return undefined;
     const noFollow = constants.O_NOFOLLOW ?? 0;
     fd = openSync(path, constants.O_RDONLY | noFollow | (constants.O_NONBLOCK ?? 0));
   } catch {
@@ -193,7 +196,7 @@ export const isFresh = (at: number, now: number = Date.now()): boolean =>
 
 /**
  * The lock's holder and the state as they lie, without the check of the home: `watch off` ends the
- * sharing before it waits for that, and uses what it read only once the check has passed.
+ * sharing before it waits for that, and names nothing it read here unless the check passes.
  */
 export function asFound(home: string): {
   holder: number | undefined;
