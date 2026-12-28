@@ -1922,24 +1922,51 @@ describe("layoutCards with a big crowd", () => {
     expect(layoutCards(after(request, shown))).toEqual(shown);
   });
 
-  it("still looks beside the last to choose, once a run has searched far enough", () => {
-    const crowded = throng(200, 40);
-    // Their robot stands well left of everybody, and only their small card fits at its side.
+  /**
+   * A crowd in the right half of the view and, well left of it, one robot with a small card, last in
+   * order: the only room for that card is a pocket whose near edge is `from` pixels in.
+   */
+  function withOneApart(asking: number, from: number): LayoutRequest {
+    const crowded = throng(200, asking);
     const apart = body(100, 400);
-    const pocket = { left: 133, top: 334, right: 308, bottom: 392 };
+    const pocket = { left: from, top: 334, right: from + 175, bottom: 392 };
     const around: Rect[] = [
       { left: 0, top: 64, right: 140 + pocket.right, bottom: pocket.top - 5 },
       { left: 0, top: pocket.bottom + 5, right: 140 + pocket.right, bottom: 850 },
       { left: 0, top: pocket.top, right: apart.left - 5, bottom: pocket.bottom },
       { left: pocket.right + 5, top: pocket.top, right: 140 + pocket.right, bottom: pocket.bottom },
     ];
+    // Further in than beside them, the near side is closed too.
+    if (from - 5 > apart.right + 4) {
+      around.push({
+        left: apart.right + 4,
+        top: pocket.top,
+        right: from - 5,
+        bottom: pocket.bottom,
+      });
+    }
     const last = { id: "apart", width: 160, height: 50, decision: false, body: apart };
     const people = [...(crowded.people ?? []).map(shifted), apart];
-    const { placed } = layoutCards({
+    return {
       ...crowded,
       cards: [...crowded.cards.map((c) => ({ ...c, body: shifted(c.body as Rect) })), last],
       people,
       reserved: [...CHROME, ...around, ...people],
+    };
+  }
+
+  it("still looks beside the last to choose, once a run has searched far enough", () => {
+    const { placed } = layoutCards(withOneApart(40, 133));
+    expect(placed.map((c) => c.id)).toContain("apart");
+  });
+
+  it("searches for whoever lost their place before it searches for newcomers", () => {
+    // The pocket is a little further off than beside them, and where their card was is taken now.
+    const request = withOneApart(0, 170);
+    const { placed } = layoutCards({
+      ...request,
+      previous: new Map([["apart", { left: 133, top: 338 }]]),
+      listed: true,
     });
     expect(placed.map((c) => c.id)).toContain("apart");
   });

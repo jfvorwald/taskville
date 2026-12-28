@@ -838,7 +838,14 @@ function run(
         Number(settle === true || arrival === true || back === true);
       hold(group.filter((one) => !stays.has(one)).sort((a, b) => moves(a) - moves(b)));
     }
-    for (const card of group.filter((one) => !stays.has(one))) {
+    const rest = group.filter((one) => !stays.has(one));
+    // In a big crowd a run does not search for ever: whoever had a card and lost their place is
+    // searched for before newcomers. Requests keep the order of their age.
+    if (!decision && big(request)) {
+      const fresh = ({ id }: LayoutCard) => Number(request.previous?.has(id) !== true);
+      rest.sort((a, b) => fresh(a) - fresh(b));
+    }
+    for (const card of rest) {
       if (beaten()) break;
       put_out.push(card.id);
       choose(card);
