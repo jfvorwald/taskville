@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadMoment, type Moment, type MomentName } from "../../../../fixtures/moments/index.ts";
-import type { MomentSource } from "../../../../fixtures/moments/sources.ts";
+import { type MomentSource, OWNER_NAME, PROJECTS } from "../../../../fixtures/moments/sources.ts";
 import type { Engine } from "./engine.ts";
 import { childEnv } from "./proc.ts";
 
@@ -23,7 +23,22 @@ export const COST = 4242.4242;
 export const CHOSEN = {
   projects: ["Reed Harbor", "Amber Weir"],
   session: "Otter",
-} as const;
+  simulated: "Heron",
+} as const satisfies Names;
+
+/** The names of the approved picture (the fixture's own), for the page to be compared with it. */
+export const APPROVED: Names = {
+  projects: [PROJECTS[0].name, PROJECTS[1].name],
+  session: OWNER_NAME,
+  simulated: "Velvetrush",
+};
+
+/** The names an owner chose: two projects and the session, and the first simulated rig's. */
+export interface Names {
+  projects: readonly [string, string];
+  session: string;
+  simulated: string;
+}
 
 /**
  * Where each canary goes into the engine. `kept` says whether the engine holds it afterwards:
@@ -120,6 +135,7 @@ export async function world(
   engine: Engine,
   dir: string,
   name: MomentName = "everyday",
+  names: Names = CHOSEN,
 ): Promise<World> {
   const moment = loadMoment(name);
   const projects = [];
@@ -133,7 +149,7 @@ export async function world(
       name: `${C.projectName} ${index}`,
       roots: [root],
     });
-    projects.push({ id, fixtureId: project.id, root, chosen: CHOSEN.projects[index] as string });
+    projects.push({ id, fixtureId: project.id, root, chosen: names.projects[index] as string });
   }
   return { moment, projects, env: {} };
 }

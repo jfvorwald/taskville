@@ -21,14 +21,20 @@ export function exampleState(name: "Spool Heron" | "Copper Snipe", sessionName: 
   const source = rigs.find(
     (rig) => rig.name === (name === "Copper Snipe" ? "Paper Tern" : name),
   ) as (typeof rigs)[number];
+  // The example's clock is a fixed day: its times are moved so that its moment is now.
+  const shift = Date.now() - Date.parse((rigs[0] as (typeof rigs)[number]).lastSeenAt);
+  const now = (at: string) => new Date(Date.parse(at) + shift).toISOString();
   const state: WatchState = {
     sessionName,
     projects: source.projects.map((project) => ({
       id: idOf(`${name} ${project.name}`),
       name: project.name,
       agents: project.agents.map((agent) => {
+        // Copper Snipe asks for nobody: it is offline in the example, and the page numbers the
+        // requests it has seen, so that Paper Tern's would be the third and fourth.
+        const needsSince = name === "Copper Snipe" ? undefined : agent.needsSince;
         const activity: WatchActivity =
-          agent.needsSince !== undefined
+          needsSince !== undefined
             ? "needs_you"
             : (WATCH_ACTIVITIES.find((one) => one === agent.activity) ?? "working");
         const key = (who: { name: string; since: string }) =>
@@ -38,10 +44,8 @@ export function exampleState(name: "Spool Heron" | "Copper Snipe", sessionName: 
           kind: agent.kind,
           activity,
           ...(agent.parent === undefined ? {} : { parent: key(agent.parent) }),
-          ...(agent.kind === "helper" ? {} : { start: `${agent.since.slice(0, 16)}Z` }),
-          ...(agent.needsSince === undefined
-            ? {}
-            : { needsSince: `${agent.needsSince.slice(0, 19)}Z` }),
+          ...(agent.kind === "helper" ? {} : { start: `${now(agent.since).slice(0, 16)}Z` }),
+          ...(needsSince === undefined ? {} : { needsSince: `${now(needsSince).slice(0, 19)}Z` }),
         };
       }),
     })),

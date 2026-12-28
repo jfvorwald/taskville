@@ -2,12 +2,14 @@
 // data.
 //
 //   pnpm rehearse:watch --check            the proofs, about a minute
+//   pnpm rehearse:watch --browser --page <folder> [--pictures <folder>]
+//                                          the built page in a browser, about two minutes
 //   pnpm rehearse:watch --measure          the figures of one minute each, and the latency
 //   pnpm rehearse:watch --memory           the relay's memory over ten minutes of Busy
 //   pnpm rehearse:watch [--page <folder>]  everything at once, with a link to the page
 
 import { spawn } from "node:child_process";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { dropProxy, proxied } from "./lib/direct.ts";
 import { closeAll, HERE, onStop, ROOT } from "./lib/proc.ts";
@@ -17,7 +19,9 @@ const { values } = parseArgs({
     check: { type: "boolean" },
     measure: { type: "boolean" },
     memory: { type: "boolean" },
+    browser: { type: "boolean" },
     page: { type: "string" },
+    pictures: { type: "string" },
   },
 });
 
@@ -55,7 +59,17 @@ if (values.memory && process.platform !== "linux") {
 } else if (proxied(process.env, process.execArgv)) {
   // Node takes a proxy up as it starts, so this goes on in a process that was told of none.
   instead([import.meta.filename, ...process.argv.slice(2)], dropProxy({ ...process.env }));
-} else if (values.check) {
+} else if (values.browser && values.page === undefined) {
+  console.log("`--browser` needs the built watch page: name its folder with `--page`.");
+  process.exitCode = 1;
+} else if (values.check || values.browser) {
+  const browser: NodeJS.ProcessEnv = values.browser
+    ? {
+        REHEARSAL_BROWSER: "1",
+        REHEARSAL_PAGE: resolve(values.page as string),
+        ...(values.pictures === undefined ? {} : { REHEARSAL_PICTURES: resolve(values.pictures) }),
+      }
+    : {};
   instead(
     [
       join(ROOT, "node_modules", "vitest", "vitest.mjs"),
@@ -64,7 +78,7 @@ if (values.memory && process.platform !== "linux") {
       join(HERE, "vitest.config.ts"),
       "--disableConsoleIntercept",
     ],
-    { ...process.env, TMPDIR: "/var/tmp" },
+    { ...process.env, ...browser, TMPDIR: "/var/tmp" },
   );
 } else if (values.measure || values.memory) {
   const { measure } = await import("./measure.ts");

@@ -3,11 +3,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Watch rehearsal (stand-in page)</title>
-  <style>
-    body { font: 15px/1.4 system-ui, sans-serif; margin: 1.5rem; max-width: 40rem; }
-    .offline { opacity: 0.5; }
-    li { margin: 0.15rem 0; }
-  </style>
+  <link rel="stylesheet" href="/page.css" />
   <h1>Watch rehearsal</h1>
   <p>
     Everything here is invented. This is a stand-in for the watch page: it lists what the relay
@@ -15,43 +11,5 @@
   </p>
   <p id="stream">Connecting.</p>
   <div id="rigs"></div>
-  <script>
-    const rigs = document.getElementById("rigs");
-    const stream = document.getElementById("stream");
-    const element = (tag, text) => {
-      const node = document.createElement(tag);
-      // Every name is set apart in its own text direction.
-      const own = document.createElement("bdi");
-      own.textContent = text;
-      node.append(own);
-      return node;
-    };
-    const source = new EventSource("/v1/view");
-    source.onopen = () => (stream.textContent = "Live.");
-    source.onerror = () => (stream.textContent = "No stream: trying again.");
-    source.addEventListener("view", (event) => {
-      const view = JSON.parse(event.data);
-      rigs.replaceChildren(
-        ...view.rigs.map((rig) => {
-          const box = element("section", "");
-          box.append(element("h2", rig.name));
-          if (!rig.online) {
-            box.className = "offline";
-            box.append(element("p", `Offline, last heard ${rig.lastHeard ?? "never"}`));
-            return box;
-          }
-          for (const project of rig.state.projects) {
-            box.append(element("h3", project.name));
-            const list = document.createElement("ul");
-            for (const agent of project.agents) {
-              const who = agent.kind === "helper" ? "Helper" : rig.state.sessionName;
-              list.append(element("li", `${who}: ${agent.activity.replace("_", " ")}`));
-            }
-            box.append(list);
-          }
-          return box;
-        }),
-      );
-    });
-  </script>
+  <script type="module" src="/page.js"></script>
 </html>

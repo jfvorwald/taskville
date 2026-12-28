@@ -158,6 +158,30 @@ describe("paths", () => {
     }
   });
 
+  it("serves watch.html for / where there is no index.html", async () => {
+    const dir = throwaway(stack);
+    writeFileSync(join(dir, "watch.html"), "the watch page");
+    const other = await startFront({ relayPort: () => relayPort, signIn, page: dir });
+    stack.add(() => other.close());
+    expect(await (await fetch(`${other.url}/`)).text()).toBe("the watch page");
+  });
+
+  it("gives the page's files a policy that allows nothing by default", async () => {
+    const response = await fetch(`${front.url}/`);
+    const policy = (response.headers.get("content-security-policy") ?? "").split("; ");
+    expect(policy).toEqual(
+      expect.arrayContaining([
+        "default-src 'none'",
+        "script-src 'self'",
+        "connect-src 'self'",
+        "base-uri 'none'",
+        "form-action 'none'",
+        "frame-ancestors 'none'",
+      ]),
+    );
+    expect(policy.join(" ")).not.toMatch(/unsafe-|\*|https?:/);
+  });
+
   it("are read the same way whatever way they are written", () => {
     expect(normalPath("/v1/view/.")).toBe("/v1/view");
     expect(normalPath("/../../v1/view")).toBe("/v1/view");

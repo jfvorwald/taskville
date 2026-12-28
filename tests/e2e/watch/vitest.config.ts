@@ -11,7 +11,11 @@ dropProxy(process.env);
 export default defineConfig({
   test: {
     root: join(import.meta.dirname, "..", "..", ".."),
-    include: ["tests/e2e/watch/**/*.test.ts"],
+    // The browser's part runs by itself: `--browser`.
+    include:
+      process.env.REHEARSAL_BROWSER === "1"
+        ? ["tests/e2e/watch/**/*.browser.ts"]
+        : ["tests/e2e/watch/**/*.test.ts"],
     maxWorkers: 4,
     testTimeout: 120_000,
     hookTimeout: 60_000,

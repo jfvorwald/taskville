@@ -3,21 +3,23 @@
 // simulated rigs send their own, one of which falls silent, and a small front serves the page with
 // the local sign-in. Ctrl-C ends everything it started and removes its folders.
 
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { startFront } from "./front.ts";
+import { entryOf, startFront } from "./front.ts";
 import { playOn } from "./lib/play.ts";
 import { RIG, SIM_A, SIM_B, stage } from "./lib/stage.ts";
+import { APPROVED } from "./lib/world.ts";
 
 /** How long the second simulated rig talks before it falls silent. */
 const SILENT_AFTER_MS = 20_000;
 
 export async function startDemo(page: string, say: (line: string) => void, minutes = 60) {
-  if (!existsSync(join(page, "index.html"))) {
-    throw new Error(`No index.html in ${page}: build the watch page first, or name another folder`);
+  if (entryOf(page) === undefined) {
+    throw new Error(
+      `No index.html or watch.html in ${page}: build the watch page first, or name another folder`,
+    );
   }
   let front: Awaited<ReturnType<typeof startFront>> | undefined;
   const s = await stage({
+    names: APPROVED,
     through: async (relay, signing) => {
       front = await startFront({
         relayPort: () => relay.port,

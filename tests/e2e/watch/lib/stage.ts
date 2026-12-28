@@ -8,7 +8,7 @@ import { HERE, type Proc, runProc, Stack, startProc, throwaway, until } from "./
 import { type Recorder, recorder } from "./recorder.ts";
 import { type Relay, type Signer, signer, startRelay, viewer } from "./relay.ts";
 import { exampleState, simulatedRig } from "./rigs.ts";
-import { CHOSEN, send, world } from "./world.ts";
+import { CHOSEN, type Names, send, world } from "./world.ts";
 
 const broken = join(HERE, "preload", "broken.mjs");
 
@@ -19,6 +19,8 @@ export const SIM_B = "Copper Snipe";
 
 export interface StageOptions {
   moment?: MomentName;
+  /** What the owner chose to call the projects and sessions. */
+  names?: Names;
   /** A changed copy of the publisher and the relay: the control of the searches. */
   broken?: boolean;
   /** The state before the moment's first minute is played before sharing starts. */
@@ -44,7 +46,8 @@ export async function stage(options: StageOptions = {}) {
 async function build(stack: Stack, options: StageOptions) {
   const dir = throwaway(stack);
   const engine = await startEngine(stack, dir);
-  const show = await world(engine, dir, options.moment ?? "everyday");
+  const names = options.names ?? CHOSEN;
+  const show = await world(engine, dir, options.moment ?? "everyday", names);
   const before = show.moment.sources.filter((source) => source.atMs < 0);
   if (options.populate !== false) {
     for (const source of before) await send(engine, show, source);
@@ -75,7 +78,7 @@ async function build(stack: Stack, options: StageOptions) {
   for (const project of show.projects) {
     await runProc(stack, watch("name", "--project", project.id, "--name", project.chosen), { env });
   }
-  await runProc(stack, watch("name", "--sessions", "--name", CHOSEN.session), { env });
+  await runProc(stack, watch("name", "--sessions", "--name", names.session), { env });
 
   let publisher: Proc | undefined;
   /** Every `watch on` of this stage, for the search of what they printed. */
@@ -114,7 +117,7 @@ async function build(stack: Stack, options: StageOptions) {
     },
     /** The two simulated rigs, sending, to the relay or to what stands in front of it. */
     async others(url: () => string = () => relay.url) {
-      const a = simulatedRig(stack, url, keys.a, exampleState(SIM_A, "Heron"));
+      const a = simulatedRig(stack, url, keys.a, exampleState(SIM_A, names.simulated));
       const b = simulatedRig(stack, url, keys.b, exampleState(SIM_B, "Snipe"));
       await a.start();
       await b.start();

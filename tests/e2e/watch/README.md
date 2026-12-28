@@ -4,15 +4,26 @@ The watch-only live view on one computer, with the real programs and invented da
 listens on 127.0.0.1, lives in folders under `/var/tmp` that are removed afterwards, and reads and
 writes nothing of this account: the programs get a throwaway `HOME`.
 
+## To look at it
+
+1. Build the watch page (#688): `pnpm --filter @taskville/web run build:watch`.
+2. `pnpm rehearse:watch --page apps/web/dist-watch`
+3. Open the one link it prints. Ctrl-C ends everything.
+
+Without `--page`, a stand-in page lists what the relay sends.
+
+## To check it
+
 ```sh
 pnpm rehearse:watch --check            # the proofs, about a minute
+pnpm rehearse:watch --browser --page <folder> [--pictures <folder>]
+                                       # the built page in Chromium, about two minutes
 pnpm rehearse:watch --measure          # one real minute each of Quiet, Everyday and Busy, latency, sizes
-pnpm rehearse:watch --memory           # the relay's memory over ten minutes of Busy
-pnpm rehearse:watch [--page <folder>]  # all of it at once, with a link to the page; Ctrl-C ends it
+pnpm rehearse:watch --memory           # the relay's memory over ten minutes of Busy (Linux only)
 ```
 
-`--page` names the built watch page's folder (with an `index.html`). Without it, a stand-in page
-lists what the relay sends.
+`--browser` uses the Playwright of `apps/web` and its Chromium (`PLAYWRIGHT_BROWSERS_PATH` where
+that is kept elsewhere). No proxy is used, whatever the environment says.
 
 | File | What it proves |
 | --- | --- |
@@ -23,6 +34,9 @@ lists what the relay sends.
 | `restart.test.ts` | relay restart: all rigs back within a heartbeat; engine restart: nothing sent meanwhile |
 | `off.test.ts` | `watch off` with a hanging relay: under 7 s, nothing sent after |
 | `front.test.ts`, `demo.test.ts` | the small front and what the command starts |
+| `runner.test.ts` | no proxy is asked; Ctrl-C, also mid-measurement, leaves no process and no folder |
+| `units.test.ts` | the harness's own parts: the canary mark, a refused permission hook, memory sampling, byte counting |
+| `page.browser.ts` | the built page through the front: its policy, its requests, a silent rig, a relay restart, a sign-in that ends |
 
 Types: `pnpm exec tsc --noEmit -p tests/e2e/watch/tsconfig.json` (the root `tsc` does not take
 `tests/e2e` in).

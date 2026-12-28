@@ -11,7 +11,7 @@ import { endSessions, send } from "./world.ts";
 export async function playMinute(
   s: Stage,
   tag = "",
-  options: { populate?: boolean; signal?: AbortSignal } = {},
+  options: { populate?: boolean; signal?: AbortSignal; upTo?: number } = {},
 ): Promise<void> {
   const sources = s.show.moment.sources;
   // Closing the stage stops the playing, whoever else may.
@@ -23,11 +23,12 @@ export async function playMinute(
     }
   }
   const from = performance.now();
-  for (const source of sources.filter((one) => one.atMs >= 0)) {
+  const upTo = options.upTo ?? s.show.moment.durationMs;
+  for (const source of sources.filter((one) => one.atMs >= 0 && one.atMs <= upTo)) {
     await sleep(Math.max(0, source.atMs - (performance.now() - from)), undefined, { signal });
     await send(s.engine, s.show, source, tag);
   }
-  await sleep(Math.max(0, s.show.moment.durationMs - (performance.now() - from)), undefined, {
+  await sleep(Math.max(0, upTo - (performance.now() - from)), undefined, {
     signal,
   });
 }

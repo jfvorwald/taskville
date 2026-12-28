@@ -4,9 +4,11 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, describe, expect, it } from "vitest";
+import type { WatchState } from "../../../packages/protocol/src/watch.ts";
 import type { Engine } from "./lib/engine.ts";
 import { Stack, until } from "./lib/proc.ts";
 import { viewer } from "./lib/relay.ts";
+import { exampleState } from "./lib/rigs.ts";
 import { sampled } from "./lib/rss.ts";
 import { stage } from "./lib/stage.ts";
 import { CANARIES, MARK, send, type World } from "./lib/world.ts";
@@ -20,6 +22,21 @@ describe("the canary mark", () => {
     expect(MARK).toMatch(/[^A-Za-z0-9_-]/);
     for (const canary of Object.values(CANARIES)) {
       expect(/[^A-Za-z0-9_-]/.test(canary) || canary.length >= 10, canary).toBe(true);
+    }
+  });
+});
+
+describe("a simulated rig's state", () => {
+  it("has its times around now, not on the example's day", () => {
+    const state = JSON.parse(exampleState("Copper Snipe", "Snipe")) as WatchState;
+    const times = state.projects.flatMap((project) =>
+      project.agents.flatMap((agent) => [agent.start, agent.needsSince].filter(Boolean)),
+    );
+    expect(times.length).toBeGreaterThan(0);
+    for (const time of times) {
+      const ago = Date.now() - Date.parse(time as string);
+      expect(ago).toBeGreaterThanOrEqual(0);
+      expect(ago).toBeLessThan(3_600_000);
     }
   });
 });
