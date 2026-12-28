@@ -20,6 +20,10 @@ vi.mock(
   async () => (await import("../wiring/livingMiniature.mocks.tsx")).watcher,
 );
 
+/** The engine's mark of what is shared, which asks its `/health`: counted where it is mounted. */
+const sharedMark = vi.hoisted(() => vi.fn(() => null));
+vi.mock("../overlays/header/SharedMark.tsx", () => ({ SharedMark: sharedMark }));
+
 // M12.06: the watch page, drawn whole and fed by a relay in memory. All data is invented.
 
 const WAIT = { timeout: 30_000 };
@@ -373,6 +377,8 @@ describe("watch only", () => {
     await expect.poll(asking, WAIT).toHaveLength(2);
     await tryEverything();
     expect(new Set(asked)).toEqual(new Set(["GET /v1/view"]));
+    // The mark that asks the engine whether this computer is shared is not on the page at all.
+    expect(sharedMark).not.toHaveBeenCalled();
     expect(all("a[href]")).toHaveLength(0);
     // No History, by button, by key or in the list of keys.
     expect(page.getByRole("button", { name: /^History$/ }).elements()).toEqual([]);
