@@ -93,7 +93,7 @@ function windowsKey(path: string): string | undefined {
   if (drive !== null) return fold([`${drive[1]}:`, ...names].join("/"));
   const [server = "", volume = ""] = [share?.[1], share?.[2]];
   for (const name of [server, volume]) {
-    if (/[. ]$/.test(name) || FORBIDDEN.test(name)) return undefined;
+    if (/[. ]$/.test(name) || name.includes(":") || FORBIDDEN.test(name)) return undefined;
   }
   return [`//${fold(server)}/${fold(volume)}`, ...names].join("/");
 }
@@ -145,8 +145,8 @@ export function mayLookUp(
   return /^\p{L}:/u.test(key) || roots.some((root) => containsFolder(root, path, platform));
 }
 
-/** A short (8.3) name such as `ALONGF~1` stands for a folder its text does not show. */
-const SHORT_NAME = /~[0-9]/;
+/** A short (8.3) name in a compared path, such as `alongf~1`: a folder its text does not show. */
+const SHORT_NAME = /\/(?=[^/.]{3,8}(?:[/.]|$))[^/.]+~[0-9]+(?:\.[^/.]{1,3})?(?:\/|$)/;
 
 interface Candidate {
   id: string;
