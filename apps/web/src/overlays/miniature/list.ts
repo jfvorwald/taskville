@@ -1,6 +1,7 @@
 import { useRef, useState, useSyncExternalStore } from "react";
 import { type LabelStore, movementLabels } from "../../city/movement/labels.ts";
 import type { Surface, ViewerContext } from "../../data/capabilities.ts";
+import { UNTIMED } from "../../data/citySource.ts";
 import type { DataStore } from "../../data/store.ts";
 import { useOptionalSession } from "../../pairing/session.tsx";
 import { type ProjectsSource, storeProjects } from "../../wiring/agentWords.ts";
@@ -77,8 +78,8 @@ export function useCardList(props: CardListProps) {
   return { rows, breakTime, listed };
 }
 
-/** How long a request has waited, as its card says it. */
+/** How long a request has waited, as its card says it; nothing where nobody was told since when. */
 export const waited = (card: Card, at: number): string | undefined =>
-  card.request === undefined
+  card.request === undefined || card.request.openedAt === UNTIMED
     ? undefined
     : formatWaiting(knownUntil(card.request.knownAt, at) - Date.parse(card.request.openedAt));

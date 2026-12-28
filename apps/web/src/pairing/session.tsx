@@ -23,6 +23,11 @@ const EndContext = createContext<((secret: string) => void) | null>(null);
 
 export const SessionEndProvider = EndContext.Provider;
 
+/** The same, or null outside a paired app. For a page that another source feeds. */
+export function useOptionalSessionEnd(): ((secret: string) => void) | null {
+  return useContext(EndContext);
+}
+
 /** Ends the page's pairing, for whoever hears that the engine no longer knows the session. */
 export function useSessionEnd(): (secret: string) => void {
   const end = useContext(EndContext);
