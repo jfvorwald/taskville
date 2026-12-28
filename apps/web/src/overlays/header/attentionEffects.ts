@@ -200,11 +200,20 @@ function raise(notification: NewRequest, known: Known, silent: boolean): Raised 
   };
 }
 
-/** One notice for many requests: how many ask, and where. No names of agents or projects. */
+/**
+ * One notice for many requests: how many ask, how many of them only possibly, and where. No names
+ * of agents or projects.
+ */
 function raiseMany(requests: readonly NewRequest[], known: Known): Notification {
   const rigs = new Set(requests.map((r) => rigOf(known, r.projectId, r.agentId)));
   const [rig] = rigs;
-  const shown = new Notification(`${requests.length} agents need you`, {
+  const all = requests.length;
+  const guessed = requests.filter((r) => r.heuristic).length;
+  const title =
+    guessed === all
+      ? `${all} agents possibly need you`
+      : `${all} agents need you${guessed > 0 ? `, ${guessed} of them possibly` : ""}`;
+  const shown = new Notification(title, {
     body: rigs.size === 1 && rig !== undefined ? `On ${plainText(rig)}` : `On ${rigs.size} rigs`,
     tag: "taskville:many",
   });

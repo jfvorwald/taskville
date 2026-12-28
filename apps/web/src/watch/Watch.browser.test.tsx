@@ -754,6 +754,17 @@ describe("what rigs send", () => {
       expect(told).toEqual([{ title: "9 agents need you", body: "On Paper Tern" }]);
     });
 
+    it.each([
+      [9, "9 agents possibly need you"],
+      [2, "9 agents need you, 2 of them possibly"],
+    ])("counts no guess as a fact: %s of nine", async (guessed, title) => {
+      await mount({ first: rig(...many(9, (n) => agent(n))) });
+      await expect.poll(() => cards().length, WAIT).toBeGreaterThan(0);
+      await show(rig(...many(9, (n) => needs(n, n <= guessed ? { possibly: true } : {}))));
+      await rest();
+      expect(told).toEqual([{ title, body: "On Paper Tern" }]);
+    });
+
     it("tells each of a handful", async () => {
       await mount({ first: rig(...many(5, (n) => agent(n))) });
       await expect.poll(() => movementLabels.getSnapshot().length, WAIT).toBe(5);

@@ -10,10 +10,10 @@ import { fakeRelay } from "./relay-stream.ts";
 
 const id = (n: number): string => n.toString(16).padStart(16, "0");
 const agent = (n: number): WatchAgent => ({ id: id(n), kind: "session", activity: "testing" });
-const project = (n: number, agents: number[], more = false) => ({
+const project = (n: number, agents: (number | WatchAgent)[], more = false) => ({
   id: id(n),
   name: "Kite Fen",
-  agents: agents.map(agent),
+  agents: agents.map((one) => (typeof one === "number" ? agent(one) : one)),
   ...(more ? { more: true } : {}),
 });
 const rig = (projects: ReturnType<typeof project>[], more = false) => ({
@@ -40,26 +40,34 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("forgets the names and colours of those nobody tells of, and of no others", async () => {
+const p = (n: number) => `r1:${id(n)}`;
+const identity = (n: number, a: number) => identityOnPage(p(n), `r1:${id(a)}`);
+const named = (n: number, a: number) => identity(n, a) !== undefined;
+
+async function page() {
   const relay = fakeRelay();
-  const source = viewSource({ fetch: relay.fetch, onWake: () => () => {} });
   const store = createCityStore();
+  const source = viewSource({ fetch: relay.fetch, onWake: () => () => {} });
   const feed = source.start(store, { observer: false });
   await vi.advanceTimersByTimeAsync(0);
   const stream = relay.last().stream();
-  /** Shows the rig, and names and colours everybody as the drawn page does. */
-  const show = async (...rigs: unknown[]) => {
-    stream.view({ rigs });
-    await vi.advanceTimersByTimeAsync(0);
-    for (const [projectId, held] of store.getState().projects) {
-      if (held.state === null) continue;
-      identifyOnPage(scopedAgents(held.state), "UTC");
-      projectColor(projectId);
-    }
+  return {
+    /** Shows the rig, and names and colours everybody as the drawn page does. */
+    show: async (...rigs: unknown[]) => {
+      stream.view({ rigs });
+      await vi.advanceTimersByTimeAsync(0);
+      for (const [projectId, held] of store.getState().projects) {
+        if (held.state === null) continue;
+        identifyOnPage(scopedAgents(held.state), "UTC");
+        projectColor(projectId);
+      }
+    },
+    stop: () => feed.stop(),
   };
-  const p = (n: number) => `r1:${id(n)}`;
-  const named = (n: number, a: number) => identityOnPage(p(n), `r1:${id(a)}`) !== undefined;
+}
 
+it("forgets the names and colours of those nobody tells of, and of no others", async () => {
+  const { show, stop } = await page();
   await show(rig([project(100, [1, 2]), project(200, [3])]));
   expect([named(100, 1), named(100, 2), named(200, 3)]).toEqual([true, true, true]);
   expect(colours()).toEqual([p(100), p(200)]);
@@ -81,5 +89,32 @@ it("forgets the names and colours of those nobody tells of, and of no others", a
   for (let n = 1000; n < 1200; n += 2) await show(rig([project(n, [n + 1])]));
   expect(colours()).toEqual([p(1198)]);
   expect(named(1196, 1197)).toBe(false);
-  feed.stop();
+  stop();
+});
+
+it("keeps no more of those left out of a cut list than every rig could tell of at once", async () => {
+  const { show, stop } = await page();
+  const some = (from: number) => Array.from({ length: 200 }, (_, at) => from + at);
+  const first = 100_000;
+  // Seventeen lists of 200, each cut, each with other people.
+  for (let at = 0; at < 17; at += 1) await show(rig([project(100, some(first + at * 200), true)]));
+  // The last one told of, and the last 3,200 left out before it.
+  expect(named(100, first + 16 * 200)).toBe(true);
+  expect(named(100, first)).toBe(true);
+  await show(rig([project(100, some(first + 17 * 200), true)]));
+  expect([named(100, first + 199), named(100, first + 200)]).toEqual([false, true]);
+  stop();
+});
+
+it("tells namesakes apart by the start each has now", async () => {
+  const { show, stop } = await page();
+  const from = (n: number, start?: string) => ({ ...agent(n), ...(start ? { start } : {}) });
+  const other = from(2, "2026-12-28T08:06Z");
+  await show(rig([project(100, [from(1, "2026-12-28T08:05Z"), other])]));
+  expect([identity(100, 1)?.suffix, identity(100, 2)?.suffix]).toEqual(["08:05", "08:06"]);
+  await show(rig([project(100, [from(1, "2026-12-28T08:09Z"), other])]));
+  expect([identity(100, 1)?.suffix, identity(100, 2)?.suffix]).toEqual(["08:09", "08:06"]);
+  await show(rig([project(100, [from(1), other])]));
+  expect(identity(100, 1)).toMatchObject({ from: "sign" });
+  stop();
 });
