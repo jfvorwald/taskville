@@ -20,6 +20,12 @@ Entry format:
 
 ## Entries
 
+### L-283. A required field is a claim
+- **Date** 2026-12-28 · **Milestone** M12 · **Ticket** #684 · **Recorded by** lead
+- **What happened** A second source for the page had to fill in fields it knows nothing about: since when somebody waits, what kind of request it is, whether the engine is there. Each filled-in value was read somewhere and shown as a fact, such as "Needs you for 0s".
+- **Lesson** For every field a type demands from a source that may not know it, find who reads it and what they would say. Give "not known" a value of its own.
+- **Action** A table of the false claims and a test for each (#700); the rest is in #688.
+
 ### L-282. A bound for all together lets one shut out the rest
 - **Date** 2026-12-28 · **Milestone** M12 · **Ticket** #686 · **Recorded by** lead
 - **What happened** The relay had a limit on connections and a limit on each computer's rate. One computer's key could still take every connection with requests it never finished, because nothing counted how many of its own were open.
