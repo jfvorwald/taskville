@@ -37,13 +37,25 @@ Exit code 5 covers `401` and `403` responses (missing or invalid token, bad Host
 
 ## Windows
 
-The engine does not run on Windows itself yet (inside WSL2 the rules for Linux apply). Windows
-has no file modes, so Taskville cannot check that only your account may open its token and
-settings files. `start` and `serve` make and build nothing and exit 1 with:
+On Windows itself (inside WSL2 the rules for Linux apply) only your account, the system and
+administrators may open the Taskville folder and what is in it (decision #710, D2). Windows has no
+file modes, so this takes the place of the mode checks that this contract names. Taskville sets the
+access list when it creates the folder; a folder that was there is only checked. The check runs
+with the Windows PowerShell of the system folder, once per process: at every start of the engine
+(`start`, `serve`), in the `watch` commands, and where `install` reads `config.json`. Other
+commands read the CLI token without it, as they read it without a mode check elsewhere.
 
-> Taskville does not run on Windows itself yet: Windows has no file modes, so it cannot check that only your account may open its token and settings files. Run it inside WSL2.
+`start` and `serve` write nothing into a folder that fails, and exit 1 with "Taskville does not
+start: ..." when: another account may open the folder or something in it, or owns it (the message
+names the account's SID, and where it may open also the two `icacls` commands that close the
+folder); the folder or something in it is a link; the folder is on a network share or a mapped
+drive, or on a drive that keeps no access lists (FAT, exFAT); or PowerShell is missing, blocked,
+slower than 30 s or answers in part. The `watch` commands fail with the same sentence and exit 5.
+`watch off` ends the sharing all the same: it removes the lock, prints "Sharing is off." and then
+the sentence, and exits 0.
 
-With the same sentence, no rig key is stored or read and a `config.json` is refused.
+Not checked: the folders above the Taskville folder, and what another program adds while
+Taskville runs (the next start or `watch` command sees it).
 
 Folders follow the rules of Windows wherever two are compared (which project a session belongs
 to, `init`, `doctor`, `import`):
