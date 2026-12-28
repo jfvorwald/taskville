@@ -324,10 +324,11 @@ async function reclaimStale(
 
 export async function acquireLock(
   home: string,
-  deps: { pidAlive?: (pid: number) => boolean; waitMs?: number } = {},
+  // `file`: another lock of the same kind, `watch.lock` (M12.05).
+  deps: { pidAlive?: (pid: number) => boolean; waitMs?: number; file?: string } = {},
 ): Promise<() => void> {
   const alive = deps.pidAlive ?? pidAlive;
-  const path = join(home, LOCK_FILE);
+  const path = join(home, deps.file ?? LOCK_FILE);
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const deadline = Date.now() + (deps.waitMs ?? LOCK_WAIT_MS);
   for (;;) {

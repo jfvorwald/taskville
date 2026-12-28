@@ -1,0 +1,378 @@
+// `taskville watch` (M12.05), against a real engine and a little relay: it shows what it would
+// send before it sends it, says what it does, and ends when told to. Everything is invented and
+// lives in a temporary home.
+
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { WatchIo } from "../../src/commands/watch.ts";
+import { run } from "../../src/main.ts";
+import { sharing, WATCH_LOCK_FILE, WATCH_STATE_FILE } from "../../src/watch/state.ts";
+import { permissionHook, putKey, rigKey, testEngine, testRelay } from "./helpers.ts";
+
+const cleanup: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const close of cleanup.splice(0).reverse()) await close();
+});
+
+const WAIT = { timeout: 20_000, interval: 50 };
+const quiet = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function rig({ key = true } = {}) {
+  const engine = await testEngine();
+  cleanup.push(() => engine.remove());
+  const root = await engine.project("kite-fen", "Kite Fen");
+  const relay = await testRelay();
+  cleanup.push(() => relay.close());
+  const rigsKey = rigKey();
+  if (key) putKey(engine.home, rigsKey);
+
+  /** `taskville watch ...` in process, with what it has said so far readable while it runs. */
+  function watch(args: string[], io: Partial<WatchIo> = {}) {
+    const said = { out: "", err: "" };
+    const abort = new AbortController();
+    const done = run(["watch", ...args, "--home", engine.home], {
+      stdout: (text) => {
+        said.out += text;
+      },
+      stderr: (text) => {
+        said.err += text;
+      },
+      env: {},
+      cwd: engine.home,
+      signal: abort.signal,
+      ...io,
+    } as WatchIo);
+    const stop = async () => {
+      abort.abort();
+      return done;
+    };
+    cleanup.push(stop);
+    return { said, done, stop };
+  }
+  const on = (io: Partial<WatchIo> = {}, more: string[] = []) =>
+    watch(["on", "--relay", relay.url, ...more], { confirm: async () => true, ...io });
+  const firstState = () => vi.waitFor(() => expect(relay.states().length).toBeGreaterThan(0), WAIT);
+  const isOn = () => vi.waitFor(() => expect(sharing(engine.home)).toBeDefined(), WAIT);
+  const has = (file: string) => existsSync(join(engine.home, file));
+  const goodbyes = () => relay.received.filter((r) => r.method === "DELETE").length;
+  return { engine, root, relay, key: rigsKey, watch, on, firstState, isOn, has, goodbyes };
+}
+
+describe("watch on", { timeout: 60_000 }, () => {
+  it("shows where to and the exact bytes, then asks, then sends those bytes", async () => {
+    const at = await rig();
+    await at.engine.permission(permissionHook(at.root));
+    let before: { said: string; question: string; received: number; on: boolean } | undefined;
+    const command = at.on({
+      confirm: async (question) => {
+        await quiet(600);
+        before = {
+          question,
+          said: command.said.out,
+          received: at.relay.received.length,
+          on: sharing(at.engine.home) !== undefined || at.has(WATCH_LOCK_FILE),
+        };
+        return true;
+      },
+    });
+    await at.firstState();
+    expect(before).toMatchObject({ received: 0, on: false });
+    expect(before?.question).toContain(at.relay.url);
+    expect(before?.said).toContain(at.relay.url);
+    expect(before?.said.split("\n")).toContain(at.relay.states()[0]);
+    expect(await command.stop()).toBe(0);
+    expect(at.goodbyes()).toBe(1);
+    expect(sharing(at.engine.home)).toBeUndefined();
+    expect(at.has(WATCH_LOCK_FILE)).toBe(false);
+    expect(at.has(WATCH_STATE_FILE)).toBe(false);
+  });
+
+  it("says for each project what the others will see, and whether it was chosen", async () => {
+    const at = await rig();
+    await at.engine.project("lantern-shoal", "Lantern Shoal");
+    expect(await at.watch(["name", "--project", "kite-fen", "--name", "Paper Tern"]).done).toBe(0);
+    const { said, done } = at.on({ confirm: async () => false });
+    await done;
+    expect(said.out).toMatch(/"Paper Tern".*Kite Fen.*chosen/);
+    expect(said.out).toMatch(/"Project [12]".*Lantern Shoal.*--project lantern-shoal/);
+    expect(said.out).toMatch(/sessions are shown as "Session"/i);
+  });
+
+  it("sends nothing and keeps nothing without a yes", async () => {
+    const at = await rig({ key: false });
+    const readSecret = vi.fn(async () => rigKey());
+    const { said, done } = at.on({ confirm: async () => false, readSecret });
+    expect(await done).toBe(1);
+    expect(said.err).toMatch(/nothing was sent/);
+    await quiet(600);
+    expect(at.relay.received).toEqual([]);
+    expect(readSecret).not.toHaveBeenCalled();
+    expect(at.has("watch-key")).toBe(false);
+    expect(at.has(WATCH_LOCK_FILE)).toBe(false);
+    expect(at.has(WATCH_STATE_FILE)).toBe(false);
+  });
+
+  it("does nothing without a terminal, unless --yes, which `install` has too", async () => {
+    const at = await rig();
+    const refused = at.on({ confirm: undefined });
+    expect(await refused.done).toBe(1);
+    expect(refused.said.err).toMatch(/--yes/);
+    await quiet(600);
+    expect(at.relay.received).toEqual([]);
+    at.on({ confirm: undefined }, ["--yes"]);
+    await at.firstState();
+  });
+
+  it("asks for the rig key only where there is none, stores it and never repeats it", async () => {
+    const at = await rig({ key: false });
+    const readSecret = vi.fn(async () => at.key);
+    const first = at.on({ readSecret });
+    await at.firstState();
+    expect(readSecret).toHaveBeenCalledTimes(1);
+    expect(at.relay.received[0]?.headers.authorization).toBe(`Bearer ${at.key}`);
+    expect(statSync(join(at.engine.home, "watch-key")).mode & 0o777).toBe(0o600);
+    await first.stop();
+    const second = at.on({ readSecret });
+    await at.isOn();
+    await second.stop();
+    expect(readSecret).toHaveBeenCalledTimes(1);
+    const everything = [first, second].map((c) => c.said.out + c.said.err).join("");
+    expect(everything).not.toContain(at.key);
+  });
+
+  it.each([undefined, "", "not-a-key-synthetic"])(
+    "stores nothing where the key that came is %j",
+    async (typed) => {
+      const at = await rig({ key: false });
+      const { said, done } = at.on({ readSecret: async () => typed });
+      expect(await done).toBe(5);
+      expect(said.err).toMatch(/rig key/i);
+      expect(said.out + said.err).not.toContain("not-a-key-synthetic");
+      expect(at.has("watch-key")).toBe(false);
+      expect(at.has(WATCH_LOCK_FILE)).toBe(false);
+    },
+  );
+
+  it("says that one is running, and since when, instead of starting a second", async () => {
+    const at = await rig();
+    at.on();
+    await at.isOn();
+    const since = sharing(at.engine.home)?.since as string;
+    const confirm = vi.fn(async () => true);
+    const second = at.on({ confirm });
+    expect(await second.done).toBe(1);
+    expect(second.said.err).toContain(`already on since ${since}`);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(sharing(at.engine.home)?.since).toBe(since);
+  });
+
+  it("lets only one of two that were both asked start", async () => {
+    const at = await rig();
+    const answers: ((yes: boolean) => void)[] = [];
+    const confirm = () => new Promise<boolean>((resolve) => answers.push(resolve));
+    const both = [at.on({ confirm }), at.on({ confirm })];
+    await vi.waitFor(() => expect(answers.length).toBe(2), WAIT);
+    for (const answer of answers) answer(true);
+    const lost = await Promise.race(both.map((c) => c.done.then((code) => ({ c, code }))));
+    expect(lost.code).toBe(1);
+    expect(lost.c.said.err).toMatch(/already on since|another `taskville watch on`/i);
+    await at.isOn();
+  });
+
+  it("says that the engine is needed where none runs", async () => {
+    const at = await rig();
+    await at.engine.stop();
+    const { said, done } = at.on();
+    expect(await done).toBe(3);
+    expect(said.err).toMatch(/taskville start/);
+    expect(at.relay.received).toEqual([]);
+  });
+
+  it("ends by itself where the relay refuses the key, and status says why", async () => {
+    const at = await rig();
+    at.relay.reply(() => ({ status: 401 }));
+    const { said, done } = at.on();
+    expect(await done).toBe(5);
+    expect(said.err).toMatch(/relay refused this computer's key/);
+    expect(sharing(at.engine.home)).toBeUndefined();
+    const status = at.watch(["status"]);
+    expect(await status.done).toBe(0);
+    expect(status.said.out).toMatch(/Sharing is off/);
+    expect(status.said.out).toMatch(/relay refused this computer's key/);
+  });
+});
+
+describe("watch off", { timeout: 60_000 }, () => {
+  it("ends the one that runs, and says so again without complaint", async () => {
+    const at = await rig();
+    const running = at.on();
+    await at.firstState();
+    const off = at.watch(["off"]);
+    expect(await off.done).toBe(0);
+    expect(off.said.out).toBe("Sharing is off.\n");
+    expect(sharing(at.engine.home)).toBeUndefined();
+    expect(await running.done).toBe(0);
+    expect(at.goodbyes()).toBe(1);
+    const again = at.watch(["off"]);
+    expect(await again.done).toBe(0);
+    expect(again.said.out).toBe("Sharing is already off.\n");
+  });
+
+  it("ends it within a few seconds where the relay does not answer", async () => {
+    const at = await rig();
+    at.relay.reply(() => undefined);
+    const running = at.on();
+    await at.firstState();
+    const asked = performance.now();
+    expect(await at.watch(["off"]).done).toBe(0);
+    expect(await running.done).toBe(0);
+    expect(performance.now() - asked).toBeLessThan(6_000);
+    expect(sharing(at.engine.home)).toBeUndefined();
+  });
+
+  it("stops every send at once, also before the publisher has noticed", async () => {
+    const at = await rig();
+    const running = at.on();
+    await at.firstState();
+    const sent = at.relay.states().length;
+    const off = at.watch(["off"]);
+    await at.engine.project("lantern-shoal", "Lantern Shoal");
+    await off.done;
+    await running.done;
+    expect(at.relay.states().length).toBe(sent);
+  });
+});
+
+describe("watch status", { timeout: 60_000 }, () => {
+  it("says on since when, where to, that the relay takes it and what was sent", async () => {
+    const at = await rig();
+    const off = at.watch(["status"]);
+    expect(await off.done).toBe(0);
+    expect(off.said.out).toBe("Sharing is off.\n");
+    at.on();
+    await at.firstState();
+    await vi.waitFor(() => expect(sharing(at.engine.home)?.sent).toBeDefined(), WAIT);
+    const since = sharing(at.engine.home)?.since;
+    const status = at.watch(["status"]);
+    expect(await status.done).toBe(0);
+    expect(status.said.out).toContain(`Sharing is on since ${since}, to ${at.relay.url}.`);
+    expect(status.said.out).toContain("The relay takes it.");
+    expect(status.said.out).toMatch(/Last sent at 20\d\d-/);
+    expect(status.said.out.split("\n")).toContain(at.relay.states().at(-1));
+    const json = at.watch(["status", "--json"]);
+    await json.done;
+    expect(JSON.parse(json.said.out)).toMatchObject({
+      sharing: true,
+      since,
+      relay: at.relay.url,
+      sent: { body: at.relay.states().at(-1) },
+      problems: [],
+    });
+  });
+
+  it("works while the engine is down, and says what is wrong and what to do", async () => {
+    const at = await rig();
+    at.relay.reply(() => ({ status: 500 }));
+    const running = at.on();
+    await at.firstState();
+    await at.engine.stop();
+    await vi.waitFor(
+      () => expect(sharing(at.engine.home)?.problems.length).toBeGreaterThan(1),
+      WAIT,
+    );
+    const status = at.watch(["status"]);
+    expect(await status.done).toBe(0);
+    expect(status.said.out).toMatch(/Sharing is on/);
+    expect(status.said.out).toMatch(/The engine cannot be read.*taskville start/);
+    expect(status.said.out).toMatch(/The relay does not take what is sent/);
+    expect(status.said.out).toMatch(/The relay has taken nothing/);
+    // Each problem was also said by the command that runs, once.
+    expect(running.said.err.match(/The engine cannot be read/g)).toHaveLength(1);
+  });
+});
+
+describe("watch name", { timeout: 60_000 }, () => {
+  it("lists the names in use and sets one for a project or for the main sessions", async () => {
+    const at = await rig();
+    expect(await at.watch(["name", "--sessions", "--name", "Watchers"]).done).toBe(0);
+    expect(await at.watch(["name", "--project", "kite-fen", "--name", "Paper Tern"]).done).toBe(0);
+    const list = at.watch(["name"]);
+    expect(await list.done).toBe(0);
+    expect(list.said.out).toContain('Main sessions: "Watchers"');
+    expect(list.said.out).toMatch(/kite-fen\s+Kite Fen\s+"Paper Tern"/);
+    expect(list.said.out).toMatch(/unsorted\s+Unsorted\s+not chosen/);
+    expect(at.relay.received).toEqual([]);
+  });
+
+  it("refuses a name that may not be sent, and a project that is not there", async () => {
+    const at = await rig();
+    const bad = at.watch(["name", "--project", "kite-fen", "--name", "synthetic\u202ename"]);
+    expect(await bad.done).toBe(1);
+    expect(bad.said.err).toMatch(/24 characters/);
+    expect(await at.watch(["name", "--project", "nowhere", "--name", "Tin Heron"]).done).toBe(2);
+    expect(await at.watch(["name", "--project", "kite-fen"]).done).toBe(1);
+    expect(await at.watch(["name", "--name", "Tin Heron"]).done).toBe(1);
+    expect(at.has("watch-names.json")).toBe(false);
+  });
+
+  it("is taken by a running publisher by itself, which never says goodbye for it", async () => {
+    const at = await rig();
+    at.on();
+    await at.firstState();
+    await at.watch(["name", "--project", "kite-fen", "--name", "Tin Heron"]).done;
+    await vi.waitFor(() => expect(at.relay.states().at(-1)).toContain("Tin Heron"), WAIT);
+    expect(at.goodbyes()).toBe(0);
+  });
+});
+
+describe("what it never says", { timeout: 60_000 }, () => {
+  it("puts the key and the ID secret nowhere, and real names only where they are listed", async () => {
+    const at = await rig({ key: false });
+    await at.engine.project("canary-project", "Canaryname Harbor");
+    await at.engine.permission(
+      permissionHook(at.root, {
+        tool_input: { command: "echo canarycommand", description: "canaryprompt" },
+      }),
+    );
+    const running = at.on({ readSecret: async () => at.key });
+    await at.firstState();
+    const list = at.watch(["name"]);
+    await list.done;
+    const status = at.watch(["status"]);
+    await status.done;
+    const state = readFileSync(join(at.engine.home, WATCH_STATE_FILE), "utf8");
+    expect(statSync(join(at.engine.home, WATCH_STATE_FILE)).mode & 0o777).toBe(0o600);
+    const off = at.watch(["off"]);
+    await off.done;
+    await running.done;
+    const secret = readFileSync(join(at.engine.home, "watch-id-secret"), "utf8").trim();
+    const all = [running, list, status, off].map((c) => c.said.out + c.said.err);
+    const log = existsSync(join(at.engine.home, "logs", "engine.log"))
+      ? readFileSync(join(at.engine.home, "logs", "engine.log"), "utf8")
+      : "";
+    for (const text of [...all, state, log, at.engine.output()]) {
+      expect(text).not.toContain(at.key);
+      expect(text).not.toContain(secret);
+    }
+    const listed = [running.said.out, list.said.out];
+    for (const text of listed) expect(text).toContain("Canaryname Harbor");
+    for (const text of [running.said.err, status.said.out, off.said.out, state]) {
+      expect(text).not.toMatch(/canary|Kite Fen/i);
+    }
+    for (const text of all) {
+      expect(text).not.toMatch(/canarycommand|canaryprompt|\/synthetic\/|roots/);
+      expect(text).not.toContain(at.root);
+    }
+    for (const body of at.relay.states()) expect(body).not.toMatch(/canary|Kite/i);
+  });
+
+  it("says a broken names file rather than send other names than were chosen", async () => {
+    const at = await rig();
+    writeFileSync(join(at.engine.home, "watch-names.json"), "{", { mode: 0o600 });
+    const { said, done } = at.on();
+    expect(await done).toBe(1);
+    expect(said.err).toContain("watch-names.json");
+    expect(at.relay.received).toEqual([]);
+  });
+});

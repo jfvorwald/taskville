@@ -18,6 +18,7 @@ import { serve } from "./commands/serve.ts";
 import { start } from "./commands/start.ts";
 import { status } from "./commands/status.ts";
 import { unpair } from "./commands/unpair.ts";
+import { askHidden, firstLine, type WatchIo, watch } from "./commands/watch.ts";
 import { drained, type Io } from "./context.ts";
 import { CliError, EXIT } from "./errors.ts";
 import { PACKAGE_ROOT } from "./package-root.ts";
@@ -60,6 +61,9 @@ Commands:
   import git|transcripts [--project <id>] [--root <path>]   Import history into an archive timeline
       (you start it; transcripts are read for the root from CLAUDE_CONFIG_DIR or ~/.claude and stored redacted)
   unpair                                      Revoke every paired browser
+  watch on [--relay <url>] [--yes]            Show what would be shared with others, ask, and share it
+  watch off | watch status                    End the sharing; what is shared now
+  watch name [(--project <id> | --sessions) --name <name>]   The names the others see
   install claude-code|codex --scope user|project [--project-dir <dir>] [--yes] [--dry-run]
   uninstall claude-code|codex --scope user|project [--project-dir <dir>] [--yes] [--dry-run]
   demo run --offline --seed <n> --duration <t> [--pace <pace>] [--scenario <default|breaks>]
@@ -77,6 +81,7 @@ const COMMANDS: Record<string, (io: Io, args: string[]) => Promise<number>> = {
   requests,
   import: importCommand,
   unpair,
+  watch,
   demo,
   install: (io, args) => (args[0] === "codex" ? installCodex(io, args) : install(io, args)),
   uninstall: (io, args) => (args[0] === "codex" ? uninstallCodex(io, args) : uninstall(io, args)),
@@ -103,7 +108,7 @@ export function resolveCwd(
   return processCwd;
 }
 
-export async function run(argv: string[], io: Io): Promise<number> {
+export async function run(argv: string[], io: WatchIo): Promise<number> {
   // Global options may lead: move them in front of the first option (after any subcommand and
   // positional target), so options written later, including repeated globals, still win.
   const leading: string[] = [];
@@ -165,6 +170,10 @@ if (import.meta.main) {
     signal: controller.signal,
     confirm: process.stdin.isTTY ? askOnTerminal : undefined,
     stdin: process.stdin,
+    readSecret: (question) =>
+      process.stdin.isTTY
+        ? askHidden(question, process.stdin, process.stderr)
+        : firstLine(process.stdin),
     stdoutIsTTY: process.stdout.isTTY === true,
     openUrl: (url: string) => openUrl(url),
     scheduleCleanup: (cleanup, delayMs) => {
