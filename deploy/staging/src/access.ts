@@ -58,7 +58,12 @@ function teamDomain(raw: string | undefined): string | undefined {
   return domain !== undefined && TEAM_DOMAIN.test(domain) ? domain : undefined;
 }
 
-export function createAccessVerifier(options: AccessVerifierOptions = {}): VerifyAccess {
+/** Who a token says is signed in, and `exp`: when that ends, in seconds since 1970. */
+type Verified = AccessIdentity & { exp: number };
+
+export function createAccessVerifier(
+  options: AccessVerifierOptions = {},
+): (jwt: string, env: Env) => Promise<Verified | null> {
   const getJson =
     options.fetch ??
     ((url: string, init?: { signal?: AbortSignal }) => globalThis.fetch(url, init));
@@ -108,7 +113,7 @@ export function createAccessVerifier(options: AccessVerifierOptions = {}): Verif
     return (await load(domain))?.keys.get(kid);
   }
 
-  return async (jwt: string, env: Env): Promise<AccessIdentity | null> => {
+  return async (jwt: string, env: Env): Promise<Verified | null> => {
     const domain = teamDomain(env.ACCESS_TEAM_DOMAIN);
     const audience = env.ACCESS_AUD;
     if (domain === undefined || audience === undefined || audience === "") return null;
@@ -138,7 +143,7 @@ export function createAccessVerifier(options: AccessVerifierOptions = {}): Verif
       decode(signaturePart),
       signed,
     );
-    return valid ? { email } : null;
+    return valid ? { email, exp } : null;
   };
 }
 
