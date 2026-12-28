@@ -53,10 +53,8 @@ export const HELPER: readonly Box[] = [
   [-27, -36, 28, -2],
   [-11, -2, 11, 7],
 ];
-const FACE: readonly Box[] = [
-  [-22, -80, 20, -30],
-  [20, -73, 44, -44],
-];
+export const HAND_UP: Box = [20, -73, 44, -44];
+const FACE: readonly Box[] = [[-22, -80, 20, -30], HAND_UP];
 const WHOLE: readonly Box[] = [...FACE, [-22, -30, 22, 6]];
 // How much farther from the viewer a helper may stand and still reach in front, tools first.
 const REACH_PX = 8;

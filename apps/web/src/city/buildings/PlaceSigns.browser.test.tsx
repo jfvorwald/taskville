@@ -126,6 +126,8 @@ interface Somebody {
   readonly z: number;
   readonly helper?: boolean;
   readonly asking?: boolean;
+  /** A helper with no known parent: drawn small, with a label that does not say it is one. */
+  readonly orphan?: boolean;
 }
 
 /** Puts exactly these people in the city, each at the height its label hangs. */
@@ -145,9 +147,9 @@ function put(people: readonly Somebody[]) {
   );
   const here = new Set(people.map(({ id }) => id));
   for (const id of placed) if (!here.has(id)) worldAnchors.removeAnchor(agentAnchorId(id));
-  for (const { id, x, z, helper } of people) {
+  for (const { id, x, z, helper, orphan } of people) {
     placed.add(id);
-    worldAnchors.setAnchor(agentAnchorId(id), [x, helper ? 2.9 : 4.4, z]);
+    worldAnchors.setAnchor(agentAnchorId(id), [x, helper || orphan ? 2.9 : 4.4, z]);
   }
 }
 
@@ -356,6 +358,7 @@ describe("a name does not wander", () => {
       ["helper", true, walkingHelpers],
     ] as const) {
       walking(worldAnchors).add(id);
+      if (helper) drawnHelpers(worldAnchors).set(id, under);
       put([{ id, ...under, helper }]);
       await view.frames(6);
       expect(view.places(), id).toEqual(before);
@@ -400,11 +403,23 @@ describe("a name does not wander", () => {
     expect(rows).not.toHaveBeenCalled();
   });
 
-  it("keeps clear of a raised hand, at once, when one who stands starts to ask", async () => {
+  it("counts a helper the crew took over while it walked by itself", async () => {
+    const { view, under, before } = await scene();
+    // What the city said of it while it walked by itself is not taken back.
+    movingSessions(worldAnchors).add("helper");
+    drawnHelpers(worldAnchors).set("helper", under);
+    put([{ id: "helper", ...under, helper: true }]);
+    await view.frames();
+    expect(view.places()).not.toEqual(before);
+    expect(view.covering([{ id: "helper", ...under, helper: true }])).toEqual([]);
+  });
+
+  it("keeps clear of the whole raised hand, at once, when one who stands starts to ask", async () => {
     const { view, before } = await scene();
     const review = view.signs().find(({ id }) => id === "review")?.box as DOMRect;
-    // The body ends left of the name, and a raised hand reaches into it.
-    const at = view.ground(review.left - 26 * view.scale(), review.bottom + 70 * view.scale());
+    // The name begins 37 px right of the feet, at the height of the hand: past the body.
+    const middle = (review.top + review.bottom) / 2;
+    const at = view.ground(review.left - 37 * view.scale(), middle + 58 * view.scale());
     const who = { id: "asker", x: at.x, z: at.z };
     put([who]);
     await view.frames();
@@ -412,6 +427,17 @@ describe("a name does not wander", () => {
     put([{ ...who, asking: true }]);
     await view.frames(1);
     expect(view.places()).not.toEqual(before);
+  });
+
+  it("gives a small robot its small room, also with no known parent", async () => {
+    const { view, before } = await scene();
+    const review = view.signs().find(({ id }) => id === "review")?.box as DOMRect;
+    // The name ends 66 px over the feet: over a helper's head, though not over a session's.
+    const middle = (review.left + review.right) / 2;
+    const at = view.ground(middle, review.bottom + 66 * view.scale());
+    put([{ id: "orphan", x: at.x, z: at.z, orphan: true }]);
+    await view.frames();
+    expect(view.places()).toEqual(before);
   });
 
   it("keeps clear of nobody who has no body: the one behind the crew's marker", async () => {

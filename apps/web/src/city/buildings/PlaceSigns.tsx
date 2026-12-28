@@ -6,7 +6,7 @@ import { drawnHelpers, movingSessions, walkingHelpers } from "../crew/subagents/
 import { CITY_CAMERA, type CityLayout, fitZoom, type QueueArm } from "../layout/index.ts";
 import { agentAnchorId } from "../movement/anchorId.ts";
 import { movementLabels } from "../movement/labels.ts";
-import { HELPER } from "../movement/silhouette.ts";
+import { HAND_UP, HELPER } from "../movement/silhouette.ts";
 import { partCorners } from "./Buildings.tsx";
 import { hullInView } from "./inView.ts";
 import styles from "./PlaceSigns.module.css";
@@ -44,11 +44,13 @@ const PALM_SIZE = 16;
 const AT_PLACE = 0.05;
 /** How far, in meters, somebody may seem to move from one frame to the next and still stand. */
 const STILL = 0.001;
+/** A small robot's label point hangs lower than this, a full-size one's higher. */
+const SMALL_BELOW = 3.5;
 
 interface Figure {
   x: number;
   z: number;
-  helper: boolean;
+  small: boolean;
   asking: boolean;
 }
 
@@ -70,12 +72,12 @@ function lookAround({ stand, stir }: Crowd): { stirred: boolean; changed: boolea
   let stirred = false;
   let changed = false;
   const here = new Set<string>();
-  for (const { id, kind, urgent } of movementLabels.getSnapshot()) {
+  for (const { id, urgent } of movementLabels.getSnapshot()) {
     const head = worldAnchors.getAnchor(agentAnchorId(id));
     // One behind the crew's marker is labelled there and has no body.
     if (head === undefined || drawnHelpers(worldAnchors).get(id) === null) continue;
     here.add(id);
-    const [x, , z] = head;
+    const [x, y, z] = head;
     const stood = stand.get(id);
     if (stood && stayed(stood, x, z)) {
       changed ||= stood.asking !== urgent;
@@ -86,7 +88,7 @@ function lookAround({ stand, stir }: Crowd): { stirred: boolean; changed: boolea
     const moving = stir.get(id);
     if (moving) moving.asking = urgent;
     else {
-      stir.set(id, { x, z, helper: kind === "subagent", asking: urgent, seen: false });
+      stir.set(id, { x, z, small: y < SMALL_BELOW, asking: urgent, seen: false });
       stirred = true;
     }
   }
@@ -210,12 +212,10 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
       const head = worldAnchors.getAnchor(agentAnchorId(id));
       if (head === undefined) continue;
       const [wx, , wz] = head;
-      if (
-        figure.seen &&
-        stayed(figure, wx, wz) &&
-        !movingSessions(worldAnchors).has(id) &&
-        !walkingHelpers(worldAnchors).has(id)
-      ) {
+      // Whoever draws the body says whether it is on a way: what the city said of a helper
+      // before the crew layer took it over is still there.
+      const onWay = drawnHelpers(worldAnchors).has(id) ? walkingHelpers : movingSessions;
+      if (figure.seen && stayed(figure, wx, wz) && !onWay(worldAnchors).has(id)) {
         stir.delete(id);
         stand.set(id, figure);
         stale.current = true;
@@ -274,27 +274,22 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
     for (const figure of stand.values()) {
       const x = screenX(m[0] * figure.x + m[8] * figure.z + m[12]);
       const bottom = screenY(m[1] * figure.x + m[9] * figure.z + m[13]);
-      const top = bottom - bodyHeight;
-      const right = x + halfBody;
-      if (figure.helper) {
-        for (const [l, t, r, b] of HELPER) {
-          occupied.push({
-            left: x + l * scale,
-            top: bottom + t * scale,
-            right: x + r * scale,
-            bottom: bottom + b * scale,
-          });
-        }
-      } else {
-        occupied.push({ left: x - halfBody, top, right, bottom });
-        if (figure.asking) {
-          occupied.push({
-            left: right,
-            top: top - palm / 2,
-            right: right + palm,
-            bottom: top + palm / 2,
-          });
-        }
+      // A measured outline around these feet, at this zoom.
+      const drawn = ([l, t, r, b]: (typeof HELPER)[number]): ScreenBox => ({
+        left: x + l * scale,
+        top: bottom + t * scale,
+        right: x + r * scale,
+        bottom: bottom + b * scale,
+      });
+      if (figure.small) occupied.push(...HELPER.map(drawn));
+      else {
+        occupied.push({
+          left: x - halfBody,
+          top: bottom - bodyHeight,
+          right: x + halfBody,
+          bottom,
+        });
+        if (figure.asking) occupied.push(drawn(HAND_UP));
       }
       if (security && atPlace(security.queue, figure)) waitingFeet = Math.max(waitingFeet, bottom);
     }
