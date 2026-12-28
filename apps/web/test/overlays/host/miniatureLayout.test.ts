@@ -1736,6 +1736,30 @@ describe("a card chosen while somebody walks", () => {
     expect(between(off, passer)).toBeGreaterThanOrEqual(30);
   });
 
+  it("leaves a door though the room kept from walkers holds only places over it", () => {
+    const own = body(720, 450);
+    const door = { left: 700, top: 300, right: 730, bottom: 340 };
+    // To both sides and below: with their room kept, only the place over the door is left.
+    const walkers = [
+      { left: 0, top: 0, right: 560, bottom: 900 },
+      { left: 1030, top: 0, right: 1440, bottom: 900 },
+      { left: 0, top: 500, right: 1440, bottom: 900 },
+    ];
+    const lay = (walking: Rect[], doors: Rect[], previous?: ReadonlyMap<string, PlacedCard>) =>
+      layoutCards({
+        viewport: VIEW,
+        reserved: [...CHROME, own],
+        people: [own],
+        walking,
+        doors,
+        cards: [{ id: "a", width: 250, height: 74, body: own }],
+        ...(previous === undefined ? {} : { previous }),
+      }).placed[0] as PlacedCard;
+    const over = new Map([["a", lay([], [])]]);
+    expect(overlaps(rect(over.get("a") as PlacedCard), door)).toBe(true);
+    expect(overlaps(rect(lay(walkers, [door], over)), door)).toBe(false);
+  });
+
   it("is given up before the room of somebody's card is", () => {
     // Six in front of a panel, the third and fifth walking: keeping every card off them leaves
     // no room for one of the six.
@@ -1783,14 +1807,14 @@ describe("two cards offered a move, whose lines cross", () => {
     ["a", { left: 760, top: 140 }],
     ["b", { left: 420, top: 250 }],
   ]);
-  const offer = (offered: readonly string[], walking: Rect[] = []) =>
+  const offer = (offered: readonly string[], walking: Rect[] = [], order = cards) =>
     layoutCards({
       viewport: VIEW,
       reserved: [...CHROME, own, far, ...walls],
       people: [own, far],
       walking,
       previous,
-      cards: cards.map((card) => ({ ...card, arrival: offered.includes(card.id) })),
+      cards: order.map((card) => ({ ...card, arrival: offered.includes(card.id) })),
     }).placed;
   const uncrossed = (placed: readonly PlacedCard[]) =>
     misread({
@@ -1809,5 +1833,10 @@ describe("two cards offered a move, whose lines cross", () => {
 
   it("moves nobody who stands for the line of one who passes", () => {
     expect(offer(["a", "b"], [far])[0]).toMatchObject({ left: 760, top: 140 });
+  });
+
+  it("moves nobody who stands for a walker's line that is down before theirs", () => {
+    const placed = offer(["a"], [far], [...cards].reverse());
+    expect(placed.find((card) => card.id === "a")).toMatchObject({ left: 760, top: 140 });
   });
 });

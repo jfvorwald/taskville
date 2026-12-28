@@ -236,7 +236,7 @@ interface Candidate {
   readonly poor: number;
   readonly hides: boolean;
   readonly overDoor: boolean;
-  /** What of `poor` is for a line over somebody else, and whether its line crosses another. */
+  /** What of `poor` is for a line over somebody else, and whether its line crosses one that stays. */
   readonly over: number;
   readonly crossed: boolean;
 }
@@ -254,6 +254,8 @@ interface Board {
   readonly apart: readonly Rect[];
   /** Lines that stand, of cards yet to be placed, which the card being placed must see too. */
   readonly present: readonly Segment[];
+  /** The cards of those who walk, whose lines are soon gone. */
+  readonly passing: ReadonlySet<string>;
   readonly placed: PlacedCard[];
   /** Each person's body, and the ring at their feet. */
   readonly rings: readonly { readonly body: Rect; readonly ring: Rect }[];
@@ -271,6 +273,11 @@ const emptyBoard = (
   anywhere,
   apart: [],
   present: [],
+  passing: new Set(
+    request.cards
+      .filter(({ body }) => body !== undefined && request.walking?.includes(body))
+      .map((card) => card.id),
+  ),
   placed: [],
   rings: (request.people ?? []).map((body) => ({ body, ring: ringOf(body) })),
 });
@@ -322,7 +329,8 @@ function candidate(
     if (line !== undefined && crosses(line, boxAt(other, other))) return undefined;
     if (other.line !== undefined && crosses(other.line, box)) return undefined;
     if (line !== undefined && other.line !== undefined && meet(line, other.line)) {
-      crossed = true;
+      // A walker's line costs in the choice of a place, and makes no card wrong where it is.
+      crossed ||= !board.passing.has(other.id);
       cost += CROSSED;
     }
   }
@@ -641,8 +649,11 @@ function kept(onto: Board, card: LayoutCard): Candidate | undefined {
   const same = found === corner && width === card.width && height === card.height;
   if (found.overDoor && same && card.held !== true && body !== undefined) {
     // Off the door again as soon as there is a place right beside them, but not for longer words.
-    const free = clearOfWalkers(board, card, (on) => cheapest(on, card, beside(card, body), true));
-    if (free !== undefined && !free.overDoor && free.cost < found.cost) return free;
+    const free = clearOfWalkers(board, card, (on) => {
+      const off = cheapest(on, card, beside(card, body), true);
+      return off !== undefined && !off.overDoor && off.cost < found.cost ? off : undefined;
+    });
+    if (free !== undefined) return free;
   }
   const length = found.line === undefined ? 0 : lengthOf(found.line) / board.scale;
   if (length > KEEP_WITHIN && card.held !== true) return undefined;
