@@ -1,6 +1,7 @@
 // M12.07: the parts of the rehearsal that can be wrong on their own.
 
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { createServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, describe, expect, it } from "vitest";
@@ -62,14 +63,17 @@ describe("a permission hook of the fixture", () => {
 });
 
 describe("the relay's memory", () => {
-  const process_ = (ms: number) => {
-    const child = spawn(process.execPath, ["-e", `setTimeout(() => {}, ${ms})`]);
+  /** A process that has started up, and ends after `ms`. */
+  const process_ = async (ms: number) => {
+    const script = `console.log("up"); setTimeout(() => {}, ${ms})`;
+    const child = spawn(process.execPath, ["-e", script]);
     stack.add(() => void child.kill("SIGKILL"));
+    await once(child.stdout, "data");
     return child.pid as number;
   };
 
   it.runIf(process.platform === "linux")("is sampled while the work runs", async () => {
-    const { samples } = await sampled(process_(20_000), 20, () => sleep(200));
+    const { samples } = await sampled(await process_(20_000), 20, () => sleep(200));
     expect(samples.length).toBeGreaterThan(3);
     for (const one of samples) expect(one.bytes).toBeGreaterThan(1_000_000);
   });
@@ -80,7 +84,7 @@ describe("the relay's memory", () => {
       sleep(20_000, undefined, { signal }).catch(() => {
         aborted = true;
       });
-    await expect(sampled(process_(200), 20, work)).rejects.toThrow("The relay ended");
+    await expect(sampled(await process_(200), 20, work)).rejects.toThrow("The relay ended");
     await until("the work told to stop", () => aborted, 1_000);
   });
 });
