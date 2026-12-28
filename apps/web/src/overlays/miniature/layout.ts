@@ -32,7 +32,7 @@ export interface LayoutCard {
   readonly mark?: Rect | undefined;
   /** Its person has arrived and stands still: a card far off may move to a better place. */
   readonly settle?: boolean | undefined;
-  /** Somebody has just arrived beside this card: it may move. */
+  /** It has read wrong for a moment because of those who stand (`misread`): it may move. */
   readonly arrival?: boolean | undefined;
   /** A count, whose place is its own: it is held there whatever else is tried. */
   readonly pinned?: boolean | undefined;
@@ -58,6 +58,8 @@ export interface LayoutRequest {
   readonly cards: readonly LayoutCard[];
   /** Every person's body: a card nearer to another of them than to its own reads as theirs. */
   readonly people?: readonly Rect[];
+  /** Of those, the ones on their way: a card chosen anew keeps a few steps clear of them. */
+  readonly walking?: readonly Rect[];
   /** The path ahead of everybody who walks, as it is drawn on the ground. */
   readonly ways?: readonly Way[];
   /** The buildings' doors, which a card leaves in view where it can. */
@@ -110,6 +112,12 @@ const HIGH_REQUEST = 120;
 const BESIDE_ANOTHER = 600;
 /** A request has its robot's number: nearer to another it only has to keep off their ring. */
 const NEAR_ANOTHER = 40;
+/** What a line over somebody else's figure costs: it reads as their card. */
+const THROUGH_ANOTHER = 600;
+/** And two lines that cross, which leads the eye to the wrong robot. */
+const CROSSED = 160;
+/** The room a card chosen anew leaves around whoever walks, for the steps they are about to take. */
+const ROOM = 30;
 /** What it costs to stand over a building's door. */
 const OVER_A_DOOR = 60;
 /** And one over the path of somebody who walks. */
@@ -228,6 +236,9 @@ interface Candidate {
   readonly poor: number;
   readonly hides: boolean;
   readonly overDoor: boolean;
+  /** What of `poor` is for a line over somebody else, and whether its line crosses one that stays. */
+  readonly over: number;
+  readonly crossed: boolean;
 }
 
 /** The cards already down, and what the rest must keep clear of. */
@@ -239,6 +250,12 @@ interface Board {
   /** Nobody is drawn to where they were. */
   readonly anywhere: boolean;
   readonly reserved: readonly Rect[];
+  /** Whoever walks, while the card being placed keeps a few steps clear of them. */
+  readonly apart: readonly Rect[];
+  /** Lines that stand, of cards yet to be placed, which the card being placed must see too. */
+  readonly present: readonly Segment[];
+  /** The cards of those who walk, whose lines are soon gone. */
+  readonly passing: ReadonlySet<string>;
   readonly placed: PlacedCard[];
   /** Each person's body, and the ring at their feet. */
   readonly rings: readonly { readonly body: Rect; readonly ring: Rect }[];
@@ -254,6 +271,13 @@ const emptyBoard = (
   reserved,
   close,
   anywhere,
+  apart: [],
+  present: [],
+  passing: new Set(
+    request.cards
+      .filter(({ body }) => body !== undefined && request.walking?.includes(body))
+      .map((card) => card.id),
+  ),
   placed: [],
   rings: (request.people ?? []).map((body) => ({ body, ring: ringOf(body) })),
 });
@@ -288,20 +312,33 @@ function candidate(
   if (box.left < EDGE || box.top < EDGE) return undefined;
   if (box.right > width - EDGE || box.bottom > height - EDGE) return undefined;
   for (const r of board.reserved) if (overlaps(box, r, CLEARANCE)) return undefined;
+  for (const r of board.apart) if (overlaps(box, r, ROOM * board.scale)) return undefined;
   for (const other of board.placed) if (overlaps(box, boxAt(other, other), GAP)) return undefined;
   const hides =
     card.pinned !== true &&
     board.request.ways?.some((way) => crosses(way, grown(box, way.reach))) === true;
-  const poor = (crowding(board, card, box) ? BESIDE_ANOTHER : 0) + (hides ? OVER_A_WAY : 0);
-  if (clear && poor > 0) return undefined;
   const line = lineBetween(card.body, box);
+  const over = runsOver(board, card, line) ? THROUGH_ANOTHER : 0;
+  const poor = (crowding(board, card, box) ? BESIDE_ANOTHER : 0) + (hides ? OVER_A_WAY : 0) + over;
+  if (clear && poor > 0) return undefined;
+  let crossed = false;
   // One that has to go goes to the nearest good place, not to an equal one across the city.
   let cost = card.pinned === true || board.anywhere ? 0 : wayFrom(board, card, box);
   for (const other of board.placed) {
     // A line never runs through another card's words.
     if (line !== undefined && crosses(line, boxAt(other, other))) return undefined;
     if (other.line !== undefined && crosses(other.line, box)) return undefined;
-    if (line !== undefined && other.line !== undefined && meet(line, other.line)) cost += 160;
+    if (line !== undefined && other.line !== undefined && meet(line, other.line)) {
+      // A walker's line costs in the choice of a place, and makes no card wrong where it is.
+      crossed ||= !board.passing.has(other.id);
+      cost += CROSSED;
+    }
+  }
+  for (const other of board.present) {
+    if (line !== undefined && meet(line, other)) {
+      crossed = true;
+      cost += CROSSED;
+    }
   }
   const overDoor = board.request.doors?.some((door) => overlaps(box, door)) === true;
   if (overDoor) cost += OVER_A_DOOR;
@@ -319,7 +356,7 @@ function candidate(
     if (card.decision === true && !low) cost += HIGH_REQUEST;
     if (card.decision === true && nearer(board.request, card.body, box)) cost += NEAR_ANOTHER;
   }
-  return { box, line, cost: cost + poor, poor, hides, overDoor };
+  return { box, line, cost: cost + poor, poor, hides, overDoor, over, crossed };
 }
 
 // Squares, not roots: this is asked of every place looked at.
@@ -358,6 +395,41 @@ function crowding({ request, rings }: Board, card: LayoutCard, box: Rect): boole
   if (body === undefined || pinned === true) return false;
   if (rings.some(({ body: other, ring }) => other !== body && overlaps(box, ring))) return true;
   return decision !== true && nearer(request, body, box);
+}
+
+function runsOver({ rings }: Board, card: LayoutCard, line: Segment | undefined): boolean {
+  const { body, pinned } = card;
+  if (line === undefined || pinned === true) return false;
+  return rings.some(({ body: other }) => other !== body && crosses(line, other));
+}
+
+/**
+ * The cards which, where they are, read wrong because of those who stand: beside somebody else, a
+ * line over them, or lines that cross. Whoever walks counts against nobody: they are passing.
+ */
+export function misread(request: LayoutRequest): Set<string> {
+  const walking = new Set(request.walking);
+  const people = request.people?.filter((body) => !walking.has(body)) ?? [];
+  const board = emptyBoard({ ...request, people }, []);
+  const found = new Set<string>();
+  const lines: { readonly id: string; readonly line: Segment; readonly passes: boolean }[] = [];
+  for (const card of request.cards) {
+    const last = request.previous?.get(card.id);
+    if (last === undefined || card.pinned === true) continue;
+    const box = boxAt(card, last);
+    const line = lineBetween(card.body, box);
+    if (crowding(board, card, box) || runsOver(board, card, line)) found.add(card.id);
+    if (line === undefined) continue;
+    const passes = card.body !== undefined && walking.has(card.body);
+    for (const other of lines) {
+      if (!meet(line, other.line)) continue;
+      // A crossing counts against a card only where the other line stays.
+      if (!other.passes) found.add(card.id);
+      if (!passes) found.add(other.id);
+    }
+    lines.push({ id: card.id, line, passes });
+  }
+  return found;
 }
 
 const lengthOf = (line: Segment): number => Math.hypot(line.x2 - line.x1, line.y2 - line.y1);
@@ -485,7 +557,7 @@ const short = (board: Board, found: Candidate | undefined): found is Candidate =
  * close to its robot before any margin. A poor place, beside somebody else or over the path of a
  * walk, is left for any of the good ones that is not, and then for a margin that costs less.
  */
-function place(board: Board, card: LayoutCard): Candidate | undefined {
+function placeOn(board: Board, card: LayoutCard): Candidate | undefined {
   const { body } = card;
   const next = body === undefined ? undefined : cheapest(board, card, beside(card, body));
   if (next?.poor === 0) return next;
@@ -498,16 +570,33 @@ function place(board: Board, card: LayoutCard): Candidate | undefined {
     const clear = nearby(board, card, body, true);
     if (short(board, clear)) return clear;
   }
+  // A poor place beside them gives way to a cheaper one a little further off.
+  const around = near ? nearby(board, card, body) : undefined;
   const poor =
-    next ??
-    (short(board, edge) ? edge : undefined) ??
-    (near ? nearby(board, card, body) : undefined);
+    next === undefined
+      ? ((short(board, edge) ? edge : undefined) ?? around)
+      : around !== undefined && around.cost < next.cost
+        ? around
+        : next;
   // Where somebody would be left out otherwise, the margins are for those who have nothing else.
   if (poor !== undefined && edge !== undefined && !board.anywhere) {
     return edge.cost < poor.cost ? edge : poor;
   }
   return poor ?? edge ?? cheapest(board, card, everywhere(board.request, card));
 }
+
+/** A search keeping clear of whoever walks, and up to them only where that finds no place. */
+function clearOfWalkers(
+  board: Board,
+  card: LayoutCard,
+  search: (on: Board) => Candidate | undefined,
+): Candidate | undefined {
+  const apart = card.pinned === true ? [] : (board.request.walking ?? []);
+  return (apart.length > 0 ? search({ ...board, apart }) : undefined) ?? search(board);
+}
+
+const place = (board: Board, card: LayoutCard): Candidate | undefined =>
+  clearOfWalkers(board, card, (on) => placeOn(on, card));
 
 /** The places a card of another size than before can have on the edges it had. */
 function regrown(card: LayoutCard, { left, top, width, height }: Before): Point[] {
@@ -521,10 +610,25 @@ function regrown(card: LayoutCard, { left, top, width, height }: Before): Point[
   ].filter((at) => at.left !== left || at.top !== top);
 }
 
+/** The lines that others who stand have now, whose cards have yet to be placed. */
+function linesToCome({ request, placed }: Board, card: LayoutCard): Segment[] {
+  const walking = new Set(request.walking);
+  return request.cards.flatMap((other) => {
+    const last = request.previous?.get(other.id);
+    if (last === undefined || other.id === card.id) return [];
+    if (other.body !== undefined && walking.has(other.body)) return [];
+    if (placed.some((at) => at.id === other.id)) return [];
+    return lineBetween(other.body, boxAt(other, last)) ?? [];
+  });
+}
+
 /** The place it had, while nothing lies there and its line is still short enough. */
-function kept(board: Board, card: LayoutCard): Candidate | undefined {
-  const last = board.request.previous?.get(card.id);
+function kept(onto: Board, card: LayoutCard): Candidate | undefined {
+  const last = onto.request.previous?.get(card.id);
   if (last === undefined) return undefined;
+  // One offered a move sees the lines of those yet to choose: of two that cross, the first would
+  // otherwise find nothing wrong, and where the other cannot move they would stay crossed.
+  const board = card.arrival === true ? { ...onto, present: linesToCome(onto, card) } : onto;
   const corner = candidate(board, card, last);
   // It grows the other way where it must, and not up to somebody else unless the viewer holds it.
   const stuck = corner === undefined || (corner.poor > 0 && card.held !== true);
@@ -533,25 +637,36 @@ function kept(board: Board, card: LayoutCard): Candidate | undefined {
   if (found === undefined) return undefined;
   const { body } = card;
   if (card.back === true && body !== undefined && isAway(body, found.box)) {
-    const home =
-      cheapest(board, card, beside(card, body), true) ?? nearby(board, card, body, true, CLOSE_BY);
+    const home = clearOfWalkers(
+      board,
+      card,
+      (on) =>
+        cheapest(on, card, beside(card, body), true) ?? nearby(on, card, body, true, CLOSE_BY),
+    );
     if (home !== undefined) return home;
   }
   const { width, height } = { ...card, ...last };
   const same = found === corner && width === card.width && height === card.height;
   if (found.overDoor && same && card.held !== true && body !== undefined) {
     // Off the door again as soon as there is a place right beside them, but not for longer words.
-    const free = cheapest(board, card, beside(card, body), true);
-    if (free !== undefined && !free.overDoor && free.cost < found.cost) return free;
+    const free = clearOfWalkers(board, card, (on) => {
+      const off = cheapest(on, card, beside(card, body), true);
+      return off !== undefined && !off.overDoor && off.cost < found.cost ? off : undefined;
+    });
+    if (free !== undefined) return free;
   }
   const length = found.line === undefined ? 0 : lengthOf(found.line) / board.scale;
   if (length > KEEP_WITHIN && card.held !== true) return undefined;
-  const wrong = found.poor > 0 || (card.settle === true && length > LONG);
+  const wrong = found.poor > 0 || found.crossed || (card.settle === true && length > LONG);
   // One over the path of a walk goes at once, and not when the walker has come up to it.
   const may = card.settle === true || card.arrival === true || (found.hides && card.held !== true);
   if (!wrong || !may) return found;
   const better = place(board, card);
-  return better !== undefined && better.cost < found.cost - WORTH_MOVING ? better : found;
+  if (better === undefined || better.cost >= found.cost - WORTH_MOVING) return found;
+  // For what others have done, it moves only to where less is wrong, and never to a crossed line:
+  // it does not wander from one poor place to the next.
+  const less = better.poor === 0 || better.poor < found.poor;
+  return card.settle === true || found.hides || (less && !better.crossed) ? better : found;
 }
 
 function put(board: Board, card: LayoutCard, found: Candidate): void {
@@ -621,6 +736,7 @@ function run(
 ): Run {
   const { keep, first, loose, stood } = choices;
   const board = emptyBoard(request, reserved, choices);
+  const placedBefore = request.cards.some((c) => c.pinned !== true && request.previous?.has(c.id));
   const overflow = new Set<string>();
   const stays = new Set<LayoutCard>();
   const put_out: string[] = [];
@@ -636,8 +752,11 @@ function run(
     const last = request.previous?.get(card.id);
     const moved =
       last !== undefined && (last.left !== found.box.left || last.top !== found.box.top);
-    costs.set(card.id, found.cost);
-    cost += moved ? MOVED + Math.max(found.cost, stood?.get(card.id) ?? 0) : found.cost;
+    // With places to hold, a line over somebody moves its own card once that is due. It is no
+    // reason to arrange everybody anew.
+    const worth = placedBefore ? found.cost - found.over : found.cost;
+    costs.set(card.id, worth);
+    cost += moved ? MOVED + Math.max(worth, stood?.get(card.id) ?? 0) : worth;
     // Whoever chose without a thought for where they were has moved all the same.
     if (board.anywhere) cost += wayFrom(board, card, found.box);
     if (found.line !== undefined && lengthOf(found.line) > KEEP_WITHIN * board.scale) {
@@ -800,6 +919,10 @@ function settle(request: LayoutRequest, reserved: readonly Rect[]): LayoutResult
     for (const { id } of inTheWay) attempt({ keep: true, loose: id });
     if (troubled(best).length > 0) better(fresh(request, reserved, { stood }, best.price));
   }
+  // The room kept from walkers may be why somebody is left out: one try does without it, and is
+  // taken only where that gets more cards a place.
+  const walked = (request.walking?.length ?? 0) > 0;
+  const roomless = { ...request, walking: [] };
   // The margins pack tighter.
   if (best.overflow.length > 0 || stranded(best)) {
     attempt({ keep: false, close: false });
@@ -817,7 +940,11 @@ function settle(request: LayoutRequest, reserved: readonly Rect[]): LayoutResult
   for (const anywhere of [true, false]) {
     for (const close of [true, false]) {
       if (best.overflow.length === 0) break;
-      attempt({ keep: false, close, anywhere }, cards);
+      if (walked && close && anywhere) {
+        const without = { ...roomless, cards };
+        const found = run(without, reserved, { keep: false, close, anywhere, stood }, best.price);
+        if (found.overflow.length < best.overflow.length) better(found);
+      } else attempt({ keep: false, close, anywhere }, cards);
     }
   }
   // In the order of the request, whoever chose first.
