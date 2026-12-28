@@ -7,6 +7,7 @@ import { changed, everydayView } from "../../test/data/watch-source.ts";
 import { fakeRelay, type Stream } from "../../test/watch/relay-stream.ts";
 import { selectionStore } from "../city/interaction/selection.ts";
 import { movementLabels } from "../city/movement/labels.ts";
+import { movementLineCounts } from "../city/movement/lineCounts.ts";
 import { DEFAULT_PROJECT_ID, filterProject, selectProject } from "../data/project.ts";
 import { dataStore } from "../data/store.ts";
 import { drawer } from "../overlays/agent-list/drawer.ts";
@@ -564,6 +565,56 @@ describe("what rigs send", () => {
     await expect.poll(asking, WAIT).toHaveLength(2);
     expect(told()).not.toMatch(/Invalid|NaN|undefined/);
     expect(rigNames()[1]).toBe("Spool Heron · online");
+  });
+
+  describe("a city that empties", () => {
+    const crowd = (size: number) => ({
+      rigs: [
+        one(
+          "Paper Tern",
+          Array.from({ length: size }, (_, at) => agent(at + 1)),
+        ),
+      ],
+    });
+    const counted = () => [
+      movementLineCounts.getSnapshot().length,
+      all('[data-testid="line-count"]').length,
+    ];
+    /** Long enough for a great many frames. */
+    const frames = () => new Promise((done) => setTimeout(done, 1_500));
+
+    it("takes its waiting line's count with it, and no later frame counts it again", async () => {
+      await mount({ first: crowd(40) });
+      await expect.poll(() => counted()[0], WAIT).toBe(1);
+      await show({ rigs: [{ name: "Paper Tern", online: false }] });
+      await expect.poll(cards, WAIT).toHaveLength(0);
+      await frames();
+      expect(counted()).toEqual([0, 0]);
+      expect(movementLabels.getSnapshot()).toEqual([]);
+    });
+
+    it("brings back nobody who left while the sign-in was gone", async () => {
+      await mount({ first: crowd(40) });
+      await expect.poll(() => counted()[0], WAIT).toBe(1);
+      await act(async () => stream.end());
+      await expect.poll(() => relay.asked.length, WAIT).toBeGreaterThan(1);
+      await act(async () => relay.last().answer(401));
+      await expect.poll(trouble, WAIT).toContain("Your sign-in has ended.");
+      await frames();
+      expect(counted()).toEqual([0, 0]);
+      const count = relay.asked.length;
+      await act(async () => window.dispatchEvent(new Event("online")));
+      await expect.poll(() => relay.asked.length, WAIT).toBeGreaterThan(count);
+      // The first of them was cancelled meanwhile.
+      const without = crowd(40).rigs[0];
+      without?.state.projects[0]?.agents.shift();
+      await answer({ rigs: [without] });
+      await expect.poll(() => movementLabels.getSnapshot().length, WAIT).toBe(39);
+      await frames();
+      const listed = movementLabels.getSnapshot();
+      expect(listed).toHaveLength(39);
+      expect(listed.filter((row) => row.status.startsWith("Unknown"))).toEqual([]);
+    });
   });
 
   it("numbers a new request from one, whatever projects came and went before it", async () => {
