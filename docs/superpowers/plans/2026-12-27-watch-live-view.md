@@ -24,15 +24,15 @@ two simulated rigs (fixture) -------------------------+
 | project name | chosen on the rig with `taskville watch name` | up to 24 characters, no control or direction characters. Not chosen: "Project 1". Never a folder or the engine's name for it |
 | name of main sessions | one alias per rig, chosen | default "Session". Never the account's name |
 | start of a session | to the minute, only where the start was recorded | tells namesakes apart, as in the approved picture. First sight is never sent as a start |
-| kind, and whose helper | session or helper, parent by ID | helpers are called "Helper" |
+| kind, and whose helper | session, helper, or unknown until the record says; parent by ID | helpers are called "Helper" |
 | activity | one word: the recorded kind of work, or else the word from `selectors/presence.ts` | "needs_you", "waiting", "idle" and "failed" come first. While somebody works: "implementing", "testing", "reviewing", "researching", "documenting", "dispatching" or "handing_off" where recorded, "working" where the kind is unknown or guessed. "unknown" where the engine only guesses that anything happens |
-| needs you, since | an open request of that agent, to the second | the time alone. No kind, tool or text. A guessed request is marked "possibly" |
+| needs you, since | an open request of that agent, to the second | the time alone, left out where the recorded one is no real date. No kind, tool or text. A guessed request is marked "possibly" |
 | IDs | keyed hash with an ID secret that never leaves the rig and is not its key | 16 characters, not to be matched between rigs or tried out by the relay |
 | more | true where a bound cut the list | 64 projects, 200 agents, 64 KiB per state |
 
 IDs, start times and `more` are not in the brief's list. They are shown to the owner at G10 like the rest. Everything else is dropped: commands, code, prompts, titles, task names, messages, paths, branches, commits, costs, models, tool names, quips, host and user names. Closed agents are not sent, unless a request of theirs is still open.
 
-What even this list tells somebody who watches for a week: working hours, how long the owner takes to answer, how many sessions run, and start times that can be laid beside public commits. That goes to G10 in these words.
+What even this list tells somebody who watches for a week: working hours, how long the owner takes to answer, how many sessions run, what kind of work each does and for how long, and start times that can be laid beside public commits. That goes to G10 in these words.
 
 ## Rules
 
