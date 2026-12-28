@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { basename, isAbsolute } from "node:path";
+import { basename, posix, win32 } from "node:path";
 import type { ToolEvidence } from "@taskville/adapters/claude-code";
 import {
   parseInputEvent,
@@ -11,6 +11,7 @@ import {
 import type { Logger } from "pino";
 import { normalizePayload } from "../ingest/normalize.ts";
 import { textProblem } from "../ingest/text-check.ts";
+import { mayLookUp } from "../sources/claude-code/resolve-project.ts";
 import {
   type ArchiveCounts,
   type ArchiveError,
@@ -105,6 +106,8 @@ export interface ImportJobsOptions {
   maxEvidenceItemBytes?: number;
   /** Raw evidence bytes per import; items past it are dropped. Default 64 MiB. */
   maxEvidenceBytes?: number;
+  /** Whose path rules apply; absent is `process.platform`. */
+  platform?: string;
   /** `close` stops waiting for an importer after this long. Default 5 s. */
   closeTimeoutMs?: number;
   /** Done archives kept per project, kind and root. Default 5. */
@@ -200,8 +203,10 @@ function realpathOf(path: string): string | undefined {
 function configuredRoot(
   configured: readonly string[],
   root: string,
+  platform: string,
 ): { real: string; label: string } | undefined {
-  if (!isAbsolute(root)) return undefined;
+  if (!(platform === "win32" ? win32 : posix).isAbsolute(root)) return undefined;
+  if (!mayLookUp(root, configured, platform)) return undefined;
   const real = realpathOf(root);
   if (real === undefined) return undefined;
   const match = configured.find((candidate) => realpathOf(candidate) === real);
@@ -220,6 +225,7 @@ export class ImportJobs {
   readonly #importers: Map<string, Importer>;
   readonly #evidence: ArchiveEvidenceSink | undefined;
   readonly #now: () => Date;
+  readonly #platform: string;
   readonly #maxEvents: number;
   readonly #maxEventBytes: number;
   readonly #maxEvidenceItemBytes: number;
@@ -237,6 +243,7 @@ export class ImportJobs {
     this.#importers = new Map(options.importers.map((importer) => [importer.kind, importer]));
     this.#evidence = options.evidence;
     this.#now = options.now ?? (() => new Date());
+    this.#platform = options.platform ?? process.platform;
     this.#maxEvents = options.maxEvents ?? MAX_ARCHIVE_EVENTS;
     this.#maxEventBytes = options.maxEventBytes ?? MAX_EVENT_BYTES;
     this.#maxEvidenceItemBytes = options.maxEvidenceItemBytes ?? MAX_EVIDENCE_ITEM_BYTES;
@@ -259,7 +266,7 @@ export class ImportJobs {
     const project = this.#storage.project(request.projectId);
     if (project === undefined)
       throw new ImportRefusal("unknown_project", "No project with this ID");
-    const root = configuredRoot(project.roots, request.root);
+    const root = configuredRoot(project.roots, request.root, this.#platform);
     if (root === undefined) {
       throw new ImportRefusal("root_not_configured", "Root is not one of the project's roots");
     }

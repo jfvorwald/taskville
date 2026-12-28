@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { loadOrCreateToken } from "@taskville/engine/src/auth/token-file.ts";
+import { privateFilesProblem } from "@taskville/engine/src/config/private-files.ts";
 import { CliError, EXIT } from "../errors.ts";
 
 /** The rig's key, made at the relay (`relay add`). It can write this rig's state there. */
@@ -26,7 +27,14 @@ const ID_SECRET = /^[A-Za-z0-9_-]{43,}$/;
 
 const refused = (message: string) => new CliError(EXIT.auth, message);
 
-export function storeRigKey(home: string, key: string): void {
+/** Throws where private files cannot be checked, so that no key is kept there. */
+function requirePrivateFiles(platform: string | undefined): void {
+  const problem = privateFilesProblem(platform);
+  if (problem !== undefined) throw refused(problem);
+}
+
+export function storeRigKey(home: string, key: string, platform?: string): void {
+  requirePrivateFiles(platform);
   if (!RIG_KEY.test(key)) {
     throw refused(`Not a rig key: it is not what ${RIG_KEY_FILE} takes (tvw_ and 43 characters)`);
   }
@@ -51,7 +59,8 @@ export function storeRigKey(home: string, key: string): void {
  * user, closed to others, and no link. The engine's own reading is not used, because it makes a
  * missing file, and a key made up here would be no rig's.
  */
-function readKeyFile(path: string): string {
+function readKeyFile(path: string, platform: string | undefined): string {
+  requirePrivateFiles(platform);
   let fd: number;
   try {
     // Without blocking, or a pipe in the file's place would hold the open.
@@ -80,9 +89,9 @@ function readKeyFile(path: string): string {
   }
 }
 
-export function readRigKey(home: string): string {
+export function readRigKey(home: string, platform?: string): string {
   const path = join(home, RIG_KEY_FILE);
-  const key = readKeyFile(path);
+  const key = readKeyFile(path, platform);
   if (!RIG_KEY.test(key)) throw refused(`The key file ${path} does not hold a rig key`);
   return key;
 }

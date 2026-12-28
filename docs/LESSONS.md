@@ -20,6 +20,42 @@ Entry format:
 
 ## Entries
 
+### L-292. A path somebody else wrote is judged before it is looked up
+- **Date** 2026-12-28 · **Milestone** M13 · **Ticket** #712 · **Recorded by** lead
+- **What happened** On Windows, asking the file system about `\\server\share` signs in to that server. The engine did so with folders that a hook, a transcript or a request named, before it compared them with the projects' folders.
+- **Lesson** Judge such a path by its text first. Hold every place that looks with one table of paths, so that a new place is one more row.
+- **Action** `apps/engine/test/named-paths.test.ts` (#726).
+
+### L-291. A preview is whole only when a test compares everything at the question
+- **Date** 2026-12-28 · **Milestone** M13 · **Ticket** #715 · **Recorded by** lead
+- **What happened** `init` added the project before it asked, and `install` left the backup out of what it showed. Every test looked at the end, none at the moment of the question. Then two reviews found that what was shown could change while a person read it.
+- **Lesson** Where a program asks before it writes, compare every byte at the question and after a no, and look again at what was shown right before writing.
+- **Action** `apps/cli/test/connect.test.ts` (#727).
+
+### L-290. Rest is a rule of the city, not a number in a test
+- **Date** 2026-12-28 · **Milestone** M11 · **Ticket** #682 · **Recorded by** lead
+- **What happened** The full browser run failed in two tests. One waited two seconds for the cards to stand still, and a new rule lets a badly placed card move once after about three. The other took its first picture when 9 of 12 projects were there. Neither was a fault of the page, and only a busy machine showed them.
+- **Lesson** A test that compares before and after waits for the state it names: everybody is there, nothing moved for longer than any rule of the city waits. Before calling such a failure a flake, watch the page without the step under test.
+- **Action** Both tests wait for that state (#722).
+
+### L-289. A server that must end ends its connections itself
+- **Date** 2026-12-28 · **Milestone** M13 · **Ticket** #720 · **Recorded by** lead
+- **What happened** Ctrl-C did not end the engine while a city was open. Node closes connections that are idle when a server closes, but the page opened its stream again on one it still had, and the server waited for it for good. No test had closed a server with a client that comes back.
+- **Lesson** Give open answers a short time, then close every connection. Test the end of a program with a client that reconnects.
+- **Action** #723.
+
+### L-288. Measure again after the fixes of a review
+- **Date** 2026-12-28 · **Milestone** M11 · **Ticket** #682 · **Recorded by** lead
+- **What happened** A replay of recorded crowds promised far more than the running page gave. Later a fix from a review, right by itself, undid half the gain, and only a new measurement showed it.
+- **Lesson** Measure the running page several times, and measure again after the last fix. The numbers in the report are of the commit that merges.
+- **Action** The report's numbers are from the last code change.
+
+### L-287. Who hands somebody over takes back what they said
+- **Date** 2026-12-28 · **Milestone** M11 · **Ticket** #705 · **Recorded by** lead
+- **What happened** One part of the city moves a helper until the crew layer draws it. The helper stayed "walking" for good in the first part's words, so names and cards made room for somebody who stood elsewhere.
+- **Lesson** When one part hands a thing to another, it takes back everything it said about it, and a test looks at what is still said after the handover.
+- **Action** #721.
+
 ### L-286. What empties has to be tried empty
 - **Date** 2026-12-28 · **Milestone** M12 · **Ticket** #688 · **Recorded by** lead
 - **What happened** When a viewer's sign-in ended, the watch page took everybody off, and "+35 waiting" stood on it for good. A test counted the cards and found none. The city had never been emptied before: the local page always has a project.

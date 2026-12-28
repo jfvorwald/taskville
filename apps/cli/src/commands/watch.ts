@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { privateFilesProblem } from "@taskville/engine/src/config/private-files.ts";
 import type { ProjectsResponse } from "@taskville/protocol";
 import { LiveEngineClient } from "../city-stream.ts";
 import { isAbort } from "../client.ts";
@@ -164,6 +165,9 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
     { relay: { type: "string" }, yes: { type: "boolean" } },
     ON,
   );
+  // Before the advice below to start an engine, which refuses there as this does.
+  const refusal = privateFilesProblem(io.platform);
+  if (refusal !== undefined) fail(refusal);
   const { home } = context;
   const relay = typeof values.relay === "string" ? values.relay : DEFAULT_RELAY;
   const running = sharing(home);

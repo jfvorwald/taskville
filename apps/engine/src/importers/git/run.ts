@@ -1,9 +1,12 @@
 import { execFile } from "node:child_process";
+import { searchPathOnly } from "../../config/programs.ts";
 import { GIT_MAX_OUTPUT_BYTES } from "../../sources/git/index.ts";
 
 // Runs git for the importer (imports design, "Importers: Git"): read-only commands only, through
 // execFile with an argument array (never a shell), bounded in time and output like the live
 // watcher's runner, and with an environment that ignores the user's and the system's git config.
+
+searchPathOnly();
 
 /** Imports walk whole histories, so each git call may run longer than the watcher's 10 s. */
 export const IMPORT_GIT_TIMEOUT_MS = 60_000;

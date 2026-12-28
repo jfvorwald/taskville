@@ -5,6 +5,7 @@ import { ACTIVITIES, type Activity } from "@taskville/protocol";
 import { z } from "zod";
 import { expandTilde } from "./home.ts";
 import { openerIssues } from "./opener.ts";
+import { privateFilesProblem } from "./private-files.ts";
 
 export const DEFAULT_PORT = 4807;
 /**
@@ -202,9 +203,10 @@ export function loadConfig(options: {
   home: string;
   port?: number | undefined;
   homedir?: string;
+  platform?: string;
 }): LoadedConfig {
   const path = join(options.home, "config.json");
-  const text = readConfigText(path);
+  const text = readConfigText(path, options.platform);
   if (text === undefined) return parseConfig({}, { port: options.port, ...homedirOption(options) });
   let raw: unknown;
   try {
@@ -224,7 +226,7 @@ function homedirOption(options: { homedir?: string }): { homedir?: string } {
   return options.homedir === undefined ? {} : { homedir: options.homedir };
 }
 
-function readConfigText(path: string): string | undefined {
+function readConfigText(path: string, platform?: string): string | undefined {
   let fd: number;
   try {
     // Non-blocking so a FIFO at this path cannot hang startup.
@@ -236,6 +238,8 @@ function readConfigText(path: string): string | undefined {
   try {
     const stats = fstatSync(fd);
     if (!stats.isFile()) throw new ConfigError(["is not a regular file"], path);
+    const problem = privateFilesProblem(platform);
+    if (problem !== undefined) throw new ConfigError([problem], path);
     const uid = process.getuid?.();
     if (uid !== undefined && stats.uid !== uid)
       throw new ConfigError(["is owned by another user"], path);
