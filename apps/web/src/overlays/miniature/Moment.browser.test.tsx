@@ -165,6 +165,21 @@ it("still knows who walks while the city is pushed, and takes nobody else for on
   expect(placing.mock.calls[0]?.[0].walking).toEqual([body("a1")]);
 });
 
+it("takes whoever has stopped for a walker no longer, though the city is still pushed", async () => {
+  const { stand, push } = await city({ a1: [700, 500] });
+  stand("a1", 688, 500);
+  await pause(150);
+  stand("a1", 676, 500);
+  await pause(150);
+  const placing = vi.mocked(layout.layoutCards);
+  // Their last step was before the city began to move, and it goes on moving.
+  for (let step = 1; step <= 12; step += 1) {
+    push(step * 6);
+    await pause(100);
+  }
+  expect(placing.mock.calls.at(-1)?.[0].walking).toEqual([]);
+});
+
 it("does not take a figure drawn again at another size for a step", async () => {
   // A helper's box first, as while the city loads, then a session's: it grows where it stands.
   const { stand, at, body } = await city({ a1: [700, 500, 3] });

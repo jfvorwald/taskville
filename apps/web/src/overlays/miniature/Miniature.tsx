@@ -97,11 +97,12 @@ function settled(
     if (held === undefined || Math.hypot(body.left - held.x, body.top - held.y) > 2) {
       const wide = body.right - body.left;
       // A walk never changes a figure's size: one that does has only been drawn anew. Where the
-      // camera moved them, whoever was walking just before still is.
+      // camera moved them, whoever was walking just before still is, from their own last step.
       const stepped =
         held !== undefined &&
         (pushed ? held.stepped && now - held.since < STOOD_MS : Math.abs(wide - held.wide) <= 2);
-      held = { x: body.left, y: body.top, wide, since: now, stepped, offered: false };
+      const since = pushed && stepped && held !== undefined ? held.since : now;
+      held = { x: body.left, y: body.top, wide, since, stepped, offered: false };
       standing.set(id, held);
     }
     if (now - held.since >= STOOD_MS) {
