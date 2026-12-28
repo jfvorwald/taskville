@@ -209,19 +209,28 @@ describe("values", () => {
     expect(since("2026-01-15T12:00:24+01:00")).toBe(false);
   });
 
-  it("says since when exactly where somebody needs you", () => {
+  it("says since when only where somebody needs you", () => {
     const needsSince = "2026-01-15T12:00:24Z";
     const base = { kind: "session" };
-    expect(accepts(agent({ ...base, activity: "needs_you" }))).toBe(false);
+    // A rig that cannot write the time still says who needs you.
+    expect(accepts(agent({ ...base, activity: "needs_you" }))).toBe(true);
+    expect(accepts(agent({ ...base, activity: "needs_you", possibly: true }))).toBe(true);
     expect(accepts(agent({ ...base, activity: "working", needsSince }))).toBe(false);
     expect(accepts(agent({ ...base, activity: "working", possibly: true }))).toBe(false);
   });
 
-  it("gives only a helper a parent, and only a session a start", () => {
+  it("takes a kind that is not known as that", () => {
+    expect(accepts(agent({ kind: "unknown", activity: "idle" }))).toBe(true);
+    expect(accepts(agent({ kind: "lead", activity: "idle" }))).toBe(false);
+  });
+
+  it("gives only a helper a parent, and a helper no start", () => {
     const parent = id(9);
     expect(accepts(agent({ kind: "session", activity: "idle", parent }))).toBe(false);
+    expect(accepts(agent({ kind: "unknown", activity: "idle", parent }))).toBe(false);
     const start = "2026-01-15T11:52Z";
     expect(accepts(agent({ kind: "helper", activity: "idle", start }))).toBe(false);
+    expect(accepts(agent({ kind: "unknown", activity: "idle", start }))).toBe(true);
   });
 });
 

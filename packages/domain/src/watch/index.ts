@@ -125,19 +125,25 @@ export function projectWatch({ projects, names, hash }: WatchInput): WatchState 
       const record = Object.hasOwn(state.agents, agentId) ? state.agents[agentId] : undefined;
       const parentId = record?.parentAgentId;
       const helper = record?.kind === "subagent" || parentId !== undefined;
+      // Where nothing says which it is, "session" would be a guess said as a fact.
+      const known = record !== undefined && record.kind !== "unknown";
+      const kind = helper ? "helper" : known ? "session" : "unknown";
       const parent = parentId === undefined ? undefined : sent.get(parentId);
       // Only a recorded start of their own session. When they were first seen is not one.
       const sessionId = helper ? undefined : state.activity[agentId]?.sessionId;
       const session = sessionId === undefined ? undefined : state.sessions[sessionId];
       const startedAt = session?.agentId === agentId ? session.startedAt : undefined;
       const ask = asks.get(agentId);
+      // A time that cannot be written is left out. It must not take the rest of the state along.
+      const start = startedAt === undefined ? undefined : toMinute(startedAt);
+      const needsSince = ask === undefined ? undefined : toSecond(ask.since);
       return {
         id,
-        kind: helper ? "helper" : "session",
+        kind,
         activity: activity(agentId),
         ...(parent === undefined ? {} : { parent }),
-        ...(startedAt === undefined ? {} : { start: toMinute(startedAt) }),
-        ...(ask === undefined ? {} : { needsSince: toSecond(ask.since) }),
+        ...(start === undefined ? {} : { start }),
+        ...(needsSince === undefined ? {} : { needsSince }),
         ...(ask?.heuristic === true ? { possibly: true as const } : {}),
       };
     });

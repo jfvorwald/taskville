@@ -82,27 +82,31 @@ export type WatchActivity = (typeof WATCH_ACTIVITIES)[number];
 export const watchAgentSchema = z
   .strictObject({
     id: watchIdSchema,
-    kind: z.enum(["session", "helper"]),
+    /** `unknown` where nothing recorded which it is. */
+    kind: z.enum(["session", "helper", "unknown"]),
     activity: z.enum(WATCH_ACTIVITIES),
     /** Whose helper. Absent where the parent is not in the state. */
     parent: watchIdSchema.optional(),
     start: startSchema.optional(),
-    /** How long somebody has been asked, never what. */
+    /**
+     * Since when somebody has been asked, never what. Absent on `needs_you` only where the time
+     * cannot be written: the request is shown all the same.
+     */
     needsSince: timeSchema.optional(),
     /** The source guessed who is asking. */
     possibly: z.literal(true).optional(),
   })
-  .refine((a) => (a.needsSince !== undefined) === (a.activity === "needs_you"), {
+  .refine((a) => a.needsSince === undefined || a.activity === "needs_you", {
     message: "needsSince goes with needs_you",
   })
-  .refine((a) => a.possibly === undefined || a.needsSince !== undefined, {
-    message: "possibly goes with needsSince",
+  .refine((a) => a.possibly === undefined || a.activity === "needs_you", {
+    message: "possibly goes with needs_you",
   })
   .refine((a) => a.parent === undefined || a.kind === "helper", {
     message: "Only a helper has a parent",
   })
-  .refine((a) => a.start === undefined || a.kind === "session", {
-    message: "Only a session has a start",
+  .refine((a) => a.start === undefined || a.kind !== "helper", {
+    message: "A helper has no start",
   });
 export type WatchAgent = z.output<typeof watchAgentSchema>;
 

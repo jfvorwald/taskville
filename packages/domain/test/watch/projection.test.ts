@@ -204,6 +204,77 @@ describe("IDs", () => {
   });
 });
 
+describe("kind", () => {
+  // Claude Code can report a helper's first tool call before it says that the helper started.
+  const early = "claude-code:s1:a1";
+  const kindOf = (state: ProjectState, agentId: string) => agentOf(state, agentId)?.kind;
+
+  it("is not known where nothing recorded it", () => {
+    const state = built((emit, apply) => {
+      join(emit, apply, "lead");
+      apply(tool(emit, early));
+    });
+    expect(agentOf(state, early)).toEqual({
+      id: agentIdOf(early),
+      kind: "unknown",
+      activity: "working",
+    });
+    expect(kindOf(state, "lead")).toBe("session");
+  });
+
+  it("is not known where the source's own word for it is not", () => {
+    const state = built((emit, apply) => {
+      const fields = { sourceAgentId: "a", displayName: "a", role: "r" };
+      apply(emit("agent.registered", { ...fields, kind: "unknown" }, { agentId: "a" }));
+      apply(emit("session.started", {}, { agentId: "a", sessionId: "s-a" }));
+    });
+    // Their own session was recorded, so its start is sent all the same.
+    expect(agentOf(state, "a")).toMatchObject({ kind: "unknown" });
+    expect(agentOf(state, "a")?.start).toBeDefined();
+  });
+
+  it("is helper where a parent is recorded", () => {
+    const state = built((emit, apply) => {
+      join(emit, apply, "lead");
+      const fields = { sourceAgentId: "a", displayName: "a", role: "r", parentAgentId: "lead" };
+      apply(emit("agent.registered", { ...fields, kind: "unknown" }, { agentId: "a" }));
+    });
+    expect(agentOf(state, "a")).toMatchObject({ kind: "helper", parent: agentIdOf("lead") });
+  });
+});
+
+describe("a time that cannot be written", () => {
+  // Both are timestamps a source may send. In UTC their years have five digits, or none.
+  const beyond = ["9999-12-31T23:30:00-01:00", "0000-01-01T00:00:00+01:00"];
+
+  it.each(beyond)("leaves out a start at %s, and nothing else", (at) => {
+    const state = built((emit, apply) => {
+      join(emit, apply, "lead", { at });
+      join(emit, apply, "other");
+    });
+    expect(agentOf(state, "lead")).toEqual({
+      id: agentIdOf("lead"),
+      kind: "session",
+      activity: "unknown",
+    });
+    expect(agentOf(state, "other")?.start).toBeDefined();
+  });
+
+  it.each(beyond)("still says who needs you since %s", (at) => {
+    const state = built((emit, apply) => {
+      join(emit, apply, "lead");
+      apply(ask(emit, "lead", "r1", at, { heuristic: true }));
+    });
+    expect(agentOf(state, "lead")).toEqual({
+      id: agentIdOf("lead"),
+      kind: "session",
+      activity: "needs_you",
+      start: "2026-10-30T09:05Z",
+      possibly: true,
+    });
+  });
+});
+
 describe("a start", () => {
   it("is in UTC, to the minute", () => {
     const state = built((emit, apply) => {
@@ -387,7 +458,7 @@ describe("who has left", () => {
   it("is still sent asking when the state holds no record of them", () => {
     const state = asking();
     const { lead: _, ...agents } = state.agents;
-    expect(only({ ...state, agents })).toMatchObject([{ activity: "needs_you" }]);
+    expect(only({ ...state, agents })).toMatchObject([{ kind: "unknown", activity: "needs_you" }]);
   });
 
   function asking(): ProjectState {

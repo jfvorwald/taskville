@@ -16,6 +16,15 @@ describe("the times a watch is sent", () => {
     ...Array.from({ length: 1000 }, (_, n) => new Date(9e11 + n * 3_607_010_007).toISOString()),
   ];
 
+  it("are none where the year in UTC does not take four digits", () => {
+    expect(toSecond("9999-12-31T23:59:59Z")).toBe("9999-12-31T23:59:59Z");
+    expect(toSecond("0000-01-01T00:00:00Z")).toBe("0000-01-01T00:00:00Z");
+    for (const at of ["9999-12-31T23:00:00-01:00", "0000-01-01T00:59:59+01:00"]) {
+      expect(toSecond(at), at).toBeUndefined();
+      expect(toMinute(at), at).toBeUndefined();
+    }
+  });
+
   it("are the instant in UTC, the rest of a second or a minute dropped", () => {
     for (const at of instants) {
       const whole = new Date(Math.floor(Date.parse(at) / 1000) * 1000).toISOString();
