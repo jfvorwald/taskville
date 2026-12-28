@@ -394,6 +394,10 @@
   stroke: var(--tv-accent);
 }
 
+.news {
+  font-weight: 700;
+}
+
 /* Said and found, not shown. */
 .unseen {
   position: absolute;

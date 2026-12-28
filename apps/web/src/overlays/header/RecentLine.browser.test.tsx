@@ -399,6 +399,38 @@ describe("RecentLine", () => {
     expect(sign()).toBeNull();
   });
 
+  // M11.45: what happened is the news; who and when stand as before, in the same color and size.
+  it.each([
+    [1440, 900],
+    [960, 640],
+    [390, 844],
+  ])("gives what happened the weight, and nothing else, %i x %i", async (width, height) => {
+    await page.viewport(width, height);
+    const { log, who, registered } = twoAgents();
+    const turn = log("session.turn_ended", {}, who("ada"));
+    await render(paired(<div style={{ width: "100%" }}>{told([...registered, turn])}</div>));
+    await expect.poll(line, WAIT).toContain("Turn ended");
+    const root = document.querySelector('[data-testid="recent-line"]') as HTMLElement;
+    const what = root.querySelector('[data-testid="recent-what"]') as HTMLElement;
+    const age = root.querySelector('[data-testid="recent-age"]') as HTMLElement;
+    const news = what.querySelector("b") as HTMLElement;
+    expect(news?.textContent).toBe("Turn ended");
+    // The line reads as it did: project, who, what, how long ago.
+    expect(line()).toMatch(/^Kite Fen · ada · Turn ended · \d+[smh] ago$/u);
+    const look = (element: Element) => {
+      const { fontWeight, fontSize, color } = getComputedStyle(element);
+      return { fontWeight, fontSize, color };
+    };
+    const plain = look(what);
+    expect(plain.fontWeight).toBe("400");
+    expect(look(age)).toEqual(plain);
+    expect(look(news)).toEqual({ ...plain, fontWeight: "700" });
+    // Within its room, on one line.
+    expect(root.scrollWidth).toBeLessThanOrEqual(root.clientWidth + 1);
+    expect(root.getBoundingClientRect().right).toBeLessThanOrEqual(width);
+    expect(root.getBoundingClientRect().height).toBeLessThan(2 * Number.parseFloat(plain.fontSize));
+  });
+
   it("keeps the age on the smallest window and cuts the sentence before it", async () => {
     await page.viewport(480, 360);
     const { log, registered } = twoAgents();
