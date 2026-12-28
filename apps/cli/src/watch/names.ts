@@ -2,7 +2,7 @@
 // 0600. Each is checked with the safe list's own schema when it is set and when it is read: one
 // bad name would stop the whole state from being sent.
 
-import { lstatSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { WatchInput } from "@taskville/domain/watch";
 import { WATCH_NAME_MAX, watchNameSchema } from "@taskville/protocol";
@@ -64,6 +64,7 @@ export function setName(home: string, of: "sessions" | { project: string }, name
       : { ...names, projects: { ...names.projects, [of.project]: name } };
   const path = join(home, NAMES_FILE);
   const temp = `${path}.${process.pid}.tmp`;
+  mkdirSync(home, { recursive: true, mode: 0o700 });
   rmSync(temp, { force: true });
   writeFileSync(temp, `${JSON.stringify(next)}\n`, { mode: 0o600, flag: "wx" });
   renameSync(temp, path);

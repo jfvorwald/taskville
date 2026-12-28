@@ -188,14 +188,11 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
   const release = await takeLock(home);
   let publisher: Publisher | undefined;
   try {
-    let names = readNames(home);
     publisher = start({
       home,
       relay,
-      names: () => {
-        names = readNames(home);
-        return names;
-      },
+      // Read before each send, so that a new name takes effect by itself.
+      names: () => readNames(home),
       // Under the very test by which the local page shows "Shared".
       allowed: () => sharing(home)?.pid === process.pid,
       log: (code) => io.stderr(`${problemSentence(code, { home, relay })}\n`),

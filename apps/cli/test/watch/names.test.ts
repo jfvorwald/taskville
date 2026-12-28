@@ -34,6 +34,13 @@ describe("chosen names", () => {
     expect(statSync(file()).mode & 0o777).toBe(0o600);
   });
 
+  it("makes the home, closed to others, where there is none yet", () => {
+    const fresh = join(home, "not-there");
+    setName(fresh, "sessions", "Watchers");
+    expect(readNames(fresh).session).toBe("Watchers");
+    expect(statSync(fresh).mode & 0o777).toBe(0o700);
+  });
+
   it.each([
     ["", "nothing"],
     ["   ", "spaces"],
