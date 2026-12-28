@@ -13,12 +13,23 @@ export function putKey(home: string, key: string): void {
   writeFileSync(join(home, "watch-key"), `${key}\n`, { mode: 0o600 });
 }
 
+/** `serve` on a free port, taking another where something else got there first. */
+async function serve(home: string) {
+  for (let tries = 1; ; tries++) {
+    const port = await freePort();
+    try {
+      return { port, served: await startServe(home, port, () => new Date()) };
+    } catch (error) {
+      if (tries === 3 || !(error as Error).message.includes("already in use")) throw error;
+    }
+  }
+}
+
 /** `serve` in a temporary home, as `taskville start` runs it. */
 export async function testEngine() {
   const dir = tempDir("taskville-watch-");
   const home = join(dir.path, "home");
-  const port = await freePort();
-  let served = await startServe(home, port, () => new Date());
+  let { port, served } = await serve(home);
   const url = () => served.url;
   const read = (file: string) => readFileSync(join(home, file), "utf8").trim();
 
@@ -37,7 +48,10 @@ export async function testEngine() {
 
   return {
     home,
-    port,
+    /** The port it listens on now. */
+    get port() {
+      return port;
+    },
     url,
     api,
     output: () => served.output() + served.errors(),
@@ -75,9 +89,9 @@ export async function testEngine() {
     stop: async () => {
       await served.stop();
     },
-    /** The same home again, on the same port: a new process to everyone who was connected. */
+    /** The same home again: a new process to everyone who was connected, at a new address. */
     async restart(): Promise<void> {
-      served = await startServe(home, port, () => new Date());
+      ({ port, served } = await serve(home));
     },
     async remove(): Promise<void> {
       await served.stop();
