@@ -3,6 +3,7 @@ import {
   containsFolder,
   isMatchablePath,
   matchProjectRoot,
+  mayLookUp,
   resolveProjectId,
   sameFolder,
 } from "../../../src/sources/claude-code/resolve-project.ts";
@@ -88,6 +89,13 @@ describe("Windows drive paths", () => {
       // A colon past the drive names a stream, not a folder.
       "C:\\work\\app\\file:stream",
       "C:\\work\\app\u0000",
+      // Characters Windows allows in no name.
+      "C:\\work\\app\\a*b",
+      "C:\\work\\app\\a?b",
+      "C:\\work\\app\\a<b",
+      "C:\\work\\app\\a>b",
+      'C:\\work\\app\\a"b',
+      "C:\\work\\app\\a|b",
     ]) {
       expect(win(cwd), cwd).toBeUndefined();
     }
@@ -101,6 +109,23 @@ describe("Windows drive paths", () => {
 
   it("does not match drive paths on another system", () => {
     expect(matchProjectRoot("C:\\work\\app", projects, "linux")).toBeUndefined();
+  });
+
+  it("lets the POSIX root take no network folder, on Windows", () => {
+    const root = [one("posix", "/")];
+    for (const cwd of ["\\\\server\\share", "//server/share/x", "\\\\?\\UNC\\server\\share"]) {
+      expect(win(cwd, root), cwd).toBeUndefined();
+      expect(containsFolder("/", cwd, "win32"), cwd).toBe(false);
+    }
+    expect(win("/home/x", root)).toBe("posix");
+  });
+
+  it("takes a network folder with a name Windows allows in none for nothing", () => {
+    const root = [one("unc", "\\\\server\\share")];
+    for (const cwd of ["\\\\ser*ver\\share", "\\\\server\\sha?re", "\\\\server\\share\\a|b"]) {
+      expect(isMatchablePath(cwd, "win32"), cwd).toBe(false);
+      expect(win(cwd, root), cwd).toBeUndefined();
+    }
   });
 
   it("keeps POSIX paths case-sensitive on Windows", () => {
@@ -165,6 +190,34 @@ describe("resolveProjectId on Windows", () => {
     ).resolves.toBe("app");
   });
 
+  const nested = [one("wide", "C:\\wide"), one("deep", "C:\\wide\\a long folder name")];
+
+  it("looks a short name up before it routes by the text", async () => {
+    const realpath = realpathOf({
+      "C:\\wide\\ALONGF~1\\src": "C:\\wide\\a long folder name\\src",
+      "C:\\wide": "C:\\wide",
+      "C:\\wide\\a long folder name": "C:\\wide\\a long folder name",
+    });
+
+    await expect(
+      resolveProjectId("C:\\wide\\ALONGF~1\\src", nested, { realpath, platform: "win32" }),
+    ).resolves.toBe("deep");
+  });
+
+  it("routes a short name by its text when the folder is gone", async () => {
+    const options = { realpath: realpathOf({}), platform: "win32" };
+
+    await expect(resolveProjectId("C:\\wide\\ALONGF~1", nested, options)).resolves.toBe("wide");
+  });
+
+  it("asks nothing about a folder without a short name that its text already places", async () => {
+    const asked: string[] = [];
+    const options = { realpath: realpathOf({}, asked), platform: "win32" };
+
+    await expect(resolveProjectId("C:\\wide\\a~b", nested, options)).resolves.toBe("wide");
+    expect(asked).toEqual([]);
+  });
+
   it("never asks the file system about a network path from a hook, which would sign in to it", async () => {
     const asked: string[] = [];
     const realpath = realpathOf({}, asked);
@@ -188,6 +241,17 @@ describe("resolveProjectId on Windows", () => {
 });
 
 describe("folder identity", () => {
+  it("mayLookUp allows a drive, and a network folder only below a configured root", () => {
+    const roots = ["\\\\server\\share\\app"];
+    for (const path of ["C:\\x", "\\\\?\\C:\\x", "//SERVER/Share/app/sub"]) {
+      expect(mayLookUp(path, roots, "win32"), path).toBe(true);
+    }
+    for (const path of ["\\\\server\\share", "\\\\server\\share\\app\\..\\x", "/x", "\\x", "x"]) {
+      expect(mayLookUp(path, roots, "win32"), path).toBe(false);
+    }
+    expect(mayLookUp("//anything", [], "linux")).toBe(true);
+  });
+
   it("sameFolder and containsFolder follow the platform's rules", () => {
     expect(sameFolder("C:/work/App/", "c:\\work\\app", "win32")).toBe(true);
     expect(sameFolder("C:\\work\\app", "C:\\work\\app2", "win32")).toBe(false);

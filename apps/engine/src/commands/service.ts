@@ -11,6 +11,7 @@ import {
   type EngineCommitOptions,
   type HeldRequest,
 } from "../bridge/index.ts";
+import { mayLookUp } from "../sources/claude-code/resolve-project.ts";
 import { ENGINE_SOURCE_ID } from "../storage/index.ts";
 import type { Engine } from "../stream/index.ts";
 import {
@@ -53,6 +54,8 @@ export interface CommandServiceOptions {
   logger?: Logger;
   /** Session results kept for replays and `GET`, oldest forgotten first. Defaults to 500. */
   maxRememberedResults?: number;
+  /** Whose path rules apply; absent is `process.platform`. */
+  platform?: string;
 }
 
 /** What a command's response and `GET /v1/commands/:id` show. */
@@ -532,11 +535,13 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
    */
   const resolveOpenerCwd = async (projectId: string, cwd: string): Promise<string | undefined> => {
     try {
+      const roots =
+        engine.storage.projects().find((project) => project.id === projectId)?.roots ?? [];
+      if (!mayLookUp(cwd, roots, options.platform)) return undefined;
       const real = await realpath(cwd);
       const name = real.slice(real.lastIndexOf(sep) + 1).toLowerCase();
       if (LAUNCHABLE_SUFFIXES.some((suffix) => name.endsWith(suffix))) return undefined;
-      const roots = engine.storage.projects().find((project) => project.id === projectId)?.roots;
-      for (const root of roots ?? []) {
+      for (const root of roots) {
         const realRoot = await realpath(root).catch(() => undefined);
         if (realRoot !== undefined && isInside(realRoot, real)) return real;
       }
