@@ -32,7 +32,7 @@ two simulated rigs (fixture) -------------------------+
 
 IDs, start times and `more` are not in the brief's list. They are shown to the owner at G10 like the rest. Everything else is dropped: commands, code, prompts, titles, task names, messages, paths, branches, commits, costs, models, tool names, quips, host and user names. Closed agents are not sent, unless a request of theirs is still open.
 
-What even this list tells somebody who watches for a week: working hours, how long the owner takes to answer, how many sessions run, what kind of work each does and for how long, and start times that can be laid beside public commits. That goes to G10 in these words.
+What even this list tells somebody who watches for a week: working hours, how long the owner takes to answer, how many sessions run, what kind of work each does and for how long, and start times that can be laid beside public commits. They also learn how many projects there are, idle ones included, and can follow each one by its stable ID. That goes to G10 in these words.
 
 ## Rules
 
