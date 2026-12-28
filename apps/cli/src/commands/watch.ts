@@ -3,10 +3,10 @@
 // foreground as `start` does, and the local page shows "Shared" while it runs.
 
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, rmSync } from "node:fs";
+import { lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { openPrivateHome, privateHomeProblem } from "@taskville/engine/src/config/private-files.ts";
+import { openPrivateHome, presentHomeProblem } from "@taskville/engine/src/config/private-files.ts";
 import type { ProjectsResponse } from "@taskville/protocol";
 import { LiveEngineClient } from "../city-stream.ts";
 import { isAbort } from "../client.ts";
@@ -22,6 +22,7 @@ import {
 } from "../watch/publisher.ts";
 import { RIG_KEY_FILE, storeRigKey } from "../watch/secrets.ts";
 import {
+  asFound,
   isFresh,
   lockHolder,
   ownProcessAlive,
@@ -407,15 +408,19 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
  * absent, which would say "off" of a publisher that passed the check and is still sending.
  */
 function failedHome(io: Io, home: string): string | undefined {
-  return existsSync(home) ? privateHomeProblem(home, { platform: io.platform }) : undefined;
+  return presentHomeProblem(home, { platform: io.platform });
 }
 
 async function off(io: Io, args: string[]): Promise<number> {
   const { context } = parseCommand(io, args, {}, OFF);
   const { home } = context;
-  const running = sharing(home);
-  // What the one that is stopped left, read before anything can take its place.
-  const record = readRecord(home);
+  // Ending comes first: the check of the home can take half a minute on Windows. What the one
+  // that is stopped left is read before anything can take its place.
+  const { holder, record } = asFound(home);
+  const running =
+    record !== undefined && isFresh(record.at) && holder === record.pid && ownProcessAlive(holder)
+      ? record
+      : undefined;
   // Without its lock the publisher sends nothing more, and the page shows no mark.
   const lock = join(home, WATCH_LOCK_FILE);
   try {
@@ -431,7 +436,11 @@ async function off(io: Io, args: string[]): Promise<number> {
   // Without its lock nothing is shared, whatever else the home holds.
   const refusal = failedHome(io, home);
   if (refusal !== undefined) {
-    removeRecord(home);
+    try {
+      removeRecord(home);
+    } catch {
+      // A state left behind says nothing without its lock.
+    }
     io.stdout("Sharing is off.\n");
     io.stderr(`${refusal}\n`);
     return EXIT.ok;
@@ -551,6 +560,9 @@ async function name(io: Io, args: string[]): Promise<number> {
     NAME,
   );
   const { home } = context;
+  // Before the token is used or a name is read.
+  const refusal = failedHome(io, home);
+  if (refusal !== undefined) fail(refusal, EXIT.auth);
   const id = values.project as string | undefined;
   const sessions = values.sessions === true;
   const chosen = values.name as string | undefined;
@@ -560,8 +572,6 @@ async function name(io: Io, args: string[]): Promise<number> {
   }
 
   if (chosen === undefined) {
-    const refusal = failedHome(io, home);
-    if (refusal !== undefined) fail(refusal, EXIT.auth);
     const names = readNames(home);
     const known = await projects(io, home);
     io.stdout(
