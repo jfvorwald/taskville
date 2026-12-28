@@ -49,3 +49,19 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M11.41 | [Lit windows and doors by day](https://github.com/jfvorwald/taskville/issues/670) | done | builder | none | 8a7a9b7a | `pnpm check` 10,333 workspace and 2,102 browser tests. Merged #674 at 0f01573f |
 | M11.42 | [Cards stay by their own robots and out of the way](https://github.com/jfvorwald/taskville/issues/676) | done | lead | none | 0f01573f | `pnpm check` 10,354 workspace and 2,104 browser tests. Merged #678 at 79c4fa91 |
 | M11.43 | [Path colors, a straight last leg, and an offline city that looks offline](https://github.com/jfvorwald/taskville/issues/677) | done | builder | none | 0f01573f | `pnpm check` 10,370 workspace and 2,174 browser tests. Merged #680 at ab94e5af |
+| M11.44 | [A card's line never runs through another robot](https://github.com/jfvorwald/taskville/issues/682) | in progress | builder | none | 387926bf | See the ticket |
+| M11.45 | [The last small faults of the final pictures](https://github.com/jfvorwald/taskville/issues/683) | in progress | builder | none | 387926bf | See the ticket |
+
+## Watch-only live view, local half (M12)
+
+[Plan](docs/superpowers/plans/2026-12-27-watch-live-view.md) · Gate: [G10](https://github.com/jfvorwald/taskville/issues/567), which holds everything hosted.
+
+| ID | Title | State | Owner | After | Start | Done when |
+| --- | --- | --- | --- | --- | --- | --- |
+| M12.01 | [The safe list as a contract and a projection](https://github.com/jfvorwald/taskville/issues/690) | in progress | builder | none | 387926bf | See the ticket |
+| M12.02 | [Let the city take its projects from another source](https://github.com/jfvorwald/taskville/issues/684) | planned | - | M11.44, M11.45 | - | See the ticket |
+| M12.03 | [A publisher that reads, projects and sends](https://github.com/jfvorwald/taskville/issues/685) | planned | - | M12.01 | - | See the ticket |
+| M12.04 | [A relay that only shows](https://github.com/jfvorwald/taskville/issues/686) | planned | - | M12.01 | - | See the ticket |
+| M12.05 | [Turn sharing on and off, and show that it is on](https://github.com/jfvorwald/taskville/issues/687) | planned | - | M12.03 | - | See the ticket |
+| M12.06 | [The watch page](https://github.com/jfvorwald/taskville/issues/688) | planned | - | M12.02, M12.04 | - | See the ticket |
+| M12.07 | [Rehearsal on one machine and the paper for G10](https://github.com/jfvorwald/taskville/issues/689) | planned | - | M12.05, M12.06 | - | See the ticket |
