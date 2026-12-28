@@ -222,6 +222,22 @@ describe("kind", () => {
     expect(kindOf(state, "lead")).toBe("session");
   });
 
+  it.each(["session", "lead", "teammate"] as const)("is session for a recorded %s", (kind) => {
+    const registered = built((emit, apply) => {
+      const fields = { sourceAgentId: "a", displayName: "a", role: "r", kind };
+      apply(emit("agent.registered", fields, { agentId: "a" }));
+    });
+    expect(kindOf(registered, "a")).toBe("session");
+  });
+
+  // As a kind added later would be, until somebody says here what it is.
+  it("is not known for a kind the projection has never heard of", () => {
+    const state = built((emit, apply) => join(emit, apply, "lead"));
+    const lead = { ...state.agents.lead, kind: "manager" };
+    const odd = { ...state, agents: { lead } } as unknown as ProjectState;
+    expect(kindOf(odd, "lead")).toBe("unknown");
+  });
+
   it("is not known where the source's own word for it is not", () => {
     const state = built((emit, apply) => {
       const fields = { sourceAgentId: "a", displayName: "a", role: "r" };

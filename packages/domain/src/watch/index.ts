@@ -1,4 +1,5 @@
 import {
+  type AgentKind,
   WATCH_MAX_AGENTS,
   WATCH_MAX_PROJECTS,
   WATCH_WORK,
@@ -27,6 +28,9 @@ export interface WatchInput {
 }
 
 type Attention = ReturnType<typeof needsAttention>[number];
+
+/** The recorded kinds that are a session of their own. A kind not named here is not one. */
+const SESSIONS: ReadonlySet<AgentKind> = new Set(["session", "lead", "teammate"]);
 
 /** One project's agents who are here or asking, and the longest wait of each who asks. */
 function present(state: ProjectState) {
@@ -126,8 +130,8 @@ export function projectWatch({ projects, names, hash }: WatchInput): WatchState 
       const parentId = record?.parentAgentId;
       const helper = record?.kind === "subagent" || parentId !== undefined;
       // Where nothing says which it is, "session" would be a guess said as a fact.
-      const known = record !== undefined && record.kind !== "unknown";
-      const kind = helper ? "helper" : known ? "session" : "unknown";
+      const own = record !== undefined && SESSIONS.has(record.kind);
+      const kind = helper ? "helper" : own ? "session" : "unknown";
       const parent = parentId === undefined ? undefined : sent.get(parentId);
       // Only a recorded start of their own session. When they were first seen is not one.
       const sessionId = helper ? undefined : state.activity[agentId]?.sessionId;
