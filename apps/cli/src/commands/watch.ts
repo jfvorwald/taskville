@@ -3,10 +3,13 @@
 // foreground as `start` does, and the local page shows "Shared" while it runs.
 
 import { randomUUID } from "node:crypto";
-import { lstatSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { openPrivateHome } from "@taskville/engine/src/config/private-files.ts";
+import {
+  openPrivateHome,
+  privateHomeProblem,
+} from "@taskville/engine/src/config/private-files.ts";
 import type { ProjectsResponse } from "@taskville/protocol";
 import { LiveEngineClient } from "../city-stream.ts";
 import { isAbort } from "../client.ts";
@@ -399,6 +402,14 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
 
 // --- off ---
 
+/**
+ * On Windows, why a home that is there fails its check, or undefined. Its files then read as
+ * absent, which would say "off" of a publisher that passed the check and is still sending.
+ */
+function failedHome(io: Io, home: string): string | undefined {
+  return existsSync(home) ? privateHomeProblem(home, { platform: io.platform }) : undefined;
+}
+
 async function off(io: Io, args: string[]): Promise<number> {
   const { context } = parseCommand(io, args, {}, OFF);
   const { home } = context;
@@ -416,6 +427,14 @@ async function off(io: Io, args: string[]): Promise<number> {
         running === undefined ? "" : `, or end process ${running.pid}`
       }.`,
     );
+  }
+  // Without its lock nothing is shared, whatever else the home holds.
+  const refusal = failedHome(io, home);
+  if (refusal !== undefined) {
+    removeRecord(home);
+    io.stdout("Sharing is off.\n");
+    io.stderr(`${refusal}\n`);
+    return EXIT.ok;
   }
 
   const there = () =>
@@ -449,6 +468,8 @@ function taking({ answer, problems }: WatchRecord): string {
 async function status(io: Io, args: string[]): Promise<number> {
   const { context } = parseCommand(io, args, {}, STATUS);
   const { home } = context;
+  const refusal = failedHome(io, home);
+  if (refusal !== undefined) fail(refusal, EXIT.auth);
   const running = sharing(home);
   const last = running === undefined ? readRecord(home) : undefined;
   const record = running ?? last;
@@ -539,6 +560,8 @@ async function name(io: Io, args: string[]): Promise<number> {
   }
 
   if (chosen === undefined) {
+    const refusal = failedHome(io, home);
+    if (refusal !== undefined) fail(refusal, EXIT.auth);
     const names = readNames(home);
     const known = await projects(io, home);
     io.stdout(

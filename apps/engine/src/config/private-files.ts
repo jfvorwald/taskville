@@ -12,7 +12,7 @@
 //
 // Access lists mean what they say only on a local drive that keeps them, so a home on a share or
 // on FAT is refused, as is a home that is itself a link. Not checked: the folders above the home,
-// and anything added while Taskville runs (the next start or command sees it).
+// and anything added while Taskville runs (the next start or `watch` command sees it).
 
 import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";

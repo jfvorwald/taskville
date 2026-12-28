@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -56,6 +57,25 @@ describe.runIf(process.platform !== "win32")("on Windows without the tool that c
     expect(readdirSync(home)).toEqual([]);
   });
 
+  it('`watch` does not call a home it cannot check "off"', async () => {
+    const home = temp();
+    const lock = join(home, "watch.lock");
+    writeFileSync(lock, `${process.pid}\n`, { mode: 0o600 });
+    for (const command of [["status"], ["status", "--json"], ["name"]]) {
+      const result = await cli(["watch", ...command, "--home", home], { platform: "win32" });
+      expect([result.code, result.stdout]).toEqual([5, ""]);
+      expect(result.stderr).toMatch(SENTENCE);
+    }
+    // Off still ends the sharing.
+    const off = await cli(["watch", "off", "--home", home], { platform: "win32" });
+    expect([off.code, off.stdout, existsSync(lock)]).toEqual([0, "Sharing is off.\n", false]);
+    expect(off.stderr).toMatch(SENTENCE);
+    // A home that is not there holds nothing.
+    const none = join(home, "none");
+    const absent = await cli(["watch", "status", "--home", none], { platform: "win32" });
+    expect([absent.code, absent.stdout.split("\n")[0]]).toEqual([0, "Sharing is off."]);
+  });
+
   it("no rig key is stored or read", () => {
     const home = temp();
     const key = `tvw_${"a".repeat(43)}`;
@@ -63,5 +83,22 @@ describe.runIf(process.platform !== "win32")("on Windows without the tool that c
     expect(existsSync(join(home, "watch-key"))).toBe(false);
     writeFileSync(join(home, "watch-key"), `${key}\n`, { mode: 0o600 });
     expect(() => readRigKey(home, "win32")).toThrow(SENTENCE);
+  });
+});
+
+// A publisher that passed the check keeps sending, so a command that reads the home later must say
+// what it found and not that there is nothing.
+describe.runIf(process.platform === "win32")("on Windows, a home opened to others", () => {
+  it('`watch status` says so instead of "off"', async () => {
+    const home = temp();
+    const lock = join(home, "watch.lock");
+    writeFileSync(lock, `${process.pid}\n`);
+    const icacls = join(process.env.SystemRoot ?? "", "System32", "icacls.exe");
+    execFileSync(icacls, [lock, "/grant", "*S-1-1-0:F"], { stdio: "ignore" });
+
+    const result = await cli(["watch", "status", "--home", home]);
+
+    expect([result.code, result.stdout]).toEqual([5, ""]);
+    expect(result.stderr).toMatch(/may be opened by another account \(S-1-1-0\)/);
   });
 });
