@@ -1,3 +1,4 @@
+import { toNamespacedPath } from "node:path";
 import { canonicalJson, sha256Hex } from "@taskville/domain/hash";
 import type { StoredEnvelope } from "@taskville/protocol";
 import type { PairingRecords } from "../auth/pairing.ts";
@@ -551,7 +552,8 @@ export class Storage implements StorageReads {
 export function openStorage(path: string, options: StorageOptions = {}): Storage {
   const now = options.now ?? (() => new Date());
   secureDatabaseFiles(path);
-  const db = new Database(path, {
+  // With `\\?\` on Windows, so a home deeper than 260 characters opens; elsewhere unchanged.
+  const db = new Database(toNamespacedPath(path), {
     timeout: options.busyTimeoutMs ?? 5000,
     enableForeignKeyConstraints: true,
     defensive: true,
