@@ -966,7 +966,7 @@ function settle(
     const [requests, waited] = found.price;
     const asks = requests !== best.price[0] || waited !== best.price[1];
     const one = found.overflow.length > 0 && found.overflow.length > best.overflow.length - 2;
-    if (big(request) && held && !asks && one && !undisturbed(found)) return;
+    if (big(request) && !asks && one && !undisturbed(found)) return;
     best = found;
   };
   // Who has kept a good place is not moved for a better one while somebody else looks for theirs.
@@ -1103,14 +1103,17 @@ function arrange(request: LayoutRequest, tries = TRIED, loose?: ReadonlySet<stri
   const found = settle(request, [...request.reserved, row], tries, loose);
   if (once && request.listed !== true) {
     if (found.overflow.length === 0) return found;
-    // The room kept for the row holds a card or two, which may be all that are left out: from where
-    // everybody was, or else from where they are now.
+    // The room kept for the row holds a card or two, which may be all that are left out: with
+    // everybody from where they were, or else with whoever has a card now staying there.
     if (found.overflow.length <= 2) {
+      const all = settle(request, request.reserved, 0, loose);
+      if (all.overflow.length === 0) return all;
       const now = new Map(found.placed.map((card) => [card.id, card]));
-      for (const previous of [request.previous ?? new Map<string, Before>(), now]) {
-        const all = settle({ ...request, previous }, request.reserved, 0, loose);
-        if (all.overflow.length === 0) return all;
-      }
+      const stay = { held: true, settle: false, arrival: false, back: false };
+      const cards = request.cards.map((card) => (now.has(card.id) ? { ...card, ...stay } : card));
+      const previous = new Map<string, Before>([...(request.previous ?? []), ...now]);
+      const rest = settle({ ...request, cards, previous }, request.reserved, 0);
+      if (rest.overflow.length === 0) return rest;
     }
   }
   return { ...found, row };

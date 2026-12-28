@@ -2122,8 +2122,38 @@ describe("layoutCards with a big crowd", () => {
     expect(layoutCards(oneRoomForTwo({ held: true })).overflow).toEqual(["small1", "small2"]);
   });
 
+  it("nor right after a jump of the camera, when nobody has a place yet", () => {
+    // The room is off the grid of the whole view: the large card finds it only by looking near its
+    // robot, and the small ones right beside theirs.
+    const { viewport, cards } = oneRoomForTwo({ held: true, body: body(284, 400) });
+    const { overflow } = layoutCards({
+      viewport,
+      reserved: onlyRooms(viewport, [
+        { left: 24, top: 12, width: 100, height: 471 },
+        { left: 168, top: 255, width: 232, height: 30 },
+      ]),
+      cards: cards.map((card) =>
+        card.id.startsWith("small")
+          ? { ...card, body: body(card.id === "small1" ? 224 : 344, 379) }
+          : card,
+      ),
+    });
+    expect(overflow).toEqual(["small1", "small2"]);
+  });
+
   it("gives the row's room to whoever was left out, and leaves the rest where they went", () => {
     const { overflow, row } = layoutCards(oneRoomForTwo({}, true));
+    expect({ overflow, row }).toEqual({ overflow: [], row: undefined });
+  });
+
+  it("offers the row's room to nobody who has a card", () => {
+    // The lowest at the side has just arrived near that room, which is far better for its card. The
+    // other room is too low for it.
+    const request = oneRoomForTwo({}, true);
+    const cards = request.cards.map((card) =>
+      card.id === "side10" ? { ...card, height: 35, body: body(540, 470), settle: true } : card,
+    );
+    const { overflow, row } = layoutCards({ ...request, cards });
     expect({ overflow, row }).toEqual({ overflow: [], row: undefined });
   });
 
