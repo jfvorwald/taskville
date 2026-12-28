@@ -152,21 +152,6 @@ it("moves nobody's card for one who stands by it only for a moment", async () =>
   await vi.waitFor(() => expect(at("a1")).not.toEqual(before), { timeout: 6_000 });
 });
 
-it("rests a card after the camera has jumped it, as after any move", async () => {
-  const { at, push } = await city({ a1: [700, 500] });
-  const { times, stop } = noted((card) => card.settle === true);
-  const before = at("a1");
-  push(200);
-  await vi.waitFor(() => expect(at("a1")).not.toEqual(before), { timeout: 2_000, interval: 10 });
-  const moved = performance.now();
-  // Everybody has been moved and stands: the arrivals are due 700 ms after the jump.
-  await pause(4500);
-  stop();
-  const after = times.filter((time) => time > moved + 50);
-  expect(after.length).toBeGreaterThan(0);
-  expect((after[0] as number) - moved).toBeGreaterThanOrEqual(2900);
-});
-
 it("still knows who walks while the city is pushed, and takes nobody else for one", async () => {
   const { stand, body, push } = await city({ a1: [700, 500], b1: [1150, 750] });
   stand("a1", 688, 500);
@@ -231,20 +216,20 @@ function cover(root: HTMLElement, { left, top, right, bottom }: layout.Rect) {
   root.append(chrome);
 }
 
-it("owes an arrival its move until the card has rested", async () => {
+it("gives an arrival its move even where its card has only just moved", async () => {
   const { stand, at, root } = await city({ a1: [700, 500] });
   const { times, stop } = noted((card) => card.settle === true);
   const before = at("a1");
   cover(root(), before);
   await vi.waitFor(() => expect(at("a1")).not.toEqual(before), { timeout: 2_000, interval: 10 });
   const moved = performance.now();
-  // Its robot steps and stands again at once: the arrival is due 700 ms later.
+  // Its robot steps and stands again at once: the arrival is due 700 ms later, rest or no rest.
   stand("a1", 712, 500);
-  await pause(4500);
+  await pause(2000);
   stop();
   const after = times.filter((time) => time > moved + 50);
   expect(after.length).toBeGreaterThan(0);
-  expect((after[0] as number) - moved).toBeGreaterThanOrEqual(2900);
+  expect((after[0] as number) - moved).toBeLessThan(2000);
 });
 
 it("offers a card that reads wrong a move only after a moment, and then waits another", async () => {
@@ -264,6 +249,21 @@ it("lets a card rest after it has moved", async () => {
   await pause(2600);
   const before = at("a1");
   cover(root(), before);
+  await vi.waitFor(() => expect(at("a1")).not.toEqual(before), { timeout: 2_000, interval: 10 });
+  const moved = performance.now();
+  await pause(4500);
+  stop();
+  const after = times.filter((time) => time > moved + 50);
+  expect(after.length).toBeGreaterThan(0);
+  expect((after[0] as number) - moved).toBeGreaterThanOrEqual(2900);
+});
+
+it("rests a card after the camera has jumped it, as after any move", async () => {
+  const { at, push } = await city({ a1: [700, 500] });
+  const { times, stop } = offers();
+  await pause(2600);
+  const before = at("a1");
+  push(200);
   await vi.waitFor(() => expect(at("a1")).not.toEqual(before), { timeout: 2_000, interval: 10 });
   const moved = performance.now();
   await pause(4500);

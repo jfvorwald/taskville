@@ -354,10 +354,6 @@ export function Miniature({
     const pushed = lookedFrom.current !== view;
     lookedFrom.current = view;
     const { owed: waiting, walking } = settled(standing.current, people, clock, pushed);
-    // Who has moved within the last moments rests.
-    for (const [id, when] of movedAt.current) {
-      if (clock - when >= REST_MS) movedAt.current.delete(id);
-    }
     // Each count is a card at its own place, after the requests and before everyone else.
     const tallies = counts.flatMap((line) => {
       const at = anchors.projectPoint([line.x, line.y, line.z]);
@@ -390,8 +386,7 @@ export function Miniature({
         // A card under the pointer, in focus or selected never moves under the viewer.
         const free =
           card.key !== pointed && !inHand.has(card.key) && card.agentId !== selection.selectedId;
-        // An arrival is owed its move: while the card rests it waits, and is not dropped.
-        const settle = free && waiting.has(card.agentId) && !movedAt.current.has(card.key);
+        const settle = free && waiting.has(card.agentId);
         const stood = standing.current.get(card.agentId);
         const stands = stood !== undefined && clock - stood.since >= STOOD_MS;
         if (settle) (standing.current.get(card.agentId) as Standing).offered = true;
@@ -432,6 +427,9 @@ export function Miniature({
     // A card that has read wrong for a moment, and has rested, is offered a move.
     const reading = misread(request);
     for (const id of wrong.current.keys()) if (!reading.has(id)) wrong.current.delete(id);
+    for (const [id, when] of movedAt.current) {
+      if (clock - when >= REST_MS) movedAt.current.delete(id);
+    }
     const offered = new Set<string>();
     for (const { id, held } of wanted) {
       if (!reading.has(id)) continue;
