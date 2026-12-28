@@ -350,8 +350,11 @@ function ProjectAgents({
     for (const a of nav.list()) {
       // Crew has navigation intents too, but its visible bots own their anchors.
       if (!lastViews.current.has(a.id)) {
-        // Nor is its path drawn, which it may have had until its parent was known.
+        // Nor is its path drawn, which it may have had until its parent was known, nor is it still
+        // walking or standing by the city's word: its own helpers go by that.
         drawnWays(anchors).delete(a.id);
+        movingSessions(anchors).delete(a.id);
+        restingSessions(anchors).delete(a.id);
         continue;
       }
       const p = placementFor(a.id);
