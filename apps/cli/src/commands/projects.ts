@@ -1,4 +1,5 @@
-import { isAbsolute, resolve } from "node:path";
+import { posix, win32 } from "node:path";
+import { isMatchablePath } from "@taskville/engine/src/sources/claude-code/resolve-project.ts";
 import type { CreateProjectResponse, ProjectsResponse } from "@taskville/protocol";
 import type { Io } from "../context.ts";
 import { parseCommand, printJson, required } from "../context.ts";
@@ -22,14 +23,31 @@ async function add(io: Io, args: string[]): Promise<number> {
     ADD,
   );
   const name = required(values, "name", ADD);
-  const roots = ((values.root as string[] | undefined) ?? []).map((root) =>
-    isAbsolute(root) ? resolve(root) : resolve(io.cwd, root),
-  );
+  const roots = rootsFrom(io, (values.root as string[] | undefined) ?? []);
   const body = { ...(typeof values.id === "string" ? { id: values.id } : {}), name, roots };
   const created = await context.client().json<CreateProjectResponse>("POST", "/v1/projects", body);
   if (context.json) printJson(io, created);
   else io.stdout(`Added project ${created.id} (${created.name})\n`);
   return EXIT.ok;
+}
+
+/**
+ * The roots as absolute folders, from the folder the command was typed in (which on Windows also
+ * gives a root without a drive its drive). There, a root that no session's folder could be matched
+ * against is refused instead of being kept and never matching.
+ */
+function rootsFrom(io: Io, typed: readonly string[]): string[] {
+  const windows = (io.platform ?? process.platform) === "win32";
+  return typed.map((root) => {
+    const full = (windows ? win32 : posix).resolve(io.cwd, root);
+    if (windows && !isMatchablePath(full, "win32")) {
+      throw new CliError(
+        EXIT.failure,
+        `${root} cannot be matched against the folder of a session; name a folder on a drive or a network share, without a name ending in a dot or a space`,
+      );
+    }
+    return full;
+  });
 }
 
 async function list(io: Io, args: string[]): Promise<number> {

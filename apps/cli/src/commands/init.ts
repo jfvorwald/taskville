@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { basename } from "node:path";
 import { slugify } from "@taskville/engine/src/config/config.ts";
+import { sameFolder } from "@taskville/engine/src/sources/claude-code/resolve-project.ts";
 import type { CreateProjectResponse, ProjectsResponse } from "@taskville/protocol";
 import type { Io } from "../context.ts";
 import { parseCommand } from "../context.ts";
@@ -61,7 +62,7 @@ export async function init(io: Io, args: string[]): Promise<number> {
   const name = typeof values.name === "string" && values.name !== "" ? values.name : basename(top);
   const client = context.client();
   const { projects } = await client.json<ProjectsResponse>("GET", "/v1/projects");
-  const existing = projects.find((p) => p.roots.includes(top));
+  const existing = projects.find((p) => p.roots.some((root) => sameFolder(root, top, io.platform)));
   if (existing !== undefined) {
     io.stdout(`${existing.name} is already set up (project ${existing.id}, ${top}).\n`);
   } else {
