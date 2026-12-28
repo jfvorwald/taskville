@@ -16,7 +16,7 @@ import {
   settled,
 } from "./lib/audit.ts";
 import { type Stage, stage } from "./lib/stage.ts";
-import { MARK, send } from "./lib/world.ts";
+import { CANARIES, send } from "./lib/world.ts";
 
 let s: Stage;
 let all: Places = {};
@@ -25,15 +25,20 @@ let found: Found[] = [];
 beforeAll(async () => {
   s = await stage({ broken: true });
   await s.on();
+  // The relay has heard a state, and so has something to leak, before anybody looks.
+  await s.sending();
+  await settled(s);
   const viewer = await s.look();
   for (const source of s.show.moment.sources.filter((one) => one.atMs >= 0).slice(0, 4)) {
     await send(s.engine, s.show, source);
     await sleep(300);
   }
   await settled(s);
-  await viewer.next("a state with the canary", (view) => JSON.stringify(view).includes(MARK));
+  await viewer.next("a state with the canary", (view) =>
+    JSON.stringify(view).includes(CANARIES.projectId),
+  );
   const names = needles(s);
-  all = await places(s, viewer.text());
+  all = await places(s, viewer);
   found = search(all, names);
 }, 90_000);
 
@@ -43,12 +48,15 @@ afterAll(async () => {
 
 describe("a changed copy that leaks", () => {
   it("is found by the canary search in every place it may not be", () => {
-    const where = new Set(found.filter((one) => one.needle === MARK).map((one) => one.place));
+    // The changed copy sends the project's ID as its name.
+    const leaked = found.filter((one) => one.needle === CANARIES.projectId);
+    const where = new Set(leaked.map((one) => one.place));
     expect([...where].sort()).toEqual(
       [
         "bytes sent",
         "bytes answered",
         "view",
+        "view's headers",
         "relay's files",
         "relay's log",
         "bytes the preview shows",
@@ -60,6 +68,7 @@ describe("a changed copy that leaks", () => {
   it("is found by the key search outside the Authorization header", () => {
     const uses = keyUses(s.keys.rig, s.record.requests, {
       "bytes answered": all["bytes answered"] as string,
+      "view's headers": all["view's headers"] as string,
       "relay's files": all["relay's files"] as string,
       "relay's log": all["relay's log"] as string,
       "publisher's output": all["publisher's output after the preview"] as string,
@@ -68,6 +77,7 @@ describe("a changed copy that leaks", () => {
       expect.arrayContaining([
         "PUT /v1/state header x-debug",
         "bytes answered",
+        "view's headers",
         "relay's files",
         "relay's log",
         "publisher's output",

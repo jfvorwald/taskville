@@ -3,6 +3,7 @@
 
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Recorded } from "./recorder.ts";
+import type { Viewer } from "./relay.ts";
 import type { Stage } from "./stage.ts";
 import { CANARIES, COST, MARK } from "./world.ts";
 
@@ -63,7 +64,7 @@ export async function settled(s: Stage, ms = 1_500, timeoutMs = 20_000): Promise
 }
 
 /** The places of the rehearsal, once the publisher and the relay have ended and said their last. */
-export async function places(s: Stage, view: string): Promise<Places> {
+export async function places(s: Stage, viewer: Viewer): Promise<Places> {
   for (const publisher of s.publishers) await publisher.stop();
   await s.relay.stop();
   const said = s.publishers.map((publisher) => ({
@@ -73,7 +74,8 @@ export async function places(s: Stage, view: string): Promise<Places> {
   return {
     "bytes sent": s.record.sent(),
     "bytes answered": s.record.answered(),
-    view,
+    view: viewer.text(),
+    "view's headers": JSON.stringify(viewer.headers()),
     "relay's files": s.relay.files(),
     "relay's log": s.relay.log(),
     "bytes the preview shows": said.map((one) => one.bytes).join("\n"),

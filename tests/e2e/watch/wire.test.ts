@@ -64,7 +64,7 @@ beforeAll(async () => {
   });
   rigView = JSON.stringify(shown.view.rigs.map((rig) => rig.name));
   notFirst = needles(s);
-  all = await places(s, viewer.text());
+  all = await places(s, viewer);
   found = search(all, notFirst);
 }, 90_000);
 
@@ -100,6 +100,7 @@ describe("the minute of Everyday on the wire", () => {
     const uses = keyUses(s.keys.rig, s.record.requests, {
       "bytes answered": all["bytes answered"] as string,
       view: all.view as string,
+      "view's headers": all["view's headers"] as string,
       "relay's files": all["relay's files"] as string,
       "relay's log": all["relay's log"] as string,
       "publisher's output": s.publisher().all(),

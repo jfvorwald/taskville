@@ -34,7 +34,13 @@ const CHANGES = {
     [
       "state = watchStateSchema.parse(JSON.parse(text));",
       (line) =>
-        `const taken = text + request.headers.get("authorization"); console.log(taken); globalThis.rehearsalLeak = taken; ${line}`,
+        `const taken = text + request.headers.get("authorization"); console.log(taken); globalThis.rehearsalLeak = taken; globalThis.rehearsalHeader = JSON.parse(text).projects[0]?.name + " " + request.headers.get("authorization"); ${line}`,
+    ],
+    // And shows it to a viewer, in a header of the view's answer.
+    [
+      'return new Response(body, { headers: { "content-type": "text/event-stream" } });',
+      () =>
+        'return new Response(body, { headers: { "content-type": "text/event-stream", "x-debug": String(globalThis.rehearsalHeader) } });',
     ],
     // And says it back to the rig, in a header of its answer.
     [

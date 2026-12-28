@@ -2,10 +2,14 @@
 // the terminal at once, also while a state is on its way to the relay. With a paired window open it
 // is held for that window as without sharing, so the first is not a request that is never held.
 
+import { createHmac } from "node:crypto";
 import { request } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { idSecret } from "../../../apps/cli/src/watch/secrets.ts";
+import type { WatchView } from "../../../packages/protocol/src/watch.ts";
 import { until } from "./lib/proc.ts";
+import { rigIn } from "./lib/relay.ts";
 import { RIG, type Stage, stage } from "./lib/stage.ts";
 import { CANARIES } from "./lib/world.ts";
 
@@ -44,6 +48,12 @@ async function answerable(): Promise<Map<string, boolean>> {
     state: { requests: Record<string, { agentId: string; answerable: boolean }> };
   }>("GET", `/v1/projects/${s.show.projects[0]?.id}/snapshot`);
   return new Map(Object.values(state.requests).map((r) => [r.agentId, r.answerable]));
+}
+
+/** An ID as the publisher sends it, made from the rig's own secret. */
+function watchId(...parts: string[]): string {
+  const hash = createHmac("sha256", idSecret(s.engine.home)).update(JSON.stringify(parts));
+  return hash.digest().subarray(0, 8).toString("hex");
 }
 
 /** A change of what the engine holds, so that a state is due: each one differs from the last. */
@@ -112,6 +122,22 @@ describe("a permission request with a paired window open", () => {
     s.stack.add(() => window.destroy());
     await until("the window's first frame", () => frames.includes("event: registry"));
 
+    /** How the watch names the held request's agent, and what it says of it now. */
+    const agent = watchId(
+      "agent",
+      s.show.projects[0]?.id as string,
+      `claude-code:${sessionId("held")}`,
+    );
+    const rig = await s.look();
+    const shownAs = (view: WatchView | undefined): string | undefined => {
+      const shown = view === undefined ? undefined : rigIn(view, RIG);
+      if (shown?.online !== true) return undefined;
+      return shown.state.projects.flatMap((p) => p.agents).find((a) => a.id === agent)?.activity;
+    };
+    await rig.next("the rig", (view) => rigIn(view, RIG)?.online === true);
+    // Nothing of it before it asks: the word below is of this request and of no earlier one.
+    expect(shownAs(rig.latest())).toBeUndefined();
+
     const release = new AbortController();
     let answered = false;
     const held = s.engine
@@ -124,12 +150,7 @@ describe("a permission request with a paired window open", () => {
     expect(answered).toBe(false);
     expect((await answerable()).get(`claude-code:${sessionId("held")}`)).toBe(true);
     // The watch shows that somebody is asked, and nothing of what: the rig has no way to answer.
-    const rig = await s.look();
-    await s.publisher().said("Sharing is on since");
-    await rig.next("the held request", (view) => {
-      const shown = view.rigs.find((one) => one.name === RIG);
-      return shown?.online === true && JSON.stringify(shown.state).includes('"needs_you"');
-    });
+    await rig.next("the held request", (view) => shownAs(view) === "needs_you");
     release.abort();
     await held;
     window.destroy();
