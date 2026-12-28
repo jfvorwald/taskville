@@ -166,7 +166,8 @@ function resolveTaskvilleHome(io: Io, values: Values, userHome: string | undefin
   ) {
     fail("HOME is not set, so the Taskville home cannot be located; pass --home");
   }
-  return resolveHome({ flag, env: io.env, cwd: io.cwd, homedir: userHome ?? "/nonexistent" });
+  const homedir = userHome ?? "/nonexistent";
+  return resolveHome({ flag, env: io.env, cwd: io.cwd, homedir, platform: io.platform });
 }
 
 const LOOPBACK = /^http:\/\/(127\.0\.0\.1|localhost):([0-9]{1,5})\/?$/;

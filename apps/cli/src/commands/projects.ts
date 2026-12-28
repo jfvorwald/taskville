@@ -38,12 +38,19 @@ async function add(io: Io, args: string[]): Promise<number> {
  */
 function rootsFrom(io: Io, typed: readonly string[]): string[] {
   const windows = (io.platform ?? process.platform) === "win32";
-  return typed.map((root) => {
+  return typed.map((root, index) => {
     const full = (windows ? win32 : posix).resolve(io.cwd, root);
-    if (windows && !isMatchablePath(full, "win32")) {
+    // One typed whole is also judged as typed: resolving takes `..` away, which Windows does not
+    // do behind `\\?\`.
+    const whole = /^(?:[A-Za-z]:|[\\/])[\\/]/.test(root);
+    if (
+      windows &&
+      !(isMatchablePath(full, "win32") && (!whole || isMatchablePath(root, "win32")))
+    ) {
+      // The argument is not repeated: a folder's name may be a secret.
       throw new CliError(
         EXIT.failure,
-        `${root} cannot be matched against the folder of a session; name a folder on a drive or a network share, without a name ending in a dot or a space`,
+        `--root number ${index + 1} cannot be matched against the folder of a session; name a folder on a drive or a network share, without a name ending in a dot or a space`,
       );
     }
     return full;

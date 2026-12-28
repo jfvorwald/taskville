@@ -40,22 +40,40 @@ Exit code 5 covers `401` and `403` responses (missing or invalid token, bad Host
 On Windows itself (inside WSL2 the rules for Linux apply) only your account, the system and
 administrators may open the Taskville folder and what is in it (decision #710, D2). Windows has no
 file modes, so this takes the place of the mode checks that this contract names. Taskville sets the
-access list when it creates the folder; a folder that was there is only checked. The check runs
-with the Windows PowerShell of the system folder, once per process: at every start of the engine
-(`start`, `serve`), in the `watch` commands, and where `install` reads `config.json`. Other
-commands read the CLI token without it, as they read it without a mode check elsewhere.
+access list when it creates the folder: the folder, and every missing folder on the way to it, is
+made with that list in one call. A folder that was there is only checked, never changed. The check
+runs with the Windows PowerShell of the system folder, once per process: at every start of the
+engine (`start`, `serve`), in the `watch` commands, and where `install` reads `config.json`; right
+before `start` and `serve` write the tokens it looks again. Other commands read the CLI token
+without it, as they read it without a mode check elsewhere.
 
 `start` and `serve` write nothing into a folder that fails, and exit 1 with "Taskville does not
-start: ..." when: another account may open the folder or something in it, or owns it (the message
-names the account's SID, and where it may open also the two `icacls` commands that close the
-folder); the folder or something in it is a link; the folder is on a network share or a mapped
-drive, or on a drive that keeps no access lists (FAT, exFAT); or PowerShell is missing, blocked,
-slower than 30 s or answers in part. The `watch` commands fail with the same sentence and exit 5.
-`watch off` ends the sharing all the same: it removes the lock, prints "Sharing is off." and then
-the sentence, and exits 0.
+start: ..." when:
 
-Not checked: the folders above the Taskville folder, and what another program adds while
-Taskville runs (the next start or `watch` command sees it).
+- another account may open the folder or something in it, or owns it (the message names the
+  account's SID);
+- an access entry is neither a plain allow nor a plain deny (an object or conditional entry):
+  Windows follows it, and Taskville does not read it;
+- a folder above the Taskville folder, up to the drive, belongs to an account other than this one,
+  the system, administrators or TrustedInstaller, or lets one rename or replace what is on the way
+  (delete what is below, delete, change the list, take ownership; adding to it is fine). The message
+  names that folder; a folder in your own user profile passes;
+- the folder or something in it is a link, or a link above it leads nowhere. A link above the
+  folder is followed first: the real folder is checked and used;
+- the folder, or what a link above it leads to, is on a network share or a mapped drive, or on a
+  drive that keeps no access lists (FAT, exFAT);
+- PowerShell is missing, blocked, slower than 30 s or answers in part.
+
+Where the list is what fails, the message says to move the folder away, and Taskville makes a new
+one. It names no command: one that resets a list gives the folder's parent's rights to the tokens.
+A file copied back into the new folder takes the new folder's list, while a moved one keeps its old
+one and is refused. Do not copy the old tokens back: somebody may have read them.
+
+The `watch` commands fail with the same sentence and exit 5. `watch off` ends the sharing first: it
+removes the lock, then checks, prints "Sharing is off." and the sentence, and exits 0.
+
+Not checked: what another program adds while Taskville runs (the next start or `watch` command sees
+it). Backup Operators can read past any access list.
 
 Folders follow the rules of Windows wherever two are compared (which project a session belongs
 to, `init`, `doctor`, `import`):
@@ -64,12 +82,15 @@ to, `init`, `doctor`, `import`):
   `\\?\C:\...` is the same folder as `C:\...`. A path that starts with one `/` keeps the rules of
   Linux.
 - A folder that is not certain matches nothing: drive-relative (`C:foo`), no drive, a device or
-  volume path, a name that ends in a dot or a space, a colon after the drive, and `.`, `..` or `/`
-  behind `\\?\`.
-- `project add --root` resolves what was typed from the folder the command was typed in. A root
-  that could never match exits 1 with "`<typed>` cannot be matched against the folder of a
-  session; name a folder on a drive or a network share, without a name ending in a dot or a
-  space".
+  volume path, a name that ends in a dot or a space, a colon after the drive, a character Windows
+  allows in no name (`< > " | ? *`), and `.`, `..` or `/` behind `\\?\`.
+- A network folder that a hook, a transcript or a request names is looked up on disk only when its
+  text places it under a configured root: looking it up signs in to the server it names. A short
+  name such as `LONGNA~1` is looked up before the text decides.
+- `project add --root` resolves what was typed from the folder the command was typed in; a path
+  typed whole is also judged as typed. A root that could never match exits 1 with "--root number
+  `<n>` cannot be matched against the folder of a session; name a folder on a drive or a network
+  share, without a name ending in a dot or a space". The argument is not repeated.
 - A root that starts with a drive is kept and judged with `\`, however it was typed. Where the
   secret filter would mask part of it, the project is refused with "The project root looks like it
   contains a secret: a folder name in it" and then "looks like a key or a password. Rename that

@@ -72,6 +72,8 @@ export function readPlain(
   path: string,
   max: number,
   platform: string = process.platform,
+  /** Without the check of the home, for `asFound` alone. */
+  unchecked = false,
 ): { text: string; at: number } | undefined {
   let fd: number;
   try {
@@ -87,7 +89,9 @@ export function readPlain(
     if (uid !== undefined && stats.uid !== uid) return undefined;
     // Windows reports every file as open to all; there the home's access list is checked.
     if (platform !== "win32" && (stats.mode & 0o077) !== 0) return undefined;
-    if (privateHomeProblem(dirname(path), { platform }) !== undefined) return undefined;
+    if (!unchecked && privateHomeProblem(dirname(path), { platform }) !== undefined) {
+      return undefined;
+    }
     return { text: readFileSync(fd, "utf8"), at: stats.mtimeMs };
   } catch {
     return undefined;
@@ -169,19 +173,40 @@ export function lockHolder(home: string): number | undefined {
   return text !== undefined && /^[1-9][0-9]*$/.test(text) ? Number(text) : undefined;
 }
 
-/** Whether the process is alive and this user's: the publisher is never another user's. */
-export function ownProcessAlive(pid: number): boolean {
+/**
+ * Whether the process is alive and this user's: the publisher is never another user's. On Windows
+ * even this account's own process may not be signalled, when it runs as administrator, so there
+ * that answer means alive.
+ */
+export function ownProcessAlive(pid: number, platform: string = process.platform): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    return platform === "win32" && (error as NodeJS.ErrnoException).code === "EPERM";
   }
 }
 
 /** Whether a state was touched of late. One dated ahead of the clock was not. */
 export const isFresh = (at: number, now: number = Date.now()): boolean =>
   Math.abs(now - at) < STALE_MS;
+
+/**
+ * The lock's holder and the state as they lie, without the check of the home: `watch off` ends the
+ * sharing before it waits for that, and uses what it read only once the check has passed.
+ */
+export function asFound(home: string): {
+  holder: number | undefined;
+  record: (WatchRecord & { at: number }) | undefined;
+} {
+  const lock = readPlain(join(home, WATCH_LOCK_FILE), 32, process.platform, true);
+  const state = readPlain(join(home, WATCH_STATE_FILE), MAX_STATE_BYTES, process.platform, true);
+  const record = state === undefined ? undefined : parseRecord(state.text);
+  return {
+    holder: lock === undefined ? undefined : Number(lock.text.trim()),
+    record: record === undefined ? undefined : { ...record, at: (state as { at: number }).at },
+  };
+}
 
 /** The publisher that is sharing now, or undefined. */
 export function sharing(home: string, now: number = Date.now()): WatchRecord | undefined {

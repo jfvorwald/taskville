@@ -50,6 +50,24 @@ describe("project add on Windows", () => {
     expect(await roots("rooted")).toEqual(["D:\\code\\x"]);
   });
 
+  it("judges a whole path as it was typed, before . and .. are resolved", async () => {
+    // Behind \\?\ Windows takes .. literally, and "app." is not the folder "app" everywhere.
+    for (const root of ["\\\\?\\C:\\work\\other\\..\\app", "C:\\work\\app.\\..", "//?/C:/work"]) {
+      const result = await add("typed-form", root, "C:\\work");
+      expect(result.code, root).toBe(1);
+      expect(result.stderr, root).toContain("cannot be matched");
+    }
+    expect(await roots("typed-form")).toBeUndefined();
+  });
+
+  it("does not repeat the root it refuses, which may hold a secret", async () => {
+    for (const root of ["C:\\work\\hunter2:x", "hunter2.\\"]) {
+      const result = await add("quiet", root, "C:\\work");
+      expect(result.code, root).toBe(1);
+      expect(result.stderr, root).not.toContain("hunter2");
+    }
+  });
+
   it("refuses a root that no session folder could be matched against", async () => {
     for (const root of ["C:\\work\\app.", "\\\\.\\C:\\work", "C:\\work\\a:b"]) {
       const result = await add("odd", root, "C:\\work");

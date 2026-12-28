@@ -1,8 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { readRigKey, storeRigKey } from "../src/watch/secrets.ts";
+import { ownProcessAlive } from "../src/watch/state.ts";
 import { cli, freePort, tempDir } from "./helpers.ts";
 
 // M13.02: where the home's access list cannot be read (here: a Linux that is told it is Windows)
@@ -45,7 +48,7 @@ describe.runIf(process.platform !== "win32")("on Windows without the tool that c
     }
   });
 
-  it("`watch name` writes nothing past the empty folder it made", async () => {
+  it("`watch name` makes nothing where nothing can be judged", async () => {
     const home = join(temp(), "home");
     const result = await cli(
       ["watch", "name", "--sessions", "--name", "Watchers", "--home", home],
@@ -53,8 +56,8 @@ describe.runIf(process.platform !== "win32")("on Windows without the tool that c
     );
     expect(result.code).not.toBe(0);
     expect(result.stderr).toMatch(SENTENCE);
-    // No lock and no names: the folder gets its access list before anything goes into it.
-    expect(readdirSync(home)).toEqual([]);
+    // Not even the folder: Node makes none, and nothing was judged.
+    expect(existsSync(home)).toBe(false);
   });
 
   it('`watch` does not call a home it cannot check "off"', async () => {
@@ -74,6 +77,72 @@ describe.runIf(process.platform !== "win32")("on Windows without the tool that c
     const none = join(home, "none");
     const absent = await cli(["watch", "status", "--home", none], { platform: "win32" });
     expect([absent.code, absent.stdout.split("\n")[0]]).toEqual([0, "Sharing is off."]);
+  });
+
+  it("`watch off` ends all the same where the state cannot be removed", async () => {
+    const home = temp();
+    const lock = join(home, "watch.lock");
+    writeFileSync(lock, `${process.pid}\n`, { mode: 0o600 });
+    // A folder where the state file belongs: a removal that fails.
+    mkdirSync(join(home, "watch-state.json"));
+
+    const off = await cli(["watch", "off", "--home", home], { platform: "win32" });
+
+    expect([off.code, off.stdout, existsSync(lock)]).toEqual([0, "Sharing is off.\n", false]);
+    expect(off.stderr).toMatch(SENTENCE);
+  });
+
+  it("`watch name --project` asks the engine nothing before the home is checked", async () => {
+    const asked: string[] = [];
+    const engine = createServer((req, res) => {
+      asked.push(req.headers.authorization ?? "");
+      res.end('{"projects":[]}');
+    });
+    await new Promise<void>((done) => engine.listen(0, "127.0.0.1", done));
+    const home = temp();
+    const port = (engine.address() as AddressInfo).port;
+    writeFileSync(join(home, "token"), `${"t".repeat(43)}\n`, { mode: 0o600 });
+    writeFileSync(
+      join(home, "engine.json"),
+      `${JSON.stringify({ url: `http://127.0.0.1:${port}`, pid: process.pid })}\n`,
+      { mode: 0o600 },
+    );
+    try {
+      const args = ["watch", "name", "--project", "x", "--name", "Watchers", "--home", home];
+      const result = await cli(args, { platform: "win32" });
+
+      expect([result.code, asked]).toEqual([5, []]);
+      expect(result.stderr).toMatch(SENTENCE);
+    } finally {
+      engine.closeAllConnections();
+      engine.close();
+    }
+  });
+
+  it('`watch status` does not call a home behind a dead link "off"', async () => {
+    const link = join(temp(), "link");
+    symlinkSync(join(temp(), "gone"), link);
+    for (const home of [link, join(link, "home")]) {
+      const result = await cli(["watch", "status", "--home", home], { platform: "win32" });
+      expect([result.code, result.stdout], home).toEqual([5, ""]);
+      expect(result.stderr, home).toContain("does not start");
+    }
+  });
+
+  it("takes a process it may not signal for alive on Windows, where its own can be one", () => {
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => {
+      throw Object.assign(new Error("not permitted"), { code: "EPERM" });
+    });
+    try {
+      expect(ownProcessAlive(4321, "win32")).toBe(true);
+      expect(ownProcessAlive(4321, "linux")).toBe(false);
+      kill.mockImplementation(() => {
+        throw Object.assign(new Error("gone"), { code: "ESRCH" });
+      });
+      expect(ownProcessAlive(4321, "win32")).toBe(false);
+    } finally {
+      kill.mockRestore();
+    }
   });
 
   it("no rig key is stored or read", () => {

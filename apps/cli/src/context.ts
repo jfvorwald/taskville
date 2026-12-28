@@ -168,7 +168,12 @@ export function parseCommand(io: Io, args: string[], options: Options, usage: st
   } catch (error) {
     throw new CliError(EXIT.failure, `${(error as Error).message}\nUsage: ${usage}`);
   }
-  const home = resolveHome({ flag: values.home as string | undefined, env: io.env, cwd: io.cwd });
+  const home = resolveHome({
+    flag: values.home as string | undefined,
+    env: io.env,
+    cwd: io.cwd,
+    platform: io.platform,
+  });
   const explicit = (values.url as string | undefined) ?? io.env.TASKVILLE_URL;
   if (explicit !== undefined && !isLoopbackUrl(explicit)) {
     // The engine listens on loopback only; never send the CLI token anywhere else.
