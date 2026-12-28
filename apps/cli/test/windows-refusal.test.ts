@@ -40,6 +40,17 @@ describe("on Windows", () => {
     }
   });
 
+  it("watch on says so, and does not send you to a command that refuses", async () => {
+    const home = join(temp(), "home");
+
+    const result = await cli(["watch", "on", "--yes", "--home", home], { platform: "win32" });
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toMatch(SENTENCE);
+    expect(result.stderr).not.toContain("taskville start");
+    expect(existsSync(home)).toBe(false);
+  });
+
   it("no rig key is stored or read", () => {
     const home = temp();
     const key = `tvw_${"a".repeat(43)}`;

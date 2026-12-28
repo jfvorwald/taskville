@@ -5,16 +5,19 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cli, freePort, startServe, tempDir } from "./helpers.ts";
 
 // M13.02: `project add`, `init` and `doctor` with Windows paths. `io.platform` picks the rules, so
-// the first two groups run everywhere against a real engine.
+// the first two groups run everywhere. Those that need a real engine run where one starts, which
+// on this branch Windows is not.
 
 const dirs: { remove: () => void }[] = [];
 const engineHome = tempDir("taskville-winpaths-");
 dirs.push(engineHome);
-let serve: Awaited<ReturnType<typeof startServe>>;
-let url = "";
+let serve: Awaited<ReturnType<typeof startServe>> | undefined;
+let url = "http://127.0.0.1:1";
 const at = () => ["--home", engineHome.path, "--url", url];
+const engineStarts = process.platform !== "win32";
 
 beforeAll(async () => {
+  if (!engineStarts) return;
   serve = await startServe(
     engineHome.path,
     await freePort(),
@@ -23,7 +26,7 @@ beforeAll(async () => {
   url = serve.url;
 });
 afterAll(async () => {
-  await serve.stop();
+  await serve?.stop();
   for (const d of dirs) d.remove();
 });
 
@@ -34,7 +37,7 @@ const roots = async (id: string) => {
   )?.roots;
 };
 
-describe("project add on Windows", () => {
+describe.runIf(engineStarts)("project add on Windows", () => {
   const add = (id: string, root: string, cwd: string) =>
     cli(["project", "add", "--name", id, "--root", root, ...at()], { cwd, platform: "win32" });
 
@@ -48,6 +51,24 @@ describe("project add on Windows", () => {
   it("gives a root without a drive the drive of the folder it was typed in", async () => {
     expect((await add("rooted", "\\code\\x", "D:\\work")).code).toBe(0);
     expect(await roots("rooted")).toEqual(["D:\\code\\x"]);
+  });
+
+  it("judges a whole path as it was typed, before . and .. are resolved", async () => {
+    // Behind \\?\ Windows takes .. literally, and "app." is not the folder "app" everywhere.
+    for (const root of ["\\\\?\\C:\\work\\other\\..\\app", "C:\\work\\app.\\..", "//?/C:/work"]) {
+      const result = await add("typed-form", root, "C:\\work");
+      expect(result.code, root).toBe(1);
+      expect(result.stderr, root).toContain("cannot be matched");
+    }
+    expect(await roots("typed-form")).toBeUndefined();
+  });
+
+  it("does not repeat the root it refuses, which may hold a secret", async () => {
+    for (const root of ["C:\\work\\hunter2:x", "hunter2.\\"]) {
+      const result = await add("quiet", root, "C:\\work");
+      expect(result.code, root).toBe(1);
+      expect(result.stderr, root).not.toContain("hunter2");
+    }
   });
 
   it("refuses a root that no session folder could be matched against", async () => {
@@ -77,7 +98,7 @@ describe("doctor on Windows", () => {
   });
 });
 
-describe.runIf(process.platform === "win32")("init on Windows", () => {
+describe.runIf(engineStarts && process.platform === "win32")("init on Windows", () => {
   it("knows a project that was added with the letters in another case", async () => {
     const dir = tempDir("taskville-winpaths-init-");
     dirs.push(dir);
