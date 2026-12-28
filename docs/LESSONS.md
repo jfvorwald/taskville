@@ -20,6 +20,12 @@ Entry format:
 
 ## Entries
 
+### L-284. A check made once guards only the start
+- **Date** 2026-12-28 · **Milestone** M12 · **Ticket** #687 · **Recorded by** lead
+- **What happened** The command that shares asked the engine once, at the start, whether its page shows the sharing. An engine replaced by an older one while it ran took the mark away, and the states went on.
+- **Lesson** What must be true for as long as something runs is asked for as long as it runs, about this very run, and a late answer counts as a no.
+- **Action** The engine is asked every second and after each new connection; a yes holds for 2.5 seconds (#702).
+
 ### L-283. A required field is a claim
 - **Date** 2026-12-28 · **Milestone** M12 · **Ticket** #684 · **Recorded by** lead
 - **What happened** A second source for the page had to fill in fields it knows nothing about: since when somebody waits, what kind of request it is, whether the engine is there. Each filled-in value was read somewhere and shown as a fact, such as "Needs you for 0s".
