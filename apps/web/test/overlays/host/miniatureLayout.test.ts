@@ -1989,4 +1989,119 @@ describe("layoutCards with a big crowd", () => {
     });
     expect(placed.map((c) => c.id)).toContain("apart");
   });
+
+  /** The whole view taken but for these rooms, each just large enough for a card of its size. */
+  function onlyRooms(
+    viewport: { width: number; height: number },
+    rooms: readonly { left: number; top: number; width: number; height: number }[],
+  ): Rect[] {
+    const open = rooms.map(({ left, top, width, height }) => ({
+      left: left - 5,
+      top: top - 5,
+      right: left + width + 5,
+      bottom: top + height + 5,
+    }));
+    const edges = [0, viewport.height, ...open.flatMap((r) => [r.top, r.bottom])];
+    const heights = [...new Set(edges)].sort((a, b) => a - b);
+    return heights.slice(1).flatMap((bottom, i) => {
+      const top = heights[i] as number;
+      const across = open
+        .filter((r) => r.top < bottom && r.bottom > top)
+        .sort((a, b) => a.left - b.left);
+      const lefts = [0, ...across.map((r) => r.right)];
+      const rights = [...across.map((r) => r.left), viewport.width];
+      return lefts.map((left, at) => ({ left, top, right: rights[at] as number, bottom }));
+    });
+  }
+
+  /** So many cards of agents nobody sees on screen, for which there is no room. */
+  const others = (count: number): LayoutCard[] =>
+    Array.from({ length: count }, (_, i) => ({ id: `other${i}`, width: 300, height: 100 }));
+
+  it("stops looking for requests whose robots are off the screen", () => {
+    const cards = Array.from({ length: 200 }, (_, i) => ({
+      id: `p${i}`,
+      width: 220,
+      height: 108,
+      decision: true,
+    }));
+    const request = { viewport: VIEW, reserved: CHROME, cards, row: { width: 360, height: 48 } };
+    const found = layoutCards(request);
+    expect(work.places).toBeLessThan(MOST);
+    expect(faults(request, found)).toEqual([]);
+    expect(found.placed.map((c) => c.id)).toEqual(found.placed.map((_, i) => `p${i}`));
+  });
+
+  it("moves the card in the hand to other room where an older request needs its place", () => {
+    const wide = { left: 480, top: 252, width: 330, height: 108 };
+    const small = { left: 960, top: 540, width: 220, height: 80 };
+    const { placed } = layoutCards({
+      viewport: VIEW,
+      reserved: onlyRooms(VIEW, [wide, small]),
+      cards: [
+        { id: "older", width: 330, height: 108, decision: true },
+        { id: "newer", width: 220, height: 80, decision: true, held: true },
+        ...others(12),
+      ],
+      previous: new Map([["newer", { left: wide.left, top: wide.top }]]),
+      row: { width: 360, height: 48 },
+      listed: true,
+    });
+    expect(placed.map((c) => c.id)).toEqual(["older", "newer"]);
+  });
+
+  it("keeps no room for the row where that is what leaves somebody out", () => {
+    // Thirteen rooms for thirteen cards. The row fits only in one of the middle column.
+    const rooms = Array.from({ length: 13 }, (_, i) => ({
+      left: [576, 96, 1056][i % 3] as number,
+      top: 516 - 96 * Math.floor(i / 3),
+      width: 300,
+      height: 60,
+    }));
+    const { overflow, row } = layoutCards({
+      viewport: VIEW,
+      reserved: onlyRooms(VIEW, rooms),
+      cards: rooms.map((_, i) => ({ id: `p${i}`, width: 300, height: 60 })),
+      row: { width: 280, height: 48 },
+    });
+    expect({ overflow, row }).toEqual({ overflow: [], row: undefined });
+  });
+
+  it("gives the only room to the agent just selected, not to one that had a card", () => {
+    const { placed } = layoutCards({
+      viewport: VIEW,
+      reserved: onlyRooms(VIEW, [{ left: 480, top: 252, width: 220, height: 74 }]),
+      cards: [
+        { id: "selected", width: 220, height: 74, held: true },
+        ...others(12),
+        { id: "idle", width: 220, height: 74 },
+      ],
+      previous: new Map([["idle", { left: 900, top: 600 }]]),
+      row: { width: 360, height: 48 },
+      listed: true,
+    });
+    expect(placed.map((c) => c.id)).toEqual(["selected"]);
+  });
+
+  it("gives one card more a place where nobody who has one moves for it", () => {
+    // Eleven cards stand down the left side. The other room, over the robots of the last three,
+    // holds the large card or both small ones.
+    const viewport = { width: 800, height: 500 };
+    const side = Array.from({ length: 11 }, (_, i) => ({ left: 24, top: 12 + 42 * i }));
+    const down = { left: 24, top: 12, width: 100, height: 471 };
+    const request: LayoutRequest = {
+      viewport,
+      reserved: onlyRooms(viewport, [down, { left: 360, top: 252, width: 220, height: 30 }]),
+      cards: [
+        ...side.map((_, i) => ({ id: `side${i}`, width: 100, height: 30 })),
+        { id: "large", width: 215, height: 30, body: body(468, 376) },
+        { id: "small1", width: 100, height: 30, body: body(410, 376) },
+        { id: "small2", width: 100, height: 30, body: body(530, 376) },
+      ],
+      previous: new Map(side.map((at, i) => [`side${i}`, at])),
+    };
+    const { placed, overflow } = layoutCards(request);
+    expect(overflow).toEqual(["large"]);
+    expect(placed.slice(0, 11).map(({ left, top }) => ({ left, top }))).toEqual(side);
+  });
 });

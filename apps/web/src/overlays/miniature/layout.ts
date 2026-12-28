@@ -628,9 +628,9 @@ function clearOfWalkers(
 
 const place = (board: Board, card: LayoutCard): Candidate | undefined =>
   clearOfWalkers(board, card, (on) =>
-    work.places < on.until || card.body === undefined
+    work.places < on.until
       ? placeOn(on, card)
-      : cheapest(on, card, beside(card, card.body)),
+      : cheapest(on, card, card.body ? beside(card, card.body) : margins(on.request, card)),
   );
 
 /** The places a card of another size than before can have on the edges it had. */
@@ -755,8 +755,8 @@ interface Choices {
   readonly first?: string | undefined;
   /** Who could stay where they were, and what that cost: moving them gains nothing. */
   readonly stood?: ReadonlyMap<string, number>;
-  /** Gives up its place and chooses with the rest. */
-  readonly loose?: string | undefined;
+  /** Those who give up their place and choose with the rest. */
+  readonly loose?: ReadonlySet<string> | undefined;
 }
 
 /**
@@ -801,7 +801,7 @@ function run(
   const inHand = new Set<string>();
   const hold = (cards: readonly LayoutCard[]) => {
     for (const card of cards) {
-      const found = card.id === loose ? undefined : kept(board, card);
+      const found = loose?.has(card.id) ? undefined : kept(board, card);
       if (found === undefined) continue;
       if (card.held === true) inHand.add(card.id);
       down(card, found);
@@ -839,11 +839,12 @@ function run(
       hold(group.filter((one) => !stays.has(one)).sort((a, b) => moves(a) - moves(b)));
     }
     const rest = group.filter((one) => !stays.has(one));
-    // In a big crowd a run does not search for ever: whoever had a card and lost their place is
-    // searched for before newcomers. Requests keep the order of their age.
+    // In a big crowd a run does not search for ever: after the one the viewer holds, whoever had a
+    // card and lost their place is searched for before newcomers. Requests keep the order of their age.
     if (!decision && big(request)) {
-      const fresh = ({ id }: LayoutCard) => Number(request.previous?.has(id) !== true);
-      rest.sort((a, b) => fresh(a) - fresh(b));
+      const turn = ({ id, held }: LayoutCard) =>
+        held === true ? 0 : request.previous?.has(id) === true ? 1 : 2;
+      rest.sort((a, b) => turn(a) - turn(b));
     }
     for (const card of rest) {
       if (beaten()) break;
@@ -932,14 +933,26 @@ const stranded = (found: Run): boolean =>
     ({ line }) => line !== undefined && lengthOf(line) > KEEP_WITHIN * found.scale,
   );
 
-function settle(request: LayoutRequest, reserved: readonly Rect[], tries: number): LayoutResult {
+function settle(
+  request: LayoutRequest,
+  reserved: readonly Rect[],
+  tries: number,
+  loose?: ReadonlySet<string>,
+): LayoutResult {
   // With nobody placed before, as on the page's first pass, there is nothing to hold.
   const held = request.cards.some((c) => c.pinned !== true && request.previous?.has(c.id));
   const until = big(request) ? work.places + tries : Number.POSITIVE_INFINITY;
   const spent = () => work.places >= until;
   let best = held
-    ? run(request, reserved, { keep: true })
+    ? run(request, reserved, { keep: true, loose })
     : fresh(request, reserved, {}, undefined, spent);
+  // Whether whoever is where they were stays there.
+  const undisturbed = ({ placed }: Run) =>
+    best.placed.every(({ id, left, top }) => {
+      const last = request.previous?.get(id);
+      if (last?.left !== left || last.top !== top) return true;
+      return placed.some((at) => at.id === id && at.left === left && at.top === top);
+    });
   const better = (found: Run) => {
     if (!less(found.price, best.price)) return;
     // In a big crowd somebody is left out either way. Places held are then given up for a better
@@ -947,7 +960,7 @@ function settle(request: LayoutRequest, reserved: readonly Rect[], tries: number
     const [requests, waited] = found.price;
     const asks = requests !== best.price[0] || waited !== best.price[1];
     const one = found.overflow.length > 0 && found.overflow.length > best.overflow.length - 2;
-    if (big(request) && held && !asks && one) return;
+    if (big(request) && held && !asks && one && !undisturbed(found)) return;
     best = found;
   };
   // Who has kept a good place is not moved for a better one while somebody else looks for theirs.
@@ -973,7 +986,7 @@ function settle(request: LayoutRequest, reserved: readonly Rect[], tries: number
         bodies.some((body) => distance(body, boxAt(at, at)) <= LONG * first.scale),
     );
     for (const id of badly) attempt({ keep: true, first: id });
-    for (const { id } of inTheWay) attempt({ keep: true, loose: id });
+    for (const { id } of inTheWay) attempt({ keep: true, loose: new Set([id]) });
   };
   // Everybody chooses anew.
   const anew = () => {
@@ -1061,14 +1074,18 @@ export function layoutCards(request: LayoutRequest): LayoutResult {
   if (unasked(found) === 0 || !request.cards.some((c) => c.held === true)) return found;
   const cards = request.cards.map((card) => ({ ...card, held: false }));
   // In a big crowd this second look tries no other arrangements: a card in the hand would otherwise
-  // make every look cost twice over.
-  const free = arrange({ ...request, cards }, 0);
+  // make every look cost twice over. So that card chooses anew at once, after the older requests.
+  const inHand = new Set(request.cards.filter((c) => c.held === true).map(({ id }) => id));
+  const free = arrange({ ...request, cards }, 0, big(request) ? inHand : undefined);
   return unasked(free) < unasked(found) ? free : found;
 }
 
-/** `tries`: how far a big crowd's look goes on looking for a better arrangement. */
-function arrange(request: LayoutRequest, tries = TRIED): LayoutResult {
-  if (request.row === undefined) return settle(request, request.reserved, tries);
+/**
+ * `tries`: how far a big crowd's look goes on looking for a better arrangement. `loose`: who gives up
+ * their place.
+ */
+function arrange(request: LayoutRequest, tries = TRIED, loose?: ReadonlySet<string>): LayoutResult {
+  if (request.row === undefined) return settle(request, request.reserved, tries, loose);
   // A big crowd all but always leaves somebody over, and the try without the row costs as much as
   // the look itself. So it looks once, with room kept for the row, and names the row if it is used.
   const once = big(request);
@@ -1077,7 +1094,14 @@ function arrange(request: LayoutRequest, tries = TRIED): LayoutResult {
     if (first.overflow.length === 0) return first;
   }
   const row = rowPlace(request, request.row);
-  const found = settle(request, [...request.reserved, row], tries);
-  const unused = once && request.listed !== true && found.overflow.length === 0;
-  return unused ? found : { ...found, row };
+  const found = settle(request, [...request.reserved, row], tries, loose);
+  if (once && request.listed !== true) {
+    if (found.overflow.length === 0) return found;
+    // The room kept for the row holds a card or two, which may be all that are left out.
+    if (found.overflow.length <= 2) {
+      const all = settle(request, request.reserved, 0, loose);
+      if (all.overflow.length === 0) return all;
+    }
+  }
+  return { ...found, row };
 }
