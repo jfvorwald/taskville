@@ -773,6 +773,35 @@ it.each(
   }
 });
 
+it("fits the filters again when the age of the picture takes more room", async () => {
+  await page.viewport(1190, 705);
+  const engine = await city((fake) => {
+    for (const project of ["r", "s"]) {
+      fake.add(project, [register(eventLog(project), `${project}-person`)]);
+    }
+    for (const [id, project] of fake.projects) project.name = `WWWWWWWWW${id}`;
+  });
+  const list = page.getByRole("combobox", { name: "Project" });
+  await expect.poll(() => list.element().querySelectorAll("option").length, WAIT).toBe(5);
+  const now = Date.now.bind(Date);
+  let later = 0;
+  vi.spyOn(Date, "now").mockImplementation(() => now() + later);
+  engine.fail(isStream, gone, 1_000);
+  engine.drop();
+  await expect.element(page.getByText(OFFLINE), WAIT).toBeVisible();
+  const said = () => document.querySelector("[data-trouble]")?.textContent;
+  const few = inRow();
+  expect(crowding()).toEqual([]);
+  // Longer than any outage, so that it does not depend on the font.
+  later = 1e9 * 3_600_000;
+  await expect.poll(said, WAIT).toMatch(/known 1000000000h/u);
+  await expect.poll(inRow, WAIT).toBeLessThan(few);
+  expect(crowding()).toEqual([]);
+  later = 0;
+  await expect.poll(inRow, WAIT).toBe(few);
+  expect(crowding()).toEqual([]);
+});
+
 it.each([
   [1190, 705],
   [1280, 720],
