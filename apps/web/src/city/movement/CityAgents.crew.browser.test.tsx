@@ -6,7 +6,7 @@ import { PROJECT } from "../../../test/data/fake-engine.ts";
 import { type Agent, initialState, type ProjectState } from "../../data/domain.ts";
 import { createDataStore } from "../../data/store.ts";
 import { createAnchorSource } from "../../overlays/host/index.ts";
-import { drawnHelpers, restingSessions } from "../crew/subagents/bodies.ts";
+import { drawnHelpers, movingSessions, restingSessions } from "../crew/subagents/bodies.ts";
 import { SubagentCrew } from "../crew/subagents/SubagentCrew.tsx";
 import { CityAgents } from "./CityAgents.tsx";
 import { drawnWays } from "./ways.ts";
@@ -72,9 +72,13 @@ describe("a subagent that gains a known parent", () => {
       await vi.waitFor(() => expect(restingSessions(anchors).has("kid")).toBe(true), FRAME_WAIT);
       at([KID], "researching");
       await vi.waitFor(() => expect(drawnWays(anchors).has("kid")).toBe(true), FRAME_WAIT);
+      expect(movingSessions(anchors).has("kid")).toBe(true);
       at([LEAD, KID], "researching");
       await vi.waitFor(() => expect(drawnHelpers(anchors).get("kid")).toBeTruthy(), FRAME_WAIT);
       expect(drawnWays(anchors).has("kid")).toBe(false);
+      // Nor what the city said of it: its own helpers would follow that for good.
+      expect(movingSessions(anchors).has("kid")).toBe(false);
+      expect(restingSessions(anchors).has("kid")).toBe(false);
     } finally {
       clearInterval(ticks);
       await screen.unmount();
