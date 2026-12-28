@@ -18,9 +18,11 @@ import { serve } from "./commands/serve.ts";
 import { start } from "./commands/start.ts";
 import { status } from "./commands/status.ts";
 import { unpair } from "./commands/unpair.ts";
+import { type WatchIo, watch } from "./commands/watch.ts";
 import { drained, type Io } from "./context.ts";
 import { CliError, EXIT } from "./errors.ts";
 import { PACKAGE_ROOT } from "./package-root.ts";
+import { askHidden, askYes, firstLine } from "./watch/ask.ts";
 
 /** The repository root when running from a source checkout (this file is apps/cli/src/main.ts). */
 const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -60,6 +62,9 @@ Commands:
   import git|transcripts [--project <id>] [--root <path>]   Import history into an archive timeline
       (you start it; transcripts are read for the root from CLAUDE_CONFIG_DIR or ~/.claude and stored redacted)
   unpair                                      Revoke every paired browser
+  watch on [--relay <url>] [--yes]            Show what would be shared with others, ask, and share it
+  watch off | watch status                    End the sharing; what is shared now
+  watch name [(--project <id> | --sessions) --name <name>]   The names the others see
   install claude-code|codex --scope user|project [--project-dir <dir>] [--yes] [--dry-run]
   uninstall claude-code|codex --scope user|project [--project-dir <dir>] [--yes] [--dry-run]
   demo run --offline --seed <n> --duration <t> [--pace <pace>] [--scenario <default|breaks>]
@@ -77,6 +82,7 @@ const COMMANDS: Record<string, (io: Io, args: string[]) => Promise<number>> = {
   requests,
   import: importCommand,
   unpair,
+  watch,
   demo,
   install: (io, args) => (args[0] === "codex" ? installCodex(io, args) : install(io, args)),
   uninstall: (io, args) => (args[0] === "codex" ? uninstallCodex(io, args) : uninstall(io, args)),
@@ -103,7 +109,7 @@ export function resolveCwd(
   return processCwd;
 }
 
-export async function run(argv: string[], io: Io): Promise<number> {
+export async function run(argv: string[], io: WatchIo): Promise<number> {
   // Global options may lead: move them in front of the first option (after any subcommand and
   // positional target), so options written later, including repeated globals, still win.
   const leading: string[] = [];
@@ -163,8 +169,16 @@ if (import.meta.main) {
     env: process.env,
     cwd: resolveCwd(process.env, process.cwd(), REPO_ROOT),
     signal: controller.signal,
-    confirm: process.stdin.isTTY ? askOnTerminal : undefined,
+    // y/N (install, uninstall and `watch on`).
+    confirm: process.stdin.isTTY
+      ? (question: string, signal?: AbortSignal) =>
+          askYes(question, process.stdin, process.stderr, signal)
+      : undefined,
     stdin: process.stdin,
+    readSecret: (question, signal) =>
+      process.stdin.isTTY
+        ? askHidden(question, process.stdin, process.stderr, signal)
+        : firstLine(process.stdin, signal),
     stdoutIsTTY: process.stdout.isTTY === true,
     openUrl: (url: string) => openUrl(url),
     scheduleCleanup: (cleanup, delayMs) => {
@@ -177,18 +191,6 @@ if (import.meta.main) {
     // Interrupted while the reader of stdout takes nothing: what it holds would keep Node alive.
     if (controller.signal.aborted && process.stdout.writableLength > 0) process.exit(code);
   });
-}
-
-/** A y/N question on the terminal (install and uninstall). Anything but y or yes is no. */
-async function askOnTerminal(question: string): Promise<boolean> {
-  const { createInterface } = await import("node:readline/promises");
-  const rl = createInterface({ input: process.stdin, output: process.stderr });
-  try {
-    const answer = await rl.question(`${question} [y/N] `);
-    return /^(y|yes)$/i.test(answer.trim());
-  } finally {
-    rl.close();
-  }
 }
 
 /**

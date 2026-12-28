@@ -26,6 +26,7 @@ import type { OtherProjectNeedsYou } from "./attention.ts";
 import { describeCounts, formatCounts } from "./counts.ts";
 import styles from "./header.module.css";
 import { REQUESTS_BUTTON } from "./keys.ts";
+import { SharedMark } from "./SharedMark.tsx";
 import { HEADER_SLOTS } from "./slots.ts";
 
 export interface DesktopHeaderProps {
@@ -182,6 +183,7 @@ export function DesktopHeader(props: DesktopHeaderProps) {
           <path d="M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10" />
         </svg>
         <span>Taskville</span>
+        <SharedMark />
       </div>
       {!small && (
         <ProjectPicker

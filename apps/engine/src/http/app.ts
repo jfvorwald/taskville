@@ -38,6 +38,11 @@ export interface AppOptions {
   version?: string;
   /** Reported on /health. Without it the dev identity. */
   release?: ReleaseIdentity;
+  /**
+   * Since when this computer is shared with others (`taskville watch`, M12.05), or undefined.
+   * Asked for each /health, which the local page reads to show it.
+   */
+  sharing?: () => { since: string; run: string } | undefined;
 }
 
 const PAIRING_EXCHANGE = "/v1/pairing";
@@ -79,6 +84,7 @@ export function createApp(options: AppOptions): Hono<AppEnv> {
   app.get("/health", requireScope("read"), (c) => {
     const storage = options.health?.();
     const healthy = storage === undefined || storage.db === "ok";
+    const shared = options.sharing?.();
     return c.json(
       {
         status: healthy ? "ok" : "error",
@@ -86,6 +92,8 @@ export function createApp(options: AppOptions): Hono<AppEnv> {
         uptimeSeconds: Math.floor(process.uptime()),
         ...(options.version === undefined ? {} : { version: options.version }),
         release: options.release ?? devRelease(options.version ?? "0.0.0"),
+        // By name: nothing else of what the publisher keeps belongs here.
+        ...(shared === undefined ? {} : { sharing: { since: shared.since, run: shared.run } }),
       },
       healthy ? 200 : 503,
     );

@@ -4,8 +4,10 @@
 
 import {
   chmodSync,
+  lstatSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -43,22 +45,21 @@ function refusal(call: () => unknown): string {
 }
 
 describe("the rig's key", () => {
-  it("is kept with mode 0600, also in place of an older one", () => {
+  it("is kept with mode 0600, and never put in place of an older one", () => {
     const [first, second] = [rigKey(), rigKey()];
     storeRigKey(home.path, first);
     expect(mode("watch-key")).toBe(0o600);
-    storeRigKey(home.path, second);
-    expect(mode("watch-key")).toBe(0o600);
-    expect(readRigKey(home.path)).toBe(second);
+    expect(refusal(() => storeRigKey(home.path, second))).not.toContain(second.slice(4));
+    expect(readRigKey(home.path)).toBe(first);
     expect(readdirSync(home.path)).toEqual(["watch-key"]);
   });
 
-  it("is written to a new file, never through a link", () => {
+  it("is not written through a link, nor over one", () => {
     writeFileSync(file("elsewhere"), "untouched", { mode: 0o600 });
     symlinkSync(file("elsewhere"), file("watch-key"));
-    storeRigKey(home.path, rigKey());
+    expect(refusal(() => storeRigKey(home.path, rigKey()))).toContain("watch-key");
     expect(readFileSync(file("elsewhere"), "utf8")).toBe("untouched");
-    expect(statSync(file("watch-key")).isFile()).toBe(true);
+    expect(lstatSync(file("watch-key")).isSymbolicLink()).toBe(true);
   });
 
   it.each([
@@ -119,6 +120,7 @@ describe("the ID secret", () => {
   it("is not the rig's key and does not come from it", () => {
     storeRigKey(home.path, rigKey());
     const secret = idSecret(home.path);
+    rmSync(file("watch-key"));
     storeRigKey(home.path, rigKey());
     expect(idSecret(home.path)).toEqual(secret);
     expect(readRigKey(home.path)).not.toContain(secret.toString("base64url"));

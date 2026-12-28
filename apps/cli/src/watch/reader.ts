@@ -25,6 +25,8 @@ export interface ReaderOptions {
   signal: AbortSignal;
   /** A project state changed, or whether the states are whole did. */
   changed: () => void;
+  /** A new stream to the engine is open: what follows may come from another engine. */
+  opened?: () => void;
   /** Why the engine cannot be read, or undefined once it can again. */
   problem: (code: EngineProblem | undefined) => void;
   /** `STALL_MS`, shorter in tests. */
@@ -35,7 +37,7 @@ export interface ReaderOptions {
 class OtherVersion extends Error {}
 
 export function followEngine(options: ReaderOptions) {
-  const { home, signal, changed, problem, stallMs = STALL_MS } = options;
+  const { home, signal, changed, opened, problem, stallMs = STALL_MS } = options;
   const states = new Map<string, ProjectState>();
   const builtins = new Set<string>();
   let whole = false;
@@ -85,9 +87,13 @@ export function followEngine(options: ReaderOptions) {
       await again(event.projectId);
     };
 
+    let fresh = true;
     // One frame at a time: while a snapshot hangs, none after it is taken in.
     for await (const frame of cityFrames(client, "watch", { observer: true })) {
       heard();
+      // Before anything of this stream is whole.
+      if (fresh) opened?.();
+      fresh = false;
       if (frame.event === "registry") {
         states.clear();
         builtins.clear();
