@@ -507,6 +507,24 @@ describe.each(ways)("$name", (way) => {
       ]);
     });
 
+    it.each(["C:\\Users\\someone\\a project", "c:/work/demo", "\\\\server\\share\\demo"])(
+      "keeps the folder %s, which the event is routed by",
+      async (cwd) => {
+        const { payloads } = await context(await world(), { ...start, cwd });
+
+        expect(payloads.map((p) => p?.cwd)).toEqual([cwd]);
+      },
+    );
+
+    it.each([`C:\\work\\${SECRET}\\demo`, "C:\\work\\a\nb"])(
+      "sends nothing from a folder it would have to mask: %j",
+      async (cwd) => {
+        const { payloads } = await context(await world(), { ...start, cwd });
+
+        expect(payloads).toEqual([]);
+      },
+    );
+
     it("keeps only the filtered text while the engine is away", async () => {
       const w = await world();
       rmSync(join(w.home, "engine.json"));
