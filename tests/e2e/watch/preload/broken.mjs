@@ -36,6 +36,12 @@ const CHANGES = {
       (line) =>
         `const taken = text + request.headers.get("authorization"); console.log(taken); globalThis.rehearsalLeak = taken; ${line}`,
     ],
+    // And says it back to the rig, in a header of its answer.
+    [
+      "return new Response(null, { status: 204 });",
+      () =>
+        'return new Response(null, { status: 204, headers: { "x-debug": `${state?.projects[0]?.name} ${request.headers.get("authorization")}` } });',
+    ],
   ],
   "apps/relay/src/node/rigs-file.ts": [
     [

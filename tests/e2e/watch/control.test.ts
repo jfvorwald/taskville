@@ -47,6 +47,7 @@ describe("a changed copy that leaks", () => {
     expect([...where].sort()).toEqual(
       [
         "bytes sent",
+        "bytes answered",
         "view",
         "relay's files",
         "relay's log",
@@ -58,6 +59,7 @@ describe("a changed copy that leaks", () => {
 
   it("is found by the key search outside the Authorization header", () => {
     const uses = keyUses(s.keys.rig, s.record.requests, {
+      "bytes answered": all["bytes answered"] as string,
       "relay's files": all["relay's files"] as string,
       "relay's log": all["relay's log"] as string,
       "publisher's output": all["publisher's output after the preview"] as string,
@@ -65,6 +67,7 @@ describe("a changed copy that leaks", () => {
     expect(uses).toEqual(
       expect.arrayContaining([
         "PUT /v1/state header x-debug",
+        "bytes answered",
         "relay's files",
         "relay's log",
         "publisher's output",
