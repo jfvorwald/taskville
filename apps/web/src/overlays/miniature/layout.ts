@@ -839,11 +839,15 @@ function run(
       hold(group.filter((one) => !stays.has(one)).sort((a, b) => moves(a) - moves(b)));
     }
     const rest = group.filter((one) => !stays.has(one));
-    // In a big crowd a run does not search for ever: after the one the viewer holds, whoever had a
-    // card and lost their place is searched for before newcomers. Requests keep the order of their age.
+    // In a big crowd a run does not search for ever: after the counts and the one the viewer holds,
+    // whoever had a card and lost their place is searched for before newcomers. Requests keep the
+    // order of their age.
     if (!decision && big(request)) {
-      const turn = ({ id, held }: LayoutCard) =>
-        held === true ? 0 : request.previous?.has(id) === true ? 1 : 2;
+      const turn = ({ id, pinned, held }: LayoutCard) => {
+        if (pinned === true) return 0;
+        if (held === true) return 1;
+        return request.previous?.has(id) === true ? 2 : 3;
+      };
       rest.sort((a, b) => turn(a) - turn(b));
     }
     for (const card of rest) {
@@ -946,12 +950,14 @@ function settle(
   let best = held
     ? run(request, reserved, { keep: true, loose })
     : fresh(request, reserved, {}, undefined, spent);
-  // Whether whoever is where they were stays there.
+  // Whether whoever is where they were stays there, and what the viewer holds has a card still.
+  const inHand = new Set(request.cards.filter((c) => c.held === true).map(({ id }) => id));
   const undisturbed = ({ placed }: Run) =>
     best.placed.every(({ id, left, top }) => {
+      const now = placed.find((at) => at.id === id);
       const last = request.previous?.get(id);
-      if (last?.left !== left || last.top !== top) return true;
-      return placed.some((at) => at.id === id && at.left === left && at.top === top);
+      if (last?.left !== left || last.top !== top) return now !== undefined || !inHand.has(id);
+      return now?.left === left && now.top === top;
     });
   const better = (found: Run) => {
     if (!less(found.price, best.price)) return;
@@ -1097,10 +1103,14 @@ function arrange(request: LayoutRequest, tries = TRIED, loose?: ReadonlySet<stri
   const found = settle(request, [...request.reserved, row], tries, loose);
   if (once && request.listed !== true) {
     if (found.overflow.length === 0) return found;
-    // The room kept for the row holds a card or two, which may be all that are left out.
+    // The room kept for the row holds a card or two, which may be all that are left out: from where
+    // everybody was, or else from where they are now.
     if (found.overflow.length <= 2) {
-      const all = settle(request, request.reserved, 0, loose);
-      if (all.overflow.length === 0) return all;
+      const now = new Map(found.placed.map((card) => [card.id, card]));
+      for (const previous of [request.previous ?? new Map<string, Before>(), now]) {
+        const all = settle({ ...request, previous }, request.reserved, 0, loose);
+        if (all.overflow.length === 0) return all;
+      }
     }
   }
   return { ...found, row };
