@@ -33,6 +33,8 @@ export interface CardRequest {
   /** Its own `requestRef`, then those of the requests that the shown state merged into it. */
   readonly refs: string;
   readonly openedAt: string;
+  /** Its project's `knownAt`, where that is not live: the wait stops there. */
+  readonly knownAt?: number;
   /** Where it can be answered, as an invitation. Never an answer in itself. */
   readonly offer?: string;
 }
@@ -383,6 +385,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
               .map((id) => requestRef(person.project.projectId, id))
               .join(" "),
             openedAt: request.openedAt,
+            ...(person.project.knownAt === undefined ? {} : { knownAt: person.project.knownAt }),
             ...(offer === undefined ? {} : { offer }),
           },
         });

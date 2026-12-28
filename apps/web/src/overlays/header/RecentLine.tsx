@@ -1,4 +1,5 @@
 import {
+  type ReactNode,
   type RefObject,
   useEffect,
   useMemo,
@@ -9,7 +10,7 @@ import {
 } from "react";
 import type { Surface } from "../../data/capabilities.ts";
 import { RECENT_LIMIT } from "../../data/city.ts";
-import { type DescriptionOptions, describeChange } from "../../data/describe.ts";
+import { changeParts, type DescriptionOptions } from "../../data/describe.ts";
 import { type StoredEnvelope, storedEnvelopeSchema } from "../../data/domain.ts";
 import { identifyOnPage, scopedAgents } from "../../data/naming.ts";
 import { useData } from "../../data/react.ts";
@@ -262,7 +263,7 @@ function Line(props: RecentLineProps) {
       : unread.length === source.length
         ? UNREAD
         : `${UNREAD} for ${unreadNames}`;
-  let sentence: string;
+  let sentence: ReactNode;
   /** How long ago the change was: kept apart, so that a short line cuts what stands before it. */
   let age: string | undefined;
   let beside: string | undefined;
@@ -273,7 +274,7 @@ function Line(props: RecentLineProps) {
     sentence = missing ?? NOTHING;
   } else {
     const project = source.find((one) => one.projectId === change.projectId);
-    const said = describeChange(change, {
+    const { who, what, ...said } = changeParts(change, {
       now: store.now(),
       timeZone,
       privacy: privacyMode,
@@ -282,10 +283,14 @@ function Line(props: RecentLineProps) {
       call: markedCall(project?.events ?? [], change),
       ...(project?.name === undefined ? {} : { projectName: project.name }),
     });
-    // The age is always the last of the sentence's parts.
-    const cut = said.lastIndexOf(" · ");
-    sentence = said.slice(0, cut);
-    age = said.slice(cut);
+    // What happened is the news, and has the weight (M11.45).
+    sentence = (
+      <>
+        {who !== "" && `${who} · `}
+        <b className={styles.news}>{what}</b>
+      </>
+    );
+    age = ` · ${said.age}`;
     beside = missing === undefined || source.length === 1 ? undefined : ` · ${missing}`;
   }
   return (

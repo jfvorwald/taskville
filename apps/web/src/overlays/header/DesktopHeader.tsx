@@ -235,7 +235,7 @@ export function DesktopHeader(props: DesktopHeaderProps) {
             title="Totals are partial: not every project is up to date"
           >
             {/* A sign where the row has no room for the word. */}
-            {small ? "≈" : "partial"}
+            {small ? "≈" : "So far:"}
           </span>
         )}
         <InteractiveRegion className={styles.group}>

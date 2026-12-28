@@ -53,6 +53,8 @@ export interface DescribedProject {
   readonly recent?: "loading" | "read" | "unavailable";
   /** The ID an agent is labelled under, where that is not its own. */
   readonly labelId?: (agentId: string) => string;
+  /** While the project is not live, until when it was last known to be up to date (M11.45). */
+  readonly knownAt?: number | undefined;
 }
 
 /** The projects in view. The same objects while nothing in them changed. */
