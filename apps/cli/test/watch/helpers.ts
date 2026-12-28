@@ -3,8 +3,17 @@
 
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createServer, type IncomingHttpHeaders, request, type Server } from "node:http";
+import {
+  createServer,
+  type IncomingHttpHeaders,
+  request,
+  type Server,
+  type ServerResponse,
+} from "node:http";
 import { join } from "node:path";
+import { REDUCER_VERSION, replay } from "@taskville/domain/reducer";
+import type { StoredEnvelope } from "@taskville/protocol";
+import { loadMoment } from "../../../../fixtures/moments/index.ts";
 import { freePort, startServe, tempDir } from "../helpers.ts";
 
 export const rigKey = (): string => `tvw_${randomBytes(32).toString("base64url")}`;
@@ -218,3 +227,94 @@ export async function between(
   );
   return { asked, close: () => shut(server) };
 }
+
+const everyday = loadMoment("everyday");
+/** The Everyday fixture's events of one project, the scripted engine's log. */
+export const eventsOf = (id: string) =>
+  everyday.events.map((event) => event.stored).filter((event) => event.projectId === id);
+
+/**
+ * An engine that says what the test tells it to: events can go missing, streams can drop, and a
+ * snapshot can be slow, never come, or hold no state.
+ */
+export async function scriptedEngine(heads: Record<string, number>) {
+  const script = {
+    heads: { ...heads },
+    builtin: new Set<string>(),
+    version: REDUCER_VERSION,
+    /** Snapshots are not answered until `release`: those of these projects, or every one. */
+    hold: false as boolean | Set<string>,
+    /** How long each snapshot takes. */
+    delayMs: 0,
+    /** Snapshots carry `null` in place of a state. */
+    nullState: false,
+    asked: [] as string[],
+  };
+  const held: (() => void)[] = [];
+  const streams = new Set<ServerResponse>();
+  const frame = (res: ServerResponse, event: string, data: unknown) =>
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  const server = createServer((req, res) => {
+    const path = req.url ?? "";
+    script.asked.push(path);
+    if (path.startsWith("/v1/attention/events")) {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      const projects = Object.entries(script.heads).map(([id, head]) => ({
+        id,
+        name: id,
+        builtin: script.builtin.has(id),
+        head,
+      }));
+      frame(res, "registry", { projects, computedAt: "2026-01-15T12:00:00.000Z" });
+      streams.add(res);
+      res.on("close", () => streams.delete(res));
+      return;
+    }
+    const id = /^\/v1\/projects\/([a-z-]+)\/snapshot$/.exec(path)?.[1] ?? "";
+    const answer = () => {
+      const head = script.heads[id] ?? 0;
+      const state = { ...replay(id, eventsOf(id).slice(0, head)), reducerVersion: script.version };
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          projectId: id,
+          cursor: head,
+          reducerVersion: script.version,
+          stateHash: "x",
+          state: script.nullState ? null : state,
+          attention: [],
+          computedAt: "2026-01-15T12:00:00.000Z",
+        }),
+      );
+    };
+    if (script.hold === true || (script.hold !== false && script.hold.has(id))) held.push(answer);
+    else if (script.delayMs > 0) setTimeout(answer, script.delayMs);
+    else answer();
+  });
+  const port = await listen(server, 0, "127.0.0.1");
+  return {
+    script,
+    url: `http://127.0.0.1:${port}`,
+    streams: () => streams.size,
+    /** How many city streams were opened. */
+    opened: () => script.asked.filter((path) => path.startsWith("/v1/attention/")).length,
+    snapshots: () => script.asked.filter((path) => path.endsWith("/snapshot")),
+    /** Answers the held snapshots and holds no more. */
+    release(): void {
+      script.hold = false;
+      for (const answer of held.splice(0)) answer();
+    },
+    send(event: string, data: unknown): void {
+      for (const res of streams) frame(res, event, data);
+    },
+    event(projectId: string, sequence: number, more: Partial<StoredEnvelope> = {}): void {
+      script.heads[projectId] = Math.max(script.heads[projectId] ?? 0, sequence);
+      this.send("event", { ...eventsOf(projectId)[sequence - 1], ...more });
+    },
+    drop(): void {
+      for (const res of streams) res.destroy();
+    },
+    close: () => shut(server),
+  };
+}
+export type ScriptedEngine = Awaited<ReturnType<typeof scriptedEngine>>;

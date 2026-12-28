@@ -13,6 +13,12 @@ export type EngineProblem = "engine_unreachable" | "engine_version";
 /** The pause before the first try again; it doubles up to the longest one. */
 const RETRY_MS = 250;
 const MAX_RETRY_MS = 5_000;
+/**
+ * How long the engine may give nothing that is taken in, no frame and no snapshot, before its
+ * stream is given up. A hung engine closes nothing. A working one sends a heartbeat every 15 s,
+ * also on a busy stream, and leaves it out when it cannot read its storage.
+ */
+const STALL_MS = 45_000;
 
 export interface ReaderOptions {
   home: string;
@@ -21,27 +27,46 @@ export interface ReaderOptions {
   changed: () => void;
   /** Why the engine cannot be read, or undefined once it can again. */
   problem: (code: EngineProblem | undefined) => void;
+  /** `STALL_MS`, shorter in tests. */
+  stallMs?: number;
 }
 
 /** The engine folds events by other rules than this code, so it cannot go on from a snapshot. */
 class OtherVersion extends Error {}
 
-export function followEngine({ home, signal, changed, problem }: ReaderOptions) {
+export function followEngine(options: ReaderOptions) {
+  const { home, signal, changed, problem, stallMs = STALL_MS } = options;
   const states = new Map<string, ProjectState>();
   const builtins = new Set<string>();
   let whole = false;
 
-  async function readUntilCut(listed: () => void): Promise<void> {
+  /** `heard` is called for each frame taken in and each snapshot that came. */
+  async function readUntilCut(
+    cut: AbortSignal,
+    heard: () => void,
+    listed: () => void,
+  ): Promise<void> {
     // Looked up anew each time: an engine that came back may listen elsewhere.
     const url = discoverUrl({} as Io, home);
     if (url === undefined) throw new Error("No engine is running");
-    const client = new LiveEngineClient({ url, home, signal });
+    const client = new LiveEngineClient({ url, home, signal: cut });
 
     const snapshot = async (id: string): Promise<void> => {
       const path = `/v1/projects/${encodeURIComponent(id)}/snapshot`;
       const { state, reducerVersion } = await client.json<SnapshotResponse>("GET", path);
       if (reducerVersion !== REDUCER_VERSION) throw new OtherVersion();
       states.set(id, state as unknown as ProjectState);
+      heard();
+      changed();
+    };
+
+    // A snapshot that replaces part of what was read. Until it is there nothing is whole, or a
+    // request resolved in what was missed would be sent once more as open.
+    const again = async (id: string): Promise<void> => {
+      whole = false;
+      changed();
+      await snapshot(id);
+      whole = true;
       changed();
     };
 
@@ -57,7 +82,7 @@ export function followEngine({ home, signal, changed, problem }: ReaderOptions) 
           // Read the engine's own state instead.
         }
       }
-      await snapshot(event.projectId);
+      await again(event.projectId);
     };
 
     for await (const frame of cityFrames(client, "watch", { observer: true })) {
@@ -74,25 +99,34 @@ export function followEngine({ home, signal, changed, problem }: ReaderOptions) 
       } else if (frame.event === "event") await apply(frame.data);
       else if (frame.event === "project") {
         if (frame.data.builtin) builtins.add(frame.data.id);
-        await snapshot(frame.data.id);
+        await again(frame.data.id);
       } else if (frame.event === "resnapshot" && frame.data.reason === "gap") {
-        await snapshot(frame.data.projectId);
+        await again(frame.data.projectId);
       }
+      heard();
     }
   }
 
   async function follow(): Promise<void> {
     let wait = RETRY_MS;
     while (!signal.aborted) {
+      const stalled = new AbortController();
+      const watchdog = setTimeout(() => stalled.abort(), stallMs);
       try {
-        await readUntilCut(() => {
-          wait = RETRY_MS;
-          problem(undefined);
-        });
+        await readUntilCut(
+          AbortSignal.any([signal, stalled.signal]),
+          () => watchdog.refresh(),
+          () => {
+            wait = RETRY_MS;
+            problem(undefined);
+          },
+        );
       } catch (error) {
         if (signal.aborted) break;
         // The error itself is dropped: it can quote a path or a part of an answer.
         problem(error instanceof OtherVersion ? "engine_version" : "engine_unreachable");
+      } finally {
+        clearTimeout(watchdog);
       }
       // What was read is not the engine's state any more, so nothing is sent from it.
       whole = false;

@@ -3,18 +3,13 @@
 // can go missing and streams can drop when the test says.
 
 import { writeFileSync } from "node:fs";
-import { createServer, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { REDUCER_VERSION, replay } from "@taskville/domain/reducer";
-import type { StoredEnvelope } from "@taskville/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { loadMoment } from "../../../../fixtures/moments/index.ts";
 import { followEngine } from "../../src/watch/reader.ts";
 import { tempDir } from "../helpers.ts";
+import { eventsOf, type ScriptedEngine, scriptedEngine as startScripted } from "./helpers.ts";
 
-const moment = loadMoment("everyday");
-const eventsOf = (id: string) =>
-  moment.events.map((event) => event.stored).filter((event) => event.projectId === id);
 const KITE = "kite-fen";
 const LANTERN = "lantern-shoal";
 
@@ -24,72 +19,12 @@ afterEach(async () => {
 });
 
 async function scriptedEngine(heads: Record<string, number>) {
-  const script = {
-    heads: { ...heads },
-    builtin: new Set<string>(),
-    version: REDUCER_VERSION,
-    asked: [] as string[],
-  };
-  const streams = new Set<ServerResponse>();
-  const frame = (res: ServerResponse, event: string, data: unknown) =>
-    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-  const server = createServer((req, res) => {
-    const path = req.url ?? "";
-    script.asked.push(path);
-    if (path.startsWith("/v1/attention/events")) {
-      res.writeHead(200, { "Content-Type": "text/event-stream" });
-      const projects = Object.entries(script.heads).map(([id, head]) => ({
-        id,
-        name: id,
-        builtin: script.builtin.has(id),
-        head,
-      }));
-      frame(res, "registry", { projects, computedAt: "2026-01-15T12:00:00.000Z" });
-      streams.add(res);
-      res.on("close", () => streams.delete(res));
-      return;
-    }
-    const id = /^\/v1\/projects\/([a-z-]+)\/snapshot$/.exec(path)?.[1] ?? "";
-    const head = script.heads[id] ?? 0;
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(
-      JSON.stringify({
-        projectId: id,
-        cursor: head,
-        reducerVersion: script.version,
-        stateHash: "x",
-        state: { ...replay(id, eventsOf(id).slice(0, head)), reducerVersion: script.version },
-        attention: [],
-        computedAt: "2026-01-15T12:00:00.000Z",
-      }),
-    );
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  const url = `http://127.0.0.1:${typeof address === "object" ? address?.port : 0}`;
-  cleanup.push(async () => {
-    server.closeAllConnections();
-    await new Promise((resolve) => server.close(resolve));
-  });
-  return {
-    script,
-    url,
-    streams: () => streams.size,
-    snapshots: () => script.asked.filter((path) => path.endsWith("/snapshot")),
-    send(event: string, data: unknown): void {
-      for (const res of streams) frame(res, event, data);
-    },
-    event(projectId: string, sequence: number, more: Partial<StoredEnvelope> = {}): void {
-      script.heads[projectId] = Math.max(script.heads[projectId] ?? 0, sequence);
-      this.send("event", { ...eventsOf(projectId)[sequence - 1], ...more });
-    },
-    drop(): void {
-      for (const res of streams) res.destroy();
-    },
-  };
+  const engine = await startScripted(heads);
+  cleanup.push(() => engine.close());
+  return engine;
 }
 
-function reading(url: string | undefined) {
+function reading(url: string | undefined, stallMs?: number) {
   const home = tempDir("taskville-watch-reader-");
   writeFileSync(join(home.path, "token"), "t".repeat(43), { mode: 0o600 });
   if (url !== undefined) {
@@ -100,6 +35,7 @@ function reading(url: string | undefined) {
   const reader = followEngine({
     home: home.path,
     signal: abort.signal,
+    ...(stallMs === undefined ? {} : { stallMs }),
     changed: () => {},
     problem: (code) => problems.push(code),
   });
@@ -171,10 +107,10 @@ describe("the states the publisher keeps", () => {
   });
 
   it.each([
-    ["the stream drops", (engine: Awaited<ReturnType<typeof scriptedEngine>>) => engine.drop()],
+    ["the stream drops", (engine: ScriptedEngine) => engine.drop()],
     [
       "the engine cut a slow reader off",
-      (engine: Awaited<ReturnType<typeof scriptedEngine>>) => {
+      (engine: ScriptedEngine) => {
         engine.send("resnapshot", { reason: "slow_consumer" });
         engine.drop();
       },
@@ -198,6 +134,99 @@ describe("the states the publisher keeps", () => {
     await settled(reader, { [KITE]: 3 });
     engine.event(LANTERN, 2);
     await settled(reader, { [KITE]: 3, [LANTERN]: 2 });
+  });
+});
+
+describe("a hung engine", { timeout: 30_000 }, () => {
+  const LIMIT = 1_500;
+  /** Heartbeats every tenth of a second, as if the engine's came often. */
+  function beating(engine: ScriptedEngine) {
+    const timer = setInterval(() => engine.send("heartbeat", { heads: {} }), 100);
+    cleanup.push(() => clearInterval(timer));
+    return () => clearInterval(timer);
+  }
+
+  it("is left and read anew once nothing more comes from it", async () => {
+    const engine = await scriptedEngine({ [KITE]: 3 });
+    const stop = beating(engine);
+    const { reader } = reading(engine.url, LIMIT);
+    await settled(reader, { [KITE]: 3 });
+    await quiet(2 * LIMIT);
+    expect(engine.opened()).toBe(1);
+    stop();
+    // The next stream has no registry to hand: every snapshot hangs too.
+    engine.script.hold = true;
+    await vi.waitFor(() => expect(engine.opened()).toBeGreaterThan(1), { timeout: 10_000 });
+    expect(reader.states()).toBeUndefined();
+    engine.release();
+    await settled(reader, { [KITE]: 3 });
+  });
+
+  it("is left also while heartbeats come, where a snapshot never does", async () => {
+    const engine = await scriptedEngine({ [KITE]: 3 });
+    beating(engine);
+    const { reader, problems } = reading(engine.url, LIMIT);
+    await settled(reader, { [KITE]: 3 });
+    engine.script.hold = true;
+    engine.event(KITE, 8);
+    await vi.waitFor(() => expect(engine.opened()).toBeGreaterThan(1), { timeout: 10_000 });
+    expect(problems).toContain("engine_unreachable");
+    engine.release();
+    await settled(reader, { [KITE]: 8 });
+  });
+
+  it("is not left while its snapshots come in, however long they take together", async () => {
+    const engine = await scriptedEngine({ [KITE]: 3, [LANTERN]: 1, third: 0, fourth: 0 });
+    engine.script.delayMs = 600;
+    const { reader } = reading(engine.url, LIMIT);
+    await settled(reader, { [KITE]: 3, [LANTERN]: 1, third: 0, fourth: 0 });
+    expect(engine.opened()).toBe(1);
+  });
+});
+
+describe("while a snapshot is outstanding", () => {
+  it("nothing is whole before every project of the list is read", async () => {
+    const engine = await scriptedEngine({ [KITE]: 3, [LANTERN]: 1 });
+    engine.script.hold = new Set([LANTERN]);
+    const { reader } = reading(engine.url);
+    await vi.waitFor(() => expect(engine.snapshots()).toHaveLength(2));
+    await quiet();
+    expect(reader.states()).toBeUndefined();
+    engine.release();
+    await settled(reader, { [KITE]: 3, [LANTERN]: 1 });
+  });
+
+  it.each([
+    ["an event was missed", (engine: ScriptedEngine) => engine.event(KITE, 8)],
+    [
+      "the reducer refused an event",
+      (engine: ScriptedEngine) => engine.event(KITE, 4, { payload: null as never }),
+    ],
+    [
+      "the engine skipped ahead",
+      (engine: ScriptedEngine) => {
+        engine.script.heads[KITE] = 8;
+        engine.send("resnapshot", { reason: "gap", projectId: KITE, head: 8 });
+      },
+    ],
+    [
+      "a project was added or changed",
+      (engine: ScriptedEngine) =>
+        engine.send("project", { id: LANTERN, name: LANTERN, builtin: false, head: 1 }),
+    ],
+  ])("nothing old is given out after %s", async (_name, happen) => {
+    const engine = await scriptedEngine({ [KITE]: 3 });
+    const { reader } = reading(engine.url);
+    await settled(reader, { [KITE]: 3 });
+    engine.script.hold = true;
+    happen(engine);
+    await vi.waitFor(() => expect(engine.snapshots()).toHaveLength(2));
+    await quiet();
+    expect(reader.states()).toBeUndefined();
+    engine.release();
+    await vi.waitFor(() => expect(reader.states()).toBeDefined());
+    // The same stream: nothing was thrown away that did not have to be.
+    expect(engine.opened()).toBe(1);
   });
 });
 
