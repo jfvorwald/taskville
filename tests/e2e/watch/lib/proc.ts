@@ -14,6 +14,11 @@ export const HERE = join(import.meta.dirname, "..");
 const TMP = process.env.REHEARSAL_TMP ?? "/var/tmp";
 
 const open = new Set<Stack>();
+/** Every throwaway folder of this process. */
+const made = new Set<string>();
+/** What kills, at once, whatever was started other than by `startProc`. */
+const kills = new Set<() => void>();
+export const onDrop = (kill: () => void): void => void kills.add(kill);
 
 /** What closes a thing, run in reverse, whatever happened in between. */
 export class Stack {
@@ -63,6 +68,25 @@ export const closeAll = async (): Promise<void> => {
   await Promise.all([...open].map((stack) => stack.close()));
 };
 
+/**
+ * What can be done at once, where there is no time to close in turn: a Vitest that is cancelled
+ * may end a worker before anything has been waited for. Every process is killed and every folder
+ * removed before this returns, and no stack starts anything after it.
+ */
+export function dropAll(): void {
+  for (const stack of open) void stack.close();
+  for (const kill of kills) kill();
+  for (const child of running) child.kill("SIGKILL");
+  for (const path of made) {
+    try {
+      // A process just killed may still be letting go of a file.
+      rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    } catch {
+      // The next one is still removed.
+    }
+  }
+}
+
 /** Runs `stop` at the first Ctrl-C or its like. `pnpm` passes on a second, which is let by. */
 export function onStop(stop: (signal: NodeJS.Signals) => void): void {
   let stopped = false;
@@ -83,6 +107,7 @@ const refuseClosing = (stack: Stack): void => {
 export function throwaway(stack: Stack): string {
   refuseClosing(stack);
   const path = mkdtempSync(join(TMP, "tv-rehearse-"));
+  made.add(path);
   stack.add(() => rmSync(path, { recursive: true, force: true }));
   return path;
 }

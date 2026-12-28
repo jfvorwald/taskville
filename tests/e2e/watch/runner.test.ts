@@ -2,11 +2,11 @@
 // leaves nothing behind, also in the middle of a measurement.
 
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { HERE, ROOT, Stack, until } from "./lib/proc.ts";
+import { HERE, onDrop, ROOT, Stack, throwaway, until } from "./lib/proc.ts";
 
 const MAIN = join(HERE, "main.ts");
 const stack = new Stack();
@@ -14,11 +14,18 @@ afterAll(() => stack.close());
 
 /** The runner, in a process group of its own, with its throwaway folders in one of its own. */
 function run(args: string[], env: Record<string, string> = {}, before: string[] = []) {
-  const tmp = mkdtempSync("/var/tmp/tv-runner-");
+  const tmp = throwaway(stack);
   const child: ChildProcess = spawn(process.execPath, [...before, MAIN, ...args], {
     cwd: ROOT,
     detached: true,
-    env: { ...process.env, ...env, REHEARSAL_TMP: tmp },
+    // Not the marks of the Vitest this runs in: a run may start one of its own.
+    env: {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(([name]) => !name.startsWith("VITEST")),
+      ),
+      ...env,
+      REHEARSAL_TMP: tmp,
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let out = "";
@@ -34,17 +41,26 @@ function run(args: string[], env: Record<string, string> = {}, before: string[] 
   }).unref();
   /** The key press of a terminal: the whole group gets it. */
   const signal = (name: NodeJS.Signals) => process.kill(-(child.pid as number), name);
-  stack.add(() => {
+  // Ctrl-C and no harder: the runner passes it to what it runs in a group of its own.
+  const kill = () => {
     try {
-      signal("SIGKILL");
+      signal("SIGINT");
     } catch {
       // Gone already.
     }
-    rmSync(tmp, { recursive: true, force: true });
+  };
+  // Before its folder goes, which is registered first and so run after.
+  stack.add(async () => {
+    if (code !== undefined) return;
+    kill();
+    await until("it gone", () => code !== undefined, 15_000).catch(() => signal("SIGKILL"));
   });
+  onDrop(kill);
   return {
     tmp,
     signal,
+    /** A signal to the runner's own process and no other. */
+    alone: (name: NodeJS.Signals) => process.kill(child.pid as number, name),
     out: () => out,
     ended: () => until("the runner ended", () => code !== undefined && { code }, 30_000),
     said: (text: string) =>
@@ -136,6 +152,25 @@ describe("Ctrl-C", () => {
       await nothingLeft(measuring.tmp);
     },
     120_000,
+  );
+});
+
+describe("Ctrl-C on the checks", () => {
+  it.each(["the terminal's whole group", "the runner's process alone"])(
+    "sent to %s ends them and leaves nothing",
+    async (to) => {
+      const check = run(["--check", "off.test"]);
+      await until(
+        "a publisher",
+        () => processes(check.tmp).some((line) => line.includes("watch on")),
+        60_000,
+      );
+      if (to === "the runner's process alone") check.alone("SIGINT");
+      else check.signal("SIGINT");
+      expect(await check.ended()).toEqual({ code: 130 });
+      await nothingLeft(check.tmp);
+    },
+    90_000,
   );
 });
 
