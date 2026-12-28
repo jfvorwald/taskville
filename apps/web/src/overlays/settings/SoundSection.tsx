@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from "react";
+import { useContext, useState, useSyncExternalStore } from "react";
 import {
   Button,
   Label,
@@ -14,6 +14,7 @@ import {
   type SoundSettingsStore,
   type Soundscape,
 } from "../../audio/index.ts";
+import { Page } from "../page.ts";
 import styles from "./settings.module.css";
 import { soundChanged, useSoundEnabled } from "./soundState.ts";
 
@@ -35,6 +36,8 @@ export function SoundSection({
   // On means heard: started and not muted, as the header's button shows it.
   const on = useSoundEnabled(soundscape) && !values.muted;
   const [failed, setFailed] = useState(false);
+  // A fed page plays chimes only: the loop would be a second thing to ask the relay's origin for.
+  const chimes = useContext(Page) !== undefined;
 
   const toggle = async () => {
     if (on) {
@@ -89,13 +92,15 @@ export function SoundSection({
       >
         Mute
       </Switch>
-      <Switch
-        className={styles.switch}
-        isSelected={values.chimeOnly}
-        onChange={(v) => store.set("chimeOnly", v)}
-      >
-        Chime only
-      </Switch>
+      {!chimes && (
+        <Switch
+          className={styles.switch}
+          isSelected={values.chimeOnly}
+          onChange={(v) => store.set("chimeOnly", v)}
+        >
+          Chime only
+        </Switch>
+      )}
     </fieldset>
   );
 }

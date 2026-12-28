@@ -607,6 +607,7 @@ export function Miniature({
                 {i > 0 ? ", " : ""}
                 {card.name}
                 {card.time === undefined ? "" : ` ${card.time}`}
+                {card.mark === undefined ? "" : ` ${card.mark}`}
               </bdi>
             ))}
           </span>
@@ -641,6 +642,7 @@ export function Miniature({
                   )}
                   <bdi className={styles.name}>{card.name}</bdi>
                   {card.time !== undefined && <span className={styles.time}>{card.time}</span>}
+                  {card.mark !== undefined && <span className={styles.time}>{card.mark}</span>}
                   {card.project !== undefined && (
                     <span className={styles.where}>
                       <bdi className={styles.project}>{card.project}</bdi>

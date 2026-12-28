@@ -162,7 +162,13 @@ export function Bubbles({
   selection,
   store = dataStore,
   seedOf = ownIds,
-}: OverlayProps & { store?: DataStore; seedOf?: SeedOf }) {
+  unasked = false,
+}: OverlayProps & {
+  store?: DataStore;
+  seedOf?: SeedOf;
+  /** The page was not told what anybody asks: nothing is said for those who do (M12.06). */
+  unasked?: boolean;
+}) {
   const theme = useTheme((s) => s.themeId);
   const reducedMotion = useReducedMotion();
   const plan = useBreakPlan({ store });
@@ -194,30 +200,32 @@ export function Bubbles({
   const avoid = useMemo(() => [...taken, ...people], [taken, people]);
   return (
     <AnchorLayer source={anchors} gap={4} margin={ANCHOR_MARGIN} avoid={avoid}>
-      {bubbles.map(({ key, bubble: b, elapsedMs }) => (
-        <Anchored
-          key={key}
-          id={`bubble:${key}`}
-          anchorId={agentAnchorId(b.agentId)}
-          priority={b.level === "needs_you" ? 8 : 4}
-        >
-          <div
-            className={styles.bubble}
-            style={
-              elapsedMs !== undefined
-                ? { animationPlayState: "paused", animationDelay: `-${elapsedMs}ms` }
-                : undefined
-            }
-            data-testid="quip-bubble"
-            data-agent-id={b.agentId}
-            data-level={b.level}
-            data-reduced-motion={reducedMotion ? "true" : undefined}
+      {(unasked ? bubbles.filter((b) => b.bubble.level !== "needs_you") : bubbles).map(
+        ({ key, bubble: b, elapsedMs }) => (
+          <Anchored
+            key={key}
+            id={`bubble:${key}`}
+            anchorId={agentAnchorId(b.agentId)}
+            priority={b.level === "needs_you" ? 8 : 4}
           >
-            <span className={styles.line}>{b.line}</span>
-            {b.fact !== null && <span className={styles.fact}>{b.fact}</span>}
-          </div>
-        </Anchored>
-      ))}
+            <div
+              className={styles.bubble}
+              style={
+                elapsedMs !== undefined
+                  ? { animationPlayState: "paused", animationDelay: `-${elapsedMs}ms` }
+                  : undefined
+              }
+              data-testid="quip-bubble"
+              data-agent-id={b.agentId}
+              data-level={b.level}
+              data-reduced-motion={reducedMotion ? "true" : undefined}
+            >
+              <span className={styles.line}>{b.line}</span>
+              {b.fact !== null && <span className={styles.fact}>{b.fact}</span>}
+            </div>
+          </Anchored>
+        ),
+      )}
     </AnchorLayer>
   );
 }
