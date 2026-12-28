@@ -80,6 +80,8 @@ export function viewSource({
     let failures = 0;
     let atOnce = Number.NEGATIVE_INFINITY;
     let stopped = false;
+    /** Until when the relay asked not to be asked again. */
+    let held = 0;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let grace: ReturnType<typeof setTimeout> | undefined;
     let silence: ReturnType<typeof setTimeout> | undefined;
@@ -192,8 +194,10 @@ export function viewSource({
         void open();
         return;
       }
-      if (why === "busy") lose(why);
-      else if (status.link.state === "lost") lose(why);
+      if (why === "busy") {
+        held = now() + Math.min(RETRY_MAX_MS, asked);
+        lose(why);
+      } else if (status.link.state === "lost") lose(why);
       else expect();
       const wait = RETRY_MS[Math.min(failures, RETRY_MS.length - 1)] as number;
       failures += 1;
@@ -201,6 +205,8 @@ export function viewSource({
     }
 
     const offWake = onWake(() => {
+      // The relay's wait holds: the retry it asked for is under way.
+      if (now() < held) return;
       const quiet = now() - (heardAt ?? began) >= SILENCE_MS;
       // A stream that still talks is left alone.
       if (attempt !== undefined && status.link.state === "live" && !quiet) return;

@@ -451,6 +451,26 @@ describe("too many viewers", () => {
   });
 });
 
+describe("the relay's wait", () => {
+  it("holds when the tab is shown again or the network is back", async () => {
+    const page = await start();
+    page.relay.last().answer(429, { "retry-after": "15" });
+    await settle();
+    await wait(5_000);
+    await page.wake();
+    expect(page.relay.asked).toHaveLength(1);
+    expect(page.link()).toMatchObject({ state: "lost", why: "busy" });
+    await wait(10_100);
+    expect(page.relay.asked).toHaveLength(2);
+    // Once the wait is over, an ordinary loss is tried at once as ever.
+    page.relay.last().refuse();
+    await settle();
+    await page.wake();
+    expect(page.relay.asked).toHaveLength(3);
+    page.feed.stop();
+  });
+});
+
 describe("a restarted relay", () => {
   it("is followed again, and its rigs are not news twice", async () => {
     const page = await live(view(online("Paper Tern", [asking(1, "2026-12-28T11:59:00Z")])));
