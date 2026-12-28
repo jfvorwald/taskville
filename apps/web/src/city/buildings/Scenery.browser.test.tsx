@@ -46,7 +46,7 @@ it("stands no lamp over the feet or the number of who is in the plaza", async ()
       });
     const points = [
       // Feet and shins.
-      ...[0.05, 0.5].flatMap((y) => [...around(x, z, 0.5, y), ...around(x, z, 0.25, y)]),
+      ...[0.1, 0.5].flatMap((y) => [...around(x, z, 0.5, y), ...around(x, z, 0.25, y)]),
       new Vector3(x + NUMBER, 0.1, z + NUMBER),
       ...around(x + NUMBER, z + NUMBER, 0.35, 0.1),
     ];

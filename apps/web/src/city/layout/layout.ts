@@ -572,8 +572,9 @@ export function buildCityLayout(): CityLayout {
     { x: 13.5, z: -2.9 },
     { x: 6.6, z: -13.5 },
     { x: -3.25, z: -3.25 },
-    // The plaza's left corner: at the front one it stood over whoever is in the middle.
-    { x: -3.25, z: 3.25 },
+    // Toward the plaza's left corner: at the front one it stood over whoever is in the middle, and
+    // right in the left corner it was in the way of a walk.
+    { x: -2.75, z: 2.75 },
   ];
   const trees: Tree[] = [
     { x: -13.5, z: -3.5, scale: 0.9 },
