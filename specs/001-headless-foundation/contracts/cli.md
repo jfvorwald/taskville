@@ -35,6 +35,35 @@ Human output to stdout, diagnostics to stderr. Every request sends
 
 Exit code 5 covers `401` and `403` responses (missing or invalid token, bad Host).
 
+## Windows
+
+The engine does not run on Windows itself yet (inside WSL2 the rules for Linux apply). Windows
+has no file modes, so Taskville cannot check that only your account may open its token and
+settings files. `start` and `serve` make and build nothing and exit 1 with:
+
+> Taskville does not run on Windows itself yet: Windows has no file modes, so it cannot check that only your account may open its token and settings files. Run it inside WSL2.
+
+With the same sentence, no rig key is stored or read and a `config.json` is refused.
+
+Folders follow the rules of Windows wherever two are compared (which project a session belongs
+to, `init`, `doctor`, `import`):
+
+- The case of the letters and the kind of slash do not matter, and only whole folder names count.
+  `\\?\C:\...` is the same folder as `C:\...`. A path that starts with one `/` keeps the rules of
+  Linux.
+- A folder that is not certain matches nothing: drive-relative (`C:foo`), no drive, a device or
+  volume path, a name that ends in a dot or a space, a colon after the drive, and `.`, `..` or `/`
+  behind `\\?\`.
+- `project add --root` resolves what was typed from the folder the command was typed in. A root
+  that could never match exits 1 with "`<typed>` cannot be matched against the folder of a
+  session; name a folder on a drive or a network share, without a name ending in a dot or a
+  space".
+- A root that starts with a drive is kept and judged with `\`, however it was typed. Where the
+  secret filter would mask part of it, the project is refused with "The project root looks like it
+  contains a secret: a folder name in it" and then "looks like a key or a password. Rename that
+  folder." or "is long (20 characters or more) and looks random, as a key does. Rename that
+  folder." The name is not repeated.
+
 ## `watch`
 
 What may be sent is the safe list of `packages/protocol/src/watch.ts`; nothing else leaves the
