@@ -352,20 +352,12 @@ async function requestLines(expected: readonly string[]): Promise<number[]> {
   const asking = all('[data-testid="agent-label"][data-request]').map((c) => c.dataset.agentId);
   const lines = all('[data-testid="miniature-line"]').filter((g) => asking.includes(g.dataset.for));
   expect(lines.map((g) => g.dataset.for)).toEqual(expected);
+  const drawn = await glass();
   const layer = lines[0]?.closest("svg");
   if (!layer) throw new Error("no request has a line");
-  // The two pictures have to be of one line: a card that moves between them is pictured again.
-  const where = () => lines.map((group) => group.innerHTML).join();
-  let seen: string;
-  let drawn: Awaited<ReturnType<typeof glass>>;
-  let bare: Awaited<ReturnType<typeof glass>>;
-  do {
-    seen = where();
-    drawn = await glass();
-    layer.style.visibility = "hidden";
-    bare = await glass();
-    layer.style.visibility = "";
-  } while (where() !== seen);
+  layer.style.visibility = "hidden";
+  const bare = await glass();
+  layer.style.visibility = "";
   return lines.map((group) => {
     const line = group.querySelector("line:last-of-type") as SVGLineElement;
     const origin = layer.getBoundingClientRect();
