@@ -40,8 +40,11 @@ interface Item {
 }
 const item = ({ path = "", kind = "plain", owner = ME, allowed = [ME, SYSTEM, ADMINS] }: Item) =>
   `item\t${kind}\t${owner}\t${allowed.join(",")}\t${path}`;
-const listing = (...items: Item[]) =>
-  [`me\t${ME}`, ...items.map(item), `end\t${items.length}`, ""].join("\r\n");
+const onDrive = (type: string, format: string, ...items: Item[]) =>
+  [`me\t${ME}`, `volume\t${type}\t${format}`, ...items.map(item), `end\t${items.length}`, ""].join(
+    "\r\n",
+  );
+const listing = (...items: Item[]) => onDrive("Fixed", "NTFS", ...items);
 const answering = (output: string | undefined, asked: Record<string, string>[] = []) => {
   const run: RunPowerShell = (_script, env) => {
     asked.push(env);
@@ -96,11 +99,49 @@ describe("the rule for private files on Windows", () => {
       listing(),
       listing({ path: "\\token" }),
       whole.replace(`me\t${ME}`, "me\t"),
+      whole.replace("volume\tFixed\tNTFS\r\n", ""),
       whole.replace("item\tplain", "item\tother"),
       `${whole}trailing`,
     ]) {
       expect(check(output), JSON.stringify(output)).toContain("cannot check who may open");
     }
+  });
+
+  it("passes a local NTFS or ReFS drive, fixed or removable", () => {
+    for (const [type, format] of [
+      ["Fixed", "ReFS"],
+      ["Removable", "NTFS"],
+    ] as const) {
+      expect(check(onDrive(type, format, {}))).toBeUndefined();
+    }
+  });
+
+  it("refuses a drive that keeps no access lists, whatever the listing says", () => {
+    for (const format of ["FAT32", "exFAT", "FAT"]) {
+      const problem = check(onDrive("Removable", format));
+      expect(problem).toContain(`formatted as ${format}, which keeps no access lists`);
+      expect(problem).toContain("local NTFS drive");
+    }
+    expect(check(onDrive("Fixed", "FAT32", {}))).toContain("keeps no access lists");
+  });
+
+  it("refuses a network drive, whose sharing cannot be read from here", () => {
+    expect(check(onDrive("Network", "NTFS", {}))).toContain("is on a network drive");
+  });
+
+  it("refuses a share by its name, before it makes or asks anything", () => {
+    const asked: Record<string, string>[] = [];
+    const run = answering(listing({}), asked);
+    for (const home of ["\\\\nas\\share\\tv", "//nas/share/tv", "\\\\?\\UNC\\nas\\share"]) {
+      const problem = openPrivateHome(home, { platform: "win32", run });
+      expect(problem, home).toContain("is on a network drive");
+      expect(privateHomeProblem(home, { platform: "win32", run }), home).toBe(problem);
+    }
+    expect(asked).toEqual([]);
+  });
+
+  it("says of a home that is itself a link to give the folder it leads to", () => {
+    expect(check(listing({ kind: "link" }))).toMatch(/is a link, .* Give the folder itself/);
   });
 
   it("asks once in a process, and never off Windows", () => {
@@ -203,6 +244,15 @@ describe.runIf(process.platform === "win32")("on Windows itself", () => {
     const moved = `${linked}-copy`;
     execFileSync("cmd.exe", ["/c", "move", linked, moved], { stdio: "pipe" });
     expect(privateHomeProblem(moved)).toContain("\\logs is a link");
+  });
+
+  it("refuses a home given as a junction, even to a private folder", () => {
+    const real = join(temp(), "home");
+    expect(openPrivateHome(real)).toBeUndefined();
+    const junction = join(temp(), "junction");
+    symlinkSync(real, junction, "junction");
+    expect(privateHomeProblem(junction)).toMatch(/is a link, .* Give the folder itself/);
+    expect(openPrivateHome(junction)).toMatch(/is a link, .* Give the folder itself/);
   });
 
   it("checks a long path with letters and signs a command line would trip over", () => {

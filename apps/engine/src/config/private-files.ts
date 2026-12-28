@@ -9,6 +9,10 @@
 // language. The folder's name goes to PowerShell in the environment, never into its command, and
 // PowerShell only reports: the rule is applied here. Whatever keeps the answer from being read
 // whole is a refusal.
+//
+// Access lists mean what they say only on a local drive that keeps them, so a home on a share or
+// on FAT is refused, as is a home that is itself a link. Not checked: the folders above the home,
+// and anything added while Taskville runs (the next start or command sees it).
 
 import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
@@ -29,8 +33,10 @@ const MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
 
 /**
  * Sets the folder's access list when asked, then reports the owner and the allowed accounts of the
- * folder and of everything in it: a line `me`, a line per item, and `end` with their number.
- * It enters a folder only when that folder passes, so a wrong folder is not walked through.
+ * folder and of everything in it: a line `me`, a line `volume` with the drive's kind and file
+ * system, a line per item, and `end` with their number. On a drive that keeps no access lists it
+ * sets and lists nothing. It enters a folder only when that folder passes, so a wrong folder is not
+ * walked through.
  * Only language features and .NET calls (a module path inherited from another PowerShell breaks
  * cmdlets), and only single quotes (nothing for a command line to take apart).
  */
@@ -43,7 +49,11 @@ else { $long = '\\\\?\\' + $dir }
 $sidType = [Security.Principal.SecurityIdentifier]
 $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $allowed = @($me, '${SYSTEM}', '${ADMINISTRATORS}')
-if ($env:TASKVILLE_CHECK_SET -eq '1') {
+$drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($long.Substring(4)))
+$kind = [string]$drive.DriveType
+$format = $drive.DriveFormat
+$lists = $kind -ne 'Network' -and @('NTFS', 'ReFS') -contains $format
+if ($lists -and $env:TASKVILLE_CHECK_SET -eq '1') {
   $new = [Security.AccessControl.DirectorySecurity]::new()
   $new.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;' + $me + ')(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)', 'Access')
   [IO.Directory]::SetAccessControl($long, $new)
@@ -51,9 +61,10 @@ if ($env:TASKVILLE_CHECK_SET -eq '1') {
 $out = [IO.StreamWriter]::new([Console]::OpenStandardOutput(), [Text.UTF8Encoding]::new($false))
 $tab = [string][char]9
 $out.WriteLine('me' + $tab + $me)
+$out.WriteLine('volume' + $tab + $kind + $tab + $format)
 $count = 0
 $todo = [Collections.Generic.Stack[string]]::new()
-$todo.Push($long)
+if ($lists) { $todo.Push($long) }
 while ($todo.Count -gt 0) {
   $path = $todo.Pop()
   try {
@@ -102,6 +113,12 @@ const runPowerShell: RunPowerShell = (script, env) => {
   return result.status === 0 ? result.stdout : undefined;
 };
 
+interface Report {
+  me: string;
+  drive: { kind: string; format: string };
+  items: Item[];
+}
+
 interface Item {
   /** Below the folder, `\\a\\b`; empty for the folder itself. */
   path: string;
@@ -111,14 +128,19 @@ interface Item {
 }
 
 const SID = /^S-1-\d+(-\d+)*$/;
+const KEEPS_LISTS = /^(NTFS|ReFS)$/i;
+/** `\\server\share` with either slash; `\\?\C:\` is a drive of this computer. */
+const SHARE = /^[\\/]{2}(?![?.][\\/][A-Za-z]:)/;
 
 /** The report, or undefined unless it is whole and every line of it is understood. */
-function parseReport(output: string): { me: string; items: Item[] } | undefined {
+function parseReport(output: string): Report | undefined {
   const lines = output.split(/\r?\n/);
   if (lines.pop() !== "") return undefined;
   const [first, me = "", ...more] = (lines.shift() ?? "").split("\t");
+  const [volume, kind = "", format = "", ...others] = (lines.shift() ?? "").split("\t");
   const [end, count, ...rest] = (lines.pop() ?? "").split("\t");
   if (first !== "me" || more.length > 0 || !SID.test(me)) return undefined;
+  if (volume !== "volume" || kind === "" || format === "" || others.length > 0) return undefined;
   if (end !== "end" || rest.length > 0 || count !== String(lines.length)) return undefined;
   const items: Item[] = [];
   for (const line of lines) {
@@ -131,21 +153,38 @@ function parseReport(output: string): { me: string; items: Item[] } | undefined 
     if (!allowed.every((sid) => SID.test(sid))) return undefined;
     items.push({ path, link: kind === "link", owner, allowed });
   }
-  // The folder itself comes first; without it nothing was checked.
-  return items[0]?.path === "" ? { me, items } : undefined;
+  const report = { me, drive: { kind, format }, items };
+  // The folder itself comes first; without it nothing was checked. A drive without access lists
+  // is refused before any item.
+  return items[0]?.path === "" || driveProblem("", report.drive) !== undefined ? report : undefined;
 }
 
 const RULE =
   "On Windows only your account, the system and administrators may open the Taskville folder and what is in it.";
 
+const onNetwork = (home: string) =>
+  `Taskville does not start: ${home} is on a network drive, and who may open it there cannot be checked from this computer. Use a folder on a local NTFS drive.`;
+
+/** Why the home's drive cannot keep anything private, or undefined. */
+function driveProblem(home: string, drive: Report["drive"]): string | undefined {
+  if (drive.kind === "Network") return onNetwork(home);
+  if (KEEPS_LISTS.test(drive.format)) return undefined;
+  return `Taskville does not start: ${home} is on a drive formatted as ${drive.format}, which keeps no access lists, so anybody who reaches the drive can read it. Use a folder on a local NTFS drive.`;
+}
+
 /** Why the reported folder breaks the rule, as the sentence to show, or undefined. */
-function judge(home: string, me: string, items: readonly Item[]): string | undefined {
+function judge(home: string, { me, drive, items }: Report): string | undefined {
+  const unfit = driveProblem(home, drive);
+  if (unfit !== undefined) return unfit;
   const allowed = new Set([me, SYSTEM, ADMINISTRATORS]);
   const anew = `Move ${home} away so that Taskville makes it anew`;
   for (const item of items) {
     const at = `${home}${item.path}`;
     const no = `Taskville does not start: ${at}`;
-    if (item.link) return `${no} is a link, and what it leads to is not checked. Remove it.`;
+    if (item.link) {
+      const what = item.path === "" ? "Give the folder itself instead." : "Remove it.";
+      return `${no} is a link, and what it leads to is not checked. ${what}`;
+    }
     if (!allowed.has(item.owner)) {
       return `${no} belongs to another account (${item.owner}). ${RULE} ${anew}.`;
     }
@@ -167,7 +206,7 @@ function inspect(home: string, set: boolean, run: RunPowerShell): string | undef
   if (report === undefined) {
     return `Taskville does not start: it cannot check who may open ${home}, because Windows PowerShell did not answer in full. It does not run with files it cannot check.`;
   }
-  return judge(home, report.me, report.items);
+  return judge(home, report);
 }
 
 /** What this process found for each home, so that reading a file does not start PowerShell. */
@@ -179,6 +218,7 @@ const found = new Map<string, string | undefined>();
  */
 export function privateHomeProblem(home: string, options: PrivateOptions = {}): string | undefined {
   if ((options.platform ?? process.platform) !== "win32") return undefined;
+  if (SHARE.test(home)) return onNetwork(home);
   const folder = resolve(home);
   if (!found.has(folder)) found.set(folder, inspect(folder, false, options.run ?? runPowerShell));
   return found.get(folder);
@@ -190,6 +230,8 @@ export function privateHomeProblem(home: string, options: PrivateOptions = {}): 
  */
 export function openPrivateHome(home: string, options: PrivateOptions = {}): string | undefined {
   if ((options.platform ?? process.platform) !== "win32") return undefined;
+  // Nothing is made on a share.
+  if (SHARE.test(home)) return onNetwork(home);
   const folder = resolve(home);
   let made: string | undefined;
   try {
