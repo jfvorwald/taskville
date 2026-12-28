@@ -6,6 +6,7 @@ import { basename, isAbsolute, join, relative, sep } from "node:path";
 import type { ToolEvidence } from "@taskville/adapters/claude-code";
 import {
   createTranscriptMapper,
+  PATH_MAX,
   transcriptSlug,
 } from "@taskville/adapters/claude-code/transcripts";
 import type { ImportBatch, ImportContext, ImportCounts, Importer } from "../types.ts";
@@ -215,6 +216,12 @@ export function createTranscriptImporter(
               // checked too. A session's cwd may change later, so other lines are not re-checked.
               const outside = (cwd: string | undefined) =>
                 cwd !== undefined && !isInside(context.root, cwd);
+              // Masked text lies inside no root. Where nothing was cut from it, it stands for
+              // the folder as read, which is judged here and goes nowhere else.
+              const judged = (stored: string | undefined) =>
+                stored?.includes("[REDACTED:") === true && stored.length < PATH_MAX
+                  ? result.cwd
+                  : stored;
               if (!validated && result.cwd !== undefined) {
                 if (outside(result.cwd)) {
                   rejected = "outside-root";
@@ -222,12 +229,12 @@ export function createTranscriptImporter(
                 }
                 validated = true;
               }
-              // The stored value is the cleaned one, so the raw cwd on that line must be inside too.
+              // The stored value is the cleaned one, so it is judged besides the raw one.
               const reportsSessionCwd =
                 result.sessionCwd !== undefined || result.sessionFirstCwd !== undefined;
               if (
-                outside(result.sessionCwd) ||
-                outside(result.sessionFirstCwd) ||
+                outside(judged(result.sessionCwd)) ||
+                outside(judged(result.sessionFirstCwd)) ||
                 (reportsSessionCwd && outside(result.cwd))
               ) {
                 rejected = "outside-root";
