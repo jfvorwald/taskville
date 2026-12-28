@@ -18,10 +18,11 @@ import { serve } from "./commands/serve.ts";
 import { start } from "./commands/start.ts";
 import { status } from "./commands/status.ts";
 import { unpair } from "./commands/unpair.ts";
-import { askHidden, firstLine, type WatchIo, watch } from "./commands/watch.ts";
+import { type WatchIo, watch } from "./commands/watch.ts";
 import { drained, type Io } from "./context.ts";
 import { CliError, EXIT } from "./errors.ts";
 import { PACKAGE_ROOT } from "./package-root.ts";
+import { askHidden, askYes, firstLine } from "./watch/ask.ts";
 
 /** The repository root when running from a source checkout (this file is apps/cli/src/main.ts). */
 const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -168,12 +169,16 @@ if (import.meta.main) {
     env: process.env,
     cwd: resolveCwd(process.env, process.cwd(), REPO_ROOT),
     signal: controller.signal,
-    confirm: process.stdin.isTTY ? askOnTerminal : undefined,
+    // y/N (install, uninstall and `watch on`).
+    confirm: process.stdin.isTTY
+      ? (question: string, signal?: AbortSignal) =>
+          askYes(question, process.stdin, process.stderr, signal)
+      : undefined,
     stdin: process.stdin,
-    readSecret: (question) =>
+    readSecret: (question, signal) =>
       process.stdin.isTTY
-        ? askHidden(question, process.stdin, process.stderr)
-        : firstLine(process.stdin),
+        ? askHidden(question, process.stdin, process.stderr, signal)
+        : firstLine(process.stdin, signal),
     stdoutIsTTY: process.stdout.isTTY === true,
     openUrl: (url: string) => openUrl(url),
     scheduleCleanup: (cleanup, delayMs) => {
@@ -186,18 +191,6 @@ if (import.meta.main) {
     // Interrupted while the reader of stdout takes nothing: what it holds would keep Node alive.
     if (controller.signal.aborted && process.stdout.writableLength > 0) process.exit(code);
   });
-}
-
-/** A y/N question on the terminal (install and uninstall). Anything but y or yes is no. */
-async function askOnTerminal(question: string): Promise<boolean> {
-  const { createInterface } = await import("node:readline/promises");
-  const rl = createInterface({ input: process.stdin, output: process.stderr });
-  try {
-    const answer = await rl.question(`${question} [y/N] `);
-    return /^(y|yes)$/i.test(answer.trim());
-  } finally {
-    rl.close();
-  }
 }
 
 /**

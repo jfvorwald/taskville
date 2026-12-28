@@ -5,11 +5,10 @@
 import { randomUUID } from "node:crypto";
 import { lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
-import { type Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ProjectsResponse } from "@taskville/protocol";
 import { LiveEngineClient } from "../city-stream.ts";
+import { isAbort } from "../client.ts";
 import { discoverUrl, type Io, parseCommand, printJson } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { type Names, readNames, setName } from "../watch/names.ts";
@@ -42,8 +41,8 @@ const BEAT_MS = 1_000;
 const OFF_WAIT_MS = 6_000;
 /** How long the engine gets to say whether its page shows the sharing. */
 const HEALTH_MS = 5_000;
-/** Longer than any rig key. What is read past it is no key. */
-const SECRET_MAX = 512;
+/** Stopped at a question, or turned off meanwhile: what a shell gives after Ctrl-C. */
+const STOPPED = 130;
 
 const ON = "taskville watch on [--relay <url>] [--yes] [--home <dir>]";
 const OFF = "taskville watch off [--home <dir>]";
@@ -51,8 +50,12 @@ const STATUS = "taskville watch status [--json] [--home <dir>]";
 const NAME = "taskville watch name [(--project <id> | --sessions) --name <name>] [--home <dir>]";
 
 export interface WatchIo extends Io {
+  /** As `Io`'s, and ending with an `AbortError` when the signal comes. */
+  confirm?: ((question: string, signal?: AbortSignal) => Promise<boolean>) | undefined;
   /** Reads a secret: asked without showing it on a terminal, else one line of standard input. */
-  readSecret?: ((question: string) => Promise<string | undefined>) | undefined;
+  readSecret?:
+    | ((question: string, signal?: AbortSignal) => Promise<string | undefined>)
+    | undefined;
 }
 
 export async function watch(io: WatchIo, args: string[]): Promise<number> {
@@ -132,21 +135,46 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
   const running = sharing(home);
   if (running !== undefined) alreadyOn(running);
 
+  let release: (() => void) | undefined;
+  try {
+    // Everything that asks, and everything before it. Nothing is shared yet.
+    try {
+      await consent(io, home, relay, values.yes === true);
+      // Before the key is stored, so that two who ask at once cannot replace each other's.
+      release = await takeLock(home);
+      await keepKey(io, home);
+      // Told to stop, or turned off, while it asked: whatever was answered counts no more.
+      if (io.signal?.aborted || lockHolder(home) !== process.pid) return notShared(io);
+    } catch (error) {
+      if (io.signal?.aborted || isAbort(error)) return notShared(io);
+      throw error;
+    }
+    return await share(io, home, relay);
+  } finally {
+    release?.();
+  }
+}
+
+const notShared = (io: Io): number => {
+  io.stderr("Nothing is shared.\n");
+  return STOPPED;
+};
+
+/** Shows what would be sent, and fails unless it may be. */
+async function consent(io: WatchIo, home: string, relay: string, yes: boolean): Promise<void> {
   const names = readNames(home);
   const shown = await preview({ home, relay, names, signal: io.signal });
   show(io, relay, shown, names, await projects(io, home));
-
-  if (values.yes !== true) {
-    if (io.confirm === undefined) {
-      fail("not a terminal, so nothing was sent; review what is above and rerun with --yes");
-    }
-    const yes = await (io.confirm as (question: string) => Promise<boolean>)(
-      `Turn sharing on and send this to ${relay}?`,
-    );
-    if (!yes) fail("not confirmed; nothing was sent");
+  io.signal?.throwIfAborted();
+  if (yes) return;
+  // Not asked where what it is about went elsewhere, unread.
+  if (io.confirm === undefined || io.stdoutIsTTY !== true) {
+    fail("not a terminal, so nothing was sent; review what is above and rerun with --yes");
   }
-  await keepKey(io, home);
-  return share(io, home, relay);
+  const confirm = io.confirm as NonNullable<WatchIo["confirm"]>;
+  const agreed = await confirm(`Turn sharing on and send this to ${relay}?`, io.signal);
+  io.signal?.throwIfAborted();
+  if (!agreed) fail("not confirmed; nothing was sent");
 }
 
 /** What the others will see, project by project, and the bytes themselves. */
@@ -187,10 +215,11 @@ async function keepKey(io: WatchIo, home: string): Promise<void> {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  const key = await io.readSecret?.("Rig key, as the relay's `add` showed it: ");
+  const key = await io.readSecret?.("Rig key, as the relay's `add` showed it: ", io.signal);
   if (key === undefined || key === "") {
     fail("no rig key came, so nothing was sent", EXIT.auth);
   }
+  io.signal?.throwIfAborted();
   storeRigKey(home, (key as string).trim());
 }
 
@@ -218,7 +247,6 @@ async function takeLock(home: string): Promise<() => void> {
 
 /** Publishes until Ctrl-C, `watch off` or a refused key. */
 async function share(io: WatchIo, home: string, relay: string): Promise<number> {
-  const release = await takeLock(home);
   let publisher: Publisher | undefined;
   const run = randomUUID();
   /** Once said to be on. Before that, the refusal below says it. */
@@ -291,7 +319,6 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
     return EXIT.ok;
   } finally {
     await publisher?.stop();
-    release();
   }
 }
 
@@ -425,41 +452,4 @@ async function name(io: Io, args: string[]): Promise<number> {
   }
   io.stdout(`${what} now shown to others as ${JSON.stringify(chosen)}.\n`);
   return EXIT.ok;
-}
-
-// --- reading the key ---
-
-/** Asks on the terminal and shows nothing of what is typed. Ctrl-C and Ctrl-D give nothing. */
-export function askHidden(
-  question: string,
-  input: Readable,
-  output: { write(text: string): unknown },
-): Promise<string | undefined> {
-  output.write(question);
-  // Readline takes the terminal out of echoing; what it would show itself goes nowhere.
-  const nowhere = new Writable({ write: (_chunk, _encoding, done) => done() });
-  const lines = createInterface({ input, output: nowhere, terminal: true, historySize: 0 });
-  return new Promise((resolve) => {
-    let typed: string | undefined;
-    lines.once("line", (line) => {
-      typed = line.trim();
-      lines.close();
-    });
-    lines.once("SIGINT", () => lines.close());
-    lines.once("close", () => {
-      output.write("\n");
-      resolve(typed === "" ? undefined : typed);
-    });
-  });
-}
-
-/** The first line of a pipe or a file, and no more of it. */
-export async function firstLine(input: Readable): Promise<string | undefined> {
-  let text = "";
-  for await (const chunk of input) {
-    text += String(chunk);
-    if (text.includes("\n") || text.length > SECRET_MAX) break;
-  }
-  const line = (text.split("\n")[0] ?? "").trim();
-  return line === "" || line.length > SECRET_MAX ? undefined : line;
 }

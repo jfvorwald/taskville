@@ -2,10 +2,9 @@
 // nowhere, a signal ends it with a goodbye, and after `kill -9` nothing says that it still runs.
 
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { askHidden, firstLine } from "../../src/commands/watch.ts";
 import { sharing, WATCH_LOCK_FILE } from "../../src/watch/state.ts";
 import { cli } from "../helpers.ts";
 import { rigKey, testEngine, testRelay } from "./helpers.ts";
@@ -88,6 +87,27 @@ describe("watch on as a process", { timeout: 90_000 }, () => {
     expect(sharing(at.engine.home)).toBeDefined();
   });
 
+  it("ends at SIGTERM while it waits for the key on standard input", async () => {
+    const at = await rig();
+    const args = [MAIN, "watch", "on", "--yes", "--relay", at.relay.url, "--home", at.engine.home];
+    const child = spawn(process.execPath, args, { env: { PATH: process.env.PATH } });
+    cleanup.push(() => child.kill("SIGKILL"));
+    let said = "";
+    child.stderr.on("data", (chunk) => (said += chunk));
+    const ended = new Promise<number | null>((resolve) => child.once("exit", resolve));
+    // The lock is taken just before the key is asked for.
+    await vi.waitFor(
+      () => expect(existsSync(join(at.engine.home, WATCH_LOCK_FILE))).toBe(true),
+      WAIT,
+    );
+    child.kill("SIGTERM");
+    expect(await ended).toBe(130);
+    expect(said).toBe("Nothing is shared.\n");
+    expect(at.relay.received).toEqual([]);
+    expect(existsSync(join(at.engine.home, WATCH_LOCK_FILE))).toBe(false);
+    expect(existsSync(join(at.engine.home, "watch-key"))).toBe(false);
+  });
+
   it("is ended by `watch off` from elsewhere", async () => {
     const at = await rig();
     const running = at.on();
@@ -118,54 +138,5 @@ describe("watch on as a process", { timeout: 90_000 }, () => {
       stdout: "Sharing is off.\n",
     });
     expect(() => execFileSync("test", ["-e", join(at.engine.home, WATCH_LOCK_FILE)])).toThrow();
-  });
-});
-
-/** A terminal's input, as far as readline asks. */
-function terminal() {
-  const raw: boolean[] = [];
-  const input = Object.assign(new PassThrough(), {
-    isTTY: true,
-    setRawMode: (on: boolean) => {
-      raw.push(on);
-    },
-  });
-  let shown = "";
-  return { input, raw, output: { write: (text: string) => (shown += text) }, shown: () => shown };
-}
-
-describe("asking for the key", () => {
-  it("shows the question and nothing of what is typed, and leaves the terminal as it was", async () => {
-    const at = terminal();
-    const answer = askHidden("Rig key: ", at.input, at.output);
-    at.input.write("tvw_syntheticX\u007f\r");
-    await expect(answer).resolves.toBe("tvw_synthetic");
-    expect(at.shown()).toBe("Rig key: \n");
-    expect(at.raw).toEqual([true, false]);
-  });
-
-  it.each([
-    ["Ctrl-C", "tvw_half\u0003"],
-    ["Ctrl-D", "\u0004"],
-    ["nothing", "\r"],
-  ])("gives nothing on %s", async (_, typed) => {
-    const at = terminal();
-    const answer = askHidden("Rig key: ", at.input, at.output);
-    at.input.write(typed);
-    await expect(answer).resolves.toBeUndefined();
-    expect(at.shown()).not.toContain("half");
-  });
-
-  it.each([
-    ["one line, without waiting for the end", "tvw_synthetic\nmore\n", false, "tvw_synthetic"],
-    ["a last line with no break", "tvw_synthetic", true, "tvw_synthetic"],
-    ["nothing", "", true, undefined],
-    ["more than a key can be", "x".repeat(2_000), false, undefined],
-  ])("takes from standard input %s", async (_, text, ends, expected) => {
-    const input = new PassThrough();
-    const line = firstLine(input);
-    input.write(text);
-    if (ends) input.end();
-    await expect(line).resolves.toBe(expected);
   });
 });

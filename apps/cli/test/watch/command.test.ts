@@ -59,7 +59,11 @@ async function rig({ key = true } = {}) {
     return { said, done, stop };
   }
   const on = (io: Partial<WatchIo> = {}, more: string[] = []) =>
-    watch(["on", "--relay", relay.url, ...more], { confirm: async () => true, ...io });
+    watch(["on", "--relay", relay.url, ...more], {
+      confirm: async () => true,
+      stdoutIsTTY: true,
+      ...io,
+    });
   const firstState = () => vi.waitFor(() => expect(relay.states().length).toBeGreaterThan(0), WAIT);
   const isOn = () => vi.waitFor(() => expect(sharing(engine.home)).toBeDefined(), WAIT);
   const has = (file: string) => existsSync(join(engine.home, file));
@@ -130,6 +134,71 @@ describe("watch on", { timeout: 60_000 }, () => {
     expect(at.relay.received).toEqual([]);
     at.on({ confirm: undefined }, ["--yes"]);
     await at.firstState();
+  });
+
+  it.each([
+    ["no terminal to ask on", { confirm: undefined }],
+    ["its output goes to a file", { stdoutIsTTY: false }],
+  ])("refuses without --yes where %s", async (_, io) => {
+    const at = await rig();
+    const confirm = vi.fn(async () => true);
+    const { said, done } = at.on({ confirm, ...io });
+    expect(await done).toBe(1);
+    expect(said.err).toMatch(/nothing was sent.*--yes/);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(at.relay.received).toEqual([]);
+  });
+
+  const interrupt = () => Promise.reject(new DOMException("synthetic", "AbortError"));
+  const nothingShared = async (
+    at: Awaited<ReturnType<typeof rig>>,
+    command: ReturnType<Awaited<ReturnType<typeof rig>>["on"]>,
+  ) => {
+    expect(await command.done).toBe(130);
+    expect(command.said.err).toBe("Nothing is shared.\n");
+    await quiet(600);
+    expect(at.relay.received).toEqual([]);
+    expect(at.has(WATCH_LOCK_FILE)).toBe(false);
+    expect(at.has(WATCH_STATE_FILE)).toBe(false);
+    expect(at.has("watch-key")).toBe(false);
+  };
+
+  it.each([
+    ["the question", { confirm: interrupt }],
+    ["the key", { readSecret: interrupt }],
+  ])("says that nothing is shared where Ctrl-C comes at %s", async (_, io) => {
+    const at = await rig({ key: false });
+    await nothingShared(at, at.on({ readSecret: async () => at.key, ...io }));
+  });
+
+  it.each(["confirm", "readSecret"] as const)(
+    "shares and keeps nothing where it was told to stop at %s, whatever was answered",
+    async (question) => {
+      const at = await rig({ key: false });
+      let given: AbortSignal | undefined;
+      const io = { confirm: async () => true, readSecret: async () => at.key };
+      const command = at.on({
+        ...io,
+        [question]: async (_: string, signal: AbortSignal) => {
+          given = signal;
+          // Not waited for: the command waits for this question.
+          void command.stop();
+          return io[question]();
+        },
+      });
+      await nothingShared(at, command);
+      // The question gets the signal, so that it ends with it.
+      expect(given?.aborted).toBe(true);
+    },
+  );
+
+  it("says that nothing is shared where it is told to stop before it asks", async () => {
+    const at = await rig();
+    const confirm = vi.fn(async () => true);
+    const command = at.on({ confirm });
+    void command.stop();
+    await nothingShared({ ...at, has: (f: string) => f !== "watch-key" && at.has(f) }, command);
+    expect(confirm).not.toHaveBeenCalled();
   });
 
   it("asks for the rig key only where there is none, stores it and never repeats it", async () => {
@@ -330,8 +399,7 @@ describe("never shared without the mark", { timeout: 60_000 }, () => {
     cleanup.push(() => other.close());
     at.on();
     await at.firstState();
-    const fromCopy = () =>
-      at.watch(["on", "--relay", other.url], { confirm: async () => true }, copy).done;
+    const fromCopy = () => at.watch(["on", "--relay", other.url, "--yes"], {}, copy).done;
     expect(await fromCopy()).toBe(1);
     expect(await at.watch(["off"]).done).toBe(0);
     expect(await fromCopy()).toBe(1);
