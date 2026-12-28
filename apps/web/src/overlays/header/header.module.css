@@ -614,19 +614,26 @@
 }
 
 /* "Shared" (M12.05) stands under Taskville's name, or under the mark alone where the name has
-   given way, so that nothing in the row moves sideways when it comes and goes. */
+   given way. It takes no width: where only the mark is left of the brand it reaches into the room
+   at both sides, or the projects and who waits in them would move. */
 .brand:has(.shared) {
   display: grid;
   grid-template-columns: auto auto;
   align-content: center;
   justify-items: center;
-  row-gap: 0;
+  gap: 0;
+}
+
+/* The space beside the mark is the name's, so that it goes when the name does. */
+.brand:has(.shared) > span {
+  margin-inline-start: 10px;
 }
 
 .shared {
   grid-column: 1 / -1;
   /* Within the row's height: the name's line gives up what this one takes. */
   margin-block-start: -2px;
+  margin-inline: -12px;
   font-size: 11px;
   font-weight: 500;
   line-height: 13px;
@@ -646,4 +653,22 @@
   stroke: var(--tv-accent);
   stroke-width: 1.4;
   stroke-linecap: round;
+}
+
+/* Under the desktop size there is hardly room at the sides: the word alone stands under the mark,
+   and its sign sits on the mark's corner. */
+.bar.small .shared {
+  margin-inline: -4px;
+  font-size: 10px;
+}
+
+.bar.small .brand {
+  position: relative;
+}
+
+/* The mark is 28 px wide and first in the brand, whether or not the name is beside it. */
+.bar.small .sharedSign {
+  position: absolute;
+  top: calc(50% - 22px);
+  left: 21px;
 }

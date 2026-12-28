@@ -2,7 +2,13 @@ import { StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { eventLog, FakeCityEngine, register, SECRET } from "../../../test/data/fake-city-engine.ts";
+import {
+  eventLog,
+  FakeCityEngine,
+  isSnapshot,
+  register,
+  SECRET,
+} from "../../../test/data/fake-city-engine.ts";
 import { App } from "../../App.tsx";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
 import { appEngine } from "../../wiring/livingMiniature.fixture.tsx";
@@ -48,17 +54,21 @@ const SAID = /^What your agents do is shown on the watch page, since 15 Jan(,| a
 /** What the engine's `/health` says of sharing just now; "down" for no answer at all. */
 let health: "shared" | "not shared" | "down" = "not shared";
 
-/** Two projects with one person each, both asking, and the city over both. */
-async function city() {
+/** Projects with one person each, all asking, and the city over them. */
+async function city(projects: readonly string[] = ["p", "q"], lost?: string) {
   const engine = new FakeCityEngine();
   const { fetch: whole } = appEngine(engine);
-  for (const project of ["p", "q"]) {
+  for (const project of projects) {
     const emit = eventLog(project);
     const agentId = `${project}-person`;
     engine.add(project, [
       register(emit, agentId),
       emit("request.opened", { requestId: `${project}1`, kind: "input" }, { agentId }),
     ]);
+  }
+  if (lost !== undefined) {
+    const garbled = () => Response.json({ not: "a snapshot" });
+    engine.fail((url) => isSnapshot(url) && url.includes(`/${lost}/`), garbled, 1_000);
   }
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     if (new URL(String(input), location.origin).pathname !== "/health") return whole(input, init);
@@ -149,7 +159,6 @@ const controls = () =>
     .map((e) => ({
       is: `${e.tagName} ${e.getAttribute("aria-label") ?? e.textContent}`,
       box: box(e),
-      list: e.tagName === "SELECT",
     }));
 const meet = (a: number[], b: number[]): boolean => {
   const [ax = 0, ay = 0, aw = 0, ah = 0] = a;
@@ -187,13 +196,62 @@ it("is there at every size, over nothing, and moves no request and no count", as
     for (const [index, one] of after.entries()) {
       const was = before.controls[index];
       if (was === undefined) continue;
-      // The list of projects gives up some of its width in a narrow window, and no more.
-      if (one.list && width < 1190) {
-        if (one.box[2] < 44 || one.box[1] !== was.box[1]) wrong.push(`${size}: list ${one.box}`);
-      } else if (`${one.box}` !== `${was.box}`) {
+      if (`${one.box}` !== `${was.box}`) {
         wrong.push(`${size}: ${one.is} moved from ${was.box} to ${one.box}`);
       }
     }
   }
   expect(wrong).toEqual([]);
+});
+
+it.each([1190, 1365])(
+  "moves nothing in a row so full that the name has given way, %i wide",
+  async (width) => {
+    await page.viewport(width, width === 1190 ? 705 : 900);
+    await city(["p", "q", "harbour-works", "lantern-shoal", "kite-fen"], "kite-fen");
+    await expect.element(page.getByText("So far:"), WAIT).toBeVisible();
+    await frames();
+    const before = { controls: controls(), bar: box(bar()) };
+    // The case this is about: only the mark of Taskville is left of the brand.
+    const name = [...bar().querySelectorAll("span")].find((e) => e.textContent === "Taskville");
+    expect(name === undefined ? "none" : getComputedStyle(name).display).toBe("none");
+    health = "shared";
+    await shown();
+    await frames();
+    expect({ controls: controls(), bar: box(bar()) }).toEqual(before);
+    const at = box(mark().element());
+    expect(at[0]).toBeGreaterThanOrEqual(0);
+    expect(controls().filter((one) => meet(at, one.box))).toEqual([]);
+  },
+);
+
+it("moves nothing on the narrowest phone with many who ask", async () => {
+  await page.viewport(320, 568);
+  await city(Array.from({ length: 12 }, (_, i) => `project-${i + 10}`));
+  await frames();
+  const before = { controls: controls(), bar: box(bar()) };
+  health = "shared";
+  await shown();
+  await frames();
+  expect({ controls: controls(), bar: box(bar()) }).toEqual(before);
+  const at = box(mark().element());
+  expect(at[0]).toBeGreaterThanOrEqual(0);
+  expect(controls().filter((one) => meet(at, one.box))).toEqual([]);
+});
+
+it.each([
+  [390, 844],
+  [320, 568],
+  [480, 360],
+])("keeps its sign on Taskville's mark under the desktop size, %i x %i", async (width, height) => {
+  await page.viewport(width, height);
+  health = "shared";
+  await city();
+  await shown();
+  const sign = box(mark().element().querySelector("svg") as Element);
+  const logo = box(bar().querySelector("svg") as Element);
+  expect(meet(sign, logo)).toBe(true);
+  expect(sign[0] + sign[2]).toBeLessThanOrEqual(logo[0] + logo[2] + 6);
+  expect(sign[1]).toBeGreaterThanOrEqual(0);
+  expect(controls().filter((one) => meet(sign, one.box))).toEqual([]);
 });
