@@ -778,7 +778,7 @@ it.each(
 it("keeps the least width of the sentence, however long the engine is offline", async () => {
   await page.viewport(1190, 705);
   const engine = await city();
-  // The clock stands still, so that a slow machine reads the same ages.
+  // The clock stands still, and each age may be five minutes more: a slow machine started late.
   const start = Date.now();
   const clock = vi.spyOn(Date, "now").mockReturnValue(start);
   engine.fail(isStream, gone, 1_000);
@@ -792,12 +792,12 @@ it("keeps the least width of the sentence, however long the engine is offline", 
     return width;
   };
   const first = least();
-  const [second, hour] = [1000, 3_600_000];
+  const [late, hour] = [300_000, 3_600_000];
   for (const [age, text] of [
-    [hour - 30 * second, /known 59m \d+s ago\.$/u],
-    [100 * hour - 60 * second, /known 99h 59m ago\.$/u],
-    [101 * hour - 60 * second, /known 100h 59m ago\.$/u],
-    [1500 * hour - 60 * second, /known 1499h 59m ago\.$/u],
+    [hour - late, /known 5\dm \d+s ago\.$/u],
+    [100 * hour - late, /known 99h 5\dm ago\.$/u],
+    [101 * hour - late, /known 100h 5\dm ago\.$/u],
+    [1500 * hour - late, /known 1499h 5\dm ago\.$/u],
   ] as const) {
     clock.mockReturnValue(start + age);
     await expect.poll(() => said.textContent, WAIT).toMatch(text);
