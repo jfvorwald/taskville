@@ -404,6 +404,75 @@ describe("no connection", () => {
   });
 });
 
+/** One rig with two projects, and whether a bound cut its agents or its projects. */
+const cut = (
+  first: WatchAgent[] | undefined,
+  { agents = false, projects = false }: { agents?: boolean; projects?: boolean } = {},
+) => ({
+  rigs: [
+    {
+      name: "Paper Tern",
+      online: true as const,
+      state: {
+        sessionName: "Tern",
+        ...(projects ? { more: true } : {}),
+        projects: [
+          ...(first === undefined
+            ? []
+            : [
+                { id: id(100), name: "Kite Fen", agents: first, ...(agents ? { more: true } : {}) },
+              ]),
+          { id: id(200), name: "Glass Reed", agents: [agent(9)] },
+        ],
+      },
+    },
+  ],
+});
+
+describe("a list that was cut", () => {
+  const request = asking(1, "2026-12-28T11:59:00Z");
+  const idleSince = (store: ReturnType<typeof createCityStore>) =>
+    Object.values(store.getState().projects.get(`r1:${id(100)}`)?.state?.activity ?? {}).find(
+      (a) => a.agentId === `r1:${id(2)}`,
+    )?.since;
+
+  for (const [name, gap] of [
+    ["agents", cut([agent(3)], { agents: true })],
+    ["projects", cut(undefined, { projects: true })],
+  ] as const) {
+    it(`of ${name} says of nobody left out that they have gone`, async () => {
+      const whole = cut([request, agent(2, { activity: "idle" })]);
+      const page = await live(whole);
+      const [first] = requestsIn(page.store);
+      const since = idleSince(page.store);
+      await wait(10_000);
+      page.stream1.view(gap);
+      await settle();
+      // The gap has arrived: the one who asks is not in the city.
+      expect(agentsIn(page.store)).not.toContain(`r1:${id(1)}`);
+      await wait(10_000);
+      page.stream1.view(whole);
+      await settle();
+      expect(requestsIn(page.store)).toEqual([first]);
+      expect(idleSince(page.store)).toBe(since);
+      page.feed.stop();
+    });
+  }
+
+  it("keeps nobody once a whole list is without them", async () => {
+    const whole = cut([request]);
+    const page = await live(whole);
+    const [first] = requestsIn(page.store);
+    // Its own project's list is whole, though the rig's other projects were cut.
+    page.stream1.view(cut([agent(3)], { projects: true }));
+    await settle();
+    page.stream1.view(whole);
+    await settle();
+    expect(requestsIn(page.store)).not.toEqual([first]);
+    page.feed.stop();
+  });
+});
+
 describe("a sign-in that is gone", () => {
   for (const [name, gone] of [
     ["401", (page: Awaited<ReturnType<typeof start>>) => page.relay.last().answer(401)],

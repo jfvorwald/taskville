@@ -22,6 +22,8 @@ export interface RigView {
   readonly projects: readonly WatchProject[];
   /** A bound cut its projects or agents. */
   readonly more: boolean;
+  /** It cut whole projects: one that is not listed may still be there. */
+  readonly projectsCut?: boolean;
 }
 
 /** The first of two equal IDs wins. */
@@ -70,7 +72,8 @@ function readRig(value: unknown, place: number): RigView {
     agents: parented(firsts(project.agents, agentIds)),
   }));
   const more = state.more === true || state.projects.some((project) => project.more === true);
-  return { place, name, state: "online", sessionName: state.sessionName, projects, more };
+  const { sessionName, more: projectsCut = false } = state;
+  return { place, name, state: "online", sessionName, projects, more, projectsCut };
 }
 
 /** The rigs of a view as it came, or nothing where it is not a view at all. */

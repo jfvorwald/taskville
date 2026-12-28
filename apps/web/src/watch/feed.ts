@@ -18,7 +18,17 @@ export interface RigLine {
   readonly more: boolean;
 }
 
-interface Asked {
+/** What is remembered of an agent, and the project it was last told of in. */
+interface Remembered {
+  readonly project: string;
+}
+
+interface Said extends Remembered {
+  readonly word: WatchActivity;
+  readonly since: string;
+}
+
+interface Asked extends Remembered {
   readonly since: string | undefined;
   readonly id: string;
 }
@@ -26,7 +36,7 @@ interface Asked {
 export function createFeed(now: () => number) {
   const keys = new Map<string, string>();
   /** By the agent's scoped ID. */
-  const words = new Map<string, { word: WatchActivity; since: string }>();
+  const words = new Map<string, Said>();
   const asking = new Map<string, Asked>();
   /** What was last put of each project, so that the same view changes nothing. */
   const put = new Map<string, string>();
@@ -52,7 +62,11 @@ export function createFeed(now: () => number) {
    * One ID while one request goes on; another where the rig said it was gone, or asks later. An
    * earlier time only puts the first one right. A rig that is silent says neither.
    */
-  function requestOf(id: string, { activity, needsSince }: WatchAgent): string | undefined {
+  function requestOf(
+    id: string,
+    project: string,
+    { activity, needsSince }: WatchAgent,
+  ): string | undefined {
     if (activity !== "needs_you") {
       asking.delete(id);
       return undefined;
@@ -60,26 +74,26 @@ export function createFeed(now: () => number) {
     const held = asking.get(id);
     const later = held?.since !== undefined && needsSince !== undefined && needsSince > held.since;
     const next = held !== undefined && !later ? held.id : `ask ${id} ${++requests}`;
-    asking.set(id, { since: needsSince ?? held?.since, id: next });
+    asking.set(id, { project, since: needsSince ?? held?.since, id: next });
     return next;
   }
 
   /** Since when the word has been said without a break, so far as the page has heard. */
-  function sinceOf(id: string, word: WatchActivity): string {
-    let held = words.get(id);
-    if (held?.word !== word) {
-      held = { word, since: new Date(now()).toISOString() };
-      words.set(id, held);
-    }
-    return held.since;
+  function sinceOf(id: string, project: string, word: WatchActivity): string {
+    const held = words.get(id);
+    const since = held?.word === word ? held.since : new Date(now()).toISOString();
+    words.set(id, { project, word, since });
+    return since;
   }
 
-  /** Forgets who a rig no longer tells of. A silent rig tells of nobody, and is kept. */
-  function forget(told: ReadonlySet<string>, kept: ReadonlySet<string>): void {
-    for (const held of [words, asking]) {
-      for (const id of held.keys()) {
-        const rig = id.slice(0, id.indexOf(":"));
-        if (!kept.has(rig) && !told.has(id)) held.delete(id);
+  /**
+   * Forgets who a rig no longer tells of. A silent rig tells of nobody, and is kept; so is one
+   * left out of a list that was cut, until a whole list is without them.
+   */
+  function forget(told: ReadonlySet<string>, mayBeThere: (id: string, project: string) => boolean) {
+    for (const held of [words, asking] as ReadonlyMap<string, Remembered>[]) {
+      for (const [id, { project }] of held) {
+        if (!told.has(id) && !mayBeThere(id, project)) (held as Map<string, Remembered>).delete(id);
       }
     }
   }
@@ -93,19 +107,23 @@ export function createFeed(now: () => number) {
       const silent = new Set<string>();
       const shown = new Set<string>();
       const told = new Set<string>();
+      /** Projects whose agents, and rigs whose projects, a bound cut. */
+      const cut = new Set<string>();
       const lines = rigs.map((rig): RigLine => {
         const key = keyOf(rig, taken);
         if (rig.state === "online") online.add(key);
         else silent.add(key);
+        if (rig.projectsCut === true) cut.add(key);
         for (const project of rig.projects) {
           const projectId = `${key}:${project.id}`;
           shown.add(projectId);
+          if (project.more === true) cut.add(projectId);
           const agents = project.agents.map((agent): Placed => {
             const id = `${key}:${agent.id}`;
             told.add(id);
             const parent = agent.parent === undefined ? undefined : `${key}:${agent.parent}`;
-            const since = sinceOf(id, agent.activity);
-            return { agent, id, parent, since, request: requestOf(id, agent) };
+            const since = sinceOf(id, projectId, agent.activity);
+            return { agent, id, parent, since, request: requestOf(id, projectId, agent) };
           });
           const name = rig.name ?? `Rig ${rig.place}`;
           const sessionName = rig.sessionName ?? "Session";
@@ -132,7 +150,10 @@ export function createFeed(now: () => number) {
         put.delete(projectId);
         city.removeProject(projectId);
       }
-      forget(told, silent);
+      forget(told, (id, project) => {
+        const rig = id.slice(0, id.indexOf(":"));
+        return silent.has(rig) || cut.has(shown.has(project) ? project : rig);
+      });
       followed = online;
       return lines;
     },
