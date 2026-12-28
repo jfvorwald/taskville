@@ -1,0 +1,71 @@
+# Watch-only live view, local half (M12)
+
+Brief: [stage 4](../../handoffs/M11-START.md). Look: the approved JAQ Studios picture of study A. Gate: [G10](https://github.com/jfvorwald/taskville/issues/567). This plan covers what may be built before the gate: everything on one machine, on `127.0.0.1`, with synthetic data. Nothing is hosted, nothing leaves the machine, no setting outside the repository is written.
+
+## What is built
+
+```text
+engine (rig 1) --observer stream--> publisher --safe fields only--> relay --SSE--> watch page
+                                                     ^
+two simulated rigs (fixture) -------------------------+
+```
+
+1. **Contract** (`packages/protocol/src/watch.ts`). The safe list as strict Zod schemas. An unknown field is an error, at the relay and in the page.
+2. **Projection** (`packages/domain/src/watch/`). A pure function from a project's state, chosen names and a rig secret to the safe fields. It reads named fields and copies nothing whole.
+3. **Publisher** (`apps/cli`, `taskville watch ...`). Reads the engine as an observer, projects, sends. Takes no instruction from the relay.
+4. **Relay** (`apps/relay`, new). One Hono app with a `fetch` handler, so that the same code runs on Node here and in a Worker later. The sign-in check is the one in `deploy/staging/src/access.ts`, with a local signer in tests and the rehearsal. No route answers, reads code or opens anything.
+5. **Watch page** (`apps/web`, `surface="watch"`). The same client, fed from the relay instead of the engine.
+
+## The safe list
+
+| Field | From | Rule |
+| --- | --- | --- |
+| rig name | given to the rig's key at the relay when the owner adds the rig | a rig cannot rename itself or take another's name |
+| project name | chosen on the rig with `taskville watch name` | up to 24 characters, no control or direction characters. Not chosen: "Project 1". Never a folder or the engine's name for it |
+| name of main sessions | one alias per rig, chosen | default "Session". Never the account's name |
+| start of a session | to the minute, only where the start was recorded | tells namesakes apart, as in the approved picture. First sight is never sent as a start |
+| kind, and whose helper | session or helper, parent by ID | helpers are called "Helper" |
+| activity | one word, from `selectors/presence.ts` | the same word the local page uses for waiting, failed and working. "unknown" where the engine only guesses |
+| needs you, since | an open request of that agent, to the second | the time alone. No kind, tool or text. A guessed request is marked "possibly" |
+| IDs | keyed hash with an ID secret that never leaves the rig and is not its key | 16 characters, not to be matched between rigs or tried out by the relay |
+| more | true where a bound cut the list | 64 projects, 200 agents, 64 KiB per state |
+
+IDs, start times and `more` are not in the brief's list. They are shown to the owner at G10 like the rest. Everything else is dropped: commands, code, prompts, titles, task names, messages, paths, branches, commits, costs, models, tool names, quips, host and user names. Closed agents are not sent, unless a request of theirs is still open.
+
+What even this list tells somebody who watches for a week: working hours, how long the owner takes to answer, how many sessions run, and start times that can be laid beside public commits. That goes to G10 in these words.
+
+## Rules
+
+- **Never holds a prompt.** The engine counts only a paired window that is not an observer. The publisher uses the command-line token and asks as an observer. The milestone's first test runs the real publisher with no window open: a permission request goes to the terminal at once. `viewer-presence.test.ts` already covers the route; this covers a publisher that somebody later changes to a paired session.
+- **Loopback until G10.** The publisher refuses any other relay address, follows no redirect and uses no proxy from the environment. The relay binds `127.0.0.1` and checks `Host` and `Origin` as the engine does. Lifting this is a change of its own, after the owner's answer and with the approved wording.
+- **On is visible, off is one command.** `watch on` prints the exact state it would send, encoded by the code that sends it, and asks. `watch status` says since when, where to and what was sent last. `watch off` stops, whether or not the relay answers. The publisher keeps a small state file in the Taskville home; the engine only reads it and says so on a read route it has, and the local page shows "Shared". No new right for any token.
+- **Each rig has its own key,** made at the relay (`relay add <name>`, `relay cancel <name>`, `relay list`). 32 random bytes, kept on the rig with mode 0600, at the relay as a digest. It can write one rig's state and read nothing. Cancelling works without the rig and ends its access at once.
+- **What the relay keeps:** rig, name, digest, last heard. The latest state is in memory only. No history, no names in logs. After a restart every rig is there, offline until it is heard.
+- **Silence is offline.** The publisher sends when the projected bytes changed, at most four times a second, and every 15 s. So the time of a send tells nothing the state does not. After 45 s the relay marks the rig offline by its own clock, its agents leave the counts, and the page says when it was last heard. One rig offline does not make the others partial.
+- **A hostile rig or relay:** bounds and rate are enforced at the relay, IDs are scoped by rig, text is checked again in the page, errors are codes without content.
+
+## Tickets
+
+| ID | Title | After | Owns | Done when |
+| --- | --- | --- | --- | --- |
+| M12.01 | [The safe list as a contract and a projection](https://github.com/jfvorwald/taskville/issues/690) | - | `packages/protocol/src/watch.ts`, `packages/domain/src/watch/` | Canary text in every string of the state, also in fields added later, appears nowhere in the output. The three-rig fixture with its aliases passed in matches the study |
+| M12.02 | [Let the city take its projects from another source](https://github.com/jfvorwald/taskville/issues/684) | M11.44, M11.45 | `apps/web/src/wiring/liveCity.ts`, a source interface in `apps/web/src/data/` | The engine source behaves as before, all page tests unchanged. A second source in tests feeds the same city without a pairing, a timeline or a project list |
+| M12.03 | [A publisher that reads, projects and sends](https://github.com/jfvorwald/taskville/issues/685) | 01 | `apps/cli/src/watch/`, the engine client shared with `events.ts` | The test above. A minute of the fixture on the wire holds only safe fields. Restart of either side. No proxy, no redirect |
+| M12.04 | [A relay that only shows](https://github.com/jfvorwald/taskville/issues/686) | 01 | `apps/relay/` | A list of all routes is a test. Cancelled and wrong key, signed out, oversized, unknown field, flood, silent rig, slow viewer, restart |
+| M12.05 | [On, off, status, names, and "Shared" on the local page](https://github.com/jfvorwald/taskville/issues/687) | 03 | `apps/cli/src/commands/watch.ts`, `main.ts`, one engine read route, the header | Each command in `contracts/cli.md`. The mark goes on and off with the publisher, also after a crash |
+| M12.06 | [The watch page](https://github.com/jfvorwald/taskville/issues/688) | 02, 04 | `apps/web/src/watch/`, page entry, rigs in the header | The approved picture side by side at the same moment, four themes, day and night, phone, 480 x 360. Rigs online and offline. No request for input, answer or launcher, and none reachable |
+| M12.07 | [Rehearsal on one machine and the paper for G10](https://github.com/jfvorwald/taskville/issues/689) | 05, 06 | `docs/tasks/`, draft wording | Three rigs, one silent. Bytes on the wire searched for canaries. A `security-review` pass. Both lists of fields side by side with what each reveals. Costs, access and exact wording |
+
+**After G10:** starting again after a restart (systemd, launchd, a Windows task), the pull request in the JAQ Studios repository, staging. The first needs the real address and machines this one cannot stand in for. The other two are hosted work.
+
+## Complexity tracking
+
+| New | Why | Simpler, and why not |
+| --- | --- | --- |
+| `apps/relay` | the engine must not be reachable from outside, and it can hold prompts | a tunnel or an embedded page: ruled out by the brief |
+| a source interface in the page | one client for both, as the brief asks | a second page: a second copy of the interface |
+| a second secret on the rig | stable IDs keep a robot in its place, and the engine's IDs contain names | sending the engine's IDs, or hashing them with the key the relay knows |
+
+## For the owner at G10
+
+Whether #432 is lifted, who can open the page, the monthly cost, the safe list or the fuller one, and the exact wording for ARCHITECTURE.md sections 4 ("One process, one port") and 13, the constitution ("Local mode binds loopback only") and `docs/guide/privacy.md` ("Nothing leaves your machine"). No default is applied to these.
