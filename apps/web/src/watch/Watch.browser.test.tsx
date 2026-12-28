@@ -205,6 +205,28 @@ describe("the header", () => {
       .toBeVisible();
   });
 
+  it.each([
+    [320, 640],
+    [390, 844],
+    [480, 360],
+  ])("is one row at %i by %i", async (width, height) => {
+    await page.viewport(width, height);
+    await mount();
+    const summary = page.getByRole("button", { name: /3 rigs, 1 offline/ });
+    await expect.element(summary, WAIT).toBeVisible();
+    const middle = (element: Element) => {
+      const box = element.getBoundingClientRect();
+      return (box.top + box.bottom) / 2;
+    };
+    const row = middle(summary.element());
+    for (const name of [/need you|needs you/, /^Agents \d+$/, /^Settings$/]) {
+      const button = page.getByRole("button", { name });
+      await expect.element(button, WAIT).toBeVisible();
+      expect(Math.abs(middle(button.element()) - row)).toBeLessThan(8);
+      expect(button.element().getBoundingClientRect().right).toBeLessThanOrEqual(width);
+    }
+  });
+
   it("shows one rig that cannot be read by its place, and keeps the others", async () => {
     const shown = everydayView();
     const [first, second, third] = shown.rigs;
@@ -269,8 +291,16 @@ describe("the cards", () => {
     await page.viewport(480, 360);
     await mount();
     await expect.poll(asking, WAIT).toHaveLength(2);
-    for (const card of asking())
+    for (const card of asking()) {
       await expect.poll(() => card.textContent, WAIT).toContain("Needs you");
+      // The rig is read, not only held.
+      const rig = card.querySelector<HTMLElement>("[data-rig]");
+      expect(rig?.textContent).toMatch(/Tern|Heron/);
+      expect(rig?.getBoundingClientRect().height).toBeGreaterThan(0);
+      expect(rig?.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        card.getBoundingClientRect().bottom,
+      );
+    }
     for (const never of NEVER) expect(told()).not.toMatch(never);
   });
 

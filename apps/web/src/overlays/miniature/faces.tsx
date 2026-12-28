@@ -115,7 +115,7 @@ export const CardFace = memo(function CardFace(props: CardFaceProps) {
       )}
       {card.onTheWay && <span className={styles.detail}>on the way</span>}
       {card.rig !== undefined && (
-        <span className={styles.detail}>
+        <span className={styles.detail} data-rig="">
           <bdi>{card.rig}</bdi>
         </span>
       )}

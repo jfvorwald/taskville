@@ -187,7 +187,11 @@ export function DesktopHeader(props: DesktopHeaderProps) {
   const recorded = liveNeedsYou !== undefined;
   const waiting = liveNeedsYou ?? needsYou;
   return (
-    <div className={small ? `${styles.bar} ${styles.small}` : styles.bar} data-whole="">
+    <div
+      className={small ? `${styles.bar} ${styles.small}` : styles.bar}
+      data-whole=""
+      data-fed={page === undefined ? undefined : ""}
+    >
       <ReleaseBanner release={release} />
       <div className={styles.brand}>
         <svg className={styles.mark} viewBox="0 0 24 24" aria-hidden="true">

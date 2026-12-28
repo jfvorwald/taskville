@@ -1,12 +1,3 @@
-.watch {
-  display: contents;
-}
-
-/* No History button: the header keeps no room for one. */
-.watch [data-testid="overlay-root"] {
-  --tv-history-width: 0px !important;
-}
-
 .rigs,
 .rigList {
   display: flex;

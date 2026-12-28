@@ -7,7 +7,6 @@ import { startWiring } from "../wiring/index.ts";
 import { Panel } from "./Panel.tsx";
 import { Feeding, Foot, More, Rigs, Trouble } from "./parts.tsx";
 import type { ViewSource } from "./source.ts";
-import styles from "./watch.module.css";
 
 export interface WatchAppProps {
   readonly source: ViewSource;
@@ -44,10 +43,7 @@ export function WatchApp({ source, name = "Taskville", signIn = reload }: WatchA
   return (
     <Feeding.Provider value={feeding}>
       <Page.Provider value={parts}>
-        {/* No History stands in the header, so no room is kept for it. */}
-        <div className={styles.watch}>
-          <SceneRoot surface="watch" source={source} />
-        </div>
+        <SceneRoot surface="watch" source={source} />
       </Page.Provider>
     </Feeding.Provider>
   );
