@@ -69,8 +69,8 @@ describe("closing", () => {
     for (const socket of sockets.splice(0)) socket.destroy();
   });
 
-  /** What a client got until its connection ended, sending `text` once it is open. */
-  function client(port: number, text = ""): { open: Promise<void>; ended: Promise<string> } {
+  /** A client that sends `text` once its connection is open. */
+  function client(port: number, text = "") {
     const socket = connect(port, "127.0.0.1");
     sockets.push(socket);
     let got = "";
@@ -84,12 +84,12 @@ describe("closing", () => {
       socket.once("close", () => resolve(got));
       socket.on("error", () => {});
     });
-    return { open, ended };
+    return { open, ended, got: () => got, over: () => socket.destroyed };
   }
 
   const get = (path: string) => `GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n`;
   const forever = () =>
-    new Response(new ReadableStream({ start: (c) => c.enqueue(Buffer.from("on")) }));
+    new Response(new ReadableStream({ start: (c) => c.enqueue(Buffer.from("first words")) }));
 
   async function serverOf(app: Hono<AppEnv>) {
     const server = await startServer({ app, port: await freePort() });
@@ -112,10 +112,10 @@ describe("closing", () => {
   it("does not wait for a stream that goes on", async () => {
     const { port, closed } = await serverOf(new Hono<AppEnv>().get("/stream", forever));
     const page = client(port, get("/stream"));
-    await page.open;
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await expect.poll(page.got).toContain("first words");
+    expect(page.over()).toBe(false);
     expect(await closed()).toBeLessThan(2000);
-    expect(await page.ended).toContain("on");
+    await page.ended;
   });
 
   it("lets an answer that is on its way arrive", async () => {
