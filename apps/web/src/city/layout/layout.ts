@@ -555,8 +555,10 @@ export function buildCityLayout(): CityLayout {
     [-1.2, 0, 1.2].map((x) => [x, CELL - 3.2]),
     0,
     [
-      { kind: "bench", x: 0, z: CELL - 1.8, halfX: 1.4, halfZ: 0.3 },
-      { kind: "lamp", x: 2.8, z: CELL - 0.6, halfX: 0.15, halfZ: 0.15 },
+      // Far enough in front of them that, from the camera, it covers none of their feet or ring.
+      { kind: "bench", x: 0, z: CELL - 0.4, halfX: 1.4, halfZ: 0.3 },
+      // Its post too: nearer, it crossed two of their rings.
+      { kind: "lamp", x: 2.8, z: CELL + 1, halfX: 0.15, halfZ: 0.15 },
     ],
   );
 
