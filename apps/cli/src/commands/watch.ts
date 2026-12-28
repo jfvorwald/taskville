@@ -6,10 +6,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import {
-  openPrivateHome,
-  privateHomeProblem,
-} from "@taskville/engine/src/config/private-files.ts";
+import { openPrivateHome, privateHomeProblem } from "@taskville/engine/src/config/private-files.ts";
 import type { ProjectsResponse } from "@taskville/protocol";
 import { LiveEngineClient } from "../city-stream.ts";
 import { isAbort } from "../client.ts";
