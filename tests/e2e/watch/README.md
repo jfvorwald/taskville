@@ -6,11 +6,13 @@ writes nothing of this account: the programs get a throwaway `HOME`.
 
 ## To look at it
 
-1. Build the watch page (#688): `pnpm --filter @taskville/web run build:watch`.
+1. Build the watch page: `pnpm --filter @taskville/web run build:watch`, which comes with #688.
 2. `pnpm rehearse:watch --page apps/web/dist-watch`
 3. Open the one link it prints. Ctrl-C ends everything.
 
-Without `--page`, a stand-in page lists what the relay sends.
+Without `--page`, a stand-in page lists what the relay sends. The sessions of the first round
+started minutes apart; from the second on they start together, and the page tells them apart by a
+mark such as `#6e6`.
 
 ## To check it
 
@@ -23,7 +25,8 @@ pnpm rehearse:watch --memory           # the relay's memory over ten minutes of 
 ```
 
 `--browser` uses the Playwright of `apps/web` and its Chromium (`PLAYWRIGHT_BROWSERS_PATH` where
-that is kept elsewhere). No proxy is used, whatever the environment says.
+that is kept elsewhere), with a throwaway home of its own. No proxy is used, whatever the
+environment says.
 
 | File | What it proves |
 | --- | --- |

@@ -52,6 +52,7 @@ async function open(viewport: { width: number; height: number }): Promise<Page> 
 beforeAll(async () => {
   s = await stage({
     names: APPROVED,
+    dated: true,
     through: async (relay, signing) => {
       const started = await startFront({
         relayPort: () => relay.port,
@@ -62,7 +63,7 @@ beforeAll(async () => {
       return started;
     },
   });
-  browser = await launchChromium();
+  browser = await launchChromium(s.dir);
   s.stack.add(() => browser.close());
   const others = await s.others(() => front);
   silence = () => others.b.silence();
@@ -176,6 +177,12 @@ describe("the watch page through the front", () => {
     errors.length = 0;
     await s.relay.stop();
     await shows("no connection", async () => (await body()).includes("No connection since"));
+    // Without a connection a rig that was on is not said to be on still; a silent one stays so.
+    expect((await rigs()).map((rig) => rig.split(",")[0])).toEqual([
+      RIG,
+      SIM_A,
+      `${SIM_B} · offline`,
+    ]);
     await s.relay.start();
     await shows("the rigs again", async () => {
       const text = await body();
@@ -190,24 +197,44 @@ describe("the watch page through the front", () => {
 
   it("shows nobody once the sign-in ends", async () => {
     errors.length = 0;
-    // A sign-in with a few seconds left: the relay ends the view when they are over.
-    signInEnds = Math.floor(Date.now() / 1000) + 25;
     await s.relay.stop();
+    await shows("no connection", async () => (await body()).includes("No connection since"));
+    // A sign-in with some seconds left, for the page to come back with.
+    signInEnds = Math.floor(Date.now() / 1000) + 45;
     await s.relay.start();
-    await shows("the view again", async () => !(await body()).includes("No connection"), 20_000);
+    // Somebody who was not there before the restart: what shows him came from the new relay.
+    await s.engine.hook("claude-code", {
+      session_id: "late-comer",
+      cwd: s.show.projects[0]?.root,
+      hook_event_name: "SessionStart",
+      source: "startup",
+    });
+    await shows("eight agents", async () => /Agents\s+8\b/.test(await body()));
     expect(await rigs()).toHaveLength(3);
-    await shows("the sign-in ended", async () =>
-      (await body()).includes("Your sign-in has ended."),
+    expect(Date.now() / 1000).toBeLessThan(signInEnds);
+    await shows(
+      "the sign-in ended",
+      async () => (await body()).includes("Your sign-in has ended."),
+      75_000,
     );
+    // The relay ended the view when the sign-in's time was over, and not before.
+    expect(Date.now() / 1000).toBeGreaterThanOrEqual(signInEnds);
     expect(await rigs()).toEqual([]);
+    await shows("nobody left", async () => /Agents\s+0\b/.test(await body()));
     const text = await body();
     for (const word of [RIG, SIM_A, SIM_B, ...APPROVED.projects, APPROVED.session, "Needs you"]) {
       expect(text).not.toContain(word);
     }
-    await shows("nobody left", async () => /Agents\s+0\b/.test(await body()));
-    expect(await body()).toMatch(/\b0 need you/);
+    // Nor in what only a screen reader is told, which is in the markup and not to be seen.
+    const markup = await page
+      .locator("body")
+      .evaluateAll((items) => items.map((item) => item.textContent ?? "").join(""));
+    for (const word of [RIG, SIM_A, SIM_B, ...APPROVED.projects, APPROVED.session, "waiting"]) {
+      expect(markup).not.toContain(word);
+    }
+    expect(text).toMatch(/\b0 need you/);
     expect(text).toContain("Sign in again");
     for (const error of errors) expect(error).toMatch(/^Failed to load resource/);
     await taken(page, "signed-out.png");
-  }, 120_000);
+  }, 150_000);
 });
