@@ -1,5 +1,6 @@
 import {
   type ReactNode,
+  useContext,
   useEffect,
   useLayoutEffect,
   useReducer,
@@ -16,6 +17,7 @@ import type { ProjectsSource } from "../../wiring/agentWords.ts";
 import { AGENTS_BUTTON, drawer } from "../agent-list/drawer.ts";
 import { isPointSource } from "../host/anchors.ts";
 import type { OverlayProps } from "../host/types.ts";
+import { Page } from "../page.ts";
 import { WaitingCount } from "./counts.tsx";
 import { useCovered } from "./covered.ts";
 import { CardFace } from "./faces.tsx";
@@ -49,12 +51,20 @@ export interface ReadingProps
 /** How often the ages move on. */
 const TICK_MS = 1000;
 const nothing = () => {};
+const unfollowed = () => () => {};
+const untroubled = () => false;
 
 export function Reading(props: ReadingProps) {
   const { size, alone, store, projects, connectionOf, selection, mode, recent } = props;
   const { surface, anchors } = props;
   const { settingsOpen = false } = props;
   const { selectedId } = selection;
+  // A fed page that hears nothing does not say that nobody needs anything.
+  const page = useContext(Page);
+  const deaf = useSyncExternalStore(
+    page?.troubled.subscribe ?? unfollowed,
+    page?.troubled.getSnapshot ?? untroubled,
+  );
   const { rows, breakTime, listed } = useCardList({
     store,
     projects,
@@ -183,7 +193,7 @@ export function Reading(props: ReadingProps) {
         >
           <div className={styles.slots} data-testid="compact-slots">
             {requests.slice(0, 2).map((card) => face(card))}
-            {requests.length === 0 && <p className={styles.quiet}>Nothing needs you</p>}
+            {requests.length === 0 && !deaf && <p className={styles.quiet}>Nothing needs you</p>}
           </div>
           <div className={styles.foot}>
             <div className={styles.change}>{recent}</div>
@@ -220,6 +230,7 @@ export function Reading(props: ReadingProps) {
         {undrawn}
         {waiting}
         {cards.map((card) => face(card))}
+        {page !== undefined && <page.More />}
         {recent}
       </div>
     </>

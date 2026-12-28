@@ -15,6 +15,14 @@ import { type Card, createCardModel } from "./model.ts";
 /** One set of request numbers for the page, so that a request keeps its number at every size. */
 const NUMBERS = { live: new Map<string, number>(), history: new Map<string, number>() };
 
+/** Frees the numbers of projects that are not to stay, where projects come and go (M12.06). */
+export function forgetNumbersOf(stays: (projectId: string) => boolean): void {
+  for (const key of NUMBERS.live.keys()) {
+    const [projectId] = JSON.parse(key.slice("request:".length)) as [string];
+    if (!stays(projectId)) NUMBERS.live.delete(key);
+  }
+}
+
 /** For a test that shares its page with others: no number has been given yet. */
 export function forgetNumbers(): void {
   NUMBERS.live.clear();
@@ -80,6 +88,6 @@ export function useCardList(props: CardListProps) {
 
 /** How long a request has waited, as its card says it; nothing where nobody was told since when. */
 export const waited = (card: Card, at: number): string | undefined =>
-  card.request === undefined || card.request.openedAt === UNTIMED
+  card.request === undefined || (card.request.openedAt === UNTIMED && card.request.timed !== true)
     ? undefined
     : formatWaiting(knownUntil(card.request.knownAt, at) - Date.parse(card.request.openedAt));

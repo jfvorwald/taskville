@@ -600,6 +600,45 @@
   }
 }
 
+/* A page fed by another source (M12.06) has no History: no room is kept for it, and its list of
+   computers stands where the list of projects does. */
+.bar[data-fed] {
+  --tv-history-width: 0px;
+}
+
+.bar.small[data-fed] .actions {
+  padding-inline-end: 52px;
+}
+
+.bar.small[data-fed] > .filters {
+  flex: 1 1 0;
+  min-width: 44px;
+}
+
+.bar.small[data-fed] > .filters .action {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 439px) {
+  .bar.small[data-fed] .brand span {
+    display: none;
+  }
+
+  .bar.small[data-fed] {
+    padding-inline: 8px;
+  }
+}
+
+@media (max-width: 359px) {
+  .bar.small[data-fed] > .filters .action {
+    font-size: 0.75rem;
+  }
+}
+
 /* A place for what another owner draws: it takes no room of its own. */
 .slot {
   display: contents;

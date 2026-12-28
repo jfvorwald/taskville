@@ -1,7 +1,8 @@
-import { useSyncExternalStore } from "react";
+import { useContext, useSyncExternalStore } from "react";
 import { Button, Label, Radio, RadioGroup, Switch } from "react-aria-components";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import type { OverlayDefinition, OverlayProps } from "../host/types.ts";
+import { Page } from "../page.ts";
 import { StrictAttributionSection } from "./attribution/StrictAttributionSection.tsx";
 import { BreakTimeSection } from "./breaks/BreakTimeSection.tsx";
 import { KeysSection } from "./keys/KeysSection.tsx";
@@ -45,6 +46,8 @@ export function SettingsPanel({
   onThemeChange = (id) => store.set("theme", id),
 }: SettingsPanelProps) {
   const values = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  // A fed page has no code, no messages and no session files to choose about.
+  const watching = useContext(Page) !== undefined;
   const state = useSettingsOpen();
   const [open] = state;
   const toggle = useToggleSettings(state);
@@ -127,17 +130,21 @@ export function SettingsPanel({
           >
             Desktop notifications
           </Switch>
-          <label className={styles.check}>
-            <input
-              type="checkbox"
-              role="switch"
-              checked={values.privacyMode}
-              aria-checked={values.privacyMode}
-              onChange={(event) => store.set("privacyMode", event.target.checked)}
-            />
-            Hide code in the city
-          </label>
-          <StrictAttributionSection store={store} />
+          {!watching && (
+            <>
+              <label className={styles.check}>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={values.privacyMode}
+                  aria-checked={values.privacyMode}
+                  onChange={(event) => store.set("privacyMode", event.target.checked)}
+                />
+                Hide code in the city
+              </label>
+              <StrictAttributionSection store={store} />
+            </>
+          )}
           <BreakTimeSection store={store} />
           <KeysSection store={store} />
         </div>

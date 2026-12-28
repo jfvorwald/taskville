@@ -1,5 +1,6 @@
 import type { MovementLabel } from "../../city/movement/labels.ts";
 import { type ViewerContext, viewerCapabilities } from "../../data/capabilities.ts";
+import type { Fed, Untold } from "../../data/citySource.ts";
 import type { ScopedAgent } from "../../data/cityTypes.ts";
 import {
   type Description,
@@ -9,7 +10,7 @@ import {
   setAside,
 } from "../../data/describe.ts";
 import { compareTimestamps, type PendingRequest, type ProjectState } from "../../data/domain.ts";
-import type { Identities } from "../../data/identity.ts";
+import { type Identities, localTime } from "../../data/identity.ts";
 import { identifyOnPage, RUNTIMES, scopedAgents } from "../../data/naming.ts";
 import type { DescribedProject } from "../../wiring/agentWords.ts";
 import { isSessionOnlyTool } from "../action-card/sessionPreview.ts";
@@ -33,6 +34,8 @@ export interface CardRequest {
   /** Its own `requestRef`, then those of the requests that the shown state merged into it. */
   readonly refs: string;
   readonly openedAt: string;
+  /** `openedAt` was sent, also where it reads as the stand-in for no time. */
+  readonly timed?: true;
   /** Its project's `knownAt`, where that is not live: the wait stops there. */
   readonly knownAt?: number;
   /** Where it can be answered, as an invitation. Never an answer in itself. */
@@ -51,7 +54,11 @@ export interface Card {
   readonly name: string;
   /** The time that tells namesakes apart, set off from the name. */
   readonly time?: string;
+  /** A fed page's other such sign, which stands apart from a name that was sent (M12.06). */
+  readonly mark?: string;
   readonly project?: string;
+  /** The computer the agent runs on, where the page is fed by several (M12.06). */
+  readonly rig?: string;
   readonly action: string;
   /** What `action` answers to, said but not shown: an amber card is itself the need. */
   readonly need?: string;
@@ -288,6 +295,31 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
     }
   }
 
+  /**
+   * A fed page's name is the one that was sent, whole, however it reads, and its time is the start
+   * that was sent and no other (M12.06).
+   */
+  function sent(
+    { agent }: Person,
+    painted: string,
+    timeZone: string,
+  ): Pick<Card, "name" | "time" | "mark"> {
+    const identity = identities?.get(agent.key);
+    const startedAt = agent.session?.startedAt;
+    // Where the start tells namesakes apart it may need its seconds for that.
+    const time =
+      identity?.from === "time"
+        ? identity.suffix
+        : startedAt === undefined
+          ? undefined
+          : localTime(startedAt, timeZone);
+    return {
+      name: identity?.name ?? painted,
+      ...(time === undefined ? {} : { time }),
+      ...(identity?.from === "sign" ? { mark: identity.suffix as string } : {}),
+    };
+  }
+
   function build(input: ModelInput): Card[] {
     const known = people(input);
     dueAt = Number.POSITIVE_INFINITY;
@@ -344,12 +376,21 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
       }
       painted.set(row.id, kept);
       const second = oneQuoted([row.name, action], lines);
+      // Several computers feed the page: the card says which.
+      const rig = (person?.agent.agent as Fed | undefined)?.rig;
+      const said =
+        rig === undefined || input.privacy
+          ? {
+              name: split?.[1] ?? row.name,
+              ...(split?.[2] === undefined ? {} : { time: split[2] }),
+            }
+          : sent(person as Person, row.name, input.timeZone);
       const card: Card = {
         key: `agent:${row.id}`,
         agentId: row.id,
         ...(person === undefined ? {} : { projectId: person.project.projectId }),
-        name: split?.[1] ?? row.name,
-        ...(split?.[2] === undefined ? {} : { time: split[2] }),
+        ...said,
+        ...(rig === undefined ? {} : { rig }),
         ...(description?.project === undefined ? {} : { project: description.project }),
         action,
         second,
@@ -372,11 +413,16 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
           asking.length === 1
             ? undefined
             : person.inWords({ ...person.agent, requests: [request] });
+        const sentence = requestSentence(own?.line ?? card.action, own ?? person.description);
         requests.push({
           card: {
             ...card,
             key: requestKey(person.project.projectId, request.id),
-            ...requestSentence(own?.line ?? card.action, own ?? person.description),
+            ...sentence,
+            // A fed page's card and panel are all there is of somebody: a helper's still say whose.
+            ...(card.rig === undefined || row.parent === undefined
+              ? {}
+              : { second: [...sentence.second, row.parent] }),
             urgent: true,
           },
           request: {
@@ -385,6 +431,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
               .map((id) => requestRef(person.project.projectId, id))
               .join(" "),
             openedAt: request.openedAt,
+            ...((request as Untold).timed === true ? { timed: true as const } : {}),
             ...(person.project.knownAt === undefined ? {} : { knownAt: person.project.knownAt }),
             ...(offer === undefined ? {} : { offer }),
           },

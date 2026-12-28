@@ -42,6 +42,21 @@ export interface CityFeed {
  */
 export const UNTIMED = "9999-12-31T23:59:59Z";
 
+/**
+ * Marks a record whose source was told less than the reducer's shape asks for: of a request not
+ * what kind it is, of a running call only that somebody works.
+ */
+export interface Untold {
+  readonly untold?: true;
+  /** Of a request: its time was sent, whatever it reads; it is not the stand-in for none. */
+  readonly timed?: true;
+}
+
+/** On an agent a source was fed by several computers: the one it runs on, which its card says. */
+export interface Fed {
+  readonly rig?: string;
+}
+
 /** The local engine, under the page's pairing: one city stream and the reads it asks for. */
 export function engineSource({
   secret,

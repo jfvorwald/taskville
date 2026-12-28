@@ -20,6 +20,7 @@ import { useCovered } from "../miniature/covered.ts";
 import { tinted } from "../miniature/faces.tsx";
 import { useCardList } from "../miniature/list.ts";
 import type { Card } from "../miniature/model.ts";
+import { Page } from "../page.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import styles from "./agent-list.module.css";
 import { DrawerHost, drawer, openList, returnFocus } from "./drawer.ts";
@@ -46,10 +47,11 @@ function Command({ command }: { command: string }) {
 
 /** The project, by name and colour, and where a request can be answered. */
 function Where({ card }: { card: Card | undefined }) {
-  if (card?.project === undefined && card?.request?.offer === undefined) return null;
+  if (card?.project === undefined && card?.request?.offer === undefined && !card?.rig) return null;
   return (
     <span className={styles.where} style={tinted(card)}>
       {card.project !== undefined && <bdi className={styles.project}>{card.project}</bdi>}
+      {card.rig !== undefined && <bdi>{card.rig}</bdi>}
       {card.request?.offer !== undefined && <span>{card.request.offer}</span>}
     </span>
   );
@@ -85,6 +87,7 @@ export function AgentList({
   store,
 }: OverlayProps & { store?: DataStore }) {
   const wide = useDesktop();
+  const page = useContext(Page);
   const hosted = useContext(DrawerHost);
   const desktop = wide || hosted;
   const open = useSyncExternalStore(drawer.subscribe, drawer.getSnapshot);
@@ -204,7 +207,12 @@ export function AgentList({
           items={rows}
           dependencies={[facts]}
           renderEmptyState={() =>
-            mode === "live" ? <EmptyGuidance /> : <p className={styles.empty}>No agents yet</p>
+            // Nothing is run from a fed page.
+            mode === "live" && page === undefined ? (
+              <EmptyGuidance />
+            ) : (
+              <p className={styles.empty}>No agents yet</p>
+            )
           }
         >
           {(row) => (
@@ -225,6 +233,7 @@ export function AgentList({
             </GridListItem>
           )}
         </GridList>
+        {page !== undefined && <page.More />}
         <div className={styles.queues}>
           <TeamTaskQueue
             {...(store === undefined ? {} : { store: source?.store ?? store })}

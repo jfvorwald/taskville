@@ -1,4 +1,5 @@
-import { useSyncExternalStore } from "react";
+import { useContext, useSyncExternalStore } from "react";
+import { Page } from "../../page.ts";
 import styles from "../settings.module.css";
 import { getSettingsStore, type SettingsStore } from "../store.ts";
 
@@ -17,12 +18,18 @@ const KEYS: readonly (readonly [string, string])[] = [
   ["Escape", "Close what is on top, then leave History"],
 ];
 
+/** Where there is no History: no key opens it, and Escape has nothing to leave. */
+const UNRECORDED = KEYS.filter(([key]) => key !== "H" && key !== "F").map(
+  ([key, does]) => [key, key === "Escape" ? "Close what is on top" : does] as const,
+);
+
 /**
  * The keys (M11.18), and the one setting that turns the single keys off. Escape and Alt+Shift+N
  * always work. No key allows or denies a request.
  */
 export function KeysSection({ store = getSettingsStore() }: KeysSectionProps) {
   const values = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  const keys = useContext(Page) === undefined ? KEYS : UNRECORDED;
   return (
     <div className={styles.group} data-testid="settings-keys">
       <label className={styles.check}>
@@ -36,7 +43,7 @@ export function KeysSection({ store = getSettingsStore() }: KeysSectionProps) {
         Single-key shortcuts
       </label>
       <dl className={styles.keys}>
-        {KEYS.map(([key, does]) => (
+        {keys.map(([key, does]) => (
           <div key={key}>
             <dt>{key}</dt>
             <dd>{does}</dd>
