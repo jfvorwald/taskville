@@ -36,7 +36,8 @@ import { freePort, tempDir } from "./helpers.ts";
 // stderr. serve without a TTY keeps writing JSON lines to stderr as before.
 // Runtime file (start and serve): <home>/engine.json = {"url","pid","startedAt","keyListener"} (ISO string),
 // mode 0600, written on listen, removed on clean shutdown. A live engine is one whose pid is
-// alive and whose GET /health answers (any HTTP answer; the file holds no token).
+// alive and whose GET /health is refused as an engine refuses it (401 unauthorized; the file holds
+// no token). See runtime-info.test.ts.
 
 interface Run {
   home: string;
@@ -278,8 +279,9 @@ describe("an engine already running", () => {
 
   async function fakeEngine(home: string, pid: number) {
     health = createHttpServer((_req, res) => {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end('{"status":"ok"}');
+      // Answers as an engine does a caller with no credential.
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end('{"error":{"code":"unauthorized"}}');
     });
     const server = health;
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

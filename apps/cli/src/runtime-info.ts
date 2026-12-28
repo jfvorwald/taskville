@@ -27,14 +27,38 @@ function loopbackOrigin(raw: string): string | undefined {
   }
   const plain = url.pathname === "/" && url.search === "" && url.hash === "";
   const noUser = url.username === "" && url.password === "";
-  return plain && noUser && /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(url.origin)
-    ? url.origin
-    : undefined;
+  if (!plain || !noUser || !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(url.origin)) {
+    return undefined;
+  }
+  // The engine listens on IPv4 loopback; `localhost` may mean whoever holds the port on [::1].
+  return url.origin.replace("//localhost:", "//127.0.0.1:");
 }
 
-/** A live engine recorded in `<home>/engine.json`: its pid is alive and /health answers. */
+/**
+ * An engine refuses `/health` to a caller with no credential, in a shape of its own. No redirect
+ * is followed: an answer from elsewhere says nothing about this address.
+ */
+export async function answersAsTaskville(origin: string): Promise<boolean> {
+  try {
+    const response = await fetch(`${origin}/health`, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(2000),
+    });
+    const body = (await response.json()) as { error?: { code?: unknown } } | null;
+    return response.status === 401 && body?.error?.code === "unauthorized";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A live engine recorded in `<home>/engine.json`: its process is alive and what listens there
+ * answers as Taskville. A process that may not be signalled (EPERM) belongs to another account,
+ * so the record is stale; on Windows the account's own engine, run as administrator, says so too.
+ */
 export async function liveEngine(
   home: string,
+  platform: NodeJS.Platform = process.platform,
 ): Promise<{ origin: string; keyListener: boolean | undefined } | undefined> {
   let info: Partial<RuntimeInfo>;
   try {
@@ -51,16 +75,11 @@ export async function liveEngine(
   try {
     process.kill(info.pid, 0);
   } catch (error) {
-    // EPERM means the process exists but is not ours.
-    if ((error as NodeJS.ErrnoException).code !== "EPERM") return undefined;
+    if (platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") return undefined;
   }
-  try {
-    await fetch(`${origin}/health`, { signal: AbortSignal.timeout(2000) });
-    return {
-      origin,
-      keyListener: typeof info.keyListener === "boolean" ? info.keyListener : undefined,
-    };
-  } catch {
-    return undefined;
-  }
+  if (!(await answersAsTaskville(origin))) return undefined;
+  return {
+    origin,
+    keyListener: typeof info.keyListener === "boolean" ? info.keyListener : undefined,
+  };
 }
