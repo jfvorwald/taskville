@@ -14,6 +14,7 @@ import {
 import { App } from "../../App.tsx";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
 import { appEngine } from "../../wiring/livingMiniature.fixture.tsx";
+import { getSettingsStore } from "../settings/store.ts";
 import "../../styles/tokens.css";
 
 // M11.36: what the header says when the city may be behind. All data is synthetic.
@@ -453,7 +454,7 @@ it.each([
 // M11.45: the word stands in front of the counts and reads on into them, one word space away.
 it.each([
   ["somebody asks", true, undefined],
-  ["somebody asks, in a light theme by day", true, "solarpunk"],
+  ["somebody asks, in a light theme by day", true, "solarpunk" as const],
   ["nobody asks", false, undefined],
 ])("says so far, one word space before the counts, where %s", async (_name, asked, day) => {
   await page.viewport(1440, 900);
@@ -468,9 +469,14 @@ it.each([
     engine.hold(snapshotOfQ);
   });
   await expect.element(partialSign(), WAIT).toBeVisible();
-  const root = document.documentElement;
-  const before = { ...root.dataset };
-  if (day !== undefined) Object.assign(root.dataset, { theme: day, mode: "day" });
+  // Chosen as a viewer does: what is only written on the page is written over at the next apply.
+  const settings = getSettingsStore();
+  const before = settings.getSnapshot();
+  if (day !== undefined) {
+    settings.set("theme", day);
+    settings.set("dayNight", "day");
+    await expect.poll(() => document.documentElement.dataset.theme, WAIT).toBe(day);
+  }
   try {
     await document.fonts.ready;
     const sign = partialSign().element();
@@ -500,7 +506,8 @@ it.each([
     const clear = next.getBoundingClientRect().left - words.getBoundingClientRect().right;
     expect(clear).toBeGreaterThanOrEqual(2);
   } finally {
-    Object.assign(root.dataset, before);
+    settings.set("theme", before.theme);
+    settings.set("dayNight", before.dayNight);
   }
 });
 
