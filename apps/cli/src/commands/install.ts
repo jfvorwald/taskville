@@ -8,6 +8,7 @@ import { PACKAGE_ROOT } from "../package-root.ts";
 import { settingsDiff } from "./install-diff.ts";
 import {
   backupPath,
+  backupPreview,
   checkHookRuntime,
   checkShim,
   type FileState,
@@ -405,11 +406,15 @@ export async function install(io: Io, args: string[]): Promise<number> {
   let planned = hooksDone ? settings : addTaskvilleHooks(settings, command, bridge);
   if (otel !== undefined) planned = addOtelSettings(planned, port, otel.command);
   const next = settingsDone ? state.text : serialize(planned, detectIndent(state.text ?? ""));
+  // Keep the original for a byte-for-byte uninstall, unless an earlier install's entries are
+  // already in it (then the first install's backup, if any, is the original).
+  const backUp = !settingsDone && removeTaskvilleHooks(settings).removed === 0;
   const diff = settingsDiff(p.target.shown, state.text, next);
   const extra = [
     `Hook command: ${command("PreToolUse")}`,
     shim.changes ? `Shim: copy to ${shim.path} (0755)` : `Shim: ${shim.path} is current`,
     ...filter.preview,
+    ...(backUp ? backupPreview(p.target.path, state) : []),
   ];
   if (otel !== undefined) {
     extra.push(
@@ -427,9 +432,7 @@ export async function install(io: Io, args: string[]): Promise<number> {
   installShim(p.home, SHIM_NAME, shimSource);
   if (otel !== undefined) installShim(p.home, OTEL_HELPER_NAME, otel.source);
   if (!settingsDone && next !== undefined) {
-    // Keep the original for a byte-for-byte uninstall, unless an earlier install's entries are
-    // already in it (then the first install's backup, if any, is the original).
-    if (removeTaskvilleHooks(settings).removed === 0) writeBackupOnce(p.target.path, state);
+    if (backUp) writeBackupOnce(p.target.path, state);
     writeAtomic(p.target.path, next, state.mode);
   }
   io.stdout(
