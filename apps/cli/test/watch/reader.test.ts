@@ -182,6 +182,18 @@ describe("a hung engine", { timeout: 30_000 }, () => {
     await settled(reader, { [KITE]: 3, [LANTERN]: 1, third: 0, fourth: 0 });
     expect(engine.opened()).toBe(1);
   });
+
+  it("is not left for a snapshot that has its whole time from when it was asked for", async () => {
+    const engine = await scriptedEngine({ [KITE]: 3 });
+    const { reader } = reading(engine.url, LIMIT);
+    await settled(reader, { [KITE]: 3 });
+    // Quiet for less than the limit, then a snapshot that takes less too. Together it is more.
+    await quiet(1_000);
+    engine.script.delayMs = 1_000;
+    engine.event(KITE, 8);
+    await settled(reader, { [KITE]: 8 });
+    expect(engine.opened()).toBe(1);
+  });
 });
 
 describe("while a snapshot is outstanding", () => {

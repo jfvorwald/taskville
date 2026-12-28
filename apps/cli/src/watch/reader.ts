@@ -85,7 +85,9 @@ export function followEngine(options: ReaderOptions) {
       await again(event.projectId);
     };
 
+    // One frame at a time: while a snapshot hangs, none after it is taken in.
     for await (const frame of cityFrames(client, "watch", { observer: true })) {
+      heard();
       if (frame.event === "registry") {
         states.clear();
         builtins.clear();
@@ -103,7 +105,6 @@ export function followEngine(options: ReaderOptions) {
       } else if (frame.event === "resnapshot" && frame.data.reason === "gap") {
         await again(frame.data.projectId);
       }
-      heard();
     }
   }
 
