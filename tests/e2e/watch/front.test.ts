@@ -4,6 +4,7 @@
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, request } from "node:http";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FRONT_LIMITS, type Front, normalPath, startFront } from "./front.ts";
 import { Stack, throwaway, until } from "./lib/proc.ts";
@@ -13,6 +14,8 @@ let front: Front;
 let relayPort = 0;
 const logged: string[] = [];
 const received: { method: string; path: string; headers: IncomingHttpHeaders }[] = [];
+/** What the front's sign-in gives, which a test may hold back. */
+let signIn = async () => "the-local-sign-in";
 /** Streams the stand-in holds open, as the relay's view does. */
 let streams = 0;
 
@@ -45,7 +48,7 @@ beforeAll(async () => {
   });
   front = await startFront({
     relayPort: () => relayPort,
-    signIn: async () => "the-local-sign-in",
+    signIn: () => signIn(),
     page,
     log: (code) => logged.push(code),
   });
@@ -190,6 +193,52 @@ describe("what goes on to the relay", () => {
       ),
     );
     expect(many.filter((answer) => answer.status === 429).length).toBeGreaterThan(0);
+  });
+
+  /** A state sent without a declared length, in pieces. */
+  const inPieces = (size: number): Promise<number> =>
+    new Promise((resolve, reject) => {
+      const req = request(
+        { host: "127.0.0.1", port: front.port, path: "/v1/state", method: "PUT", agent: false },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.on("error", reject);
+      for (let sent = 0; sent < size; sent += 10_000) req.write("x".repeat(10_000));
+      req.end();
+    });
+
+  it("refuses a state over the bound that declares no length, as one that does", async () => {
+    await sleep(1_100);
+    const count = received.length;
+    logged.length = 0;
+    expect(await inPieces(70_000)).toBe(413);
+    expect(logged).toEqual(["too_large"]);
+    expect(received.length).toBe(count);
+    expect(await inPieces(60_000)).toBe(204);
+  });
+
+  it("asks the relay for nothing where the viewer left while signing in", async () => {
+    let release = () => {};
+    let asking = false;
+    signIn = () =>
+      new Promise((resolve) => {
+        asking = true;
+        release = () => resolve("late");
+      });
+    const count = received.length;
+    const req = request({ host: "127.0.0.1", port: front.port, path: "/v1/view", agent: false });
+    req.on("error", () => {});
+    req.end();
+    await until("the sign-in asked", () => asking);
+    req.destroy();
+    await sleep(100);
+    release();
+    await sleep(300);
+    expect(received.length).toBe(count);
+    signIn = async () => "the-local-sign-in";
   });
 
   it("is logged by code alone: no header, no key", () => {

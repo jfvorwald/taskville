@@ -109,25 +109,17 @@ export async function startFront(options: FrontOptions) {
     res: ServerResponse,
     path: string,
     headers: IncomingHttpHeaders,
-    done: () => void = () => {},
+    body?: Buffer,
   ): void {
     const port = options.relayPort();
     const origin = headers.origin === undefined ? {} : { origin: `http://127.0.0.1:${port}` };
-    let ended = false;
-    const end = () => {
-      if (ended) return;
-      ended = true;
-      done();
-    };
+    const sent: IncomingHttpHeaders = { ...headers, ...origin, host: `127.0.0.1:${port}` };
+    // The body that goes on is the one here, whatever was declared for the one that came.
+    delete sent["transfer-encoding"];
+    delete sent["content-length"];
+    if (body !== undefined) sent["content-length"] = String(body.length);
     const upstream = request(
-      {
-        host: "127.0.0.1",
-        port,
-        method: req.method,
-        path,
-        agent: false,
-        headers: { ...headers, ...origin, host: `127.0.0.1:${port}` },
-      },
+      { host: "127.0.0.1", port, method: req.method, path, agent: false, headers: sent },
       (answer) => {
         res.writeHead(answer.statusCode ?? 502, answer.headers);
         res.flushHeaders();
@@ -139,11 +131,8 @@ export async function startFront(options: FrontOptions) {
       if (res.headersSent) res.destroy();
       else refuse(res, 502, "relay_unreachable");
     });
-    res.on("close", () => {
-      upstream.destroy();
-      end();
-    });
-    req.pipe(upstream);
+    res.on("close", () => upstream.destroy());
+    upstream.end(body);
   }
 
   /** The rigs' path: no sign-in, bounded here as well as in the relay. */
@@ -167,15 +156,20 @@ export async function startFront(options: FrontOptions) {
       return;
     }
     tokens -= 1;
-    // A body without a declared length is counted as it comes.
+    rigRequests++;
+    res.once("close", () => rigRequests--);
+    // A state is read whole, to its bound, before any of it goes on: one that declares no length
+    // is refused like one that does. The view's stream is never held.
+    const chunks: Buffer[] = [];
     let length = 0;
     req.on("data", (chunk: Buffer) => {
       length += chunk.length;
-      if (length > WATCH_MAX_BYTES) req.destroy();
+      if (length <= WATCH_MAX_BYTES) chunks.push(chunk);
+      else if (!res.headersSent) refuse(res, 413, "too_large");
     });
-    rigRequests++;
-    pass(req, res, "/v1/state", clean(req.headers), () => {
-      rigRequests--;
+    req.on("error", () => {});
+    req.on("end", () => {
+      if (!res.headersSent) pass(req, res, "/v1/state", clean(req.headers), Buffer.concat(chunks));
     });
   }
 
@@ -185,6 +179,8 @@ export async function startFront(options: FrontOptions) {
     // A rig's key has no business here.
     delete headers.authorization;
     headers["cf-access-jwt-assertion"] = await options.signIn();
+    // The viewer may have left meanwhile: the relay is then asked for nothing.
+    if (res.destroyed) return;
     pass(req, res, "/v1/view", headers);
   }
 
