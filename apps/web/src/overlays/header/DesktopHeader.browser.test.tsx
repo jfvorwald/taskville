@@ -709,6 +709,50 @@ it("fits the filters again when another theme's font is narrower or wider", asyn
   expect(crowding()).toEqual([]);
 });
 
+// A browser can be told to begin at another size than 16 px.
+it.each([1190, 1440].flatMap((width) => [20, 24, 32, 64].map((size) => [width, size] as const)))(
+  "covers nothing while offline, %i wide, with text that begins at %i px",
+  async (width, size) => {
+    await page.viewport(width, width === 1190 ? 705 : 900);
+    document.documentElement.style.fontSize = `${size}px`;
+    try {
+      const engine = await city((fake) => {
+        for (const project of ["r", "s", "t"]) {
+          fake.add(project, [register(eventLog(project), `${project}-person`)]);
+        }
+      });
+      const list = page.getByRole("combobox", { name: "Project" });
+      await expect.poll(() => list.element().querySelectorAll("option").length, WAIT).toBe(6);
+      expect(crowding()).toEqual([]);
+      engine.fail(isStream, gone, 1_000);
+      engine.drop();
+      await expect.element(page.getByText(OFFLINE), WAIT).toBeVisible();
+      expect(crowding()).toEqual([]);
+      const said = document.querySelector("[data-trouble]") as Element;
+      expect(said.scrollWidth).toBeLessThanOrEqual(said.clientWidth);
+      expect(said.getBoundingClientRect().height).toBeLessThan(100);
+    } finally {
+      document.documentElement.style.fontSize = "";
+    }
+  },
+);
+
+it.each([
+  [1190, 705],
+  [1280, 720],
+])("leaves a filter with a name of one narrow letter 44 px to press, %i wide", async (...size) => {
+  await page.viewport(...size);
+  await city((engine) => {
+    for (const project of engine.projects.values()) project.name = "I";
+  });
+  const chips = page.getByRole("button", { name: "I", exact: true });
+  await expect.poll(() => chips.elements().length, WAIT).toBe(2);
+  for (const chip of chips.elements()) {
+    const { width, height } = chip.getBoundingClientRect();
+    expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+  }
+});
+
 it("keeps the sides of a filter even, with and without a word after its name", async () => {
   await page.viewport(1440, 900);
   await city((engine) => engine.fail(snapshotOfQ, garbled, 1_000));
