@@ -3,6 +3,10 @@
 
 import { join } from "node:path";
 import { defineConfig } from "vitest/config";
+import { dropProxy } from "./lib/direct.ts";
+
+// The workers are started after this and take what is left.
+dropProxy(process.env);
 
 export default defineConfig({
   test: {

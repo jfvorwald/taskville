@@ -9,7 +9,8 @@
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { HERE, ROOT } from "./lib/proc.ts";
+import { dropProxy, proxied } from "./lib/direct.ts";
+import { closeAll, HERE, onStop, ROOT } from "./lib/proc.ts";
 
 const { values } = parseArgs({
   options: {
@@ -20,9 +21,42 @@ const { values } = parseArgs({
   },
 });
 
-if (values.check) {
-  const vitest = spawn(
-    process.execPath,
+/** Runs node on `args` in place of this process: it gets the signals and gives the exit code. */
+function instead(args: string[], env: NodeJS.ProcessEnv): void {
+  const child = spawn(process.execPath, args, { cwd: ROOT, stdio: "inherit", env });
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    process.on(signal, () => void child.kill(signal));
+  }
+  child.on("exit", (code) => process.exit(code ?? 1));
+}
+
+/** Runs `work` here. Ctrl-C closes everything it started, in the middle of whatever it does. */
+async function run(stoppedCode: number, work: () => Promise<void>): Promise<void> {
+  let stopped = false;
+  onStop(() => {
+    stopped = true;
+    console.log("\nEnding.");
+    void closeAll().then(() => process.exit(stoppedCode));
+  });
+  try {
+    await work();
+  } catch (error) {
+    // What fails because it is being taken away is no news.
+    if (stopped) return;
+    console.error(error);
+    await closeAll();
+    process.exit(1);
+  }
+}
+
+if (values.memory && process.platform !== "linux") {
+  console.log("`--memory` reads /proc for the relay's memory: Linux only.");
+  process.exitCode = 1;
+} else if (proxied(process.env, process.execArgv)) {
+  // Node takes a proxy up as it starts, so this goes on in a process that was told of none.
+  instead([import.meta.filename, ...process.argv.slice(2)], dropProxy({ ...process.env }));
+} else if (values.check) {
+  instead(
     [
       join(ROOT, "node_modules", "vitest", "vitest.mjs"),
       "run",
@@ -30,15 +64,13 @@ if (values.check) {
       join(HERE, "vitest.config.ts"),
       "--disableConsoleIntercept",
     ],
-    { cwd: ROOT, stdio: "inherit", env: { ...process.env, TMPDIR: "/var/tmp" } },
+    { ...process.env, TMPDIR: "/var/tmp" },
   );
-  vitest.on("exit", (code) => {
-    process.exitCode = code ?? 1;
-  });
 } else if (values.measure || values.memory) {
   const { measure } = await import("./measure.ts");
-  await measure(values.memory ? "memory" : "minutes");
+  if (values.measure) console.log("Counting one real minute of each moment. Ctrl-C ends it.");
+  await run(130, () => measure(values.memory ? "memory" : "minutes"));
 } else {
   const { demonstrate } = await import("./demo.ts");
-  await demonstrate(values.page ?? join(HERE, "stand-in"));
+  await run(0, () => demonstrate(values.page ?? join(HERE, "stand-in")));
 }

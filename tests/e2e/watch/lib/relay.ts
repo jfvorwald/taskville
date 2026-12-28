@@ -3,6 +3,7 @@
 
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { type IncomingHttpHeaders, request } from "node:http";
+import type { Socket } from "node:net";
 import { join } from "node:path";
 import { jwkOf, keyPair, sign } from "../../../../deploy/staging/test/access-support.ts";
 import { type WatchView, watchViewSchema } from "../../../../packages/protocol/src/watch.ts";
@@ -113,6 +114,7 @@ export async function viewer(stack: Stack, url: string, headers: Record<string, 
   let ended = false;
   let responseHeaders: IncomingHttpHeaders = {};
   let status = 0;
+  let socket: Socket | undefined;
   const views: Seen[] = [];
   const req = request(`${url}/v1/view`, { headers, agent: false }, (res) => {
     status = res.statusCode ?? 0;
@@ -139,6 +141,9 @@ export async function viewer(stack: Stack, url: string, headers: Record<string, 
       ended = true;
     });
   });
+  req.on("socket", (used) => {
+    socket = used;
+  });
   req.on("error", () => {
     ended = true;
   });
@@ -149,6 +154,8 @@ export async function viewer(stack: Stack, url: string, headers: Record<string, 
     status: () => status,
     headers: () => responseHeaders,
     text: () => text,
+    /** Every byte of HTTP it has been sent: headers, framing and keep-alives too. */
+    raw: (): number => socket?.bytesRead ?? 0,
     views,
     ended: () => ended,
     latest: (): WatchView | undefined => views.at(-1)?.view,

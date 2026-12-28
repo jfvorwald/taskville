@@ -24,11 +24,9 @@ export async function startDemo(page: string, say: (line: string) => void, minut
         signIn: () => signing.token(),
         page,
       });
-      return front.url;
+      return front;
     },
   });
-  s.stack.add(() => front?.close());
-  const stop = new AbortController();
   let playing: Promise<unknown> = Promise.resolve();
   try {
     const url = front?.url as string;
@@ -37,13 +35,15 @@ export async function startDemo(page: string, say: (line: string) => void, minut
     await s.on();
     const silence = setTimeout(() => others.b.silence(), SILENT_AFTER_MS);
     s.stack.add(() => clearTimeout(silence));
-    playing = playOn(s, minutes, { signal: stop.signal }).catch((error: unknown) => {
-      if (!stop.signal.aborted) say(`The moment stopped playing: ${(error as Error).message}`);
+    playing = playOn(s, minutes).catch((error: unknown) => {
+      if (!s.signal.aborted) say(`The moment stopped playing: ${(error as Error).message}`);
     });
     say("");
     say("Everything here is invented: no project, session or computer of yours is read or shown.");
     say(`Rigs: ${RIG} (a real engine and publisher), ${SIM_A} and ${SIM_B} (simulated).`);
-    say(`${SIM_B} falls silent after ${SILENT_AFTER_MS / 1000} s and is offline 45 s later.`);
+    say(
+      `${SIM_B} falls silent after ${SILENT_AFTER_MS / 1000} s; it is offline 45 s after the last state the relay took.`,
+    );
     say("");
     say(`  ${url}/`);
     say("");
@@ -52,24 +52,17 @@ export async function startDemo(page: string, say: (line: string) => void, minut
       url,
       stage: s,
       async close(): Promise<void> {
-        stop.abort();
-        await playing;
         await s.close();
+        await playing;
       },
     };
   } catch (error) {
-    stop.abort();
     await s.close();
     throw error;
   }
 }
 
+/** Starts it and leaves it running: the runner closes it at Ctrl-C. */
 export async function demonstrate(page: string): Promise<void> {
-  const stopped = new Promise<void>((resolve) => {
-    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, resolve);
-  });
-  const demo = await startDemo(page, (line) => console.log(line));
-  await stopped;
-  console.log("\nEnding.");
-  await demo.close();
+  await startDemo(page, (line) => console.log(line));
 }

@@ -1,6 +1,6 @@
 // The invented world of the rehearsal: the Everyday (or Busy) moment fed to a real engine through
 // its own ingest routes, with canary text in every place that text can be. Every canary holds the
-// mark `zqx`, which nothing that may be sent can contain: IDs are hex, and the names the owner
+// mark `zq.x`, which nothing that may be sent can contain: IDs are hex, and the names the owner
 // chooses below hold none.
 
 import { execFileSync } from "node:child_process";
@@ -11,7 +11,8 @@ import type { MomentSource } from "../../../../fixtures/moments/sources.ts";
 import type { Engine } from "./engine.ts";
 import { childEnv } from "./proc.ts";
 
-export const MARK = "zqx";
+/** A dot: nothing in base64url, so no key and no token holds the mark by chance. */
+export const MARK = "zq.x";
 /** What the engine takes for the account and the computer. */
 export const USER = `${MARK}-username`;
 export const HOST = `${MARK}-hostname`;
@@ -31,7 +32,8 @@ export const CHOSEN = {
 export const CANARIES = {
   userName: USER,
   hostName: HOST,
-  projectId: `${MARK}-projid`,
+  // A project ID takes no dot. Ten characters or more are no chance in a key.
+  projectId: "zqx-projid",
   projectName: `${MARK}-projname`,
   projectRoot: `${MARK}-rootdir`,
   sessionId: `${MARK}-session`,
@@ -124,7 +126,7 @@ export async function world(
   for (const [index, project] of moment.projects.entries()) {
     const id = `${C.projectId}-${index}`;
     const root = join(dir, `${C.projectRoot}-${index}`);
-    mkdirSync(root, { recursive: true });
+    mkdirSync(root);
     repository(root, dir);
     await engine.api("POST", "/v1/projects", {
       id,
@@ -226,6 +228,10 @@ export async function send(
       laced(source.payload as unknown as Record<string, unknown>, project.root, tag),
     );
     await response.arrayBuffer();
+    // With no window open the bridge sends it back to the terminal, which is a 200.
+    if (response.status !== 200) {
+      throw new Error(`The bridge refused the permission hook: ${response.status}`);
+    }
   } else {
     await engine.hook(source.kind, laced(source.payload, project.root, tag));
   }

@@ -2,7 +2,6 @@
 // of Quiet, Everyday and Busy, the time from an event to the view, and the sizes of states.
 // `pnpm rehearse:watch --memory` runs Busy for ten minutes and watches the relay's memory.
 
-import { readFileSync } from "node:fs";
 import { cpus, loadavg } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { MomentName } from "../../../fixtures/moments/index.ts";
@@ -19,6 +18,7 @@ import { playMinute, playOn } from "./lib/play.ts";
 import { until } from "./lib/proc.ts";
 import { rigIn } from "./lib/relay.ts";
 import { put } from "./lib/rigs.ts";
+import { sampled } from "./lib/rss.ts";
 import { RIG, stage } from "./lib/stage.ts";
 import { CANARIES, hexId } from "./lib/world.ts";
 
@@ -51,8 +51,10 @@ async function minute(name: MomentName) {
   const { s, viewer } = await sharing(name);
   try {
     const from = performance.now();
+    const raw = viewer.raw();
     await playMinute(s);
     const to = performance.now();
+    const viewBytes = viewer.raw() - raw;
     const sent = s.record.requests.filter((r) => r.at >= from && r.at < to);
     const sizes = sent.filter((r) => r.method === "PUT").map((r) => Buffer.byteLength(r.body));
     const seen = viewer.views.filter((view) => view.at >= from && view.at < to);
@@ -63,7 +65,7 @@ async function minute(name: MomentName) {
       down: s.record.answeredBytes(from, to),
       sizes,
       views: seen.length,
-      viewBytes: seen.reduce((sum, view) => sum + view.bytes, 0),
+      viewBytes,
     };
   } finally {
     await s.close();
@@ -156,7 +158,9 @@ async function minutes(): Promise<void> {
   console.log(
     `\nOne minute counted on the wire for each moment, times ${MINUTES_A_DAY} for a day.`,
   );
-  console.log(`Bytes are HTTP on the wire, headers included; TCP and TLS come on top.`);
+  console.log(
+    `Bytes are HTTP on the wire: the rig's with headers, the viewer's with chunk framing and keep-alives. TCP and TLS come on top.`,
+  );
   console.log(`Load at the start ${load} on ${cpus().length} CPUs.\n`);
   console.log(
     "| Minute | requests/min | requests/day | sent/min | answered/min | sent + answered/day | views/min to one viewer | view bytes/min | state median / largest |",
@@ -178,33 +182,30 @@ async function minutes(): Promise<void> {
   );
 }
 
-const rss = (pid: number): number =>
-  Number(/VmRSS:\s+(\d+) kB/.exec(readFileSync(`/proc/${pid}/status`, "utf8"))?.[1] ?? 0) * 1024;
-
 async function memory(length = 10): Promise<void> {
   const { s, viewer } = await sharing("busy");
   try {
     const pid = s.relay.proc().child.pid as number;
-    const samples: { at: number; bytes: number }[] = [];
     const from = performance.now();
-    const sample = () => samples.push({ at: performance.now() - from, bytes: rss(pid) });
-    sample();
-    const timer = setInterval(sample, 5_000);
     let current = viewer;
-    // A view ends after ten minutes at the latest: the next one comes back, as the page does.
-    const again = setInterval(() => {
-      if (current.ended())
-        void s.look().then((next) => {
-          current = next;
-        });
-    }, 1_000);
-    try {
-      await playOn(s, length);
-      sample();
-    } finally {
-      clearInterval(timer);
-      clearInterval(again);
-    }
+    const { samples } = await sampled(pid, 5_000, async (signal) => {
+      // A view ends after ten minutes at the latest: the next one comes back, as the page does.
+      const again = setInterval(() => {
+        if (!current.ended()) return;
+        void s.look().then(
+          (next) => {
+            current = next;
+          },
+          () => {},
+        );
+      }, 1_000);
+      try {
+        await playOn(s, length, { signal });
+      } finally {
+        clearInterval(again);
+      }
+    });
+    const to = performance.now();
     await until("a last view", () => current.views.length > 0);
     const first = samples[0]?.bytes ?? 0;
     const last = samples.at(-1)?.bytes ?? 0;
@@ -215,9 +216,8 @@ async function memory(length = 10): Promise<void> {
     console.log(
       `start ${mib(first)}, after 1 min ${mib(after1)}, after ${length} min ${mib(last)}, largest ${mib(Math.max(...samples.map((one) => one.bytes)))}.`,
     );
-    console.log(
-      `The rig sent ${s.record.requests.length} requests in ${((performance.now() - from) / 60_000).toFixed(1)} min.`,
-    );
+    const sent = s.record.requests.filter((r) => r.at >= from && r.at < to).length;
+    console.log(`The rig sent ${sent} requests in ${((to - from) / 60_000).toFixed(1)} min.`);
   } finally {
     await s.close();
   }

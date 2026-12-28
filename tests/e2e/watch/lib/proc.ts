@@ -2,7 +2,7 @@
 // ports of 127.0.0.1, and everything started is stopped again, also when a check fails.
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -10,13 +10,43 @@ import { setTimeout as sleep } from "node:timers/promises";
 export const ROOT = join(import.meta.dirname, "..", "..", "..", "..");
 export const HERE = join(import.meta.dirname, "..");
 
+/** Where the throwaway folders are made. A test of the runner gives a run a folder of its own. */
+const TMP = process.env.REHEARSAL_TMP ?? "/var/tmp";
+
+const open = new Set<Stack>();
+
 /** What closes a thing, run in reverse, whatever happened in between. */
 export class Stack {
   #closers: (() => unknown)[] = [];
-  add(close: () => unknown): void {
-    this.#closers.push(close);
+  #closed: Promise<void> | undefined;
+  readonly #ending = new AbortController();
+  /** Aborted as the closing starts, before anything is taken away. */
+  readonly signal = this.#ending.signal;
+  constructor() {
+    open.add(this);
   }
-  async close(): Promise<void> {
+  /** Whether it is closing or closed: nothing new is started for it then. */
+  get closing(): boolean {
+    return this.#closed !== undefined;
+  }
+  add(close: () => unknown): void {
+    if (this.closing) {
+      void Promise.resolve()
+        .then(close)
+        .catch(() => {});
+    } else {
+      this.#closers.push(close);
+    }
+  }
+  /** Every caller waits for the one closing. */
+  close(): Promise<void> {
+    this.#ending.abort();
+    this.#closed ??= this.#run();
+    return this.#closed;
+  }
+  async #run(): Promise<void> {
+    // Not before `#closed` is set: what a closer starts must see the stack closing.
+    await undefined;
     for (const close of this.#closers.splice(0).reverse()) {
       try {
         await close();
@@ -24,12 +54,35 @@ export class Stack {
         // The next one is still closed.
       }
     }
+    open.delete(this);
   }
 }
 
+/** Closes every stack there is, whatever each is in the middle of. */
+export const closeAll = async (): Promise<void> => {
+  await Promise.all([...open].map((stack) => stack.close()));
+};
+
+/** Runs `stop` at the first Ctrl-C or its like. `pnpm` passes on a second, which is let by. */
+export function onStop(stop: (signal: NodeJS.Signals) => void): void {
+  let stopped = false;
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    process.on(signal, () => {
+      if (stopped) return;
+      stopped = true;
+      stop(signal);
+    });
+  }
+}
+
+const refuseClosing = (stack: Stack): void => {
+  if (stack.closing) throw new Error("The rehearsal is ending");
+};
+
 /** A folder of this rehearsal alone, removed when the stack closes. */
 export function throwaway(stack: Stack): string {
-  const path = mkdtempSync("/var/tmp/tv-rehearse-");
+  refuseClosing(stack);
+  const path = mkdtempSync(join(TMP, "tv-rehearse-"));
   stack.add(() => rmSync(path, { recursive: true, force: true }));
   return path;
 }
@@ -40,7 +93,8 @@ export function throwaway(stack: Stack): string {
  */
 export function childEnv(dir: string, more: Record<string, string> = {}): Record<string, string> {
   const home = join(dir, "userhome");
-  mkdirSync(home, { recursive: true, mode: 0o700 });
+  // Not the folders above it: one that was removed stays removed.
+  if (!existsSync(home)) mkdirSync(home, { mode: 0o700 });
   return {
     PATH: process.env.PATH ?? "",
     HOME: home,
@@ -78,6 +132,7 @@ export function startProc(
   args: string[],
   options: { env: Record<string, string>; cwd?: string; input?: string | undefined },
 ): Proc {
+  refuseClosing(stack);
   const child = spawn(process.execPath, args, {
     env: options.env,
     cwd: options.cwd ?? ROOT,

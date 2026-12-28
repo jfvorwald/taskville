@@ -3,7 +3,7 @@
 
 import { join } from "node:path";
 import type { MomentName } from "../../../../fixtures/moments/index.ts";
-import { CLI, engineEnv, fakeOs, startEngine } from "./engine.ts";
+import { CLI, type Engine, engineEnv, fakeOs, startEngine } from "./engine.ts";
 import { HERE, type Proc, runProc, Stack, startProc, throwaway, until } from "./proc.ts";
 import { type Recorder, recorder } from "./recorder.ts";
 import { type Relay, type Signer, signer, startRelay, viewer } from "./relay.ts";
@@ -23,8 +23,12 @@ export interface StageOptions {
   broken?: boolean;
   /** The state before the moment's first minute is played before sharing starts. */
   populate?: boolean;
-  /** `front`: where the publisher sends, in place of the recorder. */
-  through?: (relay: Relay, signing: Signer) => Promise<string>;
+  /** A front: the publisher sends to it in place of the recorder. It is closed with the stage. */
+  through?: (
+    relay: Relay,
+    signing: Signer,
+    engine: Engine,
+  ) => Promise<{ url: string; close: () => unknown }>;
 }
 
 export async function stage(options: StageOptions = {}) {
@@ -54,7 +58,9 @@ async function build(stack: Stack, options: StageOptions) {
   keys.a = await relay.add(SIM_A);
   keys.b = await relay.add(SIM_B);
   const record = await recorder(stack, () => relay.port);
-  const target = options.through === undefined ? record.url : await options.through(relay, signing);
+  const front = await options.through?.(relay, signing, engine);
+  if (front !== undefined) stack.add(() => front.close());
+  const target = front?.url ?? record.url;
 
   const env = engineEnv(dir);
   const watch = (...args: string[]) => [
@@ -86,6 +92,8 @@ async function build(stack: Stack, options: StageOptions) {
   };
 
   return {
+    /** Aborted when the stage closes. */
+    signal: stack.signal,
     stack,
     dir,
     engine,

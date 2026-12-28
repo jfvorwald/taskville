@@ -14,6 +14,9 @@ export async function playMinute(
   options: { populate?: boolean; signal?: AbortSignal } = {},
 ): Promise<void> {
   const sources = s.show.moment.sources;
+  // Closing the stage stops the playing, whoever else may.
+  const signal =
+    options.signal === undefined ? s.signal : AbortSignal.any([options.signal, s.signal]);
   if (options.populate) {
     for (const source of sources.filter((one) => one.atMs < 0)) {
       await send(s.engine, s.show, source, tag);
@@ -21,14 +24,12 @@ export async function playMinute(
   }
   const from = performance.now();
   for (const source of sources.filter((one) => one.atMs >= 0)) {
-    await sleep(Math.max(0, source.atMs - (performance.now() - from)), undefined, options);
+    await sleep(Math.max(0, source.atMs - (performance.now() - from)), undefined, { signal });
     await send(s.engine, s.show, source, tag);
   }
-  await sleep(
-    Math.max(0, s.show.moment.durationMs - (performance.now() - from)),
-    undefined,
-    options,
-  );
+  await sleep(Math.max(0, s.show.moment.durationMs - (performance.now() - from)), undefined, {
+    signal,
+  });
 }
 
 /** The minute again and again, each with sessions of its own after those of the last one ended. */
