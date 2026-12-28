@@ -1,0 +1,148 @@
+import type { WatchActivity, WatchAgent } from "../../../../packages/protocol/src/index.ts";
+import type { CityStore } from "../data/city.ts";
+import { type Placed, projectState } from "./city.ts";
+import type { RigView } from "./view.ts";
+
+// M12.06: the views of one page put into the city, one after another. What the page remembers
+// between them is here: a key for each rig, since when each word has been said, and which request
+// is which.
+
+/** One rig as the header lists it. */
+export interface RigLine {
+  /** Stands for the rig in every ID, and for as long as the page lives. */
+  readonly key: string;
+  readonly place: number;
+  readonly name: string | undefined;
+  readonly state: RigView["state"];
+  readonly lastHeard?: string | undefined;
+  readonly more: boolean;
+}
+
+interface Asked {
+  readonly since: string | undefined;
+  readonly id: string;
+}
+
+export function createFeed(now: () => number) {
+  const keys = new Map<string, string>();
+  /** By the agent's scoped ID. */
+  const words = new Map<string, { word: WatchActivity; since: string }>();
+  const asking = new Map<string, Asked>();
+  /** What was last put of each project, so that the same view changes nothing. */
+  const put = new Map<string, string>();
+  /** The rigs that were online in the last view. */
+  let followed = new Set<string>();
+  let requests = 0;
+  let head = 0;
+
+  function keyOf(rig: RigView, taken: Set<string>): string {
+    let identity = rig.name ?? `#${rig.place}`;
+    // A relay that names two rigs alike still gets two.
+    while (taken.has(identity)) identity += `#${rig.place}`;
+    taken.add(identity);
+    let key = keys.get(identity);
+    if (key === undefined) {
+      key = `r${keys.size + 1}`;
+      keys.set(identity, key);
+    }
+    return key;
+  }
+
+  /**
+   * One ID while one request goes on; another where the rig said it was gone, or asks later. An
+   * earlier time only puts the first one right. A rig that is silent says neither.
+   */
+  function requestOf(id: string, { activity, needsSince }: WatchAgent): string | undefined {
+    if (activity !== "needs_you") {
+      asking.delete(id);
+      return undefined;
+    }
+    const held = asking.get(id);
+    const later = held?.since !== undefined && needsSince !== undefined && needsSince > held.since;
+    const next = held !== undefined && !later ? held.id : `ask ${id} ${++requests}`;
+    asking.set(id, { since: needsSince ?? held?.since, id: next });
+    return next;
+  }
+
+  /** Since when the word has been said without a break, so far as the page has heard. */
+  function sinceOf(id: string, word: WatchActivity): string {
+    let held = words.get(id);
+    if (held?.word !== word) {
+      held = { word, since: new Date(now()).toISOString() };
+      words.set(id, held);
+    }
+    return held.since;
+  }
+
+  /** Forgets who a rig no longer tells of. A silent rig tells of nobody, and is kept. */
+  function forget(told: ReadonlySet<string>, kept: ReadonlySet<string>): void {
+    for (const held of [words, asking]) {
+      for (const id of held.keys()) {
+        const rig = id.slice(0, id.indexOf(":"));
+        if (!kept.has(rig) && !told.has(id)) held.delete(id);
+      }
+    }
+  }
+
+  return {
+    show(store: CityStore, rigs: readonly RigView[]): readonly RigLine[] {
+      const city = store.getState();
+      const taken = new Set<string>();
+      const online = new Set<string>();
+      /** Rigs that are listed and say nothing: what is held of them stays. */
+      const silent = new Set<string>();
+      const shown = new Set<string>();
+      const told = new Set<string>();
+      const lines = rigs.map((rig): RigLine => {
+        const key = keyOf(rig, taken);
+        if (rig.state === "online") online.add(key);
+        else silent.add(key);
+        for (const project of rig.projects) {
+          const projectId = `${key}:${project.id}`;
+          shown.add(projectId);
+          const agents = project.agents.map((agent): Placed => {
+            const id = `${key}:${agent.id}`;
+            told.add(id);
+            const parent = agent.parent === undefined ? undefined : `${key}:${agent.parent}`;
+            const since = sinceOf(id, agent.activity);
+            return { agent, id, parent, since, request: requestOf(id, agent) };
+          });
+          const name = rig.name ?? `Rig ${rig.place}`;
+          const sessionName = rig.sessionName ?? "Session";
+          const signature = JSON.stringify([name, sessionName, project.name, agents]);
+          // New on a rig that was being followed: what it asks is news.
+          const born = !city.projects.has(projectId) && followed.has(key);
+          city.addProject(projectId, project.name, false, born);
+          if (put.get(projectId) !== signature) {
+            put.set(projectId, signature);
+            head += 1;
+            city.loadProject(projectId, {
+              state: projectState(projectId, sessionName, name, agents, head),
+              observedAt: null,
+              recent: { status: "unavailable", events: [] },
+            });
+          }
+          city.setProjectConnection(projectId, "live");
+        }
+        const { place, name, state, lastHeard, more } = rig;
+        return { key, place, name, state, lastHeard, more };
+      });
+      for (const projectId of [...store.getState().projects.keys()]) {
+        if (shown.has(projectId)) continue;
+        put.delete(projectId);
+        city.removeProject(projectId);
+      }
+      forget(told, silent);
+      followed = online;
+      return lines;
+    },
+    /** Takes everybody out: nobody may look any more. Which request is which is kept. */
+    clear(store: CityStore): void {
+      for (const projectId of [...store.getState().projects.keys()]) {
+        store.getState().removeProject(projectId);
+      }
+      put.clear();
+      followed = new Set();
+    },
+  };
+}
