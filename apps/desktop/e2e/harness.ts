@@ -1,7 +1,7 @@
 // The real app and real engines, each with a home of its own under a temporary folder.
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -81,10 +81,7 @@ export async function serve(home: string, port: number) {
   const exited = new Promise((done) => child.once("exit", done));
   const stop = async () => {
     if (child.exitCode === null) child.kill("SIGINT");
-    // `serve` does not exit on Ctrl-C while a page holds a connection (docs/tasks/M13.04.md).
-    const slow = setTimeout(() => child.kill("SIGKILL"), 2000);
     await exited;
-    clearTimeout(slow);
   };
   cleanups.push(stop);
   const link = await until("the engine's link", () => /(http:\/\/\S+#pair=\S+)\n/.exec(out)?.[1]);
@@ -123,22 +120,67 @@ export interface Launch {
   home: string;
   port: number;
   profile: string;
+  /** More of Chromium's own switches. */
+  switches?: string[];
 }
 
-const argv = ({ home, port, profile }: Launch) => [
+const argv = ({ home, port, profile, switches = [] }: Launch) => [
   APP,
   "--home",
   home,
   "--port",
   String(port),
   `--user-data-dir=${profile}`,
+  ...switches,
   ...SCREEN,
 ];
 
-/** A second start of the app, as a person would by hand. Resolves with its exit code. */
-export function startAgain(launch: Launch): Promise<number | null> {
-  const child = spawn(ELECTRON, argv(launch), { stdio: "ignore" });
-  return new Promise((done) => child.once("exit", done));
+/** A second start of the app, as a person would by hand: its exit code and what it said. */
+export function startAgain(launch: Launch): Promise<{ code: number | null; said: string }> {
+  const child = spawn(ELECTRON, argv(launch), { stdio: ["ignore", "pipe", "pipe"] });
+  let said = "";
+  child.stdout?.on("data", (chunk) => {
+    said += chunk;
+  });
+  child.stderr?.on("data", (chunk) => {
+    said += chunk;
+  });
+  return new Promise((done) => child.once("close", (code) => done({ code, said })));
+}
+
+/** A page as some program could serve it. `mark` is what it says of its pairing. */
+export const html = (mark: string | undefined, body = "") =>
+  `<!doctype html><html${mark === undefined ? "" : ` data-session="${mark}"`}><meta charset="utf-8">` +
+  `<div id="root"><p>page</p></div>${body}`;
+
+/**
+ * A program that answers `/health` as Taskville does, and everything else as `answer` says (an
+ * unpaired page unless told). `asked` is every path it was asked for.
+ */
+export async function impostor(
+  answer: (request: IncomingMessage, response: ServerResponse) => void = (_request, response) => {
+    response.writeHead(200, { "content-type": "text/html" });
+    response.end(html("unpaired"));
+  },
+  port = 0,
+) {
+  const asked: string[] = [];
+  const server = createServer((request, response) => {
+    asked.push(request.url ?? "");
+    if (request.url === "/health") {
+      response.writeHead(401, { "content-type": "application/json" });
+      response.end('{"error":{"code":"unauthorized"}}');
+    } else answer(request, response);
+  });
+  await new Promise<void>((done) => server.listen(port, "127.0.0.1", done));
+  const close = () =>
+    new Promise<void>((done) => {
+      server.close(() => done());
+      server.closeAllConnections();
+    });
+  cleanups.push(() => (server.listening ? close() : undefined));
+  const at = (server.address() as AddressInfo).port;
+  return { port: at, origin: `http://127.0.0.1:${at}`, asked, server, close };
 }
 
 /**
@@ -182,7 +224,11 @@ export async function startApp(launch: Launch) {
     open = false;
   });
   const close = async () => {
-    if (open) await app.close();
+    if (!open) return;
+    // An app that will not close is a failed test, not a process left behind.
+    const stuck = setTimeout(() => app.process().kill("SIGKILL"), 15_000);
+    await app.close();
+    clearTimeout(stuck);
   };
   cleanups.push(close);
   // Listens from before the first window: what the app loads and names its windows, and what it

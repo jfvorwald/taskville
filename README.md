@@ -102,6 +102,12 @@ No real session handy? `taskville demo` plays a seeded crew so you can see agent
 
 Full setup, pairing, privacy, and troubleshooting are in the **[user guide](docs/guide/README.md)**: [install](docs/guide/install.md), [pairing and answering prompts](docs/guide/pairing-and-prompts.md), [privacy](docs/guide/privacy.md), [agent teams](docs/guide/agent-teams.md), and [troubleshooting](docs/guide/troubleshooting.md).
 
+### Desktop app
+
+From a checkout, `pnpm desktop` opens the city in a window of its own. It uses the engine that is running or starts one, and pairs as a browser does. The first run downloads Electron; `pnpm install` does not. On Linux it needs `libnss3` and `libasound2t64`. After pulling new code, rebuild the web client (`pnpm --filter @taskville/web build`). Details: [the desktop app's contract](specs/001-headless-foundation/contracts/desktop.md).
+
+Known limit: A remembered address with no record in the home (an engine in WSL2 seen from Windows) cannot be checked: whoever holds that port gets the page's session, as in a browser.
+
 Run the project checks with `pnpm check` (typecheck, lint, and unit tests).
 
 ## Documentation

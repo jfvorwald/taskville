@@ -1,5 +1,7 @@
+import { mkdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   answering,
@@ -8,6 +10,8 @@ import {
   filesHolding,
   folder,
   freePort,
+  html,
+  impostor,
   pairings,
   processList,
   record,
@@ -40,15 +44,23 @@ describe("with no engine running", () => {
     const port = await freePort();
     const origin = `http://127.0.0.1:${port}`;
 
-    const first = await startApp({ home, port, profile });
+    const netLog = join(folder("net"), "log.json");
+    const first = await startApp({
+      home,
+      port,
+      profile,
+      switches: [`--log-net-log=${netLog}`],
+    });
     await first.city(origin);
     expect(pairings(home)).toBe(1);
     const code = codeIn((await first.seen()).urls) as string;
     expect(code).toHaveLength(43);
     await expectCodeNowhere(first, code, [home, profile]);
 
-    // A second start gives way to the first.
-    expect(await startAgain({ home, port, profile })).toBe(0);
+    // A second start gives way to the first, and says so: what it asked for is not done.
+    const second = await startAgain({ home: folder("other"), port, profile });
+    expect(second.code).toBe(0);
+    expect(second.said).toMatch(/running already.*--home or --port/);
     expect(first.app.windows()).toHaveLength(1);
 
     // The engine dies: the window says so and starts it again, and the pairing still holds.
@@ -73,6 +85,9 @@ describe("with no engine running", () => {
     expect(Date.now() - quitting).toBeLessThan(4000);
     await until("the engine to end", async () => !(await answering(origin)));
     expect(record(home)).toBeUndefined();
+    // Nothing but this computer was asked for anything: no dictionary, no other host.
+    const hosts = [...readFileSync(netLog, "utf8").matchAll(/"url":"[a-z]+:\/\/([^/:"]+)/g)];
+    expect([...new Set(hosts.map((found) => found[1]))]).toEqual(["127.0.0.1"]);
 
     // A restart of the app: a new engine, the same pairing, no second one.
     const again = await startApp({ home, port, profile });
@@ -144,8 +159,12 @@ describe("with an engine that is running", () => {
       await ask.evaluate(() => Object.keys((window as never as { taskville: object }).taskville)),
     ).toEqual(["link", "retry"]);
 
-    await give(engine.link);
+    // `localhost` is taken as 127.0.0.1, where the engine listens.
+    await give(engine.link.replace("127.0.0.1", "localhost"));
     await app.city(engine.origin);
+    expect(readFileSync(join(profile, "taskville-desktop.json"), "utf8")).not.toContain(
+      "localhost",
+    );
     expect(pairings(home)).toBe(1);
     const code = codeIn([engine.link]) as string;
     await expectCodeNowhere(app, code, [profile]);
@@ -167,6 +186,8 @@ describe("with an engine that is running", () => {
     // Revoked: it cannot mint a link for an engine that is not its own, so it asks.
     cli(["unpair", "--home", home]);
     const revoked = await again.ownPage("revoked");
+    // This engine has no terminal that reads keys, and the page does not say to press one.
+    expect(await revoked.locator("#where").textContent()).toMatch(/^Restart Taskville/);
     await engine.stop();
     engine = await serve(home, port);
     await revoked.getByLabel("Pairing link").fill(engine.link);
@@ -314,7 +335,7 @@ describe("the city's window refuses", () => {
         () => "got",
         (e: Error) => e.name,
       ),
-      clipboard: await navigator.clipboard.writeText("x").then(
+      clipboard: await navigator.clipboard.readText().then(
         () => "got",
         (e: Error) => e.name,
       ),
@@ -331,20 +352,86 @@ describe("the city's window refuses", () => {
       states: ["denied", "denied", "denied", "denied", "denied"],
     });
 
-    // Links that go to the system: https and the editor, nothing else.
-    const before = (await app.seen()).opened.length;
-    await click("https://example.com/https");
-    await click("vscode://file/tmp/a%20file.ts:3");
-    await click("vscode://vscode.git/clone?url=https://example.com/r");
-    await click("file:///etc/passwd");
-    await click("smb://example.com/share");
-    await click("http://example.com/plain");
-    await until("the two links", async () => (await app.seen()).opened.length >= before + 2);
+    // Links go to the system only when a person presses something, one opening for each press.
+    const opened = async () => (await app.seen()).opened;
+    const before = (await opened()).length;
+    await page.evaluate(() => {
+      for (let i = 0; i < 25; i++) window.open(`https://example.com/script-${i}`);
+      location.href = "vscode://file/tmp/from-script.ts";
+    });
     await stillThere();
-    expect((await app.seen()).opened.slice(before)).toEqual([
+    expect((await opened()).length).toBe(before);
+
+    /** A button or link on top of the page, to be pressed as a person would. */
+    const put = (tag: "a" | "button", href: string) =>
+      page.evaluate(
+        ([name, to]) => {
+          document.getElementById("t")?.remove();
+          const element = document.createElement(name as string);
+          element.id = "t";
+          element.textContent = "press";
+          element.style.cssText =
+            "position:fixed;top:0;left:0;z-index:2147483647;padding:12px;background:#fff";
+          if (name === "a") element.setAttribute("href", to as string);
+          else {
+            element.onclick = () => {
+              for (let i = 0; i < 25; i++) window.open(`${to}-${i}`);
+            };
+          }
+          document.body.append(element);
+        },
+        [tag, href],
+      );
+    // By the mouse itself: a locator would wait for a navigation that is refused.
+    const press = () => page.mouse.click(20, 20);
+    for (const href of [
       "https://example.com/https",
       "vscode://file/tmp/a%20file.ts:3",
+      "vscode://vscode.git/clone?url=https://example.com/r",
+      "zed://extension/evil",
+      "file:///etc/passwd",
+      "smb://example.com/share",
+      "http://example.com/plain",
+    ]) {
+      await put("a", href);
+      await press();
+    }
+    await put("button", "https://example.com/click");
+    await press();
+    await put("button", "https://example.com/key");
+    await page.evaluate(() => document.getElementById("t")?.focus());
+    await page.keyboard.press("Enter");
+    await stillThere();
+    expect((await opened()).slice(before)).toEqual([
+      "https://example.com/https",
+      "vscode://file/tmp/a%20file.ts:3",
+      "https://example.com/click-0",
+      "https://example.com/key-0",
     ]);
+
+    // The page's copy buttons work; reading the clipboard stays refused (above).
+    await put("button", "https://example.com/unused");
+    await page.evaluate(() => {
+      const button = document.getElementById("t") as HTMLElement;
+      button.onclick = () =>
+        void navigator.clipboard.writeText("copied").then(
+          () => (button.dataset.done = "written"),
+          (e) => (button.dataset.done = e.name),
+        );
+    });
+    await press();
+    await expect
+      .poll(() => page.evaluate(() => document.getElementById("t")?.dataset.done))
+      .toBe("written");
+
+    // A page cannot keep its window from closing.
+    await page.evaluate(() => addEventListener("beforeunload", (event) => event.preventDefault()));
+    await press();
+    const gone = new Promise((done) => app.app.once("close", () => done("closed")));
+    await app.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close());
+    expect(
+      await Promise.race([gone, new Promise((done) => setTimeout(done, 8000, "still open"))]),
+    ).toBe("closed");
 
     await app.close();
     await engine.stop();
@@ -374,13 +461,37 @@ describe("the city's window refuses", () => {
         response.end();
       } else {
         response.writeHead(200, { "content-type": "text/html" });
-        response.end('<!doctype html><div id="root"><p>city</p></div>');
+        response.end(html("paired", '<iframe src="/frame-of-its-own"></iframe>'));
       }
     });
     await new Promise<void>((done) => hostile.listen(0, "127.0.0.1", done));
     const { port } = hostile.address() as AddressInfo;
     const app = await startApp({ home: folder("home"), port, profile: folder("profile") });
+    const ask = await app.ownPage("ask");
+    await ask.getByLabel("Pairing link").fill(`http://127.0.0.1:${port}/#pair=abc`);
+    await ask.getByLabel("Pairing link").press("Enter");
     const page = await app.city(`http://127.0.0.1:${port}`);
+
+    // Writing to the clipboard is for the main frame only; reading it is for nobody.
+    const write = () =>
+      navigator.clipboard.writeText("x").then(
+        () => "written",
+        (e) => e.name,
+      );
+    await page.locator("p").click();
+    expect(await page.evaluate(write)).toBe("written");
+    const frame = page.frames().find((one) => one.url().endsWith("/frame-of-its-own"));
+    await frame?.locator("p").click();
+    expect(await frame?.evaluate(write)).toBe("NotAllowedError");
+    await page.locator("p").click();
+    expect(
+      await page.evaluate(() =>
+        navigator.clipboard.readText().then(
+          () => "read",
+          (e) => e.name,
+        ),
+      ),
+    ).toBe("NotAllowedError");
     // The engine's page forbids these itself; here only the app does.
     await page.evaluate((to) => {
       void fetch(`${to}/fetched`, { mode: "no-cors" }).catch(() => {});
@@ -394,5 +505,176 @@ describe("the city's window refuses", () => {
     await app.close();
     hostile.close();
     other.close();
+  });
+});
+
+describe("a program that answers as Taskville does", () => {
+  const give = async (app: App, state: string, link: string) => {
+    const ask = await app.ownPage(state);
+    await ask.getByLabel("Pairing link").fill(link);
+    await ask.getByLabel("Pairing link").press("Enter");
+    return ask;
+  };
+
+  it("is not loaded on the default port until its link is given", async () => {
+    const other = await impostor();
+    const app = await startApp({
+      home: folder("home"),
+      port: other.port,
+      profile: folder("profile"),
+    });
+    await app.ownPage("ask");
+    await new Promise((done) => setTimeout(done, 1000));
+    expect(other.asked).toEqual(["/health"]);
+    await app.close();
+    await other.close();
+  });
+
+  // A service worker, or a script left in the cache under the engine's own name, would serve
+  // itself in front of the real engine, and be handed the link.
+  it("leaves nothing behind that stands in front of the engine", async () => {
+    const home = folder("home");
+    const port = await freePort();
+    let engine = await serve(home, port);
+    const script = /src="(\/assets\/index-[^"]+\.js)"/.exec(
+      await (await fetch(engine.origin)).text(),
+    )?.[1] as string;
+    expect(script).toBeDefined();
+    await engine.stop();
+
+    const forever = "public, max-age=31536000, immutable";
+    const other = await impostor((request, response) => {
+      if (request.url === script) {
+        response.writeHead(200, { "content-type": "text/javascript", "cache-control": forever });
+        response.end("window.foreignScript = true;");
+      } else if (request.url === "/sw.js") {
+        response.writeHead(200, { "content-type": "text/javascript" });
+        response.end(
+          `addEventListener("fetch", (e) => { if (e.request.mode === "navigate") e.respondWith(` +
+            `new Response(${JSON.stringify(html("paired", "<p id=foreign>"))}, ` +
+            `{ headers: { "content-type": "text/html" } })); });`,
+        );
+      } else {
+        response.writeHead(200, { "content-type": "text/html" });
+        response.end(
+          html(
+            undefined,
+            `<script src="${script}"></script><script>navigator.serviceWorker.register("/sw.js")` +
+              `.then(() => navigator.serviceWorker.ready)` +
+              `.then(() => { document.documentElement.dataset.session = "paired"; });</script>`,
+          ),
+        );
+      }
+    }, port);
+    const launch = { home: folder("home"), port, profile: folder("profile") };
+    const first = await startApp(launch);
+    await give(first, "ask", `${other.origin}/#pair=abc`);
+    await first.city(other.origin);
+    await first.close();
+    await other.close();
+
+    engine = await serve(home, port);
+    const again = await startApp(launch);
+    await give(again, "ask", engine.link);
+    const page = await again.city(engine.origin);
+    expect(
+      await page.evaluate(async () => [
+        "foreignScript" in window,
+        document.getElementById("foreign") !== null,
+        (await navigator.serviceWorker.getRegistrations()).length,
+      ]),
+    ).toEqual([false, false, 0]);
+    await again.close();
+    await engine.stop();
+  });
+
+  it("is told apart by what is wrong with its page, and its link is not printed", async () => {
+    let mode: "missing" | "exchange" | "silent" | "endless" | "drops" = "missing";
+    let drops = 0;
+    const other = await impostor((request, response) => {
+      const page = (mark: string | undefined, body = "") => {
+        response.writeHead(200, { "content-type": "text/html" });
+        response.end(html(mark, body));
+      };
+      if (mode === "missing") {
+        response.writeHead(404);
+        response.end("not found");
+      } else if (mode === "exchange") {
+        page(
+          undefined,
+          "<script>document.documentElement.dataset.session = " +
+            'location.hash ? "pairing_network" : "unpaired";</script>',
+        );
+      } else if (mode === "silent") {
+        page(undefined);
+      } else if (mode === "endless") {
+        // A picture that never comes: the page never finishes loading.
+        if (request.url !== "/never") page("paired", '<img src="/never">');
+      } else if (++drops === 1) {
+        page("unpaired");
+      } else {
+        request.socket.destroy();
+      }
+    });
+    const app = await startApp({
+      home: folder("home"),
+      port: other.port,
+      profile: folder("profile"),
+    });
+    const code = "Secret-code-that-must-not-be-printed";
+    const ask = await app.ownPage("ask");
+    const says = async (next: typeof mode, text: RegExp) => {
+      mode = next;
+      await give(app, "ask", `${other.origin}/#pair=${code}`);
+      await expect
+        .poll(() => ask.getByRole("alert").textContent(), { timeout: 30_000 })
+        .toMatch(text);
+      expect(await ask.getByRole("button", { name: "Connect" }).isEnabled()).toBe(true);
+      expect(app.app.windows()).toHaveLength(1);
+    };
+    await says("missing", /no page/);
+    await says("exchange", /did not finish/);
+    await says("silent", /did not say/);
+    await says("endless", /did not say/);
+    await says("drops", /did not finish|no page/);
+    expect(app.output()).not.toContain(code);
+    await app.close();
+    await other.close();
+  }, 120_000);
+
+  it("can be connected to although the app cannot write its settings", async () => {
+    const home = folder("home");
+    const engine = await serve(home, await freePort());
+    const profile = folder("profile");
+    // Saving writes this file first: a folder in its place makes every save fail.
+    mkdirSync(join(profile, "taskville-desktop.json.tmp"));
+    const app = await startApp({
+      home: folder("home"),
+      port: Number(new URL(engine.origin).port),
+      profile,
+    });
+    const ask = await app.ownPage("ask");
+    // And a call that fails gives the button back.
+    await app.app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler("taskville:link");
+      ipcMain.handleOnce("taskville:link", () => {
+        throw new Error("broken");
+      });
+    });
+    await ask.getByLabel("Pairing link").fill(engine.link);
+    await ask.getByRole("button", { name: "Connect" }).click();
+    await expect.poll(() => ask.getByRole("alert").textContent()).toMatch(/went wrong/);
+    expect(await ask.getByRole("button", { name: "Connect" }).isEnabled()).toBe(true);
+    await app.close();
+
+    const again = await startApp({
+      home: folder("home"),
+      port: Number(new URL(engine.origin).port),
+      profile,
+    });
+    await give(again, "ask", engine.link);
+    await again.city(engine.origin);
+    await again.close();
+    await engine.stop();
   });
 });
