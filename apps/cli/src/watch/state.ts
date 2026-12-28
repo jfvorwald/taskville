@@ -15,11 +15,11 @@ import {
   lutimesSync,
   openSync,
   readFileSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { replaceFile } from "@taskville/engine/src/config/replace-file.ts";
 import { relayAddress } from "./address.ts";
 import type { PublisherProblem } from "./publisher.ts";
 
@@ -148,7 +148,7 @@ export function writeRecord(home: string, record: WatchRecord): void {
   const temp = `${path}.${process.pid}.tmp`;
   rmSync(temp, { force: true });
   writeFileSync(temp, text, { mode: 0o600, flag: "wx" });
-  renameSync(temp, path);
+  replaceFile(temp, path);
 }
 
 export function removeRecord(home: string): void {

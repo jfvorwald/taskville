@@ -1,10 +1,13 @@
 import { spawn } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { OpenerValueError, renderOpener } from "../config/opener.ts";
+import { searchPathOnly } from "../config/programs.ts";
 
 // "Open session" (ARCHITECTURE.md): copy-only unless the owner configured an opener template.
 // The template comes only from the engine config (config file or CLI), never from a request, and
 // runs through execFile with an argument array, never a shell.
+
+searchPathOnly();
 
 /** What a caller supplies. Anything else on the request, such as a template, is ignored. */
 export interface OpenSessionRequest {
