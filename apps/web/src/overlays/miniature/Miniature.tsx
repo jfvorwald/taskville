@@ -26,7 +26,7 @@ import {
   type LayoutResult,
   layoutCards,
   lineBetween,
-  nearerAnother,
+  misread,
   type Rect,
 } from "./layout.ts";
 import { useCardList, waited } from "./list.ts";
@@ -58,41 +58,50 @@ type Size = { readonly width: number; readonly height: number };
 const STOOD_MS = 700;
 /** How long a request stands away from its robot before it looks for a place by it again. */
 const AWAY_MS = 2000;
+/**
+ * A moment: how long a card reads wrong before it may move, and how long it rests after a move.
+ * Whoever only passes by counts against nobody. The measure behind these two is rough: small
+ * changes in the timing move it.
+ */
+const MOMENT_MS = 2000;
+const REST_MS = 3000;
 
 /** Where somebody was last drawn, since when, and what has been made of their standing since. */
 interface Standing {
   readonly x: number;
   readonly y: number;
   readonly since: number;
+  /** They have been seen to step, so they are walking until they have stood a while. */
+  readonly stepped: boolean;
   /** Their own card was offered its move. */
   offered: boolean;
-  /** The cards of others were told of the arrival. */
-  told: boolean;
 }
 
 /**
- * Of those who have arrived and stand still: whose own card is still owed a move, however long it
- * takes to be free, and the bodies of those who have only just arrived, which count once for the
- * cards of others. `standing` remembers from one look to the next.
+ * Of those who have arrived and stand still, whose own card is still owed a move, however long it
+ * takes to be free; and the bodies of those on their way. A city that is turned or pushed moves
+ * everybody and walks nobody. `standing` remembers from one look to the next.
  */
 function settled(
   standing: Map<string, Standing>,
   people: ReadonlyMap<string, Person>,
   now: number,
-): { owed: ReadonlySet<string>; newcomers: readonly Rect[] } {
+  pushed: boolean,
+): { owed: ReadonlySet<string>; walking: readonly Rect[] } {
   const owed = new Set<string>();
-  const newcomers: Rect[] = [];
+  const walking: Rect[] = [];
   for (const [id, { body }] of people) {
-    const held = standing.get(id);
+    let held = standing.get(id);
     if (held === undefined || Math.hypot(body.left - held.x, body.top - held.y) > 2) {
-      standing.set(id, { x: body.left, y: body.top, since: now, offered: false, told: false });
-    } else if (now - held.since >= STOOD_MS) {
-      if (!held.offered) owed.add(id);
-      if (!held.told) newcomers.push(body);
-      held.told = true;
+      const stepped = held !== undefined && !pushed;
+      held = { x: body.left, y: body.top, since: now, stepped, offered: false };
+      standing.set(id, held);
     }
+    if (now - held.since >= STOOD_MS) {
+      if (!held.offered) owed.add(id);
+    } else if (held.stepped) walking.push(body);
   }
-  return { owed, newcomers };
+  return { owed, walking };
 }
 
 /** What of everybody drawn a card must keep off. */
@@ -237,6 +246,10 @@ export function Miniature({
   /** The requests whose card stands well away from its robot, and since when. */
   const apart = useRef<ReadonlyMap<string, number>>(new Map());
   const standing = useRef(new Map<string, Standing>());
+  /** Since when each card has read wrong, and when it last moved. */
+  const wrong = useRef(new Map<string, number>());
+  const movedAt = useRef(new Map<string, number>());
+  const lookedFrom = useRef("");
   const seenFrom = useRef<{ x: number; y: number } | null>(null);
   const [pointed, setPointed] = useState<string | null>(null);
   // The signs and the chrome: a line passes under them, so that their words stay readable.
@@ -330,7 +343,10 @@ export function Miniature({
     placedAt.current = { at: performance.now(), for: placedFor };
     clearTimeout(owed.current);
     owed.current = undefined;
-    const { owed: waiting, newcomers } = settled(standing.current, people, performance.now());
+    const clock = performance.now();
+    const pushed = lookedFrom.current !== view;
+    lookedFrom.current = view;
+    const { owed: waiting, walking } = settled(standing.current, people, clock, pushed);
     // Each count is a card at its own place, after the requests and before everyone else.
     const tallies = counts.flatMap((line) => {
       const at = anchors.projectPoint([line.x, line.y, line.z]);
@@ -364,43 +380,26 @@ export function Miniature({
         const free =
           card.key !== pointed && !inHand.has(card.key) && card.agentId !== selection.selectedId;
         const settle = free && waiting.has(card.agentId);
-        // Whoever stands may also have to leave a place somebody else has just arrived at.
         const stood = standing.current.get(card.agentId);
-        const body = people.get(card.agentId)?.body;
-        const size = sizes.get(card.key) as Size;
-        const last = previous.get(card.key);
-        const stands = stood !== undefined && performance.now() - stood.since >= STOOD_MS;
-        const arrival =
-          free &&
-          stands &&
-          body !== undefined &&
-          last !== undefined &&
-          nearerAnother(
-            { ...last, right: last.left + size.width, bottom: last.top + size.height },
-            body,
-            newcomers,
-          );
+        const stands = stood !== undefined && clock - stood.since >= STOOD_MS;
         if (settle) (standing.current.get(card.agentId) as Standing).offered = true;
         return {
           id: card.key,
-          ...size,
+          ...(sizes.get(card.key) as Size),
           decision: card.request !== undefined,
-          body,
+          body: people.get(card.agentId)?.body,
           mark: marks.get(card.agentId),
           settle,
-          arrival,
           held: !free,
-          back:
-            free &&
-            stands &&
-            performance.now() - (apart.current.get(card.key) ?? Infinity) >= AWAY_MS,
+          back: free && stands && clock - (apart.current.get(card.key) ?? Infinity) >= AWAY_MS,
         };
       });
     const decisions = wanted.filter((card) => card.decision);
-    const next = layoutCards({
+    const request = {
       viewport,
       reserved,
       people: [...people.values()].map(({ body }) => body),
+      walking,
       ways: ways(anchors),
       doors: land.current.doors,
       cards: [
@@ -417,7 +416,34 @@ export function Miniature({
       // The row's words grow with the window, as the cards' do.
       row: rowFor(viewport),
       listed: elsewhere.length > 0,
+    };
+    // A card that has read wrong for a moment, and has rested, is offered a move.
+    const reading = misread(request);
+    for (const id of wrong.current.keys()) if (!reading.has(id)) wrong.current.delete(id);
+    for (const [id, when] of movedAt.current) {
+      if (clock - when >= REST_MS) movedAt.current.delete(id);
+    }
+    const offered = new Set<string>();
+    for (const { id, held } of wanted) {
+      if (!reading.has(id)) continue;
+      const since = wrong.current.get(id) ?? clock;
+      const due = !held && clock - since >= MOMENT_MS && !movedAt.current.has(id);
+      // Offered, it waits another moment before it is offered again.
+      wrong.current.set(id, due ? clock : since);
+      if (due) offered.add(id);
+    }
+    const next = layoutCards({
+      ...request,
+      cards: request.cards.map((card) =>
+        offered.has(card.id) ? { ...card, arrival: true } : card,
+      ),
     });
+    for (const { id, left, top } of next.placed) {
+      const last = previous.get(id);
+      if (last !== undefined && (last.left !== left || last.top !== top)) {
+        movedAt.current.set(id, clock);
+      }
+    }
     apart.current = new Map(
       next.placed.flatMap(({ id, left, top, width, height }) => {
         const body = decisions.find((card) => card.id === id)?.body;
