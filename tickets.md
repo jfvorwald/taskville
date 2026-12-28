@@ -68,3 +68,18 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M12.05 | [Turn sharing on and off, and show that it is on](https://github.com/jfvorwald/taskville/issues/687) | done | builder | none | ce4c8c7a | `pnpm check` 10,998 workspace and 2,223 browser tests. Merged #702 at bbba721a |
 | M12.06 | [The watch page](https://github.com/jfvorwald/taskville/issues/688) | done | builder | none | a28f8e80 | `pnpm check` 11,050 workspace and 2,266 browser tests. Merged #706 at bdbcebee |
 | M12.07 | [Rehearsal on one machine and the paper for G10](https://github.com/jfvorwald/taskville/issues/689) | done | builder, lead | none | 5f259c0a | `pnpm check` 11,050 workspace tests; `pnpm rehearse:watch` 59 checks and 9 browser tests. Merged #708 at eb9708b6. The paper is on #567 |
+
+## Desktop app (M13)
+
+[Plan](docs/superpowers/plans/2026-12-28-desktop-app.md) · Gate: [G11](https://github.com/jfvorwald/taskville/issues/568), which holds publishing. Decision: [#710](https://github.com/jfvorwald/taskville/issues/710).
+
+| ID | Title | State | Owner | After | Start | Done when |
+| --- | --- | --- | --- | --- | --- | --- |
+| M13.01 | [Measure Tauri 2 and Electron 46](https://github.com/jfvorwald/taskville/issues/711) | in progress | builder | none | f9e03981 | See the ticket |
+| M13.02 | [The engine and the command line on Windows](https://github.com/jfvorwald/taskville/issues/712) | in progress | builder | none | f9e03981 | See the ticket |
+| M13.03 | [Hooks on Windows](https://github.com/jfvorwald/taskville/issues/713) | planned | - | M13.02 | - | See the ticket |
+| M13.04 | [The app: find or start the engine, pair, show the city](https://github.com/jfvorwald/taskville/issues/714) | planned | - | M13.01 | - | See the ticket |
+| M13.05 | [Connect a project in the app](https://github.com/jfvorwald/taskville/issues/715) | planned | - | M13.04 | - | See the ticket |
+| M13.06 | [Small window, tray, notifications and opening at login](https://github.com/jfvorwald/taskville/issues/716) | planned | - | M13.04 | - | See the ticket |
+| M13.07 | [macOS and Windows in the checks](https://github.com/jfvorwald/taskville/issues/717) | planned | - | M13.02, #710 | - | See the ticket |
+| M13.08 | [Test builds, the proof per system and the paper for G11](https://github.com/jfvorwald/taskville/issues/718) | planned | - | M13.03, 05, 06 | - | See the ticket |
