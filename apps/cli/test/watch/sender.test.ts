@@ -150,6 +150,11 @@ describe("when the relay does not take it", () => {
 
   it.each([
     ["500", failed],
+    // Only 401 stops it for good. 503 is a relay that cannot read its list of rigs.
+    ["503", { status: 503 }],
+    ["403", { status: 403 }],
+    ["404", { status: 404 }],
+    ["405", { status: 405 }],
     ["400", { status: 400 }],
     ["200", { status: 200 }],
     ["307", { status: 307 }],

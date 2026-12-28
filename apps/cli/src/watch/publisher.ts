@@ -7,6 +7,7 @@
 // error: what is logged is one of the codes below.
 
 import { createHmac } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import { projectWatch, type WatchInput } from "@taskville/domain/watch";
 import { encodeWatchState } from "@taskville/protocol";
 import { CliError, EXIT } from "../errors.ts";
@@ -22,6 +23,8 @@ export type PublisherProblem = EngineProblem | "projection_failed" | RelayProble
 /** How long `stop` waits for a send under way, and then for the goodbye. */
 const STOP_GRACE_MS = 1_000;
 const GOODBYE_MS = 1_000;
+/** The longest `Retry-After` for which `stop` waits to say goodbye once more. */
+const GOODBYE_RETRY_MAX_S = 2;
 
 export interface PublisherOptions {
   /** The Taskville home: the engine's record and token, and the publisher's secrets. */
@@ -136,6 +139,20 @@ export function start({ home, relay, names, log }: PublisherOptions) {
     },
   });
 
+  /**
+   * A goodbye counts against the same allowance as a state, so right after a burst the relay may
+   * call it too soon. It is then said once more, if the relay asks for only a short wait.
+   */
+  const goodbye = async (): Promise<void> => {
+    const say = () => client.goodbye(AbortSignal.timeout(GOODBYE_MS));
+    const answer = await say();
+    const wait = answer?.retryAfter ?? "";
+    if (answer?.status !== 429 || !/^[0-9]+$/.test(wait)) return;
+    if (Number(wait) > GOODBYE_RETRY_MAX_S) return;
+    await sleep(Number(wait) * 1_000);
+    await say();
+  };
+
   const end = async (): Promise<void> => {
     const underWay = sender.stop();
     reading.abort();
@@ -145,7 +162,7 @@ export function start({ home, relay, names, log }: PublisherOptions) {
     clearTimeout(cut);
     if (phase !== "bad_key") {
       phase = "stopped";
-      await client.goodbye(AbortSignal.timeout(GOODBYE_MS));
+      await goodbye();
     }
     await reader.ended;
   };

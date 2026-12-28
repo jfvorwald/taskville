@@ -163,6 +163,44 @@ describe("how it ends", { timeout: 60_000 }, () => {
     expect(run.relay.received.at(-1)?.method).toBe("DELETE");
   });
 
+  /** A relay that answers the first `refusals` goodbyes with 429 and a `Retry-After`. */
+  async function tooFast(retryAfter: string, refusals: number) {
+    const run = await rig();
+    let goodbyes = 0;
+    run.relay.reply((request) =>
+      request.method === "DELETE" && goodbyes++ < refusals
+        ? { status: 429, headers: { "Retry-After": retryAfter } }
+        : { status: 204 },
+    );
+    const publisher = run.publish();
+    await firstState(run.relay);
+    const from = performance.now();
+    await publisher.stop();
+    const took = performance.now() - from;
+    return { took, goodbyes: run.relay.received.filter((entry) => entry.method === "DELETE") };
+  }
+
+  it("says goodbye once more, as late as told, where the first one was too soon", async () => {
+    const { goodbyes, took } = await tooFast("1", 1);
+    expect(goodbyes).toHaveLength(2);
+    expect((goodbyes[1]?.at ?? 0) - (goodbyes[0]?.at ?? 0)).toBeGreaterThanOrEqual(990);
+    expect(took).toBeLessThan(5_000);
+  });
+
+  it("tries the goodbye no third time", async () => {
+    const { goodbyes } = await tooFast("1", 10);
+    expect(goodbyes).toHaveLength(2);
+  });
+
+  it.each(["3", "60", "999999999999", "soon", ""])(
+    "does not wait to say goodbye again when told %j",
+    async (retryAfter) => {
+      const { goodbyes, took } = await tooFast(retryAfter, 10);
+      expect(goodbyes).toHaveLength(1);
+      expect(took).toBeLessThan(2_000);
+    },
+  );
+
   it("stops for good at 401, and says so", async () => {
     const run = await rig();
     run.relay.reply(() => ({ status: 401, body: '{"error":"bad_key"}' }));
