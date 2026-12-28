@@ -65,13 +65,17 @@ describe("a Windows folder", () => {
 });
 
 describe("a long folder the filter masks", () => {
-  it("is judged whole when only its count of UTF-16 units passes the limit", async () => {
-    const root = join(dir, "My Work");
-    // 2,100 code points, 4,200 UTF-16 units: under the limit of 4,096 code points.
-    const cwd = join(root, "q7RzWbBV3pvb94s4XAkT9mLc2Nd8Hf6G", "\u{1D538}".repeat(2100));
+  // On Windows the folder rules refuse a folder over 4,096 UTF-16 units, as they do for a hook.
+  it.runIf(process.platform !== "win32")(
+    "is judged whole when only its count of UTF-16 units passes the limit",
+    async () => {
+      const root = join(dir, "My Work");
+      // 2,100 code points, 4,200 UTF-16 units: under the limit of 4,096 code points.
+      const cwd = join(root, "q7RzWbBV3pvb94s4XAkT9mLc2Nd8Hf6G", "\u{1D538}".repeat(2100));
 
-    const counts = await importOne(root, cwd);
+      const counts = await importOne(root, cwd);
 
-    expect([counts.skipped, counts.imported > 0]).toEqual([0, true]);
-  });
+      expect([counts.skipped, counts.imported > 0]).toEqual([0, true]);
+    },
+  );
 });
