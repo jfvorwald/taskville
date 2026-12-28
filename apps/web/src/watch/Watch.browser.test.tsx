@@ -444,16 +444,26 @@ describe("the connection", () => {
     const shown = everydayView();
     await mount({ first: shown });
     await expect.poll(asking, WAIT).toHaveLength(2);
-    // The city has come to rest.
     await expect
       .poll(() => cards().filter((c) => c.textContent?.includes("on the way")), WAIT)
       .toHaveLength(0);
-    await new Promise((done) => setTimeout(done, 2_000));
     const places = () =>
       cards()
         .map((c) => `${c.dataset.card} ${c.style.transform}`)
         .sort();
-    const before = places();
+    // The city has come to rest: a card in a poor place may move after two seconds, and rests for
+    // three once it has.
+    let before = places();
+    let since = performance.now();
+    await expect
+      .poll(() => {
+        if (places().join() !== before.join()) {
+          before = places();
+          since = performance.now();
+        }
+        return performance.now() - since;
+      }, WAIT)
+      .toBeGreaterThan(5_000);
     const seen: string[] = [];
     const observer = new MutationObserver(() => {
       if (/offline\.|No connection|Connecting/.test(trouble())) seen.push(trouble());
