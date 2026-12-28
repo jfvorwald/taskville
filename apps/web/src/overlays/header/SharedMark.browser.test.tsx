@@ -155,6 +155,9 @@ it("stays while the engine cannot be asked: it may still be shared", async () =>
 
 const SIZES = [
   [1440, 900],
+  [2560, 1440],
+  [2560, 1600],
+  [1920, 1080],
   [1280, 800],
   [1190, 705],
   [800, 900],
@@ -221,6 +224,35 @@ it("is there at every size, over nothing, and moves no request and no count", as
   expect(wrong).toEqual([]);
 });
 
+const name = () =>
+  [...bar().querySelectorAll("span")].find((e) => e.textContent === "Taskville") as Element;
+
+it.each([
+  [1440, 900],
+  [1280, 800],
+  [2560, 1440],
+  [2560, 1600],
+])("stands under Taskville's name, from its T, at %i x %i", async (width, height) => {
+  await page.viewport(width, height);
+  await city();
+  await frames();
+  const before = { controls: controls(), bar: box(bar()), name: box(name()) };
+  health = "shared";
+  await shown();
+  await frames();
+  expect({ controls: controls(), bar: box(bar()), name: box(name()) }).toEqual(before);
+  const word = mark().element();
+  const at = word.getBoundingClientRect();
+  const over = name().getBoundingClientRect();
+  expect(Math.abs(at.left - over.left)).toBeLessThanOrEqual(1);
+  // Under the letters, which stand on a line some way above the foot of the name's box.
+  expect(at.top).toBeGreaterThanOrEqual(over.top + over.height * 0.75);
+  // 12 px where the name has its usual 22 px, and as much larger as the name is.
+  const size = (element: Element) => Number.parseFloat(getComputedStyle(element).fontSize);
+  expect(size(word)).toBeCloseTo((size(name()) * 12) / 22, 0);
+  if (width === 1440) expect(size(word)).toBe(12);
+});
+
 it.each([1190, 1365])(
   "moves nothing in a row so full that the name has given way, %i wide",
   async (width) => {
@@ -230,8 +262,7 @@ it.each([1190, 1365])(
     await frames();
     const before = { controls: controls(), bar: box(bar()) };
     // The case this is about: only the mark of Taskville is left of the brand.
-    const name = [...bar().querySelectorAll("span")].find((e) => e.textContent === "Taskville");
-    expect(name === undefined ? "none" : getComputedStyle(name).display).toBe("none");
+    expect(getComputedStyle(name()).display).toBe("none");
     health = "shared";
     await shown();
     await frames();

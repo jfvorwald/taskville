@@ -613,30 +613,14 @@
   }
 }
 
-/* "Shared" (M12.05) stands under Taskville's name, or under the mark alone where the name has
-   given way. It takes no width: where only the mark is left of the brand it reaches into the room
-   at both sides, or the projects and who waits in them would move. */
+/* "Shared" (M12.05) stands under Taskville's name, from its T. At desktop size it is out of the
+   row, so that it moves nothing and adds nothing to the header's height. */
 .brand:has(.shared) {
-  display: grid;
-  grid-template-columns: auto auto;
-  align-content: center;
-  justify-items: center;
-  gap: 0;
-}
-
-/* The space beside the mark is the name's, so that it goes when the name does. */
-.brand:has(.shared) > span {
-  margin-inline-start: 10px;
+  position: relative;
 }
 
 .shared {
-  grid-column: 1 / -1;
-  /* Within the row's height: the name's line gives up what this one takes. */
-  margin-block-start: -2px;
-  margin-inline: -12px;
-  font-size: 11px;
   font-weight: 500;
-  line-height: 13px;
 }
 
 .sharedWord {
@@ -646,8 +630,8 @@
 }
 
 .sharedSign {
-  width: 10px;
-  height: 10px;
+  width: calc(10 * var(--tv-u, 1px));
+  height: calc(10 * var(--tv-u, 1px));
   flex: none;
   fill: none;
   stroke: var(--tv-accent);
@@ -655,20 +639,62 @@
   stroke-linecap: round;
 }
 
-/* Under the desktop size there is hardly room at the sides: the word alone stands under the mark,
-   and its sign sits on the mark's corner. */
+.bar:not(.small) .shared {
+  position: absolute;
+  /* Just under the letters: the name's box reaches below the line they stand on. */
+  top: calc(100% - 5 * var(--tv-u, 1px));
+  /* Where the name starts: the mark's width and the space after it. */
+  left: calc(28 * var(--tv-u, 1px) + 10px);
+  font-size: calc(12 * var(--tv-u, 1px));
+  line-height: 1;
+}
+
+/* Where the name has given way, under the middle of the mark, a little smaller: the first
+   project stands close. */
+@media (max-width: 1365px) {
+  .bar:not(.small):has(.partial):has(.filters > .filter:nth-of-type(3)) .shared {
+    left: calc(14 * var(--tv-u, 1px));
+    translate: -50%;
+    font-size: calc(11 * var(--tv-u, 1px));
+  }
+}
+
+.bar:not(.small):has(.filter[data-tight]) .shared {
+  left: calc(14 * var(--tv-u, 1px));
+  translate: -50%;
+  font-size: calc(11 * var(--tv-u, 1px));
+}
+
+/* Under the desktop size it is in the row and takes no width: where only the mark is left of the
+   brand it reaches into the room at both sides, or the projects and who waits would move. */
+.bar.small .brand:has(.shared) {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-content: center;
+  justify-items: center;
+  gap: 0;
+}
+
+/* The space beside the mark is the name's, so that it goes when the name does. */
+.bar.small .brand:has(.shared) > span {
+  margin-inline-start: 10px;
+}
+
 .bar.small .shared {
+  grid-column: 1 / -1;
+  /* Within the row's height: the name's line gives up what this one takes. */
+  margin-block-start: -2px;
   margin-inline: -4px;
   font-size: 10px;
+  line-height: 13px;
 }
 
-.bar.small .brand {
-  position: relative;
-}
-
-/* The mark is 28 px wide and first in the brand, whether or not the name is beside it. */
+/* There is hardly room at the sides: the word alone stands under the mark, and its sign sits on
+   the mark's corner. The mark is 28 px wide and first in the brand, with the name or without. */
 .bar.small .sharedSign {
   position: absolute;
   top: calc(50% - 22px);
   left: 21px;
+  width: 10px;
+  height: 10px;
 }
