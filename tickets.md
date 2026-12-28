@@ -50,7 +50,7 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M11.42 | [Cards stay by their own robots and out of the way](https://github.com/jfvorwald/taskville/issues/676) | done | lead | none | 0f01573f | `pnpm check` 10,354 workspace and 2,104 browser tests. Merged #678 at 79c4fa91 |
 | M11.43 | [Path colors, a straight last leg, and an offline city that looks offline](https://github.com/jfvorwald/taskville/issues/677) | done | builder | none | 0f01573f | `pnpm check` 10,370 workspace and 2,174 browser tests. Merged #680 at ab94e5af |
 | M11.44 | [A card's line never runs through another robot](https://github.com/jfvorwald/taskville/issues/682) | in progress | builder | none | 387926bf | See the ticket |
-| M11.45 | [The last small faults of the final pictures](https://github.com/jfvorwald/taskville/issues/683) | in progress | builder | none | 387926bf | See the ticket |
+| M11.45 | [The last small faults of the final pictures](https://github.com/jfvorwald/taskville/issues/683) | done | builder | none | f94ccb1d | `pnpm check` 10,835 workspace and 2,191 browser tests. Merged #698 at 52518110 |
 | M11.46 | [The retrospective without the project board](https://github.com/jfvorwald/taskville/issues/692) | in progress | lead | none | e01ee70d | The tool is repaired. The written part comes last in M11 |
 
 ## Watch-only live view, local half (M12)
@@ -60,7 +60,7 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | ID | Title | State | Owner | After | Start | Done when |
 | --- | --- | --- | --- | --- | --- | --- |
 | M12.01 | [The safe list as a contract and a projection](https://github.com/jfvorwald/taskville/issues/690) | done | builder | none | 387926bf | `pnpm check` 10,526 workspace tests. Merged #693 at 4a185aa1 |
-| M12.02 | [Let the city take its projects from another source](https://github.com/jfvorwald/taskville/issues/684) | planned | - | M11.44, M11.45 | - | See the ticket |
+| M12.02 | [Let the city take its projects from another source](https://github.com/jfvorwald/taskville/issues/684) | in progress | builder | none | 52518110 | See the ticket |
 | M12.03 | [A publisher that reads, projects and sends](https://github.com/jfvorwald/taskville/issues/685) | done | builder | none | 4a185aa1 | `pnpm check` 10,828 workspace tests. Merged #696 at ce4c8c7a |
 | M12.04 | [A relay that only shows](https://github.com/jfvorwald/taskville/issues/686) | done | builder | none | 4a185aa1 | `pnpm check` 10,665 workspace tests. Merged #695 at 7837e088 |
 | M12.05 | [Turn sharing on and off, and show that it is on](https://github.com/jfvorwald/taskville/issues/687) | in progress | builder | none | ce4c8c7a | See the ticket |
