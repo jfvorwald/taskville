@@ -284,3 +284,55 @@ describe("until when a project was last known to be up to date", () => {
     expect(known(store)).toEqual([NOW + 30_000, NOW + 30_000]);
   });
 });
+
+// M11.45: a snapshot put in place while the project is not live says how things were until then.
+describe("until when a snapshot read while not live is known", () => {
+  function behind(clock: () => number) {
+    const store = createCityStore({ now: clock });
+    const emit = eventLog("pa");
+    const registered = register(emit, "a1");
+    const asked = emit(
+      "request.opened",
+      { requestId: "r1", kind: "input" },
+      { agentId: "a1", at: 40 },
+    );
+    const read = (events: readonly StoredEnvelope[]) =>
+      store.getState().loadProject("pa", {
+        state: replay("pa", events),
+        observedAt: at(30),
+        recent: { status: "complete", events },
+      });
+    store.getState().addProject("pa", "Project pa", false);
+    return { store, read, first: [registered], second: [registered, asked] };
+  }
+
+  it("is the time of its first one", () => {
+    const { store, read, first } = behind(() => NOW);
+    read(first);
+    expect(view(store, "pa")).toMatchObject({ connection: "loading", knownAt: NOW });
+    // Falling behind after it takes nothing from that.
+    store.getState().setProjectConnection("pa", "stale");
+    expect(view(store, "pa").knownAt).toBe(NOW);
+  });
+
+  it("moves on with a newer one, and is gone once the project is live", () => {
+    let clock = NOW;
+    const { store, read, first, second } = behind(() => clock);
+    read(first);
+    store.getState().setProjectConnection("pa", "live");
+    clock = Date.parse(at(35));
+    store.getState().setProjectConnection("pa", "stale");
+    clock = Date.parse(at(70));
+    read(second);
+    const known = view(store, "pa").knownAt;
+    expect(known).toBe(clock);
+    // Opened while the project was behind, and known to have waited until the snapshot.
+    const opened = view(store, "pa").state?.requests.r1?.openedAt as string;
+    expect(Number(known) - Date.parse(opened)).toBe(30_000);
+    store.getState().setProjectConnection("pa", "live");
+    expect(view(store, "pa").knownAt).toBeUndefined();
+    // A live project's snapshot leaves none behind.
+    read(second);
+    expect(view(store, "pa").knownAt).toBeUndefined();
+  });
+});

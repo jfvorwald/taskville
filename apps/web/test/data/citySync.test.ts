@@ -1292,6 +1292,25 @@ describe("the time of the last contact", () => {
 
 // M11.45: the waits on a project's requests stop where the city last knew them.
 describe("until when each project was up to date", () => {
+  it("is the time of its first snapshot while what came after it is still to be read", async () => {
+    const { engine, emit } = engineWith("pa");
+    let clock = NOW;
+    const store = createCityStore({ now: () => clock });
+    const snapshot = engine.hold(isSnapshot, { computeFirst: true });
+    setup(engine, { store });
+    await vi.waitFor(() => expect(snapshot.held()).toBe(1));
+    // Something happens that the snapshot under way does not have, and reading it stalls.
+    engine.append(emit.pa("agent.connected", {}, { agentId: "a1" }));
+    engine.heartbeat();
+    await quiet();
+    engine.hold(isTimeline);
+    clock = NOW + 5_000;
+    snapshot.release();
+    await vi.waitFor(() => expect(view(store, "pa").state).not.toBeNull());
+    await quiet();
+    expect(view(store, "pa")).toMatchObject({ connection: "loading", knownAt: NOW + 5_000 });
+  });
+
   it("is its own time where it was behind already, and the last contact where not", async () => {
     const { engine } = engineWith("pa", "pb");
     let clock = NOW;

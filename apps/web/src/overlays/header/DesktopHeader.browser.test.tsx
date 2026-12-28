@@ -489,6 +489,16 @@ it.each([
     expect(gap).toBeGreaterThan(size * 0.22);
     expect(gap).toBeLessThan(size * 0.4);
     expect(crowding()).toEqual([]);
+    // Under the pointer it is painted, and the paint stands clear of the words; nothing moves.
+    const places = () =>
+      [sign, next, seen].map((element) => JSON.stringify(element.getBoundingClientRect()));
+    const atRest = places();
+    await page.elementLocator(next).hover();
+    expect(next.matches(":hover")).toBe(true);
+    expect(getComputedStyle(next).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+    expect(places()).toEqual(atRest);
+    const clear = next.getBoundingClientRect().left - words.getBoundingClientRect().right;
+    expect(clear).toBeGreaterThanOrEqual(2);
   } finally {
     Object.assign(root.dataset, before);
   }

@@ -281,7 +281,9 @@ export function createCityStore(options: { now?: () => number } = {}): CityStore
           // Another log is not the one that was new: nothing of it is known to be.
           const { born: _, ...rest } = held;
           const next: ProjectView = anotherLog ? { ...rest, log: (view.log ?? 0) + 1 } : held;
-          return { ...next, attention: attentionOf(next) };
+          // Not live, it is known until this snapshot: what it holds has waited that long.
+          const known = next.connection === "live" ? {} : { knownAt: now() };
+          return { ...next, ...known, attention: attentionOf(next) };
         }),
 
       setCatchingUp: (projectId, stream) =>

@@ -348,9 +348,10 @@ async function glass(): Promise<(x: number, y: number) => Rgba> {
  * How far each request's line stands out from what it covers: at places along it, the most that
  * any pixel across it differs from the same pixel with no line drawn. The middle value of those.
  */
-async function requestLines(): Promise<number[]> {
+async function requestLines(expected: readonly string[]): Promise<number[]> {
   const asking = all('[data-testid="agent-label"][data-request]').map((c) => c.dataset.agentId);
   const lines = all('[data-testid="miniature-line"]').filter((g) => asking.includes(g.dataset.for));
+  expect(lines.map((g) => g.dataset.for)).toEqual(expected);
   const drawn = await glass();
   const layer = lines[0]?.closest("svg");
   if (!layer) throw new Error("no request has a line");
@@ -408,7 +409,8 @@ it("draws a request's line 3 to 1 against the ground in every theme, by day and 
       getSettingsStore().set("theme", theme);
       getSettingsStore().set("dayNight", mode);
       await new Promise((done) => setTimeout(done, 1_500));
-      for (const read of await requestLines()) {
+      // The second asker's card lies right beside them, which needs no line.
+      for (const read of await requestLines(["asker-1"])) {
         if (read < 3) found.push(`${theme} ${mode}: ${read.toFixed(2)} of 3`);
       }
     }

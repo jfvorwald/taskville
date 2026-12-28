@@ -314,14 +314,15 @@
 }
 
 /* At desktop size "So far:" stands one word space before what is seen of the counts: the button
-   after it gives up its own side room there, where nothing is painted on it. */
+   after it gives up its own side room there. Half of the space stays outside the button, so that
+   what is painted under the pointer does not touch the words. */
 .bar:not(.small) .partial {
-  margin-inline-end: 0;
+  margin-inline-end: 0.2em;
 }
 
 .bar:not(.small) .partial + .group > .action:first-child,
 .bar:not(.small) .partial + .group > .live:first-child > .action {
-  padding-inline-start: 0.3em;
+  padding-inline-start: 0.18em;
 }
 
 /* By day in the light themes the request button is painted: the space goes before its paint. */
