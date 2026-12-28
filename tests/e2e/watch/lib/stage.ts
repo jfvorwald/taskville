@@ -104,10 +104,10 @@ async function build(stack: Stack, options: StageOptions) {
     async look(url = relay.url) {
       return viewer(stack, url, { "cf-access-jwt-assertion": await signing.token() });
     },
-    /** The two simulated rigs, sending. */
-    async others() {
-      const a = simulatedRig(stack, () => relay.url, keys.a, exampleState(SIM_A, "Heron"));
-      const b = simulatedRig(stack, () => relay.url, keys.b, exampleState(SIM_B, "Snipe"));
+    /** The two simulated rigs, sending, to the relay or to what stands in front of it. */
+    async others(url: () => string = () => relay.url) {
+      const a = simulatedRig(stack, url, keys.a, exampleState(SIM_A, "Heron"));
+      const b = simulatedRig(stack, url, keys.b, exampleState(SIM_B, "Snipe"));
       await a.start();
       await b.start();
       return { a, b };

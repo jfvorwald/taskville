@@ -1,0 +1,199 @@
+// M12.07: the small front does on loopback what the security review asks of the real one. What
+// reaches the relay is seen by a stand-in that records it.
+
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingHttpHeaders, request } from "node:http";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { FRONT_LIMITS, type Front, normalPath, startFront } from "./front.ts";
+import { Stack, throwaway, until } from "./lib/proc.ts";
+
+const stack = new Stack();
+let front: Front;
+let relayPort = 0;
+const logged: string[] = [];
+const received: { method: string; path: string; headers: IncomingHttpHeaders }[] = [];
+/** Streams the stand-in holds open, as the relay's view does. */
+let streams = 0;
+
+beforeAll(async () => {
+  const dir = throwaway(stack);
+  const page = join(dir, "page");
+  mkdirSync(page);
+  writeFileSync(join(page, "index.html"), "the page");
+  writeFileSync(join(dir, "secret.txt"), "outside the page");
+  symlinkSync(join(dir, "secret.txt"), join(page, "link.txt"));
+  const relay = createServer((req, res) => {
+    received.push({ method: req.method ?? "", path: req.url ?? "", headers: req.headers });
+    req.resume();
+    if (req.url === "/v1/view") {
+      streams++;
+      res.on("close", () => streams--);
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      // One frame, and then the stream stays open.
+      res.write("event: view\ndata: {}\n\n");
+    } else {
+      req.on("end", () => res.writeHead(204).end());
+    }
+  });
+  await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
+  const address = relay.address();
+  relayPort = typeof address === "object" && address !== null ? address.port : 0;
+  stack.add(() => {
+    relay.closeAllConnections();
+    relay.close();
+  });
+  front = await startFront({
+    relayPort: () => relayPort,
+    signIn: async () => "the-local-sign-in",
+    page,
+    log: (code) => logged.push(code),
+  });
+  stack.add(() => front.close());
+});
+
+afterAll(() => stack.close());
+
+interface Answer {
+  status: number;
+  body: string;
+}
+
+/** A request with the path exactly as written; a stream is left after its first bytes. */
+function ask(
+  path: string,
+  options: { method?: string; headers?: Record<string, string>; body?: string } = {},
+): Promise<Answer> {
+  return new Promise((resolve, reject) => {
+    const req = request(
+      {
+        host: "127.0.0.1",
+        port: front.port,
+        path,
+        method: options.method ?? "GET",
+        headers: options.headers ?? {},
+        agent: false,
+      },
+      (res) => {
+        let body = "";
+        res.on("data", (chunk) => {
+          body += chunk;
+          if (res.headers["content-type"] === "text/event-stream") {
+            resolve({ status: res.statusCode ?? 0, body });
+            req.destroy();
+          }
+        });
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+      },
+    );
+    req.on("error", reject);
+    req.end(options.body);
+  });
+}
+
+const OUTSIDE = {
+  "cf-access-jwt-assertion": "from-outside",
+  "cf-access-authenticated-user-email": "owner@example.invalid",
+  cookie: "CF_Authorization=from-outside",
+};
+
+describe("sign-in headers", () => {
+  it("are taken out of a view, which gets the local sign-in and no key", async () => {
+    const answer = await ask("/v1/view", {
+      headers: { ...OUTSIDE, authorization: "Bearer tvw_key" },
+    });
+    expect(answer.status).toBe(200);
+    const seen = received.at(-1)?.headers ?? {};
+    expect(seen["cf-access-jwt-assertion"]).toBe("the-local-sign-in");
+    expect(seen["cf-access-authenticated-user-email"]).toBeUndefined();
+    expect(seen.cookie).toBeUndefined();
+    expect(seen.authorization).toBeUndefined();
+  });
+
+  it("are taken off the rigs' path, which keeps its key and needs no sign-in", async () => {
+    const answer = await ask("/v1/state", {
+      method: "PUT",
+      headers: { ...OUTSIDE, authorization: "Bearer tvw_key", "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(answer.status).toBe(204);
+    const seen = received.at(-1)?.headers ?? {};
+    expect(seen.authorization).toBe("Bearer tvw_key");
+    expect(Object.keys(seen).filter((name) => name.startsWith("cf-") || name === "cookie")).toEqual(
+      [],
+    );
+  });
+});
+
+describe("paths", () => {
+  it.each([
+    "/v1/state/../view",
+    "/v1/%76iew",
+    "/v1/%73tate/%2e%2e/view",
+    "//v1//view",
+    "/x/../v1/./view?as=this",
+  ])("%s is the view", async (path) => {
+    const count = received.length;
+    expect((await ask(path)).status).toBe(200);
+    expect(received.slice(count).map((r) => r.path)).toEqual(["/v1/view"]);
+    expect(received.at(-1)?.headers["cf-access-jwt-assertion"]).toBe("the-local-sign-in");
+  });
+
+  it.each(["/v1%2fview", "/v1/%zz", "/v1\\view"])(
+    "%s is read by no rule and goes nowhere",
+    async (path) => {
+      const count = received.length;
+      expect((await ask(path)).status).toBe(400);
+      expect(received.length).toBe(count);
+    },
+  );
+
+  it("serves the page's files and nothing outside its folder", async () => {
+    expect(await ask("/")).toEqual({ status: 200, body: "the page" });
+    for (const path of ["/link.txt", "/../secret.txt", "/%2e%2e/secret.txt", "/v1/other"]) {
+      expect((await ask(path)).status).toBe(404);
+    }
+  });
+
+  it("are read the same way whatever way they are written", () => {
+    expect(normalPath("/v1/view/.")).toBe("/v1/view");
+    expect(normalPath("/../../v1/view")).toBe("/v1/view");
+    expect(normalPath("v1/view")).toBeUndefined();
+  });
+});
+
+describe("what goes on to the relay", () => {
+  it("has the Host the relay expects, and its own name alone is answered", async () => {
+    await ask("/v1/view");
+    expect(received.at(-1)?.headers.host).toBe(`127.0.0.1:${relayPort}`);
+    const count = received.length;
+    expect((await ask("/v1/view", { headers: { host: "elsewhere.example.invalid" } })).status).toBe(
+      403,
+    );
+    const foreign = { headers: { origin: "http://elsewhere.example.invalid" } };
+    expect((await ask("/v1/view", foreign)).status).toBe(403);
+    expect(received.length).toBe(count);
+  });
+
+  it("is streamed as it comes, and ends when the viewer leaves", async () => {
+    // The stand-in never ends the stream, so the first frame came before the end.
+    expect((await ask("/v1/view")).body).toBe("event: view\ndata: {}\n\n");
+    await until("the stream closed at the relay", () => streams === 0);
+  });
+
+  it("is bounded on the rigs' path: size and rate", async () => {
+    const big = { method: "PUT", body: "x".repeat(70_000), headers: { "content-length": "70000" } };
+    expect((await ask("/v1/state", big)).status).toBe(413);
+    const many = await Promise.all(
+      Array.from({ length: FRONT_LIMITS.perSecond * 2 }, () =>
+        ask("/v1/state", { method: "DELETE" }),
+      ),
+    );
+    expect(many.filter((answer) => answer.status === 429).length).toBeGreaterThan(0);
+  });
+
+  it("is logged by code alone: no header, no key", () => {
+    expect(logged.length).toBeGreaterThan(0);
+    for (const line of logged) expect(line).toMatch(/^[a-z_]+$/);
+  });
+});
