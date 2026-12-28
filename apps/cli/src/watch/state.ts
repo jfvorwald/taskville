@@ -63,7 +63,10 @@ const RUN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const isInstant = (value: unknown): value is string =>
   typeof value === "string" && INSTANT.test(value);
 
-/** A plain file's text and age, or undefined: a link is never followed. */
+/**
+ * A plain file's text and age, under the checks the key file is read with: this user's, closed to
+ * others and no link. Undefined otherwise.
+ */
 export function readPlain(path: string, max: number): { text: string; at: number } | undefined {
   let fd: number;
   try {
@@ -74,7 +77,9 @@ export function readPlain(path: string, max: number): { text: string; at: number
   }
   try {
     const stats = fstatSync(fd);
+    const uid = process.getuid?.();
     if (!stats.isFile() || stats.size > max) return undefined;
+    if ((uid !== undefined && stats.uid !== uid) || (stats.mode & 0o077) !== 0) return undefined;
     return { text: readFileSync(fd, "utf8"), at: stats.mtimeMs };
   } catch {
     return undefined;
@@ -166,10 +171,14 @@ export function ownProcessAlive(pid: number): boolean {
   }
 }
 
+/** Whether a state was touched of late. One dated ahead of the clock was not. */
+export const isFresh = (at: number, now: number = Date.now()): boolean =>
+  Math.abs(now - at) < STALE_MS;
+
 /** The publisher that is sharing now, or undefined. */
 export function sharing(home: string, now: number = Date.now()): WatchRecord | undefined {
   const record = readRecord(home);
-  if (record === undefined || now - record.at >= STALE_MS) return undefined;
+  if (record === undefined || !isFresh(record.at, now)) return undefined;
   if (lockHolder(home) !== record.pid || !ownProcessAlive(record.pid)) return undefined;
   const { at: _, ...rest } = record;
   return rest;

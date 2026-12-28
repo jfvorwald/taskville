@@ -4,6 +4,7 @@
 
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   lstatSync,
   readFileSync,
   rmSync,
@@ -13,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   lockHolder,
   readRecord,
@@ -123,6 +124,45 @@ describe("what says that something is shared", () => {
     symlinkSync(elsewhere, join(home, WATCH_LOCK_FILE));
     expect(lockHolder(home)).toBeUndefined();
     expect(sharing(home)).toBeUndefined();
+  });
+
+  it("is not on with a state dated ahead of the clock", () => {
+    on();
+    const ahead = new Date(Date.now() + 60_000);
+    utimesSync(file(), ahead, ahead);
+    expect(sharing(home)).toBeUndefined();
+  });
+
+  it.each([WATCH_STATE_FILE, WATCH_LOCK_FILE])("takes a %s open to others for none", (name) => {
+    on();
+    chmodSync(join(home, name), 0o644);
+    expect(sharing(home)).toBeUndefined();
+    chmodSync(join(home, name), 0o600);
+    expect(sharing(home)).toBeDefined();
+  });
+
+  it.skipIf(process.getuid === undefined)("takes another user's files for none", () => {
+    on();
+    const other = (process.getuid?.() ?? 0) + 1;
+    const uid = vi.spyOn(process, "getuid").mockReturnValue(other);
+    try {
+      expect(readRecord(home)).toBeUndefined();
+      expect(lockHolder(home)).toBeUndefined();
+    } finally {
+      uid.mockRestore();
+    }
+  });
+
+  it("does not count a process of another user as alive", () => {
+    on();
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => {
+      throw Object.assign(new Error("synthetic"), { code: "EPERM" });
+    });
+    try {
+      expect(sharing(home)).toBeUndefined();
+    } finally {
+      kill.mockRestore();
+    }
   });
 
   it.each([

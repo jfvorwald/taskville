@@ -6,9 +6,9 @@ import {
   closeSync,
   constants,
   fstatSync,
+  linkSync,
   openSync,
   readFileSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -30,12 +30,20 @@ export function storeRigKey(home: string, key: string): void {
   if (!RIG_KEY.test(key)) {
     throw refused(`Not a rig key: it is not what ${RIG_KEY_FILE} takes (tvw_ and 43 characters)`);
   }
-  // A new file renamed into place: an older one, or a link, is replaced and never written into.
+  // A new file, linked into place whole, and only where there is nothing: not over an older key,
+  // and not through a link.
   const path = join(home, RIG_KEY_FILE);
   const temp = `${path}.${process.pid}.tmp`;
   rmSync(temp, { force: true });
   writeFileSync(temp, `${key}\n`, { mode: 0o600, flag: "wx" });
-  renameSync(temp, path);
+  try {
+    linkSync(temp, path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    throw refused(`There is already a file at ${path}, so no key was stored`);
+  } finally {
+    rmSync(temp, { force: true });
+  }
 }
 
 /**

@@ -1,9 +1,9 @@
 // The names the owner chose for what others see (M12.05). A name that the safe list refuses would
 // stop the whole state from being sent, so none may get from here to the publisher.
 
-import { lstatSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NAMES_FILE, readNames, setName } from "../../src/watch/names.ts";
 import { tempDir } from "../helpers.ts";
 
@@ -70,6 +70,20 @@ describe("chosen names", () => {
   it.each(["{", "[]", "7", '{"projects":[]}'])("says so where the file holds %s", (text) => {
     writeFileSync(file(), text, { mode: 0o600 });
     expect(() => readNames(home)).toThrow(NAMES_FILE);
+  });
+
+  it.skipIf(process.getuid === undefined)("takes no names from a file of others", () => {
+    setName(home, "sessions", "Watchers");
+    chmodSync(file(), 0o644);
+    expect(() => readNames(home)).toThrow(/mode 600/);
+    chmodSync(file(), 0o600);
+    const other = (process.getuid?.() ?? 0) + 1;
+    const uid = vi.spyOn(process, "getuid").mockReturnValue(other);
+    try {
+      expect(() => readNames(home)).toThrow(NAMES_FILE);
+    } finally {
+      uid.mockRestore();
+    }
   });
 
   it("follows no link: not to read, and not to write", () => {

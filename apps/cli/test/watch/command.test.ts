@@ -2,12 +2,30 @@
 // send before it sends it, says what it does, and ends when told to. Everything is invented and
 // lives in a temporary home.
 
-import { cpSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WatchIo } from "../../src/commands/watch.ts";
 import { run } from "../../src/main.ts";
-import { sharing, WATCH_LOCK_FILE, WATCH_STATE_FILE } from "../../src/watch/state.ts";
+import {
+  lockHolder,
+  readRecord,
+  sharing,
+  WATCH_LOCK_FILE,
+  WATCH_STATE_FILE,
+  type WatchRecord,
+  writeRecord,
+} from "../../src/watch/state.ts";
 import {
   between,
   olderHealth,
@@ -448,7 +466,187 @@ describe("watch off", { timeout: 60_000 }, () => {
   });
 });
 
+describe("what is left of an earlier one", { timeout: 60_000 }, () => {
+  /** A live process that is no publisher. */
+  function sleeper(): number {
+    const child = spawn("sleep", ["60"]);
+    cleanup.push(() => child.kill("SIGKILL"));
+    return child.pid as number;
+  }
+  const RUN = "00000000-0000-4000-8000-000000000009";
+  function leave(home: string, pid: number, more: Partial<WatchRecord> = {}) {
+    writeRecord(home, {
+      pid,
+      run: RUN,
+      since: "2026-12-27T10:00:00.000Z",
+      relay: "http://127.0.0.1:4790",
+      engine: "following",
+      problems: [],
+      ...more,
+    });
+  }
+  const lock = (home: string, pid: number) =>
+    writeFileSync(join(home, WATCH_LOCK_FILE), `${pid}`, { mode: 0o600 });
+  const stale = (home: string) =>
+    utimesSync(join(home, WATCH_STATE_FILE), new Date(0), new Date(0));
+
+  it("waits for one that was turned off to end, lest its goodbye comes last", async () => {
+    const at = await rig();
+    leave(at.engine.home, sleeper());
+    at.on();
+    await quiet(2_000);
+    expect(at.relay.received).toEqual([]);
+    rmSync(join(at.engine.home, WATCH_STATE_FILE));
+    await at.firstState();
+  });
+
+  it("says that it is still ending where it does not end", async () => {
+    const at = await rig();
+    const pid = sleeper();
+    leave(at.engine.home, pid);
+    const { said, done } = at.on();
+    expect(await done).toBe(1);
+    expect(said.err).toContain(`process ${pid}) is still ending`);
+    expect(at.relay.received).toEqual([]);
+    expect(readRecord(at.engine.home)?.run).toBe(RUN);
+  });
+
+  it("takes over from a live process whose state is no longer renewed", async () => {
+    const at = await rig();
+    const pid = sleeper();
+    leave(at.engine.home, pid);
+    stale(at.engine.home);
+    lock(at.engine.home, pid);
+    at.on();
+    await at.firstState();
+    expect(sharing(at.engine.home)?.pid).toBe(process.pid);
+  });
+
+  it("does not take a lock for free because another process's state is old", async () => {
+    const at = await rig();
+    leave(at.engine.home, sleeper());
+    stale(at.engine.home);
+    const holder = sleeper();
+    lock(at.engine.home, holder);
+    const { said, done } = at.on();
+    expect(await done).toBe(1);
+    expect(said.err).toMatch(/another `taskville watch on`/i);
+    expect(lockHolder(at.engine.home)).toBe(holder);
+    expect(at.relay.received).toEqual([]);
+  });
+
+  it("removes on `off` only what the process it stopped left", async () => {
+    const at = await rig();
+    const pid = sleeper();
+    leave(at.engine.home, pid);
+    lock(at.engine.home, pid);
+    const off = at.watch(["off"]);
+    await quiet(500);
+    const next = "00000000-0000-4000-8000-00000000000a";
+    leave(at.engine.home, sleeper(), { run: next });
+    expect(await off.done).toBe(0);
+    expect(readRecord(at.engine.home)?.run).toBe(next);
+  });
+
+  it("leaves a successor's state when it ends", async () => {
+    const at = await rig();
+    const running = at.on();
+    await at.firstState();
+    const successor = sleeper();
+    lock(at.engine.home, successor);
+    leave(at.engine.home, successor);
+    expect(await running.done).toBe(0);
+    expect(readRecord(at.engine.home)?.run).toBe(RUN);
+    expect(lockHolder(at.engine.home)).toBe(successor);
+  });
+
+  it("asks only one of two for a key, and keeps the first", async () => {
+    const at = await rig({ key: false });
+    let type: (key: string) => void = () => {};
+    const first = at.on({ readSecret: () => new Promise<string>((resolve) => (type = resolve)) });
+    await vi.waitFor(() => expect(at.has(WATCH_LOCK_FILE)).toBe(true), WAIT);
+    const readSecret = vi.fn(async () => rigKey());
+    const second = at.on({ readSecret });
+    expect(await second.done).toBe(1);
+    expect(second.said.err).toMatch(/another `taskville watch on`/i);
+    expect(readSecret).not.toHaveBeenCalled();
+    type(at.key);
+    await at.firstState();
+    expect(readFileSync(join(at.engine.home, "watch-key"), "utf8")).toBe(`${at.key}\n`);
+    await first.stop();
+  });
+
+  it("loses no name where two are set at once", async () => {
+    const at = await rig();
+    const file = join(at.engine.home, "watch-names.json");
+    // As another `watch name` holds it, halfway through.
+    writeFileSync(join(at.engine.home, "watch-names.lock"), `${process.pid}`, { mode: 0o600 });
+    const { done } = at.watch(["name", "--sessions", "--name", "Watchers"]);
+    await quiet(500);
+    expect(existsSync(file)).toBe(false);
+    writeFileSync(file, '{"projects":{"kite-fen":"Paper Tern"}}', { mode: 0o600 });
+    rmSync(join(at.engine.home, "watch-names.lock"));
+    expect(await done).toBe(0);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({
+      session: "Watchers",
+      projects: { "kite-fen": "Paper Tern" },
+    });
+  });
+
+  it.skipIf(process.getuid?.() === 0)(
+    "says that sharing is still on where `off` cannot write",
+    async () => {
+      const at = await rig();
+      at.on();
+      await at.firstState();
+      await vi.waitFor(() => expect(sharing(at.engine.home)?.sent).toBeDefined(), WAIT);
+      chmodSync(at.engine.home, 0o500);
+      try {
+        const { said, done } = at.watch(["off"]);
+        expect(await done).toBe(1);
+        expect(said.err).toMatch(/Sharing is still on.*watch\.lock.*EACCES/);
+        expect(said.err).not.toMatch(/ at /);
+        expect(sharing(at.engine.home)).toBeDefined();
+      } finally {
+        chmodSync(at.engine.home, 0o700);
+      }
+    },
+  );
+
+  it.each([["on"], ["off"], ["status"], ["name"]])(
+    "says no trace for `%s` in a home that never was",
+    async (command) => {
+      const at = await rig();
+      const nowhere = join(at.engine.home, "..", "never");
+      const { said, done } = at.watch([command], {}, nowhere);
+      expect(await done).toBe(command === "off" || command === "status" ? 0 : 3);
+      expect(said.err).not.toMatch(/ENOENT| at /);
+      if (said.err !== "") expect(said.err).toMatch(/taskville start/);
+      expect(existsSync(nowhere)).toBe(false);
+    },
+  );
+});
+
 describe("watch status", { timeout: 60_000 }, () => {
+  it("shows nothing raw of a state file that another hand wrote", async () => {
+    const at = await rig();
+    writeRecord(at.engine.home, {
+      pid: process.pid,
+      run: "00000000-0000-4000-8000-000000000009",
+      since: "2026-12-27T10:00:00.000Z",
+      relay: at.relay.url,
+      engine: "following",
+      sent: { at: "2026-12-27T10:00:01.000Z", body: "\u001b]0;synthetic\u0007\u202e" },
+      problems: [],
+    });
+    for (const args of [["status"], ["status", "--json"]]) {
+      const { said, done } = at.watch(args);
+      expect(await done).toBe(0);
+      expect(said.out).toContain("synthetic");
+      for (const raw of ["\u001b", "\u0007", "\u202e"]) expect(said.out).not.toContain(raw);
+    }
+  });
+
   it("says on since when, where to, that the relay takes it and what was sent", async () => {
     const at = await rig();
     const off = at.watch(["status"]);

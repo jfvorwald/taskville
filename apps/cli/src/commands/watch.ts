@@ -21,11 +21,11 @@ import {
 } from "../watch/publisher.ts";
 import { RIG_KEY_FILE, storeRigKey } from "../watch/secrets.ts";
 import {
+  isFresh,
   lockHolder,
   ownProcessAlive,
   readRecord,
   removeRecord,
-  STALE_MS,
   sharing,
   WATCH_LOCK_FILE,
   type WatchRecord,
@@ -37,7 +37,10 @@ import { acquireLock } from "./serve.ts";
 const DEFAULT_RELAY = "http://127.0.0.1:4790";
 /** How often the running publisher renews its state and looks whether it was turned off. */
 const BEAT_MS = 1_000;
-/** How long `off` waits for the publisher to end: it has at most a few seconds of goodbye. */
+/** Held around the reading and saving of the names, and how long another one is waited for. */
+const NAMES_LOCK_FILE = "watch-names.lock";
+const NAMES_WAIT_MS = 5_000;
+/** How long `off`, and the next `on`, wait for a publisher to end: a few seconds of goodbye. */
 const OFF_WAIT_MS = 6_000;
 /** How long the engine gets to say whether its page shows the sharing. */
 const HEALTH_MS = 5_000;
@@ -79,11 +82,7 @@ const visible = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp
 
 /** What the engine found in the home says, under the CLI token. */
 function fromEngine<T>(io: Io, home: string, path: string): Promise<T> {
-  const url = discoverUrl(io, home);
-  if (url === undefined) {
-    fail("No engine is running; `taskville start` runs one", EXIT.unreachable);
-  }
-  const client = new LiveEngineClient({ url: url as string, home, signal: io.signal });
+  const client = new LiveEngineClient({ url: engineUrl(io, home), home, signal: io.signal });
   return client.json<T>("GET", path);
 }
 
@@ -123,6 +122,14 @@ const alreadyOn = (record: WatchRecord): never =>
 
 // --- on ---
 
+/** The address of the engine found in the home. */
+function engineUrl(io: Io, home: string): string {
+  return (
+    discoverUrl(io, home) ??
+    fail("No engine is running; `taskville start` runs one", EXIT.unreachable)
+  );
+}
+
 async function on(io: WatchIo, args: string[]): Promise<number> {
   const { values, context } = parseCommand(
     io,
@@ -134,6 +141,8 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
   const relay = typeof values.relay === "string" ? values.relay : DEFAULT_RELAY;
   const running = sharing(home);
   if (running !== undefined) alreadyOn(running);
+  // Before anything is read or made in the home: there may be no such home.
+  engineUrl(io, home);
 
   let release: (() => void) | undefined;
   try {
@@ -142,6 +151,7 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
       await consent(io, home, relay, values.yes === true);
       // Before the key is stored, so that two who ask at once cannot replace each other's.
       release = await takeLock(home);
+      await lastOneEnded(io, home);
       await keepKey(io, home);
       // Told to stop, or turned off, while it asked: whatever was answered counts no more.
       if (io.signal?.aborted || lockHolder(home) !== process.pid) return notShared(io);
@@ -231,7 +241,7 @@ async function takeLock(home: string): Promise<() => void> {
       waitMs: 0,
       pidAlive: (pid) => {
         const record = readRecord(home);
-        const silent = record?.pid === pid && Date.now() - record.at >= STALE_MS;
+        const silent = record?.pid === pid && !isFresh(record.at);
         return ownProcessAlive(pid) && !silent;
       },
     });
@@ -245,10 +255,34 @@ async function takeLock(home: string): Promise<() => void> {
   }
 }
 
+/**
+ * Waits for a publisher that was turned off to have ended. Its goodbye, coming after the next
+ * one's first state, would show this computer offline.
+ */
+async function lastOneEnded(io: Io, home: string): Promise<void> {
+  const deadline = Date.now() + OFF_WAIT_MS;
+  for (;;) {
+    const last = readRecord(home);
+    // One whose key was refused has ended, and says no goodbye.
+    if (last === undefined || last.problems.includes("bad_key")) return;
+    if (!isFresh(last.at) || !ownProcessAlive(last.pid)) return;
+    if (Date.now() >= deadline) {
+      fail(
+        `The \`taskville watch on\` that was turned off (process ${last.pid}) is still ending; try again in a moment.`,
+      );
+    }
+    await sleep(100, undefined, { signal: io.signal });
+  }
+}
+
 /** Publishes until Ctrl-C, `watch off` or a refused key. */
 async function share(io: WatchIo, home: string, relay: string): Promise<number> {
   let publisher: Publisher | undefined;
   const run = randomUUID();
+  /** Never the state of a `watch on` that came after this one. */
+  const removeOwn = () => {
+    if (readRecord(home)?.run === run) removeRecord(home);
+  };
   /** Once said to be on. Before that, the refusal below says it. */
   let started = false;
   try {
@@ -292,7 +326,7 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
     while (shown === undefined && !over()) await pause(100);
     if (!over()) {
       if (shown === false) {
-        removeRecord(home);
+        removeOwn();
         fail(
           "The running engine did not say that its page shows this sharing, so no state was sent: it may be older than this command, not answering, or serving another home. Restart it with `taskville start`",
         );
@@ -311,10 +345,10 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
     await publisher.stop();
     if (publisher.status().state === "bad_key") {
       // Kept, so that `status` can say why it ended.
-      writeRecord(home, record());
+      if (readRecord(home)?.run === run) writeRecord(home, record());
       return EXIT.auth;
     }
-    if (readRecord(home)?.pid === process.pid) removeRecord(home);
+    removeOwn();
     io.stdout("Sharing is off.\n");
     return EXIT.ok;
   } finally {
@@ -328,21 +362,31 @@ async function off(io: Io, args: string[]): Promise<number> {
   const { context } = parseCommand(io, args, {}, OFF);
   const { home } = context;
   const running = sharing(home);
-  // Without its lock the publisher sends nothing more, and the page shows no mark.
-  rmSync(join(home, WATCH_LOCK_FILE), { force: true });
-
+  // What the one that is stopped left, read before anything can take its place.
   const record = readRecord(home);
-  const there = () => {
-    const now = readRecord(home);
-    return now?.pid === record?.pid && now !== undefined && ownProcessAlive(now.pid);
-  };
-  const fresh = record !== undefined && Date.now() - record.at < STALE_MS;
+  // Without its lock the publisher sends nothing more, and the page shows no mark.
+  const lock = join(home, WATCH_LOCK_FILE);
+  try {
+    rmSync(lock, { force: true });
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    fail(
+      `${running === undefined ? "" : "Sharing is still on: "}${lock} cannot be removed (${code}). Make the folder writable and run this again${
+        running === undefined ? "" : `, or end process ${running.pid}`
+      }.`,
+    );
+  }
+
+  const there = () =>
+    record !== undefined && readRecord(home)?.run === record.run && ownProcessAlive(record.pid);
+  const fresh = record !== undefined && isFresh(record.at);
   if (fresh) {
     const deadline = Date.now() + OFF_WAIT_MS;
     while (there() && Date.now() < deadline) await sleep(100);
   }
   const left = fresh && there();
-  if (!left) removeRecord(home);
+  const now = readRecord(home);
+  if (!left && (now === undefined || now.run === record?.run)) removeRecord(home);
   io.stdout(running === undefined ? "Sharing is already off.\n" : "Sharing is off.\n");
   if (left) {
     io.stdout(
@@ -407,6 +451,28 @@ async function status(io: Io, args: string[]): Promise<number> {
 
 // --- name ---
 
+/** Sets one name under a lock, or two at once would each save without the other's. */
+async function saveName(
+  home: string,
+  of: Parameters<typeof setName>[1],
+  chosen: string,
+): Promise<void> {
+  let release: () => void;
+  try {
+    release = await acquireLock(home, { file: NAMES_LOCK_FILE, waitMs: NAMES_WAIT_MS });
+  } catch (error) {
+    if (!(error instanceof CliError)) throw error;
+    return fail(
+      `Another \`taskville watch name\` holds ${join(home, NAMES_LOCK_FILE)}; try again.`,
+    );
+  }
+  try {
+    setName(home, of, chosen);
+  } finally {
+    release();
+  }
+}
+
 async function name(io: Io, args: string[]): Promise<number> {
   const { values, context } = parseCommand(
     io,
@@ -441,13 +507,13 @@ async function name(io: Io, args: string[]): Promise<number> {
   }
 
   let what = "The main sessions are";
-  if (id === undefined) setName(home, "sessions", chosen);
+  if (id === undefined) await saveName(home, "sessions", chosen);
   else {
     const project = (await projects(io, home)).find((p) => p.id === id);
     if (project === undefined) {
       fail(`Unknown project ${JSON.stringify(id)}; see taskville project list`, EXIT.notFound);
     }
-    setName(home, { project: id }, chosen);
+    await saveName(home, { project: id }, chosen);
     what = `${visible((project as { name: string }).name)} is`;
   }
   io.stdout(`${what} now shown to others as ${JSON.stringify(chosen)}.\n`);

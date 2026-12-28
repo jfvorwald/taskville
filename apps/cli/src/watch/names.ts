@@ -31,7 +31,7 @@ export function readNames(home: string): Names {
   const broken = () =>
     new CliError(
       EXIT.failure,
-      `The names file ${path} cannot be read; fix it or remove it, then set the names again`,
+      `The names file ${path} cannot be used: it must be a plain file of yours, with mode 600, that holds names. Fix or remove it, then set the names again`,
     );
   let value: unknown;
   try {
