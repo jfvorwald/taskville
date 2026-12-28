@@ -2,7 +2,7 @@
 
 Lead-owned cross-session summary. Teammates write their own reports in [tasks/](tasks/).
 
-**Updated 2026-12-27 UTC.** The owner passed [G9](https://github.com/jfvorwald/taskville/issues/566) and chose **A, the living miniature**, with Courier for main sessions and Pip for helpers. The gate remains open by request. The [M11 ledger](../tickets.md) tracks the [design](superpowers/specs/2026-12-23-living-miniature-design.md) and [implementation plan](superpowers/plans/2026-12-23-living-miniature.md). Main at 4a185aa1 has everything up to #587, #606, #614, #615, #619, #620, #621, #623, #629, #649, #650, #654, #657, #664, #669, #670, #676, #677 and #690. **The city with every project is now the live view**: the data, the honest words, the exact review of a request, the moving city, and cards and lists that read at every size. Its buildings, light, people and review card have the approved look.
+**Updated 2026-12-27 UTC.** The owner passed [G9](https://github.com/jfvorwald/taskville/issues/566) and chose **A, the living miniature**, with Courier for main sessions and Pip for helpers. The gate remains open by request. The [M11 ledger](../tickets.md) tracks the [design](superpowers/specs/2026-12-23-living-miniature-design.md) and [implementation plan](superpowers/plans/2026-12-23-living-miniature.md). Main at ce4c8c7a has everything up to #587, #606, #614, #615, #619, #620, #621, #623, #629, #649, #650, #654, #657, #664, #669, #670, #676, #677, #685, #686 and #690. **The city with every project is now the live view**: the data, the honest words, the exact review of a request, the moving city, and cards and lists that read at every size. Its buildings, light, people and review card have the approved look.
 
 ## M11 decisions and evidence
 
@@ -58,7 +58,10 @@ Lead-owned cross-session summary. Teammates write their own reports in [tasks/](
 
 - The [plan](superpowers/plans/2026-12-27-watch-live-view.md) covers the local half only: one machine, `127.0.0.1`, synthetic data. Nothing is hosted before [G10](https://github.com/jfvorwald/taskville/issues/567).
 - [#693](https://github.com/jfvorwald/taskville/pull/693) merged [M12.01](tasks/M12.01.md) at 4a185aa1: the list of what may leave a machine, as a strict contract, and the one function that makes it from the recorded state. A separate security review found nothing that leaks. On Ubuntu under WSL2, 10,526 workspace tests passed on what `main` became. A first run had failed 368 command-line tests only because it was started with the wrong Node.
-- The publisher ([#685](https://github.com/jfvorwald/taskville/issues/685)) and the relay ([#686](https://github.com/jfvorwald/taskville/issues/686)) are being built. The plan now holds what they say to each other.
+- [#695](https://github.com/jfvorwald/taskville/pull/695) merged [M12.04](tasks/M12.04.md) at 7837e088: the relay, which only shows. It takes each computer's state under that computer's own key and shows them together to whoever is signed in and on the list. A separate security review with a running relay found no way past either, and some ways to block it, which are fixed. On Ubuntu under WSL2, 10,665 workspace tests passed on what `main` became.
+- [#696](https://github.com/jfvorwald/taskville/pull/696) merged [M12.03](tasks/M12.03.md) at ce4c8c7a: the publisher, which reads the engine and sends the safe list to a relay on the same computer. Of 1,851 permission requests in a separate security review, none was kept waiting by it. On Ubuntu under WSL2, 10,828 workspace tests passed on what `main` became.
+- Known limit until the owner's answer at G10: on a computer with several accounts, another account that takes the relay's port while the relay is down gets that computer's key and the safe list. A hosted relay is reached over TLS only.
+- The commands that turn sharing on and off ([#687](https://github.com/jfvorwald/taskville/issues/687)) are being built.
 
 ## Earlier work
 
