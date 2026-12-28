@@ -9,7 +9,7 @@ import { matchByName, tasksByName } from "../city/crew/teams/queue.ts";
 import { parseSelectionId, selectionStore } from "../city/interaction/selection.ts";
 import type { Surface } from "../data/capabilities.ts";
 import { type CityState, createCityStore } from "../data/city.ts";
-import { startCitySync } from "../data/citySync.ts";
+import { type CitySource, engineSource } from "../data/citySource.ts";
 import type { ProjectView } from "../data/cityTypes.ts";
 import {
   type Attention,
@@ -41,12 +41,12 @@ import {
 } from "../overlays/header/attention.ts";
 import { attentionStore } from "../overlays/header/attentionSync.ts";
 import { getSettingsStore } from "../overlays/settings/store.ts";
-import { SESSION_HEADER } from "../pairing/pair.ts";
-import { useSession, useSessionEnd } from "../pairing/session.tsx";
+import { useOptionalSession, useOptionalSessionEnd } from "../pairing/session.tsx";
 import type { DescribedProject } from "./agentWords.ts";
 
-// M11.19: the live view, a city of every project. One city stream feeds it (never a stream per
-// project), and what it reads is handed to the stores the components read. The header's filter
+// M11.19: the live view, a city of every project. One source feeds it (M12.02), the engine's one
+// city stream unless another is given (never a stream per project), and what it says is handed to
+// the stores the components read. The header's filter
 // limits what the city draws and names the engine's `selected` project; the project that
 // project-scoped reads are of follows whoever is open.
 
@@ -408,7 +408,7 @@ function publishAttention(
 
 export type LiveCity = ReturnType<typeof createLiveCity>;
 
-export function createLiveCity(surface: Surface) {
+export function createLiveCity(surface: Surface, source?: CitySource) {
   const seedOf = (agentId: string, eventId: string) => ({
     agentId: ids.ref(agentId)?.id ?? agentId,
     eventId: ids.ref(eventId)?.id ?? eventId,
@@ -593,7 +593,8 @@ export function createLiveCity(surface: Surface) {
     if (wanted !== null) selectProject(wanted);
   }
 
-  function start(secret: string, onOld: () => void, onUnknown: () => void): () => void {
+  /** `secret` is the pairing the engine's source is under; a source given from outside needs none. */
+  function start(secret = "", onOld = () => {}, onUnknown = () => {}): () => void {
     running?.stop();
     ids = createIds();
     const merge = createMerge(ids);
@@ -721,30 +722,16 @@ export function createLiveCity(surface: Surface) {
           activityOf(view, applied.get(view.projectId)),
         ),
       );
-    // Only the engine knows when every project last did anything, so it is asked then: one read,
-    // of 5 s at most, and what the page knows where it gives nothing.
+    // A source that lists every project is asked then, since it knows of more than the city has
+    // heard: what the page knows where it gives nothing, or has no list.
     const latestListed = async (signal: AbortSignal) => {
-      try {
-        const response = await globalThis.fetch("/v1/projects", {
-          headers: { [SESSION_HEADER]: secret },
-          signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
-        });
-        if (!response.ok) return latestKnown();
-        const { projects } = (await response.json()) as { projects: ProjectSummary[] };
-        return latestOf(projects) ?? latestKnown();
-      } catch {
-        return latestKnown();
-      }
+      const projects = await feed.listed?.(signal);
+      return (projects && latestOf(projects)) ?? latestKnown();
     };
     const recordingProject = (signal: AbortSignal) => namedProject() ?? latestListed(signal);
     recordingOf.choose = recordingProject;
     const offCity = city.subscribe(show);
-    const sync = startCitySync({
-      store: city,
-      secret,
-      surface,
-      audience: audience(),
-    });
+    const feed = (source ?? engineSource({ secret, surface })).start(city, audience());
     // The panel writes these in its project's own IDs; the city reads them in the city's. What
     // was last restated is kept, so it is not taken for a panel's ID and restated again.
     const offHighlight = highlightStore.subscribe(() => {
@@ -795,7 +782,7 @@ export function createLiveCity(surface: Surface) {
       }
       refocus();
       showDrawn();
-      sync.setAudience(audience());
+      feed.setAudience(audience());
     });
     const offSettings = getSettingsStore().subscribe(showDrawn);
     const timer = setInterval(() => {
@@ -818,7 +805,7 @@ export function createLiveCity(surface: Surface) {
       offProject();
       offFilter();
       offSettings();
-      void sync.stop();
+      feed.stop();
       if (selectedAgent() !== null) selectionStore.select(null);
       dropLink();
       emptyScene();
@@ -827,7 +814,7 @@ export function createLiveCity(surface: Surface) {
       attentionStore.setState({ feed: EMPTY_ATTENTION_FEED, ready: false });
       changed();
     }
-    running = { city: city.getState, audience: () => sync.setAudience(audience()), stop };
+    running = { city: city.getState, audience: () => feed.setAudience(audience()), stop };
     // What was told while the city started was told before it could be asked about.
     changed();
     return stop;
@@ -945,23 +932,34 @@ export function createLiveCity(surface: Surface) {
 }
 
 /**
- * The live city while the app is paired. `old` is an engine without the city view: nothing is
- * shown of it, and nothing else is opened.
+ * The live city while the app is paired, or of another source, which needs no pairing. `old` is an
+ * engine without the city view: nothing is shown of it, and nothing else is opened. The source is
+ * the one given first.
  */
-export function useLiveCity(history: boolean, surface: Surface): { city: LiveCity; old: boolean } {
-  const secret = useSession();
-  const end = useSessionEnd();
-  const [city] = useState(() => createLiveCity(surface));
+export function useLiveCity(
+  history: boolean,
+  surface: Surface,
+  source?: CitySource,
+): { city: LiveCity; old: boolean } {
+  const secret = useOptionalSession();
+  const end = useOptionalSessionEnd();
+  if (source === undefined && (secret === null || end === null)) {
+    throw new Error("The engine's city outside a paired app");
+  }
+  const [city] = useState(() => createLiveCity(surface, source));
   const [old, setOld] = useState(false);
   // Before paint, so a restated selection is never shown against the other IDs.
   useLayoutEffect(() => city.setHistory(history), [city, history]);
   useEffect(() => {
     if (old) return;
     return city.start(
-      secret,
+      secret ?? "",
       () => setOld(true),
-      () => end(secret),
+      // Another source's sign-in is not this pairing, so it does not end it.
+      () => {
+        if (source === undefined && secret !== null) end?.(secret);
+      },
     );
-  }, [city, secret, old, end]);
+  }, [city, secret, old, end, source]);
   return { city, old };
 }
