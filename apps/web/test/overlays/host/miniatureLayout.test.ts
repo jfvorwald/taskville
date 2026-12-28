@@ -1632,19 +1632,30 @@ describe("who reads wrong for a moment", () => {
     expect([...read([on])]).toEqual([]);
   });
 
+  const far = body(900, 500);
+  const crossed = (walking: Rect[]) =>
+    [
+      ...misread({
+        viewport: VIEW,
+        reserved: [own, far],
+        people: [own, far],
+        walking,
+        cards: [request, { id: "b", width: 250, height: 74, body: far }],
+        previous: new Map([
+          ["a", { left: 800, top: 200 }],
+          ["b", { left: 300, top: 200 }],
+        ]),
+      }),
+    ].sort();
+
   it("is both of two whose lines cross", () => {
-    const other = body(900, 500);
-    const found = misread({
-      viewport: VIEW,
-      reserved: [own, other],
-      people: [own, other],
-      cards: [request, { id: "b", width: 250, height: 74, body: other }],
-      previous: new Map([
-        ["a", { left: 800, top: 200 }],
-        ["b", { left: 300, top: 200 }],
-      ]),
-    });
-    expect([...found].sort()).toEqual(["a", "b"]);
+    expect(crossed([])).toEqual(["a", "b"]);
+  });
+
+  it("is only the walker's, where a walker's line crosses that of one who stands", () => {
+    expect(crossed([far])).toEqual(["b"]);
+    expect(crossed([own])).toEqual(["a"]);
+    expect(crossed([own, far])).toEqual([]);
   });
 });
 

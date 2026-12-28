@@ -395,7 +395,7 @@ export function misread(request: LayoutRequest): Set<string> {
   const people = request.people?.filter((body) => !walking.has(body)) ?? [];
   const board = emptyBoard({ ...request, people }, []);
   const found = new Set<string>();
-  const lines: { readonly id: string; readonly line: Segment }[] = [];
+  const lines: { readonly id: string; readonly line: Segment; readonly passes: boolean }[] = [];
   for (const card of request.cards) {
     const last = request.previous?.get(card.id);
     if (last === undefined || card.pinned === true) continue;
@@ -403,10 +403,14 @@ export function misread(request: LayoutRequest): Set<string> {
     const line = lineBetween(card.body, box);
     if (crowding(board, card, box) || runsOver(board, card, line)) found.add(card.id);
     if (line === undefined) continue;
+    const passes = card.body !== undefined && walking.has(card.body);
     for (const other of lines) {
-      if (meet(line, other.line)) found.add(card.id).add(other.id);
+      if (!meet(line, other.line)) continue;
+      // A crossing counts against a card only where the other line stays.
+      if (!other.passes) found.add(card.id);
+      if (!passes) found.add(other.id);
     }
-    lines.push({ id: card.id, line });
+    lines.push({ id: card.id, line, passes });
   }
   return found;
 }
