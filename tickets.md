@@ -51,6 +51,7 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M11.43 | [Path colors, a straight last leg, and an offline city that looks offline](https://github.com/jfvorwald/taskville/issues/677) | done | builder | none | 0f01573f | `pnpm check` 10,370 workspace and 2,174 browser tests. Merged #680 at ab94e5af |
 | M11.44 | [A card's line never runs through another robot](https://github.com/jfvorwald/taskville/issues/682) | in progress | builder | none | 387926bf | See the ticket |
 | M11.45 | [The last small faults of the final pictures](https://github.com/jfvorwald/taskville/issues/683) | in progress | builder | none | 387926bf | See the ticket |
+| M11.46 | [The retrospective without the project board](https://github.com/jfvorwald/taskville/issues/692) | in progress | lead | none | e01ee70d | The tool is repaired. The written part comes last in M11 |
 
 ## Watch-only live view, local half (M12)
 
@@ -58,10 +59,10 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 
 | ID | Title | State | Owner | After | Start | Done when |
 | --- | --- | --- | --- | --- | --- | --- |
-| M12.01 | [The safe list as a contract and a projection](https://github.com/jfvorwald/taskville/issues/690) | in progress | builder | none | 387926bf | See the ticket |
+| M12.01 | [The safe list as a contract and a projection](https://github.com/jfvorwald/taskville/issues/690) | done | builder | none | 387926bf | `pnpm check` 10,526 workspace tests. Merged #693 at 4a185aa1 |
 | M12.02 | [Let the city take its projects from another source](https://github.com/jfvorwald/taskville/issues/684) | planned | - | M11.44, M11.45 | - | See the ticket |
-| M12.03 | [A publisher that reads, projects and sends](https://github.com/jfvorwald/taskville/issues/685) | planned | - | M12.01 | - | See the ticket |
-| M12.04 | [A relay that only shows](https://github.com/jfvorwald/taskville/issues/686) | planned | - | M12.01 | - | See the ticket |
+| M12.03 | [A publisher that reads, projects and sends](https://github.com/jfvorwald/taskville/issues/685) | in progress | builder | none | 4a185aa1 | See the ticket |
+| M12.04 | [A relay that only shows](https://github.com/jfvorwald/taskville/issues/686) | in progress | builder | none | 4a185aa1 | See the ticket |
 | M12.05 | [Turn sharing on and off, and show that it is on](https://github.com/jfvorwald/taskville/issues/687) | planned | - | M12.03 | - | See the ticket |
 | M12.06 | [The watch page](https://github.com/jfvorwald/taskville/issues/688) | planned | - | M12.02, M12.04 | - | See the ticket |
 | M12.07 | [Rehearsal on one machine and the paper for G10](https://github.com/jfvorwald/taskville/issues/689) | planned | - | M12.05, M12.06 | - | See the ticket |

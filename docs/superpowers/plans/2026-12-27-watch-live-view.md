@@ -21,18 +21,18 @@ two simulated rigs (fixture) -------------------------+
 | Field | From | Rule |
 | --- | --- | --- |
 | rig name | given to the rig's key at the relay when the owner adds the rig | a rig cannot rename itself or take another's name |
-| project name | chosen on the rig with `taskville watch name` | up to 24 characters, no control or direction characters. Not chosen: "Project 1". Never a folder or the engine's name for it |
+| project name | chosen on the rig with `taskville watch name` | up to 24 characters, no control or direction characters, no more than four marks piled on one. Not chosen: "Project 1". Never a folder or the engine's name for it |
 | name of main sessions | one alias per rig, chosen | default "Session". Never the account's name |
 | start of a session | to the minute, only where the start was recorded | tells namesakes apart, as in the approved picture. First sight is never sent as a start |
-| kind, and whose helper | session or helper, parent by ID | helpers are called "Helper" |
-| activity | one word, from `selectors/presence.ts` | the same word the local page uses for waiting, failed and working. "unknown" where the engine only guesses |
-| needs you, since | an open request of that agent, to the second | the time alone. No kind, tool or text. A guessed request is marked "possibly" |
+| kind, and whose helper | session, helper, or unknown until the record says; parent by ID | helpers are called "Helper" |
+| activity | one word: the recorded kind of work, or else the word from `selectors/presence.ts` | "needs_you", "waiting", "idle" and "failed" come first. While somebody works: "implementing", "testing", "reviewing", "researching", "documenting", "dispatching" or "handing_off" where recorded, "working" where the kind is unknown or guessed. "unknown" where the engine only guesses that anything happens |
+| needs you, since | an open request of that agent, to the second | the time alone, left out where the recorded one is no real date. No kind, tool or text. A guessed request is marked "possibly" |
 | IDs | keyed hash with an ID secret that never leaves the rig and is not its key | 16 characters, not to be matched between rigs or tried out by the relay |
 | more | true where a bound cut the list | 64 projects, 200 agents, 64 KiB per state |
 
 IDs, start times and `more` are not in the brief's list. They are shown to the owner at G10 like the rest. Everything else is dropped: commands, code, prompts, titles, task names, messages, paths, branches, commits, costs, models, tool names, quips, host and user names. Closed agents are not sent, unless a request of theirs is still open.
 
-What even this list tells somebody who watches for a week: working hours, how long the owner takes to answer, how many sessions run, and start times that can be laid beside public commits. That goes to G10 in these words.
+What even this list tells somebody who watches for a week: working hours, how long the owner takes to answer, how many sessions run, what kind of work each does and for how long, and start times that can be laid beside public commits. They also learn how many projects there are, idle ones included, and can follow each one by its stable ID. That goes to G10 in these words.
 
 ## Rules
 
@@ -43,6 +43,26 @@ What even this list tells somebody who watches for a week: working hours, how lo
 - **What the relay keeps:** rig, name, digest, last heard. The latest state is in memory only. No history, no names in logs. After a restart every rig is there, offline until it is heard.
 - **Silence is offline.** The publisher sends when the projected bytes changed, at most four times a second, and every 15 s. So the time of a send tells nothing the state does not. After 45 s the relay marks the rig offline by its own clock, its agents leave the counts, and the page says when it was last heard. One rig offline does not make the others partial.
 - **A hostile rig or relay:** bounds and rate are enforced at the relay, IDs are scoped by rig, text is checked again in the page, errors are codes without content.
+
+## On the wire (M12.03 and M12.04 agree on this)
+
+| Request | Who | Meaning |
+| --- | --- | --- |
+| `PUT /v1/state` | publisher | The rig's whole state: the bytes of `encodeWatchState`, `Content-Type: application/json`. Sent when it changed and every 15 seconds |
+| `DELETE /v1/state` | publisher | Goodbye. The rig is offline at once, not after 45 seconds |
+| `GET /v1/view` | page | Server-sent events. `event: view`, the data is one `watchViewSchema` as JSON, always whole. A comment line every 15 seconds keeps it open |
+
+The publisher sends `Authorization: Bearer <rig key>`. A rig key is `tvw_` and 43 characters of base64url, made of 32 random bytes. The relay keeps only its SHA-256.
+
+| Answer | When |
+| --- | --- |
+| 204 | taken |
+| 400 `bad_state` | not JSON, or not the contract |
+| 401 `bad_key` | no key, a wrong one or a cancelled one: always the same answer |
+| 413 `too_large` | over `WATCH_MAX_BYTES`, refused before it is parsed |
+| 429 `too_fast` | with `Retry-After` in seconds |
+
+The body of an error is `{"error":"<code>"}` and nothing else. The publisher looks only at the status and at `Retry-After`; it never reads or follows anything else the relay says. The relay listens on `127.0.0.1:4790` unless told another port.
 
 ## Tickets
 
