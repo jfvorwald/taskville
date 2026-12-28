@@ -148,6 +148,22 @@ describe("the fields that are sent", () => {
   });
 });
 
+describe("the order of agents", () => {
+  // A source's IDs are its own. Listed in their order, they would say how those sort.
+  const listed = ["alpha", "bravo", "carol", "delta"];
+  const byHash = [...listed].sort((a, b) => (agentIdOf(a) < agentIdOf(b) ? -1 : 1));
+
+  it("is that of the hashed IDs, however the rig holds them", () => {
+    expect(byHash).not.toEqual(listed);
+    for (const joined of [listed, [...listed].reverse()]) {
+      const state = built((emit, apply) => {
+        for (const agentId of joined) join(emit, apply, agentId);
+      });
+      expect(only(state).map((a) => a.id)).toEqual(byHash.map((id) => agentIdOf(id)));
+    }
+  });
+});
+
 describe("names", () => {
   const two = [built(() => {}, "p1"), built(() => {}, "p2")];
 
@@ -417,6 +433,16 @@ describe("needs you", () => {
     });
   });
 
+  it("is the oldest request that is certain, however old a guessed one is", () => {
+    const state = asking((emit, apply) => {
+      apply(ask(emit, "lead", "r1", "2026-10-30T09:00:00Z", { heuristic: true }));
+      apply(ask(emit, "lead", "r2", "2026-10-30T10:00:00Z"));
+      apply(ask(emit, "lead", "r3", "2026-10-30T11:00:00Z"));
+    });
+    expect(agentOf(state, "lead")).toMatchObject({ needsSince: "2026-10-30T10:00:00Z" });
+    expect(agentOf(state, "lead")).not.toHaveProperty("possibly");
+  });
+
   it("is marked where who asks is a guess", () => {
     const state = asking((emit, apply) => {
       apply(ask(emit, "lead", "r1", "2026-10-30T10:00:00Z", { heuristic: true }));
@@ -510,6 +536,14 @@ describe("bounds", () => {
     expect(sent).not.toHaveProperty("more");
   });
 
+  it("cuts by hashed ID where nobody asks", () => {
+    const raw = Array.from({ length: 201 }, (_, n) => `a${n}`).sort();
+    expect(raw.at(-1)).not.toBe(last(201));
+    const state = crowd(201);
+    expect(agentOf(state, last(201))).toBeUndefined();
+    expect(agentOf(state, raw.at(-1) as string)).toBeDefined();
+  });
+
   it("cuts to 200 agents, never one who asks", () => {
     const state = crowd(201, "p1", [last(201)]);
     const sent = project([state]);
@@ -534,6 +568,21 @@ describe("bounds", () => {
     expect(count(sent)).toBe(200);
     expect(agentOf(state, "a200")).toBeUndefined();
     expect(agentOf(state, "a0")).toBeDefined();
+  });
+
+  it("cuts by the wait that is sent, not by an older guess", () => {
+    const everyone = Array.from({ length: 201 }, (_, n) => `a${n}`);
+    // a0 was guessed to ask first of all, and is certain to ask only after everybody else.
+    const state = built((emit, apply) => {
+      for (const agentId of everyone) join(emit, apply, agentId);
+      apply(ask(emit, "a0", "guess", at(0), { heuristic: true }));
+      for (const [n, agentId] of everyone.slice(1).entries()) {
+        apply(ask(emit, agentId, `r-${agentId}`, at(n + 1)));
+      }
+      apply(ask(emit, "a0", "certain", at(201)));
+    });
+    expect(agentOf(state, "a0")).toBeUndefined();
+    expect(agentOf(state, "a200")).toBeDefined();
   });
 
   it("cuts to 64 projects, never one with somebody asking", () => {

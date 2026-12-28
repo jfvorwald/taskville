@@ -108,6 +108,10 @@ describe("names", () => {
     "\u05e9\u05dc\u05d5\u05dd",
     "#1 (old)",
     "...",
+    // Four marks in a row, the most that is taken.
+    `e${"\u0301".repeat(4)}`,
+    // A Burmese name, written with four.
+    "\u1000\u103b\u1031\u102c\u103a",
   ])("accepts %j", (name) => {
     expect(watchNameSchema.safeParse(name).success).toBe(true);
   });
@@ -117,7 +121,9 @@ describe("names", () => {
     ["a space", " "],
     ["25 letters", "x".repeat(25)],
     ["25 accented letters", accented.repeat(25)],
-    ["marks piled on one letter", `e${"\u0301".repeat(96)}`],
+    ["marks piled on one letter", `e${"\u0301".repeat(95)}`],
+    ["five marks in a row", `Kite e${"\u0301".repeat(5)}`],
+    ["five enclosing marks", `a${"\u20dd".repeat(5)}`],
     ["a leading space", " Kite"],
     ["a trailing space", "Kite "],
     ["a tab", "Kite\tFen"],

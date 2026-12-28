@@ -88,10 +88,14 @@ function shapeOfState(): Shape {
 }
 
 /**
- * The same state filled three ways. `other` has other text, times, numbers, booleans and words,
+ * The same state filled four ways. `other` has other text, times, numbers, booleans and words,
  * and more records and elements. `bare` leaves out every optional field that no rule reads.
+ * `empty` does that too, and has nothing in any map or list that no rule reads, and no number
+ * above zero, so that whether there is any of a thing differs as well as how many.
  */
-type World = "marked" | "other" | "bare";
+type World = "marked" | "other" | "bare" | "empty";
+/** The maps the rules read. They are never empty. */
+const READ_MAPS = new Set(["agents", "activity", "sessions", "toolCalls", "requests"]);
 
 /** Letters nothing that is sent holds, so any one of them in the bytes is a piece of a mark. */
 const LETTERS = {
@@ -168,6 +172,7 @@ function fill(shape: Shape, path: string, of: Filling, entry: number, key?: stri
       if (/(At|Times)$/.test(name) || name === "since") return unsentTime(world);
       return mark(world, path, `${path} ${entry}`);
     case "number":
+      if (world === "empty") return 0;
       numbers += 1;
       return (other ? 1_000 : NUMBER) + numbers;
     case "literal": {
@@ -180,6 +185,7 @@ function fill(shape: Shape, path: string, of: Filling, entry: number, key?: stri
     case "seen":
       return undefined;
     case "array": {
+      if (world === "empty") return [];
       const element = fill(shape.of, path, of, entry, key);
       return element === undefined ? [] : Array(other ? 3 : 1).fill(element);
     }
@@ -189,6 +195,7 @@ function fill(shape: Shape, path: string, of: Filling, entry: number, key?: stri
         if (name === "sessions") return session(n, world);
         return mark(world, `${path} (key)`, `${path} (key) ${n}`);
       };
+      if (world === "empty" && !READ_MAPS.has(path)) return {};
       const entries = other ? [0, 1, 2, 3, 4] : [0, 1];
       return Object.fromEntries(
         entries.map((n) => [keyOf(n), fill(shape.of, path, of, n, keyOf(n))]),
@@ -197,7 +204,7 @@ function fill(shape: Shape, path: string, of: Filling, entry: number, key?: stri
     case "object": {
       const fields = Object.entries(shape.fields).flatMap(([field, inner]) => {
         const at = path === "" ? field : `${path}.${field}`;
-        const left = world === "bare" && shape.optional.has(field);
+        const left = (world === "bare" || world === "empty") && shape.optional.has(field);
         if (left && of.steer[at] === undefined && !READ.has(at)) return [];
         const value = fill(inner, at, of, entry, key);
         return value === undefined ? [] : [[field, value] as const];
@@ -338,11 +345,14 @@ describe("the canary", () => {
   });
 
   it("differs between the worlds in what is not sent", () => {
-    const [one, other, bare] = (["marked", "other", "bare"] as const).map(
+    const [one, other, bare, empty] = (["marked", "other", "bare", "empty"] as const).map(
       (world) => sent("one asks, one helps", world).state,
-    ) as [ProjectState, ProjectState, ProjectState];
+    ) as [ProjectState, ProjectState, ProjectState, ProjectState];
     const first = <T>(map: Readonly<Record<string, T>>) => Object.values(map)[0] as T;
-    for (const state of [other, bare]) expect(state).not.toEqual(one);
+    for (const state of [other, bare, empty]) expect(state).not.toEqual(one);
+    for (const map of [empty.tasks, empty.teams, empty.commands]) expect(map).toEqual({});
+    expect(Object.keys(empty.toolCalls).length).toBeGreaterThan(0);
+    expect(empty.retired.agents).toBe(0);
     expect(Object.keys(other.tasks).length).toBeGreaterThan(Object.keys(one.tasks).length);
     expect(first(other.toolCalls).filePaths).toHaveLength(3);
     expect(first(other.toolCalls).testRun).not.toBe(first(one.toolCalls).testRun);
@@ -381,5 +391,6 @@ describe("the canary", () => {
     const { text } = sent(variant);
     expect(sent(variant, "other").text).toBe(text);
     expect(sent(variant, "bare").text).toBe(text);
+    expect(sent(variant, "empty").text).toBe(text);
   });
 });

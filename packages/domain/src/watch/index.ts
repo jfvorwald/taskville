@@ -32,12 +32,16 @@ type Attention = ReturnType<typeof needsAttention>[number];
 /** The recorded kinds that are a session of their own. A kind not named here is not one. */
 const SESSIONS: ReadonlySet<AgentKind> = new Set(["session", "lead", "teammate"]);
 
-/** One project's agents who are here or asking, and the longest wait of each who asks. */
+/** One project's agents who are here or asking, and of each who asks the request that is sent. */
 function present(state: ProjectState) {
   const asks = new Map<string, Attention>();
-  // Oldest first, so the first of an agent's is the one the local page shows.
+  // The oldest that is certain, or the oldest guess where nothing is certain: a guess, however
+  // old, must not put its "possibly" or its time on a request that is known. Oldest come first.
   for (const record of needsAttention(state)) {
-    if (!asks.has(record.agentId)) asks.set(record.agentId, record);
+    const held = asks.get(record.agentId);
+    if (held === undefined || (held.heuristic && !record.heuristic)) {
+      asks.set(record.agentId, record);
+    }
   }
   const index = presenceIndex(state);
   const unguessed = presenceIndex({

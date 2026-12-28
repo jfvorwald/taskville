@@ -12,7 +12,7 @@ export const WATCH_MAX_AGENTS = 200;
 export const WATCH_MAX_BYTES = 64 * 1024;
 
 export const WATCH_NAME_MAX = 24;
-/** Marks can be piled on one character without end, so what is in a name is bounded too. */
+/** A character of several code points counts as one, so those are bounded too. */
 const NAME_MAX_CODE_POINTS = 4 * WATCH_NAME_MAX;
 
 // Characters that act on the text or draw nothing: controls, direction and other format
@@ -25,6 +25,11 @@ const ODD_SPACE = /(?! )[\s\p{Zs}]/u;
 /** Something to see. Spaces and marks alone would look like no name. */
 const SEEN = /[\p{L}\p{N}\p{P}\p{S}]/u;
 
+// Marks stack above and below their character, far enough to paint over other rows, so no more
+// than four may follow each other. The cost: a few scripts write more. The Burmese word for
+// "wash" has five, and Tibetan stacks for Sanskrit words have more. Such a name is refused.
+const PILED = /\p{M}{5}/u;
+
 // A name is counted as its reader counts it, in grapheme clusters: an accented letter is one,
 // also when it is typed as a letter and a mark, and so is an emoji of several code points.
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -34,6 +39,7 @@ const isName = (name: string): boolean =>
   name === name.trim() &&
   !HIDDEN.test(name) &&
   !ODD_SPACE.test(name) &&
+  !PILED.test(name) &&
   [...name].length <= NAME_MAX_CODE_POINTS &&
   [...graphemes.segment(name)].length <= WATCH_NAME_MAX;
 
