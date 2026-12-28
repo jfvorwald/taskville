@@ -1,7 +1,7 @@
 import type { ProjectSummary } from "../../data/project.ts";
 
 /** How many projects get a filter of their own; the rest are in a list beside them. */
-const FILTERS = 4;
+export const FILTERS = 4;
 /** Where the header is narrow. */
 export const FEW_FILTERS = 3;
 

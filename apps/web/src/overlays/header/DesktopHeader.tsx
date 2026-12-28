@@ -1,4 +1,12 @@
-import { createContext, type ReactNode, useContext, useSyncExternalStore } from "react";
+import {
+  createContext,
+  Fragment,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { getSoundscape } from "../../audio/index.ts";
 import { getSoundSettingsStore } from "../../audio/settings.ts";
 import { movementLabels } from "../../city/movement/labels.ts";
@@ -6,6 +14,7 @@ import { useProjectFilter } from "../../data/project.ts";
 import { useData } from "../../data/react.ts";
 import { type ReleaseIdentity, shortReleaseId } from "../../release/identity.ts";
 import { ReleaseBanner } from "../../release/ReleaseBadge.tsx";
+import { formatWaiting } from "../action-card/format.ts";
 import { AGENTS_BUTTON, drawer } from "../agent-list/drawer.ts";
 import { ListSource } from "../agent-list/source.ts";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
@@ -31,19 +40,22 @@ export interface DesktopHeaderProps {
   readonly everyProject?: boolean | undefined;
   /** A project the counts include is behind or not read yet. */
   readonly partial?: boolean | undefined;
+  /** When the engine was last heard, where the picture shown is the live one. */
+  readonly contactAt?: number | undefined;
   /** Under the desktop size: the same counts as marks, each named for a screen reader. */
   readonly small?: boolean | undefined;
   /** Under the desktop size, one project at a time: the others that wait on you. */
   readonly others?: ReactNode;
 }
 
-/** What to say when the city may be behind. Nothing while it is live. */
+/** What to say when the city may be behind, and where a line may end. Nothing while it is live. */
 const TROUBLE: Readonly<Record<string, string>> = {
-  connecting: "Connecting to Taskville...",
-  stale: "Engine offline. This is what was last known.",
+  connecting: "Connecting to|Taskville...",
+  // Followed by how old the picture is, outside of what is read aloud.
+  stale: "Engine offline.",
   // The engine answers, and this project has not been read up to date, or cannot be.
-  behind: "Not up to date. This is what was last known.",
-  failed: "Taskville cannot be reached. This is what was last known.",
+  behind: "Not up to date.|This is what|was last known.",
+  failed: "Taskville cannot be|reached. This is what|was last known.",
 };
 
 /**
@@ -51,6 +63,34 @@ const TROUBLE: Readonly<Record<string, string>> = {
  * it is live, and the engine is not offline then. Undefined where there is no city.
  */
 export const EngineStream = createContext<string | undefined>(undefined);
+
+/** How old the picture is, where that is known, by the page's own clock and counted on every second. */
+/** A sentence whose parts, between the bars, each stay on one line: the widest is its least width. */
+function InParts({ children }: { children: string }) {
+  return children.split("|").map((part, at) => (
+    <Fragment key={part}>
+      {at > 0 && " "}
+      <span className={styles.part}>{part}</span>
+    </Fragment>
+  ));
+}
+
+function LastKnown({ at }: { at: number | undefined }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  // From 100 hours on a line may end within the age too: the sentence never needs more room.
+  const age = formatWaiting(now - (at ?? now)).replace(/(?<=\d{3}h) /u, "|");
+  const said = at === undefined ? "This is what|was last known." : `Last known|${age} ago.`;
+  return (
+    <>
+      {" "}
+      <InParts>{said}</InParts>
+    </>
+  );
+}
 
 /**
  * Sound, on or off, from the header. The same soundscape and setting as the settings panel: the
@@ -148,18 +188,25 @@ export function DesktopHeader(props: DesktopHeaderProps) {
           filters={otherProjects}
           everyProject={everyProject}
           crowded={recorded || limited}
+          beside={[trouble, props.partial, waiting, agents, recorded && needsYou].join()}
           offline={offline}
         />
       )}
       {/* Under the desktop size the filter is a list, whose first choice is the way back. */}
       {small && <ProjectPicker everyProject={everyProject} offline={offline} />}
       {/* Under the row where it is short; in it at desktop size. */}
-      <div className={styles.under} data-header-under="" data-recorded={recorded || undefined}>
-        {trouble !== undefined && (
-          <p className={styles.trouble} role="status">
-            {trouble}
-          </p>
-        )}
+      {/* Marked only while it holds something to see, which makes room under the header. */}
+      <div
+        className={styles.under}
+        data-header-under={trouble !== undefined || (small && others) ? "" : undefined}
+        data-recorded={recorded || undefined}
+      >
+        {/* The status stays, empty, so that what is written into it is heard: the age is not. */}
+        <p className={trouble === undefined ? styles.quiet : styles.trouble} data-trouble="">
+          <span role="status">{trouble !== undefined && <InParts>{trouble}</InParts>}</span>
+          {/* Of the live city only: a recording is not what was last known. */}
+          {trouble === TROUBLE.stale && !recorded && <LastKnown at={props.contactAt} />}
+        </p>
         {small && others}
       </div>
       <div className={styles.actions}>

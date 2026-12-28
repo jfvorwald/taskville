@@ -73,6 +73,13 @@
   white-space: nowrap;
 }
 
+/* The words that follow the browser's own text size grow as far as the window has room for all that
+   can stand in the row: by a quarter in the narrowest, to twice their size in a wide one. */
+.bar:not(.small) {
+  --tv-row-words: min(0.875rem, 1.5vw);
+  /* As large as the page's, up to there: what sets no size of its own makes lines this high. */
+  font-size: calc(var(--tv-row-words) * 8 / 7);
+}
 
 .brand {
   display: flex;
@@ -108,28 +115,54 @@
   min-width: 0;
 }
 
-/* A long name is shortened, and further where the row is short of room; a filter with a short
-   name is never squeezed below it. */
+/* Where the row is short of room, a long name is shortened, as far as it can still be told; then
+   there is one filter fewer (FittedRow). Where even one is too many, Taskville's name goes, and at
+   last that filter's own name is cut. A filter is never narrower than its mark, that much of its
+   name and the words after it. */
 .filters > .filter {
-  flex: none;
+  display: inline-grid;
+  flex: 0 1 auto;
+  grid-auto-flow: column;
+  grid-template-columns: auto minmax(min-content, auto);
+  min-width: auto;
+}
+
+/* With its mark and its sides, 44 px to press at the least. */
+.filters > .filter bdi {
+  min-width: 8px;
+  text-align: center;
 }
 
 .filters > .filter[data-long] {
-  flex: 0 1 auto;
+  grid-template-columns: auto minmax(8ch, auto);
+}
+
+.filters > .filter[data-last] {
+  grid-template-columns: auto minmax(3ch, auto);
+}
+
+.filters > .picker,
+.filters .chip {
+  font-size: var(--tv-row-words);
 }
 
 .filters > .picker {
   flex: none;
-  width: 7.5rem;
+  width: calc(var(--tv-row-words) * 60 / 7);
   min-height: 44px;
   text-overflow: ellipsis;
+}
+
+/* Every project is in the row: the list has nothing to add. */
+.filters > .picker[data-spare]:not(:focus) {
+  display: none;
 }
 
 /* At the narrowest desktop widths the list beside the filters gives up some of its width, so
    that the projects and who needs you do not meet. */
 @media (max-width: 1279px) {
   .filters > .picker {
-    width: 6rem;
+    width: calc(var(--tv-row-words) * 48 / 7);
   }
 }
 
@@ -182,10 +215,10 @@
   background: var(--tv-project);
 }
 
+/* In the place of a project's count, so set like one. */
 .unread {
   flex: none;
-  font-size: 0.75rem;
-  font-style: italic;
+  font-size: var(--tv-row-words);
   white-space: nowrap;
 }
 
@@ -196,8 +229,14 @@
   border-radius: 10px;
   background: var(--tv-need-bg);
   color: var(--tv-need-ink);
-  font-size: 0.875rem;
+  font-size: var(--tv-row-words);
   font-weight: 700;
+}
+
+/* With nothing wrong, the sentence's place is empty and takes no room. It stays in the page. */
+.quiet {
+  position: absolute;
+  margin: 0;
 }
 
 .trouble {
@@ -207,7 +246,19 @@
   background: var(--tv-surface);
   box-shadow: inset 0 0 0 1px var(--tv-need-bg);
   font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
   white-space: normal;
+}
+
+/* In the row it gives way before the filters do, down to its widest part. The filters' share is so
+   small that it rounds to nothing: a tenth of a pixel would cut a name. */
+.bar:not(.small) .trouble {
+  flex: 0 100000 auto;
+  font-size: var(--tv-row-words);
+}
+
+.bar:not(.small) .part {
+  white-space: nowrap;
 }
 
 .actions {
@@ -215,8 +266,8 @@
   flex: none;
   align-items: center;
   margin-inline-start: auto;
-  /* History, then sound and settings. */
-  margin-inline-end: calc(var(--tv-history-width, 100px) + 108px);
+  /* History, then sound and settings. Part of its own size, which the filters' row follows. */
+  padding-inline-end: calc(var(--tv-history-width, 100px) + 108px);
 }
 
 .group {
@@ -250,15 +301,15 @@
 .recorded {
   align-self: center;
   margin: 0;
-  font-size: 0.875rem;
+  font-size: var(--tv-row-words);
   white-space: nowrap;
 }
 
+/* It qualifies the counts beside it, so set like them. */
 .partial {
   align-self: center;
   margin-inline-end: 4px;
-  font-size: 0.75rem;
-  font-style: italic;
+  font-size: calc(16 * var(--tv-u, 1px));
   white-space: nowrap;
 }
 
@@ -338,11 +389,29 @@
   }
 }
 
+/* While the totals are partial, "partial" and a project's "loading" need room in the row: where
+   there are three filters or more on a narrow desktop, the name gives way to its mark, as it does
+   on a phone. */
+@media (max-width: 1365px) {
+  .bar:has(.partial):has(.filters > .filter:nth-of-type(3)) .brand span {
+    display: none;
+  }
+}
+
+/* Wherever even one filter does not fit beside it. */
+.bar:has(.filter[data-tight]) .brand span {
+  display: none;
+}
+
 /* Every project with someone waiting is marked, the chosen one too: less side room for them at the
    narrowest desktop widths. */
 @media (max-width: 1279px) {
   .filter {
     padding-inline: 6px;
+  }
+
+  .filters > .filter bdi {
+    min-width: 16px;
   }
 }
 
@@ -381,8 +450,9 @@
   max-height: max(96px, calc(var(--tv-city, 34vh) - 4px));
 }
 
-.bar.small .under:empty {
-  display: none;
+/* Holding nothing to see, out of the row without leaving the page, as a hidden box would. */
+.bar.small .under:not([data-header-under]) {
+  position: absolute;
 }
 
 .bar.small .under > * {
@@ -403,7 +473,7 @@
 }
 
 .bar.small .actions {
-  margin-inline-end: 96px;
+  padding-inline-end: 96px;
 }
 
 /* The list of projects is a control like its neighbours. It takes what room they leave, so that a
@@ -502,7 +572,7 @@
 /* A short window has no room in a recording for the live chips beside the recording's own row:
    "Live: N need you" in the header says it, and opens them. */
 @media (max-height: 539px) {
-  .bar.small .under[data-recorded] > :not([role="status"]) {
+  .bar.small .under[data-recorded] > :not([data-trouble]) {
     display: none;
   }
 }

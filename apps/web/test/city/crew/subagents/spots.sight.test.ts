@@ -100,7 +100,7 @@ function family(parent: Point, count: number): Point[] {
 
 // Behind Archives, in Dispatch's line, no place near is in view, a helper's to take and apart
 // from its parent and the others. At walk stop 120, beside Dispatch, one is in view only with less
-// room than crews at the city's corners have to keep. At walk stop 178 the one place left lies
+// room than crews at the city's corners have to keep. At walk stop 175 the one place left lies
 // between the points tried: a finer search finds it, at several times the cost of that frame.
 const NO_PLACE: Record<number, string[]> = {
   1: [],
@@ -115,7 +115,7 @@ const NO_PLACE: Record<number, string[]> = {
     "dispatch line 6, helper 3",
     "walk stop 120, helper 2",
     "walk stop 120, helper 3",
-    "walk stop 178, helper 3",
+    "walk stop 175, helper 3",
   ],
 };
 

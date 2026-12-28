@@ -36,7 +36,9 @@ export interface CityState extends CitySnapshot {
   clear(): void;
 
   // Written by the sync (citySync.ts); not for UI code.
-  setStream(change: Partial<Pick<CitySnapshot, "mode" | "connection" | "error">>): void;
+  setStream(
+    change: Partial<Pick<CitySnapshot, "mode" | "connection" | "error" | "contactAt">>,
+  ): void;
   /** Lists a project, or renames one already listed. `born` counts only for one not yet listed. */
   addProject(projectId: string, name: string, builtin: boolean, born?: boolean): void;
   removeProject(projectId: string): void;
@@ -104,6 +106,7 @@ const EMPTY = {
   mode: "connecting" as CitySnapshot["mode"],
   connection: "connecting" as Connection,
   error: null,
+  contactAt: undefined as number | undefined,
   projects: new Map<string, ProjectView>() as ReadonlyMap<string, ProjectView>,
   partial: false,
   agents: NONE as readonly ScopedAgent[],

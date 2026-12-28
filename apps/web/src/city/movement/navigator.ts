@@ -136,6 +136,8 @@ interface Waypoint {
   free?: boolean;
   /** A place where a walk was stopped also leads on to this node, the other end of its street. */
   via?: string;
+  /** Where a walk turns in to its workstation, the access node it goes by if that way is taken. */
+  door?: Waypoint;
 }
 
 type Goal =
@@ -216,6 +218,14 @@ interface Walker {
 }
 
 const STEP_MS = 100;
+/** The ticks a walk is looked at in ahead of time: a fast screen's, a common one's, slow ones. */
+const LOOK_MS = [4, 16, 50, STEP_MS] as const;
+/** From how far before a turn a walk is looked at: it is settled in its lane by then, m. */
+const LOOK_BEFORE_M = 2;
+/** How far apart the points of a walk are that are looked at, m. */
+const LOOK_EVERY_M = 0.08;
+/** Real frames are uneven, so the body is not quite where any of those has it, m. */
+const LOOK_SLACK_M = 0.02;
 /** Steps in which a stopping walker looks ahead for a place to stand, m. */
 const STOP_STEP_M = 0.1;
 /** How far behind or beside itself it looks when nothing ahead will do, m. */
@@ -225,6 +235,8 @@ const CLEAR_STEP_M = 0.3;
 const CLEAR_REACH_M = 6;
 const CLEAR_WAYS = 16;
 const LANE_FADE_M = 1;
+/** The places of a waiting line that a walk which leaves the street early keeps clear of. */
+const LINE_PLACES = 12;
 const SPAWN_RING = 8;
 const SPAWN_RADIUS = 1.75;
 /** Closer than this, even the walker with the right of way waits. */
@@ -259,6 +271,20 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
   const plazaNodes = layout.graph.nodes.filter((n) => n.kind === "plaza").map((n) => n.id);
   let lastTick: number | undefined;
   let crew: ReadonlySet<string> = new Set();
+
+  // Where somebody may stand or wait besides a workstation, and the posts.
+  const spots = [
+    ...layout.breakSites.flatMap((site) => site.spots),
+    ...layout.graph.nodes.filter((n) => n.kind === "plaza"),
+    ...layout.areas.flatMap(({ queue }) =>
+      Array.from({ length: LINE_PLACES }, (_, index) => {
+        const arm = queue[index % queue.length] as QueueArm;
+        return { x: arm.x + Math.floor(index / queue.length) * arm.step, z: arm.z };
+      }),
+    ),
+    ...layout.props.lamps,
+    ...layout.props.trees,
+  ];
 
   const pos = (node: string) => {
     const n = nodeById(layout, node);
@@ -503,6 +529,131 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     return [first ? { ...turn, x: spot.x } : turn, spot];
   }
 
+  /** The lane offset `ms` further along (dx, dz): to the right, eased, at most half the pace. */
+  function inLane(x: number, z: number, dx: number, dz: number, fade: number, ms: number) {
+    const ease = Math.min(1, ms / 200);
+    const sx = (dz * lane * fade - x) * ease;
+    const sz = (-dx * lane * fade - z) * ease;
+    // At a sharp corner the lane swings across: it is walked, at most half as fast again.
+    const most = (speed * ms) / 2000;
+    const share = Math.min(1, most / (Math.hypot(sx, sz) || 1));
+    return { x: x + sx * share, z: z + sz * share };
+  }
+
+  /** `w` on `way` as it will be `LOOK_BEFORE_M` before the last turn, or as it is, if it is nearer. */
+  function beforeLastTurn(w: Walker, way: readonly Waypoint[]) {
+    let next = way.length - 2;
+    let back = LOOK_BEFORE_M;
+    for (; next >= 0; next--) {
+      const to = way[next] as Waypoint;
+      const from = way[next - 1] ?? { x: w.lx, z: w.lz };
+      const length = dist(from, to);
+      if (length > back) {
+        const [dx, dz] = [(to.x - from.x) / length, (to.z - from.z) / length];
+        const off = { x: dz * lane, z: -dx * lane };
+        return { x: to.x - dx * back, z: to.z - dz * back, off, walked: LOOK_BEFORE_M, next };
+      }
+      back -= length;
+    }
+    return { x: w.lx, z: w.lz, off: { x: w.offX, z: w.offZ }, walked: w.progressed, next: 0 };
+  }
+
+  /**
+   * Where the body will be on the last leg of `way`, the turn onto it included, walked in ticks of
+   * `ms` as `step` walks it: a point every `LOOK_EVERY_M`.
+   */
+  function bodyOnLastLeg(w: Walker, way: readonly Waypoint[], ms: number) {
+    const bodies: { x: number; z: number }[] = [];
+    let { x, z, off, walked, next } = beforeLastTurn(w, way);
+    while (next < way.length) {
+      const toward = way[next] as Waypoint;
+      const length = Math.hypot(toward.x - x, toward.z - z);
+      const [dx, dz] = length > 0 ? [(toward.x - x) / length, (toward.z - z) / length] : [0, 0];
+      for (let budget = (speed * ms) / 1000; budget > 0 && next < way.length; ) {
+        const p = way[next] as Waypoint;
+        const d = Math.hypot(p.x - x, p.z - z);
+        const gone = Math.min(d, budget);
+        if (d <= budget) {
+          [x, z] = [p.x, p.z];
+          next++;
+        } else {
+          x += ((p.x - x) / d) * budget;
+          z += ((p.z - z) / d) * budget;
+        }
+        walked += gone;
+        budget -= gone;
+      }
+      let left = 0;
+      let from = { x, z };
+      for (let i = next; i < way.length; i++) {
+        left += dist(from, way[i] as Waypoint);
+        from = way[i] as Waypoint;
+      }
+      const fade = Math.max(0, Math.min(1, Math.min(walked, left) / LANE_FADE_M));
+      off = inLane(off.x, off.z, dx, dz, fade, ms);
+      // It arrives at its place itself, out of the lane.
+      if (next < way.length - 1 || next === way.length) continue;
+      const body = { x: x + off.x, z: z + off.z };
+      const last = bodies.at(-1);
+      if (last === undefined || dist(last, body) >= LOOK_EVERY_M) bodies.push(body);
+    }
+    return bodies;
+  }
+
+  /**
+   * May it walk `way`, which ends straight from the street to its workstation? Not through a
+   * building or a prop, nor past a place where somebody may stand, rest or wait in line, nor past
+   * anyone who stands there now: neither the way itself nor the body beside it in its lane.
+   * Its own helpers stand there like anybody else.
+   */
+  function freeWayIn(w: Walker, way: readonly Waypoint[], slot: WorkstationSlot): boolean {
+    const turn = way.at(-2) as Waypoint;
+    const near = (to: { x: number; z: number }, at: { x: number; z: number }, slack = 0) =>
+      dist(to, at) < spacing + slack - 1e-9;
+    const taken = (at: { x: number; z: number }, slack = 0) => {
+      if (offLimits(at.x, at.z) || spots.some((p) => near(p, at))) return true;
+      if (layout.slots.some((s) => s !== slot && near(s, at))) return true;
+      for (const o of walkers.values()) {
+        const there = o === w ? undefined : standsAt(o);
+        if (there && near(there, at, slack)) return true;
+      }
+      return false;
+    };
+    const length = dist(turn, slot);
+    for (let left = length; left > -STOP_STEP_M; left -= STOP_STEP_M) {
+      const share = Math.max(0, left) / length;
+      const at = { x: slot.x + (turn.x - slot.x) * share, z: slot.z + (turn.z - slot.z) * share };
+      if (taken(at)) return false;
+    }
+    return LOOK_MS.every(
+      (ms) => !bodyOnLastLeg(w, way, ms).some((body) => taken(body, LOOK_SLACK_M)),
+    );
+  }
+
+  /**
+   * Where the walk to a workstation would pass it and come back from its access node, it turns in
+   * from the street abreast of it instead, if the way in from there is free (M11.43). `step` looks
+   * again where it turns: whoever is planned around may only have come to stand there since.
+   */
+  function turnIn(w: Walker, path: Waypoint[], slot: WorkstationSlot) {
+    if (!(speed > 0)) return;
+    const [door, to] = [path.at(-2), path.at(-1)];
+    if (door?.node !== slot.anchorId || door.free || to?.node !== slot.nodeId) return;
+    const from = path.at(-3) ?? { x: w.lx, z: w.lz };
+    const [dx, dz] = [door.x - from.x, door.z - from.z];
+    const along = ((to.x - from.x) * dx + (to.z - from.z) * dz) / (dx * dx + dz * dz);
+    if (!(along > 0 && along < 1 - 1e-6)) return;
+    // Of the access node, so that one who turns back on the way in goes by there.
+    const turn = {
+      x: from.x + dx * along,
+      z: from.z + dz * along,
+      node: door.node,
+      free: true,
+      door,
+    };
+    if (freeWayIn(w, [...path.slice(0, -2), turn, to], slot)) path.splice(-2, 1, turn);
+  }
+
   function plan(w: Walker) {
     w.noPath = false;
     w.progressed = 0;
@@ -543,6 +694,7 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     while (path.length > 0 && dist(path[0] as Waypoint, { x: w.lx, z: w.lz }) < 1e-9) {
       w.last = path.shift() as Waypoint;
     }
+    if (w.goal.kind === "slot") turnIn(w, path, w.goal.slot);
     w.path = path;
   }
 
@@ -1309,6 +1461,11 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
       const p = w.path[0] as Waypoint;
       const d = Math.hypot(p.x - w.lx, p.z - w.lz);
       if (d <= budget) {
+        const slot = p.door && w.path[1] && w.goal.kind === "slot" ? w.goal.slot : null;
+        if (p.door && slot && !freeWayIn(w, w.path, slot)) {
+          w.path[0] = p.door;
+          continue;
+        }
         moveTo(w, p);
         w.path.shift();
         budget -= d;
@@ -1322,16 +1479,11 @@ export function createNavigator(options: NavigatorOptions = {}): Navigator {
     }
     // Lane offset: to the walker's right, eased in and out near both ends of the walk.
     const fade = Math.max(0, Math.min(1, Math.min(w.progressed, remaining(w)) / LANE_FADE_M));
-    const ease = Math.min(1, ms / 200);
     // Stopping for a request, it stays on its side of the street.
     if (!w.halted) {
-      const sx = (dz * lane * fade - w.offX) * ease;
-      const sz = (-dx * lane * fade - w.offZ) * ease;
-      // At a sharp corner the lane swings across: it is walked, at most half as fast again.
-      const most = (speed * ms) / 2000;
-      const share = Math.min(1, most / (Math.hypot(sx, sz) || 1));
-      w.offX += sx * share;
-      w.offZ += sz * share;
+      const off = inLane(w.offX, w.offZ, dx, dz, fade, ms);
+      w.offX = off.x;
+      w.offZ = off.z;
     }
     if (w.path.length === 0) {
       if (!w.halted) {
