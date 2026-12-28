@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import { BRIDGE_TOKEN, bearer, CLI_TOKEN, makeApp, sessionHeaders } from "./helpers.ts";
 
 const SINCE = "2026-12-27T10:00:00.000Z";
+const RUN = "00000000-0000-4000-8000-000000000001";
+const SHARED = { since: SINCE, run: RUN };
 
 async function health(options: Parameters<typeof makeApp>[0], session = false) {
   const { app, pairing } = makeApp(options);
@@ -16,10 +18,13 @@ async function health(options: Parameters<typeof makeApp>[0], session = false) {
 }
 
 describe("GET /health sharing", () => {
-  it.each([false, true])("says since when, to a paired browser too (%s)", async (session) => {
-    const { body } = await health({ sharing: () => ({ since: SINCE }) }, session);
-    expect(body.sharing).toEqual({ since: SINCE });
-  });
+  it.each([false, true])(
+    "says since when and of which run, to a paired browser too (%s)",
+    async (session) => {
+      const { body } = await health({ sharing: () => SHARED }, session);
+      expect(body.sharing).toEqual(SHARED);
+    },
+  );
 
   it("says nothing where nothing is shared, or nothing can be", async () => {
     for (const options of [{ sharing: () => undefined }, {}]) {
@@ -31,7 +36,7 @@ describe("GET /health sharing", () => {
 
   it("is asked anew each time", async () => {
     let on = false;
-    const { app } = makeApp({ sharing: () => (on ? { since: SINCE } : undefined) });
+    const { app } = makeApp({ sharing: () => (on ? SHARED : undefined) });
     const ask = async () =>
       (
         (await (await app.request("/health", { headers: bearer(CLI_TOKEN) })).json()) as {
@@ -40,17 +45,17 @@ describe("GET /health sharing", () => {
       ).sharing;
     expect(await ask()).toBeUndefined();
     on = true;
-    expect(await ask()).toEqual({ since: SINCE });
+    expect(await ask()).toEqual(SHARED);
   });
 
-  it("copies the time alone, whatever else it is given", async () => {
-    const more = { since: SINCE, relay: "http://127.0.0.1:4790", pid: 1 };
+  it("copies the time and the run alone, whatever else it is given", async () => {
+    const more = { ...SHARED, relay: "http://127.0.0.1:4790", pid: 1 };
     const { body } = await health({ sharing: () => more });
-    expect(body.sharing).toEqual({ since: SINCE });
+    expect(body.sharing).toEqual(SHARED);
   });
 
   it("is not told to the bridge token, nor without a credential", async () => {
-    const { app } = makeApp({ sharing: () => ({ since: SINCE }) });
+    const { app } = makeApp({ sharing: () => SHARED });
     for (const headers of [bearer(BRIDGE_TOKEN), { Host: bearer(CLI_TOKEN).Host as string }]) {
       const response = await app.request("/health", { headers });
       expect([401, 403]).toContain(response.status);

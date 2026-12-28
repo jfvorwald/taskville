@@ -52,7 +52,8 @@ const SINCE = "2026-01-15T12:00:05.000Z";
 const SAID = /^What your agents do is shown on the watch page, since 15 Jan(,| at) \d\d:\d\d$/u;
 
 /** What the engine's `/health` says of sharing just now; "down" for no answer at all. */
-let health: "shared" | "not shared" | "down" = "not shared";
+let health: "shared" | "not shared" | "down" | "shared, database unreadable" | "another 503" =
+  "not shared";
 
 /** Projects with one person each, all asking, and the city over them. */
 async function city(projects: readonly string[] = ["p", "q"], lost?: string) {
@@ -73,11 +74,16 @@ async function city(projects: readonly string[] = ["p", "q"], lost?: string) {
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     if (new URL(String(input), location.origin).pathname !== "/health") return whole(input, init);
     if (health === "down") throw new TypeError("synthetic: no answer");
+    if (health === "another 503") return Response.json({ error: "busy" }, { status: 503 });
     expect(new Headers(init?.headers).get("X-Taskville-Session")).toBe(SECRET);
-    return Response.json({
-      status: "ok",
-      ...(health === "shared" ? { sharing: { since: SINCE } } : {}),
-    });
+    const unreadable = health === "shared, database unreadable";
+    return Response.json(
+      {
+        status: unreadable ? "error" : "ok",
+        ...(health === "shared" || unreadable ? { sharing: { since: SINCE } } : {}),
+      },
+      { status: unreadable ? 503 : 200 },
+    );
   });
   selectProject("p");
   const container = document.body.appendChild(document.createElement("div"));
@@ -124,6 +130,17 @@ it("says Shared and since when while the engine says so, and at no other time", 
   expect(element.querySelector("button, a")).toBeNull();
   health = "not shared";
   await gone();
+});
+
+it("says so also where the engine cannot read its database, which answers 503", async () => {
+  await page.viewport(1440, 900);
+  health = "shared, database unreadable";
+  await city();
+  await shown();
+  // A 503 that is not the health route's says nothing either way.
+  health = "another 503";
+  await new Promise((done) => setTimeout(done, 7_000));
+  await shown();
 });
 
 it("stays while the engine cannot be asked: it may still be shared", async () => {

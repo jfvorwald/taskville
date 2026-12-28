@@ -23,7 +23,7 @@ import { idSecret, RIG_KEY_FILE, readRigKey } from "./secrets.ts";
 import { type Answer, startSender } from "./sender.ts";
 
 type RelayProblem = "relay_unreachable" | "relay_refused" | "relay_too_fast" | "bad_key";
-export type PublisherProblem = EngineProblem | "projection_failed" | RelayProblem;
+export type PublisherProblem = EngineProblem | "projection_failed" | "not_shown" | RelayProblem;
 
 /** How long `stop` waits for a send under way, and then for the goodbye. */
 const STOP_GRACE_MS = 1_000;
@@ -45,6 +45,12 @@ export interface PublisherOptions {
   names: Names | (() => Names);
   /** Asked before each send: false holds it back. The goodbye is said all the same. */
   allowed?: () => boolean;
+  /**
+   * Whether the engine says that its page shows this very sharing. Where it is given, nothing is
+   * sent until it says so: it is asked at each `look` and for each new stream to the engine, and
+   * whatever is no plain yes holds the sends.
+   */
+  shows?: (signal: AbortSignal) => Promise<boolean>;
   /** Told each problem when it appears. */
   log?: (code: PublisherProblem) => void;
 }
@@ -172,6 +178,8 @@ export function problemSentence(
 ): string {
   const sentences: Record<PublisherProblem, string> = {
     engine_unreachable: "The engine cannot be read, so nothing is sent: run `taskville start`.",
+    not_shown:
+      "The engine does not say that its page shows this sharing, so nothing is sent: restart it with `taskville start`, or run `taskville watch off` and then `on` again.",
     engine_version:
       "The engine is of another version than this command, so nothing is sent: restart it from the same checkout.",
     projection_failed:
@@ -186,7 +194,7 @@ export function problemSentence(
 }
 
 /** Starts publishing. Throws, before anything is sent, on an address or a key it cannot use. */
-export function start({ home, relay, names, allowed, log }: PublisherOptions) {
+export function start({ home, relay, names, allowed, shows, log }: PublisherOptions) {
   const client = relayClient(target(home, relay), readRigKey(home));
   const project = projector(home);
   const chosen = typeof names === "function" ? names : () => names;
@@ -194,8 +202,9 @@ export function start({ home, relay, names, allowed, log }: PublisherOptions) {
   let usedText = "";
 
   const since = new Date().toISOString();
-  const problems = new Map<"engine" | "projection" | "relay", PublisherProblem>();
-  const problem = (of: "engine" | "projection" | "relay", code: PublisherProblem | undefined) => {
+  type Of = "engine" | "shown" | "projection" | "relay";
+  const problems = new Map<Of, PublisherProblem>();
+  const problem = (of: Of, code: PublisherProblem | undefined) => {
     if (code === undefined) problems.delete(of);
     else if (problems.get(of) !== code) {
       problems.set(of, code);
@@ -209,18 +218,45 @@ export function start({ home, relay, names, allowed, log }: PublisherOptions) {
   const reading = new AbortController();
   let changed = true;
   let bytes: string | undefined;
+
+  /** The streams to the engine so far: an answer counts for the one it was asked about. */
+  let stream = 0;
+  let seen = shows === undefined;
+  let asking: { stream: number; answer: Promise<boolean> } | undefined;
+  const look = (): Promise<boolean> => {
+    if (shows === undefined) return Promise.resolve(true);
+    if (asking?.stream === stream) return asking.answer;
+    const about = stream;
+    const answer = shows(reading.signal)
+      .catch(() => false)
+      .then((yes) => {
+        if (about !== stream || reading.signal.aborted) return yes;
+        asking = undefined;
+        seen = yes;
+        problem("shown", yes ? undefined : "not_shown");
+        return yes;
+      });
+    asking = { stream: about, answer };
+    return answer;
+  };
+
   const reader = followEngine({
     home,
     signal: reading.signal,
     changed: () => {
       changed = true;
     },
+    opened: () => {
+      stream++;
+      seen = shows === undefined;
+      void look();
+    },
     problem: (code) => problem("engine", code),
   });
 
   /** The bytes to send now, projected again only when a state or a name changed. */
   const source = (): string | undefined => {
-    if (allowed?.() === false) return undefined;
+    if (!seen || allowed?.() === false) return undefined;
     try {
       const next = chosen();
       const text = JSON.stringify(next);
@@ -249,9 +285,14 @@ export function start({ home, relay, names, allowed, log }: PublisherOptions) {
   };
 
   const giveUp = new AbortController();
+  /** Whether the relay has been asked to take a state: only then is there a goodbye to say. */
+  let attempted = false;
   const sender = startSender({
     source,
-    send: (body) => client.put(body, giveUp.signal),
+    send: (body) => {
+      attempted = true;
+      return client.put(body, giveUp.signal);
+    },
     answered: (answer, body) => {
       // A send that `stop` cut off says nothing about the relay.
       if (answer === undefined && giveUp.signal.aborted) return;
@@ -292,13 +333,15 @@ export function start({ home, relay, names, allowed, log }: PublisherOptions) {
     clearTimeout(cut);
     if (phase !== "bad_key") {
       phase = "stopped";
-      await goodbye();
+      if (attempted) await goodbye();
     }
     await reader.ended;
   };
   let ending: Promise<void> | undefined;
 
   return {
+    /** Asks the engine once more whether it shows this sharing. */
+    look,
     /** Stops reading and sending and says goodbye, without waiting long for the relay. */
     stop: (): Promise<void> => {
       ending ??= end();

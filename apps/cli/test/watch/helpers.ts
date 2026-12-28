@@ -192,19 +192,26 @@ export type TestRelay = Awaited<ReturnType<typeof testRelay>>;
  * can change what the publisher asks: a paired session instead of the CLI token, and no
  * `observer=true`. Together those make a window that can answer, which the publisher must never be.
  */
-export async function between(
-  engine: TestEngine,
-  change: { session?: string; dropObserver?: boolean; olderHealth?: boolean } = {},
-) {
+export interface Change {
+  session?: string;
+  dropObserver?: boolean;
+  /** Answers in the engine's place where it returns a reply, and never where it says "never". */
+  answer?: ((path: string) => Reply | "never" | undefined) | undefined;
+  /** The status `/health` is answered with, over the engine's own body. */
+  healthStatus?: number;
+}
+
+export async function between(engine: TestEngine, change: Change = {}) {
   const asked: { method: string; path: string; headers: IncomingHttpHeaders }[] = [];
   /** Answers the publisher still holds on to, of which the stream stays open. */
   const held = new Set<ServerResponse>();
   const server = createServer((req, res) => {
     asked.push({ method: req.method ?? "", path: req.url ?? "", headers: req.headers });
     held.add(res);
-    // An engine from before M12.05 says nothing about sharing.
-    if (change.olderHealth && req.url === "/health") {
-      res.writeHead(200, { "Content-Type": "application/json" }).end('{"status":"ok"}');
+    const instead = change.answer?.(req.url ?? "");
+    if (instead === "never") return;
+    if (instead !== undefined) {
+      res.writeHead(instead.status, instead.headers).end(instead.body);
       return;
     }
     const headers: Record<string, string> = {
@@ -219,7 +226,8 @@ export async function between(
     const forward = request(
       { host: "127.0.0.1", port: engine.port, method: req.method, path, headers },
       (incoming) => {
-        res.writeHead(incoming.statusCode ?? 502, incoming.headers);
+        const forced = req.url === "/health" ? change.healthStatus : undefined;
+        res.writeHead(forced ?? incoming.statusCode ?? 502, incoming.headers);
         res.flushHeaders();
         incoming.pipe(res);
       },
@@ -240,9 +248,19 @@ export async function between(
     asked,
     url: `http://127.0.0.1:${port}`,
     open: () => held.size,
+    /** Changed by the test while the publisher runs. */
+    change,
+    /** Cuts the city streams, as an engine that ends does. */
+    drop(): void {
+      for (const res of held) if (res.req.url?.startsWith("/v1/attention/")) res.destroy();
+    },
     close: () => shut(server),
   };
 }
+
+/** `/health` as an engine from before M12.05 gives it: nothing about sharing. */
+export const olderHealth = (path: string): Reply | undefined =>
+  path === "/health" ? { status: 200, body: '{"status":"ok","db":"ok"}' } : undefined;
 
 const everyday = loadMoment("everyday");
 /** The Everyday fixture's events of one project, the scripted engine's log. */

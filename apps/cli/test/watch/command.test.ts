@@ -2,13 +2,21 @@
 // send before it sends it, says what it does, and ends when told to. Everything is invented and
 // lives in a temporary home.
 
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WatchIo } from "../../src/commands/watch.ts";
 import { run } from "../../src/main.ts";
 import { sharing, WATCH_LOCK_FILE, WATCH_STATE_FILE } from "../../src/watch/state.ts";
-import { between, permissionHook, putKey, rigKey, testEngine, testRelay } from "./helpers.ts";
+import {
+  between,
+  olderHealth,
+  permissionHook,
+  putKey,
+  rigKey,
+  testEngine,
+  testRelay,
+} from "./helpers.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -28,10 +36,10 @@ async function rig({ key = true } = {}) {
   if (key) putKey(engine.home, rigsKey);
 
   /** `taskville watch ...` in process, with what it has said so far readable while it runs. */
-  function watch(args: string[], io: Partial<WatchIo> = {}) {
+  function watch(args: string[], io: Partial<WatchIo> = {}, home = engine.home) {
     const said = { out: "", err: "" };
     const abort = new AbortController();
-    const done = run(["watch", ...args, "--home", engine.home], {
+    const done = run(["watch", ...args, "--home", home], {
       stdout: (text) => {
         said.out += text;
       },
@@ -180,19 +188,6 @@ describe("watch on", { timeout: 60_000 }, () => {
     await at.isOn();
   });
 
-  it("sends nothing where the running engine could not show that it is shared", async () => {
-    const at = await rig();
-    const proxy = await between(at.engine, { olderHealth: true });
-    cleanup.push(() => proxy.close());
-    const { said, done } = at.on();
-    expect(await done).toBe(1);
-    expect(said.err).toMatch(/older.*taskville start/);
-    await quiet(600);
-    expect(at.relay.received.filter((r) => r.method === "PUT")).toEqual([]);
-    expect(at.has(WATCH_LOCK_FILE)).toBe(false);
-    expect(at.has(WATCH_STATE_FILE)).toBe(false);
-  });
-
   it("says that the engine is needed where none runs", async () => {
     const at = await rig();
     await at.engine.stop();
@@ -213,6 +208,134 @@ describe("watch on", { timeout: 60_000 }, () => {
     expect(await status.done).toBe(0);
     expect(status.said.out).toMatch(/Sharing is off/);
     expect(status.said.out).toMatch(/relay refused this computer's key/);
+  });
+});
+
+describe("never shared without the mark", { timeout: 60_000 }, () => {
+  /** A rig whose publisher reaches the engine through a proxy that the test can change. */
+  async function proxied() {
+    const at = await rig();
+    const proxy = await between(at.engine);
+    cleanup.push(() => proxy.close());
+    const rename = async (name: string) =>
+      expect(await at.watch(["name", "--project", "kite-fen", "--name", name]).done).toBe(0);
+    const sharingSays = (code: string) =>
+      vi.waitFor(() => expect(sharing(at.engine.home)?.problems).toContain(code), WAIT);
+    const sent = (name: string) =>
+      vi.waitFor(() => expect(at.relay.states().at(-1)).toContain(name), WAIT);
+    return { ...at, proxy, rename, sharingSays, sent };
+  }
+  const otherRun = (path: string) =>
+    path === "/health"
+      ? {
+          status: 200,
+          body: JSON.stringify({
+            sharing: {
+              since: new Date().toISOString(),
+              run: "00000000-0000-4000-8000-000000000000",
+            },
+          }),
+        }
+      : undefined;
+
+  it.each([
+    ["is replaced by an older one, which says nothing of sharing", olderHealth],
+    ["says another publisher's sharing", otherRun],
+  ])("holds where the engine %s, and goes on once it says its own again", async (_, answer) => {
+    const at = await proxied();
+    at.on();
+    await at.firstState();
+    at.proxy.change.answer = answer;
+    await at.sharingSays("not_shown");
+    const held = at.relay.states().length;
+    await at.rename("Tin Heron");
+    await quiet(1_500);
+    expect(at.relay.states().length).toBe(held);
+    const status = at.watch(["status"]);
+    await status.done;
+    expect(status.said.out).toMatch(/does not say that its page shows this sharing/);
+    at.proxy.change.answer = undefined;
+    await at.sent("Tin Heron");
+  });
+
+  it("asks anew after the engine's stream was lost, before anything more is sent", async () => {
+    const at = await proxied();
+    at.on();
+    await at.firstState();
+    at.proxy.change.answer = (path) => (path === "/health" ? "never" : undefined);
+    at.proxy.drop();
+    await at.rename("Tin Heron");
+    const held = at.relay.states().length;
+    await quiet(2_500);
+    expect(at.relay.states().length).toBe(held);
+    at.proxy.change.answer = undefined;
+    await at.sent("Tin Heron");
+  });
+
+  it("takes a 503 that has its body as it takes a 200", async () => {
+    const at = await proxied();
+    at.proxy.change.healthStatus = 503;
+    at.on();
+    await at.firstState();
+    expect(sharing(at.engine.home)?.problems).not.toContain("not_shown");
+  });
+
+  it("sends nothing at all where the engine could not show that it is shared", async () => {
+    const at = await proxied();
+    at.proxy.change.answer = olderHealth;
+    const { said, done } = at.on();
+    expect(await done).toBe(1);
+    expect(said.err).toMatch(/older.*taskville start/);
+    expect(said.err).not.toMatch(/Error:| at /);
+    await quiet(600);
+    // Not a goodbye either: it would be the key, sent by a command that never shared.
+    expect(at.relay.received).toEqual([]);
+    expect(at.has(WATCH_LOCK_FILE)).toBe(false);
+    expect(at.has(WATCH_STATE_FILE)).toBe(false);
+  });
+
+  it("waits about 5 s for the engine's answer at the start, and no longer", async () => {
+    const at = await proxied();
+    at.proxy.change.answer = (path) => (path === "/health" ? "never" : undefined);
+    const asked = performance.now();
+    const { done } = at.on();
+    expect(await done).toBe(1);
+    expect(performance.now() - asked).toBeGreaterThan(4_500);
+    expect(performance.now() - asked).toBeLessThan(12_000);
+    expect(at.relay.received).toEqual([]);
+    expect(at.has(WATCH_LOCK_FILE)).toBe(false);
+  });
+
+  it.each(["off", "a signal"])("stops waiting for that answer on %s", async (how) => {
+    const at = await proxied();
+    at.proxy.change.answer = (path) => (path === "/health" ? "never" : undefined);
+    const running = at.on();
+    await vi.waitFor(() => expect(at.proxy.asked.map((a) => a.path)).toContain("/health"), WAIT);
+    const asked = performance.now();
+    if (how === "off") expect(await at.watch(["off"]).done).toBe(0);
+    else void running.stop();
+    expect(await running.done).toBe(0);
+    expect(performance.now() - asked).toBeLessThan(3_000);
+    expect(running.said.out).not.toContain("Sharing is on since");
+    expect(at.relay.received).toEqual([]);
+    expect(at.has(WATCH_LOCK_FILE)).toBe(false);
+    expect(at.has(WATCH_STATE_FILE)).toBe(false);
+  });
+
+  it("sends nothing from a copy of the home, whose engine shows the other's sharing", async () => {
+    const at = await rig();
+    const copy = join(at.engine.home, "..", "copy");
+    cpSync(at.engine.home, copy, { recursive: true });
+    const other = await testRelay();
+    cleanup.push(() => other.close());
+    at.on();
+    await at.firstState();
+    const fromCopy = () =>
+      at.watch(["on", "--relay", other.url], { confirm: async () => true }, copy).done;
+    expect(await fromCopy()).toBe(1);
+    expect(await at.watch(["off"]).done).toBe(0);
+    expect(await fromCopy()).toBe(1);
+    expect(other.received).toEqual([]);
   });
 });
 
@@ -357,7 +480,12 @@ describe("the engine", { timeout: 60_000 }, () => {
     at.on();
     await at.isOn();
     const since = sharing(at.engine.home)?.since;
-    expect(await asked()).toEqual([{ since }, { since }]);
+    const run = sharing(at.engine.home)?.run;
+    expect(run).toMatch(/^[0-9a-f-]{36}$/);
+    expect(await asked()).toEqual([
+      { since, run },
+      { since, run },
+    ]);
     await at.watch(["off"]).done;
     expect(await asked()).toEqual([undefined, undefined]);
   });

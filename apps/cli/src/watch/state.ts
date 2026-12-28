@@ -33,6 +33,8 @@ const MAX_STATE_BYTES = 256 * 1024;
 
 export interface WatchRecord {
   pid: number;
+  /** Made up anew by each `watch on`: how it knows its own sharing in what the engine says. */
+  run: string;
   since: string;
   relay: string;
   engine: "following" | "not_following";
@@ -51,9 +53,12 @@ const PROBLEMS = {
   relay_refused: true,
   relay_too_fast: true,
   bad_key: true,
+  not_shown: true,
 } satisfies Record<PublisherProblem, true>;
 
 const INSTANT = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
+
+const RUN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 const isInstant = (value: unknown): value is string =>
   typeof value === "string" && INSTANT.test(value);
@@ -87,10 +92,14 @@ function parseRecord(text: string): WatchRecord | undefined {
     return undefined;
   }
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-  const { pid, since, relay, engine, sent, answer, problems } = value as Record<string, unknown>;
+  const { pid, run, since, relay, engine, sent, answer, problems } = value as Record<
+    string,
+    unknown
+  >;
   if (typeof pid !== "number" || !Number.isInteger(pid) || pid < 1 || pid > 2147483647) {
     return undefined;
   }
+  if (typeof run !== "string" || !RUN.test(run)) return undefined;
   if (!isInstant(since)) return undefined;
   if (typeof relay !== "string" || relayAddress(relay) === undefined) return undefined;
   if (engine !== "following" && engine !== "not_following") return undefined;
@@ -102,6 +111,7 @@ function parseRecord(text: string): WatchRecord | undefined {
   }
   return {
     pid,
+    run,
     since,
     relay,
     engine,

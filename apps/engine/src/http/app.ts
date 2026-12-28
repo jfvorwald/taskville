@@ -42,7 +42,7 @@ export interface AppOptions {
    * Since when this computer is shared with others (`taskville watch`, M12.05), or undefined.
    * Asked for each /health, which the local page reads to show it.
    */
-  sharing?: () => { since: string } | undefined;
+  sharing?: () => { since: string; run: string } | undefined;
 }
 
 const PAIRING_EXCHANGE = "/v1/pairing";
@@ -93,7 +93,7 @@ export function createApp(options: AppOptions): Hono<AppEnv> {
         ...(options.version === undefined ? {} : { version: options.version }),
         release: options.release ?? devRelease(options.version ?? "0.0.0"),
         // By name: nothing else of what the publisher keeps belongs here.
-        ...(shared === undefined ? {} : { sharing: { since: shared.since } }),
+        ...(shared === undefined ? {} : { sharing: { since: shared.since, run: shared.run } }),
       },
       healthy ? 200 : 503,
     );

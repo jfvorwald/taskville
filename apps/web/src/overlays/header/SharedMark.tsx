@@ -35,9 +35,12 @@ function useSharedSince(): string | null {
           headers: { [SESSION_HEADER]: secret },
           signal: AbortSignal.timeout(ASK_MS),
         });
-        if (response.ok) {
-          const found = sharedSince(await response.json());
-          if (live) setSince(found);
+        // 503 is the engine's answer too, where it cannot read its database.
+        if (response.ok || response.status === 503) {
+          const body: unknown = await response.json();
+          // Only an answer of the health route's own shape says anything.
+          if (typeof (body as { status?: unknown } | null)?.status !== "string") return;
+          if (live) setSince(sharedSince(body));
         }
       } catch {
         // No answer: what was last said stays.

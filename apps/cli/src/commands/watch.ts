@@ -2,6 +2,7 @@
 // computer. On is visible, off is one command: `on` shows what it would send and asks, runs in the
 // foreground as `start` does, and the local page shows "Shared" while it runs.
 
+import { randomUUID } from "node:crypto";
 import { lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -39,6 +40,8 @@ const DEFAULT_RELAY = "http://127.0.0.1:4790";
 const BEAT_MS = 1_000;
 /** How long `off` waits for the publisher to end: it has at most a few seconds of goodbye. */
 const OFF_WAIT_MS = 6_000;
+/** How long the engine gets to say whether its page shows the sharing. */
+const HEALTH_MS = 5_000;
 /** Longer than any rig key. What is read past it is no key. */
 const SECRET_MAX = 512;
 
@@ -79,6 +82,32 @@ function fromEngine<T>(io: Io, home: string, path: string): Promise<T> {
   }
   const client = new LiveEngineClient({ url: url as string, home, signal: io.signal });
   return client.json<T>("GET", path);
+}
+
+/**
+ * `/health` answers 503 where the engine cannot read its database, with the same body otherwise:
+ * it says the same about sharing.
+ */
+class HealthClient extends LiveEngineClient {
+  protected override async fetch(url: string, init: RequestInit): Promise<Response> {
+    const response = await super.fetch(url, init);
+    return response.status === 503 ? new Response(response.body, { status: 200 }) : response;
+  }
+}
+
+/** Whether the engine says that its page shows the sharing of this very run. */
+async function shownByEngine(
+  io: Io,
+  home: string,
+  run: string,
+  stop: AbortSignal,
+): Promise<boolean> {
+  const url = discoverUrl(io, home);
+  if (url === undefined) return false;
+  const signal = AbortSignal.any([stop, AbortSignal.timeout(HEALTH_MS)]);
+  const client = new HealthClient({ url, home, signal });
+  const health = await client.json<{ sharing?: { run?: unknown } }>("GET", "/health");
+  return health?.sharing?.run === run;
 }
 
 const projects = async (io: Io, home: string): Promise<ProjectsResponse["projects"]> =>
@@ -191,8 +220,9 @@ async function takeLock(home: string): Promise<() => void> {
 async function share(io: WatchIo, home: string, relay: string): Promise<number> {
   const release = await takeLock(home);
   let publisher: Publisher | undefined;
-  // Set once the engine has said that it sees the sharing. Nothing is sent before that.
-  let seen = false;
+  const run = randomUUID();
+  /** Once said to be on. Before that, the refusal below says it. */
+  let started = false;
   try {
     publisher = start({
       home,
@@ -200,14 +230,20 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
       // Read before each send, so that a new name takes effect by itself.
       names: () => readNames(home),
       // Under the very test by which the local page shows "Shared".
-      allowed: () => seen && sharing(home)?.pid === process.pid,
-      log: (code) => io.stderr(`${problemSentence(code, { home, relay })}\n`),
+      allowed: () => sharing(home)?.pid === process.pid,
+      shows: (stop) => shownByEngine(io, home, run, stop),
+      log: (code) => {
+        if (started || code !== "not_shown") {
+          io.stderr(`${problemSentence(code, { home, relay })}\n`);
+        }
+      },
     });
     const { since } = publisher.status();
     const record = (): WatchRecord => {
       const { engine, sent, answer, problems } = (publisher as Publisher).status();
       return {
         pid: process.pid,
+        run,
         since,
         relay,
         engine,
@@ -217,22 +253,31 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
       };
     };
     writeRecord(home, record());
-    const health = await fromEngine<{ sharing?: unknown }>(io, home, "/health");
-    if (health.sharing === undefined) {
-      removeRecord(home);
-      fail(
-        "The running engine is older than this command, and its page would not show that this computer is shared, so no state was sent: restart it with `taskville start`",
+
+    // Ctrl-C, or the lock gone or another's: `watch off`.
+    const over = () => io.signal?.aborted === true || lockHolder(home) !== process.pid;
+    const pause = (ms: number) => sleep(ms, undefined, { signal: io.signal }).catch(() => {});
+    let shown: boolean | undefined;
+    void publisher.look().then((yes) => {
+      shown = yes;
+    });
+    while (shown === undefined && !over()) await pause(100);
+    if (!over()) {
+      if (shown === false) {
+        removeRecord(home);
+        fail(
+          "The running engine did not say that its page shows this sharing, so no state was sent: it may be older than this command, not answering, or serving another home. Restart it with `taskville start`",
+        );
+      }
+      started = true;
+      io.stdout(
+        `Sharing is on since ${since}. Ctrl-C here or \`taskville watch off\` ends it; the local page shows "Shared".\n`,
       );
     }
-    seen = true;
-    io.stdout(
-      `Sharing is on since ${since}. Ctrl-C here or \`taskville watch off\` ends it; the local page shows "Shared".\n`,
-    );
-    const aborted = () => io.signal?.aborted === true;
-    while (!aborted() && publisher.status().state === "running") {
-      await sleep(BEAT_MS, undefined, { signal: io.signal }).catch(() => {});
-      // Gone or another's: `watch off`.
+    while (!over() && publisher.status().state === "running") {
+      await pause(BEAT_MS);
       if (lockHolder(home) !== process.pid) break;
+      void publisher.look();
       writeRecord(home, record());
     }
     await publisher.stop();
