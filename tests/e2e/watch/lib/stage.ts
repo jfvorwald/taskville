@@ -8,7 +8,7 @@ import { HERE, type Proc, runProc, Stack, startProc, throwaway, until } from "./
 import { type Recorder, recorder } from "./recorder.ts";
 import { type Relay, type Signer, signer, startRelay, viewer } from "./relay.ts";
 import { exampleState, simulatedRig } from "./rigs.ts";
-import { CHOSEN, type Names, send, world } from "./world.ts";
+import { CHOSEN, type Names, send, spool, world } from "./world.ts";
 
 const broken = join(HERE, "preload", "broken.mjs");
 
@@ -21,6 +21,11 @@ export interface StageOptions {
   moment?: MomentName;
   /** What the owner chose to call the projects and sessions. */
   names?: Names;
+  /**
+   * Each session starts at the moment's own time, minutes apart, not all at once: the engine
+   * restarts and takes the starts from its spool.
+   */
+  dated?: boolean;
   /** A changed copy of the publisher and the relay: the control of the searches. */
   broken?: boolean;
   /** The state before the moment's first minute is played before sharing starts. */
@@ -50,7 +55,16 @@ async function build(stack: Stack, options: StageOptions) {
   const show = await world(engine, dir, options.moment ?? "everyday", names);
   const before = show.moment.sources.filter((source) => source.atMs < 0);
   if (options.populate !== false) {
-    for (const source of before) await send(engine, show, source);
+    const starts = (source: (typeof before)[number]) =>
+      options.dated === true &&
+      (source.kind === "claude-code" || source.kind === "codex") &&
+      source.payload.hook_event_name === "SessionStart";
+    if (options.dated === true) {
+      await engine.stop();
+      spool(engine.home, show, before.filter(starts), Date.now());
+      await engine.start();
+    }
+    for (const source of before.filter((one) => !starts(one))) await send(engine, show, source);
   }
 
   const signing = await signer(dir);

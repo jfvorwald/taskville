@@ -6,13 +6,14 @@ import { createServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, describe, expect, it } from "vitest";
 import type { WatchState } from "../../../packages/protocol/src/watch.ts";
+import { settled } from "./lib/audit.ts";
 import type { Engine } from "./lib/engine.ts";
 import { Stack, until } from "./lib/proc.ts";
 import { viewer } from "./lib/relay.ts";
 import { exampleState } from "./lib/rigs.ts";
 import { sampled } from "./lib/rss.ts";
 import { stage } from "./lib/stage.ts";
-import { CANARIES, MARK, send, type World } from "./lib/world.ts";
+import { APPROVED, CANARIES, MARK, send, type World } from "./lib/world.ts";
 
 const stack = new Stack();
 afterAll(() => stack.close());
@@ -108,6 +109,22 @@ describe("a viewer", () => {
     // Headers, the framing of the chunks and the keep-alive come on top.
     expect(seen.raw()).toBeGreaterThan(views + ": keep-alive\n\n".length + 100);
   });
+});
+
+describe("a stage whose sessions are dated", () => {
+  it("shows each session started in a minute of its own", async () => {
+    const s = await stage({ names: APPROVED, dated: true });
+    stack.add(() => s.close());
+    await s.on();
+    await s.sending();
+    await settled(s);
+    const state = JSON.parse(s.record.states().at(-1)?.body as string) as WatchState;
+    const starts = state.projects.flatMap((project) =>
+      project.agents.flatMap((agent) => (agent.start === undefined ? [] : [agent.start])),
+    );
+    expect(starts).toHaveLength(5);
+    expect(new Set(starts).size).toBe(5);
+  }, 60_000);
 });
 
 describe("a stage whose start fails", () => {

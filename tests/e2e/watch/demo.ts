@@ -20,6 +20,7 @@ export async function startDemo(page: string, say: (line: string) => void, minut
   let front: Awaited<ReturnType<typeof startFront>> | undefined;
   const s = await stage({
     names: APPROVED,
+    dated: true,
     through: async (relay, signing) => {
       front = await startFront({
         relayPort: () => relay.port,

@@ -4,6 +4,7 @@
 // chooses below hold none.
 
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadMoment, type Moment, type MomentName } from "../../../../fixtures/moments/index.ts";
@@ -250,6 +251,35 @@ export async function send(
     }
   } else {
     await engine.hook(source.kind, laced(source.payload, project.root, tag));
+  }
+}
+
+/**
+ * Leaves hooks where the shim leaves them while no engine runs, each with the time it ran: the
+ * engine takes them at its next start and dates them then. `startedMs` is the moment's start.
+ */
+export function spool(
+  home: string,
+  w: World,
+  sources: readonly MomentSource[],
+  startedMs: number,
+): void {
+  const lines = new Map<string, string[]>();
+  for (const source of sources) {
+    if (source.kind !== "claude-code" && source.kind !== "codex") continue;
+    const root = w.projects.find((one) => one.fixtureId === source.projectId)?.root as string;
+    const line = {
+      sourceEventId: randomUUID(),
+      spooledAt: new Date(startedMs + source.atMs).toISOString(),
+      payload: laced(source.payload, root, ""),
+    };
+    lines.set(source.kind, [...(lines.get(source.kind) ?? []), JSON.stringify(line)]);
+  }
+  mkdirSync(join(home, "spool"), { recursive: true, mode: 0o700 });
+  for (const [kind, spooled] of lines) {
+    writeFileSync(join(home, "spool", `${kind}.jsonl`), `${spooled.join("\n")}\n`, {
+      mode: 0o600,
+    });
   }
 }
 
