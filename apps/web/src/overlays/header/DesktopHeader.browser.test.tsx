@@ -100,6 +100,7 @@ afterEach(async () => {
   view = undefined;
   document.getElementById("root")?.remove();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   localStorage.clear();
   sessionStorage.clear();
   selectProject(DEFAULT_PROJECT_ID);
@@ -777,9 +778,9 @@ it.each(
 it("keeps the least width of the sentence, however long the engine is offline", async () => {
   await page.viewport(1190, 705);
   const engine = await city();
-  const now = Date.now.bind(Date);
-  let later = 0;
-  vi.spyOn(Date, "now").mockImplementation(() => now() + later);
+  // The clock stands still, so that a slow machine reads the same ages.
+  const start = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(start);
   engine.fail(isStream, gone, 1_000);
   engine.drop();
   await expect.element(page.getByText(OFFLINE), WAIT).toBeVisible();
@@ -793,12 +794,12 @@ it("keeps the least width of the sentence, however long the engine is offline", 
   const first = least();
   const [second, hour] = [1000, 3_600_000];
   for (const [age, text] of [
-    [hour - 20 * second, /known 59m \d+s ago\.$/u],
+    [hour - 30 * second, /known 59m \d+s ago\.$/u],
     [100 * hour - 60 * second, /known 99h 59m ago\.$/u],
     [101 * hour - 60 * second, /known 100h 59m ago\.$/u],
     [1500 * hour - 60 * second, /known 1499h 59m ago\.$/u],
   ] as const) {
-    later = age;
+    clock.mockReturnValue(start + age);
     await expect.poll(() => said.textContent, WAIT).toMatch(text);
     expect(least(), `${said.textContent}`).toBe(first);
   }
