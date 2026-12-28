@@ -106,7 +106,10 @@ describe("a request to the relay", () => {
     const running = await relay();
     running.reply(() => undefined);
     // Also with a signal of the caller's that never fires.
-    const sends = [client(running.port).put("{}"), client(running.port).put("{}", new AbortController().signal)];
+    const sends = [
+      client(running.port).put("{}"),
+      client(running.port).put("{}", new AbortController().signal),
+    ];
     expect(await Promise.all(sends)).toEqual([undefined, undefined]);
   }, 30_000);
 
