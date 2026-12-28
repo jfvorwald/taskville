@@ -44,6 +44,26 @@ What even this list tells somebody who watches for a week: working hours, how lo
 - **Silence is offline.** The publisher sends when the projected bytes changed, at most four times a second, and every 15 s. So the time of a send tells nothing the state does not. After 45 s the relay marks the rig offline by its own clock, its agents leave the counts, and the page says when it was last heard. One rig offline does not make the others partial.
 - **A hostile rig or relay:** bounds and rate are enforced at the relay, IDs are scoped by rig, text is checked again in the page, errors are codes without content.
 
+## On the wire (M12.03 and M12.04 agree on this)
+
+| Request | Who | Meaning |
+| --- | --- | --- |
+| `PUT /v1/state` | publisher | The rig's whole state: the bytes of `encodeWatchState`, `Content-Type: application/json`. Sent when it changed and every 15 seconds |
+| `DELETE /v1/state` | publisher | Goodbye. The rig is offline at once, not after 45 seconds |
+| `GET /v1/view` | page | Server-sent events. `event: view`, the data is one `watchViewSchema` as JSON, always whole. A comment line every 15 seconds keeps it open |
+
+The publisher sends `Authorization: Bearer <rig key>`. A rig key is `tvw_` and 43 characters of base64url, made of 32 random bytes. The relay keeps only its SHA-256.
+
+| Answer | When |
+| --- | --- |
+| 204 | taken |
+| 400 `bad_state` | not JSON, or not the contract |
+| 401 `bad_key` | no key, a wrong one or a cancelled one: always the same answer |
+| 413 `too_large` | over `WATCH_MAX_BYTES`, refused before it is parsed |
+| 429 `too_fast` | with `Retry-After` in seconds |
+
+The body of an error is `{"error":"<code>"}` and nothing else. The publisher looks only at the status and at `Retry-After`; it never reads or follows anything else the relay says. The relay listens on `127.0.0.1:4790` unless told another port.
+
 ## Tickets
 
 | ID | Title | After | Owns | Done when |
