@@ -58,6 +58,8 @@ export interface CityState extends CitySnapshot {
     projectId: string,
     connection: ProjectView["connection"],
     error?: SyncError,
+    /** When the engine was last heard, where it has gone silent. */
+    heardAt?: number,
   ): void;
   /** Reduces the project's next event. Throws if the project has no state. */
   applyEvent(projectId: string, event: StoredEnvelope, info: { live: boolean }): void;
@@ -279,7 +281,9 @@ export function createCityStore(options: { now?: () => number } = {}): CityStore
           // Another log is not the one that was new: nothing of it is known to be.
           const { born: _, ...rest } = held;
           const next: ProjectView = anotherLog ? { ...rest, log: (view.log ?? 0) + 1 } : held;
-          return { ...next, attention: attentionOf(next) };
+          // Not live, it is known until this snapshot: what it holds has waited that long.
+          const known = next.connection === "live" ? {} : { knownAt: now() };
+          return { ...next, ...known, attention: attentionOf(next) };
         }),
 
       setCatchingUp: (projectId, stream) =>
@@ -291,10 +295,26 @@ export function createCityStore(options: { now?: () => number } = {}): CityStore
 
       setRecent: (projectId, recent) => change(projectId, (view) => ({ ...view, recent })),
 
-      setProjectConnection: (projectId, connection, error) =>
+      setProjectConnection: (projectId, connection, error, heardAt) =>
         change(projectId, (view) => {
-          if (view.connection === connection && view.error === (error ?? null)) return view;
-          const next = { ...view, connection, error: error ?? null };
+          const { knownAt: held, ...rest } = view;
+          // Leaving live it is known as of now, and already behind as of when it was, but never
+          // later than a silent engine was last heard.
+          const left = view.connection === "live" ? now() : held;
+          const knownAt =
+            connection === "live"
+              ? undefined
+              : heardAt === undefined
+                ? left
+                : Math.min(left ?? heardAt, heardAt);
+          const unchanged = view.connection === connection && view.error === (error ?? null);
+          if (unchanged && held === knownAt) return view;
+          const next = {
+            ...rest,
+            connection,
+            error: error ?? null,
+            ...(knownAt === undefined ? {} : { knownAt }),
+          };
           // Going offline hides silence at once; the next event or refresh looks for it again.
           return connection === "live" || connection === "loading"
             ? next

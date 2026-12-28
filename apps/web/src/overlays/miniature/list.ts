@@ -20,6 +20,12 @@ export function forgetNumbers(): void {
   NUMBERS.history.clear();
 }
 
+/**
+ * Until when a request is known to have waited (M11.45). While its project is not live nobody knows
+ * whether it still does, and the city keeps the last time it was known: `knownAt`.
+ */
+export const knownUntil = (knownAt: number | undefined, at: number): number => knownAt ?? at;
+
 export interface CardListProps {
   readonly store: DataStore;
   /** Whose rows the cards are made from; the city's unless said. */
@@ -73,4 +79,6 @@ export function useCardList(props: CardListProps) {
 
 /** How long a request has waited, as its card says it. */
 export const waited = (card: Card, at: number): string | undefined =>
-  card.request === undefined ? undefined : formatWaiting(at - Date.parse(card.request.openedAt));
+  card.request === undefined
+    ? undefined
+    : formatWaiting(knownUntil(card.request.knownAt, at) - Date.parse(card.request.openedAt));
