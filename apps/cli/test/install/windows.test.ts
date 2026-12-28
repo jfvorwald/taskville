@@ -338,7 +338,9 @@ describe("doctor on Windows", () => {
   it("fails the hooks whose Node is gone", async () => {
     sb = sandbox();
     await tv(sb, [...claude, "--yes"]);
-    const gone = read(sb.projectSettings).replaceAll(NODE, join(sb.root, "node"));
+    // As JSON writes a path, which on Windows doubles each backslash.
+    const inJson = (path: string) => JSON.stringify(path).slice(1, -1);
+    const gone = read(sb.projectSettings).replaceAll(inJson(NODE), inJson(join(sb.root, "node")));
     writeFileSync(sb.projectSettings, gone);
     const checks = await doctor(sb);
     expect(checks.hooks?.status).toBe("fail");

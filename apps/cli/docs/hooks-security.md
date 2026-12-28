@@ -55,3 +55,18 @@ A fake listener has the same standing as for the shim: a process of the same use
 What the forwarder does now limit is the shape of the answer. It prints only the exact bodies the engine writes: the allow literal, or a deny whose only content is a message of bounded size (compact JSON, `hookEventName` `PermissionRequest`, no other key). Anything else (`updatedInput`, an `interrupt` flag, extra keys, another event name, an oversized message, text that is not JSON) prints nothing, so Codex shows its own prompt. A listener that is not the engine therefore cannot rewrite a tool call or end a turn through the answer, only allow or deny it.
 
 Its temporary directory is `$TASKVILLE_HOME/.codex-permission.XXXXXX` (0700, removed on exit). The engine removes ones older than a minute that a killed hook left, when it replays the spool at start.
+
+## Windows (M13.03)
+
+On Windows one program, `hooks/taskville-hook.mjs`, does the work of the shell shims. The Node that ran the installer runs it, by its full path, with no shell, `curl` or Git Bash. Everything it needs is an argument. Claude Code starts it with `command` and `args`, which uses no shell (2.1.139 or later). Codex has no such form, so its hooks are command strings for PowerShell, with every argument single-quoted.
+
+The rules above hold for it, and `test/shim/both-ways.test.ts` runs one table against both. It posts only to the recorded, living engine at its own address, follows no redirect and no proxy of the environment, filters prompts and titles first with no way back to the original bytes, spools under the same event ID, and prints nothing but the two exact permission answers.
+
+What differs:
+
+- Windows has no modes. Before it reads or writes, the program asks `icacls` for the access list of the home, the spool and the filter, and refuses a list that allows anybody but this account, the system and administrators. It does not read the owner; the installer, `doctor` and every start of the engine do.
+- The installer checks the Node program before it names it in a hook: no other account may change the file, add to its folder, or replace any folder above it. A hook does not repeat this check. Somebody who can replace that Node already runs what they like as you.
+- The installer makes the Taskville folder with its access list before anything goes into it.
+- `NODE_OPTIONS` in the agent's environment applies to the hook program, as to any Node program the agent starts.
+- `--otel` is refused: its helper is a shell script.
+

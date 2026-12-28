@@ -85,6 +85,15 @@ named only where the folder passes the check).
 Not checked: what another program adds while Taskville runs (the next start or `watch` command sees
 it). Backup Operators can read past any access list.
 
+`install` and `uninstall` (M13.03): the hooks run `<home>/hooks/taskville-hook.mjs` with the Node
+that ran `install`, for Claude Code as `command` with `args` (no shell, version 2.1.139 or later),
+for Codex as a PowerShell command. The user's folder is `USERPROFILE`, never `HOME`. `install`
+refuses, writing nothing, where another account may change that Node or the Taskville folder could
+not be made private, and refuses `--otel`. A settings file with CRLF line ends keeps them, and
+`uninstall` gives it back byte for byte. `init` tries the hooks before it adds the project: where
+they cannot work it adds nothing, says why and names `--no-hooks`. `doctor` looks for these hooks,
+that their Node is there, for the program and for a home that passes; `curl` is not needed.
+
 Folders follow the rules of Windows wherever two are compared (which project a session belongs
 to, `init`, `doctor`, `import`):
 
