@@ -185,7 +185,15 @@ export async function wear(page: Page, theme: string, dayNight: string): Promise
     },
     [SETTING, { theme, dayNight }] as const,
   );
-  await page.waitForFunction((id) => document.documentElement.dataset.theme === id, theme);
+  // Both: a light the client did not take would have the theme's other light measured twice.
+  await page.waitForFunction(
+    ([id, mode]) => {
+      const worn = document.documentElement.dataset;
+      return worn.theme === id && worn.mode === mode;
+    },
+    [theme, dayNight] as const,
+    { timeout: 15_000 },
+  );
   // The light and the cards' places follow over the next frames.
   await page.waitForTimeout(600);
 }

@@ -158,13 +158,6 @@ async function main(study: string, only: string[]) {
   if (within(checkout, realpathSync(tmpdir()))) {
     throw new Error(`TMPDIR is inside the checkout: ${tmpdir()}`);
   }
-  // New and the user's alone: nothing in it can have been laid there by another.
-  const OUT = mkdtempSync(join(tmpdir(), "taskville-shots-"));
-  console.log(`pictures into ${OUT}`);
-  mkdirSync(join(OUT, "sheets"));
-  const browser = await chromium.launch({
-    args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
-  });
   const errors: string[] = [];
   const refused: string[] = [];
   type Scene = Awaited<ReturnType<typeof scene>>;
@@ -335,6 +328,20 @@ async function main(study: string, only: string[]) {
     ),
   };
 
+  // A name no replay has is a picture nobody takes: said before anything is started.
+  const unknown = only.filter((name) => !Object.hasOwn(replays, name));
+  if (unknown.length > 0) {
+    throw new Error(
+      `no such picture: ${unknown.join(", ")}; the replays are ${Object.keys(replays).join(", ")}`,
+    );
+  }
+  // New and the user's alone: nothing in it can have been laid there by another.
+  const OUT = mkdtempSync(join(tmpdir(), "taskville-shots-"));
+  console.log(`pictures into ${OUT}`);
+  mkdirSync(join(OUT, "sheets"));
+  const browser = await chromium.launch({
+    args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+  });
   try {
     for (const [name, replay] of Object.entries(replays)) if (wanted(name)) await replay();
 

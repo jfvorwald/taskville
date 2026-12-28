@@ -1,6 +1,6 @@
 // What the page itself saw, and when, all on its own clock: each frame of the city's stream as the
 // client read it, the first painted frame that showed each awaited text, and where each drawn
-// figure stood with what its card said.
+// robot stood with what its card said.
 
 export interface Awaited_ {
   id: string;
@@ -20,6 +20,11 @@ export interface Sample {
   /** Where the card's line ends on the figure; absent where the card has no line. */
   x?: number;
   y?: number;
+  /**
+   * Where the robot stands in the world, in metres, by the movement test hook. It follows a
+   * session's robot; a crew helper's is the crew layer's to draw, and its place here stands still.
+   */
+  place?: { x: number; z: number };
 }
 
 export interface Seen {
@@ -188,6 +193,12 @@ export function installProbe(): void {
 
   const last = new Map<string, string>();
   const sample = (now: number) => {
+    const hook = window as unknown as {
+      __taskvilleMovement?: () => { id: string; x: number; z: number }[];
+    };
+    const places = new Map(
+      hook.__taskvilleMovement?.().map(({ id, x, z }) => [id, { x, z }] as const),
+    );
     const people = new Map<string, { said: string[]; state: string }>();
     for (const card of document.querySelectorAll<HTMLElement>('[data-testid="agent-label"]')) {
       const agent = card.dataset.agentId ?? "";
@@ -202,8 +213,10 @@ export function installProbe(): void {
       );
       const { x, y } = line?.dataset ?? {};
       const words = said.join(" | ");
+      const place = places.get(agent);
       // Ages tick on their own; a change of only those is not news.
-      const key = `${words.replace(/\b\d+[smh]\b/g, "")}·${state}·${x}·${y}`;
+      const at = place && `${place.x.toFixed(2)},${place.z.toFixed(2)}`;
+      const key = `${words.replace(/\b\d+[smh]\b/g, "")}·${state}·${x}·${y}·${at}`;
       if (last.get(agent) === key) continue;
       last.set(agent, key);
       samples.push({
@@ -212,6 +225,7 @@ export function installProbe(): void {
         said: words,
         state,
         ...(x === undefined || y === undefined ? {} : { x: Number(x), y: Number(y) }),
+        ...(place === undefined ? {} : { place }),
       });
     }
   };
@@ -229,12 +243,16 @@ export function installProbe(): void {
     sample(now);
     requestAnimationFrame(tick);
   };
+  // One loop to a page: a second one would take its own look in the same frame as the first, and
+  // count words as painted that are only about to be.
+  let ticking = false;
 
   Object.assign(window, {
     tvWait(next: Awaited_[]) {
       for (const wait of next) seen[wait.id] = { frame: wait.frame };
       waits = [...waits, ...next];
-      requestAnimationFrame(tick);
+      if (!ticking) requestAnimationFrame(tick);
+      ticking = true;
     },
     tvProbe: (): Probe => ({
       seen: Object.fromEntries(
@@ -245,20 +263,21 @@ export function installProbe(): void {
   });
 }
 
+/** A robot that stands keeps its place to the millimetre: farther than this, it has walked. */
+const WALKED_M = 0.05;
+
 /**
- * Whether `agent` was walking at `t`: the city had it on a walk then, and where its line ends on
- * the figure changed in the second around `t`.
+ * Whether `agent`, a session, was walking at `t`: the city had it on a walk then, and its robot's
+ * place changed in the second around `t`.
  */
 export function walking(samples: readonly Sample[], agent: string, t: number): boolean {
   const own = samples.filter((s) => s.agent === agent);
   if (own.filter((s) => s.t <= t).at(-1)?.state !== "walking") return false;
-  const from = own.filter((s) => s.t <= t - 500 && s.x !== undefined).at(-1);
-  const near = own.filter((s) => s.t > t - 500 && s.t <= t + 500 && s.x !== undefined);
-  const points = from === undefined ? near : [from, ...near];
-  const [first] = points;
-  return points.some(
-    (s) => Math.hypot(Number(s.x) - Number(first?.x), Number(s.y) - Number(first?.y)) > 2,
-  );
+  const from = own.filter((s) => s.t <= t - 500 && s.place !== undefined).at(-1);
+  const near = own.filter((s) => s.t > t - 500 && s.t <= t + 500 && s.place !== undefined);
+  const places = (from === undefined ? near : [from, ...near]).flatMap((s) => s.place ?? []);
+  const [first] = places;
+  return places.some((at) => Math.hypot(at.x - (first?.x ?? 0), at.z - (first?.z ?? 0)) > WALKED_M);
 }
 
 /**
@@ -268,22 +287,31 @@ export function walking(samples: readonly Sample[], agent: string, t: number): b
 const LINE_SHIFT_PX = 49;
 
 /**
- * The moments at which a figure was plainly on the move: every quarter second where the end of its
- * line went further in the three seconds around it than a card moving can take it.
+ * The moments at which a figure was plainly on the move: every quarter second where it went
+ * somewhere in the three seconds around it. A session is read from its robot's place. A helper
+ * the crew layer draws (`drawnByCrew`) has no place to read, so it is read from the end of its
+ * line, where only more than a card moving can take it counts.
  */
-export function movements(samples: readonly Sample[]): { agent: string; t: number }[] {
+export function movements(
+  samples: readonly Sample[],
+  drawnByCrew: (agent: string) => boolean,
+): { agent: string; t: number }[] {
   const found: { agent: string; t: number }[] = [];
   const last = Math.max(...samples.map((s) => s.t));
   for (const agent of new Set(samples.map((s) => s.agent))) {
-    const own = samples.filter((s) => s.agent === agent && s.x !== undefined);
+    const crew = drawnByCrew(agent);
+    // Pixels on the screen for a line, metres in the world for a place.
+    const own = samples.flatMap((s) => {
+      if (s.agent !== agent) return [];
+      const [one, two] = crew ? [s.x, s.y] : [s.place?.x, s.place?.z];
+      return one === undefined || two === undefined ? [] : [{ t: s.t, one, two }];
+    });
     const at = (t: number) => own.filter((s) => s.t <= t).at(-1);
     for (let t = (own[0]?.t ?? last) + 1500; t <= last; t += 250) {
       const from = at(t - 1500);
       const to = at(t + 1500);
       if (from === undefined || to === undefined) continue;
-      if (
-        Math.hypot(Number(to.x) - Number(from.x), Number(to.y) - Number(from.y)) > LINE_SHIFT_PX
-      ) {
+      if (Math.hypot(to.one - from.one, to.two - from.two) > (crew ? LINE_SHIFT_PX : WALKED_M)) {
         found.push({ agent, t });
       }
     }

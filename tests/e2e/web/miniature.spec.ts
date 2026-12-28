@@ -1,10 +1,12 @@
 // M11.20: the built client, a throwaway engine and synthetic data only. Run it with the commands
 // in README.md.
 
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   CITY_CAMERA,
   CITY_LAYOUT,
@@ -28,7 +30,7 @@ import {
 import { type Stop, tabTo } from "./miniature/keyboard.ts";
 import { type Faults, LOOKS, measure, wear, written } from "./miniature/measure.ts";
 import { buildingAt } from "./miniature/places.ts";
-import { type Awaited_, movements, type Probe, walking } from "./miniature/probe.ts";
+import { type Awaited_, installProbe, movements, type Probe, walking } from "./miniature/probe.ts";
 import { ingest, ingested } from "./miniature/replay.ts";
 import { type City, city, STATES, type State, sideBySide } from "./miniature/states.ts";
 import { missing, take, within } from "./miniature/take.ts";
@@ -41,7 +43,7 @@ test("the miniature code and the web code both survive the limit of outstanding 
   // As the root config starts it: E2E_SPEC is `web`.
   const engine = await startEngine("web");
   try {
-    // The config's own engine wrote that file, and the smoke spec reads it after this one.
+    // The config's own engine wrote that file, for the specs that use that engine.
     expect(readFileSync(CODES_FILE, "utf8"), "the shared codes file").toBe(shared);
     const { miniature, web, paired } = engine.codes;
     expect(miniature, "a code named `miniature`").toBeTruthy();
@@ -99,6 +101,29 @@ test("pictures are refused a folder of the checkout, and no other", () => {
   }
 });
 
+test("the picture tool refuses a name that no replay has, before it starts anything", () => {
+  // Its own temporary folder, so that a folder of pictures made there is seen.
+  const kept = mkdtempSync(join(tmpdir(), "taskville-kept-"));
+  try {
+    // `walk-1` is a picture; the replay that takes it is `walk`.
+    const run = spawnSync(
+      process.execPath,
+      ["tests/e2e/web/miniature/pictures.ts", kept, "walk-1"],
+      {
+        cwd: fileURLToPath(new URL("../../..", import.meta.url)),
+        env: { ...process.env, TMPDIR: kept },
+        encoding: "utf8",
+        timeout: 20_000,
+      },
+    );
+    expect(run.status, `it ended with ${run.stdout}`).toBe(1);
+    expect(run.stderr).toContain("no such picture: walk-1");
+    expect(readdirSync(kept).filter((name) => name.startsWith("taskville-shots-"))).toEqual([]);
+  } finally {
+    rmSync(kept, { recursive: true, force: true });
+  }
+});
+
 test("a picture is kept only when it is of its moment", async ({ page }) => {
   let second = 0;
   /** A screen which shows `shown` of it, and whose clock moves as it is read and looked at. */
@@ -134,12 +159,16 @@ test("a picture is kept only when it is of its moment", async ({ page }) => {
     `<p data-request>pnpm test</p><p data-request style="display:none">hidden</p>
      <div style="height:40px;overflow:auto"><p style="height:30px;margin:0">first</p>
      <p data-request style="height:30px;margin:0">scrolled away</p></div>
-     <p data-request style="position:fixed;top:-60px">above the window</p>`,
+     <p data-request style="position:fixed;top:-60px">above the window</p>
+     <p data-request style="opacity:0">clear</p>
+     <div style="opacity:0"><p data-request>clear around</p></div>`,
   );
   const lacks = (needs: Parameters<typeof missing>[1]) => missing(page, needs);
   expect(await lacks([{ selector: "[data-request]", count: 1, text: /pnpm/ }])).toBeNull();
   expect(await lacks([{ selector: "[data-request]", count: 2 }])).toMatch(/1 of .*data-request/);
   expect(await lacks([{ selector: "[data-request]", text: /hidden/ }])).toMatch(/hidden/);
+  // A box and words are not enough: what nothing is painted of is not there.
+  expect(await lacks([{ selector: "[data-request]", text: /clear/ }])).toMatch(/clear/);
   for (const cut of [/scrolled away/, /above the window/]) {
     expect(await lacks([{ selector: "[data-request]", text: cut }]), `${cut}`).not.toBeNull();
   }
@@ -269,7 +298,7 @@ test.describe("the Everyday minute, played as it happens", () => {
     const { probe } = minute;
     const stopped = probe.seen["request at 00:24"]?.shown ?? Number.NaN;
     const walker = probe.samples.find((s) => s.agent.endsWith(SESSION.walker))?.agent ?? "";
-    const moved = movements(probe.samples);
+    const moved = movements(probe.samples, (agent) => agent.includes(HELPER));
     const said = (agent: string, from: number, to: number) => {
       const own = probe.samples.filter((s) => s.agent === agent);
       const held = own.filter((s) => s.t <= from).at(-1);
@@ -540,14 +569,45 @@ test("another time zone shows the same minutes as its own local times", async ({
   }
 });
 
-test("a card's move alone is not read as its figure walking", () => {
-  const moving = (...points: [number, number, number][]) =>
-    movements(points.map(([t, x, y]) => ({ t, agent: "one", said: "", state: "idle", x, y })));
+test("whether a robot moves is read from its place in the world, not from its card", () => {
+  type Point = [number, number] | null;
+  /** One figure, walking by its card's state: where its line ends, and where its robot stands. */
+  const seen = (...points: [number, Point, Point][]) =>
+    points.map(([t, line, place]) => ({
+      t,
+      agent: "one",
+      said: "",
+      state: "walking",
+      ...(line === null ? {} : { x: line[0], y: line[1] }),
+      ...(place === null ? {} : { place: { x: place[0], z: place[1] } }),
+    }));
+  const session = () => false;
+
+  // The card carries the line's start across the city; the robot stands.
+  const carried = seen(
+    [0, [100, 100], [2, 3]],
+    [3_000, [400, 100], [2, 3]],
+    [6_000, [400, 100], [2, 3]],
+  );
+  expect(movements(carried, session)).toEqual([]);
+  expect(walking(carried, "one", 3_000), "walking, its robot still").toBe(false);
+  // The robot walks on with no line to its card.
+  const lineless = seen([0, null, [2, 3]], [3_000, null, [5, 3]], [6_000, null, [8, 3]]);
+  expect(movements(lineless, session)).not.toEqual([]);
+  expect(walking(lineless, "one", 3_000), "walking, with no line").toBe(true);
+
+  // A helper's robot is drawn by the crew layer, and the hook's place for it stands still: its
+  // line is all there is, and only farther than a card can carry it says that it walked.
+  const helper = (...points: [number, number, number][]) =>
+    movements(
+      seen(...points.map(([t, x, y]): [number, Point, Point] => [t, [x, y], [2, 3]])),
+      () => true,
+    );
   // As seen at a robot that stood: its grown card went from over it to under it.
-  expect(moving([0, 494, 380], [3_000, 502, 420], [6_000, 502, 420])).toEqual([]);
+  expect(helper([0, 494, 380], [3_000, 502, 420], [6_000, 502, 420])).toEqual([]);
   // The farthest a card can take the line's start: across the figure's outline.
-  expect(moving([0, 448, 370], [3_000, 470, 413], [6_000, 470, 413])).toEqual([]);
-  expect(moving([0, 100, 100], [3_000, 200, 100], [6_000, 200, 100])).not.toEqual([]);
+  expect(helper([0, 448, 370], [3_000, 470, 413], [6_000, 470, 413])).toEqual([]);
+  expect(helper([0, 100, 100], [3_000, 200, 100], [6_000, 200, 100])).not.toEqual([]);
 });
 
 test("the measuring sees a request that is cut, covered or faint", async ({ browser }) => {
@@ -834,6 +894,34 @@ test("an update that its card cuts off does not count as shown", async ({ browse
   }
 });
 
+test("a word is seen only after a paint of its own, however often the page is asked to wait", async ({
+  page,
+}) => {
+  await page.setContent('<p id="said" hidden>ebb marks</p>');
+  await page.evaluate(installProbe);
+  const times = await page.evaluate(async () => {
+    const hook = window as unknown as { tvWait(w: Awaited_[]): void; tvProbe(): Probe };
+    // Asked twice, as the clipping check asks many times over.
+    for (const id of ["one", "two"]) {
+      hook.tvWait([{ id, frame: ["never"], selector: "#said", words: ["ebb marks"] }]);
+    }
+    const frame = () => new Promise((done) => requestAnimationFrame(done));
+    await frame();
+    await frame();
+    (document.querySelector("#said") as HTMLElement).hidden = false;
+    // The first frame to draw the words: they are not on the screen until it is over.
+    await frame();
+    const drawing = performance.now();
+    await frame();
+    await frame();
+    return { drawing, shown: hook.tvProbe().seen.one?.shown };
+  });
+  expect(times.shown, "seen at all").toBeDefined();
+  expect(times.shown, "seen before the first frame to draw it was over").toBeGreaterThan(
+    times.drawing,
+  );
+});
+
 /** A session's robot as drawn around its feet in the desktop view (`drawnRobot.ts`). */
 const ROBOT = { left: -27, top: -84, right: 27, bottom: 10 };
 
@@ -1044,7 +1132,7 @@ async function away(page: Page): Promise<Map<string, number>> {
 
 test("steampunk, worn and taken off, leaves the cards by their robots", async ({ browser }) => {
   test.setTimeout(120_000);
-  const minute = await playEveryday(browser, "?debug=movement");
+  const minute = await playEveryday(browser);
   try {
     const { page } = minute.city;
     const was = await away(page);
@@ -1117,14 +1205,58 @@ test("offline, the live city is veiled under a sentence of its age, and a record
     const { page: recording } = await stage.open();
     await recording.getByRole("button", { name: "History", exact: true }).click();
     await expect(recording.getByLabel("Timeline time")).toBeVisible({ timeout: 30_000 });
-    /** Whether something is drawn over the city's canvas, in its own box. */
-    const veiled = (where: Page) =>
-      where.evaluate(() => {
-        const box = document.querySelector("canvas")?.parentElement as Element;
-        const { content, backgroundColor } = getComputedStyle(box, "::before");
-        return content !== "none" && backgroundColor !== "rgba(0, 0, 0, 0)";
+    /**
+     * How much of the middle of the city the veil changes: the share of its pixels that differ
+     * with the veil's rule taken away. Its rule can be there and draw nothing.
+     */
+    const veil = async (where: Page) => {
+      const box = await where.locator("canvas").boundingBox();
+      if (box === null) throw new Error("no city");
+      const clip = {
+        x: box.x + box.width / 4,
+        y: box.y + box.height / 4,
+        width: box.width / 2,
+        height: box.height / 2,
+      };
+      const shot = async () => (await where.screenshot({ clip })).toString("base64");
+      const drawn = await shot();
+      const sheet = await where.evaluateHandle(() => {
+        const made = new CSSStyleSheet();
+        made.replaceSync(":has(> canvas)::before { display: none !important; }");
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, made];
+        return made;
       });
-    expect(await veiled(page), "veiled while the engine is there").toBe(false);
+      const bare = await shot();
+      await sheet.evaluate((made) => {
+        document.adoptedStyleSheets = document.adoptedStyleSheets.filter((other) => other !== made);
+      });
+      return where.evaluate(
+        async (shots) => {
+          const [one, two] = await Promise.all(
+            shots.map(async (png) => {
+              const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
+              const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+              const pen = new OffscreenCanvas(image.width, image.height).getContext(
+                "2d",
+              ) as OffscreenCanvasRenderingContext2D;
+              pen.drawImage(image, 0, 0);
+              return pen.getImageData(0, 0, image.width, image.height).data;
+            }),
+          );
+          let changed = 0;
+          for (let at = 0; at < (one?.length ?? 0); at += 4) {
+            const by = [0, 1, 2].reduce(
+              (sum, c) => sum + Math.abs((one?.[at + c] ?? 0) - (two?.[at + c] ?? 0)),
+              0,
+            );
+            if (by > 6) changed++;
+          }
+          return changed / ((one?.length ?? 4) / 4);
+        },
+        [drawn, bare],
+      );
+    };
+    expect(await veil(page), "veiled while the engine is there").toBeLessThan(0.05);
     await stage.engine.stop();
     const sentence = page.locator("[data-trouble]");
     const said = /^Engine offline\. Last known (\d+)s ago\.$/;
@@ -1134,10 +1266,15 @@ test("offline, the live city is veiled under a sentence of its age, and a record
     const age = async () => Number(said.exec((await sentence.textContent()) ?? "")?.[1]);
     const first = await age();
     await expect.poll(age).toBeGreaterThan(first);
-    expect.soft(await veiled(page), "veiled while offline").toBe(true);
+    const offline = await veil(page);
+    expect.soft(offline, "veiled while offline").toBeGreaterThan(0.5);
     // A recording is not what was last known: it says the engine is gone, and no more.
     await expect.soft(recording.locator("[data-trouble]")).toHaveText("Engine offline.");
-    expect.soft(await veiled(recording), "veiled in a recording").toBe(false);
+    const past = await veil(recording);
+    expect.soft(past, "veiled in a recording").toBeLessThan(0.05);
+    console.log(
+      `share of the city the veil changes: ${offline.toFixed(2)} live, ${past.toFixed(2)} recorded`,
+    );
   } finally {
     await stage.stop();
   }

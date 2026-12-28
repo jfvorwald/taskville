@@ -65,7 +65,8 @@ export async function missing(page: Page, needs: readonly Need[]): Promise<strin
     const seen = await page.locator(selector).evaluateAll((elements) =>
       elements
         .filter((e) => {
-          if (!e.checkVisibility({ visibilityProperty: true })) return false;
+          // Faded out whole, by itself or by what holds it, a box and its words are not there.
+          if (!e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
           const { left, top, right, bottom } = e.getBoundingClientRect();
           let whole = left >= -1 && top >= -1 && right <= innerWidth + 1;
           whole &&= bottom <= innerHeight + 1;

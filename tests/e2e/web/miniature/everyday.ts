@@ -165,7 +165,7 @@ export interface Minute {
   stop(): Promise<void>;
 }
 
-export async function playEveryday(browser: Browser, query?: string): Promise<Minute> {
+export async function playEveryday(browser: Browser): Promise<Minute> {
   const moment = loadMoment("everyday");
   return started(async (onStop) => {
     const engine = await startEngine();
@@ -179,10 +179,11 @@ export async function playEveryday(browser: Browser, query?: string): Promise<Mi
       events.filter((e) => e.atMs <= 0),
       epoch,
     );
+    // The movement hook says where each robot stands: what walks is read from it.
     const city = await openCity(browser, engine, {
       probe: true,
       dayNight: "day",
-      ...(query === undefined ? {} : { query }),
+      query: "?debug=movement",
     });
     onStop(city.close);
     await city.page.waitForFunction(
