@@ -67,6 +67,10 @@ export function memoryRigs() {
     cancel(name: string) {
       rigs = rigs.filter((rig) => rig.name !== name);
     },
+    /** Puts a record back as it was, as somebody who restores the file would. */
+    restore(rig: Rig) {
+      rigs.push({ ...rig });
+    },
     all: () => rigs,
   } satisfies Rigs & Record<string, unknown>;
 }

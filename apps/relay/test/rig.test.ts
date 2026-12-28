@@ -213,6 +213,17 @@ describe("a rig key", () => {
     expect(await reader.view()).toEqual({ rigs: [] });
   });
 
+  it("that is cancelled leaves nothing of its rig in memory", async () => {
+    const { key, send, rigs, look } = await desk();
+    await send(key, state());
+    const record = { ...(rigs.all()[0] as NonNullable<ReturnType<typeof rigs.all>[0]>) };
+    delete record.lastHeard;
+    rigs.cancel("Desk");
+    expect(await look()).toEqual({ rigs: [] });
+    rigs.restore(record);
+    expect(await look()).toEqual({ rigs: [{ name: "Desk", online: false }] });
+  });
+
   it("that is cancelled while its body arrives stores nothing", async () => {
     const { key, send, rigs, look } = await desk();
     const { body, finish, reading } = slowBody(JSON.stringify(state()));

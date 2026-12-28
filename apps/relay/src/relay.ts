@@ -233,7 +233,6 @@ export function createRelay(options: RelayOptions) {
   // --- The view ---
 
   let revision = 0;
-  let built: { revision: number; at: number; view: Promise<string | undefined> } | undefined;
 
   /** The view as it is now, from the parsed states alone, and checked before it goes out. */
   async function buildView(): Promise<string | undefined> {
@@ -266,15 +265,6 @@ export function createRelay(options: RelayOptions) {
     if (view.success) return JSON.stringify(view.data);
     note("bad_view");
     return undefined;
-  }
-
-  /** One build serves every viewer that asks at the same moment. */
-  function currentView(): Promise<string | undefined> {
-    const at = clock.now();
-    if (built?.revision !== revision || built.at !== at) {
-      built = { revision, at, view: buildView() };
-    }
-    return built.view;
   }
 
   function changed(): void {
@@ -321,7 +311,7 @@ export function createRelay(options: RelayOptions) {
     async function next(): Promise<void> {
       while (!viewer.ended) {
         const seen = revision;
-        const view = mayStill(viewer) ? await currentView() : undefined;
+        const view = mayStill(viewer) ? await buildView() : undefined;
         if (viewer.ended) return;
         // Asked again: the time may have run out while the view was made.
         if (!mayStill(viewer)) return viewer.end();

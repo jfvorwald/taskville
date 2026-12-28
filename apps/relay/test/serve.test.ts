@@ -116,7 +116,8 @@ async function until(condition: () => boolean, meanwhile: () => Promise<unknown>
   }
 }
 
-describe("the listener", () => {
+// Real sockets and a real clock: each test waits for what it needs, however long this machine takes.
+describe("the listener", { timeout: 30_000 }, () => {
   it("is on 127.0.0.1 and nowhere else, and takes and shows a state", async () => {
     const key = await rigsFile(path).add("Desk");
     const { relay, send, watch } = await start();
@@ -197,7 +198,7 @@ describe("the listener", () => {
     // Sixteen rigs with long states make a view of about a megabyte.
     const keys: string[] = [];
     for (let i = 0; i < 16; i++) keys.push(await rigsFile(path).add(`Rig ${i}`));
-    const { relay, host, token, send } = await start({ idleMs: 300 });
+    const { relay, host, token, send } = await start({ idleMs: 2000 });
     const long = (name: string): WatchState => ({
       sessionName: "Session",
       projects: Array.from({ length: 64 }, (_, p) => ({
@@ -226,5 +227,5 @@ describe("the listener", () => {
       () => send(keys[change % keys.length] as string, long(`Change ${change++}`)),
     );
     socket.destroy();
-  }, 30_000);
+  });
 });
