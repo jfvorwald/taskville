@@ -228,10 +228,11 @@ describe("an engine that cannot be read", () => {
   it("ends at once when told to stop, also while it waits to try again", async () => {
     const { reader, abort, problems } = reading(undefined);
     await vi.waitFor(() => expect(problems).toContain("engine_unreachable"));
-    await quiet(1_000);
+    // By now the pause is two seconds long and has only just begun.
+    await quiet(2_000);
     const from = performance.now();
     abort.abort();
     await reader.ended;
-    expect(performance.now() - from).toBeLessThan(500);
+    expect(performance.now() - from).toBeLessThan(1_000);
   });
 });

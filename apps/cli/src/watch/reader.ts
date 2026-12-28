@@ -17,7 +17,6 @@ const MAX_RETRY_MS = 5_000;
 export interface ReaderOptions {
   home: string;
   signal: AbortSignal;
-  isAlive?: Io["isAlive"];
   /** A project state changed, or whether the states are whole did. */
   changed: () => void;
   /** Why the engine cannot be read, or undefined once it can again. */
@@ -27,16 +26,16 @@ export interface ReaderOptions {
 /** The engine folds events by other rules than this code, so it cannot go on from a snapshot. */
 class OtherVersion extends Error {}
 
-export function followEngine({ home, signal, isAlive, changed, problem }: ReaderOptions) {
+export function followEngine({ home, signal, changed, problem }: ReaderOptions) {
   const states = new Map<string, ProjectState>();
   const builtins = new Set<string>();
   let whole = false;
 
   async function readUntilCut(listed: () => void): Promise<void> {
     // Looked up anew each time: an engine that came back may listen elsewhere.
-    const url = discoverUrl({ isAlive } as Io, home);
+    const url = discoverUrl({} as Io, home);
     if (url === undefined) throw new Error("No engine is running");
-    const client = new LiveEngineClient({ url, home, signal, isAlive });
+    const client = new LiveEngineClient({ url, home, signal });
 
     const snapshot = async (id: string): Promise<void> => {
       const path = `/v1/projects/${encodeURIComponent(id)}/snapshot`;

@@ -112,74 +112,78 @@ async function watching(name: "everyday" | "busy") {
   return { moment, engine, roots, relay, key, publisher, play, caughtUp };
 }
 
-describe.each(["everyday", "busy"] as const)("a minute of %s on the wire", { timeout: 180_000 }, (name) => {
-  it("is the contract's own bytes, with nothing else of the engine's in them", async () => {
-    const run = await watching(name);
-    const { moment, engine, roots } = run;
+describe.each(["everyday", "busy"] as const)(
+  "a minute of %s on the wire",
+  { timeout: 180_000 },
+  (name) => {
+    it("is the contract's own bytes, with nothing else of the engine's in them", async () => {
+      const run = await watching(name);
+      const { moment, engine, roots } = run;
 
-    // What no fixture event carries: a prompt, a command and a file name, through the engine's
-    // own source, which also names the session after this account.
-    const marks = ["canary-prompt-words", "canary-command-words", "canary-file-name.ts"];
-    const canary = {
-      session_id: "c0ffee00-0000-4000-8000-0000000000aa",
-      cwd: roots["kite-fen"],
-      permission_mode: "default",
-    };
-    await hook(engine, { ...canary, hook_event_name: "SessionStart", source: "startup" });
-    await hook(engine, {
-      ...canary,
-      hook_event_name: "UserPromptSubmit",
-      prompt_id: "canary",
-      prompt: marks[0],
-    });
-    await hook(engine, {
-      ...canary,
-      hook_event_name: "PreToolUse",
-      tool_use_id: "canary-call",
-      tool_name: "Bash",
-      tool_input: { command: `echo ${marks[1]} > ${marks[2]}` },
-    });
+      // What no fixture event carries: a prompt, a command and a file name, through the engine's
+      // own source, which also names the session after this account.
+      const marks = ["canary-prompt-words", "canary-command-words", "canary-file-name.ts"];
+      const canary = {
+        session_id: "c0ffee00-0000-4000-8000-0000000000aa",
+        cwd: roots["kite-fen"],
+        permission_mode: "default",
+      };
+      await hook(engine, { ...canary, hook_event_name: "SessionStart", source: "startup" });
+      await hook(engine, {
+        ...canary,
+        hook_event_name: "UserPromptSubmit",
+        prompt_id: "canary",
+        prompt: marks[0],
+      });
+      await hook(engine, {
+        ...canary,
+        hook_event_name: "PreToolUse",
+        tool_use_id: "canary-call",
+        tool_name: "Bash",
+        tool_input: { command: `echo ${marks[1]} > ${marks[2]}` },
+      });
 
-    const times = [...new Set(moment.events.map((event) => event.atMs))];
-    for (const atMs of times.filter((t) => t < 0)) await run.play(atMs);
-    await run.caughtUp();
-    for (const atMs of times.filter((t) => t >= 0)) {
-      await run.play(atMs);
+      const times = [...new Set(moment.events.map((event) => event.atMs))];
+      for (const atMs of times.filter((t) => t < 0)) await run.play(atMs);
       await run.caughtUp();
-    }
+      for (const atMs of times.filter((t) => t >= 0)) {
+        await run.play(atMs);
+        await run.caughtUp();
+      }
 
-    const bodies = run.relay.states();
-    expect(bodies.length).toBeGreaterThan(8);
-    for (const body of bodies) {
-      expect(encodeWatchState(watchStateSchema.parse(JSON.parse(body)))).toBe(body);
-    }
-    const canaries = new Set([
-      ...strings(moment.sources),
-      ...strings(moment.events.map((event) => [event.input, event.stored])),
-      ...marks,
-      ...Object.values(roots),
-      ...moment.projects.flatMap((project) => [project.id, project.name, project.root]),
-      "Brindlefin",
-      canary.session_id,
-      engine.home,
-      hostname(),
-      userInfo().username,
-      run.key.slice(4),
-      readFileSync(join(engine.home, "watch-id-secret"), "utf8").trim(),
-      readFileSync(join(engine.home, "token"), "utf8").trim(),
-    ]);
-    // Enough to mean something: the commands and file names of the moment are among them.
-    expect(canaries).toContain("canopy-layer.ts");
-    expect(canaries).toContain("pnpm test -- canopy");
-    const wire = bodies.join("\n");
-    expect([...canaries].filter((text) => wire.includes(text))).toEqual([]);
-    // And the engine does hold them.
-    const snapshot = JSON.stringify(await engine.api("GET", "/v1/projects/kite-fen/snapshot"));
-    expect(snapshot).toContain("canary-command-words");
-    expect(wire).toContain('"needs_you"');
-    expect(wire).toContain('"helper"');
-  });
-});
+      const bodies = run.relay.states();
+      expect(bodies.length).toBeGreaterThan(8);
+      for (const body of bodies) {
+        expect(encodeWatchState(watchStateSchema.parse(JSON.parse(body)))).toBe(body);
+      }
+      const canaries = new Set([
+        ...strings(moment.sources),
+        ...strings(moment.events.map((event) => [event.input, event.stored])),
+        ...marks,
+        ...Object.values(roots),
+        ...moment.projects.flatMap((project) => [project.id, project.name, project.root]),
+        "Brindlefin",
+        canary.session_id,
+        engine.home,
+        hostname(),
+        userInfo().username,
+        run.key.slice(4),
+        readFileSync(join(engine.home, "watch-id-secret"), "utf8").trim(),
+        readFileSync(join(engine.home, "token"), "utf8").trim(),
+      ]);
+      // Enough to mean something: the commands and file names of the moment are among them.
+      expect(canaries).toContain("canopy-layer.ts");
+      expect(canaries).toContain("pnpm test -- canopy");
+      const wire = bodies.join("\n");
+      expect([...canaries].filter((text) => wire.includes(text))).toEqual([]);
+      // And the engine does hold them.
+      const snapshot = JSON.stringify(await engine.api("GET", "/v1/projects/kite-fen/snapshot"));
+      expect(snapshot).toContain("canary-command-words");
+      expect(wire).toContain('"needs_you"');
+      expect(wire).toContain('"helper"');
+    });
+  },
+);
 
 describe("when either side restarts", { timeout: 180_000 }, () => {
   it("the state is right again, without a burst", async () => {

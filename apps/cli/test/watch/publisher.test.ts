@@ -157,8 +157,9 @@ describe("how it ends", { timeout: 60_000 }, () => {
     await firstState(run.relay);
     const from = performance.now();
     await publisher.stop();
-    // A second for the send under way and one for the goodbye, not the five a send may take.
-    expect(performance.now() - from).toBeLessThan(4_000);
+    // A second for the send under way and one for the goodbye. Waiting out the five a send may
+    // take, and then the goodbye, would be near six.
+    expect(performance.now() - from).toBeLessThan(5_000);
     expect(run.relay.received.at(-1)?.method).toBe("DELETE");
   });
 

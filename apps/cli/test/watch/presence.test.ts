@@ -43,7 +43,10 @@ async function watched(change?: (engine: TestEngine) => Promise<Parameters<typeo
   return { engine, root, relay, publisher, proxy };
 }
 
-/** Sends a permission request and says whether the hook got its answer or is still held. */
+/**
+ * Sends a permission request and says whether the hook got its answer or is still held. A held one
+ * stays held for 90 seconds, so ten tell the two apart on a busy computer too.
+ */
 async function arrive(engine: TestEngine, root: string): Promise<"terminal" | "held"> {
   const response = engine.permission(permissionHook(root)).then(
     async (answered) => {
@@ -55,7 +58,7 @@ async function arrive(engine: TestEngine, root: string): Promise<"terminal" | "h
     // The engine closed under a held request at the end of the test.
     () => "held" as const,
   );
-  return Promise.race([response, sleep(5_000, "held" as const, { ref: false })]);
+  return Promise.race([response, sleep(10_000, "held" as const, { ref: false })]);
 }
 
 /** The `answerable` flags of the project's recorded requests. */

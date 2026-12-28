@@ -9,7 +9,6 @@
 import { createHmac } from "node:crypto";
 import { projectWatch, type WatchInput } from "@taskville/domain/watch";
 import { encodeWatchState } from "@taskville/protocol";
-import type { Io } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { relayAddress } from "./address.ts";
 import { type EngineProblem, followEngine } from "./reader.ts";
@@ -33,7 +32,6 @@ export interface PublisherOptions {
   names: WatchInput["names"];
   /** Told each problem when it appears. */
   log?: (code: PublisherProblem) => void;
-  isAlive?: Io["isAlive"];
 }
 
 /** What `watch status` shows. */
@@ -60,7 +58,7 @@ const relayProblem = (answer: Answer | undefined): RelayProblem =>
         : "relay_refused";
 
 /** Starts publishing. Throws, before anything is sent, on an address or a key it cannot use. */
-export function start({ home, relay, names, log, isAlive }: PublisherOptions) {
+export function start({ home, relay, names, log }: PublisherOptions) {
   const address = relayAddress(relay);
   if (address === undefined) {
     // The address is not repeated: what was typed may hold a password.
@@ -92,7 +90,6 @@ export function start({ home, relay, names, log, isAlive }: PublisherOptions) {
   const reader = followEngine({
     home,
     signal: reading.signal,
-    isAlive,
     changed: () => {
       changed = true;
     },
