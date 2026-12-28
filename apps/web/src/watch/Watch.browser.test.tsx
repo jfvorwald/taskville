@@ -111,6 +111,8 @@ afterEach(async () => {
   await view?.unmount();
   view = undefined;
   document.getElementById("root")?.remove();
+  // The other files of a run share this storage: leave them no colours and no sound setting.
+  window.localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
