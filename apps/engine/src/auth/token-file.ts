@@ -7,6 +7,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { privateFilesProblem } from "../config/private-files.ts";
 import { generateSecret } from "./secrets.ts";
 
 /** Raised when a token file exists but cannot be trusted. Never carries the token value. */
@@ -29,7 +30,9 @@ const NONBLOCK = constants.O_NONBLOCK ?? 0;
  * plausible token. The caller decides how to report that; the file is never
  * silently rewritten, because the bridge token may be referenced elsewhere.
  */
-export function loadOrCreateToken(path: string): string {
+export function loadOrCreateToken(path: string, platform: string = process.platform): string {
+  const problem = privateFilesProblem(platform);
+  if (problem !== undefined) throw new TokenFileError(problem);
   const created = tryCreate(path);
   return created ?? readExisting(path);
 }

@@ -1,7 +1,8 @@
 import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
-import { delimiter, dirname, join, resolve, sep } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveWebDir } from "@taskville/engine/src/config/web-dir.ts";
+import { containsFolder } from "@taskville/engine/src/sources/claude-code/resolve-project.ts";
 import type { ProjectsResponse } from "@taskville/protocol";
 import { readToken } from "../client.ts";
 import { type Context, type DoctorProbes, discoverUrl, type Io, parseCommand } from "../context.ts";
@@ -174,7 +175,7 @@ async function checkProject(io: Io, probes: DoctorProbes): Promise<Check> {
   }
   try {
     const found = (await probes.listProjects()).find((p) =>
-      p.roots.some((root) => here.some((d) => d === root || d.startsWith(root + sep))),
+      p.roots.some((root) => here.some((d) => containsFolder(root, d, io.platform))),
     );
     if (found !== undefined) return ok("project", visible(`${found.name} (${found.id})`));
     return fail("project", "this folder is not in any project", "taskville init");

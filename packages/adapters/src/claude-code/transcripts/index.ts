@@ -24,6 +24,9 @@ export const TRANSCRIPT_SOURCE_ID = "claude-code:transcript";
 /** The directory name Claude Code gives a project: every non-alphanumeric character becomes `-`. */
 export const transcriptSlug = (root: string): string => root.replace(/[^A-Za-z0-9]/g, "-");
 
+/** The most code points of a folder that are kept; the importer needs to know when one was cut. */
+export { PATH_MAX };
+
 export type LineOutcome = "mapped" | "skipped" | "malformed";
 
 export interface LineResult {
