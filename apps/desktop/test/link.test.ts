@@ -4,13 +4,20 @@ import { linkInOutput, parsePairingLink } from "../src/rules/link.ts";
 const code = "Ab3_-".repeat(8).slice(0, 43);
 
 describe("parsePairingLink", () => {
-  it("accepts the link the engine prints, on 127.0.0.1 and on localhost", () => {
-    for (const host of ["127.0.0.1", "localhost"]) {
-      for (const tail of ["", "&keys=1"]) {
-        const url = `http://${host}:4807/#pair=${code}${tail}`;
-        expect(parsePairingLink(url)).toEqual({ origin: `http://${host}:4807`, url });
-      }
+  it("accepts the link the engine prints, and says whether its terminal reads the p key", () => {
+    for (const keys of [false, true]) {
+      const url = `http://127.0.0.1:4807/#pair=${code}${keys ? "&keys=1" : ""}`;
+      expect(parsePairingLink(url)).toEqual({ origin: "http://127.0.0.1:4807", url, keys });
     }
+  });
+
+  // `localhost` may reach another program on [::1] than the engine that was looked at.
+  it("turns localhost into 127.0.0.1, where the engine listens", () => {
+    expect(parsePairingLink(`http://localhost:4807/#pair=${code}&keys=1`)).toEqual({
+      origin: "http://127.0.0.1:4807",
+      url: `http://127.0.0.1:4807/#pair=${code}&keys=1`,
+      keys: true,
+    });
   });
 
   it("forgives the blanks a paste brings", () => {

@@ -21,6 +21,13 @@ function isRect(value: unknown): value is Rect {
   );
 }
 
+const overlap = (a: number, aSize: number, b: number, bSize: number) =>
+  Math.max(0, Math.min(a + aSize, b + bSize) - Math.max(a, b));
+
+const covered = (window: Rect, screen: Rect) =>
+  overlap(window.x, window.width, screen.x, screen.width) *
+  overlap(window.y, window.height, screen.y, screen.height);
+
 const reaches = (window: Rect, screen: Rect) =>
   Math.min(window.x + window.width, screen.x + screen.width) - Math.max(window.x, screen.x) >=
     GRIP.width &&
@@ -39,8 +46,14 @@ const fit = (size: Size, screen: Size): Size => ({
 export function placeWindow(saved: unknown, screens: readonly Rect[]): Rect | Size {
   const primary = screens[0] ?? { x: 0, y: 0, ...USUAL };
   if (!isRect(saved)) return fit(USUAL, primary);
-  const window = { ...saved, ...fit(saved, primary) };
-  const screen = screens.find((candidate) => reaches(window, candidate));
-  if (screen === undefined) return fit(saved, primary);
-  return { x: saved.x, y: saved.y, ...fit(saved, screen) };
+  // Each screen measures the window for itself; of those that reach it, the one showing most.
+  let best: Rect | undefined;
+  let most = -1;
+  for (const screen of screens) {
+    const window = { x: saved.x, y: saved.y, ...fit(saved, screen) };
+    if (!reaches(window, screen)) continue;
+    const shown = covered(window, screen);
+    if (shown > most) [best, most] = [window, shown];
+  }
+  return best ?? fit(saved, primary);
 }

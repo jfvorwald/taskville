@@ -5,9 +5,10 @@ import { parseArgs } from "node:util";
 import { liveEngine } from "@taskville/cli/src/runtime-info.ts";
 import { DEFAULT_PORT, loadConfig } from "@taskville/engine/src/config/config.ts";
 import { resolveHome } from "@taskville/engine/src/config/home.ts";
-import { app, BrowserWindow, Menu, screen, session } from "electron";
+import { app, type BrowserWindow, Menu, screen, session } from "electron";
 import { answersAsTaskville, chooseEngine } from "../rules/engine.ts";
-import { parsePairingLink } from "../rules/link.ts";
+import { type PairingLink, parsePairingLink } from "../rules/link.ts";
+import { type PageState, whyNotPaired } from "../rules/page.ts";
 import { LEAST, placeWindow } from "../rules/place.ts";
 import { loadSettings, type Settings, saveSettings } from "../rules/settings.ts";
 import { createCityWindow, loadCity, lockCitySession, readPage } from "./city.ts";
@@ -22,6 +23,12 @@ const { values: flags } = parseArgs({
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
 const home = resolveHome({ flag: text(flags.home), env: process.env, cwd: process.cwd() });
 const portFlag = text(flags.port);
+
+/** Whatever is printed may repeat an address, so a link is cut out of it. */
+const redact = (message: string) => message.replace(/#pair=[^\s'"]+/g, "#pair=...");
+// Electron puts the address of a failed load into a warning, and it may carry the code.
+process.removeAllListeners("warning");
+process.on("warning", (warning) => console.warn(redact(`${warning.name}: ${warning.message}`)));
 
 /** Where an engine started from this home would listen. */
 function port(): number {
@@ -39,6 +46,8 @@ let settingsFile = "";
 let shown: BrowserWindow | undefined;
 /** The city that `shown` or a window on its way shows. */
 let origin = "";
+/** Whether that engine's terminal reads the p key, where the app knows. */
+let keys: boolean | undefined;
 let own: OwnEngine | undefined;
 let checking = false;
 let quitting = false;
@@ -48,8 +57,7 @@ let work: Promise<unknown> = Promise.resolve();
 function queued<T>(step: () => Promise<T>): Promise<T> {
   const done = work.then(step);
   work = done.catch((error: unknown) => {
-    // A message may repeat an address, so a link is cut out of it.
-    console.error(`taskville desktop: ${String(error).replace(/#pair=\S+/g, "#pair=...")}`);
+    console.error(redact(`taskville desktop: ${String(error)}`));
   });
   return done;
 }
@@ -59,7 +67,12 @@ function remember(): void {
     settings.window = shown.getNormalBounds();
     settings.maximized = shown.isMaximized();
   }
-  saveSettings(settingsFile, settings);
+  // A full disk must not stop a window from changing or the app from quitting.
+  try {
+    saveSettings(settingsFile, settings);
+  } catch (error) {
+    console.error(`taskville desktop: the settings were not saved: ${(error as Error).message}`);
+  }
 }
 
 function windowOptions(): Electron.BrowserWindowConstructorOptions {
@@ -113,15 +126,27 @@ async function showPage(page: Page): Promise<void> {
 }
 
 /** Loads the engine's page, with the link if one is given, and shows it if it ends up paired. */
-async function showCity(at: string, link?: string): Promise<boolean> {
+async function showCity(at: string, link?: string): Promise<PageState> {
+  const before = origin;
   origin = at;
   const window = createCityWindow(at, windowOptions());
-  if ((await loadCity(window, link ?? `${at}/`)) !== "paired") {
+  const state = await loadCity(window, link ?? `${at}/`);
+  if (state === "paired") reveal(window);
+  else {
     window.destroy();
-    return false;
+    origin = before;
   }
-  reveal(window);
-  return true;
+  return state;
+}
+
+/**
+ * Shows the city of `link`. A pairing that still holds is used as it is; the link goes only to a
+ * Taskville page that says it has no session.
+ */
+async function pairWith(link: PairingLink): Promise<PageState> {
+  const kept = await showCity(link.origin);
+  if (kept !== "unpaired" && kept !== "failed") return kept;
+  return showCity(link.origin, link.url);
 }
 
 async function stopOwn(): Promise<void> {
@@ -148,28 +173,33 @@ async function startAndShow(): Promise<void> {
     return showPage({ state: "failed", message: (error as Error).message });
   }
   clearTimeout(slow);
-  // A pairing that still holds is used as it is; only an unpaired page is given the link.
-  const { link } = own;
-  if ((await showCity(link.origin)) || (await showCity(link.origin, link.url))) return;
+  keys = own.link.keys;
+  const state = await pairWith(own.link);
+  if (state === "paired") return;
   await stopOwn();
   await showPage({
     state: "failed",
-    message: "The engine started, but its page did not open and pair. Try again.",
+    message: `The engine started, but its page did not pair. ${whyNotPaired(state)}`,
   });
 }
 
 /** Which engine to show, and shows it. */
 async function decide(): Promise<void> {
   await stopOwn();
-  const chosen = await chooseEngine({
+  const choice = await chooseEngine({
     recorded: () => liveEngine(home),
     remembered: settings.linkOrigin,
     fallback: `http://127.0.0.1:${port()}`,
     answers: answersAsTaskville,
   });
-  if (chosen === undefined) return startAndShow();
-  if (await showCity(chosen.origin)) return;
-  await showPage({ state: "ask", keys: chosen.keyListener });
+  if (choice.kind === "start") return startAndShow();
+  keys = undefined;
+  if (choice.kind === "show") {
+    keys =
+      choice.keyListener ?? (choice.origin === settings.linkOrigin ? settings.linkKeys : undefined);
+    if ((await showCity(choice.origin)) === "paired") return;
+  }
+  await showPage({ state: "ask", keys });
 }
 
 /** A link from the person. Returns what was wrong with it, or nothing. */
@@ -181,11 +211,12 @@ async function useLink(given: string): Promise<string | undefined> {
   if (!(await answersAsTaskville(link.origin))) {
     return "Nothing answers as Taskville at that address. Is it still running?";
   }
-  if (!(await showCity(link.origin)) && !(await showCity(link.origin, link.url))) {
-    return "That link was not accepted: it was used already, or it is older than 10 minutes.";
-  }
+  const state = await pairWith(link);
+  if (state !== "paired") return whyNotPaired(state);
   if (own !== undefined && own.link.origin !== link.origin) await stopOwn();
+  keys = link.keys;
   settings.linkOrigin = link.origin;
+  settings.linkKeys = link.keys;
   remember();
   return undefined;
 }
@@ -196,12 +227,10 @@ async function pairAgain(window: BrowserWindow): Promise<void> {
   for (let tries = 0; tries < 25 && window === shown; tries++) {
     if ((await readPage(window)) === "unpaired") {
       if (own !== undefined && own.link.origin === origin) {
-        // The page goes first: the engine waits for its connection before it ends.
-        await showPage({ state: "starting" });
         await stopOwn();
         return startAndShow();
       }
-      return showPage({ state: "revoked" });
+      return showPage({ state: "revoked", keys });
     }
     await new Promise((done) => setTimeout(done, 200));
   }
@@ -236,7 +265,13 @@ function start(): void {
 }
 
 app.setName("Taskville");
+// Chromium would fetch a spelling dictionary from the internet as soon as a session exists;
+// turning the checker off later comes too late.
+app.on("session-created", (created) => created.setSpellCheckerLanguages([]));
 if (!app.requestSingleInstanceLock()) {
+  process.stdout.write(
+    "Taskville is running already; its window was brought forward. To use another --home or --port, close it first.\n",
+  );
   app.quit();
 } else {
   app.on("second-instance", () => {
@@ -257,11 +292,7 @@ if (!app.requestSingleInstanceLock()) {
     if (shown !== undefined) remember();
     if (own === undefined) return;
     event.preventDefault();
-    // The windows go first: the engine waits for a page's connection before it ends.
-    setImmediate(() => {
-      for (const window of BrowserWindow.getAllWindows()) window.destroy();
-      void stopOwn().finally(() => app.quit());
-    });
+    void stopOwn().finally(() => app.quit());
   });
   void app.whenReady().then(start);
 }

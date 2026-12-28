@@ -46,10 +46,11 @@ describe("outsideLink: what goes to the system", () => {
     "vscodium://file/home/a.ts",
     "cursor://file/home/a.ts",
     "windsurf://file/home/a.ts",
-    "zed://file/home/a.ts",
+    "zed://file/home/a.ts:12",
     "idea://open?file=/home/a.ts",
+    "idea://open?file=/home/a%20b.ts&line=3&column=2",
     "subl://open?url=file:///home/a.ts",
-    "txmt://open?url=file:///home/a.ts",
+    "txmt://open?url=file:///home/a.ts&line=3",
   ])("hands over %s", (url) => {
     expect(outsideLink(url)).toBe(url);
   });
@@ -65,6 +66,25 @@ describe("outsideLink: what goes to the system", () => {
     "mailto:a@example.com",
     "vscode://vscode.git/clone?url=https://example.com/r",
     "cursor://anysphere.cursor-deeplink/mcp/install",
+    "vscode://file",
+    "vscode://file//server/share/a.ts",
+    "vscode://user@file/home/a.ts",
+    "vscode://file:8080/home/a.ts",
+    "vscode://file/home/a.ts?windowId=_blank",
+    "zed://extension/evil",
+    "zed://ssh/host/path",
+    "idea://com.example.plugin/run?x=1",
+    "idea://open",
+    "idea://open?file=relative.ts",
+    "idea://open?file=//server/share/a.ts",
+    "idea://open?file=/home/a.ts&run=1",
+    "idea://open/more?file=/home/a.ts",
+    "subl://anything",
+    "subl://open?url=https://example.com/a.ts",
+    "subl://open?url=file://server/share/a.ts",
+    "subl://open?url=file:////server/share/a.ts",
+    "subl://open?url=file:///home/a.ts&cmd=1",
+    "txmt://open?url=https://example.com/",
     "not a url",
   ])("drops %s", (url) => {
     expect(outsideLink(url)).toBeUndefined();
@@ -73,8 +93,15 @@ describe("outsideLink: what goes to the system", () => {
 
 describe("permits", () => {
   it("grants notifications to the engine's page", () => {
-    expect(permits("notifications", `${origin}/`, origin)).toBe(true);
-    expect(permits("notifications", origin, origin)).toBe(true);
+    expect(permits("notifications", `${origin}/`, origin, true)).toBe(true);
+    expect(permits("notifications", origin, origin, true)).toBe(true);
+  });
+
+  // The page's two copy buttons. Electron asks for this one only shortly after a click.
+  it("lets the engine's own page write to the clipboard, in its main frame only", () => {
+    expect(permits("clipboard-sanitized-write", `${origin}/`, origin, true)).toBe(true);
+    expect(permits("clipboard-sanitized-write", `${origin}/`, origin, false)).toBe(false);
+    expect(permits("clipboard-sanitized-write", "https://example.com/", origin, true)).toBe(false);
   });
 
   it.each([
@@ -82,7 +109,6 @@ describe("permits", () => {
     "media",
     "display-capture",
     "clipboard-read",
-    "clipboard-sanitized-write",
     "midi",
     "midiSysex",
     "fullscreen",
@@ -91,11 +117,11 @@ describe("permits", () => {
     "fileSystem",
     "unknown",
   ])("refuses %s", (permission) => {
-    expect(permits(permission, `${origin}/`, origin)).toBe(false);
+    expect(permits(permission, `${origin}/`, origin, true)).toBe(false);
   });
 
   it("refuses notifications to any other page", () => {
-    expect(permits("notifications", "https://example.com", origin)).toBe(false);
-    expect(permits("notifications", "", origin)).toBe(false);
+    expect(permits("notifications", "https://example.com", origin, true)).toBe(false);
+    expect(permits("notifications", "", origin, true)).toBe(false);
   });
 });

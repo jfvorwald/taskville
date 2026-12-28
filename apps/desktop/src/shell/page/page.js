@@ -52,8 +52,14 @@ form.addEventListener("submit", async (event) => {
   event.preventDefault();
   error.textContent = "";
   connect.disabled = true;
-  const wrong = await window.taskville.link(input.value);
-  connect.disabled = false;
+  let wrong;
+  try {
+    wrong = await window.taskville.link(input.value);
+  } catch {
+    wrong = "Something went wrong in the app. Try again.";
+  } finally {
+    connect.disabled = false;
+  }
   if (wrong === undefined || wrong === null) return;
   error.textContent = wrong;
   input.select();

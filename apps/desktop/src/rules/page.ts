@@ -1,0 +1,42 @@
+// What the engine's page says of itself (apps/web sets `data-session` on the document), and what
+// the person is told when a link did not pair.
+
+export type PageState =
+  | "paired"
+  | "unpaired"
+  /** The engine turned the link's code down. */
+  | "refused"
+  /** The exchange, or the check of a kept session, could not be finished. */
+  | "failed"
+  /** No page: an HTTP error, or nothing loads there. */
+  | "absent"
+  /** A page that never said whether it is paired. */
+  | "silent";
+
+const MARKS: ReadonlyMap<string, PageState> = new Map([
+  ["paired", "paired"],
+  ["unpaired", "unpaired"],
+  ["invalid_code", "refused"],
+  ["pairing_network", "failed"],
+  ["network", "failed"],
+  ["storage", "failed"],
+]);
+
+/** The state for the page's mark. Without one of the known marks it has not answered yet. */
+export function pageState(mark: string): PageState | "loading" {
+  return MARKS.get(mark) ?? "loading";
+}
+
+const SENTENCES = {
+  refused: "That link was not accepted: it was used already, or it is older than 10 minutes.",
+  failed: "Pairing did not finish. Get a new link and try again.",
+  absent:
+    "That engine has no page to show. Its web client may not be built: run pnpm taskville start where it runs, then use a new link.",
+  silent:
+    "The page there did not say whether it is paired. If Taskville runs from a checkout, build its web client again (pnpm --filter @taskville/web build), then use a new link.",
+} as const;
+
+export function whyNotPaired(state: Exclude<PageState, "paired">): string {
+  // A page that still says "not paired" after a link did not get the code through.
+  return SENTENCES[state === "unpaired" ? "failed" : state];
+}

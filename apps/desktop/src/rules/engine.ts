@@ -14,29 +14,23 @@ export interface Probes {
   answers(origin: string): Promise<boolean>;
 }
 
-/** The running engine to show, or undefined when the app has to start one. */
-export async function chooseEngine(probes: Probes): Promise<Chosen | undefined> {
+/** Show a running engine the app knows, ask for the link of one it does not, or start one. */
+export type Choice = ({ kind: "show" } & Chosen) | { kind: "ask" } | { kind: "start" };
+
+/**
+ * Which engine. Only the home's record and a link the person gave vouch for an address: whatever
+ * merely answers on the port is not loaded until its link is given.
+ */
+export async function chooseEngine(probes: Probes): Promise<Choice> {
   const recorded = await probes.recorded();
-  if (recorded !== undefined) return recorded;
-  for (const origin of [probes.remembered, probes.fallback]) {
-    if (origin !== undefined && (await probes.answers(origin))) return { origin };
+  if (recorded !== undefined) return { kind: "show", ...recorded };
+  if (probes.remembered !== undefined && (await probes.answers(probes.remembered))) {
+    return { kind: "show", origin: probes.remembered };
   }
-  return undefined;
+  return { kind: (await probes.answers(probes.fallback)) ? "ask" : "start" };
 }
 
-/** An engine refuses `/health` to a caller with no credential, in a shape of its own. */
-export async function answersAsTaskville(origin: string): Promise<boolean> {
-  try {
-    const response = await fetch(`${origin}/health`, {
-      redirect: "manual",
-      signal: AbortSignal.timeout(2000),
-    });
-    const body = (await response.json()) as { error?: { code?: unknown } } | null;
-    return response.status === 401 && body?.error?.code === "unauthorized";
-  } catch {
-    return false;
-  }
-}
+export { answersAsTaskville } from "@taskville/cli/src/runtime-info.ts";
 
 /** One sentence on why an engine the app started gave no link. */
 export function failureSentence(output: string, exitCode: number): string {

@@ -65,7 +65,7 @@ describe("answersAsTaskville", () => {
 
 describe("chooseEngine", () => {
   const record = { origin: "http://127.0.0.1:5001", keyListener: false };
-  const remembered = "http://localhost:5002";
+  const remembered = "http://127.0.0.1:5002";
   const fallback = "http://127.0.0.1:4807";
   const choose = (alive: { record?: boolean; answering?: string[] }) => {
     const asked: string[] = [];
@@ -82,26 +82,28 @@ describe("chooseEngine", () => {
 
   it("takes the recorded engine first and asks nobody else", async () => {
     expect(await choose({ record: true, answering: [remembered, fallback] })).toEqual({
-      chosen: record,
+      chosen: { kind: "show", ...record },
       asked: [],
     });
   });
 
   it("then the one whose link was given before, if it answers", async () => {
     expect((await choose({ answering: [remembered, fallback] })).chosen).toEqual({
+      kind: "show",
       origin: remembered,
     });
   });
 
-  it("then whatever answers as Taskville on the default port", async () => {
+  // Anything can answer on a port: nothing of it is loaded until the person gives its link.
+  it("only asks for a link when something answers on the default port and nothing vouches", async () => {
     expect(await choose({ answering: [fallback] })).toEqual({
-      chosen: { origin: fallback },
+      chosen: { kind: "ask" },
       asked: [remembered, fallback],
     });
   });
 
   it("and otherwise none, so the app starts one", async () => {
-    expect((await choose({})).chosen).toBeUndefined();
+    expect((await choose({})).chosen).toEqual({ kind: "start" });
   });
 
   it("asks only the default port when no link was ever given", async () => {

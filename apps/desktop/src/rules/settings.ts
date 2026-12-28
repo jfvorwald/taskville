@@ -6,6 +6,8 @@ import { isLoopbackUrl } from "@taskville/cli/src/context.ts";
 export interface Settings {
   /** The origin of the last link that was given to the app. */
   linkOrigin?: string;
+  /** Whether that engine's terminal reads the p key, as its link said. */
+  linkKeys?: boolean;
   window?: unknown;
   maximized?: boolean;
 }
@@ -18,9 +20,12 @@ export function loadSettings(path: string): Settings {
   } catch {
     return {};
   }
-  const { linkOrigin, window, maximized } = raw;
+  const { linkOrigin, linkKeys, window, maximized } = raw;
   return {
-    ...(typeof linkOrigin === "string" && isLoopbackUrl(linkOrigin) ? { linkOrigin } : {}),
+    ...(typeof linkOrigin === "string" && isLoopbackUrl(linkOrigin)
+      ? { linkOrigin: linkOrigin.replace("//localhost:", "//127.0.0.1:") }
+      : {}),
+    ...(typeof linkKeys === "boolean" ? { linkKeys } : {}),
     ...(window === undefined ? {} : { window }),
     ...(maximized === true ? { maximized } : {}),
   };

@@ -26,6 +26,17 @@ describe("placeWindow", () => {
     expect(place(there)).toEqual(there);
   });
 
+  // The other screen is larger than the first: its windows stay as large as they were.
+  it("measures a window by the screen it is on", () => {
+    const large = { x: 2100, y: 20, width: 2200, height: 1300 };
+    expect(place(large)).toEqual(large);
+  });
+
+  it("takes the screen that shows most of a window that lies across two", () => {
+    const across = { x: 1700, y: 20, width: 2200, height: 1300 };
+    expect(place(across)).toEqual(across);
+  });
+
   it("forgets the place when that screen is gone, and keeps the size", () => {
     expect(place({ x: 2100, y: 80, width: 1000, height: 700 }, [left])).toEqual({
       width: 1000,
@@ -72,6 +83,7 @@ describe("settings", () => {
     const path = file();
     const settings = {
       linkOrigin: "http://127.0.0.1:4807",
+      linkKeys: false,
       window: { x: 1, y: 2, width: 800, height: 600 },
       maximized: true,
     };
@@ -102,11 +114,18 @@ describe("settings", () => {
     }
   });
 
+  it("reads localhost as 127.0.0.1, where the engine listens", () => {
+    const path = file();
+    saveSettings(path, {});
+    writeFileSync(path, JSON.stringify({ linkOrigin: "http://localhost:4807" }));
+    expect(loadSettings(path)).toEqual({ linkOrigin: "http://127.0.0.1:4807" });
+  });
+
   it("stores only what it was made for", () => {
     const path = file();
-    saveSettings(path, { linkOrigin: "http://localhost:4807" });
+    saveSettings(path, { linkOrigin: "http://127.0.0.1:4807" });
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
-      linkOrigin: "http://localhost:4807",
+      linkOrigin: "http://127.0.0.1:4807",
     });
   });
 });
