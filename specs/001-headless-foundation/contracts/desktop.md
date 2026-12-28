@@ -8,11 +8,12 @@ no token and hands out no pairing code.
 | Command | Behavior |
 | --- | --- |
 | `pnpm desktop [--home <dir>] [--port N]` | Starts the app from a checkout. `--home` defaults to `$TASKVILLE_HOME` or `~/.taskville`; a relative path is meant from the folder `pnpm` was run in. `--port` is the port of an engine the app starts and the port it looks at for a running one (default: the home's configuration, then 4807). The first run fetches Electron |
-| `pnpm test:desktop [vitest options]` | Fetches Electron if needed, builds the web client if missing, typechecks `apps/desktop` and runs the real app against real engines with homes of their own under `$TMPDIR`, with no window on any screen. `TASKVILLE_DESKTOP_SHOW=1` shows the windows |
+| `pnpm test:desktop [vitest options]` | Fetches Electron if needed, builds the web client, typechecks `apps/desktop` and runs the real app against real engines with homes of their own under `$TMPDIR`, with no window on any screen. `TASKVILLE_DESKTOP_SHOW=1` shows the windows |
 
-A second start with the same profile exits 0 and brings the first window forward. Closing the
-window ends the app (M13.06 adds the tray). Ctrl-C in the terminal ends it too, and the engine it
-started removes its `engine.json`.
+A second start with the same profile brings the first window forward, says on the terminal that its
+own `--home` and `--port` are not used, and exits 0. Closing the window ends the app (M13.06 adds
+the tray); a page cannot hold it open. Ctrl-C in the terminal ends it too, and the engine it started
+removes its `engine.json`.
 
 ## Electron
 
@@ -28,26 +29,49 @@ Linux needs the libraries Chromium needs, among them `libnss3` and `libasound2t6
 
 In this order:
 
-1. The engine recorded in the home (`engine.json`), if it lives and answers `/health`: the rule of
-   `taskville start`, the same code.
+1. The engine recorded in the home (`engine.json`), if it is live: the rule of `taskville start`,
+   the same code (see [cli.md](cli.md)).
 2. The engine whose link was last given to the app, if it answers as Taskville.
-3. Whatever answers as Taskville on the port. "Answers as Taskville" is `/health` refusing a
-   caller with no credential with `401` and `error.code` `unauthorized`.
+3. If something answers as Taskville on the port and neither of the above vouches for it, the app
+   loads nothing from it and asks for its link.
 4. Otherwise the app starts `taskville start --no-open` under Electron's Node as a utility process.
 
-For 1 to 3 the app shows the city if its profile is paired, and asks for a link if it is not. For 4
-it reads the one-time link from that process's output; the output is not stored or passed on, and
-the link is in no argument, log, title or file of the app. If the start fails, the app's page says
-why in one sentence, with a button to try again and the field for a link.
+"Answers as Taskville" is `/health` refusing a caller with no credential with `401` and
+`error.code` `unauthorized`, with no redirect followed. `localhost` is read as `127.0.0.1`
+everywhere: in the record, in a link and in the settings.
+
+For 4 the app reads the one-time link from the process's output; the output is not stored or passed
+on, and the link is in no argument, log, title or file of the app, nor in a warning it prints. If
+the start fails, the app's page says why in one sentence, with a button to try again and the field
+for a link.
 
 An engine the app started ends with the app. If it dies, the page says so and offers to start it
 again. An engine that was running already is never stopped by the app.
 
+**Known limit:** A remembered address with no record in the home (an engine in WSL2 seen from
+Windows) cannot be checked: whoever holds that port gets the page's session, as in a browser.
+
 ## Pairing
 
-As in a browser: the app's profile holds it. The app loads the engine's page without a link first
-and adds a pairing only when the page says it is not paired. When the engine refuses the pairing,
-the app restarts its own engine and pairs again, or asks for a link if the engine is not its own.
+As in a browser: the app's profile holds it. Before every load of the city the app removes service
+workers, Cache Storage and the HTTP cache of that profile, so that nothing left by a program that
+held the port answers in the engine's place; `localStorage`, where the pairing is, stays.
+
+The page says what it is in `data-session` on the document (`apps/web`): `checking`, `paired`,
+`unpaired`, `invalid_code`, `network`, `pairing_network` or `storage`. Content alone never counts.
+The app loads the engine's page without a link first, and hands a link only to a page that says it
+holds no session. When a link does not pair, the app's page says which of these it was:
+
+| What happened | Said |
+| --- | --- |
+| An HTTP error or nothing to load | that engine has no page to show |
+| No mark within 20 s, also a page that never finishes loading | the page did not say whether it is paired |
+| The exchange or the check of a session could not finish | pairing did not finish |
+| The engine refused the code | the link was not accepted |
+
+When the engine refuses a pairing that was in use, the app restarts its own engine and pairs again,
+or asks for a link if the engine is not its own. It says to press `p` only where that engine's
+terminal reads the key.
 
 ## The pairing link
 
@@ -63,18 +87,28 @@ Nothing else is accepted.
 | Node in the page | no; sandboxed, context isolated | the same |
 
 The city window refuses: any other address (navigation, redirect, frame, request), new windows,
-every permission except notifications of the engine's own page, downloads, webviews. A link of the
-page goes to the system only if it is `https:` without credentials, or one of the editor schemes of
-the page's settings (for the VS Code family only the `vscode://file...` form).
+every permission but the two below, downloads, webviews.
 
-Because every other permission is refused, the city's copy buttons cannot write to the clipboard
-in the app.
+Permissions, for the engine's own page only: notifications, and writing to the clipboard from the
+main frame (the page's copy buttons). Reading the clipboard is refused.
+
+A link of the page goes to the system only just after a click or key press, one for each press,
+and only in these forms:
+
+- `https:` without credentials;
+- `vscode`, `vscode-insiders`, `vscodium`, `cursor`, `windsurf`, `zed`: `<scheme>://file/<path>`;
+- `idea`: `idea://open?file=<path>`; `subl` and `txmt`: `<scheme>://open?url=file:///<path>`; each
+  with `line` and `column` or without.
+
+A path on another computer (`//server/...`) is not a file of this one and is refused. The app asks
+nothing of any other computer: Chromium's spelling dictionaries are turned off.
 
 ## Files the app writes
 
 Electron's profile in its `userData` folder (`--user-data-dir` moves it) and, inside it,
-`taskville-desktop.json` (mode 0600): the origin of the last link given, the window's place and
-size, and whether it was maximized.
+`taskville-desktop.json` (mode 0600): the origin of the last link given and whether that engine
+reads the `p` key, the window's place and size, and whether it was maximized. A write that fails
+is reported on the terminal and stops nothing.
 
 ## Graphics under WSL
 
