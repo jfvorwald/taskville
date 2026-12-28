@@ -41,19 +41,6 @@ function freeId(base: string, taken: Set<string>): string {
   return id;
 }
 
-/** Asks through `io`, or refuses where nobody can be asked or the answer is no. */
-async function agreed(io: Io, question: string): Promise<void> {
-  if (io.confirm === undefined) {
-    throw new CliError(
-      EXIT.failure,
-      "not a terminal, so nothing was written; review what is shown above and rerun with --yes",
-    );
-  }
-  if (!(await io.confirm(question))) {
-    throw new CliError(EXIT.failure, "not confirmed; nothing was written");
-  }
-}
-
 /**
  * `taskville init`: adds the Git top-level of the current folder as a project (once) and offers
  * the project-scope Claude Code hooks through the same flow as `install` (M7.10). With
@@ -79,9 +66,18 @@ export async function init(io: Io, args: string[]): Promise<number> {
     );
   }
   const name = typeof values.name === "string" && values.name !== "" ? values.name : basename(top);
+  // The engine refuses such a name too, but this shows it before the engine is asked.
+  if (/\p{Cc}/u.test(name + top)) {
+    throw new CliError(EXIT.failure, "The project's name or folder contains a control character");
+  }
   const client = context.client();
-  const { projects } = await client.json<ProjectsResponse>("GET", "/v1/projects");
-  const existing = projects.find((p) => p.roots.includes(top));
+  const listed = async () => {
+    const { projects } = await client.json<ProjectsResponse>("GET", "/v1/projects");
+    return { projects, existing: projects.find((p) => p.roots.includes(top)) };
+  };
+  const alreadyThere = (p: { id: string; name: string }) =>
+    io.stdout(`${p.name} is already set up (project ${p.id}, ${top}).\n`);
+  const { projects, existing } = await listed();
   const id = freeId(slugify(name), new Set(projects.map((p) => p.id)));
   const add = async () => {
     const created = await client.json<CreateProjectResponse>("POST", "/v1/projects", {
@@ -92,23 +88,38 @@ export async function init(io: Io, args: string[]): Promise<number> {
     io.stdout(`Added project ${created.name} (${created.id}) for ${top}.\n`);
   };
   const yes = values.yes === true;
-  const askFirst = values["ask-first"] === true && !yes;
+  const askFirst = values["ask-first"] === true;
   // With `--ask-first` a new project waits for the yes, like the hooks.
   let waiting = askFirst && existing === undefined;
-  if (existing !== undefined) {
-    io.stdout(`${existing.name} is already set up (project ${existing.id}, ${top}).\n`);
-  } else if (waiting) {
-    io.stdout(`Project: add ${name} (${id}) for ${top}\n`);
-  } else {
-    await add();
-  }
+  if (existing !== undefined) alreadyThere(existing);
+  else if (waiting) io.stdout(`Project: add ${name} (${id}) for ${top}\n`);
+  else await add();
+  const addWaiting = async () => {
+    if (!waiting) return;
+    // Somebody may have added it while this one was read.
+    const { existing: early } = await listed();
+    if (early === undefined) await add();
+    else alreadyThere(early);
+    waiting = false;
+  };
+  /** For a project alone, where there is nothing to say yes to in `install`. */
+  const askWaiting = async () => {
+    if (!waiting) return;
+    if (!yes && io.confirm === undefined) {
+      throw new CliError(
+        EXIT.failure,
+        "not a terminal, so nothing was written; review what is shown above and rerun with --yes",
+      );
+    }
+    if (!yes && !(await io.confirm?.(`Add ${name}?`))) {
+      throw new CliError(EXIT.failure, "not confirmed; nothing was written");
+    }
+    await addWaiting();
+  };
 
   const next = `Next: open ${context.url} in your browser.\n`;
   if (values["no-hooks"] === true) {
-    if (waiting) {
-      await agreed(io, `Add ${name}?`);
-      await add();
-    }
+    await askWaiting();
     io.stdout(`${next}${LATER}\n`);
     return EXIT.ok;
   }
@@ -122,32 +133,20 @@ export async function init(io: Io, args: string[]): Promise<number> {
     ask === undefined
       ? undefined
       : async (question: string) => {
-          const asked = waiting ? `Add ${name} and w${question.slice(1)}` : question;
-          declined = !(await ask(asked));
-          if (!declined && waiting) {
-            await add();
-            waiting = false;
-          }
-          return !declined;
+          const answer = await ask(waiting ? `Add ${name} and w${question.slice(1)}` : question);
+          declined = !answer;
+          return answer;
         };
   try {
-    const code = await install({ ...io, confirm }, [
-      "claude-code",
-      "--scope",
-      "project",
-      "--project-dir",
-      top,
-      "--home",
-      context.home,
-      "--url",
-      context.url,
-      ...(yes ? ["--yes"] : []),
-    ]);
-    // The hooks were there already, so nothing asked yet.
-    if (waiting) {
-      await agreed(io, `Add ${name}?`);
-      await add();
-    }
+    const hooks = ["claude-code", "--scope", "project", "--project-dir", top];
+    const engine = ["--home", context.home, "--url", context.url];
+    const code = await install(
+      { ...io, confirm },
+      [...hooks, ...engine, ...(yes ? ["--yes"] : [])],
+      addWaiting,
+    );
+    // The hooks were there already, so nothing has asked yet.
+    await askWaiting();
     io.stdout(next);
     return code;
   } catch (error) {

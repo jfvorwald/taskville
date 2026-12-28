@@ -111,9 +111,14 @@ export function resolveCwd(
   return processCwd;
 }
 
-export async function run(argv: string[], io: WatchIo): Promise<number> {
+export function run(argv: string[], io: WatchIo): Promise<number> {
   // First of all or not at all: for the desktop app, not for a person.
-  if (argv[0] === "--piped") return run(argv.slice(1), piped(io, process.stdin));
+  return argv[0] === "--piped"
+    ? runCommand(argv.slice(1), piped(io, process.stdin))
+    : runCommand(argv, io);
+}
+
+async function runCommand(argv: string[], io: WatchIo): Promise<number> {
   // Global options may lead: move them in front of the first option (after any subcommand and
   // positional target), so options written later, including repeated globals, still win.
   const leading: string[] = [];

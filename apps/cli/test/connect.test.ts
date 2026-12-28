@@ -166,6 +166,56 @@ describe("connecting a project", () => {
       expect(asked).toEqual([`Write these hooks to ${sb.settings}?`]);
     });
 
+    it("adds nothing when the settings changed while they were read", async () => {
+      const sb = sandbox();
+      const other = '{\n  "model": "sonnet"\n}\n';
+      const r = await init(sb, ["--ask-first"], async () => {
+        writeFileSync(sb.settings, other);
+        return true;
+      });
+      expect(r.code).toBe(1);
+      expect(r.stderr).toContain("nothing was written");
+      expect(readFileSync(sb.settings, "utf8")).toBe(other);
+      expect(await isAdded(sb.top)).toBe(false);
+    });
+
+    it("adds no second project when somebody added the folder meanwhile", async () => {
+      const sb = sandbox();
+      const r = await init(sb, ["--ask-first"], async () => {
+        await cli(["project", "add", "--name", "Early", "--root", sb.top, ...at()], {
+          cwd: engineHome.path,
+        });
+        return true;
+      });
+      expect(r.code).toBe(0);
+      expect(r.stdout).toContain("Early is already set up");
+      const mine = (await projects()).filter((p) => p.roots.includes(sb.top));
+      expect(mine.map((p) => p.name)).toEqual(["Early"]);
+      expect(readFileSync(sb.settings, "utf8")).toContain("SessionStart");
+    });
+
+    it("shows everything before it writes with --yes too", async () => {
+      const sb = sandbox();
+      const r = await init(sb, ["--ask-first", "--yes"]);
+      expect(r).toMatchObject({ code: 0, stderr: "" });
+      expect(r.stdout.indexOf("SessionStart")).toBeGreaterThan(0);
+      expect(r.stdout.indexOf("Added project")).toBeGreaterThan(r.stdout.indexOf("SessionStart"));
+      expect(await isAdded(sb.top)).toBe(true);
+    });
+
+    it("prints no control character of a folder's name", async () => {
+      const sb = sandbox();
+      const odd = join(sb.home, "a\u001b]52;c;eA==\u0007b");
+      mkdirSync(odd);
+      spawnSync("git", ["init", "-q"], { cwd: odd });
+      const at2 = { env: { HOME: sb.home }, cwd: odd, confirm: async () => true };
+      const r = await cli(["init", "--ask-first", ...at()], at2);
+      expect(r.code).toBe(1);
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: they are what is looked for.
+      expect(r.stdout + r.stderr).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+      expect(r.stderr).toContain("control character");
+    });
+
     it("writes no hooks when the project cannot be added after the yes", async () => {
       const sb = sandbox();
       const r = await init(sb, ["--ask-first", "--name", "Kite Fen"], async () => {
@@ -176,7 +226,7 @@ describe("connecting a project", () => {
         return true;
       });
       expect(r.code).toBe(2);
-      expect(r.stderr).toContain("kite-fen");
+      expect(r.stderr).toContain("already exists");
       expect(readFileSync(sb.settings, "utf8")).toBe(SETTINGS);
       expect(existsSync(`${sb.settings}.taskville-backup`)).toBe(false);
     });
@@ -224,6 +274,8 @@ describe("connecting a project", () => {
     it.each([
       ["no\n", "a no"],
       ["y\n", "anything but the word yes"],
+      ["yes \n", "a yes with something more"],
+      ["yes", "a line that was cut off"],
       ["", "the end of its input"],
     ])("takes %j as %s", async (answer) => {
       const sb = sandbox();
@@ -232,6 +284,13 @@ describe("connecting a project", () => {
       expect(r.err).toBe("taskville: not confirmed; nothing was written\n");
       expect(readFileSync(sb.settings, "utf8")).toBe(SETTINGS);
       expect(await isAdded(sb.top)).toBe(false);
+    });
+
+    it("is taken once, and first", async () => {
+      const sb = sandbox();
+      const r = await piped(sb, ["--piped", "init", "--ask-first"], "yes\n");
+      expect(r.code).toBe(1);
+      expect(r.err).toContain('Unknown command "--piped"');
     });
 
     it("works for the hooks of Codex", async () => {

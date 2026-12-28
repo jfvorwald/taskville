@@ -354,7 +354,12 @@ function alreadyInstalled(
   );
 }
 
-export async function install(io: Io, args: string[]): Promise<number> {
+/** `first` runs after the yes and before anything is written; if it fails, nothing is (`init`). */
+export async function install(
+  io: Io,
+  args: string[],
+  first?: () => Promise<void>,
+): Promise<number> {
   const p = plan(io, args, INSTALL_USAGE);
   const { url, port, hookTimeoutSeconds } = engineTarget(p);
   if (!isAbsolute(p.home)) fail(`the Taskville home ${p.home} is not absolute`);
@@ -427,6 +432,7 @@ export async function install(io: Io, args: string[]): Promise<number> {
     return p.values["dry-run"] === true ? EXIT.ok : EXIT.failure;
   }
   unchangedSince(p, state);
+  await first?.();
 
   filter.install();
   installShim(p.home, SHIM_NAME, shimSource);
