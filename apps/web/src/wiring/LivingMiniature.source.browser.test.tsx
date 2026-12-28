@@ -176,7 +176,9 @@ describe("a city fed by another source", () => {
     const [one, two] = PEOPLE(everydayView()).filter(
       (a) => a.kind === "session" && a.activity !== "needs_you",
     );
+    const [asker] = PEOPLE(everydayView()).filter((a) => a.activity === "needs_you");
     const first = changed(everydayView(), (a) => {
+      if (a.id === asker?.id) return { possibly: true };
       if (a.id === one?.id) return { activity: "working" };
       if (a.id === two?.id) return { kind: "unknown", activity: "unknown", start: undefined };
       return {};
@@ -193,6 +195,12 @@ describe("a city fed by another source", () => {
     expect(unknown).toHaveLength(1);
     expect(unknown[0]).not.toMatch(/Session|Tern|Heron|Toward/);
     expect(said()).not.toMatch(/gone quiet|trouble|just now|\b0 tools/i);
+    // A guess is said as one.
+    expect(rowText().filter((text) => text.includes("Possibly needs you"))).toHaveLength(1);
+    // Nobody was told since when the unknown one is here, so their panel says no time.
+    await page.getByRole("row", { name: /^Unknown/ }).click(WAIT);
+    await expect.element(page.getByTestId("agent-panel"), WAIT).toBeVisible();
+    expect(page.getByTestId("agent-panel-elapsed").elements()).toEqual([]);
     expect(asked).toEqual([]);
   });
 
