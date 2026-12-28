@@ -276,6 +276,9 @@ it.each([1190, 1365])(
 it("moves nothing on the narrowest phone with many who ask", async () => {
   await page.viewport(320, 568);
   await city(Array.from({ length: 12 }, (_, i) => `project-${i + 10}`));
+  // Every project is there: the header is as wide as it gets.
+  await expect.element(page.getByRole("button", { name: "12 need you" }), WAIT).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Agents 12" }), WAIT).toBeVisible();
   await frames();
   const before = { controls: controls(), bar: box(bar()) };
   health = "shared";
