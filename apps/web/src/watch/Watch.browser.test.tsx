@@ -12,6 +12,7 @@ import { DEFAULT_PROJECT_ID, filterProject, selectProject } from "../data/projec
 import { dataStore } from "../data/store.ts";
 import { drawer } from "../overlays/agent-list/drawer.ts";
 import { attentionStore } from "../overlays/header/attentionSync.ts";
+import { getSettingsStore } from "../overlays/settings/store.ts";
 import "../styles/tokens.css";
 import { type ViewSourceOptions, viewSource } from "./source.ts";
 import { WatchApp } from "./WatchApp.tsx";
@@ -699,6 +700,84 @@ describe("what rigs send", () => {
       await expect.poll(() => asking()[0]?.textContent, WAIT).toContain("Helper of Tern");
       await open();
       expect(panel()?.textContent).toContain("Helper of Tern");
+    });
+  });
+
+  describe("desktop notifications", () => {
+    const told: { title: string; body: string }[] = [];
+    beforeEach(() => {
+      told.length = 0;
+      class Notice {
+        static permission = "granted";
+        onclick = null;
+        onclose = null;
+        constructor(title: string, { body = "" }: NotificationOptions = {}) {
+          told.push({ title, body });
+        }
+        close() {}
+      }
+      vi.stubGlobal("Notification", Notice);
+      // Somebody is at another window.
+      vi.spyOn(document, "hasFocus").mockReturnValue(false);
+      getSettingsStore().set("desktopNotifications", true);
+    });
+    afterEach(() => getSettingsStore().set("desktopNotifications", false));
+
+    const needs = (n: number, more: Record<string, unknown> = {}) =>
+      agent(n, { activity: "needs_you", needsSince: "2026-12-28T08:00:00Z", ...more });
+    const rig = (...agents: unknown[]) => ({ rigs: [one("Paper Tern", agents)] });
+    const many = (count: number, of: (n: number) => unknown) =>
+      Array.from({ length: count }, (_, at) => of(at + 1));
+    /** Long enough for a view to have told what it brings. */
+    const rest = () => new Promise((done) => setTimeout(done, 1_000));
+
+    it("names the rig, and calls nobody of an unknown kind a session", async () => {
+      const stranger = { kind: "unknown" };
+      await mount({ first: rig(agent(1, stranger), agent(2)) });
+      await expect.poll(() => cards().length, WAIT).toBe(2);
+      await show(rig(needs(1, stranger), agent(2)));
+      await expect.poll(() => told.length, WAIT).toBe(1);
+      expect(told[0]).toEqual({
+        title: "Kite Fen needs you",
+        body: "Unknown is waiting for you on Paper Tern",
+      });
+      await show(rig(needs(1, stranger), needs(2)));
+      await expect.poll(() => told.length, WAIT).toBe(2);
+      expect(told[1]?.body).toMatch(/^Session[^ ]*( #\w+)? is waiting for you on Paper Tern$/);
+    });
+
+    it("says how many in one where more than a handful ask at once", async () => {
+      await mount({ first: rig(...many(9, (n) => agent(n))) });
+      await expect.poll(() => cards().length, WAIT).toBeGreaterThan(0);
+      await show(rig(...many(9, (n) => needs(n))));
+      await rest();
+      expect(told).toEqual([{ title: "9 agents need you", body: "On Paper Tern" }]);
+    });
+
+    it("tells each of a handful", async () => {
+      await mount({ first: rig(...many(5, (n) => agent(n))) });
+      await expect.poll(() => movementLabels.getSnapshot().length, WAIT).toBe(5);
+      await show(rig(...many(5, (n) => needs(n))));
+      await rest();
+      expect(told).toHaveLength(5);
+    });
+
+    it("tells of one agent once in a minute", async () => {
+      await mount({ first: rig(agent(1), agent(2)) });
+      await expect.poll(() => cards().length, WAIT).toBe(2);
+      const again = async (minute: string) => {
+        await show(rig(agent(1), agent(2)));
+        await rest();
+        await show(rig(needs(1, { needsSince: `2026-12-28T08:${minute}:00Z` }), agent(2)));
+        await rest();
+      };
+      await again("01");
+      await again("02");
+      expect(told).toHaveLength(1);
+      const later = Date.now() + 61_000;
+      vi.spyOn(Date, "now").mockReturnValue(later);
+      await again("03");
+      expect(told).toHaveLength(2);
     });
   });
 
