@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { searchPathOnly } from "@taskville/engine/src/config/programs.ts";
+import { pnpmStart, searchPathOnly } from "@taskville/engine/src/config/programs.ts";
 import { demo } from "./commands/demo.ts";
 import { doctor } from "./commands/doctor.ts";
 import { events } from "./commands/events.ts";
@@ -265,8 +265,10 @@ const BUILD_STDERR_BYTES = 8192;
 /** Builds the web client from the repository root (source checkout only). */
 function buildWeb(): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn("pnpm", ["--filter", "@taskville/web", "build"], {
+    const pnpm = pnpmStart(["--filter", "@taskville/web", "build"]);
+    const child = spawn(pnpm.command, pnpm.args, {
       cwd: REPO_ROOT,
+      shell: pnpm.shell,
       stdio: ["ignore", "ignore", "pipe"],
     });
     let stderr = "";
