@@ -20,6 +20,18 @@ Entry format:
 
 ## Entries
 
+### L-286. What empties has to be tried empty
+- **Date** 2026-12-28 · **Milestone** M12 · **Ticket** #688 · **Recorded by** lead
+- **What happened** When a viewer's sign-in ended, the watch page took everybody off, and "+35 waiting" stood on it for good. A test counted the cards and found none. The city had never been emptied before: the local page always has a project.
+- **Lesson** Where a page must show nothing, look at all of its text, not only at what was thought of. Start the emptied part anew rather than clearing it piece by piece.
+- **Action** The drawn city starts anew when it empties, and the tests read the whole page (#706).
+
+### L-285. Try a crowd ten times the one in the pictures
+- **Date** 2026-12-28 · **Milestone** M11 · **Ticket** #704 · **Recorded by** lead
+- **What happened** Every picture, test and measurement of the cards had at most 14 agents. With 25 the page stops for a moment while it places them, with 50 for much longer. Nobody had tried until a security review asked what one computer could do to the page.
+- **Lesson** For anything whose work grows with the number of agents, measure ten times the usual number once, and set a bound.
+- **Action** #704.
+
 ### L-284. A check made once guards only the start
 - **Date** 2026-12-28 · **Milestone** M12 · **Ticket** #687 · **Recorded by** lead
 - **What happened** The command that shares asked the engine once, at the start, whether its page shows the sharing. An engine replaced by an older one while it ran took the mark away, and the states went on.
