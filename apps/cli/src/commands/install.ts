@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { loadConfig } from "@taskville/engine/src/config/config.ts";
 import { resolveHome } from "@taskville/engine/src/config/home.ts";
 import { type Io, parseCommand, type Values } from "../context.ts";
@@ -287,13 +287,14 @@ export async function approve(
   return true;
 }
 
-/** Refuses if the file changed while the user read the diff. */
-export function unchangedSince(p: Plan, before: FileState): void {
-  const now = readState(p.target.path);
-  if (now.text !== before.text)
-    fail(
-      `settings file ${p.target.shown} changed while waiting; nothing was written, rerun to see the new diff`,
-    );
+/** Refuses if the file changed while the user read the diff, or a link took its place. */
+export function unchangedSince(p: Plan, before: FileState, left = "nothing was written"): void {
+  const { path, shown } = p.target;
+  if (p.scope === "project") {
+    projectSettingsTarget(dirname(dirname(path)), basename(dirname(path)), basename(path));
+  }
+  if (readState(path).text !== before.text)
+    fail(`settings file ${shown} changed while waiting; ${left}, rerun to see the new diff`);
 }
 
 /** A matcher that matches every occurrence: absent, "", or "*" (hooks reference). */
@@ -354,7 +355,7 @@ function alreadyInstalled(
   );
 }
 
-/** `first` runs after the yes and before anything is written; if it fails, nothing is (`init`). */
+/** `first` runs after the yes and before the hooks are written; if it fails, they are not (`init`). */
 export async function install(
   io: Io,
   args: string[],
@@ -432,7 +433,10 @@ export async function install(
     return p.values["dry-run"] === true ? EXIT.ok : EXIT.failure;
   }
   unchangedSince(p, state);
-  await first?.();
+  if (first !== undefined) {
+    await first();
+    unchangedSince(p, state, "the hooks were not written");
+  }
 
   filter.install();
   installShim(p.home, SHIM_NAME, shimSource);

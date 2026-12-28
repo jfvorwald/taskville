@@ -21,7 +21,8 @@ function gitTopLevel(io: Io): Promise<string | undefined> {
       ["rev-parse", "--show-toplevel"],
       { cwd: io.cwd, env: { ...process.env, ...io.env }, encoding: "utf8" },
       (error, stdout) => {
-        const top = stdout.trim();
+        // Only the end of the line goes: a folder's name can end in a space.
+        const top = stdout.replace(/\r?\n$/, "");
         if (error !== null || top === "") return resolve(undefined);
         try {
           resolve(realpathSync(top));

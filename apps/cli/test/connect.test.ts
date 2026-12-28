@@ -5,7 +5,9 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -179,6 +181,44 @@ describe("connecting a project", () => {
       expect(await isAdded(sb.top)).toBe(false);
     });
 
+    it("follows no link put in place of the settings folder while they were read", async () => {
+      const sb = sandbox();
+      const other = sandbox();
+      const r = await init(sb, ["--ask-first"], async () => {
+        renameSync(join(sb.repo, ".claude"), join(sb.repo, "was"));
+        symlinkSync(join(other.repo, ".claude"), join(sb.repo, ".claude"));
+        return true;
+      });
+      expect(r.code).toBe(1);
+      expect(r.stderr).toContain("is a symlink");
+      expect(contents(join(other.repo, ".claude"))).toEqual({
+        [join(other.repo, ".claude", "settings.local.json")]: expect.any(String),
+      });
+      expect(readFileSync(other.settings, "utf8")).toBe(SETTINGS);
+      expect(await isAdded(sb.top)).toBe(false);
+    });
+
+    it("keeps what an editor saves while the project is being added", async () => {
+      const sb = sandbox();
+      const edited = '{\n  "model": "haiku"\n}\n';
+      let err = "";
+      const code = await cli(["init", "--ask-first", ...at()], {
+        env: { HOME: sb.home },
+        cwd: sb.repo,
+        confirm: async () => true,
+        stdout: (text) => {
+          if (text.startsWith("Added project")) writeFileSync(sb.settings, edited);
+        },
+        stderr: (text) => {
+          err += text;
+        },
+      }).then((r) => r.code);
+      expect(code).toBe(1);
+      expect(err).toContain("changed while waiting; the hooks were not written");
+      expect(readFileSync(sb.settings, "utf8")).toBe(edited);
+      expect(existsSync(`${sb.settings}.taskville-backup`)).toBe(false);
+    });
+
     it("adds no second project when somebody added the folder meanwhile", async () => {
       const sb = sandbox();
       const r = await init(sb, ["--ask-first"], async () => {
@@ -203,18 +243,21 @@ describe("connecting a project", () => {
       expect(await isAdded(sb.top)).toBe(true);
     });
 
-    it("prints no control character of a folder's name", async () => {
-      const sb = sandbox();
-      const odd = join(sb.home, "a\u001b]52;c;eA==\u0007b");
-      mkdirSync(odd);
-      spawnSync("git", ["init", "-q"], { cwd: odd });
-      const at2 = { env: { HOME: sb.home }, cwd: odd, confirm: async () => true };
-      const r = await cli(["init", "--ask-first", ...at()], at2);
-      expect(r.code).toBe(1);
-      // biome-ignore lint/suspicious/noControlCharactersInRegex: they are what is looked for.
-      expect(r.stdout + r.stderr).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
-      expect(r.stderr).toContain("control character");
-    });
+    it.each(["a\u001b]52;c;eA==\u0007b", "tab at the end\t"])(
+      "prints and adds nothing of a folder with a control character: %j",
+      async (name) => {
+        const sb = sandbox();
+        const odd = join(sb.home, name);
+        mkdirSync(odd);
+        spawnSync("git", ["init", "-q"], { cwd: odd });
+        const at2 = { env: { HOME: sb.home }, cwd: odd, confirm: async () => true };
+        const r = await cli(["init", "--ask-first", ...at()], at2);
+        expect(r.code).toBe(1);
+        // biome-ignore lint/suspicious/noControlCharactersInRegex: they are what is looked for.
+        expect(r.stdout + r.stderr).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+        expect(r.stderr).toContain("control character");
+      },
+    );
 
     it("writes no hooks when the project cannot be added after the yes", async () => {
       const sb = sandbox();
