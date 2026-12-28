@@ -1,0 +1,122 @@
+// The whole stage: a real engine fed with the fixture, the real relay, the recorder, the real
+// `taskville watch on --yes` and, where asked, the two simulated rigs and a viewer.
+
+import { join } from "node:path";
+import type { MomentName } from "../../../../fixtures/moments/index.ts";
+import { CLI, engineEnv, fakeOs, startEngine } from "./engine.ts";
+import { HERE, type Proc, runProc, Stack, startProc, throwaway, until } from "./proc.ts";
+import { type Recorder, recorder } from "./recorder.ts";
+import { type Relay, type Signer, signer, startRelay, viewer } from "./relay.ts";
+import { exampleState, simulatedRig } from "./rigs.ts";
+import { CHOSEN, send, world } from "./world.ts";
+
+const broken = join(HERE, "preload", "broken.mjs");
+
+/** The names of the three rigs, given to their keys at the relay. */
+export const RIG = "Paper Tern";
+export const SIM_A = "Spool Heron";
+export const SIM_B = "Copper Snipe";
+
+export interface StageOptions {
+  moment?: MomentName;
+  /** A changed copy of the publisher and the relay: the control of the searches. */
+  broken?: boolean;
+  /** The state before the moment's first minute is played before sharing starts. */
+  populate?: boolean;
+  /** `front`: where the publisher sends, in place of the recorder. */
+  through?: (relay: Relay, signing: Signer) => Promise<string>;
+}
+
+export async function stage(options: StageOptions = {}) {
+  const stack = new Stack();
+  try {
+    return await build(stack, options);
+  } catch (error) {
+    await stack.close();
+    throw error;
+  }
+}
+
+async function build(stack: Stack, options: StageOptions) {
+  const dir = throwaway(stack);
+  const engine = await startEngine(stack, dir);
+  const show = await world(engine, dir, options.moment ?? "everyday");
+  const before = show.moment.sources.filter((source) => source.atMs < 0);
+  if (options.populate !== false) {
+    for (const source of before) await send(engine, show, source);
+  }
+
+  const signing = await signer(dir);
+  const relay = await startRelay(stack, dir, signing, { broken: options.broken === true });
+  await relay.start();
+  const keys = { rig: "", a: "", b: "" };
+  keys.rig = await relay.add(RIG);
+  keys.a = await relay.add(SIM_A);
+  keys.b = await relay.add(SIM_B);
+  const record = await recorder(stack, () => relay.port);
+  const target = options.through === undefined ? record.url : await options.through(relay, signing);
+
+  const env = engineEnv(dir);
+  const watch = (...args: string[]) => [
+    "--import",
+    fakeOs,
+    CLI,
+    "watch",
+    ...args,
+    "--home",
+    engine.home,
+  ];
+  for (const project of show.projects) {
+    await runProc(stack, watch("name", "--project", project.id, "--name", project.chosen), { env });
+  }
+  await runProc(stack, watch("name", "--sessions", "--name", CHOSEN.session), { env });
+
+  let publisher: Proc | undefined;
+  /** Every `watch on` of this stage, for the search of what they printed. */
+  const publishers: Proc[] = [];
+  const on = async () => {
+    const args = watch("on", "--yes", "--relay", target);
+    publisher = startProc(stack, options.broken ? ["--import", broken, ...args] : args, {
+      env,
+      input: `${keys.rig}\n`,
+    });
+    publishers.push(publisher);
+    await publisher.said("Sharing is on since");
+    return publisher;
+  };
+
+  return {
+    stack,
+    dir,
+    engine,
+    show,
+    signing,
+    relay,
+    keys,
+    record,
+    target,
+    watch,
+    env,
+    on,
+    publisher: () => publisher as Proc,
+    publishers,
+    /** A viewer signed in as the owner. */
+    async look(url = relay.url) {
+      return viewer(stack, url, { "cf-access-jwt-assertion": await signing.token() });
+    },
+    /** The two simulated rigs, sending. */
+    async others() {
+      const a = simulatedRig(stack, () => relay.url, keys.a, exampleState(SIM_A, "Heron"));
+      const b = simulatedRig(stack, () => relay.url, keys.b, exampleState(SIM_B, "Snipe"));
+      await a.start();
+      await b.start();
+      return { a, b };
+    },
+    /** Waits until the relay has been sent a state. */
+    async sending(record_: Recorder = record): Promise<void> {
+      await until("a first state", () => record_.states().length > 0);
+    },
+    close: () => stack.close(),
+  };
+}
+export type Stage = Awaited<ReturnType<typeof stage>>;
