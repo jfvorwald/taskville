@@ -19,6 +19,7 @@ import { AGENTS_BUTTON, drawer } from "../agent-list/drawer.ts";
 import { ListSource } from "../agent-list/source.ts";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import type { AgentCounts } from "../host/types.ts";
+import { Page } from "../page.ts";
 import { ProjectPicker } from "../project-picker/ProjectPicker.tsx";
 import { soundChanged, useSoundEnabled } from "../settings/soundState.ts";
 import { getSettingsStore } from "../settings/store.ts";
@@ -26,6 +27,7 @@ import type { OtherProjectNeedsYou } from "./attention.ts";
 import { describeCounts, formatCounts } from "./counts.ts";
 import styles from "./header.module.css";
 import { REQUESTS_BUTTON } from "./keys.ts";
+import { SharedMark } from "./SharedMark.tsx";
 import { HEADER_SLOTS } from "./slots.ts";
 
 export interface DesktopHeaderProps {
@@ -142,6 +144,9 @@ function SoundButton() {
 
 const LIVE_GROUP = { role: "group", "aria-label": "Live" } as const;
 
+const unfollowed = () => () => {};
+const untroubled = () => false;
+
 /**
  * The header at desktop size: the mark and name, the projects, who needs you and how many agents
  * there are. History, sound and settings follow at the right.
@@ -168,22 +173,37 @@ export function DesktopHeader(props: DesktopHeaderProps) {
   const stream = useContext(EngineStream);
   // The engine's own trouble comes first: one project can have been given up before it.
   const troubled = connection === "stale" || connection === "failed";
+  // A page fed by another source says its own trouble, in its own words.
+  const page = useContext(Page);
+  const fedTrouble = useSyncExternalStore(
+    page?.troubled.subscribe ?? unfollowed,
+    page?.troubled.getSnapshot ?? untroubled,
+  );
   const trouble =
-    TROUBLE[stream === "stale" ? stream : troubled && stream === "live" ? "behind" : connection];
-  const offline = trouble === TROUBLE.stale || trouble === TROUBLE.failed;
+    page === undefined
+      ? TROUBLE[stream === "stale" ? stream : troubled && stream === "live" ? "behind" : connection]
+      : undefined;
+  const offline = trouble === TROUBLE.stale || trouble === TROUBLE.failed || fedTrouble;
   const { needsYou } = counts;
   const recorded = liveNeedsYou !== undefined;
   const waiting = liveNeedsYou ?? needsYou;
   return (
-    <div className={small ? `${styles.bar} ${styles.small}` : styles.bar} data-whole="">
+    <div
+      className={small ? `${styles.bar} ${styles.small}` : styles.bar}
+      data-whole=""
+      data-fed={page === undefined ? undefined : ""}
+    >
       <ReleaseBanner release={release} />
       <div className={styles.brand}>
         <svg className={styles.mark} viewBox="0 0 24 24" aria-hidden="true">
           <path d="M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10" />
         </svg>
-        <span>Taskville</span>
+        <span>{page === undefined ? "Taskville" : <bdi>{page.name}</bdi>}</span>
+        {/* What this computer shares is the engine's page's to say, and its to ask. */}
+        {page === undefined && <SharedMark />}
       </div>
-      {!small && (
+      {page !== undefined && <page.Sources small={small === true} />}
+      {page === undefined && !small && (
         <ProjectPicker
           filters={otherProjects}
           everyProject={everyProject}
@@ -193,20 +213,28 @@ export function DesktopHeader(props: DesktopHeaderProps) {
         />
       )}
       {/* Under the desktop size the filter is a list, whose first choice is the way back. */}
-      {small && <ProjectPicker everyProject={everyProject} offline={offline} />}
+      {page === undefined && small && (
+        <ProjectPicker everyProject={everyProject} offline={offline} />
+      )}
       {/* Under the row where it is short; in it at desktop size. */}
       {/* Marked only while it holds something to see, which makes room under the header. */}
       <div
         className={styles.under}
-        data-header-under={trouble !== undefined || (small && others) ? "" : undefined}
+        data-header-under={
+          trouble !== undefined || fedTrouble || (small && others) ? "" : undefined
+        }
         data-recorded={recorded || undefined}
       >
         {/* The status stays, empty, so that what is written into it is heard: the age is not. */}
-        <p className={trouble === undefined ? styles.quiet : styles.trouble} data-trouble="">
-          <span role="status">{trouble !== undefined && <InParts>{trouble}</InParts>}</span>
-          {/* Of the live city only: a recording is not what was last known. */}
-          {trouble === TROUBLE.stale && !recorded && <LastKnown at={props.contactAt} />}
-        </p>
+        {page === undefined ? (
+          <p className={trouble === undefined ? styles.quiet : styles.trouble} data-trouble="">
+            <span role="status">{trouble !== undefined && <InParts>{trouble}</InParts>}</span>
+            {/* Of the live city only: a recording is not what was last known. */}
+            {trouble === TROUBLE.stale && !recorded && <LastKnown at={props.contactAt} />}
+          </p>
+        ) : (
+          <page.Trouble />
+        )}
         {small && others}
       </div>
       <div className={styles.actions}>

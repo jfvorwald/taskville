@@ -129,9 +129,9 @@ export function selectAttentionHeader(
 const APP_NAME = "Taskville";
 
 /** `(2) Taskville`, or plain `Taskville` when nothing needs you. */
-export function formatTabTitle(needsYouTotal: number): string {
+export function formatTabTitle(needsYouTotal: number, name = APP_NAME): string {
   const n = Number.isFinite(needsYouTotal) ? Math.max(0, Math.trunc(needsYouTotal)) : 0;
-  return n > 0 ? `(${n}) ${APP_NAME}` : APP_NAME;
+  return n > 0 ? `(${n}) ${name}` : name;
 }
 
 /** Desktop notifications are opt-in: only an explicit `true` turns them on. */

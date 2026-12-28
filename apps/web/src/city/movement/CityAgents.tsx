@@ -97,7 +97,14 @@ function debugEnabled(): boolean {
 export function CityAgents(props: CityAgentsProps) {
   // Each project gets its own: nobody walks out of one city and into the next.
   const projectId = useData((s) => s.projectId, props.store ?? dataStore);
-  return <ProjectAgents key={projectId} {...props} />;
+  const stands = useData((s) => s.state !== null, props.store ?? dataStore);
+  // So does a city that emptied: who stood in it, where they were and who was left to a waiting
+  // line's count go with it, and none of it comes back with whoever is there next (M12.06).
+  const [seen, setSeen] = useState({ stands, emptied: 0 });
+  if (stands !== seen.stands) {
+    setSeen({ stands, emptied: stands ? seen.emptied : seen.emptied + 1 });
+  }
+  return <ProjectAgents key={`${seen.emptied} ${projectId}`} {...props} />;
 }
 
 function ProjectAgents({

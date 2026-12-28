@@ -9,7 +9,7 @@ export const CLI_TOKEN = "cli-token-0123456789abcdefghijklmnopqrstuvwxyzAB";
 export const BRIDGE_TOKEN = "bridge-token-0123456789abcdefghijklmnopqrstuvwxy";
 
 export function makeApp(
-  extra: Partial<Pick<AppOptions, "staticDir" | "health" | "version" | "release">> = {},
+  extra: Partial<Pick<AppOptions, "staticDir" | "health" | "version" | "release" | "sharing">> = {},
 ) {
   const logLines: string[] = [];
   const logger = pino({ level: "debug" }, { write: (line: string) => logLines.push(line) });

@@ -1,6 +1,7 @@
 import {
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -35,6 +36,7 @@ import {
   presentedBubblesOverlay,
   useRecordedTarget,
 } from "../history/ui/PresentedSidebar.tsx";
+import { useOptionalSession } from "../pairing/session.tsx";
 import { themedSettingsOverlay } from "../wiring/index.ts";
 import type { LiveCity } from "../wiring/liveCity.ts";
 import { ACTION_CARD_ID, useCardTarget } from "./action-card/index.ts";
@@ -78,6 +80,7 @@ import { drawing } from "./miniature/drawing.ts";
 import { Reading } from "./miniature/Reading.tsx";
 import { SheetClose } from "./miniature/SheetClose.tsx";
 import styles from "./overlays.module.css";
+import { Page } from "./page.ts";
 import {
   SETTINGS_OVERLAY_ID,
   SettingsOpenContext,
@@ -238,6 +241,9 @@ export function OverlayRoot({
   everyone?: LabelStore | undefined;
 }) {
   const live = mode === "live";
+  /** What a page fed by another source says of itself; such a page has no pairing. */
+  const page = useContext(Page);
+  const paired = useOptionalSession() !== null;
   // The list and the counts hold every project, whatever the filter draws.
   const whole = live && city !== null ? city.scene : store;
   const selectors: OverlaySelectors = useMemo(() => ({ counts: attributedCounts(whole) }), [whole]);
@@ -246,7 +252,7 @@ export function OverlayRoot({
   // These subscriptions also invalidate geometry before paint when header content changes.
   useAttentionFeed();
   useAttentionReady();
-  useAttentionTabTitle();
+  useAttentionTabTitle(undefined, page?.name);
   useSoundscape();
   const connection = useData((s) => s.connection);
   // The engine's own stream, which one project's view can be behind.
@@ -290,7 +296,8 @@ export function OverlayRoot({
   // Settings opened on purpose takes the single sidebar. Otherwise needs-you takes it ahead of the
   // selected agent, and settings shows when neither applies. A request that arrives behind open
   // settings is still counted by the header.
-  const cardOpen = mode === "history" ? (recordedTarget ?? null) !== null : liveCard;
+  const cardOpen =
+    page === undefined && (mode === "history" ? (recordedTarget ?? null) !== null : liveCard);
   // Held here because the panel unmounts whenever the sidebar shows something else.
   const settingsOpen = useState(false);
   const sidebar = settingsOpen[0]
@@ -394,6 +401,7 @@ export function OverlayRoot({
   };
   useDesktopNotifications(undefined, notified, {
     stateOf: (of) => (city?.project(of) ?? dataStore).getState().state,
+    untold: page !== undefined,
   });
   const waiting = (): Waiting[] => {
     const { feed, ready } = attentionStore.getState();
@@ -457,17 +465,20 @@ export function OverlayRoot({
     labels: everyone,
     listed: city?.projects,
   };
-  // The foot's line reads the same projects as the cards.
-  const recent = (
-    <RecentLine
-      store={store}
-      projects={live ? city?.projects : undefined}
-      replay={mode === "history"}
-      everySize={listing}
-      only={live ? filter : null}
-      surface={surface}
-    />
-  );
+  // The foot's line reads the same projects as the cards. A fed page says its own instead.
+  const recent =
+    page === undefined ? (
+      <RecentLine
+        store={store}
+        projects={live ? city?.projects : undefined}
+        replay={mode === "history"}
+        everySize={listing}
+        only={live ? filter : null}
+        surface={surface}
+      />
+    ) : (
+      <page.Foot />
+    );
   const shared = (id: string, props: OverlayProps): ReactNode | undefined => {
     // A quip is optional (design "Silent trouble", the last line): under the desktop size the
     // city is too short to hold one clear of its people and controls, so none is said there.
@@ -549,10 +560,23 @@ export function OverlayRoot({
       const own = shared(id, props);
       if (own !== undefined) return own;
       if (id === bubblesOverlay.id && live) {
-        return <Bubbles {...props} store={store} seedOf={seedOf} />;
+        return <Bubbles {...props} store={store} seedOf={seedOf} unasked={page !== undefined} />;
       }
       if (id === fileScreenOverlay.id) return <CityFileScreen store={city.scene} />;
       if (id !== ACTION_CARD_ID && id !== AGENT_PANEL_ID) return <Overlay {...props} />;
+      if (page !== undefined) {
+        // Nothing is answered or read here: what is known of the agent, and no more.
+        return id === AGENT_PANEL_ID && selection.selectedId !== null && ownId !== null
+          ? closable(
+              id,
+              <page.Panel
+                agentId={selection.selectedId}
+                ownId={ownId}
+                store={city.project(owner)}
+              />,
+            )
+          : null;
+      }
       // PresentedAgentPanel hands these on to AgentPanel.
       const forPanel =
         id === AGENT_PANEL_ID
@@ -625,7 +649,13 @@ export function OverlayRoot({
         </SettingsOpenContext.Provider>
       </DrawerHost.Provider>
       <p className={styles.badge}>
-        {connection === "stale" ? "Taskville · stale" : "Taskville · paired"}
+        {page !== undefined
+          ? page.name
+          : connection === "stale"
+            ? "Taskville · stale"
+            : paired
+              ? "Taskville · paired"
+              : "Taskville"}
       </p>
     </div>
   );

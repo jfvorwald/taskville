@@ -91,6 +91,7 @@ export const CardFace = memo(function CardFace(props: CardFaceProps) {
         )}
         <bdi className={styles.name}>{card.name}</bdi>
         {card.time !== undefined && <span className={styles.time}>{card.time}</span>}
+        {card.mark !== undefined && <span className={styles.time}>{card.mark}</span>}
         <span className={styles.where}>
           {card.project !== undefined && <bdi className={styles.project}>{card.project}</bdi>}
           {age !== undefined && <span className={styles.age}>{age}</span>}
@@ -114,6 +115,11 @@ export const CardFace = memo(function CardFace(props: CardFaceProps) {
         </span>
       )}
       {card.onTheWay && <span className={styles.detail}>on the way</span>}
+      {card.rig !== undefined && (
+        <span className={styles.detail} data-rig="">
+          <bdi>{card.rig}</bdi>
+        </span>
+      )}
     </button>
   );
 });

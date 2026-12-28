@@ -578,6 +578,13 @@
   display: none;
 }
 
+/* The computer is part of who it is (M12.06). */
+.slots .detail[data-rig] {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .slots .action,
 .slots .offer {
   -webkit-line-clamp: 2;
