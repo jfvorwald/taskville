@@ -7,13 +7,14 @@
 //   `/v1/%76iew` are the view;
 // - lets `/v1/state` through without a sign-in, with bounds of its own on rate, size and
 //   connections;
-// - sends the relay the `Host` it expects, and neither keeps nor holds back the stream;
+// - sends the relay the `Host` it expects, and neither keeps nor holds back the stream or a body;
 // - logs no header and no key: what it logs is one code per refusal.
 //
 // The page's files are served from the folder it is given. Nothing here listens beyond loopback.
 
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import {
+  type ClientRequest,
   createServer,
   type IncomingHttpHeaders,
   type IncomingMessage,
@@ -100,9 +101,12 @@ export function normalPath(url: string): string | undefined {
   return `/${parts.join("/")}`;
 }
 
+/** What stays between this request and the front. No trailer is passed on, so none is named. */
+const HERE_ONLY = new Set(["connection", "trailer"]);
+
 function clean(headers: IncomingHttpHeaders): IncomingHttpHeaders {
   return Object.fromEntries(
-    Object.entries(headers).filter(([name]) => !SIGN_IN.test(name) && name !== "connection"),
+    Object.entries(headers).filter(([name]) => !SIGN_IN.test(name) && !HERE_ONLY.has(name)),
   );
 }
 
@@ -124,24 +128,30 @@ export async function startFront(options: FrontOptions) {
     res.end(JSON.stringify({ error: code }));
   };
 
-  /** One request to the relay, its answer passed on as it comes. */
-  function pass(
+  /**
+   * Opens one request to the relay, whose answer is passed on as it comes. The caller sends the
+   * body and ends it. Its headers go at once, so the relay has requests in the order they came.
+   */
+  function open(
     req: IncomingMessage,
     res: ServerResponse,
     path: string,
     headers: IncomingHttpHeaders,
-    body?: Buffer,
-  ): void {
+  ): ClientRequest {
     const port = options.relayPort();
     const origin = headers.origin === undefined ? {} : { origin: `http://127.0.0.1:${port}` };
-    const sent: IncomingHttpHeaders = { ...headers, ...origin, host: `127.0.0.1:${port}` };
-    // The body that goes on is the one here, whatever was declared for the one that came.
-    delete sent["transfer-encoding"];
-    delete sent["content-length"];
-    if (body !== undefined) sent["content-length"] = String(body.length);
     const upstream = request(
-      { host: "127.0.0.1", port, method: req.method, path, agent: false, headers: sent },
+      {
+        host: "127.0.0.1",
+        port,
+        method: req.method,
+        path,
+        agent: false,
+        headers: { ...headers, ...origin, host: `127.0.0.1:${port}` },
+      },
       (answer) => {
+        // Already refused here.
+        if (res.headersSent) return void answer.resume();
         res.writeHead(answer.statusCode ?? 502, answer.headers);
         res.flushHeaders();
         answer.pipe(res);
@@ -149,11 +159,14 @@ export async function startFront(options: FrontOptions) {
       },
     );
     upstream.on("error", () => {
+      // Cut off here and answered already.
+      if (res.writableEnded) return;
       if (res.headersSent) res.destroy();
       else refuse(res, 502, "relay_unreachable");
     });
     res.on("close", () => upstream.destroy());
-    upstream.end(body);
+    upstream.flushHeaders();
+    return upstream;
   }
 
   /** The rigs' path: no sign-in, bounded here as well as in the relay. */
@@ -179,18 +192,23 @@ export async function startFront(options: FrontOptions) {
     tokens -= 1;
     rigRequests++;
     res.once("close", () => rigRequests--);
-    // A state is read whole, to its bound, before any of it goes on: one that declares no length
-    // is refused like one that does. The view's stream is never held.
-    const chunks: Buffer[] = [];
+    // The body goes on as it comes, counted: one that declares no length is cut at the bound.
+    const upstream = open(req, res, "/v1/state", clean(req.headers));
     let length = 0;
     req.on("data", (chunk: Buffer) => {
+      if (length > WATCH_MAX_BYTES) return;
       length += chunk.length;
-      if (length <= WATCH_MAX_BYTES) chunks.push(chunk);
-      else if (!res.headersSent) refuse(res, 413, "too_large");
+      if (length > WATCH_MAX_BYTES) {
+        if (!res.headersSent) refuse(res, 413, "too_large");
+        upstream.destroy();
+      } else if (!upstream.write(chunk)) {
+        req.pause();
+        upstream.once("drain", () => req.resume());
+      }
     });
     req.on("error", () => {});
     req.on("end", () => {
-      if (!res.headersSent) pass(req, res, "/v1/state", clean(req.headers), Buffer.concat(chunks));
+      if (length <= WATCH_MAX_BYTES) upstream.end();
     });
   }
 
@@ -202,7 +220,10 @@ export async function startFront(options: FrontOptions) {
     headers["cf-access-jwt-assertion"] = await options.signIn();
     // The viewer may have left meanwhile: the relay is then asked for nothing.
     if (res.destroyed) return;
-    pass(req, res, "/v1/view", headers);
+    // A view has no body, whatever it declares.
+    delete headers["content-length"];
+    delete headers["transfer-encoding"];
+    open(req, res, "/v1/view", headers).end();
   }
 
   function file(req: IncomingMessage, res: ServerResponse, path: string): void {

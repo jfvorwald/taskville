@@ -6,8 +6,11 @@ import { createServer, type IncomingHttpHeaders, request } from "node:http";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { WatchView } from "../../../packages/protocol/src/watch.ts";
 import { FRONT_LIMITS, type Front, normalPath, startFront } from "./front.ts";
 import { Stack, throwaway, until } from "./lib/proc.ts";
+import { type Relay, rigIn, type Signer, signer, startRelay, viewer } from "./lib/relay.ts";
+import { exampleState, put } from "./lib/rigs.ts";
 
 const stack = new Stack();
 let front: Front;
@@ -16,6 +19,8 @@ const logged: string[] = [];
 const received: { method: string; path: string; headers: IncomingHttpHeaders }[] = [];
 /** What the front's sign-in gives, which a test may hold back. */
 let signIn = async () => "the-local-sign-in";
+/** The requests the stand-in got to the end of. */
+let whole = 0;
 /** Streams the stand-in holds open, as the relay's view does. */
 let streams = 0;
 
@@ -36,7 +41,10 @@ beforeAll(async () => {
       // One frame, and then the stream stays open.
       res.write("event: view\ndata: {}\n\n");
     } else {
-      req.on("end", () => res.writeHead(204).end());
+      req.on("end", () => {
+        whole++;
+        res.writeHead(204).end();
+      });
     }
   });
   await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
@@ -219,11 +227,18 @@ describe("what goes on to the relay", () => {
     expect(many.filter((answer) => answer.status === 429).length).toBeGreaterThan(0);
   });
 
-  /** A state sent without a declared length, in pieces. */
-  const inPieces = (size: number): Promise<number> =>
+  /** A state sent without a declared length, in pieces, with `more` headers. */
+  const inPieces = (size: number, headers: Record<string, string> = {}): Promise<number> =>
     new Promise((resolve, reject) => {
       const req = request(
-        { host: "127.0.0.1", port: front.port, path: "/v1/state", method: "PUT", agent: false },
+        {
+          host: "127.0.0.1",
+          port: front.port,
+          path: "/v1/state",
+          method: "PUT",
+          agent: false,
+          headers,
+        },
         (res) => {
           res.resume();
           resolve(res.statusCode ?? 0);
@@ -236,12 +251,19 @@ describe("what goes on to the relay", () => {
 
   it("refuses a state over the bound that declares no length, as one that does", async () => {
     await sleep(1_100);
-    const count = received.length;
+    const before = whole;
     logged.length = 0;
     expect(await inPieces(70_000)).toBe(413);
     expect(logged).toEqual(["too_large"]);
-    expect(received.length).toBe(count);
+    // The relay was cut off before the end.
+    await sleep(200);
+    expect(whole).toBe(before);
     expect(await inPieces(60_000)).toBe(204);
+    expect(whole).toBe(before + 1);
+  });
+
+  it("passes on a state that names a trailer", async () => {
+    expect(await inPieces(20_000, { trailer: "x-checksum" })).toBe(204);
   });
 
   it("asks the relay for nothing where the viewer left while signing in", async () => {
@@ -269,4 +291,64 @@ describe("what goes on to the relay", () => {
     expect(logged.length).toBeGreaterThan(0);
     for (const line of logged) expect(line).toMatch(/^[a-z_]+$/);
   });
+});
+
+describe("the order of a rig's requests through the front", () => {
+  let relay: Relay;
+  let signing: Signer;
+  let through: Front;
+
+  beforeAll(async () => {
+    const dir = throwaway(stack);
+    signing = await signer(dir);
+    relay = await startRelay(stack, dir, signing);
+    await relay.start();
+    through = await startFront({
+      relayPort: () => relay.port,
+      signIn: () => signing.token(),
+      page: dir,
+    });
+    stack.add(() => through.close());
+  }, 60_000);
+
+  const onlineAtTheRelay = async (name: string): Promise<boolean | undefined> => {
+    const seen = await viewer(stack, through.url);
+    await seen.next("a view", () => true);
+    seen.close();
+    return rigIn(seen.latest() as WatchView, name)?.online;
+  };
+
+  it.each(["with its length declared", "in pieces"])(
+    "keeps a goodbye after a state still on its way, %s",
+    async (how) => {
+      const name = how === "in pieces" ? "Slow Pieces" : "Slow Length";
+      const key = await relay.add(name);
+      const body = exampleState("Spool Heron", "Heron");
+      const slow = request(`${through.url}/v1/state`, {
+        method: "PUT",
+        agent: false,
+        headers: {
+          authorization: `Bearer ${key}`,
+          "content-type": "application/json",
+          ...(how === "in pieces" ? {} : { "content-length": Buffer.byteLength(body) }),
+        },
+      });
+      const answered = new Promise<number>((resolve, reject) => {
+        slow.on("response", (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        });
+        slow.on("error", reject);
+      });
+      slow.write(body.slice(0, 100));
+      await sleep(300);
+      expect(await put(through.url, key, undefined)).toBe(204);
+      slow.end(body.slice(100));
+      expect(await answered).toBe(204);
+      expect(await onlineAtTheRelay(name)).toBe(false);
+      // And a state after the goodbye brings it back.
+      expect(await put(through.url, key, body)).toBe(204);
+      expect(await onlineAtTheRelay(name)).toBe(true);
+    },
+  );
 });
