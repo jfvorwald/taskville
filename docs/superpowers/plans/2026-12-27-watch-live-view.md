@@ -21,7 +21,7 @@ two simulated rigs (fixture) -------------------------+
 | Field | From | Rule |
 | --- | --- | --- |
 | rig name | given to the rig's key at the relay when the owner adds the rig | a rig cannot rename itself or take another's name |
-| project name | chosen on the rig with `taskville watch name` | up to 24 characters, no control or direction characters. Not chosen: "Project 1". Never a folder or the engine's name for it |
+| project name | chosen on the rig with `taskville watch name` | up to 24 characters, no control or direction characters, no more than four marks piled on one. Not chosen: "Project 1". Never a folder or the engine's name for it |
 | name of main sessions | one alias per rig, chosen | default "Session". Never the account's name |
 | start of a session | to the minute, only where the start was recorded | tells namesakes apart, as in the approved picture. First sight is never sent as a start |
 | kind, and whose helper | session, helper, or unknown until the record says; parent by ID | helpers are called "Helper" |

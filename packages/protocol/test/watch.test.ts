@@ -108,6 +108,8 @@ describe("names", () => {
     "\u05e9\u05dc\u05d5\u05dd",
     "#1 (old)",
     "...",
+    // The Burmese for "wash": five marks in a row, of which three take room of their own.
+    "\u101c\u103b\u103e\u1031\u102c\u103a",
     // Four marks in a row, the most that is taken.
     `e${"\u0301".repeat(4)}`,
     // A Burmese name, written with four.

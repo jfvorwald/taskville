@@ -25,10 +25,10 @@ const ODD_SPACE = /(?! )[\s\p{Zs}]/u;
 /** Something to see. Spaces and marks alone would look like no name. */
 const SEEN = /[\p{L}\p{N}\p{P}\p{S}]/u;
 
-// Marks stack above and below their character, far enough to paint over other rows, so no more
-// than four may follow each other. The cost: a few scripts write more. The Burmese word for
-// "wash" has five, and Tibetan stacks for Sanskrit words have more. Such a name is refused.
-const PILED = /\p{M}{5}/u;
+// Marks that take no room of their own stack above and below their character, far enough to paint
+// over other rows, so no more than four may follow each other. The cost: Tibetan stacks for some
+// Sanskrit words have more, and such a name is refused.
+const PILED = /[\p{Mn}\p{Me}]{5}/u;
 
 // A name is counted as its reader counts it, in grapheme clusters: an accented letter is one,
 // also when it is typed as a letter and a mark, and so is an emoji of several code points.
