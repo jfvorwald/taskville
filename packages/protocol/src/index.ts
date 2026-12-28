@@ -9,3 +9,4 @@ export * from "./json-schema.ts";
 export * from "./payloads.ts";
 export * from "./primitives.ts";
 export * from "./sse.ts";
+export * from "./watch.ts";

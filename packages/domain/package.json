@@ -7,7 +7,8 @@
     "./hash": "./src/hash/index.ts",
     "./reducer": "./src/reducer/index.ts",
     "./reducer/attention": "./src/reducer/attention/index.ts",
-    "./selectors": "./src/selectors/index.ts"
+    "./selectors": "./src/selectors/index.ts",
+    "./watch": "./src/watch/index.ts"
   },
   "scripts": {
     "test": "vitest run --root ../.. --project @taskville/domain"

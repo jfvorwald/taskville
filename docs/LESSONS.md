@@ -20,6 +20,18 @@ Entry format:
 
 ## Entries
 
+### L-280. The status of a check is only as good as its list
+- **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #588 · **Recorded by** lead
+- **What happened** The smoke test in a real browser had been red on `main` since #676. The lead's full check ran the app and crews scenarios but never the root web configuration, so later merges were called green over it.
+- **Lesson** Compare the list of what a check runs with the list of all test configurations in the repository, and again whenever one is added.
+- **Action** The full check now runs `tests/e2e/web/playwright.config.ts` as well, and the repair of the test is in #588.
+
+### L-279. A tool for the end is tried at the end, when it is too late
+- **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #692 · **Recorded by** lead
+- **What happened** `pnpm retro` asks for the project board, which this sign-in may not read, and read fifty commits at once, which GitHub refused. Both came out only when the milestone was nearly done.
+- **Lesson** Try the tools of the last step at the start of a milestone, with the access that will be used.
+- **Action** #692: the retrospective works without the board, says so, and reads one commit after another.
+
 ### L-278. The third odd case means the rule is wrong
 - **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #677 · **Recorded by** lead
 - **What happened** Four reviews in a row found another mixture of names, words and buttons for which the header's row was too short, and each time a number was corrected. A sweep over 25 ordinary states then showed 14 of them broken, one with a single project not loaded.
