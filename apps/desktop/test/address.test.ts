@@ -1,0 +1,101 @@
+import { describe, expect, it } from "vitest";
+import { isEngineAddress, mayRequest, outsideLink, permits } from "../src/rules/address.ts";
+
+const origin = "http://127.0.0.1:4807";
+
+describe("isEngineAddress: what the city's window may show", () => {
+  it.each([`${origin}/`, `${origin}/v1/x?a=1#b`])("shows %s", (url) => {
+    expect(isEngineAddress(url, origin)).toBe(true);
+  });
+
+  it.each([
+    "http://localhost:4807/",
+    "http://127.0.0.1:4808/",
+    "https://127.0.0.1:4807/",
+    "http://127.0.0.1:4807@example.com/",
+    "https://example.com/",
+    "file:///etc/passwd",
+    "data:text/html,x",
+    "about:blank",
+    "not a url",
+  ])("does not show %s", (url) => {
+    expect(isEngineAddress(url, origin)).toBe(false);
+  });
+});
+
+describe("mayRequest: what the city's window may fetch", () => {
+  it("is the engine, and what the page makes itself", () => {
+    expect(mayRequest(`${origin}/assets/a.js`, origin)).toBe(true);
+    expect(mayRequest("data:image/png;base64,AA==", origin)).toBe(true);
+    expect(mayRequest(`blob:${origin}/1`, origin)).toBe(true);
+  });
+
+  it("is nothing else", () => {
+    expect(mayRequest("https://example.com/a.js", origin)).toBe(false);
+    expect(mayRequest("http://127.0.0.1:4808/health", origin)).toBe(false);
+    expect(mayRequest("ws://127.0.0.1:4807/", origin)).toBe(false);
+    expect(mayRequest("file:///etc/passwd", origin)).toBe(false);
+  });
+});
+
+describe("outsideLink: what goes to the system", () => {
+  it.each([
+    "https://github.com/jfvorwald/taskville#try-it",
+    "vscode://file/home/a/b%20c.ts:12",
+    "vscode-insiders://file/home/a.ts",
+    "vscodium://file/home/a.ts",
+    "cursor://file/home/a.ts",
+    "windsurf://file/home/a.ts",
+    "zed://file/home/a.ts",
+    "idea://open?file=/home/a.ts",
+    "subl://open?url=file:///home/a.ts",
+    "txmt://open?url=file:///home/a.ts",
+  ])("hands over %s", (url) => {
+    expect(outsideLink(url)).toBe(url);
+  });
+
+  it.each([
+    "http://example.com/",
+    "https://user:secret@example.com/",
+    "file:///etc/passwd",
+    "javascript:alert(1)",
+    "data:text/html,x",
+    "smb://host/share",
+    "ms-msdt:/id",
+    "mailto:a@example.com",
+    "vscode://vscode.git/clone?url=https://example.com/r",
+    "cursor://anysphere.cursor-deeplink/mcp/install",
+    "not a url",
+  ])("drops %s", (url) => {
+    expect(outsideLink(url)).toBeUndefined();
+  });
+});
+
+describe("permits", () => {
+  it("grants notifications to the engine's page", () => {
+    expect(permits("notifications", `${origin}/`, origin)).toBe(true);
+    expect(permits("notifications", origin, origin)).toBe(true);
+  });
+
+  it.each([
+    "geolocation",
+    "media",
+    "display-capture",
+    "clipboard-read",
+    "clipboard-sanitized-write",
+    "midi",
+    "midiSysex",
+    "fullscreen",
+    "pointerLock",
+    "openExternal",
+    "fileSystem",
+    "unknown",
+  ])("refuses %s", (permission) => {
+    expect(permits(permission, `${origin}/`, origin)).toBe(false);
+  });
+
+  it("refuses notifications to any other page", () => {
+    expect(permits("notifications", "https://example.com", origin)).toBe(false);
+    expect(permits("notifications", "", origin)).toBe(false);
+  });
+});

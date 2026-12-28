@@ -1,0 +1,46 @@
+export interface Size {
+  width: number;
+  height: number;
+}
+export interface Rect extends Size {
+  x: number;
+  y: number;
+}
+
+export const LEAST: Size = { width: 480, height: 360 };
+const USUAL: Size = { width: 1280, height: 820 };
+/** How much of the title bar has to be on a screen for the window to be moved by hand. */
+const GRIP = { width: 100, height: 20 };
+
+function isRect(value: unknown): value is Rect {
+  const rect = value as Partial<Rect> | null;
+  return (
+    typeof rect === "object" &&
+    rect !== null &&
+    [rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)
+  );
+}
+
+const reaches = (window: Rect, screen: Rect) =>
+  Math.min(window.x + window.width, screen.x + screen.width) - Math.max(window.x, screen.x) >=
+    GRIP.width &&
+  window.y >= screen.y &&
+  window.y <= screen.y + screen.height - GRIP.height;
+
+const fit = (size: Size, screen: Size): Size => ({
+  width: Math.max(LEAST.width, Math.min(size.width, screen.width)),
+  height: Math.max(LEAST.height, Math.min(size.height, screen.height)),
+});
+
+/**
+ * Where to open the window. `screens` are the work areas, the primary one first. Without a place
+ * that can be reached, only the size is given and the system places the window.
+ */
+export function placeWindow(saved: unknown, screens: readonly Rect[]): Rect | Size {
+  const primary = screens[0] ?? { x: 0, y: 0, ...USUAL };
+  if (!isRect(saved)) return fit(USUAL, primary);
+  const window = { ...saved, ...fit(saved, primary) };
+  const screen = screens.find((candidate) => reaches(window, candidate));
+  if (screen === undefined) return fit(saved, primary);
+  return { x: saved.x, y: saved.y, ...fit(saved, screen) };
+}
