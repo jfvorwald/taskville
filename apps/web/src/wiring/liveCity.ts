@@ -946,7 +946,11 @@ export function useLiveCity(
   if (source === undefined && (secret === null || end === null)) {
     throw new Error("The engine's city outside a paired app");
   }
-  const [city] = useState(() => createLiveCity(surface, source));
+  // Pinned: a source made anew on each render must not restart the city.
+  const [{ city, fed }] = useState(() => ({
+    city: createLiveCity(surface, source),
+    fed: source !== undefined,
+  }));
   const [old, setOld] = useState(false);
   // Before paint, so a restated selection is never shown against the other IDs.
   useLayoutEffect(() => city.setHistory(history), [city, history]);
@@ -957,9 +961,9 @@ export function useLiveCity(
       () => setOld(true),
       // Another source's sign-in is not this pairing, so it does not end it.
       () => {
-        if (source === undefined && secret !== null) end?.(secret);
+        if (!fed && secret !== null) end?.(secret);
       },
     );
-  }, [city, secret, old, end, source]);
+  }, [city, fed, secret, old, end]);
   return { city, old };
 }

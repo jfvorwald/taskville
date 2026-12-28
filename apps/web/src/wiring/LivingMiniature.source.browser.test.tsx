@@ -217,6 +217,23 @@ describe("a city fed by another source", () => {
     expect(asked).toEqual([]);
   });
 
+  it("keeps the source it was first given, whatever a later render hands it", async () => {
+    const first = watchSource(everydayView());
+    await mount(first);
+    await expect.poll(() => asking().length, WAIT).toBe(2);
+    const started = first.audiences.length;
+    const second = watchSource(everydayView());
+    await view?.rerender(
+      <StrictMode>
+        <SceneRoot surface="watch" source={second.source} />
+      </StrictMode>,
+    );
+    expect(first.running()).toBe(true);
+    expect(first.audiences).toHaveLength(started);
+    expect(second.audiences).toEqual([]);
+    expect(asked).toEqual([]);
+  });
+
   it("is told what the window looks at, and is stopped with the city", async () => {
     const source = watchSource(everydayView());
     const city = createLiveCity("watch", source.source);
