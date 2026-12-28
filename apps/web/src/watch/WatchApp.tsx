@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import { getSoundSettingsStore } from "../audio/settings.ts";
 import { Page, type PageParts } from "../overlays/page.ts";
-import { useForgetAnnounced } from "../overlays/settings/privacy.ts";
+import { forgetAnnounced, useForgetAnnounced } from "../overlays/settings/privacy.ts";
 import { SceneRoot } from "../SceneRoot.tsx";
 import { startWiring } from "../wiring/index.ts";
 import { Panel } from "./Panel.tsx";
@@ -18,12 +18,31 @@ export interface WatchAppProps {
 
 const reload = () => window.location.reload();
 
+/**
+ * Where nobody may look any more, the names a screen reader was told leave the page too, and any
+ * it is still told of those who go.
+ */
+function useForgetOnSignOut({ status }: ViewSource): void {
+  const gone = useSyncExternalStore(status.subscribe, () => {
+    const { link } = status.getSnapshot();
+    return link.state === "lost" && link.why === "signed_out";
+  });
+  useEffect(() => {
+    if (!gone) return;
+    forgetAnnounced();
+    const observer = new MutationObserver(forgetAnnounced);
+    observer.observe(document.body, { subtree: true, childList: true });
+    return () => observer.disconnect();
+  }, [gone]);
+}
+
 /** The city of every rig, to be watched: no pairing, no History and nothing to answer. */
 export function WatchApp({ source, name = "Taskville", signIn = reload }: WatchAppProps) {
   useEffect(startWiring, []);
   // Chimes are made in the browser; the loop behind them would be asked of the relay's origin.
   useLayoutEffect(() => getSoundSettingsStore().set("chimeOnly", true), []);
   useForgetAnnounced();
+  useForgetOnSignOut(source);
   const feeding = useMemo(() => ({ source, signIn }), [source, signIn]);
   const parts = useMemo(
     (): PageParts => ({

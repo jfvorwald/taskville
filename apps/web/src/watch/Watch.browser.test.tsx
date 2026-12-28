@@ -483,6 +483,27 @@ describe("the connection", () => {
     for (const never of NEVER) expect(told()).not.toMatch(never);
   });
 
+  it("leaves no name in what a screen reader was told once the sign-in is gone", async () => {
+    const aloud = () =>
+      all('[data-live-announcer] [role="log"]')
+        .map((log) => log.textContent)
+        .join("");
+    await mount();
+    await expect.poll(asking, WAIT).toHaveLength(2);
+    await openList();
+    await expect.poll(rows, WAIT).not.toHaveLength(0);
+    await userEvent.click(rows()[0] as HTMLElement);
+    await userEvent.keyboard("{ArrowDown}{Space}");
+    await expect.poll(aloud, WAIT).toMatch(/Tern|Heron|Brindlefin|Kite/);
+    await act(async () => stream.end());
+    await expect.poll(() => relay.asked.length, WAIT).toBeGreaterThan(1);
+    await act(async () => relay.last().answer(401));
+    await expect.poll(trouble, WAIT).toContain("Your sign-in has ended.");
+    // The announcer keeps what it said for 7 s.
+    await new Promise((done) => setTimeout(done, 1_500));
+    expect(aloud()).toBe("");
+  });
+
   it("says that there are too many viewers", async () => {
     await mount({ first: null });
     await act(async () => relay.last().answer(429, { "retry-after": "15" }));
