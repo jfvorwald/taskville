@@ -71,14 +71,18 @@ const fail = (message: string, code: number = EXIT.failure): never => {
 /** An engine's own text on the terminal, with nothing in it that acts on the terminal. */
 const visible = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "\u{FFFD}");
 
-async function projects(io: Io, home: string): Promise<ProjectsResponse["projects"]> {
+/** What the engine found in the home says, under the CLI token. */
+function fromEngine<T>(io: Io, home: string, path: string): Promise<T> {
   const url = discoverUrl(io, home);
   if (url === undefined) {
     fail("No engine is running; `taskville start` runs one", EXIT.unreachable);
   }
   const client = new LiveEngineClient({ url: url as string, home, signal: io.signal });
-  return (await client.json<ProjectsResponse>("GET", "/v1/projects")).projects;
+  return client.json<T>("GET", path);
 }
+
+const projects = async (io: Io, home: string): Promise<ProjectsResponse["projects"]> =>
+  (await fromEngine<ProjectsResponse>(io, home, "/v1/projects")).projects;
 
 const alreadyOn = (record: WatchRecord): never =>
   fail(
@@ -187,6 +191,8 @@ async function takeLock(home: string): Promise<() => void> {
 async function share(io: WatchIo, home: string, relay: string): Promise<number> {
   const release = await takeLock(home);
   let publisher: Publisher | undefined;
+  // Set once the engine has said that it sees the sharing. Nothing is sent before that.
+  let seen = false;
   try {
     publisher = start({
       home,
@@ -194,7 +200,7 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
       // Read before each send, so that a new name takes effect by itself.
       names: () => readNames(home),
       // Under the very test by which the local page shows "Shared".
-      allowed: () => sharing(home)?.pid === process.pid,
+      allowed: () => seen && sharing(home)?.pid === process.pid,
       log: (code) => io.stderr(`${problemSentence(code, { home, relay })}\n`),
     });
     const { since } = publisher.status();
@@ -211,6 +217,14 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
       };
     };
     writeRecord(home, record());
+    const health = await fromEngine<{ sharing?: unknown }>(io, home, "/health");
+    if (health.sharing === undefined) {
+      removeRecord(home);
+      fail(
+        "The running engine is older than this command, and its page would not show that this computer is shared, so no state was sent: restart it with `taskville start`",
+      );
+    }
+    seen = true;
     io.stdout(
       `Sharing is on since ${since}. Ctrl-C here or \`taskville watch off\` ends it; the local page shows "Shared".\n`,
     );

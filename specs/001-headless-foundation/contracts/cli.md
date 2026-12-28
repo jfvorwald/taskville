@@ -62,7 +62,8 @@ sends under that same test, the engine reads it for `GET /health`
 (`"sharing": { "since": "<time>" }`, absent otherwise), and the local page shows "Shared" from
 that. `watch off` removes the lock, so nothing more is sent from then on. Nothing about sharing
 goes into the event log or to the relay, and no credential gains a right. Sharing does not start
-again by itself after a restart of the computer.
+again by itself after a restart of the computer. Where the running engine does not report the
+sharing on `/health` (an older build), `watch on` sends no state and says to restart the engine.
 
 `watch name` keeps the names in `<home>/watch-names.json` (mode 0600). A name has 1 to 24
 characters that can all be seen; it is checked when it is set. A running publisher takes a new

@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WatchIo } from "../../src/commands/watch.ts";
 import { run } from "../../src/main.ts";
 import { sharing, WATCH_LOCK_FILE, WATCH_STATE_FILE } from "../../src/watch/state.ts";
-import { permissionHook, putKey, rigKey, testEngine, testRelay } from "./helpers.ts";
+import { between, permissionHook, putKey, rigKey, testEngine, testRelay } from "./helpers.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -178,6 +178,19 @@ describe("watch on", { timeout: 60_000 }, () => {
     expect(lost.code).toBe(1);
     expect(lost.c.said.err).toMatch(/already on since|another `taskville watch on`/i);
     await at.isOn();
+  });
+
+  it("sends nothing where the running engine could not show that it is shared", async () => {
+    const at = await rig();
+    const proxy = await between(at.engine, { olderHealth: true });
+    cleanup.push(() => proxy.close());
+    const { said, done } = at.on();
+    expect(await done).toBe(1);
+    expect(said.err).toMatch(/older.*taskville start/);
+    await quiet(600);
+    expect(at.relay.received.filter((r) => r.method === "PUT")).toEqual([]);
+    expect(at.has(WATCH_LOCK_FILE)).toBe(false);
+    expect(at.has(WATCH_STATE_FILE)).toBe(false);
   });
 
   it("says that the engine is needed where none runs", async () => {

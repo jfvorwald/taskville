@@ -194,7 +194,7 @@ export type TestRelay = Awaited<ReturnType<typeof testRelay>>;
  */
 export async function between(
   engine: TestEngine,
-  change: { session?: string; dropObserver?: boolean } = {},
+  change: { session?: string; dropObserver?: boolean; olderHealth?: boolean } = {},
 ) {
   const asked: { method: string; path: string; headers: IncomingHttpHeaders }[] = [];
   /** Answers the publisher still holds on to, of which the stream stays open. */
@@ -202,6 +202,11 @@ export async function between(
   const server = createServer((req, res) => {
     asked.push({ method: req.method ?? "", path: req.url ?? "", headers: req.headers });
     held.add(res);
+    // An engine from before M12.05 says nothing about sharing.
+    if (change.olderHealth && req.url === "/health") {
+      res.writeHead(200, { "Content-Type": "application/json" }).end('{"status":"ok"}');
+      return;
+    }
     const headers: Record<string, string> = {
       ...(req.headers as Record<string, string>),
       host: `127.0.0.1:${engine.port}`,
