@@ -51,8 +51,8 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M11.43 | [Path colors, a straight last leg, and an offline city that looks offline](https://github.com/jfvorwald/taskville/issues/677) | done | builder | none | 0f01573f | `pnpm check` 10,370 workspace and 2,174 browser tests. Merged #680 at ab94e5af |
 | M11.44 | [A card's line never runs through another robot](https://github.com/jfvorwald/taskville/issues/682) | done | builder | none | 387926bf | `pnpm check` 11,073 workspace and 2,285 of 2,287 browser tests, the other two repaired. Merged #722 at 9c5dfedb |
 | M11.45 | [The last small faults of the final pictures](https://github.com/jfvorwald/taskville/issues/683) | done | builder | none | f94ccb1d | `pnpm check` 10,835 workspace and 2,191 browser tests. Merged #698 at 52518110 |
-| M11.46 | [The retrospective without the project board](https://github.com/jfvorwald/taskville/issues/692) | in progress | lead | none | e01ee70d | The tool is repaired. The written part comes last in M11 |
-| M11.47 | [A big crowd does not stop the page](https://github.com/jfvorwald/taskville/issues/704) | in progress | builder | M11.44 | 52d10b31 (what main became with #682) | See the ticket |
+| M11.46 | [The retrospective without the project board](https://github.com/jfvorwald/taskville/issues/692) | paused | lead | none | e01ee70d | The tool is repaired. The written part comes last in M11 |
+| M11.47 | [A big crowd does not stop the page](https://github.com/jfvorwald/taskville/issues/704) | done | builder | M11.44 | 52d10b31 (what main became with #682) | `pnpm check` 11,212 workspace and 2,289 browser tests. Merged #730 at f16e52da |
 | M11.48 | [A building's name never covers a helper](https://github.com/jfvorwald/taskville/issues/705) | done | builder | none | 5f259c0a | `pnpm check` 11,050 workspace tests, names lay over helpers 98 times before, never now. Merged #721 at 2be95131 |
 
 ## Watch-only live view, local half (M12)
@@ -76,10 +76,10 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | ID | Title | State | Owner | After | Start | Done when |
 | --- | --- | --- | --- | --- | --- | --- |
 | M13.01 | [Measure Tauri 2 and Electron 46](https://github.com/jfvorwald/taskville/issues/711) | done | builder | none | f9e03981 | Electron 46, by the lead: the plan's rule ends in a tie. Merged #724 at 1571f871 |
-| M13.02 | [The engine and the command line on Windows](https://github.com/jfvorwald/taskville/issues/712) | in progress | builder | none | f9e03981 | Folder rules merged #726 at 2e069d25, `pnpm check` 11,169 workspace tests. The check of private files waits for #710 D2 |
-| M13.03 | [Hooks on Windows](https://github.com/jfvorwald/taskville/issues/713) | in progress | builder | M13.02 | e50e94f6 (on M13.02) | See the ticket |
-| M13.04 | [The app: find or start the engine, pair, show the city](https://github.com/jfvorwald/taskville/issues/714) | in progress | builder | M13.01 | 71edb449 | See the ticket |
-| M13.05 | [Connect a project in the app](https://github.com/jfvorwald/taskville/issues/715) | in progress | lead | M13.04 | 6ec17bf8 | Command line merged #727 at daa44152, `pnpm check` 11,191 workspace tests. The screen follows M13.04 |
+| M13.02 | [The engine and the command line on Windows](https://github.com/jfvorwald/taskville/issues/712) | paused | builder | none | f9e03981 | Folder rules merged #726 at 2e069d25, `pnpm check` 11,169 workspace tests. The check of private files is on `m13/windows-private-files` at 7e574085 and waits for #710 D2 |
+| M13.03 | [Hooks on Windows](https://github.com/jfvorwald/taskville/issues/713) | paused | builder | M13.02 | e50e94f6 (on M13.02) | On `m13/windows-hooks` at 72f465fd. First roborev is left; waits for #710 D2 |
+| M13.04 | [The app: find or start the engine, pair, show the city](https://github.com/jfvorwald/taskville/issues/714) | paused | builder | M13.01 | 71edb449 | On `m13/app` at 438c5230. Second review is left; waits for #710 D3 |
+| M13.05 | [Connect a project in the app](https://github.com/jfvorwald/taskville/issues/715) | paused | lead | M13.04 | 6ec17bf8 | Command line merged #727 at daa44152, `pnpm check` 11,191 workspace tests. The screen follows M13.04 |
 | M13.06 | [Small window, tray, notifications and opening at login](https://github.com/jfvorwald/taskville/issues/716) | planned | - | M13.04 | - | See the ticket |
 | M13.07 | [macOS and Windows in the checks](https://github.com/jfvorwald/taskville/issues/717) | planned | - | M13.02, #710 | - | See the ticket |
 | M13.08 | [Test builds, the proof per system and the paper for G11](https://github.com/jfvorwald/taskville/issues/718) | planned | - | M13.03, 05, 06 | - | See the ticket |
