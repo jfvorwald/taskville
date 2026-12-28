@@ -390,7 +390,15 @@ function ProjectAgents({
   // Before paint, so the first frame already draws every bot where navigation put it.
   const placedOnce = useRef(false);
   useLayoutEffect(() => {
-    if (models === null) return;
+    if (models === null) {
+      // No project is left: whoever was listed has gone with them.
+      crewEntries.current = [];
+      crewIds.current = new Set();
+      closedEntries.current = [];
+      closedCrewIds.current = new Set();
+      publishLabels();
+      return;
+    }
     activeCrewIds.current = new Set(models.crew.map((v) => v.id));
     nav.sync(models.intents, {
       place: !placedOnce.current,

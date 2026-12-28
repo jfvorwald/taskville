@@ -25,17 +25,21 @@ import {
 import { type AttentionStore, attentionStore, useNeedsYouTotal } from "./attentionSync.ts";
 
 /** Puts the number of agents that need you, in every project, in the tab title: `(2) Taskville`. */
-export function useAttentionTabTitle(store: AttentionStore = attentionStore): void {
+export function useAttentionTabTitle(
+  store: AttentionStore = attentionStore,
+  /** What the page is called, where that is not the usual. */
+  name?: string,
+): void {
   const total = useNeedsYouTotal(store);
   useEffect(() => {
-    document.title = formatTabTitle(total);
-  }, [total]);
+    document.title = formatTabTitle(total, name);
+  }, [total, name]);
   // Leaving must not keep the last count on the tab.
   useEffect(
     () => () => {
-      document.title = formatTabTitle(0);
+      document.title = formatTabTitle(0, name);
     },
-    [],
+    [name],
   );
 }
 
@@ -93,6 +97,8 @@ const idsOf = ({ requestId, mergedRequestIds = [] }: FeedRecord) =>
 /** What the page holds of each project, for a notification to say who. */
 export interface Known {
   stateOf(projectId: string): ProjectState | null;
+  /** The page is told that somebody is needed, not for what. */
+  readonly untold?: boolean;
 }
 
 const NOTHING_KNOWN: Known = { stateOf: () => null };
@@ -167,7 +173,9 @@ function raise(notification: NewRequest, known: Known, silent: boolean): Raised 
       : privateName(identity);
   // A guess is never told as a fact: it is said in the card's own words.
   const shown = new Notification(heuristic ? name : `${name} needs you`, {
-    body: heuristic ? `${GUESSED_NEED} · ${who}` : `${who} is waiting for your answer`,
+    body: heuristic
+      ? `${GUESSED_NEED} · ${who}`
+      : `${who} is waiting for ${known.untold ? "you" : "your answer"}`,
     // One per request: another request's shows beside it, and only its own takes its place.
     tag: notification.key,
     silent,

@@ -1,5 +1,6 @@
 import type { MovementLabel } from "../../city/movement/labels.ts";
 import { type ViewerContext, viewerCapabilities } from "../../data/capabilities.ts";
+import type { Fed } from "../../data/citySource.ts";
 import type { ScopedAgent } from "../../data/cityTypes.ts";
 import {
   type Description,
@@ -9,7 +10,7 @@ import {
   setAside,
 } from "../../data/describe.ts";
 import { compareTimestamps, type PendingRequest, type ProjectState } from "../../data/domain.ts";
-import type { Identities } from "../../data/identity.ts";
+import { type Identities, localTime } from "../../data/identity.ts";
 import { identifyOnPage, RUNTIMES, scopedAgents } from "../../data/naming.ts";
 import type { DescribedProject } from "../../wiring/agentWords.ts";
 import { isSessionOnlyTool } from "../action-card/sessionPreview.ts";
@@ -52,6 +53,8 @@ export interface Card {
   /** The time that tells namesakes apart, set off from the name. */
   readonly time?: string;
   readonly project?: string;
+  /** The computer the agent runs on, where the page is fed by several (M12.06). */
+  readonly rig?: string;
   readonly action: string;
   /** What `action` answers to, said but not shown: an amber card is itself the need. */
   readonly need?: string;
@@ -344,12 +347,18 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
       }
       painted.set(row.id, kept);
       const second = oneQuoted([row.name, action], lines);
+      // Several computers feed the page: the card says which, and always since when.
+      const rig = (person?.agent.agent as Fed | undefined)?.rig;
+      const startedAt = rig === undefined ? undefined : person?.agent.session?.startedAt;
+      const time =
+        split?.[2] ?? (startedAt === undefined ? undefined : localTime(startedAt, input.timeZone));
       const card: Card = {
         key: `agent:${row.id}`,
         agentId: row.id,
         ...(person === undefined ? {} : { projectId: person.project.projectId }),
         name: split?.[1] ?? row.name,
-        ...(split?.[2] === undefined ? {} : { time: split[2] }),
+        ...(time === undefined ? {} : { time }),
+        ...(rig === undefined ? {} : { rig }),
         ...(description?.project === undefined ? {} : { project: description.project }),
         action,
         second,

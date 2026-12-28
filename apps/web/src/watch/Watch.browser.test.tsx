@@ -1,0 +1,533 @@
+import { act, StrictMode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import type { WatchAgent, WatchView } from "../../../../packages/protocol/src/index.ts";
+import { changed, everydayView } from "../../test/data/watch-source.ts";
+import { fakeRelay, type Stream } from "../../test/watch/relay-stream.ts";
+import { selectionStore } from "../city/interaction/selection.ts";
+import { movementLabels } from "../city/movement/labels.ts";
+import { DEFAULT_PROJECT_ID, filterProject, selectProject } from "../data/project.ts";
+import { dataStore } from "../data/store.ts";
+import { drawer } from "../overlays/agent-list/drawer.ts";
+import { attentionStore } from "../overlays/header/attentionSync.ts";
+import "../styles/tokens.css";
+import { type ViewSourceOptions, viewSource } from "./source.ts";
+import { WatchApp } from "./WatchApp.tsx";
+
+vi.mock(
+  "../../../engine/src/sources/git/watcher.ts",
+  async () => (await import("../wiring/livingMiniature.mocks.tsx")).watcher,
+);
+
+// M12.06: the watch page, drawn whole and fed by a relay in memory. All data is invented.
+
+const WAIT = { timeout: 30_000 };
+
+let view: Awaited<ReturnType<typeof render>> | undefined;
+let relay: ReturnType<typeof fakeRelay>;
+let stream: Stream;
+/** Every way the page asked for something, the view stream among them. */
+const asked: string[] = [];
+const viewport = { width: window.innerWidth, height: window.innerHeight };
+
+function watchEverything(): void {
+  asked.length = 0;
+  const refuse = (kind: string) =>
+    function refused(url: unknown) {
+      asked.push(`${kind} ${String(url)}`);
+      throw new Error(`${kind} on a watch`);
+    };
+  vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) => {
+    asked.push(`${init?.method ?? "GET"} ${String(url)}`);
+    if (String(url) === "/v1/view") return relay.fetch(url, init);
+    return Promise.reject(new Error("refused"));
+  });
+  vi.stubGlobal("EventSource", refuse("EventSource"));
+  vi.stubGlobal("WebSocket", refuse("WebSocket"));
+  vi.stubGlobal("XMLHttpRequest", refuse("XMLHttpRequest"));
+  vi.stubGlobal("open", refuse("window.open"));
+  vi.spyOn(navigator, "sendBeacon").mockImplementation((url) => {
+    asked.push(`sendBeacon ${String(url)}`);
+    return false;
+  });
+}
+
+interface Mounting {
+  readonly name?: string;
+  readonly signIn?: () => void;
+  readonly options?: ViewSourceOptions;
+  /** What the first stream shows; `null` for one that shows nothing yet. */
+  readonly first?: WatchView | { rigs: unknown[] } | null;
+}
+
+async function mount({ name, signIn, options, first }: Mounting = {}): Promise<void> {
+  const container = document.body.appendChild(document.createElement("div"));
+  container.id = "root";
+  const source = viewSource(options);
+  view = await render(
+    <StrictMode>
+      <WatchApp
+        source={source}
+        {...(name === undefined ? {} : { name })}
+        {...(signIn === undefined ? {} : { signIn })}
+      />
+    </StrictMode>,
+    { container },
+  );
+  await expect.poll(() => relay.asked.length, WAIT).toBeGreaterThan(0);
+  if (first === null) return;
+  await answer(first ?? everydayView());
+}
+
+/** Answers the waiting request with a stream that shows `shown`. */
+async function answer(shown: WatchView | { rigs: unknown[] }): Promise<void> {
+  await act(async () => {
+    stream = relay.last().stream();
+    stream.view(shown);
+  });
+}
+const show = (shown: WatchView | { rigs: unknown[] }) => act(async () => stream.view(shown));
+
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
+beforeEach(async () => {
+  window.localStorage.clear();
+  filterProject(null);
+  selectProject(DEFAULT_PROJECT_ID);
+  selectionStore.select(null);
+  drawer.set(false);
+  attentionStore.setState({ ready: false, feed: {} });
+  dataStore.getState().reset(DEFAULT_PROJECT_ID);
+  vi.stubEnv("VITE_TV_TEST_HOOKS", "1");
+  await page.viewport(1440, 900);
+  relay = fakeRelay();
+  watchEverything();
+});
+afterEach(async () => {
+  await view?.unmount();
+  view = undefined;
+  document.getElementById("root")?.remove();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  await page.viewport(viewport.width, viewport.height);
+});
+
+const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
+const cards = () => all('[data-testid="agent-label"]');
+const asking = () => cards().filter((card) => card.dataset.request !== undefined);
+const header = () => document.querySelector('[data-slot="header"]')?.textContent ?? "";
+const rigs = () => all('[data-testid="watch-rigs"] li');
+const rigNames = () => rigs().map((rig) => rig.textContent ?? "");
+const foot = () => document.querySelector('[data-testid="watch-foot"]')?.textContent ?? "";
+const trouble = () => document.querySelector("[data-trouble]")?.textContent ?? "";
+const rows = () => all('[data-testid="agent-list"] [role="row"]');
+const openList = () => page.getByRole("button", { name: /^Agents \d+$/ }).click(WAIT);
+const panel = () => document.querySelector<HTMLElement>('[data-testid="watch-panel"]');
+/** Everything a reader or a screen reader could be told. */
+const told = () =>
+  [
+    document.body.textContent,
+    ...all("[title], [aria-label]").flatMap((e) => [e.title, e.getAttribute("aria-label")]),
+    document.title,
+  ].join("\n");
+
+const peopleOf = (shown: WatchView) =>
+  shown.rigs.flatMap((rig) => (rig.online ? rig.state.projects.flatMap((p) => p.agents) : []));
+
+/** What must never be said of a page that only watches. */
+const NEVER = [
+  /Recent activity unavailable/i,
+  /Engine offline/i,
+  /paired/i,
+  /Open session/i,
+  /Review here/i,
+  /terminal/i,
+  /Answer needed/i,
+  /Permission needed/i,
+  /Using a tool/i,
+  /unavailable/i,
+  /taskville (demo|init)/i,
+  /approve|permission/i,
+];
+
+describe("the header", () => {
+  it("lists the rigs where the projects stand, and when a silent one was last heard", async () => {
+    const shown = everydayView();
+    await mount({ first: shown });
+    await expect.poll(rigNames, WAIT).toHaveLength(3);
+    expect(rigNames()[0]).toBe("Paper Tern · online");
+    expect(rigNames()[1]).toBe("Spool Heron · online");
+    expect(rigNames()[2]).toMatch(/^Copper Snipe · offline.*last heard \d\d:\d\d/);
+    expect(rigs()[2]?.title).toMatch(/last heard \d\d:\d\d/i);
+    expect(header()).toContain("Taskville");
+    expect(
+      page.getByRole("button", { name: /^(All projects|Kite Fen|Lantern Shoal)$/i }).elements(),
+    ).toEqual([]);
+  });
+
+  it("says never heard where no time was sent, and takes its wordmark as told", async () => {
+    await mount({
+      name: "Lantern Works",
+      first: { rigs: [{ name: "Copper Snipe", online: false }] },
+    });
+    await expect.poll(rigNames, WAIT).toHaveLength(1);
+    expect(rigNames()[0]).toMatch(/never heard/);
+    await expect.poll(header, WAIT).toContain("Lantern Works");
+    expect(header()).not.toContain("Taskville");
+  });
+
+  it("says that there are no rigs yet", async () => {
+    await mount({ first: { rigs: [] } });
+    await expect.poll(header, WAIT).toContain("No rigs yet");
+    expect(foot()).toBe("Watch only");
+    expect(cards()).toHaveLength(0);
+  });
+
+  it("counts many rigs in one line, which opens their list", async () => {
+    const many = Array.from({ length: 16 }, (_, at) => ({
+      name: `Rig ${at + 1}`,
+      online: at % 4 !== 0,
+      ...(at % 4 !== 0 ? { state: { sessionName: "Tern", projects: [] } } : {}),
+    }));
+    await mount({ first: { rigs: many } });
+    const all16 = page.getByRole("button", { name: /16 rigs, 4 offline/ });
+    await all16.click(WAIT);
+    await expect.poll(rigs, WAIT).toHaveLength(16);
+    expect(foot()).toBe("Watch only · 16 rigs");
+  });
+
+  it("collapses the rigs on a narrow page", async () => {
+    await page.viewport(390, 844);
+    await mount();
+    await expect
+      .element(page.getByRole("button", { name: /3 rigs, 1 offline/ }), WAIT)
+      .toBeVisible();
+  });
+
+  it("shows one rig that cannot be read by its place, and keeps the others", async () => {
+    const shown = everydayView();
+    const [first, second, third] = shown.rigs;
+    await mount({ first: { rigs: [first, { name: "Spool Heron", online: true }, third] } });
+    await expect.poll(() => rigNames()[1], WAIT).toBe("Spool Heron · not readable");
+    await show({ rigs: [first, { online: true }, third, second] });
+    await expect.poll(() => rigNames()[1], WAIT).toBe("Rig 2 · not readable");
+    await expect.poll(() => cards().length, WAIT).toBeGreaterThan(0);
+  });
+});
+
+describe("the cards", () => {
+  it("say the name, the start, the project, the word and the rig", async () => {
+    const shown = everydayView();
+    await mount({ first: shown });
+    await expect.poll(() => cards().length, WAIT).toBe(peopleOf(shown).length);
+    await expect
+      .poll(() => cards().filter((c) => /(Tern|Heron)$/.test(c.textContent ?? "")), WAIT)
+      .toHaveLength(peopleOf(shown).length);
+    const sessions = cards().filter((c) => !(c.textContent ?? "").startsWith("Helper"));
+    for (const card of sessions) expect(card.textContent).toMatch(/\d\d:\d\d/);
+    expect(cards().some((c) => (c.textContent ?? "").startsWith("Helper"))).toBe(true);
+    await expect.poll(asking, WAIT).toHaveLength(2);
+    for (const card of asking()) {
+      await expect.poll(() => card.textContent, WAIT).toContain("Needs you");
+      expect(card.textContent).toMatch(/\d+s|\d+m/);
+    }
+    for (const never of NEVER) expect(told()).not.toMatch(never);
+    expect(foot()).toBe("Watch only · 3 rigs");
+  });
+
+  it("keeps the words for what is not known", async () => {
+    const [asker, worker, stranger] = peopleOf(everydayView()).filter((a) => a.kind === "session");
+    const shown = changed(everydayView(), (a): Partial<WatchAgent> => {
+      if (a.id === asker?.id) {
+        return { activity: "needs_you", possibly: true, needsSince: undefined };
+      }
+      if (a.id === worker?.id) return { activity: "working", needsSince: undefined };
+      if (a.id === stranger?.id) {
+        return { kind: "unknown", activity: "unknown", start: undefined, needsSince: undefined };
+      }
+      return { activity: "testing", needsSince: undefined };
+    });
+    await mount({ first: shown });
+    await expect.poll(asking, WAIT).toHaveLength(1);
+    const card = asking()[0] as HTMLElement;
+    await expect.poll(() => card.textContent, WAIT).toContain("Possibly needs you");
+    // No time was told: no wait is counted, in the city or in the list.
+    expect(card.textContent).not.toMatch(/\d+s\b|\d+m\b/);
+    await openList();
+    await expect.poll(rows, WAIT).toHaveLength(peopleOf(shown).length);
+    const listed = rows().map((r) => r.textContent ?? "");
+    expect(listed.filter((t) => t.includes("Working"))).toHaveLength(1);
+    expect(listed.filter((t) => t.includes("Unknown"))).not.toHaveLength(0);
+    expect(
+      listed.filter((t) => t.includes("Paper Tern") || t.includes("Spool Heron")),
+    ).toHaveLength(listed.length);
+    for (const never of NEVER) expect(told()).not.toMatch(never);
+  });
+
+  it("say the same in the compact size", async () => {
+    await page.viewport(480, 360);
+    await mount();
+    await expect.poll(asking, WAIT).toHaveLength(2);
+    for (const card of asking())
+      await expect.poll(() => card.textContent, WAIT).toContain("Needs you");
+    for (const never of NEVER) expect(told()).not.toMatch(never);
+  });
+
+  it("say that there is more than the rig sent", async () => {
+    const shown = everydayView();
+    const [rig] = shown.rigs;
+    if (!rig?.online) throw new Error("fixture");
+    await mount({
+      first: { rigs: [{ ...rig, state: { ...rig.state, more: true } }] },
+    });
+    await openList();
+    await expect.poll(() => document.body.textContent, WAIT).toContain("and more");
+  });
+});
+
+describe("an agent's panel", () => {
+  it("says what was sent and nothing else", async () => {
+    await mount();
+    await expect.poll(asking, WAIT).toHaveLength(2);
+    await act(async () => (asking()[0] as HTMLElement).click());
+    await expect.poll(panel, WAIT).not.toBeNull();
+    const text = panel()?.textContent ?? "";
+    expect(text).toContain("Needs you");
+    expect(text).toMatch(/Paper Tern|Spool Heron/);
+    expect(text).toMatch(/Started \d\d:\d\d/);
+    expect(document.querySelector('[data-testid="action-card"]')).toBeNull();
+    expect(panel()?.querySelectorAll('[role="tab"], input, textarea, pre, a')).toHaveLength(0);
+    for (const never of NEVER) expect(text).not.toMatch(never);
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(panel, WAIT).toBeNull();
+  });
+
+  it("names the one a helper helps", async () => {
+    await mount();
+    await expect.poll(() => cards().length, WAIT).toBeGreaterThan(0);
+    const helper = () => cards().find((c) => (c.textContent ?? "").startsWith("Helper"));
+    await expect.poll(helper, WAIT).toBeDefined();
+    await act(async () => (helper() as HTMLElement).click());
+    await expect.poll(() => panel()?.textContent ?? "", WAIT).toContain("Helper of");
+  });
+});
+
+describe("watch only", () => {
+  /** Presses everything, opens everybody and tries every key. */
+  async function tryEverything(): Promise<void> {
+    await openList();
+    await expect.poll(rows, WAIT).not.toHaveLength(0);
+    for (const row of rows()) await act(async () => row.click());
+    drawer.set(false);
+    for (const card of cards()) await act(async () => card.click());
+    const settings = page.getByRole("button", { name: "Settings" });
+    await settings.click(WAIT);
+    for (const input of all("#settings-panel-body input")) await act(async () => input.click());
+    for (const button of all("#settings-panel-body button")) await act(async () => button.click());
+    await settings.click(WAIT);
+    for (const button of all("button")) await act(async () => button.click());
+    for (const key of "123456789nlhf[]amqrstx?/") {
+      await userEvent.keyboard(key === "[" ? "[[" : key);
+    }
+    await userEvent.keyboard("{Alt>}{Shift>}n{/Shift}{/Alt}{Escape}{Escape}{Enter}{Tab}{Enter}");
+  }
+
+  it("asks for the view stream and nothing else, whatever is done", async () => {
+    await mount();
+    await expect.poll(asking, WAIT).toHaveLength(2);
+    await tryEverything();
+    expect(new Set(asked)).toEqual(new Set(["GET /v1/view"]));
+    expect(all("a[href]")).toHaveLength(0);
+    // No History, by button, by key or in the list of keys.
+    expect(page.getByRole("button", { name: /^History$/ }).elements()).toEqual([]);
+  });
+
+  it("offers no key and no setting that means nothing here", async () => {
+    await mount();
+    await page.getByRole("button", { name: "Settings" }).click(WAIT);
+    const body = () => document.querySelector("#settings-panel-body")?.textContent ?? "";
+    await expect.poll(body, WAIT).toContain("Single-key shortcuts");
+    for (const gone of [
+      /History/,
+      /Live tab/,
+      /Hide code/,
+      /teammate/i,
+      /session files/i,
+      /Chime only/,
+    ]) {
+      expect(body()).not.toMatch(gone);
+    }
+  });
+
+  it("shows nothing that is not on the safe list, and says nothing of it", async () => {
+    const written: string[] = [];
+    for (const level of ["log", "info", "warn", "error", "debug"] as const) {
+      vi.spyOn(console, level).mockImplementation((...parts) => {
+        written.push(parts.map((part) => String((part as Error)?.stack ?? part)).join(" "));
+      });
+    }
+    const shown = everydayView();
+    const [one, two] = shown.rigs;
+    if (!one?.online || !two?.online) throw new Error("fixture");
+    const spiked = {
+      ...one,
+      state: {
+        ...one.state,
+        projects: one.state.projects.map((p) => ({
+          ...p,
+          agents: p.agents.map((a) => ({ ...a, prompt: "CANARY-agent" })),
+        })),
+      },
+    };
+    await mount({ first: { rigs: [spiked, { ...two, path: "CANARY-rig" }] } });
+    await expect
+      .poll(() => rigNames().filter((r) => r.includes("not readable")), WAIT)
+      .toHaveLength(2);
+    await show({ rigs: [{ ...one, secret: "CANARY-offline", online: false }] });
+    await act(async () => stream.write("event: view\ndata: CANARY-not-json\n\n"));
+    await show({ rigs: [], note: "CANARY-outside" } as { rigs: unknown[] });
+    await new Promise((done) => setTimeout(done, 500));
+    expect(document.documentElement.outerHTML).not.toContain("CANARY");
+    expect(written.join("\n")).not.toContain("CANARY");
+    expect(location.href).not.toContain("CANARY");
+  });
+});
+
+describe("the connection", () => {
+  it("opens a new stream at the end of one, and nobody leaves or moves", async () => {
+    const shown = everydayView();
+    await mount({ first: shown });
+    await expect.poll(asking, WAIT).toHaveLength(2);
+    // The city has come to rest.
+    await expect
+      .poll(() => cards().filter((c) => c.textContent?.includes("on the way")), WAIT)
+      .toHaveLength(0);
+    await new Promise((done) => setTimeout(done, 2_000));
+    const places = () =>
+      cards()
+        .map((c) => `${c.dataset.card} ${c.style.transform}`)
+        .sort();
+    const before = places();
+    const seen: string[] = [];
+    const observer = new MutationObserver(() => {
+      if (/offline\.|No connection|Connecting/.test(trouble())) seen.push(trouble());
+      if (cards().length !== before.length) seen.push(`${cards().length} cards`);
+    });
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+    const count = relay.asked.length;
+    await act(async () => stream.end());
+    await expect.poll(() => relay.asked.length, WAIT).toBe(count + 1);
+    await answer(shown);
+    await new Promise((done) => setTimeout(done, 1_000));
+    observer.disconnect();
+    expect(seen).toEqual([]);
+    expect(places()).toEqual(before);
+  });
+
+  it("says that the sign-in is gone, empties the city and offers to sign in again", async () => {
+    const signIn = vi.fn();
+    await mount({ signIn });
+    await expect.poll(asking, WAIT).toHaveLength(2);
+    await act(async () => stream.end());
+    await expect.poll(() => relay.asked.length, WAIT).toBeGreaterThan(1);
+    await act(async () => relay.last().answer(401));
+    await expect.poll(trouble, WAIT).toContain("Your sign-in has ended.");
+    await expect.poll(cards, WAIT).toHaveLength(0);
+    await page.getByRole("button", { name: "Sign in again" }).click(WAIT);
+    expect(signIn).toHaveBeenCalledOnce();
+    for (const never of NEVER) expect(told()).not.toMatch(never);
+  });
+
+  it("says that there are too many viewers", async () => {
+    await mount({ first: null });
+    await act(async () => relay.last().answer(429, { "retry-after": "15" }));
+    await expect.poll(trouble, WAIT).toContain("Too many viewers. Trying again later.");
+  });
+
+  it("says that there is no connection, and since when", async () => {
+    await mount({ first: null });
+    await act(async () => relay.last().refuse());
+    await expect.poll(trouble, WAIT).toMatch(/No connection since \d\d:\d\d\./);
+    for (const never of NEVER) expect(told()).not.toMatch(never);
+  });
+
+  it("asks again when the tab is shown again", async () => {
+    await mount({ first: null });
+    await act(async () => relay.last().refuse());
+    await expect.poll(trouble, WAIT).toContain("No connection");
+    const count = relay.asked.length;
+    await act(async () => window.dispatchEvent(new Event("online")));
+    await expect.poll(() => relay.asked.length, WAIT).toBeGreaterThan(count);
+    await answer(everydayView());
+    await expect.poll(trouble, WAIT).toBe("");
+  });
+});
+
+describe("what rigs send", () => {
+  const one = (name: string, agents: unknown[], project = "Kite Fen") => ({
+    name,
+    online: true,
+    state: {
+      sessionName: "Tern",
+      projects: [{ id: "a".repeat(16), name: project, agents }],
+    },
+  });
+  const agent = (n: number, more: Record<string, unknown> = {}) => ({
+    id: n.toString(16).padStart(16, "0"),
+    kind: "session",
+    activity: "testing",
+    ...more,
+  });
+  const helper = (n: number, of: number) => agent(n, { kind: "helper", parent: agent(of).id });
+
+  it("is drawn as text in its own direction, never in an address or a class", async () => {
+    const rtl = "שלום עולם";
+    const longest = "W".repeat(24);
+    const markup = "<img src=x onerror=1>";
+    await mount({ first: { rigs: [one(rtl, [agent(1)], longest), one(markup, [agent(2)])] } });
+    await expect.poll(() => cards().length, WAIT).toBe(2);
+    await expect.poll(rigNames, WAIT).toHaveLength(2);
+    for (const name of [rtl, longest, markup]) {
+      await expect.poll(() => all("bdi").some((b) => b.textContent === name), WAIT).toBe(true);
+    }
+    expect(all("img")).toHaveLength(0);
+    const marked = all("[class], [href], [src], [data-project], [data-agent-id]")
+      .flatMap((e) => [...e.attributes].filter((a) => /^(class|href|src|data-)/.test(a.name)))
+      .map((a) => a.value)
+      .join(" ");
+    for (const name of [rtl, longest, markup]) expect(marked).not.toContain(name);
+    expect(location.href).not.toContain(longest);
+    for (const card of cards()) {
+      expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth + 1);
+    }
+  });
+
+  it("stands the first and the last years, and an empty rig", async () => {
+    await mount({
+      first: {
+        rigs: [
+          one("Paper Tern", [
+            agent(1, { start: "0000-01-01T00:00Z" }),
+            agent(2, { activity: "needs_you", needsSince: "9999-12-31T23:59:58Z" }),
+            agent(3, { activity: "needs_you", needsSince: "0000-01-01T00:00:00Z" }),
+          ]),
+          one("Spool Heron", []),
+          { name: "Copper Snipe", online: false, lastHeard: "0000-01-01T00:00:00Z" },
+        ],
+      },
+    });
+    await expect.poll(() => cards().length, WAIT).toBe(3);
+    await expect.poll(asking, WAIT).toHaveLength(2);
+    expect(told()).not.toMatch(/Invalid|NaN|undefined/);
+    expect(rigNames()[1]).toBe("Spool Heron · online");
+  });
+
+  it("stands 200 agents, with a circle, a missing parent and an ID twice", async () => {
+    const many = Array.from({ length: 196 }, (_, at) => agent(at + 10));
+    const odd = [helper(1, 2), helper(2, 1), helper(3, 999), agent(3), agent(4)];
+    await mount({ first: { rigs: [one("Paper Tern", [...odd, ...many].slice(0, 200))] } });
+    await openList();
+    await expect.poll(() => movementLabels.getSnapshot().length, WAIT).toBe(199);
+  });
+});
