@@ -242,3 +242,45 @@ describe("the city store", () => {
     expect(selectScopedRequests(store.getState())).toEqual([]);
   });
 });
+
+// M11.45: while a project is not live, nobody knows whether its agents still wait, so their waits
+// stop at the time kept here, one for each project.
+describe("until when a project was last known to be up to date", () => {
+  const known = (store: ReturnType<typeof createCityStore>) =>
+    ["pa", "pb"].map((id) => view(store, id).knownAt);
+
+  it("is now, and so not kept, while the project is live", () => {
+    const { store } = twoProjects();
+    expect(known(store)).toEqual([undefined, undefined]);
+  });
+
+  it("is when the project fell behind, and no other project's", () => {
+    let clock = NOW;
+    const { store } = twoProjects(() => clock);
+    clock = NOW + 10_000;
+    store.getState().setProjectConnection("pa", "stale");
+    clock = NOW + 20_000;
+    store.getState().setProjectConnection("pa", "failed", "bad_response");
+    expect(known(store)).toEqual([NOW + 10_000, undefined]);
+    store.getState().setProjectConnection("pa", "live");
+    expect(known(store)).toEqual([undefined, undefined]);
+  });
+
+  it("is no later than the engine was last heard, once it goes silent", () => {
+    let clock = NOW;
+    const { store } = twoProjects(() => clock);
+    clock = NOW + 10_000;
+    store.getState().setProjectConnection("pa", "stale");
+    clock = NOW + 60_000;
+    for (const id of ["pa", "pb"]) {
+      store.getState().setProjectConnection(id, "stale", undefined, NOW + 30_000);
+    }
+    // The one that was behind already keeps its earlier time.
+    expect(known(store)).toEqual([NOW + 10_000, NOW + 30_000]);
+    // Fallen behind after the last word, it is known only to that word.
+    store.getState().setProjectConnection("pa", "live");
+    store.getState().setProjectConnection("pa", "stale");
+    store.getState().setProjectConnection("pa", "stale", undefined, NOW + 30_000);
+    expect(known(store)).toEqual([NOW + 30_000, NOW + 30_000]);
+  });
+});

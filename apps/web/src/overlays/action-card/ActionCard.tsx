@@ -428,6 +428,7 @@ function CardBody({
   const projectState = useData((s) => s.state, store);
   const resetGeneration = useData((s) => s.resetGeneration, store);
   const connection = useData((s) => s.connection, store);
+  const knownAt = useData((s) => s.knownAt, store);
   const session = useData(
     (s) =>
       target.sessionId === undefined ? undefined : recordOf(s.state?.sessions, target.sessionId),
@@ -909,13 +910,8 @@ function CardBody({
       )}
     </div>
   );
-  // While the project is not live the wait stops at the last time it was known, as on the card
-  // in the city (M11.45). A recording's runs with its own clock.
-  const until =
-    readOnly || projectId === null
-      ? now
-      : knownUntil(projectId, target.requestId, connection === "live", now);
-  const since = formatWaiting(until - target.sinceMs);
+  // The same number as on the card in the city (M11.45). A recording's runs with its own clock.
+  const since = formatWaiting(knownUntil(knownAt, now) - target.sinceMs);
   const need = target.heuristic === true ? "Possibly needs you" : "Needs you";
   const waited = (
     <p className={styles.waited} data-testid="action-card-waited">

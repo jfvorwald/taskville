@@ -20,37 +20,11 @@ export function forgetNumbers(): void {
   NUMBERS.history.clear();
 }
 
-// M11.45: while a project is not live, nobody knows whether its agents still wait, so the wait on
-// its requests stops at the last time it was known.
-
-/** When each request was last known to be open. */
-const known = new Map<string, number>();
-/** When the engine was last heard, while it is offline: what the header's sentence counts from. */
-let heard: number | undefined;
-
-export function heardLast(at: number | undefined): void {
-  heard = at;
-}
-
 /**
- * Until when this request is known to have waited: `at` while its project is live, and else the
- * last time it was, or the engine's last word where that is earlier.
+ * Until when a request is known to have waited (M11.45). While its project is not live nobody knows
+ * whether it still does, and the city keeps the last time it was known: `knownAt`.
  */
-export function knownUntil(
-  projectId: string,
-  requestId: string,
-  live: boolean,
-  at: number,
-): number {
-  const key = JSON.stringify([projectId, requestId]);
-  const before = known.get(key) ?? at;
-  const until = live ? at : Math.min(before, heard ?? before);
-  known.set(key, until);
-  return until;
-}
-
-/** Where the wait of a card of the live city has stopped. A recording's cards are never here. */
-const stopped = new WeakMap<Card, number>();
+export const knownUntil = (knownAt: number | undefined, at: number): number => knownAt ?? at;
 
 export interface CardListProps {
   readonly store: DataStore;
@@ -85,10 +59,9 @@ export function useCardList(props: CardListProps) {
     ownStore.current = store;
   }
   const source = projects ?? own.current;
-  const connection = connectionOf ?? (() => store.getState().connection);
   /** Every card there should be at `at`, best first. */
-  const listed = (at: number): readonly Card[] => {
-    const cards = model({
+  const listed = (at: number): readonly Card[] =>
+    model({
       rows,
       projects: source(),
       selectedId,
@@ -97,20 +70,10 @@ export function useCardList(props: CardListProps) {
       history: mode === "history",
       surface,
       paired,
-      connectionOf: connection,
+      connectionOf: connectionOf ?? (() => store.getState().connection),
       now: at,
       timeZone,
     });
-    if (mode === "history") return cards;
-    for (const card of cards) {
-      if (card.request === undefined || card.projectId === undefined) continue;
-      const live = connection(card.projectId) === "live";
-      const until = knownUntil(card.projectId, card.request.id, live, at);
-      if (live) stopped.delete(card);
-      else stopped.set(card, until);
-    }
-    return cards;
-  };
   return { rows, breakTime, listed };
 }
 
@@ -118,4 +81,4 @@ export function useCardList(props: CardListProps) {
 export const waited = (card: Card, at: number): string | undefined =>
   card.request === undefined
     ? undefined
-    : formatWaiting((stopped.get(card) ?? at) - Date.parse(card.request.openedAt));
+    : formatWaiting(knownUntil(card.request.knownAt, at) - Date.parse(card.request.openedAt));

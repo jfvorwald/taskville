@@ -1,9 +1,8 @@
 import { StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { render, renderHook } from "vitest-browser-react";
+import { render } from "vitest-browser-react";
 import { BRIDGE_SOURCE_ID } from "../../../../../packages/domain/src/reducer/attention/index.ts";
-import { replay } from "../../../../../packages/domain/src/reducer/index.ts";
 import {
   at,
   eventLog,
@@ -16,11 +15,9 @@ import {
 } from "../../../test/data/fake-city-engine.ts";
 import { App } from "../../App.tsx";
 import { selectionStore } from "../../city/interaction/selection.ts";
-import type { LabelStore, MovementLabel } from "../../city/movement/labels.ts";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
-import { createDataStore } from "../../data/store.ts";
 import { appEngine } from "../../wiring/livingMiniature.fixture.tsx";
-import { forgetNumbers, heardLast, useCardList, waited } from "./list.ts";
+import { forgetNumbers } from "./list.ts";
 import styles from "./miniature.module.css";
 import "../../styles/tokens.css";
 
@@ -225,55 +222,30 @@ it("stops the wait of one project that is behind, and no other", async () => {
   expect(waits("q")).toBeGreaterThan(other);
 });
 
-/** The wait of one request, listed at each of these times, where its project is as `said`. */
-async function listedAs(mode: "live" | "history") {
-  const emit = eventLog("p");
-  const state = replay("p", [
-    register(emit, "a"),
-    emit("request.opened", { requestId: "r1", kind: "input" }, { agentId: "a" }),
-  ]);
-  const row: MovementLabel = {
-    id: "a",
-    name: "a",
-    status: "Needs you",
-    state: "waiting",
-    urgent: true,
-    onTheWay: false,
-  };
-  const rows = [row];
-  const labels = { subscribe: () => () => {}, getSnapshot: () => rows } as unknown as LabelStore;
-  const said = { connection: "live" as "live" | "stale" };
-  const { result } = await renderHook(() =>
-    useCardList({
-      store: createDataStore(),
-      labels,
-      projects: () => [{ projectId: "p", state, attention: [] }],
-      connectionOf: () => said.connection,
-      selectedId: null,
-      mode,
-      surface: "browser",
-    }),
+// The review of the branch (job 750): the engine is heard while a recording is shown and no card of
+// the live city is, so the time is the city's to keep, not the cards'.
+it("stops at the last contact when that came while History was shown", async () => {
+  await page.viewport(1440, 900);
+  const { engine, opened } = await city();
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  const back = page.getByRole("button", { name: /Back to live/u });
+  await expect.element(back, WAIT).toBeVisible();
+  await later(5_000);
+  const state = { down: true };
+  engine.fail(
+    (url) => state.down && isStream(url),
+    () => new Response("{}", { status: 503 }),
+    1_000_000,
   );
-  return (seconds: number, connection: "live" | "stale", last?: number) => {
-    said.connection = connection;
-    heardLast(last === undefined ? undefined : Date.parse(at(last)));
-    const now = Date.parse(at(seconds));
-    const [card] = result.current.listed(now);
-    if (card === undefined) throw new Error("no card");
-    return waited(card, now);
-  };
-}
-
-it("holds a stopped wait while a project is read again, and leaves a recording's alone", async () => {
-  const live = await listedAs("live");
-  expect(live(10, "live")).toBe("10s");
-  expect(live(30, "stale", 8)).toBe("8s");
-  // The engine is back and this project is still behind: the wait does not creep on.
-  expect(live(40, "stale")).toBe("8s");
-  expect(live(50, "live")).toBe("50s");
-
-  const past = await listedAs("history");
-  expect(past(10, "live")).toBe("10s");
-  expect(past(30, "stale", 8)).toBe("30s");
-  heardLast(undefined);
+  engine.heartbeat();
+  const heard = Date.now();
+  await later(4_000);
+  engine.drop();
+  await later(3_000);
+  await back.click();
+  await vi.waitFor(() => expect(card("p")).not.toBeNull(), WAIT);
+  await vi.waitFor(() => expect(sentenceAge()).not.toBeNaN(), WAIT);
+  const known = Math.floor((heard - opened) / 1000);
+  await vi.waitFor(() => expect(Math.abs(waits("p") - known)).toBeLessThanOrEqual(1), WAIT);
+  expect(waits("q")).toBe(waits("p"));
 });
