@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { searchPathOnly } from "@taskville/engine/src/config/programs.ts";
 import { demo } from "./commands/demo.ts";
 import { doctor } from "./commands/doctor.ts";
 import { events } from "./commands/events.ts";
@@ -23,6 +24,9 @@ import { drained, type Io } from "./context.ts";
 import { CliError, EXIT } from "./errors.ts";
 import { PACKAGE_ROOT } from "./package-root.ts";
 import { askHidden, askYes, firstLine } from "./watch/ask.ts";
+
+// Before anything is started by name: `git` in `init`, the browser, `pnpm`.
+searchPathOnly();
 
 /** The repository root when running from a source checkout (this file is apps/cli/src/main.ts). */
 const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));

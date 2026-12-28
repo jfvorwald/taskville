@@ -1,7 +1,10 @@
 import { execFile } from "node:child_process";
+import { searchPathOnly } from "../../config/programs.ts";
 
 // Runs git for the watcher (ARCHITECTURE.md 8.2): read-only commands only, through execFile
 // with an argument array (never a shell), bounded in time and output.
+
+searchPathOnly();
 
 /** Runs `git <args>` in `cwd` and resolves with its stdout. Rejects on any failure. */
 export type GitRunner = (cwd: string, args: readonly string[]) => Promise<string>;
