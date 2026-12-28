@@ -23,7 +23,7 @@ export default defineConfig({
   },
 });
 
-function rewriteOrigin(target: string) {
+export function rewriteOrigin(target: string) {
   return (proxy: {
     on(
       event: "proxyReq",
