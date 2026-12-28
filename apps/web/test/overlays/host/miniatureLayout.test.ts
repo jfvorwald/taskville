@@ -1749,3 +1749,55 @@ describe("a card chosen while somebody walks", () => {
     expect(found.overflow).toEqual([]);
   });
 });
+
+describe("two cards offered a move, whose lines cross", () => {
+  // Two requests, the first of which alone has somewhere better to go: left of its own robot.
+  const own = body(600, 500);
+  const far = body(900, 500);
+  const walls: Rect[] = [
+    { left: 935, top: 230, right: 1440, bottom: 850 },
+    { left: 680, top: 515, right: 1440, bottom: 850 },
+    { left: 680, top: 420, right: 865, bottom: 510 },
+    { left: 830, top: 230, right: 935, bottom: 410 },
+    { left: 1015, top: 64, right: 1440, bottom: 230 },
+    { left: 680, top: 64, right: 1440, bottom: 134 },
+    { left: 16, top: 64, right: 755, bottom: 242 },
+    { left: 16, top: 512, right: 865, bottom: 850 },
+  ];
+  const size = { width: 250, height: 74, decision: true };
+  const cards: LayoutCard[] = [
+    { id: "a", ...size, body: own },
+    { id: "b", ...size, body: far },
+  ];
+  const previous = new Map([
+    ["a", { left: 760, top: 140 }],
+    ["b", { left: 420, top: 250 }],
+  ]);
+  const offer = (offered: readonly string[], walking: Rect[] = []) =>
+    layoutCards({
+      viewport: VIEW,
+      reserved: [...CHROME, own, far, ...walls],
+      people: [own, far],
+      walking,
+      previous,
+      cards: cards.map((card) => ({ ...card, arrival: offered.includes(card.id) })),
+    }).placed;
+  const uncrossed = (placed: readonly PlacedCard[]) =>
+    misread({
+      viewport: VIEW,
+      reserved: [own, far],
+      cards,
+      previous: new Map(placed.map((card) => [card.id, card])),
+    }).size === 0;
+
+  it("moves the one that can, though it chooses before the other's line is down", () => {
+    expect(uncrossed(offer([]))).toBe(false);
+    expect(uncrossed(offer(["a"]))).toBe(true);
+    expect(uncrossed(offer(["b"]))).toBe(false);
+    expect(uncrossed(offer(["a", "b"]))).toBe(true);
+  });
+
+  it("moves nobody who stands for the line of one who passes", () => {
+    expect(offer(["a", "b"], [far])[0]).toMatchObject({ left: 760, top: 140 });
+  });
+});

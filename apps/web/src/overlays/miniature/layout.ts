@@ -252,6 +252,8 @@ interface Board {
   readonly reserved: readonly Rect[];
   /** Whoever walks, while the card being placed keeps a few steps clear of them. */
   readonly apart: readonly Rect[];
+  /** Lines that stand, of cards yet to be placed, which the card being placed must see too. */
+  readonly present: readonly Segment[];
   readonly placed: PlacedCard[];
   /** Each person's body, and the ring at their feet. */
   readonly rings: readonly { readonly body: Rect; readonly ring: Rect }[];
@@ -268,6 +270,7 @@ const emptyBoard = (
   close,
   anywhere,
   apart: [],
+  present: [],
   placed: [],
   rings: (request.people ?? []).map((body) => ({ body, ring: ringOf(body) })),
 });
@@ -319,6 +322,12 @@ function candidate(
     if (line !== undefined && crosses(line, boxAt(other, other))) return undefined;
     if (other.line !== undefined && crosses(other.line, box)) return undefined;
     if (line !== undefined && other.line !== undefined && meet(line, other.line)) {
+      crossed = true;
+      cost += CROSSED;
+    }
+  }
+  for (const other of board.present) {
+    if (line !== undefined && meet(line, other)) {
       crossed = true;
       cost += CROSSED;
     }
@@ -593,10 +602,25 @@ function regrown(card: LayoutCard, { left, top, width, height }: Before): Point[
   ].filter((at) => at.left !== left || at.top !== top);
 }
 
+/** The lines that others who stand have now, whose cards have yet to be placed. */
+function linesToCome({ request, placed }: Board, card: LayoutCard): Segment[] {
+  const walking = new Set(request.walking);
+  return request.cards.flatMap((other) => {
+    const last = request.previous?.get(other.id);
+    if (last === undefined || other.id === card.id) return [];
+    if (other.body !== undefined && walking.has(other.body)) return [];
+    if (placed.some((at) => at.id === other.id)) return [];
+    return lineBetween(other.body, boxAt(other, last)) ?? [];
+  });
+}
+
 /** The place it had, while nothing lies there and its line is still short enough. */
-function kept(board: Board, card: LayoutCard): Candidate | undefined {
-  const last = board.request.previous?.get(card.id);
+function kept(onto: Board, card: LayoutCard): Candidate | undefined {
+  const last = onto.request.previous?.get(card.id);
   if (last === undefined) return undefined;
+  // One offered a move sees the lines of those yet to choose: of two that cross, the first would
+  // otherwise find nothing wrong, and where the other cannot move they would stay crossed.
+  const board = card.arrival === true ? { ...onto, present: linesToCome(onto, card) } : onto;
   const corner = candidate(board, card, last);
   // It grows the other way where it must, and not up to somebody else unless the viewer holds it.
   const stuck = corner === undefined || (corner.poor > 0 && card.held !== true);
