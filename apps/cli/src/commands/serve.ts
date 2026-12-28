@@ -24,6 +24,7 @@ import {
 import { wirePermissionBridge } from "@taskville/engine/src/bridge/wire.ts";
 import { loadConfig } from "@taskville/engine/src/config/config.ts";
 import { ensureHome, ensurePrivateDir } from "@taskville/engine/src/config/home.ts";
+import { privateFilesProblem } from "@taskville/engine/src/config/private-files.ts";
 import { replaceFile } from "@taskville/engine/src/config/replace-file.ts";
 import { resolveWebDir } from "@taskville/engine/src/config/web-dir.ts";
 import { type EvidenceStore, openEvidenceStore } from "@taskville/engine/src/evidence/index.ts";
@@ -603,6 +604,9 @@ export async function runEngine(
   prepare?: () => Promise<void>,
 ): Promise<number> {
   const { io, home } = context;
+  // Before anything is made or built.
+  const refusal = privateFilesProblem(io.platform);
+  if (refusal !== undefined) throw new CliError(EXIT.failure, refusal);
   const release = await acquireLock(home);
   try {
     const running = await liveEngine(home);
