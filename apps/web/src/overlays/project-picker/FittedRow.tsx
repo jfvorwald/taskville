@@ -1,6 +1,7 @@
 import {
   type ComponentProps,
   type ReactNode,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -34,7 +35,18 @@ export function FittedRow({ most, watch, children, ...rest }: FittedRowProps) {
     followWindow,
     () => `${window.innerWidth} x ${window.innerHeight}`,
   );
-  const state = `${size} ${most} ${watch}`;
+  // Another theme's font, or History taking another width: then what stands beside the row, or the
+  // room it keeps free, has another size.
+  const [turn, setTurn] = useState(0);
+  useEffect(() => {
+    const box = row.current;
+    const observer = new ResizeObserver(() => setTurn((last) => last + 1));
+    for (const other of box?.parentElement?.children ?? []) {
+      if (other !== box) observer.observe(other, { box: "border-box" });
+    }
+    return () => observer.disconnect();
+  }, []);
+  const state = `${turn} ${size} ${most} ${watch}`;
   const [fit, setFit] = useState({ state, room: most });
   const room = fit.state === state ? fit.room : most;
   useLayoutEffect(() => {
@@ -42,7 +54,8 @@ export function FittedRow({ most, watch, children, ...rest }: FittedRowProps) {
     if (box && room > 0 && box.scrollWidth > box.clientWidth + 1) setFit({ state, room: room - 1 });
   });
   return (
-    <InteractiveRegion {...rest} ref={row}>
+    // What is drawn only while it has the focus is gone once it leaves.
+    <InteractiveRegion {...rest} ref={row} onBlur={() => setTurn((last) => last + 1)}>
       {children(room)}
     </InteractiveRegion>
   );

@@ -134,6 +134,11 @@
   text-overflow: ellipsis;
 }
 
+/* Every project is in the row: the list has nothing to add. */
+.filters > .picker[data-spare]:not(:focus) {
+  display: none;
+}
+
 /* At the narrowest desktop widths the list beside the filters gives up some of its width, so
    that the projects and who needs you do not meet. */
 @media (max-width: 1279px) {
@@ -238,8 +243,8 @@
   flex: none;
   align-items: center;
   margin-inline-start: auto;
-  /* History, then sound and settings. */
-  margin-inline-end: calc(var(--tv-history-width, 100px) + 108px);
+  /* History, then sound and settings. Part of its own size, which the filters' row follows. */
+  padding-inline-end: calc(var(--tv-history-width, 100px) + 108px);
 }
 
 .group {
@@ -436,7 +441,7 @@
 }
 
 .bar.small .actions {
-  margin-inline-end: 96px;
+  padding-inline-end: 96px;
 }
 
 /* The list of projects is a control like its neighbours. It takes what room they leave, so that a

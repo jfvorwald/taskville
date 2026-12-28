@@ -605,9 +605,12 @@ it.each(
     await expect
       .poll(() => document.querySelectorAll('[aria-label="Projects"] button').length, WAIT)
       .toBeGreaterThan(1);
+    // All of them read by now, or known not to be.
+    const list = page.getByRole("combobox", { name: "Project" });
+    const unread = () => list.element().textContent?.match(/\((?:not )?load(?:ed|ing)\)/gu) ?? [];
+    await expect.poll(unread, WAIT).toEqual(Array(failed).fill("(not loaded)"));
     if (failed > 0) await expect.element(partialSign(), WAIT).toBeVisible();
     await document.fonts.ready;
-    const list = page.getByRole("combobox", { name: "Project" });
     const whole = () => {
       expect(crowding()).toEqual([]);
       const row = document.querySelector('[aria-label="Projects"]') as Element;
@@ -654,6 +657,55 @@ it("shows the filters again that have room once the window grows or the projects
   await expect.poll(chips, WAIT).toBe(few);
   release();
   await expect.poll(chips, WAIT).toBeGreaterThan(few);
+  expect(crowding()).toEqual([]);
+});
+
+/** Four projects of which not all fit into the row at 1440, so that there is a list. */
+async function fourProjects() {
+  await page.viewport(1440, 900);
+  await city((engine) => {
+    for (const project of ["r", "s"]) {
+      engine.add(project, [register(eventLog(project), `${project}-person`)]);
+    }
+    for (const [id, project] of engine.projects) project.name = `WWWWWWWWW${id}`;
+    engine.fail(snapshotOfQ, garbled, 1_000);
+  });
+  await expect.element(partialSign(), WAIT).toBeVisible();
+  await expect.element(page.getByRole("combobox", { name: "Project" }), WAIT).toBeVisible();
+}
+const inRow = () => document.querySelectorAll('[aria-label="Projects"] [aria-pressed]').length;
+
+it("keeps the keyboard on the list of projects while the row is measured again", async () => {
+  await fourProjects();
+  const list = page.getByRole("combobox", { name: "Project" });
+  (list.element() as HTMLElement).focus();
+  await list.selectOptions("s");
+  await expect.element(tab("WWWWWWWWWs"), WAIT).toHaveAttribute("aria-pressed", "true");
+  // The page has been painted since: what is not drawn has lost the focus by then.
+  await new Promise((done) => setTimeout(done, 300));
+  await expect.element(list).toBeVisible();
+  expect(document.activeElement).toBe(list.element());
+  // With room for all of them it stays for as long as it has the focus, and goes with it.
+  await page.viewport(2000, 900);
+  await expect.poll(inRow, WAIT).toBe(4);
+  expect(document.activeElement).toBe(list.element());
+  await expect.element(list).toBeVisible();
+  expect(crowding()).toEqual([]);
+  (document.activeElement as HTMLElement).blur();
+  await expect.element(list).not.toBeInTheDocument();
+});
+
+it("fits the filters again when another theme's font is narrower or wider", async () => {
+  await fourProjects();
+  const few = inRow();
+  expect(few).toBeLessThan(4);
+  // Not where the theme sets it: that is written again whenever a theme is applied.
+  const root = document.getElementById("root") as HTMLElement;
+  root.style.fontFamily = "monospace";
+  await expect.poll(inRow, WAIT).toBe(4);
+  expect(crowding()).toEqual([]);
+  root.style.fontFamily = "";
+  await expect.poll(inRow, WAIT).toBe(few);
   expect(crowding()).toEqual([]);
 });
 

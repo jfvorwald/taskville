@@ -245,9 +245,10 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
     else filterProject(projectId === "" || projectId === filter ? null : projectId);
   };
 
-  const list = (label: string) => (
+  const list = (label: string, spare = false) => (
     <select
       className={styles.picker}
+      data-spare={spare || undefined}
       aria-label={label}
       value={chosen ?? ""}
       onFocus={refresh}
@@ -319,7 +320,9 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
               </button>
             );
           })}
-          {leftOut(offered, chips(room)) && list("Project")}
+          {/* Always in the page, and drawn while it has the focus: it would lose it otherwise, also
+              when it is only gone while the row is measured. */}
+          {list("Project", !leftOut(offered, chips(room)))}
           {/* The first choice of the list is the same way back, where the row has no room for both. */}
           {everyProject && filter !== null && (room > 0 || !leftOut(offered, chips(room))) && (
             <AllProjects />
