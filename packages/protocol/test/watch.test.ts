@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  ACTIVITIES,
   encodeWatchState,
   WATCH_MAX_AGENTS,
   WATCH_MAX_BYTES,
   WATCH_MAX_PROJECTS,
+  WATCH_WORK,
   watchNameSchema,
   watchStateSchema,
   watchViewSchema,
@@ -168,7 +170,29 @@ describe("values", () => {
     expect(accepts(agent({ id: bad, kind: "session", activity: "idle" }))).toBe(false);
   });
 
-  it.each(["testing", "closed", "Bash"])("refuses the activity %j", (activity) => {
+  it.each([
+    "implementing",
+    "testing",
+    "reviewing",
+    "researching",
+    "documenting",
+    "dispatching",
+    "handing_off",
+    "working",
+    "waiting",
+    "idle",
+    "failed",
+    "unknown",
+  ])("takes the activity %j", (activity) => {
+    expect(accepts(agent({ kind: "session", activity }))).toBe(true);
+  });
+
+  // A new activity is not sent until somebody decides here that it may be.
+  it("sends every kind of work there is, less the three that presence says itself", () => {
+    expect([...WATCH_WORK, "idle", "waiting", "unknown"].sort()).toEqual([...ACTIVITIES].sort());
+  });
+
+  it.each(["closed", "Testing", "coding", "Bash"])("refuses the activity %j", (activity) => {
     expect(accepts(agent({ kind: "session", activity }))).toBe(false);
   });
 

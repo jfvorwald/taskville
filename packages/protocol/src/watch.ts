@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Activity } from "./enums.ts";
 
 // The safe list of the watch-only live view (M12): all that may ever leave the owner's computer.
 // Every object is strict, so a field this file does not name is refused wherever it is read.
@@ -49,8 +50,26 @@ const startSchema = z.iso.datetime({ precision: -1 });
 /** UTC, to the second. */
 const timeSchema = z.iso.datetime({ precision: 0 });
 
-/** The words of `presence` (domain `selectors/presence.ts`), less `closed`, which is not sent. */
+/**
+ * The kinds of work that are sent. Written out, so that a new activity stays on the rig until it
+ * is added here. `idle`, `waiting` and `unknown` are not kinds of work: presence says those.
+ */
+export const WATCH_WORK = [
+  "implementing",
+  "testing",
+  "reviewing",
+  "researching",
+  "documenting",
+  "dispatching",
+  "handing_off",
+] as const satisfies readonly Activity[];
+
+/**
+ * A recorded kind of work, or else the word of `presence` (domain `selectors/presence.ts`), less
+ * `closed`, which is not sent.
+ */
 export const WATCH_ACTIVITIES = [
+  ...WATCH_WORK,
   "working",
   "needs_you",
   "waiting",

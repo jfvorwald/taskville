@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { mapClaudeCodeHook } from "@taskville/adapters/claude-code";
+import { projectWatch } from "@taskville/domain/watch";
 import {
   parseInputEvent,
   storedEnvelopeSchema,
@@ -14,7 +15,6 @@ import {
 } from "../../../../fixtures/moments/index.ts";
 import { WATCH_PROJECT, watchSources } from "../../../../fixtures/moments/sources.ts";
 import { initialState, type ProjectState, reduce } from "../../src/reducer/index.ts";
-import { projectWatch } from "../../src/watch/index.ts";
 
 // The three rigs of the approved study. `watchEverydayAt` is the written record of what it shows.
 
@@ -93,9 +93,9 @@ describe("the three rigs of the study", () => {
         start: "2026-01-15T11:52Z",
         needsSince: "2026-01-15T12:00:24Z",
       },
-      { kind: "session", activity: "working", start: "2026-01-15T11:53Z" },
-      { kind: "session", activity: "working", start: "2026-01-15T11:55Z" },
-      { kind: "helper", activity: "working", helperOf: "2026-01-15T11:52Z" },
+      { kind: "session", activity: "implementing", start: "2026-01-15T11:53Z" },
+      { kind: "session", activity: "implementing", start: "2026-01-15T11:55Z" },
+      { kind: "helper", activity: "researching", helperOf: "2026-01-15T11:52Z" },
     ]);
     expect(told(paper.projects[1])).toEqual([
       // A test run that is only guessed: it says that work goes on, not what for.
@@ -113,11 +113,12 @@ describe("the three rigs of the study", () => {
     expect(spool.sessionName).toBe("Velvetrush");
     expect(spool.projects.map((p) => p.name)).toEqual(["Glimmer Inlet"]);
     expect(told(spool.projects[0])).toEqual([
-      { kind: "session", activity: "working", start: "2026-01-15T11:58Z" },
+      { kind: "session", activity: "researching", start: "2026-01-15T11:58Z" },
     ]);
   });
 
-  it("agrees with the fixture's example on everything but the words for activity", () => {
+  // The fixture says "unknown" for whoever asks, and for a test run that is only guessed.
+  it("agrees with the fixture's example, but where somebody asks or the kind is guessed", () => {
     const [tern, heron] = watchEverydayAt(EVERYDAY_SCORE_MS);
     const minute = (at: string) => `${at.slice(0, 16)}Z`;
     for (const [sent, shown] of [
@@ -128,11 +129,17 @@ describe("the three rigs of the study", () => {
       sent.projects.forEach((project, at) => {
         const expected = shown?.projects[at]?.agents ?? [];
         const order = (a: (typeof expected)[number]) => (a.kind === "helper" ? "9" : a.since);
-        expect(told(project).map((a) => [a.kind, a.start, a.needsSince])).toEqual(
+        const word = (a: (typeof expected)[number]) => {
+          if (a.needsSince !== undefined) return "needs_you";
+          // Lantern Shoal's Codex session, which a running tool shows to be at work.
+          return a.since.startsWith("2026-01-15T11:51") ? "working" : a.activity;
+        };
+        expect(told(project).map((a) => [a.kind, a.activity, a.start, a.needsSince])).toEqual(
           [...expected]
             .sort((a, b) => (order(a) < order(b) ? -1 : 1))
             .map((a) => [
               a.kind,
+              word(a),
               // The fixture puts a helper's first sight here, which is not a start.
               a.kind === "helper" ? undefined : minute(a.since),
               a.needsSince && `${a.needsSince.slice(0, 19)}Z`,

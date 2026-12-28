@@ -1,6 +1,7 @@
 import {
   WATCH_MAX_AGENTS,
   WATCH_MAX_PROJECTS,
+  WATCH_WORK,
   type WatchActivity,
   type WatchAgent,
   type WatchState,
@@ -44,10 +45,17 @@ function present(state: ProjectState) {
       ]),
     ),
   });
-  /** The word of the local page, where it stands without any guess. */
+  /**
+   * The word of the local page, where it stands without any guess. Of one who works, the kind of
+   * work instead, where that is recorded: the page puts them at its building.
+   */
   const activity = (id: string): WatchActivity => {
     const word = index.presence(id);
-    return word === unguessed.presence(id) && word !== "closed" ? word : "unknown";
+    if (word !== unguessed.presence(id) || word === "closed") return "unknown";
+    if (word !== "working") return word;
+    const entry = state.activity[id];
+    const kind = WATCH_WORK.find((work) => work === entry?.activity);
+    return kind !== undefined && entry?.heuristic === false ? kind : word;
   };
   const agentIds = [...new Set([...Object.keys(state.agents), ...asks.keys()])].filter(
     (id) => asks.has(id) || !index.isClosed(id),

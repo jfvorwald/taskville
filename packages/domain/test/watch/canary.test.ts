@@ -260,7 +260,7 @@ describe("the canary", () => {
     });
     expect(asking?.find((a) => a.kind === "helper")?.parent).toBeDefined();
     const working = sent(VARIANTS["one works, nobody asks"]?.(shape) ?? {}).bare.projects[0];
-    expect(working?.agents.map((a) => a.activity)).toEqual(["working", "working"]);
+    expect(working?.agents.map((a) => a.activity)).toEqual(["testing", "testing"]);
   });
 
   it.each(Object.keys(VARIANTS))("leaves no text, time or number of the state: %s", (variant) => {

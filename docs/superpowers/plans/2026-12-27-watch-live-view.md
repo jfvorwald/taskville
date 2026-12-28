@@ -25,7 +25,7 @@ two simulated rigs (fixture) -------------------------+
 | name of main sessions | one alias per rig, chosen | default "Session". Never the account's name |
 | start of a session | to the minute, only where the start was recorded | tells namesakes apart, as in the approved picture. First sight is never sent as a start |
 | kind, and whose helper | session or helper, parent by ID | helpers are called "Helper" |
-| activity | one word, from `selectors/presence.ts` | the same word the local page uses for waiting, failed and working. "unknown" where the engine only guesses |
+| activity | one word: the recorded kind of work, or else the word from `selectors/presence.ts` | "needs_you", "waiting", "idle" and "failed" come first. While somebody works: "implementing", "testing", "reviewing", "researching", "documenting", "dispatching" or "handing_off" where recorded, "working" where the kind is unknown or guessed. "unknown" where the engine only guesses that anything happens |
 | needs you, since | an open request of that agent, to the second | the time alone. No kind, tool or text. A guessed request is marked "possibly" |
 | IDs | keyed hash with an ID secret that never leaves the rig and is not its key | 16 characters, not to be matched between rigs or tried out by the relay |
 | more | true where a bound cut the list | 64 projects, 200 agents, 64 KiB per state |

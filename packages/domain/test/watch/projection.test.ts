@@ -1,5 +1,11 @@
 import { createHmac } from "node:crypto";
-import { encodeWatchState, WATCH_MAX_BYTES, type WatchState } from "@taskville/protocol";
+import {
+  type Activity,
+  encodeWatchState,
+  WATCH_MAX_BYTES,
+  WATCH_WORK,
+  type WatchState,
+} from "@taskville/protocol";
 import { describe, expect, it } from "vitest";
 import { BRIDGE_SOURCE_ID } from "../../src/reducer/attention/index.ts";
 import { initialState, type ProjectState, reduce } from "../../src/reducer/index.ts";
@@ -224,7 +230,7 @@ describe("activity", () => {
     });
   const own = { agentId: "lead", sessionId: "s-lead" };
   const word = (state: ProjectState) => agentOf(state, "lead")?.activity;
-  const doing = (activity: "idle" | "waiting" | "testing", heuristic: boolean) =>
+  const doing = (activity: Activity, heuristic: boolean) =>
     started((emit, apply) => apply(emit("activity.started", { activity, heuristic }, own)));
 
   it("is the word of the local page", () => {
@@ -236,7 +242,6 @@ describe("activity", () => {
     expect(word(started((emit, apply) => apply(emit("session.turn_failed", {}, own))))).toBe(
       "failed",
     );
-    expect(word(doing("testing", false))).toBe("working");
     expect(word(doing("idle", false))).toBe("idle");
     expect(word(doing("waiting", false))).toBe("waiting");
     const teammate = built((emit, apply) => {
@@ -244,6 +249,43 @@ describe("activity", () => {
       apply(emit("session.turn_ended", {}, own));
     });
     expect(word(teammate)).toBe("idle");
+  });
+
+  it.each(WATCH_WORK)("is %s where that is recorded", (activity) => {
+    expect(word(doing(activity, false))).toBe(activity);
+  });
+
+  it("is the recorded kind of work also while a tool runs", () => {
+    const state = started((emit, apply) => {
+      apply(emit("activity.started", { activity: "implementing" }, own));
+      apply(tool(emit, "lead"));
+    });
+    expect(word(state)).toBe("implementing");
+  });
+
+  it("is working where they are known to work and the kind is not", () => {
+    const after = (activity: "unknown" | "idle" | "waiting") =>
+      started((emit, apply) => {
+        apply(emit("activity.started", { activity }, own));
+        apply(tool(emit, "lead", { occurredAt: "2026-10-30T11:00:00Z" }));
+      });
+    for (const activity of ["unknown", "idle", "waiting"] as const) {
+      expect(word(after(activity)), activity).toBe("working");
+    }
+  });
+
+  it("says who is asked, has waited or has failed before any kind of work", () => {
+    const busy = (more: Steps) =>
+      started((emit, apply) => {
+        apply(emit("activity.started", { activity: "implementing" }, own));
+        more(emit, apply);
+      });
+    const ended = busy((emit, apply) => apply(emit("session.turn_ended", {}, own)));
+    expect(word(ended)).toBe("waiting");
+    const failed = busy((emit, apply) => apply(emit("session.turn_failed", {}, own)));
+    expect(word(failed)).toBe("failed");
+    const asked = busy((emit, apply) => apply(ask(emit, "lead", "r1", "2026-10-30T10:00:00Z")));
+    expect(word(asked)).toBe("needs_you");
   });
 
   it.each(["testing", "idle", "waiting"] as const)("is unknown where %s is guessed", (activity) => {
