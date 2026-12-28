@@ -1,0 +1,254 @@
+// The real app and real engines, each with a home of its own under a temporary folder.
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+import { _electron, type ElectronApplication, type Page } from "playwright";
+
+const APP = fileURLToPath(new URL("../", import.meta.url));
+const CLI = fileURLToPath(new URL("../../cli/src/main.ts", import.meta.url));
+const LAUNCHER = fileURLToPath(new URL("../scripts/desktop.ts", import.meta.url));
+const ELECTRON = process.env.TASKVILLE_ELECTRON as string;
+/**
+ * No window on any screen, unless someone wants to watch. The headless screen is 1 by 1 unless
+ * told: no window place could be tried on it.
+ */
+const SCREEN =
+  process.env.TASKVILLE_DESKTOP_SHOW === "1"
+    ? []
+    : ["--ozone-platform=headless", "--ozone-override-screen-size=1920,1080"];
+
+export const scratch = mkdtempSync(join(tmpdir(), "tv-desktop-e2e-"));
+const cleanups: (() => unknown)[] = [];
+export async function cleanUp(): Promise<void> {
+  for (const stop of cleanups.splice(0).reverse()) await stop();
+  rmSync(scratch, { recursive: true, force: true });
+}
+
+let folders = 0;
+export function folder(name: string): string {
+  const path = join(scratch, `${name}-${++folders}`);
+  mkdirSync(path, { mode: 0o700 });
+  return path;
+}
+
+export async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const { port } = server.address() as AddressInfo;
+  await new Promise((done) => server.close(done));
+  return port;
+}
+
+export async function until<T>(
+  what: string,
+  probe: () => T | Promise<T>,
+  ms = 30_000,
+): Promise<NonNullable<T>> {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const found = await Promise.resolve()
+      .then(probe)
+      .catch(() => undefined);
+    if (found) return found as NonNullable<T>;
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((done) => setTimeout(done, 100));
+  }
+}
+
+export const answering = async (origin: string): Promise<boolean> =>
+  fetch(`${origin}/health`).then(
+    () => true,
+    () => false,
+  );
+
+/** `taskville serve --headless`, as a person has it in a terminal. */
+export async function serve(home: string, port: number) {
+  let out = "";
+  const child: ChildProcess = spawn(
+    process.execPath,
+    [CLI, "serve", "--headless", "--home", home, "--port", String(port)],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  child.stdout?.on("data", (chunk) => {
+    out += chunk;
+  });
+  child.stderr?.resume();
+  const exited = new Promise((done) => child.once("exit", done));
+  const stop = async () => {
+    if (child.exitCode === null) child.kill("SIGINT");
+    // `serve` does not exit on Ctrl-C while a page holds a connection (docs/tasks/M13.04.md).
+    const slow = setTimeout(() => child.kill("SIGKILL"), 2000);
+    await exited;
+    clearTimeout(slow);
+  };
+  cleanups.push(stop);
+  const link = await until("the engine's link", () => /(http:\/\/\S+#pair=\S+)\n/.exec(out)?.[1]);
+  return { link, stop, origin: `http://127.0.0.1:${port}` };
+}
+
+export const cli = (args: string[]): string =>
+  execFileSync(process.execPath, [CLI, ...args], { encoding: "utf8" });
+
+/** How many browsers the engine of this home has paired. */
+export function pairings(home: string): number {
+  const db = new DatabaseSync(join(home, "taskville.db"), { readOnly: true });
+  try {
+    return Number(db.prepare("select count(*) as n from pairings").get()?.n);
+  } finally {
+    db.close();
+  }
+}
+
+export function record(home: string): { pid: number; url: string } | undefined {
+  try {
+    return JSON.parse(readFileSync(join(home, "engine.json"), "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
+interface Seen {
+  urls: string[];
+  titles: string[];
+  opened: string[];
+  downloads: boolean[];
+}
+
+export interface Launch {
+  home: string;
+  port: number;
+  profile: string;
+}
+
+const argv = ({ home, port, profile }: Launch) => [
+  APP,
+  "--home",
+  home,
+  "--port",
+  String(port),
+  `--user-data-dir=${profile}`,
+  ...SCREEN,
+];
+
+/** A second start of the app, as a person would by hand. Resolves with its exit code. */
+export function startAgain(launch: Launch): Promise<number | null> {
+  const child = spawn(ELECTRON, argv(launch), { stdio: "ignore" });
+  return new Promise((done) => child.once("exit", done));
+}
+
+/**
+ * `pnpm desktop` in a terminal of its own. `ctrlC` signals its whole process group, as a terminal
+ * does, and resolves when the command has ended.
+ */
+export function startFromTerminal({ home, port, profile }: Launch) {
+  const child = spawn(
+    process.execPath,
+    [LAUNCHER, "--home", home, "--port", String(port), `--user-data-dir=${profile}`, ...SCREEN],
+    { detached: true, stdio: "ignore" },
+  );
+  const exited = new Promise((done) => child.once("exit", done));
+  const signal = (name: NodeJS.Signals) => {
+    if (child.exitCode === null && child.signalCode === null) {
+      process.kill(-(child.pid as number), name);
+    }
+  };
+  cleanups.push(() => signal("SIGKILL"));
+  const ctrlC = async () => {
+    signal("SIGINT");
+    await exited;
+  };
+  return { ctrlC };
+}
+
+export async function startApp(launch: Launch) {
+  const app: ElectronApplication = await _electron.launch({
+    executablePath: ELECTRON,
+    args: argv(launch),
+  });
+  let output = "";
+  app.process().stdout?.on("data", (chunk) => {
+    output += chunk;
+  });
+  app.process().stderr?.on("data", (chunk) => {
+    output += chunk;
+  });
+  let open = true;
+  app.once("close", () => {
+    open = false;
+  });
+  const close = async () => {
+    if (open) await app.close();
+  };
+  cleanups.push(close);
+  // Listens from before the first window: what the app loads and names its windows, and what it
+  // would have handed to the system (which the test keeps from happening).
+  await app.evaluate(({ app: electron, shell }) => {
+    const seen = {
+      urls: [] as string[],
+      titles: [] as string[],
+      opened: [] as string[],
+      downloads: [] as boolean[],
+    };
+    Object.assign(globalThis, { seen });
+    shell.openExternal = async (url) => {
+      seen.opened.push(url);
+    };
+    electron.on("web-contents-created", (_event, contents) => {
+      contents.on("did-start-navigation", (event) => seen.urls.push(event.url));
+      contents.on("page-title-updated", (_e, title) => seen.titles.push(title));
+    });
+    electron.on("session-created", () => {});
+  });
+  const seen = () => app.evaluate(() => (globalThis as unknown as { seen: Seen }).seen);
+  /** The address of the window a person sees. */
+  const shownAddress = () =>
+    app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()
+        .find((window) => window.isVisible())
+        ?.webContents.getURL(),
+    );
+  const shownPage = async (matches: (address: URL) => boolean): Promise<Page | undefined> => {
+    const address = await shownAddress();
+    if (address === undefined || !matches(new URL(address))) return undefined;
+    return app.windows().find((page) => page.url() === address);
+  };
+  /** Waits for the city of `origin`, paired, in front. */
+  const city = (origin: string): Promise<Page> =>
+    until(`the paired city of ${origin}`, async () => {
+      const page = await shownPage((url) => url.origin === origin);
+      const paired = await page?.evaluate(
+        () =>
+          document.getElementById("root")?.firstElementChild !== null &&
+          document.querySelector('[data-testid="pairing-notice"]') === null,
+      );
+      return paired ? page : undefined;
+    });
+  /** Waits for the app's own page in one of its states. */
+  const ownPage = (state: string): Promise<Page> =>
+    until(`the app's page "${state}"`, () =>
+      shownPage((url) => url.protocol === "file:" && url.searchParams.get("state") === state),
+    );
+  return { app, seen, city, ownPage, shownAddress, close, output: () => output };
+}
+
+/** Where `secret` was written: in any file below `dirs`, as bytes or as UTF-16. */
+export function filesHolding(secret: string, ...dirs: string[]): string[] {
+  const forms = [Buffer.from(secret, "latin1"), Buffer.from(secret, "utf16le")];
+  return dirs.flatMap((dir) =>
+    readdirSync(dir, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => join(entry.parentPath, entry.name))
+      .filter((path) => {
+        const bytes = readFileSync(path);
+        return forms.some((form) => bytes.includes(form));
+      }),
+  );
+}
+
+export const processList = (): string =>
+  execFileSync("ps", ["-ww", "-eo", "args"], { encoding: "utf8" });
