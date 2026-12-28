@@ -6,7 +6,7 @@ writes nothing of this account: the programs get a throwaway `HOME`.
 
 ## To look at it
 
-1. Build the watch page: `pnpm --filter @taskville/web run build:watch`, which comes with #688.
+1. Build the watch page: `pnpm --filter @taskville/web run build:watch`.
 2. `pnpm rehearse:watch --page apps/web/dist-watch`
 3. Open the one link it prints. Ctrl-C ends everything.
 
