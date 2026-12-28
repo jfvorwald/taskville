@@ -60,6 +60,7 @@ import type { Io, KeyInput } from "../context.ts";
 import { type Context, parseCommand } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { PACKAGE_ROOT } from "../package-root.ts";
+import { sharing } from "../watch/state.ts";
 
 const USAGE = "taskville serve --headless [--port N] [--verbose] [--home <dir>]";
 
@@ -502,6 +503,7 @@ export function composeServe(
         logger,
       }),
       health: () => engine?.health() ?? { db: "error", walMode: false },
+      sharing: () => sharing(home),
     });
     engine = bootEngine({ app, dbPath: prepared.paths.db, logger, now, pairing });
     // Persisted pairings (#113 default): digests in the `pairings` table.

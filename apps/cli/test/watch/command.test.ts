@@ -326,6 +326,30 @@ describe("watch name", { timeout: 60_000 }, () => {
   });
 });
 
+describe("the engine", { timeout: 60_000 }, () => {
+  it("says on /health since when something is shared, only while it is", async () => {
+    const at = await rig();
+    const session = await at.engine.pair();
+    const ask = async (headers: Record<string, string>) => {
+      const response = await fetch(`${at.engine.url()}/health`, { headers });
+      return ((await response.json()) as { sharing?: unknown }).sharing;
+    };
+    const token = readFileSync(join(at.engine.home, "token"), "utf8").trim();
+    const asked = () =>
+      Promise.all([
+        ask({ Authorization: `Bearer ${token}` }),
+        ask({ "X-Taskville-Session": session }),
+      ]);
+    expect(await asked()).toEqual([undefined, undefined]);
+    at.on();
+    await at.isOn();
+    const since = sharing(at.engine.home)?.since;
+    expect(await asked()).toEqual([{ since }, { since }]);
+    await at.watch(["off"]).done;
+    expect(await asked()).toEqual([undefined, undefined]);
+  });
+});
+
 describe("what it never says", { timeout: 60_000 }, () => {
   it("puts the key and the ID secret nowhere, and real names only where they are listed", async () => {
     const at = await rig({ key: false });
