@@ -1,13 +1,17 @@
 import { readFileSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { isAbsolute, join } from "node:path";
 import type { Io } from "../context.ts";
 import { EXIT } from "../errors.ts";
 import {
   approve,
   engineTarget,
   fail,
+  lineEnd,
+  onWindows,
+  type Plan,
   plan,
   planContextFilter,
+  programHooks,
   readSettings,
   showPath,
   unchangedSince,
@@ -28,8 +32,10 @@ import {
   CODEX_SYNC_EVENTS,
   commandMarker,
   detectIndent,
+  type HookFiles,
   hookCommand,
   installedTelemetryCommand,
+  isCodexProgramCommand,
   type Json,
   type JsonObject,
   parseSettings,
@@ -81,7 +87,8 @@ export function isTaskvilleCodexHook(handler: unknown): boolean {
     typeof h.command === "string" &&
     (SHIM_MARKER.test(h.command) ||
       CONTEXT_MARKER.test(h.command) ||
-      PERMISSION_MARKER.test(h.command))
+      PERMISSION_MARKER.test(h.command) ||
+      isCodexProgramCommand(h.command))
   );
 }
 
@@ -116,10 +123,8 @@ export function addCodexHooks(settings: JsonObject, commands: Commands): JsonObj
   return put(base, "hooks", hooks);
 }
 
-export async function installCodex(io: Io, args: string[]): Promise<number> {
-  const p = plan(io, args, INSTALL_USAGE, "codex");
-  const { url } = engineTarget(p);
-  if (!isAbsolute(p.home)) fail(`the Taskville home ${p.home} is not absolute`);
+/** The shim, the permission forwarder, the context shim and the filter. */
+function shellHooks(p: Plan, url: string): HookFiles {
   const shimSource = renderTelemetryShim(readFileSync(SHIM_SOURCE, "utf8"));
   const permissionSource = readFileSync(PERMISSION_SOURCE, "utf8");
   const shim = checkShim(p.home, CODEX_SHIM_NAME, shimSource);
@@ -127,48 +132,58 @@ export async function installCodex(io: Io, args: string[]): Promise<number> {
   const filter = planContextFilter(p, CONTEXT_SHIM_NAME, shimSource);
   // Both variables are always set, so an inherited TASKVILLE_URL or TASKVILLE_HOME in Codex's
   // environment cannot win over what was installed.
-  const commands: Commands = {
-    shim: filter.command(shim.path, url),
-    permission: hookCommand({ shimPath: permission.path, home: p.home, url }),
+  const command = filter.command(shim.path, url);
+  const permissionCommand = hookCommand({ shimPath: permission.path, home: p.home, url });
+  return {
+    command,
+    permission: permissionCommand,
+    changes: shim.changes || permission.changes || filter.changes,
+    preview: [
+      `Hook command: ${command("PreToolUse")}`,
+      `Permission command: ${permissionCommand}`,
+      shim.changes ? `Shim: copy to ${shim.path} (0755)` : `Shim: ${shim.path} is current`,
+      permission.changes
+        ? `Permission forwarder: copy to ${permission.path} (0755)`
+        : `Permission forwarder: ${permission.path} is current`,
+      ...filter.preview,
+    ],
+    install() {
+      filter.install();
+      installShim(p.home, CODEX_SHIM_NAME, shimSource);
+      installShim(p.home, CODEX_PERMISSION_NAME, permissionSource);
+    },
   };
+}
+
+export async function installCodex(io: Io, args: string[]): Promise<number> {
+  const p = plan(io, args, INSTALL_USAGE, "codex");
+  const { url } = engineTarget(p);
+  if (!isAbsolute(p.home)) fail(`the Taskville home ${p.home} is not absolute`);
+  const files = onWindows(io) ? programHooks(p, "codex", url) : shellHooks(p, url);
+  const commands: Commands = { shim: files.command, permission: files.permission };
 
   const { state, settings } = readSettings(p.target);
   const planned = addCodexHooks(settings, commands);
   const settingsDone = JSON.stringify(planned) === JSON.stringify(settings);
-  if (
-    settingsDone &&
-    !shim.changes &&
-    !permission.changes &&
-    !filter.changes &&
-    p.values["dry-run"] !== true
-  ) {
+  if (settingsDone && !files.changes && p.values["dry-run"] !== true) {
     io.stdout(`Already installed in ${showPath(p.target)}; nothing to change.\n`);
     return EXIT.ok;
   }
-  const next = settingsDone ? state.text : serialize(planned, detectIndent(state.text ?? ""));
+  const next = settingsDone
+    ? state.text
+    : serialize(planned, detectIndent(state.text ?? ""), lineEnd(p, state.text));
   // Keep the original for a byte-for-byte uninstall, unless an earlier install's entries are
   // already in the file (then the first install's backup, if any, is the original).
   const backUp =
     !settingsDone && removeTaskvilleHooks(settings, isTaskvilleCodexHook).removed === 0;
   const diff = settingsDiff(p.target.shown, state.text, next);
-  const extra = [
-    `Hook command: ${commands.shim("PreToolUse")}`,
-    `Permission command: ${commands.permission}`,
-    shim.changes ? `Shim: copy to ${shim.path} (0755)` : `Shim: ${shim.path} is current`,
-    permission.changes
-      ? `Permission forwarder: copy to ${permission.path} (0755)`
-      : `Permission forwarder: ${permission.path} is current`,
-    ...filter.preview,
-    ...(backUp ? backupPreview(p.target.path, state) : []),
-  ];
+  const extra = [...files.preview, ...(backUp ? backupPreview(p.target.path, state) : [])];
   if (!(await approve(p, diff, extra, `Write these hooks to ${p.target.shown}?`))) {
     return p.values["dry-run"] === true ? EXIT.ok : EXIT.failure;
   }
   unchangedSince(p, state);
 
-  filter.install();
-  installShim(p.home, CODEX_SHIM_NAME, shimSource);
-  installShim(p.home, CODEX_PERMISSION_NAME, permissionSource);
+  files.install();
   if (!settingsDone && next !== undefined) {
     if (backUp) writeBackupOnce(p.target.path, state);
     writeAtomic(p.target.path, next, state.mode);
@@ -197,7 +212,9 @@ export async function uninstallCodex(io: Io, args: string[]): Promise<number> {
   }
   // A file left with nothing in it held only Taskville's hooks (install made it): remove it.
   const empty = Object.keys(stripped).length === 0;
-  let next = empty ? undefined : serialize(stripped, detectIndent(state.text ?? ""));
+  let next = empty
+    ? undefined
+    : serialize(stripped, detectIndent(state.text ?? ""), lineEnd(p, state.text));
   let how = empty
     ? "nothing else is in this file, so it is removed"
     : "removing only Taskville's entries";
@@ -209,9 +226,10 @@ export async function uninstallCodex(io: Io, args: string[]): Promise<number> {
       const restored = serialize(
         addCodexHooks(parseSettings(backup), {
           shim: command,
-          permission: command(CODEX_PERMISSION_EVENT),
+          permission: command(CODEX_PERMISSION_EVENT) as string,
         }),
         detectIndent(backup),
+        lineEnd(p, backup),
       );
       if (restored === state.text) {
         next = backup;
@@ -238,7 +256,7 @@ export async function uninstallCodex(io: Io, args: string[]): Promise<number> {
   else writeAtomic(p.target.path, next, state.mode);
   removeFile(backupPath(p.target.path));
   io.stdout(
-    `Removed ${removed} Taskville hook entries from ${showPath(p.target)}. The scripts and context filter in ${p.home}/hooks are kept for other scopes.\n`,
+    `Removed ${removed} Taskville hook entries from ${showPath(p.target)}. The scripts and context filter in ${join(p.home, "hooks")} are kept for other scopes.\n`,
   );
   return EXIT.ok;
 }

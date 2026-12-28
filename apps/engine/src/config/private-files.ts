@@ -44,6 +44,10 @@ const INHERIT_ONLY = 0x08;
 const DELETE = 0x10000;
 /** Delete what is below, delete, change the list, take ownership, or everything. */
 const REPLACES = 0x40 | DELETE | 0x40000 | 0x80000 | 0x10000000;
+/** On a file: write or append to it, its attributes, or all of REPLACES. */
+const CHANGES = REPLACES | 0x2 | 0x4 | 0x10 | 0x100 | 0x40000000;
+/** Put a file into a folder, which a program loads its libraries from. */
+const ADDS = 0x2 | 0x40000000;
 const TIMEOUT_MS = 30_000;
 const MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
 
@@ -262,37 +266,57 @@ function driveProblem(home: string, drive: Report["drive"]): string | undefined 
   return `Taskville does not start: ${home} is on a drive formatted as ${drive.format}, which keeps no access lists, so anybody who reaches the drive can read it. Use a folder on a local NTFS drive.`;
 }
 
+/** The accounts that may change what leads to the files: this one and Windows' own. */
+const trustedBy = (me: string) => new Set([me, SYSTEM, ADMINISTRATORS, TRUSTED_INSTALLER]);
+
+/** The first other account that an entry on this item itself gives one of `rights`, or undefined. */
+function other(entries: Entry[] | undefined, me: string, rights: number): string | undefined {
+  if (entries === undefined) return EVERYONE;
+  const trusted = trustedBy(me);
+  return entries.find(
+    (entry) =>
+      entry.kind !== "D" &&
+      (entry.flags & INHERIT_ONLY) === 0 &&
+      (entry.mask & rights) !== 0 &&
+      !trusted.has(entry.sid) &&
+      !PLACEHOLDERS.includes(entry.sid),
+  )?.sid;
+}
+
 /**
- * Why a folder above the home would let somebody else put another folder where the home is, or
- * undefined. Adding to it does not.
+ * The first folder above that would let somebody else put another folder or file in the place of
+ * what is below it, as a clause, or undefined. Adding to it does not, except to the folder a
+ * program is run from (`addsTo`).
  */
-function aboveProblem(home: string, { me, above }: Report): string | undefined {
-  const trusted = new Set([me, SYSTEM, ADMINISTRATORS, TRUSTED_INSTALLER]);
-  const elsewhere = `and the Taskville folder ${home} is below it. Use a folder in your own user profile.`;
+function swappable({ me, above }: Report, addsTo?: string): [string, string] | undefined {
+  const trusted = trustedBy(me);
   for (const folder of above) {
-    const no = `Taskville does not start: ${folder.path}`;
     if (!trusted.has(folder.owner)) {
-      return `${no} belongs to another account (${folder.owner}), which can rename or replace what is in it, ${elsewhere}`;
+      return [
+        folder.path,
+        `belongs to another account (${folder.owner}), which can rename or replace what is in it`,
+      ];
     }
     // The root of a drive cannot be deleted or renamed, whatever its list says.
     const root = dirname(folder.path) === folder.path;
-    const rights = root ? REPLACES & ~DELETE : REPLACES;
-    const other =
-      folder.entries === undefined
-        ? EVERYONE
-        : folder.entries.find(
-            (entry) =>
-              entry.kind !== "D" &&
-              (entry.flags & INHERIT_ONLY) === 0 &&
-              (entry.mask & rights) !== 0 &&
-              !trusted.has(entry.sid) &&
-              !PLACEHOLDERS.includes(entry.sid),
-          )?.sid;
-    if (other !== undefined) {
-      return `${no} lets another account (${other || "not named"}) rename or replace what is in it, ${elsewhere}`;
+    const rights = (root ? REPLACES & ~DELETE : REPLACES) | (folder.path === addsTo ? ADDS : 0);
+    const account = other(folder.entries, me, rights);
+    if (account !== undefined) {
+      const what = folder.path === addsTo ? "add, rename or replace" : "rename or replace";
+      return [
+        folder.path,
+        `lets another account (${account || "not named"}) ${what} what is in it`,
+      ];
     }
   }
   return undefined;
+}
+
+/** Why a folder above the home lets it be swapped, as the sentence to show, or undefined. */
+function aboveProblem(home: string, report: Report): string | undefined {
+  const found = swappable(report);
+  if (found === undefined) return undefined;
+  return `Taskville does not start: ${found[0]} ${found[1]}, and the Taskville folder ${home} is below it. Use a folder in your own user profile.`;
 }
 
 /** Why the reported folder breaks the rule, as the sentence to show, or undefined. */
@@ -452,6 +476,15 @@ export function presentHomeProblem(home: string, options: PrivateOptions = {}): 
   return exists(at.folder) ? privateHomeProblem(home, options) : undefined;
 }
 
+/** Why nothing may be made where the missing `folder` is to be: the folders that would hold it. */
+function beforeMaking(folder: string, run: RunPowerShell): string | undefined {
+  let nearest = dirname(folder);
+  while (!exists(nearest) && dirname(nearest) !== nearest) nearest = dirname(nearest);
+  const report = look(folder, { above: [nearest, ...foldersAbove(nearest)] }, run);
+  if (typeof report === "string") return report;
+  return driveProblem(folder, report.drive) ?? aboveProblem(folder, report);
+}
+
 /**
  * As `privateHomeProblem`, and on Windows a missing home is made first, with the access list of
  * the rule, once the folders above it have passed. A home that was there is only checked.
@@ -463,15 +496,45 @@ export function openPrivateHome(home: string, options: PrivateOptions = {}): str
   const { folder } = at;
   if (exists(folder)) return privateHomeProblem(home, options);
   const run = options.run ?? runPowerShell;
-  let nearest = dirname(folder);
-  while (!exists(nearest) && dirname(nearest) !== nearest) nearest = dirname(nearest);
-  // Before anything is made: the folder that will hold the home, and those above it.
-  const report = look(folder, { above: [nearest, ...foldersAbove(nearest)] }, run);
-  const before =
-    typeof report === "string"
-      ? report
-      : (driveProblem(folder, report.drive) ?? aboveProblem(folder, report));
+  const before = beforeMaking(folder, run);
   if (before !== undefined) return before;
   found.set(folder, inspect(folder, true, run));
   return found.get(folder);
+}
+
+/** What `openPrivateHome` would say, with nothing made. */
+export function plannedHomeProblem(home: string, options: PrivateOptions = {}): string | undefined {
+  if ((options.platform ?? process.platform) !== "win32") return undefined;
+  const at = whereToCheck(home, options);
+  if ("problem" in at) return at.problem;
+  if (exists(at.folder)) return privateHomeProblem(home, options);
+  return beforeMaking(at.folder, options.run ?? runPowerShell);
+}
+
+/**
+ * For a program that hooks are to run (M13.03): this account's SID, or why another account could
+ * put something else in the program's place.
+ */
+export function programCheck(
+  file: string,
+  options: PrivateOptions = {},
+): { me: string } | { problem: string } {
+  const no = (why: string) => ({ problem: `${file} cannot be used for hooks: ${why}.` });
+  if (SHARE.test(file)) return no("it is on a network share");
+  const report = look(file, { above: foldersAbove(file) }, options.run ?? runPowerShell);
+  if (typeof report === "string") return no("who may change it cannot be checked");
+  if (report.drive.kind === "Network" || !KEEPS_LISTS.test(report.drive.format)) {
+    return no("its drive keeps no access lists that can be checked");
+  }
+  const found = swappable(report, dirname(file));
+  if (found !== undefined) return no(`${found[0]} ${found[1]}`);
+  const item = report.items[0];
+  if (item === undefined || item.path !== "" || item.link) return no("it is not a plain file");
+  if (!trustedBy(report.me).has(item.owner)) {
+    return no(`it belongs to another account (${item.owner})`);
+  }
+  const account = other(item.entries, report.me, CHANGES);
+  return account === undefined
+    ? { me: report.me }
+    : no(`another account (${account || "not named"}) may change it`);
 }

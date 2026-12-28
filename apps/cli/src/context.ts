@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Writable } from "node:stream";
 import { type ParseArgsConfig, parseArgs } from "node:util";
 import { resolveHome } from "@taskville/engine/src/config/home.ts";
+import type { RunPowerShell } from "@taskville/engine/src/config/private-files.ts";
 import { DEFAULT_URL, EngineClient, readToken } from "./client.ts";
 import { CliError, EXIT } from "./errors.ts";
 
@@ -31,6 +32,8 @@ export interface Io {
   openUrl?: ((url: string) => Promise<void>) | undefined;
   /** The OS platform; absent is `process.platform`. macOS opens the http link, others a redirect page (M7.19). */
   platform?: string | undefined;
+  /** Runs the PowerShell that reads access lists on Windows; a test passes a stand-in (M13.03). */
+  checkWindows?: RunPowerShell | undefined;
   /** Schedules deleting the redirect page `start` opened after `delayMs` (M7.08); absent means a short internal timer. */
   scheduleCleanup?: ((cleanup: () => void, delayMs: number) => void) | undefined;
   /** True when the CLI runs from a source checkout, so the web client can be built (`start`). */

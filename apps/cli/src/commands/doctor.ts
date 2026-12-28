@@ -1,13 +1,15 @@
-import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { presentHomeProblem } from "@taskville/engine/src/config/private-files.ts";
 import { resolveWebDir } from "@taskville/engine/src/config/web-dir.ts";
 import { containsFolder } from "@taskville/engine/src/sources/claude-code/resolve-project.ts";
 import type { ProjectsResponse } from "@taskville/protocol";
 import { readToken } from "../client.ts";
 import { type Context, type DoctorProbes, discoverUrl, type Io, parseCommand } from "../context.ts";
 import { EXIT } from "../errors.ts";
-import { isTaskvilleHook, SHIM_NAME, shellQuote } from "./install-settings.ts";
+import { onWindows } from "./install.ts";
+import { isTaskvilleHook, SHIM_NAME, shellQuote, WINDOWS_HOOK_NAME } from "./install-settings.ts";
 
 const USAGE = "taskville doctor [--json] [--home <dir>] [--url <base>]";
 const REPO_PACKAGE = fileURLToPath(new URL("../../../../package.json", import.meta.url));
@@ -115,35 +117,59 @@ function readJson(path: string): Settings | undefined {
   }
 }
 
-/** True when some Taskville hook in the file names this Taskville home and engine URL. */
-function hooksMatch(settings: Settings | undefined, home: string, url: string): boolean {
+/**
+ * The first Taskville hook in the file that names this Taskville home and engine URL: a command
+ * for the shell, or on Windows a program with arguments.
+ */
+function matchingHook(
+  settings: Settings | undefined,
+  home: string,
+  url: string,
+  windows: boolean,
+): { command: string; args?: string[] } | undefined {
   const wantHome = `TASKVILLE_HOME=${shellQuote(home)} `;
   const wantUrl = `TASKVILLE_URL=${shellQuote(url)} `;
-  const groups = Object.values(settings?.hooks ?? {}).flat();
-  return groups.some((group) =>
-    (Array.isArray(group?.hooks) ? group.hooks : []).some((handler) => {
-      if (!isTaskvilleHook(handler)) return false;
-      const command = (handler as { command: string }).command;
-      return command.includes(wantHome) && command.includes(wantUrl);
-    }),
-  );
+  return Object.values(settings?.hooks ?? {})
+    .flat()
+    .flatMap((group) => (Array.isArray(group?.hooks) ? group.hooks : []))
+    .filter(isTaskvilleHook)
+    .map((handler) => handler as { command: string; args?: string[] })
+    .find(({ command, args }) =>
+      windows
+        ? args?.[3] === home && args[4] === url
+        : args === undefined && command.includes(wantHome) && command.includes(wantUrl),
+    );
 }
 
 function checkHooks(io: Io, home: string, url: string): Check {
+  const windows = onWindows(io);
   const configDir = io.env.CLAUDE_CONFIG_DIR;
+  const userHome = windows ? io.env.USERPROFILE : io.env.HOME;
   const userDir =
     configDir !== undefined && configDir !== ""
       ? configDir
-      : io.env.HOME === undefined || io.env.HOME === ""
+      : userHome === undefined || userHome === ""
         ? undefined
-        : join(io.env.HOME, ".claude");
-  const user = userDir === undefined ? undefined : readJson(join(userDir, "settings.json"));
-  if (hooksMatch(user, home, url)) return ok("hooks", `installed in user settings for ${url}`);
+        : join(userHome, ".claude");
+  const found = (path: string, where: string): Check | undefined => {
+    const hook = matchingHook(readJson(path), home, url, windows);
+    if (hook === undefined) return undefined;
+    // A program is named by its full path, so a Node that moved takes the hooks with it.
+    if (windows && !existsSync(hook.command)) {
+      return fail(
+        "hooks",
+        visible(`the hooks in ${where} settings run ${hook.command}, which is not there`),
+        "taskville install claude-code again, for the same scope",
+      );
+    }
+    return ok("hooks", `installed in ${where} settings for ${url}`);
+  };
+  const user = userDir === undefined ? undefined : found(join(userDir, "settings.json"), "user");
+  if (user !== undefined) return user;
   // Project settings live at the project root; look in this folder and each parent.
   for (let dir = resolve(io.cwd); ; dir = dirname(dir)) {
-    const project = readJson(join(dir, ".claude", "settings.local.json"));
-    if (hooksMatch(project, home, url))
-      return ok("hooks", `installed in project settings for ${url}`);
+    const project = found(join(dir, ".claude", "settings.local.json"), "project");
+    if (project !== undefined) return project;
     if (dirname(dir) === dir) break;
   }
   return fail(
@@ -153,8 +179,20 @@ function checkHooks(io: Io, home: string, url: string): Check {
   );
 }
 
-function checkShim(home: string): Check {
-  const shim = join(home, "hooks", SHIM_NAME);
+function checkShim(io: Io, home: string): Check {
+  const windows = onWindows(io);
+  const shim = join(home, "hooks", windows ? WINDOWS_HOOK_NAME : SHIM_NAME);
+  if (windows) {
+    // The program sends nothing from a folder that others may open.
+    const check = { platform: "win32", run: io.checkWindows, fresh: true };
+    const problem = presentHomeProblem(home, check);
+    if (problem !== undefined) {
+      return fail("shim", visible(problem), "move that folder away, then taskville start");
+    }
+    return existsSync(shim)
+      ? ok("shim", shim)
+      : fail("shim", `${shim} is missing`, "taskville install claude-code --scope user");
+  }
   try {
     if ((statSync(shim).mode & 0o111) !== 0) return ok("shim", shim);
     return fail("shim", `${shim} is not executable`, "taskville install claude-code --scope user");
@@ -224,15 +262,17 @@ export async function doctor(io: Io, args: string[]): Promise<number> {
   }
 
   checks.push(checkHooks(io, context.home, engineUrl ?? context.url));
-  checks.push(checkShim(context.home));
+  checks.push(checkShim(io, context.home));
   checks.push(
-    probes.onPath("curl")
-      ? ok("curl", "curl is on PATH")
-      : fail(
-          "curl",
-          "curl is not on PATH; the hook shim needs it",
-          "install curl with your package manager",
-        ),
+    onWindows(io)
+      ? ok("curl", "curl is not needed on Windows: the hooks run under Node")
+      : probes.onPath("curl")
+        ? ok("curl", "curl is on PATH")
+        : fail(
+            "curl",
+            "curl is not on PATH; the hook shim needs it",
+            "install curl with your package manager",
+          ),
   );
   checks.push(await checkProject(io, probes));
 

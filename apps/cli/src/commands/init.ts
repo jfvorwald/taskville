@@ -7,7 +7,7 @@ import type { CreateProjectResponse, ProjectsResponse } from "@taskville/protoco
 import type { Io } from "../context.ts";
 import { parseCommand } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
-import { install } from "./install.ts";
+import { install, onWindows } from "./install.ts";
 
 const USAGE =
   "taskville init [--name <name>] [--yes] [--no-hooks] [--ask-first] [--home <dir>] [--url <base>]";
@@ -80,9 +80,27 @@ export async function init(io: Io, args: string[]): Promise<number> {
       existing: projects.find((p) => p.roots.some((root) => sameFolder(root, top, io.platform))),
     };
   };
+  const hooks = ["claude-code", "--scope", "project", "--project-dir", top];
+  const engine = ["--home", context.home, "--url", context.url];
   const alreadyThere = (p: { id: string; name: string }) =>
     io.stdout(`${p.name} is already set up (project ${p.id}, ${top}).\n`);
   const { projects, existing } = await listed();
+  const yes = values.yes === true;
+  const askFirst = values["ask-first"] === true;
+  const ask = io.confirm;
+  const offered = values["no-hooks"] !== true && (yes || askFirst || ask !== undefined);
+  // On Windows the hooks can fail for reasons the folder itself does not show (who may change Node
+  // or the Taskville folder), so they are tried first, and nothing is added where they cannot work.
+  if (offered && existing === undefined && onWindows(io)) {
+    try {
+      await install({ ...io, stdout: () => {} }, [...hooks, ...engine, "--dry-run"]);
+    } catch (error) {
+      throw new CliError(
+        EXIT.failure,
+        `Taskville cannot install the hooks here, so nothing was added. ${(error as Error).message}\nTo add the project without hooks, run: taskville init --no-hooks`,
+      );
+    }
+  }
   const id = freeId(slugify(name), new Set(projects.map((p) => p.id)));
   const add = async () => {
     const created = await client.json<CreateProjectResponse>("POST", "/v1/projects", {
@@ -92,8 +110,6 @@ export async function init(io: Io, args: string[]): Promise<number> {
     });
     io.stdout(`Added project ${created.name} (${created.id}) for ${top}.\n`);
   };
-  const yes = values.yes === true;
-  const askFirst = values["ask-first"] === true;
   // With `--ask-first` a new project waits for the yes, like the hooks.
   let waiting = askFirst && existing === undefined;
   if (existing !== undefined) alreadyThere(existing);
@@ -128,7 +144,6 @@ export async function init(io: Io, args: string[]): Promise<number> {
     io.stdout(`${next}${LATER}\n`);
     return EXIT.ok;
   }
-  const ask = io.confirm;
   if (!yes && !askFirst && ask === undefined) {
     io.stdout(`${next}${LATER}\n`);
     return EXIT.ok;
@@ -143,8 +158,6 @@ export async function init(io: Io, args: string[]): Promise<number> {
           return answer;
         };
   try {
-    const hooks = ["claude-code", "--scope", "project", "--project-dir", top];
-    const engine = ["--home", context.home, "--url", context.url];
     const code = await install(
       { ...io, confirm },
       [...hooks, ...engine, ...(yes ? ["--yes"] : [])],

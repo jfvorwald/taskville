@@ -116,20 +116,83 @@ export function commandMarker(name: string, mode?: "shim" | "context"): RegExp {
 const SHIM_MARKER = commandMarker(SHIM_NAME, "shim");
 const CONTEXT_MARKER = commandMarker(CONTEXT_SHIM_NAME, "context");
 
-export type TelemetryCommand = (event: string) => string;
+/** A program and its arguments, which Claude Code runs with no shell (`args`, 2.1.139). */
+export type ProgramCommand = { command: string; args: string[] };
+/** The command of an event: a string for a shell, or a program. */
+export type TelemetryCommand = (event: string) => string | ProgramCommand;
+
+/** The telemetry handler that runs `command`. */
+export const telemetryHandler = (command: string | ProgramCommand): JsonObject => ({
+  type: "command",
+  ...(typeof command === "string" ? { command } : command),
+  async: true,
+});
+
+/** What an installer puts in place for the hooks: the shell scripts, or the Windows program. */
+export interface HookFiles {
+  command: TelemetryCommand;
+  /** Codex's PermissionRequest command; Claude Code asks over `http`. */
+  permission: string;
+  /** Whether `install()` would change a file in the Taskville home. */
+  changes: boolean;
+  preview: string[];
+  install(): void;
+}
+
+// --- Windows (M13.03) ---------------------------------------------------------
+
+export const WINDOWS_HOOK_NAME = "taskville-hook.mjs";
+export const WINDOWS_FILTER_NAME = "context-filter.mjs";
+
+/**
+ * Single-quotes `value` for PowerShell, which doubles every mark it takes for a single quote: the
+ * apostrophe and the four typographic ones.
+ */
+export const powershellQuote = (value: string): string =>
+  `'${value.replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&")}'`;
+
+/** A PowerShell command that runs the program named by the first word with the others. */
+export const powershellCommand = (words: string[]): string =>
+  `& ${words.map(powershellQuote).join(" ")}`;
+
+// Built where they are used: the context filter is bundled from this file, and would carry them.
+
+/** The end of the hook program's path. */
+const programPath = () => `[\\\\/]hooks[\\\\/]${WINDOWS_HOOK_NAME.replaceAll(".", "\\.")}`;
+
+/** Whether `command` is one `powershellCommand` made for the Codex hooks. */
+export function isCodexProgramCommand(command: string): boolean {
+  const part =
+    "(?:[^'\u2018\u2019\u201A\u201B]|''|\u2018\u2018|\u2019\u2019|\u201A\u201A|\u201B\u201B)";
+  return new RegExp(
+    `^& '${part}*' '${part}*${programPath()}' 'codex' '(?:tool|context|permission)'(?: '${part}*')*(?![\\s\\S])`,
+  ).test(command);
+}
+
+/** True for the Claude Code handler this installer writes on Windows. */
+function isProgramHook(handler: JsonObject): boolean {
+  const [script, tool, mode] = Array.isArray(handler.args) ? handler.args : [];
+  return (
+    typeof script === "string" &&
+    new RegExp(`${programPath()}$`).test(script) &&
+    tool === "claude-code" &&
+    (mode === "tool" || mode === "context")
+  );
+}
 
 /** Rebuild the per-event commands for an uninstall's byte-for-byte backup check. */
 export function installedTelemetryCommand(
   settings: JsonObject,
   isMine: (handler: unknown) => boolean,
 ): TelemetryCommand {
-  const commands = new Map<string, string>();
+  const commands = new Map<string, string | ProgramCommand>();
   if (isObject(settings.hooks)) {
     for (const [event, groups] of Object.entries(settings.hooks)) {
       for (const group of groups as JsonObject[]) {
         const handler = (Array.isArray(group.hooks) ? group.hooks : []).find(isMine);
         if (isObject(handler) && typeof handler.command === "string") {
-          commands.set(event, handler.command);
+          const { command, args } = handler;
+          commands.set(event, Array.isArray(args) ? { command, args: args as string[] } : command);
           break;
         }
       }
@@ -158,11 +221,9 @@ const isObject = (value: unknown): value is JsonObject =>
 /** True for a hook handler this installer wrote: a command hook whose command it generated. */
 export function isTaskvilleHook(handler: unknown): boolean {
   if (!isObject(handler)) return false;
-  return (
-    handler.type === "command" &&
-    typeof handler.command === "string" &&
-    (SHIM_MARKER.test(handler.command) || CONTEXT_MARKER.test(handler.command))
-  );
+  if (handler.type !== "command" || typeof handler.command !== "string") return false;
+  if (handler.args !== undefined) return isProgramHook(handler);
+  return SHIM_MARKER.test(handler.command) || CONTEXT_MARKER.test(handler.command);
 }
 
 /**
@@ -328,10 +389,7 @@ export function addTaskvilleHooks(
   let hooks: JsonObject = Object.hasOwn(base, "hooks") && isObject(base.hooks) ? base.hooks : {};
   for (const event of HOOK_EVENTS) {
     const existing = Object.hasOwn(hooks, event) ? (hooks[event] as Json[]) : [];
-    hooks = put(hooks, event, [
-      ...existing,
-      { hooks: [{ type: "command", command: command(event), async: true }] },
-    ]);
+    hooks = put(hooks, event, [...existing, { hooks: [telemetryHandler(command(event))] }]);
   }
   if (bridge !== undefined) {
     const existing = Object.hasOwn(hooks, BRIDGE_HOOK_EVENT)
@@ -420,6 +478,7 @@ export function detectIndent(text: string): string {
   return match?.[1] ?? "  ";
 }
 
-export function serialize(settings: JsonObject, indent: string): string {
-  return `${JSON.stringify(settings, null, indent)}\n`;
+export function serialize(settings: JsonObject, indent: string, lineEnd = "\n"): string {
+  // A string's own line ends are written as `\n` marks, so only the layout is changed.
+  return `${JSON.stringify(settings, null, indent)}\n`.replaceAll("\n", lineEnd);
 }
