@@ -1,0 +1,118 @@
+// M12.03 (#685): the publisher's two secrets in the Taskville home. The rig's key is what the
+// relay knows the rig by. The ID secret never leaves: it keeps the engine's IDs, which are made
+// from real names, from being read or tried out.
+
+import {
+  chmodSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { idSecret, readRigKey, storeRigKey } from "../../src/watch/secrets.ts";
+import { tempDir } from "../helpers.ts";
+import { rigKey } from "./helpers.ts";
+
+let home: ReturnType<typeof tempDir>;
+beforeEach(() => {
+  home = tempDir("taskville-watch-secrets-");
+});
+afterEach(() => home.remove());
+
+const file = (name: string) => join(home.path, name);
+const mode = (name: string) => statSync(file(name)).mode & 0o777;
+
+/** What a throwing call said, which must not hold the secret. */
+function refusal(call: () => unknown): string {
+  try {
+    call();
+  } catch (error) {
+    return `${(error as Error).message}\n${(error as Error).stack}`;
+  }
+  throw new Error("nothing was refused");
+}
+
+describe("the rig's key", () => {
+  it("is kept with mode 0600, also in place of an older one", () => {
+    const [first, second] = [rigKey(), rigKey()];
+    storeRigKey(home.path, first);
+    expect(mode("watch-key")).toBe(0o600);
+    storeRigKey(home.path, second);
+    expect(mode("watch-key")).toBe(0o600);
+    expect(readRigKey(home.path)).toBe(second);
+    expect(readdirSync(home.path)).toEqual(["watch-key"]);
+  });
+
+  it("is written to a new file, never through a link", () => {
+    writeFileSync(file("elsewhere"), "untouched", { mode: 0o600 });
+    symlinkSync(file("elsewhere"), file("watch-key"));
+    storeRigKey(home.path, rigKey());
+    expect(readFileSync(file("elsewhere"), "utf8")).toBe("untouched");
+    expect(statSync(file("watch-key")).isFile()).toBe(true);
+  });
+
+  it.each([
+    ["is not a rig key", "sk-synthetic-another-kind-of-secret-000000000000"],
+    ["is cut short", "tvw_abc"],
+    ["holds a line break", `tvw_${"a".repeat(21)}\r\nX-Other: ${"b".repeat(11)}`],
+    ["holds a space", `tvw_${"a".repeat(21)} ${"b".repeat(21)}`],
+  ])("is not kept or read when it %s, and is not repeated", (_name, key) => {
+    expect(refusal(() => storeRigKey(home.path, key))).not.toContain(key);
+    writeFileSync(file("watch-key"), `${key}\n`, { mode: 0o600 });
+    const said = refusal(() => readRigKey(home.path));
+    expect(said).toContain("watch-key");
+    expect(said).not.toContain(key.slice(4));
+  });
+
+  it("is refused when others can read it, and a missing one is not made", () => {
+    expect(refusal(() => readRigKey(home.path))).toMatch(/no rig key/i);
+    expect(readdirSync(home.path)).toEqual([]);
+    const key = rigKey();
+    storeRigKey(home.path, key);
+    chmodSync(file("watch-key"), 0o644);
+    const said = refusal(() => readRigKey(home.path));
+    expect(said).toMatch(/mode 644/);
+    expect(said).not.toContain(key.slice(4));
+  });
+
+  it("is refused through a link", () => {
+    writeFileSync(file("real"), `${rigKey()}\n`, { mode: 0o600 });
+    symlinkSync(file("real"), file("watch-key"));
+    expect(refusal(() => readRigKey(home.path))).toMatch(/symlink/);
+  });
+});
+
+describe("the ID secret", () => {
+  it("is 32 random bytes made once, readable by its owner only", () => {
+    const first = idSecret(home.path);
+    expect(first).toHaveLength(32);
+    expect(mode("watch-id-secret")).toBe(0o600);
+    expect(idSecret(home.path)).toEqual(first);
+    const other = tempDir("taskville-watch-secrets-");
+    try {
+      expect(idSecret(other.path)).not.toEqual(first);
+    } finally {
+      other.remove();
+    }
+  });
+
+  it("is not the rig's key and does not come from it", () => {
+    storeRigKey(home.path, rigKey());
+    const secret = idSecret(home.path);
+    storeRigKey(home.path, rigKey());
+    expect(idSecret(home.path)).toEqual(secret);
+    expect(readRigKey(home.path)).not.toContain(secret.toString("base64url"));
+  });
+
+  it.each([
+    ["short", "c2hvcnQtc2VjcmV0LXRoYXQtaXMtbG9uZy1lbm91Z2g\n".slice(0, 33), 0o600],
+    ["readable by others", "A".repeat(43), 0o640],
+  ])("refuses one that is %s, without repeating it", (_name, content, bits) => {
+    writeFileSync(file("watch-id-secret"), content);
+    chmodSync(file("watch-id-secret"), bits);
+    expect(refusal(() => idSecret(home.path))).not.toContain(content.trim());
+  });
+});
