@@ -1,8 +1,20 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import {
+  privateHomeProblem,
+  type RunPowerShell,
+} from "@taskville/engine/src/config/private-files.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readRigKey, storeRigKey } from "../src/watch/secrets.ts";
 import { ownProcessAlive } from "../src/watch/state.ts";
@@ -127,6 +139,89 @@ describe.runIf(process.platform !== "win32")("on Windows without the tool that c
       expect([result.code, result.stdout], home).toEqual([5, ""]);
       expect(result.stderr, home).toContain("does not start");
     }
+  });
+
+  /** A home that says it is shared, by this process. */
+  const shared = (home: string) => {
+    const record = {
+      pid: process.pid,
+      run: "01234567-0123-0123-0123-0123456789ab",
+      since: new Date().toISOString(),
+      relay: "http://127.0.0.1:9",
+      engine: "following",
+      problems: [],
+    };
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    writeFileSync(join(home, "watch.lock"), `${process.pid}\n`, { mode: 0o600 });
+    writeFileSync(join(home, "watch-state.json"), `${JSON.stringify(record)}\n`, { mode: 0o600 });
+  };
+  const off = (home: string) => cli(["watch", "off", "--home", home], { platform: "win32" });
+
+  it('`watch off` does not say "off" where the way to the home leads nowhere', async () => {
+    const root = temp();
+    const real = join(root, "real");
+    const link = join(root, "link");
+    shared(join(real, "home"));
+    symlinkSync(real, link);
+    // The publisher goes on in the folder, wherever it went.
+    renameSync(real, join(root, "moved"));
+    const dead = join(root, "dead");
+    symlinkSync(join(root, "gone"), dead);
+
+    for (const home of [join(link, "home"), dead]) {
+      const result = await off(home);
+      expect([result.code, result.stdout], home).toEqual([5, ""]);
+      expect(result.stderr, home).toContain("is a link that leads nowhere");
+    }
+    expect(existsSync(join(root, "moved", "home", "watch.lock"))).toBe(true);
+  });
+
+  it.skipIf(process.getuid?.() === 0)(
+    "`watch off` names no process from a home it cannot check, where the lock stays",
+    async () => {
+      const home = temp();
+      shared(home);
+      chmodSync(home, 0o500);
+      try {
+        const result = await off(home);
+        expect([result.code, result.stdout]).toEqual([5, ""]);
+        expect(result.stderr).toContain("cannot be removed");
+        expect(result.stderr).toMatch(SENTENCE);
+        expect(result.stderr).not.toContain(String(process.pid));
+      } finally {
+        chmodSync(home, 0o700);
+      }
+    },
+  );
+
+  it("`watch off` leaves the state of a home it cannot check, whosever it is by then", async () => {
+    const home = temp();
+    shared(home);
+
+    const result = await off(home);
+
+    expect([result.code, result.stdout]).toEqual([0, "Sharing is off.\n"]);
+    expect(readdirSync(home)).toEqual(["watch-state.json"]);
+  });
+
+  it("looks again right before the rig key is written, and writes nothing if that fails", () => {
+    const home = temp();
+    let open = false;
+    const run: RunPowerShell = (_script, env) => {
+      const me = "S-1-5-21-1-2-3-1001";
+      const list = `A;2032127;3;${open ? "S-1-1-0" : me}`;
+      const above = (env.TASKVILLE_CHECK_ABOVE ?? "").split("\n").filter(Boolean);
+      const lines = above.map((path) => `above\tplain\t${me}\tA;2032127;3;${me}\t${path}`);
+      lines.push(`item\tfolder\t${me}\t${list}\t`);
+      return [`me\t${me}`, "volume\tFixed\tNTFS", ...lines, `end\t${lines.length}`, ""].join("\n");
+    };
+    expect(privateHomeProblem(home, { platform: "win32", run })).toBeUndefined();
+    // While the person was typing the key.
+    open = true;
+
+    const key = `tvw_${"a".repeat(43)}`;
+    expect(() => storeRigKey(home, key, "win32", run)).toThrow(/may be opened by another account/);
+    expect(readdirSync(home)).toEqual([]);
   });
 
   it("takes a process it may not signal for alive on Windows, where its own can be one", () => {

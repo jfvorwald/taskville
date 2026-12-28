@@ -6,7 +6,11 @@ import { randomUUID } from "node:crypto";
 import { lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { openPrivateHome, presentHomeProblem } from "@taskville/engine/src/config/private-files.ts";
+import {
+  deadWayProblem,
+  openPrivateHome,
+  presentHomeProblem,
+} from "@taskville/engine/src/config/private-files.ts";
 import type { ProjectsResponse } from "@taskville/protocol";
 import { LiveEngineClient } from "../city-stream.ts";
 import { isAbort } from "../client.ts";
@@ -414,6 +418,10 @@ function failedHome(io: Io, home: string): string | undefined {
 async function off(io: Io, args: string[]): Promise<number> {
   const { context } = parseCommand(io, args, {}, OFF);
   const { home } = context;
+  // Where the way to the home leads nowhere, nothing here can be turned off, and nothing is said
+  // to be.
+  const dead = deadWayProblem(home, io.platform);
+  if (dead !== undefined) fail(dead, EXIT.auth);
   // Ending comes first: the check of the home can take half a minute on Windows. What the one
   // that is stopped left is read before anything can take its place.
   const { holder, record } = asFound(home);
@@ -427,6 +435,11 @@ async function off(io: Io, args: string[]): Promise<number> {
     rmSync(lock, { force: true });
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
+    // What was read says who is sharing only in a home that passes.
+    const unchecked = failedHome(io, home);
+    if (unchecked !== undefined) {
+      fail(`${lock} cannot be removed (${code}). ${unchecked}`, EXIT.auth);
+    }
     fail(
       `${running === undefined ? "" : "Sharing is still on: "}${lock} cannot be removed (${code}). Make the folder writable and run this again${
         running === undefined ? "" : `, or end process ${running.pid}`
@@ -436,11 +449,7 @@ async function off(io: Io, args: string[]): Promise<number> {
   // Without its lock nothing is shared, whatever else the home holds.
   const refusal = failedHome(io, home);
   if (refusal !== undefined) {
-    try {
-      removeRecord(home);
-    } catch {
-      // A state left behind says nothing without its lock.
-    }
+    // The state stays: a publisher may have started meanwhile, and it says nothing without a lock.
     io.stdout("Sharing is off.\n");
     io.stderr(`${refusal}\n`);
     return EXIT.ok;

@@ -13,12 +13,13 @@
 // Access lists mean what they say only on a local drive that keeps them, so a home on a share or
 // on FAT is refused, as is a home that is itself a link. A link above the home is followed first,
 // and the real folder is judged and used. The folders above it, up to the drive, must not let
-// another account rename or replace what is on the way (adding to them is fine). Not checked:
+// another account rename or replace what is on the way (adding to them is fine), and none may
+// still be a link or a mounted drive. Not checked:
 // what is added while Taskville runs (the next start or `watch` command sees it). Backup
 // Operators can read past any access list.
 
 import { spawnSync } from "node:child_process";
-import { lstatSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
 /** Runs a script and returns what it printed, or undefined when it could not be run to its end. */
@@ -53,8 +54,9 @@ const MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
 
 /**
  * Makes the folder with its access list when asked, then reports: a line `me`, a line `volume`
- * with the drive's kind and file system, a line `above` for each folder asked about (its owner and
- * access entries), a line `item` for the folder and everything in it, and `end` with the number of
+ * with the drive's kind and file system, a line `above` for each folder asked about (whether it is
+ * a reparse point, a link or a mounted drive, its owner and access entries), a line `item` for the
+ * folder and everything in it (`folder`, `file` or `link`), and `end` with the number of
  * those lines. A missing folder on the way is made with the same list in the same call, so there is
  * no moment with its parent's; one that is there by then is left as it is. On a drive that keeps no
  * access lists it makes and lists nothing. It enters a folder only when that folder passes, so a
@@ -114,8 +116,11 @@ $todo = [Collections.Generic.Stack[string]]::new()
 if ($lists) {
   foreach ($above in ([string]$env:TASKVILLE_CHECK_ABOVE).Split([char]10)) {
     if ($above -eq '') { continue }
-    $security = [IO.Directory]::GetAccessControl((& $asLong $above), 'Access,Owner')
-    $out.WriteLine('above' + $tab + $security.GetOwner($sidType).Value + $tab + (& $readList $security) + $tab + $above)
+    $at = & $asLong $above
+    $what = 'plain'
+    if ([IO.File]::GetAttributes($at) -band [IO.FileAttributes]::ReparsePoint) { $what = 'link' }
+    $security = [IO.Directory]::GetAccessControl($at, 'Access,Owner')
+    $out.WriteLine('above' + $tab + $what + $tab + $security.GetOwner($sidType).Value + $tab + (& $readList $security) + $tab + $above)
     $count++
   }
   $todo.Push($long)
@@ -136,8 +141,9 @@ while ($todo.Count -gt 0) {
       $parts = $entry.Split(';')
       if ($parts[0] -ne 'D' -and ($parts[0] -ne 'A' -or $allowed -notcontains $parts[3])) { $enter = $false }
     }
-    if ($link) { $kind = 'link' } else { $kind = 'plain' }
-    $out.WriteLine('item' + $tab + $kind + $tab + $owner + $tab + $entries + $tab + $path.Substring($long.Length))
+    $what = 'file'
+    if ($link) { $what = 'link' } elseif ($folder) { $what = 'folder' }
+    $out.WriteLine('item' + $tab + $what + $tab + $owner + $tab + $entries + $tab + $path.Substring($long.Length))
     $count++
     if ($enter) { foreach ($child in [IO.Directory]::GetFileSystemEntries($path)) { $todo.Push($child) } }
   } catch [IO.FileNotFoundException] { } catch [IO.DirectoryNotFoundException] { }
@@ -184,6 +190,8 @@ interface Entry {
 
 interface Folder {
   path: string;
+  /** A reparse point: a link or a mounted drive. */
+  link: boolean;
   owner: string;
   /** Undefined for a folder with no access list at all, which everybody may do anything with. */
   entries: Entry[] | undefined;
@@ -192,7 +200,7 @@ interface Folder {
 interface Item extends Folder {
   /** Below the folder, `\\a\\b`; empty for the folder itself. */
   path: string;
-  link: boolean;
+  file: boolean;
 }
 
 const SID = /^S-1-\d+(-\d+)*$/;
@@ -202,7 +210,10 @@ const KEEPS_LISTS = /^(NTFS|ReFS)$/i;
 const SHARE = /^[\\/]{2}(?![?.][\\/][A-Za-z]:)/;
 
 /** A folder's owner and entries, or undefined unless every one is understood. */
-function parseList(owner: string, list: string | undefined): Omit<Folder, "path"> | undefined {
+function parseList(
+  owner: string,
+  list: string | undefined,
+): Pick<Folder, "owner" | "entries"> | undefined {
   if (!SID.test(owner) || list === undefined) return undefined;
   if (list === "none") return { owner, entries: undefined };
   const entries: Entry[] = [];
@@ -233,19 +244,15 @@ function parseReport(output: string, asked: readonly string[]): Report | undefin
   for (const line of lines) {
     const fields = line.split("\t");
     const tag = fields.shift();
+    const [what = "", owner = "", list, path, ...extra] = fields;
+    const read = parseList(owner, list);
+    if (read === undefined || path === undefined || extra.length > 0) return undefined;
     if (tag === "above") {
-      const [owner = "", list, path, ...extra] = fields;
-      const read = parseList(owner, list);
-      if (read === undefined || path === undefined || path !== asked[above.length])
-        return undefined;
-      if (extra.length > 0) return undefined;
-      above.push({ path, ...read });
+      if ((what !== "plain" && what !== "link") || path !== asked[above.length]) return undefined;
+      above.push({ path, link: what === "link", ...read });
     } else {
-      const [link, owner = "", list, path, ...extra] = fields;
-      if (tag !== "item" || (link !== "plain" && link !== "link")) return undefined;
-      const read = parseList(owner, list);
-      if (read === undefined || path === undefined || extra.length > 0) return undefined;
-      items.push({ path, link: link === "link", ...read });
+      if (tag !== "item" || !["folder", "file", "link"].includes(what)) return undefined;
+      items.push({ path, link: what === "link", file: what === "file", ...read });
     }
   }
   const report = { me, drive: { kind, format }, above, items };
@@ -291,6 +298,10 @@ function other(entries: Entry[] | undefined, me: string, rights: number): string
 function swappable({ me, above }: Report, addsTo?: string): [string, string] | undefined {
   const trusted = trustedBy(me);
   for (const folder of above) {
+    // Followed before the check, so one seen here turned into a link or a mounted drive since.
+    if (folder.link) {
+      return [folder.path, "is a link or a mounted drive, and what it leads to is not checked"];
+    }
     if (!trusted.has(folder.owner)) {
       return [
         folder.path,
@@ -316,7 +327,7 @@ function swappable({ me, above }: Report, addsTo?: string): [string, string] | u
 function aboveProblem(home: string, report: Report): string | undefined {
   const found = swappable(report);
   if (found === undefined) return undefined;
-  return `Taskville does not start: ${found[0]} ${found[1]}, and the Taskville folder ${home} is below it. Use a folder in your own user profile.`;
+  return `Taskville does not start: ${found[0]} ${found[1]}, and the Taskville folder ${home} is below it. Use a folder in your own user profile, or a new folder directly below the drive.`;
 }
 
 /** Why the reported folder breaks the rule, as the sentence to show, or undefined. */
@@ -334,6 +345,7 @@ function judge(home: string, report: Report): string | undefined {
       const what = item.path === "" ? "Give the folder itself instead." : "Remove it.";
       return `${no} is a link, and what it leads to is not checked. ${what}`;
     }
+    if (item.path === "" && item.file) return `${no} is not a folder. ${anew}`;
     if (!allowed.has(item.owner)) {
       return `${no} belongs to another account (${item.owner}). ${RULE} ${anew}`;
     }
@@ -394,6 +406,24 @@ function reached(
   }
 }
 
+/**
+ * On Windows, the refusal for a home whose way ends in a link to nothing, found without running
+ * anything: what was behind the link may still be there under another name, and in use.
+ */
+export function deadWayProblem(
+  home: string,
+  platform: string = process.platform,
+): string | undefined {
+  if (platform !== "win32" || SHARE.test(home)) return undefined;
+  const at = reached(resolve(home));
+  if ("broken" in at) return leadsNowhere(at.broken);
+  const found = lstatSync(at.folder, { throwIfNoEntry: false });
+  return found?.isSymbolicLink() && !existsSync(at.folder) ? leadsNowhere(at.folder) : undefined;
+}
+
+const leadsNowhere = (link: string) =>
+  `Taskville does not start: ${link} is a link that leads nowhere.`;
+
 /** The home as Taskville uses it: on Windows the real folder behind any link above it. */
 export function usedHome(home: string, platform: string = process.platform): string {
   if (platform !== "win32" || SHARE.test(home)) return home;
@@ -409,9 +439,7 @@ function whereToCheck(
   // Nothing is looked up or made on a share.
   if (SHARE.test(home)) return { problem: onNetwork(home) };
   const at = reached(resolve(home), options.realpath);
-  if ("broken" in at) {
-    return { problem: `Taskville does not start: ${at.broken} is a link that leads nowhere.` };
-  }
+  if ("broken" in at) return { problem: leadsNowhere(at.broken) };
   return SHARE.test(at.folder) ? { problem: onNetwork(at.folder) } : at;
 }
 
@@ -529,7 +557,9 @@ export function programCheck(
   const found = swappable(report, dirname(file));
   if (found !== undefined) return no(`${found[0]} ${found[1]}`);
   const item = report.items[0];
-  if (item === undefined || item.path !== "" || item.link) return no("it is not a plain file");
+  if (item === undefined || item.path !== "" || item.link || !item.file) {
+    return no("it is not a plain file");
+  }
   if (!trustedBy(report.me).has(item.owner)) {
     return no(`it belongs to another account (${item.owner})`);
   }

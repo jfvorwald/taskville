@@ -49,15 +49,23 @@ const entry = (sid: string, mask = FULL, flags = 3, type: "A" | "D" | "X" = "A")
 
 interface Item {
   path?: string;
-  kind?: "plain" | "link";
+  /** Left out, the home itself is a folder and what is in it a file. */
+  kind?: "folder" | "file" | "link";
   owner?: string;
   allowed?: string[];
   entries?: string;
 }
-const item = ({ path = "", kind = "plain", owner = ME, allowed, entries }: Item) =>
+const item = ({
+  path = "",
+  kind = path === "" ? "folder" : "file",
+  owner = ME,
+  allowed,
+  entries,
+}: Item) =>
   `item\t${kind}\t${owner}\t${entries ?? (allowed ?? [ME, SYSTEM, ADMINS]).map((sid) => entry(sid)).join(",")}\t${path}`;
 
 interface Above {
+  link?: boolean;
   owner?: string;
   entries?: string;
 }
@@ -76,8 +84,8 @@ const report =
     const asked = (env.TASKVILLE_CHECK_ABOVE ?? "").split("\n").filter(Boolean);
     const lines = /^(NTFS|ReFS)$/.test(format) && type !== "Network" ? asked : [];
     const up = lines.map((path) => {
-      const { owner = SYSTEM, entries = entry(ME) } = above?.(path) ?? {};
-      return `above\t${owner}\t${entries}\t${path}`;
+      const { link = false, owner = SYSTEM, entries = entry(ME) } = above?.(path) ?? {};
+      return `above\t${link ? "link" : "plain"}\t${owner}\t${entries}\t${path}`;
     });
     const rest = [...up, ...items.map(item)];
     return [`me\t${ME}`, `volume\t${type}\t${format}`, ...rest, `end\t${rest.length}`, ""].join(
@@ -140,7 +148,8 @@ describe("the rule for private files on Windows", () => {
       ["miscounted", (t) => t.replace(/end\t(\d+)/, (_m, n) => `end\t${Number(n) + 1}`)],
       ["no me", (t) => t.replace(`me\t${ME}`, "me\t")],
       ["no volume", (t) => t.replace("volume\tFixed\tNTFS\r\n", "")],
-      ["another kind", (t) => t.replace("item\tplain", "item\tother")],
+      ["another kind", (t) => t.replace("item\tfolder", "item\tother")],
+      ["a folder above of another kind", (t) => t.replace("above\tplain", "above\tother")],
       ["trailing", (t) => `${t}trailing`],
       [
         "a folder above left out",
@@ -190,6 +199,10 @@ describe("the rule for private files on Windows", () => {
       expect(privateHomeProblem(home, { platform: "win32", run }), home).toBe(problem);
     }
     expect(asked).toEqual([]);
+  });
+
+  it("refuses a file where the folder itself is to be", () => {
+    expect(check(listing({ kind: "file" }))).toContain("is not a folder");
   });
 
   it("says of a home that is itself a link to give the folder it leads to", () => {
@@ -286,11 +299,14 @@ describe("the folders above the home, on Windows", () => {
     ["an entry of another kind", { entries: entry(EVERYONE, DELETE_CHILD, 3, "X") }],
     ["no list", { entries: "none" }],
     ["own it", { owner: OTHER }],
+    ["have left a link or a mounted drive", { link: true }],
   ])("refuses one where somebody else may %s", (_what, held) => {
     const { home, problem } = below(held);
 
     expect(problem).toContain(`does not start: ${dirname(home)} `);
     expect(problem).toContain("your own user profile");
+    // A profile that was moved to another drive may itself be refused.
+    expect(problem).toContain("a new folder directly below the drive");
   });
 
   it.each<[string, Above]>([
@@ -460,6 +476,24 @@ describe.runIf(process.platform === "win32")("on Windows itself", () => {
     );
 
     expect(privateHomeProblem(copy)).toContain("an access entry Taskville does not read");
+  });
+
+  it("sees a junction above that was not followed, and makes nothing", () => {
+    const real = temp();
+    const junction = join(temp(), "junction");
+    symlinkSync(real, junction, "junction");
+
+    // As a folder that turned into one after its path was resolved.
+    const problem = openPrivateHome(join(junction, "home"), { realpath: (path) => path });
+
+    expect(problem).toContain(`does not start: ${junction} is a link`);
+    expect(existsSync(join(real, "home"))).toBe(false);
+  });
+
+  it("refuses a plain file as the home", () => {
+    const home = join(temp(), "home");
+    writeFileSync(home, "x");
+    expect(privateHomeProblem(home)).toContain("is not a folder");
   });
 
   it("judges and uses the real folder behind a junction above the home", () => {

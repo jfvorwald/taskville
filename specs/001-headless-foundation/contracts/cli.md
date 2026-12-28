@@ -60,8 +60,11 @@ start: ..." when:
   Windows follows it, and Taskville does not read it;
 - a folder above the Taskville folder, up to the drive, belongs to an account other than this one,
   the system, administrators or TrustedInstaller, or lets one rename or replace what is on the way
-  (delete what is below, delete, change the list, take ownership; adding to it is fine). The message
-  names that folder; a folder in your own user profile passes;
+  (delete what is below, delete, change the list, take ownership; adding to it is fine), or is
+  still a link or a mounted drive. The message names that folder and says to use a folder in your
+  own user profile, or a new folder directly below the drive (a profile that was moved to another
+  drive may itself be refused);
+- the folder is a file;
 - the folder or something in it is a link, or a link above it leads nowhere. A link above the
   folder is followed first: the real folder is checked and used;
 - the folder, or what a link above it leads to, is on a network share or a mapped drive, or on a
@@ -74,7 +77,10 @@ A file copied back into the new folder takes the new folder's list, while a move
 one and is refused. Do not copy the old tokens back: somebody may have read them.
 
 The `watch` commands fail with the same sentence and exit 5. `watch off` ends the sharing first: it
-removes the lock, then checks, prints "Sharing is off." and the sentence, and exits 0.
+removes the lock, then checks, prints "Sharing is off." and the sentence, and exits 0. Two cases
+exit 5 and never say "off": the way to the folder ends in a link to nothing (nothing is touched,
+because what was behind it may be in use elsewhere), and the lock cannot be removed (a process is
+named only where the folder passes the check).
 
 Not checked: what another program adds while Taskville runs (the next start or `watch` command sees
 it). Backup Operators can read past any access list.

@@ -6,6 +6,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -46,9 +47,12 @@ function windows(open: (path: string) => boolean = () => false) {
     }
     const lines = [`me\t${ME}`, "volume\tFixed\tNTFS"];
     for (const above of (env.TASKVILLE_CHECK_ABOVE ?? "").split("\n")) {
-      if (above !== "") lines.push(`above\t${ME}\t${list(above)}\t${above}`);
+      if (above !== "") lines.push(`above\tplain\t${ME}\t${list(above)}\t${above}`);
     }
-    if (existsSync(dir)) lines.push(`item\tplain\t${ME}\t${list(dir)}\t`);
+    const found = statSync(dir, { throwIfNoEntry: false });
+    if (found !== undefined) {
+      lines.push(`item\t${found.isDirectory() ? "folder" : "file"}\t${ME}\t${list(dir)}\t`);
+    }
     lines.push(`end\t${lines.length - 2}`);
     return `${lines.join("\n")}\n`;
   };
