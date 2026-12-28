@@ -1736,6 +1736,16 @@ describe("a card chosen while somebody walks", () => {
     expect(between(off, passer)).toBeGreaterThanOrEqual(30);
   });
 
+  it("is given up before the room of somebody's card is", () => {
+    // Six in front of a panel, the third and fifth walking: keeping every card off them leaves
+    // no room for one of the six.
+    const usual = crowd(6, 44, { sidebar: true, long: true });
+    const people = [...usual.bodies.values()];
+    const walking = people.filter((_, i) => i === 2 || i === 4);
+    expect(layoutCards({ ...usual.request, people }).overflow).toEqual([]);
+    expect(layoutCards({ ...usual.request, people, walking }).overflow).toEqual([]);
+  });
+
   it("is placed all the same where there is no such room", () => {
     // A view so low that every place for this card is within a few steps of them.
     const walker = { left: 0, top: 290, right: 460, bottom: 300 };

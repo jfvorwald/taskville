@@ -908,6 +908,10 @@ function settle(request: LayoutRequest, reserved: readonly Rect[]): LayoutResult
     for (const { id } of inTheWay) attempt({ keep: true, loose: id });
     if (troubled(best).length > 0) better(fresh(request, reserved, { stood }, best.price));
   }
+  // The room kept from walkers may be why somebody is left out: one try does without it, and is
+  // taken only where that gets more cards a place.
+  const walked = (request.walking?.length ?? 0) > 0;
+  const roomless = { ...request, walking: [] };
   // The margins pack tighter.
   if (best.overflow.length > 0 || stranded(best)) {
     attempt({ keep: false, close: false });
@@ -925,7 +929,11 @@ function settle(request: LayoutRequest, reserved: readonly Rect[]): LayoutResult
   for (const anywhere of [true, false]) {
     for (const close of [true, false]) {
       if (best.overflow.length === 0) break;
-      attempt({ keep: false, close, anywhere }, cards);
+      if (walked && close && anywhere) {
+        const without = { ...roomless, cards };
+        const found = run(without, reserved, { keep: false, close, anywhere, stood }, best.price);
+        if (found.overflow.length < best.overflow.length) better(found);
+      } else attempt({ keep: false, close, anywhere }, cards);
     }
   }
   // In the order of the request, whoever chose first.
