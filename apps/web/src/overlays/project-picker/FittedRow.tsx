@@ -17,9 +17,10 @@ const followWindow = (changed: () => void) => {
 type FittedRowProps = Omit<ComponentProps<typeof InteractiveRegion>, "children"> & {
   /** How many items there may be at most. */
   readonly most: number;
+  /** The last step down, where the row holds only what it cannot do without. */
+  readonly least: number;
   /** Changes with whatever stands in the row or beside it: then it is measured from `most` again. */
   readonly watch: string;
-  /** With no room even for one: what the row cannot do without. */
   readonly children: (room: number) => ReactNode;
 };
 
@@ -28,7 +29,7 @@ type FittedRowProps = Omit<ComponentProps<typeof InteractiveRegion>, "children">
  * as it is wider than the place it has (M11.43). Names, counts, words and window are all of many
  * widths, so no number of items is right for a window.
  */
-export function FittedRow({ most, watch, children, ...rest }: FittedRowProps) {
+export function FittedRow({ most, least, watch, children, ...rest }: FittedRowProps) {
   const row = useRef<HTMLDivElement>(null);
   // The type grows with both sides of the window.
   const size = useSyncExternalStore(
@@ -51,7 +52,8 @@ export function FittedRow({ most, watch, children, ...rest }: FittedRowProps) {
   const room = fit.state === state ? fit.room : most;
   useLayoutEffect(() => {
     const box = row.current;
-    if (box && room > 0 && box.scrollWidth > box.clientWidth + 1) setFit({ state, room: room - 1 });
+    if (box && room > least && box.scrollWidth > box.clientWidth + 1)
+      setFit({ state, room: room - 1 });
   });
   return (
     // What is drawn only while it has the focus is gone once it leaves.

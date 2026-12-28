@@ -286,6 +286,8 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
       role="group"
       aria-label="Projects"
       most={most}
+      // One filter beside Taskville's name, then without it, then with its own name cut.
+      least={-1}
       watch={JSON.stringify([beside, chosen, words])}
     >
       {(room) => (
@@ -306,7 +308,8 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
                 aria-pressed={p.id === chosen}
                 title={name}
                 data-long={name.length > LONG_NAME || undefined}
-                data-last={room === 0 || undefined}
+                data-tight={room < 1 || undefined}
+                data-last={room < 0 || undefined}
                 aria-label={said === undefined ? undefined : `${name}: ${said}`}
                 onFocus={refresh}
                 onClick={() => choose(p.id)}
@@ -324,7 +327,7 @@ function PairedProjectPicker(props: ProjectPickerProps & { secret: string }) {
               when it is only gone while the row is measured. */}
           {list("Project", !leftOut(offered, chips(room)))}
           {/* The first choice of the list is the same way back, where the row has no room for both. */}
-          {everyProject && filter !== null && (room > 0 || !leftOut(offered, chips(room))) && (
+          {everyProject && filter !== null && (room >= 0 || !leftOut(offered, chips(room))) && (
             <AllProjects />
           )}
         </>

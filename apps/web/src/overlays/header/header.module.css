@@ -73,10 +73,12 @@
   white-space: nowrap;
 }
 
-/* The words that follow the browser's own text size grow to twice their usual one here. Larger, the
-   sentence about the trouble and the list would leave no room for the rest of the row. */
+/* The words that follow the browser's own text size grow as far as the window has room for all that
+   can stand in the row: by a quarter in the narrowest, to twice their size in a wide one. */
 .bar:not(.small) {
-  --tv-row-words: min(0.875rem, 28px);
+  --tv-row-words: min(0.875rem, 1.5vw);
+  /* As large as the page's, up to there: what sets no size of its own makes lines this high. */
+  font-size: calc(var(--tv-row-words) * 8 / 7);
 }
 
 .brand {
@@ -114,8 +116,9 @@
 }
 
 /* Where the row is short of room, a long name is shortened, as far as it can still be told; then
-   there is one filter fewer (FittedRow). A short name is cut only in the last one left. A filter is
-   never narrower than its mark, that much of its name and the words after it. */
+   there is one filter fewer (FittedRow). Where even one is too many, Taskville's name goes, and at
+   last that filter's own name is cut. A filter is never narrower than its mark, that much of its
+   name and the words after it. */
 .filters > .filter {
   display: inline-grid;
   flex: 0 1 auto;
@@ -138,11 +141,15 @@
   grid-template-columns: auto minmax(3ch, auto);
 }
 
+.filters > .picker,
+.filters .chip {
+  font-size: var(--tv-row-words);
+}
+
 .filters > .picker {
   flex: none;
   width: calc(var(--tv-row-words) * 60 / 7);
   min-height: 44px;
-  font-size: var(--tv-row-words);
   text-overflow: ellipsis;
 }
 
@@ -243,12 +250,15 @@
   white-space: normal;
 }
 
-/* In the row it gives way before the filters do, down to a width it can be read at. The filters'
-   share is so small that it rounds to nothing: a tenth of a pixel would cut a name. */
+/* In the row it gives way before the filters do, down to its widest part. The filters' share is so
+   small that it rounds to nothing: a tenth of a pixel would cut a name. */
 .bar:not(.small) .trouble {
   flex: 0 100000 auto;
-  min-width: calc(var(--tv-row-words) * 92 / 7);
   font-size: var(--tv-row-words);
+}
+
+.bar:not(.small) .part {
+  white-space: nowrap;
 }
 
 .actions {
@@ -291,7 +301,7 @@
 .recorded {
   align-self: center;
   margin: 0;
-  font-size: 0.875rem;
+  font-size: var(--tv-row-words);
   white-space: nowrap;
 }
 
@@ -386,6 +396,11 @@
   .bar:has(.partial):has(.filters > .filter:nth-of-type(3)) .brand span {
     display: none;
   }
+}
+
+/* Wherever even one filter does not fit beside it. */
+.bar:has(.filter[data-tight]) .brand span {
+  display: none;
 }
 
 /* Every project with someone waiting is marked, the chosen one too: less side room for them at the

@@ -1,5 +1,6 @@
 import {
   createContext,
+  Fragment,
   type ReactNode,
   useContext,
   useEffect,
@@ -47,14 +48,14 @@ export interface DesktopHeaderProps {
   readonly others?: ReactNode;
 }
 
-/** What to say when the city may be behind. Nothing while it is live. */
+/** What to say when the city may be behind, and where a line may end. Nothing while it is live. */
 const TROUBLE: Readonly<Record<string, string>> = {
-  connecting: "Connecting to Taskville...",
+  connecting: "Connecting to|Taskville...",
   // Followed by how old the picture is, outside of what is read aloud.
   stale: "Engine offline.",
   // The engine answers, and this project has not been read up to date, or cannot be.
-  behind: "Not up to date. This is what was last known.",
-  failed: "Taskville cannot be reached. This is what was last known.",
+  behind: "Not up to date.|This is what|was last known.",
+  failed: "Taskville cannot be|reached. This is what|was last known.",
 };
 
 /**
@@ -64,14 +65,32 @@ const TROUBLE: Readonly<Record<string, string>> = {
 export const EngineStream = createContext<string | undefined>(undefined);
 
 /** How old the picture is, where that is known, by the page's own clock and counted on every second. */
+/** A sentence whose parts, between the bars, each stay on one line: the widest is its least width. */
+function InParts({ children }: { children: string }) {
+  return children.split("|").map((part, at) => (
+    <Fragment key={part}>
+      {at > 0 && " "}
+      <span className={styles.part}>{part}</span>
+    </Fragment>
+  ));
+}
+
 function LastKnown({ at }: { at: number | undefined }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
-  if (at === undefined) return <> This is what was last known.</>;
-  return <> Last known {formatWaiting(now - at)} ago.</>;
+  const said =
+    at === undefined
+      ? "This is what|was last known."
+      : `Last known|${formatWaiting(now - at)} ago.`;
+  return (
+    <>
+      {" "}
+      <InParts>{said}</InParts>
+    </>
+  );
 }
 
 /**
@@ -185,7 +204,7 @@ export function DesktopHeader(props: DesktopHeaderProps) {
       >
         {/* The status stays, empty, so that what is written into it is heard: the age is not. */}
         <p className={trouble === undefined ? styles.quiet : styles.trouble} data-trouble="">
-          <span role="status">{trouble}</span>
+          <span role="status">{trouble !== undefined && <InParts>{trouble}</InParts>}</span>
           {/* Of the live city only: a recording is not what was last known. */}
           {trouble === TROUBLE.stale && !recorded && <LastKnown at={props.contactAt} />}
         </p>

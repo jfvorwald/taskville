@@ -13,6 +13,7 @@ import {
 } from "../../../test/data/fake-city-engine.ts";
 import { App } from "../../App.tsx";
 import { DEFAULT_PROJECT_ID, selectProject } from "../../data/project.ts";
+import { appEngine } from "../../wiring/livingMiniature.fixture.tsx";
 import "../../styles/tokens.css";
 
 // M11.36: what the header says when the city may be behind. All data is synthetic.
@@ -49,14 +50,19 @@ const OFFLINE = /^Engine offline\. Last known (?:(\d+)m )?(\d+)s ago\.$/u;
 const BEHIND = "Not up to date. This is what was last known.";
 
 /** Two projects with one person each, and the city over both. */
-async function city(before?: (engine: FakeCityEngine) => void, { streamed = true } = {}) {
+async function city(
+  before?: (engine: FakeCityEngine) => void,
+  { streamed = true, recordings = false } = {},
+) {
   const engine = new FakeCityEngine();
+  const { fetch: whole } = appEngine(engine);
   for (const project of ["p", "q"]) {
     const emit = eventLog(project);
     engine.add(project, [register(emit, `${project}-person`)]);
   }
   before?.(engine);
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (recordings) return whole(input, init);
     const url = new URL(String(input), location.origin);
     if (url.pathname !== "/v1/attention/events" || url.searchParams.has("view")) {
       return engine.fetch(input, init);
@@ -374,7 +380,9 @@ const type = (element: Element) => {
 /** The boxes of the header's row that meet one another or leave the window. */
 function crowding(): string[] {
   const boxes = [
-    ...document.querySelectorAll('[data-whole] :is(button, select, [role="img"], [data-trouble])'),
+    ...document.querySelectorAll(
+      '[data-whole] :is(button, select, [role="img"], [data-trouble], [data-testid="recorded-needs"])',
+    ),
   ].flatMap((element) => {
     const box = element.getBoundingClientRect();
     return box.width === 0 ? [] : [{ name: element.textContent || element.ariaLabel, box }];
@@ -645,13 +653,13 @@ it("shows the filters again that have room once the window grows or the projects
   await expect.element(partialSign(), WAIT).toBeVisible();
   const few = chips();
   expect(few).toBeLessThan(3);
-  await page.viewport(1600, 900);
+  await page.viewport(1520, 900);
   await expect.poll(chips, WAIT).toBe(4);
   // Taller alone, the type is larger, and the row no wider.
-  await page.viewport(1600, 1400);
+  await page.viewport(1520, 1400);
   await expect.poll(chips, WAIT).toBe(3);
   expect(crowding()).toEqual([]);
-  await page.viewport(1600, 900);
+  await page.viewport(1520, 900);
   await expect.poll(chips, WAIT).toBe(4);
   await page.viewport(1190, 705);
   await expect.poll(chips, WAIT).toBe(few);
@@ -709,33 +717,61 @@ it("fits the filters again when another theme's font is narrower or wider", asyn
   expect(crowding()).toEqual([]);
 });
 
-// A browser can be told to begin at another size than 16 px.
-it.each([1190, 1440].flatMap((width) => [20, 24, 32, 64].map((size) => [width, size] as const)))(
-  "covers nothing while offline, %i wide, with text that begins at %i px",
-  async (width, size) => {
-    await page.viewport(width, width === 1190 ? 705 : 900);
-    document.documentElement.style.fontSize = `${size}px`;
-    try {
-      const engine = await city((fake) => {
-        for (const project of ["r", "s", "t"]) {
-          fake.add(project, [register(eventLog(project), `${project}-person`)]);
+// A browser can be told to begin at another size than 16 px. With all there can be in the row.
+it.each(
+  [1190, 1440].flatMap((width) =>
+    [16, 20, 24, 32, 64].flatMap((size) =>
+      ["live", "in a recording"].map((where) => [where, width, size] as const),
+    ),
+  ),
+)("covers nothing %s, %i wide, with text that begins at %i px", async (where, width, size) => {
+  await page.viewport(width, width === 1190 ? 705 : 900);
+  document.documentElement.style.fontSize = `${size}px`;
+  try {
+    const engine = await city(
+      (fake) => {
+        for (const project of ["p", "r", "s", "t", "u"]) {
+          const emit = eventLog(project);
+          const agentId = `${project}-person`;
+          const events = [register(emit, agentId)];
+          if (project === "p" || project === "r") {
+            events.push(
+              emit("request.opened", { requestId: `${project}1`, kind: "input" }, { agentId }),
+            );
+          }
+          fake.add(project, events);
         }
-      });
-      const list = page.getByRole("combobox", { name: "Project" });
-      await expect.poll(() => list.element().querySelectorAll("option").length, WAIT).toBe(6);
+        fake.fail((url) => isSnapshot(url) && url.includes("/s/"), garbled, 1e3);
+      },
+      { recordings: true },
+    );
+    const list = page.getByRole("combobox", { name: "Project" });
+    await expect
+      .poll(() => list.element().textContent?.match(/\((?:not )?load(?:ed|ing)\)/gu), WAIT)
+      .toEqual(["(not loaded)"]);
+    const whole = () => {
       expect(crowding()).toEqual([]);
-      engine.fail(isStream, gone, 1_000);
-      engine.drop();
-      await expect.element(page.getByText(OFFLINE), WAIT).toBeVisible();
-      expect(crowding()).toEqual([]);
-      const said = document.querySelector("[data-trouble]") as Element;
-      expect(said.scrollWidth).toBeLessThanOrEqual(said.clientWidth);
-      expect(said.getBoundingClientRect().height).toBeLessThan(100);
-    } finally {
-      document.documentElement.style.fontSize = "";
+      const cut = document.querySelectorAll("[data-trouble], [aria-label='Projects'] button");
+      for (const said of cut) {
+        expect(said.scrollWidth, `${said.textContent}`).toBeLessThanOrEqual(said.clientWidth + 1);
+      }
+    };
+    whole();
+    await list.selectOptions("p");
+    whole();
+    if (where !== "live") {
+      await page.getByRole("button", { name: "History", exact: true }).click();
+      await expect.element(page.getByTestId("recorded-needs"), WAIT).toBeVisible();
+      whole();
     }
-  },
-);
+    engine.fail(isStream, gone, 1_000);
+    engine.drop();
+    await expect.element(page.getByText(/^Engine offline\./u).first(), WAIT).toBeVisible();
+    whole();
+  } finally {
+    document.documentElement.style.fontSize = "";
+  }
+});
 
 it.each([
   [1190, 705],
