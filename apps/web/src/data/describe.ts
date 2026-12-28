@@ -607,7 +607,7 @@ function happened(change: Change, options: DescriptionOptions): string {
 }
 
 /** One line about one change: project, who, what and how long ago. Git is credited to nobody. */
-export function describeChange(change: Change, options: DescriptionOptions): string {
+export function changeParts(change: Change, options: DescriptionOptions) {
   const { privacy, identities } = options;
   const project = (): string | undefined => {
     if (!privacy) return shownName(options.projectName, 48);
@@ -628,7 +628,13 @@ export function describeChange(change: Change, options: DescriptionOptions): str
       ? `Possibly ${name}`
       : name;
   };
-  return joined(project(), who(), what, age(options.now, change.receivedAt));
+  return { who: joined(project(), who()), what, age: age(options.now, change.receivedAt) };
+}
+
+/** The whole sentence of one recent change. */
+export function describeChange(change: Change, options: DescriptionOptions): string {
+  const { who, what, age } = changeParts(change, options);
+  return joined(who, what, age);
 }
 
 /** The shortest time an ambient sentence stays before the next one may replace it. */

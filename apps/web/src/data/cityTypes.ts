@@ -56,6 +56,9 @@ export interface ProjectView {
   readonly builtin: boolean;
   readonly connection: "loading" | "live" | "stale" | "failed";
   readonly error: SyncError | null;
+  /** Until when it was last known to be up to date, by the page's clock. Kept only while it is not
+   * live: while it is, that is now. Its requests' waits stop here (M11.45). */
+  readonly knownAt?: number;
   /** Ingest sequence of the last applied event or snapshot; 0 before any. */
   readonly cursor: number;
   /** Engine time of the last applied event or snapshot; null before. */

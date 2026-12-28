@@ -20,6 +20,18 @@ Entry format:
 
 ## Entries
 
+### L-282. A bound for all together lets one shut out the rest
+- **Date** 2026-12-28 · **Milestone** M12 · **Ticket** #686 · **Recorded by** lead
+- **What happened** The relay had a limit on connections and a limit on each computer's rate. One computer's key could still take every connection with requests it never finished, because nothing counted how many of its own were open.
+- **Lesson** For every bound that all share, ask what one of them can take of it.
+- **Action** Two requests at once per computer, with a test (#695).
+
+### L-281. Bytes that arrive are no sign of life
+- **Date** 2026-12-28 · **Milestone** M12 · **Ticket** #685 · **Recorded by** lead
+- **What happened** The publisher would have gone on sending the last state of an engine that hangs with its connection open. Watching for heartbeats alone would have missed one hanging answer behind them.
+- **Lesson** Count what was taken in, not what came, and send nothing while a part is being read again.
+- **Action** 45 seconds without anything taken in end the stream (#696).
+
 ### L-280. The status of a check is only as good as its list
 - **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #588 · **Recorded by** lead
 - **What happened** The smoke test in a real browser had been red on `main` since #676. The lead's full check ran the app and crews scenarios but never the root web configuration, so later merges were called green over it.

@@ -1,0 +1,226 @@
+// M12.03 (#685): when the publisher sends. When the bytes changed, at most four times a second with
+// the newest state winning, and every 15 seconds. Sends start on a fixed grid, so the time of one
+// does not say when exactly something happened.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type Answer, startSender } from "../../src/watch/sender.ts";
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(0);
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/** A sender whose relay answers as `answers` says, one per send, then 204 ever after. */
+function sending(answers: (Answer | undefined)[] = []) {
+  const sends: { at: number; body: string }[] = [];
+  const state: { body: string | undefined } = { body: "one" };
+  const sender = startSender({
+    source: () => state.body,
+    send: async (body) => {
+      sends.push({ at: Date.now(), body });
+      return answers.length === 0 ? { status: 204 } : answers.shift();
+    },
+    answered: () => {},
+  });
+  return { sender, sends, state, times: () => sends.map((send) => send.at) };
+}
+
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+const failed: Answer = { status: 500 };
+
+describe("when the publisher sends", () => {
+  it("sends nothing while there is nothing whole to send", async () => {
+    const run = sending();
+    run.state.body = undefined;
+    await pass(60_000);
+    expect(run.sends).toEqual([]);
+    run.state.body = "one";
+    await pass(250);
+    expect(run.sends).toEqual([{ at: 60_250, body: "one" }]);
+  });
+
+  it("sends unchanged bytes every 15 seconds and no more often", async () => {
+    const run = sending();
+    await pass(45_250);
+    expect(run.times()).toEqual([250, 15_250, 30_250, 45_250]);
+  });
+
+  it("sends a change at the next quarter second, whenever it happened", async () => {
+    const run = sending();
+    await pass(1_000);
+    for (const [after, expected] of [
+      [1, 1_250],
+      [200, 1_750],
+      [249, 2_250],
+    ]) {
+      await pass(after as number);
+      run.state.body = `changed after ${after}`;
+      await pass((expected as number) - Date.now());
+      expect(run.sends.at(-1)).toEqual({ at: expected, body: `changed after ${after}` });
+      await pass(250);
+    }
+  });
+
+  it("sends at most four times a second, and the newest state wins", async () => {
+    const run = sending();
+    for (let i = 0; i < 300; i++) {
+      run.state.body = `state ${i}`;
+      await pass(10);
+    }
+    expect(run.sends).toHaveLength(12);
+    expect(run.times()).toEqual(Array.from({ length: 12 }, (_, i) => 250 * (i + 1)));
+    expect(run.sends.at(-1)?.body).toBe("state 299");
+  });
+
+  it("does not send bytes that changed back before their turn", async () => {
+    const run = sending();
+    await pass(1_000);
+    run.state.body = "two";
+    run.state.body = "one";
+    await pass(1_000);
+    expect(run.sends).toHaveLength(1);
+  });
+
+  it("waits for the answer before it sends again, then sends only the newest", async () => {
+    let answer: (value: Answer) => void = () => {};
+    const bodies: string[] = [];
+    let body = "one";
+    startSender({
+      source: () => body,
+      send: (sent) => {
+        bodies.push(sent);
+        return new Promise<Answer>((resolve) => {
+          answer = resolve;
+        });
+      },
+      answered: () => {},
+    });
+    await pass(250);
+    body = "two";
+    await pass(5_000);
+    body = "three";
+    await pass(5_000);
+    expect(bodies).toEqual(["one"]);
+    answer({ status: 204 });
+    await pass(250);
+    expect(bodies).toEqual(["one", "three"]);
+  });
+});
+
+describe("when the relay does not take it", () => {
+  it("stops for good at 401", async () => {
+    const answered = vi.fn();
+    let body = "one";
+    const send = vi.fn(async (): Promise<Answer> => ({ status: 401 }));
+    startSender({ source: () => body, send, answered });
+    await pass(250);
+    body = "two";
+    await pass(3_600_000);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(answered).toHaveBeenCalledWith({ status: 401 }, "one");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    ["7", 7_000],
+    ["1", 1_000],
+    // Within bounds: a relay cannot silence a rig for long, nor make it hammer.
+    ["0", 1_000],
+    ["100000", 60_000],
+    ["999999999999999999999", 60_000],
+  ])("waits as told at 429 with Retry-After %s", async (retryAfter, wait) => {
+    const run = sending([{ status: 429, retryAfter }]);
+    await pass(250 + wait);
+    expect(run.sends).toHaveLength(1);
+    await pass(250);
+    expect(run.times()).toEqual([250, 500 + wait]);
+  });
+
+  it.each([undefined, "", "soon", "-5", "1.5", "Wed, 21 Oct 2026 07:28:00 GMT"])(
+    "backs off at 429 with a Retry-After of %j",
+    async (retryAfter) => {
+      const run = sending([{ status: 429, retryAfter }]);
+      await pass(5_000);
+      expect(run.times()).toEqual([250, 1_500]);
+    },
+  );
+
+  it.each([
+    ["500", failed],
+    // Only 401 stops it for good. 503 is a relay that cannot read its list of rigs.
+    ["503", { status: 503 }],
+    ["403", { status: 403 }],
+    ["404", { status: 404 }],
+    ["405", { status: 405 }],
+    ["400", { status: 400 }],
+    ["200", { status: 200 }],
+    ["307", { status: 307 }],
+    ["no answer at all", undefined],
+  ])("tries again with a growing, bounded pause after %s", async (_name, answer) => {
+    const run = sending(Array.from({ length: 7 }, () => answer));
+    await pass(70_000);
+    const times = run.times().slice(0, 8);
+    expect(times.slice(1).map((at, i) => at - (times[i] as number))).toEqual([
+      1_250, 2_250, 4_250, 8_250, 15_250, 15_250, 15_250,
+    ]);
+  });
+
+  it("sends the newest state on the retry, and starts over once one is taken", async () => {
+    const run = sending([failed, failed]);
+    await pass(250);
+    run.state.body = "two";
+    await pass(3_500);
+    expect(run.sends.map((send) => send.body)).toEqual(["one", "two", "two"]);
+    await pass(1_000);
+    run.sends.length = 0;
+    // The next failure waits one second again.
+    const again = run.state;
+    again.body = "three";
+    await pass(250);
+    expect(run.sends).toHaveLength(1);
+  });
+
+  it("starts the pause over after a success", async () => {
+    const run = sending([failed, failed, { status: 204 }, failed]);
+    await pass(4_000);
+    run.state.body = "two";
+    await pass(5_000);
+    const after = run.times().slice(3);
+    expect(after).toHaveLength(2);
+    expect((after[1] as number) - (after[0] as number)).toBe(1_250);
+  });
+});
+
+describe("stopping", () => {
+  it("sends nothing more, and hands back the send that is under way", async () => {
+    let answer: (value: Answer) => void = () => {};
+    let body = "one";
+    let sends = 0;
+    const sender = startSender({
+      source: () => body,
+      send: () => {
+        sends++;
+        return new Promise<Answer>((resolve) => {
+          answer = resolve;
+        });
+      },
+      answered: () => {},
+    });
+    await pass(250);
+    let done = false;
+    void sender.stop().then(() => {
+      done = true;
+    });
+    body = "two";
+    await pass(60_000);
+    expect(done).toBe(false);
+    answer({ status: 204 });
+    await pass(0);
+    expect(done).toBe(true);
+    expect(sends).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

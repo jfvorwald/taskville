@@ -356,6 +356,7 @@ function mirrorInto(store: DataStore) {
       } else store.getState().applySnapshotState(view.state);
     }
     connect(store, view.connection, view.error);
+    if (store.getState().knownAt !== view.knownAt) store.setState({ knownAt: view.knownAt });
   };
 }
 
@@ -465,9 +466,19 @@ export function createLiveCity(surface: Surface) {
         const attention = attentionOf(view);
         const { status } = recent;
         const read = status === "loading" || status === "unavailable" ? status : "read";
-        const { builtin } = view;
+        const { builtin, knownAt } = view;
         const { events } = recent;
-        held = { projectId, name, builtin, state, attention, events, labelId, recent: read };
+        held = {
+          projectId,
+          name,
+          builtin,
+          state,
+          attention,
+          events,
+          labelId,
+          recent: read,
+          knownAt,
+        };
         described.set(view, held);
       }
       return [held];

@@ -37,7 +37,7 @@ What even this list tells somebody who watches for a week: working hours, how lo
 ## Rules
 
 - **Never holds a prompt.** The engine counts only a paired window that is not an observer. The publisher uses the command-line token and asks as an observer. The milestone's first test runs the real publisher with no window open: a permission request goes to the terminal at once. `viewer-presence.test.ts` already covers the route; this covers a publisher that somebody later changes to a paired session.
-- **Loopback until G10.** The publisher refuses any other relay address, follows no redirect and uses no proxy from the environment. The relay binds `127.0.0.1` and checks `Host` and `Origin` as the engine does. Lifting this is a change of its own, after the owner's answer and with the approved wording.
+- **Loopback until G10.** The publisher refuses any other relay address, follows no redirect and uses no proxy from the environment. The relay binds `127.0.0.1` and checks `Host` and `Origin` as the engine does. Lifting this is a change of its own, after the owner's answer and with the approved wording. On a computer with several accounts, another account that takes the relay's port while the relay is down gets the rig's key and the safe list. Over a real connection TLS has to prevent that; no key is sent without it.
 - **On is visible, off is one command.** `watch on` prints the exact state it would send, encoded by the code that sends it, and asks. `watch status` says since when, where to and what was sent last. `watch off` stops, whether or not the relay answers. The publisher keeps a small state file in the Taskville home; the engine only reads it and says so on a read route it has, and the local page shows "Shared". No new right for any token.
 - **Each rig has its own key,** made at the relay (`relay add <name>`, `relay cancel <name>`, `relay list`). 32 random bytes, kept on the rig with mode 0600, at the relay as a digest. It can write one rig's state and read nothing. Cancelling works without the rig and ends its access at once.
 - **What the relay keeps:** rig, name, digest, last heard. The latest state is in memory only. No history, no names in logs. After a restart every rig is there, offline until it is heard.
@@ -60,7 +60,9 @@ The publisher sends `Authorization: Bearer <rig key>`. A rig key is `tvw_` and 4
 | 400 `bad_state` | not JSON, or not the contract |
 | 401 `bad_key` | no key, a wrong one or a cancelled one: always the same answer |
 | 413 `too_large` | over `WATCH_MAX_BYTES`, refused before it is parsed |
-| 429 `too_fast` | with `Retry-After` in seconds |
+| 429 `too_fast` | with `Retry-After` in seconds: more than the rig may send, or a third request while two of its own are in flight |
+
+A rig has at most two requests in flight at once (one state and one goodbye), and a request has about 10 s to arrive whole. A view stream ends after 10 minutes at the latest, and the page opens it again through the sign-in, so that somebody who was removed does not go on looking.
 
 The body of an error is `{"error":"<code>"}` and nothing else. The publisher looks only at the status and at `Retry-After`; it never reads or follows anything else the relay says. The relay listens on `127.0.0.1:4790` unless told another port.
 

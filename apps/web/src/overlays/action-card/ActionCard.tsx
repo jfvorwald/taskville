@@ -24,6 +24,7 @@ import { headingName, useCardNames } from "../../wiring/agentWords.ts";
 import { ListSource } from "../agent-list/source.ts";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import type { OverlayDefinition, OverlayMode, OverlayProps } from "../host/types.ts";
+import { knownUntil } from "../miniature/list.ts";
 import { projectNameOf } from "../project-picker/registry.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import styles from "./action-card.module.css";
@@ -427,6 +428,7 @@ function CardBody({
   const projectState = useData((s) => s.state, store);
   const resetGeneration = useData((s) => s.resetGeneration, store);
   const connection = useData((s) => s.connection, store);
+  const knownAt = useData((s) => s.knownAt, store);
   const session = useData(
     (s) =>
       target.sessionId === undefined ? undefined : recordOf(s.state?.sessions, target.sessionId),
@@ -908,7 +910,8 @@ function CardBody({
       )}
     </div>
   );
-  const since = formatWaiting(now - target.sinceMs);
+  // The same number as on the card in the city (M11.45). A recording's runs with its own clock.
+  const since = formatWaiting(knownUntil(knownAt, now) - target.sinceMs);
   const need = target.heuristic === true ? "Possibly needs you" : "Needs you";
   const waited = (
     <p className={styles.waited} data-testid="action-card-waited">

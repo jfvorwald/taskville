@@ -7,6 +7,8 @@ import type { CityMaterials } from "./materials.ts";
 
 const SLAB_THICKNESS = 0.26;
 const STREET_HEIGHT = 0.014;
+/** A road's own depth: none to speak of. Sides it would show are a part of a pixel, and dot. */
+const FLAT = 1e-6;
 export const PLAZA_HEIGHT = 0.08;
 /** How far a building's painted apron reaches past its footprint: short of anyone standing. */
 const APRON = 0.3;
@@ -26,21 +28,15 @@ export function Ground({ layout, materials }: { layout: CityLayout; materials: C
       },
     ];
     const streets = layout.streets.map((s): InstanceTransform => {
-      const length = s.to - s.from;
+      // A road of the outer ring runs on to the far side of the one it meets, so that the two
+      // make a corner. The others end inside the ring.
+      const corner = Math.abs(s.at) >= s.to ? s.width : 0;
+      const length = s.to - s.from + corner;
       const mid = (s.from + s.to) / 2;
+      const y = STREET_HEIGHT;
       return s.axis === "x"
-        ? {
-            x: s.at,
-            y: STREET_HEIGHT / 2,
-            z: mid,
-            scale: { x: s.width, y: STREET_HEIGHT, z: length },
-          }
-        : {
-            x: mid,
-            y: STREET_HEIGHT / 2,
-            z: s.at,
-            scale: { x: length, y: STREET_HEIGHT, z: s.width },
-          };
+        ? { x: s.at, y, z: mid, scale: { x: s.width, y: FLAT, z: length } }
+        : { x: mid, y, z: s.at, scale: { x: length, y: FLAT, z: s.width } };
     });
     const square: InstanceTransform[] = [
       {
