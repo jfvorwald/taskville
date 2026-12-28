@@ -70,6 +70,8 @@ const REST_MS = 3000;
 interface Standing {
   readonly x: number;
   readonly y: number;
+  /** How wide their figure was drawn. */
+  readonly wide: number;
   readonly since: number;
   /** They have been seen to step, so they are walking until they have stood a while. */
   readonly stepped: boolean;
@@ -93,8 +95,10 @@ function settled(
   for (const [id, { body }] of people) {
     let held = standing.get(id);
     if (held === undefined || Math.hypot(body.left - held.x, body.top - held.y) > 2) {
-      const stepped = held !== undefined && !pushed;
-      held = { x: body.left, y: body.top, since: now, stepped, offered: false };
+      const wide = body.right - body.left;
+      // A walk never changes a figure's size: one that does has only been drawn anew.
+      const stepped = held !== undefined && !pushed && Math.abs(wide - held.wide) <= 2;
+      held = { x: body.left, y: body.top, wide, since: now, stepped, offered: false };
       standing.set(id, held);
     }
     if (now - held.since >= STOOD_MS) {

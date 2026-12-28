@@ -37,16 +37,17 @@ const gap = (a: layout.Rect, b: layout.Rect) =>
   );
 
 /** The cards alone over a flat view: 20 px to the meter over the ground, 30 to a meter of height. */
-async function city(places: Readonly<Record<string, readonly [number, number]>>) {
+async function city(places: Readonly<Record<string, readonly [number, number, number?]>>) {
   await page.viewport(WIDTH, HEIGHT);
   const anchors = createAnchorSource();
   anchors.setProjection(
     [40 / WIDTH, 0, 0, 0, 0, 60 / HEIGHT, 0, 0, 0, -40 / HEIGHT, 0.001, 0, 0, 0, 0, 1],
     { width: WIDTH, height: HEIGHT },
   );
-  const stand = (id: string, x: number, y: number) =>
-    anchors.setAnchor(agentAnchorId(id), [(x - WIDTH / 2) / 20, 4.4, (y - HEIGHT / 2) / 20]);
-  for (const [id, [x, y]] of Object.entries(places)) stand(id, x, y);
+  // A label point 4.4 up is a session's; one under 3.5 is drawn with a helper's smaller box.
+  const stand = (id: string, x: number, y: number, up = 4.4) =>
+    anchors.setAnchor(agentAnchorId(id), [(x - WIDTH / 2) / 20, up, (y - HEIGHT / 2) / 20]);
+  for (const [id, [x, y, up]] of Object.entries(places)) stand(id, x, y, up);
   movementLabels.set(
     Object.keys(places).map((id) => ({
       id,
@@ -126,6 +127,17 @@ it("moves nobody's card for one who stands by it only for a moment", async () =>
   // Who stays there does move it.
   stand("c1", ...beside);
   await vi.waitFor(() => expect(at("a1")).not.toEqual(before), { timeout: 6_000 });
+});
+
+it("does not take a figure drawn again at another size for a step", async () => {
+  // A helper's box first, as while the city loads, then a session's: it grows where it stands.
+  const { stand, at, body } = await city({ a1: [700, 500, 3] });
+  const small = body("a1");
+  stand("a1", 700, 500);
+  await pause(400);
+  expect(body("a1").right - body("a1").left).toBeGreaterThan(small.right - small.left);
+  // Its card is chosen anew beside it, not kept off it as off somebody passing.
+  expect(gap(at("a1"), body("a1"))).toBeLessThanOrEqual(16);
 });
 
 /** Every card reads wrong, and each placing is noted with whether a1's card was offered a move. */

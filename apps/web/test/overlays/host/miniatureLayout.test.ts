@@ -1665,6 +1665,18 @@ describe("a card chosen while somebody walks", () => {
     expect(between(rect(placed([walker])), walker)).toBeGreaterThanOrEqual(30);
   });
 
+  it("keeps them from their own robot too, which would walk into a card beside it", () => {
+    const own = body(700, 500);
+    const found = layoutCards({
+      viewport: VIEW,
+      reserved: [...CHROME, own],
+      people: [own],
+      walking: [own],
+      cards: [{ id: "a", width: 250, height: 74, body: own }],
+    }).placed[0] as PlacedCard;
+    expect(between(rect(found), own)).toBeGreaterThanOrEqual(30);
+  });
+
   it("is placed all the same where there is no such room", () => {
     // A view so low that every place for this card is within a few steps of them.
     const walker = { left: 0, top: 290, right: 460, bottom: 300 };
