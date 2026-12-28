@@ -128,11 +128,19 @@ describe("the code", () => {
     for (const file of portable) {
       for (const name of importsOf(file)) {
         expect(name, file).toMatch(
-          /^(\.\/[\w-]+\.ts|hono|@taskville\/protocol|\.\.\/\.\.\/\.\.\/deploy\/staging\/src\/(access|env)\.ts)$/,
+          /^(\.\/[\w-]+\.ts|hono|@taskville\/protocol|@taskville\/staging-worker\/access)$/,
         );
       }
       expect(codeOf(file), file).not.toMatch(
         /\bprocess\.|\bBuffer\b|\brequire\(|\bsetInterval\b|\bsetTimeout\b|\bDate\.now\b/,
+      );
+    }
+  });
+
+  it("opens no outgoing connection", () => {
+    for (const file of files) {
+      expect(codeOf(file), file).not.toMatch(
+        /(?<![.\w])fetch\s*\(|globalThis|\bWebSocket\b|\bEventSource\b|\bsendBeacon\b|node:(net|tls|dns|dgram|http2|https)\b|\bundici\b|import (?!type\b)[^;]*"node:http"|\.connect\(|\.request\(/,
       );
     }
   });

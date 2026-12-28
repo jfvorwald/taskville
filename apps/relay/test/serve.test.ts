@@ -1,12 +1,14 @@
 // The relay as it runs here: a real listener on 127.0.0.1 and the rigs in their file.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { type IncomingMessage, request } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WATCH_MAX_BYTES, type WatchState, watchViewSchema } from "@taskville/protocol";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { jwkOf, sign } from "../../../deploy/staging/test/access-support.ts";
+import { keysFile } from "../src/node/keys-file.ts";
 import { rigsFile } from "../src/node/rigs-file.ts";
 import { type ServeOptions, serveRelay } from "../src/node/serve.ts";
 import { AUDIENCE, OWNER, signInKey, state, TEAM } from "./support.ts";
@@ -42,7 +44,7 @@ async function start(options: Partial<ServeOptions> = {}) {
   const call = (
     at: string,
     method: string,
-    headers: Record<string, string>,
+    headers: Record<string, string | string[]>,
     body?: string | string[],
   ) =>
     new Promise<{ status: number; text: string }>((resolve, reject) => {
@@ -105,7 +107,56 @@ async function start(options: Partial<ServeOptions> = {}) {
     };
   }
 
-  return { relay, host, token, call, send, watch };
+  /** A state whose body never ends. `closed` gives the first line of what was answered. */
+  function upload(key: string) {
+    const socket = connect(relay.port, "127.0.0.1");
+    let got = "";
+    socket.on("data", (chunk) => {
+      got += chunk;
+    });
+    socket.on("error", () => {});
+    socket.write(
+      `PUT /v1/state HTTP/1.1\r\nHost: ${host}\r\nAuthorization: Bearer ${key}\r\n` +
+        "Content-Length: 100\r\n\r\n{",
+    );
+    const closed = new Promise<string>((resolve) => {
+      socket.once("close", () => resolve(got.split("\r\n")[0] ?? ""));
+    });
+    return { socket, closed };
+  }
+
+  /** The status of a view, without waiting for a stream to end. */
+  const look = (headers: Record<string, string | string[]>) =>
+    new Promise<number>((resolve, reject) => {
+      const sent = request(
+        { host: "127.0.0.1", port: relay.port, path: "/v1/view", headers, agent: false },
+        (response) => {
+          resolve(response.statusCode ?? 0);
+          sent.destroy();
+        },
+      );
+      sent.on("error", reject);
+      sent.end();
+    });
+
+  /** Uploads, and the first lines of those that have been answered and closed. */
+  function uploads(key: string, count: number) {
+    const all = Array.from({ length: count }, () => upload(key));
+    const answered: string[] = [];
+    for (const one of all) void one.closed.then((line) => answered.push(line));
+    return { all, answered };
+  }
+
+  return { relay, host, token, call, send, watch, look, uploads };
+}
+
+const TOO_MANY = "HTTP/1.1 429 Too Many Requests";
+
+/** The keys of the local signer, as a file of the shape Access publishes. */
+async function keysAt(at: string) {
+  const { pair } = await signInKey();
+  writeFileSync(at, JSON.stringify({ keys: [await jwkOf(pair, "k1")] }), { mode: 0o600 });
+  return at;
 }
 
 /** Waits for something that takes as long as the machine takes. */
@@ -192,6 +243,107 @@ describe("the listener", { timeout: 30_000 }, () => {
     );
     socket.resume();
     await new Promise((resolve) => socket.once("close", resolve));
+  });
+
+  it("has its bounds on connections and time when none are asked for", async () => {
+    const { relay } = await start();
+    expect(relay.limits).toEqual({
+      connections: 64,
+      headersMs: 10_000,
+      requestMs: 10_000,
+      idleMs: 60_000,
+    });
+  });
+
+  it("closes the 65th connection while 64 are open", async () => {
+    const { relay } = await start();
+    const open = async () => {
+      const socket = connect(relay.port, "127.0.0.1");
+      socket.on("error", () => {});
+      socket.resume();
+      await new Promise((resolve) => socket.once("connect", resolve));
+      return socket;
+    };
+    const held = [];
+    for (let i = 0; i < 64; i++) held.push(await open());
+    const last = await open();
+    if (!last.closed) await new Promise((resolve) => last.once("close", resolve));
+    expect(held.filter((socket) => socket.closed)).toHaveLength(0);
+    for (const socket of held) socket.destroy();
+  });
+
+  it("lets one rig's key hold two requests, each for ten seconds or so, and no more", async () => {
+    const key = await rigsFile(path).add("Desk");
+    const other = await rigsFile(path).add("Attic");
+    const { send, watch, uploads } = await start();
+    const { answered } = uploads(key, 20);
+    await until(() => answered.length === 18);
+    expect(answered).toEqual(Array(18).fill(TOO_MANY));
+    expect((await send(other, state())).status).toBe(204);
+    const view = await watch();
+    expect((await view.next()).rigs).toHaveLength(2);
+    view.leave();
+    // The two that were let in are cut when their time is up, and their places come back.
+    await until(() => answered.length === 20);
+    expect(answered.slice(18)).toEqual(Array(2).fill("HTTP/1.1 408 Request Timeout"));
+    let status = 0;
+    await until(
+      () => status === 204,
+      async () => {
+        status = (await send(key, state())).status;
+      },
+    );
+  }, 60_000);
+
+  it("gives a rig its places back when it hangs up in the middle", async () => {
+    const key = await rigsFile(path).add("Desk");
+    const { send, uploads } = await start();
+    const { all, answered } = uploads(key, 3);
+    await until(() => answered.length === 1);
+    expect(answered).toEqual([TOO_MANY]);
+    expect((await send(key, state())).status).toBe(429);
+    for (const one of all) one.socket.destroy();
+    let status = 0;
+    await until(
+      () => status === 204,
+      async () => {
+        status = (await send(key, state())).status;
+      },
+    );
+  });
+
+  it("refuses two sign-ins sent over the wire, whichever comes first", async () => {
+    const { look, token } = await start();
+    const good = await token();
+    expect(await look({ "cf-access-jwt-assertion": good })).toBe(200);
+    for (const pair of [
+      [good, "not.a.jwt"],
+      ["not.a.jwt", good],
+    ]) {
+      expect(await look({ "cf-access-jwt-assertion": pair })).toBe(401);
+    }
+  });
+
+  it("takes the sign-in keys from a file and asks nobody else", async () => {
+    const out = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("called out"));
+    try {
+      const keys = await keysAt(join(dir, "keys.json"));
+      const { look, token } = await start({
+        access: { teamDomain: TEAM, audience: AUDIENCE, fetch: keysFile(keys) },
+      });
+      expect(await look({ "cf-access-jwt-assertion": await token() })).toBe(200);
+      // A key the file does not have is not looked for anywhere else.
+      const { pair } = await signInKey();
+      const unknown = await sign(
+        pair.privateKey,
+        { iss: `https://${TEAM}`, aud: [AUDIENCE], email: OWNER, exp: Date.now() / 1000 + 60 },
+        { alg: "RS256", kid: "k2" },
+      );
+      expect(await look({ "cf-access-jwt-assertion": unknown })).toBe(401);
+      expect(out).not.toHaveBeenCalled();
+    } finally {
+      out.mockRestore();
+    }
   });
 
   it("cuts a viewer who takes nothing, and the others carry on", async () => {

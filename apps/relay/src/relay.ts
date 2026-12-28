@@ -56,9 +56,12 @@ export interface RelayOptions {
 /** What is held of one rig in memory. The state goes with the process. */
 interface Live {
   state?: WatchState | undefined;
-  /** When it was last heard, and when that was last written down. */
+  /** When it was last heard, what of that is written down, and when writing was last tried. */
   at?: number;
   saved?: number;
+  tried?: number;
+  /** Its requests in flight. */
+  busy: number;
   /** Which request set the above, counted by arrival. */
   order: number;
   /** Requests it may still send, and when that was last counted. */
@@ -89,6 +92,10 @@ const SECURITY_HEADERS = {
 };
 
 const BEARER = /^Bearer\s+(\S+)$/i;
+
+// Addresses are compared whole and only in ASCII: lowering the case turns some other letters into
+// ASCII ones, the Kelvin sign into k.
+const ASCII = /^\p{ASCII}*$/u;
 
 /** UTC, to the second, as the view has it. */
 const second = (at: number): string => `${new Date(at).toISOString().slice(0, 19)}Z`;
@@ -156,7 +163,7 @@ export function createRelay(options: RelayOptions) {
   function liveOf(rig: string): Live {
     let found = live.get(rig);
     if (found === undefined) {
-      found = { order: 0, tokens: LIMITS.burst, refilled: clock.now() };
+      found = { order: 0, tokens: LIMITS.burst, refilled: clock.now(), busy: 0 };
       live.set(rig, found);
     }
     return found;
@@ -173,11 +180,13 @@ export function createRelay(options: RelayOptions) {
     return undefined;
   }
 
-  /** Writes down when the rig was last heard. A failure is tried again with the next one. */
+  /** Writes down when the rig was last heard. After a failure it waits as long as after a write. */
   async function save(id: string, rig: Live, atOnce: boolean): Promise<void> {
-    const { at, saved } = rig;
+    const { at, saved, tried } = rig;
     if (at === undefined || at === saved) return;
-    if (!atOnce && saved !== undefined && at - saved < LIMITS.savedMs) return;
+    const now = clock.now();
+    if (!atOnce && tried !== undefined && now - tried < LIMITS.savedMs) return;
+    rig.tried = now;
     try {
       await rigs.heard(id, second(at));
       rig.saved = at;
@@ -185,6 +194,10 @@ export function createRelay(options: RelayOptions) {
       note("rigs_unwritable");
     }
   }
+
+  /** The connection goes too, so that a body nobody will read does not hold it. */
+  const tooFast = (seconds: number): Response =>
+    refuse(429, "too_fast", { "retry-after": String(seconds), connection: "close" });
 
   /** A state, or with none a goodbye. */
   async function hear(request: Request, goodbye: boolean): Promise<Response> {
@@ -199,25 +212,41 @@ export function createRelay(options: RelayOptions) {
     if (rig === undefined) return refuse(401, "bad_key");
     const held = liveOf(rig.rig);
     const wait = spend(held);
-    if (wait !== undefined) return refuse(429, "too_fast", { "retry-after": String(wait) });
+    if (wait !== undefined) return tooFast(wait);
+    // Without this, one key could hold every connection with bodies it never ends.
+    if (held.busy >= LIMITS.atOnce) return tooFast(1);
+    held.busy++;
+    try {
+      return await take(request, rig.rig, held, order, goodbye);
+    } finally {
+      held.busy--;
+    }
+  }
 
+  async function take(
+    request: Request,
+    id: string,
+    held: Live,
+    order: number,
+    goodbye: boolean,
+  ): Promise<Response> {
     let state: WatchState | undefined;
-    if (!goodbye) {
-      let body: Uint8Array | undefined;
-      try {
-        body = await readBody(request);
-        if (body === undefined) return refuse(413, "too_large");
+    try {
+      const body = await readBody(request);
+      if (body === undefined) return refuse(413, "too_large");
+      // A goodbye says nothing: its body is bounded like any other and then dropped.
+      if (!goodbye) {
         const text = new TextDecoder("utf-8", { fatal: true }).decode(body);
         state = watchStateSchema.parse(JSON.parse(text));
-      } catch {
-        return refuse(400, "bad_state");
       }
-      // It may have been cancelled while the body was arriving.
-      try {
-        if ((await rigOf(request)) === undefined) return refuse(401, "bad_key");
-      } catch {
-        return refuse(503, "unavailable");
-      }
+    } catch {
+      return refuse(400, "bad_state");
+    }
+    // It may have been cancelled while the body was arriving.
+    try {
+      if ((await rigOf(request)) === undefined) return refuse(401, "bad_key");
+    } catch {
+      return refuse(503, "unavailable");
     }
 
     if (order > held.order) {
@@ -225,7 +254,7 @@ export function createRelay(options: RelayOptions) {
       held.state = state;
       held.at = clock.now();
       changed();
-      await save(rig.rig, held, goodbye);
+      await save(id, held, goodbye);
     }
     return new Response(null, { status: 204 });
   }
@@ -239,10 +268,6 @@ export function createRelay(options: RelayOptions) {
     let list: readonly Rig[] = [];
     try {
       list = (await rigs.list()).slice(0, LIMITS.rigs);
-      // A cancelled rig leaves nothing behind.
-      for (const id of live.keys()) {
-        if (!list.some((rig) => rig.rig === id)) live.delete(id);
-      }
     } catch {
       // Who has been cancelled cannot be known, so nobody is shown.
       note("rigs_unreadable");
@@ -273,7 +298,10 @@ export function createRelay(options: RelayOptions) {
   }
 
   const isAllowed = (email: string): boolean =>
-    options.allowed().some((one) => one.trim().toLowerCase() === email.toLowerCase());
+    ASCII.test(email) &&
+    options
+      .allowed()
+      .some((one) => ASCII.test(one) && one.trim().toLowerCase() === email.toLowerCase());
 
   /** Whether the sign-in still counts and its address is still on the list. */
   function mayStill(viewer: SignedIn): boolean {
@@ -292,6 +320,7 @@ export function createRelay(options: RelayOptions) {
     let out: ReadableStreamDefaultController<Uint8Array>;
     const viewer: Viewer = {
       ...who,
+      until: Math.min(who.until, clock.now() + LIMITS.viewMs),
       commentAt: clock.now(),
       ended: false,
       end() {
@@ -368,6 +397,20 @@ export function createRelay(options: RelayOptions) {
 
   // --- Time ---
 
+  /** Drops what is held of cancelled rigs, whether or not anybody watches. */
+  async function forget(): Promise<void> {
+    let list: readonly Rig[];
+    try {
+      list = await rigs.list();
+    } catch {
+      note("rigs_unreadable");
+      return;
+    }
+    for (const id of live.keys()) {
+      if (!list.some((rig) => rig.rig === id)) live.delete(id);
+    }
+  }
+
   const stop = clock.every(LIMITS.tickMs, () => {
     for (const viewer of viewers) {
       if (!mayStill(viewer)) viewer.end();
@@ -380,6 +423,7 @@ export function createRelay(options: RelayOptions) {
       }
     }
     if (now - logged >= LIMITS.logMs) flushLog();
+    void forget();
     // Silence, and a cancel made by another process, change the view without a request.
     changed();
   });

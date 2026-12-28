@@ -4,8 +4,12 @@
 export const LIMITS = {
   /** Rigs in the file. With the state's own bound this also bounds a view. */
   rigs: 16,
-  /** Open view streams. */
+  /** Open view streams, and how long one lasts: the page then comes back through the sign-in, so
+   * that somebody who was removed there does not go on looking. */
   viewers: 8,
+  viewMs: 10 * 60_000,
+  /** Requests of one rig in flight. A publisher needs one, and one more for its goodbye. */
+  atOnce: 2,
   /** Requests one rig may send in one go, and how many per second after that. A publisher sends
    * at most four a second. */
   burst: 20,

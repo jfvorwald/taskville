@@ -117,7 +117,75 @@ describe("who is allowed", () => {
   });
 });
 
+describe("an address", () => {
+  const shown = async (email: string, list: string[]) => {
+    const made = await makeRelay();
+    made.allowed.length = 0;
+    made.allowed.push(...list);
+    return (await made.open(await made.signIn.token({ email }))).status;
+  };
+
+  it("has to be the whole of one on the list", async () => {
+    for (const email of [
+      "notowner@example.invalid",
+      "owner@example.invalid.example",
+      "wner@example.invalid",
+      "owner@example.invali",
+      "owner",
+      "@example.invalid",
+    ]) {
+      expect(await shown(email, [OWNER]), email).toBe(403);
+      expect(await shown(OWNER, [email]), email).toBe(403);
+    }
+  });
+
+  it("is ASCII, in the token and in the list", async () => {
+    // The Kelvin sign is a small k once it is lowered.
+    const kelvin = "\u212Aate@example.invalid";
+    const kate = "kate@example.invalid";
+    expect(await shown(kelvin, [kate])).toBe(403);
+    expect(await shown(kate, [kelvin])).toBe(403);
+    expect(await shown(kelvin, [kelvin])).toBe(403);
+    expect(await shown("kat\u00e9@example.invalid", ["kat\u00e9@example.invalid"])).toBe(403);
+    expect(await shown(kate, [` ${kate.toUpperCase()} `])).toBe(200);
+  });
+});
+
+describe("two sign-ins on one request", () => {
+  it("are none, whichever comes first", async () => {
+    const { call, signIn, relay } = await makeRelay();
+    const good = await signIn.token();
+    for (const pair of [
+      [good, "not.a.jwt"],
+      ["not.a.jwt", good],
+      [good, good],
+    ]) {
+      const headers = new Headers();
+      for (const token of pair) headers.append("cf-access-jwt-assertion", token);
+      expect(await failure(await call("/v1/view", { headers }))).toEqual(SIGNED_OUT);
+    }
+    expect(relay.viewers()).toBe(0);
+  });
+});
+
 describe("a view stream", () => {
+  it("ends after ten minutes, however long the sign-in still holds", async () => {
+    const { open, signIn, clock, relay, send, rigs } = await makeRelay();
+    const token = await signIn.token({ exp: NOW + 24 * 3600 });
+    const reader = viewReader(await open(token));
+    await reader.view();
+    await clock.advance(10 * 60 * SECOND - SECOND);
+    expect(await reader.poll()).toBe(": keep-alive");
+    expect(relay.viewers()).toBe(1);
+    // Also between two looks: nothing is sent once the time is over.
+    clock.set(START + 10 * 60 * SECOND);
+    await send(await rigs.add("Desk"), state());
+    expect(await reader.poll()).toBe("end");
+    expect(relay.viewers()).toBe(0);
+    // The page comes back through the sign-in.
+    expect((await open(token)).status).toBe(200);
+  });
+
   it("ends when the sign-in's time is over", async () => {
     const { open, signIn, clock, relay } = await makeRelay();
     const reader = viewReader(await open(await signIn.token({ exp: NOW + 30 })));

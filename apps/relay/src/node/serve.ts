@@ -9,10 +9,12 @@ import { rigsFile } from "./rigs-file.ts";
 /** IPv4 loopback only, and deliberately not configurable: nothing leaves this computer. */
 export const LOOPBACK_ADDRESS = "127.0.0.1";
 
-/** A request has to arrive whole within this long. */
-const REQUEST_MS = 30_000;
+/** A request has to arrive whole within this long, its body too. */
+const REQUEST_MS = 10_000;
 /** A connection that moves nothing is closed. An open view moves a comment every 15 seconds. */
 const IDLE_MS = 60_000;
+// Strangers could hold all of these. On loopback there are none, and a hosted relay stands behind a
+// front that deals with them; what one rig key can hold is bounded in the relay itself.
 const MAX_CONNECTIONS = 64;
 
 export const systemClock: Clock = {
@@ -39,12 +41,18 @@ export interface RunningRelay {
   address: string;
   port: number;
   viewers(): number;
+  /** The listener's bounds, as the server has them. */
+  limits: { connections: number; headersMs: number; requestMs: number; idleMs: number };
   close(): Promise<void>;
 }
 
-/** Starts the relay on 127.0.0.1. Resolves once listening; rejects on a listen error. */
-export function serveRelay(options: ServeOptions): Promise<RunningRelay> {
+/**
+ * Starts the relay on 127.0.0.1. Resolves once listening; rejects on a listen error, or when the
+ * rigs file cannot be read or trusted.
+ */
+export async function serveRelay(options: ServeOptions): Promise<RunningRelay> {
   const requestMs = options.requestMs ?? REQUEST_MS;
+  await rigsFile(options.rigsPath).list();
   return new Promise((resolve, reject) => {
     let relay: Relay | undefined;
     const server = serve(
@@ -56,7 +64,8 @@ export function serveRelay(options: ServeOptions): Promise<RunningRelay> {
         serverOptions: {
           requestTimeout: requestMs,
           headersTimeout: Math.min(requestMs, 10_000),
-          connectionsCheckingInterval: Math.min(requestMs, 5000),
+          // How often the two above are looked at, so how late a cut may come.
+          connectionsCheckingInterval: Math.min(requestMs, 1000),
         },
       },
       ({ address, port }) => {
@@ -76,6 +85,12 @@ export function serveRelay(options: ServeOptions): Promise<RunningRelay> {
           address,
           port,
           viewers: made.viewers,
+          limits: {
+            connections: (server as Server).maxConnections,
+            headersMs: (server as Server).headersTimeout,
+            requestMs: (server as Server).requestTimeout,
+            idleMs: (server as Server).timeout,
+          },
           async close() {
             await made.close();
             await new Promise<void>((done, fail) => {

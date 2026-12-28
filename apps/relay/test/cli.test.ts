@@ -1,13 +1,14 @@
 // `relay add | cancel | list | serve`.
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { jwkOf } from "../../../deploy/staging/test/access-support.ts";
 import { runCli } from "../src/node/cli.ts";
-import { state } from "./support.ts";
+import { AUDIENCE, OWNER, signInKey, state, TEAM } from "./support.ts";
 
 const MAIN = join(import.meta.dirname, "../src/main.ts");
 
@@ -16,6 +17,14 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "relay-cli-"));
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+/** The local signer's public keys, as a file of the shape Access publishes. */
+async function keys(name = "keys.json") {
+  const at = join(dir, name);
+  const { pair } = await signInKey();
+  writeFileSync(at, JSON.stringify({ keys: [await jwkOf(pair, "k1")] }), { mode: 0o600 });
+  return at;
+}
 
 async function relay(...args: string[]) {
   const out: string[] = [];
@@ -73,11 +82,60 @@ describe("relay add, cancel and list", () => {
     await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
     try {
       const { port } = taken.address() as AddressInfo;
-      const result = await relay("serve", "--port", String(port));
+      const result = await relay("serve", "--port", String(port), "--keys", await keys());
       expect(result).toMatchObject({ code: 1, err: "Failed: EADDRINUSE" });
     } finally {
       taken.close();
     }
+  });
+
+  it("does not serve without a file of sign-in keys it can trust", async () => {
+    for (const args of [["serve"], ["serve", "--port", "0"], ["serve", "--keys", ""]]) {
+      expect((await relay(...args)).code, args.join(" ")).toBe(2);
+    }
+    const bad = join(dir, "bad.json");
+    const serve = () => relay("serve", "--port", "0", "--keys", bad);
+    const refused = { code: 1, out: "" };
+    expect(await serve()).toMatchObject(refused);
+    for (const text of ["", "not json", "{}", '{"keys":[]}', '{"keys":[{"kty":"oct"}]}']) {
+      writeFileSync(bad, text, { mode: 0o600 });
+      const result = await serve();
+      expect(result, text).toMatchObject(refused);
+      expect(result.err, text).toContain(bad);
+    }
+    // Whoever can write the keys can sign in as anybody.
+    const good = await keys();
+    chmodSync(good, 0o666);
+    expect((await relay("serve", "--port", "0", "--keys", good)).code).toBe(1);
+  });
+
+  it("does not use a folder or a rigs file that others can write to, and says why", async () => {
+    await relay("add", "Desk");
+    const trusted = await keys();
+    for (const [at, loose, strict] of [
+      [dir, 0o777, 0o700],
+      [join(dir, "rigs.json"), 0o666, 0o600],
+    ] as const) {
+      chmodSync(at, loose);
+      for (const args of [
+        ["list"],
+        ["add", "Attic"],
+        ["serve", "--port", "0", "--keys", trusted],
+      ]) {
+        const result = await relay(...args);
+        expect(result, args.join(" ")).toMatchObject({ code: 1, out: "" });
+        expect(result.err, args.join(" ")).toContain(at);
+      }
+      chmodSync(at, strict);
+    }
+    expect((await relay("list")).out).toContain("Desk");
+  });
+
+  it("says that a change of the allowed list needs a restart", async () => {
+    const usage = (await relay("help")).err;
+    expect(usage).toContain("--keys");
+    expect(usage).toMatch(/restart/);
+    expect(usage).toMatch(/10 minutes/);
   });
 
   it("explains itself for anything else", async () => {
@@ -92,6 +150,7 @@ describe("relay add, cancel and list", () => {
       ["serve", "--port", "70000"],
       ["serve", "--host", "0.0.0.0"],
       ["serve", "--insecure"],
+      ["serve", "--keys", "keys.json", "--keys-url", "https://keys.example"],
     ]) {
       const result = await relay(...args);
       expect(result.code, args.join(" ")).toBe(2);
@@ -101,13 +160,22 @@ describe("relay add, cancel and list", () => {
 });
 
 describe("relay serve", () => {
-  it("runs on 127.0.0.1, lets nobody look without settings, and stops when told", async () => {
-    const key = (await relay("add", "Desk")).out;
-    const env = { ...process.env, RELAY_HOME: dir };
+  /** `relay serve` as its own process. It is gone when `during` returns, however it returns. */
+  async function served(
+    settings: Record<string, string>,
+    during: (running: {
+      origin: string;
+      printed: () => string;
+      stop: () => Promise<number | null>;
+    }) => Promise<void>,
+  ) {
+    const env: Record<string, string | undefined> = { ...process.env, RELAY_HOME: dir };
     for (const name of ["ACCESS_TEAM_DOMAIN", "ACCESS_AUD", "ACCESS_ALLOWED_EMAILS"]) {
-      delete (env as Record<string, string | undefined>)[name];
+      delete env[name];
     }
-    const server = spawn(process.execPath, [MAIN, "serve", "--port", "0"], { env });
+    const server = spawn(process.execPath, [MAIN, "serve", "--port", "0", "--keys", await keys()], {
+      env: { ...env, ...settings },
+    });
     try {
       let printed = "";
       server.stdout.on("data", (chunk) => {
@@ -125,7 +193,42 @@ describe("relay serve", () => {
         server.stdout.on("data", look);
         void exited.then(() => reject(new Error(printed)));
       });
-      expect(printed).toContain("Nobody can look");
+      await during({
+        origin,
+        printed: () => printed,
+        stop: () => {
+          server.kill("SIGTERM");
+          return exited;
+        },
+      });
+    } finally {
+      server.kill("SIGKILL");
+    }
+  }
+
+  it("lets the allowed address look with a sign-in the keys file verifies", async () => {
+    const settings = {
+      ACCESS_TEAM_DOMAIN: TEAM,
+      ACCESS_AUD: AUDIENCE,
+      ACCESS_ALLOWED_EMAILS: OWNER,
+    };
+    await served(settings, async ({ origin, printed, stop }) => {
+      const { token } = await signInKey();
+      const view = await fetch(`${origin}/v1/view`, {
+        headers: { "cf-access-jwt-assertion": await token({}, Date.now()) },
+      });
+      expect(view.status).toBe(200);
+      await view.body?.cancel();
+      expect(await stop()).toBe(0);
+      expect(printed()).not.toContain("Nobody can look");
+      expect(printed()).not.toContain(OWNER);
+    });
+  }, 30_000);
+
+  it("runs on 127.0.0.1, lets nobody look without settings, and stops when told", async () => {
+    const key = (await relay("add", "Desk")).out;
+    await served({}, async ({ origin, printed, stop }) => {
+      expect(printed()).toContain("Nobody can look");
       const sent = await fetch(`${origin}/v1/state`, {
         method: "PUT",
         headers: { authorization: `Bearer ${key}` },
@@ -133,13 +236,10 @@ describe("relay serve", () => {
       });
       expect(sent.status).toBe(204);
       expect((await fetch(`${origin}/v1/view`)).status).toBe(401);
-      server.kill("SIGTERM");
-      expect(await exited).toBe(0);
+      expect(await stop()).toBe(0);
       // Codes and counts: the refusal is counted, and nothing of the rig is printed.
-      expect(printed).toContain("signed_out 1");
-      expect(printed).not.toMatch(/Desk|Canary|tvw_/);
-    } finally {
-      server.kill("SIGKILL");
-    }
+      expect(printed()).toContain("signed_out 1");
+      expect(printed()).not.toMatch(/Desk|Canary|tvw_/);
+    });
   }, 30_000);
 });

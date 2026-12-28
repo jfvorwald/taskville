@@ -213,13 +213,14 @@ describe("a rig key", () => {
     expect(await reader.view()).toEqual({ rigs: [] });
   });
 
-  it("that is cancelled leaves nothing of its rig in memory", async () => {
-    const { key, send, rigs, look } = await desk();
+  it("that is cancelled leaves nothing of its rig in memory, also when nobody watches", async () => {
+    const { key, send, rigs, look, clock, relay } = await desk();
     await send(key, state());
     const record = { ...(rigs.all()[0] as NonNullable<ReturnType<typeof rigs.all>[0]>) };
     delete record.lastHeard;
     rigs.cancel("Desk");
-    expect(await look()).toEqual({ rigs: [] });
+    expect(relay.viewers()).toBe(0);
+    await clock.advance(SECOND);
     rigs.restore(record);
     expect(await look()).toEqual({ rigs: [{ name: "Desk", online: false }] });
   });
@@ -255,6 +256,25 @@ describe("a rig key", () => {
 });
 
 describe("goodbye", () => {
+  it("has the same bound on its body as a state", async () => {
+    const { key, send, call, look } = await desk();
+    await send(key, state());
+    const headers = { authorization: `Bearer ${key}` };
+    const long = " ".repeat(WATCH_MAX_BYTES + 1);
+    const goodbye = await call("/v1/state", { method: "DELETE", headers, body: long });
+    expect(await failure(goodbye)).toEqual(TOO_LARGE);
+    const endless = new ReadableStream<Uint8Array>({
+      pull: (controller) => controller.enqueue(new Uint8Array(1024)),
+    });
+    const second = await send(key, "", { method: "DELETE", body: endless, duplex: "half" });
+    expect(await failure(second)).toEqual(TOO_LARGE);
+    expect((await look()).rigs[0]?.online).toBe(true);
+    // Within the bound, whatever it holds is dropped.
+    const said = await call("/v1/state", { method: "DELETE", headers, body: "goodbye" });
+    expect(said.status).toBe(204);
+    expect((await look()).rigs[0]?.online).toBe(false);
+  });
+
   it("makes the rig offline at once", async () => {
     const { key, send, bye, open, clock, rigs } = await desk();
     await send(key, state());
@@ -281,7 +301,94 @@ describe("goodbye", () => {
   });
 });
 
+describe("requests at once", () => {
+  const TOO_FAST = [429, '{"error":"too_fast"}'];
+
+  /** Sends a request whose body does not end, and waits until the relay is reading it. */
+  async function hold(made: Awaited<ReturnType<typeof desk>>, method = "PUT") {
+    const slow = slowBody(JSON.stringify(state()));
+    const response = made.send(made.key, "", { method, body: slow.body, duplex: "half" });
+    const refused = response.then((answer) => {
+      throw new Error(`Not held: ${answer.status}`);
+    });
+    await Promise.race([slow.reading, refused]);
+    return { response, finish: slow.finish };
+  }
+
+  it("are two for a rig: a third is refused unread, and another rig is not", async () => {
+    const made = await desk();
+    const first = await hold(made);
+    const second = await hold(made, "DELETE");
+    let pulled = 0;
+    const body = new ReadableStream<Uint8Array>(
+      { pull: () => void pulled++ },
+      { highWaterMark: 0 },
+    );
+    for (const third of [
+      await made.send(made.key, "", { body, duplex: "half" }),
+      await made.bye(made.key),
+    ]) {
+      expect(third.headers.get("retry-after")).toBe("1");
+      // The connection is not kept for the rest of a body nobody will read.
+      expect(third.headers.get("connection")).toBe("close");
+      expect(await failure(third)).toEqual(TOO_FAST);
+    }
+    expect(pulled).toBe(0);
+    expect((await made.send(await made.rigs.add("Attic"), state())).status).toBe(204);
+    first.finish();
+    second.finish();
+    expect((await first.response).status).toBe(204);
+    expect((await second.response).status).toBe(204);
+    expect((await made.send(made.key, state())).status).toBe(204);
+  });
+
+  it("give their place back however they end", async () => {
+    const made = await desk();
+    const { key, send, rigs, clock } = made;
+    const broken = () =>
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.error(new Error("the connection is gone"));
+        },
+      });
+    const long = " ".repeat(WATCH_MAX_BYTES + 1);
+    // Three of each: two places would be gone after two that kept theirs.
+    for (let i = 0; i < 3; i++) {
+      expect((await send(key, "{")).status).toBe(400);
+      expect((await send(key, long)).status).toBe(413);
+      expect((await send(key, "", { body: broken(), duplex: "half" })).status).toBe(400);
+      await clock.advance(SECOND);
+    }
+    for (let i = 0; i < 3; i++) {
+      const slow = slowBody(JSON.stringify(state()));
+      const response = send(key, "", { body: slow.body, duplex: "half" });
+      await slow.reading;
+      // The store fails at the look after the body.
+      rigs.list.mockRejectedValueOnce(new Error("unreadable"));
+      slow.finish();
+      expect((await response).status).toBe(503);
+    }
+    await clock.advance(SECOND);
+    const held = [await hold(made), await hold(made)];
+    for (const one of held) one.finish();
+    for (const one of held) expect((await one.response).status).toBe(204);
+  });
+});
+
 describe("a flood", () => {
+  it("is refused without its body being read", async () => {
+    const { key, send } = await desk();
+    for (let i = 0; i < LIMITS.burst; i++) await send(key, state());
+    let pulled = 0;
+    const body = new ReadableStream<Uint8Array>(
+      { pull: () => void pulled++ },
+      { highWaterMark: 0 },
+    );
+    expect((await send(key, "", { body, duplex: "half" })).status).toBe(429);
+    expect((await send(key, "{")).status).toBe(429);
+    expect(pulled).toBe(0);
+  });
+
   it("is refused with when to try again, and costs other rigs nothing", async () => {
     const { key, send, bye, rigs, clock } = await desk();
     const other = await rigs.add("Attic");
@@ -346,14 +453,20 @@ describe("last heard", () => {
     );
   });
 
-  it("that cannot be written does not refuse the state, and is tried again", async () => {
+  it("that cannot be written does not refuse the state, and is tried ten seconds later", async () => {
     const { key, send, clock, rigs, look } = await desk();
     rigs.heard.mockRejectedValueOnce(new Error("locked"));
     expect((await send(key, state())).status).toBe(204);
     expect((await look()).rigs[0]?.online).toBe(true);
+    for (let i = 0; i < 9; i++) {
+      await clock.advance(SECOND);
+      expect((await send(key, state())).status).toBe(204);
+    }
+    expect(rigs.heard).toHaveBeenCalledTimes(1);
     await clock.advance(SECOND);
     expect((await send(key, state())).status).toBe(204);
-    expect(rigs.all()[0]?.lastHeard).toBe("2026-12-27T12:00:01Z");
+    expect(rigs.heard).toHaveBeenCalledTimes(2);
+    expect(rigs.all()[0]?.lastHeard).toBe("2026-12-27T12:00:10Z");
   });
 });
 
