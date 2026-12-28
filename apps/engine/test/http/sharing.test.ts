@@ -63,3 +63,36 @@ describe("GET /health sharing", () => {
     }
   });
 });
+
+// The page asks every few seconds, and whoever shares every second.
+describe("the log of requests", () => {
+  const logged = async (
+    path: string,
+    options: Parameters<typeof makeApp>[0] = {},
+    headers = {},
+  ) => {
+    const { app, logLines } = makeApp(options);
+    await app.request(path, { headers: { ...bearer(CLI_TOKEN), ...headers } });
+    return logLines.map((line) => {
+      const { path: asked, status } = JSON.parse(line) as { path?: string; status?: number };
+      return [asked, status];
+    });
+  };
+
+  it("leaves out a /health that is well", async () => {
+    expect(await logged("/health")).toEqual([]);
+  });
+
+  it("keeps one that is not, and one that was refused", async () => {
+    expect(await logged("/health", { health: () => ({ db: "error" }) as never })).toEqual([
+      ["/health", 503],
+    ]);
+    expect(await logged("/health", {}, { Authorization: "Bearer wrong" })).toEqual([
+      ["/health", 401],
+    ]);
+  });
+
+  it("keeps every other request", async () => {
+    expect(await logged("/v1/none")).toEqual([["/v1/none", 404]]);
+  });
+});

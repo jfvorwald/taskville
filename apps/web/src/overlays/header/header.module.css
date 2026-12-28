@@ -642,7 +642,7 @@
 .bar:not(.small) .shared {
   position: absolute;
   /* Just under the letters: the name's box reaches below the line they stand on. */
-  top: calc(100% - 5 * var(--tv-u, 1px));
+  top: calc(100% - 3 * var(--tv-u, 1px));
   /* Where the name starts: the mark's width and the space after it. */
   left: calc(28 * var(--tv-u, 1px) + 10px);
   font-size: calc(12 * var(--tv-u, 1px));

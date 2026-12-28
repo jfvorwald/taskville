@@ -10,11 +10,14 @@ export type AppEnv = { Variables: { credential: CredentialKind | null } };
 const STATE_CHANGING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const BEARER = /^Bearer\s+(\S+)$/i;
 
-/** One structured line per request. Logs method, path (no query), status and duration only. */
+/** One structured line per request, less a `/health` that is well. Logs method, path (no query), status and duration only. */
 export function accessLog(logger: Logger): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const started = performance.now();
     await next();
+    // The page asks every few seconds, and `taskville watch` every second: only a /health that is
+    // not well is worth a line.
+    if (c.req.path === "/health" && c.res.status === 200) return;
     logger.info(
       {
         method: c.req.method,
