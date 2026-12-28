@@ -7,6 +7,7 @@ import { singleKey, typing } from "../../overlays/header/keys.ts";
 import { useHeaderSlot } from "../../overlays/header/slots.ts";
 import { usePrivacy } from "../../overlays/settings/privacy.ts";
 import { getSettingsStore } from "../../overlays/settings/store.ts";
+import { useOptionalSession } from "../../pairing/session.tsx";
 import { choiceName } from "../archives/archive-timelines.ts";
 import archiveStyles from "../archives/archives.module.css";
 import { TimelinePicker } from "../archives/TimelinePicker.tsx";
@@ -23,6 +24,8 @@ const ON_TOP =
 export function HistoryControls({ surface }: { surface: Surface }) {
   const slot = useHeaderSlot("history");
   const history = useHistoryPresentation();
+  // Recordings are read under a pairing: without one there is no History to offer (M12.02).
+  const paired = useOptionalSession() !== null;
   const range = history.range;
   const privacy = usePrivacy();
   // Which recording, where it is not the live one.
@@ -86,6 +89,7 @@ export function HistoryControls({ surface }: { surface: Surface }) {
     window.addEventListener("keydown", keydown, true);
     return () => window.removeEventListener("keydown", keydown, true);
   }, [history]);
+  if (!paired) return null;
   // In the header's place in the page, so that the keyboard takes it with the header.
   const bar = (
     <div className={styles.header} data-history-bar="">
