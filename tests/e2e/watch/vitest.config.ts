@@ -16,6 +16,7 @@ export default defineConfig({
       process.env.REHEARSAL_BROWSER === "1"
         ? ["tests/e2e/watch/**/*.browser.ts"]
         : ["tests/e2e/watch/**/*.test.ts"],
+    setupFiles: ["tests/e2e/watch/lib/interrupt.ts"],
     maxWorkers: 4,
     testTimeout: 120_000,
     hookTimeout: 60_000,

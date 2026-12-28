@@ -25,11 +25,14 @@ const { values } = parseArgs({
   },
 });
 
-/** Runs node on `args` in place of this process: it gets the signals and gives the exit code. */
-function instead(args: string[], env: NodeJS.ProcessEnv): void {
+/**
+ * Runs node on `args` in place of this process, which waits and gives its exit code. A terminal's
+ * Ctrl-C reaches both; `passed` are the signals sent on besides, for one sent to this process alone.
+ */
+function instead(args: string[], env: NodeJS.ProcessEnv, passed: NodeJS.Signals[]): void {
   const child = spawn(process.execPath, args, { cwd: ROOT, stdio: "inherit", env });
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-    process.on(signal, () => void child.kill(signal));
+    process.on(signal, () => void (passed.includes(signal) && child.kill(signal)));
   }
   child.on("exit", (code) => process.exit(code ?? 1));
 }
@@ -58,7 +61,12 @@ if (values.memory && process.platform !== "linux") {
   process.exitCode = 1;
 } else if (proxied(process.env, process.execArgv)) {
   // Node takes a proxy up as it starts, so this goes on in a process that was told of none.
-  instead([import.meta.filename, ...process.argv.slice(2)], dropProxy({ ...process.env }));
+  // It takes a second Ctrl-C for the first one's echo, so all of them may be sent on.
+  instead([import.meta.filename, ...process.argv.slice(2)], dropProxy({ ...process.env }), [
+    "SIGINT",
+    "SIGTERM",
+    "SIGHUP",
+  ]);
 } else if (values.browser && values.page === undefined) {
   console.log("`--browser` needs the built watch page: name its folder with `--page`.");
   process.exitCode = 1;
@@ -79,6 +87,8 @@ if (values.memory && process.platform !== "linux") {
       "--disableConsoleIntercept",
     ],
     { ...process.env, ...browser, TMPDIR: "/var/tmp" },
+    // Vitest quits without cleaning up at a second Ctrl-C.
+    ["SIGTERM"],
   );
 } else if (values.measure || values.memory) {
   const { measure } = await import("./measure.ts");

@@ -26,6 +26,12 @@ function run(args: string[], env: Record<string, string> = {}, before: string[] 
   child.stderr?.on("data", (chunk) => (out += chunk));
   let code: number | null | undefined;
   child.once("close", (value) => (code = value));
+  // Its group is its own, so a Ctrl-C on the tests does not reach it. Where the tests are gone,
+  // this one's input ends and it presses Ctrl-C for them.
+  spawn("sh", ["-c", `cat >/dev/null; kill -INT -- -${child.pid} 2>/dev/null`], {
+    detached: true,
+    stdio: ["pipe", "ignore", "ignore"],
+  }).unref();
   /** The key press of a terminal: the whole group gets it. */
   const signal = (name: NodeJS.Signals) => process.kill(-(child.pid as number), name);
   stack.add(() => {
