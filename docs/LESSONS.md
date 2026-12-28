@@ -20,6 +20,30 @@ Entry format:
 
 ## Entries
 
+### L-278. The third odd case means the rule is wrong
+- **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #677 · **Recorded by** lead
+- **What happened** Four reviews in a row found another mixture of names, words and buttons for which the header's row was too short, and each time a number was corrected. A sweep over 25 ordinary states then showed 14 of them broken, one with a single project not loaded.
+- **Lesson** After the second correction of the same rule, stop correcting: try all the ordinary states at once, and all that can come together in one, and measure what the rule was guessing.
+- **Action** The row now measures itself before it is painted, and the 25 states are tests. So is everything it can hold at once, at five text sizes, which at once found an overlap that no review had named.
+
+### L-277. A report with blanks changes what the check checked
+- **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #676 · **Recorded by** lead
+- **What happened** A full check was started while the task report still had empty places for the numbers. Filling them in afterwards would have made another commit than the checked one, so the check was stopped and started again.
+- **Lesson** Finish every file of a change before its final check. What is only known afterwards belongs in the pull request.
+- **Action** Task reports now name the pull request for the final numbers, and the status change adds them after the merge.
+
+### L-276. What must never be traded away does not belong in a sum
+- **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #676 · **Recorded by** lead
+- **What happened** The cards chose their places by a weighted sum. Each review found a crowd in which many small gains outweighed a person's request, and each new weight moved the fault somewhere else.
+- **Lesson** Compare what matters most first, in a strict order, and let the small things decide only between equals.
+- **Action** The layout compares requests, waiting time, others, comfort and cost in that order.
+
+### L-275. A limit in pixels is a limit for one screen
+- **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #676 · **Recorded by** lead
+- **What happened** The distances at which a card counts as near its robot were set at 1440 x 900. At 2560 x 1440 the city is larger and they were not, so a card stood under the wrong robot. Every picture had been judged at one size.
+- **Lesson** Tie a distance on the screen to the size of what it is measured against, and test it at the smallest and the largest screen.
+- **Action** The distances grow with the city, and a recorded page at 2560 x 1440 is one of the tests.
+
 ### L-274. "Exit 0" was the exit of the last command
 - **Date** 2026-12-27 · **Milestone** M11 · **Ticket** #670 · **Recorded by** lead
 - **What happened** A full check was reported as finished with exit 0. It had never run: the merge commit it should check could not be made, and the last command, a search in the log, succeeded. The log's own lines showed it.
