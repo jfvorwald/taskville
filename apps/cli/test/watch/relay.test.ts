@@ -122,6 +122,18 @@ describe("a request to the relay", () => {
     expect(await client(closes).put("{}", AbortSignal.timeout(10_000))).toBeUndefined();
   });
 
+  it.each(["100 Continue", "102 Processing", "103 Early Hints"])(
+    "hangs up at the first %s, so a flood of them costs nothing",
+    async (interim) => {
+      // Followed, a little later, by the answer a patient reader would take.
+      const port = await raw((socket) => {
+        socket.write(`HTTP/1.1 ${interim}\r\n\r\n`);
+        setTimeout(() => socket.write("HTTP/1.1 204 No Content\r\n\r\n"), 300);
+      });
+      expect(await client(port).put("{}", AbortSignal.timeout(10_000))).toBeUndefined();
+    },
+  );
+
   it("does not wait for the end of an answer", async () => {
     const endless = await raw((socket) =>
       socket.write("HTTP/1.1 204 No Content\r\n\r\nand it goes on"),

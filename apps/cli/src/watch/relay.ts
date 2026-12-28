@@ -39,6 +39,8 @@ export function relayClient({ host, port }: RelayAddress, key: string) {
         });
         response.destroy();
       });
+      // An interim answer is no answer, and a relay could send them without end.
+      sent.on("information", () => sent.destroy());
       // Refused, reset, timed out or an answer that is no answer: all the same to the rig.
       sent.on("error", () => resolve(undefined));
       sent.on("close", () => resolve(undefined));
