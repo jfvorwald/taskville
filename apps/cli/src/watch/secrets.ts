@@ -12,9 +12,9 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { loadOrCreateToken } from "@taskville/engine/src/auth/token-file.ts";
-import { privateFilesProblem } from "@taskville/engine/src/config/private-files.ts";
+import { privateHomeProblem } from "@taskville/engine/src/config/private-files.ts";
 import { CliError, EXIT } from "../errors.ts";
 
 /** The rig's key, made at the relay (`relay add`). It can write this rig's state there. */
@@ -27,14 +27,14 @@ const ID_SECRET = /^[A-Za-z0-9_-]{43,}$/;
 
 const refused = (message: string) => new CliError(EXIT.auth, message);
 
-/** Throws where private files cannot be checked, so that no key is kept there. */
-function requirePrivateFiles(platform: string | undefined): void {
-  const problem = privateFilesProblem(platform);
+/** On Windows: throws unless the home's access list passes (`private-files.ts`). */
+function requirePrivateHome(home: string, platform: string): void {
+  const problem = privateHomeProblem(home, { platform });
   if (problem !== undefined) throw refused(problem);
 }
 
-export function storeRigKey(home: string, key: string, platform?: string): void {
-  requirePrivateFiles(platform);
+export function storeRigKey(home: string, key: string, platform: string = process.platform): void {
+  requirePrivateHome(home, platform);
   if (!RIG_KEY.test(key)) {
     throw refused(`Not a rig key: it is not what ${RIG_KEY_FILE} takes (tvw_ and 43 characters)`);
   }
@@ -59,8 +59,7 @@ export function storeRigKey(home: string, key: string, platform?: string): void 
  * user, closed to others, and no link. The engine's own reading is not used, because it makes a
  * missing file, and a key made up here would be no rig's.
  */
-function readKeyFile(path: string, platform: string | undefined): string {
-  requirePrivateFiles(platform);
+function readKeyFile(path: string, platform: string): string {
   let fd: number;
   try {
     // Without blocking, or a pipe in the file's place would hold the open.
@@ -75,11 +74,12 @@ function readKeyFile(path: string, platform: string | undefined): string {
   try {
     const stats = fstatSync(fd);
     if (!stats.isFile()) throw refused(`The key file ${path} is not a regular file`);
+    requirePrivateHome(dirname(path), platform);
     const uid = process.getuid?.();
     if (uid !== undefined && stats.uid !== uid) {
       throw refused(`The key file ${path} is owned by another user`);
     }
-    if ((stats.mode & 0o077) !== 0) {
+    if (platform !== "win32" && (stats.mode & 0o077) !== 0) {
       const mode = (stats.mode & 0o777).toString(8).padStart(3, "0");
       throw refused(`The key file ${path} has mode ${mode}; run: chmod 600 ${path}`);
     }
@@ -89,7 +89,7 @@ function readKeyFile(path: string, platform: string | undefined): string {
   }
 }
 
-export function readRigKey(home: string, platform?: string): string {
+export function readRigKey(home: string, platform: string = process.platform): string {
   const path = join(home, RIG_KEY_FILE);
   const key = readKeyFile(path, platform);
   if (!RIG_KEY.test(key)) throw refused(`The key file ${path} does not hold a rig key`);

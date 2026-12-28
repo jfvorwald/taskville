@@ -4,8 +4,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { readRigKey, storeRigKey } from "../src/watch/secrets.ts";
 import { cli, freePort, tempDir } from "./helpers.ts";
 
-// M13.02: without a rule for private files on Windows (decision #710, D2) nothing that keeps a
-// secret runs there, and each says why in the same sentence.
+// M13.02: where the home's access list cannot be read (here: a Linux that is told it is Windows)
+// nothing that keeps a secret runs, and nothing is written past the empty folder.
 
 const dirs: { remove: () => void }[] = [];
 afterEach(() => {
@@ -16,10 +16,10 @@ const temp = () => {
   dirs.push(dir);
   return dir.path;
 };
-const SENTENCE = /does not run on Windows itself yet.*Run it inside WSL2\./;
+const SENTENCE = /does not start.*cannot check who may open/;
 
-describe("on Windows", () => {
-  it("start and serve refuse before they make or build anything", async () => {
+describe.runIf(process.platform !== "win32")("on Windows without the tool that checks", () => {
+  it("start and serve refuse before they write or build anything", async () => {
     for (const command of [
       ["start", "--no-open"],
       ["serve", "--headless"],
@@ -36,7 +36,11 @@ describe("on Windows", () => {
       });
       expect(result.code).toBe(1);
       expect(result.stderr).toMatch(SENTENCE);
-      expect([built, existsSync(home)]).toEqual([false, false]);
+      expect([
+        built,
+        existsSync(join(home, "token")),
+        existsSync(join(home, "engine.lock")),
+      ]).toEqual([false, false, false]);
     }
   });
 

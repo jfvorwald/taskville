@@ -2,7 +2,7 @@ import { chmodSync, lstatSync, mkdirSync } from "node:fs";
 import { homedir as osHomedir } from "node:os";
 import { join, resolve } from "node:path";
 import { loadOrCreateToken } from "../auth/token-file.ts";
-import { privateFilesProblem } from "./private-files.ts";
+import { openPrivateHome } from "./private-files.ts";
 
 /** Raised when the Taskville home cannot be used safely. */
 export class HomeError extends Error {
@@ -64,12 +64,13 @@ export interface PreparedHome {
  * Creates the home and spool directories (mode 0700, tightened if they
  * already exist with other modes) and both token files (mode 0600, via the
  * auth module), and returns the paths and tokens. Safe to call on every start.
- * On a system where private files cannot be checked it makes nothing and throws.
+ * On Windows, which has no modes, the home's access list is set when it is created and checked
+ * here (`private-files.ts`); no token is made or read unless it passes.
  */
 export function ensureHome(home: string, platform: string = process.platform): PreparedHome {
-  const problem = privateFilesProblem(platform);
-  if (problem !== undefined) throw new HomeError(problem);
   const paths = homePaths(home);
+  const problem = openPrivateHome(paths.home, { platform });
+  if (problem !== undefined) throw new HomeError(problem);
   ensurePrivateDir(paths.home);
   ensurePrivateDir(paths.spoolDir);
   const cliToken = loadOrCreateToken(paths.token);

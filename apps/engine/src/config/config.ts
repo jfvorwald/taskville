@@ -1,11 +1,11 @@
 import { closeSync, constants, fstatSync, openSync, readFileSync, statSync } from "node:fs";
 import { homedir as osHomedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { ACTIVITIES, type Activity } from "@taskville/protocol";
 import { z } from "zod";
 import { expandTilde } from "./home.ts";
 import { openerIssues } from "./opener.ts";
-import { privateFilesProblem } from "./private-files.ts";
+import { privateHomeProblem } from "./private-files.ts";
 
 export const DEFAULT_PORT = 4807;
 /**
@@ -226,7 +226,7 @@ function homedirOption(options: { homedir?: string }): { homedir?: string } {
   return options.homedir === undefined ? {} : { homedir: options.homedir };
 }
 
-function readConfigText(path: string, platform?: string): string | undefined {
+function readConfigText(path: string, platform: string = process.platform): string | undefined {
   let fd: number;
   try {
     // Non-blocking so a FIFO at this path cannot hang startup.
@@ -238,12 +238,13 @@ function readConfigText(path: string, platform?: string): string | undefined {
   try {
     const stats = fstatSync(fd);
     if (!stats.isFile()) throw new ConfigError(["is not a regular file"], path);
-    const problem = privateFilesProblem(platform);
+    const problem = privateHomeProblem(dirname(path), { platform });
     if (problem !== undefined) throw new ConfigError([problem], path);
     const uid = process.getuid?.();
     if (uid !== undefined && stats.uid !== uid)
       throw new ConfigError(["is owned by another user"], path);
-    if ((stats.mode & 0o022) !== 0) {
+    // Windows reports every file as open to all; there the home's access list was checked.
+    if (platform !== "win32" && (stats.mode & 0o022) !== 0) {
       throw new ConfigError([`is writable by group or others; run: chmod 600 ${path}`], path);
     }
     return readFileSync(fd, "utf8");

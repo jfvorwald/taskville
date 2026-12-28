@@ -18,7 +18,8 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { privateHomeProblem } from "@taskville/engine/src/config/private-files.ts";
 import { replaceFile } from "@taskville/engine/src/config/replace-file.ts";
 import { relayAddress } from "./address.ts";
 import type { PublisherProblem } from "./publisher.ts";
@@ -67,7 +68,11 @@ const isInstant = (value: unknown): value is string =>
  * A plain file's text and age, under the checks the key file is read with: this user's, closed to
  * others and no link. Undefined otherwise.
  */
-export function readPlain(path: string, max: number): { text: string; at: number } | undefined {
+export function readPlain(
+  path: string,
+  max: number,
+  platform: string = process.platform,
+): { text: string; at: number } | undefined {
   let fd: number;
   try {
     const noFollow = constants.O_NOFOLLOW ?? 0;
@@ -79,7 +84,10 @@ export function readPlain(path: string, max: number): { text: string; at: number
     const stats = fstatSync(fd);
     const uid = process.getuid?.();
     if (!stats.isFile() || stats.size > max) return undefined;
-    if ((uid !== undefined && stats.uid !== uid) || (stats.mode & 0o077) !== 0) return undefined;
+    if (uid !== undefined && stats.uid !== uid) return undefined;
+    // Windows reports every file as open to all; there the home's access list is checked.
+    if (platform !== "win32" && (stats.mode & 0o077) !== 0) return undefined;
+    if (privateHomeProblem(dirname(path), { platform }) !== undefined) return undefined;
     return { text: readFileSync(fd, "utf8"), at: stats.mtimeMs };
   } catch {
     return undefined;
