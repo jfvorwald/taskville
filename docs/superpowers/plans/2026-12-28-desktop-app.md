@@ -67,6 +67,7 @@ First a Windows window that watches an engine inside WSL2, then the engine and t
 | M13.06 | [Small window, tray, notifications and opening at login](https://github.com/jfvorwald/taskville/issues/716) | 04 | `apps/desktop/` | On top at 480 x 360; the count is right after a restart of the engine; a notice shows the window and answers nothing; opening at login is off until chosen |
 | M13.07 | [macOS and Windows in the checks](https://github.com/jfvorwald/taskville/issues/717) | 02, decision D1 | `.github/workflows/` | `pnpm check` and the app's start on both, on a pull request |
 | M13.08 | [Test builds, the proof per system and the paper for G11](https://github.com/jfvorwald/taskville/issues/718) | 03, 05, 06 | `docs/tasks/`, build scripts | Unsigned builds. Start, pair, watch and answer on each reachable system. One command for each system that is not. Signing costs, what people see without it, licenses to pick from |
+| M13.09 | [Ctrl-C ends the engine while a page is open](https://github.com/jfvorwald/taskville/issues/720) | - | `apps/engine/src/http/server.ts` | The engine ends within a second of Ctrl-C with a city open. Found by the app, which starts and stops engines |
 
 ## Rules
 
