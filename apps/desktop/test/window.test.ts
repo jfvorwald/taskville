@@ -1,7 +1,7 @@
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { placeWindow } from "../src/rules/place.ts";
 import { loadSettings, saveSettings } from "../src/rules/settings.ts";
 
@@ -77,7 +77,15 @@ describe("placeWindow", () => {
 });
 
 describe("settings", () => {
-  const file = () => join(mkdtempSync(join(tmpdir(), "tv-desktop-")), "profile", "settings.json");
+  const folders: string[] = [];
+  afterAll(() => {
+    for (const path of folders) rmSync(path, { recursive: true, force: true });
+  });
+  const file = () => {
+    const folder = mkdtempSync(join(tmpdir(), "tv-desktop-"));
+    folders.push(folder);
+    return join(folder, "profile", "settings.json");
+  };
 
   it("keeps the engine's address and the window, readable by this account only", () => {
     const path = file();
