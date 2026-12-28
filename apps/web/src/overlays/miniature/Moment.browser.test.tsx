@@ -45,6 +45,29 @@ async function city(places: Readonly<Record<string, readonly [number, number, nu
     { width: WIDTH, height: HEIGHT },
   );
   // A label point 4.4 up is a session's; one under 3.5 is drawn with a helper's smaller box.
+  /** The whole city pushed `by` px to the side, everybody with it. */
+  const push = (by: number) =>
+    anchors.setProjection(
+      [
+        40 / WIDTH,
+        0,
+        0,
+        0,
+        0,
+        60 / HEIGHT,
+        0,
+        0,
+        0,
+        -40 / HEIGHT,
+        0.001,
+        0,
+        (2 * by) / WIDTH,
+        0,
+        0,
+        1,
+      ],
+      { width: WIDTH, height: HEIGHT },
+    );
   const stand = (id: string, x: number, y: number, up = 4.4) =>
     anchors.setAnchor(agentAnchorId(id), [(x - WIDTH / 2) / 20, up, (y - HEIGHT / 2) / 20]);
   for (const [id, [x, y, up]] of Object.entries(places)) stand(id, x, y, up);
@@ -88,7 +111,7 @@ async function city(places: Readonly<Record<string, readonly [number, number, nu
   );
   // Everybody has stood long enough to have arrived.
   await pause(1500);
-  return { stand, at, body, root };
+  return { stand, at, body, root, push };
 }
 
 it("brings a walker's card along from beside one who stays, long before 440 px", async () => {
@@ -127,6 +150,21 @@ it("moves nobody's card for one who stands by it only for a moment", async () =>
   // Who stays there does move it.
   stand("c1", ...beside);
   await vi.waitFor(() => expect(at("a1")).not.toEqual(before), { timeout: 6_000 });
+});
+
+it("rests a card after the camera has jumped it, as after any move", async () => {
+  const { at, push } = await city({ a1: [700, 500] });
+  const { times, stop } = noted((card) => card.settle === true);
+  const before = at("a1");
+  push(200);
+  await vi.waitFor(() => expect(at("a1")).not.toEqual(before), { timeout: 2_000, interval: 10 });
+  const moved = performance.now();
+  // Everybody has been moved and stands: the arrivals are due 700 ms after the jump.
+  await pause(4500);
+  stop();
+  const after = times.filter((time) => time > moved + 50);
+  expect(after.length).toBeGreaterThan(0);
+  expect((after[0] as number) - moved).toBeGreaterThanOrEqual(2900);
 });
 
 it("does not take a figure drawn again at another size for a step", async () => {

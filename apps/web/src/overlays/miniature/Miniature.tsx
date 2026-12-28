@@ -444,8 +444,10 @@ export function Miniature({
         offered.has(card.id) ? { ...card, arrival: true } : card,
       ),
     });
+    // Against what was last shown: after a jump of the camera no place is held, yet cards move.
+    const shownAt = new Map(shownLayout.current.placed.map((c) => [c.id, c]));
     for (const { id, left, top } of next.placed) {
-      const last = previous.get(id);
+      const last = shownAt.get(id);
       if (last !== undefined && (last.left !== left || last.top !== top)) {
         movedAt.current.set(id, clock);
       }
