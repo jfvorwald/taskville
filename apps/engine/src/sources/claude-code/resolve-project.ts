@@ -42,8 +42,11 @@ const isPosixShaped = (path: string): boolean => /^\/(?![\\/])/.test(path);
 
 /**
  * Lowercases the letters Windows treats as one in either case. Only a letter that is the capital
- * of its own lowercase is folded, so two names the file system keeps apart (`\u212A` and `K`) stay
- * apart.
+ * of its own lowercase is folded, so `\u212A` and `K` stay apart. This is not the file system's
+ * rule: NTFS folds by a table written when the volume was formatted, which keeps apart some pairs
+ * folded here (`\u0524` and `\u0525`, `\u10C7`, Cherokee), and a folder may have case sensitivity
+ * turned on. Two projects whose folders differ only so are one folder here, and a session of one
+ * may be routed to the other.
  */
 const fold = (text: string): string =>
   text.replace(/[\p{Lu}\p{Lt}]/gu, (letter) => {
@@ -51,11 +54,14 @@ const fold = (text: string): string =>
     return lower.toUpperCase() === letter ? lower : letter;
   });
 
+/** Characters Windows allows in no file or folder name, besides `:`. */
+const FORBIDDEN = /[<>"|?*]/;
+
 /**
  * A Windows folder path as `c:/a/b` (folded) or `//server/share/a` (server and share folded; the
  * rest kept, because a share may be a case-sensitive file system such as WSL's). Undefined, so
  * nothing matches, for every form whose folder is not certain: drive-relative or drive-less, a
- * device or volume path, a name ending in a dot or a space (Windows drops them for some calls and
+ * device or volume path, a character Windows allows in no name, a name ending in a dot or a space (Windows drops them for some calls and
  * not for others), a colon past the drive, and behind `\\?\` anything Windows would take
  * literally there (`.`, `..`, `/`).
  */
@@ -81,19 +87,23 @@ function windowsKey(path: string): string | undefined {
       if (name === "..") names.pop();
       continue;
     }
-    if (/[. ]$/.test(name) || name.includes(":")) return undefined;
+    if (/[. ]$/.test(name) || name.includes(":") || FORBIDDEN.test(name)) return undefined;
     names.push(name);
   }
   if (drive !== null) return fold([`${drive[1]}:`, ...names].join("/"));
   const [server = "", volume = ""] = [share?.[1], share?.[2]];
-  if (/[. ]$/.test(server) || /[. ]$/.test(volume)) return undefined;
+  for (const name of [server, volume]) {
+    if (/[. ]$/.test(name) || FORBIDDEN.test(name)) return undefined;
+  }
   return [`//${fold(server)}/${fold(volume)}`, ...names].join("/");
 }
 
 /** True when `path` is `root` or lies below it, on whole path segments (`/repo-evil` is not under `/repo`). */
 function isWithin(path: string, root: string): boolean {
   if (path === root) return true;
-  return path.startsWith(root === "/" ? "/" : `${root}/`);
+  // The POSIX root is no parent of a network folder (`//server/share`).
+  if (root === "/") return path.startsWith("/") && !path.startsWith("//");
+  return path.startsWith(`${root}/`);
 }
 
 /** Whether a session's folder could ever be matched against this root. */
@@ -117,6 +127,26 @@ export function containsFolder(
   const inner = normalizeAbsolute(path, platform);
   return outer !== undefined && inner !== undefined && isWithin(inner, outer);
 }
+
+/**
+ * Whether a folder that a hook, a transcript or a request named may be looked up on disk. On
+ * Windows, looking up a network path signs in to the server it names, so there a folder is looked
+ * up only when it is on a drive, or lies under a configured root by its text. Every such lookup in
+ * the engine asks this (test/named-paths.test.ts).
+ */
+export function mayLookUp(
+  path: string,
+  roots: readonly string[],
+  platform: string = process.platform,
+): boolean {
+  if (platform !== "win32") return true;
+  const key = normalizeAbsolute(path, platform);
+  if (key === undefined) return false;
+  return /^\p{L}:/u.test(key) || roots.some((root) => containsFolder(root, path, platform));
+}
+
+/** A short (8.3) name such as `ALONGF~1` stands for a folder its text does not show. */
+const SHORT_NAME = /~[0-9]/;
 
 interface Candidate {
   id: string;
@@ -178,8 +208,8 @@ export function matchProjectRoot(
  * `/private/tmp`), still routes. A path that cannot be resolved, for example
  * a folder deleted before a spooled event is replayed, falls back to Unsorted.
  * POSIX paths are matched case-sensitively, also on case-insensitive file systems.
- * On Windows, drive paths are not (`windowsKey`). There a network path from a hook is
- * never looked up on the file system, which would sign in to whatever server it names.
+ * On Windows, drive paths are not (`windowsKey`). There a network path from a hook is looked up
+ * on the file system only when its text places it under a configured root (`mayLookUp`).
  */
 export async function resolveProjectId(
   cwd: unknown,
@@ -191,7 +221,10 @@ export async function resolveProjectId(
   if (path === undefined) return UNSORTED_PROJECT_ID;
   const roots = candidates(projects, platform);
   const lexical = bestMatch(path, roots);
-  if (lexical !== undefined) return lexical;
+  // A short name may stand for a folder below the one the text places it in, so it is looked up
+  // first; the text decides when the folder is gone.
+  const short = platform === "win32" && !isPosixShaped(cwd as string) && SHORT_NAME.test(path);
+  if (lexical !== undefined && !short) return lexical;
   if (roots.length === 0) return UNSORTED_PROJECT_ID;
 
   const realpath = options.realpath ?? fsRealpath;
@@ -208,8 +241,11 @@ export async function resolveProjectId(
   );
   const expanded = [...roots, ...realRoots.filter((r): r is Candidate => r !== undefined)];
   const viaRealRoot = bestMatch(path, expanded);
-  if (viaRealRoot !== undefined) return viaRealRoot;
-  const network = platform === "win32" && path.startsWith("//");
-  const realCwd = network ? undefined : await real(cwd as string);
-  return (realCwd === undefined ? undefined : bestMatch(realCwd, expanded)) ?? UNSORTED_PROJECT_ID;
+  if (viaRealRoot !== undefined && !short) return viaRealRoot;
+  const configured = projects.filter((p) => !p.builtin).flatMap((p) => p.roots);
+  const realCwd = mayLookUp(cwd as string, configured, platform)
+    ? await real(cwd as string)
+    : undefined;
+  const viaRealCwd = realCwd === undefined ? undefined : bestMatch(realCwd, expanded);
+  return viaRealCwd ?? viaRealRoot ?? UNSORTED_PROJECT_ID;
 }

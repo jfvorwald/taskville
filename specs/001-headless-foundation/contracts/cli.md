@@ -64,12 +64,15 @@ to, `init`, `doctor`, `import`):
   `\\?\C:\...` is the same folder as `C:\...`. A path that starts with one `/` keeps the rules of
   Linux.
 - A folder that is not certain matches nothing: drive-relative (`C:foo`), no drive, a device or
-  volume path, a name that ends in a dot or a space, a colon after the drive, and `.`, `..` or `/`
-  behind `\\?\`.
-- `project add --root` resolves what was typed from the folder the command was typed in. A root
-  that could never match exits 1 with "`<typed>` cannot be matched against the folder of a
-  session; name a folder on a drive or a network share, without a name ending in a dot or a
-  space".
+  volume path, a name that ends in a dot or a space, a colon after the drive, a character Windows
+  allows in no name (`< > " | ? *`), and `.`, `..` or `/` behind `\\?\`.
+- A network folder that a hook, a transcript or a request names is looked up on disk only when its
+  text places it under a configured root: looking it up signs in to the server it names. A short
+  name such as `LONGNA~1` is looked up before the text decides.
+- `project add --root` resolves what was typed from the folder the command was typed in; a path
+  typed whole is also judged as typed. A root that could never match exits 1 with "--root number
+  `<n>` cannot be matched against the folder of a session; name a folder on a drive or a network
+  share, without a name ending in a dot or a space". The argument is not repeated.
 - A root that starts with a drive is kept and judged with `\`, however it was typed. Where the
   secret filter would mask part of it, the project is refused with "The project root looks like it
   contains a secret: a folder name in it" and then "looks like a key or a password. Rename that

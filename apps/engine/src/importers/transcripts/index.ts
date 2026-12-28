@@ -9,6 +9,7 @@ import {
   PATH_MAX,
   transcriptSlug,
 } from "@taskville/adapters/claude-code/transcripts";
+import { containsFolder } from "../../sources/claude-code/resolve-project.ts";
 import type { ImportBatch, ImportContext, ImportCounts, Importer } from "../types.ts";
 
 // Transcript importer (M8.02, imports design "Transcripts"). Reads the Claude Code session
@@ -133,7 +134,9 @@ async function* readLines(
 }
 
 /** True when `cwd` is the root or a directory inside it (separator-aware, no prefix matching). */
-function isInside(root: string, cwd: string): boolean {
+function isInside(root: string, cwd: string, platform: string): boolean {
+  // Windows writes one folder in more than one way (`\\?\C:\...`), which `relative` keeps apart.
+  if (platform === "win32") return containsFolder(root, cwd, platform);
   if (!isAbsolute(cwd)) return false;
   const rel = relative(root, cwd);
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
@@ -153,10 +156,13 @@ export function createTranscriptImporter(
     yieldBytes?: number;
     /** Called once per skipped file whose skip has a reason (a cwd outside the root, or none). */
     onSkip?: (skip: { reason: TranscriptSkipReason }) => void;
+    /** Whose path rules apply; absent is `process.platform`. */
+    platform?: string;
   } = {},
 ): Importer {
   const maxLineBytes = options.maxLineBytes ?? DEFAULT_MAX_LINE_BYTES;
   const yieldBytes = options.yieldBytes ?? DEFAULT_YIELD_BYTES;
+  const platform = options.platform ?? process.platform;
   return {
     kind: "transcripts",
     async *run(context: ImportContext): AsyncGenerator<ImportBatch, ImportCounts, void> {
@@ -215,11 +221,11 @@ export function createTranscriptImporter(
               // The first cwd any line reports validates the file; every session's own cwd is
               // checked too. A session's cwd may change later, so other lines are not re-checked.
               const outside = (cwd: string | undefined) =>
-                cwd !== undefined && !isInside(context.root, cwd);
+                cwd !== undefined && !isInside(context.root, cwd, platform);
               // Masked text lies inside no root. Where nothing was cut from it, it stands for
               // the folder as read, which is judged here and goes nowhere else.
               const judged = (stored: string | undefined) =>
-                stored?.includes("[REDACTED:") === true && stored.length < PATH_MAX
+                stored?.includes("[REDACTED:") === true && [...stored].length < PATH_MAX
                   ? result.cwd
                   : stored;
               if (!validated && result.cwd !== undefined) {
