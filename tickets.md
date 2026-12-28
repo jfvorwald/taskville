@@ -63,6 +63,6 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M12.02 | [Let the city take its projects from another source](https://github.com/jfvorwald/taskville/issues/684) | done | builder | none | 52518110 | `pnpm check` 10,838 workspace and 2,209 browser tests. Merged #700 at a28f8e80 |
 | M12.03 | [A publisher that reads, projects and sends](https://github.com/jfvorwald/taskville/issues/685) | done | builder | none | 4a185aa1 | `pnpm check` 10,828 workspace tests. Merged #696 at ce4c8c7a |
 | M12.04 | [A relay that only shows](https://github.com/jfvorwald/taskville/issues/686) | done | builder | none | 4a185aa1 | `pnpm check` 10,665 workspace tests. Merged #695 at 7837e088 |
-| M12.05 | [Turn sharing on and off, and show that it is on](https://github.com/jfvorwald/taskville/issues/687) | in progress | builder | none | ce4c8c7a | See the ticket |
+| M12.05 | [Turn sharing on and off, and show that it is on](https://github.com/jfvorwald/taskville/issues/687) | done | builder | none | ce4c8c7a | `pnpm check` 10,998 workspace and 2,223 browser tests. Merged #702 at bbba721a |
 | M12.06 | [The watch page](https://github.com/jfvorwald/taskville/issues/688) | in progress | builder | none | a28f8e80 | See the ticket |
 | M12.07 | [Rehearsal on one machine and the paper for G10](https://github.com/jfvorwald/taskville/issues/689) | planned | - | M12.05, M12.06 | - | See the ticket |
