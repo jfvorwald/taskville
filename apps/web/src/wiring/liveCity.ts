@@ -729,13 +729,18 @@ export function createLiveCity(surface: Surface, source?: CitySource) {
     // heard: what the page knows where it gives nothing, or has no list.
     const latestListed = async (signal: AbortSignal) => {
       // A list that fails is one that gives nothing: History must not wait for it.
-      const projects = await feed.listed?.(signal).catch(() => undefined);
-      return (projects && latestOf(projects)) ?? latestKnown();
+      try {
+        const projects = await feed.listed?.(signal);
+        return (projects && latestOf(projects)) ?? latestKnown();
+      } catch {
+        return latestKnown();
+      }
     };
     const recordingProject = (signal: AbortSignal) => namedProject() ?? latestListed(signal);
     recordingOf.choose = recordingProject;
     const offCity = city.subscribe(show);
-    const feed = (source ?? engineSource({ secret, surface })).start(city, audience());
+    const told = audience();
+    const feed = (source ?? engineSource({ secret, surface })).start(city, told);
     // The panel writes these in its project's own IDs; the city reads them in the city's. What
     // was last restated is kept, so it is not taken for a panel's ID and restated again.
     const offHighlight = highlightStore.subscribe(() => {
@@ -820,6 +825,9 @@ export function createLiveCity(surface: Surface, source?: CitySource) {
     }
     running = { city: city.getState, audience: () => feed.setAudience(audience()), stop };
     started = true;
+    // A source that says all at once can let a saved filter go before it is listened to.
+    const next = audience();
+    if (next.selected !== told.selected) feed.setAudience(next);
     // What was told while the city started was told before it could be asked about, and an
     // ending was not yet acted on.
     const { mode, error } = city.getState();

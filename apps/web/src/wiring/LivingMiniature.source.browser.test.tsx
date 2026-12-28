@@ -286,6 +286,33 @@ describe("a city fed by another source", () => {
     expect(window.localStorage.getItem("taskville.filter")).toBe(saved);
   });
 
+  it("tells a source that says all at once that its saved project is gone", () => {
+    const source = watchSource(everydayView());
+    filterProject("a project that is gone");
+    const stop = createLiveCity("watch", source.source).start();
+    try {
+      expect(projectFilter.getState().projectId).toBeNull();
+      expect(source.audiences).toEqual([
+        { selected: "a project that is gone", observer: false },
+        { observer: false },
+      ]);
+    } finally {
+      stop();
+    }
+  });
+
+  it("does not repeat itself to a source whose saved project is there", () => {
+    const first = everydayView();
+    const source = watchSource(first);
+    filterProject(projectOf(first));
+    const stop = createLiveCity("watch", source.source).start();
+    try {
+      expect(source.audiences).toEqual([{ selected: projectOf(first), observer: false }]);
+    } finally {
+      stop();
+    }
+  });
+
   it("leaves H alone where there is no History", async () => {
     await mount(watchSource(everydayView()));
     await expect.poll(() => asking().length, WAIT).toBe(2);
@@ -342,6 +369,11 @@ describe("a city fed by another source", () => {
       const two = request();
       expect(two).toBeDefined();
       expect(two).not.toBe(one);
+      // A notice that arrives late can only move the time back: still the same request.
+      told({ needsSince: "2020-01-01T00:00:00Z" });
+      expect(request()).toBe(two);
+      told({ needsSince: undefined });
+      expect(request()).toBe(two);
       // Asked anew between two views: the time says so.
       told({ needsSince: new Date().toISOString().replace(/\.\d+/, "") });
       expect([one, two, undefined]).not.toContain(request());
@@ -351,18 +383,25 @@ describe("a city fed by another source", () => {
   });
 
   // The page is paired here, so that it has a History to choose a recording for.
-  it.each(["goes on", "is cancelled"])(
-    "does not wait for ever for a list that fails, where the choice %s",
-    async (choice) => {
+  it.each([
+    ["goes on", "later"],
+    ["goes on", "at once"],
+    ["is cancelled", "later"],
+  ])(
+    "does not wait for ever for a list that fails, where the choice %s and it fails %s",
+    async (choice, when) => {
       const inner = watchSource(everydayView());
       let fail: (() => void) | undefined;
       const source: CitySource = {
         start: (store, audience) => ({
           ...inner.source.start(store, audience),
-          listed: () =>
-            new Promise((_, reject) => {
+          listed: () => {
+            fail = () => {};
+            if (when === "at once") throw new Error("no list");
+            return new Promise((_, reject) => {
               fail = () => reject(new Error("no list"));
-            }),
+            });
+          },
         }),
       };
       const container = document.body.appendChild(document.createElement("div"));

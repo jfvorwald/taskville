@@ -206,13 +206,15 @@ export function watchSource(first: WatchView, now: () => number = Date.now) {
           heard.set(key, since);
           return since;
         };
-        // One ID while one request goes on; another after a gap, or when its time says so.
+        // One ID while one request goes on; another after a gap, or when it was asked later. An
+        // earlier time only puts the first one right.
         const requestId = ({ id: agentId, needsSince }: WatchAgent) => {
           const key = `${projectId} ${agentId}`;
           const before = asking.get(key);
-          const same = before !== undefined && before.since === needsSince;
-          const held = same ? before.id : `ask ${agentId} ${++requests}`;
-          still.set(key, { since: needsSince, id: held });
+          const later =
+            before?.since !== undefined && needsSince !== undefined && needsSince > before.since;
+          const held = before !== undefined && !later ? before.id : `ask ${agentId} ${++requests}`;
+          still.set(key, { since: needsSince ?? before?.since, id: held });
           return held;
         };
         const { sessionName } = rig.state;
