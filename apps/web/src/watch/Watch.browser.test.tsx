@@ -850,7 +850,9 @@ describe("what rigs send", () => {
         },
       ],
     });
-    const numbers = () => asking().map((card) => card.getAttribute("aria-keyshortcuts"));
+    // The number the card shows: its key shortcut goes where those are switched off.
+    const numbers = () =>
+      asking().map((card) => card.firstElementChild?.firstElementChild?.textContent);
     await mount({ first: asker(1) });
     await expect.poll(numbers, WAIT).toEqual(["1"]);
     for (const next of [2, 3]) {
