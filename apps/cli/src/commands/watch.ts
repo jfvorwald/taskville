@@ -323,8 +323,12 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
       // Under the very test by which the local page shows "Shared".
       allowed: () => sharing(home)?.pid === process.pid,
       shows: (stop) => shownByEngine(io, home, run, stop),
-      // One that was suspended, turned off and followed by another would take away the other's.
-      leaves: () => (sharing(home)?.run ?? run) === run,
+      // One that was suspended, turned off and followed by another would take away the other's
+      // state from their relay, whether or not that one is well just now.
+      leaves: () => {
+        const last = readRecord(home);
+        return last === undefined || last.run === run || last.relay !== relay;
+      },
       log: (code) => {
         if (started || code !== "not_shown") {
           io.stderr(`${problemSentence(code, { home, relay })}\n`);
@@ -354,9 +358,11 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
     void publisher.look().then((yes) => {
       shown = yes;
     });
-    while (shown === undefined && !over()) await pause(100);
+    // For all of it: an engine whose stream is lost again and again is asked anew each time.
+    const deadline = performance.now() + HEALTH_MS;
+    while (shown === undefined && !over() && performance.now() < deadline) await pause(100);
     if (!over()) {
-      if (shown === false) {
+      if (shown !== true) {
         removeOwn();
         fail(
           "The running engine did not say that its page shows this sharing, so no state was sent: it may be older than this command, not answering, or serving another home. Restart it with `taskville start`",

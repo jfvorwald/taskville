@@ -366,6 +366,10 @@ describe("never shared without the mark", { timeout: 60_000 }, () => {
     await at.firstState();
     at.proxy.change.answer = (path) => (path === "/health" ? "never" : undefined);
     await quiet(3_000);
+    // Said while it holds, not only once the question has been given up.
+    await vi.waitFor(() => expect(sharing(at.engine.home)?.problems).toContain("not_shown"), {
+      timeout: 1_500,
+    });
     const held = at.relay.states().length;
     await at.rename("Tin Heron");
     await quiet(1_200);
@@ -419,6 +423,17 @@ describe("never shared without the mark", { timeout: 60_000 }, () => {
     expect(performance.now() - asked).toBeLessThan(12_000);
     expect(at.relay.received).toEqual([]);
     expect(at.has(WATCH_LOCK_FILE)).toBe(false);
+  });
+
+  it("waits no longer where the engine's stream is lost again and again meanwhile", async () => {
+    const at = await proxied();
+    at.proxy.change.answer = (path) => (path === "/health" ? "never" : undefined);
+    const again = setInterval(() => at.proxy.drop(), 1_500);
+    cleanup.push(() => clearInterval(again));
+    const asked = performance.now();
+    expect(await at.on().done).toBe(1);
+    expect(performance.now() - asked).toBeLessThan(8_000);
+    expect(at.relay.received).toEqual([]);
   });
 
   it.each(["off", "a signal"])("stops waiting for that answer on %s", async (how) => {
@@ -576,6 +591,21 @@ describe("what is left of an earlier one", { timeout: 60_000 }, () => {
     expect(readRecord(at.engine.home)?.run).toBe(next);
   });
 
+  it.each([
+    ["which has been suspended itself, at the same relay", true],
+    ["at another relay", false],
+  ])("says goodbye for its own state alone: a successor %s", async (_, same) => {
+    const at = await rig();
+    const running = at.on();
+    await at.firstState();
+    const successor = sleeper();
+    lock(at.engine.home, successor);
+    leave(at.engine.home, successor, same ? { relay: at.relay.url } : {});
+    if (same) stale(at.engine.home);
+    expect(await running.done).toBe(0);
+    expect(at.goodbyes()).toBe(same ? 0 : 1);
+  });
+
   it("leaves a successor's state when it ends", async () => {
     const at = await rig();
     const running = at.on();
@@ -586,8 +616,6 @@ describe("what is left of an earlier one", { timeout: 60_000 }, () => {
     expect(await running.done).toBe(0);
     expect(readRecord(at.engine.home)?.run).toBe(RUN);
     expect(lockHolder(at.engine.home)).toBe(successor);
-    // Nor does its goodbye take the successor's state from the relay, as after Ctrl-Z and `fg`.
-    expect(at.goodbyes()).toBe(0);
   });
 
   it("asks only one of two for a key, and keeps the first", async () => {

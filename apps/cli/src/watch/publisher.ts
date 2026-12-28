@@ -53,7 +53,7 @@ export interface PublisherOptions {
    * whatever is no plain yes holds the sends.
    */
   shows?: (signal: AbortSignal) => Promise<boolean>;
-  /** Asked at the end: false leaves the goodbye out, where another publisher has taken over. */
+  /** Asked before each goodbye: false leaves it out, where another publisher has taken over. */
   leaves?: () => boolean;
   /** Told each problem when it appears. */
   log?: (code: PublisherProblem) => void;
@@ -323,7 +323,8 @@ export function start({ home, relay, names, allowed, shows, leaves, log }: Publi
    * call it too soon. It is then said once more, if the relay asks for only a short wait.
    */
   const goodbye = async (): Promise<void> => {
-    const say = () => client.goodbye(AbortSignal.timeout(GOODBYE_MS));
+    const say = async () =>
+      leaves?.() === false ? undefined : client.goodbye(AbortSignal.timeout(GOODBYE_MS));
     const answer = await say();
     const wait = answer?.retryAfter ?? "";
     if (answer?.status !== 429 || !/^[0-9]+$/.test(wait)) return;
@@ -341,7 +342,7 @@ export function start({ home, relay, names, allowed, shows, leaves, log }: Publi
     clearTimeout(cut);
     if (phase !== "bad_key") {
       phase = "stopped";
-      if (attempted && leaves?.() !== false) await goodbye();
+      if (attempted) await goodbye();
     }
     await reader.ended;
   };
@@ -362,7 +363,11 @@ export function start({ home, relay, names, allowed, shows, leaves, log }: Publi
       engine: phase === "running" && reader.whole() ? "following" : "not_following",
       ...(sent === undefined ? {} : { sent }),
       ...(answered === undefined ? {} : { answer: answered }),
-      problems: [...problems.values()],
+      // An answer that is late holds the sends before it is given up, and that is said too.
+      problems: [
+        ...problems.values(),
+        ...(shownAt === undefined || seen() ? [] : (["not_shown"] as const)),
+      ],
     }),
   };
 }
