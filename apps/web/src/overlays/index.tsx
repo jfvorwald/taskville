@@ -35,6 +35,7 @@ import {
   presentedBubblesOverlay,
   useRecordedTarget,
 } from "../history/ui/PresentedSidebar.tsx";
+import { useOptionalSession } from "../pairing/session.tsx";
 import { themedSettingsOverlay } from "../wiring/index.ts";
 import type { LiveCity } from "../wiring/liveCity.ts";
 import { ACTION_CARD_ID, useCardTarget } from "./action-card/index.ts";
@@ -238,6 +239,8 @@ export function OverlayRoot({
   everyone?: LabelStore | undefined;
 }) {
   const live = mode === "live";
+  /** A page fed by another source than the engine has no pairing to speak of. */
+  const paired = useOptionalSession() !== null;
   // The list and the counts hold every project, whatever the filter draws.
   const whole = live && city !== null ? city.scene : store;
   const selectors: OverlaySelectors = useMemo(() => ({ counts: attributedCounts(whole) }), [whole]);
@@ -625,7 +628,7 @@ export function OverlayRoot({
         </SettingsOpenContext.Provider>
       </DrawerHost.Provider>
       <p className={styles.badge}>
-        {connection === "stale" ? "Taskville · stale" : "Taskville · paired"}
+        {connection === "stale" ? "Taskville · stale" : paired ? "Taskville · paired" : "Taskville"}
       </p>
     </div>
   );

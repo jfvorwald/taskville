@@ -14,6 +14,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type ViewerContext, viewerCapabilities } from "../../data/capabilities.ts";
+import { UNTIMED } from "../../data/citySource.ts";
 import { describeAgent, GUESSED_NEED, INPUT_UNKNOWN } from "../../data/describe.ts";
 import type { Agent, Session } from "../../data/domain.ts";
 import { RUNTIMES } from "../../data/naming.ts";
@@ -913,9 +914,11 @@ function CardBody({
   // The same number as on the card in the city (M11.45). A recording's runs with its own clock.
   const since = formatWaiting(knownUntil(knownAt, now) - target.sinceMs);
   const need = target.heuristic === true ? "Possibly needs you" : "Needs you";
-  const waited = (
+  // A source that was not told since when says no wait, open or ended (M12.02).
+  const timed = target.sinceMs !== Date.parse(UNTIMED);
+  const waited = (timed || state === "open") && (
     <p className={styles.waited} data-testid="action-card-waited">
-      {state === "open" ? `${need} for ${since}` : `Waiting ${since}`}
+      {state !== "open" ? `Waiting ${since}` : timed ? `${need} for ${since}` : need}
     </p>
   );
   const status = (
