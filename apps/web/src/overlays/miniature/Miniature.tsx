@@ -82,7 +82,7 @@ interface Standing {
 /**
  * Of those who have arrived and stand still, whose own card is still owed a move, however long it
  * takes to be free; and the bodies of those on their way. A city that is turned or pushed moves
- * everybody and walks nobody. `standing` remembers from one look to the next.
+ * everybody and makes nobody a walker. `standing` remembers from one look to the next.
  */
 function settled(
   standing: Map<string, Standing>,
@@ -96,8 +96,11 @@ function settled(
     let held = standing.get(id);
     if (held === undefined || Math.hypot(body.left - held.x, body.top - held.y) > 2) {
       const wide = body.right - body.left;
-      // A walk never changes a figure's size: one that does has only been drawn anew.
-      const stepped = held !== undefined && !pushed && Math.abs(wide - held.wide) <= 2;
+      // A walk never changes a figure's size: one that does has only been drawn anew. Where the
+      // camera moved them, whoever was walking just before still is.
+      const stepped =
+        held !== undefined &&
+        (pushed ? held.stepped && now - held.since < STOOD_MS : Math.abs(wide - held.wide) <= 2);
       held = { x: body.left, y: body.top, wide, since: now, stepped, offered: false };
       standing.set(id, held);
     }

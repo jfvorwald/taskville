@@ -167,6 +167,19 @@ it("rests a card after the camera has jumped it, as after any move", async () =>
   expect((after[0] as number) - moved).toBeGreaterThanOrEqual(2900);
 });
 
+it("still knows who walks while the city is pushed, and takes nobody else for one", async () => {
+  const { stand, body, push } = await city({ a1: [700, 500], b1: [1150, 750] });
+  stand("a1", 688, 500);
+  await pause(150);
+  stand("a1", 676, 500);
+  await pause(150);
+  const placing = vi.mocked(layout.layoutCards);
+  placing.mockClear();
+  push(20);
+  await vi.waitFor(() => expect(placing).toHaveBeenCalled(), { timeout: 1_000, interval: 10 });
+  expect(placing.mock.calls[0]?.[0].walking).toEqual([body("a1")]);
+});
+
 it("does not take a figure drawn again at another size for a step", async () => {
   // A helper's box first, as while the city loads, then a session's: it grows where it stands.
   const { stand, at, body } = await city({ a1: [700, 500, 3] });
