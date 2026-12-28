@@ -27,6 +27,13 @@ const recording = vi.hoisted(() => <T extends object>(module: T, names: string[]
     wrapped[name] = Object.assign(
       (...args: unknown[]) => {
         asked.push(String(args[0]));
+        // Not asked for real: on Windows these would look for the server.
+        if (/^[\\/]{2}(server|attacker)/.test(String(args[0]))) {
+          const missing = Object.assign(new Error("synthetic: not found"), { code: "ENOENT" });
+          if (name === "existsSync") return false;
+          if (name.endsWith("Sync")) throw missing;
+          return Promise.reject(missing);
+        }
         return real(...args);
       },
       // `realpathSync.native` and the like stay what they were.

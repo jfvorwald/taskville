@@ -122,7 +122,13 @@ describe("Windows drive paths", () => {
 
   it("takes a network folder with a name Windows allows in none for nothing", () => {
     const root = [one("unc", "\\\\server\\share")];
-    for (const cwd of ["\\\\ser*ver\\share", "\\\\server\\sha?re", "\\\\server\\share\\a|b"]) {
+    for (const cwd of [
+      "\\\\ser*ver\\share",
+      "\\\\server\\sha?re",
+      "\\\\server\\share\\a|b",
+      "\\\\server:80\\share",
+      "\\\\server\\share:stream",
+    ]) {
       expect(isMatchablePath(cwd, "win32"), cwd).toBe(false);
       expect(win(cwd, root), cwd).toBeUndefined();
     }
@@ -204,6 +210,14 @@ describe("resolveProjectId on Windows", () => {
     ).resolves.toBe("deep");
   });
 
+  it.each(["ALONGF~1", "ALONG~12", "a~1.TXT", "A~1"])("knows %s for a short name", async (name) => {
+    const realpath = realpathOf({ [`C:\\wide\\${name}`]: "C:\\wide\\a long folder name" });
+
+    await expect(
+      resolveProjectId(`C:\\wide\\${name}`, nested, { realpath, platform: "win32" }),
+    ).resolves.toBe("deep");
+  });
+
   it("routes a short name by its text when the folder is gone", async () => {
     const options = { realpath: realpathOf({}), platform: "win32" };
 
@@ -214,7 +228,11 @@ describe("resolveProjectId on Windows", () => {
     const asked: string[] = [];
     const options = { realpath: realpathOf({}, asked), platform: "win32" };
 
-    await expect(resolveProjectId("C:\\wide\\a~b", nested, options)).resolves.toBe("wide");
+    // Windows makes no short name of more than eight letters and three, or with a second dot.
+    for (const name of ["a~b", "build~1-output", "longname~1", "a~1.json", "a~1.b.c", "~1"]) {
+      const cwd = `C:\\wide\\${name}\\src`;
+      await expect(resolveProjectId(cwd, nested, options), name).resolves.toBe("wide");
+    }
     expect(asked).toEqual([]);
   });
 
