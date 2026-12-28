@@ -39,6 +39,7 @@ environment says.
 | `front.test.ts`, `demo.test.ts` | the small front and what the command starts |
 | `runner.test.ts` | no proxy is asked; Ctrl-C, also mid-measurement, leaves no process and no folder |
 | `units.test.ts` | the harness's own parts: the canary mark, a refused permission hook, memory sampling, byte counting |
+| `runner.browser.ts` | Ctrl-C on `--browser` with a browser that hangs leaves none of it |
 | `page.browser.ts` | the built page through the front: its policy, its requests, a silent rig, a relay restart, a sign-in that ends |
 
 Types: `pnpm exec tsc --noEmit -p tests/e2e/watch/tsconfig.json` (the root `tsc` does not take

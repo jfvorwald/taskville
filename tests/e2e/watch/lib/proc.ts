@@ -1,7 +1,7 @@
 // Processes and throwaway folders of the rehearsal (M12.07). Everything is under /var/tmp, on free
 // ports of 127.0.0.1, and everything started is stopped again, also when a check fails.
 
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
@@ -77,12 +77,43 @@ export function dropAll(): void {
   for (const stack of open) void stack.close();
   for (const kill of kills) kill();
   for (const child of running) child.kill("SIGKILL");
+  killNaming([...made]);
   for (const path of made) {
     try {
       // A process just killed may still be letting go of a file.
       rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     } catch {
       // The next one is still removed.
+    }
+  }
+}
+
+/**
+ * SIGKILL to every process whose command line names one of `folders`, and to the group it leads.
+ * For a browser that hangs: it does not end with its driver, and its group is its own.
+ */
+function killNaming(folders: string[]): void {
+  if (folders.length === 0) return;
+  let listed: string;
+  try {
+    listed = execFileSync("ps", ["-A", "-ww", "-o", "pid=,args="], {
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    });
+  } catch {
+    // Without a list the folders are still removed.
+    return;
+  }
+  for (const line of listed.split("\n")) {
+    if (!folders.some((folder) => line.includes(folder))) continue;
+    const pid = Number.parseInt(line, 10);
+    for (const target of [-pid, pid]) {
+      try {
+        process.kill(target, "SIGKILL");
+        break;
+      } catch {
+        // It leads no group, or has ended.
+      }
     }
   }
 }
