@@ -140,36 +140,66 @@ it("does not take a figure drawn again at another size for a step", async () => 
   expect(gap(at("a1"), body("a1"))).toBeLessThanOrEqual(16);
 });
 
-/** Every card reads wrong, and each placing is noted with whether a1's card was offered a move. */
+/** When each placing was asked in which a card was marked `so`, for as long as it is watched. */
+function noted(so: (card: layout.LayoutCard) => boolean) {
+  const placing = vi.mocked(layout.layoutCards);
+  placing.mockClear();
+  const times: number[] = [];
+  let seen = 0;
+  const timer = setInterval(() => {
+    for (const [request] of placing.mock.calls.slice(seen)) {
+      seen += 1;
+      if (request.cards.some(so)) times.push(performance.now());
+    }
+  }, 20);
+  return { times, stop: () => clearInterval(timer) };
+}
+
+/** Every card reads wrong, and each placing is noted in which one was offered a move. */
 function offers() {
   vi.mocked(layout.misread).mockImplementation(
     (request) => new Set(request.cards.map((card) => card.id)),
   );
-  const placing = vi.mocked(layout.layoutCards);
-  placing.mockClear();
-  const times: number[] = [];
-  const real = placing.getMockImplementation();
-  return {
-    times,
-    watch: () => {
-      let seen = 0;
-      const timer = setInterval(() => {
-        for (const [request] of placing.mock.calls.slice(seen)) {
-          seen += 1;
-          if (request.cards.some((card) => card.arrival === true)) times.push(performance.now());
-        }
-      }, 20);
-      return () => clearInterval(timer);
-    },
-    real,
-  };
+  return noted((card) => card.arrival === true);
 }
+
+/** Something comes to lie on a card, so that it has to move. */
+function cover(root: HTMLElement, { left, top, right, bottom }: layout.Rect) {
+  const chrome = document.createElement("div");
+  chrome.dataset.slot = "header";
+  const block = document.createElement("div");
+  Object.assign(block.style, {
+    position: "absolute",
+    left: `${left}px`,
+    top: `${top}px`,
+    width: `${right - left}px`,
+    height: `${bottom - top}px`,
+    background: "#111",
+  });
+  chrome.append(block);
+  root.append(chrome);
+}
+
+it("owes an arrival its move until the card has rested", async () => {
+  const { stand, at, root } = await city({ a1: [700, 500] });
+  const { times, stop } = noted((card) => card.settle === true);
+  const before = at("a1");
+  cover(root(), before);
+  await vi.waitFor(() => expect(at("a1")).not.toEqual(before), { timeout: 2_000, interval: 10 });
+  const moved = performance.now();
+  // Its robot steps and stands again at once: the arrival is due 700 ms later.
+  stand("a1", 712, 500);
+  await pause(4500);
+  stop();
+  const after = times.filter((time) => time > moved + 50);
+  expect(after.length).toBeGreaterThan(0);
+  expect((after[0] as number) - moved).toBeGreaterThanOrEqual(2900);
+});
 
 it("offers a card that reads wrong a move only after a moment, and then waits another", async () => {
   await city({ a1: [700, 500] });
   const from = performance.now();
-  const { times, watch } = offers();
-  const stop = watch();
+  const { times, stop } = offers();
   await pause(5000);
   stop();
   expect(times.length).toBeGreaterThanOrEqual(2);
@@ -179,24 +209,10 @@ it("offers a card that reads wrong a move only after a moment, and then waits an
 
 it("lets a card rest after it has moved", async () => {
   const { at, root } = await city({ a1: [700, 500] });
-  const { times, watch } = offers();
-  const stop = watch();
+  const { times, stop } = offers();
   await pause(2600);
   const before = at("a1");
-  // Something comes to lie on the card, so that it has to move.
-  const cover = document.createElement("div");
-  cover.dataset.slot = "header";
-  const block = document.createElement("div");
-  Object.assign(block.style, {
-    position: "absolute",
-    left: `${before.left}px`,
-    top: `${before.top}px`,
-    width: `${before.right - before.left}px`,
-    height: `${before.bottom - before.top}px`,
-    background: "#111",
-  });
-  cover.append(block);
-  root().append(cover);
+  cover(root(), before);
   await vi.waitFor(() => expect(at("a1")).not.toEqual(before), { timeout: 2_000, interval: 10 });
   const moved = performance.now();
   await pause(4500);
