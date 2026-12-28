@@ -36,16 +36,14 @@ export function FittedRow({ most, least, watch, children, ...rest }: FittedRowPr
     followWindow,
     () => `${window.innerWidth} x ${window.innerHeight}`,
   );
-  // Another theme's font, History taking another width, a sentence that grows as time passes: then
-  // what stands beside the row, or the room it keeps free, has another size.
+  // Another theme's font, or History taking another width: then what stands beside the row, or the
+  // room it keeps free, has another size.
   const [turn, setTurn] = useState(0);
   useEffect(() => {
     const box = row.current;
     const observer = new ResizeObserver(() => setTurn((last) => last + 1));
     for (const other of box?.parentElement?.children ?? []) {
-      if (other === box) continue;
-      // And what it holds: it may be a wrapper that has no box of its own.
-      for (const part of [other, ...other.children]) observer.observe(part, { box: "border-box" });
+      if (other !== box) observer.observe(other, { box: "border-box" });
     }
     return () => observer.disconnect();
   }, []);

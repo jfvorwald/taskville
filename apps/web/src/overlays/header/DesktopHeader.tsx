@@ -81,10 +81,9 @@ function LastKnown({ at }: { at: number | undefined }) {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
-  const said =
-    at === undefined
-      ? "This is what|was last known."
-      : `Last known|${formatWaiting(now - at)} ago.`;
+  // From 100 hours on a line may end within the age too: the sentence never needs more room.
+  const age = formatWaiting(now - (at ?? now)).replace(/(?<=\d{3}h) /u, "|");
+  const said = at === undefined ? "This is what|was last known." : `Last known|${age} ago.`;
   return (
     <>
       {" "}

@@ -773,33 +773,35 @@ it.each(
   }
 });
 
-it("fits the filters again when the age of the picture takes more room", async () => {
+// The filters are fitted beside the sentence at its least width, and not again as it ages.
+it("keeps the least width of the sentence, however long the engine is offline", async () => {
   await page.viewport(1190, 705);
-  const engine = await city((fake) => {
-    for (const project of ["r", "s"]) {
-      fake.add(project, [register(eventLog(project), `${project}-person`)]);
-    }
-    for (const [id, project] of fake.projects) project.name = `WWWWWWWWW${id}`;
-  });
-  const list = page.getByRole("combobox", { name: "Project" });
-  await expect.poll(() => list.element().querySelectorAll("option").length, WAIT).toBe(5);
+  const engine = await city();
   const now = Date.now.bind(Date);
   let later = 0;
   vi.spyOn(Date, "now").mockImplementation(() => now() + later);
   engine.fail(isStream, gone, 1_000);
   engine.drop();
   await expect.element(page.getByText(OFFLINE), WAIT).toBeVisible();
-  const said = () => document.querySelector("[data-trouble]")?.textContent;
-  const few = inRow();
-  expect(crowding()).toEqual([]);
-  // Longer than any outage, so that it does not depend on the font.
-  later = 1e9 * 3_600_000;
-  await expect.poll(said, WAIT).toMatch(/known 1000000000h/u);
-  await expect.poll(inRow, WAIT).toBeLessThan(few);
-  expect(crowding()).toEqual([]);
-  later = 0;
-  await expect.poll(inRow, WAIT).toBe(few);
-  expect(crowding()).toEqual([]);
+  const said = document.querySelector("[data-trouble]") as HTMLElement;
+  const least = () => {
+    said.style.width = "min-content";
+    const { width } = said.getBoundingClientRect();
+    said.style.width = "";
+    return width;
+  };
+  const first = least();
+  const [second, hour] = [1000, 3_600_000];
+  for (const [age, text] of [
+    [hour - 20 * second, /known 59m \d+s ago\.$/u],
+    [100 * hour - 60 * second, /known 99h 59m ago\.$/u],
+    [101 * hour - 60 * second, /known 100h 59m ago\.$/u],
+    [1500 * hour - 60 * second, /known 1499h 59m ago\.$/u],
+  ] as const) {
+    later = age;
+    await expect.poll(() => said.textContent, WAIT).toMatch(text);
+    expect(least(), `${said.textContent}`).toBe(first);
+  }
 });
 
 it.each([
