@@ -24,6 +24,7 @@ import {
 import { wirePermissionBridge } from "@taskville/engine/src/bridge/wire.ts";
 import { loadConfig } from "@taskville/engine/src/config/config.ts";
 import { ensureHome, ensurePrivateDir } from "@taskville/engine/src/config/home.ts";
+import { replaceFile } from "@taskville/engine/src/config/replace-file.ts";
 import { resolveWebDir } from "@taskville/engine/src/config/web-dir.ts";
 import { type EvidenceStore, openEvidenceStore } from "@taskville/engine/src/evidence/index.ts";
 import { registerFeedRoutes } from "@taskville/engine/src/feed/index.ts";
@@ -398,7 +399,7 @@ function writeRuntimeInfo(home: string, url: string, startedAt: Date, keyListene
   const path = join(home, RUNTIME_FILE);
   const temp = `${path}.${process.pid}.tmp`;
   writeFileSync(temp, `${JSON.stringify(info)}\n`, { mode: 0o600 });
-  renameSync(temp, path);
+  replaceFile(temp, path);
 }
 
 function removeRuntimeInfo(home: string): void {

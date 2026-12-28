@@ -33,9 +33,7 @@ describe("Windows drive paths", () => {
   it("ignores the case of the drive letter and of the folder names", () => {
     expect(win("c:\\WORK\\App\\Src")).toBe("app");
     expect(win("C:\\Work\\APP\\Packages\\Inner\\x")).toBe("inner");
-    expect(
-      win("c:\\usuários\\JOSÉ\\src", [one("jose", "C:\\Usuários\\José")]),
-    ).toBe("jose");
+    expect(win("c:\\usuários\\JOSÉ\\src", [one("jose", "C:\\Usuários\\José")])).toBe("jose");
   });
 
   it("does not fold two letters that Windows keeps apart", () => {
