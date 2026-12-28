@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useContext, useEffect, useSyncExternalStore } from "react";
 import { DEFAULT_PROJECT_ID, selectProject, useCurrentProjectId } from "../../data/project.ts";
 import { useData } from "../../data/react.ts";
 import { type DataStore, dataStore } from "../../data/store.ts";
@@ -6,12 +6,13 @@ import { useRelease } from "../../release/identity.ts";
 import { ReleaseBadge, ReleaseBanner } from "../../release/ReleaseBadge.tsx";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import type { OverlayDefinition, OverlayProps } from "../host/types.ts";
+import { heardLast } from "../miniature/list.ts";
 import { ProjectPicker } from "../project-picker/ProjectPicker.tsx";
 import { needingYou, selectAttentionHeader } from "./attention.ts";
 import { AttentionChips } from "./attentionChips.tsx";
 import { useAttentionFeed, useAttentionReady, useStrictAttribution } from "./attentionSync.ts";
 import { describeCounts, formatCounts } from "./counts.ts";
-import { DesktopHeader } from "./DesktopHeader.tsx";
+import { DesktopHeader, EngineStream } from "./DesktopHeader.tsx";
 import { useDesktop } from "./desktop.ts";
 import styles from "./header.module.css";
 
@@ -45,6 +46,12 @@ export function CountsHeader({
   liveStore?: DataStore | undefined;
 }) {
   const desktop = useDesktop();
+  // The requests' waits stop where the sentence about the engine counts from (M11.45).
+  const offline = useContext(EngineStream) === "stale";
+  useEffect(() => {
+    heardLast(offline ? contactAt : undefined);
+    return () => heardLast(undefined);
+  }, [offline, contactAt]);
   const { counts } = selectors;
   const value = useSyncExternalStore(counts.subscribe, counts.getSnapshot, counts.getSnapshot);
   const feed = useAttentionFeed();

@@ -20,6 +20,38 @@ export function forgetNumbers(): void {
   NUMBERS.history.clear();
 }
 
+// M11.45: while a project is not live, nobody knows whether its agents still wait, so the wait on
+// its requests stops at the last time it was known.
+
+/** When each request was last known to be open. */
+const known = new Map<string, number>();
+/** When the engine was last heard, while it is offline: what the header's sentence counts from. */
+let heard: number | undefined;
+
+export function heardLast(at: number | undefined): void {
+  heard = at;
+}
+
+/**
+ * Until when this request is known to have waited: `at` while its project is live, and else the
+ * last time it was, or the engine's last word where that is earlier.
+ */
+export function knownUntil(
+  projectId: string,
+  requestId: string,
+  live: boolean,
+  at: number,
+): number {
+  const key = JSON.stringify([projectId, requestId]);
+  const before = known.get(key) ?? at;
+  const until = live ? at : Math.min(before, heard ?? before);
+  known.set(key, until);
+  return until;
+}
+
+/** Where the wait of a card of the live city has stopped. A recording's cards are never here. */
+const stopped = new WeakMap<Card, number>();
+
 export interface CardListProps {
   readonly store: DataStore;
   /** Whose rows the cards are made from; the city's unless said. */
@@ -53,9 +85,10 @@ export function useCardList(props: CardListProps) {
     ownStore.current = store;
   }
   const source = projects ?? own.current;
+  const connection = connectionOf ?? (() => store.getState().connection);
   /** Every card there should be at `at`, best first. */
-  const listed = (at: number): readonly Card[] =>
-    model({
+  const listed = (at: number): readonly Card[] => {
+    const cards = model({
       rows,
       projects: source(),
       selectedId,
@@ -64,13 +97,25 @@ export function useCardList(props: CardListProps) {
       history: mode === "history",
       surface,
       paired,
-      connectionOf: connectionOf ?? (() => store.getState().connection),
+      connectionOf: connection,
       now: at,
       timeZone,
     });
+    if (mode === "history") return cards;
+    for (const card of cards) {
+      if (card.request === undefined || card.projectId === undefined) continue;
+      const live = connection(card.projectId) === "live";
+      const until = knownUntil(card.projectId, card.request.id, live, at);
+      if (live) stopped.delete(card);
+      else stopped.set(card, until);
+    }
+    return cards;
+  };
   return { rows, breakTime, listed };
 }
 
 /** How long a request has waited, as its card says it. */
 export const waited = (card: Card, at: number): string | undefined =>
-  card.request === undefined ? undefined : formatWaiting(at - Date.parse(card.request.openedAt));
+  card.request === undefined
+    ? undefined
+    : formatWaiting((stopped.get(card) ?? at) - Date.parse(card.request.openedAt));
