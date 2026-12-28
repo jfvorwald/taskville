@@ -1100,6 +1100,43 @@ test("an unread project says loading, then not loaded, and offline nothing says 
   }
 });
 
+test("offline, the live city is veiled under a sentence of its age, and a recording is not", async ({
+  browser,
+}) => {
+  // Two pages, and an engine that may take 13 s to exit: the default is too near.
+  test.setTimeout(90_000);
+  const stage = await city(browser, "everyday");
+  try {
+    const { page } = await stage.open();
+    const { page: recording } = await stage.open();
+    await recording.getByRole("button", { name: "History", exact: true }).click();
+    await expect(recording.getByLabel("Timeline time")).toBeVisible({ timeout: 30_000 });
+    /** Whether something is drawn over the city's canvas, in its own box. */
+    const veiled = (where: Page) =>
+      where.evaluate(() => {
+        const box = document.querySelector("canvas")?.parentElement as Element;
+        const { content, backgroundColor } = getComputedStyle(box, "::before");
+        return content !== "none" && backgroundColor !== "rgba(0, 0, 0, 0)";
+      });
+    expect(await veiled(page), "veiled while the engine is there").toBe(false);
+    await stage.engine.stop();
+    const sentence = page.locator("[data-trouble]");
+    const said = /^Engine offline\. Last known (\d+)s ago\.$/;
+    await expect(sentence).toHaveText(said, { timeout: 30_000 });
+    // Only its first words are read aloud: the age counts on where no screen reader follows it.
+    await expect.soft(sentence.getByRole("status")).toHaveText("Engine offline.");
+    const age = async () => Number(said.exec((await sentence.textContent()) ?? "")?.[1]);
+    const first = await age();
+    await expect.poll(age).toBeGreaterThan(first);
+    expect.soft(await veiled(page), "veiled while offline").toBe(true);
+    // A recording is not what was last known: it says the engine is gone, and no more.
+    await expect.soft(recording.locator("[data-trouble]")).toHaveText("Engine offline.");
+    expect.soft(await veiled(recording), "veiled in a recording").toBe(false);
+  } finally {
+    await stage.stop();
+  }
+});
+
 test("the last change is named by its call only where both carry one hook's ID", async ({
   browser,
 }) => {
