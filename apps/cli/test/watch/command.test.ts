@@ -31,6 +31,7 @@ import {
   olderHealth,
   permissionHook,
   putKey,
+  type Reply,
   rigKey,
   testEngine,
   testRelay,
@@ -754,6 +755,78 @@ describe("the engine", { timeout: 60_000 }, () => {
     ]);
     await at.watch(["off"]).done;
     expect(await asked()).toEqual([undefined, undefined]);
+  });
+});
+
+describe("text from the engine's address", { timeout: 60_000 }, () => {
+  /** A rig whose engine's list of projects is what `reply` says. */
+  async function listing(reply: Reply) {
+    const at = await rig();
+    const proxy = await between(at.engine, {
+      answer: (path) => (path === "/v1/projects" ? reply : undefined),
+    });
+    cleanup.push(() => proxy.close());
+    return at;
+  }
+  /** What acts on a terminal. */
+  const ACTS = ["\u001b", "\u0007", "\u202e"];
+  const evil = "\u001b]0;synthetic\u0007\u202e";
+  const commands = [
+    ["on", "--yes"],
+    ["name"],
+    ["name", "--project", "kite-fen", "--name", "Tin Heron"],
+  ];
+
+  it.each([
+    ["an error", { status: 500, body: JSON.stringify({ error: { code: "x", message: evil } }) }],
+    ["a refusal", { status: 401, body: JSON.stringify({ error: { code: evil, message: evil } }) }],
+    ["no JSON", { status: 200, body: `${evil} {` }],
+    ["no list", { status: 200, body: JSON.stringify({ projects: evil }) }],
+    ["no projects", { status: 200, body: JSON.stringify({ projects: [{ id: 1, name: evil }] }) }],
+  ])("is not repeated where it gives %s", async (_, reply) => {
+    const at = await listing(reply);
+    for (const args of commands) {
+      const { said, done } = at.watch(args);
+      expect(await done).toBeGreaterThan(0);
+      expect(said.err).toContain("gave no usable answer");
+      expect(said.err).not.toContain("synthetic");
+      expect(said.err).not.toMatch(/\n\s+at |Error:/);
+      for (const raw of ACTS) expect(said.out + said.err).not.toContain(raw);
+    }
+  });
+
+  it("is made harmless where it is a project's name", async () => {
+    const projects = [{ id: "kite-fen", name: evil }];
+    const at = await listing({ status: 200, body: JSON.stringify({ projects }) });
+    for (const args of commands) {
+      // \"on\" is turned down at its question, after it showed the names.
+      const { said, done } = at.watch(args[0] === "on" ? ["on"] : args, {
+        confirm: async () => false,
+        stdoutIsTTY: true,
+      });
+      await done;
+      expect(said.out).toContain("synthetic");
+      for (const raw of ACTS) expect(said.out + said.err).not.toContain(raw);
+    }
+  });
+});
+
+describe("what it says of the page", { timeout: 60_000 }, () => {
+  it.each([
+    [200, "Reload a Taskville page that is already open.", "no web client"],
+    [404, "The running engine has no web client, so no page shows it.", "Reload"],
+  ])("goes by whether the engine serves one (%i)", async (status, said_, not) => {
+    const at = await rig();
+    const proxy = await between(at.engine, {
+      answer: (path) => (path === "/" ? { status, body: "" } : undefined),
+    });
+    cleanup.push(() => proxy.close());
+    const { said, done, stop } = at.on();
+    await vi.waitFor(() => expect(said.out).toContain("Sharing is on since"), WAIT);
+    await vi.waitFor(() => expect(said.out).toContain(said_), WAIT);
+    expect(said.out).not.toContain(not);
+    await stop();
+    await done;
   });
 });
 

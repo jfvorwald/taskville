@@ -44,6 +44,8 @@ const NAMES_WAIT_MS = 5_000;
 const OFF_WAIT_MS = 6_000;
 /** How long the engine gets to say whether its page shows the sharing. */
 const HEALTH_MS = 5_000;
+/** How long it gets to say whether it has a page at all. */
+const PAGE_MS = 2_000;
 /** Stopped at a question, or turned off meanwhile: what a shell gives after Ctrl-C. */
 const STOPPED = 130;
 
@@ -80,12 +82,6 @@ const fail = (message: string, code: number = EXIT.failure): never => {
 /** An engine's own text on the terminal, with nothing in it that acts on the terminal. */
 const visible = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "\u{FFFD}");
 
-/** What the engine found in the home says, under the CLI token. */
-function fromEngine<T>(io: Io, home: string, path: string): Promise<T> {
-  const client = new LiveEngineClient({ url: engineUrl(io, home), home, signal: io.signal });
-  return client.json<T>("GET", path);
-}
-
 /**
  * `/health` answers 503 where the engine cannot read its database, with the same body otherwise:
  * it says the same about sharing.
@@ -112,8 +108,39 @@ async function shownByEngine(
   return health?.sharing?.run === run;
 }
 
-const projects = async (io: Io, home: string): Promise<ProjectsResponse["projects"]> =>
-  (await fromEngine<ProjectsResponse>(io, home, "/v1/projects")).projects;
+/**
+ * The engine's projects. Whatever is at its address writes the answer, and any error in it, so
+ * none of that is repeated.
+ */
+async function projects(io: Io, home: string): Promise<ProjectsResponse["projects"]> {
+  const client = new LiveEngineClient({ url: engineUrl(io, home), home, signal: io.signal });
+  try {
+    const { projects: list } = await client.json<ProjectsResponse>("GET", "/v1/projects");
+    // By what is read of it here, and no more: a newer engine may say more.
+    const usable = (p: ProjectsResponse["projects"][number]) =>
+      typeof p?.id === "string" && typeof p.name === "string";
+    if (!Array.isArray(list) || !list.every(usable)) throw new Error("No list of projects");
+    return list;
+  } catch (error) {
+    // The client's own words, and nothing from over there.
+    if (isAbort(error) || (error instanceof CliError && error.code === EXIT.unreachable)) {
+      throw error;
+    }
+    return fail(
+      "The program at the engine's address gave no usable answer; restart the engine with `taskville start`",
+      error instanceof CliError ? error.code : EXIT.failure,
+    );
+  }
+}
+
+/** Whether the engine serves the web client. Where that cannot be told, it is taken to. */
+async function servesPage(url: string): Promise<boolean> {
+  const answer = await fetch(`${url}/`, { signal: AbortSignal.timeout(PAGE_MS) }).catch(
+    () => undefined,
+  );
+  await answer?.body?.cancel().catch(() => {});
+  return answer?.status !== 404;
+}
 
 const alreadyOn = (record: WatchRecord): never =>
   fail(
@@ -332,8 +359,11 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
         );
       }
       started = true;
+      const page = (await servesPage(engineUrl(io, home)))
+        ? '; the local page shows "Shared". Reload a Taskville page that is already open.'
+        : ". The running engine has no web client, so no page shows it.";
       io.stdout(
-        `Sharing is on since ${since}. Ctrl-C here or \`taskville watch off\` ends it; the local page shows "Shared".\n`,
+        `Sharing is on since ${since}. Ctrl-C here or \`taskville watch off\` ends it${page}\n`,
       );
     }
     while (!over() && publisher.status().state === "running") {
