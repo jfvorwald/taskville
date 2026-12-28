@@ -20,6 +20,18 @@ Entry format:
 
 ## Entries
 
+### L-292. A path somebody else wrote is judged before it is looked up
+- **Date** 2026-12-28 · **Milestone** M13 · **Ticket** #712 · **Recorded by** lead
+- **What happened** On Windows, asking the file system about `\\server\share` signs in to that server. The engine did so with folders that a hook, a transcript or a request named, before it compared them with the projects' folders.
+- **Lesson** Judge such a path by its text first. Hold every place that looks with one table of paths, so that a new place is one more row.
+- **Action** `apps/engine/test/named-paths.test.ts` (#726).
+
+### L-291. A preview is whole only when a test compares everything at the question
+- **Date** 2026-12-28 · **Milestone** M13 · **Ticket** #715 · **Recorded by** lead
+- **What happened** `init` added the project before it asked, and `install` left the backup out of what it showed. Every test looked at the end, none at the moment of the question. Then two reviews found that what was shown could change while a person read it.
+- **Lesson** Where a program asks before it writes, compare every byte at the question and after a no, and look again at what was shown right before writing.
+- **Action** `apps/cli/test/connect.test.ts` (#727).
+
 ### L-290. Rest is a rule of the city, not a number in a test
 - **Date** 2026-12-28 · **Milestone** M11 · **Ticket** #682 · **Recorded by** lead
 - **What happened** The full browser run failed in two tests. One waited two seconds for the cards to stand still, and a new rule lets a badly placed card move once after about three. The other took its first picture when 9 of 12 projects were there. Neither was a fault of the page, and only a busy machine showed them.

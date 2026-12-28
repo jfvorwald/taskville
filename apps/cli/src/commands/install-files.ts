@@ -181,6 +181,17 @@ export function writeBackupOnce(settingsPath: string, original: FileState): void
   }
 }
 
+/** What `writeBackupOnce` would do, for the preview: a line, or none when a backup is there. */
+export function backupPreview(settingsPath: string, original: FileState): string[] {
+  const path = backupPath(settingsPath);
+  if (lstatOrUndefined(path) !== undefined) return [];
+  return [
+    original.text === undefined
+      ? `Backup: note in ${path} that there was no file`
+      : `Backup: keep the file as it is in ${path}`,
+  ];
+}
+
 /** The backup's contents, or undefined when there is none (or it is not a regular file). */
 export function readBackup(settingsPath: string): string | undefined {
   const path = backupPath(settingsPath);

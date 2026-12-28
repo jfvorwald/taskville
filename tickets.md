@@ -76,10 +76,10 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | ID | Title | State | Owner | After | Start | Done when |
 | --- | --- | --- | --- | --- | --- | --- |
 | M13.01 | [Measure Tauri 2 and Electron 46](https://github.com/jfvorwald/taskville/issues/711) | done | builder | none | f9e03981 | Electron 46, by the lead: the plan's rule ends in a tie. Merged #724 at 1571f871 |
-| M13.02 | [The engine and the command line on Windows](https://github.com/jfvorwald/taskville/issues/712) | in progress | builder | none | f9e03981 | See the ticket |
+| M13.02 | [The engine and the command line on Windows](https://github.com/jfvorwald/taskville/issues/712) | in progress | builder | none | f9e03981 | Folder rules merged #726 at 2e069d25, `pnpm check` 11,169 workspace tests. The check of private files waits for #710 D2 |
 | M13.03 | [Hooks on Windows](https://github.com/jfvorwald/taskville/issues/713) | in progress | builder | M13.02 | e50e94f6 (on M13.02) | See the ticket |
 | M13.04 | [The app: find or start the engine, pair, show the city](https://github.com/jfvorwald/taskville/issues/714) | in progress | builder | M13.01 | 71edb449 | See the ticket |
-| M13.05 | [Connect a project in the app](https://github.com/jfvorwald/taskville/issues/715) | planned | - | M13.04 | - | See the ticket |
+| M13.05 | [Connect a project in the app](https://github.com/jfvorwald/taskville/issues/715) | in progress | lead | M13.04 | 6ec17bf8 | Command line merged #727 at daa44152, `pnpm check` 11,191 workspace tests. The screen follows M13.04 |
 | M13.06 | [Small window, tray, notifications and opening at login](https://github.com/jfvorwald/taskville/issues/716) | planned | - | M13.04 | - | See the ticket |
 | M13.07 | [macOS and Windows in the checks](https://github.com/jfvorwald/taskville/issues/717) | planned | - | M13.02, #710 | - | See the ticket |
 | M13.08 | [Test builds, the proof per system and the paper for G11](https://github.com/jfvorwald/taskville/issues/718) | planned | - | M13.03, 05, 06 | - | See the ticket |
