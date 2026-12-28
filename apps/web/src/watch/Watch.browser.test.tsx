@@ -496,6 +496,35 @@ describe("the connection", () => {
     for (const never of NEVER) expect(told()).not.toMatch(never);
   });
 
+  it("calls no rig online while there is none, and does again when the view is back", async () => {
+    const shown = everydayView();
+    await mount({ first: shown });
+    await expect.poll(() => rigNames()[0], WAIT).toBe("Paper Tern · online");
+    const offline = rigNames()[2];
+    await act(async () => stream.end());
+    await expect.poll(() => relay.asked.length, WAIT).toBeGreaterThan(1);
+    await act(async () => relay.last().refuse());
+    await expect.poll(trouble, WAIT).toContain("No connection");
+    // What the page last heard of a rig that was on is not said as though it still held.
+    await expect.poll(rigNames, WAIT).toEqual(["Paper Tern", "Spool Heron", offline]);
+    expect(header()).not.toContain("online");
+    const dimmed = rigs().map((rig) => getComputedStyle(rig).opacity);
+    expect(dimmed[0]).toBe(dimmed[2]);
+    // The short form counts them and says no more.
+    await page.viewport(390, 844);
+    await expect.element(page.getByRole("button", { name: "3 rigs" }), WAIT).toBeVisible();
+    expect(header()).not.toContain("offline");
+    const count = relay.asked.length;
+    await act(async () => window.dispatchEvent(new Event("online")));
+    await expect.poll(() => relay.asked.length, WAIT).toBeGreaterThan(count);
+    await answer(shown);
+    await expect
+      .element(page.getByRole("button", { name: "3 rigs, 1 offline" }), WAIT)
+      .toBeVisible();
+    await page.viewport(1440, 900);
+    await expect.poll(() => rigNames()[0], WAIT).toBe("Paper Tern · online");
+  });
+
   it("asks again when the tab is shown again", async () => {
     await mount({ first: null });
     await act(async () => relay.last().refuse());

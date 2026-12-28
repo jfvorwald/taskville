@@ -41,8 +41,12 @@ const STATE = { online: "online", offline: "offline", unreadable: "not readable"
 
 const rigCount = (n: number): string => `${n} ${n === 1 ? "rig" : "rigs"}`;
 
-/** `3 rigs, 1 offline`: what stands for the list where it has no room. */
-function summary(rigs: readonly RigLine[]): string {
+/**
+ * `3 rigs, 1 offline`: what stands for the list where it has no room. With no connection, how
+ * many there are and no more.
+ */
+function summary(rigs: readonly RigLine[], live: boolean): string {
+  if (!live) return rigCount(rigs.length);
   const of = (state: RigLine["state"]) => rigs.filter((rig) => rig.state === state).length;
   return [
     rigCount(rigs.length),
@@ -53,8 +57,19 @@ function summary(rigs: readonly RigLine[]): string {
     .join(", ");
 }
 
-/** One rig: its name, how it stands and, for a silent one, since when. */
-function Rig({ rig, times, now }: { rig: RigLine; times: boolean; now: number }) {
+interface RigProps {
+  readonly rig: RigLine;
+  readonly times: boolean;
+  readonly now: number;
+  readonly live: boolean;
+}
+
+/**
+ * One rig: its name, how it stands and, for a silent one, since when. That one was on is not said
+ * while the page itself has no connection: nothing says it still is.
+ */
+function Rig({ rig, times, now, live }: RigProps) {
+  const state = !live && rig.state === "online" ? "unknown" : rig.state;
   const heard =
     rig.state !== "offline"
       ? undefined
@@ -64,11 +79,11 @@ function Rig({ rig, times, now }: { rig: RigLine; times: boolean; now: number })
   return (
     <li
       className={styles.rig}
-      data-rig-state={rig.state}
+      data-rig-state={state}
       title={heard === undefined ? undefined : `${rig.name ?? `Rig ${rig.place}`}: ${heard}`}
     >
       <bdi className={styles.rigName}>{rig.name ?? `Rig ${rig.place}`}</bdi>
-      {` · ${STATE[rig.state]}`}
+      {state !== "unknown" && ` · ${STATE[state]}`}
       {/* In the open where there is room; told either way. */}
       {heard !== undefined && (
         <span className={times ? styles.heard : styles.unseen}>, {heard}</span>
@@ -84,13 +99,12 @@ const MOST_NAMED = 4;
 export function Rigs({ small }: { small: boolean }) {
   const { rigs, link } = useStatus();
   const now = useNow();
-  if (rigs.length === 0) {
-    return link.state === "live" ? <p className={styles.none}>No rigs yet</p> : null;
-  }
+  const live = link.state === "live";
+  if (rigs.length === 0) return live ? <p className={styles.none}>No rigs yet</p> : null;
   const list = (times: boolean, many: boolean) => (
     <ul className={many ? styles.rigList : styles.rigs} aria-label="Rigs">
       {rigs.map((rig) => (
-        <Rig key={rig.key} rig={rig} times={times} now={now} />
+        <Rig key={rig.key} rig={rig} times={times} now={now} live={live} />
       ))}
     </ul>
   );
@@ -102,14 +116,14 @@ export function Rigs({ small }: { small: boolean }) {
       data-testid="watch-rigs"
       most={most}
       least={0}
-      watch={rigs.map((rig) => `${rig.name} ${rig.state} ${rig.lastHeard}`).join()}
+      watch={`${live} ${rigs.map((rig) => `${rig.name} ${rig.state} ${rig.lastHeard}`).join()}`}
     >
       {(room) =>
         room > 0 ? (
           list(room > 1, false)
         ) : (
           <DialogTrigger>
-            <Button className={headerStyles.action}>{summary(rigs)}</Button>
+            <Button className={headerStyles.action}>{summary(rigs, live)}</Button>
             <Popover placement="bottom start" className={styles.popover}>
               <Dialog aria-label="Rigs" data-testid="watch-rigs">
                 {list(true, true)}

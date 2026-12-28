@@ -22,7 +22,8 @@
 }
 
 .rig[data-rig-state="offline"],
-.rig[data-rig-state="unreadable"] {
+.rig[data-rig-state="unreadable"],
+.rig[data-rig-state="unknown"] {
   opacity: 0.75;
 }
 
