@@ -60,7 +60,9 @@ The publisher sends `Authorization: Bearer <rig key>`. A rig key is `tvw_` and 4
 | 400 `bad_state` | not JSON, or not the contract |
 | 401 `bad_key` | no key, a wrong one or a cancelled one: always the same answer |
 | 413 `too_large` | over `WATCH_MAX_BYTES`, refused before it is parsed |
-| 429 `too_fast` | with `Retry-After` in seconds |
+| 429 `too_fast` | with `Retry-After` in seconds: more than the rig may send, or a third request while two of its own are in flight |
+
+A rig has at most two requests in flight at once (one state and one goodbye), and a request has about 10 s to arrive whole. A view stream ends after 10 minutes at the latest, and the page opens it again through the sign-in, so that somebody who was removed does not go on looking.
 
 The body of an error is `{"error":"<code>"}` and nothing else. The publisher looks only at the status and at `Retry-After`; it never reads or follows anything else the relay says. The relay listens on `127.0.0.1:4790` unless told another port.
 
