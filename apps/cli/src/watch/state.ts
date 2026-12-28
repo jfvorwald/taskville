@@ -59,7 +59,7 @@ const isInstant = (value: unknown): value is string =>
   typeof value === "string" && INSTANT.test(value);
 
 /** A plain file's text and age, or undefined: a link is never followed. */
-function readPlain(path: string, max: number): { text: string; at: number } | undefined {
+export function readPlain(path: string, max: number): { text: string; at: number } | undefined {
   let fd: number;
   try {
     const noFollow = constants.O_NOFOLLOW ?? 0;
