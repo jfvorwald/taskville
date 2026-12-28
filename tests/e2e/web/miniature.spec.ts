@@ -431,8 +431,14 @@ test.describe("the Everyday minute, played as it happens", () => {
 
     expect(held.answered(), "answered before anyone did").toBeUndefined();
     await tabTo(page, (s) => s.name === 'button "Deny"');
+    const repliedAt = held.answer.then(
+      () => Date.now(),
+      () => Number.NaN,
+    );
+    const pressed = Date.now();
     await page.keyboard.press("Enter");
     await expect.poll(held.answered, { message: "the held request is answered" }).toBeDefined();
+    console.log(`Deny to the held request's answer: ${(await repliedAt) - pressed} ms`);
     const answer = await held.answer;
     expect(answer.status).toBe(200);
     expect(JSON.parse(answer.body)).toMatchObject({
