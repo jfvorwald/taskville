@@ -180,7 +180,15 @@ function inside({ x1, y1, x2, y2 }: Segment, r: Rect): readonly [number, number]
   return hit ? [from, to] : undefined;
 }
 
-export const crosses = (line: Segment, r: Rect): boolean => inside(line, r) !== undefined;
+/** Most rectangles are nowhere near a line: that is said before where they would meet is worked out. */
+const aside = ({ x1, y1, x2, y2 }: Segment, r: Rect): boolean =>
+  (x1 <= r.left && x2 <= r.left) ||
+  (x1 >= r.right && x2 >= r.right) ||
+  (y1 <= r.top && y2 <= r.top) ||
+  (y1 >= r.bottom && y2 >= r.bottom);
+
+export const crosses = (line: Segment, r: Rect): boolean =>
+  !aside(line, r) && inside(line, r) !== undefined;
 
 /** Whether two lines cross one another. */
 function meet(a: Segment, b: Segment): boolean {
@@ -257,6 +265,8 @@ interface Board {
   /** The cards of those who walk, whose lines are soon gone. */
   readonly passing: ReadonlySet<string>;
   readonly placed: PlacedCard[];
+  /** Past this many places looked at, a card looks only beside its person. */
+  readonly until: number;
   /** Each person's body, and the ring at their feet. */
   readonly rings: readonly { readonly body: Rect; readonly ring: Rect }[];
 }
@@ -279,6 +289,7 @@ const emptyBoard = (
       .map((card) => card.id),
   ),
   placed: [],
+  until: big(request) ? work.places + SEARCHED : Number.POSITIVE_INFINITY,
   rings: (request.people ?? []).map((body) => ({ body, ring: ringOf(body) })),
 });
 
@@ -298,6 +309,25 @@ const grown = ({ left, top, right, bottom }: Rect, by: number): Rect => ({
 });
 
 /**
+ * Only some twenty cards fit beside a city, and each that finds no place costs thousands of places
+ * looked at, in every arrangement tried: a big crowd stopped the page. Up to a small one everything
+ * is looked at. Above it a run searches so far for those who choose first (requests, then whoever
+ * holds a place, then the rest) and only beside their robot for those after; and a look tries other
+ * arrangements only until it has looked so far.
+ */
+const SMALL = 12;
+const SEARCHED = 60_000;
+const TRIED = 150_000;
+
+const big = ({ cards }: LayoutRequest): boolean => cards.length > SMALL;
+
+/**
+ * The places the last look asked about. What a look costs is counted in these and never in time, so
+ * that a slow computer places the cards where a fast one does.
+ */
+export const work = { places: 0 };
+
+/**
  * The card at `at`, or nothing when that place will not do; `clear`: nor beside somebody else, nor
  * over a walk's path.
  */
@@ -307,6 +337,7 @@ function candidate(
   at: Point,
   clear = false,
 ): Candidate | undefined {
+  work.places += 1;
   const { width, height } = board.request.viewport;
   const box = boxAt(card, { left: Math.round(at.left), top: Math.round(at.top) });
   if (box.left < EDGE || box.top < EDGE) return undefined;
@@ -596,7 +627,11 @@ function clearOfWalkers(
 }
 
 const place = (board: Board, card: LayoutCard): Candidate | undefined =>
-  clearOfWalkers(board, card, (on) => placeOn(on, card));
+  clearOfWalkers(board, card, (on) =>
+    work.places < on.until || card.body === undefined
+      ? placeOn(on, card)
+      : cheapest(on, card, beside(card, card.body)),
+  );
 
 /** The places a card of another size than before can have on the edges it had. */
 function regrown(card: LayoutCard, { left, top, width, height }: Before): Point[] {
@@ -841,6 +876,7 @@ function fresh(
   reserved: readonly Rect[],
   choices: Omit<Choices, "keep"> = {},
   limit?: Price,
+  spent: () => boolean = () => false,
 ): Run {
   const first = run(request, reserved, { ...choices, keep: false }, limit);
   if (limit !== undefined && !less(first.price, limit)) return first;
@@ -848,7 +884,7 @@ function fresh(
   let best = first;
   let found = first;
   for (let turn = 1; turn < TURNS; turn += 1) {
-    if (found.overflow.length > 0 || excess(best) === 0) break;
+    if (found.overflow.length > 0 || excess(best) === 0 || spent()) break;
     const worst = longest(found);
     cards = [
       ...cards.filter((card) => card.id === worst),
@@ -889,18 +925,24 @@ const stranded = (found: Run): boolean =>
     ({ line }) => line !== undefined && lengthOf(line) > KEEP_WITHIN * found.scale,
   );
 
-function settle(request: LayoutRequest, reserved: readonly Rect[]): LayoutResult {
+function settle(request: LayoutRequest, reserved: readonly Rect[], tries: number): LayoutResult {
   // With nobody placed before, as on the page's first pass, there is nothing to hold.
   const held = request.cards.some((c) => c.pinned !== true && request.previous?.has(c.id));
-  let best = held ? run(request, reserved, { keep: true }) : fresh(request, reserved);
+  const until = big(request) ? work.places + tries : Number.POSITIVE_INFINITY;
+  const spent = () => work.places >= until;
+  let best = held
+    ? run(request, reserved, { keep: true })
+    : fresh(request, reserved, {}, undefined, spent);
   const better = (found: Run) => {
     if (less(found.price, best.price)) best = found;
   };
   // Who has kept a good place is not moved for a better one while somebody else looks for theirs.
   const { costs, put_out } = best;
   const stood = new Map([...costs].filter(([id]) => held && !put_out.includes(id)));
-  const attempt = (choices: Choices, cards = request.cards) =>
+  const attempt = (choices: Choices, cards = request.cards) => {
+    if (spent()) return;
     better(run({ ...request, cards }, reserved, { ...choices, stood }, best.price));
+  };
   const badly = held ? troubled(best) : [];
   if (badly.length > 0) {
     // Somebody had to go, and found no good place. Who chooses first, or makes room for them, so
@@ -917,7 +959,9 @@ function settle(request: LayoutRequest, reserved: readonly Rect[]): LayoutResult
     );
     for (const id of badly) attempt({ keep: true, first: id });
     for (const { id } of inTheWay) attempt({ keep: true, loose: id });
-    if (troubled(best).length > 0) better(fresh(request, reserved, { stood }, best.price));
+    if (troubled(best).length > 0 && !spent()) {
+      better(fresh(request, reserved, { stood }, best.price, spent));
+    }
   }
   // The room kept from walkers may be why somebody is left out: one try does without it, and is
   // taken only where that gets more cards a place.
@@ -928,8 +972,8 @@ function settle(request: LayoutRequest, reserved: readonly Rect[]): LayoutResult
     attempt({ keep: false, close: false });
   }
   // Nor may the wish to stay near where they were be why somebody is left out.
-  if (held && best.overflow.length > 0) {
-    better(fresh(request, reserved, { stood, anywhere: true }, best.price));
+  if (held && best.overflow.length > 0 && !spent()) {
+    better(fresh(request, reserved, { stood, anywhere: true }, best.price, spent));
   }
   // The largest first packs tighter still. Requests and counts keep their turn.
   const size = ({ decision, pinned, width, height }: LayoutCard) =>
@@ -939,7 +983,7 @@ function settle(request: LayoutRequest, reserved: readonly Rect[]): LayoutResult
   );
   for (const anywhere of [true, false]) {
     for (const close of [true, false]) {
-      if (best.overflow.length === 0) break;
+      if (best.overflow.length === 0 || spent()) break;
       if (walked && close && anywhere) {
         const without = { ...roomless, cards };
         const found = run(without, reserved, { keep: false, close, anywhere, stood }, best.price);
@@ -987,22 +1031,31 @@ function rowPlace(request: LayoutRequest, size: { width: number; height: number 
 }
 
 export function layoutCards(request: LayoutRequest): LayoutResult {
+  work.places = 0;
   const found = arrange(request);
   // The card the viewer holds may not be why a request has none.
   const unasked = ({ overflow }: LayoutResult) =>
     request.cards.filter((c) => c.decision === true && overflow.includes(c.id)).length;
   if (unasked(found) === 0 || !request.cards.some((c) => c.held === true)) return found;
   const cards = request.cards.map((card) => ({ ...card, held: false }));
-  const free = arrange({ ...request, cards });
+  // In a big crowd this second look tries no other arrangements: a card in the hand would otherwise
+  // make every look cost twice over.
+  const free = arrange({ ...request, cards }, 0);
   return unasked(free) < unasked(found) ? free : found;
 }
 
-function arrange(request: LayoutRequest): LayoutResult {
-  if (request.row === undefined) return settle(request, request.reserved);
-  if (request.listed !== true) {
-    const first = settle(request, request.reserved);
+/** `tries`: how far a big crowd's look goes on looking for a better arrangement. */
+function arrange(request: LayoutRequest, tries = TRIED): LayoutResult {
+  if (request.row === undefined) return settle(request, request.reserved, tries);
+  // A big crowd all but always leaves somebody over, and the try without the row costs as much as
+  // the look itself. So it looks once, with room kept for the row, and names the row if it is used.
+  const once = big(request);
+  if (request.listed !== true && !once) {
+    const first = settle(request, request.reserved, tries);
     if (first.overflow.length === 0) return first;
   }
   const row = rowPlace(request, request.row);
-  return { ...settle(request, [...request.reserved, row]), row };
+  const found = settle(request, [...request.reserved, row], tries);
+  const unused = once && request.listed !== true && found.overflow.length === 0;
+  return unused ? found : { ...found, row };
 }

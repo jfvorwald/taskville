@@ -7,6 +7,7 @@ import {
   misread,
   type PlacedCard,
   type Rect,
+  work,
 } from "../../../src/overlays/miniature/layout.ts";
 
 // M11.18: the cards beside the city. Rectangles in, positions out, no DOM.
@@ -1838,5 +1839,108 @@ describe("two cards offered a move, whose lines cross", () => {
   it("moves nobody who stands for a walker's line that is down before theirs", () => {
     const placed = offer(["a"], [far], [...cards].reverse());
     expect(placed.find((card) => card.id === "a")).toMatchObject({ left: 760, top: 140 });
+  });
+});
+
+/**
+ * #704: many more than the view can hold, standing where they will in the middle of it, the first
+ * `asking` of them asking, the longest waiting first.
+ */
+function throng(count: number, asking: number, seed = 1): LayoutRequest {
+  const random = seeded(seed * 7919);
+  const people = Array.from({ length: count }, () =>
+    body(Math.round(200 + random() * 1040), Math.round(250 + random() * 500)),
+  );
+  const cards: LayoutCard[] = people.map((own, i) => {
+    const decision = i < asking;
+    return { id: `p${i}`, width: 220, height: decision ? 108 : 74, decision, body: own };
+  });
+  const reserved = [...CHROME, ...people];
+  return { viewport: VIEW, reserved, people, cards, row: { width: 360, height: 48 } };
+}
+
+/** The look after: everybody stands, and whoever had a card is where they were. */
+const after = (request: LayoutRequest, shown: LayoutResult): LayoutRequest => ({
+  ...request,
+  previous: new Map(shown.placed.map((c) => [c.id, c])),
+  listed: true,
+});
+
+/** Into the right half of the view. */
+const shifted = ({ left, top, right, bottom }: Rect): Rect => ({
+  left: 640 + left / 2,
+  top,
+  right: 640 + right / 2,
+  bottom,
+});
+
+describe("layoutCards with a big crowd", () => {
+  // Places looked at, which is the same on every computer: about 50 ms of this one's work.
+  const MOST = 300_000;
+
+  it.each([
+    [25, 5],
+    [50, 10],
+    [50, 50],
+    [200, 40],
+  ])("stops looking: %i people, %i of them asking", (count, asking) => {
+    const request = throng(count, asking);
+    const first = layoutCards(request);
+    expect(work.places, "the first look").toBeLessThan(MOST);
+    const next = layoutCards(after(request, first));
+    expect(work.places, "the next").toBeLessThan(MOST);
+    // Stopping early leaves nobody out of sight: each has a card or is named in the row.
+    expect(faults(request, first)).toEqual([]);
+    expect(faults(after(request, first), next)).toEqual([]);
+  });
+
+  it("names no row where every one of a crowd has a card", () => {
+    // Speech bubbles keep off the row, and there is none to keep off.
+    for (let seed = 1; seed <= 15; seed++) {
+      const { request } = crowd(14, seed);
+      const { overflow, row } = layoutCards(request);
+      expect({ overflow, row }, `seed ${seed}`).toEqual({ overflow: [], row: undefined });
+    }
+  });
+
+  it("gives the longest waiting their cards, also when fifty ask", () => {
+    for (let seed = 1; seed <= 5; seed++) {
+      const { placed } = layoutCards(throng(50, 50, seed));
+      const shown = new Set(placed.map((c) => c.id));
+      expect([shown.has("p0"), shown.has("p1"), shown.has("p2")], `seed ${seed}`).toEqual([
+        true,
+        true,
+        true,
+      ]);
+    }
+  });
+
+  it("comes to rest: the same crowd, looked at again, moves nobody and drops nobody", () => {
+    const request = throng(50, 10);
+    let shown = layoutCards(request);
+    for (let look = 0; look < 3; look++) shown = layoutCards(after(request, shown));
+    expect(layoutCards(after(request, shown))).toEqual(shown);
+  });
+
+  it("still looks beside the last to choose, once a run has searched far enough", () => {
+    const crowded = throng(200, 40);
+    // Their robot stands well left of everybody, and only their small card fits at its side.
+    const apart = body(100, 400);
+    const pocket = { left: 133, top: 334, right: 308, bottom: 392 };
+    const around: Rect[] = [
+      { left: 0, top: 64, right: 140 + pocket.right, bottom: pocket.top - 5 },
+      { left: 0, top: pocket.bottom + 5, right: 140 + pocket.right, bottom: 850 },
+      { left: 0, top: pocket.top, right: apart.left - 5, bottom: pocket.bottom },
+      { left: pocket.right + 5, top: pocket.top, right: 140 + pocket.right, bottom: pocket.bottom },
+    ];
+    const last = { id: "apart", width: 160, height: 50, decision: false, body: apart };
+    const people = [...(crowded.people ?? []).map(shifted), apart];
+    const { placed } = layoutCards({
+      ...crowded,
+      cards: [...crowded.cards.map((c) => ({ ...c, body: shifted(c.body as Rect) })), last],
+      people,
+      reserved: [...CHROME, ...around, ...people],
+    });
+    expect(placed.map((c) => c.id)).toContain("apart");
   });
 });
