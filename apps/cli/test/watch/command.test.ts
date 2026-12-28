@@ -360,6 +360,33 @@ describe("never shared without the mark", { timeout: 60_000 }, () => {
     await at.sent("Tin Heron");
   });
 
+  it("holds soon where only that question hangs, with the stream still open", async () => {
+    const at = await proxied();
+    at.on();
+    await at.firstState();
+    at.proxy.change.answer = (path) => (path === "/health" ? "never" : undefined);
+    await quiet(3_000);
+    const held = at.relay.states().length;
+    await at.rename("Tin Heron");
+    await quiet(1_200);
+    expect(at.relay.states().length).toBe(held);
+    at.proxy.change.answer = undefined;
+    await at.sent("Tin Heron");
+  });
+
+  it("starts by the answer about the stream it reads, not by an older one that hangs", async () => {
+    const at = await proxied();
+    let asked = 0;
+    at.proxy.change.answer = (path) => (path === "/health" && ++asked === 1 ? "never" : undefined);
+    const running = at.on();
+    await vi.waitFor(() => expect(running.said.out).toContain("Sharing is on since"), {
+      timeout: 4_000,
+    });
+    await quiet(5_500);
+    expect(sharing(at.engine.home)).toBeDefined();
+    expect(running.said.err).toBe("");
+  });
+
   it("takes a 503 that has its body as it takes a 200", async () => {
     const at = await proxied();
     at.proxy.change.healthStatus = 503;
@@ -559,6 +586,8 @@ describe("what is left of an earlier one", { timeout: 60_000 }, () => {
     expect(await running.done).toBe(0);
     expect(readRecord(at.engine.home)?.run).toBe(RUN);
     expect(lockHolder(at.engine.home)).toBe(successor);
+    // Nor does its goodbye take the successor's state from the relay, as after Ctrl-Z and `fg`.
+    expect(at.goodbyes()).toBe(0);
   });
 
   it("asks only one of two for a key, and keeps the first", async () => {
@@ -575,6 +604,19 @@ describe("what is left of an earlier one", { timeout: 60_000 }, () => {
     await at.firstState();
     expect(readFileSync(join(at.engine.home, "watch-key"), "utf8")).toBe(`${at.key}\n`);
     await first.stop();
+  });
+
+  it("keeps no key that is typed after it was turned off", async () => {
+    const at = await rig({ key: false });
+    let type: (key: string) => void = () => {};
+    const asking = at.on({ readSecret: () => new Promise<string>((resolve) => (type = resolve)) });
+    await vi.waitFor(() => expect(at.has(WATCH_LOCK_FILE)).toBe(true), WAIT);
+    expect(await at.watch(["off"]).done).toBe(0);
+    type(at.key);
+    expect(await asking.done).toBe(130);
+    expect(asking.said.err).toContain("Nothing is shared.");
+    expect(at.has("watch-key")).toBe(false);
+    expect(at.relay.received).toEqual([]);
   });
 
   it("loses no name where two are set at once", async () => {

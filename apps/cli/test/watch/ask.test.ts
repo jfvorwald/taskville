@@ -73,6 +73,14 @@ describe("the yes or no before anything is sent", () => {
     await expect(answer("y\u0003")).rejects.toMatchObject(ABORTED);
   });
 
+  it("ends on a Ctrl-C that came before it was asked", async () => {
+    const at = terminal();
+    at.input.write("y\u0003");
+    await expect(askYes("Send?", at.input, at.output)).rejects.toMatchObject(ABORTED);
+    expect(at.shown()).toBe("");
+    expect(at.raw.at(-1)).toBe(false);
+  });
+
   it("ends on a signal, also one that came before, and leaves the terminal as it was", async () => {
     const at = terminal();
     const stop = new AbortController();

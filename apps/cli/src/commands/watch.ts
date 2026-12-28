@@ -257,6 +257,8 @@ async function keepKey(io: WatchIo, home: string): Promise<void> {
     fail("no rig key came, so nothing was sent", EXIT.auth);
   }
   io.signal?.throwIfAborted();
+  // Turned off while it asked: the next one asks for its own.
+  if (lockHolder(home) !== process.pid) throw new DOMException("Turned off", "AbortError");
   storeRigKey(home, (key as string).trim());
 }
 
@@ -321,6 +323,8 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
       // Under the very test by which the local page shows "Shared".
       allowed: () => sharing(home)?.pid === process.pid,
       shows: (stop) => shownByEngine(io, home, run, stop),
+      // One that was suspended, turned off and followed by another would take away the other's.
+      leaves: () => (sharing(home)?.run ?? run) === run,
       log: (code) => {
         if (started || code !== "not_shown") {
           io.stderr(`${problemSentence(code, { home, relay })}\n`);

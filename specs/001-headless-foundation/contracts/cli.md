@@ -60,7 +60,7 @@ One publisher runs per home. It holds `<home>/watch.lock` and keeps `<home>/watc
 (mode 0600): process number, since when, where to, the engine, the relay's last answer, the last
 bytes the relay took and when, and the problems; never the key. Something is shared while the lock
 and the state are one live process's and the state was renewed in the last 10 s (a state dated
-ahead of the clock counts as not renewed). The lock, the state and the names count only as plain
+10 s or more ahead of the clock counts as not renewed). The lock, the state and the names count only as plain
 files of this user that nobody else can read or write. The engine reads the lock and the state for
 `GET /health` (`"sharing": { "since": "<time>", "run": "<id>" }`, absent otherwise), and the local
 page shows "Shared" from that. `watch off` removes the lock, so nothing more is sent from then on.
@@ -68,8 +68,8 @@ Nothing about sharing goes into the event log or to the relay, and no credential
 Sharing does not start again by itself after a restart of the computer.
 
 A state is sent only while the engine's `/health` names this very run (`run`): the publisher asks
-once a second and after each new stream to the engine, and waits 5 s at most for an answer. No
-answer, no `sharing` or another run's holds every send, and `status` says so. Where the engine
+once a second and after each new stream to the engine, and waits 5 s at most for an answer. A yes
+holds for 2.5 s. No answer, no `sharing` or another run's holds every send, and `status` says so. Where the engine
 does not name the run at the start (an older build, or one that serves another home), `watch on`
 sends nothing, no goodbye either, and says to restart the engine. When it is on, it says to reload
 a Taskville page that is already open, or that the engine has no web client. A `watch on` that

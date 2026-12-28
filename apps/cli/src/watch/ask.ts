@@ -16,17 +16,21 @@ const SECRET_MAX = 512;
 
 const interrupted = () => new DOMException("The question was interrupted", "AbortError");
 
-/** Reads and drops what was typed before now. */
+/** Reads and drops what was typed before now. A Ctrl-C among it ends the question all the same. */
 async function discardTyped(input: Terminal): Promise<void> {
   // Out of line mode, or the terminal would keep a line that has no Enter yet.
   input.setRawMode?.(true);
-  const drop = () => {};
+  let ctrlC = false;
+  const drop = (chunk: unknown) => {
+    ctrlC ||= String(chunk).includes("\u0003");
+  };
   input.on("data", drop);
   input.resume();
   await sleep(DRAIN_MS);
   input.off("data", drop);
   input.pause();
   input.setRawMode?.(false);
+  if (ctrlC) throw interrupted();
 }
 
 /** Calls `abort` when the signal comes, or at once where it has. Returns how to stop looking. */

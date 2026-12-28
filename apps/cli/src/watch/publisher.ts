@@ -25,6 +25,8 @@ import { type Answer, startSender } from "./sender.ts";
 type RelayProblem = "relay_unreachable" | "relay_refused" | "relay_too_fast" | "bad_key";
 export type PublisherProblem = EngineProblem | "projection_failed" | "not_shown" | RelayProblem;
 
+/** How long a yes of the engine's holds. It is asked every second, so only a hanging one ends it. */
+const SHOWN_MS = 2_500;
 /** How long `stop` waits for a send under way, and then for the goodbye. */
 const STOP_GRACE_MS = 1_000;
 const GOODBYE_MS = 1_000;
@@ -51,6 +53,8 @@ export interface PublisherOptions {
    * whatever is no plain yes holds the sends.
    */
   shows?: (signal: AbortSignal) => Promise<boolean>;
+  /** Asked at the end: false leaves the goodbye out, where another publisher has taken over. */
+  leaves?: () => boolean;
   /** Told each problem when it appears. */
   log?: (code: PublisherProblem) => void;
 }
@@ -194,7 +198,7 @@ export function problemSentence(
 }
 
 /** Starts publishing. Throws, before anything is sent, on an address or a key it cannot use. */
-export function start({ home, relay, names, allowed, shows, log }: PublisherOptions) {
+export function start({ home, relay, names, allowed, shows, leaves, log }: PublisherOptions) {
   const client = relayClient(target(home, relay), readRigKey(home));
   const project = projector(home);
   const chosen = typeof names === "function" ? names : () => names;
@@ -219,24 +223,27 @@ export function start({ home, relay, names, allowed, shows, log }: PublisherOpti
   let changed = true;
   let bytes: string | undefined;
 
-  /** The streams to the engine so far: an answer counts for the one it was asked about. */
-  let stream = 0;
-  let seen = shows === undefined;
-  let asking: { stream: number; answer: Promise<boolean> } | undefined;
+  /** When the engine last said yes, about the stream that is read now. */
+  let shownAt: number | undefined;
+  const seen = () =>
+    shows === undefined || (shownAt !== undefined && performance.now() - shownAt < SHOWN_MS);
+  let asking: { answer: Promise<boolean>; cut: AbortController } | undefined;
   const look = (): Promise<boolean> => {
     if (shows === undefined) return Promise.resolve(true);
-    if (asking?.stream === stream) return asking.answer;
-    const about = stream;
-    const answer = shows(reading.signal)
+    if (asking !== undefined) return asking.answer;
+    const cut = new AbortController();
+    const answer = shows(AbortSignal.any([reading.signal, cut.signal]))
       .catch(() => false)
       .then((yes) => {
-        if (about !== stream || reading.signal.aborted) return yes;
+        if (reading.signal.aborted) return false;
+        // Asked about a stream that is gone: what counts is said about the next.
+        if (cut.signal.aborted) return look();
         asking = undefined;
-        seen = yes;
+        shownAt = yes ? performance.now() : undefined;
         problem("shown", yes ? undefined : "not_shown");
         return yes;
       });
-    asking = { stream: about, answer };
+    asking = { answer, cut };
     return answer;
   };
 
@@ -247,8 +254,9 @@ export function start({ home, relay, names, allowed, shows, log }: PublisherOpti
       changed = true;
     },
     opened: () => {
-      stream++;
-      seen = shows === undefined;
+      asking?.cut.abort();
+      asking = undefined;
+      shownAt = undefined;
       void look();
     },
     problem: (code) => problem("engine", code),
@@ -256,7 +264,7 @@ export function start({ home, relay, names, allowed, shows, log }: PublisherOpti
 
   /** The bytes to send now, projected again only when a state or a name changed. */
   const source = (): string | undefined => {
-    if (!seen || allowed?.() === false) return undefined;
+    if (!seen() || allowed?.() === false) return undefined;
     try {
       const next = chosen();
       const text = JSON.stringify(next);
@@ -333,7 +341,7 @@ export function start({ home, relay, names, allowed, shows, log }: PublisherOpti
     clearTimeout(cut);
     if (phase !== "bad_key") {
       phase = "stopped";
-      if (attempted) await goodbye();
+      if (attempted && leaves?.() !== false) await goodbye();
     }
     await reader.ended;
   };
