@@ -89,6 +89,8 @@ function stateOf(
   head: number,
   /** When this page first heard the agent say this word: its own clock, never shown. */
   heard: (agentId: string, word: WatchActivity) => string,
+  /** The ID of what this agent asks now. */
+  requestId: (agent: WatchAgent) => string,
 ): ProjectState {
   const state: ProjectState = { ...initialState(projectId), head };
   const records: {
@@ -144,8 +146,9 @@ function stateOf(
       };
     }
     if (a.activity === "needs_you") {
-      records.requests[`ask ${a.id}`] = {
-        id: `ask ${a.id}`,
+      const asked = requestId(a);
+      records.requests[asked] = {
+        id: asked,
         agentId: a.id,
         // What is asked is not told: the plainest of the three, "Answer needed".
         kind: "input",
@@ -178,14 +181,17 @@ export function watchSource(first: WatchView, now: () => number = Date.now) {
   let store: CityStore | undefined;
   let head = 0;
   const heard = new Map<string, string>();
+  /** Who asked in the last view, since when, and under which ID. */
+  let asking = new Map<string, { since: string | undefined; id: string }>();
+  let requests = 0;
   const audiences: CityAudience[] = [];
 
   function put(): void {
     if (store === undefined) return;
     head += 1;
     const city = store.getState();
-    city.setStream({ mode: "city", connection: "live", error: null });
     const kept = new Set<string>();
+    const still: typeof asking = new Map();
     for (const rig of view.rigs) {
       // A silent rig has no state: its projects leave, and count for nothing.
       if (!rig.online) continue;
@@ -200,8 +206,18 @@ export function watchSource(first: WatchView, now: () => number = Date.now) {
           heard.set(key, since);
           return since;
         };
+        // One ID while one request goes on; another after a gap, or when its time says so.
+        const requestId = ({ id: agentId, needsSince }: WatchAgent) => {
+          const key = `${projectId} ${agentId}`;
+          const before = asking.get(key);
+          const same = before !== undefined && before.since === needsSince;
+          const held = same ? before.id : `ask ${agentId} ${++requests}`;
+          still.set(key, { since: needsSince, id: held });
+          return held;
+        };
+        const { sessionName } = rig.state;
         city.loadProject(projectId, {
-          state: stateOf(projectId, rig.state.sessionName, project.agents, head, at),
+          state: stateOf(projectId, sessionName, project.agents, head, at, requestId),
           observedAt: null,
           recent: { status: "unavailable", events: [] },
         });
@@ -211,6 +227,9 @@ export function watchSource(first: WatchView, now: () => number = Date.now) {
     for (const projectId of [...store.getState().projects.keys()]) {
       if (!kept.has(projectId)) city.removeProject(projectId);
     }
+    asking = still;
+    // Only now: a saved filter is let go of where a live stream has no such project.
+    city.setStream({ mode: "city", connection: "live", error: null });
   }
 
   const source: CitySource = {

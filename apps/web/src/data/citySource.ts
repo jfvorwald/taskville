@@ -15,7 +15,11 @@ import type { ProjectSummary } from "./project.ts";
  * (`setStream`). Whatever it needs to get there, such as a pairing, is its own.
  */
 export interface CitySource {
-  /** Keeps `store` in step until stopped. `audience` is what the window says of itself first. */
+  /**
+   * Keeps `store` in step until stopped. `audience` is what the window says of itself first.
+   * Say the stream is live only after the first projects are in the store: the page then lets go
+   * of a saved filter whose project is not among them.
+   */
   start(store: CityStore, audience: CityAudience): CityFeed;
 }
 

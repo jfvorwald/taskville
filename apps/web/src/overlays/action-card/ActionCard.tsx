@@ -914,9 +914,9 @@ function CardBody({
   // The same number as on the card in the city (M11.45). A recording's runs with its own clock.
   const since = formatWaiting(knownUntil(knownAt, now) - target.sinceMs);
   const need = target.heuristic === true ? "Possibly needs you" : "Needs you";
-  // A source that was not told since when says no wait (M12.02).
+  // A source that was not told since when says no wait, open or ended (M12.02).
   const timed = target.sinceMs !== Date.parse(UNTIMED);
-  const waited = (
+  const waited = (timed || state === "open") && (
     <p className={styles.waited} data-testid="action-card-waited">
       {state !== "open" ? `Waiting ${since}` : timed ? `${need} for ${since}` : need}
     </p>

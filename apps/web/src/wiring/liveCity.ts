@@ -610,6 +610,8 @@ export function createLiveCity(surface: Surface, source?: CitySource) {
     refocus();
     /** The projects the city listed when last shown. */
     let listed: ReadonlySet<string> = new Set();
+    /** Whether all of the city is set up: an ending told while the source starts waits for it. */
+    let started = false;
 
     // Told apart here, where `live` is known, before the store's subscribers hear of the change.
     const { applyEvent } = city.getState();
@@ -663,12 +665,13 @@ export function createLiveCity(surface: Surface, source?: CitySource) {
       const state = city.getState();
       // An engine without the city view is not followed any other way.
       if (state.mode === "single") {
+        if (!started) return;
         stop();
         onOld();
         return;
       }
       // The page's pairing is over, not the city's alone.
-      if (state.error === "unauthorized") onUnknown();
+      if (started && state.error === "unauthorized") onUnknown();
       if (state.mode === "city" && state.connection === "live") dropMissing(state.projects);
       showFocus();
       for (const [projectId, held] of stores) {
@@ -725,7 +728,8 @@ export function createLiveCity(surface: Surface, source?: CitySource) {
     // A source that lists every project is asked then, since it knows of more than the city has
     // heard: what the page knows where it gives nothing, or has no list.
     const latestListed = async (signal: AbortSignal) => {
-      const projects = await feed.listed?.(signal);
+      // A list that fails is one that gives nothing: History must not wait for it.
+      const projects = await feed.listed?.(signal).catch(() => undefined);
       return (projects && latestOf(projects)) ?? latestKnown();
     };
     const recordingProject = (signal: AbortSignal) => namedProject() ?? latestListed(signal);
@@ -815,8 +819,12 @@ export function createLiveCity(surface: Surface, source?: CitySource) {
       changed();
     }
     running = { city: city.getState, audience: () => feed.setAudience(audience()), stop };
-    // What was told while the city started was told before it could be asked about.
-    changed();
+    started = true;
+    // What was told while the city started was told before it could be asked about, and an
+    // ending was not yet acted on.
+    const { mode, error } = city.getState();
+    if (mode === "single" || error === "unauthorized") show();
+    else changed();
     return stop;
   }
 
@@ -943,14 +951,14 @@ export function useLiveCity(
 ): { city: LiveCity; old: boolean } {
   const secret = useOptionalSession();
   const end = useOptionalSessionEnd();
-  if (source === undefined && (secret === null || end === null)) {
-    throw new Error("The engine's city outside a paired app");
-  }
   // Pinned: a source made anew on each render must not restart the city.
   const [{ city, fed }] = useState(() => ({
     city: createLiveCity(surface, source),
     fed: source !== undefined,
   }));
+  if (!fed && (secret === null || end === null)) {
+    throw new Error("The engine's city outside a paired app");
+  }
   const [old, setOld] = useState(false);
   // Before paint, so a restated selection is never shown against the other IDs.
   useLayoutEffect(() => city.setHistory(history), [city, history]);

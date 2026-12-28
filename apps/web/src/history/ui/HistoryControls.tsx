@@ -68,6 +68,8 @@ export function HistoryControls({ surface }: { surface: Surface }) {
     settings.getSnapshot,
   );
   useEffect(() => {
+    // With no History there is nothing for H to open, so the key is the page's (M12.02).
+    if (!offered) return;
     function keydown(event: KeyboardEvent) {
       if (event.key === "Escape") {
         if (event.defaultPrevented || event.repeat || typing(event.target)) return;
@@ -87,7 +89,7 @@ export function HistoryControls({ surface }: { surface: Surface }) {
     }
     window.addEventListener("keydown", keydown, true);
     return () => window.removeEventListener("keydown", keydown, true);
-  }, [history]);
+  }, [history, offered]);
   if (!offered) return null;
   // In the header's place in the page, so that the keyboard takes it with the header.
   const bar = (

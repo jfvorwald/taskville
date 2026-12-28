@@ -5,9 +5,17 @@ import { render } from "vitest-browser-react";
 import type { WatchView } from "../../../../packages/protocol/src/index.ts";
 import { changed, everydayView, watchSource } from "../../test/data/watch-source.ts";
 import { selectionStore } from "../city/interaction/selection.ts";
-import { DEFAULT_PROJECT_ID, filterProject, selectProject } from "../data/project.ts";
+import type { CitySource } from "../data/citySource.ts";
+import {
+  DEFAULT_PROJECT_ID,
+  filterProject,
+  projectFilter,
+  selectProject,
+} from "../data/project.ts";
 import { dataStore } from "../data/store.ts";
+import { HistoryProvider } from "../history/index.ts";
 import { attentionStore } from "../overlays/header/attentionSync.ts";
+import { SessionEndProvider, SessionProvider } from "../pairing/session.tsx";
 import { SceneRoot } from "../SceneRoot.tsx";
 import "../styles/tokens.css";
 import { createLiveCity } from "./liveCity.ts";
@@ -81,6 +89,11 @@ afterEach(async () => {
 const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
 const cards = () => all('[data-testid="agent-label"]');
 const asking = () => cards().filter((card) => card.dataset.request !== undefined);
+/** The first rig's first project, as the city knows it. */
+const projectOf = (view: WatchView) => {
+  const [rig] = view.rigs;
+  return rig?.online ? `${rig.name} ${rig.state.projects[0]?.id}` : "";
+};
 const header = () => document.querySelector('[data-slot="header"]')?.textContent ?? "";
 const rows = () => all('[data-testid="agent-list"] [role="row"]');
 const rowText = () => rows().map((r) => r.textContent ?? "");
@@ -222,6 +235,17 @@ describe("a city fed by another source", () => {
     await expect
       .poll(() => page.getByTestId("action-card-waited").element().textContent, WAIT)
       .toBe("Needs you");
+    // The request ends with the card open: the card says so, and still no wait.
+    act(() =>
+      source.show(
+        changed(first, (a) =>
+          a.activity === "needs_you" ? { activity: "implementing" } : undefined,
+        ),
+      ),
+    );
+    const card = page.getByTestId("action-card");
+    await expect.poll(() => card.getByRole("status").element().textContent, WAIT).not.toBe("");
+    expect(card.element().textContent).not.toMatch(/Waiting \d|Needs you/);
     expect(asked).toEqual([]);
   });
 
@@ -239,8 +263,135 @@ describe("a city fed by another source", () => {
     expect(first.running()).toBe(true);
     expect(first.audiences).toHaveLength(started);
     expect(second.audiences).toEqual([]);
+    // Nor does leaving it out: the first feed goes on.
+    await view?.rerender(
+      <StrictMode>
+        <SceneRoot surface="watch" />
+      </StrictMode>,
+    );
+    expect(first.running()).toBe(true);
+    expect(first.audiences).toHaveLength(started);
+    expect(asking()).toHaveLength(2);
     expect(asked).toEqual([]);
   });
+
+  it("keeps a saved filter for a project of the first view", async () => {
+    const first = everydayView();
+    const saved = projectOf(first);
+    window.localStorage.setItem("taskville.filter", saved);
+    const source = watchSource(first);
+    await mount(source);
+    await expect.poll(() => cards().length, WAIT).toBeGreaterThan(0);
+    expect(projectFilter.getState().projectId).toBe(saved);
+    expect(window.localStorage.getItem("taskville.filter")).toBe(saved);
+  });
+
+  it("leaves H alone where there is no History", async () => {
+    await mount(watchSource(everydayView()));
+    await expect.poll(() => asking().length, WAIT).toBe(2);
+    const key = new KeyboardEvent("keydown", { key: "h", bubbles: true, cancelable: true });
+    document.body.dispatchEvent(key);
+    expect(key.defaultPrevented).toBe(false);
+  });
+
+  it.each(["single", "unauthorized"] as const)(
+    "takes an ending told while the source starts: %s",
+    (word) => {
+      const stopped = vi.fn();
+      const old = vi.fn();
+      const unknown = vi.fn();
+      const source: CitySource = {
+        start(store) {
+          if (word === "single") store.getState().setStream({ mode: "single" });
+          else store.getState().setStream({ connection: "failed", error: "unauthorized" });
+          // Whatever else is written while starting, the ending is told once.
+          store.getState().addProject("p", "p", false);
+          return { stop: stopped, setAudience: () => {} };
+        },
+      };
+      const stop = createLiveCity("watch", source).start("", old, unknown);
+      expect([old.mock.calls.length, unknown.mock.calls.length]).toEqual(
+        word === "single" ? [1, 0] : [0, 1],
+      );
+      expect(stopped).toHaveBeenCalledTimes(word === "single" ? 1 : 0);
+      stop();
+      expect(stopped).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("gives a request its ID while it goes on, and another when it is asked again", () => {
+    const first = everydayView();
+    const [asker] = PEOPLE(first).filter((a) => a.activity === "needs_you");
+    const source = watchSource(first);
+    const city = createLiveCity("watch", source.source);
+    const stop = city.start();
+    const request = () =>
+      Object.values(city.scene.getState().state?.requests ?? {}).find(
+        (one) => city.ref(one.agentId)?.id === asker?.id,
+      )?.id;
+    const told = (change: object) =>
+      source.show(changed(first, (a) => (a.id === asker?.id ? change : undefined)));
+    try {
+      const one = request();
+      expect(one).toBeDefined();
+      told({ activity: "needs_you" });
+      expect(request()).toBe(one);
+      told({ activity: "implementing", needsSince: undefined });
+      expect(request()).toBeUndefined();
+      told({});
+      const two = request();
+      expect(two).toBeDefined();
+      expect(two).not.toBe(one);
+      // Asked anew between two views: the time says so.
+      told({ needsSince: new Date().toISOString().replace(/\.\d+/, "") });
+      expect([one, two, undefined]).not.toContain(request());
+    } finally {
+      stop();
+    }
+  });
+
+  // The page is paired here, so that it has a History to choose a recording for.
+  it.each(["goes on", "is cancelled"])(
+    "does not wait for ever for a list that fails, where the choice %s",
+    async (choice) => {
+      const inner = watchSource(everydayView());
+      let fail: (() => void) | undefined;
+      const source: CitySource = {
+        start: (store, audience) => ({
+          ...inner.source.start(store, audience),
+          listed: () =>
+            new Promise((_, reject) => {
+              fail = () => reject(new Error("no list"));
+            }),
+        }),
+      };
+      const container = document.body.appendChild(document.createElement("div"));
+      container.id = "root";
+      view = await render(
+        <SessionEndProvider value={() => {}}>
+          <SessionProvider value="secret">
+            <HistoryProvider>
+              <SceneRoot surface="watch" source={source} />
+            </HistoryProvider>
+          </SessionProvider>
+        </SessionEndProvider>,
+        { container },
+      );
+      await expect.poll(() => asking().length, WAIT).toBe(2);
+      const history = page.getByRole("button", { name: /^History$/ });
+      await history.click(WAIT);
+      await expect.poll(() => fail !== undefined, WAIT).toBe(true);
+      if (choice === "is cancelled") await history.click(WAIT);
+      act(() => fail?.());
+      const reads = () => asked.filter((one) => one.includes("/timelines"));
+      if (choice === "goes on") await expect.poll(() => reads().length, WAIT).toBeGreaterThan(0);
+      else {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        expect(reads()).toEqual([]);
+        await expect.element(history, WAIT).toBeEnabled();
+      }
+    },
+  );
 
   it("is told what the window looks at, and is stopped with the city", async () => {
     const source = watchSource(everydayView());
