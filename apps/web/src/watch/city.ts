@@ -88,6 +88,7 @@ export function projectState(
         untold: true,
         answerable: false,
         openedAt: a.needsSince ?? UNTIMED,
+        ...(a.needsSince === undefined ? {} : { timed: true as const }),
         ...(a.possibly === true ? { heuristic: true as const } : {}),
         state: "open",
         late: false,

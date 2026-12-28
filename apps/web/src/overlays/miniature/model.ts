@@ -1,6 +1,6 @@
 import type { MovementLabel } from "../../city/movement/labels.ts";
 import { type ViewerContext, viewerCapabilities } from "../../data/capabilities.ts";
-import type { Fed } from "../../data/citySource.ts";
+import type { Fed, Untold } from "../../data/citySource.ts";
 import type { ScopedAgent } from "../../data/cityTypes.ts";
 import {
   type Description,
@@ -34,6 +34,8 @@ export interface CardRequest {
   /** Its own `requestRef`, then those of the requests that the shown state merged into it. */
   readonly refs: string;
   readonly openedAt: string;
+  /** `openedAt` was sent, also where it reads as the stand-in for no time. */
+  readonly timed?: true;
   /** Its project's `knownAt`, where that is not live: the wait stops there. */
   readonly knownAt?: number;
   /** Where it can be answered, as an invitation. Never an answer in itself. */
@@ -411,11 +413,16 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
           asking.length === 1
             ? undefined
             : person.inWords({ ...person.agent, requests: [request] });
+        const sentence = requestSentence(own?.line ?? card.action, own ?? person.description);
         requests.push({
           card: {
             ...card,
             key: requestKey(person.project.projectId, request.id),
-            ...requestSentence(own?.line ?? card.action, own ?? person.description),
+            ...sentence,
+            // A fed page's card and panel are all there is of somebody: a helper's still say whose.
+            ...(card.rig === undefined || row.parent === undefined
+              ? {}
+              : { second: [...sentence.second, row.parent] }),
             urgent: true,
           },
           request: {
@@ -424,6 +431,7 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
               .map((id) => requestRef(person.project.projectId, id))
               .join(" "),
             openedAt: request.openedAt,
+            ...((request as Untold).timed === true ? { timed: true as const } : {}),
             ...(person.project.knownAt === undefined ? {} : { knownAt: person.project.knownAt }),
             ...(offer === undefined ? {} : { offer }),
           },

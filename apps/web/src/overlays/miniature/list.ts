@@ -88,6 +88,6 @@ export function useCardList(props: CardListProps) {
 
 /** How long a request has waited, as its card says it; nothing where nobody was told since when. */
 export const waited = (card: Card, at: number): string | undefined =>
-  card.request === undefined || card.request.openedAt === UNTIMED
+  card.request === undefined || (card.request.openedAt === UNTIMED && card.request.timed !== true)
     ? undefined
     : formatWaiting(knownUntil(card.request.knownAt, at) - Date.parse(card.request.openedAt));

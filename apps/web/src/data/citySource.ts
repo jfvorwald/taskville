@@ -48,6 +48,8 @@ export const UNTIMED = "9999-12-31T23:59:59Z";
  */
 export interface Untold {
   readonly untold?: true;
+  /** Of a request: its time was sent, whatever it reads; it is not the stand-in for none. */
+  readonly timed?: true;
 }
 
 /** On an agent a source was fed by several computers: the one it runs on, which its card says. */

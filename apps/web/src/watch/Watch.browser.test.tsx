@@ -624,6 +624,34 @@ describe("what rigs send", () => {
     });
   });
 
+  describe("a request", () => {
+    const open = async () => {
+      await expect.poll(asking, WAIT).toHaveLength(1);
+      await act(async () => (asking()[0] as HTMLElement).click());
+      await expect.poll(panel, WAIT).not.toBeNull();
+    };
+
+    // The latest time there is, which the city also sorts by where none was sent.
+    it.each([
+      ["9999-12-31T23:59:59Z", /Waiting \d/],
+      [undefined, /Waiting, time not known/],
+    ])("has a known wait just where `needsSince` was sent: %s", async (needsSince, said) => {
+      const asker = agent(1, { activity: "needs_you", ...(needsSince ? { needsSince } : {}) });
+      await mount({ first: { rigs: [one("Paper Tern", [asker])] } });
+      await open();
+      expect(panel()?.textContent).toMatch(said);
+    });
+
+    it("of a helper still says whom it helps, on the card and in the panel", async () => {
+      const stuck = { ...helper(2, 1), activity: "needs_you" };
+      await mount({ first: { rigs: [one("Paper Tern", [agent(1), stuck])] } });
+      await expect.poll(asking, WAIT).toHaveLength(1);
+      await expect.poll(() => asking()[0]?.textContent, WAIT).toContain("Helper of Tern");
+      await open();
+      expect(panel()?.textContent).toContain("Helper of Tern");
+    });
+  });
+
   describe("a city that empties", () => {
     const crowd = (size: number) => ({
       rigs: [
