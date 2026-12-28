@@ -941,7 +941,14 @@ function settle(request: LayoutRequest, reserved: readonly Rect[], tries: number
     ? run(request, reserved, { keep: true })
     : fresh(request, reserved, {}, undefined, spent);
   const better = (found: Run) => {
-    if (less(found.price, best.price)) best = found;
+    if (!less(found.price, best.price)) return;
+    // In a big crowd somebody is left out either way. Places held are then given up for a better
+    // deal for requests, or for two cards more, and not so that one card more has a place.
+    const [requests, waited] = found.price;
+    const asks = requests !== best.price[0] || waited !== best.price[1];
+    const one = found.overflow.length > 0 && found.overflow.length > best.overflow.length - 2;
+    if (big(request) && held && !asks && one) return;
+    best = found;
   };
   // Who has kept a good place is not moved for a better one while somebody else looks for theirs.
   const { costs, put_out } = best;
@@ -951,10 +958,11 @@ function settle(request: LayoutRequest, reserved: readonly Rect[], tries: number
     better(run({ ...request, cards }, reserved, { ...choices, stood }, best.price));
   };
   const badly = held ? troubled(best) : [];
-  if (badly.length > 0) {
-    // Somebody had to go, and found no good place. Who chooses first, or makes room for them, so
-    // that the fewest move and nobody goes far?
-    const first = best;
+  const first = best;
+  // Somebody had to go, and found no good place. Who chooses first, or makes room for them, so
+  // that the fewest move and nobody goes far?
+  const inTurn = () => {
+    if (badly.length === 0) return;
     const bodies = request.cards.flatMap(({ id, body }) =>
       badly.includes(id) && body ? [body] : [],
     );
@@ -966,38 +974,45 @@ function settle(request: LayoutRequest, reserved: readonly Rect[], tries: number
     );
     for (const id of badly) attempt({ keep: true, first: id });
     for (const { id } of inTheWay) attempt({ keep: true, loose: id });
-    if (troubled(best).length > 0 && !spent()) {
-      better(fresh(request, reserved, { stood }, best.price, spent));
+  };
+  // Everybody chooses anew.
+  const anew = () => {
+    if (badly.length === 0 || troubled(best).length === 0 || spent()) return;
+    better(fresh(request, reserved, { stood }, best.price, spent));
+  };
+  const tighter = () => {
+    // The room kept from walkers may be why somebody is left out: one try does without it, and is
+    // taken only where that gets more cards a place.
+    const walked = (request.walking?.length ?? 0) > 0;
+    const roomless = { ...request, walking: [] };
+    // The margins pack tighter.
+    if (best.overflow.length > 0 || stranded(best)) {
+      attempt({ keep: false, close: false });
     }
-  }
-  // The room kept from walkers may be why somebody is left out: one try does without it, and is
-  // taken only where that gets more cards a place.
-  const walked = (request.walking?.length ?? 0) > 0;
-  const roomless = { ...request, walking: [] };
-  // The margins pack tighter.
-  if (best.overflow.length > 0 || stranded(best)) {
-    attempt({ keep: false, close: false });
-  }
-  // Nor may the wish to stay near where they were be why somebody is left out.
-  if (held && best.overflow.length > 0 && !spent()) {
-    better(fresh(request, reserved, { stood, anywhere: true }, best.price, spent));
-  }
-  // The largest first packs tighter still. Requests and counts keep their turn.
-  const size = ({ decision, pinned, width, height }: LayoutCard) =>
-    decision === true || pinned === true ? Number.POSITIVE_INFINITY : width * height;
-  const cards = [...request.cards].sort((a, b) =>
-    size(a) < size(b) ? 1 : size(a) > size(b) ? -1 : 0,
-  );
-  for (const anywhere of [true, false]) {
-    for (const close of [true, false]) {
-      if (best.overflow.length === 0 || spent()) break;
-      if (walked && close && anywhere) {
-        const without = { ...roomless, cards };
-        const found = run(without, reserved, { keep: false, close, anywhere, stood }, best.price);
-        if (found.overflow.length < best.overflow.length) better(found);
-      } else attempt({ keep: false, close, anywhere }, cards);
+    // Nor may the wish to stay near where they were be why somebody is left out.
+    if (held && best.overflow.length > 0 && !spent()) {
+      better(fresh(request, reserved, { stood, anywhere: true }, best.price, spent));
     }
-  }
+    // The largest first packs tighter still. Requests and counts keep their turn.
+    const size = ({ decision, pinned, width, height }: LayoutCard) =>
+      decision === true || pinned === true ? Number.POSITIVE_INFINITY : width * height;
+    const cards = [...request.cards].sort((a, b) =>
+      size(a) < size(b) ? 1 : size(a) > size(b) ? -1 : 0,
+    );
+    for (const anywhere of [true, false]) {
+      for (const close of [true, false]) {
+        if (best.overflow.length === 0 || spent()) break;
+        if (walked && close && anywhere) {
+          const without = { ...roomless, cards };
+          const found = run(without, reserved, { keep: false, close, anywhere, stood }, best.price);
+          if (found.overflow.length < best.overflow.length) better(found);
+        } else attempt({ keep: false, close, anywhere }, cards);
+      }
+    }
+  };
+  // A small crowd is tried one card at a time first, which moves the fewest. A big one may stop
+  // before the end, so it starts with what seats the most.
+  for (const turn of big(request) ? [tighter, anew, inTurn] : [inTurn, anew, tighter]) turn();
   // In the order of the request, whoever chose first.
   const of = <T>(all: readonly T[], id: (one: T) => string): T[] => {
     const found = new Map(all.map((one) => [id(one), one]));

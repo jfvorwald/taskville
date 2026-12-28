@@ -1903,6 +1903,25 @@ describe("layoutCards with a big crowd", () => {
     }
   });
 
+  it("is not held back by the places of where everybody stood before", () => {
+    // Twenty-five who have all moved on since their cards were placed: 22 cards have room.
+    const both = throng(50, 0, 14).people ?? [];
+    const scene = (people: readonly Rect[]): LayoutRequest => ({
+      viewport: VIEW,
+      reserved: [...CHROME, ...people],
+      people,
+      cards: people.map((own, i) => {
+        const decision = i < 5;
+        return { id: `p${i}`, width: 220, height: decision ? 108 : 74, decision, body: own };
+      }),
+      row: { width: 360, height: 48 },
+      listed: true,
+    });
+    const before = layoutCards(scene(both.slice(25)));
+    const { placed } = layoutCards(after(scene(both.slice(0, 25)), before));
+    expect(placed.length).toBeGreaterThanOrEqual(21);
+  });
+
   it("gives the longest waiting their cards, also when fifty ask", () => {
     for (let seed = 1; seed <= 5; seed++) {
       const { placed } = layoutCards(throng(50, 50, seed));
