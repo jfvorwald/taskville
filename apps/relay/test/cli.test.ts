@@ -106,7 +106,31 @@ describe("relay add, cancel and list", () => {
     // Whoever can write the keys can sign in as anybody.
     const good = await keys();
     chmodSync(good, 0o666);
-    expect((await relay("serve", "--port", "0", "--keys", good)).code).toBe(1);
+    const written = await relay("serve", "--port", "0", "--keys", good);
+    expect(written.code).toBe(1);
+    expect(written.err).toContain("cannot be trusted");
+    expect(written.err).toContain("a source you trust");
+    expect(written.err).toContain(`chmod 600 ${good}`);
+  });
+
+  it("does not serve with keys the verifier could not import", async () => {
+    const [good] = JSON.parse(readFileSync(await keys(), "utf8")).keys;
+    const bad = join(dir, "bad.json");
+    const { n, e, ...bare } = good;
+    for (const list of [
+      [bare],
+      [{ ...bare, n }],
+      [{ ...bare, e }],
+      [{ ...good, alg: "RS512" }],
+      // One it cannot import, and the verifier has none of them.
+      [good, { ...bare, kid: "k2" }],
+    ]) {
+      const text = JSON.stringify({ keys: list });
+      writeFileSync(bad, text, { mode: 0o600 });
+      const result = await relay("serve", "--port", "0", "--keys", bad);
+      expect(result, text).toMatchObject({ code: 1, out: "" });
+      expect(result.err, text).toContain(bad);
+    }
   });
 
   it("does not use a folder or a rigs file that others can write to, and says why", async () => {
@@ -131,11 +155,18 @@ describe("relay add, cancel and list", () => {
     expect((await relay("list")).out).toContain("Desk");
   });
 
-  it("says that a change of the allowed list needs a restart", async () => {
+  it("says that a change of the allowed list or the keys file needs a restart", async () => {
     const usage = (await relay("help")).err;
     expect(usage).toContain("--keys");
+    expect(usage).toMatch(/keys file is read once/);
     expect(usage).toMatch(/restart/);
     expect(usage).toMatch(/10 minutes/);
+  });
+
+  it("takes a port from 1024 up", async () => {
+    // It gets as far as the keys file, which is not there.
+    const result = await relay("serve", "--port", "1024", "--keys", join(dir, "none.json"));
+    expect(result).toMatchObject({ code: 1, out: "" });
   });
 
   it("explains itself for anything else", async () => {
@@ -146,8 +177,12 @@ describe("relay add, cancel and list", () => {
       ["add", "Desk", "Attic"],
       ["cancel"],
       ["list", "all"],
-      ["serve", "--port", "many"],
-      ["serve", "--port", "70000"],
+      ["serve", "--keys", "keys.json", "--port", "many"],
+      ["serve", "--keys", "keys.json", "--port", "70000"],
+      // A browser leaves :80 out of Host, and the low ports are the system's.
+      ["serve", "--keys", "keys.json", "--port", "80"],
+      ["serve", "--keys", "keys.json", "--port", "1"],
+      ["serve", "--keys", "keys.json", "--port", "1023"],
       ["serve", "--host", "0.0.0.0"],
       ["serve", "--insecure"],
       ["serve", "--keys", "keys.json", "--keys-url", "https://keys.example"],

@@ -77,12 +77,28 @@ function inTheWay(lock: string): string {
     : `${lock} is held by another command. If no relay command is running, remove that file.`;
 }
 
+/** Creates the lock, or throws. One that was made and could not be filled is taken away again. */
+function createLock(lock: string): void {
+  const file = openSync(lock, "wx", 0o600);
+  try {
+    writeFileSync(file, `${process.pid}\n`);
+  } catch (error) {
+    rmSync(lock, { force: true });
+    throw error;
+  } finally {
+    closeSync(file);
+  }
+}
+
 export function rigsFile(path: string): RigsFile {
+  // Closing the file to others does not undo what they may have written in it.
+  const repair = `Run: chmod 600 ${path}, then "relay list". Cancel what you do not know and add it anew. The list shows no keys, so to be sure none was swapped, cancel and add every rig.`;
+
   function read(): Rig[] {
     let text: string | undefined;
     try {
       if (!ownFolder(dirname(path), false)) return [];
-      text = readOwn(path, 0o077);
+      text = readOwn(path, 0o077, repair);
     } catch (error) {
       throw trouble(error);
     }
@@ -133,7 +149,7 @@ export function rigsFile(path: string): RigsFile {
     const lock = `${path}.lock`;
     for (let left = tries; ; left--) {
       try {
-        writeFileSync(lock, `${process.pid}\n`, { mode: 0o600, flag: "wx" });
+        createLock(lock);
         break;
       } catch (error) {
         if (!hasCode(error, "EEXIST")) throw error;

@@ -417,7 +417,10 @@ export function createRelay(options: RelayOptions) {
     }
     const now = clock.now();
     for (const [id, rig] of live) {
-      if (rig.state !== undefined && now - (rig.at ?? 0) >= LIMITS.silentMs) {
+      if (rig.state === undefined) {
+        // After a goodbye or silence no request comes to try a failed write again.
+        void save(id, rig, false);
+      } else if (now - (rig.at ?? 0) >= LIMITS.silentMs) {
         rig.state = undefined;
         void save(id, rig, true);
       }

@@ -76,9 +76,17 @@ describe("the rigs file", () => {
     const file = rigsFile(path);
     await file.add("Desk");
     const before = text();
-    for (const loose of [0o644, 0o640, 0o620, 0o602]) {
+    for (const loose of [0o644, 0o640, 0o604]) {
       chmodSync(path, loose);
-      await refused(file, `chmod 600 ${path}`);
+      await refused(file, `is open to others; run: chmod 600 ${path}`);
+      expect(mode(path)).toBe(loose);
+    }
+    // What others could write is not made good by closing it to them.
+    for (const loose of [0o660, 0o620, 0o602]) {
+      chmodSync(path, loose);
+      for (const words of ["cannot be trusted", `chmod 600 ${path}`, "relay list", "cancel"]) {
+        await refused(file, words);
+      }
       expect(mode(path)).toBe(loose);
     }
     expect(text()).toBe(before);
@@ -208,6 +216,7 @@ describe("the rigs file", () => {
       code("locked"),
     );
     expect(text()).toBe(before);
+    expect(readFileSync(`${path}.lock`, "utf8")).toBe("");
     rmSync(`${path}.lock`);
     await file.cancel("Desk");
     expect(await file.list()).toEqual([]);

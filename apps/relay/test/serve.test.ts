@@ -324,12 +324,22 @@ describe("the listener", { timeout: 30_000 }, () => {
     }
   });
 
+  it("reads the keys file once, at the start: a change of it waits for a restart", async () => {
+    const at = await keysAt(join(dir, "keys.json"));
+    const { look, token } = await start({
+      access: { teamDomain: TEAM, audience: AUDIENCE, fetch: await keysFile(at) },
+    });
+    // The verifier asks for the keys with the first sign-in, so that is after the change.
+    writeFileSync(at, '{"keys":[]}');
+    expect(await look({ "cf-access-jwt-assertion": await token() })).toBe(200);
+  });
+
   it("takes the sign-in keys from a file and asks nobody else", async () => {
     const out = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("called out"));
     try {
       const keys = await keysAt(join(dir, "keys.json"));
       const { look, token } = await start({
-        access: { teamDomain: TEAM, audience: AUDIENCE, fetch: keysFile(keys) },
+        access: { teamDomain: TEAM, audience: AUDIENCE, fetch: await keysFile(keys) },
       });
       expect(await look({ "cf-access-jwt-assertion": await token() })).toBe(200);
       // A key the file does not have is not looked for anywhere else.

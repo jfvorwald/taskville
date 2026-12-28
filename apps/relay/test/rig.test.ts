@@ -453,6 +453,35 @@ describe("last heard", () => {
     );
   });
 
+  it("that could not be written at goodbye is tried again without a request", async () => {
+    const { key, send, bye, clock, rigs } = await desk();
+    await send(key, state());
+    await clock.advance(2 * SECOND);
+    rigs.heard.mockRejectedValueOnce(new Error("locked"));
+    await bye(key);
+    expect(rigs.all()[0]?.lastHeard).toBe("2026-12-27T12:00:00Z");
+    await clock.advance(LIMITS.savedMs - SECOND);
+    expect(rigs.heard).toHaveBeenCalledTimes(2);
+    await clock.advance(SECOND);
+    expect(rigs.all()[0]?.lastHeard).toBe("2026-12-27T12:00:02Z");
+    await clock.advance(LIMITS.silentMs);
+    expect(rigs.heard).toHaveBeenCalledTimes(3);
+  });
+
+  it("that could not be written when the rig fell silent is tried again", async () => {
+    const { key, send, clock, rigs } = await desk();
+    await send(key, state());
+    await clock.advance(5 * SECOND);
+    await send(key, state());
+    rigs.heard.mockRejectedValueOnce(new Error("locked"));
+    await clock.advance(LIMITS.silentMs);
+    expect(rigs.all()[0]?.lastHeard).toBe("2026-12-27T12:00:00Z");
+    await clock.advance(LIMITS.savedMs);
+    expect(rigs.all()[0]?.lastHeard).toBe("2026-12-27T12:00:05Z");
+    await clock.advance(LIMITS.silentMs);
+    expect(rigs.heard).toHaveBeenCalledTimes(3);
+  });
+
   it("that cannot be written does not refuse the state, and is tried ten seconds later", async () => {
     const { key, send, clock, rigs, look } = await desk();
     rigs.heard.mockRejectedValueOnce(new Error("locked"));

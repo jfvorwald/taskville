@@ -21,9 +21,13 @@ export const hasCode = (error: unknown, code: string): boolean =>
 /**
  * The text of a file of this account's own, or undefined where there is none. As the engine reads a
  * token file (`auth/token-file.ts`): no link, a regular file, this account's, and none of the
- * `forbidden` mode bits.
+ * `forbidden` mode bits. `repair` is what to do about one that others could write to.
  */
-export function readOwn(path: string, forbidden: number): string | undefined {
+export function readOwn(
+  path: string,
+  forbidden: number,
+  repair = `Replace it from a source you trust, then run: chmod 600 ${path}`,
+): string | undefined {
   let file: number;
   try {
     // Without O_NONBLOCK, opening a FIFO would wait for somebody to write to it.
@@ -41,7 +45,11 @@ export function readOwn(path: string, forbidden: number): string | undefined {
       throw new UntrustedError(`${path} belongs to another account.`);
     }
     if ((stats.mode & forbidden) !== 0) {
-      throw new UntrustedError(`${path} is open to others; run: chmod 600 ${path}`);
+      throw new UntrustedError(
+        (stats.mode & 0o022) !== 0
+          ? `${path} can be written by others, so what it holds cannot be trusted. ${repair}`
+          : `${path} is open to others; run: chmod 600 ${path}`,
+      );
     }
     return readFileSync(file, "utf8");
   } finally {

@@ -14,7 +14,7 @@ const USAGE = `Usage:
   relay cancel <name>       end a rig's key and take it out of the view
   relay list                the rigs and when each was last heard
   relay serve --keys <file> [--port <n>]
-                            listen on 127.0.0.1 (port ${DEFAULT_PORT})
+                            listen on 127.0.0.1 (port ${DEFAULT_PORT}; 0 or 1024 and up)
 
   --keys is a local file of the public keys sign-ins are checked with, as {"keys": [...]}.
   Nothing is fetched from anywhere.
@@ -25,8 +25,9 @@ Environment:
   ACCESS_AUD             the Access application's audience tag
   ACCESS_ALLOWED_EMAILS  who may look, separated by commas; nobody if empty
 
-A change of these needs a restart. An open view ends after 10 minutes at the latest and comes
-back through the sign-in.`;
+The keys file is read once, at the start. A change of it, or of these, needs a restart, which
+ends every view. An open view ends after 10 minutes at the latest and comes back through the
+sign-in.`;
 
 const PROBLEMS: Record<RigsError["code"], string> = {
   bad_name: "A name is 1 to 24 characters that can all be seen.",
@@ -56,7 +57,7 @@ async function serveCommand(path: string, { port, keys }: Serve, io: Io): Promis
   const relay = await serveRelay({
     rigsPath: path,
     port,
-    access: { teamDomain: ACCESS_TEAM_DOMAIN, audience: ACCESS_AUD, fetch: keysFile(keys) },
+    access: { teamDomain: ACCESS_TEAM_DOMAIN, audience: ACCESS_AUD, fetch: await keysFile(keys) },
     allowed: () => allowed,
     log: (code, count) => io.out(`${code} ${count}`),
   });
@@ -81,8 +82,10 @@ function serveArguments(args: string[]): Serve | undefined {
       options: { port: { type: "string" }, keys: { type: "string" } },
     });
     const { port = String(DEFAULT_PORT), keys } = values;
-    if (!keys || !/^\d{1,5}$/.test(port) || Number(port) > 65_535) return undefined;
-    return { port: Number(port), keys };
+    const number = /^\d{1,5}$/.test(port) ? Number(port) : Number.NaN;
+    // Not the system's ports: on 80 a browser leaves the port out of Host, and it would be refused.
+    if (!keys || !(number === 0 || (number >= 1024 && number <= 65_535))) return undefined;
+    return { port: number, keys };
   } catch {
     return undefined;
   }
