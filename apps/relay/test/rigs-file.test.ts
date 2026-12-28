@@ -84,7 +84,12 @@ describe("the rigs file", () => {
     // What others could write is not made good by closing it to them.
     for (const loose of [0o660, 0o620, 0o602]) {
       chmodSync(path, loose);
-      for (const words of ["cannot be trusted", `chmod 600 ${path}`, "relay list", "cancel"]) {
+      for (const words of [
+        "cannot be trusted",
+        "Stop the relay",
+        "remove that file",
+        "add every rig anew",
+      ]) {
         await refused(file, words);
       }
       expect(mode(path)).toBe(loose);

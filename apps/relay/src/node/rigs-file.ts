@@ -81,18 +81,22 @@ function inTheWay(lock: string): string {
 function createLock(lock: string): void {
   const file = openSync(lock, "wx", 0o600);
   try {
-    writeFileSync(file, `${process.pid}\n`);
+    try {
+      writeFileSync(file, `${process.pid}\n`);
+    } finally {
+      closeSync(file);
+    }
   } catch (error) {
     rmSync(lock, { force: true });
     throw error;
-  } finally {
-    closeSync(file);
   }
 }
 
 export function rigsFile(path: string): RigsFile {
-  // Closing the file to others does not undo what they may have written in it.
-  const repair = `Run: chmod 600 ${path}, then "relay list". Cancel what you do not know and add it anew. The list shows no keys, so to be sure none was swapped, cancel and add every rig.`;
+  // Closing the file to others does not undo what they may have written in it, and the list shows no
+  // keys, so one swapped under a familiar name would not be seen.
+  const repair =
+    "Stop the relay, remove that file and add every rig anew: a key may have been swapped.";
 
   function read(): Rig[] {
     let text: string | undefined;

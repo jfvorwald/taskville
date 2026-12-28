@@ -8,25 +8,33 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { rigsFile } from "../src/node/rigs-file.ts";
 
 /** `write` is run once, in the middle of the next write of the rigs: after the read, before the
- * rename. `full` leaves no room for what goes into a lock. */
+ * rename. `full` leaves no room for what goes into a lock, said when it is written or, as some file
+ * systems do, only when it is closed. */
 const during = vi.hoisted(() => ({
   write: undefined as undefined | (() => void),
   locks: 0,
-  full: false,
+  lock: undefined as undefined | number,
+  full: undefined as undefined | "written" | "closed",
 }));
+const noRoom = () => Object.assign(new Error("no room"), { code: "ENOSPC" });
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
   return {
     ...fs,
     openSync: (...args: Parameters<typeof fs.openSync>) => {
-      if (String(args[0]).endsWith(".lock")) during.locks++;
-      return fs.openSync(...args);
+      const lock = String(args[0]).endsWith(".lock");
+      if (lock) during.locks++;
+      const file = fs.openSync(...args);
+      if (lock) during.lock = file;
+      return file;
+    },
+    closeSync: (file: number) => {
+      fs.closeSync(file);
+      if (during.full === "closed" && file === during.lock) throw noRoom();
     },
     writeFileSync: (...args: Parameters<typeof fs.writeFileSync>) => {
       // The rigs begin with a brace; a lock holds a process number.
-      if (during.full && args[1] === `${process.pid}\n`) {
-        throw Object.assign(new Error("no room"), { code: "ENOSPC" });
-      }
+      if (during.full === "written" && args[1] === `${process.pid}\n`) throw noRoom();
       if (String(args[1]).startsWith("{")) {
         const run = during.write;
         during.write = undefined;
@@ -58,16 +66,19 @@ it("last heard tries the lock once and gives up at once", async () => {
   expect(during.locks).toBe(1);
 });
 
-it("a lock whose process number cannot be written is taken away again", async () => {
-  const file = rigsFile(join(dir, "rigs.json"));
-  await file.add("Desk");
-  during.full = true;
-  await expect(file.cancel("Desk")).rejects.toMatchObject({ code: "ENOSPC" });
-  during.full = false;
-  expect(readdirSync(dir)).toEqual(["rigs.json"]);
-  await file.cancel("Desk");
-  expect(await file.list()).toEqual([]);
-});
+it.each(["written", "closed"] as const)(
+  "a lock that cannot be %s is taken away again",
+  async (when) => {
+    const file = rigsFile(join(dir, "rigs.json"));
+    await file.add("Desk");
+    during.full = when;
+    await expect(file.cancel("Desk")).rejects.toMatchObject({ code: "ENOSPC" });
+    during.full = undefined;
+    expect(readdirSync(dir)).toEqual(["rigs.json"]);
+    await file.cancel("Desk");
+    expect(await file.list()).toEqual([]);
+  },
+);
 
 it("a cancel between the read and the save of last heard stays a cancel", async () => {
   const path = join(dir, "rigs.json");
