@@ -47,6 +47,7 @@ export function Panel(props: { agentId: string; ownId: string; store: DataStore 
       <section data-testid="watch-panel" aria-label="Agent" style={tinted(card)}>
         <h2>
           <bdi>{card.name}</bdi>
+          {card.mark !== undefined && <span> {card.mark}</span>}
         </h2>
         <p>
           {card.project !== undefined && <bdi>{card.project}</bdi>}

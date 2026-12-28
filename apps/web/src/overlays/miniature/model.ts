@@ -52,6 +52,8 @@ export interface Card {
   readonly name: string;
   /** The time that tells namesakes apart, set off from the name. */
   readonly time?: string;
+  /** A fed page's other such sign, which stands apart from a name that was sent (M12.06). */
+  readonly mark?: string;
   readonly project?: string;
   /** The computer the agent runs on, where the page is fed by several (M12.06). */
   readonly rig?: string;
@@ -291,6 +293,31 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
     }
   }
 
+  /**
+   * A fed page's name is the one that was sent, whole, however it reads, and its time is the start
+   * that was sent and no other (M12.06).
+   */
+  function sent(
+    { agent }: Person,
+    painted: string,
+    timeZone: string,
+  ): Pick<Card, "name" | "time" | "mark"> {
+    const identity = identities?.get(agent.key);
+    const startedAt = agent.session?.startedAt;
+    // Where the start tells namesakes apart it may need its seconds for that.
+    const time =
+      identity?.from === "time"
+        ? identity.suffix
+        : startedAt === undefined
+          ? undefined
+          : localTime(startedAt, timeZone);
+    return {
+      name: identity?.name ?? painted,
+      ...(time === undefined ? {} : { time }),
+      ...(identity?.from === "sign" ? { mark: identity.suffix as string } : {}),
+    };
+  }
+
   function build(input: ModelInput): Card[] {
     const known = people(input);
     dueAt = Number.POSITIVE_INFINITY;
@@ -347,17 +374,20 @@ export function createCardModel(kept = { live: new Map(), history: new Map() } a
       }
       painted.set(row.id, kept);
       const second = oneQuoted([row.name, action], lines);
-      // Several computers feed the page: the card says which, and always since when.
+      // Several computers feed the page: the card says which.
       const rig = (person?.agent.agent as Fed | undefined)?.rig;
-      const startedAt = rig === undefined ? undefined : person?.agent.session?.startedAt;
-      const time =
-        split?.[2] ?? (startedAt === undefined ? undefined : localTime(startedAt, input.timeZone));
+      const said =
+        rig === undefined || input.privacy
+          ? {
+              name: split?.[1] ?? row.name,
+              ...(split?.[2] === undefined ? {} : { time: split[2] }),
+            }
+          : sent(person as Person, row.name, input.timeZone);
       const card: Card = {
         key: `agent:${row.id}`,
         agentId: row.id,
         ...(person === undefined ? {} : { projectId: person.project.projectId }),
-        name: split?.[1] ?? row.name,
-        ...(time === undefined ? {} : { time }),
+        ...said,
         ...(rig === undefined ? {} : { rig }),
         ...(description?.project === undefined ? {} : { project: description.project }),
         action,

@@ -567,6 +567,63 @@ describe("what rigs send", () => {
     expect(rigNames()[1]).toBe("Spool Heron · online");
   });
 
+  describe("a name that reads like a time", () => {
+    const NAME = "Build 12:34";
+    const START = "2026-12-28T08:05Z";
+    const began = new Date(START).toLocaleTimeString("en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    const named = (...agents: unknown[]) => {
+      const rig = one("Paper Tern", agents);
+      return { rigs: [{ ...rig, state: { ...rig.state, sessionName: NAME } }] };
+    };
+    /** What stands in a card's heading between its mark or number and its project. */
+    const headings = () =>
+      cards()
+        .map((card) =>
+          [...(card.firstElementChild?.children ?? [])].slice(1, -1).map((e) => e.textContent),
+        )
+        .sort();
+    const sheet = () => panel()?.querySelector("h2")?.textContent ?? "";
+    const openPanel = async () => {
+      await act(async () => (cards()[0] as HTMLElement).click());
+      await expect.poll(panel, WAIT).not.toBeNull();
+    };
+
+    it("is the whole name, with no start where none was sent", async () => {
+      await mount({ first: named(agent(1)) });
+      await expect.poll(headings, WAIT).toEqual([[NAME]]);
+      await openList();
+      await expect.poll(rows, WAIT).toHaveLength(1);
+      expect(rows()[0]?.querySelector("bdi")?.textContent).toBe(NAME);
+      await openPanel();
+      expect(sheet()).toBe(NAME);
+      expect(panel()?.textContent).not.toContain("Started");
+    });
+
+    it("has the start that was sent beside it", async () => {
+      await mount({ first: named(agent(1, { start: START })) });
+      await expect.poll(headings, WAIT).toEqual([[NAME, began]]);
+      await openPanel();
+      expect(sheet()).toBe(NAME);
+      expect(panel()?.textContent).toContain(`Started ${began}`);
+    });
+
+    it("keeps what tells namesakes apart out of the name", async () => {
+      await mount({ first: named(agent(1), agent(2)) });
+      await expect.poll(headings, WAIT).toEqual([
+        [NAME, expect.stringMatching(/^#/)],
+        [NAME, expect.stringMatching(/^#/)],
+      ]);
+      expect(new Set(headings().map((heading) => heading[1])).size).toBe(2);
+      await openPanel();
+      expect(panel()?.querySelector("h2 bdi")?.textContent).toBe(NAME);
+      expect(sheet()).toMatch(/^Build 12:34 ?#/);
+      expect(panel()?.textContent).not.toContain("Started");
+    });
+  });
+
   describe("a city that empties", () => {
     const crowd = (size: number) => ({
       rigs: [
