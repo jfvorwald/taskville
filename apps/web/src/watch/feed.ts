@@ -1,6 +1,7 @@
 import type { WatchActivity, WatchAgent } from "../../../../packages/protocol/src/index.ts";
 import type { CityStore } from "../data/city.ts";
 import { type Placed, projectState } from "./city.ts";
+import { forgetUntold } from "./forget.ts";
 import type { RigView } from "./view.ts";
 
 // M12.06: the views of one page put into the city, one after another. What the page remembers
@@ -107,6 +108,8 @@ export function createFeed(now: () => number) {
       const silent = new Set<string>();
       const shown = new Set<string>();
       const told = new Set<string>();
+      /** The project each of them is told of in. */
+      const toldIn = new Map<string, string>();
       /** Projects whose agents, and rigs whose projects, a bound cut. */
       const cut = new Set<string>();
       const lines = rigs.map((rig): RigLine => {
@@ -121,6 +124,7 @@ export function createFeed(now: () => number) {
           const agents = project.agents.map((agent): Placed => {
             const id = `${key}:${agent.id}`;
             told.add(id);
+            toldIn.set(id, projectId);
             const parent = agent.parent === undefined ? undefined : `${key}:${agent.parent}`;
             const since = sinceOf(id, projectId, agent.activity);
             return { agent, id, parent, since, request: requestOf(id, projectId, agent) };
@@ -150,9 +154,13 @@ export function createFeed(now: () => number) {
         put.delete(projectId);
         city.removeProject(projectId);
       }
-      forget(told, (id, project) => {
-        const rig = id.slice(0, id.indexOf(":"));
-        return silent.has(rig) || cut.has(shown.has(project) ? project : rig);
+      const rigOf = (id: string) => id.slice(0, id.indexOf(":"));
+      const mayBeThere = (id: string, project: string) =>
+        silent.has(rigOf(id)) || cut.has(shown.has(project) ? project : rigOf(id));
+      forget(told, mayBeThere);
+      forgetUntold({
+        agent: (project, id) => toldIn.get(id) === project || mayBeThere(id, project),
+        project: (id) => shown.has(id) || silent.has(rigOf(id)) || cut.has(rigOf(id)),
       });
       followed = online;
       return lines;

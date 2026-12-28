@@ -566,6 +566,37 @@ describe("what rigs send", () => {
     expect(rigNames()[1]).toBe("Spool Heron · online");
   });
 
+  it("numbers a new request from one, whatever projects came and went before it", async () => {
+    const asker = (project: number) => ({
+      rigs: [
+        {
+          name: "Paper Tern",
+          online: true,
+          state: {
+            sessionName: "Tern",
+            projects: [
+              {
+                id: project.toString(16).padStart(16, "0"),
+                name: "Kite Fen",
+                agents: [agent(project, { activity: "needs_you" })],
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const numbers = () => asking().map((card) => card.getAttribute("aria-keyshortcuts"));
+    await mount({ first: asker(1) });
+    await expect.poll(numbers, WAIT).toEqual(["1"]);
+    for (const next of [2, 3]) {
+      await show(asker(next));
+      await expect
+        .poll(() => asking().map((c) => c.dataset.project), WAIT)
+        .toEqual([`r1:${next.toString(16).padStart(16, "0")}`]);
+      await expect.poll(numbers, WAIT).toEqual(["1"]);
+    }
+  });
+
   it("stands 200 agents, with a circle, a missing parent and an ID twice", async () => {
     const many = Array.from({ length: 196 }, (_, at) => agent(at + 10));
     const odd = [helper(1, 2), helper(2, 1), helper(3, 999), agent(3), agent(4)];
