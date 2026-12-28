@@ -61,7 +61,7 @@ describe.runIf(process.platform !== "win32")("on Windows without the tool that c
     const home = temp();
     const lock = join(home, "watch.lock");
     writeFileSync(lock, `${process.pid}\n`, { mode: 0o600 });
-    for (const command of [["status"], ["status", "--json"], ["name"]]) {
+    for (const command of [["status"], ["status", "--json"], ["name"], ["on", "--yes"]]) {
       const result = await cli(["watch", ...command, "--home", home], { platform: "win32" });
       expect([result.code, result.stdout]).toEqual([5, ""]);
       expect(result.stderr).toMatch(SENTENCE);

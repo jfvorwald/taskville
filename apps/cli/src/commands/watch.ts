@@ -167,6 +167,9 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
   );
   const { home } = context;
   const relay = typeof values.relay === "string" ? values.relay : DEFAULT_RELAY;
+  // Before a preview made without the names that could not be read.
+  const refusal = failedHome(io, home);
+  if (refusal !== undefined) fail(refusal, EXIT.auth);
   const running = sharing(home);
   if (running !== undefined) alreadyOn(running);
   // Before anything is read or made in the home: there may be no such home.
