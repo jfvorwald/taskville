@@ -327,6 +327,11 @@ describe("an agent's panel", () => {
     expect(text).toMatch(/Paper Tern|Spool Heron/);
     expect(text).toMatch(/Started \d\d:\d\d/);
     expect(document.querySelector('[data-testid="action-card"]')).toBeNull();
+    // Its close control stands in its own corner.
+    const sheet = (panel() as HTMLElement).closest("div")?.getBoundingClientRect() as DOMRect;
+    const close = page.getByRole("button", { name: "Close" }).element().getBoundingClientRect();
+    expect(close.left).toBeGreaterThan(sheet.left);
+    expect(close.right).toBeLessThanOrEqual(sheet.right);
     expect(panel()?.querySelectorAll('[role="tab"], input, textarea, pre, a')).toHaveLength(0);
     for (const never of NEVER) expect(text).not.toMatch(never);
     await userEvent.keyboard("{Escape}");

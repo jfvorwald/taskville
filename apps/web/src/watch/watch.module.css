@@ -72,7 +72,6 @@
 .panel {
   box-sizing: border-box;
   width: 100%;
-  max-width: 360px;
   max-height: 100%;
   overflow-y: auto;
   padding: 14px 16px;
