@@ -440,6 +440,21 @@ describe("a name does not wander", () => {
     expect(view.places()).toEqual(before);
   });
 
+  it("gives a small robot a session's room once it is drawn as one, where it stands", async () => {
+    const { view, before } = await scene();
+    const review = view.signs().find(({ id }) => id === "review")?.box as DOMRect;
+    const middle = (review.left + review.right) / 2;
+    const at = view.ground(middle, review.bottom + 66 * view.scale());
+    const who = { id: "orphan", x: at.x, z: at.z };
+    put([{ ...who, orphan: true }]);
+    await view.frames();
+    expect(view.places()).toEqual(before);
+    put([who]);
+    await view.frames();
+    expect(view.covering([who])).toEqual([]);
+    expect(view.places()).not.toEqual(before);
+  });
+
   it("keeps clear of nobody who has no body: the one behind the crew's marker", async () => {
     const { view, under, before } = await scene();
     drawnHelpers(worldAnchors).set("hidden", null);

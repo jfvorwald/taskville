@@ -78,17 +78,20 @@ function lookAround({ stand, stir }: Crowd): { stirred: boolean; changed: boolea
     if (head === undefined || drawnHelpers(worldAnchors).get(id) === null) continue;
     here.add(id);
     const [x, y, z] = head;
+    const small = y < SMALL_BELOW;
     const stood = stand.get(id);
-    if (stood && stayed(stood, x, z)) {
+    if (stood && stood.small === small && stayed(stood, x, z)) {
       changed ||= stood.asking !== urgent;
       stood.asking = urgent;
       continue;
     }
     changed = stand.delete(id) || changed;
     const moving = stir.get(id);
-    if (moving) moving.asking = urgent;
-    else {
-      stir.set(id, { x, z, small: y < SMALL_BELOW, asking: urgent, seen: false });
+    if (moving) {
+      moving.asking = urgent;
+      moving.small = small;
+    } else {
+      stir.set(id, { x, z, small, asking: urgent, seen: false });
       stirred = true;
     }
   }
@@ -212,8 +215,7 @@ export function PlaceSigns({ layout }: { layout: CityLayout }) {
       const head = worldAnchors.getAnchor(agentAnchorId(id));
       if (head === undefined) continue;
       const [wx, , wz] = head;
-      // Whoever draws the body says whether it is on a way: what the city said of a helper
-      // before the crew layer took it over is still there.
+      // Whoever draws the body says whether it is on a way.
       const onWay = drawnHelpers(worldAnchors).has(id) ? walkingHelpers : movingSessions;
       if (figure.seen && stayed(figure, wx, wz) && !onWay(worldAnchors).has(id)) {
         stir.delete(id);
