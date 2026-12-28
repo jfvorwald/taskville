@@ -2,7 +2,7 @@ import { chmodSync, lstatSync, mkdirSync } from "node:fs";
 import { homedir as osHomedir } from "node:os";
 import { join, resolve } from "node:path";
 import { loadOrCreateToken } from "../auth/token-file.ts";
-import { openPrivateHome } from "./private-files.ts";
+import { openPrivateHome, type RunPowerShell, usedHome } from "./private-files.ts";
 
 /** Raised when the Taskville home cannot be used safely. */
 export class HomeError extends Error {
@@ -31,15 +31,20 @@ export interface ResolveHomeOptions {
   env?: Record<string, string | undefined>;
   homedir?: string;
   cwd?: string;
+  /** Whose rules apply; absent is `process.platform`. */
+  platform?: string | undefined;
 }
 
-/** `--home`, else `$TASKVILLE_HOME`, else `~/.taskville`; always an absolute path. */
+/**
+ * `--home`, else `$TASKVILLE_HOME`, else `~/.taskville`; always an absolute path. On Windows it is
+ * the real folder behind any link above it (`private-files.ts`).
+ */
 export function resolveHome(options: ResolveHomeOptions = {}): string {
   const homedir = options.homedir ?? osHomedir();
   const cwd = options.cwd ?? process.cwd();
   const env = options.env ?? process.env;
   const raw = nonEmpty(options.flag) ?? nonEmpty(env.TASKVILLE_HOME) ?? join(homedir, ".taskville");
-  return resolve(cwd, expandTilde(raw, homedir));
+  return usedHome(resolve(cwd, expandTilde(raw, homedir)), options.platform);
 }
 
 export function homePaths(home: string): HomePaths {
@@ -67,9 +72,14 @@ export interface PreparedHome {
  * On Windows, which has no modes, the home's access list is set when it is created and checked
  * here (`private-files.ts`); no token is made or read unless it passes.
  */
-export function ensureHome(home: string, platform: string = process.platform): PreparedHome {
-  const paths = homePaths(home);
-  const problem = openPrivateHome(paths.home, { platform });
+export function ensureHome(
+  home: string,
+  platform: string = process.platform,
+  run?: RunPowerShell,
+): PreparedHome {
+  const paths = homePaths(usedHome(home, platform));
+  // Looked at again, whatever was found before: the tokens are written next.
+  const problem = openPrivateHome(paths.home, { platform, run, fresh: true });
   if (problem !== undefined) throw new HomeError(problem);
   ensurePrivateDir(paths.home);
   ensurePrivateDir(paths.spoolDir);
