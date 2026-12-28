@@ -1688,6 +1688,54 @@ describe("a card chosen while somebody walks", () => {
     expect(between(rect(found), own)).toBeGreaterThanOrEqual(30);
   });
 
+  // A request set far off, which may come back beside its robot.
+  const asker = body(500, 400);
+  const size = { width: 288, height: 104 };
+  const comesHome = (walking: Rect[], passers: Rect[]) =>
+    layoutCards({
+      viewport: VIEW,
+      reserved: [...CHROME, asker, ...passers],
+      people: [asker, ...passers],
+      walking,
+      cards: [{ id: "a", ...size, decision: true, body: asker, back: true }],
+      previous: new Map([["a", { left: 24, top: 80, ...size }]]),
+    }).placed[0] as PlacedCard;
+
+  it("keeps the same room where it comes home to its robot", () => {
+    // Just left of the place it would take, clear of the card and not of the room.
+    const passer = body(133, 300);
+    expect(between(rect(comesHome([], [passer])), passer)).toBeLessThan(30);
+    const home = comesHome([passer], [passer]);
+    expect(home.line).toBeUndefined();
+    expect(between(rect(home), passer)).toBeGreaterThanOrEqual(30);
+  });
+
+  it("comes home all the same where no place beside its robot has that room", () => {
+    const everywhere = { left: 0, top: 0, right: 1440, bottom: 900 };
+    expect(comesHome([everywhere], []).line).toBeUndefined();
+  });
+
+  it("keeps the same room where it leaves a door", () => {
+    const own = body(720, 450);
+    const door = { left: 700, top: 300, right: 730, bottom: 340 };
+    const passer = body(1049, 366);
+    const lay = (walking: Rect[], doors: Rect[], previous?: ReadonlyMap<string, PlacedCard>) =>
+      layoutCards({
+        viewport: VIEW,
+        reserved: [...CHROME, own, passer],
+        people: [own, passer],
+        walking,
+        doors,
+        cards: [{ id: "a", width: 250, height: 74, body: own }],
+        ...(previous === undefined ? {} : { previous }),
+      }).placed[0] as PlacedCard;
+    const over = new Map([["a", lay([], [])]]);
+    expect(between(rect(lay([], [door], over)), passer)).toBeLessThan(30);
+    const off = rect(lay([passer], [door], over));
+    expect(overlaps(off, door)).toBe(false);
+    expect(between(off, passer)).toBeGreaterThanOrEqual(30);
+  });
+
   it("is placed all the same where there is no such room", () => {
     // A view so low that every place for this card is within a few steps of them.
     const walker = { left: 0, top: 290, right: 460, bottom: 300 };

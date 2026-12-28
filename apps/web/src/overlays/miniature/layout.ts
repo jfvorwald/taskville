@@ -568,13 +568,18 @@ function placeOn(board: Board, card: LayoutCard): Candidate | undefined {
   return poor ?? edge ?? cheapest(board, card, everywhere(board.request, card));
 }
 
-/** Keeping clear of whoever walks, and up to them only where there is no other place. */
-function place(board: Board, card: LayoutCard): Candidate | undefined {
+/** A search keeping clear of whoever walks, and up to them only where that finds no place. */
+function clearOfWalkers(
+  board: Board,
+  card: LayoutCard,
+  search: (on: Board) => Candidate | undefined,
+): Candidate | undefined {
   const apart = card.pinned === true ? [] : (board.request.walking ?? []);
-  return (
-    (apart.length > 0 ? placeOn({ ...board, apart }, card) : undefined) ?? placeOn(board, card)
-  );
+  return (apart.length > 0 ? search({ ...board, apart }) : undefined) ?? search(board);
 }
+
+const place = (board: Board, card: LayoutCard): Candidate | undefined =>
+  clearOfWalkers(board, card, (on) => placeOn(on, card));
 
 /** The places a card of another size than before can have on the edges it had. */
 function regrown(card: LayoutCard, { left, top, width, height }: Before): Point[] {
@@ -600,15 +605,19 @@ function kept(board: Board, card: LayoutCard): Candidate | undefined {
   if (found === undefined) return undefined;
   const { body } = card;
   if (card.back === true && body !== undefined && isAway(body, found.box)) {
-    const home =
-      cheapest(board, card, beside(card, body), true) ?? nearby(board, card, body, true, CLOSE_BY);
+    const home = clearOfWalkers(
+      board,
+      card,
+      (on) =>
+        cheapest(on, card, beside(card, body), true) ?? nearby(on, card, body, true, CLOSE_BY),
+    );
     if (home !== undefined) return home;
   }
   const { width, height } = { ...card, ...last };
   const same = found === corner && width === card.width && height === card.height;
   if (found.overDoor && same && card.held !== true && body !== undefined) {
     // Off the door again as soon as there is a place right beside them, but not for longer words.
-    const free = cheapest(board, card, beside(card, body), true);
+    const free = clearOfWalkers(board, card, (on) => cheapest(on, card, beside(card, body), true));
     if (free !== undefined && !free.overDoor && free.cost < found.cost) return free;
   }
   const length = found.line === undefined ? 0 : lengthOf(found.line) / board.scale;
