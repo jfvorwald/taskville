@@ -2,7 +2,16 @@
 // engine writes its tokens. The publisher reads them itself, so no caller has to pass one in an
 // argument, an environment or a message. No error here says what a file holds.
 
-import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { loadOrCreateToken } from "@taskville/engine/src/auth/token-file.ts";
 import { CliError, EXIT } from "../errors.ts";
@@ -29,11 +38,43 @@ export function storeRigKey(home: string, key: string): void {
   renameSync(temp, path);
 }
 
+/**
+ * What the key file holds, under the checks the engine makes of its tokens: a plain file of this
+ * user, closed to others, and no link. The engine's own reading is not used, because it makes a
+ * missing file, and a key made up here would be no rig's.
+ */
+function readKeyFile(path: string): string {
+  let fd: number;
+  try {
+    // Without blocking, or a pipe in the file's place would hold the open.
+    const noFollow = constants.O_NOFOLLOW ?? 0;
+    fd = openSync(path, constants.O_RDONLY | noFollow | (constants.O_NONBLOCK ?? 0));
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT") throw refused(`No rig key at ${path}`);
+    if (code === "ELOOP") throw refused(`The key file ${path} is a symlink`);
+    throw error;
+  }
+  try {
+    const stats = fstatSync(fd);
+    if (!stats.isFile()) throw refused(`The key file ${path} is not a regular file`);
+    const uid = process.getuid?.();
+    if (uid !== undefined && stats.uid !== uid) {
+      throw refused(`The key file ${path} is owned by another user`);
+    }
+    if ((stats.mode & 0o077) !== 0) {
+      const mode = (stats.mode & 0o777).toString(8).padStart(3, "0");
+      throw refused(`The key file ${path} has mode ${mode}; run: chmod 600 ${path}`);
+    }
+    return readFileSync(fd, "utf8").trim();
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export function readRigKey(home: string): string {
   const path = join(home, RIG_KEY_FILE);
-  // Asked first, because the read below would make a missing file.
-  if (!existsSync(path)) throw refused(`No rig key at ${path}`);
-  const key = loadOrCreateToken(path);
+  const key = readKeyFile(path);
   if (!RIG_KEY.test(key)) throw refused(`The key file ${path} does not hold a rig key`);
   return key;
 }

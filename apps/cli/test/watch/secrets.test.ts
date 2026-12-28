@@ -11,10 +11,17 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { idSecret, readRigKey, storeRigKey } from "../../src/watch/secrets.ts";
 import { tempDir } from "../helpers.ts";
 import { rigKey } from "./helpers.ts";
+
+// Stands for a file that is there when it is looked for and gone when it is read.
+const seen = vi.hoisted(() => ({ everything: false }));
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  return { ...fs, existsSync: (path: string) => seen.everything || fs.existsSync(path) };
+});
 
 let home: ReturnType<typeof tempDir>;
 beforeEach(() => {
@@ -76,6 +83,16 @@ describe("the rig's key", () => {
     const said = refusal(() => readRigKey(home.path));
     expect(said).toMatch(/mode 644/);
     expect(said).not.toContain(key.slice(4));
+  });
+
+  it("is never made by reading, also where it vanishes just before", () => {
+    seen.everything = true;
+    try {
+      expect(refusal(() => readRigKey(home.path))).toMatch(/no rig key/i);
+    } finally {
+      seen.everything = false;
+    }
+    expect(readdirSync(home.path)).toEqual([]);
   });
 
   it("is refused through a link", () => {
