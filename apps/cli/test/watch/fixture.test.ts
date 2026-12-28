@@ -4,7 +4,6 @@
 
 import { createHmac, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
 import type { ProjectState } from "@taskville/domain/reducer";
 import { projectWatch } from "@taskville/domain/watch";
@@ -13,6 +12,27 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadMoment } from "../../../../fixtures/moments/index.ts";
 import { start } from "../../src/watch/publisher.ts";
 import { putKey, rigKey, type TestEngine, testEngine, testRelay } from "./helpers.ts";
+
+// Names no computer has, so that the search below does not depend on who runs it: an account
+// called "agent" would be found in every body. The engine asks the OS for the account's name.
+const ACCOUNT = "quillonback-account";
+const HOST = "quillonback-computer";
+vi.mock("node:os", async (original) => {
+  const os = await original<typeof import("node:os")>();
+  return {
+    ...os,
+    userInfo: () => ({ ...os.userInfo(), username: "quillonback-account" }),
+    hostname: () => "quillonback-computer",
+  };
+});
+
+/** Every string value of what was sent. The names of the fields are the contract's own. */
+const valuesOf = (value: unknown): string[] =>
+  typeof value === "string"
+    ? [value]
+    : typeof value === "object" && value !== null
+      ? Object.values(value).flatMap(valuesOf)
+      : [];
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -165,8 +185,8 @@ describe.each(["everyday", "busy"] as const)(
         "Brindlefin",
         canary.session_id,
         engine.home,
-        hostname(),
-        userInfo().username,
+        ACCOUNT,
+        HOST,
         run.key.slice(4),
         readFileSync(join(engine.home, "watch-id-secret"), "utf8").trim(),
         readFileSync(join(engine.home, "token"), "utf8").trim(),
@@ -175,10 +195,12 @@ describe.each(["everyday", "busy"] as const)(
       expect(canaries).toContain("canopy-layer.ts");
       expect(canaries).toContain("pnpm test -- canopy");
       const wire = bodies.join("\n");
-      expect([...canaries].filter((text) => wire.includes(text))).toEqual([]);
+      const sent = bodies.flatMap((body) => valuesOf(JSON.parse(body))).join("\n");
+      expect([...canaries].filter((text) => sent.includes(text))).toEqual([]);
       // And the engine does hold them.
       const snapshot = JSON.stringify(await engine.api("GET", "/v1/projects/kite-fen/snapshot"));
       expect(snapshot).toContain("canary-command-words");
+      expect(snapshot).toContain(ACCOUNT);
       expect(wire).toContain('"needs_you"');
       expect(wire).toContain('"helper"');
     });

@@ -197,8 +197,11 @@ export async function between(
   change: { session?: string; dropObserver?: boolean } = {},
 ) {
   const asked: { method: string; path: string; headers: IncomingHttpHeaders }[] = [];
+  /** Answers the publisher still holds on to, of which the stream stays open. */
+  const held = new Set<ServerResponse>();
   const server = createServer((req, res) => {
     asked.push({ method: req.method ?? "", path: req.url ?? "", headers: req.headers });
+    held.add(res);
     const headers: Record<string, string> = {
       ...(req.headers as Record<string, string>),
       host: `127.0.0.1:${engine.port}`,
@@ -217,7 +220,10 @@ export async function between(
       },
     );
     forward.on("error", () => res.destroy());
-    res.on("close", () => forward.destroy());
+    res.on("close", () => {
+      held.delete(res);
+      forward.destroy();
+    });
     forward.end();
   });
   const port = await listen(server, 0, "127.0.0.1");
@@ -225,7 +231,12 @@ export async function between(
     join(engine.home, "engine.json"),
     JSON.stringify({ url: `http://127.0.0.1:${port}`, pid: process.pid }),
   );
-  return { asked, close: () => shut(server) };
+  return {
+    asked,
+    url: `http://127.0.0.1:${port}`,
+    open: () => held.size,
+    close: () => shut(server),
+  };
 }
 
 const everyday = loadMoment("everyday");

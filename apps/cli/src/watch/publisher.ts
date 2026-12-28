@@ -10,6 +10,7 @@ import { createHmac } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { projectWatch, type WatchInput } from "@taskville/domain/watch";
 import { encodeWatchState } from "@taskville/protocol";
+import { discoverUrl, type Io } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { relayAddress } from "./address.ts";
 import { type EngineProblem, followEngine } from "./reader.ts";
@@ -70,6 +71,15 @@ export function start({ home, relay, names, log }: PublisherOptions) {
       "The relay must be http://127.0.0.1:<port> or http://[::1]:<port>",
     );
   }
+  // The engine would be given the rig's key. Its record counts also when that engine is gone, as
+  // it may come back there. It listens on 127.0.0.1 only.
+  const anyProcess: Pick<Io, "isAlive"> = { isAlive: () => true };
+  const engine = discoverUrl(anyProcess as Io, home);
+  if (address.host === "127.0.0.1" && engine !== undefined) {
+    if (new URL(engine).port === String(address.port)) {
+      throw new CliError(EXIT.failure, "The relay cannot be at the engine's own address");
+    }
+  }
   const client = relayClient(address, readRigKey(home));
   const secret = idSecret(home);
   const hash = (message: string) => createHmac("sha256", secret).update(message).digest();
@@ -101,19 +111,20 @@ export function start({ home, relay, names, log }: PublisherOptions) {
 
   /** The bytes to send now, projected again only when a state changed. */
   const source = (): string | undefined => {
-    const projects = reader.states();
-    if (projects === undefined) return undefined;
-    if (changed) {
-      changed = false;
-      try {
+    // All of it inside: a state the engine sends wrong must not end the process from the timer.
+    try {
+      const projects = reader.states();
+      if (projects === undefined) return undefined;
+      if (changed) {
+        changed = false;
         bytes = encodeWatchState(projectWatch({ projects, names, hash }));
         problem("projection", undefined);
-      } catch {
-        // Never the message: it can quote a recorded time or a name. Nothing older is sent
-        // instead, so the rig goes offline rather than show what is no longer so.
-        bytes = undefined;
-        problem("projection", "projection_failed");
       }
+    } catch {
+      // Never the message: it can quote a recorded time or a name. Nothing older is sent
+      // instead, so the rig goes offline rather than show what is no longer so.
+      bytes = undefined;
+      problem("projection", "projection_failed");
     }
     return bytes;
   };
@@ -178,7 +189,7 @@ export function start({ home, relay, names, log }: PublisherOptions) {
       relay,
       since,
       state: phase,
-      engine: phase === "running" && reader.states() !== undefined ? "following" : "not_following",
+      engine: phase === "running" && reader.whole() ? "following" : "not_following",
       ...(sent === undefined ? {} : { sent }),
       ...(answered === undefined ? {} : { answer: answered }),
       problems: [...problems.values()],

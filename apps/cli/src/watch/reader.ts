@@ -138,6 +138,8 @@ export function followEngine(options: ReaderOptions) {
 
   const ended = follow();
   return {
+    /** Whether every project's state is there. */
+    whole: (): boolean => whole,
     /** Every project's state, or undefined while they are not all there. */
     states: (): ProjectState[] | undefined =>
       whole
