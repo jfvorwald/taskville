@@ -1,0 +1,478 @@
+// Taskville's hook program (M13.03): on Windows it does the work of the shell shims, run by the
+// same Node as the engine, with no shell, curl or Git Bash. It keeps their rules
+// (apps/cli/docs/hooks-security.md); test/shim/both-ways.test.ts holds both to one table.
+//
+//   node taskville-hook.mjs <claude-code|codex> tool       <home> <url> <sid>
+//   node taskville-hook.mjs <claude-code|codex> context    <home> <url> <sid> <event> [--prompt-line]
+//   node taskville-hook.mjs codex               permission <home> <url> <sid>
+//
+// Everything it needs is an argument, because an agent cannot set variables for one hook. <sid> is
+// the SID of the home's owner on Windows, and "-" elsewhere. It always exits 0 and prints nothing,
+// but for the permission answer the engine wrote.
+
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import {
+  accessSync,
+  appendFileSync,
+  chmodSync,
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { Agent, request } from "node:http";
+import { join, resolve } from "node:path";
+
+const CAP = 5 * 1024 * 1024 - 1024;
+const PERMISSION_CAP = 1024 * 1024;
+const ANSWER_CAP = 6400;
+const LOCK_TRIES = 20;
+const LOCK_NAP_MS = 50;
+const WINDOWS = process.platform === "win32";
+
+const ALLOW =
+  '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}';
+const DENY_HEAD =
+  '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"';
+const DENY_TAIL = '"}}}';
+
+const [provider, mode, homeArg, urlArg, sid, event, optIn] = process.argv.slice(2);
+
+// --- Files and directories --------------------------------------------------
+
+function stats(path) {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+/**
+ * True when nobody but the owner can write the directory or file. On Windows the mode says nothing
+ * (it is always 0666), so the access list decides: only the owner, SYSTEM and Administrators may
+ * have an entry that allows anything. icacls /save writes the list with SIDs, which no display
+ * language changes. It does not write the owner; the installer and the engine check that.
+ */
+function onlyOurs(path, found, home) {
+  if (!WINDOWS) {
+    return found.uid === process.geteuid() && (found.mode & 0o022) === 0;
+  }
+  const saved = join(home, `.acl-${randomUUID()}`);
+  try {
+    const icacls = join(process.env.SystemRoot, "System32", "icacls.exe");
+    const ran = spawnSync(icacls, [path, "/save", saved, "/q"], {
+      stdio: "ignore",
+      timeout: 2000,
+      windowsHide: true,
+    });
+    if (ran.status !== 0) return false;
+    return allowsOnly(readFileSync(saved, "utf16le").split("\n")[1]?.trim() ?? "", sid);
+  } finally {
+    rmSync(saved, { force: true });
+  }
+}
+
+/** Whether an access list in SDDL allows nothing to anybody else. Unread is not allowed. */
+function allowsOnly(sddl, owner) {
+  const list = /^D:[A-Z]*((?:\([^()]*\))+)$/.exec(sddl)?.[1];
+  if (list === undefined || !/^S-1-[0-9-]+$/.test(owner)) return false;
+  const trusted = ["SY", "BA", "S-1-5-18", "S-1-5-32-544", owner];
+  // LA is how SDDL writes the built-in administrator, account 500 of this computer.
+  if (owner.endsWith("-500")) trusted.push("LA");
+  return list
+    .slice(1, -1)
+    .split(")(")
+    .every((entry) => {
+      const fields = entry.split(";");
+      return fields.length === 6 && (fields[0] === "D" || trusted.includes(fields[5]));
+    });
+}
+
+/** The path is a directory, or a file, that is what it says and ours. A junction is a link. */
+function isPrivate(path, home, kind = "isDirectory") {
+  const found = stats(path);
+  if (found === undefined || found.isSymbolicLink() || !found[kind]()) return false;
+  return onlyOurs(path, found, home);
+}
+
+/** The Taskville home, absolute. A network share cannot be judged, so it is none. */
+function homeDirectory(create) {
+  if (!homeArg || (WINDOWS && /^[\\/]{2}/.test(homeArg))) return undefined;
+  const home = resolve(homeArg);
+  if (create && stats(home) === undefined) {
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+  }
+  return isPrivate(home, home) ? home : undefined;
+}
+
+/** A file's bytes from the start, at most `most` of them; a link or another kind is none. */
+function readSmall(path, most = 4096) {
+  if (stats(path)?.isFile() !== true) return undefined;
+  const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const bytes = Buffer.alloc(most);
+    return bytes.toString("utf8", 0, readSync(fd, bytes, 0, most, null));
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// --- Input ------------------------------------------------------------------
+
+function read(fd, into) {
+  for (;;) {
+    try {
+      return readSync(fd, into, 0, into.length, null);
+    } catch (error) {
+      if (error.code === "EOF") return 0;
+      if (error.code !== "EAGAIN") throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+  }
+}
+
+/** Standard input, at most one byte over `cap`, which says there was more. */
+function input(cap) {
+  const parts = [];
+  const chunk = Buffer.alloc(65536);
+  let size = 0;
+  while (size <= cap) {
+    const count = read(0, chunk);
+    if (count === 0) break;
+    parts.push(Buffer.from(chunk.subarray(0, count)));
+    size += count;
+  }
+  return Buffer.concat(parts).subarray(0, cap + 1);
+}
+
+/** Reads what is left, so the agent never writes into a closed pipe. */
+function drain() {
+  const rest = Buffer.alloc(65536);
+  try {
+    while (read(0, rest) > 0);
+  } catch {
+    // Nothing to read.
+  }
+}
+
+// --- The engine -------------------------------------------------------------
+
+const origin = (url) =>
+  url.replace(/(?<=.)\/+$/, "").replace(/^http:\/\/localhost:/, "http://127.0.0.1:");
+
+/** The port of the recorded, living engine at the address this hook was installed with. */
+function enginePort(home) {
+  const target = origin(urlArg || "http://127.0.0.1:4807");
+  const port = /^http:\/\/127\.0\.0\.1:([0-9]{1,5})$/.exec(target)?.[1];
+  if (port === undefined) return undefined;
+  const info = readSmall(join(home, "engine.json"))?.replace(/[\r\n]/g, "");
+  if (info === undefined || !info.startsWith("{") || !info.endsWith("}")) return undefined;
+  const url = /^.*"url":"([^"\\]*)"/.exec(info)?.[1];
+  const pid = /^.*"pid":([0-9]*)[,}]/.exec(info)?.[1] ?? "";
+  if (!url || origin(url) !== target || !/^[0-9]{1,7}$/.test(pid) || Number(pid) === 0) {
+    return undefined;
+  }
+  return isRunning(Number(pid)) ? Number(port) : undefined;
+}
+
+function isRunning(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function token(home, name) {
+  const first = readSmall(join(home, name))?.split("\n")[0] ?? "";
+  return /^[A-Za-z0-9_-]{32,4000}$/.test(first) ? first : undefined;
+}
+
+/**
+ * One POST to 127.0.0.1, on an agent of its own, so that no proxy of the environment and no
+ * redirect is followed. Undefined for any failure; `keep` reads at most that much of the answer.
+ */
+function post(port, path, bearer, body, timeout, keep = 0) {
+  return new Promise((done) => {
+    const sent = request(
+      {
+        host: "127.0.0.1",
+        port,
+        path,
+        method: "POST",
+        agent: new Agent(),
+        signal: AbortSignal.timeout(timeout),
+        headers: {
+          authorization: `Bearer ${bearer}`,
+          "content-type": "application/json",
+          "content-length": body.length,
+          "user-agent": "taskville-hook",
+        },
+      },
+      (answer) => {
+        const status = answer.statusCode;
+        const parts = [];
+        let size = 0;
+        const finish = (body) => {
+          done({ status, body });
+          sent.destroy();
+        };
+        if (keep === 0) return finish(undefined);
+        answer.on("data", (part) => {
+          parts.push(part);
+          size += part.length;
+          if (size > keep) finish(undefined);
+        });
+        answer.on("end", () => finish(Buffer.concat(parts)));
+        answer.on("error", () => done(undefined));
+      },
+    );
+    sent.on("error", () => done(undefined));
+    sent.end(body);
+  });
+}
+
+// --- The spool --------------------------------------------------------------
+// The layout and the lock are the shims' (claude-code-shim.sh, "Spool").
+
+function claim(dir) {
+  try {
+    mkdirSync(dir, { mode: 0o700 });
+  } catch {
+    return false;
+  }
+  try {
+    writeFileSync(join(dir, "pid"), `${process.pid}\n`, { flag: "wx", mode: 0o600 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const owner = (dir) => (readSmall(join(dir, "pid")) ?? "").split("\n")[0];
+
+function drop(dir) {
+  rmSync(join(dir, "pid"), { force: true });
+  try {
+    rmdirSync(dir);
+  } catch {
+    // Somebody claimed it meanwhile.
+  }
+}
+
+function breakStaleLock(lock) {
+  const breaker = `${lock}.break`;
+  if (!claim(breaker)) return false;
+  try {
+    const held = owner(lock);
+    let stale = false;
+    if (held === "") stale = Date.now() - (stats(lock)?.mtimeMs ?? Date.now()) > 60_000;
+    else if (/^[0-9]+$/.test(held)) stale = !isRunning(Number(held));
+    // The holder may have released and a live hook taken a new lock since the read.
+    if (!stale || owner(lock) !== held) return false;
+    const aside = `${lock}.${randomUUID()}`;
+    renameSync(lock, aside);
+    rmSync(aside, { recursive: true, force: true });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    drop(breaker);
+  }
+}
+
+function lockSpool(lock) {
+  for (let tries = 0; tries < LOCK_TRIES; tries += 1) {
+    if (claim(lock)) return true;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOCK_NAP_MS);
+  }
+  return breakStaleLock(lock) && claim(lock);
+}
+
+/** Appends one line to the provider's file; false when another file has to take it. */
+function appendToMain(spool, line) {
+  const file = join(spool, `${provider}.jsonl`);
+  const lock = join(spool, `${provider}.lock`);
+  const usable = () => stats(file)?.isFile() !== false;
+  if (!usable() || !lockSpool(lock)) return false;
+  try {
+    if (!usable()) return false;
+    const found = stats(file);
+    if (found !== undefined && !WINDOWS) {
+      if (found.uid !== process.geteuid()) return false;
+      chmodSync(file, 0o600);
+    }
+    const fd = openSync(
+      file,
+      constants.O_RDWR | constants.O_CREAT | constants.O_APPEND | (constants.O_NOFOLLOW ?? 0),
+      0o600,
+    );
+    try {
+      // A torn last line (a killed writer) gets its LF, so it cannot swallow ours.
+      const size = fstatSync(fd).size;
+      const last = Buffer.alloc(1);
+      if (size > 0 && readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== 10) {
+        appendFileSync(fd, "\n");
+      }
+      appendFileSync(fd, line);
+    } finally {
+      closeSync(fd);
+    }
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (owner(lock) === String(process.pid)) drop(lock);
+  }
+}
+
+function keepInSpool(spool, line, id) {
+  if (appendToMain(spool, line)) return;
+  // Its own file: complete on arrival, because a rename is atomic within a directory.
+  const temporary = join(spool, `.${provider}.${id}.tmp`);
+  writeFileSync(temporary, line, { flag: "wx", mode: 0o600 });
+  renameSync(temporary, join(spool, `${provider}.${id}.jsonl`));
+}
+
+// --- Events -----------------------------------------------------------------
+
+/**
+ * Sends one payload, or keeps it. `extra` marks input over the cap: its payload is null, and it is
+ * never sent. The home and the spool are judged before anything is read from or written to them.
+ */
+async function deliver(payload, extra = "") {
+  const home = homeDirectory(true);
+  if (home === undefined) return;
+  const spool = join(home, "spool");
+  if (stats(spool) === undefined) {
+    try {
+      mkdirSync(spool, { mode: 0o700 });
+    } catch {
+      // Another hook may have made it first; the check below decides.
+    }
+  }
+  if (!isPrivate(spool, home)) return;
+  accessSync(spool, constants.W_OK);
+
+  const id = randomUUID();
+  const head = [
+    Buffer.from('{"payload":'),
+    payload,
+    Buffer.from(`${extra},"sourceEventId":"${id}"`),
+  ];
+  const port = extra === "" ? enginePort(home) : undefined;
+  const bearer = port === undefined ? undefined : token(home, "token");
+  if (bearer !== undefined) {
+    const body = Buffer.concat([...head, Buffer.from("}")]);
+    const answer = await post(port, `/v1/sources/${provider}/hooks`, bearer, body, 1000);
+    if (answer !== undefined && answer.status >= 200 && answer.status < 300) return;
+  }
+  const spooledAt = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+  keepInSpool(spool, Buffer.concat([...head, Buffer.from(`,"spooledAt":"${spooledAt}"}\n`)]), id);
+}
+
+const oversized = () => deliver(Buffer.from("null"), `,"payloadBytesAtLeast":${CAP + 1}`);
+
+async function toolEvent() {
+  const raw = input(CAP);
+  if (raw.length > CAP) {
+    drain();
+    return oversized();
+  }
+  if (raw.every((byte) => byte === 32 || (byte >= 9 && byte <= 13))) return;
+  let size = 0;
+  for (const byte of raw) if (byte !== 10 && byte !== 13) raw[size++] = byte;
+  return deliver(raw.subarray(0, size));
+}
+
+/**
+ * A prompt or a title leaves only as the installed filter wrote it. The filter reads the input
+ * itself; this program never holds the original bytes, so it cannot fall back to them.
+ */
+async function contextEvent() {
+  const skipped = () => {
+    process.stderr.write("Taskville: context hook skipped.\n");
+  };
+  if (event !== "SessionStart" && event !== "UserPromptSubmit") return skipped();
+  const home = homeDirectory(false);
+  if (home === undefined) return skipped();
+  const hooks = join(home, "hooks");
+  const filter = join(hooks, "context-filter.mjs");
+  if (!isPrivate(hooks, home) || !isPrivate(filter, home, "isFile")) return skipped();
+  const ran = spawnSync(
+    process.execPath,
+    ["--", filter, event, provider, String(CAP), optIn === "--prompt-line" ? optIn : ""],
+    {
+      stdio: [0, "pipe", "ignore"],
+      env: WINDOWS ? { SystemRoot: process.env.SystemRoot } : {},
+      maxBuffer: 2 * CAP,
+      timeout: 3000,
+      windowsHide: true,
+    },
+  );
+  if (ran.status !== 0) return skipped();
+  if (ran.stdout.length === 0) return;
+  if (ran.stdout.toString("latin1") === "oversized") {
+    drain();
+    return oversized();
+  }
+  return deliver(ran.stdout);
+}
+
+/** Only the two shapes the engine writes reach Codex, which acts on what it reads. */
+function isExactAnswer(text) {
+  if (text === ALLOW) return true;
+  if (!text.startsWith(DENY_HEAD) || !text.endsWith(DENY_TAIL)) return false;
+  const message = text.slice(DENY_HEAD.length, -DENY_TAIL.length);
+  return !/\p{Cc}/u.test(message) && /^(?:[^"\\]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*$/.test(message);
+}
+
+/** Never spooled and never answered by a failure: with no answer, Codex asks in the terminal. */
+async function permissionRequest() {
+  const home = homeDirectory(false);
+  if (provider !== "codex" || home === undefined) return;
+  const port = enginePort(home);
+  const bearer = port === undefined ? undefined : token(home, "bridge-token");
+  if (bearer === undefined) return;
+  const body = input(PERMISSION_CAP);
+  if (body.length === 0 || body.length > PERMISSION_CAP) return;
+  const answer = await post(
+    port,
+    "/v1/bridge/codex/permission",
+    bearer,
+    body,
+    8000,
+    ANSWER_CAP + 1,
+  );
+  if (answer?.body === undefined || !(answer.status >= 200 && answer.status < 300)) return;
+  let end = answer.body.length;
+  while (end > 0 && answer.body[end - 1] === 10) end -= 1;
+  const bytes = answer.body.subarray(0, end);
+  if (bytes.length <= ANSWER_CAP && isExactAnswer(bytes.toString("utf8"))) {
+    process.stdout.write(bytes);
+  }
+}
+
+process.umask?.(0o077);
+try {
+  if (provider === "claude-code" || provider === "codex") {
+    if (mode === "tool") await toolEvent();
+    else if (mode === "context") await contextEvent();
+    else if (mode === "permission") await permissionRequest();
+  }
+} catch {
+  // A hook never fails its agent: nothing is printed and the exit status stays 0.
+}
+drain();
