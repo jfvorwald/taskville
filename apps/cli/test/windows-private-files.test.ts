@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { readRigKey, storeRigKey } from "../src/watch/secrets.ts";
@@ -42,6 +42,18 @@ describe.runIf(process.platform !== "win32")("on Windows without the tool that c
         existsSync(join(home, "engine.lock")),
       ]).toEqual([false, false, false]);
     }
+  });
+
+  it("`watch name` writes nothing past the empty folder it made", async () => {
+    const home = join(temp(), "home");
+    const result = await cli(
+      ["watch", "name", "--sessions", "--name", "Watchers", "--home", home],
+      { platform: "win32" },
+    );
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toMatch(SENTENCE);
+    // No lock and no names: the folder gets its access list before anything goes into it.
+    expect(readdirSync(home)).toEqual([]);
   });
 
   it("no rig key is stored or read", () => {

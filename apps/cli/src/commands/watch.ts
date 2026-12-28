@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { openPrivateHome } from "@taskville/engine/src/config/private-files.ts";
 import type { ProjectsResponse } from "@taskville/protocol";
 import { LiveEngineClient } from "../city-stream.ts";
 import { isAbort } from "../client.ts";
@@ -491,12 +492,20 @@ async function status(io: Io, args: string[]): Promise<number> {
 
 // --- name ---
 
+/** The home, before a lock goes into it: on Windows whoever makes it gives it its access list. */
+function openHome(io: Io, home: string): void {
+  const refusal = openPrivateHome(home, { platform: io.platform });
+  if (refusal !== undefined) fail(refusal, EXIT.auth);
+}
+
 /** Sets one name under a lock, or two at once would each save without the other's. */
 async function saveName(
+  io: Io,
   home: string,
   of: Parameters<typeof setName>[1],
   chosen: string,
 ): Promise<void> {
+  openHome(io, home);
   let release: () => void;
   try {
     release = await acquireLock(home, { file: NAMES_LOCK_FILE, waitMs: NAMES_WAIT_MS });
@@ -547,13 +556,13 @@ async function name(io: Io, args: string[]): Promise<number> {
   }
 
   let what = "The main sessions are";
-  if (id === undefined) await saveName(home, "sessions", chosen);
+  if (id === undefined) await saveName(io, home, "sessions", chosen);
   else {
     const project = (await projects(io, home)).find((p) => p.id === id);
     if (project === undefined) {
       fail(`Unknown project ${JSON.stringify(id)}; see taskville project list`, EXIT.notFound);
     }
-    await saveName(home, { project: id }, chosen);
+    await saveName(io, home, { project: id }, chosen);
     what = `${visible((project as { name: string }).name)} is`;
   }
   io.stdout(`${what} now shown to others as ${JSON.stringify(chosen)}.\n`);
