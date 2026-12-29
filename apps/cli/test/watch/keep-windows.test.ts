@@ -52,6 +52,9 @@ const EVERYONE = "S-1-1-0";
 const SYSTEM_ROOT = "C:\\Windows";
 const SCHTASKS = `${SYSTEM_ROOT}\\System32\\schtasks.exe`;
 
+/** What an `off` that is no more left aside: no process has this number. */
+const LEFT_ASIDE = "watch-keep.999999999.00000000-0000-4000-8000-000000000012.off";
+
 /** A task as the scheduler holds it. */
 interface Registered {
   path: string;
@@ -863,7 +866,7 @@ describe("the record that `off` reads on Windows", { timeout: 60_000 }, () => {
     mkdirSync(home, { mode: 0o700 });
     const name = on.left(home, join(on.at.user.path, "other-node.exe"));
     // What an `off` left that is no more: no process has this number.
-    const aside = join(home, "watch-keep.999999999.0.off");
+    const aside = join(home, LEFT_ASIDE);
     return { on, home, name, aside };
   }
 
@@ -1019,6 +1022,37 @@ describe("the record that `off` reads on Windows", { timeout: 60_000 }, () => {
     expect(asides(home)).toEqual([]);
   });
 
+  it("counts for nothing where the one written while `off` waits cannot be read", async () => {
+    const { on, home, name } = await matched();
+    const release = await acquireLock(home, { file: "watch-keep.lock" });
+
+    const command = on.win(["off"], {}, home);
+    // The first is read and gone by then.
+    await vi.waitFor(() => expect(existsSync(on.record(home))).toBe(false), WAIT);
+    await sleep(300);
+    expect(command.code()).toBeUndefined();
+    writeFileSync(on.record(home), "{ not a record", { mode: 0o600 });
+    release();
+
+    expect(await command.done, command.said.err).toBe(0);
+    expect(command.said.out).toContain("see that it is yours");
+    expect(command.said.out).toContain(`${SCHTASKS} /Delete /TN ${name} /F`);
+    expect(on.scheduler.calls).toEqual([]);
+    expect(on.scheduler.tasks.size).toBe(1);
+    expect(existsSync(on.record(home))).toBe(false);
+    expect(asides(home)).toEqual([]);
+  });
+
+  it("is not taken for what a file of another kind with a like name is", async () => {
+    const { on, home } = await matched();
+    const mine = ["watch-keep.off", "watch-keep.999999999.backup.off", `my-${LEFT_ASIDE}`];
+    for (const name of [...mine, LEFT_ASIDE]) writeFileSync(join(home, name), "mine\n");
+
+    expect((await off(on, home)).code).toBe(0);
+
+    expect(asides(home).sort()).toEqual([...mine].sort());
+  });
+
   it("is named by its own name where it is what fails the check, and said to be gone", async () => {
     const { on, home } = await matched();
     on.openFile(on.record(home));
@@ -1047,7 +1081,7 @@ describe("the record that `off` reads on Windows", { timeout: 60_000 }, () => {
 
   it("is cleared away, unread, by --keep too", async () => {
     const on = await windows();
-    const aside = join(on.at.engine.home, "watch-keep.999999999.0.off");
+    const aside = join(on.at.engine.home, LEFT_ASIDE);
     // With a list that would fail the home for as long as it is there.
     writeFileSync(aside, "not a record\n");
     on.openFile(aside);

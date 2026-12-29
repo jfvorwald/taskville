@@ -1181,7 +1181,10 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
     // One written while this waited counts too.
     let written = kept;
     if (release !== undefined) {
-      if (!windows) written = readKept(home) ?? kept;
+      // The first says nothing of what is kept once another took its place, be it unreadable.
+      const latest = () =>
+        thereIs(join(home, KEEP_FILE)) ? readKept(home) : setAside ? aside() : kept;
+      if (!windows) written = latest();
       // The one that was waited for may have started a service, with a lock of its own.
       const later = sharing(home);
       if (later !== undefined) {
@@ -1189,12 +1192,12 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
         record = readRecord(home);
       }
       setAside = false;
-      await end(() => (windows ? (readKept(home) ?? aside() ?? kept) : written));
+      await end(() => (windows ? latest() : written));
       if (setAside) {
         // Judged as the first was: what was found for the home before says nothing of this one.
         const why = failedHome(io, home, true);
         if (why !== undefined) return leftToThePerson(why);
-        written = aside() ?? kept;
+        written = aside();
       }
     }
 

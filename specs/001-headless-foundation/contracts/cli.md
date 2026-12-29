@@ -442,12 +442,14 @@ printed as the commands that do it. Where another `--keep` or `off` is still at 
 sharing has stopped and does not come back, that what keeps it may still be installed, and to run it
 again.
 
-On Windows `off` does not remove the record at once: it renames it to `<home>/watch-keep.off`, which
-nothing starts from, reads it only after the check of the home has seen it with its own access list,
-and removes it, whatever the check said. A record that another account may write to therefore fails
+On Windows `off` does not remove the record at once: it renames it to
+`<home>/watch-keep.<process number>.<UUID>.off`, which nothing starts from, reads it only after the
+check of the home has seen it with its own access list, and removes it, whatever the check said. A
+record that was written while `off` waited for another command is treated the same way, and only it
+then says what is kept. A record that another account may write to therefore fails
 the check and counts for nothing. Where it cannot be renamed, it is named as one that cannot be
-removed. What an `off` that was stopped left under that name is removed by the next `off` or `--keep`
-and never read.
+removed. What an `off` that was stopped left under such a name is removed by the next `off` or `--keep`
+and never read; that of a process that still runs is left to it.
 
 On Windows the task is what brings the sharing back, so `off` asks the scheduler for it and runs
 `schtasks /Delete /TN <name> /F` only for the one the record says was written (the record holds the

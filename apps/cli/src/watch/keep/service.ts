@@ -55,7 +55,8 @@ export const KEEP_FILE = "watch-keep.json";
  * has a name of its own with its process in it, as two may run at once.
  */
 export const asideFile = (): string => `watch-keep.${process.pid}.${randomUUID()}.off`;
-export const ASIDE_FILE = /watch-keep\.([1-9]\d*)\.[\w-]+\.off/;
+export const ASIDE_FILE =
+  /watch-keep\.([1-9]\d*)\.[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\.off/;
 /** Held while what keeps the sharing is written or taken away. */
 export const KEEP_LOCK_FILE = "watch-keep.lock";
 /** How long the service manager gets for one command before it counts as not answering. */
