@@ -9,10 +9,32 @@ import { createServer as createTcpServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_URL } from "../src/client.ts";
 import { discoverUrl, type Io } from "../src/context.ts";
 import { cli, freePorts, tempDir } from "./helpers.ts";
+
+/** A fault of the disk, for the one call a test names: the record is read from an open file. */
+const disk = vi.hoisted(() => ({ fails: undefined as "lstat" | "read" | undefined }));
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  const fault = (call: typeof disk.fails) => {
+    if (disk.fails === call) throw Object.assign(new Error("EIO"), { code: "EIO" });
+  };
+  const call = (real: unknown, args: unknown[]) =>
+    (real as (...all: unknown[]) => unknown)(...args);
+  return {
+    ...fs,
+    lstatSync: (...args: unknown[]) => {
+      fault("lstat");
+      return call(fs.lstatSync, args);
+    },
+    readFileSync: (...args: unknown[]) => {
+      if (typeof args[0] === "number") fault("read");
+      return call(fs.readFileSync, args);
+    },
+  };
+});
 
 const homes: { remove: () => void }[] = [];
 afterEach(() => {
@@ -523,6 +545,22 @@ describe.skipIf(process.platform === "win32")("a record that is refused (M13.04)
     });
     expect(asked).toEqual(["GET /v1/projects"]);
   });
+
+  it.each(["lstat", "read"] as const)(
+    "stops as well where %s of it fails: only what is not there is absent",
+    async (call) => {
+      const home = homeWith(record("http://127.0.0.1:5001", process.pid));
+      const asked = await askedOf(Number(new URL(DEFAULT_URL).port), async () => {
+        disk.fails = call;
+        const result = await run("project list", home).finally(() => {
+          disk.fails = undefined;
+        });
+        expect(result.stderr).toContain(`cannot read ${join(home, "engine.json")} (EIO)`);
+        expect(result.code).toBe(1);
+      });
+      expect(asked ?? []).toEqual([]);
+    },
+  );
 
   it("does not stop a command that sends nothing", async () => {
     const result = await run("watch status", linked());

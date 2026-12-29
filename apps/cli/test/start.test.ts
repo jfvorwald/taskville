@@ -434,6 +434,13 @@ describe("an engine already running", () => {
     },
   );
 
+  it("starts in a home that is not there yet", async () => {
+    const s = setup();
+    s.home = join(s.home, "new");
+    const { r } = await startOn(["start"], s, { stdoutIsTTY: false }, ["--no-open"]);
+    expect(await r.stop()).toBe(0);
+  });
+
   // A home made by `mkdir` under umask 002, new or used before: tightened, as ever.
   it.skipIf(process.platform === "win32")(
     "a home the group can write, with no engine.json, is tightened and used",

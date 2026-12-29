@@ -7,7 +7,10 @@ exactly `127.0.0.1` or `localhost` with an explicit port and no userinfo, and it
 alive (`process.kill(pid, 0)`; EPERM counts as alive; the pid must be a positive integer up to 2147483647, since 0 and negatives signal whole process groups), then `http://127.0.0.1:4807`. A missing,
 malformed, stale or non-loopback `engine.json` is ignored silently. The file is read as
 `taskville start` reads it (below), without waiting on what is no plain file and no further than
-64 KiB. One that `start` would refuse is not taken for a missing one: a command that would send the
+64 KiB. Only a file or home that is not there counts as missing: any other failure to look at or
+read it is a refusal that names the file. A file that is read and is not a record (no JSON, over
+64 KiB, no loopback URL) is ignored: the engine writes a record whole, by a rename, so a broken one
+is nothing it left, and refusing it would stop every command until someone removed it. One that `start` would refuse is not taken for a missing one: a command that would send the
 token stops with the reason (exit 1) and sends nothing, and `doctor` says the reason; `--url` and
 `$TASKVILLE_URL` are taken as given. Only the URL's origin is used. A stale file left by a crash whose pid was reused looks live, so commands fail with the unreachable error naming that URL. An unreachable engine exits 3
 and the message names the base URL and `taskville start`. `--url` and `$TASKVILLE_URL` must be `http://127.0.0.1:<port>` or `http://localhost:<port>` (no userinfo, path or query); anything else exits 1 before any request, so the CLI token is never sent off the machine (M7.10). Under `pnpm taskville`, the working directory is `$INIT_CWD` (the folder pnpm was run from) when the process runs in the checkout root; elsewhere `INIT_CWD` is ignored.

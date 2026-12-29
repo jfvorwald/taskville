@@ -103,14 +103,25 @@ export const answersAsTaskville = (origin: string): Promise<boolean> =>
 const RECORD_LIMIT = 65_536;
 
 /**
- * The record's text, or why it is not read: whoever can write it says where the next request with a
- * secret goes. Every reader of `engine.json` reads it here. Throws where it cannot be looked at.
+ * The record's text, undefined where there is none, or why it is not read: whoever can write it
+ * says where the next request with a secret goes. Every reader of `engine.json` reads it here.
  */
 export function recordText(
   home: string,
   platform: NodeJS.Platform = process.platform,
-): string | Refused {
+): string | Refused | undefined {
   const path = join(home, RUNTIME_FILE);
+  try {
+    return checkedText(home, path, platform);
+  } catch (error) {
+    // Only what is not there is absent: what cannot be looked at may name anything.
+    const { code } = error as NodeJS.ErrnoException;
+    return code === "ENOENT" ? undefined : { refused: `cannot read ${path} (${code})` };
+  }
+}
+
+/** `recordText`, throwing where the file system does. */
+function checkedText(home: string, path: string, platform: NodeJS.Platform): string | Refused {
   // Windows has no owner or mode to read here: its own check belongs in this branch (M13.02).
   if (platform === "win32") return readFileSync(path, "utf8");
   const uid = process.getuid?.();
@@ -126,11 +137,8 @@ export function recordText(
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
-    const { code } = error as NodeJS.ErrnoException;
-    if (code === "ENOENT") throw error;
-    return {
-      refused: code === "ELOOP" ? `${path} is a link; refusing to use it` : `cannot read ${path}`,
-    };
+    if ((error as NodeJS.ErrnoException).code !== "ELOOP") throw error;
+    return { refused: `${path} is a link; refusing to use it` };
   }
   try {
     const stat = fstatSync(fd);
@@ -152,19 +160,15 @@ export function readRecord(
   home: string,
   platform: NodeJS.Platform = process.platform,
 ): EngineRecord | Refused | undefined {
+  const text = recordText(home, platform);
+  if (typeof text !== "string") return text;
   let info: Partial<RuntimeInfo>;
   try {
-    const text = recordText(home, platform);
-    if (typeof text !== "string") return text;
     const parsed: unknown = JSON.parse(text);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
     info = parsed as Partial<RuntimeInfo>;
-  } catch (error) {
-    // Only what is not there is no record: what cannot be looked at may name anything.
-    const { code, path = home } = error as NodeJS.ErrnoException;
-    return code === undefined || code === "ENOENT"
-      ? undefined
-      : { refused: `cannot read ${path} (${code})` };
+  } catch {
+    return undefined;
   }
   const { url, pid, startedAt, proof } = info;
   if (typeof url !== "string" || typeof pid !== "number" || typeof startedAt !== "string") {
