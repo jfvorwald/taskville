@@ -569,7 +569,7 @@ function readAsSpelled(text: string): Json {
  * Taskville's, every number spelled as it was. Undefined is no file. The order of an object's keys
  * and how a string is escaped say nothing to a reader of JSON and are not compared. Taskville's
  * own are the hooks `isMine` names, the OpenTelemetry settings that `install --otel` writes, and
- * the lists and objects that are empty without them.
+ * the lists and objects these were in, where they are empty without them.
  */
 export function keepsTheRest(
   before: string | undefined,
@@ -589,16 +589,25 @@ export function keepsTheRest(
       if (env[key] === value) otel.add(key);
     }
   }
+  // The events that hold a hook of ours in either file.
+  const events = new Set<string>();
+  for (const { hooks } of files) {
+    for (const [event, groups] of isObject(hooks) ? Object.entries(hooks) : []) {
+      const { removed } = removeTaskvilleHooks({ hooks: put({}, event, groups) }, isMine);
+      if (removed > 0) events.add(event);
+    }
+  }
   const [theirs, kept] = files.map((file) => {
     let rest = removeTaskvilleHooks(file, isMine).settings;
     if (otel.has("otelHeadersHelper")) rest = without(rest, "otelHeadersHelper");
     for (const name of ["env", "hooks"]) {
+      const ours = name === "env" ? otel : events;
       const part = rest[name];
-      if (!isObject(part)) continue;
+      if (ours.size === 0 || !isObject(part)) continue;
       let left = part;
       for (const [key, value] of Object.entries(part)) {
-        const ours = name === "env" ? otel.has(key) : Array.isArray(value) && value.length === 0;
-        if (ours) left = without(left, key);
+        const empty = name === "env" || (Array.isArray(value) && value.length === 0);
+        if (ours.has(key) && empty) left = without(left, key);
       }
       rest = Object.keys(left).length > 0 ? put(rest, name, left) : without(rest, name);
     }

@@ -198,11 +198,27 @@ export function writeBackup(settingsPath: string, original: FileState): void {
   writeAtomic(path, original.bytes ?? Buffer.alloc(0), original.mode);
 }
 
-/** What `writeBackup` would do, for the preview; it refuses here what that cannot replace. */
-export function backupPreview(settingsPath: string, original: FileState): string[] {
+/** The bytes of the backup there is now; undefined for none, and for what is no regular file. */
+export function backupBytes(settingsPath: string): Buffer | undefined {
+  const path = backupPath(settingsPath);
+  return lstatOrUndefined(path)?.isFile() === true ? readBytes(path).bytes : undefined;
+}
+
+/** Whether a file still holds what was read of it; undefined is no file. */
+export const sameBytes = (before: Buffer | undefined, now: Buffer | undefined): boolean =>
+  now === undefined ? before === undefined : before?.equals(now) === true;
+
+/**
+ * What `writeBackup` would do, for the preview, over the `backup` that is there; it refuses here
+ * what that cannot replace.
+ */
+export function backupPreview(
+  settingsPath: string,
+  original: FileState & { backup: Buffer | undefined },
+): string[] {
   const path = backupPath(settingsPath);
   const older =
-    backupAt(path) && !readBytes(path).bytes?.equals(original.bytes ?? Buffer.alloc(0))
+    backupAt(path) && !sameBytes(original.backup, original.bytes ?? Buffer.alloc(0))
       ? " (it replaces the one an earlier install left)"
       : "";
   return [

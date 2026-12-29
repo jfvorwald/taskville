@@ -10,6 +10,7 @@ import {
 import { dirname, join, relative } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readState, writeBackup } from "../../src/commands/install-files.ts";
+import { realTempDir } from "../helpers.ts";
 import { guardRealSettings, read, type Sandbox, sandbox, tv, WINDOWS } from "./helpers.ts";
 
 // M11.56 (#787): installing the hooks keeps the settings file and its way back.
@@ -115,14 +116,17 @@ describe.each(TOOLS)("what a %s install keeps of everything else", (tool) => {
 
   // Node 26.8.2 now and then reads a key of one escaped mark as a backslash (#729), which cannot
   // be brought about at will: here the reading of this one file is made to do what it does.
-  it("writes nothing where Node reads a key as another one (#729)", async () => {
+  it.each([
+    ["a key", String.raw`{"\n":1}`, String.raw`{"\\":1}`],
+    ["an event", String.raw`{"hooks":{"\n":[]}}`, String.raw`{"hooks":{"\\":[]}}`],
+  ])("writes nothing where Node reads %s as another one (#729)", async (_name, text, misread) => {
     sb = sandbox();
     const file = userFile(sb, tool);
-    const original = `{"\\n":1}\n`;
+    const original = `${text}\n`;
     write(file, original);
     const real = JSON.parse;
-    vi.spyOn(JSON, "parse").mockImplementation((text, reviver) =>
-      real(text === original ? String.raw`{"\\":1}` : text, reviver),
+    vi.spyOn(JSON, "parse").mockImplementation((given, reviver) =>
+      real(given === original ? misread : given, reviver),
     );
     const r = await run("install", tool);
     expect(r.code).toBe(1);
@@ -219,6 +223,34 @@ describe.each(TOOLS)("the backup of a %s install", (tool) => {
     ]);
     expect(again.code, again.stderr).toBe(0);
     expect(read(backupOf(file))).toBe(mine);
+  });
+
+  describe.each(["install", "uninstall"] as const)("that changes while %s waits", (verb) => {
+    it.each([
+      ["written", undefined, "theirs\n"],
+      ["written anew", "older\n", "theirs\n"],
+      ["taken away", "older\n", undefined],
+    ])("is left as it is when %s, with the settings file", async (_name, before, now) => {
+      sb = sandbox();
+      const file = userFile(sb, tool);
+      const put = (text: string | undefined) =>
+        text === undefined ? rmSync(backupOf(file), { force: true }) : write(backupOf(file), text);
+      write(file, mine);
+      if (verb === "uninstall") await done("install", tool);
+      put(before);
+      const settings = read(file);
+      const r = await tv(sb, [verb, tool, "--scope", "user"], {
+        confirm: async () => {
+          put(now);
+          return true;
+        },
+      });
+      expect(r.code).toBe(1);
+      expect(r.stderr).toMatch(/backup .* changed while waiting; nothing was written/);
+      expect(existsSync(backupOf(file)) ? read(backupOf(file)) : undefined).toBe(now);
+      expect(read(file)).toBe(settings);
+      if (verb === "install") expect(existsSync(sb.tv)).toBe(false);
+    });
   });
 
   it("that is no regular file stops the install before the yes", async () => {
@@ -349,7 +381,8 @@ describe.each([
   });
 
   it("says where it looked and why, when the variable was not set for install", async () => {
-    sb = sandbox();
+    // Codex follows links to its folder, and a Mac's temporary folder is behind one.
+    sb = sandbox(undefined, realTempDir);
     const named = join(sb.root, "named");
     mkdirSync(named);
     await done("install", tool);

@@ -6,6 +6,7 @@ import { type Io, parseCommand, type Values } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { settingsDiff } from "./install-diff.ts";
 import {
+  backupBytes,
   backupPath,
   backupPreview,
   checkHookRuntime,
@@ -18,6 +19,7 @@ import {
   readState,
   removeFile,
   type SettingsTarget,
+  sameBytes,
   userSettingsTarget,
   writeAtomic,
   writeBackup,
@@ -265,9 +267,17 @@ export function engineTarget(p: Plan): { url: string; port: number; hookTimeoutS
   return { url: `http://${match[1]}:${port}`, port, hookTimeoutSeconds };
 }
 
-export function readSettings(p: Plan): { state: FileState; settings: JsonObject } {
+/** The settings file and the backup beside it, as they were when the preview was made of them. */
+export interface SettingsState extends FileState {
+  backup: Buffer | undefined;
+}
+
+export function readSettings(p: Plan): { state: SettingsState; settings: JsonObject } {
   const { target } = p;
-  const state = readState(target.path, onWindows(p.io));
+  const state = {
+    ...readState(target.path, onWindows(p.io)),
+    backup: backupBytes(target.path),
+  };
   if (state.text === undefined) return { state, settings: {} };
   try {
     return { state, settings: parseSettings(state.text) };
@@ -387,14 +397,16 @@ export async function approve(
 }
 
 /** Refuses if the file changed while the user read the diff, or a link took its place. */
-export function unchangedSince(p: Plan, before: FileState, left = "nothing was written"): void {
+export function unchangedSince(p: Plan, before: SettingsState, left = "nothing was written"): void {
   const { path, shown } = p.target;
   if (p.scope === "project") {
     projectSettingsTarget(dirname(dirname(path)), basename(dirname(path)), basename(path));
   }
-  const now = readBytes(path).bytes;
-  if (now === undefined ? before.bytes !== undefined : !before.bytes?.equals(now))
+  if (!sameBytes(before.bytes, readBytes(path).bytes))
     fail(`settings file ${shown} changed while waiting; ${left}, rerun to see the new diff`);
+  // An install replaces the backup and an uninstall removes it: only the one that was read.
+  if (!sameBytes(before.backup, backupBytes(path)))
+    fail(`the backup ${backupPath(path)} changed while waiting; ${left}, run the command again`);
 }
 
 /** A matcher that matches every occurrence: absent, "", or "*" (hooks reference). */
