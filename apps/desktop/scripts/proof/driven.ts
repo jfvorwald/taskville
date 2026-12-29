@@ -33,6 +33,7 @@ import {
   variant,
   WINDOWS,
 } from "./kit.ts";
+import { NOBODY } from "./open-folder.ts";
 
 const CHECKOUT_CLI = fileURLToPath(new URL("../../../cli/src/main.ts", import.meta.url));
 /** Windows has no signal to stop an engine with: it is asked as the app asks its own. */
@@ -186,14 +187,14 @@ async function connectInWindow(app: ElectronApplication, project: string): Promi
   await until("that window to be gone", () => page.isClosed());
 }
 
-interface Handler {
+export interface Handler {
   type: string;
   command?: string;
   args?: string[];
   url?: string;
   headers?: { Authorization: string };
 }
-const handler = (file: string, event: string): Handler => {
+export const handler = (file: string, event: string): Handler => {
   const settings = JSON.parse(readFileSync(file, "utf8")) as {
     hooks: Record<string, { hooks: Handler[] }[]>;
   };
@@ -203,7 +204,7 @@ const handler = (file: string, event: string): Handler => {
 };
 
 /** Whether `handler` runs `node`: by itself, or as the first word of a command for a shell. */
-function runsNode(handler: Handler, node: string): boolean {
+export function runsNode(handler: Handler, node: string): boolean {
   if (!WINDOWS) return handler.command?.includes(`'${node}'`) === true;
   // On Windows Claude Code runs it with no shell, and Codex in PowerShell.
   if (handler.args !== undefined) return handler.command === node;
@@ -422,8 +423,8 @@ export async function driven(
 }
 
 /**
- * The build unpacked where other accounts may write (Windows): what the app says about it.
- * `build` lies in such a folder, as does the copy that a driver attaches to.
+ * The build unpacked where the list lets another account write (Windows): what the app says about
+ * it. `build` lies in such a folder, as does the copy that a driver attaches to.
  */
 export async function fromOpenFolder(
   build: Layout,
@@ -470,7 +471,7 @@ export async function fromOpenFolder(
     );
     ok(
       "connecting a project is refused, and the window says why",
-      said.includes("another account"),
+      said.includes(`another account (${NOBODY})`),
     );
     ok(
       "no yes is offered, and nothing was written into the project",

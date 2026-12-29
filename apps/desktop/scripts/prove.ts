@@ -36,6 +36,7 @@ import {
   variant,
   WINDOWS,
 } from "./proof/kit.ts";
+import { accountsThatMayOpen, openedToNobody } from "./proof/open-folder.ts";
 
 const USAGE =
   "pnpm desktop:prove <folder> [--pictures <dir>] [--print-pictures] [--sandbox-helper-with-sudo] [--keep]";
@@ -146,6 +147,34 @@ function sandbox(root: string): void {
   helperForEveryCopy(give);
 }
 
+/**
+ * The build where its folder's list lets one more account change it (Windows). That account is
+ * one of no computer (open-folder.ts): what is started here lies where nobody else can write.
+ */
+async function openFolder(
+  folder: string,
+  work: string,
+  picture: (page: Page, name: string) => Promise<void>,
+): Promise<void> {
+  part("Unpacked into a folder whose list lets one more account change it, one of no computer");
+  const open = join(work, "open to others");
+  mkdirSync(open);
+  await openedToNobody(open, async () => {
+    const there = layoutOf(unpack(folder, join(open, "unpacked")));
+    // Before anything in it is started.
+    const real = accountsThatMayOpen(open);
+    ok(
+      `no account that this computer knows may open it but one's own, the system and the administrators (${real.join(", ") || "none"})`,
+      real.length === 0,
+    );
+    await fromOpenFolder(there, work, join(open, "driven"), picture);
+  });
+  ok(
+    "the grant is taken back: only this account, the system and administrators may open the folder",
+    privateHomeProblem(open, { fresh: true }) === undefined,
+  );
+}
+
 async function main(): Promise<void> {
   const [given] = positionals;
   if (given === undefined || positionals.length > 1) throw new Error(USAGE);
@@ -154,7 +183,7 @@ async function main(): Promise<void> {
   const pictureDir = resolve(from, values.pictures ?? `${folder}.proof`);
   mkdirSync(pictureDir, { recursive: true });
   // A folder of one's own all the way up: `init` refuses a program that others can reach and change.
-  mkdirSync(join(homedir(), ".cache"), { recursive: true });
+  mkdirSync(join(homedir(), ".cache"), { recursive: true, mode: 0o700 });
   // Named by the process and not at random: the hook that reports a session's start drops it
   // where a folder's name looks like a secret, as random letters can. With a space and letters
   // outside ASCII, as a person's own folder may have; and short, because Chromium's socket in the
@@ -200,17 +229,7 @@ async function main(): Promise<void> {
     const who = await driven(open, work, picture);
     await homes(open, work, who);
     await closed(build, work);
-    if (WINDOWS) {
-      part("Unpacked into a folder that other accounts may write to");
-      const open = join(work, "open to others");
-      mkdirSync(open);
-      // Every account that has signed in, as a new folder at the top of a drive has it.
-      execFileSync(system32("icacls.exe"), [open, "/grant", "*S-1-5-11:(OI)(CI)M"], {
-        stdio: "ignore",
-      });
-      const there = layoutOf(unpack(folder, join(open, "unpacked")));
-      await fromOpenFolder(there, work, join(open, "driven"), picture);
-    }
+    if (WINDOWS) await openFolder(folder, work, picture);
     part("Done");
   } finally {
     // What runs out of the folder, and what a step that failed left in a group of ours.
