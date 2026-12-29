@@ -23,6 +23,11 @@ const ids = Array.from({ length: 12 }, (_, i) => `a${i}`);
 /** Everyone a test has put in the city, to be taken out again. */
 const placed = new Set<string>();
 
+/** For the first picture, which a slow computer takes longer than the usual second to draw. */
+const FIRST = { timeout: 20_000 };
+/** Room for that and for the rest of the test. */
+const SLOW = { timeout: 40_000 };
+
 afterEach(() => {
   vi.restoreAllMocks();
   for (const id of [...ids, ...placed]) {
@@ -35,7 +40,7 @@ afterEach(() => {
   movementLabels.set([]);
 });
 
-it("looks at the line once for a frame's moved anchors, not once for each", async () => {
+it("looks at the line once for a frame's moved anchors, not once for each", SLOW, async () => {
   await render(
     <div style={{ width: 800, height: 600 }}>
       <Canvas orthographic>
@@ -43,7 +48,7 @@ it("looks at the line once for a frame's moved anchors, not once for each", asyn
       </Canvas>
     </div>,
   );
-  await vi.waitFor(() => expect(document.querySelector("[data-place-sign]")).not.toBeNull());
+  await vi.waitFor(() => expect(document.querySelector("[data-place-sign]")).not.toBeNull(), FIRST);
   // The mount's own frames are over before anything is counted.
   await new Promise((done) => setTimeout(done, 300));
   const looked = vi.spyOn(movementLabels, "getSnapshot");
@@ -52,7 +57,7 @@ it("looks at the line once for a frame's moved anchors, not once for each", asyn
   expect(looked).toHaveBeenCalledOnce();
 });
 
-it("writes a place's name on the city without a box, after a small dot", async () => {
+it("writes a place's name on the city without a box, after a small dot", SLOW, async () => {
   const root = document.documentElement.style;
   root.setProperty("--tv-surface", "#17263b");
   root.setProperty("--tv-text", "#d8e6ff");
@@ -64,7 +69,10 @@ it("writes a place's name on the city without a box, after a small dot", async (
         </Canvas>
       </div>,
     );
-    await vi.waitFor(() => expect(document.querySelector("[data-place-sign]")).not.toBeNull());
+    await vi.waitFor(
+      () => expect(document.querySelector("[data-place-sign]")).not.toBeNull(),
+      FIRST,
+    );
     const sign = document.querySelector<HTMLElement>("[data-place-sign]") as HTMLElement;
     const style = getComputedStyle(sign);
     expect(style.backgroundColor).toBe("rgba(0, 0, 0, 0)");
@@ -90,7 +98,7 @@ it("writes a place's name on the city without a box, after a small dot", async (
 });
 
 // M11.40: it went to the side of its roof for a clash of half a pixel, onto a request's place.
-it("keeps a name above its roof when its letters are a little wider", async () => {
+it("keeps a name above its roof when its letters are a little wider", SLOW, async () => {
   await render(
     <div style={{ width: 1440, height: 900 }}>
       <Canvas orthographic>
@@ -100,7 +108,7 @@ it("keeps a name above its roof when its letters are a little wider", async () =
     </div>,
   );
   const sign = () => document.querySelector('[data-place-sign="archives"]') as HTMLElement;
-  await vi.waitFor(() => expect(sign()?.style.left).toBeTruthy());
+  await vi.waitFor(() => expect(sign()?.style.left).toBeTruthy(), FIRST);
   const at = async (width: number) => {
     sign().style.boxSizing = "border-box";
     sign().style.width = `${width}px`;

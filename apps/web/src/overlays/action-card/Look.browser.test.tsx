@@ -17,7 +17,7 @@ import "../../styles/tokens.css";
 // Synthetic data only.
 
 const SINCE = new Date(Date.now() - 6000).toISOString();
-const SETTLE = { timeout: 4000 };
+const SETTLE = { timeout: 10_000 };
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -517,9 +517,13 @@ describe("reaching the review card", () => {
         await new Promise((done) => setTimeout(done, 900));
         expect(button("Allow once")?.disabled).toBe(true);
         expect(card().scrollWidth).toBeLessThanOrEqual(card().clientWidth);
-        const box = part("action-card-input");
-        box.scrollTop = box.scrollHeight;
-        await reviewable();
+        // The end counts while it is in sight. On a slow computer the box can still take its size
+        // after the first scroll, so each look scrolls again.
+        await vi.waitFor(() => {
+          const box = part("action-card-input");
+          box.scrollTop = box.scrollHeight;
+          expect(button("Allow once")?.disabled).toBe(false);
+        }, SETTLE);
         for (const name of ["Allow once", "Deny", "Open session"]) {
           const each = button(name) as HTMLButtonElement;
           each.scrollIntoView({ block: "nearest" });

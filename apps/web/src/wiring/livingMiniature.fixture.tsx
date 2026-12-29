@@ -2,7 +2,7 @@
 // read off the page. All data is synthetic.
 import { act, StrictMode } from "react";
 import { afterEach, beforeEach, expect, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { loadMoment } from "../../../../fixtures/moments/index.ts";
 import { BRIDGE_SOURCE_ID } from "../../../../packages/domain/src/reducer/attention/index.ts";
@@ -11,6 +11,7 @@ import {
   REDUCER_VERSION,
   replay,
 } from "../../../../packages/domain/src/reducer/index.ts";
+import { clickRow } from "../../test/clickRow.ts";
 import { at, eventLog, FakeCityEngine, SECRET, sse } from "../../test/data/fake-city-engine.ts";
 import { App } from "../App.tsx";
 import { getSoundscape } from "../audio/index.ts";
@@ -667,7 +668,7 @@ export const cityCard = (project: string) =>
 
 export const openCity = async (project: string) => {
   await expect.poll(() => cityCard(project), WAIT).toBeDefined();
-  await userEvent.click(cityCard(project) as HTMLElement);
+  await clickRow(() => cityCard(project));
 };
 
 export const decisions = () =>
