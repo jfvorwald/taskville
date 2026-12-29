@@ -1,4 +1,5 @@
-import { resolve } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { launchArgs } from "../src/rules/launch.ts";
 
@@ -12,6 +13,18 @@ describe("launchArgs: what `pnpm desktop` hands to Electron", () => {
     });
     expect(launchArgs(["--home=h", "--port=5000"], from)).toEqual({
       args: [`--home=${resolve(from, "h")}`, "--port=5000"],
+      ignored: [],
+    });
+  });
+
+  // A shell leaves the tilde in `--home=~/tv`: the engine takes it for the person's own folder.
+  it("reads a tilde as the engine does", () => {
+    expect(launchArgs(["--home=~/tv"], from)).toEqual({
+      args: [`--home=${join(homedir(), "tv")}`],
+      ignored: [],
+    });
+    expect(launchArgs(["--home", "~"], from)).toEqual({
+      args: ["--home", homedir()],
       ignored: [],
     });
   });

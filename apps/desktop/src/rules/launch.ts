@@ -1,6 +1,6 @@
 // What `pnpm desktop` hands to Electron: the app's own two options and nothing else, so that a
 // switch such as `--remote-debugging-port` does not get to Chromium this way.
-import { resolve } from "node:path";
+import { resolveHome } from "@taskville/engine/src/config/home.ts";
 
 /** `from` is where the person is: a relative `--home` is meant from there. */
 export function launchArgs(
@@ -9,7 +9,9 @@ export function launchArgs(
 ): { args: string[]; ignored: string[] } {
   const args: string[] = [];
   const ignored: string[] = [];
-  const value = (name: string, given: string) => (name === "--home" ? resolve(from, given) : given);
+  // The engine's own reading: a shell leaves the tilde in `--home=~/tv` as it is.
+  const value = (name: string, given: string) =>
+    name === "--home" ? resolveHome({ flag: given, cwd: from }) : given;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] as string;
     const [name = "", ...rest] = arg.split("=");
