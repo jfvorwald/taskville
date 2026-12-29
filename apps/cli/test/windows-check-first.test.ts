@@ -68,7 +68,10 @@ describe("on Windows, before the home is checked", () => {
     [["watch", "status"], []],
     [["watch", "name"], []],
     // Ending comes first: what the one that is stopped left is read before the check.
-    [["watch", "off"], ["watch-state.json", "watch.lock"]],
+    [
+      ["watch", "off"],
+      ["watch-state.json", "watch.lock"],
+    ],
   ])("`%s` opens only %s of it", async (command, expected) => {
     const { home, remove } = full();
     try {

@@ -41,19 +41,22 @@ afterEach(() => {
   for (const d of dirs.splice(0)) d.remove();
 });
 
-/** A home that says it is shared, by this process. */
-const shared = () => {
+/** No process has it, so `watch off` waits for none to end. */
+const GONE = 2147483646;
+
+/** A home that says it is shared by `pid`. */
+const shared = (pid: number = GONE) => {
   const dir = tempDir("taskville-off-");
   dirs.push(dir);
   const record = {
-    pid: process.pid,
+    pid,
     run: "01234567-0123-0123-0123-0123456789ab",
     since: new Date().toISOString(),
     relay: "http://127.0.0.1:9",
     engine: "following",
     problems: [],
   };
-  writeFileSync(join(dir.path, "watch.lock"), `${process.pid}\n`, { mode: 0o600 });
+  writeFileSync(join(dir.path, "watch.lock"), `${pid}\n`, { mode: 0o600 });
   writeFileSync(join(dir.path, "watch-state.json"), `${JSON.stringify(record)}\n`, {
     mode: 0o600,
   });
@@ -98,7 +101,7 @@ describe("watch off", () => {
 
       expect([result.code, result.stdout], platform).toEqual([code, ""]);
       expect(result.stderr, platform).toContain("cannot be removed");
-      expect(result.stderr, platform).not.toContain(String(process.pid));
+      expect(result.stderr, platform).not.toContain("end process");
     }
   });
 
@@ -106,7 +109,7 @@ describe("watch off", () => {
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "names the process that is still sharing, in a home that passes",
     async () => {
-      const home = shared();
+      const home = shared(process.pid);
       chmodSync(home, 0o500);
       try {
         const result = await off(home);
