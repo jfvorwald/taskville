@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -842,5 +842,37 @@ describe("init on Windows", () => {
     expect(await roots()).toContain(realpathSync(sb.project));
     expect(json(sb.projectSettings).hooks).toBeDefined();
     expect(result.stdout).toContain(BRIDGE_ENV);
+  });
+});
+
+// The stand-in above answers as this script was written to; here it runs, in Windows PowerShell.
+describe.runIf(process.platform === "win32")("install on a real Windows", () => {
+  const icacls = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "icacls.exe");
+  const real = (argv: string[]) =>
+    cli(argv, {
+      env: { USERPROFILE: sb.home, TASKVILLE_HOME: sb.tv },
+      cwd: sb.project,
+      platform: "win32",
+    });
+
+  it("rewrites a file that has its folder's list, and leaves one with an entry of its own", async () => {
+    sb = sandbox();
+    write(sb.projectSettings, "{}\n");
+    const first = await real([...claude, "--yes"]);
+    expect(first.code, first.stderr).toBe(0);
+    const installed = read(sb.projectSettings);
+    const remove = ["uninstall", "claude-code", "--scope", "project", "--yes"];
+
+    execFileSync(icacls, [sb.projectSettings, "/grant", `*${EVERYONE}:(R)`]);
+    const refused = await real(remove);
+    expect(refused.code, refused.stderr).toBe(1);
+    expect(refused.stderr).toContain("a rewritten file would not have");
+    expect(refused.stderr).toContain("/reset");
+    expect(read(sb.projectSettings)).toBe(installed);
+
+    execFileSync(icacls, [sb.projectSettings, "/reset"]);
+    const removed = await real(remove);
+    expect(removed.code, removed.stderr).toBe(0);
+    expect(read(sb.projectSettings)).toBe("{}\n");
   });
 });
