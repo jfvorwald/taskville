@@ -3,6 +3,7 @@
 // (apps/cli/docs/hooks-security.md). On Windows only the Node way runs.
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
   chmodSync,
   copyFileSync,
@@ -22,6 +23,11 @@ import { createServer, type IncomingHttpHeaders, type ServerResponse } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { PairingStore } from "../../../engine/src/auth/pairing.ts";
+import { engineProof } from "../../../engine/src/auth/proof.ts";
+import { createApp } from "../../../engine/src/http/app.ts";
+import { startServer } from "../../../engine/src/http/server.ts";
+import { freePort } from "../helpers.ts";
 
 const HOOKS = join(import.meta.dirname, "..", "..", "hooks");
 const NODE_HOOK = join(HOOKS, "taskville-hook.mjs");
@@ -29,6 +35,8 @@ const WINDOWS = process.platform === "win32";
 const RUNTIME = realpathSync(process.execPath);
 const TOKEN = "tvTestToken_0123456789-abcdefghijklmnopqrstu";
 const BRIDGE = "tvBridgeToken_0123456789-abcdefghijklmnopqrs";
+/** The key the stand-in engine records, and proves that it holds. */
+const KEY = randomBytes(32).toString("base64url");
 const CAP = 5 * 1024 * 1024 - 1024;
 const SECRET = "sk-ant-taskville-synthetic-privacy-test-123456";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -94,20 +102,41 @@ interface Request {
   url: string;
   headers: IncomingHttpHeaders;
   body: string;
+  /** The caller's port: two requests with the same one came over one connection. */
+  from: number | undefined;
 }
 
+/** What a listener puts in `Taskville-Proof` for a challenge, or undefined for no header. */
+type Say = (
+  at: string,
+  challenge: string,
+  res: ServerResponse,
+) => string | undefined | Promise<string | undefined>;
+
+const holdsTheKey: Say = (at, challenge) => engineProof(KEY, at, challenge);
+
 /** A stand-in engine. Only what a hook sends is kept: other programs probe new ports. */
-async function listener(answer: (res: ServerResponse) => void) {
+async function listener(answer: (res: ServerResponse) => void, say: Say = holdsTheKey) {
   const requests: Request[] = [];
+  /** The questions for a proof, apart from what is sent. */
+  const asks: Request[] = [];
+  let url = "";
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
-    req.on("end", () => {
+    req.on("end", async () => {
+      const asked = req.url === "/health";
       if (/^(curl\/|taskville-hook$)/.test(req.headers["user-agent"] ?? "")) {
         const body = Buffer.concat(chunks).toString("utf8");
-        requests.push({ url: req.url ?? "", headers: req.headers, body });
+        const from = req.socket.remotePort;
+        (asked ? asks : requests).push({ url: req.url ?? "", headers: req.headers, body, from });
       }
-      answer(res);
+      if (!asked) return answer(res);
+      const challenge = req.headers["taskville-challenge"];
+      const proof = typeof challenge === "string" ? await say(url, challenge, res) : undefined;
+      if (proof !== undefined) res.setHeader("taskville-proof", proof);
+      res.writeHead(401);
+      res.end("{}");
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -117,7 +146,8 @@ async function listener(answer: (res: ServerResponse) => void) {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   };
-  return { url: `http://127.0.0.1:${port}`, port, requests, close };
+  url = `http://127.0.0.1:${port}`;
+  return { url, port, requests, asks, close };
 }
 
 const status =
@@ -133,7 +163,7 @@ afterEach(async () => {
 });
 
 /** A home with tokens as the engine leaves it, and a stand-in engine that recorded itself. */
-async function world(answer: (res: ServerResponse) => void = status(202)) {
+async function world(answer: (res: ServerResponse) => void = status(202), say?: Say) {
   const root = mkdtempSync(join(tmpdir(), "taskville-ways-"));
   closers.push(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
@@ -142,7 +172,7 @@ async function world(answer: (res: ServerResponse) => void = status(202)) {
   writeFileSync(join(home, "bridge-token"), `${BRIDGE}\n`, { mode: 0o600 });
   copyFileSync(join(HOOKS, "context-filter.mjs"), join(home, "hooks", "context-filter.mjs"));
   chmodSync(join(home, "hooks", "context-filter.mjs"), 0o700);
-  const engine = await listener(answer);
+  const engine = await listener(answer, say);
   closers.push(engine.close);
   const w = {
     root,
@@ -152,7 +182,7 @@ async function world(answer: (res: ServerResponse) => void = status(202)) {
     /** The address the hook is installed with. */
     target: engine.url,
     env: {} as Record<string, string>,
-    record(info: unknown = { url: engine.url, pid: process.pid }) {
+    record(info: unknown = { url: engine.url, pid: process.pid, proof: KEY }) {
       const text = typeof info === "string" ? info : JSON.stringify(info);
       writeFileSync(join(home, "engine.json"), `${text}\n`, { mode: 0o600 });
     },
@@ -243,21 +273,21 @@ describe.each(ways)("$name", (way) => {
 
   it("treats localhost as 127.0.0.1", async () => {
     const w = await world();
-    w.record({ url: `http://localhost:${w.engine.port}/`, pid: process.pid });
+    w.record({ url: `http://localhost:${w.engine.port}/`, pid: process.pid, proof: KEY });
 
     expect((await deliver(way, w)).sent).toHaveLength(1);
   });
 
   it.each<[string, (w: World) => void]>([
     ["no engine.json", (w) => rmSync(join(w.home, "engine.json"))],
-    ["a dead engine", (w) => w.record({ url: w.engine.url, pid: deadPid() })],
+    ["a dead engine", (w) => w.record({ url: w.engine.url, pid: deadPid(), proof: KEY })],
     [
       "an engine recorded elsewhere",
-      (w) => w.record({ url: "http://127.0.0.1:1", pid: process.pid }),
+      (w) => w.record({ url: "http://127.0.0.1:1", pid: process.pid, proof: KEY }),
     ],
     ["a record that is not one", (w) => w.record("not json")],
-    ["pid 0", (w) => w.record({ url: w.engine.url, pid: 0 })],
-    ["an oversized pid", (w) => w.record({ url: w.engine.url, pid: 4_294_967_296 })],
+    ["pid 0", (w) => w.record({ url: w.engine.url, pid: 0, proof: KEY })],
+    ["an oversized pid", (w) => w.record({ url: w.engine.url, pid: 4_294_967_296, proof: KEY })],
     ["no token", (w) => rmSync(join(w.home, "token"))],
     ["a token that is none", (w) => writeFileSync(join(w.home, "token"), "short\n")],
   ])("spools and sends nothing with %s", async (_what, spoil) => {
@@ -292,7 +322,7 @@ describe.each(ways)("$name", (way) => {
   ])("contacts nothing at %s", async (target) => {
     const w = await world();
     w.target = target;
-    w.record({ url: target, pid: process.pid });
+    w.record({ url: target, pid: process.pid, proof: KEY });
 
     const { sent, waits } = await deliver(way, w);
 
@@ -638,7 +668,7 @@ describe("taskville-hook.mjs reads engine.json as JSON", () => {
     ["its pid as text", (r) => JSON.stringify({ ...r, pid: `${r.pid}` })],
   ])("takes %s for no engine", async (_what, written) => {
     const w = await world(status(200, "{}"));
-    w.record(written({ url: w.engine.url, pid: process.pid }));
+    w.record(written({ url: w.engine.url, pid: process.pid, proof: KEY } as never));
 
     const { sent, waits } = await deliver(node, w);
     const answer = await run(w, node.permission(w), '{"hook_event_name":"PermissionRequest"}');
@@ -648,7 +678,8 @@ describe("taskville-hook.mjs reads engine.json as JSON", () => {
 
   it("takes its own members however they are written", async () => {
     const w = await world();
-    w.record(`{\n  "pid": ${process.pid},\n  "was": {"pid": 0},\n  "url": "${w.engine.url}"\n}`);
+    const members = `"pid": ${process.pid},\n  "was": {"pid": 0},\n  "proof": "${KEY}",`;
+    w.record(`{\n  ${members}\n  "url": "${w.engine.url}"\n}`);
 
     const { sent, waits } = await deliver(node, w);
 
@@ -678,7 +709,8 @@ describe("taskville-hook.mjs reads a token file with CRLF line ends", () => {
   });
 });
 
-// EPERM: the process is there, and belongs to somebody else.
+// EPERM: the process is there, and this account may not signal it. It can be another account's, which
+// may also open it to everyone, or the owner's own engine run as administrator: the proof decides.
 describe("taskville-hook.mjs, where it may not signal a process", () => {
   const code = "process.kill=()=>{throw Object.assign(new Error(),{code:'EPERM'})}";
   const unsignalled = ([runtime = "", ...args]: string[]) => [
@@ -687,15 +719,19 @@ describe("taskville-hook.mjs, where it may not signal a process", () => {
     `data:text/javascript,${code}`,
     ...args,
   ];
+  const request = '{"hook_event_name":"PermissionRequest"}';
 
-  // A process of another account is not this home's engine, so it gets no token.
-  it("sends nothing to the recorded engine, and spools", async () => {
-    const w = await world(status(200, "{}"));
+  it.each<[string, Say, number]>([
+    ["sends to an engine that proves itself", holdsTheKey, 2],
+    ["sends nothing to one that does not", () => undefined, 0],
+  ])("%s", async (_what, say, sent) => {
+    const w = await world(status(200, "{}"), say);
 
     await run(w, unsignalled(node.tool(w, "claude-code")), pretty);
-    await run(w, unsignalled(node.permission(w)), '{"hook_event_name":"PermissionRequest"}');
+    await run(w, unsignalled(node.permission(w)), request);
 
-    expect([w.engine.requests, spooled(w).map((l) => l.payload)]).toEqual([[], [tool]]);
+    expect(w.engine.requests).toHaveLength(sent);
+    expect(spooled(w)).toHaveLength(sent === 0 ? 1 : 0);
   });
 
   it("leaves the lock of its holder", async () => {
@@ -711,6 +747,135 @@ describe("taskville-hook.mjs, where it may not signal a process", () => {
     expect(
       readdirSync(w.spool).filter((n) => /^claude-code\.[0-9a-f-]{36}\.jsonl$/.test(n)),
     ).toHaveLength(1);
+  });
+});
+
+// M13.03, job 1005 and the security review: what listens at the recorded address gets a token only
+// after it has shown that it holds the key in the record, which only this account can read.
+describe("taskville-hook.mjs believes only the engine's proof", () => {
+  const request = '{"hook_event_name":"PermissionRequest"}';
+  const allow =
+    '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}';
+
+  /** Both of the hook's sends: what reached the listener, what waits, and what was answered. */
+  async function both(w: World) {
+    const event = await run(w, node.tool(w, "claude-code"), pretty);
+    const asked = await run(w, node.permission(w), request);
+    expect([event.code, asked.code, event.stdout]).toEqual([0, 0, ""]);
+    return {
+      sent: w.engine.requests,
+      waits: spooled(w).map((l) => l.payload),
+      answer: asked.stdout,
+      ms: event.ms,
+    };
+  }
+
+  it("asks anew each time, with no token, and sends over the connection that answered", async () => {
+    const w = await world(status(200, allow));
+
+    const { sent, waits, answer } = await both(w);
+
+    expect([sent.length, waits, answer]).toEqual([2, [], allow]);
+    const { asks } = w.engine;
+    expect(asks.map((a) => a.headers.authorization)).toEqual([undefined, undefined]);
+    expect(asks.map((a) => a.headers["taskville-challenge"])).toEqual([
+      expect.stringMatching(/^[\w-]{43}$/),
+      expect.stringMatching(/^[\w-]{43}$/),
+    ]);
+    expect(new Set(asks.map((a) => a.headers["taskville-challenge"])).size).toBe(2);
+    expect(sent.map((r) => r.from)).toEqual(asks.map((a) => a.from));
+  });
+
+  /** Another engine of the same key, at its own address, which a stranger can put questions to. */
+  async function passedOn(challenge: string) {
+    const real = await listener(status(202));
+    closers.push(real.close);
+    const headers = { "taskville-challenge": challenge };
+    const answer = await fetch(`${real.url}/health`, { headers });
+    return answer.headers.get("taskville-proof") ?? undefined;
+  }
+
+  it.each<[string, Say]>([
+    ["shows no proof", () => undefined],
+    [
+      "holds another key",
+      (at, challenge) => engineProof(randomBytes(32).toString("base64url"), at, challenge),
+    ],
+    ["replays a proof", (at) => engineProof(KEY, at, "A".repeat(43))],
+    ["passes the question on to the engine itself", (_at, challenge) => passedOn(challenge)],
+    ["is slow to answer", () => new Promise<string>(() => {})],
+    [
+      "closes the connection behind its proof",
+      (at, challenge, res) => {
+        res.setHeader("connection", "close");
+        return engineProof(KEY, at, challenge);
+      },
+    ],
+  ])(
+    "gives no token to a stranger that %s",
+    async (_what, say) => {
+      const w = await world(status(200, allow), say);
+
+      const { sent, waits, answer, ms } = await both(w);
+
+      expect(w.engine.asks).toHaveLength(2);
+      expect([sent, waits, answer]).toEqual([[], [tool], ""]);
+      expect(ms).toBeLessThan(5000);
+    },
+    20_000,
+  );
+
+  it.each<[string, Record<string, unknown>]>([
+    ["no proof, as from before there was one", {}],
+    ["a short one", { proof: KEY.slice(1) }],
+    ["a long one", { proof: `${KEY}A` }],
+    ["a list", { proof: [KEY] }],
+  ])("asks and sends nothing for a record with %s", async (_what, proof) => {
+    const w = await world(status(200, allow));
+    w.record({ url: w.engine.url, pid: process.pid, ...proof });
+
+    const { sent, waits, answer } = await both(w);
+
+    expect([w.engine.asks, sent, waits, answer]).toEqual([[], [], [tool], ""]);
+  });
+
+  it("asks nothing where the recorded process is gone", async () => {
+    const w = await world(status(200, allow));
+    w.record({ url: w.engine.url, pid: deadPid(), proof: KEY });
+
+    await both(w);
+
+    expect(w.engine.asks).toEqual([]);
+  });
+
+  it("is answered by the engine itself, and keeps the connection for what it sends", async () => {
+    const port = await freePort();
+    const app = createApp({
+      port,
+      cliToken: TOKEN,
+      bridgeToken: BRIDGE,
+      pairing: new PairingStore(),
+      proof: KEY,
+    });
+    const heard: [string, string | null][] = [];
+    const listening = {
+      fetch: (asked: globalThis.Request, env: never) => {
+        heard.push([new URL(asked.url).pathname, asked.headers.get("authorization")]);
+        return app.fetch(asked, env);
+      },
+    };
+    const server = await startServer({ port, app: listening as never });
+    closers.push(() => server.close());
+    const w = await world();
+    w.target = `http://127.0.0.1:${port}`;
+    w.record({ url: w.target, pid: process.pid, proof: KEY });
+
+    await run(w, node.tool(w, "claude-code"), pretty);
+
+    expect(heard).toEqual([
+      ["/health", null],
+      ["/v1/sources/claude-code/hooks", `Bearer ${TOKEN}`],
+    ]);
   });
 });
 

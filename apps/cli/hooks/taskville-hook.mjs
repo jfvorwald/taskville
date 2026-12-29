@@ -11,7 +11,7 @@
 // but for the permission answer the engine wrote.
 
 import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import {
   accessSync,
   appendFileSync,
@@ -37,6 +37,8 @@ const PERMISSION_CAP = 1024 * 1024;
 const ANSWER_CAP = 6400;
 const LOCK_TRIES = 20;
 const LOCK_NAP_MS = 50;
+/** 32 bytes in base64url: the engine's key in its record (apps/engine/src/auth/proof.ts). */
+const PROOF_BYTES = /^[A-Za-z0-9_-]{43}$/;
 const WINDOWS = process.platform === "win32";
 
 const ALLOW =
@@ -178,8 +180,66 @@ function drain() {
 const origin = (url) =>
   url.replace(/(?<=.)\/+$/, "").replace(/^http:\/\/localhost:/, "http://127.0.0.1:");
 
-/** The port of the recorded, living engine at the address this hook was installed with. */
-function enginePort(home) {
+/**
+ * The one connection of a hook to the engine: no second is made, so what proved itself on it is what
+ * the token is sent to. An agent of its own, so that no proxy of the environment is used.
+ */
+function oneConnection() {
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  const connect = agent.createConnection.bind(agent);
+  let made = false;
+  agent.createConnection = (options, done) => {
+    if (made) return void done(new Error("the connection is gone"));
+    made = true;
+    return connect(options, done);
+  };
+  return agent;
+}
+
+/** A request on that connection, to 127.0.0.1 alone, over at `until`. No redirect is followed. */
+const toEngine = (engine, until, options, answered) =>
+  request(
+    {
+      host: "127.0.0.1",
+      port: engine.port,
+      agent: engine.agent,
+      signal: AbortSignal.timeout(Math.max(1, until - Date.now())),
+      ...options,
+    },
+    answered,
+  );
+
+/**
+ * Whether what answers holds `key`, the record's `proof`, which only this account can read
+ * (contracts/http-api.md, `/health`). No token goes with the question.
+ */
+function proves(engine, at, key, until) {
+  const challenge = randomBytes(32).toString("base64url");
+  const mac = createHmac("sha256", Buffer.from(key, "base64url"));
+  const wanted = Buffer.from(
+    mac.update(`taskville-engine\n${at}\n${challenge}`).digest("base64url"),
+  );
+  return new Promise((done) => {
+    const headers = { "taskville-challenge": challenge, "user-agent": "taskville-hook" };
+    const sent = toEngine(engine, until, { path: "/health", headers }, (answer) => {
+      const given = Buffer.from(String(answer.headers["taskville-proof"] ?? ""));
+      const held = given.length === wanted.length && timingSafeEqual(given, wanted);
+      // Read to its end, which frees the connection for what follows.
+      answer.resume();
+      answer.on("end", () => done(held));
+      answer.on("error", () => done(false));
+    });
+    sent.on("error", () => done(false));
+    sent.end();
+  });
+}
+
+/**
+ * The recorded engine at the address this hook was installed with, once it has proven itself.
+ * Undefined, and nothing is sent: no record, another address, no key, a process that is gone, a
+ * wrong proof or none by `until`.
+ */
+async function provenEngine(home, until) {
   const target = origin(urlArg || "http://127.0.0.1:4807");
   const port = /^http:\/\/127\.0\.0\.1:([0-9]{1,5})$/.exec(target)?.[1];
   if (port === undefined) return undefined;
@@ -189,24 +249,25 @@ function enginePort(home) {
   } catch {
     return undefined;
   }
-  // The record's own two members, and no others: an inner object says nothing.
-  const { url, pid } = info ?? {};
+  // The record's own members, and no others: an inner object says nothing.
+  const { url, pid, proof } = info ?? {};
   if (typeof url !== "string" || origin(url) !== target) return undefined;
   if (!Number.isInteger(pid) || pid <= 0 || pid > 9_999_999) return undefined;
-  return isRunning(pid) ? Number(port) : undefined;
+  if (typeof proof !== "string" || !PROOF_BYTES.test(proof) || !isRunning(pid)) return undefined;
+  const engine = { port: Number(port), agent: oneConnection() };
+  return (await proves(engine, target, proof, until)) ? engine : undefined;
 }
 
 /**
- * Whether the process is there. `unsignalled`: what one that this account may not signal (EPERM)
- * counts as. A lock's holder counts, and its lock stays. The engine does not: the token is this
- * home's, and a process of another account is not its engine.
+ * Whether the process is there. EPERM says so, of one this account may not signal: its lock stays,
+ * and as an engine it still has to prove itself (on Windows one run as administrator answers so).
  */
-function isRunning(pid, unsignalled = false) {
+function isRunning(pid) {
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return unsignalled && error.code === "EPERM";
+    return error.code === "EPERM";
   }
 }
 
@@ -216,44 +277,34 @@ function token(home, name) {
 }
 
 /**
- * One POST to 127.0.0.1, on an agent of its own, so that no proxy of the environment and no
- * redirect is followed. Undefined for any failure; `keep` reads at most that much of the answer.
+ * One POST to the engine that proved itself. Undefined for any failure; `keep` reads at most that
+ * much of the answer.
  */
-function post(port, path, bearer, body, timeout, keep = 0) {
+function post(engine, path, bearer, body, until, keep = 0) {
   return new Promise((done) => {
-    const sent = request(
-      {
-        host: "127.0.0.1",
-        port,
-        path,
-        method: "POST",
-        agent: new Agent(),
-        signal: AbortSignal.timeout(timeout),
-        headers: {
-          authorization: `Bearer ${bearer}`,
-          "content-type": "application/json",
-          "content-length": body.length,
-          "user-agent": "taskville-hook",
-        },
-      },
-      (answer) => {
-        const status = answer.statusCode;
-        const parts = [];
-        let size = 0;
-        const finish = (body) => {
-          done({ status, body });
-          sent.destroy();
-        };
-        if (keep === 0) return finish(undefined);
-        answer.on("data", (part) => {
-          parts.push(part);
-          size += part.length;
-          if (size > keep) finish(undefined);
-        });
-        answer.on("end", () => finish(Buffer.concat(parts)));
-        answer.on("error", () => done(undefined));
-      },
-    );
+    const headers = {
+      authorization: `Bearer ${bearer}`,
+      "content-type": "application/json",
+      "content-length": body.length,
+      "user-agent": "taskville-hook",
+    };
+    const sent = toEngine(engine, until, { path, method: "POST", headers }, (answer) => {
+      const status = answer.statusCode;
+      const parts = [];
+      let size = 0;
+      const finish = (body) => {
+        done({ status, body });
+        sent.destroy();
+      };
+      if (keep === 0) return finish(undefined);
+      answer.on("data", (part) => {
+        parts.push(part);
+        size += part.length;
+        if (size > keep) finish(undefined);
+      });
+      answer.on("end", () => finish(Buffer.concat(parts)));
+      answer.on("error", () => done(undefined));
+    });
     sent.on("error", () => done(undefined));
     sent.end(body);
   });
@@ -294,7 +345,7 @@ function breakStaleLock(lock) {
     const held = owner(lock);
     let stale = false;
     if (held === "") stale = Date.now() - (stats(lock)?.mtimeMs ?? Date.now()) > 60_000;
-    else if (/^[0-9]+$/.test(held)) stale = !isRunning(Number(held), true);
+    else if (/^[0-9]+$/.test(held)) stale = !isRunning(Number(held));
     // The holder may have released and a live hook taken a new lock since the read.
     if (!stale || owner(lock) !== held) return false;
     const aside = `${lock}.${randomUUID()}`;
@@ -387,11 +438,13 @@ async function deliver(payload, extra = "") {
     payload,
     Buffer.from(`${extra},"sourceEventId":"${id}"`),
   ];
-  const port = extra === "" ? enginePort(home) : undefined;
-  const bearer = port === undefined ? undefined : token(home, "token");
+  // The proof and the event together: what an event waits for the engine at most.
+  const until = Date.now() + 1000;
+  const engine = extra === "" ? await provenEngine(home, until) : undefined;
+  const bearer = engine === undefined ? undefined : token(home, "token");
   if (bearer !== undefined) {
     const body = Buffer.concat([...head, Buffer.from("}")]);
-    const answer = await post(port, `/v1/sources/${provider}/hooks`, bearer, body, 1000);
+    const answer = await post(engine, `/v1/sources/${provider}/hooks`, bearer, body, until);
     if (answer !== undefined && answer.status >= 200 && answer.status < 300) return;
   }
   const spooledAt = new Date().toISOString().replace(/\.\d+Z$/, "Z");
@@ -458,17 +511,19 @@ function isExactAnswer(text) {
 async function permissionRequest() {
   const home = homeDirectory(false);
   if (provider !== "codex" || home === undefined) return;
-  const port = enginePort(home);
-  const bearer = port === undefined ? undefined : token(home, "bridge-token");
-  if (bearer === undefined) return;
+  // The request first: the connection is not left to wait while it is read.
   const body = input(PERMISSION_CAP);
   if (body.length === 0 || body.length > PERMISSION_CAP) return;
+  const until = Date.now() + 8000;
+  const engine = await provenEngine(home, until);
+  const bearer = engine === undefined ? undefined : token(home, "bridge-token");
+  if (bearer === undefined) return;
   const answer = await post(
-    port,
+    engine,
     "/v1/bridge/codex/permission",
     bearer,
     body,
-    8000,
+    until,
     ANSWER_CAP + 1,
   );
   if (answer?.body === undefined || !(answer.status >= 200 && answer.status < 300)) return;
