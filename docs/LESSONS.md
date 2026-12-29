@@ -28,7 +28,7 @@ Entry format:
 
 ### L-326. A fix in a module that nothing imports passes its own tests
 - **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #716 · **Recorded by** builder
-- **What happened** A count in the title was repaired in a component that the page no longer used. Its unit tests were green, and the app showed the old count.
+- **What happened** The change to the page's title was first made in a module that nothing imported. That module's own tests were green.
 - **Lesson** Follow what is on the screen back to its source before changing anything, and test it where it is shown.
 - **Action** none, awareness only.
 
