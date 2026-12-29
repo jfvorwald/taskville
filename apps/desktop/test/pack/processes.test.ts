@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { processes } from "../../scripts/proof/kit.ts";
+import { byParent, groups, led, processes } from "../../scripts/proof/kit.ts";
 
 const windows = process.platform === "win32";
 const root = realpathSync.native(mkdtempSync(join(tmpdir(), "tv-processes-")));
@@ -27,6 +27,15 @@ function run(program: string, args: string[], detached = false): number {
   const child = spawn(program, args, { stdio: "ignore", detached });
   started.push(child);
   return child.pid as number;
+}
+
+/** As `run`, for what the proof starts and follows. */
+function lead(program: string, args: string[], detached = false): ChildProcess {
+  const from = Date.now();
+  const child = spawn(program, args, { stdio: "ignore", detached });
+  started.push(child);
+  led(child, from);
+  return child;
 }
 
 const WAIT = ["-e", "setInterval(() => {}, 1000)"];
@@ -52,10 +61,71 @@ it("the processes of a proof are those of its folder and of what it started ther
   writeFileSync(log, "");
   // It only names the folder.
   const reading = windows ? run(process.execPath, [...WAIT, log]) : run("tail", ["-f", log]);
-  const leader = windows ? run(process.execPath, WAIT) : run("sleep", ["60"], true);
+  const leader = (windows ? lead(process.execPath, WAIT) : lead("sleep", ["60"], true))
+    .pid as number;
   // Both copies run, and the system knows of them.
   await expect.poll(() => processes(other.dir), { timeout: 30_000 }).toEqual([beside]);
   await expect.poll(() => processes(ours.dir), { timeout: 30_000 }).toEqual([inside]);
   expect(processes(ours.dir)).not.toContain(reading);
   expect(processes(ours.dir, leader).sort()).toEqual([inside, leader].sort());
 }, 120_000);
+
+// Windows keeps a process's parent by its number, also after the parent ended, and gives numbers
+// out again: an old orphan may name our number, and so may what a later holder of it starts.
+const made = (pid: number, of: number, at: number) => ({ pid, of, program: undefined, made: at });
+const found = (all: ReturnType<typeof made>[], till?: number) =>
+  [...byParent(10, till === undefined ? { from: 1000 } : { from: 1000, till }, all)].sort(
+    (a, b) => a - b,
+  );
+
+it("on Windows, what we started and runs has the children made while it has its number", () => {
+  const all = [
+    made(10, 1, 1001),
+    made(11, 10, 1100),
+    made(12, 11, 1200),
+    // Was there before we started anything: the desktop's shell is such a one.
+    made(20, 10, 50),
+    made(21, 20, 60),
+    // Names a child of ours, and is older than it: that number had another holder.
+    made(30, 11, 70),
+  ];
+  expect(found(all)).toEqual([10, 11, 12]);
+});
+
+it("on Windows, what we started and has ended has only what was made before it ended", () => {
+  const all = [
+    made(11, 10, 1100),
+    // Our number again, held by somebody else's process, and what that one started.
+    made(10, 1, 3000),
+    made(40, 10, 3100),
+    made(41, 40, 3200),
+  ];
+  expect(found(all, 2000)).toEqual([11]);
+});
+
+it.runIf(windows)(
+  "on Windows, knows by the times which children are ours",
+  { timeout: 120_000 },
+  async () => {
+    const ours = folder("children 1");
+    const from = Date.now();
+    // Its child outlives it: not one of the job that ends with the parent.
+    const child = lead(process.execPath, [
+      "-e",
+      `require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" }); setInterval(() => {}, 1000)`,
+    ]);
+    const leader = child.pid as number;
+    await expect.poll(() => processes(ours.dir, leader).length, { timeout: 30_000 }).toBe(2);
+    const both = processes(ours.dir, leader);
+    const orphan = both.find((pid) => pid !== leader) as number;
+    try {
+      child.kill("SIGKILL");
+      await expect.poll(() => processes(ours.dir, leader), { timeout: 30_000 }).toEqual([orphan]);
+      // Had it held the number only before that child was made, the child would not be its own.
+      groups.set(leader, { from: from - 60_000, till: from - 30_000 });
+      expect(processes(ours.dir, leader)).toEqual([]);
+    } finally {
+      process.kill(orphan);
+    }
+  },
+);

@@ -9,10 +9,10 @@ import {
   argsFor,
   end,
   freePort,
-  groups,
   inside,
   type Layout,
   layoutOf,
+  led,
   linkTo,
   locks,
   ok,
@@ -48,6 +48,7 @@ const HOSTILE = {
 };
 
 async function open(build: Layout, who: Person, port: number) {
+  const from = Date.now();
   const app = await _electron.launch({
     executablePath: build.start,
     // Where there is no graphics card to draw with, the city is drawn in software. The build as it
@@ -59,7 +60,7 @@ async function open(build: Layout, who: Person, port: number) {
     chromiumSandbox: true,
   });
   // Playwright starts it in a process group of its own.
-  groups.add(app.process().pid as number);
+  led(app.process(), from);
   return app;
 }
 

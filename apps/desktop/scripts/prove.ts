@@ -235,7 +235,7 @@ async function main(): Promise<void> {
     part("Done");
   } finally {
     // What runs out of the folder, and what a step that failed left in a group of ours.
-    for (const group of [undefined, ...groups]) {
+    for (const group of [undefined, ...groups.keys()]) {
       for (const pid of processes(work, group)) kill(pid);
     }
     if (values.keep === true) say(`kept: ${work}`);

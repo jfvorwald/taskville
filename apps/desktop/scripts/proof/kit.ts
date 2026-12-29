@@ -285,12 +285,13 @@ export interface Started {
  * has no signals to ask with, with a channel that only the starter holds (`quit`).
  */
 export function start(program: string, args: string[], env: Record<string, string>): Started {
+  const from = Date.now();
   const child = spawn(program, args, {
     env,
     stdio: WINDOWS ? ["ignore", "pipe", "pipe", "ipc"] : ["ignore", "pipe", "pipe"],
     detached: !WINDOWS,
   });
-  if (child.pid !== undefined) groups.add(child.pid);
+  led(child, from);
   let said = "";
   let code: number | string | undefined;
   child.stdout?.on("data", (chunk) => {
@@ -311,20 +312,40 @@ export function quitAsked(started: Started): void {
   else started.child.kill("SIGTERM");
 }
 
+/** When what we started began, and ended once it has, in milliseconds. */
+interface Led {
+  from: number;
+  till?: number;
+}
+
 /** The process groups this proof started, each by its leader's process. */
-export const groups = new Set<number>();
+export const groups = new Map<number, Led>();
+
+/** Takes a process that was started at `from` as the leader of a group of ours. */
+export function led(child: ChildProcess, from: number): void {
+  if (child.pid === undefined) return;
+  const own: Led = { from };
+  groups.set(child.pid, own);
+  // The number is not given out again before this has been heard: the handle is held till then.
+  child.once("exit", () => {
+    own.till = Date.now();
+  });
+}
 
 interface Running {
   pid: number;
   /** Its group on Linux and macOS, its parent on Windows. */
   of: number;
   program: string | undefined;
+  /** When it was made, in milliseconds: asked for on Windows alone. */
+  made?: number;
 }
 
 const WINDOWS_PROCESSES =
   "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); " +
   "Get-CimInstance Win32_Process | ForEach-Object { " +
-  "[string]$_.ProcessId + [char]9 + [string]$_.ParentProcessId + [char]9 + $_.ExecutablePath }";
+  "$made = 0; if ($_.CreationDate) { $made = [DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds() }; " +
+  "[string]$_.ProcessId + [char]9 + [string]$_.ParentProcessId + [char]9 + $made + [char]9 + $_.ExecutablePath }";
 
 function running(): Running[] {
   if (WINDOWS) {
@@ -334,8 +355,13 @@ function running(): Running[] {
       .split(/\r?\n/)
       .filter(Boolean)
       .map((line) => {
-        const [pid, of, program] = line.split("\t");
-        return { pid: Number(pid), of: Number(of), program: program || undefined };
+        const [pid, of, made, program] = line.split("\t");
+        return {
+          pid: Number(pid),
+          of: Number(of),
+          made: Number(made),
+          program: program || undefined,
+        };
       });
   }
   const listed = execFileSync("ps", ["-axww", "-o", "pid=,pgid=,comm="], {
@@ -350,15 +376,36 @@ function running(): Running[] {
   });
 }
 
+/** How far the clock that Windows stamps a process with may be behind the one asked here. */
+const CLOCKS = 100;
+
+/**
+ * On Windows, `group` and what it started. Windows keeps a process's parent by its number, also
+ * after the parent ended, and gives numbers out again. So a child counts only if it was made while
+ * its parent held the number: else an old orphan, the desktop's shell is one, would be ours to end.
+ */
+export function byParent(group: number, { from, till }: Led, all: Running[]): Set<number> {
+  const held = (made: number) => made >= from - CLOCKS && (till === undefined || made <= till);
+  // Each member, with when it was made: the leader, also once ended, from when it was started.
+  const members = new Map([[group, from - CLOCKS]]);
+  for (let before = 0; before !== members.size; ) {
+    before = members.size;
+    for (const { pid, of, made = 0 } of all) {
+      const since = members.get(of);
+      if (since === undefined || pid === group) continue;
+      if (of === group ? held(made) : made >= since) members.set(pid, made);
+    }
+  }
+  const leader = all.find((one) => one.pid === group);
+  if (leader === undefined || !held(leader.made ?? 0)) members.delete(group);
+  return new Set(members.keys());
+}
+
 /** `group` and what it started: by the group, or on Windows by parent after parent. */
 function membersOf(group: number, all: Running[]): Set<number> {
   if (!WINDOWS) return new Set(all.filter((one) => one.of === group).map((one) => one.pid));
-  const members = new Set([group]);
-  for (let before = 0; before !== members.size; ) {
-    before = members.size;
-    for (const one of all) if (members.has(one.of)) members.add(one.pid);
-  }
-  return members;
+  const own = groups.get(group);
+  return own === undefined ? new Set() : byParent(group, own, all);
 }
 
 /**
