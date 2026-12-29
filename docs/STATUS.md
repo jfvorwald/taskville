@@ -2,7 +2,7 @@
 
 Lead-owned cross-session summary. Teammates write their own reports in [tasks/](tasks/).
 
-**Updated 2026-12-29 UTC.** The owner passed [G9](https://github.com/jfvorwald/taskville/issues/566) and chose **A, the living miniature**, with Courier for main sessions and Pip for helpers. The gate remains open by request. The [M11 ledger](../tickets.md) tracks the [design](superpowers/specs/2026-12-23-living-miniature-design.md) and [implementation plan](superpowers/plans/2026-12-23-living-miniature.md). Main at fd734d83 has every ticket of M11 but the retrospective (#692), the local half of M12, and the desktop app (M13.04). **The city with every project is now the live view**: the data, the honest words, the exact review of a request, the moving city, and cards and lists that read at every size. Its buildings, light, people and review card have the approved look.
+**Updated 2026-12-29 UTC.** The owner passed [G9](https://github.com/jfvorwald/taskville/issues/566) and chose **A, the living miniature**, with Courier for main sessions and Pip for helpers. The gate remains open by request. The [M11 ledger](../tickets.md) tracks the [design](superpowers/specs/2026-12-23-living-miniature-design.md) and [implementation plan](superpowers/plans/2026-12-23-living-miniature.md). Main has M11 but for one late find (#778), the local half of M12, and the desktop app on Linux and macOS with its screen that connects a project (M13.04, M13.05). The engine, the command line and the hooks run on Windows (M13.02, M13.03). **The city with every project is now the live view**: the data, the honest words, the exact review of a request, the moving city, and cards and lists that read at every size. Its buildings, light, people and review card have the approved look.
 
 ## M11 decisions and evidence
 
@@ -87,19 +87,23 @@ The checks run on GitHub again. [#741](https://github.com/jfvorwald/taskville/pu
 
 [#766](https://github.com/jfvorwald/taskville/pull/766) merged [M13.13](tasks/M13.13.md) at 731379b3: an engine that is stopping no longer proves itself for whoever takes its port. [#767](https://github.com/jfvorwald/taskville/pull/767) merged the [retrospective of M11](retros/M11.md) at 56193517. Two tests that failed on a slow machine were repaired: the speed of the prompt filter is now a comparison ([#770](https://github.com/jfvorwald/taskville/pull/770), 81bb866e), and the camera's test waits for the camera ([#772](https://github.com/jfvorwald/taskville/pull/772)).
 
-Being built or reviewed, and not merged yet:
+[#774](https://github.com/jfvorwald/taskville/pull/774) merged [M13.02](tasks/M13.02.md) at 4a32c236 and [#775](https://github.com/jfvorwald/taskville/pull/775) merged [M13.03](tasks/M13.03.md) at 1950528a: the engine, the command line and the hooks on Windows. Private files are checked by who may open them there, and a hook asks the engine for its proof before it sends a token. The whole suite passed on GitHub's Windows machine. No real session of Claude Code or Codex ran on Windows yet.
+
+[#776](https://github.com/jfvorwald/taskville/pull/776) merged [M13.05](tasks/M13.05.md) at 0122e6ec: a person picks a folder in the app, sees everything that would be written, and says yes or no. Its tests passed on GitHub's Ubuntu and Mac.
+
+@@MERGED@@Being built or reviewed, and not merged yet:
 
 | Branch | What it is | Left before a merge |
 | --- | --- | --- |
-| `m13/windows-private-files`, `m13/windows-hooks` ([#712](https://github.com/jfvorwald/taskville/issues/712), [#713](https://github.com/jfvorwald/taskville/issues/713)) | The engine, the command line and the hooks on Windows. 11,384 tests passed on GitHub's Windows machine; nothing ran on a Windows desktop | #766, and one small point of the last security review |
-| `m12/keep` ([#735](https://github.com/jfvorwald/taskville/issues/735)) | Sharing comes back by itself after a restart, on Linux with systemd and on a Mac. It ran on a real systemd; no Mac has run it | Six points of its third review |
-| `m13/connect` ([#715](https://github.com/jfvorwald/taskville/issues/715)) | Connect a project in the app: the whole change on screen, then a yes or a no | Being built |
-| `m13/builds` ([#718](https://github.com/jfvorwald/taskville/issues/718)) | Unsigned test builds that start without Node or a checkout. Nothing is published or uploaded | Being built |
-| `m13/ci` ([#717](https://github.com/jfvorwald/taskville/issues/717), #740) | macOS and Windows in the checks, the live view's rehearsal, and the tests of the app | The two Windows branches |
+@@ROWS@@| `m12/keep` ([#735](https://github.com/jfvorwald/taskville/issues/735)) | Sharing comes back by itself after a restart, on Linux with systemd and on a Mac. It ran on a real systemd; no Mac has run it | The last four points of its review |
+| `m13/tray` ([#716](https://github.com/jfvorwald/taskville/issues/716)) | The small window, the tray, notifications and opening at login | Its last checks and the review |
+| `m13/builds` ([#718](https://github.com/jfvorwald/taskville/issues/718)) | Unsigned test builds that start without Node or a checkout. On GitHub's Ubuntu and Mac the built app started, paired, showed the city and sent a Deny. Nothing is published | The points of its two reviews; Windows |
+| `m13/app-windows` ([#717](https://github.com/jfvorwald/taskville/issues/717)) | The app on Windows, tested on GitHub's Windows machine | Being built |
+| `m11/hung-engine` ([#778](https://github.com/jfvorwald/taskville/issues/778)) | The page says when a connected engine no longer answers | Being built |
 
-Small and open: [#729](https://github.com/jfvorwald/taskville/issues/729), a fault of Node 26.8.2 that fails one random test now and then; [#754](https://github.com/jfvorwald/taskville/issues/754), long folder names on Windows taken for secrets; [#759](https://github.com/jfvorwald/taskville/issues/759), sharing that comes back by itself on Windows. Three pull requests from outside (#760, #761, #762) wait for the owner's word, since the repository has no license yet.
+Small and open: [#729](https://github.com/jfvorwald/taskville/issues/729), a fault of Node 26.8.2 that fails one random test now and then; [#759](https://github.com/jfvorwald/taskville/issues/759), sharing that comes back by itself on Windows; [#773](https://github.com/jfvorwald/taskville/issues/773), access lists on a Mac, to be done before any release; [#779](https://github.com/jfvorwald/taskville/issues/779), the app once showed no city after it had started its engine, not explained and not seen again. [#754](https://github.com/jfvorwald/taskville/issues/754), long folder names on Windows, is closed as not planned: the change would have let more secrets through and helped few names. Three pull requests from outside (#760, #761, #762) wait for the owner's word, since the repository has no license yet.
 
-Next: the test version of the live view (#736), which waits for the owner's key; #738, #716 and #718. Next stops for the owner: the second yes for the live view, and [G11](https://github.com/jfvorwald/taskville/issues/568) before anything is published.
+Next: the test version of the live view (#736), which waits for the owner's key; the proof of the app per system and the paper for [G11](https://github.com/jfvorwald/taskville/issues/568). Next stops for the owner: the second yes for the live view, and G11 before anything is published.
 
 ## Earlier work
 

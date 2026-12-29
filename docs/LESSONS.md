@@ -20,6 +20,48 @@ Entry format:
 
 ## Entries
 
+### L-325. Two branches can each be green and break each other without a conflict
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #738 · **Recorded by** lead
+- **What happened** The connect screen's tests made the engine slow by replacing `fetch`. Another branch stopped using `fetch` for the engine. Git merged both without a word, and two tests then waited for something that no longer happened.
+- **Lesson** After merging main, run the tests of what main brought that uses what the branch changed, and not only the branch's own.
+- **Action** The tests slow the connection itself, through Node's `http.client.*` channels (#777).
+
+### L-324. Before loosening a filter, count who is helped and what gets through
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #754 · **Recorded by** lead
+- **What happened** Long folder names on Windows are sometimes taken for secrets. The fix was built and tested before anybody counted. 18 of 23 real names already passed, and the change also let `C:\work\<secret>` through.
+- **Lesson** For a rule that keeps secrets in, measure both sides on examples first. The count can be the whole ticket.
+- **Action** Closed as not planned, with the numbers on the ticket.
+
+### L-323. An Electron utility process does not end with its script
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #718 · **Recorded by** lead
+- **What happened** The app runs `taskville start` in a utility process. After a failed start the script was at its end and the process stayed. `kill()` there is only a SIGTERM, which the command takes as "stop cleanly".
+- **Lesson** Whoever starts a command that way reads its output for the last line and then ends the process hard.
+- **Action** Done in the app (#755).
+
+### L-322. Closed fuses say nothing to a plain Node that the app starts
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #718 · **Recorded by** lead
+- **What happened** Electron's fuses keep `NODE_OPTIONS` and `--inspect` out of the app itself. The built app also brings its own Node for the engine's commands and hooks, and that one reads both.
+- **Lesson** List every program that a package starts, and decide for each what of the environment it may see.
+- **Action** The built app cleans the environment before it starts anything (`m13/builds`).
+
+### L-321. A test that looks once can look a moment too early
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #715 · **Recorded by** lead
+- **What happened** Three tests of the app failed only on GitHub's slower machines. Each looked once at something that ends a moment later: a window after its click, a process after its last answer, a log after its line.
+- **Lesson** Wait for the state and name it. Try a new test of a program ten times on a slow machine before it is merged.
+- **Action** Done in the app's tests (#776, `m13/tray`).
+
+### L-320. A wait that swallows errors has to say what it saw
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #779 · **Recorded by** lead
+- **What happened** A test waited 30 seconds for the city and then said only "timed out". Every error on the way had been dropped, so the one failure could not be explained.
+- **Lesson** When a wait gives up, it prints the last error and the state of what it waited for.
+- **Action** `appUntil` in `apps/desktop/e2e/harness.ts` says what the app was doing.
+
+### L-319. A temporary folder behind a link is a cheap test on every system
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #717 · **Recorded by** lead
+- **What happened** On a Mac the temporary folder lies behind a link: `/var` points to `/private/var`. The first full run there failed 13 tests that compared a path with its real path.
+- **Lesson** The same shows on Linux in seconds: point `TMPDIR` at a link and run the suite once.
+- **Action** Done for the command line's tests (#740), with `realTempDir` in their helpers.
+
 ### L-318. A test of speed asks how the time grows, not how long it takes
 - **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #769 · **Recorded by** lead
 - **What happened** A speed test had been moved from wall time to processor time (#629) and still failed on a slow GitHub machine: 519 ms where 500 were allowed.
