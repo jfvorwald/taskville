@@ -315,7 +315,8 @@ list's mask, so a path allowed this way is also asked for a list (`/bin/ls -ld -
 the sentence names `setfacl -b` and `chmod g-w`. On a Mac only owner and mode are judged so far. So
 a checkout made under a umask of 002 in an account with its own group is taken as it is. The hook
 installer of `install` is stricter and takes no group. The refusal is one sentence with the path and
-what helps. The rule covers these files and folders, not every file that the entry file imports.
+what helps. It judges Node, the program file and the folders above them: whoever may write other
+files of the checkout already runs code as you each time you run `taskville`.
 
 `--keep` is not ready on Windows: it says so in one sentence and writes nothing.
 
@@ -356,7 +357,8 @@ after the yes, before the first write; and each of the two files is created only
 none. Where a command then fails or the service does not share within 15 s, all that the attempt
 made is taken away again. Only a publisher that says in its state file that a service started it
 counts as that service's (`kept`, a field that stays on this computer): a `watch on` that comes in
-between does not.
+between does not. Once it shares, an engine that cannot be asked about its page changes nothing: the
+command says that it is kept and that the engine does not answer just now.
 
 One `--keep` at a time writes: `<home>/watch-keep.lock` is held from the yes until the service
 shares, and by `watch off` while it takes away. A second `--keep` changes nothing and says so.
@@ -384,7 +386,9 @@ and does not keep the other. Where a `--keep` is still at work, `off` waits for 
 again, so that a service it started meanwhile sends nothing more. It then has the service manager
 stop and forget the service and removes the file (and the link that `enable` made), also where the
 manager, the engine or the relay does not answer. What it could not take away is printed as the
-commands that do it.
+commands that do it; so is anything else than a link where the link was. Where another `--keep` or
+`off` is still at work after 25 s, `off` exits 1 and says that sharing has stopped and does not come
+back, that what keeps it may still be installed, and to run it again.
 
 The service file is this home's only where the record names this home and the file is byte for byte
 what the record says was written, or is gone. That is looked at when `off` has finished waiting,

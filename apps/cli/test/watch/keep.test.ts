@@ -19,6 +19,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { LiveEngineClient } from "../../src/city-stream.ts";
 import { listPath, type ParentView } from "../../src/commands/install-files.ts";
 import { acquireLock } from "../../src/commands/serve.ts";
 import type { WatchIo } from "../../src/commands/watch.ts";
@@ -1764,5 +1765,94 @@ describe("watch off and status on Windows, with a record that came from elsewher
     expect(off.said.out).toBe("Sharing is already off.\n");
     expect(at.manager.calls).toEqual([]);
     expect(at.kept()).toBeUndefined();
+  });
+});
+
+/** Stops the engine right after its answer to the command that the service shares. */
+function stopsOnceItSaysShared(at: Rig) {
+  type Fetch = (url: string, init: RequestInit) => Promise<Response>;
+  const client = LiveEngineClient.prototype as unknown as { fetch: Fetch };
+  const real = client.fetch;
+  const limit = Error.stackTraceLimit;
+  Error.stackTraceLimit = 50;
+  const spy = vi.spyOn(client, "fetch").mockImplementation(async function (
+    this: unknown,
+    url,
+    init,
+  ) {
+    // The service asks the same: only the command's own question counts.
+    const command = new Error().stack?.includes("sharingKept") === true;
+    const response = await real.call(this, url, init);
+    if (!command) return response;
+    const text = await response.text();
+    if ((JSON.parse(text) as { sharing?: unknown }).sharing !== undefined) await at.engine.stop();
+    return new Response(text, { status: response.status });
+  });
+  cleanup.push(() => {
+    spy.mockRestore();
+    Error.stackTraceLimit = limit;
+  });
+}
+
+/** Leaves the engine recorded, and lets nothing answer where its page is asked for. */
+function pageDoesNotAnswer(at: Rig) {
+  const real = globalThis.fetch;
+  const page = `${at.engine.url()}/`;
+  const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    if (String(input) === page) throw new TypeError("fetch failed");
+    return real(input, init);
+  });
+  cleanup.push(() => spy.mockRestore());
+}
+
+describe("what --keep and off leave, and what they say of it", { timeout: 60_000 }, () => {
+  it.each([
+    ["has stopped", stopsOnceItSaysShared],
+    ["does not answer", pageDoesNotAnswer],
+  ])("says that it is kept where the engine %s after it shared", async (_, silence) => {
+    const at = await rig();
+    silence(at);
+
+    const command = at.keep();
+
+    expect(await command.done, command.said.err).toBe(0);
+    expect(command.said.out).toContain("comes back by itself after a restart");
+    expect(command.said.out).toContain("The engine does not answer just now");
+    expect(command.said.out).not.toContain('"Shared"');
+    expect(at.kept()).toBeDefined();
+    expect(at.unitNames()).toHaveLength(1);
+  });
+
+  it("removes only a link where the link was, and names anything else", async () => {
+    const at = await rig();
+    expect(await at.keep().done).toBe(0);
+    const link = at.wants();
+    rmSync(link);
+    writeFileSync(link, "mine\n");
+
+    const off = at.watch(["off"]);
+
+    expect(await off.done).toBe(1);
+    expect(readFileSync(link, "utf8")).toBe("mine\n");
+    expect(off.said.out).toMatch(/To finish by hand:\n {2}rm .*default\.target\.wants/);
+  });
+
+  it("says what stands where `off` cannot wait any longer for a --keep", async () => {
+    const at = await rig();
+    expect(await at.keep().done).toBe(0);
+    cleanup.push(await acquireLock(at.engine.home, { file: "watch-keep.lock" }));
+    // The wait is counted by the clock, which is moved past it.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    cleanup.push(() => vi.useRealTimers());
+
+    const off = at.watch(["off"]);
+    await vi.waitFor(() => expect(at.kept()).toBeUndefined(), WAIT);
+    vi.setSystemTime(Date.now() + 60_000);
+
+    expect(await off.done).toBe(1);
+    expect(off.said.err).toContain("Sharing has stopped and does not come back");
+    expect(off.said.err).toContain("may still be installed: run `taskville watch off` again");
+    expect(off.said.err).not.toContain("nothing was changed");
+    expect(at.unitNames()).toHaveLength(1);
   });
 });

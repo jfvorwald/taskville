@@ -397,7 +397,11 @@ export async function takeAway(
     // Without `--now`'s second half there is nothing left to do but stop it.
     for (const argv of halt(plan)) byHand.push(shownCommand(plan, argv));
   }
-  if (plan.link !== undefined) remove(plan.link);
+  // Only a link is ours to remove: anything else there was put by somebody.
+  if (plan.link !== undefined && thereIs(plan.link)) {
+    if (lstatSync(plan.link).isSymbolicLink()) remove(plan.link);
+    else byHand.push(`rm ${shellWord(plan.link)}`);
+  }
   if (fileState(plan) === "other") byHand.push(`rm ${shellWord(plan.file)}`);
   else remove(plan.file);
   for (const argv of plan.forget) {

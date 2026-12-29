@@ -186,13 +186,13 @@ async function projects(io: Io, home: string): Promise<ProjectsResponse["project
   }
 }
 
-/** Whether the engine serves the web client. Where that cannot be told, it is taken to. */
-async function servesPage(url: string): Promise<boolean> {
+/** Whether the engine serves the web client; undefined where it cannot be asked. */
+async function servesPage(url: string): Promise<boolean | undefined> {
   const answer = await fetch(`${url}/`, { signal: AbortSignal.timeout(PAGE_MS) }).catch(
     () => undefined,
   );
   await answer?.body?.cancel().catch(() => {});
-  return answer?.status !== 404;
+  return answer === undefined ? undefined : answer.status !== 404;
 }
 
 const alreadyOn = (record: WatchRecord): never =>
@@ -265,7 +265,11 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
       if (at.moved()) return strayed();
       // One at a time writes what keeps the sharing; the other changes nothing.
       if (keep !== undefined) {
-        writing = await takeKeepLock(home, 0);
+        writing = await takeKeepLock(
+          home,
+          0,
+          "Another `taskville watch on --keep` or `watch off` is at work on this home, so nothing was changed: try again.",
+        );
         // Again, before the first write: the question may have been answered much later.
         await refuseToWrite(keep.services, home, keep.plan);
       }
@@ -293,14 +297,13 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
   }
 }
 
-async function takeKeepLock(home: string, waitMs: number): Promise<() => void> {
+/** `busy` is what to say where another holds it for longer than `waitMs`. */
+async function takeKeepLock(home: string, waitMs: number, busy: string): Promise<() => void> {
   try {
     return await acquireLock(home, { file: KEEP_LOCK_FILE, waitMs });
   } catch (error) {
     if (!(error instanceof CliError)) throw error;
-    return fail(
-      "Another `taskville watch on --keep` or `watch off` is at work on this home, so nothing was changed: try again.",
-    );
+    return fail(busy);
   }
 }
 
@@ -679,10 +682,15 @@ async function sharingKept(io: WatchIo, home: string, at: Movement): Promise<str
   return undefined;
 }
 
-const pageNote = async (io: Io, home: string): Promise<string> =>
-  (await servesPage(engineUrl(io, home)))
+/** What the engine's page shows of it. A note only: nothing is undone where it cannot be asked. */
+async function pageNote(io: Io, home: string): Promise<string> {
+  const url = discoverUrl(io, home);
+  const page = url === undefined ? undefined : await servesPage(url);
+  if (page === undefined) return ". The engine does not answer just now.";
+  return page
     ? '; the local page shows "Shared". Reload a Taskville page that is already open.'
     : ". The running engine has no web client, so no page shows it.";
+}
 
 // --- run ---
 
@@ -964,7 +972,14 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
   const nothing = windows || (kept === undefined && keptHere(io, home, kept) === undefined);
   const keeping = !windows && (!nothing || thereIs(join(home, KEEP_LOCK_FILE)));
   // Where there is no home, nothing is writing into it, and none is made.
-  const release = keeping && existsSync(home) ? await takeKeepLock(home, KEEP_WAIT_MS) : undefined;
+  const release =
+    keeping && existsSync(home)
+      ? await takeKeepLock(
+          home,
+          KEEP_WAIT_MS,
+          "Sharing has stopped and does not come back, but what keeps it may still be installed: run `taskville watch off` again. Another `taskville watch on --keep` or `watch off` is still at work on this home.",
+        )
+      : undefined;
   try {
     // One written while this waited counts too.
     let written = kept;
