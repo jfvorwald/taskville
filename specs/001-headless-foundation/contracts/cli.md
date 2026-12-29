@@ -26,9 +26,9 @@ Human output to stdout, diagnostics to stderr. Every request sends
 | `taskville events follow --all [--json]` | M11.11. Streams every project on one connection (`view=city`), starting at each project's current head; takes neither `--project` nor `--after`. Output below | 0 on SIGINT, 1 engine too old, 3 unreachable or not recorded in the home, 5 auth failure |
 | `taskville requests [--project <id>] [--all]` | Read-only list of pending requests (FR-018), below | 0 ok, 2 unknown project, 3 unreachable, 5 auth failure |
 | `taskville watch on [--relay <url>] [--keep] [--yes]` | M12.05. Shares the watch-only live view, below. Shows where to and the exact bytes, asks (No is the default), then publishes in the foreground until Ctrl-C (also SIGTERM, SIGHUP) or `watch off`. The relay is `http://127.0.0.1:4790` unless told; `--relay` takes a relay on this computer or one elsewhere over TLS, below. With `--keep` (M12.10, a relay over `https` only) it publishes from a service of the user's instead, which comes back after a restart, below | 0 ended (with `--keep`, on and kept), 1 declined, no terminal without `--yes`, one is running or still ending, the engine does not say that it shows the sharing, it cannot be kept, or it is kept for another relay, 3 engine unreachable, 5 no usable rig key, a pass with a relay on this computer, or refused by the relay, 130 stopped at a question or before the service shared (nothing is shared or kept) |
-| `taskville watch off` | M12.05. Ends the sharing from any terminal, whether or not the relay answers, within a few seconds, and takes away what `--keep` wrote (M12.10). When nothing is shared it says so | 0, 1 the lock cannot be removed (sharing is still on), or not all that `--keep` wrote could be taken away |
+| `taskville watch off` | M12.05. Ends the sharing from any terminal, whether or not the relay answers, within a few seconds, and takes away what `--keep` wrote (M12.10). A service file that is not what `--keep` wrote for this home is left and named, below. When nothing is shared it says so | 0, 1 the record or the lock cannot be removed, or not all that `--keep` wrote could be taken away |
 | `taskville watch status` | M12.05. On or off, since when, where to, whether the relay takes it, what was sent last and when, and each problem with what to do. Where it is kept (M12.10), whether it comes back by itself, from which file, and why not. Reads files of the home only, so it works while the engine is down | 0 |
-| `taskville watch run` | M12.10. What the service of `watch on --keep` starts, not a command for people: the publisher alone, under the yes kept in the home. Below | 0 ended, 1 nothing is kept for this home, or what it would run could be replaced, 5 the relay refused the key |
+| `taskville watch run` | M12.10. What the service of `watch on --keep` starts, not a command for people: the publisher alone, under the yes kept in the home. Below | 0 ended, 1 nothing is kept for this home, it was moved, or another account could replace it or what it would run, 5 the key is missing, for another relay or refused |
 | `taskville watch name [(--project <id> \| --sessions) --name <name>]` | M12.05. Lists the names the others see, or sets one for a project or for the main sessions | 0 ok, 1 a name that may not be sent, 2 unknown project, 3 unreachable, 5 auth failure |
 | `taskville unpair` | Revokes every paired browser session (`POST /v1/pairing/revoke`) and prints the count | 0 ok, 3 unreachable, 5 auth failure |
 | `taskville install claude-code --scope user\|project [--project-dir <dir>] [--yes] [--dry-run]` | M2.08. Adds one async command hook (`"async": true`) per ARCHITECTURE.md 8.1 telemetry event (not PermissionRequest, which is M4.04). Each hook points at a copy of the shim in `<home>/hooks/taskville-claude-code-shim.sh`, with `TASKVILLE_HOME` and `TASKVILLE_URL` always set in the command, so values inherited from the environment never win. User scope writes `$CLAUDE_CONFIG_DIR/settings.json` or `$HOME/.claude/settings.json`, following a symlink. Project scope writes `<dir>/.claude/settings.local.json` and refuses symlinks (decision #190). Prints the redacted diff and asks; `--yes` skips the question, and `--dry-run` writes nothing. Idempotent | 0 ok or already installed, 1 refused, declined, or invalid settings |
@@ -49,7 +49,7 @@ settings files. `start` and `serve` make and build nothing and exit 1 with:
 > Taskville does not run on Windows itself yet: Windows has no file modes, so it cannot check that only your account may open its token and settings files. Run it inside WSL2.
 
 With the same sentence, no rig key is stored or read, `watch on` ends at once, and a `config.json`
-is refused.
+is refused. `watch on --keep` says first, in its own sentence, that it is not ready on Windows yet.
 
 Folders follow the rules of Windows wherever two are compared (which project a session belongs
 to, `init`, `doctor`, `import`):
@@ -192,12 +192,17 @@ where `--keep` was agreed to.
 What runs unattended is held to more than what a person starts. `watch on --keep` takes a relay
 over `https` only: a relay on this computer is plain `http`, and after a restart whoever takes its
 port first would get the key. It also asks that no other account can replace what the service
-starts, by the rule `install` has for its context hooks: Node and the Taskville entry file, and
-each folder above them, through links, belong to this user or root and are not writable by group or
-others (a sticky folder such as `/tmp` does not count as closed). The refusal is one sentence with
-the path and the `chmod` that helps. With the usual Linux umask of 002, a checkout's folders are
-writable by the group and are refused until they are closed. The rule covers these two files and
-their folders, not every file that the entry file imports.
+starts or what starts it: Node, the Taskville entry file, the folder of the service's file and,
+for systemd, the folder that enables it, each with every folder above it, through links, belong to
+this user or root and are not writable by others (a sticky folder such as `/tmp` does not count as
+closed). Writable by the group is allowed only where that group is this user's own and nobody else
+is in it: `/etc/group` lists no other member for it, `/etc/passwd` lists this account and no other
+with it as its group. Where either file does not say so, the group counts as shared. So a checkout
+made under a umask of 002 in an account with its own group is taken as it is. The hook installer of
+`install` is stricter and takes no group. The refusal is one sentence with the path and the `chmod`
+that helps. The rule covers these files and folders, not every file that the entry file imports.
+
+`--keep` is not ready on Windows: it says so in one sentence and writes nothing.
 
 `watch on --keep` shows what `watch on` shows, then each file it will write, whole, with its mode,
 and each command it will then run, and asks. Without a yes it writes nothing and runs nothing that
@@ -210,29 +215,36 @@ for the user's own account and with no raised rights:
 | --- | --- | --- |
 | Linux | `~/.config/systemd/user/taskville-watch-<id>.service` (or under `$XDG_CONFIG_HOME`), mode 0600 | `systemctl --user daemon-reload`, `enable`, `restart` |
 | macOS | `~/Library/LaunchAgents/taskville-watch-<id>.plist`, mode 0644 | `launchctl bootstrap gui/<uid>` (after `bootout` where it is loaded) |
-| Windows | `<home>/watch-task.xml` | `schtasks /Create`, `/Run` |
+| Windows, not yet | `<home>/watch-task.xml` | `schtasks /Create`, `/Run` |
 
-`<id>` is made from the home's path, so two homes have two services. Taskville does not run on
-Windows itself (below), so the task is never written there yet; inside WSL2 the Linux row counts.
+`<id>` is made from the home's path, so two homes have two services. Inside WSL2 the Linux row
+counts.
 
 The file starts `<node> <taskville> watch run --home <home>` and nothing else: no environment, no
 key, no address. It is not started again when it ends (`Restart=no`, no `KeepAlive`, no restart of
 the task). Paths are escaped for the file's format. A path with a line break or another character
 that cannot be seen is refused, as is a Node whose own path holds a quote, backslash, `$`, `*`,
 `?` or `[` (systemd), and a path with `%`, `$(` or a quote on Windows. A home that another account
-may write to is refused. Where the service manager does not answer, nothing is written; where a
-command fails or the service does not share within 15 s, all of it is taken away again. It is not
-written beside a file that an earlier `--keep` wrote elsewhere: `watch off` comes first.
+may write to is refused. Where the service manager does not answer, nothing is written. It writes
+over a service file only where that file is byte for byte what this home's record says was written;
+any other file of that name is named and left, and nothing is changed. That is looked at before the
+question and again before writing. Where a command fails or the service does not share within 15 s,
+what this attempt did is taken back: all of it where nothing was kept before, and otherwise the
+earlier record and file are put back and what was started is stopped. It is not written beside a
+file that an earlier `--keep` wrote elsewhere: `watch off` comes first. The ID secret
+(`watch-id-secret`) of a home that has none is made only after the yes.
 
 One `--keep` at a time writes: `<home>/watch-keep.lock` is held from the yes until the service
 shares, and by `watch off` while it takes away. A second `--keep` changes nothing and says so.
 While sharing is kept, `watch on` without `--keep` for another relay is refused before the key file
-is touched: `watch off` comes first.
+is touched, looked at again under the publisher's lock: `watch off` comes first.
 
 `watch run` publishes as `watch on` does, under the same lock and state, so the page and `status`
 show it the same way. It shares only while `<home>/watch-keep.json` names this home and its own
 relay, which it reads again before each send: a record that is gone, cannot be read or names
-another ends it. It does not start where what it runs could be replaced by another account. It asks
+another ends it. It does not start where the home was moved, the home or what it runs could be
+replaced by another account, or the key is missing or for another relay: `status` gives the same
+reasons. It asks
 nothing, starts no engine, and without one waits without a word. It reads the key file, under the
 same checks and only for the recorded relay. At a refused key (401) it marks the record and ends;
 it tries that key no more, also after a restart, until `watch on --keep` writes it anew. Where
@@ -242,16 +254,24 @@ A systemd user service starts when the user logs in, or at boot where lingering 
 --keep` says which holds here and what `loginctl enable-linger` would do; it never runs it. Under
 WSL2 it says that the service starts when WSL does.
 
-`watch off` removes the record first, then the lock, has the service manager stop and forget the
-service, and removes the file (and the link that `enable` made), also where the manager, the
-engine or the relay does not answer. What it could not take away is printed as the commands that
-do it. It looks for the file and the link of this home's own name also without a record. A file is
-this home's only where its text is what `--keep` writes (whatever Node and Taskville it names) for
-the home in the record, and that home is this one or is gone (a moved home). Anything else is left,
-with its commands not run, and `off` says which file and why; this home's record is still removed. `status` reads files only: it says from which file the sharing comes back, or why it will
-not (the file is gone, changed or not enabled, Node or Taskville is no longer where the record
-says, the home moved, the key is missing, for another relay or refused). Where the record names
-another Node or Taskville than the command runs on, both still there, it says which would start.
+`watch off` removes the record and the lock, each on its own: one that cannot be removed is named
+and does not keep the other. It then has the service manager stop and forget the service and removes
+the file (and the link that `enable` made), also where the manager, the engine or the relay does not
+answer. What it could not take away is printed as the commands that do it.
+
+The service file is this home's only where the record names this home and the file is byte for byte
+what the record says was written, or is gone. Anything else is left as it is, with its commands not
+run: `off` gives its path and the commands that remove it by hand, and exits 0. This holds for a
+file that was changed, for a file of this home's name without a record, and for a home that was
+moved, copied or deleted: **`off` does not remove the service of a moved or deleted home**. It names
+it where there is a record or a file of this home's name; that service shares nothing, as its record
+is not where it looks. A link that points at nothing is removed.
+
+`status` reads files only: it says from which file the sharing comes back, or every reason why it
+will not: the reasons of `watch run` above, the file gone or changed, the link that enables it not
+leading to that file, a folder of these open to other accounts, or Node or Taskville gone from where
+the record says. Where the record names another Node or Taskville than the command runs on, both
+still there, it says which would start.
 
 ## `events follow --all` output
 
