@@ -1,8 +1,9 @@
 // The lines of the guide that give a build's command line its name. The proof of a build runs them;
 // this holds them to what a build holds, on every system.
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { GUIDE, guideLines, TRUST } from "../../scripts/proof/guide.ts";
+import { GUIDE, guideLines, macLine, TRUST } from "../../scripts/proof/guide.ts";
 
 const guide = readFileSync(GUIDE, "utf8");
 const installer = readFileSync(
@@ -16,7 +17,7 @@ describe("the guide's lines for the command of a build", () => {
     const run = (root: string, node: string) =>
       new RegExp(`"\\$T/${root}${node}" "\\$T/${root}app/engine/bin/taskville\\.js" "\\$@"`);
     expect(define.Linux).toMatch(run("resources/", "node/bin/node"));
-    expect(define.macOS).toContain("T=/Applications/Taskville.app/Contents/Resources;");
+    expect(define.macOS).toContain('T="/Applications/Taskville.app/Contents/Resources";');
     expect(define.macOS).toMatch(run("", "node/bin/node"));
     expect(define.Windows).toContain(
       '& "$T\\resources\\node\\node.exe" "$T\\resources\\app\\engine\\bin\\taskville.js" @args',
@@ -39,6 +40,12 @@ describe("the guide's lines for the command of a build", () => {
   it("are found with the line ends that Git gives a file on Windows, too", () => {
     const unix = guide.replaceAll("\r\n", "\n");
     expect(guideLines(unix.replaceAll("\n", "\r\n"))).toEqual(guideLines(unix));
+  });
+
+  it.skipIf(process.platform === "win32")("name an app on a Mac wherever it lies", () => {
+    const line = macLine(guideLines(guide).define.macOS, "/tmp/tv \u00fc it's $HOME/Taskville.app");
+    const T = execFileSync("/bin/sh", ["-c", `${line}\nprintf %s "$T"`], { encoding: "utf8" });
+    expect(T).toBe("/tmp/tv \u00fc it's $HOME/Taskville.app/Contents/Resources");
   });
 
   it("are asked for by name where one is missing", () => {

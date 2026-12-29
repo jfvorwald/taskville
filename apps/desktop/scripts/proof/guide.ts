@@ -52,6 +52,13 @@ export function guideLines(markdown: string): {
   return { define, commands };
 }
 
+/** The Mac's line for an app that is not in Applications, whatever letters its path has. */
+export function macLine(line: string, app: string): string {
+  const named = '"/Applications/Taskville.app/Contents/Resources"';
+  if (!line.includes(named)) throw new Error("The guide's line for macOS names another place");
+  return line.replace(named, () => `'${`${app}/Contents/Resources`.replaceAll("'", "'\\''")}'`);
+}
+
 /** Where the guide's line looks for the build: a folder in one's own, or Applications. */
 const PLACE = { Linux: "Taskville-linux-x64", Windows: "Taskville-win32-x64" };
 
@@ -63,7 +70,7 @@ export function guideCommands(build: Layout, work: string): void {
   let line = define[system];
   if (system === "macOS") {
     // Not moved to Applications, which is not the proof's to write in: the one change to the line.
-    line = line.replace("/Applications/Taskville.app", join(build.root, "Taskville.app"));
+    line = macLine(line, join(build.root, "Taskville.app"));
   } else {
     // The folder the line names, as a link to the build.
     const at = join(who.env.HOME as string, PLACE[system]);

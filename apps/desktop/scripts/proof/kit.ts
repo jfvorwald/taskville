@@ -285,13 +285,12 @@ export interface Started {
  * has no signals to ask with, with a channel that only the starter holds (`quit`).
  */
 export function start(program: string, args: string[], env: Record<string, string>): Started {
-  const from = Date.now();
   const child = spawn(program, args, {
     env,
     stdio: WINDOWS ? ["ignore", "pipe", "pipe", "ipc"] : ["ignore", "pipe", "pipe"],
     detached: !WINDOWS,
   });
-  led(child, from);
+  led(child);
   let said = "";
   let code: number | string | undefined;
   child.stdout?.on("data", (chunk) => {
@@ -312,21 +311,23 @@ export function quitAsked(started: Started): void {
   else started.child.kill("SIGTERM");
 }
 
-/** When what we started began, and ended once it has, in milliseconds. */
-interface Led {
-  from: number;
+/** When Windows made what we started, if it still ran when that was asked, and when it ended. */
+export interface Led {
+  made?: number;
   till?: number;
 }
 
 /** The process groups this proof started, each by its leader's process. */
 export const groups = new Map<number, Led>();
 
-/** Takes a process that was started at `from` as the leader of a group of ours. */
-export function led(child: ChildProcess, from: number): void {
+/** Takes a process that was just started as the leader of a group of ours. */
+export function led(child: ChildProcess): void {
   if (child.pid === undefined) return;
-  const own: Led = { from };
+  // The number is not given out again before `exit` has been heard: the handle is held till then.
+  // So whatever has it now is ours, and Windows says to the microsecond when that was made.
+  const made = WINDOWS ? running().find((one) => one.pid === child.pid)?.made : undefined;
+  const own: Led = made ? { made } : {};
   groups.set(child.pid, own);
-  // The number is not given out again before this has been heard: the handle is held till then.
   child.once("exit", () => {
     own.till = Date.now();
   });
@@ -337,14 +338,15 @@ interface Running {
   /** Its group on Linux and macOS, its parent on Windows. */
   of: number;
   program: string | undefined;
-  /** When it was made, in milliseconds: asked for on Windows alone. */
+  /** When it was made, in milliseconds and parts of one: asked for on Windows alone. */
   made?: number;
 }
 
 const WINDOWS_PROCESSES =
   "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); " +
   "Get-CimInstance Win32_Process | ForEach-Object { " +
-  "$made = 0; if ($_.CreationDate) { $made = [DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds() }; " +
+  // In microseconds, as exact as Windows says it: 621355968000000000 is 1970 in .NET's count.
+  "$made = 0; if ($_.CreationDate) { $made = [long](($_.CreationDate.ToUniversalTime().Ticks - 621355968000000000) / 10) }; " +
   "[string]$_.ProcessId + [char]9 + [string]$_.ParentProcessId + [char]9 + $made + [char]9 + $_.ExecutablePath }";
 
 function running(): Running[] {
@@ -359,7 +361,7 @@ function running(): Running[] {
         return {
           pid: Number(pid),
           of: Number(of),
-          made: Number(made),
+          made: Number(made) / 1000,
           program: program || undefined,
         };
       });
@@ -380,23 +382,22 @@ function running(): Running[] {
  * On Windows, `group` and what it started. Windows keeps a process's parent by its number, also
  * after the parent ended, and gives numbers out again. So a child counts only if it was made while
  * its parent held the number: else an old orphan, the desktop's shell is one, would be ours to end.
+ * Where Windows did not say when ours was made, nothing is ours by its parent.
  */
-export function byParent(group: number, { from, till }: Led, all: Running[]): Set<number> {
-  // While ours runs, the number is its own, and Windows says when it was made. Once it has ended the
-  // number may be somebody else's, and what is left is when it was asked for. A child that Windows
-  // dates before that is left alone, whoever made it.
-  const leader = till === undefined ? all.find((one) => one.pid === group) : undefined;
+export function byParent(group: number, { made: start, till }: Led, all: Running[]): Set<number> {
+  if (start === undefined) return new Set();
   // Each member, with when it was made.
-  const members = new Map([[group, leader?.made || from]]);
+  const members = new Map([[group, start]]);
   for (let before = 0; before !== members.size; ) {
     before = members.size;
     for (const { pid, of, made = 0 } of all) {
       const since = members.get(of);
-      if (since === undefined || pid === group || made < since) continue;
+      if (since === undefined || pid === group || made <= since) continue;
       if (of !== group || till === undefined || made <= till) members.set(pid, made);
     }
   }
-  if (leader === undefined) members.delete(group);
+  // Once ours has ended, whoever has its number is somebody else.
+  if (till !== undefined) members.delete(group);
   return new Set(members.keys());
 }
 

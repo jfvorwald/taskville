@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { byParent, groups, led, processes } from "../../scripts/proof/kit.ts";
+import { byParent, groups, type Led, led, processes } from "../../scripts/proof/kit.ts";
 
 const windows = process.platform === "win32";
 const root = realpathSync.native(mkdtempSync(join(tmpdir(), "tv-processes-")));
@@ -31,10 +31,9 @@ function run(program: string, args: string[], detached = false): number {
 
 /** As `run`, for what the proof starts and follows. */
 function lead(program: string, args: string[], detached = false): ChildProcess {
-  const from = Date.now();
   const child = spawn(program, args, { stdio: "ignore", detached });
   started.push(child);
-  led(child, from);
+  led(child);
   return child;
 }
 
@@ -73,14 +72,12 @@ it("the processes of a proof are those of its folder and of what it started ther
 // Windows keeps a process's parent by its number, also after the parent ended, and gives numbers
 // out again: an old orphan may name our number, and so may what a later holder of it starts.
 const made = (pid: number, of: number, at: number) => ({ pid, of, program: undefined, made: at });
-const found = (all: ReturnType<typeof made>[], till?: number) =>
-  [...byParent(10, till === undefined ? { from: 1000 } : { from: 1000, till }, all)].sort(
-    (a, b) => a - b,
-  );
+const found = (all: ReturnType<typeof made>[], own: Led = { made: 1000 }) =>
+  [...byParent(10, own, all)].sort((a, b) => a - b);
 
 it("on Windows, what we started and runs has the children made while it has its number", () => {
   const all = [
-    made(10, 1, 1001),
+    made(10, 1, 1000),
     made(11, 10, 1100),
     made(12, 11, 1200),
     // Was there before we started anything: the desktop's shell is such a one.
@@ -100,16 +97,18 @@ it("on Windows, what we started and has ended has only what was made before it e
     made(40, 10, 3100),
     made(41, 40, 3200),
   ];
-  expect(found(all, 2000)).toEqual([11]);
+  expect(found(all, { made: 1000, till: 2000 })).toEqual([11]);
 });
 
-it("on Windows, a child made just before what we started is somebody else's", () => {
-  // The number's last holder made it, a moment before the number was ours.
-  const others = made(20, 10, 950);
-  // Runs still: Windows says when it was made, here by a clock a little behind the one asked.
-  expect(found([made(10, 1, 990), others, made(21, 20, 960), made(11, 10, 995)])).toEqual([10, 11]);
-  // Has ended: what is left to go by is when we asked for it.
-  expect(found([others, made(11, 10, 1100)], 2000)).toEqual([11]);
+it("on Windows, a child that is not later than its parent is somebody else's", () => {
+  // The number's last holder made it, a moment before the number was ours, or in the same one.
+  const others = [made(20, 10, 999.9995), made(21, 20, 1000.5), made(22, 10, 1000)];
+  expect(found([made(10, 1, 1000), ...others, made(11, 10, 1000.001)])).toEqual([10, 11]);
+  expect(found([...others, made(11, 10, 1000.001)], { made: 1000, till: 2000 })).toEqual([11]);
+});
+
+it("on Windows, with no time for what we started nothing is ours by its parent", () => {
+  expect(found([made(10, 1, 3000), made(11, 10, 3100)], {})).toEqual([]);
 });
 
 it.runIf(windows)(
@@ -131,7 +130,7 @@ it.runIf(windows)(
       child.kill("SIGKILL");
       await expect.poll(() => processes(ours.dir, leader), { timeout: 30_000 }).toEqual([orphan]);
       // Had it held the number only before that child was made, the child would not be its own.
-      groups.set(leader, { from: from - 60_000, till: from - 30_000 });
+      groups.set(leader, { made: from - 60_000, till: from - 30_000 });
       expect(processes(ours.dir, leader)).toEqual([]);
     } finally {
       process.kill(orphan);
