@@ -233,7 +233,7 @@
 
 /* The parts of a long name stand in the row by themselves, so that they give way in turn: its start
    down to a little of it, then the project, and only then its folder or last word, which may be all
-   of it. After a start that one loses its own: two folders of one kind mostly differ at their end.
+   of it. That one loses its start: two folders of one kind mostly differ at their end.
    A path has more than its last folder only where the parent differs, so it keeps its start. */
 .layer > .card .name[data-long] {
   display: contents;
@@ -259,11 +259,11 @@
   max-width: calc(16em + 6px);
 }
 
-.layer > .card .name[data-long] > :last-child:not(:only-child) {
+.layer > .card .name[data-long] > :last-child {
   white-space: nowrap;
 }
 
-.layer > .card .name[data-long] > :last-child:not(:only-child, [data-keeps-left]) {
+.layer > .card .name[data-long] > :last-child:not([data-keeps-left]) {
   direction: rtl;
 }
 

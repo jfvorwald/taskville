@@ -852,10 +852,8 @@ it("keeps the folder of a short name on a request whose project has a long one",
   expect(shown.sort()).toEqual(["tide-a", "tide-b"]);
 });
 
-it.each([
-  ["long", ["integration-runner-a", "integration-runner-b"]],
-  ["short", ["worker-001", "worker-002"]],
-])("shortens the project before a name of one %s word", async (_length, names) => {
+/** The app with two agents of one word each, asking, in a project whose name has to be cut. */
+async function oneWord(names: readonly string[]): Promise<HTMLElement[]> {
   const project = "harbour-lights-and-masts-sweep";
   const emit = eventLog(project);
   const engine = new FakeCityEngine();
@@ -883,12 +881,26 @@ it.each([
     WAIT,
   );
   await frame();
-  for (const [i, one] of told().entries()) {
-    const label = cards()[i]?.querySelectorAll("bdi")[1] as HTMLElement;
+  for (const card of cards()) {
+    const label = card.querySelectorAll("bdi")[1] as HTMLElement;
     expect(label.scrollWidth, "a row with no room to spare").toBeGreaterThan(label.clientWidth);
-    const word = one.lastElementChild as HTMLElement;
+  }
+  return told();
+}
+
+it.each([
+  ["long", ["integration-runner-a", "integration-runner-b"]],
+  ["short", ["worker-001", "worker-002"]],
+])("shortens the project before a name of one %s word", async (_length, names) => {
+  for (const told of await oneWord(names)) {
+    const word = told.lastElementChild as HTMLElement;
     expect(textWidth(word)).toBeLessThanOrEqual(word.getBoundingClientRect().width + 0.5);
   }
+});
+
+it("shows the end of a name of one word too long for its card", async () => {
+  await oneWord(["WWWWWWWWWWWWWWWWWWWWWWWa", "WWWWWWWWWWWWWWWWWWWWWWWb"]);
+  expect(lettersOnCards((text) => text.length - 1).sort()).toEqual(["a", "b"]);
 });
 
 it("keeps the wait time of a request inside its card, however long the folder", async () => {
