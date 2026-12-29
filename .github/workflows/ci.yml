@@ -18,7 +18,14 @@ jobs:
       # One system's failure must not hide what the others say.
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - { name: Linux, os: ubuntu-latest, run: pnpm check }
+          - { name: macOS, os: macos-latest, run: pnpm check }
+          # In parts, side by side: Windows takes three times as long to start a program.
+          - { name: Windows 1, os: windows-latest, run: pnpm exec vitest run --shard=1/3 }
+          - { name: Windows 2, os: windows-latest, run: pnpm exec vitest run --shard=2/3 }
+          - { name: Windows 3, os: windows-latest, run: pnpm exec vitest run --shard=3/3 }
+    name: check (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -50,7 +57,7 @@ jobs:
           Copy-Item (Get-Command node).Source "$env:USERPROFILE\node-private\node.exe"
           "$env:USERPROFILE\node-private" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - run: pnpm install --frozen-lockfile
-      - run: pnpm check
+      - run: ${{ matrix.run }}
 
   # The web client end to end: builds apps/web, starts a real engine that hosts it, and drives
   # Chromium through the pairing smoke. Kept out of `pnpm check` (the task-tier gate) because it
