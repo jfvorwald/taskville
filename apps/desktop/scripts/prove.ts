@@ -8,6 +8,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -109,10 +110,11 @@ function keptFromOthers(root: string): void {
 }
 
 /** Since Ubuntu 23.10 the sandbox needs the helper to belong to root. */
+const SETTING = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
+const needsHelper = !WINDOWS && existsSync(SETTING) && readFileSync(SETTING, "utf8").trim() === "1";
+
 function sandbox(root: string): void {
-  const setting = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
-  if (MAC || WINDOWS || !existsSync(setting) || readFileSync(setting, "utf8").trim() !== "1")
-    return;
+  if (!needsHelper) return;
   part("This system lets no ordinary program make a sandbox");
   // With no display and no message bus there is no dialog for it to wait at.
   const quiet = { ...process.env };
@@ -124,11 +126,19 @@ function sandbox(root: string): void {
   ]) {
     delete quiet[name];
   }
-  const refused = spawnSync(join(root, "Taskville"), [], {
-    encoding: "utf8",
-    timeout: 20_000,
-    env: quiet,
-  });
+  const unhelped = (folder: string) =>
+    spawnSync(join(folder, "Taskville"), [], { encoding: "utf8", timeout: 20_000, env: quiet });
+  // Chromium takes the helper's path apart at each space, so there the two commands would not help.
+  const spaced = `${root} with spaces`;
+  renameSync(root, spaced);
+  const moved = unhelped(spaced);
+  renameSync(spaced, root);
+  say(`    started from a folder with a space in its path, Taskville says: ${moved.stderr.trim()}`);
+  ok(
+    "and does not start there, naming no command but where to move it",
+    moved.status === 1 && /without a space/.test(moved.stderr) && !/sudo/.test(moved.stderr),
+  );
+  const refused = unhelped(root);
   say(`    started as unpacked, Taskville says: ${refused.stderr.trim()}`);
   ok(
     "and does not start, naming the commands to run once",
@@ -189,8 +199,10 @@ async function main(): Promise<void> {
   // Named by the process and not at random: the hook that reports a session's start drops it
   // where a folder's name looks like a secret, as random letters can. With a space and letters
   // outside ASCII, as a person's own folder may have; and short, because Chromium's socket in the
-  // temporary folder below it has a limit of 108 bytes on Linux.
-  const work = join(homedir(), ".cache", `tv \u00fc \u00e9 ${process.pid}`);
+  // temporary folder below it has a limit of 108 bytes on Linux. No space where root's helper is
+  // needed: nothing starts from there, see `sandbox`.
+  const words = ["tv", "\u00fc", "\u00e9", process.pid];
+  const work = join(homedir(), ".cache", words.join(needsHelper ? "-" : " "));
   mkdirSync(work, { mode: 0o700 });
   const picture = async (page: Page, name: string) => {
     const png = await page.screenshot();

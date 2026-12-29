@@ -25,7 +25,7 @@ let count = 0;
 /** A folder as a build has it, on a system whose setting reads `restricted`. */
 function build(restricted: string | undefined, profile = false, name = "it's") {
   const above = join(root, `above-${++count}`);
-  const folder = join(above, `${name} ${count}`);
+  const folder = join(above, `${name}-${count}`);
   const etc = join(root, `etc-${count}`);
   const tools = join(root, `tools-${count}`);
   for (const dir of [above, folder, etc, tools]) mkdirSync(dir);
@@ -94,8 +94,8 @@ describe.skipIf(process.platform !== "linux")("the start script", () => {
     return execFileSync("sh", ["-c", words], { encoding: "utf8" });
   }
 
-  it("quotes a folder with a space, a quote and a newline in its name", () => {
-    const { folder, run } = build("1", false, "it's a\nnew one");
+  it("quotes a folder with a quote and a newline in its name", () => {
+    const { folder, run } = build("1", false, "it's\nnew");
     const done = run();
     expect(done.status).toBe(1);
     expect(commandsRun(done.stderr)).toContain(folder);
@@ -120,7 +120,7 @@ describe.skipIf(process.platform !== "linux")("the start script", () => {
       (at) => writeFileSync(join(at.tools, "id"), "#!/bin/sh\necho 61234\n", { mode: 0o755 }),
     ],
   ])("shows no command where %s", (_what, change) => {
-    for (const name of ["it's", "it's a\nnew one"]) {
+    for (const name of ["it's", "it's\nnew"]) {
       const at = build("1", false, name);
       change(at);
       const done = at.run();
@@ -138,6 +138,29 @@ describe.skipIf(process.platform !== "linux")("the start script", () => {
     const { above, run } = build("1");
     chmodSync(above, 0o1777);
     expect(run().stderr).toContain("sudo chmod 4755");
+  });
+
+  // Chromium takes the helper's path apart at each space, so with one the two commands would be run
+  // for nothing: the app ends all the same. Seen on GitHub's Ubuntu 26.04.
+  it("shows no command where a space is in its path, but where to move it", () => {
+    const root = (at: Built) =>
+      writeFileSync(join(at.tools, "stat"), "#!/bin/sh\necho 0 4755\n", { mode: 0o755 });
+    for (const change of [() => {}, root]) {
+      const at = build("1", false, "my tools");
+      change(at);
+      const done = at.run();
+      expect(done).toMatchObject({ status: 1, stdout: "" });
+      expect(done.stderr).toBe(
+        "Taskville cannot start here, because this system starts its sandbox only from a folder without a space in its path: move the Taskville folder to such a place, for example to your home folder.\n",
+      );
+      expect(readFileSync(join(at.etc, "shown"), "utf8")).toContain("without a space");
+    }
+  });
+
+  it("starts from a folder with a space where no helper is needed", () => {
+    expect(build("0", false, "my tools").run()).toMatchObject({ status: 0 });
+    expect(build(undefined, false, "my tools").run()).toMatchObject({ status: 0 });
+    expect(build("1", true, "my tools").run()).toMatchObject({ status: 0 });
   });
 
   it("takes from the app what names code to load, the same list as the app drops", () => {
