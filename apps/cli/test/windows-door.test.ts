@@ -8,6 +8,7 @@ import {
   mkdirSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -184,44 +185,61 @@ describe("a home that is itself a link, on Windows", () => {
 describe.runIf(process.platform !== "win32")(
   "watch on, when its path leads off this computer",
   () => {
-    it.each([
+    const targets = [
       ["a share", "//nas/share", windows()],
       ["a mapped drive", "Z:\\team", windows({ "Z:": "Network" })],
       ["what cannot be told", "Z:\\team", windows({ "Z:": "Unknown" })],
-    ])(
+    ] as const;
+
+    /** `watch on`, sharing, with `home` as it was given. */
+    async function on(
+      engine: Awaited<ReturnType<typeof testEngine>>,
+      home: string,
+      ps: RunPowerShell,
+    ) {
+      const relay = await testRelay();
+      cleanup.push(() => relay.close());
+      putKey(engine.home, rigKey());
+      const said = { out: "", err: "" };
+      const abort = new AbortController();
+      const args = ["watch", "on", "--yes", "--relay", relay.url, "--home", home];
+      const running = run(args, {
+        stdout: (text) => {
+          said.out += text;
+        },
+        stderr: (text) => {
+          said.err += text;
+        },
+        env: {},
+        cwd: engine.home,
+        signal: abort.signal,
+        platform: "win32",
+        checkWindows: ps,
+      } as WatchIo);
+      cleanup.push(() => {
+        abort.abort();
+        return running;
+      });
+      const wait = { timeout: 20_000, interval: 50 };
+      await vi.waitFor(() => expect(sharing(engine.home), said.err).toBeDefined(), wait);
+      await vi.waitFor(() => expect(said.out).toContain("Sharing is on"), wait);
+      return { said, running, wait };
+    }
+
+    async function engineWithProject() {
+      const engine = await testEngine();
+      cleanup.push(() => engine.remove());
+      await engine.project("kite-fen", "Kite Fen");
+      return engine;
+    }
+
+    it.each(targets)(
       "ends the sharing at %s, and looks up nothing past the link",
       async (_what, target, ps) => {
-        const engine = await testEngine();
-        cleanup.push(() => engine.remove());
-        await engine.project("kite-fen", "Kite Fen");
-        const relay = await testRelay();
-        cleanup.push(() => relay.close());
-        putKey(engine.home, rigKey());
+        const engine = await engineWithProject();
         const link = join(temp(), "link");
         symlinkSync(dirname(engine.home), link);
-        const said = { out: "", err: "" };
-        const abort = new AbortController();
-        const args = ["watch", "on", "--yes", "--relay", relay.url, "--home", join(link, "home")];
-        const running = run(args, {
-          stdout: (text) => {
-            said.out += text;
-          },
-          stderr: (text) => {
-            said.err += text;
-          },
-          env: {},
-          cwd: engine.home,
-          signal: abort.signal,
-          platform: "win32",
-          checkWindows: ps,
-        } as WatchIo);
-        cleanup.push(() => {
-          abort.abort();
-          return running;
-        });
-        const wait = { timeout: 20_000, interval: 50 };
-        await vi.waitFor(() => expect(sharing(engine.home), said.err).toBeDefined(), wait);
-        await vi.waitFor(() => expect(said.out).toContain("Sharing is on"), wait);
+        const { said, running, wait } = await on(engine, join(link, "home"), ps);
 
         rmSync(link);
         seen.paths.length = 0;
@@ -232,6 +250,27 @@ describe.runIf(process.platform !== "win32")(
         expect(said.err).toContain("no longer leads to");
         expect(under(link)).toEqual([]);
         expect(sharing(engine.home)).toBeUndefined();
+      },
+      60_000,
+    );
+
+    // Only this account or an administrator can do this: the order is what is held to.
+    it.each(targets)(
+      "where the home itself becomes a link to %s, touches nothing in it",
+      async (_what, target, ps) => {
+        const engine = await engineWithProject();
+        const { said, running, wait } = await on(engine, engine.home, ps);
+        const aside = `${engine.home}-aside`;
+
+        renameSync(engine.home, aside);
+        seen.paths.length = 0;
+        symlinkSync(target, engine.home);
+
+        await vi.waitFor(() => expect(said.out).toContain("Sharing is off."), wait);
+        expect(await running).toBe(0);
+        expect(under(engine.home)).toEqual([]);
+        rmSync(engine.home);
+        renameSync(aside, engine.home);
       },
       60_000,
     );

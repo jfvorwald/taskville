@@ -216,7 +216,8 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
     }
     return await share(io, home, context.given, relay);
   } finally {
-    release?.();
+    // Releasing reads the lock, which is not done through a home that has left this computer.
+    if (!away(io, home)) release?.();
   }
 }
 
@@ -390,6 +391,10 @@ function folderAt(path: string): string {
   }
 }
 
+/** On Windows, whether the way to `path` leads off this computer just now, or cannot be told. */
+const away = (io: Io, path: string, run = io.checkWindows) =>
+  (io.platform ?? process.platform) === "win32" && wayProblem(path, run) !== undefined;
+
 /** Asks about each drive once: the way is looked along with every beat. */
 function askingOnce(run: RunPowerShell): RunPowerShell {
   const said = new Map<string, string | undefined>();
@@ -408,15 +413,16 @@ async function share(io: WatchIo, home: string, given: string, relay: string): P
   const held = folderAt(home);
   const drives = askingOnce(io.checkWindows ?? runPowerShell);
   // The way first: past a link that now leads off this computer, or where that cannot be told,
-  // nothing is looked up, and sharing ends.
-  const away = () =>
-    (io.platform ?? process.platform) === "win32" && wayProblem(given, drives) !== undefined;
-  const moved = () => away() || folderAt(given) !== held;
+  // nothing is looked up, and sharing ends. Where the held folder's own way has left, no path in it
+  // is looked at again.
+  let left = false;
+  const lost = () => (left ||= away(io, home, drives));
+  const moved = () => lost() || away(io, given, drives) || folderAt(given) !== held;
   let publisher: Publisher | undefined;
   const run = randomUUID();
   /** Never the state of a `watch on` that came after this one. */
   const removeOwn = () => {
-    if (readRecord(home)?.run === run) removeRecord(home);
+    if (!lost() && readRecord(home)?.run === run) removeRecord(home);
   };
   /** Once said to be on. Before that, the refusal below says it. */
   let started = false;
@@ -427,12 +433,12 @@ async function share(io: WatchIo, home: string, given: string, relay: string): P
       // Read before each send, so that a new name takes effect by itself.
       names: () => readNames(home),
       // Under the very test by which the local page shows "Shared".
-      allowed: () => sharing(home)?.pid === process.pid,
+      allowed: () => !lost() && sharing(home)?.pid === process.pid,
       shows: (stop) => shownByEngine(io, home, run, stop),
       // One that was suspended, turned off and followed by another would take away the other's
       // state from their relay, whether or not that one is well just now.
       leaves: () => {
-        const last = readRecord(home);
+        const last = lost() ? undefined : readRecord(home);
         return last === undefined || last.run === run || last.relay !== relay;
       },
       log: (code) => {
@@ -459,7 +465,7 @@ async function share(io: WatchIo, home: string, given: string, relay: string): P
     writeRecord(home, record());
 
     // Ctrl-C, or the lock gone or another's (`watch off`), or the folder no longer at its path.
-    const gone = () => lockHolder(home) !== process.pid || moved();
+    const gone = () => moved() || lockHolder(home) !== process.pid;
     const over = () => io.signal?.aborted === true || gone();
     const pause = (ms: number) => sleep(ms, undefined, { signal: io.signal }).catch(() => {});
     let shown: boolean | undefined;
@@ -493,7 +499,7 @@ async function share(io: WatchIo, home: string, given: string, relay: string): P
     await publisher.stop();
     if (publisher.status().state === "bad_key") {
       // Kept, so that `status` can say why it ended.
-      if (readRecord(home)?.run === run) writeRecord(home, record());
+      if (!lost() && readRecord(home)?.run === run) writeRecord(home, record());
       return EXIT.auth;
     }
     removeOwn();
