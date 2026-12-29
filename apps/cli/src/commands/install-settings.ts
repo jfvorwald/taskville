@@ -8,6 +8,7 @@
 
 import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 /** The async command-hook events of ARCHITECTURE.md 8.1. PermissionRequest is the bridge's. */
 export const HOOK_EVENTS = [
@@ -65,6 +66,15 @@ export const OTEL_HELPER_NAME = "taskville-claude-code-otel-headers.sh";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type JsonObject = { [key: string]: Json };
+
+// TypeScript's libraries do not know these yet; Node 26 has them.
+declare global {
+  interface JSON {
+    /** A value that `stringify` writes as the letters given: here a number as it was spelled. */
+    rawJSON(text: string): Json;
+    isRawJSON(value: unknown): boolean;
+  }
+}
 
 export class SettingsError extends Error {
   override name = "SettingsError";
@@ -245,8 +255,9 @@ export function bridgeHookHandler(parts: BridgeHookParts): JsonObject {
   };
 }
 
+/** A JSON object: not a list, and not a number kept as it was spelled, which Node holds in one. */
 const isObject = (value: unknown): value is JsonObject =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
+  value !== null && typeof value === "object" && !Array.isArray(value) && !JSON.isRawJSON(value);
 
 /** True for a hook handler this installer wrote: a command hook whose command it generated. */
 export function isTaskvilleHook(handler: unknown): boolean {
@@ -277,11 +288,23 @@ export function isTaskvilleBridgeHook(handler: unknown): boolean {
 const isTaskvilleEntry = (handler: unknown): boolean =>
   isTaskvilleHook(handler) || isTaskvilleBridgeHook(handler);
 
+/**
+ * A number that would be written another way than it is spelled (`1.0`, `-0`), or that JavaScript
+ * cannot hold (`1e400`, 9007199254740993), is kept as its letters. Under the Node fault of #729
+ * there may be none to keep: `keepsTheRest` then stops the write.
+ */
+function asSpelled(_key: string, value: unknown, context?: { source?: string }): unknown {
+  const source = context?.source;
+  return typeof value === "number" && source !== undefined && JSON.stringify(value) !== source
+    ? JSON.rawJSON(source)
+    : value;
+}
+
 /** Strict JSON parse of a settings file: an object whose `hooks`, if present, has the known shape. */
 export function parseSettings(text: string): JsonObject {
   let value: unknown;
   try {
-    value = JSON.parse(text);
+    value = JSON.parse(text, asSpelled);
   } catch (error) {
     throw new SettingsError(`is not valid JSON (${(error as Error).message})`);
   }
@@ -500,6 +523,88 @@ export function installedOtel(settings: JsonObject): { port: number; helper: str
   const helper = settings.otelHeadersHelper;
   const match = typeof helper === "string" ? OTEL_HELPER_MARKER.exec(helper) : null;
   return match === null ? undefined : { port: Number(match[1]), helper: helper as string };
+}
+
+// A string, a mark of the structure, or a number or a word.
+const TOKEN = /"[^"\\]*(?:\\.[^"\\]*)*"|[{}[\]:,]|[^\s{}[\]:,"]+/g;
+
+/**
+ * `text`, which is valid JSON, read token by token and apart from `JSON.parse` of the whole, so
+ * that the one checks the other: every number as its letters, and each string read by itself.
+ */
+function readAsSpelled(text: string): Json {
+  const tokens = text.match(TOKEN) ?? [];
+  let at = 0;
+  const next = (): Json => {
+    const token = tokens[at++] as string;
+    if (token === "{") {
+      const out: JsonObject = {};
+      while (tokens[at] !== "}") {
+        const key = JSON.parse(tokens[at] as string) as string;
+        at += 2; // the key and its colon
+        Object.defineProperty(out, key, descriptor(next()));
+        if (tokens[at] === ",") at += 1;
+      }
+      at += 1;
+      return out;
+    }
+    if (token === "[") {
+      const out: Json[] = [];
+      while (tokens[at] !== "]") {
+        out.push(next());
+        if (tokens[at] === ",") at += 1;
+      }
+      at += 1;
+      return out;
+    }
+    if (token.startsWith('"')) return JSON.parse(token) as string;
+    if (token === "true" || token === "false" || token === "null") return JSON.parse(token) as Json;
+    return JSON.rawJSON(token);
+  };
+  return next();
+}
+
+/**
+ * Whether a settings file written as `after` holds all that `before` holds apart from what is
+ * Taskville's, every number spelled as it was. Undefined is no file. The order of an object's keys
+ * and how a string is escaped say nothing to a reader of JSON and are not compared. Taskville's
+ * own are the hooks `isMine` names, the OpenTelemetry settings that `install --otel` writes, and
+ * the lists and objects that are empty without them.
+ */
+export function keepsTheRest(
+  before: string | undefined,
+  after: string | undefined,
+  isMine: (handler: unknown) => boolean = isTaskvilleEntry,
+): boolean {
+  const files = [before, after].map((text) =>
+    text === undefined ? {} : (readAsSpelled(text) as JsonObject),
+  );
+  const otel = new Set<string>();
+  for (const file of files) {
+    const installed = installedOtel(file);
+    if (installed === undefined) continue;
+    otel.add("otelHeadersHelper");
+    const env = isObject(file.env) ? file.env : {};
+    for (const [key, value] of Object.entries(otelEnv(installed.port))) {
+      if (env[key] === value) otel.add(key);
+    }
+  }
+  const [theirs, kept] = files.map((file) => {
+    let rest = removeTaskvilleHooks(file, isMine).settings;
+    if (otel.has("otelHeadersHelper")) rest = without(rest, "otelHeadersHelper");
+    for (const name of ["env", "hooks"]) {
+      const part = rest[name];
+      if (!isObject(part)) continue;
+      let left = part;
+      for (const [key, value] of Object.entries(part)) {
+        const ours = name === "env" ? otel.has(key) : Array.isArray(value) && value.length === 0;
+        if (ours) left = without(left, key);
+      }
+      rest = Object.keys(left).length > 0 ? put(rest, name, left) : without(rest, name);
+    }
+    return rest;
+  });
+  return isDeepStrictEqual(theirs, kept);
 }
 
 /** The file's indent (two spaces when it cannot tell), so a rewrite keeps its look. */

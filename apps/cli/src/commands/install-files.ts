@@ -15,7 +15,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
-  writeSync,
+  writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { CliError, EXIT } from "../errors.ts";
@@ -139,7 +139,7 @@ export function readState(path: string, windows = false): FileState {
  * Writes `text` to `path` atomically: a new file in the same directory, flushed, then renamed
  * over the old one. `mode` is the old file's (0600 for a new file).
  */
-export function writeAtomic(path: string, text: string, mode: number | undefined): void {
+export function writeAtomic(path: string, text: string | Buffer, mode: number | undefined): void {
   const dir = dirname(path);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const temp = join(dir, `.${basename(path)}.taskville-${randomUUID()}.tmp`);
@@ -149,7 +149,7 @@ export function writeAtomic(path: string, text: string, mode: number | undefined
     0o600,
   );
   try {
-    writeSync(fd, text);
+    writeFileSync(fd, text);
     // fchmod after creation so the umask cannot narrow or widen the kept mode.
     fchmodSync(fd, mode ?? 0o600);
     fsyncSync(fd);
@@ -177,43 +177,38 @@ export function removeFile(path: string): void {
 /** The backup of the settings file as it was before the first install, kept next to it. */
 export const backupPath = (settingsPath: string) => `${settingsPath}.taskville-backup`;
 
-/**
- * Creates the backup if there is none. An empty backup means "the file did not exist": install
- * refuses an empty settings file (not valid JSON), so a real original is never empty.
- */
-export function writeBackupOnce(settingsPath: string, original: FileState): void {
-  const path = backupPath(settingsPath);
-  if (lstatOrUndefined(path) !== undefined) return;
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  let fd: number;
-  try {
-    fd = openSync(
-      path,
-      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-      0o600,
-    );
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") return;
-    throw error;
-  }
-  try {
-    // The bytes that were read, never text decoded from them.
-    writeSync(fd, original.bytes ?? Buffer.alloc(0));
-    fsyncSync(fd);
-    fchmodSync(fd, original.mode ?? 0o600);
-  } finally {
-    closeSync(fd);
-  }
+/** Whether there is a backup at `path`. Anything but a regular file there is someone else's. */
+function backupAt(path: string): boolean {
+  const stat = lstatOrUndefined(path);
+  if (stat === undefined) return false;
+  if (!stat.isFile()) fail(`${path} is not a regular file; move it away and run the command again`);
+  return true;
 }
 
-/** What `writeBackupOnce` would do, for the preview: a line, or none when a backup is there. */
+/**
+ * Keeps the file as it is, or notes that there is none with an empty backup: install refuses an
+ * empty settings file (not valid JSON), so a real original is never empty. It is taken by an
+ * install into a file that holds nothing of Taskville's, so a backup already there is of a file
+ * that has changed since, and is replaced.
+ */
+export function writeBackup(settingsPath: string, original: FileState): void {
+  const path = backupPath(settingsPath);
+  backupAt(path);
+  // The bytes that were read, never text decoded from them.
+  writeAtomic(path, original.bytes ?? Buffer.alloc(0), original.mode);
+}
+
+/** What `writeBackup` would do, for the preview; it refuses here what that cannot replace. */
 export function backupPreview(settingsPath: string, original: FileState): string[] {
   const path = backupPath(settingsPath);
-  if (lstatOrUndefined(path) !== undefined) return [];
+  const older =
+    backupAt(path) && !readBytes(path).bytes?.equals(original.bytes ?? Buffer.alloc(0))
+      ? " (it replaces the one an earlier install left)"
+      : "";
   return [
     original.text === undefined
-      ? `Backup: note in ${path} that there was no file`
-      : `Backup: keep the file as it is in ${path}`,
+      ? `Backup: note in ${path} that there was no file${older}`
+      : `Backup: keep the file as it is in ${path}${older}`,
   ];
 }
 
