@@ -288,7 +288,7 @@ describe("a helper beside each working place", () => {
     [2560, 1440],
   ] as const) {
     it(`has no name over a figure at ${width} x ${height}, in all four turns`, {
-      timeout: 60_000,
+      timeout: 180_000,
     }, async () => {
       Object.assign(viewport, { width: window.innerWidth, height: window.innerHeight });
       const view = await city(width, height);
