@@ -1,0 +1,63 @@
+// The hosted watch relay, as a release ships it. The deployer copies this beside worker.js and
+// page/, gives the Worker its own name and route, and fills the empty values. No account and no
+// address stand here. Test and live are two copies, each with a name, secrets and a
+// `namespace_id` of its own.
+//
+// Before a deploy:
+//   A release that goes live is built from a fresh clone after `pnpm install --frozen-lockfile`,
+//   as the build takes what is in node_modules as it finds it.
+//   The Access application's sign-in cookie must be `SameSite=Lax`, so that the browser does not
+//   send it along with what a page elsewhere loads.
+//
+// The free plan's daily limits are shared by every site of the account:
+//   100,000 requests. A refused request counts too, so a broken rig or a stolen key that does not
+//   stop can use up the day. A rig's pass at the edge is for that rig alone and is cancelled
+//   together with its key.
+//   13,000 GB-s of the Durable Object's time. A relay with a rig on all day stays awake and uses
+//   about 10,800, so no test relay is left with rigs on beside the live one.
+//
+// Secrets, each given with `wrangler secret put <name>`, never written here:
+//   RIGS                   what `relay export` prints
+//   ACCESS_ALLOWED_EMAILS  who may look, separated by commas; nobody if empty
+//   ACCESS_TEAM_DOMAIN     <team>.cloudflareaccess.com
+//   ACCESS_AUD             the Access application's audience tag
+{
+  "name": "taskville-watch",
+  "main": "worker.js",
+  // The file as it was tested, not bundled again.
+  "no_bundle": true,
+  // And nothing beside it: otherwise the page's HTML goes into the Worker as a module too.
+  "find_additional_modules": false,
+  "compatibility_date": "2026-09-10",
+  // Without it the runtime does not say that a viewer's connection is gone, so their place among
+  // the viewers is held until their view ends by itself.
+  "compatibility_flags": ["enable_request_signal"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "send_metrics": false,
+  // Request logs would hold what the edge puts on a request.
+  "observability": { "enabled": false },
+  "assets": {
+    "directory": "./page",
+    "binding": "ASSETS",
+    // Without this the files would be served before the Worker has checked the sign-in.
+    "run_worker_first": true,
+    "html_handling": "none",
+    "not_found_handling": "none"
+  },
+  "durable_objects": { "bindings": [{ "name": "RELAY", "class_name": "WatchRelay" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["WatchRelay"] }],
+  // Requests to /v1/state: 40 in 10 seconds for each rig's states, as many again for its
+  // goodbyes, and for each address that sends no rig's key.
+  "ratelimits": [
+    { "name": "STATE_RATE", "namespace_id": "1001", "simple": { "limit": 40, "period": 10 } }
+  ],
+  "vars": {
+    // The one host name it answers to, over https. Empty: it refuses everything.
+    "RELAY_HOST": "",
+    // "live" shows no mark. Anything else writes "Test" and the release on the page.
+    "RELAY_STAGE": "",
+    // The release's ID, 16 hex digits.
+    "RELEASE_ID": ""
+  }
+}
