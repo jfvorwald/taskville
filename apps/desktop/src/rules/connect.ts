@@ -1,28 +1,40 @@
 // What the window that connects a project says of what `taskville init` printed (M13.05). The
 // command writes; the app only shows what it said and answers its question.
+import { realpathSync } from "node:fs";
 import nodePath from "node:path";
 import { UNSORTED_PROJECT_ID } from "@taskville/engine/src/config/config.ts";
 
+/** Where a path leads, or undefined where it leads nowhere. */
+function realPath(path: string): string | undefined {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * `env` with a `PATH` of whole paths that do not lie in `folder`, for programs started there by
- * name: its files are not the person's own. Undefined where nothing is left, since an empty `PATH`
- * searches the working folder.
+ * `env` with a `PATH` of whole paths that do not lie in `folder`, also by way of a link, for
+ * programs started there by name: its files are not the person's own. Undefined where nothing is
+ * left, since an empty `PATH` searches the working folder.
  */
 export function searchedEnv(
   env: NodeJS.ProcessEnv,
   folder: string,
   paths: typeof nodePath = nodePath,
+  real: (path: string) => string | undefined = realPath,
 ): NodeJS.ProcessEnv | undefined {
+  const inside = real(folder) ?? folder;
   // Windows calls it `Path`, and only `process.env` itself looks past the case of a name.
   const names = Object.keys(env).filter((name) => name.toUpperCase() === "PATH");
   const used = names.includes("PATH") ? "PATH" : (names[0] ?? "PATH");
   const left = (env[used] ?? "")
     .split(paths.delimiter)
     .filter((entry) => {
-      const away = paths.relative(folder, entry);
-      return (
-        paths.isAbsolute(entry) && (paths.isAbsolute(away) || away.split(paths.sep)[0] === "..")
-      );
+      const at = paths.isAbsolute(entry) ? real(entry) : undefined;
+      if (at === undefined) return false;
+      const away = paths.relative(inside, at);
+      return paths.isAbsolute(away) || away.split(paths.sep)[0] === "..";
     })
     .join(paths.delimiter);
   if (left === "") return undefined;

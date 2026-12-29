@@ -202,10 +202,10 @@ async function offerConnect(): Promise<void> {
     const step = await command.first;
     command.end();
     // Remembered only when the window comes up: a later home with no project is still offered it.
-    if (step.code === 0 && !quitting && !hasOwnProject(step.text)) {
+    const offer = step.code === 0 && !quitting && !hasOwnProject(step.text);
+    if (offer && (await connect?.open()) === true) {
       settings.connectOffered = true;
       remember();
-      connect?.open();
     }
   }
   offering = false;
@@ -420,7 +420,7 @@ function menu(): Menu {
     id: "connect",
     label: "Connect a project...",
     accelerator: "CmdOrCtrl+O",
-    click: () => connect?.open(),
+    click: () => void connect?.open(),
   };
   return Menu.buildFromTemplate([
     ...(mac ? [{ role: "appMenu" as const }] : []),

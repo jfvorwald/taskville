@@ -1,5 +1,5 @@
 // What the window that connects a project says of what `taskville init` printed (M13.05).
-import { win32 } from "node:path";
+import { posix, win32 } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   changedMeanwhile,
@@ -138,6 +138,7 @@ describe("a home with a project of its own", () => {
 // Programs are started by name in the picked folder, whose files are not the person's own.
 describe("where programs are looked for", () => {
   const env = (PATH: string) => ({ HOME: "/h", PATH });
+  const asGiven = (path: string) => path;
 
   it.each([
     ["whole paths outside the folder", "/usr/bin:/opt/tools", "/usr/bin:/opt/tools"],
@@ -151,12 +152,29 @@ describe("where programs are looked for", () => {
       "/r/app-2:/r:/r/app/../tools",
     ],
   ])("searches %s", (_what, path, left) => {
-    expect(searchedEnv(env(path), "/r/app")).toEqual(left === "" ? undefined : env(left));
+    const found = searchedEnv(env(path), "/r/app", posix, asGiven);
+    expect(found).toEqual(left === "" ? undefined : env(left));
+  });
+
+  it("does not search what leads into the folder, or nowhere", () => {
+    const leads: Record<string, string> = {
+      "/h/picked": "/r/app",
+      "/h/tools": "/r/app/tools",
+      "/usr/bin": "/usr/bin",
+    };
+    const found = searchedEnv(
+      env("/h/tools:/h/gone:/usr/bin"),
+      "/h/picked",
+      posix,
+      (path) => leads[path],
+    );
+    expect(found).toEqual(env("/usr/bin"));
   });
 
   // Windows calls the variable `Path`, and a copy of the environment is an ordinary object.
   it("filters the variable however its name is spelled, and leaves no second one", () => {
     const Path = "C:\\tools;.;c:\\r\\APP\\bin;C:\\r\\app-2";
-    expect(searchedEnv({ Path }, "C:\\R\\App", win32)).toEqual({ Path: "C:\\tools;C:\\r\\app-2" });
+    const found = searchedEnv({ Path }, "C:\\R\\App", win32, asGiven);
+    expect(found).toEqual({ Path: "C:\\tools;C:\\r\\app-2" });
   });
 });

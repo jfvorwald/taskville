@@ -534,6 +534,21 @@ globalThis.fetch = async (input, init) => {
     await app.close();
   });
 
+  it("comes up the next time where its page could not be loaded", async () => {
+    const { app } = await cityOfAServedEngine();
+    await app.app.evaluate(({ BrowserWindow, Menu }) => {
+      const real = BrowserWindow.prototype.loadFile;
+      BrowserWindow.prototype.loadFile = async () => {
+        BrowserWindow.prototype.loadFile = real;
+        throw new Error("not loaded");
+      };
+      Menu.getApplicationMenu()?.getMenuItemById("connect")?.click();
+    });
+    const page = await openConnect(app);
+    await says(page, /^Choose a project's folder/);
+    await app.close();
+  });
+
   it("is offered once, by itself, to a home with no project of its own", async () => {
     const home = folder("home");
     const port = await freePort();
