@@ -20,6 +20,66 @@ Entry format:
 
 ## Entries
 
+### L-310. A branch "merges cleanly" only after somebody has merged it
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #712 · **Recorded by** lead
+- **What happened** A report said that `main` merges cleanly into the Windows branches. Another ticket had been merged since. The merge had conflicts in the command, the key file and three tests, where both sides had added a rule of safety.
+- **Lesson** Try the merge just before the review, not when the report is written. Who wrote the rules settles the conflict, so that neither rule is lost.
+- **Action** None, awareness only.
+
+### L-309. To know who listens, ask for a proof, not for more signs
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #714 · **Recorded by** lead
+- **What happened** The desktop app decided from the recorded port, the process and its start time whether the engine it had found was its own. Each review found another moment in which a stranger on that port would have been given the app's session.
+- **Lesson** After the second gap of the same kind, change the question. The engine now answers a random challenge with a key from a file that only its owner can read, and nothing is sent before that.
+- **Action** #714; every command follows in #738.
+
+### L-308. A control that edits source text goes stale without a sound
+- **Date** 2026-12-29 · **Milestone** M12 · **Ticket** #733 · **Recorded by** lead
+- **What happened** The rehearsal's leak control breaks a line of the publisher on purpose, to show that a leak would be found. M12.08 rewrote that line. The control stopped working, and no check on GitHub ran it.
+- **Lesson** A check that proves another check belongs in CI with it.
+- **Action** Repaired in #749; a `watch` job runs the rehearsal in #740.
+
+### L-307. A flaky app test may be too short for the first drawing
+- **Date** 2026-12-29 · **Milestone** M11 · **Ticket** #742 · **Recorded by** lead
+- **What happened** A lighting test failed on GitHub on a branch that touched no light. On two busy cores `main` failed the same way in 2 of 10 runs: the city's first drawing took longer than Playwright's 5 seconds.
+- **Lesson** Run `main` under the same load before looking for the fault in the branch. Runs side by side in one checkout share the pairing codes and fail for that reason alone.
+- **Action** 20 seconds for each wait of the app tests, #748; 16 of 16 passed.
+
+### L-306. A limit that ends hung tests must not time slow ones
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #717 · **Recorded by** lead
+- **What happened** Three GitHub runs failed on three different unit tests, each at 5 seconds, Vitest's default. None hung: they walk every way through the town, and GitHub's machine takes two to three times as long as ours.
+- **Lesson** Read the slowest passing tests of a run, not only the failing one. Where several sit close to the limit, raise the limit for all of them.
+- **Action** 20 seconds for every unit test, #746.
+
+### L-305. Look for a machine's fault in every workflow that uses the machine
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #717 · **Recorded by** lead
+- **What happened** The checks got a Node that only their own account can change (#741). The release check runs in another file and still used the runner's open folder, so `taskville init` rightly refused there. The first repair copied only Node and would have lost npm, which the harness takes from beside it.
+- **Lesson** After repairing one workflow, search the others for the same step. Try a changed step with the environment that the next step really gets.
+- **Action** #746.
+
+### L-304. Two copies of a page policy hide what one of them blocks
+- **Date** 2026-12-29 · **Milestone** M12 · **Ticket** #734 · **Recorded by** lead
+- **What happened** The rehearsal served the watch page with one content policy and the hosted front with another. The browser test ran only against the rehearsal, so a block by the hosted policy could not show.
+- **Lesson** Keep a security policy in one place, and let the test serve it from there.
+- **Action** One policy file for both, in #744.
+
+### L-303. Keep nothing for a server that nobody vouches for
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #714 · **Recorded by** lead
+- **What happened** The app kept a list of addresses to distrust. Three reviews in a row found a way for another program to get a session before its address was on that list.
+- **Lesson** A list of what to distrust is always one case behind. Let a store open only for what is vouched for now, and refuse everything else.
+- **Action** The app's sessions are being rebuilt that way on `m13/app` (#714).
+
+### L-302. Read a person's file strictly, and back up its bytes
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #713 · **Recorded by** lead
+- **What happened** The hook installer read settings as text. A file in another encoding would have been read with replacement characters, and the backup would have been made from that text, not from the file.
+- **Lesson** Decode with an error on the first wrong byte, stop there, and copy a backup as raw bytes.
+- **Action** Being fixed on `m13/windows-hooks` (#713).
+
+### L-301. A test that fails once in ten slow runs can be right
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #717 · **Recorded by** lead
+- **What happened** A keyboard test failed now and then on GitHub's machine. The cause was real: the agent list took the keyboard back one frame after it opened, also from someone who had already moved on.
+- **Lesson** Before calling a test flaky, ask what a slow person would see. Make it fail on purpose by waiting for real frames.
+- **Action** Fixed in #743.
+
 ### L-300. A key belongs to the address it was given for
 - **Date** 2026-12-29 · **Milestone** M12 · **Ticket** #733 · **Recorded by** lead
 - **What happened** The publisher kept a rig's key and pass, and sent them to whatever address the next start named. A mistyped address would have received both, and the question before sending spoke only of the state. A security review proved it with two relays.

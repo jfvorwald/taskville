@@ -54,9 +54,10 @@ describe("on Windows", () => {
   it("no rig key is stored or read", () => {
     const home = temp();
     const key = `tvw_${"a".repeat(43)}`;
-    expect(() => storeRigKey(home, key, "win32")).toThrow(SENTENCE);
+    const near = { url: "http://127.0.0.1:4790", host: "127.0.0.1", port: 4790, tls: false };
+    expect(() => storeRigKey(home, key, near, { platform: "win32" })).toThrow(SENTENCE);
     expect(existsSync(join(home, "watch-key"))).toBe(false);
     writeFileSync(join(home, "watch-key"), `${key}\n`, { mode: 0o600 });
-    expect(() => readRigKey(home, "win32")).toThrow(SENTENCE);
+    expect(() => readRigKey(home, near, "win32")).toThrow(SENTENCE);
   });
 });
