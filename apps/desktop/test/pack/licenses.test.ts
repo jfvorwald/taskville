@@ -10,9 +10,18 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 /** A package as pnpm lays it out. */
 function pkg(name: string, files: Record<string, string>, more: object = {}): string {
-  const dir = join(root, "node_modules/.pnpm", `${name.replace("/", "+")}@1.0.0`, "node_modules", name);
+  const dir = join(
+    root,
+    "node_modules/.pnpm",
+    `${name.replace("/", "+")}@1.0.0`,
+    "node_modules",
+    name,
+  );
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "package.json"), JSON.stringify({ name, version: "1.0.0", license: "MIT", ...more }));
+  writeFileSync(
+    join(dir, "package.json"),
+    JSON.stringify({ name, version: "1.0.0", license: "MIT", ...more }),
+  );
   for (const [file, text] of Object.entries(files)) writeFileSync(join(dir, file), text);
   return dir;
 }
@@ -66,8 +75,9 @@ describe("the notices", () => {
     const bare = pkg("bare", {});
     const extra = join(root, "extra");
     mkdirSync(extra, { recursive: true });
-    writeFileSync(join(extra, "bare.txt"), "found upstream");
+    writeFileSync(join(extra, "bare@1.0.0.txt"), "found upstream");
     expect(notices([bare], extra)).toContain("found upstream");
+    expect(() => notices([pkg("bare", {}, { version: "2.0.0" })], extra)).toThrow(/bare 2\.0\.0/);
   });
 
   it("fail for a package with no license text", () => {

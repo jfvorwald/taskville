@@ -93,7 +93,18 @@ describe("the icon", () => {
       types.push(file.subarray(at, at + 4).toString());
       expect(file.subarray(at + 9, at + 12).toString()).toBe("PNG");
     }
-    expect(types).toEqual(["icp4", "icp5", "ic07", "ic08", "ic09", "ic10", "ic11", "ic12", "ic13", "ic14"]);
+    expect(types).toEqual([
+      "icp4",
+      "icp5",
+      "ic07",
+      "ic08",
+      "ic09",
+      "ic10",
+      "ic11",
+      "ic12",
+      "ic13",
+      "ic14",
+    ]);
   });
 
   it("goes into a Windows icon file", () => {

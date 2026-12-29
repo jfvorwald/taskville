@@ -41,9 +41,7 @@ export function readFuses(bytes: Buffer): Partial<Record<Fuse, boolean>> {
   );
   if (read.some((wire) => wire !== read[0])) throw new Error("The fuse wires differ");
   const wire = read[0] as string;
-  return Object.fromEntries(
-    NAMES.slice(0, wire.length).map((name, i) => [name, wire[i] === "1"]),
-  );
+  return Object.fromEntries(NAMES.slice(0, wire.length).map((name, i) => [name, wire[i] === "1"]));
 }
 
 /** Rewrites the named fuses in place. Returns the offsets of the bytes that changed. */

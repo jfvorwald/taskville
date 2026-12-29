@@ -28,7 +28,10 @@ export function packageDirs(moduleIds: Iterable<string>, tools: Tools): string[]
   return [...dirs].sort();
 }
 
-/** `extra` holds `<name>.txt` for a package that ships no text of its own. */
+/**
+ * `extra` holds `<name>@<version>.txt` for a package that ships no text of its own: the text of
+ * that version's repository. Another version is another file, so an update is looked at again.
+ */
 export function notices(dirs: readonly string[], extra?: string): string {
   const found = new Map<string, string>();
   for (const dir of dirs) {
@@ -40,7 +43,7 @@ export function notices(dirs: readonly string[], extra?: string): string {
       .filter((entry) => entry.isFile() && TEXT.test(entry.name))
       .map((entry) => join(real, entry.name))
       .sort();
-    const ours = extra === undefined ? "" : join(extra, `${name.replace("/", "+")}.txt`);
+    const ours = extra === undefined ? "" : join(extra, `${name.replace("/", "+")}@${version}.txt`);
     if (texts.length === 0 && ours !== "" && existsSync(ours)) texts.push(ours);
     if (texts.length === 0) {
       throw new Error(`${name} ${version} has no license text; nothing may be built with it`);

@@ -102,7 +102,8 @@ export function encodePng({ width, height, data }: Image): Buffer {
     raw[at] = 1;
     for (let i = 0; i < width * 4; i++) {
       const source = y * width * 4 + i;
-      raw[at + 1 + i] = ((data[source] as number) - (i >= 4 ? (data[source - 4] as number) : 0)) & 0xff;
+      raw[at + 1 + i] =
+        ((data[source] as number) - (i >= 4 ? (data[source - 4] as number) : 0)) & 0xff;
     }
   }
   return Buffer.concat([
@@ -113,7 +114,13 @@ export function encodePng({ width, height, data }: Image): Buffer {
   ]);
 }
 
-export function crop(image: Image, left: number, top: number, width: number, height: number): Image {
+export function crop(
+  image: Image,
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+): Image {
   const data = Buffer.alloc(width * height * 4);
   for (let y = 0; y < height; y++) {
     const from = ((top + y) * image.width + left) * 4;
@@ -137,11 +144,13 @@ export function resize(image: Image, width: number, height: number): Image {
           if (part <= 0) continue;
           area += part;
           for (let c = 0; c < 4; c++) {
-            sum[c] = (sum[c] as number) + part * (image.data[(v * image.width + u) * 4 + c] as number);
+            sum[c] =
+              (sum[c] as number) + part * (image.data[(v * image.width + u) * 4 + c] as number);
           }
         }
       }
-      for (let c = 0; c < 4; c++) data[(y * width + x) * 4 + c] = Math.round((sum[c] as number) / area);
+      for (let c = 0; c < 4; c++)
+        data[(y * width + x) * 4 + c] = Math.round((sum[c] as number) / area);
     }
   }
   return { width, height, data };

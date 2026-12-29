@@ -347,7 +347,13 @@ export function buildWeb(
   const listing =
     modulesFile === undefined
       ? ""
-      : `, plugins: [...(base.plugins ?? []), { name: "taskville-modules", buildEnd() { writeFileSync(${JSON.stringify(modulesFile)}, JSON.stringify([...this.getModuleIds()])); } }]`;
+      : // What put code into a chunk, and every style sheet: those leave no code in a chunk.
+        `, plugins: [...(base.plugins ?? []), { name: "taskville-modules", generateBundle(_options, bundle) {
+          const styles = [...this.getModuleIds()].filter((id) => /\\.css($|\\?)/.test(id));
+          const coded = Object.values(bundle).flatMap((chunk) => Object.entries(chunk.modules ?? {}))
+            .filter(([, module]) => module.renderedLength > 0).map(([id]) => id);
+          writeFileSync(${JSON.stringify(modulesFile)}, JSON.stringify([...new Set([...coded, ...styles])]));
+        } }]`;
   writeFileSync(
     config,
     `import { writeFileSync } from "node:fs";\nimport base from ${JSON.stringify(pathToFileURL(join(web, configName)).href)};\n` +
@@ -370,9 +376,19 @@ export function buildWeb(
   );
 }
 
+/** The modules that put code into what rolldown wrote. */
+export const codedModules = (
+  output: { modules?: Record<string, { renderedLength: number }> }[],
+): string[] =>
+  output.flatMap((chunk) =>
+    Object.entries(chunk.modules ?? {})
+      .filter(([, module]) => module.renderedLength > 0)
+      .map(([id]) => id),
+  );
+
 interface RolldownApi {
   rolldown(options: unknown): Promise<{
-    write(options: unknown): Promise<{ output: { moduleIds?: string[] }[] }>;
+    write(options: unknown): Promise<{ output: Parameters<typeof codedModules>[0] }>;
   }>;
 }
 
@@ -428,7 +444,7 @@ async function bundleCli(
     const shebang = (readFileSync(entry, "utf8").split("\n")[0] as string).trim();
     writeFileSync(file, `${shebang}\n${text}`);
   }
-  return output.flatMap((chunk) => chunk.moduleIds ?? []);
+  return codedModules(output);
 }
 
 function tarHeader(name: string, size: number, mode: number): Buffer {

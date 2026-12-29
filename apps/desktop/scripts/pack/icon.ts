@@ -35,7 +35,12 @@ export function iconPng(artwork: Buffer, size: number, margin = 0): Buffer {
   const out = { width: size, height: size, data: Buffer.alloc(size * size * 4) };
   const offset = Math.floor((size - inner) / 2);
   for (let y = 0; y < inner; y++) {
-    small.data.copy(out.data, ((y + offset) * size + offset) * 4, y * inner * 4, (y + 1) * inner * 4);
+    small.data.copy(
+      out.data,
+      ((y + offset) * size + offset) * 4,
+      y * inner * 4,
+      (y + 1) * inner * 4,
+    );
   }
   return encodePng(round(out, margin));
 }
