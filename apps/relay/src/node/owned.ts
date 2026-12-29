@@ -11,6 +11,11 @@ import {
   type Stats,
 } from "node:fs";
 import { ensurePrivateDir } from "@taskville/engine/src/config/home.ts";
+import {
+  macListProblem,
+  type ReadAcl,
+  readMacList,
+} from "@taskville/engine/src/config/private-files.ts";
 
 /** Its message names the path and what is wrong, for the owner's terminal. */
 export class UntrustedError extends Error {}
@@ -58,11 +63,21 @@ export function readOwn(
 }
 
 /**
+ * Folders whose macOS access list was read and lets nobody in. Every sign-in comes through
+ * `ownFolder`, and reading a list starts a program, so a clean one is read once in a run.
+ */
+const listsRead = new Set<string>();
+
+/**
  * The rigs' folder, kept as the engine keeps its home (`config/home.ts`), with one rule more: a
  * folder others can write to is refused as it is, not tightened, for they may have put something in
  * it. False where there is none and `create` is off.
  */
-export function ownFolder(folder: string, create: boolean): boolean {
+export function ownFolder(
+  folder: string,
+  create: boolean,
+  acl: ReadAcl | undefined = readMacList,
+): boolean {
   let stats: Stats | undefined;
   try {
     stats = lstatSync(folder);
@@ -76,11 +91,16 @@ export function ownFolder(folder: string, create: boolean): boolean {
     );
   }
   try {
-    // The mode only: this runs at every sign-in, and reading a macOS access list starts a program.
+    // The list is read below, once.
     ensurePrivateDir(folder, null);
   } catch {
     // Its own words speak of the Taskville home.
     throw new UntrustedError(`${folder} must be a folder of this account, not a link.`);
+  }
+  if (!listsRead.has(folder)) {
+    const open = macListProblem(folder, acl);
+    if (open !== undefined) throw new UntrustedError(open);
+    listsRead.add(folder);
   }
   return true;
 }
