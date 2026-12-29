@@ -87,6 +87,16 @@ describe("launchEnv: the environment `pnpm desktop` hands to Electron", () => {
   });
 });
 
+// The door to a home is the app's to keep, so that its window can say why it is shut (main.ts).
+describe.runIf(process.platform === "win32")("a home that Windows' door is shut to", () => {
+  const share = "\\\\127.0.0.1\\tv-shut\\home";
+
+  it("is handed to the app as it was given", () => {
+    expect(launchArgs(["--home", share], from).args).toEqual(["--home", share]);
+    expect(launchEnv({ TASKVILLE_HOME: share }, from).TASKVILLE_HOME).toBe(share);
+  });
+});
+
 describe("lookOrigin: where an engine started from the home would listen", () => {
   const homes: string[] = [];
   afterAll(() => {

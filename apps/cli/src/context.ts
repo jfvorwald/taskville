@@ -39,8 +39,8 @@ export interface Io {
   scheduleCleanup?: ((cleanup: () => void, delayMs: number) => void) | undefined;
   /** True when the CLI runs from a source checkout, so the web client can be built (`start`). */
   sourceCheckout?: boolean | undefined;
-  /** Builds the web client once (`start`, source checkout only). */
-  buildWeb?: (() => Promise<void>) | undefined;
+  /** Builds the web client once (`start`, source checkout only); `signal` ends the build. */
+  buildWeb?: ((signal?: AbortSignal) => Promise<void>) | undefined;
   /** Milliseconds between `import` status polls (M8.08); absent is 500. */
   importPollMs?: number | undefined;
   /** The facts `doctor` checks about the machine; each one left out falls back to the real probe (M7.10). */
