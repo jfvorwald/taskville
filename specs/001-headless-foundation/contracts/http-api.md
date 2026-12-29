@@ -175,8 +175,10 @@ in ascending ingest order. `from` and `to` are inclusive positions, defaulting t
 when the request is served. A sequence `from` of 0 means 1; a sequence `to` past the head means
 the head; a timestamp `from` is the first event received at or after it and a timestamp `to` the
 last received at or before it. An empty range is `200` with no events. `limit` is an integer from
-1 to 1000 (default 200), else `400 bad_request`. `nextCursor` is opaque and `null` on the last
-page. Sending it back, with the same `from`, `to` and `limit`, returns the next page with no gap
+1 to 1000 (default 200), else `400 bad_request`. A page also ends when adding another event
+would pass a serialized size budget of 8 MiB, always including at least one event (a single
+event over the budget is a page of its own); `nextCursor` then resumes after the last event on
+the page. `nextCursor` is opaque and `null` on the last page. Sending it back, with the same `from`, `to` and `limit`, returns the next page with no gap
 and no duplicate; it supersedes `from`. The cursor always pins the end of the walk as resolved on
 the first request (the explicit `to`, else the head at that moment), so pages stay within it and
 do not change as events are ingested; a fresh request without a cursor sees the new head. An end

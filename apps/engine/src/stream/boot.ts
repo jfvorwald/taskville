@@ -32,6 +32,8 @@ export interface BootOptions {
   heartbeatMs?: number;
   /** How often the global attention feed recomputes against the clock (default 30000). */
   attentionTickMs?: number;
+  /** Most serialized event bytes in one timeline events page (default 8 MiB). */
+  eventPageBytes?: number;
   queueLimit?: number;
   maxStreams?: number;
   drainTimeoutMs?: number;
@@ -127,6 +129,7 @@ export function bootEngine(options: BootOptions): Engine {
       storage,
       now,
       ...(options.logger ? { logger: options.logger } : {}),
+      ...(options.eventPageBytes === undefined ? {} : { eventPageBytes: options.eventPageBytes }),
     });
     return {
       storage,

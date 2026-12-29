@@ -350,3 +350,70 @@ describe("paging while the log grows", () => {
     expect(seqs(after.body.events)).toEqual([1, 2, 3]);
   });
 });
+
+describe("size budget", () => {
+  it("ends a page within the injected budget, includes at least one event, and reads the range in order", async () => {
+    const budget = 2_000;
+    const booted = bootInProcess(dbPath(), { eventPageBytes: budget });
+    small = booted.engine;
+    addProject(small.storage, "demo");
+    await ingest(
+      booted.app,
+      Array.from({ length: 12 }, (_, i) =>
+        input(`large-${i}`, {
+          type: "git.commit",
+          payload: {
+            repo: "r",
+            sha: "a".repeat(40),
+            parents: [],
+            subject: `${i}:${"x".repeat(400)}`,
+          },
+        }),
+      ),
+    );
+    expect(small.storage.head("demo")).toBe(13);
+
+    const collected: StoredEnvelope[] = [];
+    const pageBytes: number[] = [];
+    let cursor: string | null = null;
+    do {
+      const query: string = `from=1&to=13&limit=1000${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+      const { status, body } = await getJson<PageBody>(
+        booted.app,
+        `/v1/timelines/live:demo/events?${query}`,
+      );
+      expect(status).toBe(200);
+      expect(body.events.length).toBeGreaterThan(0);
+      const bytes = body.events.reduce(
+        (sum, event) => sum + Buffer.byteLength(JSON.stringify(event), "utf8"),
+        0,
+      );
+      pageBytes.push(bytes);
+      if (body.events.length > 1) expect(bytes).toBeLessThanOrEqual(budget);
+      collected.push(...body.events);
+      cursor = body.nextCursor;
+      expect(pageBytes.length).toBeLessThan(20);
+    } while (cursor !== null);
+    expect(seqs(collected)).toEqual(range(1, 13));
+    expect(pageBytes.length).toBeGreaterThan(2);
+  });
+
+  it("always includes one event when a single event is over the budget", async () => {
+    const booted = bootInProcess(dbPath(), { eventPageBytes: 1 });
+    small = booted.engine;
+    addProject(small.storage, "demo");
+    await ingest(booted.app, [input("one"), input("two")]);
+    const first = await getJson<PageBody>(
+      booted.app,
+      "/v1/timelines/live:demo/events?from=1&to=3&limit=1000",
+    );
+    expect(first.status).toBe(200);
+    expect(seqs(first.body.events)).toEqual([1]);
+    expect(first.body.nextCursor).not.toBeNull();
+    const second = await getJson<PageBody>(
+      booted.app,
+      `/v1/timelines/live:demo/events?from=1&to=3&limit=1000&cursor=${encodeURIComponent(first.body.nextCursor ?? "")}`,
+    );
+    expect(seqs(second.body.events)).toEqual([2]);
+  });
+});

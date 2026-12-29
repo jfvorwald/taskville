@@ -282,6 +282,27 @@ describe("GET /v1/timelines/archive:<id>/state", () => {
 });
 
 describe("GET /v1/timelines/archive:<id>/events", () => {
+  it("applies the injected event page size budget to archive events", async () => {
+    const booted = bootInProcess(dbPath(), { eventPageBytes: 1 });
+    engine = booted.engine;
+    addProject(engine.storage, "demo");
+    const events = makeArchive(engine, DONE);
+    const collected: StoredEnvelope[] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const query: string = `?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+      const { status, body } = await getJson<EventsBody>(booted.app, eventsUrl(DONE, query));
+      expect(status).toBe(200);
+      expect(body.events).toHaveLength(1);
+      collected.push(...body.events);
+      cursor = body.nextCursor;
+      pages += 1;
+      expect(pages).toBeLessThan(10);
+    } while (cursor !== null);
+    expect(collected).toEqual(events);
+  });
+
   it("pages over archive positions with limit and cursor, no gap and no duplicate", async () => {
     const { app } = boot();
     const events = makeArchive(engine as Engine, DONE);

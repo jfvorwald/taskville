@@ -21,6 +21,8 @@ const ARCHIVE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const DEFAULT_LIMIT = 200;
 const MAX_LIMIT = 1000;
 const DEFAULT_REPLAY_CHUNK = 1000;
+/** Most serialized event bytes in one page (default 8 MiB), except a single larger event. */
+export const DEFAULT_EVENT_PAGE_BYTES = 8 * 1024 * 1024;
 const LIMIT = /^[1-9][0-9]{0,3}$/;
 const CURSOR_PREFIX = "tl1.";
 
@@ -32,6 +34,8 @@ export interface TimelineRouteOptions {
   logger?: UpkeepLogger;
   /** Most archive positions read at once when replaying archive state (default 1,000). */
   archiveReplayChunk?: number;
+  /** Most serialized event bytes in one events page (default 8 MiB); one event always fits. */
+  eventPageBytes?: number;
 }
 
 /** A timeline id that named a project, or why it did not. */
@@ -168,6 +172,10 @@ function decodeCursor(timelineId: string, cursor: string): CursorState | undefin
 export function registerTimelineRoutes(app: Hono<AppEnv>, options: TimelineRouteOptions): void {
   const { storage } = options;
   const now = options.now ?? (() => new Date());
+  const eventPageBytes = Math.max(
+    1,
+    Math.floor(options.eventPageBytes ?? DEFAULT_EVENT_PAGE_BYTES),
+  );
   const archiveStates = new ArchiveStates(storage, {
     chunk: Math.max(1, Math.floor(options.archiveReplayChunk ?? DEFAULT_REPLAY_CHUNK)),
     logger: options.logger,
@@ -306,14 +314,25 @@ export function registerTimelineRoutes(app: Hono<AppEnv>, options: TimelineRoute
         : head;
     const last = Math.min(pinned, head);
 
-    let events: StoredEnvelope[] = [];
+    const events: StoredEnvelope[] = [];
+    let bytes = 0;
+    const fits = (event: StoredEnvelope): boolean => {
+      const size = Buffer.byteLength(JSON.stringify(event), "utf8");
+      if (events.length > 0 && bytes + size > eventPageBytes) return false;
+      events.push(event);
+      bytes += size;
+      return true;
+    };
     if (first <= last) {
       if (archiveId) {
-        events = storage.archives().events(archiveId, first, Math.min(last, first + limit - 1));
+        for (let sequence = first; sequence <= last && events.length < limit; sequence += 1) {
+          const event = storage.archives().eventAt(archiveId, sequence);
+          if (event === undefined || !fits(event) || bytes >= eventPageBytes) break;
+        }
       } else {
         for (const event of storage.events(projectId, first - 1)) {
           if (event.ingestSequence > last || events.length >= limit) break;
-          events.push(event);
+          if (!fits(event) || bytes >= eventPageBytes) break;
         }
       }
     }
