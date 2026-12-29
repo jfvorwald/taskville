@@ -1,5 +1,6 @@
 // Which processes the proof of a build may end: its own, and nobody else's.
 import { type ChildProcess, spawn } from "node:child_process";
+import { once } from "node:events";
 import {
   chmodSync,
   copyFileSync,
@@ -115,6 +116,14 @@ it("on Windows, a child that is not later than its parent is somebody else's", (
 
 it("on Windows, with no time for what we started nothing is ours by its parent", () => {
   expect(found([made(10, 1, 3000), made(11, 10, 3100)], {})).toEqual([]);
+});
+
+it.runIf(windows)("on Windows, what had ended before we asked has no time", async () => {
+  const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
+  await once(child, "exit");
+  // Its number may be somebody else's by now.
+  led(child);
+  expect(groups.get(child.pid as number)).toEqual({});
 });
 
 it.runIf(windows)(

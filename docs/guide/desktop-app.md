@@ -19,12 +19,29 @@ If the engine runs somewhere the app cannot look, such as inside WSL2 while the 
 ## In the window
 
 - **Connect a project.** Pick a folder with "Connect a project..." in the menu (Ctrl+O, or Cmd+O on a Mac). The app shows every change to every file before anything is written, and writes only after your yes. On Linux and Windows, Alt shows the menu. This connects Claude Code. For Codex, run `taskville install codex --scope project` in the repository. Codex runs a new hook only after you trust it: start Codex, open `/hooks`, and trust the Taskville hooks. With a build, [give the command its name first](#the-taskville-command-of-a-build).
+- **Answer Claude Code here.** The sessions of a connected project show up by themselves. For their permission requests to wait for you in this window, start Claude Code with the bridge token, [as below](#start-claude-code-so-that-the-app-can-answer).
 - **Small window.** 480 by 360 and on top of other windows, with Ctrl+Shift+M or Cmd+Shift+M. "Full window" brings the large one back.
 - **Closing** puts the app away into the tray or menu bar, and it goes on. **Quit** in the tray or in the menu ends it. If your desktop shows no tray icon, start the app again to bring the window back.
 - **The tray icon** shows how many need you. The system tells you when somebody needs you while you are not looking: only that, never a name, a command or anything an agent wrote. You cannot answer from there. A click opens the window.
 - **Open at login**, in either menu, starts the app when you log in. Untick it to stop that. On a Mac this is offered only in a build, not from a checkout.
 
-A put-away app counts as an open window. The engine holds permission requests for it, as it does for a hidden browser tab, and Claude Code [waits up to 90 seconds](pairing-and-prompts.md) for your answer before it asks in its terminal.
+A put-away app counts as an open window. The engine holds permission requests for it, as it does for a hidden browser tab, and a Claude Code started with the token [waits up to 90 seconds](pairing-and-prompts.md) for your answer.
+
+### Start Claude Code so that the app can answer
+
+In the project's folder, on Linux and macOS:
+
+```sh
+env TASKVILLE_BRIDGE_TOKEN="$(cat ~/.taskville/bridge-token)" claude
+```
+
+On Windows, in PowerShell:
+
+```powershell
+$env:TASKVILLE_BRIDGE_TOKEN = (Get-Content -Raw -LiteralPath "$HOME\.taskville\bridge-token").Trim(); claude; Remove-Item Env:TASKVILLE_BRIDGE_TOKEN
+```
+
+This gives the token to that one launch. Without it Claude Code asks in its terminal at once, and the card in the app cannot answer. Codex needs no token.
 
 ## A test build
 

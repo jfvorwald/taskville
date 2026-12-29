@@ -324,9 +324,11 @@ export const groups = new Map<number, Led>();
 /** Takes a process that was just started as the leader of a group of ours. */
 export function led(child: ChildProcess): void {
   if (child.pid === undefined) return;
-  // The number is not given out again before `exit` has been heard: the handle is held till then.
-  // So whatever has it now is ours, and Windows says to the microsecond when that was made.
-  const made = WINDOWS ? running().find((one) => one.pid === child.pid)?.made : undefined;
+  // Node holds the process open until `exit` has been heard, and Windows gives a number out again only
+  // once nobody does. So whatever has it now is ours, and Windows says to the microsecond when that
+  // was made. One that ended before we came here has no time: its number may be somebody else's.
+  const ended = child.exitCode !== null || child.signalCode !== null;
+  const made = WINDOWS && !ended ? running().find((one) => one.pid === child.pid)?.made : undefined;
   const own: Led = made ? { made } : {};
   groups.set(child.pid, own);
   child.once("exit", () => {
