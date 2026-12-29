@@ -124,10 +124,11 @@ folder's parent's rights to the tokens.
 A file copied back into the new folder takes the new folder's list, while a moved one keeps its old
 one and is refused. Do not copy the old tokens back: somebody may have read them.
 
-The `watch` commands, `watch run` among them, fail with the same sentence and exit 5; `watch on
---keep`, where the way passes, says instead that it is not ready on Windows yet, and exits 1. `watch
-off` ends the sharing first: it removes the lock, then checks. Where only what is in the folder
-fails, it prints "Sharing is off." and the sentence, and exits 0. Four cases exit 5 and never say
+The `watch` commands, `watch run` among them, fail with the same sentence and exit 5 (the task's
+`watch run --detach` checks only the way; the publisher it starts checks all of it). `watch off`
+ends the sharing first: it removes the record and the lock, then checks. Where only what is in the
+folder fails, it prints "Sharing is off." and the sentence, and exits 0; where sharing was kept it
+names the task and the command that removes it, and leaves it. Four cases exit 5 and never say
 "off":
 
 - the way to the folder cannot be trusted or checked (the rules above for folders and links on the
@@ -200,8 +201,8 @@ to, `init`, `doctor`, `import`):
   folder." The name is not repeated.
 
 The self-hosted relay (`relay add | cancel | list | serve`) is not offered on Windows yet: there it
-says so in one sentence and exits 1. `taskville watch` publishes from Windows like anywhere;
-`--keep` is not ready there yet.
+says so in one sentence and exits 1. `taskville watch` publishes from Windows like anywhere, and
+keeps sharing there with a task of the Windows scheduler ("Keeping it across a restart").
 
 ## `watch`
 
@@ -338,7 +339,13 @@ installer of `install` is stricter and takes no group. The refusal is one senten
 what helps. It judges Node, the program file and the folders above them: whoever may write other
 files of the checkout already runs code as you each time you run `taskville`.
 
-`--keep` is not ready on Windows: it says so in one sentence and writes nothing.
+On Windows modes say nothing, so there the access lists are judged instead (the Windows rules
+above). Node and the Taskville entry file pass the check that the hooks' programs pass: the file
+and every folder above it belong to this account, the system, administrators or Windows' installer,
+no other account may change the file or add to its folder, or rename or replace what is on the way,
+and nothing on the way is a link (both are taken by their real paths, so a version manager's link
+is followed once and the version behind it is kept). The home passes the rule of the home. The
+refusal names the path, the folder and the account; it gives no command.
 
 `watch on --keep` shows what `watch on` shows, then each file it will write, whole, with its mode,
 and each command it will then run, and asks. Without a yes it writes neither of those files and runs
@@ -355,14 +362,26 @@ for the user's own account and with no raised rights:
 | --- | --- | --- |
 | Linux | `~/.config/systemd/user/taskville-watch-<id>.service` (or under `$XDG_CONFIG_HOME`), mode 0600 | `systemctl --user daemon-reload`, `enable`, `restart` |
 | macOS | `~/Library/LaunchAgents/taskville-watch-<id>.plist`, mode 0644 | `launchctl bootstrap gui/<uid>` |
-| Windows, not yet | `<home>/watch-task.xml` | `schtasks /Create`, `/Run` |
+| Windows | `<home>\watch-task.xml` (UTF-16) and, made from it, the task `taskville-watch-<id>` | `%SystemRoot%\System32\schtasks.exe /Create /TN <name> /XML <file>` (no `/F`), `/Run /TN <name>` |
 
 `<id>` is made from the home's path, so two homes have two services. Inside WSL2 the Linux row
 counts.
 
 The file starts `<node> <taskville> watch run --home <home>` and nothing else: no environment, no
 key, no address. It is not started again when it ends (`Restart=no`, no `KeepAlive`, no restart of
-the task). Paths are escaped for the file's format. A path with a line break or another character
+the task).
+
+The Windows task starts at this account's own logon (the account by its SID), in the logon session
+(`InteractiveToken`, no stored password), with `LeastPrivilege`, with no time limit, one instance
+at a time, also on battery. It runs `watch run --detach --home <home>`: that process starts `watch
+run` without a console and ends at once, so that no console window stays open. The scheduler
+therefore shows the task as ready while the publisher runs, ending the task there does not stop it,
+and the publisher's lock is what keeps it to one. `schtasks.exe` is named by the system folder's
+full path, never looked up in `PATH` or the current folder. What the scheduler holds is read
+through its own object with the Windows PowerShell of the system folder, as
+`schtasks /Query /XML` loses letters outside the console's code page. A task is the one written
+where it is this account's, in its logon session, with no raised rights, and runs that one command
+and nothing else. `--keep` reads it back after `/Create` and fails where it is not. Paths are escaped for the file's format. A path with a line break or another character
 that cannot be seen is refused, as is a Node whose own path holds a quote, backslash, `$`, `*`,
 `?` or `[` (systemd), and a path with `%`, `$(` or a quote on Windows. A home that another account
 may write to is refused. Where the service manager does not answer, nothing is written.
@@ -401,6 +420,9 @@ more, also after a restart, until `watch off` and then `watch on --keep` write i
 sharing is kept, the sentences for a refused key or a refused computer name `watch off` first and
 then `watch on --keep`.
 
+A Windows task starts when the user logs on. Inside WSL2 nothing of this paragraph or the table's
+Windows row applies: there it is Linux.
+
 A systemd user service starts when the user logs in, or at boot where lingering is on. `watch on
 --keep` says which holds here and what `loginctl enable-linger` would do; it never runs it. Under
 WSL2 it says that the service starts when WSL does.
@@ -417,6 +439,15 @@ printed as the commands that do it. Where another `--keep` or `off` is still at 
 sharing has stopped and does not come back, that what keeps it may still be installed, and to run it
 again.
 
+On Windows the task is what brings the sharing back, so `off` asks the scheduler for it and runs
+`schtasks /Delete /TN <name> /F` only for the one the record says was written (the record holds the
+account's SID); then it removes `watch-task.xml` where that is byte for byte what was written.
+There is nothing to end first: the publisher ends once its record and lock are gone. A task of this
+name that was changed, one of a home that was moved or copied, and one that cannot be read are left
+and named with the commands that remove them (`schtasks /Delete`, `del`); a task that was only
+disabled is this home's and is removed. Without a record, and without the file, the scheduler is
+not asked.
+
 The service file is this home's only where the record names this home, by the path it was given or
 another that leads to the same folder, and the file is byte for byte what the record says was
 written, or is gone. That is looked at when `off` has finished waiting,
@@ -428,7 +459,12 @@ copied or deleted: **`off` does not remove the service of a moved or deleted hom
 where there is a record or a file of this home's name; that service shares nothing, as its record is
 not where it looks. A link that points at nothing is removed.
 
-`status` reads files only: it says from which file the sharing comes back, or every reason why it
+On Windows `status` also asks the scheduler, where a record is kept: it names the task, and says
+where it is gone, was changed, is disabled or has no logon trigger that is on. Where the scheduler
+does not answer and nothing else is wrong, it says that it cannot tell whether the sharing comes
+back (`comesBack` is then absent).
+
+Elsewhere `status` reads files only: it says from which file the sharing comes back, or every reason why it
 will not: the reasons of `watch run` above, the file gone or changed, the link that enables it not
 leading to that file, a folder of these open to other accounts, or Node or Taskville gone from where
 the record says. Where the record names another Node or Taskville than the command runs on, both

@@ -258,6 +258,7 @@ describe("watch on --keep on Windows", { timeout: 60_000 }, () => {
     expect(said).toContain("<LogonType>InteractiveToken</LogonType>");
     expect(said).toContain("<RunLevel>LeastPrivilege</RunLevel>");
     expect(said).toContain(`<UserId>${ME}</UserId>`);
+    expect(said).toContain("starts the publisher without a console window and ends");
     expect(said).toContain("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>");
     expect(said).toContain("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>");
     expect(said).toMatch(
@@ -393,17 +394,21 @@ describe("watch on --keep on Windows", { timeout: 60_000 }, () => {
     on.nothingWritten();
   });
 
-  it("looks again after the yes, and writes nothing where Node's folder was opened", async () => {
+  it.each([
+    ["Node's folder", (on: Awaited<ReturnType<typeof windows>>) => dirname(on.at.node)],
+    ["the home", (on: Awaited<ReturnType<typeof windows>>) => on.at.engine.home],
+  ])("looks again after the yes, and writes nothing where %s was opened", async (_, of) => {
     const on = await windows();
     const command = on.keep({
       confirm: async () => {
-        on.open.add(dirname(on.at.node));
+        on.open.add(of(on));
         return true;
       },
     });
 
-    expect(await command.done).toBe(1);
-    expect(command.said.err).toContain(dirname(on.at.node));
+    expect(await command.done).not.toBe(0);
+    expect(command.said.err).toContain(of(on));
+    expect(command.said.err).toMatch(/\.\n$/);
     on.nothingWritten();
   });
 
@@ -563,6 +568,23 @@ describe("watch off on Windows", { timeout: 60_000 }, () => {
     expect(await off.done).toBe(1);
     expect(off.said.out).toContain(`${SCHTASKS} /Delete /TN ${name} /F\n`);
     expect(on.scheduler.tasks.size).toBe(1);
+  });
+
+  it("removes nothing by a record that names another file, and names the commands", async () => {
+    const on = await windows();
+    const name = on.left();
+    const record = JSON.parse(readFileSync(on.record(), "utf8"));
+    const file = join(on.at.user.path, "watch-task.xml");
+    writeFileSync(on.record(), JSON.stringify({ ...record, file }), { mode: 0o600 });
+
+    const off = on.win(["off"]);
+
+    expect(await off.done).toBe(1);
+    expect(off.said.out).toContain("Nothing of the system's was removed.");
+    expect(off.said.out).toContain(`${SCHTASKS} /Delete /TN ${name} /F\n`);
+    expect(on.scheduler.calls).toEqual([]);
+    expect(on.scheduler.tasks.size).toBe(1);
+    expect(existsSync(on.file())).toBe(true);
   });
 
   it("reads the record of a home that fails the check, and names the task", async () => {

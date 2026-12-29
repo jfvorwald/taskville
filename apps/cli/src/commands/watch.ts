@@ -563,7 +563,7 @@ const planFor = (io: WatchIo, home: string, kept?: Kept, user?: string): Plan | 
 function refuseUnsafe(io: WatchIo, services: Services, home: string): string | undefined {
   if (onWindows(io)) {
     const open = windowsHomeProblem(home, io.checkWindows);
-    if (open !== undefined) fail(open, EXIT.auth);
+    if (open !== undefined) fail(`${open}.`, EXIT.auth);
     const found = programsCheck(services.node, services.script, io.checkWindows);
     if ("me" in found) return found.me;
     return fail(
@@ -696,7 +696,7 @@ function showKeep(io: Io, relay: string, keep: Keeping): void {
   if (plan.link !== undefined) io.stdout(`which adds the link ${plan.link}\n`);
   if (plan.task !== undefined) {
     io.stdout(
-      `which adds the task ${plan.name} to the Task Scheduler, for your account (${plan.task.user})\nalone and with no more than your rights.\n`,
+      `which adds the task ${plan.name} to the Task Scheduler, for your account (${plan.task.user})\nalone and with no more than your rights. The task starts the publisher without a console window and ends.\n`,
     );
   }
   io.stdout(`\`taskville watch off\` takes all of it away.\n${keep.when}\n\n`);
@@ -1184,7 +1184,12 @@ async function takeKept(io: WatchIo, home: string, kept: Kept | undefined): Prom
     const also =
       own === undefined
         ? ""
-        : ` A service under this home's own name is there too; see that it is yours, then remove it:\n  ${removal(own.plan).map(visible).join("\n  ")}`;
+        : ` A service under this home's own name is there too; see that it is yours, then remove it:\n  ${removal(
+            own.plan,
+            own.plan.task !== undefined,
+          )
+            .map(visible)
+            .join("\n  ")}`;
     io.stdout(
       `It no longer comes back by itself. ${visible(why)} Nothing of the system's was removed.${also}\n`,
     );
