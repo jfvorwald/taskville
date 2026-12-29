@@ -236,7 +236,8 @@ function proves(engine, at, key, until) {
       answer.on("end", () => done(held));
       answer.on("error", () => done(false));
     });
-    sent.on("error", () => done(false));
+    // On `close` too: a 101 ends a request with neither an answer nor an error.
+    sent.on("error", () => done(false)).on("close", () => done(false));
     sent.end();
   });
 }
@@ -312,7 +313,7 @@ function post(engine, path, bearer, body, until, keep = 0) {
       answer.on("end", () => finish(Buffer.concat(parts)));
       answer.on("error", () => done(undefined));
     });
-    sent.on("error", () => done(undefined));
+    sent.on("error", () => done(undefined)).on("close", () => done(undefined));
     sent.end(body);
   });
 }

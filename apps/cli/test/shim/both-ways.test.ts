@@ -867,6 +867,33 @@ describe("taskville-hook.mjs believes only the engine's proof", () => {
     20_000,
   );
 
+  // To a 101 Node gives a request neither an answer nor an error: it only closes.
+  const switching = (head: string) => (res: ServerResponse) =>
+    void res.socket?.end(`HTTP/1.1 101 Switching Protocols\r\n${head}\r\n`);
+  const HEADS = [
+    ["with an upgrade", "Connection: Upgrade\r\nUpgrade: websocket\r\n"],
+    ["with no more", ""],
+  ] as const;
+
+  it.each(HEADS)("spools where the question is answered 101, %s", async (_what, head) => {
+    const w = await world(status(200, allow), (_at, _challenge, res) => {
+      switching(head)(res);
+      return new Promise<string>(() => {});
+    });
+
+    const { sent, waits, answer } = await both(w);
+
+    expect([sent, waits, answer]).toEqual([[], [tool], ""]);
+  });
+
+  it.each(HEADS)("spools where what is sent is answered 101, %s", async (_what, head) => {
+    const w = await world(switching(head));
+
+    const { sent, waits, answer } = await both(w);
+
+    expect([sent.length, waits, answer]).toEqual([2, [tool], ""]);
+  });
+
   it.each<[string, Record<string, unknown>]>([
     ["no proof, as from before there was one", {}],
     ["a short one", { proof: KEY.slice(1) }],
