@@ -163,6 +163,15 @@ describe("sound, title and notifications", () => {
     expect(harness.commands).toEqual([]);
   });
 
+  // Breaks if the title, which is all the desktop app reads, keeps a count no longer heard.
+  it("says in its title that it is not connected, not an old count, then counts again", async () => {
+    const harness = twins();
+    await mount(harness);
+    await expect.poll(() => document.title, WAIT).toBe("(2) Taskville");
+    await reconnected(harness, () => expect(document.title).toBe("Taskville - not connected"));
+    await expect.poll(() => document.title, WAIT).toBe("(2) Taskville");
+  });
+
   // Breaks if the bridge's request is taken for a second one beside the notice it replaces.
   it("makes one of each for one request seen through two paths", async () => {
     const harness = twins();

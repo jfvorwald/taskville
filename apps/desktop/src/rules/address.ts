@@ -90,8 +90,9 @@ export function outsideLink(url: string): string | undefined {
 }
 
 /**
- * The page's permissions: notifications, and writing to the clipboard from the main frame just
- * after a press (its copy buttons; reading stays refused). Both for the engine's own page only.
+ * The page's one permission: writing to the clipboard from the main frame just after a press (its
+ * copy buttons; reading stays refused), for the engine's own page only. Not notifications: the app
+ * tells a person itself, without names, and a second one from the page would say the same twice.
  */
 export function permits(
   permission: string,
@@ -101,6 +102,5 @@ export function permits(
   pressed = false,
 ): boolean {
   if (!isEngineAddress(requester, origin)) return false;
-  if (permission === "notifications") return true;
   return permission === "clipboard-sanitized-write" && mainFrame && pressed;
 }

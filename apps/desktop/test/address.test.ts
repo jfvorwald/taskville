@@ -135,9 +135,11 @@ describe("outsideLink: what goes to the system", () => {
 });
 
 describe("permits", () => {
-  it("grants notifications to the engine's page", () => {
-    expect(permits("notifications", `${origin}/`, origin, true)).toBe(true);
-    expect(permits("notifications", origin, origin, true)).toBe(true);
+  // The app tells a person itself, without names (M13.06): a second notification from the page
+  // would say the same twice.
+  it("refuses notifications to the engine's page too", () => {
+    expect(permits("notifications", `${origin}/`, origin, true)).toBe(false);
+    expect(permits("notifications", origin, origin, true)).toBe(false);
   });
 
   // The page's two copy buttons. Electron asks for this one only shortly after a click.
@@ -166,7 +168,7 @@ describe("permits", () => {
     expect(permits(permission, `${origin}/`, origin, true)).toBe(false);
   });
 
-  it("refuses notifications to any other page", () => {
+  it("refuses notifications to any other page too", () => {
     expect(permits("notifications", "https://example.com", origin, true)).toBe(false);
     expect(permits("notifications", "", origin, true)).toBe(false);
   });
