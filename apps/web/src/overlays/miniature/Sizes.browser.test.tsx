@@ -848,6 +848,10 @@ it.each([
     await vi.waitFor(() => expect(closeSheet()).toBeDefined(), WAIT);
     const box = closeSheet()?.getBoundingClientRect() as DOMRect;
     expect(Math.min(box.width, box.height), open).toBeGreaterThanOrEqual(43.5);
+    // Inside its panel's corner, clear of the rounded edge (M11.59).
+    const panel = one(open)?.getBoundingClientRect() as DOMRect;
+    expect(box.top - panel.top, `${open} top`).toBeGreaterThanOrEqual(6);
+    expect(panel.right - box.right, `${open} right`).toBeGreaterThanOrEqual(6);
     // Seen and pressable, not under the header or the sheet's own content.
     const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
     expect(closeSheet()?.contains(hit), open).toBe(true);
@@ -1045,4 +1049,16 @@ it.each([
   selectionStore.select("asker-1");
   await vi.waitFor(() => expect(wordsOf(REVIEW)).toBe(28), WAIT);
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+});
+
+it("gives each camera button a ground over the city at 320 px (M11.59)", async () => {
+  const { engine } = askers(1);
+  await appOn(engine, "p", { width: 320, height: 640 });
+  await vi.waitFor(() => expect(one("camera-controls")).not.toBeNull(), WAIT);
+  const buttons = all("button", one("camera-controls") as HTMLElement);
+  expect(buttons).toHaveLength(5);
+  for (const control of buttons) {
+    const ground = getComputedStyle(control).backgroundColor;
+    expect(ground, control.getAttribute("aria-label") ?? "Reset").not.toBe("rgba(0, 0, 0, 0)");
+  }
 });

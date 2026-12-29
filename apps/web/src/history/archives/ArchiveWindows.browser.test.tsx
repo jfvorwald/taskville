@@ -78,7 +78,9 @@ describe("a failed far seek in a long archive", () => {
     const stripBefore = firstMarkerLabel();
     expect(stripBefore).not.toBe("");
     const chipBefore = chip();
-    expect(chipBefore).toContain(new Date(occurred(COUNT)).toLocaleString());
+    expect(chipBefore).toContain(
+      new Date(occurred(COUNT)).toLocaleString(undefined, { hourCycle: "h23" }),
+    );
 
     transport.control.failState = true;
     setSlider(1);
@@ -106,7 +108,9 @@ describe("moment navigation across windows", () => {
     act(() => button("Previous moment").click());
     await expect.poll(head).toBe(`history:${COUNT - WINDOW_EVENTS}`);
     expect(slider().value).toBe(String(COUNT - WINDOW_EVENTS));
-    expect(chip()).toContain(new Date(occurred(COUNT - WINDOW_EVENTS)).toLocaleString());
+    expect(chip()).toContain(
+      new Date(occurred(COUNT - WINDOW_EVENTS)).toLocaleString(undefined, { hourCycle: "h23" }),
+    );
   });
 
   it("keeps Next moment enabled at the last event of a window and loads the window after", async () => {
@@ -121,6 +125,8 @@ describe("moment navigation across windows", () => {
     act(() => button("Next moment").click());
     await expect.poll(head).toBe(`history:${WINDOW_EVENTS + 1}`);
     expect(slider().value).toBe(String(WINDOW_EVENTS + 1));
-    expect(chip()).toContain(new Date(occurred(WINDOW_EVENTS + 1)).toLocaleString());
+    expect(chip()).toContain(
+      new Date(occurred(WINDOW_EVENTS + 1)).toLocaleString(undefined, { hourCycle: "h23" }),
+    );
   });
 });

@@ -258,7 +258,10 @@ describe("recorded sequence navigation through HistoryProvider and Controls", ()
     await presented(1); // Current time-only slider stays at head 4, before missing buttons.
     await expect
       .element(page.getByRole("slider", { name: "Timeline time" }))
-      .toHaveAttribute("aria-valuetext", new Date(START).toLocaleString());
+      .toHaveAttribute(
+        "aria-valuetext",
+        new Date(START).toLocaleString(undefined, { hourCycle: "h23" }),
+      );
     await expect.element(page.getByRole("button", { name: "Previous moment" })).toBeDisabled();
     for (const head of [2, 3, 4]) {
       await page.getByRole("button", { name: "Next moment" }).click();
@@ -283,7 +286,10 @@ describe("recorded sequence navigation through HistoryProvider and Controls", ()
       await presented(head);
       await expect
         .element(page.getByRole("slider", { name: "Timeline time" }))
-        .toHaveAttribute("aria-valuetext", new Date(START + (4 - head) * 1000).toLocaleString());
+        .toHaveAttribute(
+          "aria-valuetext",
+          new Date(START + (4 - head) * 1000).toLocaleString(undefined, { hourCycle: "h23" }),
+        );
     }
     await key("Home");
     await presented(1);
