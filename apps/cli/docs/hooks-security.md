@@ -29,7 +29,7 @@ An entry is refused when it allows an account other than this one and root to wr
 
 Not covered:
 
-- The context hooks repeat the owner and mode checks on Node at every run, and do not read its list: that would start one more program for every folder on the way, at every tool call.
+- The context hooks repeat the owner and mode checks on Node at every run, and do not read its list: that would start one more program at every prompt and session start.
 - Single files that Taskville reads by their mode are not asked about: `token`, `bridge-token`, `config.json`, `engine.json` and the watch key. A new file has the list its folder hands down, and the folder is checked, so only an entry put on such a file itself gets past.
 - Reading is not refused. An entry that lets another account read a token file opens it, whatever the mode says.
 - The engine judges its home and not the folders above it, as for modes.
