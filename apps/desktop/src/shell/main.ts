@@ -10,6 +10,7 @@ import { BY_LINK, hasOwnProject, NO_CITY, NOT_PROVEN } from "../rules/connect.ts
 import { answersAsTaskville, chooseEngine, lookAtHome, saysStopped } from "../rules/engine.ts";
 import { lookOrigin } from "../rules/launch.ts";
 import { type PairingLink, parsePairingLink } from "../rules/link.ts";
+import { createLosses } from "../rules/lost.ts";
 import { type PageState, whyNotPaired } from "../rules/page.ts";
 import { LEAST, placeSmall, placeWindow } from "../rules/place.ts";
 import {
@@ -250,21 +251,67 @@ function setSmall(on: boolean): void {
 }
 
 let pageWindow: BrowserWindow | undefined;
+/** What the app's own page is to say now. */
+let page: Page = { state: "looking" };
+const pageAgain = createLosses();
 
-async function showPage(page: Page): Promise<void> {
+async function showPage(next: Page): Promise<void> {
   // An app that ends has nothing more to say: its engine's end is no news.
   if (quitting) return;
+  page = next;
   if (pageWindow === undefined || pageWindow.isDestroyed()) {
     pageWindow = createPageWindow(windowOptions());
+    const made = pageWindow;
+    made.webContents.once("render-process-gone", () => pageLost(made));
   }
-  await loadPage(pageWindow, page);
-  unanswered = ["stopped", "failed", "problem"].includes(page.state);
-  reveal(pageWindow);
+  const window = pageWindow;
+  await loadPage(window, next);
+  // Its process died meanwhile: another window is on its way with what is to be said.
+  if (window !== pageWindow) return;
+  unanswered = ["stopped", "failed", "problem"].includes(next.state);
+  reveal(window);
   say();
+}
+
+/** The process of the app's own page died: a new window says the same. */
+function pageLost(window: BrowserWindow): void {
+  if (window !== pageWindow || quitting) return;
+  pageWindow = undefined;
+  if (pageAgain()) return void showPage(page);
+  void dialog.showMessageBox({
+    type: "error",
+    message: "Taskville's window stopped working several times in a row.",
+    detail: "Quit Taskville and start it again. If it stays so, restart the computer.",
+  });
 }
 
 /** Loads the engine's page in `store`, with the link if one is given, and shows it if paired. */
 async function showCity(at: string, store: string, link?: string): Promise<PageState> {
+  let state = await loadOnce(at, store, link);
+  for (let left = 2; state === "lost" && left > 0; left--) {
+    state = await loadOnce(at, store);
+    // The code may have been used before the page was lost: then the page is paired by now.
+    if (state === "unpaired" && link !== undefined) state = await loadOnce(at, store, link);
+  }
+  return state;
+}
+
+const cityAgain = createLosses();
+
+/**
+ * The process of the city in front died: the same engine's page is loaded again in the same store.
+ * The engine is left alone, since agents may wait at it.
+ */
+async function cityLost(window: BrowserWindow, at: string, store: string): Promise<void> {
+  if (window !== shown || quitting) return;
+  if (!cityAgain()) return showPage({ state: "problem", message: whyNotPaired("lost") });
+  const state = await showCity(at, store);
+  if (store === LINK_STORE && (await takenByHome(at))) return;
+  if (state === "lost") return showPage({ state: "problem", message: whyNotPaired(state) });
+  if (state !== "paired") return decide();
+}
+
+async function loadOnce(at: string, store: string, link?: string): Promise<PageState> {
   const before = origin;
   origin = at;
   const window = createCityWindow(at, store, windowOptions());
@@ -279,6 +326,9 @@ async function showCity(at: string, store: string, link?: string): Promise<PageS
     throw error;
   });
   if (state === "paired") {
+    window.webContents.once("render-process-gone", () =>
+      once(`lost ${window.id}`, () => orSay(() => cityLost(window, at, store))),
+    );
     reveal(window);
     // Not over an app that is in the tray.
     if (store === HOME_STORE && !away) void offerConnect();

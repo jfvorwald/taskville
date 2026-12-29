@@ -632,6 +632,15 @@ export async function startApp(launch: Launch) {
     if (address === undefined || !matches(new URL(address))) return undefined;
     return app.windows().find((page) => page.url() === address);
   };
+  /** Every window as the app's main process sees it: a page whose process died says nothing. */
+  const windowsNow = () =>
+    app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().map((window) => {
+        const { webContents: page } = window;
+        const life = page.isCrashed() ? "its process has died" : `process ${page.getOSProcessId()}`;
+        return `  ${window.isVisible() ? "in front" : "hidden"}: ${page.getURL()} (${life})`;
+      }),
+    );
   /** `until`, and what the app was doing instead: without that, a crash looks like a slow start. */
   const appUntil = <T>(what: string, probe: () => Promise<T>): Promise<NonNullable<T>> =>
     until(what, probe).catch(async (error: Error) => {
@@ -648,7 +657,7 @@ export async function startApp(launch: Launch) {
         [
           error.message,
           open ? "the app is open" : `the app has ended (${exitCode ?? signalCode})`,
-          `in front: ${open ? await Promise.race([shownAddress(), stop]).catch(String) : "nothing"}`,
+          ...(open ? await Promise.race([windowsNow(), stop]).catch((why) => [String(why)]) : []),
           ...(await Promise.race([Promise.all(windows), stop])),
           `it printed: ${output.slice(-2000)}`,
         ].join("\n"),

@@ -1,0 +1,176 @@
+// The process that draws a window dies (M13.16): Chromium ends it, or the system does for want of
+// memory. The real app, with that process killed at each moment that matters.
+import { existsSync } from "node:fs";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import { cleanUp, folder, freePort, pairings, record, startApp, until } from "./harness.ts";
+
+afterAll(cleanUp);
+
+type App = Awaited<ReturnType<typeof startApp>>;
+
+/** Kills the process behind the window that a person sees. */
+const kill = (app: App) =>
+  app.app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()
+      .find((window) => window.isVisible())
+      ?.webContents.forcefullyCrashRenderer();
+  });
+
+/** From now on kills the process of a window that `event` tells of an address with `part`. */
+const killAt = (
+  app: App,
+  event: "did-start-navigation" | "did-navigate" | "did-finish-load",
+  part: string,
+  most: number,
+) =>
+  app.app.evaluate(
+    ({ app: electron, BrowserWindow }, asked) => {
+      const kills = { left: asked.most, done: 0 };
+      Object.assign(globalThis, { kills });
+      const watch = (contents: Electron.WebContents) => {
+        const look = (at: string) => {
+          if (!at.includes(asked.part) || kills.left <= 0) return;
+          kills.left--;
+          kills.done++;
+          contents.forcefullyCrashRenderer();
+        };
+        if (asked.event === "did-finish-load") {
+          contents.on("did-finish-load", () => look(contents.getURL()));
+        } else if (asked.event === "did-navigate") {
+          contents.on("did-navigate", (_event, address) => look(address));
+        } else contents.on("did-start-navigation", (details) => look(details.url));
+      };
+      electron.on("web-contents-created", (_event, contents) => watch(contents));
+      for (const window of BrowserWindow.getAllWindows()) watch(window.webContents);
+    },
+    { event, part, most },
+  );
+type Kills = { kills: { left: number; done: number } };
+const kills = (app: App) => app.app.evaluate(() => (globalThis as never as Kills).kills.done);
+const noMore = (app: App) =>
+  app.app.evaluate(() => {
+    (globalThis as never as Kills).kills.left = 0;
+  });
+
+/** An app whose engine cannot start, since something else has its port. */
+async function failedApp() {
+  const other = createServer((_request, response) => response.end("something else"));
+  const port = await freePort();
+  await new Promise<void>((done) => other.listen(port, "127.0.0.1", done));
+  const app = await startApp({ home: folder("home"), port, profile: folder("profile") });
+  const page = await app.ownPage("failed");
+  const free = () => new Promise((done) => other.close(done));
+  return { app, page, port, free };
+}
+
+/** An app with the city of an engine of its own. */
+async function cityApp() {
+  const home = folder("home");
+  const port = await freePort();
+  const app = await startApp({ home, port, profile: folder("profile") });
+  const origin = `http://127.0.0.1:${port}`;
+  return { app, home, origin, page: await app.city(origin) };
+}
+
+describe("the process behind a window dies", () => {
+  it("the app's own page comes back, says the same, and its button works", async () => {
+    const { app, page, port, free } = await failedApp();
+    const said = await page.locator("#body").textContent();
+    await kill(app);
+    const again = await until("the page to come back", async () => {
+      const now = await app.ownPage("failed");
+      return now === page ? undefined : now;
+    });
+    expect(await again.locator("#body").textContent()).toBe(said);
+    await free();
+    await again.getByRole("button", { name: "Try to start it again" }).click();
+    await app.city(`http://127.0.0.1:${port}`);
+    await app.close();
+  });
+
+  // As it was seen on GitHub's Macs: the app stood at "Starting Taskville" for good.
+  it("while the app's next page is loading: that page comes all the same", async () => {
+    const { app, page, free } = await failedApp();
+    await killAt(app, "did-start-navigation", "state=failed", 1);
+    await page.getByRole("button", { name: "Try to start it again" }).click();
+    await until("the process to be killed", async () => (await kills(app)) === 1);
+    await until("the page to say why", async () => {
+      const said = await (await app.ownPage("failed")).locator("#body").textContent();
+      return said?.includes("already in use");
+    });
+    await app.close();
+    await free();
+  });
+
+  it("the city comes back with its pairing, and the engine never stops", async () => {
+    const { app, home, origin, page } = await cityApp();
+    const engine = record(home)?.pid;
+    const paired = pairings(home);
+    await kill(app);
+    await until("the city to come back", async () => {
+      const now = await app.city(origin);
+      return now === page ? undefined : now;
+    });
+    expect(record(home)?.pid).toBe(engine);
+    expect(pairings(home)).toBe(paired);
+    await app.close();
+  });
+
+  it("while the app pairs with its engine: it pairs all the same", async () => {
+    const home = folder("home");
+    const port = await freePort();
+    const app = await startApp({ home, port, profile: folder("profile") });
+    await killAt(app, "did-navigate", "#pair=", 1);
+    await app.city(`http://127.0.0.1:${port}`);
+    expect(await kills(app)).toBe(1);
+    await app.close();
+  });
+
+  it("again and again: the city is not loaded without end, and the app says so", async () => {
+    const { app, home, origin } = await cityApp();
+    const engine = record(home)?.pid;
+    await killAt(app, "did-finish-load", origin, 1000);
+    await kill(app);
+    const problem = await app.ownPage("problem");
+    expect(await problem.locator("#body").textContent()).toMatch(/^The page stopped working/);
+    const tries = await kills(app);
+    expect(tries).toBeGreaterThan(0);
+    expect(tries).toBeLessThan(10);
+    await new Promise((done) => setTimeout(done, 1500));
+    expect(await kills(app)).toBe(tries);
+    expect(record(home)?.pid).toBe(engine);
+    await noMore(app);
+    await problem.getByRole("button", { name: "Try again" }).click();
+    await app.city(origin);
+    await app.close();
+  });
+
+  it("of the window that connects a project: it closes, writes nothing, and opens again", async () => {
+    const { app, home } = await cityApp();
+    const windows = () =>
+      app.app.evaluate(
+        ({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows().filter((one) =>
+            one.webContents.getURL().endsWith("/connect.html"),
+          ).length,
+      );
+    const open = () =>
+      app.app.evaluate(({ Menu }) => {
+        Menu.getApplicationMenu()?.getMenuItemById("connect")?.click();
+      });
+    await open();
+    await until("the window", async () => (await windows()) === 1);
+    await app.app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()
+        .find((one) => one.webContents.getURL().endsWith("/connect.html"))
+        ?.webContents.forcefullyCrashRenderer();
+    });
+    await until("the window to close", async () => (await windows()) === 0);
+    expect(existsSync(join(home, "hooks"))).toBe(false);
+    await open();
+    await until("the window again", async () => (await windows()) === 1);
+    await app.close();
+  });
+});

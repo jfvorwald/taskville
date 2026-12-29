@@ -68,5 +68,7 @@ export async function loadPage(window: BrowserWindow, page: Page): Promise<void>
   if ((page.state === "ask" || page.state === "revoked") && page.keys !== undefined) {
     query.keys = page.keys ? "yes" : "no";
   }
+  // It fails when another page is asked for meanwhile, or when the window's process dies. Whoever
+  // shows the window hears of the second by `render-process-gone`.
   await window.loadFile(FILE, { query }).catch(() => {});
 }

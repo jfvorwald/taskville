@@ -13,7 +13,9 @@ export type PageState =
   /** No page: an HTTP error, or nothing loads there. */
   | "absent"
   /** A page that never said whether it is paired. */
-  | "silent";
+  | "silent"
+  /** The process that drew it died before it said so. */
+  | "lost";
 
 const MARKS: ReadonlyMap<string, PageState> = new Map([
   ["paired", "paired"],
@@ -38,6 +40,7 @@ const SENTENCES = {
     "That engine has no page to show. Its web client may not be built: run pnpm taskville start where it runs, then try again.",
   silent:
     "The page there did not say whether it is paired. If Taskville runs from a checkout, build its web client again (pnpm --filter @taskville/web build), then try again.",
+  lost: "The page stopped working while it loaded, several times in a row. Try again. If it stays so, restart the computer.",
 } as const;
 
 export function whyNotPaired(state: Exclude<PageState, "paired">): string {

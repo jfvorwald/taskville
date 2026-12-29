@@ -176,6 +176,8 @@ export function createConnect({ home, engine, windowOptions }: ConnectDeps) {
         window = undefined;
         drop();
       });
+      // With its page gone nobody can say yes or no: it closes, which is a no.
+      opened.webContents.once("render-process-gone", () => opened.destroy());
       try {
         await opened.loadFile(FILE);
         if (offered?.() === false) {
