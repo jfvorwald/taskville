@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -215,14 +216,19 @@ describe("openPrivateHome on a Mac", () => {
   const open = (home: string, ...entries: string[]) =>
     openPrivateHome(home, { platform: "darwin", acl: (path) => listed(path, ...entries) });
 
-  // `ls` prints a link with where it leads. Whoever uses the home refuses a link, and says so.
+  // `ls` prints a link with where it leads, and the list that counts is that folder's.
   it.skipIf(process.platform === "win32")(
-    "says nothing of the list of a home that is a link",
+    "reads the list of the folder a linked home leads to",
     () => {
       const dir = temp();
-      symlinkSync(temp(), join(dir, "home"));
-      const acl = (path: string) => listed(`${path} -> elsewhere`);
-      expect(openPrivateHome(join(dir, "home"), { platform: "darwin", acl })).toBeUndefined();
+      const real = realpathSync.native(temp());
+      const home = join(dir, "home");
+      symlinkSync(real, home);
+      const acl = (path: string) => listed(path === home ? `${path} -> ${real}` : path);
+      expect(openPrivateHome(home, { platform: "darwin", acl })).toBeUndefined();
+      expect(open(home, "user:nobody allow add_file")).toBe(
+        `${real} has an access list that lets user:nobody into it; run chmod -N ${real} first`,
+      );
     },
   );
 

@@ -792,15 +792,16 @@ export function openPrivateHome(home: string, options: PrivateOptions = {}): str
   const platform = options.platform ?? process.platform;
   const { acl = readMacList } = options;
   if (platform === "darwin" && acl !== undefined) {
+    let folder = home;
     try {
       mkdirSync(home, { recursive: true, mode: 0o700 });
-      // A home is no link: whoever uses it says so, and `ls` would show the link's own list.
-      if (lstatSync(home).isSymbolicLink()) return undefined;
+      // Of a link `ls` shows the link's own list, and what is written lands where it leads.
+      if (lstatSync(home).isSymbolicLink()) folder = realpathSync.native(home);
     } catch {
       // Whoever writes there next fails the same way, and says why.
       return undefined;
     }
-    return macListProblem(home, acl, { shut: true });
+    return macListProblem(folder, acl, { shut: true });
   }
   if (platform !== "win32") return undefined;
   const at = whereToCheck(home, options);

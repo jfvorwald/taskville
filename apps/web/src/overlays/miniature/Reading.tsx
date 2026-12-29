@@ -23,7 +23,7 @@ import { WaitingCount } from "./counts.tsx";
 import { useCovered } from "./covered.ts";
 import { CardFace } from "./faces.tsx";
 import { useFrames, useResized } from "./frame.ts";
-import { useCardList, waited } from "./list.ts";
+import { useCardList, useMarked, waited } from "./list.ts";
 import { Marks, writeMarks } from "./Marks.tsx";
 import { askers, chosenCards } from "./marks.ts";
 import styles from "./miniature.module.css";
@@ -60,14 +60,14 @@ export function Reading(props: ReadingProps) {
   const { surface, anchors } = props;
   const { settingsOpen = false } = props;
   const { selectedId } = selection;
-  const wanted = useSyncExternalStore(selectionStore.subscribe, selectionStore.getRequest);
+  const marked = useMarked(selectedId);
   // A fed page that hears nothing does not say that nobody needs anything.
   const page = useContext(Page);
   const deaf = useSyncExternalStore(
     page?.troubled.subscribe ?? unfollowed,
     page?.troubled.getSnapshot ?? untroubled,
   );
-  const { rows, breakTime, listed, heeded } = useCardList({
+  const { rows, breakTime, listed } = useCardList({
     store,
     projects,
     connectionOf,
@@ -98,7 +98,7 @@ export function Reading(props: ReadingProps) {
 
   const now = store.now();
   const cards = listed(now);
-  const chosen = chosenCards(cards, selectedId, heeded(wanted, cards));
+  const chosen = chosenCards(cards, selectedId, marked);
   const face = (card: Card) => (
     <CardFace
       key={card.key}

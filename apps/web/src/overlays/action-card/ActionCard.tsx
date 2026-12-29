@@ -52,11 +52,13 @@ import { keyedOpenings, takeKeyedOpening } from "./keyedOpening.ts";
 import { type Ledger, ledgerFor } from "./ledger.ts";
 import { inputMaskSpans, type MaskSpan, markControls } from "./mask.ts";
 import { isSessionOnlyTool, recordedSessionLine } from "./sessionPreview.ts";
+import { shownRequest } from "./shown.ts";
 import {
   type CardTarget,
   heldRefusal,
   type LiveTarget,
   recordOf,
+  setAsideNow,
   useCardTarget,
 } from "./target.ts";
 
@@ -190,7 +192,6 @@ function sinceSent(state: ProjectState | null | undefined, requestId: string): s
   const stepped = Object.values(state?.toolCalls ?? {}).some(
     (call) =>
       call.agentId === request.agentId &&
-      call.sessionId === request.sessionId &&
       call.phase !== "running" &&
       call.phase !== "unfinished" &&
       after(call.finishedAt),
@@ -443,6 +444,13 @@ export function ActionCard({
   const kept = liveTarget !== undefined;
   const own = useCardTarget(store, recorded || kept ? null : selection.selectedId);
   const target = recorded ? recordedTarget : kept ? liveTarget : own;
+  const { selectedId } = selection;
+  const shownId = target?.requestId;
+  // Before the browser paints, so that no other card is marked for a moment.
+  useLayoutEffect(() => {
+    if (selectedId === null || shownId === undefined) return;
+    return shownRequest.show({ selectedId, requestId: shownId });
+  }, [selectedId, shownId]);
   if (target === null) return null;
   return (
     <CardBody
@@ -981,7 +989,11 @@ function CardBody({
           startWriting();
           // The card stays on this request while its note is written.
           const chosen = selectionStore.getSnapshot();
-          if (chosen !== null && selectionStore.getRequest() === undefined) {
+          const asked = selectionStore.getRequest();
+          const strict = settings.getSnapshot().strictAttribution;
+          const elsewhere = (id: string) =>
+            setAsideNow(projectState?.requests ?? {}, id, strict, undefined);
+          if (chosen !== null && (asked === undefined || elsewhere(asked))) {
             selectionStore.restate(chosen, requestId);
           }
           ledger?.change({ note: event.target.value, noteFor });
