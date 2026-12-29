@@ -18,6 +18,12 @@ import { freePort, startServe, tempDir } from "../helpers.ts";
 
 export const rigKey = (): string => `tvw_${randomBytes(32).toString("base64url")}`;
 
+/** A pass for machines as the edge in front of a hosted relay gives one, invented. */
+export function machinePass() {
+  const id = `${randomBytes(16).toString("hex")}.access`;
+  return { id, secret: randomBytes(32).toString("hex") };
+}
+
 export function putKey(home: string, key: string): void {
   writeFileSync(join(home, "watch-key"), `${key}\n`, { mode: 0o600 });
 }

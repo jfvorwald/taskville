@@ -4,7 +4,7 @@
 import { createServer, type Socket } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { relayClient } from "../../src/watch/relay.ts";
-import { rigKey, testRelay } from "./helpers.ts";
+import { machinePass, rigKey, testRelay } from "./helpers.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -36,7 +36,7 @@ async function raw(speak: (socket: Socket) => void): Promise<number> {
 
 const key = rigKey();
 const client = (port: number, host: "127.0.0.1" | "::1" = "127.0.0.1") =>
-  relayClient({ host, port }, key);
+  relayClient({ host, port, tls: false }, { key });
 
 describe("a request to the relay", () => {
   it("puts the state's bytes with the rig's key", async () => {
@@ -53,6 +53,17 @@ describe("a request to the relay", () => {
       "content-length": String(Buffer.byteLength(body)),
       connection: expect.any(String),
     });
+  });
+
+  it("never sends a pass in the clear, whatever it is given", async () => {
+    const running = await relay();
+    const address = { host: "127.0.0.1", port: running.port, tls: false } as const;
+    const withPass = relayClient(address, { key, pass: machinePass() });
+    await withPass.put("{}");
+    await withPass.goodbye();
+    for (const { headers } of running.received) {
+      expect(Object.keys(headers).filter((name) => name.startsWith("cf-"))).toEqual([]);
+    }
   });
 
   it("says goodbye with no body", async () => {

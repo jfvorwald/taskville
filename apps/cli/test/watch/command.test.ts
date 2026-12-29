@@ -28,6 +28,7 @@ import {
 } from "../../src/watch/state.ts";
 import {
   between,
+  machinePass,
   olderHealth,
   permissionHook,
   putKey,
@@ -948,5 +949,95 @@ describe("what it never says", { timeout: 60_000 }, () => {
     expect(await done).toBe(1);
     expect(said.err).toContain("watch-names.json");
     expect(at.relay.received).toEqual([]);
+  });
+});
+
+// M12.08 (#733): a relay elsewhere. No test here lets anything be sent to one: the name resolves
+// nowhere, and the command is stopped before the first send, which is 2 s after the start.
+describe("a relay that is not on this computer", { timeout: 60_000 }, () => {
+  const AWAY = "https://relay.taskville.test";
+
+  it("is named as such by `on`, lowered, before anything is asked or sent", async () => {
+    const at = await rig();
+    let question = "";
+    const { said, done } = at.watch(["on", "--relay", "HTTPS://Relay.Taskville.TEST"], {
+      confirm: async (asked: string) => {
+        question = asked;
+        return false;
+      },
+      stdoutIsTTY: true,
+    });
+    expect(await done).toBe(1);
+    expect(said.out).toContain(`This leaves your computer: each state goes over TLS to ${AWAY}.`);
+    expect(question).toContain(AWAY);
+    expect(said.out + question).not.toContain("Relay.Taskville");
+  });
+
+  it("says nothing of that for a relay on this computer", async () => {
+    const at = await rig();
+    const { said, done } = at.on({ confirm: async () => false });
+    await done;
+    expect(said.out).not.toContain("leaves your computer");
+  });
+
+  it.each([
+    "https://127.0.0.1:4790",
+    "https://localhost",
+    "http://relay.taskville.test",
+    "https://relay.taskville.test/",
+    "https://synthetic-user@relay.taskville.test",
+  ])("is refused as %s in one plain sentence", async (address) => {
+    const at = await rig();
+    const { said, done } = at.watch(["on", "--relay", address, "--yes"]);
+    expect(await done).toBe(1);
+    expect(said.err).toMatch(/^The relay must be https:\/\/<name>.*\n$/);
+    expect(said.err).not.toContain("synthetic-user");
+    expect(said.out).toBe("");
+  });
+
+  it("stores the whole line with its pass, and says it nowhere", async () => {
+    const at = await rig({ key: false });
+    const pass = machinePass();
+    const line = `${at.key},${pass.id},${pass.secret}`;
+    const command = at.watch(["on", "--relay", AWAY, "--yes"], {
+      readSecret: async () => ` ${line} `,
+    });
+    await at.isOn();
+    expect(readFileSync(join(at.engine.home, "watch-key"), "utf8")).toBe(`${line}\n`);
+    const status = at.watch(["status"]);
+    await status.done;
+    expect(status.said.out).toContain(`This leaves your computer: it is sent to ${AWAY}.`);
+    const json = at.watch(["status", "--json"]);
+    await json.done;
+    const state = readFileSync(join(at.engine.home, WATCH_STATE_FILE), "utf8");
+    expect(await command.stop()).toBe(0);
+    const everything = [command, status, json].map((c) => c.said.out + c.said.err).join("") + state;
+    for (const secret of [at.key, pass.secret, pass.id]) expect(everything).not.toContain(secret);
+  });
+
+  it("stores no line with a pass for a relay on this computer, and says why", async () => {
+    const at = await rig({ key: false });
+    const pass = machinePass();
+    const { said, done } = at.on({ readSecret: async () => `${at.key},${pass.id},${pass.secret}` });
+    expect(await done).toBe(5);
+    expect(said.err).toMatch(/pass for machines.*only.*https/);
+    expect(said.out + said.err).not.toContain(pass.secret);
+    expect(said.out + said.err).not.toContain(at.key);
+    expect(at.has("watch-key")).toBe(false);
+    expect(at.has(WATCH_LOCK_FILE)).toBe(false);
+    expect(at.relay.received).toEqual([]);
+  });
+
+  it("stores nothing of a line that is wrong, and repeats none of it", async () => {
+    const at = await rig({ key: false });
+    const pass = machinePass();
+    const { said, done } = at.watch(["on", "--relay", AWAY, "--yes"], {
+      readSecret: async () => `${at.key},${pass.id},${pass.secret.slice(2)}`,
+    });
+    expect(await done).toBe(5);
+    expect(said.err).toMatch(/Not a rig key/);
+    expect(said.out + said.err).not.toContain(pass.secret.slice(2));
+    expect(said.out + said.err).not.toContain(at.key);
+    expect(at.has("watch-key")).toBe(false);
   });
 });
