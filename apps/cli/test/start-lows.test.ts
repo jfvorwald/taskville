@@ -132,7 +132,7 @@ describe("logs/ and run/ are private directories (M7.08 low)", () => {
     await r.stop().catch(() => 1);
     expect(early).toBe(1);
     // On Windows the check of the home says it, in its own words.
-    expect(r.err()).toMatch(/symlink|is a link/);
+    expect(r.err()).toMatch(process.platform === "win32" ? /is a link/ : /symlink/);
     expect(existsSync(join(target.path, "engine.log"))).toBe(false);
   });
 

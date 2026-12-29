@@ -147,7 +147,9 @@ describe("projects", () => {
       ),
     );
     // The root as this system writes it.
-    expect(issues.join("\n")).toMatch(/projects\[1\]\.roots\[0\]: .*[\\/]src[\\/]x.*projects\[0\]/);
+    expect(issues.join("\n")).toContain(
+      `projects[1].roots[0]: "${resolve("/src/x")}" is already a root of projects[0]`,
+    );
   });
 
   it("warns, but does not fail, when a root does not exist", () => {
@@ -155,7 +157,9 @@ describe("projects", () => {
       { projects: [{ name: "a", roots: ["/gone"] }] },
       { ...ctx, rootExists: () => false },
     );
-    expect(warnings).toEqual([expect.stringMatching(/projects\[0\]\.roots\[0\].*[\\/]gone/)]);
+    expect(warnings).toEqual([
+      expect.stringContaining(`projects[0].roots[0]: "${resolve("/gone")}"`),
+    ]);
   });
 });
 

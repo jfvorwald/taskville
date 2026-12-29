@@ -103,7 +103,9 @@ describe("the rig's key", () => {
     writeFileSync(file("real"), `${rigKey()}\n`, { mode: 0o600 });
     symlinkSync(file("real"), file("watch-key"));
     // On Windows the check of the home says it first for some links, in its own words.
-    expect(refusal(() => readRigKey(home.path))).toMatch(/symlink|is a link/);
+    expect(refusal(() => readRigKey(home.path))).toMatch(
+      process.platform === "win32" ? /symlink|is a link/ : /symlink/,
+    );
   });
 
   it("is not even opened through a link on Windows, which has no flag against that", () => {
