@@ -712,10 +712,10 @@ it("keeps the request numbers when the window crosses the desktop size and back"
   expect(numbers()).toEqual(kept);
 });
 
-it("keeps a long name on one row, shortened before the folder that tells it apart", async () => {
+/** Two agents of one name, told apart by the folder each works in. */
+function namesakes(name: string, folders: readonly string[]): FakeCityEngine {
   const emit = eventLog("p");
-  const name = "Release preparation and regression sweep agent";
-  const events = ["harbour-lights", "harbour-masts"].flatMap((folder, i) => {
+  const events = folders.flatMap((folder, i) => {
     const ids = { agentId: `a${i + 1}`, sessionId: `s${i + 1}` };
     return [
       emit(
@@ -728,7 +728,12 @@ it("keeps a long name on one row, shortened before the folder that tells it apar
   });
   const engine = new FakeCityEngine();
   engine.add("p", events);
-  await appOn(engine, "p");
+  return engine;
+}
+
+it("keeps a long name on one row, shortened before the folder that tells it apart", async () => {
+  const name = "Release preparation and regression sweep agent";
+  await appOn(namesakes(name, ["harbour-lights", "harbour-masts"]), "p");
   await vi.waitFor(() => expect(cards()).toHaveLength(2), WAIT);
   await frame();
   for (const card of cards()) {
@@ -749,6 +754,37 @@ it("keeps a long name on one row, shortened before the folder that tells it apar
       card.getBoundingClientRect().right,
     );
   }
+});
+
+it("shows the end of a folder too long for its card, where two of a name differ", async () => {
+  const folders = ["release-preparation-regression-a", "release-preparation-regression-b"];
+  await appOn(namesakes("Ada", folders), "p");
+  await vi.waitFor(() => expect(cards()).toHaveLength(2), WAIT);
+  await frame();
+  const ends = cards().map((card) => {
+    const folder = card.querySelector("bdi")?.lastElementChild as HTMLElement;
+    const text = document.createTreeWalker(folder, NodeFilter.SHOW_TEXT).nextNode() as Text;
+    const last = document.createRange();
+    last.setStart(text, text.length - 1);
+    last.setEnd(text, text.length);
+    const [letter, room] = [last.getBoundingClientRect(), folder.getBoundingClientRect()];
+    expect(letter.left).toBeGreaterThanOrEqual(room.left);
+    expect(letter.right).toBeLessThanOrEqual(room.right + 0.5);
+    return last.toString();
+  });
+  expect(ends.sort()).toEqual(["a", "b"]);
+});
+
+it("reads a long name whole in the list of a phone", async () => {
+  const name = "Release preparation and regression sweep agent";
+  const phone = { width: 390, height: 844 };
+  await appOn(namesakes(name, ["harbour-lights", "harbour-masts"]), "p", phone);
+  const rows = () => [
+    ...document.querySelectorAll<HTMLElement>('[data-testid="reading-list"] [data-card]'),
+  ];
+  await vi.waitFor(() => expect(rows()).toHaveLength(2), WAIT);
+  for (const part of rows().flatMap((row) => [...row.querySelectorAll<HTMLElement>("bdi *")]))
+    expect(part.scrollWidth, part.textContent ?? "").toBeLessThanOrEqual(part.clientWidth + 1);
 });
 
 it("keeps the Security sign clear of the people waiting in line", async () => {

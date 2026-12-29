@@ -39,7 +39,9 @@ function Name({ name }: { name: string }) {
   return (
     <>
       <span>{name.slice(0, cut)}</span>
-      <span>{name.slice(cut)}</span>
+      <span>
+        <span dir="auto">{name.slice(cut)}</span>
+      </span>
     </>
   );
 }

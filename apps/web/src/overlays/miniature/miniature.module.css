@@ -125,7 +125,7 @@
 }
 
 /* A long name gets the width of a request, so that more of it is read (M11.50). */
-.card[data-long] {
+.layer > .card[data-long] {
   max-width: calc(368 * var(--tv-u, 1px));
 }
 
@@ -214,12 +214,12 @@
 /* On a card beside the city the first row stays one (M11.50). A long name gives way first, from what
    comes before its last word, since that word may be the folder that tells two of a name apart;
    then the project does. The whole name is still in the text, and in the list. A name that fits is
-   drawn as it was. A slot of a small screen wraps as before. */
-.card:not(.slots .card) .who {
+   drawn as it was. A row of a list wraps as before, and shows all of it. */
+.layer > .card .who {
   flex-wrap: nowrap;
 }
 
-.card:not(.slots .card) .name {
+.layer > .card .name {
   display: flex;
   /* The rest of the row gives way only once the name has. */
   flex-shrink: 1000;
@@ -227,7 +227,7 @@
   white-space: nowrap;
 }
 
-.card:not(.slots .card) .name > * {
+.layer > .card .name > * {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -235,15 +235,17 @@
 }
 
 /* A long name is never narrower than a little of its start and its last word. */
-.card:not(.slots .card) .name[data-long] {
+.layer > .card .name[data-long] {
   display: grid;
   grid-template-columns: minmax(1.5em, max-content) max-content;
   min-width: auto;
 }
 
-/* Past this even the last word is cut, or the row would leave its card. */
-.card:not(.slots .card) .name[data-long] > :last-child:not(:only-child) {
+/* Past this even the last word is cut, or the row would leave its card. It loses its start: two
+   folders of one kind differ at their end. */
+.layer > .card .name[data-long] > :last-child:not(:only-child) {
   max-width: 11em;
+  direction: rtl;
 }
 
 .time {
