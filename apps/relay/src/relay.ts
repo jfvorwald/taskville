@@ -54,6 +54,10 @@ export interface RelayOptions {
   /** A goodbye is written at once, unless a host's every write counts against a daily limit: then
    * it waits as any other does, and the tick writes it. */
   spaceGoodbyes?: boolean;
+  /** When a request reached what stands in front of this host, in milliseconds. Requests of a rig
+   * then count in that order, so that one held up on the way does not undo a later one. Without it
+   * the order of arrival here counts. */
+  reachedFront?: (request: Request) => number | undefined;
 }
 
 /** What is held of one rig in memory. The state goes with the process. */
@@ -65,7 +69,9 @@ interface Live {
   tried?: number;
   /** Its requests in flight. */
   busy: number;
-  /** Which request set the above, counted by arrival. */
+  /** Which request set the above: when it reached the front, a goodbye counted as later than a
+   * state of its millisecond, and then by arrival here. */
+  reached: number;
   order: number;
   /** Requests it may still send, and when that was last counted. */
   tokens: number;
@@ -155,7 +161,7 @@ export function createRelay(options: RelayOptions) {
   function liveOf(rig: string): Live {
     let found = live.get(rig);
     if (found === undefined) {
-      found = { order: 0, tokens: LIMITS.burst, refilled: clock.now(), busy: 0 };
+      found = { reached: 0, order: 0, tokens: LIMITS.burst, refilled: clock.now(), busy: 0 };
       live.set(rig, found);
     }
     return found;
@@ -241,7 +247,10 @@ export function createRelay(options: RelayOptions) {
       return refuse(503, "unavailable");
     }
 
-    if (order > held.order) {
+    const front = options.reachedFront?.(request);
+    const reached = front === undefined ? 0 : front + (goodbye ? 0.5 : 0);
+    if (reached > held.reached || (reached === held.reached && order > held.order)) {
+      held.reached = reached;
       held.order = order;
       // The goodbye of a rig that is off says nothing new, and would be a write each time.
       if (!goodbye || held.state !== undefined) {

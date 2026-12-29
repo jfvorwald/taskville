@@ -6,7 +6,7 @@ import { WATCH_MAX_BYTES } from "@taskville/protocol";
 import { digestOf, holderOf, keyIn } from "../keys.ts";
 import { SECURITY_HEADERS } from "../relay.ts";
 import { type AccessOptions, addresses, createSignIn, isListed } from "../signin.ts";
-import { type Env, isOwnAddress, refusal } from "./env.ts";
+import { type Env, isOwnAddress, REACHED, refusal } from "./env.ts";
 import { parseRigs, publicKeys } from "./object.ts";
 
 interface Route {
@@ -84,14 +84,22 @@ async function toRelay(env: Env, request: Request): Promise<Response> {
 /**
  * A rig's request. Its key is looked up here too, so that a rig is counted on its own, whatever else
  * comes from its address, and only a rig wakes the relay. That checks the key again for itself.
+ * `reached` is when the request arrived here: the object goes by it, not by who got through first.
  */
-async function fromRig(request: Request, env: Env): Promise<Response> {
+async function fromRig(request: Request, env: Env, reached: number): Promise<Response> {
+  const state = request.method === "PUT";
   const rigs = parseRigs(env.RIGS);
   const key = keyIn(request.headers.get("authorization"));
   const rig = rigs && key ? holderOf(rigs, await digestOf(key))?.rig : undefined;
   let within: boolean | undefined;
   try {
-    const counted = rig ?? request.headers.get("cf-connecting-ip") ?? "unknown";
+    // A rig's goodbye is counted apart: states that used up the rate must not turn it away.
+    const counted =
+      rig === undefined
+        ? (request.headers.get("cf-connecting-ip") ?? "unknown")
+        : state
+          ? rig
+          : `${rig}:goodbye`;
     within = (await env.STATE_RATE?.limit({ key: counted }))?.success;
   } catch {
     // As with no limit at all.
@@ -106,13 +114,15 @@ async function fromRig(request: Request, env: Env): Promise<Response> {
   // No body is read here: a state read first would reach the relay after a goodbye sent later, and
   // undo it. So one that does not say its length is refused, as it could only be bounded by reading
   // it; the publisher always says it. A goodbye says nothing, and its body stays here.
-  const state = request.method === "PUT";
   if (state && declared === null && request.body !== null) return refusal(411, "length_required");
   return toRelay(
     env,
     new Request(request.url, {
       method: request.method,
-      headers: only(request.headers, state ? STATE_HEADERS : GOODBYE_HEADERS),
+      headers: [
+        ...only(request.headers, state ? STATE_HEADERS : GOODBYE_HEADERS),
+        [REACHED, String(reached)],
+      ],
       body: state ? request.body : null,
       duplex: "half",
     }),
@@ -151,11 +161,11 @@ export function createFront({
     return signIn;
   }
 
-  async function answer(request: Request, env: Env): Promise<Response> {
+  async function answer(request: Request, env: Env, reached: number): Promise<Response> {
     if (!isOwnAddress(request, env)) return refusal(403, "forbidden_host");
     const url = new URL(request.url);
     const route = routeOf(request.method, url.pathname);
-    if (route?.needs === "a rig key") return fromRig(request, env);
+    if (route?.needs === "a rig key") return fromRig(request, env, reached);
     // Before anything says whether there is such a path.
     const who = await signInOf(env)(request);
     if (who === undefined || !isListed(who.email, addresses(env.ACCESS_ALLOWED_EMAILS))) {
@@ -173,9 +183,11 @@ export function createFront({
 
   return {
     async fetch(request: Request, env: Env): Promise<Response> {
+      // Before anything is awaited. The runtime's clock stands at the request's arrival until then.
+      const reached = Date.now();
       let response: Response;
       try {
-        response = await answer(request, env);
+        response = await answer(request, env, reached);
       } catch {
         response = refusal(500, "internal");
       }

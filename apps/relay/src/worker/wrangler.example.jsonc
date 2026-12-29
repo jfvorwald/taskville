@@ -47,8 +47,8 @@
   },
   "durable_objects": { "bindings": [{ "name": "RELAY", "class_name": "WatchRelay" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["WatchRelay"] }],
-  // Requests to /v1/state: 40 in 10 seconds for each rig, and for each address that sends no
-  // rig's key.
+  // Requests to /v1/state: 40 in 10 seconds for each rig's states, as many again for its
+  // goodbyes, and for each address that sends no rig's key.
   "ratelimits": [
     { "name": "STATE_RATE", "namespace_id": "1001", "simple": { "limit": 40, "period": 10 } }
   ],

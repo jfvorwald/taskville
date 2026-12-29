@@ -295,7 +295,13 @@ describe("the hosted relay in the Workers runtime", () => {
     expect(await slow.status).toBe(204);
     const view = await watch();
     expect(await view.next()).toMatchObject({ rigs: [{ name: "Desk", online: false }, {}] });
+    // Watched again: the first state after the goodbye counts.
+    expect((await send(desk.key)).status).toBe(204);
+    expect(await view.next()).toMatchObject({ rigs: [{ name: "Desk", online: true }, {}] });
     await view.cancel();
+    // Off again, as the tests after this expect it. The change also tells the runtime that the view
+    // is gone, which it notices only when it writes.
+    expect(await bye(desk.key)).toBe(204);
   });
 
   it("takes a state only where it says its length, as the publisher does", async () => {

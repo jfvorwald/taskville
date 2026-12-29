@@ -7,7 +7,7 @@ import { WATCH_MAX_BYTES } from "@taskville/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { newRigKey } from "../../src/keys.ts";
 import { ROUTES } from "../../src/worker/front.ts";
-import { state, viewReader } from "../support.ts";
+import { makeRelay, state, viewReader } from "../support.ts";
 import {
   HOST,
   type Hosted,
@@ -145,6 +145,38 @@ describe("the address", () => {
   });
 });
 
+/** The rate limit as the config sets it, within one window. Returns what it counted. */
+function countingRate(hosted: Hosted) {
+  const counts = new Map<string, number>();
+  hosted.rate.limit.mockImplementation(async ({ key }) => {
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+    return { success: (counts.get(key) as number) <= 40 };
+  });
+  return counts;
+}
+
+/** Holds the first request at the rate limit until it is let go. `held` says it is there. */
+function holdFirst(hosted: Hosted) {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let arrived = () => {};
+  const held = new Promise<void>((resolve) => {
+    arrived = resolve;
+  });
+  let first = true;
+  hosted.rate.limit.mockImplementation(async () => {
+    if (first) {
+      first = false;
+      arrived();
+      await gate;
+    }
+    return { success: true };
+  });
+  return { release, held };
+}
+
 describe("a rig's request, before the Durable Object wakes", () => {
   it("is taken with a key of the right form", async () => {
     const hosted = await makeHosted();
@@ -212,11 +244,7 @@ describe("a rig's request, before the Durable Object wakes", () => {
 
   it("is taken from a rig behind an address that wrong keys have used up", async () => {
     const hosted = await makeHosted();
-    const counts = new Map<string, number>();
-    hosted.rate.limit.mockImplementation(async ({ key }) => {
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-      return { success: (counts.get(key) as number) <= 40 };
-    });
+    countingRate(hosted);
     const answers = [];
     for (let i = 0; i < 90; i++) answers.push((await hosted.send("nonsense", {}, from)).status);
     expect(answers).toContain(429);
@@ -272,6 +300,7 @@ describe("a rig's request, before the Durable Object wakes", () => {
         "content-length",
         "content-type",
         "host",
+        "taskville-reached",
       ]);
     }
     const kept = JSON.stringify([sent, wrong, [...hosted.storage.map], logged.mock.calls]);
@@ -343,6 +372,107 @@ describe("a body and a goodbye", () => {
     expect(response.status).toBe(204);
     expect(pulled).toBe(0);
     expect(await onlineOf(hosted)).toBe(false);
+  });
+});
+
+describe("a state and a goodbye, in the order they reached the front", () => {
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["Date"] }));
+  afterEach(() => void vi.useRealTimers());
+  const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+
+  it("leaves the rig off where the state was held up and the goodbye passed it", async () => {
+    const hosted = await makeHosted();
+    const limiter = holdFirst(hosted);
+    const late = hosted.send(hosted.desk.key, state());
+    await limiter.held;
+    // The publisher gives a state this long before it says goodbye.
+    later(1_000);
+    expect((await hosted.bye(hosted.desk.key)).status).toBe(204);
+    limiter.release();
+    expect((await late).status).toBe(204);
+    expect(await onlineOf(hosted)).toBe(false);
+  });
+
+  it("leaves the rig on where the goodbye was held up and a new state passed it", async () => {
+    const hosted = await makeHosted();
+    await hosted.send(hosted.desk.key, state());
+    const limiter = holdFirst(hosted);
+    const late = hosted.bye(hosted.desk.key);
+    await limiter.held;
+    later(1_000);
+    expect((await hosted.send(hosted.desk.key, state())).status).toBe(204);
+    limiter.release();
+    expect((await late).status).toBe(204);
+    expect(await onlineOf(hosted)).toBe(true);
+  });
+
+  it("shows a state sent right after a goodbye at once", async () => {
+    const hosted = await makeHosted();
+    await hosted.send(hosted.desk.key, state());
+    await hosted.bye(hosted.desk.key);
+    later(1);
+    await hosted.send(hosted.desk.key, state());
+    expect(await onlineOf(hosted)).toBe(true);
+  });
+
+  it("counts the goodbye after a state of the same millisecond", async () => {
+    const hosted = await makeHosted();
+    const limiter = holdFirst(hosted);
+    const late = hosted.send(hosted.desk.key, state());
+    await limiter.held;
+    await hosted.bye(hosted.desk.key);
+    limiter.release();
+    await late;
+    expect(await onlineOf(hosted)).toBe(false);
+  });
+
+  it("takes that time from nobody but the front", async () => {
+    const hosted = await makeHosted();
+    await hosted.send(hosted.desk.key, state());
+    await hosted.bye(hosted.desk.key);
+    later(1_000);
+    // A time that a client writes is written over, so this state is later than the goodbye.
+    const claim = { "taskville-reached": "1" };
+    expect((await hosted.send(hosted.desk.key, state(), claim)).status).toBe(204);
+    expect(hosted.woken.at(-1)?.headers.get("taskville-reached")).toBe(String(Date.now()));
+    expect(await onlineOf(hosted)).toBe(true);
+  });
+
+  it("is not read by the host on Node, which has no front", async () => {
+    const made = await makeRelay();
+    const key = await made.rigs.add("Desk");
+    const headers = { authorization: `Bearer ${key}`, "taskville-reached": "9999999999999" };
+    await made.call("/v1/state", { method: "DELETE", headers });
+    await made.send(key, state());
+    expect((await made.look()).rigs[0]?.online).toBe(true);
+  });
+});
+
+describe("a goodbye and the rate", () => {
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["Date"] }));
+  afterEach(() => void vi.useRealTimers());
+
+  it("is not turned away because the states have used up the rig's rate", async () => {
+    const hosted = await makeHosted();
+    const counts = countingRate(hosted);
+    for (let i = 0; i < 40; i++) {
+      expect((await hosted.send(hosted.desk.key, state())).status).toBe(204);
+      vi.setSystemTime(Date.now() + 250);
+    }
+    expect((await hosted.send(hosted.desk.key, state())).status).toBe(429);
+    expect((await hosted.bye(hosted.desk.key)).status).toBe(204);
+    expect(await onlineOf(hosted)).toBe(false);
+    // And it spends nothing of theirs.
+    expect(counts.get(hosted.desk.record.rig)).toBe(41);
+    expect(counts.get(`${hosted.desk.record.rig}:goodbye`)).toBe(1);
+  });
+
+  it("is held to a rate of its own", async () => {
+    const hosted = await makeHosted();
+    hosted.rate.limit.mockResolvedValue({ success: false });
+    expect((await hosted.bye(hosted.desk.key)).status).toBe(429);
+    expect(hosted.rate.limit).toHaveBeenCalledWith({ key: `${hosted.desk.record.rig}:goodbye` });
+    expect(hosted.woken).toEqual([]);
   });
 });
 

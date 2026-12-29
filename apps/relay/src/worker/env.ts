@@ -25,6 +25,10 @@ export interface Env {
   RIGS?: string | undefined;
 }
 
+/** How the front tells the object when a request reached it. It is nobody's word but the front's,
+ * which passes on no header of this name from outside and writes its own. */
+export const REACHED = "taskville-reached";
+
 /** Its one host, over TLS. Without the name nothing is its own. */
 export function isOwnAddress(request: Request, env: Env): boolean {
   const own = env.RELAY_HOST?.toLowerCase();

@@ -8,7 +8,7 @@ import { LIMITS } from "../limits.ts";
 import { type Clock, createRelay, type Relay } from "../relay.ts";
 import type { Rig, Rigs } from "../rigs.ts";
 import { type AccessOptions, addresses } from "../signin.ts";
-import { type Env, isOwnAddress, refusal } from "./env.ts";
+import { type Env, isOwnAddress, REACHED, refusal } from "./env.ts";
 
 /** The one thing the hosted relay asks of anybody else: the public keys of the sign-in. */
 export const publicKeys: AccessOptions["fetch"] = (url, init) => fetch(url, init);
@@ -175,6 +175,11 @@ export class WatchRelay {
       access: { teamDomain: env.ACCESS_TEAM_DOMAIN, audience: env.ACCESS_AUD, fetch: keys },
       allowed: () => addresses(env.ACCESS_ALLOWED_EMAILS),
       spaceGoodbyes: true,
+      // Only the front reaches this object, so the header is the front's.
+      reachedFront: (request) => {
+        const at = request.headers.get(REACHED);
+        return at === null ? undefined : Number(at);
+      },
       // Codes and counts, no names.
       log: (code, count) => console.log(code, count),
     });
