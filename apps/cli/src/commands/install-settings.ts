@@ -160,23 +160,59 @@ export const powershellCommand = (words: string[]): string =>
 /** The end of the hook program's path. */
 const programPath = () => `[\\\\/]hooks[\\\\/]${WINDOWS_HOOK_NAME.replaceAll(".", "\\.")}`;
 
+/**
+ * Whether `program` with `words` is a hook as the installer writes one on Windows: the whole list of
+ * arguments, the hook program under the very home it is told, and Node by name. A wrapper of the
+ * user's own, or one argument more, makes it the user's.
+ */
+function isGeneratedProgram(
+  program: string,
+  words: unknown[],
+  tool: "claude-code" | "codex",
+): boolean {
+  if (!words.every((word): word is string => typeof word === "string")) return false;
+  const [script = "", told, mode, home = "", url = "", sid = "", ...rest] = words;
+  const [event, option, ...more] = rest;
+  const submitted = event === "UserPromptSubmit";
+  const tail =
+    mode === "context"
+      ? (submitted || event === "SessionStart") &&
+        (option === undefined || (submitted && option === "--prompt-line")) &&
+        more.length === 0
+      : (mode === "tool" || (mode === "permission" && tool === "codex")) && rest.length === 0;
+  const node =
+    /^([A-Za-z]:[\\/]|[\\/])/.test(program) &&
+    (/[\\/]node(\.exe)?$/i.test(program) || program === realpathSync.native(process.execPath));
+  const under = home.replace(/[\\/]+$/, "");
+  return (
+    node &&
+    told === tool &&
+    home !== "" &&
+    script.startsWith(under) &&
+    new RegExp(`^${programPath()}$`).test(script.slice(under.length)) &&
+    /^http:\/\/(127\.0\.0\.1|localhost):[0-9]{1,5}$/.test(url) &&
+    /^S-1-\d+(-\d+)*$/.test(sid) &&
+    tail
+  );
+}
+
 /** Whether `command` is one `powershellCommand` made for the Codex hooks. */
 export function isCodexProgramCommand(command: string): boolean {
   const part =
-    "(?:[^'\u2018\u2019\u201A\u201B]|''|\u2018\u2018|\u2019\u2019|\u201A\u201A|\u201B\u201B)";
-  return new RegExp(
-    `^& '${part}*' '${part}*${programPath()}' 'codex' '(?:tool|context|permission)'(?: '${part}*')*(?![\\s\\S])`,
-  ).test(command);
+    "'((?:[^'\u2018\u2019\u201A\u201B]|''|\u2018\u2018|\u2019\u2019|\u201A\u201A|\u201B\u201B)*)'";
+  if (!new RegExp(`^& ${part}(?: ${part})*(?![\\s\\S])`).test(command)) return false;
+  const [program = "", ...words] = [...command.matchAll(new RegExp(part, "g"))].map(([, quoted]) =>
+    (quoted ?? "").replace(/(['\u2018\u2019\u201A\u201B])\1/g, "$1"),
+  );
+  return isGeneratedProgram(program, words, "codex");
 }
 
 /** True for the Claude Code handler this installer writes on Windows. */
-function isProgramHook(handler: JsonObject): boolean {
-  const [script, tool, mode] = Array.isArray(handler.args) ? handler.args : [];
+function isProgramHook({ command, args }: JsonObject): boolean {
   return (
-    typeof script === "string" &&
-    new RegExp(`${programPath()}$`).test(script) &&
-    tool === "claude-code" &&
-    (mode === "tool" || mode === "context")
+    typeof command === "string" &&
+    Array.isArray(args) &&
+    isGeneratedProgram(command, args, "claude-code")
   );
 }
 

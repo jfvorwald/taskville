@@ -1,7 +1,7 @@
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { presentHomeProblem } from "@taskville/engine/src/config/private-files.ts";
+import { onLocalDrive, presentHomeProblem } from "@taskville/engine/src/config/private-files.ts";
 import { resolveWebDir } from "@taskville/engine/src/config/web-dir.ts";
 import { containsFolder } from "@taskville/engine/src/sources/claude-code/resolve-project.ts";
 import type { ProjectsResponse } from "@taskville/protocol";
@@ -117,28 +117,42 @@ function readJson(path: string): Settings | undefined {
   }
 }
 
+type Hook = { command: string; args?: string[] };
+
 /**
- * The first Taskville hook in the file that names this Taskville home and engine URL: a command
- * for the shell, or on Windows a program with arguments.
+ * The Taskville hooks in the file that name this Taskville home and engine URL: commands for the
+ * shell, or on Windows programs with arguments.
  */
-function matchingHook(
+function matchingHooks(
   settings: Settings | undefined,
   home: string,
   url: string,
   windows: boolean,
-): { command: string; args?: string[] } | undefined {
+): Hook[] {
   const wantHome = `TASKVILLE_HOME=${shellQuote(home)} `;
   const wantUrl = `TASKVILLE_URL=${shellQuote(url)} `;
   return Object.values(settings?.hooks ?? {})
     .flat()
     .flatMap((group) => (Array.isArray(group?.hooks) ? group.hooks : []))
     .filter(isTaskvilleHook)
-    .map((handler) => handler as { command: string; args?: string[] })
-    .find(({ command, args }) =>
+    .map((handler) => handler as Hook)
+    .filter(({ command, args }) =>
       windows
         ? args?.[3] === home && args[4] === url
         : args === undefined && command.includes(wantHome) && command.includes(wantUrl),
     );
+}
+
+/**
+ * Why hooks cannot run `program`, or undefined. A project's settings can name anything, so nothing
+ * on a share or a network drive is looked up: that would sign in to the server it names.
+ */
+function programProblem(io: Io, program: string): string | undefined {
+  if (!onLocalDrive(program, io.checkWindows)) {
+    return "which is not on a local drive, so it was not looked up";
+  }
+  // A program is named by its full path, so a Node that moved takes the hooks with it.
+  return existsSync(program) ? undefined : "which is not there";
 }
 
 function checkHooks(io: Io, home: string, url: string): Check {
@@ -151,32 +165,43 @@ function checkHooks(io: Io, home: string, url: string): Check {
       : userHome === undefined || userHome === ""
         ? undefined
         : join(userHome, ".claude");
-  const found = (path: string, where: string): Check | undefined => {
-    const hook = matchingHook(readJson(path), home, url, windows);
-    if (hook === undefined) return undefined;
-    // A program is named by its full path, so a Node that moved takes the hooks with it.
-    if (windows && !existsSync(hook.command)) {
-      return fail(
-        "hooks",
-        visible(`the hooks in ${where} settings run ${hook.command}, which is not there`),
-        "taskville install claude-code again, for the same scope",
-      );
-    }
-    return ok("hooks", `installed in ${where} settings for ${url}`);
-  };
-  const user = userDir === undefined ? undefined : found(join(userDir, "settings.json"), "user");
-  if (user !== undefined) return user;
+  const inFile = (path: string) => matchingHooks(readJson(path), home, url, windows);
+  const found: { scope: "user" | "project"; hooks: Hook[] }[] = [];
+  const user = userDir === undefined ? [] : inFile(join(userDir, "settings.json"));
+  if (user.length > 0) found.push({ scope: "user", hooks: user });
   // Project settings live at the project root; look in this folder and each parent.
   for (let dir = resolve(io.cwd); ; dir = dirname(dir)) {
-    const project = found(join(dir, ".claude", "settings.local.json"), "project");
-    if (project !== undefined) return project;
-    if (dirname(dir) === dir) break;
+    const project = inFile(join(dir, ".claude", "settings.local.json"));
+    if (project.length > 0) found.push({ scope: "project", hooks: project });
+    if (project.length > 0 || dirname(dir) === dir) break;
   }
-  return fail(
-    "hooks",
-    `no Claude Code hooks point at ${home} and ${url}`,
-    "taskville install claude-code --scope user  (or --scope project)",
-  );
+  if (found.length === 0) {
+    return fail(
+      "hooks",
+      `no Claude Code hooks point at ${home} and ${url}`,
+      "taskville install claude-code --scope user  (or --scope project)",
+    );
+  }
+  // Claude Code runs the hooks of both files, so every program in either has to be there.
+  const bad = windows
+    ? found.flatMap(({ scope, hooks }) =>
+        [...new Set(hooks.map((hook) => hook.command))].flatMap((program) => {
+          const why = programProblem(io, program);
+          return why === undefined
+            ? []
+            : [{ scope, says: `the hooks in ${scope} settings run ${program}, ${why}` }];
+        }),
+      )
+    : [];
+  if (bad.length > 0) {
+    const scopes = [...new Set(bad.map(({ scope }) => `--scope ${scope}`))].join(" and ");
+    return fail(
+      "hooks",
+      visible(bad.map(({ says }) => says).join("; ")),
+      `taskville install claude-code again, with ${scopes}`,
+    );
+  }
+  return ok("hooks", `installed in ${found.map((f) => f.scope).join(" and ")} settings for ${url}`);
 }
 
 function checkShim(io: Io, home: string): Check {

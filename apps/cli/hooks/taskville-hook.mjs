@@ -68,9 +68,12 @@ function onlyOurs(path, found, home) {
   if (!WINDOWS) {
     return found.uid === process.geteuid() && (found.mode & 0o022) === 0;
   }
+  // A program found from the working folder would answer for itself.
+  const root = process.env.SystemRoot ?? "";
+  if (!/^[A-Za-z]:[\\/]/.test(root)) return false;
   const saved = join(home, `.acl-${randomUUID()}`);
   try {
-    const icacls = join(process.env.SystemRoot, "System32", "icacls.exe");
+    const icacls = join(root, "System32", "icacls.exe");
     const ran = spawnSync(icacls, [path, "/save", saved, "/q"], {
       stdio: "ignore",
       timeout: 2000,
@@ -106,11 +109,15 @@ function isPrivate(path, home, kind = "isDirectory") {
   return onlyOurs(path, found, home);
 }
 
-/** The Taskville home, absolute. A network share cannot be judged, so it is none. */
+/**
+ * The Taskville home, absolute. A network share cannot be judged, so it is none. On Windows it is
+ * never made here: a folder Node makes takes its parent's access list, and only the installer and
+ * the engine set one.
+ */
 function homeDirectory(create) {
   if (!homeArg || (WINDOWS && /^[\\/]{2}/.test(homeArg))) return undefined;
   const home = resolve(homeArg);
-  if (create && stats(home) === undefined) {
+  if (create && !WINDOWS && stats(home) === undefined) {
     mkdirSync(home, { recursive: true, mode: 0o700 });
   }
   return isPrivate(home, home) ? home : undefined;

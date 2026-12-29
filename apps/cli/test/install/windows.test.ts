@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -7,9 +8,10 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { RunPowerShell } from "@taskville/engine/src/config/private-files.ts";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { powershellQuote } from "../../src/commands/install-settings.ts";
@@ -35,11 +37,24 @@ const ME = "S-1-5-21-1-2-3-1001";
 const EVERYONE = "S-1-1-0";
 const NODE = realpathSync(process.execPath);
 
+interface Stands {
+  /** What `open` paths give everybody; everything unless said. */
+  mask?: number;
+  /** Files with an access list of their own. */
+  own?: (path: string) => boolean;
+  /** What kind of drive every drive letter is. */
+  drive?: string;
+}
+
 /** A PowerShell that finds everything private, but what `open` says anybody may change. */
-function windows(open: (path: string) => boolean = () => false) {
+function windows(open: (path: string) => boolean = () => false, stands: Stands = {}) {
+  const { mask = 2032127, own = () => false, drive = "Fixed" } = stands;
   const made: string[] = [];
-  const list = (path: string) => `A;2032127;3;${open(path) ? EVERYONE : ME}`;
+  const list = (path: string) =>
+    open(path) ? `A;2032127;3;${ME},A;${mask};3;${EVERYONE}` : `A;2032127;3;${ME}`;
   const run: RunPowerShell = (_script, env) => {
+    if (env.TASKVILLE_DRIVE !== undefined) return drive;
+    if (env.TASKVILLE_LIST_FILE !== undefined) return own(env.TASKVILLE_LIST_FILE) ? "True" : "False";
     const dir = env.TASKVILLE_CHECK_DIR ?? "";
     if (env.TASKVILLE_CHECK_SET === "1") {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -206,6 +221,87 @@ describe("install claude-code on Windows", () => {
     expect([existsSync(sb.tv), existsSync(sb.projectSettings)]).toEqual([false, false]);
   });
 
+  it("refuses a Node whose folder can be made anew beside it", async () => {
+    sb = sandbox();
+    // Adding folders, and nothing else, to the folder that holds the Node program's folder.
+    const check = windows((path) => path === dirname(dirname(NODE)), { mask: 0x4 });
+    const result = await tv(sb, [...claude, "--yes"], check.run);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(`${dirname(dirname(NODE))} lets another account`);
+    expect(existsSync(sb.projectSettings)).toBe(false);
+  });
+
+  const ownWords = (box: Sandbox, more: string[] = []) => [
+    script(box),
+    "claude-code",
+    "tool",
+    box.tv,
+    URL_DEFAULT,
+    ME,
+    ...more,
+  ];
+  it.each<[string, (box: Sandbox) => { command: string; args: string[] }]>([
+    ["a wrapper of the user's own", (box) => ({ command: "/opt/wrap", args: ownWords(box) })],
+    ["one argument more", (box) => ({ command: NODE, args: ownWords(box, ["--mine"]) })],
+    [
+      "a program elsewhere than under its home",
+      (box) => ({ command: NODE, args: [join(box.root, "hooks", "taskville-hook.mjs"), ...ownWords(box).slice(1)] }),
+    ],
+    [
+      "a URL the installer does not write",
+      (box) => ({ command: NODE, args: ownWords(box).map((w) => (w === URL_DEFAULT ? "http://example.com" : w)) }),
+    ],
+  ])("leaves a hook with %s alone", async (_name, mine) => {
+    sb = sandbox();
+    const handler = { type: "command", ...mine(sb) };
+    write(sb.projectSettings, JSON.stringify({ hooks: { Stop: [{ hooks: [handler] }] } }));
+
+    expect((await tv(sb, [...claude, "--yes"])).code).toBe(0);
+    expect(hooksOf(sb.projectSettings).Stop?.[0]?.hooks).toEqual([handler]);
+    await tv(sb, ["uninstall", "claude-code", "--scope", "project", "--yes"]);
+    expect(hooksOf(sb.projectSettings).Stop?.[0]?.hooks).toEqual([handler]);
+  });
+
+  it("takes a hook that another Node runs for its own", async () => {
+    sb = sandbox();
+    const handler = { type: "command", command: "/opt/node-24/bin/node", args: ownWords(sb) };
+    write(sb.projectSettings, JSON.stringify({ hooks: { Stop: [{ hooks: [handler] }] } }));
+    expect((await tv(sb, [...claude, "--yes"])).code).toBe(0);
+    expect(only(hooksOf(sb.projectSettings), "Stop").command).toBe(NODE);
+  });
+
+  it.each(["claude-code", "codex"] as const)(
+    "leaves a %s settings file with its own access list, and writes no copy of it",
+    async (tool) => {
+      sb = sandbox();
+      const path = settingsOf(sb, tool);
+      write(path, "{}\n");
+      const check = windows(() => false, { own: (file) => file === path });
+      const result = await tv(sb, ["install", tool, "--scope", "project", "--yes"], check.run);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("has an access list of its own");
+      expect([read(path), readdirSync(dirname(path))]).toEqual(["{}\n", [basename(path)]]);
+      expect(existsSync(sb.tv)).toBe(false);
+    },
+  );
+
+  it.each(["claude-code", "codex"] as const)(
+    "does not rewrite such a %s file to uninstall either",
+    async (tool) => {
+      sb = sandbox();
+      const path = settingsOf(sb, tool);
+      write(path, '{ "model": "opus" }\n');
+      const scope = ["--scope", "project", "--yes"];
+      expect((await tv(sb, ["install", tool, ...scope])).code).toBe(0);
+      const installed = read(path);
+      const check = windows(() => false, { own: (file) => file === path });
+      const result = await tv(sb, ["uninstall", tool, ...scope], check.run);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("has an access list of its own");
+      expect(read(path)).toBe(installed);
+    },
+  );
+
   it("writes nothing into a Taskville folder that others may open", async () => {
     sb = sandbox();
     mkdirSync(sb.tv, { recursive: true, mode: 0o700 });
@@ -284,6 +380,17 @@ describe("install codex on Windows", () => {
     expect((await tv(sb, [...codex, "--yes"])).stdout).toContain("Already installed");
   });
 
+  it("leaves a command that runs a wrapper of the user's own", async () => {
+    sb = sandbox();
+    const words = ["/opt/wrap", script(sb), "codex", "tool", sb.tv, URL_DEFAULT, ME];
+    const mine = { type: "command", command: `& ${words.map(powershellQuote).join(" ")}` };
+    const path = settingsOf(sb, "codex");
+    write(path, JSON.stringify({ hooks: { Stop: [{ hooks: [mine] }] } }));
+    expect((await tv(sb, [...codex, "--yes"])).code).toBe(0);
+    await tv(sb, ["uninstall", "codex", "--scope", "project", "--yes"]);
+    expect(hooksOf(path).Stop?.[0]?.hooks).toEqual([mine]);
+  });
+
   it("quotes every mark that PowerShell takes for a single quote", () => {
     expect(powershellQuote("a'b\u2018c\u2019d\u201Ae\u201Bf &%$` g")).toBe(
       "'a''b\u2018\u2018c\u2019\u2019d\u201A\u201Ae\u201B\u201Bf &%$` g'",
@@ -347,6 +454,58 @@ describe("doctor on Windows", () => {
     expect(checks.hooks?.message).toContain(join(sb.root, "node"));
   });
 
+  /** Project settings whose hooks run `program`, as a repository could bring them. */
+  const project = (box: Sandbox, program: string) => {
+    const args = [script(box), "claude-code", "tool", box.tv, URL_DEFAULT, ME];
+    const hooks = { Stop: [{ hooks: [{ type: "command", command: program, args }] }] };
+    write(box.projectSettings, JSON.stringify({ hooks }));
+  };
+
+  it.each([
+    ["a share", "\\\\server\\share\\node.exe"],
+    ["a device path", "\\\\?\\C:\\node.exe"],
+  ])("fails a program on %s without looking it up", async (_what, program) => {
+    sb = sandbox();
+    project(sb, program);
+    const checks = await doctor(sb);
+    expect(checks.hooks?.status).toBe("fail");
+    expect(checks.hooks?.message).toContain("not looked up");
+  });
+
+  it("fails a program that a link leads to on a share", async () => {
+    sb = sandbox();
+    const link = join(sb.project, "bin");
+    symlinkSync("//server/share", link);
+    project(sb, join(link, "node"));
+    expect((await doctor(sb)).hooks?.message).toContain("not looked up");
+  });
+
+  it("fails a program on a mapped drive", async () => {
+    sb = sandbox();
+    project(sb, "Z:\\node.exe");
+    const checks = await doctor(sb, windows(() => false, { drive: "Network" }).run);
+    expect(checks.hooks?.message).toContain("not looked up");
+  });
+
+  it("names each program that is gone, with the settings that run it", async () => {
+    sb = sandbox();
+    await tv(sb, ["install", "claude-code", "--scope", "user", "--yes"]);
+    await tv(sb, [...claude, "--yes"]);
+    // The user's hooks are fine: the project's still have to be looked at.
+    project(sb, join(sb.root, "gone", "node"));
+    const one = (await doctor(sb)).hooks;
+    expect(one?.status).toBe("fail");
+    expect(one?.message).toContain(`project settings run ${join(sb.root, "gone", "node")}`);
+    expect(one?.message).not.toContain("user settings run");
+
+    const inJson = (path: string) => JSON.stringify(path).slice(1, -1);
+    const user = read(sb.userSettings).replaceAll(inJson(NODE), inJson(join(sb.root, "node")));
+    writeFileSync(sb.userSettings, user);
+    const both = (await doctor(sb)).hooks?.message;
+    expect(both).toContain(`user settings run ${join(sb.root, "node")}`);
+    expect(both).toContain(`project settings run ${join(sb.root, "gone", "node")}`);
+  });
+
   it("says that the hooks send nothing from a folder others may open", async () => {
     sb = sandbox();
     await tv(sb, [...claude, "--yes"]);
@@ -407,6 +566,31 @@ describe("init on Windows", () => {
       expect(await roots()).not.toContain(realpathSync(sb.project));
     },
   );
+
+  it.skipIf(process.getuid?.() === 0).each<[string, (box: Sandbox) => RunPowerShell]>([
+    [
+      "cannot be written",
+      (box) => {
+        write(box.projectSettings, "{}\n");
+        chmodSync(box.projectSettings, 0o400);
+        return windows().run;
+      },
+    ],
+    [
+      "has an access list of its own",
+      (box) => {
+        write(box.projectSettings, "{}\n");
+        return windows(() => false, { own: () => true }).run;
+      },
+    ],
+  ])("adds no project where the settings file %s", async (why, set) => {
+    const check = set(repository());
+    const result = await init(["--yes"], check);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("nothing was added");
+    expect(result.stderr).toContain(why);
+    expect(await roots()).not.toContain(realpathSync(sb.project));
+  });
 
   it("adds the project without hooks where only they cannot work", async () => {
     repository();

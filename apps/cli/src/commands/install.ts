@@ -54,7 +54,7 @@ import {
   telemetryHandler,
   WINDOWS_FILTER_NAME,
 } from "./install-settings.ts";
-import { windowsHooks } from "./install-windows.ts";
+import { checkReplaceable, windowsHooks } from "./install-windows.ts";
 
 // `taskville install claude-code` and `taskville uninstall claude-code` (#29, ARCHITECTURE.md 8.1
 // "Installing"). Adds one async command hook per telemetry event, pointing at a copy of the shim
@@ -475,6 +475,8 @@ export async function install(
   // Keep the original for a byte-for-byte uninstall, unless an earlier install's entries are
   // already in it (then the first install's backup, if any, is the original).
   const backUp = !settingsDone && removeTaskvilleHooks(settings).removed === 0;
+  // Before the question, so that a dry run says it too (`init`); the backup is a copy of the file.
+  if (windows && !settingsDone) checkReplaceable(p, state);
   const diff = settingsDiff(p.target.shown, state.text, next);
   const extra = [...files.preview, ...(backUp ? backupPreview(p.target.path, state) : [])];
   if (otel !== undefined) {
@@ -576,6 +578,7 @@ export async function uninstall(io: Io, args: string[]): Promise<number> {
       // An unreadable backup is ignored; the structural removal stands.
     }
   }
+  if (onWindows(io) && next !== undefined) checkReplaceable(p, state);
   const diff = settingsDiff(p.target.shown, state.text, next);
   if (
     !(await approve(

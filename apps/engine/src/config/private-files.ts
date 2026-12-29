@@ -417,15 +417,18 @@ const exists = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== 
 /**
  * Every folder and link that `path` passes through as it is written, and that what each link names
  * passes through, as far as it is there. Resolving shows only where the links end: one of them that
- * another account may point elsewhere would lead somewhere else later.
+ * another account may point elsewhere would lead somewhere else later. Nothing is looked up where
+ * `may` says no, on a share unless told otherwise; `stopped` says that the way led there.
  */
-function passedThrough(path: string): { passed: string[]; links: string[] } {
+function passedThrough(
+  path: string,
+  may: (at: string) => boolean = (at) => !SHARE.test(at),
+): { passed: string[]; links: string[]; stopped: boolean } {
   const passed: string[] = [];
   const links: string[] = [];
   let todo: string | undefined = path;
   try {
-    // Nothing is looked up on a share.
-    for (let hops = 0; todo !== undefined && !SHARE.test(todo) && hops <= MAX_LINKS; hops++) {
+    for (let hops = 0; todo !== undefined && hops <= MAX_LINKS && may(todo); hops++) {
       let at = parse(todo).root;
       const names: string[] = todo.slice(at.length).split(sep).filter(Boolean);
       todo = undefined;
@@ -437,7 +440,9 @@ function passedThrough(path: string): { passed: string[]; links: string[] } {
         passed.push(step);
         if (found.isSymbolicLink()) {
           links.push(step);
-          todo = join(resolve(at, readlinkSync(step)), ...names.slice(i + 1));
+          const target = readlinkSync(step);
+          // A share's two slashes would be lost in resolving.
+          todo = SHARE.test(target) ? target : join(resolve(at, target), ...names.slice(i + 1));
           break;
         }
         at = step;
@@ -446,7 +451,48 @@ function passedThrough(path: string): { passed: string[]; links: string[] } {
   } catch {
     // What cannot be looked at ends the way here; what was passed is still judged.
   }
-  return { passed, links };
+  return { passed, links, stopped: todo !== undefined };
+}
+
+const DRIVE_KIND = `[Console]::Out.Write([string][IO.DriveInfo]::new($env:TASKVILLE_DRIVE).DriveType)`;
+const LOCAL_DRIVES = ["Fixed", "Removable", "Ram", "CDRom"];
+
+/**
+ * Whether `path` stays on drives of this computer, through every link on it: a drive letter that is
+ * no network drive. A share, a device path and a path with no drive are not. Nothing is looked up
+ * beyond the first that is not. Where the rules of Windows are tried elsewhere, `/x` is local.
+ */
+export function onLocalDrive(path: string, run: RunPowerShell = runPowerShell): boolean {
+  const kinds = new Map<string, boolean>();
+  const local = (at: string) => {
+    const drive = /^[A-Za-z]:(?=[\\/])/.exec(at)?.[0];
+    if (drive === undefined) return process.platform !== "win32" && /^\/(?!\/)/.test(at);
+    let known = kinds.get(drive);
+    if (known === undefined) {
+      const kind = run(DRIVE_KIND, { TASKVILLE_DRIVE: `${drive}\\` });
+      known = LOCAL_DRIVES.includes(kind ?? "");
+      kinds.set(drive, known);
+    }
+    return known;
+  };
+  return local(path) && !passedThrough(path, local).stopped;
+}
+
+const OWN_LIST = `
+$ErrorActionPreference = 'Stop'
+[Console]::Out.Write([string][IO.File]::GetAccessControl($env:TASKVILLE_LIST_FILE, 'Access').AreAccessRulesProtected)
+`;
+
+/**
+ * Whether the file has an access list of its own, which takes nothing from its folder; undefined
+ * where that cannot be told.
+ */
+export function ownAccessList(
+  file: string,
+  run: RunPowerShell = runPowerShell,
+): boolean | undefined {
+  const said = run(OWN_LIST, { TASKVILLE_LIST_FILE: file });
+  return said === "True" ? true : said === "False" ? false : undefined;
 }
 
 /** The paths as given that led to each folder in use: their folders and links are judged with it. */

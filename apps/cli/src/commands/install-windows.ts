@@ -1,14 +1,16 @@
-import { realpathSync } from "node:fs";
-import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { closeSync, existsSync, openSync, realpathSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import {
   openPrivateHome,
+  ownAccessList,
   type PrivateOptions,
   plannedHomeProblem,
   programCheck,
 } from "@taskville/engine/src/config/private-files.ts";
 import { CliError, EXIT } from "../errors.ts";
 import type { Plan } from "./install.ts";
-import { readState, writeAtomic } from "./install-files.ts";
+import { type FileState, readState, writeAtomic } from "./install-files.ts";
 import {
   type HookFiles,
   powershellCommand,
@@ -24,6 +26,36 @@ import {
 const fail = (message: string): never => {
   throw new CliError(EXIT.failure, message);
 };
+
+/**
+ * Refuses a settings file that cannot be replaced, or that a new file would not stand in for,
+ * before anything is written or added: the file is written beside the old one and renamed over it.
+ */
+export function checkReplaceable(p: Plan, state: FileState): void {
+  const { path, shown } = p.target;
+  const no = (why: string) => fail(`settings file ${shown} ${why}; nothing was written`);
+  let folder = dirname(path);
+  while (!existsSync(folder) && dirname(folder) !== folder) folder = dirname(folder);
+  const probe = join(folder, `.taskville-probe-${randomUUID()}`);
+  try {
+    closeSync(openSync(probe, "wx"));
+    rmSync(probe);
+  } catch (error) {
+    no(`cannot be replaced: no file can be made in ${folder} (${(error as Error).message})`);
+  }
+  if (state.text === undefined) return;
+  try {
+    // Also how a read-only file is found, which a rename cannot replace.
+    closeSync(openSync(path, "r+"));
+  } catch (error) {
+    no(`cannot be written (${(error as NodeJS.ErrnoException).code})`);
+  }
+  const own = ownAccessList(path, p.io.checkWindows);
+  if (own === true) {
+    no("has an access list of its own, which a rewritten file would not keep, so it is left alone");
+  }
+  if (own === undefined) no("cannot be checked for an access list of its own");
+}
 
 /** The events whose text passes the context filter first. */
 const CONTEXT_EVENTS = ["SessionStart", "UserPromptSubmit"];
@@ -46,7 +78,8 @@ export function windowsHooks(
   notes: string[],
 ): HookFiles {
   const check: PrivateOptions = { platform: "win32", run: p.io.checkWindows };
-  const runtime = realpathSync(process.execPath);
+  // The path as Windows itself names it, which is what is checked and written.
+  const runtime = realpathSync.native(process.execPath);
   const program = programCheck(runtime, check);
   if ("problem" in program) {
     return fail(

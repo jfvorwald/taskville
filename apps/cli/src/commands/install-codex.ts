@@ -45,6 +45,7 @@ import {
   serialize,
   type TelemetryCommand,
 } from "./install-settings.ts";
+import { checkReplaceable } from "./install-windows.ts";
 
 // `taskville install codex` and `taskville uninstall codex` (A1.02, docs/spikes/S-5-codex.md
 // "Recommendation"). Adds Taskville's hooks to <HOME>/.codex/hooks.json or
@@ -176,6 +177,7 @@ export async function installCodex(io: Io, args: string[]): Promise<number> {
   // already in the file (then the first install's backup, if any, is the original).
   const backUp =
     !settingsDone && removeTaskvilleHooks(settings, isTaskvilleCodexHook).removed === 0;
+  if (onWindows(io) && !settingsDone) checkReplaceable(p, state);
   const diff = settingsDiff(p.target.shown, state.text, next);
   const extra = [...files.preview, ...(backUp ? backupPreview(p.target.path, state) : [])];
   if (!(await approve(p, diff, extra, `Write these hooks to ${p.target.shown}?`))) {
@@ -239,6 +241,7 @@ export async function uninstallCodex(io: Io, args: string[]): Promise<number> {
       // An unreadable backup is ignored; the structural removal stands.
     }
   }
+  if (onWindows(io) && next !== undefined) checkReplaceable(p, state);
   const diff = settingsDiff(p.target.shown, state.text, next);
   if (
     !(await approve(

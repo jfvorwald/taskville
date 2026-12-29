@@ -393,13 +393,16 @@ describe.each(ways)("$name", (way) => {
     expect(existsSync(w.spool) ? readdirSync(w.spool) : []).toEqual([]);
   });
 
-  it("makes the home and the spool when they are not there", async () => {
+  it("makes the home and the spool when they are not there, but never on Windows", async () => {
     const w = await world();
     rmSync(w.home, { recursive: true });
 
     const { sent, waits } = await deliver(way, w);
 
-    expect([sent.length, waits.length]).toEqual([0, 1]);
+    // A folder made there takes its parent's access list; only the installer and the engine set one.
+    expect([sent.length, waits.length, existsSync(w.home)]).toEqual(
+      WINDOWS ? [0, 0, false] : [0, 1, true],
+    );
   });
 
   it.runIf(!WINDOWS)("reads no token and writes no spool file through a link", async () => {
