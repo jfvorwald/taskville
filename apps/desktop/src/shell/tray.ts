@@ -65,6 +65,8 @@ export function createTray({ show, entries, quit }: TrayDeps) {
   tray?.on("click", show);
   update(0);
   return {
+    /** Whether there is a tray to stay in. A desktop that shows none is not told apart. */
+    drawn: tray !== undefined,
     update,
     /** The menu again, after what it shows has changed. */
     refresh: menu,

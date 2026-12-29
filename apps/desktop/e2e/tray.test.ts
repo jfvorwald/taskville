@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   answering,
@@ -23,6 +24,7 @@ import {
   settled,
   startAgain,
   startApp,
+  TRAY,
   TRAY_RUNS,
   until,
 } from "./harness.ts";
@@ -97,19 +99,26 @@ const spied = (app: App) =>
     return { image: image.split(/[\\/]/).pop(), tooltip, title, notes, boxes, items };
   });
 const tooltip = (app: App, text: string) =>
-  expect.poll(async () => (await spied(app)).tooltip, { timeout: 30_000 }).toBe(text);
+  app.appUntil(`the tooltip "${text}"`, async () => (await spied(app)).tooltip === text);
+/** What the icon shows for a number: a Mac writes it beside the icon, else it is drawn into it. */
+const shows = (count: number) =>
+  process.platform === "darwin"
+    ? { title: count === 0 ? "" : String(count) }
+    : { image: count === 0 ? "tray.png" : `tray-${count}.png`, title: "" };
 
 /** Presses an entry of the tray's menu, or of the application's where `of` says so. */
 const press = (app: App, id: string, of: "tray" | "app" = "tray") =>
-  app.app.evaluate(
-    ({ Menu }, [id, of]) => {
-      const menu =
-        of === "app"
-          ? Menu.getApplicationMenu()
-          : (globalThis as unknown as { spied: Spied }).spied.menu;
-      menu?.getMenuItemById(id as string)?.click();
-    },
-    [id, of],
+  endsIt(
+    app.app.evaluate(
+      ({ Menu }, [id, of]) => {
+        const menu =
+          of === "app"
+            ? Menu.getApplicationMenu()
+            : (globalThis as unknown as { spied: Spied }).spied.menu;
+        menu?.getMenuItemById(id as string)?.click();
+      },
+      [id, of],
+    ),
   );
 /** An entry of the application's menu, or nothing. */
 const entry = (app: App, id: string) =>
@@ -133,9 +142,30 @@ const windowState = (app: App) =>
         };
   });
 const visible = (app: App, wanted: boolean) =>
-  expect.poll(async () => (await windowState(app))?.visible).toBe(wanted);
+  app.appUntil(
+    `the window to be ${wanted ? "shown" : "put away"}`,
+    async () => (await windowState(app))?.visible === wanted,
+  );
+/** Waits for the window to be so: a screen may move and size it a moment after it was asked. */
+async function placed(app: App, wanted: { bounds: object; top?: boolean }): Promise<void> {
+  let last: Awaited<ReturnType<typeof windowState>>;
+  const want = { top: false, ...wanted };
+  await app
+    .appUntil(`the window as ${JSON.stringify(want)}`, async () => {
+      last = await windowState(app);
+      return isDeepStrictEqual({ bounds: last?.bounds, top: last?.top }, want);
+    })
+    .catch((error: Error) => {
+      throw new Error(`${error.message}\nit was ${JSON.stringify(last)}`);
+    });
+}
+/** An app that goes with its window may be gone before the call is reported as done. */
+const endsIt = (done: Promise<unknown>) =>
+  done.catch((error) => {
+    if (!/has been closed/.test(String(error))) throw error;
+  });
 const closeWindow = (app: App) =>
-  app.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close());
+  endsIt(app.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close()));
 
 /** A Claude Code session that asks for a permission, as its hook does: held until answered. */
 function ask(home: string, origin: string, cwd: string, session: string) {
@@ -180,13 +210,18 @@ async function twoProjects() {
   const page = await app.ownPage("ask");
   await page.getByLabel("Pairing link").fill(engine.link);
   await page.getByLabel("Pairing link").press("Enter");
-  await app.city(engine.origin);
+  const city = await app.city(engine.origin);
+  // Its header shows before its stream is open, and only an open stream is held for.
+  await app.appUntil("the city to list both projects", async () => {
+    const listed = await city.locator('select[aria-label="Project"] option').allTextContents();
+    return ["alpha", "beta"].every((name) => listed.includes(name));
+  });
   return { home, profile, port, engine, alpha, beta, app };
 }
 
 /** The app with an engine of its own, its city in front. */
 async function ownCity(
-  more: { tell?: boolean; screen?: boolean; env?: Record<string, string> } = {},
+  more: { tell?: boolean; screen?: boolean; offer?: boolean; env?: Record<string, string> } = {},
 ) {
   const launch = { home: folder("home"), port: await freePort(), profile: folder("profile") };
   const app = await startApp({ ...launch, ...more });
@@ -207,13 +242,13 @@ describe.skipIf(!ENGINE_RUNS || !TRAY_RUNS)("the tray", () => {
     const first = ask(home, origin, alpha, "session-one");
     await tooltip(app, "1 needs you in Taskville");
     expect(await spied(app)).toMatchObject({
-      image: "tray-1.png",
+      ...shows(1),
       notes: ["Somebody needs you in Taskville"],
     });
     const second = ask(home, origin, beta, "session-two");
     await tooltip(app, "2 need you in Taskville");
     expect(await spied(app)).toMatchObject({
-      image: "tray-2.png",
+      ...shows(2),
       notes: ["Somebody needs you in Taskville", "2 need you in Taskville"],
     });
     expect(first.held() && second.held()).toBe(true);
@@ -226,10 +261,11 @@ describe.skipIf(!ENGINE_RUNS || !TRAY_RUNS)("the tray", () => {
     await new Promise((done) => setTimeout(done, 1000));
     expect(first.held() && second.held()).toBe(true);
     await closeWindow(app);
+    await visible(app, false);
 
     await engine.stop();
     await tooltip(app, "Taskville: The engine does not answer");
-    expect(await spied(app)).toMatchObject({ image: "tray.png", title: "" });
+    expect(await spied(app)).toMatchObject(shows(0));
     expect((await spied(app)).items[0]).toBe("The engine does not answer");
 
     // At its start an engine expires what was open: nothing of it can be answered any more.
@@ -282,6 +318,37 @@ describe.skipIf(!ENGINE_RUNS || !TRAY_RUNS)("the tray", () => {
     ).toBe("closed");
     await until("the app's engine to end", async () => !(await answering(origin)));
   });
+
+  it("brings up no window of its own once it is put away", async () => {
+    // A Node that is slow to start: the window is closed while the home is still asked.
+    const node = join(folder("node"), "node");
+    writeFileSync(node, `#!/bin/sh\nsleep 3\nexec '${process.execPath}' "$@"\n`, { mode: 0o700 });
+    const { app } = await ownCity({ screen: true, offer: true, env: { TASKVILLE_NODE: node } });
+    await closeWindow(app);
+    await visible(app, false);
+    await new Promise((done) => setTimeout(done, 8000));
+    const windows = await app.app.evaluate(
+      ({ BrowserWindow }) => BrowserWindow.getAllWindows().length,
+    );
+    expect(windows).toBe(1);
+    await app.close();
+  });
+});
+
+// With no tray there is nothing to stay in. Only Linux has such a place: here, the headless one.
+describe.skipIf(!ENGINE_RUNS || TRAY)("with no tray", () => {
+  it("ends the app and its engine when the window is closed, and says nothing of staying", async () => {
+    const { profile, origin, app } = await ownCity({ tell: true });
+    const gone = new Promise((done) => app.app.once("close", () => done("closed")));
+    await closeWindow(app);
+    expect(
+      await Promise.race([gone, new Promise((done) => setTimeout(done, 15_000, "still open"))]),
+    ).toBe("closed");
+    await until("the app's engine to end", async () => !(await answering(origin)));
+    expect(readFileSync(join(profile, "taskville-desktop.json"), "utf8")).not.toContain(
+      "toldAboutTray",
+    );
+  });
 });
 
 describe.skipIf(!ENGINE_RUNS || !TRAY_RUNS)("a window that is put away", () => {
@@ -309,15 +376,17 @@ describe.skipIf(!ENGINE_RUNS)("the small window", () => {
     await app.app.evaluate(({ BrowserWindow }, bounds) => {
       BrowserWindow.getAllWindows()[0]?.setBounds(bounds);
     }, full);
+    await placed(app, { bounds: full });
     expect(await entry(app, "size")).toMatchObject({
       label: "Small window",
       key: "CmdOrCtrl+Shift+M",
     });
 
     await press(app, "size", "app");
-    await expect
-      .poll(() => windowState(app))
-      .toMatchObject({ bounds: { width: 480, height: 360 }, top: true });
+    await app.appUntil("the small window", async () => {
+      const state = await windowState(app);
+      return state?.top === true && state.bounds.width === 480 && state.bounds.height === 360;
+    });
     expect(await entry(app, "size")).toMatchObject({ label: "Full window" });
     // Nothing is loaded or paired again: it is the same page.
     expect(await page.evaluate(() => (window as never as { loaded: string }).loaded)).toBe("once");
@@ -325,21 +394,22 @@ describe.skipIf(!ENGINE_RUNS)("the small window", () => {
     await app.app.evaluate(({ BrowserWindow }) => {
       BrowserWindow.getAllWindows()[0]?.setPosition(100, 120);
     });
+    const small = { x: 100, y: 120, width: 480, height: 360 };
+    await placed(app, { bounds: small, top: true });
 
     await press(app, "size", "app");
-    await expect.poll(() => windowState(app)).toMatchObject({ bounds: full, top: false });
+    await placed(app, { bounds: full });
     await press(app, "size", "app");
-    const small = { x: 100, y: 120, width: 480, height: 360 };
-    await expect.poll(() => windowState(app)).toMatchObject({ bounds: small, top: true });
+    await placed(app, { bounds: small, top: true });
     await app.close();
 
     // Each place is kept on its own, also over a quit from the small window.
     const again = await startApp({ home, port, profile });
     await again.city(origin);
     await spy(again);
-    expect(await windowState(again)).toMatchObject({ bounds: full, top: false });
+    await placed(again, { bounds: full });
     await press(again, "size", "app");
-    await expect.poll(() => windowState(again)).toMatchObject({ bounds: small, top: true });
+    await placed(again, { bounds: small, top: true });
     await again.close();
   });
 });

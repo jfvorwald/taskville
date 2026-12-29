@@ -242,7 +242,8 @@ codex --scope project`.
 
 ## Closing and quitting
 
-Closing the window hides it and keeps the app, and an engine the app started, running. The first
+Closing the window hides it and keeps the app, and an engine the app started, running (where the
+app has [a tray](#tray-and-notifications) to stay in). The first
 time, a box says so. Quit, in the menu or the tray, ends the app and that engine. Starting the app
 again, a click on the tray icon where the system has one, "Show Taskville", a click on a
 notification and the Mac's dock icon bring the window back.
@@ -274,7 +275,8 @@ one only after a second, so a page that has just loaded does not make old reques
 Nothing can be answered from the tray or a notification.
 
 Where Linux has no display (Chromium's headless platform, or neither `DISPLAY` nor
-`WAYLAND_DISPLAY`), no icon is made: GTK would end the process.
+`WAYLAND_DISPLAY`), no icon is made: GTK would end the process. With no icon there is nothing to
+stay in, so closing the window ends the app, and the engine it started, and says nothing.
 
 ## The small window
 

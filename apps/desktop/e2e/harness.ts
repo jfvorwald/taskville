@@ -32,6 +32,9 @@ const SCREEN =
     ? []
     : ["--ozone-platform=headless", "--ozone-override-screen-size=1920,1080"];
 
+/** Whether an app started here has a tray, where no test asks for the screen of `DISPLAY`. */
+export const TRAY = SCREEN.length === 0;
+
 /** A tray can only be made where there is a screen to be had, be it a virtual one. */
 export const TRAY_RUNS = process.platform !== "linux" || Boolean(process.env.DISPLAY);
 
@@ -444,7 +447,7 @@ export async function startApp(launch: Launch) {
         ?.webContents.session.storagePath?.split(/[\\/]/)
         .pop(),
     );
-  return { app, seen, city, ownPage, shownAddress, storeOf, close, output: () => output };
+  return { app, appUntil, seen, city, ownPage, shownAddress, storeOf, close, output: () => output };
 }
 
 /** Where `secret` was written: in any file below `dirs`, as bytes or as UTF-16. */

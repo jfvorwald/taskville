@@ -149,11 +149,12 @@ function reveal(window: BrowserWindow): void {
   };
   window.on("resize", moved);
   window.on("move", moved);
-  // Closing puts the app into the tray; only quitting ends it.
+  // Closing puts the app into the tray. With no tray there is nothing to stay in: it ends the app.
   window.on("close", (event) => {
     clearTimeout(pending);
     remember();
     if (quitting) return;
+    if (tray?.drawn !== true) return app.quit();
     event.preventDefault();
     void putAway(window);
   });
@@ -294,7 +295,8 @@ async function offerConnect(): Promise<void> {
     const step = await command.first;
     command.end();
     // Remembered only when the window comes up: a later home with no project is still offered it.
-    const offer = step.code === 0 && !quitting && !hasOwnProject(step.text);
+    // Nor where the app has been put away meanwhile.
+    const offer = step.code === 0 && !quitting && !away && !hasOwnProject(step.text);
     if (offer && (await connect?.open()) === true) {
       settings.connectOffered = true;
       remember();
