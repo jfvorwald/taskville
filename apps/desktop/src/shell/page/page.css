@@ -103,6 +103,12 @@ pre {
   overflow-wrap: anywhere;
 }
 
+/* The line to copy: one click selects the whole of it. */
+#start {
+  border: 1px solid var(--tv-accent);
+  user-select: all;
+}
+
 #question {
   overflow-wrap: anywhere;
 }

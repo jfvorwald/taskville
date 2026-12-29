@@ -2,7 +2,7 @@
 
 Lead-owned cross-session summary. Teammates write their own reports in [tasks/](tasks/).
 
-**Updated 2026-12-29 UTC.** The owner passed [G9](https://github.com/jfvorwald/taskville/issues/566) and chose **A, the living miniature**, with Courier for main sessions and Pip for helpers. The gate remains open by request. The [M11 ledger](../tickets.md) tracks the [design](superpowers/specs/2026-12-23-living-miniature-design.md) and [implementation plan](superpowers/plans/2026-12-23-living-miniature.md). Main at 4c26b7ed has every ticket of M11 but the final proof (#588) and the retrospective (#692), and the local half of M12. **The city with every project is now the live view**: the data, the honest words, the exact review of a request, the moving city, and cards and lists that read at every size. Its buildings, light, people and review card have the approved look.
+**Updated 2026-12-29 UTC.** The owner passed [G9](https://github.com/jfvorwald/taskville/issues/566) and chose **A, the living miniature**, with Courier for main sessions and Pip for helpers. The gate remains open by request. The [M11 ledger](../tickets.md) tracks the [design](superpowers/specs/2026-12-23-living-miniature-design.md) and [implementation plan](superpowers/plans/2026-12-23-living-miniature.md). Main has all of M11, the local half of M12, and the desktop app on Linux and macOS with its screen that connects a project (M13.04, M13.05). The engine, the command line and the hooks run on Windows (M13.02, M13.03). **The city with every project is now the live view**: the data, the honest words, the exact review of a request, the moving city, and cards and lists that read at every size. Its buildings, light, people and review card have the approved look.
 
 ## M11 decisions and evidence
 
@@ -81,18 +81,55 @@ The checks run on GitHub again. [#741](https://github.com/jfvorwald/taskville/pu
 
 [#753](https://github.com/jfvorwald/taskville/pull/753) merged M11.51 ([#752](https://github.com/jfvorwald/taskville/issues/752)) at 46dd7318: each browser test file has its own storage. A test that failed in 11 of 30 runs on GitHub then passed in 30 of 30. [#756](https://github.com/jfvorwald/taskville/pull/756) merged [M11.50](tasks/M11.50.md) at 97f0c8b0: a card stands nearer to its robot, and a long name keeps to one row without losing the part that tells two agents apart. In a busy city two lines still cross a robot. [#758](https://github.com/jfvorwald/taskville/pull/758) merged [M11.52](tasks/M11.52.md) at 4c26b7ed: a card's line stands out from every wall and ground, at 3 to 1 or more, where 35 cases were below that. Both passed all eight GitHub checks.
 
+[#755](https://github.com/jfvorwald/taskville/pull/755) merged [M13.04](tasks/M13.04.md) at 187c8dc4: the desktop app. It finds the engine that this computer's Taskville records or starts one, pairs, and shows the city. The engine proves who it is before the app sends it anything. Seven security reviews looked at it; the last found no serious fault, and its smaller points are fixed. 11,818 workspace tests and 65 tests of the real app passed on Ubuntu under WSL2, and all eight GitHub checks. On GitHub's Mac 61 of 65 passed at the first try, with start, pair and watch among them; three failed for reasons of the tests, one is skipped. On GitHub's Ubuntu 24.04 it does not start by itself: that system allows Chromium's sandbox only after a command that a person runs once.
+
+[#764](https://github.com/jfvorwald/taskville/pull/764) merged [M11.20](tasks/M11.20.md) at fd734d83: the final proof of the living miniature, with the new cards and lines. The real page passed 46 of 46, and two more fresh viewers read everything right. On a graphics card it runs at 60 frames a second while agents move and 20 at rest, like the old app, and computes 2.11 times as much while moving and 1.50 times at rest (#750). What needs a real session, a phone or a second screen was not tried.
+
+[#766](https://github.com/jfvorwald/taskville/pull/766) merged [M13.13](tasks/M13.13.md) at 731379b3: an engine that is stopping no longer proves itself for whoever takes its port. [#767](https://github.com/jfvorwald/taskville/pull/767) merged the [retrospective of M11](retros/M11.md) at 56193517. Two tests that failed on a slow machine were repaired: the speed of the prompt filter is now a comparison ([#770](https://github.com/jfvorwald/taskville/pull/770), 81bb866e), and the camera's test waits for the camera ([#772](https://github.com/jfvorwald/taskville/pull/772)).
+
+[#774](https://github.com/jfvorwald/taskville/pull/774) merged [M13.02](tasks/M13.02.md) at 4a32c236 and [#775](https://github.com/jfvorwald/taskville/pull/775) merged [M13.03](tasks/M13.03.md) at 1950528a: the engine, the command line and the hooks on Windows. Private files are checked by who may open them there, and a hook asks the engine for its proof before it sends a token. The whole suite passed on GitHub's Windows machine. No real session of Claude Code or Codex ran on Windows yet.
+
+[#776](https://github.com/jfvorwald/taskville/pull/776) merged [M13.05](tasks/M13.05.md) at 0122e6ec: a person picks a folder in the app, sees everything that would be written, and says yes or no. Its tests passed on GitHub's Ubuntu and Mac.
+
+[#777](https://github.com/jfvorwald/taskville/pull/777) merged [M13.10](tasks/M13.10.md) at 6610edbe: every command sends the token only to the engine that this home records, once that engine has proven itself, on the same connection and past no proxy (decision #612). An engine from an older Taskville has to be started anew once; the command says so.
+
+[#781](https://github.com/jfvorwald/taskville/pull/781) merged [M11.54](tasks/M11.54.md) at 7b77f4d3: the page says so when a connected engine no longer answers. A real engine that hung was noticed after 42 s and was back 0.3 s after it went on; before, the page showed the old city as if it were live. A computer that slept was not tried.
+
+[#782](https://github.com/jfvorwald/taskville/pull/782) merged [M13.06](tasks/M13.06.md) at 7e54d848: closing the app's window leaves it in the tray or menu bar with the number of open requests, the system says when somebody needs you while nobody looks, and there are a small window and opening at login. Nothing can be answered from the tray or a notification. Its tests ran on GitHub's Ubuntu under a virtual screen and on its Mac; a real tray, a notification that a person sees and a real login were not tried on any system.
+
+[#783](https://github.com/jfvorwald/taskville/pull/783) merged the first half of [M13.08](tasks/M13.08.md) at c801f23f: `pnpm desktop:build` makes an unsigned test build of the app that starts without Node or a checkout, and `pnpm desktop:prove` checks it from the start to an answer. That ran on GitHub's Ubuntu and Mac with invented sessions. Nothing is published, and a full security review is owed before anything is. [#784](https://github.com/jfvorwald/taskville/pull/784) merged [M13.17](tasks/M13.17.md) at 2e455f7d: in the app's small window the city takes the room that is kept for requests while nobody asks, 238 pixels of height where it had 124.
+
+[#740](https://github.com/jfvorwald/taskville/pull/740) merged more of [M13.07](tasks/M13.07.md) at 87798197: from now on every pull request runs the whole suite on Linux, macOS and Windows, and the app's tests on Linux and macOS. The whole suite passed on a real Mac for the first time (12,237 tests), and on Windows in three parts.
+
+[#785](https://github.com/jfvorwald/taskville/pull/785) merged [M12.10](tasks/M12.10.md) at 6e0498d7: `taskville watch on --keep` lets sharing come back by itself after a restart, as a user service of systemd on Linux and a launch agent on a Mac. It shows both files and the commands before it asks, starts only programs that no other account can replace, and `taskville watch off` removes all of it. It ran on a real systemd; on a Mac only its tests ran, on GitHub's. No computer was restarted with it.
+
+[#795](https://github.com/jfvorwald/taskville/pull/795) merged [M13.07](tasks/M13.07.md) at 6e0498d7, and #785 with it: the desktop app and its tests run on Windows in the checks of every pull request. The app asks its own engine to stop on a port that nobody else holds, and says in its window why it refuses a home. On GitHub's Windows machine 98 tests passed and 5 were skipped. No person has started, paired, watched and answered with it on Windows yet.
+
+[#805](https://github.com/jfvorwald/taskville/pull/805) merged twelve tickets at 5df91357, proven together by one run of all 19 checks, because GitHub's Mac machines are scarce:
+
+- [M13.12](tasks/M13.12.md): `taskville watch on --keep` works on Windows, as one task of the person's own account at their logon. It ran in the real Task Scheduler of GitHub's Windows machine; nobody has logged on to or restarted a computer with it yet.
+- [M11.58](tasks/M11.58.md): a request that was open when the engine restarted is kept as "Possibly needs you" and sends the reader to the terminal. Before, it vanished while the agent still waited.
+- [M11.57](tasks/M11.57.md): the commands say what is so, and name a next step that works.
+- [M11.56](tasks/M11.56.md): installing the hooks keeps the rest of the settings file, and its backup.
+- [M11.60](tasks/M11.60.md): the only project counts as the sole project, so its Codex requests can be answered in Taskville.
+- [M11.59](tasks/M11.59.md): the request card keeps what you type, names what is asked, and says after an answer only what is recorded. The city marks the request that the panel shows.
+- [M13.15](tasks/M13.15.md): on a Mac, a file that an access list opens to another account is refused, with the command that mends it.
+- [M11.61](https://github.com/jfvorwald/taskville/issues/802), [M11.62](tasks/M11.62.md) and [M13.19](tasks/M13.19.md): a test that failed at dusk, a sign that flashed in History, and which Macs check what.
+- [M12.13](tasks/M12.13.md) and [M13.18](tasks/M13.18.md): two repairs of the tests on slow computers.
+
 Being built or reviewed, and not merged yet:
 
 | Branch | What it is | Left before a merge |
 | --- | --- | --- |
-| `m12/keep` ([#735](https://github.com/jfvorwald/taskville/issues/735)) | Sharing comes back by itself after a restart, on Linux with systemd and on a Mac. It ran on a real systemd; no Mac has run it | Eight points of its second review |
-| `m13/app` ([#714](https://github.com/jfvorwald/taskville/issues/714), #755) | The desktop app: finds or starts the engine, pairs, shows the city. The engine proves who it is before the app sends it anything | Four points of the last two reviews |
-| `m13/windows-private-files`, `m13/windows-hooks` ([#712](https://github.com/jfvorwald/taskville/issues/712), [#713](https://github.com/jfvorwald/taskville/issues/713)) | The engine, the command line and the hooks on Windows. The whole test suite passed on GitHub's Windows machine | #755 first: the hook, too, will send nothing before the engine has proved itself. And smaller points of the last reviews |
-| `m13/ci` ([#717](https://github.com/jfvorwald/taskville/issues/717), #740) | macOS and Windows in the checks, and the live view's rehearsal. The whole check passed on a GitHub Mac with 11,206 tests | The two Windows branches |
+| `m11/readme` ([#786](https://github.com/jfvorwald/taskville/issues/786)) | The README, the guide and the pictures | GitHub's checks, which also prove the four below |
+| `m13/windows-build` ([#718](https://github.com/jfvorwald/taskville/issues/718)) | A test build of the app for Windows, and the one command to try it | GitHub's checks |
+| `m13/connect-line` ([#809](https://github.com/jfvorwald/taskville/issues/809)) | The app shows the line that starts Claude Code so that it can answer | GitHub's checks |
+| `m13/page-gone` ([#779](https://github.com/jfvorwald/taskville/issues/779)) | The app opens its window again when the process that draws it has died | GitHub's checks |
+| `m13/mac-limits` ([#813](https://github.com/jfvorwald/taskville/issues/813)) | Tests have time on GitHub's Intel Macs; `main` failed there after #805 | GitHub's checks |
 
-Small and open: [#729](https://github.com/jfvorwald/taskville/issues/729), a fault of Node 26.8.2 that fails one random test now and then; [#754](https://github.com/jfvorwald/taskville/issues/754), long folder names on Windows taken for secrets; [#759](https://github.com/jfvorwald/taskville/issues/759), sharing that comes back by itself on Windows.
+Small and open: [#729](https://github.com/jfvorwald/taskville/issues/729), a fault of Node 26.8.2 that fails one random test now and then. [#754](https://github.com/jfvorwald/taskville/issues/754), long folder names on Windows, is closed as not planned: the change would have let more secrets through and helped few names. Three pull requests from outside (#760, #761, #762) wait for the owner's word, since the repository has no license yet.
 
-The final proof of M11 (#588) passes on `main` with the new cards and lines, 48 of 48. Its measurements and pictures are being repeated. Then the old app, the mockup and the new app side by side for the owner, the M11 retrospective (#692), the app's screen for connecting a project (#715), and #716 to #718. Next stops for the owner: the second yes for the live view, and [G11](https://github.com/jfvorwald/taskville/issues/568) before anything is published.
+Next: the test version of the live view (#736), which waits for the owner's key; the proof of the app per system and the paper for [G11](https://github.com/jfvorwald/taskville/issues/568). Next stops for the owner: the second yes for the live view, and G11 before anything is published.
 
 ## Earlier work
 

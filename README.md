@@ -2,111 +2,102 @@
 
 A little city where your agents get to work.
 
-Taskville is a minimal 3D city for watching your coding agents work, live. Each agent is a small block person who walks between buildings as it works. When one gets stuck it stops, pulses red, and asks for help in a speech bubble. Click it to allow, deny, or jump to its session. History replay is one click away. It is meant to sit on a second monitor: a glance tells you who is working, who is waiting, and who needs you.
+Taskville is a local 3D city that shows your Claude Code and Codex agents while they work. A glance tells you who needs you and for what, who is doing what on what, and what just happened. It is meant to sit on a second monitor or in a corner of one.
 
-![The Taskville city: six agents at work in the cyberpunk theme](docs/screenshots/city-cyberpunk.png)
+![The city with six robots in it. Two have raised an amber hand, each with an amber card: one asks to run "pnpm test -- canopy", one needs permission for something unknown. The other cards say what each robot is doing, such as which file it is editing.](docs/screenshots/city-cyberpunk.png)
 
-Under the city is a headless event engine, so independent clients and swappable UI overlays can watch the same agents. Taskville observes agents and relays a few explicit commands. It is not a scheduler or an orchestrator. It is local and single user, with multiple projects and multiple viewer tabs.
+It runs on your computer, for one person. A small engine records what the agents report, and the city in your browser shows it. Taskville watches agents and lets you answer their permission prompts. It does not start or schedule them.
 
-**Status:** pre-release. Milestones M1 to M4 (engine, Claude Code telemetry, live city, stuck agents and interaction) are merged, with M4 waiting on owner review at gate G4. M5 (crews and code feed) and M6 (history) are in progress, and staging and release (M7) have not started. There is no installer or hosted version yet, and the web client is below its frame-rate budget on an integrated GPU (see [STATUS](docs/STATUS.md) and issue #268). Screenshots below come from the seeded demo and from replaying recorded Claude Code hook streams.
+**Status:** pre-release. There is no published installer and no hosted version. Milestones M1 to M6 and M8 to M11 are built. Private staging (M7) is held. A watch-only view of several computers (M12) and the desktop app (M13) are in progress. Linux, including WSL2, is where Taskville is used today. The tests also run on macOS and Windows.
 
-## Features
+## What you see
 
-### A live city
+One city holds every project. Each project has a color, and the buttons at the top limit the city to one project. Buildings are kinds of work: Dispatch, Workshop, Test Lab, Review, Security and Archives. Each session is a robot, and each helper (subagent) is a smaller one.
 
-- **A city per project**, with a stable layout across sessions and themes. Buildings are work areas (Dispatch, Workshop, Test Lab, Review, Security, Archives), and agents walk the streets between them as their activity changes.
-- **Block agents** with a stable color and a name label that updates the instant an event arrives, even mid-walk. Hover any agent for a glow; click to select it and fade the buildings in the way.
-- **Subagents and agent teams.** A subagent is a smaller bot that walks out of its parent's door. A teammate is a full-size bot working beside its lead. See [Crews](#crews-and-the-agent-panel) below.
-- **Camera controls:** a fixed isometric view with turn, zoom, and reset buttons.
-- **An accessible agent list** (keyboard and screen reader) mirrors the scene and is the fallback for larger teams.
-- **A header with counts** ("6 active, 1 needs you"). The needs-you count, the tab title, and the chime come from a feed across all projects, so an agent stuck in another project is never invisible.
+Beside a robot, a card says who it is, in which project, and what it is doing: the file it reads or edits, or the command it runs. Where Taskville is guessing, the card says "possibly". The line at the foot says what happened last, such as a commit.
 
-### Stuck agents and answering from the city
+Sometimes a speech bubble says a short built-in line. It never shows text an agent wrote. Elsewhere, one masked line of a session's name, or of your prompt if you opt in, can show; privacy mode hides it.
 
-Attention is shown by color and by shape, so it never depends on color alone.
+### Who needs you
 
-- **Needs you:** the agent stops where it is, pulses red (at most 1 Hz, never above 3 flashes per second), and shows a speech bubble. The pulse slows after 10 minutes and becomes a steady ring with reduced motion.
-- **Quips and emotes:** short built-in lines per state and per theme ("Little help here?"). Line choice is deterministic, so replay shows the same quips as live. Agent-supplied text is never placed in a bubble.
-- **Action card:** click a needs-you agent to see who, what, and how long, plus the exact command or input in monospace and the working directory. **Allow once** and **Deny** (with an optional note to the agent) answer the held Claude Code permission prompt. **Open session** copies the session and working directory. Secret-looking values are masked.
-- A needs-you state known only from telemetry offers **Open session** and nothing else. A forged event can turn an agent red but can never create something to approve. If the prompt was already answered in the terminal or expired, the card says so and disables its buttons.
+A robot that waits for you stops and raises an amber hand. Its card turns amber and shows a number, how long it has waited, and the command or file it asks about, taken from the request itself, not from the agent's account of it. The same number stands under the robot. The header counts them ("2 need you"), and so does the tab title. Sound and desktop notifications are there if you turn them on.
 
-![A held permission request: the agent is red and the card shows the exact input with Allow once, Deny, and Open session](docs/screenshots/permission-card.png)
+Click the card, or press its number, to read the request.
 
-### Crews and the agent panel
+![A request opened beside the city: the working directory, the exact input of the command, a box for a note, and the buttons Allow once, Deny and Open session.](docs/screenshots/permission-card.png)
 
-Selecting an agent opens a panel with up to three tabs.
+- **Allow once** and **Deny** answer a permission prompt that Taskville is holding. A note to the agent can go with Deny. There is no "always allow" and no bulk approval, and no key allows or denies.
+- You see the exact input before you can press Allow. Values that look like secrets are masked, and you reveal them before you can allow.
+- Only a paired window on the same computer can answer.
+- Where Taskville cannot answer, the card says why. It offers **Open session** instead, or tells you to answer in the terminal.
 
-- **Live:** the agent's recent tool calls, with status, timing, and the recorded input and output. Code is rendered with syntax highlighting (Shiki, loaded lazily), with editor links and masked secrets.
-- **Files:** the files the agent touched, grouped with edit counts, and the recorded input and output for each edit (plain text).
-- **Crew:** the lead's subagents and teammates, with a highlight on the whole family in the city.
-- **Privacy:** "Hide code in the city" keeps file names and counts and hides code bodies, for screen sharing or an office display. Recorded paths are bounded and gated.
+See [pairing and answering prompts](docs/guide/pairing-and-prompts.md) for how long a prompt is held and how Claude Code and Codex differ.
 
-![Crew tab: a team lead and its two teammates, with the family highlighted in the city](docs/screenshots/crew.png)
+### Who is doing what
 
-![Files tab for a teammate: the edited file with its recorded input and output](docs/screenshots/agent-files.png)
+Click the card of a robot that is not waiting for you to open its panel: who it is, where it works, its current file, and tabs for **Live** (its recent tool calls), **Files** (what it touched) and, for an agent with helpers or teammates, **Crew**.
 
-![Live tab: the recorded tool calls of one agent](docs/screenshots/agent-live.png)
+![The panel of a working session: its project, folder and current file, and the Live tab with a finished edit and a running one.](docs/screenshots/agent-live.png)
 
-### History
+The **Agents** button (or `L`) lists everyone, for the keyboard and screen readers.
 
-History is one click away from the clock button in the header (or the `H` key), and Back to live is always visible.
+![The list of agents beside the city, each with what it is doing and its project. The two that need you are first.](docs/screenshots/agent-list.png)
 
-- Scrub a timeline of recorded moments, step to the previous or next moment, play, and pick a playback speed.
-- The city, the quips, the lighting, and the list all follow the replayed moment. If something needs you live while you browse, the Back to live pill turns red with a count.
-- History is read-only: historical permission requests are displayed, never answerable. Live ingestion continues underneath.
+On a busy day the requests still stand out, each with its number.
 
-![History mode: the replay timeline, a Back to live pill, and recorded moments](docs/screenshots/history.png)
+![A busy city with twelve agents in two projects. Three amber cards numbered 1 to 3 stand out from the other cards.](docs/screenshots/busy-city.png)
 
-### Themes, light, sound, and comfort
+### What happened before
 
-Four themes, switchable at any time without changing task state, selection, camera, or history position.
+**History** (or `H`) replays one project's recording. Drag the timeline, step from moment to moment, or play it. It is read-only, nothing in it can be answered, and **Back to live** says how many need you now. While a window shows History it holds no prompts.
+
+![History: the city as it was at one recorded moment, with a request in it, a "Back to live · 2 need you" button and a timeline at the bottom.](docs/screenshots/history.png)
+
+### Themes and settings
+
+Four themes, by day and by night. The choice changes the look only.
 
 | Cyberpunk | Steampunk |
 | --- | --- |
-| ![Cyberpunk](docs/screenshots/city-cyberpunk.png) | ![Steampunk](docs/screenshots/theme-steampunk.png) |
+| ![The city in the Cyberpunk theme by day, dark blue with lit cyan windows.](docs/screenshots/city-cyberpunk.png) | ![The city in the Steampunk theme by day, in brown, brass and cream.](docs/screenshots/theme-steampunk.png) |
 | **Solarpunk** | **Frutiger Aero** |
-| ![Solarpunk](docs/screenshots/theme-solarpunk.png) | ![Frutiger Aero](docs/screenshots/theme-aero.png) |
+| ![The city in the Solarpunk theme by day, with green roofs on a pale ground.](docs/screenshots/theme-solarpunk.png) | ![The city in the Frutiger Aero theme by day, in light blue with a pool in the middle.](docs/screenshots/theme-aero.png) |
 
-- **Day and night** follow your local clock (or stay always day or always night). Windows and street lamps switch on at dusk, and each theme has a night palette. In history, the light follows the replayed time.
+![The city in the Cyberpunk theme at night, darker, with lamps and windows lit.](docs/screenshots/night-cyberpunk.png)
 
-  ![Cyberpunk at night](docs/screenshots/night-cyberpunk.png)
+Settings holds the theme, day and night (by your clock, or always one), reduced motion, sound, desktop notifications, **Hide code in the city** for a shared screen, and whether single keys work as shortcuts.
 
-- **Celebrations:** small confetti for completed tasks, high-fives on handoffs, a bigger burst on an observed merge. Rate-limited, and reduced to a sparkle with reduced motion.
-- **Soundscape,** off until you enable it: a quiet ambient loop per theme, a chime when an agent first needs you, soft ticks and pops. Volume, mute, and a chime-only mode.
-- **Comfort:** reduced motion (follow the system, force on, or force off), optional desktop notifications, and a hidden-tab mode that pauses animation and updates the tab title.
+![The settings panel open beside the city, listing theme, day and night, reduced motion, sound and the other switches.](docs/screenshots/settings.png)
 
-![The settings panel: theme, day and night, reduced motion, sound, notifications, and code privacy](docs/screenshots/settings.png)
+### Small windows
 
-### The engine and the CLI
+In a small window the city shrinks and the requests come first. A window of 480 by 360 still shows two of them; a narrow window lists everyone below the city.
 
-- **Headless engine** on `127.0.0.1` only, with a SQLite event log, projections, snapshots, and resumable server-sent event streams. It works with no browser.
-- **Claude Code telemetry** through an installed hook shim: sessions, tool calls, notifications, subagents, agent teams, a live Git watcher, and a spool that catches up after a restart. Secrets are redacted before anything is stored.
-- **Permission bridge:** a held `PermissionRequest` hook is what makes Allow and Deny possible. If no viewer is connected, or the hold window runs out, the hook falls through and Claude Code asks in the terminal as usual.
-- **Pairing:** a browser pairs with a one-time link that `serve` prints on the terminal (press `p` for a new one). Paired browsers survive a restart, and `taskville unpair` revokes them all.
-- **Seeded demo producer** for six agents, so you can see the city without a real session.
-- **CLI:** `serve`, `project`, `status` (agents as a tree), `events ingest` and `events follow`, `requests`, `unpair`, `install` and `uninstall` for Claude Code, and `demo`. Commands that report data, such as `status` and `requests`, take `--json`.
+| 480 by 360 | 390 by 844 |
+| --- | --- |
+| ![A small window: a small city and two amber request cards below it.](docs/screenshots/small-window.png) | ![A narrow window: a small city, two amber request cards, then a card for each other agent.](docs/screenshots/narrow-window.png) |
 
 ## Try it
 
-Requirements: Node 26.8.x and pnpm 12.
+Requirements: Node 26.8.2 or a later 26, pnpm 12, and `curl` for the hooks.
 
 ```sh
 pnpm bootstrap     # checks Node and pnpm, installs, builds the web client, offers a `taskville` command
-taskville start    # runs the engine and opens the browser to pair (without the link: pnpm taskville start)
+taskville start    # runs the engine and opens the browser to pair
 
 # In a Git repository you want to watch:
 taskville init     # adds the repository as a project and offers the Claude Code hooks
 ```
 
-No real session handy? `taskville demo` plays a seeded crew so you can see agents. If something is off, `taskville doctor` checks each piece and prints the command that fixes it.
+Without the `taskville` command, write `pnpm --dir <checkout> taskville` instead, with the folder of your Taskville checkout. That works from any repository. For Codex, run `taskville install codex --scope project`. No real session handy? `taskville demo` plays invented agents. If something is off, `taskville doctor` checks each piece and says how to fix it.
 
-Full setup, pairing, privacy, and troubleshooting are in the **[user guide](docs/guide/README.md)**: [install](docs/guide/install.md), [pairing and answering prompts](docs/guide/pairing-and-prompts.md), [privacy](docs/guide/privacy.md), [agent teams](docs/guide/agent-teams.md), and [troubleshooting](docs/guide/troubleshooting.md).
+The **[user guide](docs/guide/README.md)** covers [install](docs/guide/install.md), [pairing and answering prompts](docs/guide/pairing-and-prompts.md), [privacy](docs/guide/privacy.md), [agent teams](docs/guide/agent-teams.md) and [troubleshooting](docs/guide/troubleshooting.md).
 
 ### Desktop app
 
-From a checkout, `pnpm desktop` opens the city in a window of its own. It uses the engine that is running or starts one, and pairs as a browser does. The first run downloads Electron; `pnpm install` does not. On Linux it needs `libnss3` and `libasound2t64`. After pulling new code, rebuild the web client (`pnpm --filter @taskville/web build`). Details: [the desktop app's contract](specs/001-headless-foundation/contracts/desktop.md).
+From a checkout, `pnpm desktop` opens the city in a window of its own. It uses the engine that is running or starts one, and pairs as a browser does. The first run downloads Electron; `pnpm install` does not. On Linux it needs `libnss3` and `libasound2t64`. After pulling new code, rebuild the web client (`pnpm --filter @taskville/web build`). Every rule: [the desktop app's contract](specs/001-headless-foundation/contracts/desktop.md).
 
-On Windows itself the app has been tried on GitHub's Windows machine, by its tests. No person has yet started, paired, watched and answered with it there.
+`pnpm desktop:build` makes a test build that starts without Node or the checkout. It is not signed, and there is none to download. On GitHub's machines such a build was started, paired, watched and answered with on Ubuntu, on Windows Server and on a Mac with Apple silicon, with invented sessions. No person has used one yet. How to connect a project, and what each system says first: [the desktop app](docs/guide/desktop-app.md).
 
 Known limit: an engine the app knows only by its pairing link (one in WSL2 seen from Windows) is found again by its address, as in a browser, so whoever takes that port gets the session the app keeps for links. The other limits are in the contract.
 
@@ -123,4 +114,4 @@ Run the project checks with `pnpm check` (typecheck, lint, and unit tests).
 - [Status](docs/STATUS.md), [working rules](CLAUDE.md)
 - [Milestone retros](docs/retros/README.md) and [lessons learned](docs/LESSONS.md)
 
-The screenshots in `docs/screenshots/` were captured with Playwright against a real engine: the seeded demo for the city, themes, settings, and history; a recorded Claude Code agent-team session ([fixtures](fixtures/claude-code/team/README.md)) for the crew and file views; and the permission e2e harness for the held request.
+The pictures in `docs/screenshots/` are of the built client, playing invented moments from [fixtures/moments](fixtures/moments/README.md) on a throwaway engine. No real session, path or prompt is in them. [How to remake them](tests/e2e/web/README.md#the-readmes-pictures).

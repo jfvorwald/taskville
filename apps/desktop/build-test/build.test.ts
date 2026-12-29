@@ -4,8 +4,11 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import * as ResEdit from "resedit";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { privateHomeProblem } from "../../engine/src/config/private-files.ts";
 import { type Build, buildDesktop, type Manifest } from "../scripts/pack/build.ts";
+import { openCompileCache } from "../scripts/pack/compile-cache.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), "tv-build-test-"));
@@ -13,9 +16,12 @@ let first: Build;
 let second: Build;
 let manifest: Manifest;
 
+const windows = process.platform === "win32";
+
 beforeAll(async () => {
   first = await buildDesktop(root, join(scratch, "one"));
-  second = await buildDesktop(root, join(scratch, "two/further/down"));
+  // Also a way with a space and letters outside ASCII, as a person's own folder may have.
+  second = await buildDesktop(root, join(scratch, "two words/f\u00fcrther/down"));
   manifest = JSON.parse(readFileSync(first.manifest, "utf8")) as Manifest;
 });
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -94,4 +100,28 @@ it("takes the licenses of what is inside with it", () => {
 // Windows has no such bits: what keeps others out there comes with the Windows build.
 it.runIf(process.platform !== "win32")("lets neither group nor others change anything", () => {
   expect(manifest.files.filter((entry) => (entry.mode ?? 0) & 0o022)).toEqual([]);
+});
+
+// The folder of this test is under the temporary folder of this account, which only this account,
+// the system and administrators may open. What the build makes there must be the same: nothing in
+// it brings a right of its own.
+it.runIf(windows)("on Windows, gives no other account a right that its folder does not", () => {
+  expect(privateHomeProblem(first.folder, { fresh: true })).toBeUndefined();
+});
+
+it.runIf(windows)("names Taskville.exe as ours, with our version and icon", () => {
+  const program = readFileSync(join(first.folder, "Taskville.exe"));
+  const { entries } = ResEdit.NtExecutableResource.from(ResEdit.NtExecutable.from(program));
+  const [version] = ResEdit.Resource.VersionInfo.fromEntries(entries);
+  const [language] = version?.getAvailableLanguages() ?? [];
+  expect(version?.getStringValues(language as { lang: number; codepage: number })).toMatchObject({
+    ProductName: "Taskville",
+    FileDescription: "Taskville",
+    OriginalFilename: "Taskville.exe",
+    ProductVersion: `${manifest.version}.0`,
+  });
+  const [icons] = ResEdit.Resource.IconGroupEntry.fromEntries(entries);
+  expect(icons?.icons.map((icon) => icon.width || 256)).toEqual([16, 32, 48, 64, 256]);
+  // The name of the compile cache is out of it: there is one place to put it back.
+  expect(() => openCompileCache(program)).not.toThrow();
 });

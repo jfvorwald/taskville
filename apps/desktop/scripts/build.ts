@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { buildDesktop } from "./pack/build.ts";
+import { othersMayChange } from "./proof/archive.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 // pnpm runs scripts from the checkout: a relative folder is meant from where the person is.
@@ -18,6 +19,11 @@ buildDesktop(root, out).then(
     console.log(`Folder:   ${folder}`);
     console.log(`Archive:  ${archive} (${mb(statSync(archive).size)})`);
     console.log(`Manifest: ${manifest}`);
+    const why = othersMayChange(archive);
+    if (why === undefined) return;
+    console.warn(
+      `Note: do not start this build: ${why}\n  Build it again in your own user folder, with pnpm desktop:build --out <folder>.`,
+    );
   },
   (error: Error) => {
     console.error(`desktop:build: ${error.message}`);

@@ -40,6 +40,40 @@ const people = (count: number): Need => ({ selector: '[data-testid="agent-label"
 const SCORE: Due = { from: 30.3, late: 31.8, until: 35 };
 /** After the events have stopped the screen keeps, so there is time; but not for ever. */
 const HELD: Due = { from: 30.3, late: 150, until: 180 };
+/** One window of Everyday, the events stopped at 00:30, then one thing opened by hand. */
+const OPENED: Record<
+  string,
+  { said: string; open: (page: CityPage["page"]) => Promise<unknown>; needs: Need[] }
+> = {
+  history: {
+    said: "History, at a recorded request",
+    open: async (page) => {
+      await page.getByRole("button", { name: "History", exact: true }).click();
+      await page.locator('button[data-marker][aria-label^="Needs you"]').click();
+    },
+    needs: [
+      { selector: "#history-time", count: 1 },
+      { selector: "body", text: /HISTORY · .*12:00:24/ },
+      { selector: "button", text: /Back to live · 2 need you/ },
+      asked(1),
+    ],
+  },
+  settings: {
+    said: "Settings open",
+    open: (page) => page.locator("[data-settings-toggle]").click(),
+    needs: [{ selector: "#settings-panel-body", count: 1, text: /Hide code in the city/ }],
+  },
+  panel: {
+    said: "the panel of a working agent",
+    open: (page) => page.locator(card(SESSION.layer)).click(),
+    needs: [{ selector: '[data-testid="agent-panel"]', count: 1, text: /Running Edit/ }],
+  },
+  agents: {
+    said: "the list of agents",
+    open: (page) => page.keyboard.press("l"),
+    needs: [{ selector: '[data-testid="agent-list"] [data-agent-id]', count: 6 }],
+  },
+};
 const WALK: Record<string, { due: Due; needs: Need[] }> = {
   "walk-1": {
     due: { from: 2, late: 3, until: 12 },
@@ -251,6 +285,19 @@ async function main(study: string, only: string[]) {
         const offline: Need[] = [{ selector: "body", text: /Engine offline/ }, asked(2)];
         await snap(s, day, "offline", "Everyday, the engine stopped", HELD, offline);
       }),
+    ...Object.fromEntries(
+      Object.entries(OPENED).map(([name, { said, open, needs }]) => [
+        name,
+        () =>
+          playing("everyday", async (s) => {
+            const view = await s.open();
+            await s.run(30_000);
+            await s.at(30_000);
+            await open(view.page);
+            await snap(s, view, name, `Everyday, ${said}`, HELD, needs);
+          }),
+      ]),
+    ),
     selected: () =>
       playing("everyday", async (s) => {
         const view = await s.open();

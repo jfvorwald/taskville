@@ -26,8 +26,17 @@ export async function readPage(window: BrowserWindow, ms: number): Promise<PageS
   return within(asked, ms, "loading" as const);
 }
 
-/** Loads `address` and waits until the page has said what it is. */
+/** Loads `address` and waits until the page has said what it is, or its process has died. */
 export async function loadCity(window: BrowserWindow, address: string): Promise<PageState> {
+  const gone = new Promise<"lost">((done) => {
+    window.webContents.once("render-process-gone", () => done("lost"));
+  });
+  const state = await Promise.race([gone, load(window, address)]);
+  // Chromium ends the load as failed a moment before it says that the process is gone.
+  return state === "absent" ? within(gone, 250, state) : state;
+}
+
+async function load(window: BrowserWindow, address: string): Promise<PageState> {
   const contents = window.webContents;
   // Whatever held this port before may have left a service worker or a cached script that would
   // answer in the engine's place. The pairing, in localStorage, stays.

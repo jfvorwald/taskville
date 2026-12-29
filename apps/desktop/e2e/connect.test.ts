@@ -130,9 +130,29 @@ const no = (page: Page) => closing(page.getByRole("button", { name: "No" }).clic
 const change = (page: Page) => page.locator("#change");
 const focused = (page: Page) => page.evaluate(() => document.activeElement?.id);
 
+/** What a `claude` that only says its token is given by `line`, run as a person runs it. */
+function tokenGivenBy(line: string): string {
+  const tools = folder("claude");
+  if (WINDOWS) writeFileSync(join(tools, "claude.cmd"), "@echo %TASKVILLE_BRIDGE_TOKEN%\r\n");
+  else {
+    const program = '#!/bin/sh\nprintf %s "$TASKVILLE_BRIDGE_TOKEN"\n';
+    writeFileSync(join(tools, "claude"), program, { mode: 0o755 });
+  }
+  const env = { ...process.env };
+  // Windows calls it `Path`, and a copy of the environment has one case only.
+  const name = Object.keys(env).find((one) => one.toUpperCase() === "PATH") ?? "PATH";
+  env[name] = `${tools}${delimiter}${env[name]}`;
+  const [shell, args] = WINDOWS
+    ? ["powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", line]]
+    : ["/bin/sh", ["-c", line]];
+  return execFileSync(shell, args, { encoding: "utf8", env }).trim();
+}
+const startLine = (page: Page) => page.locator("#start");
+
 describe("connecting a project", () => {
   it("shows the whole change, writes it after a yes by keyboard, and says what now happens", async () => {
-    const home = folder("home");
+    // With a space in its path: the line that starts Claude Code names a file in it.
+    const home = folder("home of mine");
     const person = folder("person");
     const port = await freePort();
     // The app's own engine, as a person with no terminal has it.
@@ -155,6 +175,7 @@ describe("connecting a project", () => {
     await page.setViewportSize({ width: 480, height: 360 });
     await pick(app, page, repo);
     await says(page, /^Nothing is written yet/);
+    expect(await startLine(page).isVisible()).toBe(false);
     const shown = (await change(page).textContent()) ?? "";
     for (const part of [
       "Project: add my-app (my-app)",
@@ -214,11 +235,31 @@ describe("connecting a project", () => {
     expect(readFileSync(settings, "utf8")).not.toMatch(/electron/i);
     expect(projects(home)).toContain("my-app");
     expect(contents(person)).toEqual(before.person);
+    // How to start Claude Code so that the app can answer it: one line, above all the rest, that
+    // works as it stands and does not show the token.
+    const token = readFileSync(join(home, "bridge-token"), "utf8").trim();
+    await says(page, /start Claude Code there with this line:$/);
+    const start = (await startLine(page).textContent()) ?? "";
+    expect(tokenGivenBy(start)).toBe(token);
+    expect(await page.locator("body").textContent()).not.toContain(token);
+    expect(await change(page).textContent()).toContain(start);
+    const seen = () =>
+      startLine(page).evaluate((line) => {
+        const box = line.getBoundingClientRect();
+        const footer = document.querySelector("footer") as HTMLElement;
+        return box.top >= 0 && box.bottom <= footer.getBoundingClientRect().top;
+      });
+    await page.setViewportSize({ width: 640, height: 640 });
+    expect(await seen()).toBe(true);
+    // One click selects the whole of it, and nothing else.
+    await startLine(page).click();
+    expect(await page.evaluate(() => getSelection()?.toString())).toBe(start);
 
-    // Picked again: it is connected, and there is nothing to say yes to.
+    // Picked again: it is connected, and there is nothing to say yes to. The line is said again.
     await pick(app, page, repo);
-    await says(page, /^That folder is connected already/);
+    await says(page, /^That folder is connected already.* with this line:$/);
     expect(await yes(page).isVisible()).toBe(false);
+    expect(await startLine(page).textContent()).toBe(start);
     await app.close();
   });
 

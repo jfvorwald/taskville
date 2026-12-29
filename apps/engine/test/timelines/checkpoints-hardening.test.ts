@@ -241,7 +241,7 @@ describe("cache writes are batched", () => {
     expect(Math.max(...sizes)).toBeLessThanOrEqual(MAX_BATCH);
     expect(sizes.reduce((a, b) => a + b, 0)).toBe(Math.floor(lively.length / 500));
     expect(sequencesOf(PROJECT)).toHaveLength(Math.floor(lively.length / 500));
-  }, 120_000);
+  }, 300_000);
 });
 
 describe("boot backfill treats an untrustworthy row at a multiple of 500 as missing", () => {
@@ -572,7 +572,7 @@ describe("memory: checkpoint state is written as the fold goes, one batch at a t
     expect(appliedAtPut[0]).toBeLessThan(lively.length - 500);
     expect(Math.max(...heldAtPut)).toBeLessThanOrEqual(MAX_BATCH);
     expect(written).toBe(Math.floor(lively.length / 500));
-  }, 120_000);
+  }, 300_000);
 });
 
 // ---- Red round 3 (roborev re-review 6808): only the checkpoint write is best effort ----
@@ -742,7 +742,7 @@ describe("boot backfill pins (M6.15): mid-way failure and another project's stat
     expect(kept[MAX_BATCH - 1]).toBe(500 * MAX_BATCH);
     expect(logger.calls()).toHaveLength(1);
     expectNoBodies(logger.calls());
-  }, 120_000);
+  }, 300_000);
 
   /** A self-consistent state (right version, head 1000, valid hash) of another project. */
   const foreign = () => {

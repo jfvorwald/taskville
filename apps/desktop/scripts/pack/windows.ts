@@ -1,11 +1,15 @@
 // Windows shows the icon and the name that are inside the program file, so they are rewritten
 // there. Only the build on Windows loads this.
-import { readFileSync, writeFileSync } from "node:fs";
 
-export async function brandWindows(binary: string, icon: Buffer, version: string): Promise<void> {
+/** The program with our name, version and icon: the same bytes each time. */
+export async function brandedWindows(
+  program: Buffer,
+  icon: Buffer,
+  version: string,
+): Promise<Buffer> {
   const { Data, NtExecutable, NtExecutableResource, Resource } = await import("resedit");
-  const program = NtExecutable.from(readFileSync(binary));
-  const resources = NtExecutableResource.from(program);
+  const exe = NtExecutable.from(program);
+  const resources = NtExecutableResource.from(exe);
   const icons = Data.IconFile.from(icon).icons.map((item) => item.data);
   for (const { id, lang } of Resource.IconGroupEntry.fromEntries(resources.entries)) {
     Resource.IconGroupEntry.replaceIconsForResource(resources.entries, id, lang, icons);
@@ -24,6 +28,6 @@ export async function brandWindows(binary: string, icon: Buffer, version: string
     info.setProductVersion(version);
     info.outputToResourceEntries(resources.entries);
   }
-  resources.outputResource(program);
-  writeFileSync(binary, Buffer.from(program.generate()));
+  resources.outputResource(exe);
+  return Buffer.from(exe.generate());
 }

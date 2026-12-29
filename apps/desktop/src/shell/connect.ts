@@ -1,7 +1,9 @@
 // The window that connects a project (M13.05). The folder is picked in the system's dialog, the
 // change shown is what `taskville init` printed, and the yes answers that very run's question. The
 // page sends no path and nothing to compare: both are held here, in the run that waits.
+import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { claudeStart } from "@taskville/cli/src/commands/install-settings.ts";
 import { type BrowserWindow, dialog, ipcMain } from "electron";
 import {
   CHANGED,
@@ -11,6 +13,7 @@ import {
   PREVIEW,
   START,
   THERE,
+  toStart,
   visible,
   whyNot,
 } from "../rules/connect.ts";
@@ -26,6 +29,8 @@ export interface View {
   say: string;
   /** Whether something went wrong, which is read out at once. */
   failed?: boolean;
+  /** The line that starts Claude Code so that the app can answer it. */
+  start?: string;
   /** What `init` printed, whole. */
   change?: string;
   /** Its question: with one, there is a yes. */
@@ -59,6 +64,11 @@ export function createConnect({ home, engine, windowOptions }: ConnectDeps) {
     run = undefined;
   }
 
+  /** The folder is connected: `say`, how to start Claude Code there, and what `init` printed. */
+  const connected = (say: string, text: string): View => {
+    const line = claudeStart(join(home, "bridge-token"), process.platform === "win32");
+    return { ...toStart(say, text, line), change: visible(text), pick: true, close: "Close" };
+  };
   const failed = (say: string, pick = true): View => ({ say, failed: true, pick, close: "Close" });
 
   // After each wait, the window that asked is looked for again: nothing is started for one that
@@ -87,7 +97,7 @@ export function createConnect({ home, engine, windowOptions }: ConnectDeps) {
     }
     drop();
     if (step.code !== 0) return failed(whyNot(step.code, step.stderr));
-    return { say: THERE, change: visible(step.text), pick: true, close: "Close" };
+    return connected(THERE, step.text);
   }
 
   async function pick(): Promise<View | undefined> {
@@ -122,7 +132,7 @@ export function createConnect({ home, engine, windowOptions }: ConnectDeps) {
     drop();
     if (changedMeanwhile(step.code, step.stderr)) return preview(asking, waiting.folder, CHANGED);
     if (step.code !== 0) return failed(whyNot(step.code, step.stderr));
-    return { say: DONE, change: visible(step.text), pick: true, close: "Close" };
+    return connected(DONE, step.text);
   }
 
   async function first(): Promise<View> {
@@ -166,6 +176,8 @@ export function createConnect({ home, engine, windowOptions }: ConnectDeps) {
         window = undefined;
         drop();
       });
+      // With its page gone nobody can say yes or no: it closes, which is a no.
+      opened.webContents.once("render-process-gone", () => opened.destroy());
       try {
         await opened.loadFile(FILE);
         if (offered?.() === false) {

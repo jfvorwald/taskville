@@ -8,11 +8,13 @@ taskville doctor
 
 It prints one line per check, `ok` or `fail`, and a `fix:` line under each failure. Run `taskville doctor --json` for the same checks as JSON. The exit code is nonzero when any check fails. Pass `--home <dir>` if you use a non-default home. A command sends your token only to the engine that the home records as running, so `--url <base>` can only name that one.
 
+The `hooks` check looks for Claude Code's hooks only, not Codex's.
+
 Each check, with its fix:
 
 | Check | Fails with | Fix |
 | --- | --- | --- |
-| `node` | `Node <version> is outside <range>` | Install Node 26.8.x, for example `nvm install 26`, then run `pnpm bootstrap` again. |
+| `node` | `Node <version> is outside <range>` | Install Node 26.8.2 or a later 26, for example `nvm install 26`, then run `pnpm bootstrap` again. |
 | `web` | `web client is not built` | Run `pnpm bootstrap`, or `pnpm --filter @taskville/web build` from the checkout. |
 | `engine` | `no engine is running` or `no answer from <url>` | Run `taskville start`. Use the same `--home` as the engine. Where the message goes on to name a database, or says that the engine cannot read one, follow the `fix:` line instead. |
 | `engine` | `the engine at <url> rejected the token in <home>` | Run `taskville start` with the same `--home` as the running engine. Doctor reads the token from that home. |
@@ -32,6 +34,13 @@ Each check, with its fix:
 - **`start` says another `taskville start` holds the lock.** Wait a few seconds and try again. If it persists, check that no other `start` is running for the same home.
 - **Port in use.** Use `taskville start --port <N>` with a free port, and open that port's URL.
 - **An agent does not show up.** Confirm `taskville doctor` passes, that the repository is in a project, and that the session started after the hooks were installed.
-- **Prompts do not appear in the city.** Check the `hooks` and `engine` checks. Without a paired browser, Taskville shows the agent as needing you but cannot answer it; use the terminal.
+- **A Codex session does not show up.** Codex runs a new hook only after you trust it: start Codex, open `/hooks`, and trust the Taskville hooks.
+- **Prompts do not appear in the city.** Check the `hooks` and `engine` checks.
+- **A prompt cannot be answered in the browser.** The request says why. See [when a request cannot be answered here](pairing-and-prompts.md#when-a-request-cannot-be-answered-here). For Codex, click the project's button at the top before the prompt arrives.
+- **A request shows no input.** Read the reason on its card first. If privacy mode is on, turn **Hide code in the city** off in settings to review and answer. If the request is not held by Taskville, that changes nothing: answer it in the terminal, and start Claude Code [with the token](install.md#let-the-browser-answer-prompts) next time.
+- **The page says the engine is offline.** Start it again with `taskville start`. What is on the screen is what was last known.
+- **No sound or no notifications.** Both are off until you turn them on in settings. A notification appears only while you are not looking at the tab.
+- **The single keys do nothing.** Check **Single-key shortcuts** in settings, and that the focus is not in a text field or a dialog.
+- **The city is not drawn.** The browser could not draw it (it needs WebGL 2). Requests and agents are listed instead.
 - **Cancelling a computer that shares to a hosted relay.** Cancel its rig key at the relay first, and its pass once it has stopped. A cancelled key stops it at once. A cancelled pass only slows it, to one try every 5 minutes.
 - **Something else.** Run `taskville doctor --json` and include its output in an issue.

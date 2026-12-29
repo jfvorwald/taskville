@@ -46,12 +46,20 @@ describe("the Node the installed hooks run under", () => {
     expect(run("/r/apps/engine/src/a.ts", "process.execPath")).toBe("process.execPath");
   });
 
-  it("has to have reached both places that write it into a hook", () => {
+  it("has to have reached every place that writes it into a hook, Windows' own among them", () => {
     const { plugin, run } = rule();
     run("/r/apps/cli/src/commands/install.ts", "process.execPath");
     expect(() => plugin.check()).toThrow(/install-settings\.ts/);
     run("/r/apps/cli/src/commands/install-settings.ts", "process.execPath");
+    expect(() => plugin.check()).toThrow(/install-windows\.ts/);
+    run("/r/apps/cli/src/commands/install-windows.ts", "realpathSync.native(process.execPath)");
     expect(() => plugin.check()).not.toThrow();
+  });
+
+  it("finds them as the sources are", () => {
+    for (const file of ["install.ts", "install-settings.ts", "install-windows.ts"]) {
+      expect(source(`apps/cli/src/commands/${file}`)).toContain("process.execPath");
+    }
   });
 });
 

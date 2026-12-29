@@ -10,7 +10,8 @@ import { BY_LINK, hasOwnProject, NO_CITY, NOT_PROVEN } from "../rules/connect.ts
 import { answersAsTaskville, chooseEngine, lookAtHome, saysStopped } from "../rules/engine.ts";
 import { lookOrigin } from "../rules/launch.ts";
 import { type PairingLink, parsePairingLink } from "../rules/link.ts";
-import { type PageState, whyNotPaired } from "../rules/page.ts";
+import { createLosses } from "../rules/lost.ts";
+import { LEFT_RUNNING, type PageState, whyNotPaired } from "../rules/page.ts";
 import { LEAST, placeSmall, placeWindow } from "../rules/place.ts";
 import {
   createRecordRule,
@@ -34,7 +35,7 @@ import { createCityWindow, loadCity, lockCitySession, readPage } from "./city.ts
 import { createConnect } from "./connect.ts";
 import { createLogin, type Login } from "./login.ts";
 import { type OwnEngine, startOwnEngine } from "./own-engine.ts";
-import { createPageWindow, loadPage, type Page, servePage } from "./page.ts";
+import { type City, createPageWindow, loadPage, type Page, servePage } from "./page.ts";
 import { runTaskville } from "./taskville-run.ts";
 import { createTray } from "./tray.ts";
 
@@ -250,21 +251,96 @@ function setSmall(on: boolean): void {
 }
 
 let pageWindow: BrowserWindow | undefined;
+/** What the app's own page says, or said last. */
+let saying: Page = { state: "looking" };
+const pageAgain = createLosses();
 
-async function showPage(page: Page): Promise<void> {
+async function showPage(next: Page): Promise<void> {
   // An app that ends has nothing more to say: its engine's end is no news.
   if (quitting) return;
+  saying = next;
   if (pageWindow === undefined || pageWindow.isDestroyed()) {
     pageWindow = createPageWindow(windowOptions());
+    const made = pageWindow;
+    made.webContents.once("render-process-gone", () => pageLost(made));
   }
-  await loadPage(pageWindow, page);
-  unanswered = ["stopped", "failed", "problem"].includes(page.state);
-  reveal(pageWindow);
+  const window = pageWindow;
+  await loadPage(window, next);
+  // Meanwhile its process died, a city came, or there is something else to say: that is shown.
+  if (window !== pageWindow || saying !== next) return;
+  unanswered = ["stopped", "failed", "problem"].includes(next.state);
+  reveal(window);
   say();
 }
 
+/** The process of the app's own page died: a new window says the same. */
+function pageLost(window: BrowserWindow): void {
+  if (window !== pageWindow || quitting) return;
+  pageWindow = undefined;
+  if (window !== shown) window.destroy();
+  if (pageAgain()) return void showPage(saying);
+  void dialog.showMessageBox({
+    type: "error",
+    message: "Taskville's window stopped working several times in a row.",
+    detail: "Quit Taskville and start it again. If it stays so, restart the computer.",
+  });
+}
+
+/** A city comes: a page of the app's own that is still on its way does not. */
+function leavePage(): void {
+  const left = pageWindow;
+  pageWindow = undefined;
+  // One that is in front goes when the city is there.
+  if (left !== shown && left?.isDestroyed() === false) left.destroy();
+}
+
+/**
+ * A city's process has died since the person last asked for one. From then on every load of a city
+ * counts, whatever leads to it: `loadOnce` is the one place that all of them go through.
+ */
+let cityDied = false;
+const cityAgain = createLosses();
+
 /** Loads the engine's page in `store`, with the link if one is given, and shows it if paired. */
 async function showCity(at: string, store: string, link?: string): Promise<PageState> {
+  let state = await loadOnce(at, store, link);
+  for (let left = 3; state === "lost" && left > 0; left--) {
+    state = await loadOnce(at, store);
+    // The code may have been used before the page was lost: then the page is paired by now.
+    if (state === "unpaired" && link !== undefined) state = await loadOnce(at, store, link);
+  }
+  return state;
+}
+
+/** The process of the city in front died: it is loaded again. */
+async function cityLost(window: BrowserWindow, city: City): Promise<void> {
+  if (window !== shown || quitting) return;
+  cityDied = true;
+  await cityBack(city);
+}
+
+/**
+ * Loads a city that was in front from the same engine in the same store. Agents may wait at that
+ * engine: where it is the app's own, it is ended only if it says that the pairing is over.
+ */
+async function cityBack(city: City): Promise<void> {
+  const state = await showCity(city.at, city.store);
+  if (city.store === LINK_STORE && (await takenByHome(city.at))) return;
+  if (state === "paired") return;
+  if (state === "lost") {
+    return showPage({ state: "problem", message: whyNotPaired(state), city });
+  }
+  if (state !== "unpaired" && own?.link?.origin === city.at) {
+    return showPage({ state: "problem", message: LEFT_RUNNING, city });
+  }
+  return decide();
+}
+
+/** The city that the app's own page stands for, if it says that one did not come back. */
+const lostCity = () => (saying.state === "problem" ? saying.city : undefined);
+
+async function loadOnce(at: string, store: string, link?: string): Promise<PageState> {
+  if (cityDied && !cityAgain()) return "lost";
   const before = origin;
   origin = at;
   const window = createCityWindow(at, store, windowOptions());
@@ -279,12 +355,18 @@ async function showCity(at: string, store: string, link?: string): Promise<PageS
     throw error;
   });
   if (state === "paired") {
+    const city = { at, store };
+    window.webContents.once("render-process-gone", () =>
+      once(`lost ${window.id}`, () => orSay(() => cityLost(window, city), city)),
+    );
+    leavePage();
     reveal(window);
     // Not over an app that is in the tray.
     if (store === HOME_STORE && !away) void offerConnect();
   } else {
     window.destroy();
     origin = before;
+    if (state === "lost") cityDied = true;
   }
   return state;
 }
@@ -350,7 +432,12 @@ async function dropLink(at: string | undefined): Promise<void> {
   for (const [window, page] of linkPages) {
     if (page.at !== at) continue;
     if (window === shown) await showPage({ state: "looking" });
-    else if (!window.isDestroyed()) window.destroy();
+    // The page in its place may have been lost on its way: this one goes all the same.
+    if (window === shown) {
+      remember();
+      shown = undefined;
+    }
+    if (!window.isDestroyed()) window.destroy();
     await page.gone;
   }
   await session.fromPartition(LINK_STORE).clearStorageData({ origin: at });
@@ -381,7 +468,7 @@ async function stopOwn(): Promise<void> {
 
 /** Says that the app's own engine stopped, if that is still so of what is in front. */
 async function sayStopped(engine: OwnEngine): Promise<void> {
-  if (!saysStopped(engine, own, shown === pageWindow ? undefined : origin)) return;
+  if (!saysStopped(engine, own, shown === pageWindow ? lostCity()?.at : origin)) return;
   own = undefined;
   await showPage({ state: "stopped" });
 }
@@ -429,10 +516,13 @@ async function startAndShow(): Promise<void> {
   });
 }
 
-/** Runs a step that shows something: where it fails, that is said, and nothing is loaded. */
-const orSay = (step: () => Promise<void>): Promise<void> =>
+/**
+ * Runs a step that shows something: where it fails, that is said, and nothing is loaded. With
+ * `city`, another try loads that one.
+ */
+const orSay = (step: () => Promise<void>, city?: City): Promise<void> =>
   step().catch((error: unknown) =>
-    showPage({ state: "problem", message: redact(`Nothing was loaded. ${String(error)}`) }),
+    showPage({ state: "problem", message: redact(`Nothing was loaded. ${String(error)}`), city }),
   );
 
 const decide = (again = 0): Promise<void> => orSay(() => choose(again));
@@ -637,8 +727,18 @@ function start(): void {
     [...linkPages.values()].some((page) => page.at === origin) ? origin : "";
   lockCitySession(linkStore, linkOrigin, linkAllows, refused);
   servePage({
-    link: (given) => queued(() => useLink(given)),
-    retry: () => void queued(decide),
+    link: (given) =>
+      queued(() => {
+        cityDied = false;
+        return useLink(given);
+      }),
+    retry: () => {
+      const city = lostCity();
+      void queued(() => {
+        cityDied = false;
+        return city === undefined ? decide() : orSay(() => cityBack(city), city);
+      });
+    },
   });
   void queued(decide);
 }

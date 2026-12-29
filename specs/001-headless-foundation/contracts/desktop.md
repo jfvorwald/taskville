@@ -182,6 +182,7 @@ again and no field:
 | The exchange could not finish | pairing did not finish |
 | A kept session could not be checked | it could not be checked, and nothing was changed; with a button to try again |
 | The engine refused the code | the link was not accepted |
+| The process that drew the page died, and again in each load that followed by itself | the page stopped working several times within a minute |
 
 When the engine refuses a pairing that was in use, the app restarts its own engine and pairs again,
 or asks for a link if the engine is not its own. An engine the app starts is ended again unless its
@@ -209,6 +210,21 @@ The city window refuses, in either store: any other address (navigation, redirec
 request), new windows, every permission but the one below, downloads, webviews. FedCM is turned
 off (`--disable-features=FedCm`): it fetches from the address a page names, unseen by the rules
 for requests.
+
+**When the process that draws a window dies** (Chromium ended it, or the system did for want of
+memory) the window would stay as it was for good, and answer nothing. So the app opens another one:
+
+- its own page says again what it said last;
+- the city is loaded again from the same engine and the same store. The app's own engine is not
+  stopped for it, since agents may wait at it, also where it gives no answer just then: the app's
+  page says that it was left running, and "Try again" loads the same city. Only a page that says
+  its pairing is over leads to a new start, as [above](#pairing);
+- a link's code that was on its way is given again only if the page then says it holds no session;
+- the window that connects a project closes, which is a no. A command that already has its yes is
+  not ended.
+
+Each of the first two happens at most three times within a minute, whatever the page was doing when
+it died. After that the app says it, and waits for the person.
 
 **Not refused: WebRTC and WebTransport.** A page can open connections to other addresses that
 way, unseen by the app's rules for requests. This Chromium honours neither the policy that would
@@ -254,6 +270,7 @@ not as they were by then, the command writes no hooks, and the app shows the cha
 | Time | a preview that gives nothing for 30 s is ended and said to have taken too long. After a yes the app never ends the run, and quitting waits for its end |
 | What fails | one sentence with what to do. No pairing link is in it, and nothing of a settings file that cannot be read |
 | What is shown | controls, direction marks and characters of no width appear as `[U+202E]` and the like. U+FE0F after a sign that can be a picture stays |
+| How Claude Code is started | after a yes, and for a folder that is connected already, the line that starts Claude Code with the bridge token stands by itself above what was printed; one click selects it. The app makes it from its home and the command line's own words, and shows it only if the command printed the same line: it is never read out of the output, which holds names from a folder that may come from anybody. It names the token's file, never the token |
 | Way in | the menu entry "Connect a project..." (Ctrl/Cmd+O; on Linux and Windows the menu bar comes up with Alt); and by itself, once for a profile, at the first city of a home that has no project of its own. Only a window that came up counts. One that is only offered and is put away before its page is there is dropped, and offered another time |
 
 Only Claude Code's hooks are offered, as `init` does. Codex's are installed with `taskville install

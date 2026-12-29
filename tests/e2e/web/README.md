@@ -41,6 +41,50 @@ How it measures:
 - **CPU** is the whole browser (every process, GPU included) from CDP `SystemInfo.getProcessInfo`,
   as a percentage of one core. Expect about plus or minus 1 point of noise; note the machine load.
 
+## The README's pictures
+
+`docs/screenshots` shows the built client playing the invented moments of
+[fixtures/moments](../../../fixtures/moments/README.md) on a throwaway engine. From the repository
+root, with the browsers Playwright uses installed:
+
+```sh
+pnpm --filter @taskville/web build
+for name in everyday selected panel agents busy history settings compact phone walk; do
+  node tests/e2e/web/miniature/pictures.ts docs "$name"
+done
+```
+
+Each run takes about a minute and prints the new folder under `TMPDIR` that it wrote to. The first
+argument is a folder of pictures to set beside them; any folder without pictures of these names
+does. A picture that misses its moment is refused: run that replay again, on a quieter machine.
+The `walk` replay also takes pictures the README does not use, and they may be refused.
+
+| Replay | It writes | Copy it to `docs/screenshots` as |
+| --- | --- | --- |
+| `everyday` | `everyday.png` | `city-cyberpunk.png` |
+| `selected` | `selected.png` | `permission-card.png` |
+| `panel` | `panel.png` | `agent-live.png` |
+| `agents` | `agents.png` | `agent-list.png` |
+| `busy` | `busy.png` | `busy-city.png` |
+| `history` | `history.png` | `history.png` |
+| `settings` | `settings.png` | `settings.png` |
+| `compact` | `compact.png` | `small-window.png` |
+| `phone` | `phone.png` | `narrow-window.png` |
+| `walk` | `theme-aero-day.png`, `theme-solarpunk-day.png`, `theme-steampunk-day.png` | `theme-aero.png`, `theme-solarpunk.png`, `theme-steampunk.png` |
+| `walk` | `theme-cyberpunk-night.png` | `night-cyberpunk.png` |
+
+Then bring each under 400 KB by giving it a palette, with the `sharp` that the staging worker's
+tools already install:
+
+```sh
+sharp=$(ls -d "$PWD"/node_modules/.pnpm/sharp@*/node_modules/sharp | head -n 1)
+for file in docs/screenshots/*.png; do
+  node -e 'const [s, f] = process.argv.slice(1);
+    require(s)(f).png({ palette: true, quality: 90, effort: 10 }).toBuffer()
+      .then((b) => require("node:fs").writeFileSync(f, b));' "$sharp" "$file"
+done
+```
+
 ## Shared files
 
 `apps/web/e2e/engine.ts` must issue a pairing code named `web`: add `"web"` to `CODE_NAMES`. The
