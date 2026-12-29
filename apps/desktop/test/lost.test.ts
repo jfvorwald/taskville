@@ -12,13 +12,12 @@ it("loads again three times within a minute, and then no more", () => {
   expect(asked).toEqual([true, true, true, false, false]);
 });
 
-it("counts anew once a minute has gone by", () => {
+it("counts anew once a minute has gone by, whatever was turned down in between", () => {
   let now = 0;
   const again = createLosses(3, 60_000, () => now);
-  for (const at of [0, 1, 2]) {
+  const asked = [0, 1, 2, 50_000, 60_002].map((at) => {
     now = at;
-    again();
-  }
-  now = 60_002;
-  expect(again()).toBe(true);
+    return again();
+  });
+  expect(asked).toEqual([true, true, true, false, true]);
 });

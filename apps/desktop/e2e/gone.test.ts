@@ -4,7 +4,20 @@ import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { cleanUp, folder, freePort, pairings, record, startApp, until } from "./harness.ts";
+import {
+  alive,
+  cleanUp,
+  folder,
+  freePort,
+  html,
+  impostor,
+  pairings,
+  record,
+  startApp,
+  suspend,
+  until,
+  writeRecord,
+} from "./harness.ts";
 
 afterAll(cleanUp);
 
@@ -128,6 +141,93 @@ describe("the process behind a window dies", () => {
     await app.close();
   });
 
+  // Agents wait at an engine that is only slow to answer.
+  it("while the engine gives no answer: the engine is not stopped for that", async () => {
+    const { app, home, origin } = await cityApp();
+    const engine = record(home)?.pid as number;
+    const noAnswer = async () => {
+      const goOn = suspend(engine);
+      await kill(app);
+      const problem = await app.ownPage("problem");
+      expect(await problem.locator("#body").textContent()).toMatch(/left running/);
+      expect(alive(engine)).toBe(true);
+      return { goOn, problem };
+    };
+    const first = await noAnswer();
+    first.goOn();
+    await first.problem.getByRole("button", { name: "Try again" }).click();
+    await app.city(origin);
+    expect(record(home)?.pid).toBe(engine);
+
+    // It ends while its city is away: that is said, as it is of a city in front.
+    await noAnswer();
+    process.kill(engine, "SIGKILL");
+    await app.ownPage("stopped");
+    await app.close();
+  });
+
+  it("some while it loads and some later: they count together", async () => {
+    const { app, origin } = await cityApp();
+    await killAt(app, "did-finish-load", origin, 2);
+    await kill(app);
+    // The third load is left alone.
+    await until("both loads to be killed", async () => (await kills(app)) === 2);
+    await app.city(origin);
+    await kill(app);
+    const problem = await app.ownPage("problem");
+    expect(await problem.locator("#body").textContent()).toMatch(/^The page stopped working/);
+    await app.close();
+  });
+
+  // The home comes to record the address of a link: its page goes before anything else is shown.
+  it("of every page in place of a link's city: the home's city is shown all the same", async () => {
+    const home = folder("home");
+    const paired = html("paired", '<link rel="icon" href="data:,">');
+    const other = await impostor(
+      (_request, response) => {
+        response.writeHead(200, { "content-type": "text/html" });
+        response.end(paired);
+      },
+      0,
+      true,
+    );
+    const app = await startApp({ home, port: other.port, profile: folder("profile") });
+    const ask = await app.ownPage("ask");
+    await ask.getByLabel("Pairing link").fill(`${other.origin}/#pair=abc`);
+    await ask.getByLabel("Pairing link").press("Enter");
+    const page = await app.city(other.origin);
+    expect(await app.storeOf()).not.toMatch(/^home-/);
+    // The system's box is stood in for: without a screen there is none.
+    await app.app.evaluate(({ dialog }) => {
+      const boxes: string[] = [];
+      Object.assign(globalThis, { boxes });
+      dialog.showMessageBox = (async (box: Electron.MessageBoxOptions) => {
+        boxes.push(box.message);
+        return { response: 0, checkboxChecked: false };
+      }) as typeof dialog.showMessageBox;
+    });
+    // Electron tells of a load's end first and of the process after it, and promises neither order.
+    await app.app.evaluate(({ BrowserWindow }) => {
+      const { loadFile } = BrowserWindow.prototype;
+      BrowserWindow.prototype.loadFile = function (...given) {
+        const late = () => new Promise<void>((done) => setTimeout(done, 300));
+        return loadFile.apply(this, given).finally(late);
+      };
+    });
+    await killAt(app, "did-navigate", "state=looking", 1000);
+    writeRecord(home, other.origin);
+    await page.evaluate(() => void fetch("/after").catch(() => {}));
+    await until("the city from the home's store", async () =>
+      /^home-/.test((await app.storeOf()) ?? ""),
+    );
+    expect(await kills(app)).toBe(4);
+    expect(
+      await app.app.evaluate(() => (globalThis as never as { boxes: string[] }).boxes),
+    ).toEqual(["Taskville's window stopped working several times in a row."]);
+    await app.close();
+    await other.close();
+  });
+
   it("again and again: the city is not loaded without end, and the app says so", async () => {
     const { app, home, origin } = await cityApp();
     const engine = record(home)?.pid;
@@ -135,15 +235,13 @@ describe("the process behind a window dies", () => {
     await kill(app);
     const problem = await app.ownPage("problem");
     expect(await problem.locator("#body").textContent()).toMatch(/^The page stopped working/);
-    const tries = await kills(app);
-    expect(tries).toBeGreaterThan(0);
-    expect(tries).toBeLessThan(10);
+    expect(await kills(app)).toBe(3);
     await new Promise((done) => setTimeout(done, 1500));
-    expect(await kills(app)).toBe(tries);
-    expect(record(home)?.pid).toBe(engine);
+    expect(await kills(app)).toBe(3);
     await noMore(app);
     await problem.getByRole("button", { name: "Try again" }).click();
     await app.city(origin);
+    expect(record(home)?.pid).toBe(engine);
     await app.close();
   });
 

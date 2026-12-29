@@ -182,7 +182,7 @@ again and no field:
 | The exchange could not finish | pairing did not finish |
 | A kept session could not be checked | it could not be checked, and nothing was changed; with a button to try again |
 | The engine refused the code | the link was not accepted |
-| The process that drew the page died while it loaded, three times in a row | the page stopped working while it loaded |
+| The process that drew the page died, and again in each load that followed by itself | the page stopped working while it loaded |
 
 When the engine refuses a pairing that was in use, the app restarts its own engine and pairs again,
 or asks for a link if the engine is not its own. An engine the app starts is ended again unless its
@@ -215,14 +215,16 @@ for requests.
 memory) the window would stay as it was for good, and answer nothing. So the app opens another one:
 
 - its own page says again what it said last;
-- the city is loaded again from the same engine and the same store. The engine is not stopped or
-  started for it, since agents may wait at it, and no new pairing is made while the old one holds;
+- the city is loaded again from the same engine and the same store. The app's own engine is not
+  stopped for it, since agents may wait at it, also where it gives no answer just then: the app's
+  page says that it was left running, and "Try again" loads the same city. Only a page that says
+  its pairing is over leads to a new start, as [above](#pairing);
 - a link's code that was on its way is given again only if the page then says it holds no session;
 - the window that connects a project closes, which is a no. A command that already has its yes is
   not ended.
 
-Each of the first two happens at most three times within a minute. After that the app says it, and
-waits for the person.
+Each of the first two happens at most three times within a minute, whatever the page was doing when
+it died. After that the app says it, and waits for the person.
 
 **Not refused: WebRTC and WebTransport.** A page can open connections to other addresses that
 way, unseen by the app's rules for requests. This Chromium honours neither the policy that would

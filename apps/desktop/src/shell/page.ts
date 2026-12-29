@@ -7,6 +7,12 @@ const PRELOAD = fileURLToPath(new URL("./page/preload.js", import.meta.url));
 const ADDRESS = pathToFileURL(FILE).href;
 const PARTITION = "taskville-page";
 
+/** An engine's page, and the store it is loaded in. */
+export interface City {
+  at: string;
+  store: string;
+}
+
 export type Page =
   | { state: "starting" }
   /** In place of a link's page that is taken away, while an engine is chosen again. */
@@ -14,8 +20,11 @@ export type Page =
   | { state: "ask"; keys?: boolean | undefined }
   | { state: "revoked"; keys?: boolean | undefined }
   | { state: "failed"; message: string }
-  /** An engine whose page could not be shown, and not for want of a link. */
-  | { state: "problem"; message: string }
+  /**
+   * An engine whose page could not be shown, and not for want of a link. With `city`, another try
+   * loads that one again, and no engine is chosen.
+   */
+  | { state: "problem"; message: string; city?: City }
   | { state: "stopped" };
 
 /** The two calls of the bridge, taken from the app's own page only. */

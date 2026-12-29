@@ -43,6 +43,10 @@ const SENTENCES = {
   lost: "The page stopped working while it loaded, several times in a row. Try again. If it stays so, restart the computer.",
 } as const;
 
+/** Said where the app's own engine did not bring its city back. */
+export const LEFT_RUNNING =
+  "The city did not come back. Its engine was left running, since agents may wait at it: try again in a moment. If it stays so, quit Taskville and start it again.";
+
 export function whyNotPaired(state: Exclude<PageState, "paired">): string {
   // A page that still says "not paired" after a link did not get the code through.
   return SENTENCES[state === "unpaired" ? "failed" : state];

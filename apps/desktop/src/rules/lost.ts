@@ -5,7 +5,9 @@ export function createLosses(most = 3, ms = 60_000, now: () => number = Date.now
   let times: number[] = [];
   return () => {
     const at = now();
-    times = [...times.filter((time) => at - time < ms), at];
-    return times.length <= most;
+    times = times.filter((time) => at - time < ms);
+    if (times.length >= most) return false;
+    times.push(at);
+    return true;
   };
 }
