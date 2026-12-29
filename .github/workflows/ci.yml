@@ -43,6 +43,12 @@ jobs:
           cp "$(command -v node)" "$HOME/node-private/node"
           chmod 755 "$HOME/node-private/node"
           echo "$HOME/node-private" >> "$GITHUB_PATH"
+      - name: Use a Node that only this account can change (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          New-Item -ItemType Directory "$env:USERPROFILE\node-private" | Out-Null
+          Copy-Item (Get-Command node).Source "$env:USERPROFILE\node-private\node.exe"
+          "$env:USERPROFILE\node-private" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
 
