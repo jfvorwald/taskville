@@ -2,7 +2,7 @@
 export const DEFAULT_EDITOR_TEMPLATE = "vscode://file{path}";
 
 /** URL schemes an editor link may use. Anything else (javascript:, data:, https:...) is refused. */
-const EDITOR_SCHEMES: ReadonlySet<string> = new Set([
+export const EDITOR_SCHEMES: ReadonlySet<string> = new Set([
   "vscode",
   "vscode-insiders",
   "vscodium",

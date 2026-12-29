@@ -21,6 +21,14 @@ export type PairingState =
       keyListener?: boolean;
     };
 
+/**
+ * What the document says of the page's pairing, in `data-session`: a status, or why it failed.
+ * The desktop app reads it (M13.04). Never the secret.
+ */
+export function sessionMark(state: PairingState | { status: "checking" }): string {
+  return state.status === "failed" ? state.reason : state.status;
+}
+
 /** The browser pieces pairing needs, injectable so the logic runs without a browser. */
 export interface PairingEnv {
   location: { hash: string; pathname: string; search: string };

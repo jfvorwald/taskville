@@ -5,7 +5,14 @@ Global options: `--home <dir>` (default `$TASKVILLE_HOME` or `~/.taskville`),
 `$TASKVILLE_URL`, the `url` in `<home>/engine.json` (M7.08) when it is an `http:` URL on
 exactly `127.0.0.1` or `localhost` with an explicit port and no userinfo, and its `pid` is
 alive (`process.kill(pid, 0)`; EPERM counts as alive; the pid must be a positive integer up to 2147483647, since 0 and negatives signal whole process groups), then `http://127.0.0.1:4807`. A missing,
-malformed, stale or non-loopback `engine.json` is ignored silently. Only the URL's origin is used. A stale file left by a crash whose pid was reused looks live, so commands fail with the unreachable error naming that URL. An unreachable engine exits 3
+malformed, stale or non-loopback `engine.json` is ignored silently. The file is read as
+`taskville start` reads it (below), without waiting on what is no plain file and no further than
+64 KiB. Only a file or home that is not there counts as missing: any other failure to look at or
+read it is a refusal that names the file. A file that is read and is not a record (no JSON, over
+64 KiB, no loopback URL) is ignored: the engine writes a record whole, by a rename, so a broken one
+is nothing it left, and refusing it would stop every command until someone removed it. One that `start` would refuse is not taken for a missing one: a command that would send the
+token stops with the reason (exit 1) and sends nothing, and `doctor` says the reason; `--url` and
+`$TASKVILLE_URL` are taken as given. Only the URL's origin is used. A stale file left by a crash whose pid was reused looks live, so commands fail with the unreachable error naming that URL. An unreachable engine exits 3
 and the message names the base URL and `taskville start`. `--url` and `$TASKVILLE_URL` must be `http://127.0.0.1:<port>` or `http://localhost:<port>` (no userinfo, path or query); anything else exits 1 before any request, so the CLI token is never sent off the machine (M7.10). Under `pnpm taskville`, the working directory is `$INIT_CWD` (the folder pnpm was run from) when the process runs in the checkout root; elsewhere `INIT_CWD` is ignored.
 `--piped`, first of all arguments, is for a program that shows a command to a person and passes on
 the answer (the desktop app, M13.05): stdout is JSON lines, `{"text": ...}` for what is printed and
@@ -16,8 +23,8 @@ Human output to stdout, diagnostics to stderr. Every request sends
 
 | Command | Behavior | Exit codes |
 | --- | --- | --- |
-| `taskville start [--port N] [--no-open] [--verbose]` | M7.08. The engine in the foreground for a person at a terminal; same engine as `serve --headless`. Builds the web client once (one "Building..." line) when it is missing and the CLI runs from a source checkout, and otherwise fails with one sentence mentioning the web client. Opens the one-time pairing URL in the default browser when stdout is a terminal (not with `--no-open`; the link is printed if the browser cannot be opened). Console output is a short banner (URL, home, how to pair again, Ctrl-C) and plain-sentence warnings; JSON log lines go to `<home>/logs/engine.log` (file 0600, folder 0700), and `--verbose` also prints them to stderr. If `<home>/engine.json` names a live engine (pid alive and `/health` answers), prints its URL and "press p" for a new link and exits without starting another. A port in use fails with one sentence naming the port and `--port` | 0 on clean shutdown or when an engine is already running, 1 on startup failure |
-| `taskville serve --headless [--port N] [--verbose]` | Runs the engine in the foreground on `127.0.0.1` (any other host is refused); creates home, DB, token, the built-in Unsorted project on first run; rebuilds stale projections before listening; prints the one-time browser pairing URL `http://127.0.0.1:<port>/#pair=<code>` and that it is valid for 10 minutes. Without a terminal on stdout, JSON log lines go to stderr; on a terminal it is quiet like `start` (log file, `--verbose`). Writes `<home>/engine.json` (`{url, pid, startedAt}`, 0600) once listening and removes it on clean shutdown, as `start` does. Reports a live engine instead of starting a second one | 0 on clean shutdown (SIGINT/SIGTERM), 1 on startup failure |
+| `taskville start [--port N] [--no-open] [--verbose]` | M7.08. The engine in the foreground for a person at a terminal; same engine as `serve --headless`. Builds the web client once (one "Building..." line) when it is missing and the CLI runs from a source checkout, and otherwise fails with one sentence mentioning the web client. Opens the one-time pairing URL in the default browser when stdout is a terminal (not with `--no-open`; the link is printed if the browser cannot be opened). Console output is a short banner (URL, home, how to pair again, Ctrl-C) and plain-sentence warnings; JSON log lines go to `<home>/logs/engine.log` (file 0600, folder 0700), and `--verbose` also prints them to stderr. If `<home>/engine.json` names a live engine (M13.04: its pid may be signalled, or on Windows exists, on Linux has not ended unreaped, and the engine at the URL proves it holds the record's `proof` ([desktop.md](desktop.md#the-proof)); an engine whose record has none, from before M13.04, is taken by `/health` there refusing a caller with no credential with `401` and `error.code` `unauthorized`; no redirect is followed; `localhost` is read as `127.0.0.1`), prints its URL and "press p" for a new link and exits without starting another. Where the recorded process runs and `/health` gives no answer within 2 s, asked twice, it says that the engine recorded in that file does not answer, to try again, and to end the process of that number if it stays so and is Taskville's engine; no engine starts (exit 1, `serve` too); any other answer that is not the engine's counts as not live. On Linux and macOS a home that is not this account's own folder or is a link, and an `engine.json` that another account could have written (the home writable by others; the file not this account's own plain file, writable by others or a link), are refused with why, as is a home or record that cannot be looked at for another reason than not being there; no engine starts (exit 1, `serve` too). A home of this account that others can write and that holds no `engine.json` is used, and tightened to 0700. A port in use fails with one sentence naming the port and `--port` | 0 on clean shutdown or when an engine is already running, 1 on startup failure |
+| `taskville serve --headless [--port N] [--verbose]` | Runs the engine in the foreground on `127.0.0.1` (any other host is refused); creates home, DB, token, the built-in Unsorted project on first run; rebuilds stale projections before listening; prints the one-time browser pairing URL `http://127.0.0.1:<port>/#pair=<code>` and that it is valid for 10 minutes. Without a terminal on stdout, JSON log lines go to stderr; on a terminal it is quiet like `start` (log file, `--verbose`). Writes `<home>/engine.json` (one line, `{url, pid, startedAt, keyListener, proof}`, 0600; `proof` is this start's key, 32 random bytes in base64url, never logged or printed) once listening and removes it on clean shutdown, as `start` does. Reports a live engine instead of starting a second one | 0 on clean shutdown (SIGINT/SIGTERM), 1 on startup failure |
 | `taskville project add --name <name> [--id <id>] [--root <dir>]...` | Adds a project (FR-011) through `POST /v1/projects`; `--root` repeats; relative roots are resolved to absolute paths | 0 ok, 2 project exists, 3 unreachable, 5 auth failure |
 | `taskville project list` | One line per project: id, name, roots, head; Unsorted is always listed | 0 ok, 3 unreachable, 5 auth failure |
 | `taskville status --project <id> [--all]` | Indented tree (FR-012, below) | 0 ok, 2 unknown project, 3 unreachable, 5 auth failure |
@@ -48,8 +55,14 @@ access list when it creates the folder: the folder, and every missing folder on 
 made with that list in one call. A folder that was there is only checked, never changed. The check
 runs with the Windows PowerShell of the system folder, once per process: at every start of the
 engine (`start`, `serve`), in the `watch` commands, and where `install` reads `config.json`, before
-it opens one; right before `start` and `serve` write the tokens it looks again. Other commands read
-the CLI token without it, as they read it without a mode check elsewhere.
+it opens one; right before `start` and `serve` write the tokens it looks again. A command that looks
+up the engine in `<home>/engine.json` makes it too, before it reads the record and only where there
+is one: a home or a record that another account may open or owns, a home that is a link, and a
+record that is no plain file are refused with why, as on Linux and macOS, and nothing is sent to an
+address from it. So each such command starts PowerShell once while an engine is recorded. With
+nothing recorded nothing is checked, also where the folder is another account's, which Linux and
+macOS refuse. Where no engine is looked up, the CLI token is read without the check, as it is read
+without a mode check elsewhere.
 
 Before any command reads from the folder, the way to it is looked at, once. Every command turns
 away there, `install`, `uninstall` and `doctor` too, with nothing looked up past it: a folder on a
@@ -105,9 +118,11 @@ and the sentence, and exits 0. Four cases exit 5 and never say "off":
 - the lock cannot be removed (a process is named only where the folder passes the check).
 
 A running `watch on` holds the folder it started in, and ends within about a second when the path as
-it was given no longer leads there, or now leads to a share or a network drive, or where that cannot
-be told. Where the way to that folder itself has, it ends without reading or removing anything
-in it. Each drive's kind is asked once in a run.
+it was given no longer leads there, or now leads to a share or a network drive, or is itself a link,
+also one back to the same folder, or where that cannot be told. Where the way to that folder itself
+has, or the folder's place is taken by a link, it ends without reading or removing anything in it.
+Where the folder moved while the question was open, nothing is shared and nothing is written. Each
+drive's kind is asked once in a run.
 
 Not checked: what another program adds while Taskville runs (the next start or `watch` command sees
 it). Backup Operators can read past any access list.

@@ -9,15 +9,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 import {
   openPrivateHome,
   presentHomeProblem,
-  type RunPowerShell,
-  runPowerShell,
   untrustedWay,
   wayProblem,
 } from "@taskville/engine/src/config/private-files.ts";
 import type { ProjectsResponse } from "@taskville/protocol";
 import { LiveEngineClient } from "../city-stream.ts";
 import { isAbort } from "../client.ts";
-import { discoverUrl, type Io, parseCommand, printJson } from "../context.ts";
+import { discover, discoverUrl, type Io, parseCommand, printJson } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { type RelayAddress, relayAddress } from "../watch/address.ts";
 import { type Names, readNames, setName } from "../watch/names.ts";
@@ -170,10 +168,9 @@ const alreadyOn = (record: WatchRecord): never =>
 
 /** The address of the engine found in the home. */
 function engineUrl(io: Io, home: string): string {
-  return (
-    discoverUrl(io, home) ??
-    fail("No engine is running; `taskville start` runs one", EXIT.unreachable)
-  );
+  const found = discover(io, home);
+  if (typeof found === "object") return fail(found.refused);
+  return found ?? fail("No engine is running; `taskville start` runs one", EXIT.unreachable);
 }
 
 async function on(io: WatchIo, args: string[]): Promise<number> {
@@ -199,11 +196,17 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
   // Before the yes or no question, which reads the input too.
   if (needsKey(home, relay)) refuseToAskDebugged(io);
 
+  const at = movement(io, home, context.given);
   let release: (() => void) | undefined;
   try {
     // Everything that asks, and everything before it. Nothing is shared yet.
     try {
       await consent(io, home, relay, values.yes === true);
+      // The question can stand for long: nothing is written where the folder has moved meanwhile.
+      if (at.moved()) {
+        io.stderr(`${context.given} no longer leads to ${home}.\n`);
+        return notShared(io);
+      }
       // Before the key is stored, so that two who ask at once cannot replace each other's.
       release = await takeLock(home);
       await lastOneEnded(io, home);
@@ -214,10 +217,10 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
       if (io.signal?.aborted || isAbort(error)) return notShared(io);
       throw error;
     }
-    return await share(io, home, context.given, relay);
+    return await share(io, home, context.given, relay, at);
   } finally {
-    // Releasing reads the lock, which is not done through a home that has left this computer.
-    if (!away(io, home)) release?.();
+    // Releasing reads the lock, which is not done in a folder that may not be looked into.
+    if (!at.lost()) release?.();
   }
 }
 
@@ -391,33 +394,42 @@ function folderAt(path: string): string {
   }
 }
 
-/** On Windows, whether the way to `path` leads off this computer just now, or cannot be told. */
-const away = (io: Io, path: string, run = io.checkWindows) =>
-  (io.platform ?? process.platform) === "win32" && wayProblem(path, run) !== undefined;
+/**
+ * On Windows, whether `path` may not be looked into just now, by the door's rules: its way leads off
+ * this computer or cannot be told, or it is itself a link.
+ */
+function away(io: Io, path: string): boolean {
+  if ((io.platform ?? process.platform) !== "win32") return false;
+  if (wayProblem(path, io.checkWindows) !== undefined) return true;
+  try {
+    return lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+  } catch {
+    return true;
+  }
+}
 
-/** Asks about each drive once: the way is looked along with every beat. */
-function askingOnce(run: RunPowerShell): RunPowerShell {
-  const said = new Map<string, string | undefined>();
-  return (script, env) => {
-    const drive = env.TASKVILLE_DRIVE ?? "";
-    if (!said.has(drive)) said.set(drive, run(script, env));
-    return said.get(drive);
-  };
+/** Watches whether the folder held is still the one the path as given names. */
+function movement(io: Io, home: string, given: string) {
+  const held = folderAt(home);
+  // Once the held folder has left, no path in it is looked at again.
+  let left = false;
+  const lost = () => (left ||= away(io, home));
+  // The way first: past what may not be looked into, nothing is looked up.
+  const moved = () => lost() || away(io, given) || folderAt(given) !== held;
+  return { lost, moved };
 }
 
 /**
  * Publishes until Ctrl-C, `watch off`, a refused key, or the path as given leading elsewhere:
  * `watch off` follows that path, and would not find the lock.
  */
-async function share(io: WatchIo, home: string, given: string, relay: string): Promise<number> {
-  const held = folderAt(home);
-  const drives = askingOnce(io.checkWindows ?? runPowerShell);
-  // The way first: past a link that now leads off this computer, or where that cannot be told,
-  // nothing is looked up, and sharing ends. Where the held folder's own way has left, no path in it
-  // is looked at again.
-  let left = false;
-  const lost = () => (left ||= away(io, home, drives));
-  const moved = () => lost() || away(io, given, drives) || folderAt(given) !== held;
+async function share(
+  io: WatchIo,
+  home: string,
+  given: string,
+  relay: string,
+  { lost, moved }: ReturnType<typeof movement>,
+): Promise<number> {
   let publisher: Publisher | undefined;
   const run = randomUUID();
   /** Never the state of a `watch on` that came after this one. */

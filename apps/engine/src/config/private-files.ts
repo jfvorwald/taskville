@@ -217,8 +217,12 @@ interface Item extends Folder {
 const SID = /^S-1-\d+(-\d+)*$/;
 const ENTRY = /^([ADX]);(-?\d+);(\d+);(S-1-\d+(?:-\d+)*)?$/;
 const KEEPS_LISTS = /^(NTFS|ReFS)$/i;
-/** `\\server\share` with either slash; `\\?\C:\` is a drive of this computer. */
-const SHARE = /^[\\/]{2}(?![?.][\\/][A-Za-z]:)/;
+/**
+ * `\\server\share` with either slash; `\\?\C:\` is a drive of this computer. And `\??\`, as a link's
+ * target comes back where Node did not undo it (it does for a drive and for UNC): it can name any
+ * device, a share among them.
+ */
+const SHARE = /^(?:[\\/]{2}(?![?.][\\/][A-Za-z]:)|\\\?\?\\)/;
 
 /** A folder's owner and entries, or undefined unless every one is understood. */
 function parseList(
@@ -480,6 +484,9 @@ function passedThrough(
 const DRIVE_KIND = `[Console]::Out.Write([string][IO.DriveInfo]::new($env:TASKVILLE_DRIVE).DriveType)`;
 const LOCAL_DRIVES = ["Fixed", "Removable", "Ram", "CDRom"];
 
+/** What each drive was said to be: asked once in a run, also where a way is looked along often. */
+const driveKinds = new WeakMap<RunPowerShell, Map<string, string>>();
+
 /**
  * Whether the way `path` names stays on drives of this computer, a drive letter that is no network
  * drive, through every link on it. `away`: it leads to a share, a device or a network drive.
@@ -487,7 +494,8 @@ const LOCAL_DRIVES = ["Fixed", "Removable", "Ram", "CDRom"];
  * rules of Windows are tried elsewhere, `/x` is local.
  */
 function offDrives(path: string, run: RunPowerShell): "away" | "unseen" | undefined {
-  const kinds = new Map<string, boolean>();
+  const kinds = driveKinds.get(run) ?? new Map<string, string>();
+  driveKinds.set(run, kinds);
   let network = false;
   // Windows runs from it, so it is no network drive, and nothing needs to be asked.
   const system = /^[A-Za-z]:/.exec(process.env.SystemRoot ?? "")?.[0].toUpperCase();
@@ -495,14 +503,13 @@ function offDrives(path: string, run: RunPowerShell): "away" | "unseen" | undefi
     const drive = /^[A-Za-z]:(?=[\\/])/.exec(at)?.[0].toUpperCase();
     if (drive === undefined) return process.platform !== "win32" && /^\/(?!\/)/.test(at);
     if (drive === system) return true;
-    let known = kinds.get(drive);
-    if (known === undefined) {
-      const kind = run(DRIVE_KIND, { TASKVILLE_DRIVE: `${drive}\\` }) ?? "";
-      known = LOCAL_DRIVES.includes(kind);
-      network ||= kind === "Network";
-      kinds.set(drive, known);
+    let kind = kinds.get(drive);
+    if (kind === undefined) {
+      kind = run(DRIVE_KIND, { TASKVILLE_DRIVE: `${drive}\\` }) ?? "";
+      kinds.set(drive, kind);
     }
-    return known;
+    network ||= kind === "Network";
+    return LOCAL_DRIVES.includes(kind);
   };
   if (SHARE.test(path)) return "away";
   // Windows drops `..` by the text of a path, before it follows any link on it.

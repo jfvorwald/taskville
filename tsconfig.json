@@ -12,5 +12,5 @@
     "tests/perf",
     "*.ts"
   ],
-  "exclude": ["apps/web"]
+  "exclude": ["apps/web", "apps/desktop/src/shell", "apps/desktop/e2e", "apps/desktop/electron"]
 }

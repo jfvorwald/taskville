@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { configDefaults, defineConfig } from "vitest/config";
 
 const names = ["protocol", "domain", "adapters", "demo"].map((n) => `packages/${n}`);
-const apps = ["engine", "cli", "web", "relay"].map((n) => `apps/${n}`);
+const apps = ["engine", "cli", "web", "relay", "desktop"].map((n) => `apps/${n}`);
 const deploys = ["staging"].map((n) => `deploy/${n}`);
 const scripts = ["retro", "bootstrap"].map((n) => `scripts/${n}`);
 

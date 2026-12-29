@@ -38,7 +38,13 @@ function writeRawEngineJson(home: Home, body: string): void {
 
 /** Writes engine.json the way `serve` does (apps/cli/src/commands/serve.ts writeRuntimeInfo). */
 function writeEngineJson(home: Home, url: string, pid: number): void {
-  const info = { url, pid, startedAt: new Date().toISOString(), keyListener: false };
+  const info = {
+    url,
+    pid,
+    startedAt: new Date().toISOString(),
+    keyListener: false,
+    proof: "Kq3_vD-8pVfOeXn1cZbT2sYh7mJwRr4aLuG0iN5oQkE",
+  };
   writeFileSync(join(home.home, "engine.json"), `${JSON.stringify(info)}\n`, { mode: 0o600 });
 }
 

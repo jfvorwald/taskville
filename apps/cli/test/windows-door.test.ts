@@ -254,6 +254,68 @@ describe.runIf(process.platform !== "win32")(
       60_000,
     );
 
+    /** The home moved aside, and a junction to it in its place: `watch off` refuses that. */
+    function junctionInItsPlace(home: string) {
+      const aside = `${home}-aside`;
+      renameSync(home, aside);
+      seen.paths.length = 0;
+      symlinkSync(aside, home, "junction");
+      cleanup.push(() => {
+        rmSync(home);
+        renameSync(aside, home);
+      });
+      return aside;
+    }
+
+    it("ends the sharing where a junction takes the home's place", async () => {
+      const engine = await engineWithProject();
+      const { said, running, wait } = await on(engine, engine.home, windows());
+
+      junctionInItsPlace(engine.home);
+
+      await vi.waitFor(() => expect(said.out).toContain("Sharing is off."), wait);
+      expect(await running).toBe(0);
+      expect(under(engine.home)).toEqual([]);
+    }, 60_000);
+
+    it("shares nothing where the home is moved while the question is open", async () => {
+      const engine = await engineWithProject();
+      const relay = await testRelay();
+      cleanup.push(() => relay.close());
+      putKey(engine.home, rigKey());
+      const said = { err: "", code: undefined as number | undefined, aside: "" };
+      const abort = new AbortController();
+      const running = run(["watch", "on", "--relay", relay.url, "--home", engine.home], {
+        stdout: () => {},
+        stderr: (text) => {
+          said.err += text;
+        },
+        env: {},
+        cwd: dirname(engine.home),
+        signal: abort.signal,
+        platform: "win32",
+        checkWindows: windows(),
+        stdoutIsTTY: true,
+        confirm: async () => {
+          said.aside = junctionInItsPlace(engine.home);
+          return true;
+        },
+      } as WatchIo).then((code) => {
+        said.code = code;
+      });
+      cleanup.push(() => {
+        abort.abort();
+        return running;
+      });
+
+      const wait = { timeout: 20_000, interval: 50 };
+      await vi.waitFor(() => expect(said.code, said.err).toBeDefined(), wait);
+      expect(said.code).not.toBe(0);
+      expect(said.err).toContain("Nothing is shared");
+      expect(under(engine.home)).toEqual([]);
+      expect(existsSync(join(said.aside, "watch.lock"))).toBe(false);
+    }, 60_000);
+
     // Only this account or an administrator can do this: the order is what is held to.
     it.each(targets)(
       "where the home itself becomes a link to %s, touches nothing in it",
