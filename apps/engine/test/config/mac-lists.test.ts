@@ -8,6 +8,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -213,6 +214,17 @@ describe("openPrivateHome on a Mac", () => {
   };
   const open = (home: string, ...entries: string[]) =>
     openPrivateHome(home, { platform: "darwin", acl: (path) => listed(path, ...entries) });
+
+  // `ls` prints a link with where it leads. Whoever uses the home refuses a link, and says so.
+  it.skipIf(process.platform === "win32")(
+    "says nothing of the list of a home that is a link",
+    () => {
+      const dir = temp();
+      symlinkSync(temp(), join(dir, "home"));
+      const acl = (path: string) => listed(`${path} -> elsewhere`);
+      expect(openPrivateHome(join(dir, "home"), { platform: "darwin", acl })).toBeUndefined();
+    },
+  );
 
   it("makes a missing home, and refuses it where it was handed a list that lets others in", () => {
     const home = join(temp(), "a", "b", "home");

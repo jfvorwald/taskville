@@ -794,6 +794,8 @@ export function openPrivateHome(home: string, options: PrivateOptions = {}): str
   if (platform === "darwin" && acl !== undefined) {
     try {
       mkdirSync(home, { recursive: true, mode: 0o700 });
+      // A home is no link: whoever uses it says so, and `ls` would show the link's own list.
+      if (lstatSync(home).isSymbolicLink()) return undefined;
     } catch {
       // Whoever writes there next fails the same way, and says why.
       return undefined;

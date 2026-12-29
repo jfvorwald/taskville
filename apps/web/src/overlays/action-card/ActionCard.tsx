@@ -183,12 +183,16 @@ function sinceSent(state: ProjectState | null | undefined, requestId: string): s
   const after = (time: string | undefined) => time !== undefined && compareTimestamps(time, at) > 0;
   const session = recordOf(state?.sessions, request.sessionId ?? "");
   if (after(session?.endedAt)) return "Sent. The session has ended since.";
-  if (after(session?.lastTurnEventAt)) return "Sent. The turn has ended since.";
+  // The turn is the owner's: a helper's request is in the session of whoever sent it.
+  if (session?.agentId === request.agentId && after(session?.lastTurnEventAt)) {
+    return "Sent. The turn has ended since.";
+  }
   const stepped = Object.values(state?.toolCalls ?? {}).some(
     (call) =>
       call.agentId === request.agentId &&
       call.sessionId === request.sessionId &&
-      (call.phase === "succeeded" || call.phase === "failed") &&
+      call.phase !== "running" &&
+      call.phase !== "unfinished" &&
       after(call.finishedAt),
   );
   return stepped ? "Sent. The agent has finished a step since." : STATUS_TEXT.sent;

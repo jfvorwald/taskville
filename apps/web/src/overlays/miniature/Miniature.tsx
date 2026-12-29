@@ -176,7 +176,7 @@ export function Miniature({
   connectionOf,
   lineCounts = movementLineCounts,
 }: MiniatureProps) {
-  const { rows, breakTime, listed } = useCardList({
+  const { rows, breakTime, listed, heeded } = useCardList({
     store,
     projects,
     connectionOf,
@@ -535,7 +535,7 @@ export function Miniature({
     return () => window.removeEventListener("keydown", close, true);
   }, [open]);
   const asked = useSyncExternalStore(selectionStore.subscribe, selectionStore.getRequest);
-  const chosen = chosenCards(cards, selection.selectedId, asked);
+  const chosen = chosenCards(cards, selection.selectedId, heeded(asked, cards));
   const lit = (card: Card) => card.key === pointed || chosen.has(card.key);
   // The same function all along, so that a card is not built again for it.
   const select = useRef(selection.select);

@@ -6,6 +6,7 @@ import type { DataStore } from "../../data/store.ts";
 import { useOptionalSession } from "../../pairing/session.tsx";
 import { type ProjectsSource, storeProjects } from "../../wiring/agentWords.ts";
 import { formatWaiting } from "../action-card/format.ts";
+import { setAsideNow } from "../action-card/target.ts";
 import { named } from "../project-picker/registry.ts";
 import { getSettingsStore } from "../settings/store.ts";
 import { type Card, createCardModel } from "./model.ts";
@@ -83,7 +84,17 @@ export function useCardList(props: CardListProps) {
       now: at,
       timeZone,
     });
-  return { rows, breakTime, listed };
+  /**
+   * The request asked for, where the panel keeps to it. Under strict attribution a guess asks
+   * nobody, and the panel turns to another of the person's (`cardTarget`).
+   */
+  const heeded = (asked: string | undefined, cards: readonly Card[]): string | undefined => {
+    if (asked === undefined || !strictAttribution) return asked;
+    const at = cards.find((card) => card.agentId === selectedId)?.projectId;
+    const requests = source().find(({ projectId }) => projectId === at)?.state.requests ?? {};
+    return setAsideNow(requests, asked, true, undefined) ? undefined : asked;
+  };
+  return { rows, breakTime, listed, heeded };
 }
 
 /** How long a request has waited, as its card says it; nothing where nobody was told since when. */

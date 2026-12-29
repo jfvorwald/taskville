@@ -2929,7 +2929,7 @@ describe("ActionCard: what became of an answer (M11.59)", () => {
           "req-1": { ...state.requests["req-1"], state: "answered_here", resolvedAt: at(0) },
         },
         toolCalls: Object.fromEntries(calls.map((c) => [c.id, c])),
-        sessions: { "sess-1": { id: "sess-1", ...session } },
+        sessions: { "sess-1": { id: "sess-1", agentId: "a1", ...session } },
       } as never,
     });
   }
@@ -2971,9 +2971,14 @@ describe("ActionCard: what became of an answer (M11.59)", () => {
     // The recording keeps one finished call for each agent, the last.
     ["a later call finished", [call({ id: "c2", startedAt: at(1000) })], {}, STEP],
     ["another command finished", [call({ id: "c2", summary: "pnpm lint" })], {}, STEP],
+    // As Codex reports each of its calls: it says not how it went.
+    ["a call returned", [call({ phase: "returned" })], {}, STEP],
     ["the turn ended", [call()], { lastTurnEventAt: at(3000) }, "Sent. The turn has ended since."],
     ["the session ended", [call()], { endedAt: at(3000) }, "Sent. The session has ended since."],
     ["nothing was recorded", [], { lastTurnEventAt: at(-3000) }, UNCONFIRMED],
+    // A helper works on in the session of another, whose turn it is that ended.
+    ["another's turn ended", [], { agentId: "a2", lastTurnEventAt: at(3000) }, UNCONFIRMED],
+    ["a call has no known end", [call({ phase: "unfinished" })], {}, UNCONFIRMED],
     ["a call still runs", [call({ phase: "running", finishedAt: undefined })], {}, UNCONFIRMED],
     ["a call ended before the answer", [call({ finishedAt: at(-1000) })], {}, UNCONFIRMED],
     ["another helper's finished", [call({ id: "c2", agentId: "a2" })], {}, UNCONFIRMED],
