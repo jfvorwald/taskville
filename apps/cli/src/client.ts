@@ -25,6 +25,17 @@ import {
 
 export const DEFAULT_URL = "http://127.0.0.1:4807";
 
+/** This computer's own token file is of no use: nothing was sent, so no engine refused anything. */
+export class NoToken extends CliError {
+  /** What helps, as `doctor` puts it after `fix:`. */
+  readonly fix: string;
+
+  constructor(why: string, fix: string) {
+    super(EXIT.auth, why);
+    this.fix = fix;
+  }
+}
+
 /** Reads the token without creating it: only `taskville start` creates the home. */
 export function readToken(home: string): string {
   const path = join(home, "token");
@@ -32,12 +43,18 @@ export function readToken(home: string): string {
   try {
     token = readFileSync(path, "utf8").trim();
   } catch {
-    throw new CliError(
-      EXIT.auth,
+    // A running engine writes no new one: `start` would only find it.
+    throw new NoToken(
       `No token at ${path}; start the engine with \`taskville start\` (or pass --home)`,
+      "stop the running engine, then taskville start",
     );
   }
-  if (token === "") throw new CliError(EXIT.auth, `The token file ${path} is empty`);
+  if (token === "") {
+    throw new NoToken(
+      `The token file ${path} is empty`,
+      "delete that file, stop the running engine, then taskville start",
+    );
+  }
   return token;
 }
 
@@ -103,6 +120,11 @@ export class EngineClient {
     this.#signal = options.signal;
     this.#io = options.io ?? {};
     this.#askedBy = options.askedBy;
+  }
+
+  /** Throws why nothing would be sent, as far as the record alone tells. Nothing is asked. */
+  check(): void {
+    this.#recorded();
   }
 
   /** Sends a request; returns the response for 2xx and throws a CliError otherwise. */
@@ -188,7 +210,7 @@ export class EngineClient {
       // `start` alone would find it running, and leave it. Only the number was looked at.
       throw new CliError(
         EXIT.unreachable,
-        `The engine recorded in ${file} was started by an older Taskville and cannot prove itself, so nothing was sent; if process ${record.pid} is Taskville's engine, end it; then run \`taskville start\``,
+        `The record in ${file} holds no usable proof, so nothing was sent; the engine may be from an older Taskville: if process ${record.pid} is Taskville's engine, end it; then run \`taskville start\``,
       );
     }
     return { ...record, proof };

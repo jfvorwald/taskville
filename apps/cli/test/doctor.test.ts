@@ -418,10 +418,10 @@ describe("taskville doctor real engine probe", () => {
     }
   });
 
-  it("a server that answers 401 is also a token failure", async () => {
+  it.each([401, 403])("a server that answers %i is also a token failure", async (status) => {
     const stub = createServer(
       proving((_req, res) => {
-        res.statusCode = 401;
+        res.statusCode = status;
         res.end("{}");
       }),
     );
@@ -439,6 +439,31 @@ describe("taskville doctor real engine probe", () => {
       expect(engine).not.toMatch(/no answer/i);
     } finally {
       await new Promise((done) => stub.close(done));
+    }
+  });
+
+  it.each([
+    ["is not there", undefined, "No token at", "stop the running engine, then taskville start"],
+    ["is empty", "", "is empty", "delete that file, stop the running engine, then taskville start"],
+  ])("says of a token file that %s what is wrong with it", async (_name, content, why, fix) => {
+    const stub = createServer(proving((_req, res) => res.end("{}")));
+    await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${(stub.address() as { port: number }).port}`;
+      const home = tempDir("taskville-doctor-nofile-");
+      dirs.push(home);
+      if (content !== undefined) writeFileSync(join(home.path, "token"), content, { mode: 0o600 });
+      recordEngine(home.path, url);
+      const r = await doctorOn(home.path, url);
+      const engine = line(r.stdout, "engine") ?? "";
+      expect(r.code).toBe(1);
+      expect(engine).toContain(why);
+      expect(engine).toContain(join(home.path, "token"));
+      // Nothing was sent, so nothing was rejected.
+      expect(engine).not.toContain("rejected");
+      expect(engine).toContain(`fix: ${fix}`);
+    } finally {
+      await new Promise((resolve) => stub.close(resolve));
     }
   });
 

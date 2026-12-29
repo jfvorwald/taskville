@@ -13,7 +13,7 @@ import { onLocalDrive, presentHomeProblem } from "@taskville/engine/src/config/p
 import { resolveWebDir } from "@taskville/engine/src/config/web-dir.ts";
 import { containsFolder } from "@taskville/engine/src/sources/claude-code/resolve-project.ts";
 import type { ProjectsResponse } from "@taskville/protocol";
-import { EngineClient, OtherAddress } from "../client.ts";
+import { EngineClient, NoToken, OtherAddress } from "../client.ts";
 import { type Context, type DoctorProbes, discoverUrl, type Io, parseCommand } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { onWindows } from "./install.ts";
@@ -59,10 +59,12 @@ function realProbes(context: Context): DoctorProbes {
         return true;
       } catch (error) {
         if (!(error instanceof CliError)) return false;
-        if (error.code === EXIT.auth) return "unauthorized";
+        // The engine's 401 or 403: a token file of no use is this computer's own matter.
+        if (error.code === EXIT.auth && !(error instanceof NoToken)) return "unauthorized";
         // An engine that could not answer well is no answer; else, why nothing was sent.
         if (error.message.startsWith("Engine error")) return false;
-        const fix = error instanceof OtherAddress ? { fix: error.fix } : {};
+        const own = error instanceof OtherAddress || error instanceof NoToken;
+        const fix = own ? { fix: error.fix } : {};
         return { why: error.message, ...fix };
       }
     },

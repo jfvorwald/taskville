@@ -177,8 +177,12 @@ function expectRefused(name: string, result: Awaited<ReturnType<typeof cli>>, wh
 const ofEngine = (name: string, result: Awaited<ReturnType<typeof cli>>): string =>
   name === "doctor" ? (/fail engine: .*\n.*fix: .*/.exec(result.stdout)?.[0] ?? "") : result.stderr;
 
-/** What ends an engine of before: only if the number is still its own. */
-const OLDER = /older Taskville.*if process \d+ is Taskville's engine, end it.*`taskville start`/s;
+/**
+ * A record that nothing can be proven by. Its engine may be an older one; it is ended only if the
+ * number is still its own.
+ */
+const UNUSABLE =
+  /holds no usable proof.*may be from an older Taskville.*if process \d+ is Taskville's engine, end it.*`taskville start`/s;
 
 /** A process that has ended. */
 const goneProcess = (): number => spawnSync(process.execPath, ["-e", ""]).pid as number;
@@ -215,6 +219,8 @@ describe.each(COMMANDS)("`taskville %s` sends nothing", (name, args) => {
     const result = await command(args(), at);
     expectRefused(name, result, /nreachable/);
     expectNothingSent(squatter.seen);
+    // An engine that is only starting, or gone for a moment, is asked again.
+    if (name === "watch on") expect(squatter.seen.length).toBeGreaterThan(1);
   }, 20_000);
 
   it("on where the proof's question is redirected", async () => {
@@ -266,7 +272,12 @@ describe.each(COMMANDS)("`taskville %s` sends nothing", (name, args) => {
     const at = home();
     recordEngine(at, older.url, { proof: undefined });
     const result = await command(args(), at);
-    expectRefused(name, result, OLDER);
+    expectRefused(name, result, UNUSABLE);
+    // Said at once: nothing that is asked again would change it.
+    if (name === "watch on") {
+      expect(result.stderr).toMatch(UNUSABLE);
+      expect(result.code).toBe(3);
+    }
     expect(older.seen).toEqual([]);
   });
 
@@ -291,17 +302,29 @@ function bare(): string {
   return dir.path;
 }
 
-// `watch on` is left out: its preview asks first, for 15 s, and has a sentence of its own.
-it.each(COMMANDS.filter(([name]) => name !== "watch on"))(
+it.each(COMMANDS)(
   "`taskville %s` says why nothing was sent, though the home has no token either",
   async (name, args) => {
     const older = await listener(posing);
     const at = bare();
     recordEngine(at, older.url, { proof: undefined });
     const result = await command(args(), at);
-    expect(ofEngine(name, result)).toMatch(OLDER);
+    expect(ofEngine(name, result)).toMatch(UNUSABLE);
     expect(result.code).toBe(name === "doctor" ? 1 : 3);
     expect(older.seen).toEqual([]);
+  },
+);
+
+it.each(COMMANDS.filter(([name]) => name === "project list" || name === "doctor"))(
+  "`taskville %s` does not say of a record with a malformed proof that its engine is older",
+  async (name, args) => {
+    const engine = await listener(posing);
+    const at = home();
+    recordEngine(at, engine.url, { proof: "short" });
+    const said = ofEngine(name, await command(args(), at));
+    expect(said).toMatch(UNUSABLE);
+    expect(said).not.toContain("was started by");
+    expect(engine.seen).toEqual([]);
   },
 );
 

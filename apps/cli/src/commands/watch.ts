@@ -13,7 +13,7 @@ import {
   wayProblem,
 } from "@taskville/engine/src/config/private-files.ts";
 import type { ProjectsResponse } from "@taskville/protocol";
-import { EngineClient, isAbort, readToken } from "../client.ts";
+import { EngineClient, isAbort, NoToken } from "../client.ts";
 import { discover, discoverUrl, type Io, parseCommand, printJson } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { direct, oneConnection } from "../runtime-info.ts";
@@ -140,11 +140,8 @@ async function projects(io: Io, home: string): Promise<ProjectsResponse["project
     return list;
   } catch (error) {
     // The client's own words, and nothing from over there.
-    if (isAbort(error) || (error instanceof CliError && error.code === EXIT.unreachable)) {
-      throw error;
-    }
-    // A token file that is not there or is empty has a sentence of its own, not the engine's.
-    if (error instanceof CliError && error.code === EXIT.auth) readToken(home);
+    const unreachable = error instanceof CliError && error.code === EXIT.unreachable;
+    if (isAbort(error) || unreachable || error instanceof NoToken) throw error;
     return fail(
       "The program at the engine's address gave no usable answer; restart the engine with `taskville start`",
       error instanceof CliError ? error.code : EXIT.failure,
@@ -190,8 +187,9 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
   if (refusal !== undefined) fail(refusal, EXIT.auth);
   const running = sharing(context.home);
   if (running !== undefined) alreadyOn(running);
-  // Before anything is read or made in the home: there may be no such home.
-  engineUrl(io, context.home);
+  // Before anything is read or made in the home: there may be no such home. What the record alone
+  // rules out is said now, as asking again for 15 s would not change it.
+  new EngineClient({ url: engineUrl(io, context.home), home: context.home, io }).check();
   // Held from here on, whatever the path as given leads to later.
   const home = realpathSync.native(context.home);
   // Before the yes or no question, which reads the input too.

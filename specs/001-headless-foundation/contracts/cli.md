@@ -33,9 +33,11 @@ and then closed; a new one is proven first, and one that proves nothing is close
 nothing is sent and the command exits 3 and says what helps. With no record, one whose process is
 gone, or no valid proof, that is `taskville start`. A record for another address is named in the
 sentence, which says to leave out `--url` or to unset `$TASKVILLE_URL`, whichever named the other
-one: they can only name the recorded engine. For a record with no `proof`, from an engine that an
-older Taskville started, the sentence says to end the process of the recorded number if it is
-Taskville's engine, then to run `taskville start`. Every request goes straight to 127.0.0.1, past any proxy of the environment
+one: they can only name the recorded engine. For a record with no usable `proof`, which may be from
+an engine that an older Taskville started, the sentence says so, and to end the process of the
+recorded number if it is Taskville's engine, then to run `taskville start`; `watch on` says it at
+once, before its preview. A token file that is not there or is empty has a sentence of its own,
+which `doctor` shows with its own fix. Every request goes straight to 127.0.0.1, past any proxy of the environment
 (`NODE_USE_ENV_PROXY`, `HTTP_PROXY`), and follows no redirect. So do the questions that `start`,
 `serve` and the desktop app ask of a recorded engine.
 
