@@ -1,6 +1,14 @@
 // A build is made in a folder of its own inside `--out`, and takes the place of the last one only
 // once it is whole. It gets there by renaming, which replaces a link and never follows it.
-import { lstatSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import {
+  lstatSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+} from "node:fs";
 import { basename, join, relative } from "node:path";
 
 const found = (path: string) => lstatSync(path, { throwIfNoEntry: false });
@@ -39,7 +47,7 @@ export async function replaceBuild(
   make: (staging: string) => Promise<void>,
 ): Promise<void> {
   const manifest = `${name}.manifest.json`;
-  // The manifest last: with the old one still there, the next build replaces what is half done.
+  // The manifest last: until then the old one stands, and what fails before is put back.
   const names = [name, archive, manifest];
   const taken = names.some((one) => found(join(out, one))?.isSymbolicLink() === false);
   if (taken && !ours(join(out, manifest), name)) {
@@ -52,12 +60,25 @@ export async function replaceBuild(
   try {
     await make(staging);
     checkNamesNo(staging, name, manifest);
-    const folder = join(out, name);
-    // A folder cannot be renamed onto one that holds anything: the last one is moved away first.
-    const aside = found(folder) && mkdtempSync(join(out, ".replaced-"));
-    if (aside !== undefined) renameSync(folder, join(aside, name));
-    for (const one of names) renameSync(join(staging, one), join(out, one));
-    if (aside !== undefined) rmSync(aside, { recursive: true, force: true });
+    // Moved away first: a folder cannot be renamed onto one that holds anything.
+    const aside = mkdtempSync(join(out, ".replaced-"));
+    const last = [name, archive].filter((one) => found(join(out, one)));
+    const placed: string[] = [];
+    try {
+      for (const one of last) renameSync(join(out, one), join(aside, one));
+      for (const one of names) {
+        renameSync(join(staging, one), join(out, one));
+        placed.push(one);
+      }
+    } catch (error) {
+      for (const one of placed) rmSync(join(out, one), { recursive: true, force: true });
+      for (const one of last) {
+        if (found(join(aside, one))) renameSync(join(aside, one), join(out, one));
+      }
+      rmdirSync(aside);
+      throw error;
+    }
+    rmSync(aside, { recursive: true, force: true });
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }

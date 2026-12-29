@@ -77,6 +77,23 @@ describe("a new build in --out", () => {
     expect(there(into)).toEqual(whole("first"));
   });
 
+  it("puts the last one back where it cannot be put in its place", async () => {
+    const into = out();
+    await build(into, writes("first"));
+    // The folder is in place by the time the archive is missed.
+    const halfway = async (staging: string) => {
+      await writes("second")(staging);
+      rmSync(join(staging, ARCHIVE));
+    };
+    await expect(build(into, halfway)).rejects.toThrow(/ENOENT/);
+    expect(there(into)).toEqual(whole("first"));
+    expect(readFileSync(join(into, MANIFEST), "utf8")).toContain("first");
+    // Where there was none before, nothing is left that the next build would take for another's.
+    const empty = out();
+    await expect(build(empty, halfway)).rejects.toThrow(/ENOENT/);
+    expect(readdirSync(empty)).toEqual([]);
+  });
+
   it("is not taken where it names the folder it was made in", async () => {
     const into = out();
     await build(into, writes("first"));

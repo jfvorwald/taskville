@@ -42,7 +42,7 @@ describe("the packages of a build", () => {
         ],
         tools,
       ),
-    ).toEqual([two, one].sort());
+    ).toEqual([two, one].map((dir) => dir.replaceAll("\\", "/")).sort());
   });
 
   it("include the tools whose code they carry", () => {
