@@ -84,6 +84,8 @@ export class GitWatcher {
   readonly #roots = new Map<string, RootState>();
   /** Keyed by `<projectId>\0<repository path>`. */
   readonly #repos = new Map<string, Repo>();
+  /** The `scanAll` calls that have not ended. */
+  readonly #scans = new Set<Promise<void>>();
   #timer: NodeJS.Timeout | undefined;
   #stopped = false;
 
@@ -104,7 +106,7 @@ export class GitWatcher {
     this.#timer.unref();
   }
 
-  /** Stops polling and file watching, and waits for scans in progress. */
+  /** Stops polling and file watching, and waits for scans in progress and the git they run. */
   async stop(): Promise<void> {
     this.#stopped = true;
     if (this.#timer !== undefined) clearInterval(this.#timer);
@@ -114,11 +116,17 @@ export class GitWatcher {
       for (const w of repo.fileWatchers) w.close();
       repo.fileWatchers = [];
     }
-    await Promise.all([...this.#repos.values()].map((repo) => repo.running));
+    await Promise.all([...this.#scans, ...[...this.#repos.values()].map((repo) => repo.running)]);
   }
 
   /** Picks up new roots, then scans every repository once. Never throws. */
-  async scanAll(): Promise<void> {
+  scanAll(): Promise<void> {
+    const scan = this.#scanAll().finally(() => this.#scans.delete(scan));
+    this.#scans.add(scan);
+    return scan;
+  }
+
+  async #scanAll(): Promise<void> {
     try {
       await this.#refreshRepos();
       await Promise.all([...this.#repos.values()].map((repo) => this.#schedule(repo)));
@@ -130,6 +138,7 @@ export class GitWatcher {
   async #refreshRepos(): Promise<void> {
     for (const project of this.#options.storage.projects()) {
       for (const root of project.roots) {
+        if (this.#stopped) return;
         const key = `${project.id}\0${root}`;
         const state = this.#roots.get(key);
         if (state !== undefined && "repo" in state) continue;

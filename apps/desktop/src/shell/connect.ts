@@ -142,11 +142,11 @@ export function createConnect({ home, engine, windowOptions }: ConnectDeps) {
   });
 
   return {
-    /** One window at a time: the one there is comes forward. */
-    open(): void {
+    /** One window at a time: the one there is comes forward. Whether one is on the screen. */
+    async open(): Promise<boolean> {
       if (window !== undefined) {
         window.focus();
-        return;
+        return window.isVisible();
       }
       const opened = createPageWindow(
         { ...windowOptions(), width: 640, height: 640, title: "Connect a project" },
@@ -157,10 +157,15 @@ export function createConnect({ home, engine, windowOptions }: ConnectDeps) {
         window = undefined;
         drop();
       });
-      void opened.loadFile(FILE).then(
-        () => opened.show(),
-        () => {},
-      );
+      try {
+        await opened.loadFile(FILE);
+        opened.show();
+        return true;
+      } catch {
+        // Closed meanwhile, or not loaded: the next one asked for is a new one.
+        if (!opened.isDestroyed()) opened.destroy();
+        return false;
+      }
     },
     drop,
     /** Ends when every write has; undefined where there was none. */

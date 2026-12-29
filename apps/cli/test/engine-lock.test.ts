@@ -72,7 +72,7 @@ describe("a non-regular file at engine.lock", () => {
   // Run in a child process so the current infinite synchronous loop cannot hang the runner.
   function inChild(h: string, timeoutMs: number) {
     const script = `
-      import { acquireLock } from ${JSON.stringify(join(import.meta.dirname, "../src/commands/serve.ts"))};
+      import { acquireLock } from ${JSON.stringify(new URL("../src/commands/serve.ts", import.meta.url).href)};
       let last = Date.now(); let maxGap = 0;
       setInterval(() => { const n = Date.now(); maxGap = Math.max(maxGap, n - last); last = n; }, 10).unref();
       const t0 = Date.now();
@@ -125,8 +125,9 @@ describe("a non-regular file at engine.lock", () => {
 // roborev job 7034: an unreadable lock file must fail fast, and stale-lock reclamation must be
 // serialized by a reclaim mutex (engine.lock.reclaim) so no taker ever moves a live lock.
 describe("roborev 7034", () => {
-  it.skipIf(process.getuid?.() === 0)(
-    "an unreadable lock file fails promptly with one sentence naming the path",
+  // Root reads anything, and a mode takes no right to read away on Windows.
+  it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
+    "an unreadable lock file fails promptly with one sentence naming the path (not on Windows)",
     async () => {
       const h = home();
       const path = join(h, "engine.lock");

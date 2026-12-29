@@ -1,4 +1,4 @@
-import { closeSync, constants, fchmodSync, fstatSync, openSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fstatSync, lstatSync, openSync } from "node:fs";
 import { StorageError } from "./errors.ts";
 
 const OWNER_ONLY = 0o600;
@@ -14,6 +14,10 @@ function secureFile(path: string, create: boolean): void {
     constants.O_NOFOLLOW |
     constants.O_NONBLOCK |
     (create ? constants.O_CREAT : 0);
+  // Windows has no O_NOFOLLOW, so the link is looked for first.
+  if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw new StorageError(`cannot open ${path} safely (it is a link)`);
+  }
   let fd: number;
   try {
     fd = openSync(path, flags, OWNER_ONLY);

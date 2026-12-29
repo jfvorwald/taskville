@@ -7,14 +7,16 @@ import {
   chmodSync,
   cpSync,
   existsSync,
+  mkdirSync,
   readFileSync,
   rmSync,
-  statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { mode as modeOf } from "../../../engine/test/access.ts";
 import type { WatchIo } from "../../src/commands/watch.ts";
 import { run } from "../../src/main.ts";
 import {
@@ -26,6 +28,7 @@ import {
   type WatchRecord,
   writeRecord,
 } from "../../src/watch/state.ts";
+import { tempDir } from "../helpers.ts";
 import {
   between,
   machinePass,
@@ -228,7 +231,7 @@ describe("watch on", { timeout: 60_000 }, () => {
     await at.firstState();
     expect(readSecret).toHaveBeenCalledTimes(1);
     expect(at.relay.received[0]?.headers.authorization).toBe(`Bearer ${at.key}`);
-    expect(statSync(join(at.engine.home, "watch-key")).mode & 0o777).toBe(0o600);
+    expect(modeOf(join(at.engine.home, "watch-key"))).toBe(0o600);
     expect(readFileSync(join(at.engine.home, "watch-key"), "utf8")).toBe(
       `${at.key}\n${at.relay.url}\n`,
     );
@@ -490,6 +493,29 @@ describe("watch off", { timeout: 60_000 }, () => {
     expect(again.said.out).toBe("Sharing is already off.\n");
   });
 
+  it("ends by itself when the path it was given leads to another folder", async () => {
+    const at = await rig();
+    const dir = tempDir("taskville-way-");
+    cleanup.push(() => dir.remove());
+    const link = join(dir.path, "link");
+    symlinkSync(dirname(at.engine.home), link, "junction");
+    const io = { confirm: async () => true, stdoutIsTTY: true };
+    const running = at.watch(["on", "--relay", at.relay.url], io, join(link, "home"));
+    await at.firstState();
+
+    // As a link pointed elsewhere, at a folder that holds the same lock.
+    const copy = join(dir.path, "copy");
+    mkdirSync(join(copy, "home"), { recursive: true });
+    cpSync(join(at.engine.home, WATCH_LOCK_FILE), join(copy, "home", WATCH_LOCK_FILE));
+    rmSync(link);
+    symlinkSync(copy, link, "junction");
+
+    await vi.waitFor(() => expect(running.said.out).toContain("Sharing is off."), WAIT);
+    expect(running.said.err).toContain("no longer leads to");
+    expect(await running.done).toBe(0);
+    expect(at.has(WATCH_LOCK_FILE)).toBe(false);
+  });
+
   it("ends it within a few seconds where the relay does not answer", async () => {
     const at = await rig();
     at.relay.reply(() => undefined);
@@ -672,7 +698,9 @@ describe("what is left of an earlier one", { timeout: 60_000 }, () => {
     });
   });
 
-  it.skipIf(process.getuid?.() === 0)(
+  // Root writes anywhere, and a mode takes no right to write away on Windows, where
+  // windows-watch-off.test.ts holds `off` to a lock it cannot remove.
+  it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
     "says that sharing is still on where `off` cannot write",
     async () => {
       const at = await rig();
@@ -945,7 +973,7 @@ describe("what it never says", { timeout: 60_000 }, () => {
     const status = at.watch(["status"]);
     await status.done;
     const state = readFileSync(join(at.engine.home, WATCH_STATE_FILE), "utf8");
-    expect(statSync(join(at.engine.home, WATCH_STATE_FILE)).mode & 0o777).toBe(0o600);
+    expect(modeOf(join(at.engine.home, WATCH_STATE_FILE))).toBe(0o600);
     const off = at.watch(["off"]);
     await off.done;
     await running.done;

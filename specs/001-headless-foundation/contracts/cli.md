@@ -37,10 +37,10 @@ Human output to stdout, diagnostics to stderr. Every request sends
 | `taskville watch status` | M12.05. On or off, since when, where to, whether the relay takes it, what was sent last and when, and each problem with what to do. Reads files of the home only, so it works while the engine is down | 0 |
 | `taskville watch name [(--project <id> \| --sessions) --name <name>]` | M12.05. Lists the names the others see, or sets one for a project or for the main sessions | 0 ok, 1 a name that may not be sent, 2 unknown project, 3 unreachable, 5 auth failure |
 | `taskville unpair` | Revokes every paired browser session (`POST /v1/pairing/revoke`) and prints the count | 0 ok, 3 unreachable, 5 auth failure |
-| `taskville install claude-code --scope user\|project [--project-dir <dir>] [--yes] [--dry-run]` | M2.08. Adds one async command hook (`"async": true`) per ARCHITECTURE.md 8.1 telemetry event (not PermissionRequest, which is M4.04). Each hook points at a copy of the shim in `<home>/hooks/taskville-claude-code-shim.sh`, with `TASKVILLE_HOME` and `TASKVILLE_URL` always set in the command, so values inherited from the environment never win. User scope writes `$CLAUDE_CONFIG_DIR/settings.json` or `$HOME/.claude/settings.json`, following a symlink. Project scope writes `<dir>/.claude/settings.local.json` and refuses symlinks (decision #190). Prints the redacted diff and asks; `--yes` skips the question, and `--dry-run` writes nothing. Idempotent | 0 ok or already installed, 1 refused, declined, or invalid settings |
+| `taskville install claude-code --scope user\|project [--project-dir <dir>] [--yes] [--dry-run]` | M2.08. Adds one async command hook (`"async": true`) per ARCHITECTURE.md 8.1 telemetry event (not PermissionRequest, which is M4.04). Each hook points at a copy of the shim in `<home>/hooks/taskville-claude-code-shim.sh`, with `TASKVILLE_HOME` and `TASKVILLE_URL` always set in the command, so values inherited from the environment never win. User scope writes `$CLAUDE_CONFIG_DIR/settings.json` or `$HOME/.claude/settings.json`, following a symlink. Project scope writes `<dir>/.claude/settings.local.json` and refuses symlinks (decision #190). Prints the redacted diff and asks; `--yes` skips the question, and `--dry-run` writes nothing. A settings file that is not UTF-8 text is refused, here and by `uninstall`, and the backup is written from the bytes that were read. Idempotent | 0 ok or already installed, 1 refused, declined, or invalid settings |
 | `taskville uninstall claude-code --scope user\|project [--project-dir <dir>] [--yes] [--dry-run]` | Removes only the hook entries install wrote, recognized by their exact command. Restores the original byte for byte from `<settings>.taskville-backup` when nothing else changed since install, and otherwise rewrites the file without Taskville's entries. Leaves the shim copy in place | 0 ok or not installed, 1 refused or declined |
 | `taskville init [--name <name>] [--yes] [--no-hooks] [--ask-first]` | M7.10. In a Git repository: adds the Git top-level (real path) as a project, named after the folder unless `--name`, with an ID from the name that gets `-2`, `-3` on a clash. Idempotent: a repository already listed prints "already set up". Then offers the project-scope `install claude-code` flow (diff shown, one question; `--yes` skips it, `--no-hooks` skips the offer). Declining, or no terminal without `--yes`, exits 0 with the command to install later. Where there is no `git` to run, it says so. Where the folder it is run in is not in the top-level git names (`core.worktree`), it writes nothing and exits 1. `--ask-first` (M13.05): the new project is part of what is shown and asked for, and a no, or nobody to ask, writes nothing at all and exits 1 (with `--yes` it shows everything first and then writes) | 0 ok, 1 not a Git repository or, with `--ask-first`, declined, 3 unreachable or 5 auth failure (points at `taskville start`) |
-| `taskville doctor` | M7.10. One line per check, `<ok\|warn\|fail> <id>: <message>`, with ` fix: <command>` on a failure; ids in order `node`, `web`, `engine`, `hooks`, `shim`, `curl`, `project`. `--json` prints `[{id,status,message,fix?}]`. Hooks pass when user or project settings name this home and engine URL | 0 no check failed, 1 any failed |
+| `taskville doctor` | M7.10. One line per check, `<ok\|warn\|fail> <id>: <message>`, with ` fix: <command>` on a failure; ids in order `node`, `web`, `engine`, `hooks`, `shim`, `curl`, `project`. `--json` prints `[{id,status,message,fix?}]`. Hooks pass when user or project settings name this home and engine URL; `localhost` and 127.0.0.1, and a last slash, are the same address. A project's `.claude` or `settings.local.json` that is a link is not read, and the line says so | 0 no check failed, 1 any failed |
 | `taskville demo [start] [--project <id>] [--seed <n>] [--pace <pace>] [--speed <x>] [--duration <sim-time>]` | Runs the seeded producer against the engine; `--speed` multiplies the virtual clock. `--project` defaults to `unsorted`; `--seed` defaults to a random safe integer, printed as `Demo seed <n>` (batches carry sourceId `demo:<seed>`, so the printed seed reproduces the run). `demo` alone or with only options runs `demo start`; an unknown subcommand exits 1 | 0 when duration ends or SIGINT, 2 unknown project, 3 unreachable |
 | `taskville demo run --seed <n> --duration <sim-time> --offline [--pace <pace>]` | Runs the scenario through the reducer in-process without an engine and prints the final `stateHash` (determinism check) | 0 |
 
@@ -48,14 +48,109 @@ Exit code 5 covers `401` and `403` responses (missing or invalid token, bad Host
 
 ## Windows
 
-The engine does not run on Windows itself yet (inside WSL2 the rules for Linux apply). Windows
-has no file modes, so Taskville cannot check that only your account may open its token and
-settings files. `start` and `serve` make and build nothing and exit 1 with:
+On Windows itself (inside WSL2 the rules for Linux apply) only your account, the system and
+administrators may open the Taskville folder and what is in it (decision #710, D2). Windows has no
+file modes, so this takes the place of the mode checks that this contract names. Taskville sets the
+access list when it creates the folder: the folder, and every missing folder on the way to it, is
+made with that list in one call. A folder that was there is only checked, never changed. The check
+runs with the Windows PowerShell of the system folder, once per process: at every start of the
+engine (`start`, `serve`), in the `watch` commands, and where `install` reads `config.json`, before
+it opens one; right before `start` and `serve` write the tokens it looks again. A command that looks
+up the engine in `<home>/engine.json` makes it too, before it reads the record and only where there
+is one: a home or a record that another account may open or owns, a home that is a link, and a
+record that is no plain file are refused with why, as on Linux and macOS, and nothing is sent to an
+address from it. So each such command starts PowerShell once while an engine is recorded. With
+nothing recorded, or a record longer than 65,536 bytes, which is none, nothing is checked, also
+where the folder is another account's, which Linux and macOS refuse. Where no engine is looked up, the CLI token is read without the check, as it is read
+without a mode check elsewhere.
 
-> Taskville does not run on Windows itself yet: Windows has no file modes, so it cannot check that only your account may open its token and settings files. Run it inside WSL2.
+Before any command reads from the folder, the way to it is looked at, once. Every command turns
+away there, `install`, `uninstall` and `doctor` too, with nothing looked up past it: a folder on a
+network share or a mapped drive, by its name or through a link on the way; a folder that is itself
+a link; a link on the way that leads nowhere; and a way whose drives cannot be told. The `watch`
+commands then exit 5, the others 1.
 
-With the same sentence, no rig key is stored or read, `watch on` ends at once, and a `config.json`
-is refused.
+`start` and `serve` write nothing into a folder that fails, and exit 1 with "Taskville does not
+start: ..." when:
+
+- another account may open the folder or something in it, or owns it (the message names the
+  account's SID);
+- an access entry is neither a plain allow nor a plain deny (an object or conditional entry):
+  Windows follows it, and Taskville does not read it;
+- a folder above the Taskville folder, up to the drive, belongs to an account other than this one,
+  the system, administrators or TrustedInstaller, or lets one rename or replace what is on the way
+  (delete what is below, delete, change the list, take ownership), or is still a link or a mounted
+  drive;
+- a folder or link on the path as it was given (`--home`, `TASKVILLE_HOME` or the profile) fails
+  the same test, or is a link that such an account may point elsewhere (write to it). A link there
+  that only this account, the system and administrators may replace is used;
+- the folder that holds the Taskville folder lets another account add folders: once the Taskville
+  folder was moved away, that account could make it anew, and installed hooks run what lies there.
+  Further up, adding is fine. A folder directly below the drive is refused where the drive lets
+  everybody add, as `C:\` does. Each of these three messages names the folder or link and says to
+  use a folder in your own user profile (a profile that was moved to another drive may itself be
+  refused);
+- the folder is a file;
+- the folder or something in it is a link, or a link above it leads nowhere. A link above the
+  folder is followed first: the real folder is checked and used;
+- the folder, or what a link above it leads to, is on a network share or a mapped drive, or on a
+  drive that keeps no access lists (FAT, exFAT);
+- PowerShell is missing, blocked, slower than 30 s or answers in part.
+
+Where the list is what fails, the message says to uninstall the hooks and then move the folder
+away, and Taskville makes a new one. It names no command: one that resets a list gives the
+folder's parent's rights to the tokens.
+A file copied back into the new folder takes the new folder's list, while a moved one keeps its old
+one and is refused. Do not copy the old tokens back: somebody may have read them.
+
+The `watch` commands fail with the same sentence and exit 5. `watch off` ends the sharing first: it
+removes the lock, then checks. Where only what is in the folder fails, it prints "Sharing is off."
+and the sentence, and exits 0. Four cases exit 5 and never say "off":
+
+- the way to the folder cannot be trusted or checked (the rules above for folders and links on the
+  way, the drive, and PowerShell): the lock that was removed may not be the publisher's, and the
+  message says that Taskville cannot confirm that sharing stopped;
+- the way ends in a link to nothing: the same message, and nothing is touched, because what was
+  behind it may be in use elsewhere;
+- the folder is on a network share or a mapped drive, by its name or through a link on the way,
+  or is itself a link, or its drives cannot be told: nothing there is looked at, read or removed,
+  and the message says it cannot confirm that sharing stopped;
+- the lock cannot be removed (a process is named only where the folder passes the check).
+
+A running `watch on` holds the folder it started in, and ends within about a second when the path as
+it was given no longer leads there, or now leads to a share or a network drive, or is itself a link,
+also one back to the same folder, or where that cannot be told. Where the way to that folder itself
+has, or the folder's place is taken by a link, it ends without reading or removing anything in it.
+Where the folder moved while the question was open, nothing is shared and nothing is written. Each
+drive's kind is asked once in a run.
+
+Not checked: what another program adds while Taskville runs (the next start or `watch` command sees
+it). Backup Operators can read past any access list.
+
+`install` and `uninstall` (M13.03): the hooks run `<home>/hooks/taskville-hook.mjs` with the Node
+that ran `install`, for Claude Code as `command` with `args` (no shell, version 2.1.139 or later),
+for Codex as a PowerShell command. The user's folder is `USERPROFILE`, never `HOME`. `install`
+refuses, writing nothing, where another account may change that Node or add folders beside the one
+it is in, where the Taskville folder could not be made private, and with `--otel`. A settings file
+with CRLF line ends keeps them, and `uninstall` gives it back byte for byte. Both refuse to rewrite
+a settings file whose access list a new file in its folder would not have, entry for entry and in
+the same order (and then make no backup copy either; the message names `icacls <file> /reset`), or
+that cannot be written.
+Until the yes they only read, so `--dry-run` and a no write nothing; after it they make the missing
+folder and try it with a file that is removed again. Only a hook that is wholly as `install` writes it counts
+as Taskville's: a wrapper of the user's own stays. `init` tries the hooks before it adds the
+project, and adds it only once the folder for the settings is there: where the hooks cannot work, or
+the settings file cannot be replaced, it adds nothing, says why and names `--no-hooks`. Where the settings file cannot be replaced only at the last step, the
+project is there already, and `init` says so and names the `install` command to run. `doctor` looks for these hooks in the user's and the project's settings,
+for every program they run, for the hook program, for the context filter and for a home that passes; `curl` is not needed.
+A program on a share, a device path or a network drive fails without being looked up, and the
+program and the hook script must both be files. The hook
+program never makes the Taskville folder.
+
+`start` opens the pairing link by starting the program chosen for `http` (read from the registry)
+on the redirect page in the folder, so its arguments hold the page's path and never the code, and
+whatever opens `.html` files plays no part. Where there is no such program to start, it says so and
+prints the link.
 
 Folders follow the rules of Windows wherever two are compared (which project a session belongs
 to, `init`, `doctor`, `import`):
@@ -78,6 +173,9 @@ to, `init`, `doctor`, `import`):
   contains a secret: a folder name in it" and then "looks like a key or a password. Rename that
   folder." or "is long (20 characters or more) and looks random, as a key does. Rename that
   folder." The name is not repeated.
+
+The self-hosted relay (`relay add | cancel | list | serve`) is not offered on Windows yet: there
+it says so in one sentence and exits 1. `taskville watch` publishes from Windows like anywhere.
 
 ## `watch`
 

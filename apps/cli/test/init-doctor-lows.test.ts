@@ -42,30 +42,35 @@ describe("taskville doctor", () => {
     expect(r.stdout).not.toMatch(CONTROL);
   });
 
-  it("does not take an empty PATH entry for the current folder (L3)", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "taskville-lows-path-"));
-    dirs.push({ remove: () => rmSync(dir, { recursive: true, force: true }) });
-    const here = realpathSync(dir);
-    writeFileSync(join(here, "curl"), "#!/bin/sh\n");
-    chmodSync(join(here, "curl"), 0o755);
-    const tv = join(here, "tv");
-    mkdirSync(tv);
-    const before = process.cwd();
-    process.chdir(here);
-    try {
-      const r = await cli(["doctor", "--home", tv], {
-        env: { HOME: here, PATH: ":/nonexistent-bin-dir" },
-        cwd: here,
-        doctor: {
-          nodeVersion: "26.8.2",
-          webClientBuilt: () => true,
-          engineHealthy: async () => true,
-          listProjects: async () => [],
-        },
-      } as Parameters<typeof cli>[1]);
-      expect(r.stdout).toMatch(/^fail curl:/m);
-    } finally {
-      process.chdir(before);
-    }
-  });
+  // The curl lookup is not made on Windows, whose hooks run under Node.
+
+  it.skipIf(process.platform === "win32")(
+    "does not take an empty PATH entry for the current folder (L3)",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "taskville-lows-path-"));
+      dirs.push({ remove: () => rmSync(dir, { recursive: true, force: true }) });
+      const here = realpathSync(dir);
+      writeFileSync(join(here, "curl"), "#!/bin/sh\n");
+      chmodSync(join(here, "curl"), 0o755);
+      const tv = join(here, "tv");
+      mkdirSync(tv);
+      const before = process.cwd();
+      process.chdir(here);
+      try {
+        const r = await cli(["doctor", "--home", tv], {
+          env: { HOME: here, PATH: ":/nonexistent-bin-dir" },
+          cwd: here,
+          doctor: {
+            nodeVersion: "26.8.2",
+            webClientBuilt: () => true,
+            engineHealthy: async () => true,
+            listProjects: async () => [],
+          },
+        } as Parameters<typeof cli>[1]);
+        expect(r.stdout).toMatch(/^fail curl:/m);
+      } finally {
+        process.chdir(before);
+      }
+    },
+  );
 });

@@ -66,7 +66,7 @@ let pipeline: IngestPipeline;
 let watchers: GitWatcher[] = [];
 
 beforeEach(() => {
-  dir = realpathSync(mkdtempSync(join(tmpdir(), "taskville-git-")));
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "tv-git-")));
   storage = openStorage(join(dir, "taskville.db"));
   ensureUnsortedProject(storage, { now: fixedNow });
   pipeline = new IngestPipeline({ storage, now: fixedNow });
@@ -465,6 +465,36 @@ describe("arguments passed to git", () => {
 });
 
 describe("roots and failures", () => {
+  // Windows removes no folder that a running git stands in.
+  it("has no git running any more once `stop` returns, one that looks at a new root included", async () => {
+    addProject("p", [newRepo("a")]);
+    addProject("q", [newRepo("b")]);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const asked: string[] = [];
+    const w = watcher({
+      git: async (cwd, args) => {
+        asked.push(cwd);
+        await held;
+        return runGit(cwd, args);
+      },
+    });
+    w.start();
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    let stopped = false;
+    const stopping = w.stop().then(() => {
+      stopped = true;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(stopped).toBe(false);
+    release();
+    await stopping;
+    // Nothing is asked about the next root once it is stopping.
+    expect(asked).toHaveLength(1);
+  });
+
   it("ignores a root that is not a git repository", async () => {
     const plain = join(dir, "plain");
     mkdirSync(plain);

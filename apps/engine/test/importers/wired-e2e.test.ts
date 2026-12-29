@@ -162,7 +162,8 @@ async function expectReplays(archiveId: string): Promise<void> {
 }
 
 beforeAll(async () => {
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), "taskville-m811-")));
+  // Under 20 characters: a longer random name in a Windows path may read as a key.
+  tmp = realpathSync(mkdtempSync(join(tmpdir(), "tv-m811-")));
   home = join(tmp, "tv-home");
   root = join(tmp, "work", "repo");
   const configDir = join(tmp, "claude-config");
@@ -234,7 +235,8 @@ describe("importers wired into serve (M8.11)", () => {
     expect(finished.map((e) => e.payload.toolCallId)).toContain(LIVE_AND_ARCHIVE_CALL);
   }, 60_000);
 
-  describe("archive evidence over HTTP", () => {
+  // The live body comes through the `sh` shim; the hooks on Windows are a Node program.
+  describe.skipIf(process.platform === "win32")("archive evidence over HTTP", () => {
     let archiveId = "";
     const evidenceUrl = (callId: string, archive?: string) =>
       `/v1/evidence/${evidenceId(PROJECT, callId, "output")}${

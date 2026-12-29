@@ -467,28 +467,34 @@ describe("taskville events follow --all", () => {
     expect(await run_.stop()).toBe(0);
   });
 
-  it("leaves what it cannot print yet with the engine", async () => {
-    const frames = Array.from({ length: 200 }, (_, i) => {
-      const frame = event("a", i + 2);
-      const payload = { summary: "x".repeat(500_000) };
-      return { ...frame, data: { ...frame.data, payload } as unknown as StoredEnvelope };
-    });
-    let interrupt: (error: Error) => void = () => {};
-    const full = new Promise<void>((_resolve, reject) => {
-      interrupt = reject;
-    });
-    const run_ = await scripted(
-      [{ frames: [registry(project("a", 1)), ...frames], ending: "hold" }],
-      ["--json"],
-      { drained: () => full },
-    );
-    await run_.until(1);
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
-    // 100 MB were written; the sockets and one bounded buffer hold a small part of it.
-    expect(run_.engine.unsent()).toBeGreaterThan(80_000_000);
-    interrupt(new DOMException("stopped", "AbortError"));
-    expect(await run_.exited).toBe(0);
-  }, 20_000);
+  // Windows takes a whole write into its own buffers, so the engine's side says nothing about
+  // what the client read: none of the 100 MB stayed unsent there.
+  it.skipIf(process.platform === "win32")(
+    "leaves what it cannot print yet with the engine",
+    async () => {
+      const frames = Array.from({ length: 200 }, (_, i) => {
+        const frame = event("a", i + 2);
+        const payload = { summary: "x".repeat(500_000) };
+        return { ...frame, data: { ...frame.data, payload } as unknown as StoredEnvelope };
+      });
+      let interrupt: (error: Error) => void = () => {};
+      const full = new Promise<void>((_resolve, reject) => {
+        interrupt = reject;
+      });
+      const run_ = await scripted(
+        [{ frames: [registry(project("a", 1)), ...frames], ending: "hold" }],
+        ["--json"],
+        { drained: () => full },
+      );
+      await run_.until(1);
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      // 100 MB were written; the sockets and one bounded buffer hold a small part of it.
+      expect(run_.engine.unsent()).toBeGreaterThan(80_000_000);
+      interrupt(new DOMException("stopped", "AbortError"));
+      expect(await run_.exited).toBe(0);
+    },
+    20_000,
+  );
 
   it("waits for a full stream to drain, until it closes or SIGINT", async () => {
     let take: () => void = () => {};
@@ -605,29 +611,35 @@ describe("taskville events follow --all", () => {
         stdout += chunk;
         if (stdout.split("\n").length > 2) child.kill("SIGINT");
       });
-      expect(await exited).toBe(0);
+      // On Windows the `kill` above ends the process at once, so there is no exit code.
+      expect(await exited).toBe(process.platform === "win32" ? null : 0);
       expect(seen).toEqual([]);
       expect(stdout.trim().split("\n")).toHaveLength(2);
     },
     20_000,
   );
 
-  it("ends on SIGINT while the reader of stdout takes nothing", async () => {
-    const big = event("a", 2);
-    big.data = { ...big.data, payload: { summary: "x".repeat(4_000_000) } } as StoredEnvelope;
-    const engine = fakeEngine([{ frames: [registry(project("a", 1)), big], ending: "hold" }]);
-    const url = await engine.listen();
-    cleanup.push(() => engine.close());
-    recordEngine(url);
-    const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
-    const args = [main, "events", "follow", "--all", "--json", "--home", home.path, "--url", url];
-    const child = spawn(process.execPath, args, { stdio: ["ignore", "pipe", "ignore"] });
-    cleanup.push(async () => child.kill("SIGKILL"));
-    await new Promise((resolve) => child.stdout.once("readable", resolve));
-    await quiet();
-    child.kill("SIGINT");
-    expect(await new Promise((resolve) => child.on("exit", resolve))).toBe(0);
-  }, 20_000);
+  // Windows has no signals to send: `kill()` ends the process at once.
+  it.skipIf(process.platform === "win32")(
+    "ends on SIGINT while the reader of stdout takes nothing",
+    async () => {
+      const big = event("a", 2);
+      big.data = { ...big.data, payload: { summary: "x".repeat(4_000_000) } } as StoredEnvelope;
+      const engine = fakeEngine([{ frames: [registry(project("a", 1)), big], ending: "hold" }]);
+      const url = await engine.listen();
+      cleanup.push(() => engine.close());
+      recordEngine(url);
+      const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+      const args = [main, "events", "follow", "--all", "--json", "--home", home.path, "--url", url];
+      const child = spawn(process.execPath, args, { stdio: ["ignore", "pipe", "ignore"] });
+      cleanup.push(async () => child.kill("SIGKILL"));
+      await new Promise((resolve) => child.stdout.once("readable", resolve));
+      await quiet();
+      child.kill("SIGINT");
+      expect(await new Promise((resolve) => child.on("exit", resolve))).toBe(0);
+    },
+    20_000,
+  );
 
   it("exits 3 when the engine is unreachable", async () => {
     const run_ = follow(`http://127.0.0.1:${await freePort()}`);

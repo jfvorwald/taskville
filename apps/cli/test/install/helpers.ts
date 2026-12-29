@@ -2,12 +2,16 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, statSync } from "node:f
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, expect } from "vitest";
+import { mode } from "../../../engine/test/access.ts";
 import type { Io } from "../../src/main.ts";
 import { cli, tempDir } from "../helpers.ts";
 
 // HARD RULE (#29): install and uninstall only ever run against a temporary HOME and temporary
 // project directories. `sandbox()` gives each test its own, and `guardRealSettings()` fails the
 // file if the real user settings file changed while it ran.
+
+/** For the tests of the `sh` form of the hooks; `windows.test.ts` pins Windows's on every system. */
+export const WINDOWS = process.platform === "win32";
 
 export interface Sandbox {
   root: string;
@@ -49,7 +53,7 @@ export function tv(sb: Sandbox, argv: string[], io: Partial<Io> = {}) {
 
 export const read = (path: string) => readFileSync(path, "utf8");
 export const json = (path: string) => JSON.parse(read(path)) as Record<string, unknown>;
-export const mode = (path: string) => statSync(path).mode & 0o777;
+export { mode };
 export const isLink = (path: string) => lstatSync(path).isSymbolicLink();
 
 const quoteShellWord = (arg: string) => `'${arg.replaceAll("'", "'\\''")}'`;

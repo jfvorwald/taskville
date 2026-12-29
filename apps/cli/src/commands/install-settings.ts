@@ -7,6 +7,7 @@
 // shell form (`sh -c` on macOS and Linux), so the command is POSIX-quoted here.
 
 import { realpathSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 /** The async command-hook events of ARCHITECTURE.md 8.1. PermissionRequest is the bridge's. */
 export const HOOK_EVENTS = [
@@ -116,20 +117,112 @@ export function commandMarker(name: string, mode?: "shim" | "context"): RegExp {
 const SHIM_MARKER = commandMarker(SHIM_NAME, "shim");
 const CONTEXT_MARKER = commandMarker(CONTEXT_SHIM_NAME, "context");
 
-export type TelemetryCommand = (event: string) => string;
+/** A program and its arguments, which Claude Code runs with no shell (`args`, 2.1.139). */
+export type ProgramCommand = { command: string; args: string[] };
+/** The command of an event: a string for a shell, or a program. */
+export type TelemetryCommand = (event: string) => string | ProgramCommand;
+
+/** The telemetry handler that runs `command`. */
+export const telemetryHandler = (command: string | ProgramCommand): JsonObject => ({
+  type: "command",
+  ...(typeof command === "string" ? { command } : command),
+  async: true,
+});
+
+/** What an installer puts in place for the hooks: the shell scripts, or the Windows program. */
+export interface HookFiles {
+  command: TelemetryCommand;
+  /** Codex's PermissionRequest command; Claude Code asks over `http`. */
+  permission: string;
+  /** Whether `install()` would change a file in the Taskville home. */
+  changes: boolean;
+  preview: string[];
+  install(): void;
+}
+
+// --- Windows (M13.03) ---------------------------------------------------------
+
+export const WINDOWS_HOOK_NAME = "taskville-hook.mjs";
+export const WINDOWS_FILTER_NAME = "context-filter.mjs";
+
+/**
+ * Single-quotes `value` for PowerShell, which doubles every mark it takes for a single quote: the
+ * apostrophe and the four typographic ones.
+ */
+export const powershellQuote = (value: string): string =>
+  `'${value.replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&")}'`;
+
+/** A PowerShell command that runs the program named by the first word with the others. */
+export const powershellCommand = (words: string[]): string =>
+  `& ${words.map(powershellQuote).join(" ")}`;
+
+/**
+ * Whether `program` with `words` is a hook as the installer writes one on Windows: the whole list of
+ * arguments, the home in full, the hook program where that home has it, and Node by name. A wrapper
+ * of the user's own, a path written by hand another way, or one argument more, makes it the user's.
+ */
+function isGeneratedProgram(
+  program: string,
+  words: unknown[],
+  tool: "claude-code" | "codex",
+): boolean {
+  if (!words.every((word): word is string => typeof word === "string")) return false;
+  const [script = "", told, mode, home = "", url = "", sid = "", ...rest] = words;
+  const [event, option, ...more] = rest;
+  const submitted = event === "UserPromptSubmit";
+  const tail =
+    mode === "context"
+      ? (submitted || event === "SessionStart") &&
+        (option === undefined || (submitted && option === "--prompt-line")) &&
+        more.length === 0
+      : (mode === "tool" || (mode === "permission" && tool === "codex")) && rest.length === 0;
+  const node =
+    /^([A-Za-z]:[\\/]|[\\/])/.test(program) &&
+    (/[\\/]node(\.exe)?$/i.test(program) || program === realpathSync.native(process.execPath));
+  return (
+    node &&
+    told === tool &&
+    home === resolve(home) &&
+    script === join(home, "hooks", WINDOWS_HOOK_NAME) &&
+    /^http:\/\/(127\.0\.0\.1|localhost):[0-9]{1,5}$/.test(url) &&
+    /^S-1-\d+(-\d+)*$/.test(sid) &&
+    tail
+  );
+}
+
+/** Whether `command` is one `powershellCommand` made for the Codex hooks. */
+export function isCodexProgramCommand(command: string): boolean {
+  const part =
+    "'((?:[^'\u2018\u2019\u201A\u201B]|''|\u2018\u2018|\u2019\u2019|\u201A\u201A|\u201B\u201B)*)'";
+  if (!new RegExp(`^& ${part}(?: ${part})*(?![\\s\\S])`).test(command)) return false;
+  const [program = "", ...words] = [...command.matchAll(new RegExp(part, "g"))].map(([, quoted]) =>
+    (quoted ?? "").replace(/(['\u2018\u2019\u201A\u201B])\1/g, "$1"),
+  );
+  return isGeneratedProgram(program, words, "codex");
+}
+
+/** True for the Claude Code handler this installer writes on Windows. */
+function isProgramHook({ command, args }: JsonObject): boolean {
+  return (
+    typeof command === "string" &&
+    Array.isArray(args) &&
+    isGeneratedProgram(command, args, "claude-code")
+  );
+}
 
 /** Rebuild the per-event commands for an uninstall's byte-for-byte backup check. */
 export function installedTelemetryCommand(
   settings: JsonObject,
   isMine: (handler: unknown) => boolean,
 ): TelemetryCommand {
-  const commands = new Map<string, string>();
+  const commands = new Map<string, string | ProgramCommand>();
   if (isObject(settings.hooks)) {
     for (const [event, groups] of Object.entries(settings.hooks)) {
       for (const group of groups as JsonObject[]) {
         const handler = (Array.isArray(group.hooks) ? group.hooks : []).find(isMine);
         if (isObject(handler) && typeof handler.command === "string") {
-          commands.set(event, handler.command);
+          const { command, args } = handler;
+          commands.set(event, Array.isArray(args) ? { command, args: args as string[] } : command);
           break;
         }
       }
@@ -158,11 +251,9 @@ const isObject = (value: unknown): value is JsonObject =>
 /** True for a hook handler this installer wrote: a command hook whose command it generated. */
 export function isTaskvilleHook(handler: unknown): boolean {
   if (!isObject(handler)) return false;
-  return (
-    handler.type === "command" &&
-    typeof handler.command === "string" &&
-    (SHIM_MARKER.test(handler.command) || CONTEXT_MARKER.test(handler.command))
-  );
+  if (handler.type !== "command" || typeof handler.command !== "string") return false;
+  if (handler.args !== undefined) return isProgramHook(handler);
+  return SHIM_MARKER.test(handler.command) || CONTEXT_MARKER.test(handler.command);
 }
 
 /**
@@ -328,10 +419,7 @@ export function addTaskvilleHooks(
   let hooks: JsonObject = Object.hasOwn(base, "hooks") && isObject(base.hooks) ? base.hooks : {};
   for (const event of HOOK_EVENTS) {
     const existing = Object.hasOwn(hooks, event) ? (hooks[event] as Json[]) : [];
-    hooks = put(hooks, event, [
-      ...existing,
-      { hooks: [{ type: "command", command: command(event), async: true }] },
-    ]);
+    hooks = put(hooks, event, [...existing, { hooks: [telemetryHandler(command(event))] }]);
   }
   if (bridge !== undefined) {
     const existing = Object.hasOwn(hooks, BRIDGE_HOOK_EVENT)
@@ -420,6 +508,7 @@ export function detectIndent(text: string): string {
   return match?.[1] ?? "  ";
 }
 
-export function serialize(settings: JsonObject, indent: string): string {
-  return `${JSON.stringify(settings, null, indent)}\n`;
+export function serialize(settings: JsonObject, indent: string, lineEnd = "\n"): string {
+  // A string's own line ends are written as `\n` marks, so only the layout is changed.
+  return `${JSON.stringify(settings, null, indent)}\n`.replaceAll("\n", lineEnd);
 }
