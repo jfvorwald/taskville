@@ -5,7 +5,9 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 
 const { TV_WATCH: name = "", TV_LOOKED: log = "" } = process.env;
-const write = fs.appendFileSync;
+// Opened and written with calls that are not watched: a note of a look is not one itself.
+const notes = fs.openSync(log, "a");
+const write = fs.writeSync;
 
 type Call = (...args: unknown[]) => unknown;
 
@@ -23,7 +25,7 @@ function watch(of: object, calls: string[]): void {
   for (const call of calls) {
     const real = at[call] as Call;
     const watched = function (this: unknown, ...args: unknown[]) {
-      if (named(args).includes(name)) write(log, `${call} ${JSON.stringify(args[0])}\n`);
+      if (named(args).includes(name)) write(notes, `${call} ${JSON.stringify(args[0])}\n`);
       return real.apply(this, args);
     };
     // What hangs on the function itself, such as `realpathSync.native`, stays.
