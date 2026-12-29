@@ -115,14 +115,15 @@ const says = (page: Page, text: RegExp) =>
 const wrong = (page: Page, text: RegExp) =>
   expect.poll(() => page.getByRole("alert").textContent(), { timeout: 20_000 }).toMatch(text);
 const yes = (page: Page) => page.getByRole("button", { name: "Yes, connect" });
-/** The window may be gone before its click is reported as done. Whether it goes is for the caller. */
-const no = (page: Page) =>
-  page
-    .getByRole("button", { name: "No" })
-    .click()
-    .catch((error) => {
-      if (!/has been closed/.test(String(error))) throw error;
-    });
+/**
+ * For the click or key that closes its own window: the window may be gone before Playwright is done
+ * with it. Whether it goes is for the caller.
+ */
+const closing = (done: Promise<void>) =>
+  done.catch((error) => {
+    if (!/has been closed/.test(String(error))) throw error;
+  });
+const no = (page: Page) => closing(page.getByRole("button", { name: "No" }).click());
 const change = (page: Page) => page.locator("#change");
 const focused = (page: Page) => page.evaluate(() => document.activeElement?.id);
 
@@ -541,8 +542,7 @@ appendFileSync(${JSON.stringify(runs)}, "run\\n");`,
     const page = await openConnect(app);
     await says(page, /by its link alone\. Connect its projects where it runs, with taskville init/);
     expect(await page.getByRole("button", { name: "Choose a folder..." }).isVisible()).toBe(false);
-    // The window closes under the key.
-    await page.keyboard.press("Enter").catch(() => {});
+    await closing(page.keyboard.press("Enter"));
     await until("the window to be gone", () => connectPages(app).length === 0);
     await app.close();
   });
@@ -583,7 +583,7 @@ appendFileSync(${JSON.stringify(runs)}, "run\\n");`,
     await app.city(`http://127.0.0.1:${port}`);
     const page = await until("the offer", () => connectPages(app)[0]);
     await says(page, /^Choose a project's folder/);
-    await page.getByRole("button", { name: "Not now" }).click();
+    await closing(page.getByRole("button", { name: "Not now" }).click());
     await until("the window to be gone", () => connectPages(app).length === 0);
     // The menu has it for later, with its key, on a bar that stays out of sight.
     expect(

@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: whole, run: "pnpm test:desktop app.test connect.test --reporter=verbose" }
+          - { part: whole, run: "pnpm test:desktop --reporter=verbose" }
     name: ${{ matrix.part }}
     runs-on: windows-latest
     timeout-minutes: 45

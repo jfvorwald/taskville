@@ -39,6 +39,7 @@ import {
   startFromTerminal,
   stranger,
   suspend,
+  TRAY,
   until,
   WINDOWS,
   writeRecord,
@@ -157,8 +158,15 @@ describe("with no engine running", () => {
     // Even an app that is killed takes its engine with it.
     const engine = record(home)?.pid as number;
     again.kill();
-    await until("the engine to die", async () => !(await answering(origin)));
-    expect(() => process.kill(engine, 0)).toThrow();
+    // It stops answering a moment before its process is gone.
+    await until("the engine to die", () => {
+      try {
+        return !process.kill(engine, 0);
+      } catch {
+        return true;
+      }
+    });
+    expect(await answering(origin)).toBe(false);
   });
 
   it("ends cleanly on Ctrl-C in the terminal it was started from", async () => {
@@ -1356,8 +1364,8 @@ describe.each(STORES)("the city's window, in the %s store, refuses", (store) => 
     await until("the download to be refused", async () => (await app.seen()).downloads.length > 0);
     expect((await app.seen()).downloads).toEqual([true]);
 
-    // Every permission but notifications.
-    expect(await page.evaluate(() => Notification.requestPermission())).toBe("granted");
+    // Every permission, notifications too: the app tells a person itself (M13.06).
+    expect(await page.evaluate(() => Notification.requestPermission())).toBe("denied");
     const refused = await page.evaluate(async () => ({
       geolocation: await new Promise((done) =>
         navigator.geolocation.getCurrentPosition(
@@ -1469,11 +1477,24 @@ describe.each(STORES)("the city's window, in the %s store, refuses", (store) => 
     // A page cannot keep its window from closing.
     await page.evaluate(() => addEventListener("beforeunload", (event) => event.preventDefault()));
     await press();
+    // With no tray the app ends with it; with one it is put away, and the app stays (M13.06).
     const gone = new Promise((done) => app.app.once("close", () => done("closed")));
-    await app.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close());
-    expect(
-      await Promise.race([gone, new Promise((done) => setTimeout(done, 8000, "still open"))]),
-    ).toBe("closed");
+    await app.app
+      .evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close())
+      .catch((error) => {
+        if (!/has been closed/.test(String(error))) throw error;
+      });
+    if (TRAY) {
+      await app.appUntil("the window to be put away", () =>
+        app.app.evaluate(
+          ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible() === false,
+        ),
+      );
+    } else {
+      expect(
+        await Promise.race([gone, new Promise((done) => setTimeout(done, 8000, "still open"))]),
+      ).toBe("closed");
+    }
 
     await app.close();
     await engine.stop();

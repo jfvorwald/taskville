@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { projectStateHash } from "../../../../packages/domain/src/reducer/index.ts";
 import { createCityStore, selectScopedAgents, selectScopedRequests } from "../../src/data/city.ts";
 import { startCitySync } from "../../src/data/citySync.ts";
@@ -1339,5 +1339,157 @@ describe("until when each project was up to date", () => {
     await vi.waitFor(() => expect(view(store, "pb").connection).toBe("live"));
     expect(view(store, "pb").knownAt).toBeUndefined();
     expect(view(store, "pa").knownAt).toBe(NOW + 10_000);
+  });
+});
+
+// M11.54: an engine that hangs closes nothing, so silence is all the page can go by.
+describe("an engine that hangs", () => {
+  /** Time the clock counted and no timer did. */
+  let slept = 0;
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW });
+    slept = 0;
+    const awake = Date.now.bind(Date);
+    vi.spyOn(Date, "now").mockImplementation(() => awake() + slept);
+  });
+  afterEach(async () => {
+    const stopped = Promise.all(running.splice(0).map((sync) => sync.stop()));
+    await vi.advanceTimersByTimeAsync(10);
+    await stopped;
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+  /** As after sleep: the next timer to fire does so an hour past its time. */
+  const sleepAnHour = () => {
+    slept += 3_600_000;
+  };
+
+  function follow(engine: Engine) {
+    const store = createCityStore({ now: () => Date.now() });
+    const said = new Set<string>();
+    store.subscribe((state) => said.add(state.connection));
+    setup(engine, { store });
+    return { store, said };
+  }
+
+  it("is given up after 45 s without a frame, and is followed again once it answers", async () => {
+    const { engine } = engineWith("pa");
+    const { store } = follow(engine);
+    await wait(100);
+    expect(store.getState().connection).toBe("live");
+
+    engine.mute = true;
+    await wait(44_000);
+    expect(store.getState().connection).toBe("live");
+    expect(engine.cityUrls).toHaveLength(1);
+
+    await wait(2_000);
+    expect(store.getState().connection).toBe("stale");
+    expect(view(store, "pa").connection).toBe("stale");
+    // When it was last heard, not when its silence was noticed.
+    expect(store.getState().contactAt).toBeLessThan(NOW + 100);
+    expect(engine.cityUrls).toHaveLength(2);
+    expect(engine.openStreams).toBe(1);
+
+    engine.mute = false;
+    await wait(46_000);
+    expect(store.getState().connection).toBe("live");
+    expect(view(store, "pa").connection).toBe("live");
+  });
+
+  it("stays connected on heartbeats alone", async () => {
+    const { engine } = engineWith("pa");
+    const { store, said } = follow(engine);
+    await wait(100);
+    for (let i = 0; i < 40; i += 1) {
+      await wait(15_000);
+      engine.heartbeat();
+    }
+    await wait(100);
+    expect(store.getState().connection).toBe("live");
+    expect(said).not.toContain("stale");
+    expect(engine.cityUrls).toHaveLength(1);
+  });
+
+  it("stays connected while a snapshot is still being read and frames come", async () => {
+    const { engine } = engineWith("pa");
+    engine.hold(isSnapshot);
+    const { store } = follow(engine);
+    for (let i = 0; i < 8; i += 1) {
+      await wait(15_000);
+      engine.heartbeat();
+    }
+    await wait(100);
+    expect(store.getState().connection).toBe("live");
+    expect(engine.cityUrls).toHaveLength(1);
+  });
+
+  it.each<[string, (engine: Engine) => () => void]>([
+    [
+      "is never answered",
+      (engine) => {
+        const held = engine.hold(isStream);
+        return held.release;
+      },
+    ],
+    [
+      "is taken and sends nothing",
+      (engine) => {
+        engine.mute = true;
+        return () => {
+          engine.mute = false;
+        };
+      },
+    ],
+  ])("asks again where the first stream %s", async (_name, hang) => {
+    const { engine } = engineWith("pa");
+    const mend = hang(engine);
+    const { store } = follow(engine);
+    await wait(44_000);
+    expect(engine.cityUrls).toHaveLength(1);
+    await wait(2_000);
+    expect(engine.cityUrls).toHaveLength(2);
+
+    mend();
+    await wait(46_000);
+    expect(store.getState().connection).toBe("live");
+    expect(view(store, "pa").connection).toBe("live");
+  });
+
+  it("is not blamed by a timer that fires an hour late, with a frame still to come", async () => {
+    const { engine } = engineWith("pa");
+    const { store, said } = follow(engine);
+    await wait(100);
+    await wait(44_000);
+    sleepAnHour();
+    await wait(2_000);
+    // The engine slept too: its next heartbeat may be a full 15 s away.
+    await wait(14_000);
+    engine.heartbeat();
+    await wait(100);
+    expect(said).not.toContain("stale");
+    expect(engine.cityUrls).toHaveLength(1);
+
+    // From that frame the 45 s count as before.
+    engine.mute = true;
+    await wait(46_000);
+    expect(store.getState().connection).toBe("stale");
+  });
+
+  // A hidden tab may run every timer late: that must not put the answer off for good.
+  it("gets one more chance from a late timer, not one from each", async () => {
+    const { engine } = engineWith("pa");
+    const { store } = follow(engine);
+    await wait(100);
+    engine.mute = true;
+    await wait(44_000);
+    sleepAnHour();
+    await wait(2_000);
+    expect(store.getState().connection).toBe("live");
+    sleepAnHour();
+    await wait(20_000);
+    expect(store.getState().connection).toBe("stale");
   });
 });

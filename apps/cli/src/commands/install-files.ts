@@ -227,6 +227,7 @@ export function readBackup(settingsPath: string, windows = false): string | unde
 /** The part of `fs.Stats` the private-directory rule reads (injectable in tests). */
 export interface StatLike {
   uid: number;
+  gid?: number;
   mode: number;
   isDirectory(): boolean;
   isSymbolicLink(): boolean;
@@ -287,12 +288,15 @@ const MAX_SYMLINK_HOPS = 40;
  * excuses the write bits, never the owner. It does not excuse them for a program that later hooks
  * run (`allowSticky` false): once that file is cleaned up, anyone can take its name. The walk stops at the first component that does not
  * exist yet (the home may be created later); the home itself is judged by `privateDirProblem`.
+ * `admins` is a group that administers the computer, as macOS has one: what only its members may
+ * write, they could replace without it.
  */
 export function parentDirProblem(
   path: string,
   view: ParentView = realView,
   uid: number | undefined = process.getuid?.(),
   allowSticky = true,
+  admins?: number,
 ): string | undefined {
   const split = (p: string) => p.split("/").filter((part) => part !== "");
   const trusted = (stat: StatLike) => uid === undefined || stat.uid === uid || stat.uid === 0;
@@ -302,10 +306,13 @@ export function parentDirProblem(
   // An ancestor directory is unsafe when someone else owns it or can write it without the sticky bit.
   const dirProblem = (dir: string, stat: StatLike) => {
     if (!trusted(stat)) return `${dir} is owned by another user, who could replace ${path}`;
-    if ((stat.mode & GROUP_OTHER_WRITE) !== 0 && !(allowSticky && (stat.mode & STICKY) !== 0)) {
-      return `${dir} is writable by other accounts and is not sticky, so one of them could replace ${path}; run chmod go-w ${dir} first`;
+    if (!othersWrite(stat, admins)) return undefined;
+    if ((stat.mode & STICKY) !== 0) {
+      return allowSticky
+        ? undefined
+        : `${dir} is writable by other accounts, so one of them could put their own file in the place of ${path} once it is gone`;
     }
-    return undefined;
+    return `${dir} is writable by other accounts and is not sticky, so one of them could replace ${path}; run chmod go-w ${dir} first`;
   };
   const rootStat = view.lstat("/");
   if (rootStat !== undefined && rest.length > 0) {
@@ -343,27 +350,42 @@ export function parentDirProblem(
   return undefined;
 }
 
-/** Verify the executable and its path before the installer gives them to context hooks. */
-export function checkHookRuntime(path: string): void {
+/** Whether an account other than the owner may write, beyond those who administer the computer. */
+const othersWrite = (stat: StatLike, admins: number | undefined) =>
+  (stat.mode & (admins !== undefined && stat.gid === admins ? 0o002 : GROUP_OTHER_WRITE)) !== 0;
+
+/**
+ * Why another account could put something else where `path` is, a program or a file that is run
+ * later; or undefined. `run` where it is started itself, not read by the program that runs it.
+ */
+export function programProblem(
+  path: string,
+  { run = true, admins }: { run?: boolean; admins?: number | undefined } = {},
+): string | undefined {
+  if (!isAbsolute(path)) return `${path} is not a full path`;
   try {
-    if (
-      isAbsolute(path) &&
-      parentDirProblem(path, realView, process.getuid?.(), false) === undefined
-    ) {
-      const resolved = realpathSync(path);
-      const file = lstatSync(resolved);
-      if (
-        file.isFile() &&
-        (file.uid === 0 || file.uid === process.getuid?.()) &&
-        (file.mode & GROUP_OTHER_WRITE) === 0
-      ) {
-        accessSync(resolved, constants.X_OK);
-        return;
-      }
+    const above = parentDirProblem(path, realView, process.getuid?.(), false, admins);
+    if (above !== undefined) return above;
+    const resolved = realpathSync(path);
+    const file = lstatSync(resolved);
+    if (!file.isFile()) return `${resolved} is not a file`;
+    if (file.uid !== 0 && file.uid !== process.getuid?.()) {
+      return `${resolved} is owned by another user`;
     }
+    if (othersWrite(file, admins)) {
+      return `${resolved} is writable by other accounts; run chmod go-w ${resolved} first`;
+    }
+    if (run) accessSync(resolved, constants.X_OK);
+    return undefined;
   } catch {
     // An inaccessible file or path cannot be verified.
+    return `${path} cannot be checked`;
   }
+}
+
+/** Verify the executable and its path before the installer gives them to context hooks. */
+export function checkHookRuntime(path: string): void {
+  if (programProblem(path) === undefined) return;
   fail(
     "The current Node executable or its path is unsafe for context hooks. Run Taskville with a privately installed Node.",
   );

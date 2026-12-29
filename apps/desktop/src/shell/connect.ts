@@ -141,10 +141,18 @@ export function createConnect({ home, engine, windowOptions }: ConnectDeps) {
     if (own(event)) window?.close();
   });
 
+  /** Of a window on its way that was only offered: whether it is still to show. */
+  let offered: (() => boolean) | undefined;
+
   return {
-    /** One window at a time: the one there is comes forward. Whether one is on the screen. */
-    async open(): Promise<boolean> {
+    /**
+     * One window at a time: the one there is comes forward. Whether one is on the screen. With
+     * `stillWanted` the window is offered, not asked for: it shows only if that still holds when
+     * its page is there, unless it is asked for meanwhile.
+     */
+    async open(stillWanted?: () => boolean): Promise<boolean> {
       if (window !== undefined) {
+        if (stillWanted === undefined) offered = undefined;
         window.focus();
         return window.isVisible();
       }
@@ -153,12 +161,17 @@ export function createConnect({ home, engine, windowOptions }: ConnectDeps) {
         PRELOAD,
       );
       window = opened;
+      offered = stillWanted;
       opened.on("closed", () => {
         window = undefined;
         drop();
       });
       try {
         await opened.loadFile(FILE);
+        if (offered?.() === false) {
+          opened.destroy();
+          return false;
+        }
         opened.show();
         return true;
       } catch {
