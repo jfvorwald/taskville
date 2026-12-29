@@ -20,7 +20,7 @@ function autostart(command: string[]): Login {
   const read = () => {
     try {
       // A link or a folder of that name is nothing Taskville made.
-      return lstatSync(file).isFile() ? readEntry(readFileSync(file, "utf8")) : "theirs";
+      return lstatSync(file).isFile() ? readEntry(readFileSync(file, "utf8"), command) : "theirs";
     } catch (error) {
       return (error as NodeJS.ErrnoException).code === "ENOENT" ? "none" : "theirs";
     }

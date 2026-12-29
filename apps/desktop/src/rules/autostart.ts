@@ -11,24 +11,33 @@ const word = (text: string) =>
     .replace(/\\/g, "\\\\")
     .replace(/%/g, "%%")}"`;
 
+const exec = (command: readonly string[]) => `Exec=${command.map(word).join(" ")}`;
+
 export const desktopEntry = (command: readonly string[]): string =>
   [
     "[Desktop Entry]",
     "Type=Application",
     "Name=Taskville",
     'Comment=Written by Taskville. Turn off "Open at login" there to remove it.',
-    `Exec=${command.map(word).join(" ")}`,
+    exec(command),
     "Terminal=false",
     OURS,
     "",
   ].join("\n");
 
-/** What a file of that name is: none, ours and on or switched off by the desktop, or not ours. */
-export function readEntry(text: string | undefined): "none" | "on" | "off" | "theirs" {
+/**
+ * What a file of that name is: none, not ours, or ours and on or off. Off is one that the desktop
+ * has switched off, and one that starts something else: an app that was there before a move.
+ */
+export function readEntry(
+  text: string | undefined,
+  command: readonly string[],
+): "none" | "on" | "off" | "theirs" {
   if (text === undefined) return "none";
   const lines = text.split("\n");
   if (!lines.includes(OURS)) return "theirs";
   const off = ["Hidden=true", "X-GNOME-Autostart-enabled=false"];
+  if (!lines.includes(exec(command))) return "off";
   return lines.some((line) => off.includes(line)) ? "off" : "on";
 }
 

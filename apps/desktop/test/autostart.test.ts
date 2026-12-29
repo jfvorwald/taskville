@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import { desktopEntry, loginCommand, readEntry } from "../src/rules/autostart.ts";
 
 describe("the autostart file", () => {
-  const entry = desktopEntry(["/opt/node/bin/node", "/home/a b/desktop.ts", "--home", "/h"]);
+  const command = ["/opt/node/bin/node", "/home/a b/desktop.ts", "--home", "/h"];
+  const entry = desktopEntry(command);
 
   it("starts the command, each word quoted", () => {
     expect(entry).toContain("[Desktop Entry]\nType=Application\nName=Taskville\n");
@@ -26,10 +27,12 @@ describe("the autostart file", () => {
     [entry, "on"],
     [`${entry}Hidden=true\n`, "off"],
     [`${entry}X-GNOME-Autostart-enabled=false\n`, "off"],
+    // Written by an app that has moved since, or for another home: it does not start this one.
+    [desktopEntry(["/opt/node/bin/node", "/home/old/desktop.ts", "--home", "/h"]), "off"],
     ["[Desktop Entry]\nName=Taskville\nExec=something-else\n", "theirs"],
     ["", "theirs"],
   ])("reads %j", (text, state) => {
-    expect(readEntry(text)).toBe(state);
+    expect(readEntry(text, command)).toBe(state);
   });
 });
 
