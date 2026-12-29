@@ -71,3 +71,12 @@ describe("linkInOutput", () => {
     expect(linkInOutput("Taskville engine listening on http://127.0.0.1:4807\n")).toBeUndefined();
   });
 });
+
+// `URL.origin` drops port 80, so a record there would never be recognized.
+describe("parsePairingLink and port 80", () => {
+  it("takes no link to it", () => {
+    expect(parsePairingLink("http://127.0.0.1:80/#pair=abc")).toBeUndefined();
+    expect(parsePairingLink("http://localhost:80/#pair=abc&keys=1")).toBeUndefined();
+    expect(parsePairingLink("http://127.0.0.1:8080/#pair=abc")).toBeDefined();
+  });
+});

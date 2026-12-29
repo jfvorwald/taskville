@@ -26,8 +26,13 @@ export function mayRequest(url: string, origin: string): boolean {
   return url.startsWith("data:") || url.startsWith("blob:") || isEngineAddress(url, origin);
 }
 
-/** A local path, not a share on another computer (`//server/...` or `/\\server\...`). */
-const localPath = (path: string) => /^\/(?![/\\])/.test(path);
+const CONTROL = /\p{Cc}/u;
+
+/**
+ * A local path: not a share on another computer (`//server/...` or `/\\server\...`), nor a
+ * Windows object path (`/??/...`), which can name one.
+ */
+const localPath = (path: string) => /^\/(?![/\\]|\?\?[/\\])/.test(path) && !CONTROL.test(path);
 
 /** `raw` as the editor will read it: decoded once, with nothing still encoded afterwards. */
 function decoded(raw: string): string | undefined {
@@ -61,7 +66,10 @@ function opensAFile(url: URL, scheme: string): boolean {
     const [key = "", ...rest] = pair.split("=");
     const value = decoded(rest.join("="));
     if (!known.includes(key) || value === undefined) return false;
-    if (key !== form.parameter) continue;
+    if (key !== form.parameter) {
+      if (!/^\d+$/.test(value)) return false;
+      continue;
+    }
     // Which of two files an editor opens is its own business.
     if (file !== undefined) return false;
     file = value;
@@ -71,7 +79,8 @@ function opensAFile(url: URL, scheme: string): boolean {
 
 /** A link of the page that goes to the system: a web page over https, or a file in an editor. */
 export function outsideLink(url: string): string | undefined {
-  const parsed = parse(url);
+  // The parser drops some control characters, and `url` itself is what would be handed on.
+  const parsed = CONTROL.test(url) ? undefined : parse(url);
   if (parsed === undefined) return undefined;
   const scheme = parsed.protocol.slice(0, -1);
   if (scheme === "https") {

@@ -15,7 +15,8 @@ export function parsePairingLink(text: string): PairingLink | undefined {
   const given = text.trim();
   const found = LINK.exec(given);
   const port = Number(found?.[2] ?? 0);
-  if (port < 1 || port > 65535) return undefined;
+  // Not 80: an origin does not say it, so no record would ever be seen to name it.
+  if (port < 1 || port > 65535 || port === 80) return undefined;
   // The engine listens on 127.0.0.1; `localhost` may mean whoever holds the port on [::1].
   const url = given.replace("//localhost:", "//127.0.0.1:");
   return { origin: new URL(url).origin, url, keys: found?.[3] !== undefined };
