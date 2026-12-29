@@ -33,6 +33,7 @@ const temp = () => {
   return dir.path;
 };
 const SENTENCE = /does not start.*cannot check who may open/;
+const NEAR = { url: "http://127.0.0.1:4790", host: "127.0.0.1", port: 4790, tls: false };
 const UNCONFIRMED = "cannot confirm that sharing stopped";
 
 describe.runIf(process.platform !== "win32")("on Windows without the tool that checks", () => {
@@ -224,7 +225,9 @@ describe.runIf(process.platform !== "win32")("on Windows without the tool that c
     open = true;
 
     const key = `tvw_${"a".repeat(43)}`;
-    expect(() => storeRigKey(home, key, "win32", run)).toThrow(/may be opened by another account/);
+    expect(() => storeRigKey(home, key, NEAR, { platform: "win32", run })).toThrow(
+      /may be opened by another account/,
+    );
     expect(readdirSync(home)).toEqual([]);
   });
 
@@ -247,10 +250,10 @@ describe.runIf(process.platform !== "win32")("on Windows without the tool that c
   it("no rig key is stored or read", () => {
     const home = temp();
     const key = `tvw_${"a".repeat(43)}`;
-    expect(() => storeRigKey(home, key, "win32")).toThrow(SENTENCE);
+    expect(() => storeRigKey(home, key, NEAR, { platform: "win32" })).toThrow(SENTENCE);
     expect(existsSync(join(home, "watch-key"))).toBe(false);
     writeFileSync(join(home, "watch-key"), `${key}\n`, { mode: 0o600 });
-    expect(() => readRigKey(home, "win32")).toThrow(SENTENCE);
+    expect(() => readRigKey(home, NEAR, "win32")).toThrow(SENTENCE);
   });
 });
 

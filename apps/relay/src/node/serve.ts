@@ -2,6 +2,7 @@
 
 import type { Server } from "node:http";
 import { serve } from "@hono/node-server";
+import { LIMITS } from "../limits.ts";
 import { type Clock, createRelay, type Relay, type RelayCode } from "../relay.ts";
 import type { AccessOptions } from "../signin.ts";
 import { rigsFile } from "./rigs-file.ts";
@@ -9,8 +10,6 @@ import { rigsFile } from "./rigs-file.ts";
 /** IPv4 loopback only, and deliberately not configurable: nothing leaves this computer. */
 export const LOOPBACK_ADDRESS = "127.0.0.1";
 
-/** A request has to arrive whole within this long, its body too. */
-const REQUEST_MS = 10_000;
 /** A connection that moves nothing is closed. An open view moves a comment every 15 seconds. */
 const IDLE_MS = 60_000;
 // Strangers could hold all of these. On loopback there are none, and a hosted relay stands behind a
@@ -51,7 +50,7 @@ export interface RunningRelay {
  * rigs file cannot be read or trusted.
  */
 export async function serveRelay(options: ServeOptions): Promise<RunningRelay> {
-  const requestMs = options.requestMs ?? REQUEST_MS;
+  const requestMs = options.requestMs ?? LIMITS.requestMs;
   await rigsFile(options.rigsPath).list();
   return new Promise((resolve, reject) => {
     let relay: Relay | undefined;

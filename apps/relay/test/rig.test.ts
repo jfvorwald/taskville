@@ -393,10 +393,9 @@ describe("a flood", () => {
     const { key, send, bye, rigs, clock } = await desk();
     const other = await rigs.add("Attic");
     for (let i = 0; i < LIMITS.burst; i++) expect((await send(key, state())).status).toBe(204);
-    for (const response of [await send(key, state()), await bye(key)]) {
-      expect(response.headers.get("retry-after")).toBe("1");
-      expect(await failure(response)).toEqual([429, '{"error":"too_fast"}']);
-    }
+    const response = await send(key, state());
+    expect(response.headers.get("retry-after")).toBe("1");
+    expect(await failure(response)).toEqual([429, '{"error":"too_fast"}']);
     expect((await send(other, state())).status).toBe(204);
 
     await clock.advance(SECOND);
@@ -404,6 +403,14 @@ describe("a flood", () => {
       expect((await send(key, state())).status).toBe(204);
     }
     expect((await send(key, state())).status).toBe(429);
+  });
+
+  it("never costs a rig its goodbye, and goodbyes have a bound of their own", async () => {
+    const { key, send, bye } = await desk();
+    for (let i = 0; i < LIMITS.burst; i++) await send(key, state());
+    expect((await send(key, state())).status).toBe(429);
+    for (let i = 0; i < LIMITS.burst; i++) expect((await bye(key)).status).toBe(204);
+    expect(await failure(await bye(key))).toEqual([429, '{"error":"too_fast"}']);
   });
 
   it("counts refused states too", async () => {

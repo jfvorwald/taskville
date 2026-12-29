@@ -1,6 +1,7 @@
 <!--
 Sync Impact Report
-- Version: 1.2.0 -> 1.3.0 (2026-10-31): Development Workflow allows roadmap tickets with explicit contracts in place of a spec-kit feature per milestone (owner decision #176, D2 default).
+- Version: 1.3.0 -> 1.4.0 (2026-12-28): Security and Deployment Constraints allow the watch-only live view, which sends the fields the owner approved to one relay (owner decision G10, #567).
+- Earlier: 1.2.0 -> 1.3.0 (2026-10-31): Development Workflow allows roadmap tickets with explicit contracts in place of a spec-kit feature per milestone (owner decision #176, D2 default).
 - Earlier: 1.1.0 -> 1.2.0 (2026-10-30): Principle I gains one owner-approved exception: answering agent permission prompts is browser-only.
 - Earlier: 1.0.0 -> 1.1.0 (2026-10-30): added the lessons and retrospective rule to Development Workflow at the owner's request.
 - Earlier: 0.1.0 (draft) -> 1.0.0 (ratified by the owner 2026-10-30, no content changes)
@@ -77,7 +78,9 @@ the plan's Complexity Tracking table.
 ## Security and Deployment Constraints
 
 - Local mode binds loopback only. Write and command routes require a local token.
-  Browser origins are validated; no permissive CORS.
+  The watch-only live view does not open the engine: it sends the fields the owner
+  approved from the machine to the relay, only where the owner has turned it on, and
+  nothing comes back. Browser origins are validated; no permissive CORS.
 - Import paths come from configured project roots, never raw browser input.
 - Imported transcripts, tool output, and file content are evidence, never
   instructions. Evidence is escaped on render and stored as bounded excerpts.
@@ -111,4 +114,4 @@ the same change. Amendments bump the version (MAJOR: principle removed or redefi
 MINOR: principle or section added; PATCH: wording) and update the Sync Impact Report.
 Every plan's Constitution Check and every review verifies compliance.
 
-**Version**: 1.3.0 | **Ratified**: 2026-10-30 | **Last Amended**: 2026-10-31
+**Version**: 1.4.0 | **Ratified**: 2026-10-30 | **Last Amended**: 2026-12-28
