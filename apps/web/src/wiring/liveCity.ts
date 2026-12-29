@@ -402,8 +402,11 @@ function publishAttention(
     read: view.state !== null,
   }));
   const feed = feedOf(city.projects, marked(readings, live));
-  if (ready === before.ready && JSON.stringify(feed) === JSON.stringify(before.feed)) return;
-  attentionStore.setState({ feed, ready });
+  // What is held stays, but no count of it is shown as current.
+  const lost = city.connection === "stale" || city.connection === "failed";
+  const same = ready === before.ready && lost === before.lost;
+  if (same && JSON.stringify(feed) === JSON.stringify(before.feed)) return;
+  attentionStore.setState({ feed, ready, lost });
 }
 
 export type LiveCity = ReturnType<typeof createLiveCity>;
@@ -605,7 +608,7 @@ export function createLiveCity(surface: Surface, source?: CitySource) {
     let focus = mirrorInto(dataStore);
     emptyScene();
     stores.clear();
-    attentionStore.setState({ feed: EMPTY_ATTENTION_FEED, ready: false });
+    attentionStore.setState({ feed: EMPTY_ATTENTION_FEED, ready: false, lost: false });
     restoreFilter();
     refocus();
     /** The projects the city listed when last shown. */
@@ -820,7 +823,7 @@ export function createLiveCity(surface: Surface, source?: CitySource) {
       emptyScene();
       stores.clear();
       dataStore.getState().reset(projectSelection.getState().projectId);
-      attentionStore.setState({ feed: EMPTY_ATTENTION_FEED, ready: false });
+      attentionStore.setState({ feed: EMPTY_ATTENTION_FEED, ready: false, lost: false });
       changed();
     }
     running = { city: city.getState, audience: () => feed.setAudience(audience()), stop };

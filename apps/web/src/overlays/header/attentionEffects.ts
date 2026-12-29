@@ -23,19 +23,28 @@ import {
   isDesktopNotificationsEnabled,
   type NewRequest,
 } from "./attention.ts";
-import { type AttentionStore, attentionStore, useNeedsYouTotal } from "./attentionSync.ts";
+import {
+  type AttentionStore,
+  attentionStore,
+  useAttentionLost,
+  useNeedsYouTotal,
+} from "./attentionSync.ts";
 import { createFlood, HANDFUL } from "./flood.ts";
 
-/** Puts the number of agents that need you, in every project, in the tab title: `(2) Taskville`. */
+/**
+ * Puts the number of agents that need you, in every project, in the tab title: `(2) Taskville`.
+ * While the engine is not heard from, no number: the title says so.
+ */
 export function useAttentionTabTitle(
   store: AttentionStore = attentionStore,
   /** What the page is called, where that is not the usual. */
   name?: string,
 ): void {
   const total = useNeedsYouTotal(store);
+  const lost = useAttentionLost(store);
   useEffect(() => {
-    document.title = formatTabTitle(total, name);
-  }, [total, name]);
+    document.title = formatTabTitle(total, name, lost);
+  }, [total, name, lost]);
   // Leaving must not keep the last count on the tab.
   useEffect(
     () => () => {
