@@ -235,7 +235,7 @@ not as they were by then, the command writes no hooks, and the app shows the cha
 | Time | a preview that gives nothing for 30 s is ended and said to have taken too long. After a yes the app never ends the run, and quitting waits for its end |
 | What fails | one sentence with what to do. No pairing link is in it, and nothing of a settings file that cannot be read |
 | What is shown | controls, direction marks and characters of no width appear as `[U+202E]` and the like. U+FE0F after a sign that can be a picture stays |
-| Way in | the menu entry "Connect a project..." (Ctrl/Cmd+O; on Linux and Windows the menu bar comes up with Alt); and by itself, once for a profile, at the first city of a home that has no project of its own. Only a window that came up counts One that is only offered and is put away before its page is there is dropped, and offered another time |
+| Way in | the menu entry "Connect a project..." (Ctrl/Cmd+O; on Linux and Windows the menu bar comes up with Alt); and by itself, once for a profile, at the first city of a home that has no project of its own. Only a window that came up counts. One that is only offered and is put away before its page is there is dropped, and offered another time |
 
 Only Claude Code's hooks are offered, as `init` does. Codex's are installed with `taskville install
 codex --scope project`.
