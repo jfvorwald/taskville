@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 import { liveEngine, processRuns, proves, readRecord } from "@taskville/cli/src/runtime-info.ts";
 import { resolveHome } from "@taskville/engine/src/config/home.ts";
 import { app, BrowserWindow, dialog, Menu, screen, session } from "electron";
-import { loginCommand } from "../rules/autostart.ts";
+import { loginCommand, startFiles, startProblem } from "../rules/autostart.ts";
 import { BY_LINK, hasOwnProject, NO_CITY, NOT_PROVEN } from "../rules/connect.ts";
 import { answersAsTaskville, chooseEngine, lookAtHome, saysStopped } from "../rules/engine.ts";
 import { lookOrigin } from "../rules/launch.ts";
@@ -296,7 +296,7 @@ async function offerConnect(): Promise<void> {
     // Remembered only when the window comes up: a later home with no project is still offered it.
     // Nor where the app has been put away meanwhile.
     const offer = step.code === 0 && !quitting && !away && !hasOwnProject(step.text);
-    if (offer && (await connect?.open()) === true) {
+    if (offer && (await connect?.open(() => !away && !quitting)) === true) {
       settings.connectOffered = true;
       remember();
     }
@@ -530,8 +530,9 @@ function entries(): Electron.MenuItemConstructorOptions[] {
       label: "Open at login",
       // What the system has set, not what was last chosen here.
       checked: at.isOn(),
-      click: () => {
-        const why = at.set(!at.isOn());
+      // What the click shows: the desktop may have switched it off since the menu was built.
+      click: (item) => {
+        const why = at.set(item.checked);
         menus();
         if (why !== undefined) void dialog.showMessageBox({ type: "info", message: why });
       },
@@ -562,16 +563,17 @@ function start(): void {
   // Over the small window where that is on top.
   const over = () => ({ ...windowOptions(), alwaysOnTop: small });
   connect = createConnect({ home, engine: homeCity, windowOptions: over });
-  login = createLogin(
-    loginCommand({
-      platform: process.platform,
-      packaged: app.isPackaged,
-      exe: process.execPath,
-      node: process.env.TASKVILLE_NODE,
-      launcher: join(app.getAppPath(), "scripts/desktop.ts"),
-      home,
-      port: portFlag,
-    }),
+  const startedBy = {
+    platform: process.platform,
+    packaged: app.isPackaged,
+    exe: process.execPath,
+    node: process.env.TASKVILLE_NODE,
+    launcher: join(app.getAppPath(), "scripts/desktop.ts"),
+    home,
+    port: portFlag,
+  };
+  login = createLogin(loginCommand(startedBy), () =>
+    startProblem(startFiles(startedBy), process.platform),
   );
   tray = createTray({ show: bringBack, entries, quit: () => app.quit() });
   menus();

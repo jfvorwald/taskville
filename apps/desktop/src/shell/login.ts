@@ -12,8 +12,13 @@ export interface Login {
   set(on: boolean): string | undefined;
 }
 
+/** Why what a login would start may not be started then, or nothing. */
+type Refusal = () => string | undefined;
+
+const notOn = (why: string) => `Open at login was not turned on: ${why}`;
+
 /** Linux: one file in the desktop's autostart folder, touched only if Taskville wrote it. */
-function autostart(command: string[]): Login {
+function autostart(command: string[], refusal: Refusal): Login {
   const set = process.env.XDG_CONFIG_HOME;
   const config = set !== undefined && isAbsolute(set) ? set : join(homedir(), ".config");
   const file = join(config, "autostart", "taskville.desktop");
@@ -32,6 +37,8 @@ function autostart(command: string[]): Login {
       if (now === "theirs") {
         return `${file} was not written by Taskville, so it is left as it is.`;
       }
+      const why = on ? refusal() : undefined;
+      if (why !== undefined) return notOn(why);
       try {
         if (!on) rmSync(file, { force: true });
         else {
@@ -47,7 +54,7 @@ function autostart(command: string[]): Login {
 }
 
 /** macOS and Windows keep their own list of what starts at login. */
-function loginItem([path, ...args]: string[]): Login {
+function loginItem([path, ...args]: string[], refusal: Refusal): Login {
   // Windows joins them into one line: what holds a space is quoted.
   const quoted = (text: string) => (text.includes(" ") ? `"${text}"` : text);
   const at =
@@ -55,13 +62,15 @@ function loginItem([path, ...args]: string[]): Login {
   return {
     isOn: () => app.getLoginItemSettings(at).openAtLogin,
     set(on) {
+      const why = on ? refusal() : undefined;
+      if (why !== undefined) return notOn(why);
       app.setLoginItemSettings({ openAtLogin: on, ...at });
       return undefined;
     },
   };
 }
 
-export const createLogin = (command: string[] | undefined): Login | undefined => {
+export const createLogin = (command: string[] | undefined, refusal: Refusal): Login | undefined => {
   if (command === undefined) return undefined;
-  return process.platform === "linux" ? autostart(command) : loginItem(command);
+  return process.platform === "linux" ? autostart(command, refusal) : loginItem(command, refusal);
 };

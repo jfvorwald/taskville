@@ -1,6 +1,14 @@
 // Open at login (M13.06): the Linux autostart file, and what is started.
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { desktopEntry, loginCommand, readEntry } from "../src/rules/autostart.ts";
+import {
+  desktopEntry,
+  loginCommand,
+  readEntry,
+  startFiles,
+  startProblem,
+} from "../src/rules/autostart.ts";
 
 describe("the autostart file", () => {
   const command = ["/opt/node/bin/node", "/home/a b/desktop.ts", "--home", "/h"];
@@ -70,6 +78,34 @@ describe("what is started at login", () => {
 
   it.each(["darwin", "win32"] as const)("is the program itself where built on %s", (platform) => {
     expect(loginCommand({ ...built, platform })).toEqual(["/x/electron", "--home", "/h"]);
+  });
+
+  // What is started at login is checked before the entry is written, as the hooks' Node is.
+  it("is checked as Node and the launcher in a checkout, only Node being run itself", () => {
+    expect(startFiles(checkout)).toEqual([
+      { path: "/opt/node/bin/node", run: true },
+      { path: "/src/apps/desktop/scripts/desktop.ts", run: false },
+    ]);
+  });
+
+  it("is checked as the start script and the program where a Linux app is built", () => {
+    expect(startFiles({ ...built, exe: "/a/T/taskville-bin" })).toEqual([
+      { path: "/a/T/Taskville", run: true },
+      { path: "/a/T/taskville-bin", run: true },
+    ]);
+  });
+
+  it.each(["darwin", "win32"] as const)("is checked as the program built on %s", (platform) => {
+    expect(startFiles({ ...built, platform })).toEqual([{ path: "/x/electron", run: true }]);
+  });
+
+  // Under the temporary folder, where anybody may take a name that is given up.
+  it.skipIf(process.platform === "win32")("says why a place others can write is refused", () => {
+    const node = join(tmpdir(), "no-such-node");
+    expect(startProblem([{ path: node, run: true }], "linux")).toMatch(
+      /is writable by other accounts/,
+    );
+    expect(startProblem([], "linux")).toBeUndefined();
   });
 
   it.each([

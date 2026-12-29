@@ -235,7 +235,7 @@ not as they were by then, the command writes no hooks, and the app shows the cha
 | Time | a preview that gives nothing for 30 s is ended and said to have taken too long. After a yes the app never ends the run, and quitting waits for its end |
 | What fails | one sentence with what to do. No pairing link is in it, and nothing of a settings file that cannot be read |
 | What is shown | controls, direction marks and characters of no width appear as `[U+202E]` and the like. U+FE0F after a sign that can be a picture stays |
-| Way in | the menu entry "Connect a project..." (Ctrl/Cmd+O; on Linux and Windows the menu bar comes up with Alt); and by itself, once for a profile, at the first city of a home that has no project of its own. Only a window that came up counts |
+| Way in | the menu entry "Connect a project..." (Ctrl/Cmd+O; on Linux and Windows the menu bar comes up with Alt); and by itself, once for a profile, at the first city of a home that has no project of its own. Only a window that came up counts One that is only offered and is put away before its page is there is dropped, and offered another time |
 
 Only Claude Code's hooks are offered, as `init` does. Codex's are installed with `taskville install
 codex --scope project`.
@@ -287,7 +287,17 @@ or full-screen window is small without it and gets it back. A start is always th
 
 ## Open at login
 
-Off until ticked, in the menu or the tray. The tick is read from the system, not remembered.
+Off until ticked, in the menu or the tray. The tick is read from the system, not remembered, and a
+click sets what the click shows.
+
+Before anything is written, what would run at login has to be what no other account can put
+something else in the place of, by the check `taskville init` makes of the Node its hooks run: Node
+and the launcher of a checkout, the start script and the program of a built app, with every folder
+above them. Else nothing is written and a box says why. A checkout under `/tmp` is refused, and so
+is one whose folders its group may write, as a checkout made with a umask of 002 has
+(`chmod -R go-w` on it mends that). On macOS what only the group `admin` can write is taken, for
+`/Applications`. On Windows the installer's check of the access lists is asked, at the click only.
+The check is not made again later.
 
 | | |
 | --- | --- |

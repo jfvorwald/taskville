@@ -219,6 +219,31 @@ async function twoProjects() {
   return { home, profile, port, engine, alpha, beta, app };
 }
 
+/** A Node that is slow to start: what the app runs with it takes a while. */
+function slowNode(): string {
+  const node = join(folder("node"), "node");
+  writeFileSync(node, `#!/bin/sh\nsleep 3\nexec '${process.execPath}' "$@"\n`, { mode: 0o700 });
+  return node;
+}
+
+/**
+ * Has the app see this checkout as one that no other account may write, however it was checked out:
+ * with a umask of 002 its folders are its group's to write, and the app refuses to start those.
+ */
+const privateCheckout = (app: App, launcher: string) =>
+  app.app.evaluate((_electron, launcher) => {
+    const fs = process.getBuiltinModule("node:fs");
+    const real = fs.lstatSync;
+    fs.lstatSync = ((path: string, ...more: []) => {
+      const found = real(path, ...more);
+      if (found !== undefined && launcher.startsWith(String(path))) {
+        found.mode = Number(found.mode) & ~0o022;
+      }
+      return found;
+    }) as typeof fs.lstatSync;
+    process.getBuiltinModule("node:module").syncBuiltinESMExports();
+  }, launcher);
+
 /** The app with an engine of its own, its city in front. */
 async function ownCity(
   more: { tell?: boolean; screen?: boolean; offer?: boolean; env?: Record<string, string> } = {},
@@ -320,10 +345,9 @@ describe.skipIf(!ENGINE_RUNS || !TRAY_RUNS)("the tray", () => {
   });
 
   it("brings up no window of its own once it is put away", async () => {
-    // A Node that is slow to start: the window is closed while the home is still asked.
-    const node = join(folder("node"), "node");
-    writeFileSync(node, `#!/bin/sh\nsleep 3\nexec '${process.execPath}' "$@"\n`, { mode: 0o700 });
-    const { app } = await ownCity({ screen: true, offer: true, env: { TASKVILLE_NODE: node } });
+    // The window is closed while the home is still asked.
+    const env = { TASKVILLE_NODE: slowNode() };
+    const { app } = await ownCity({ screen: true, offer: true, env });
     await closeWindow(app);
     await visible(app, false);
     await new Promise((done) => setTimeout(done, 8000));
@@ -331,6 +355,47 @@ describe.skipIf(!ENGINE_RUNS || !TRAY_RUNS)("the tray", () => {
       ({ BrowserWindow }) => BrowserWindow.getAllWindows().length,
     );
     expect(windows).toBe(1);
+    await app.close();
+  });
+
+  it.each([
+    ["is dropped, and offered again another time", false],
+    ["comes up where it is asked for meanwhile", true],
+  ])("an offered window that is put away before it shows %s", async (_what, asked) => {
+    const env = { TASKVILLE_NODE: slowNode() };
+    const { app, profile } = await ownCity({ screen: true, offer: true, env });
+    // The offer is still a moment away: its page takes its time to load.
+    await app.app.evaluate(({ BrowserWindow }) => {
+      const real = BrowserWindow.prototype.loadFile;
+      BrowserWindow.prototype.loadFile = async function (this: Electron.BrowserWindow, ...args) {
+        BrowserWindow.prototype.loadFile = real;
+        await new Promise((done) => setTimeout(done, 3000));
+        return real.apply(this, args);
+      };
+    });
+    const windows = () =>
+      app.app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows().map((window) => ({
+          city: window.webContents.getURL().startsWith("http"),
+          visible: window.isVisible(),
+        })),
+      );
+    await app.appUntil("the offered window", async () => (await windows()).length === 2);
+    await app.app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()
+        .find((window) => window.webContents.getURL().startsWith("http"))
+        ?.close();
+    });
+    await app.appUntil("the city put away", async () =>
+      (await windows()).some((window) => window.city && !window.visible),
+    );
+    if (asked) await press(app, "connect");
+    await app.appUntil(`the offered window to be ${asked ? "shown" : "gone"}`, async () => {
+      const other = (await windows()).find((window) => !window.city);
+      return asked ? other?.visible === true : other === undefined;
+    });
+    const settings = readFileSync(join(profile, "taskville-desktop.json"), "utf8");
+    expect(settings.includes("connectOffered")).toBe(asked);
     await app.close();
   });
 });
@@ -421,6 +486,7 @@ describe.skipIf(!ENGINE_RUNS || process.platform !== "linux")("open at login", (
     const xdg = folder("xdg");
     const env = { XDG_CONFIG_HOME: xdg, TASKVILLE_NODE: process.execPath };
     const { home, port, app } = await ownCity({ env });
+    await privateCheckout(app, launcher);
     const file = join(xdg, "autostart", "taskville.desktop");
     expect(await entry(app, "login")).toMatchObject({ label: "Open at login", checked: false });
     expect(existsSync(file)).toBe(false);
@@ -436,6 +502,13 @@ describe.skipIf(!ENGINE_RUNS || process.platform !== "linux")("open at login", (
     expect(readdirSync(join(xdg, "autostart"))).toEqual(["other.desktop"]);
     expect(await entry(app, "login")).toMatchObject({ checked: false });
 
+    // The desktop switches it off while the menu still shows the tick: a click then turns it off.
+    await press(app, "login", "app");
+    writeFileSync(file, `${readFileSync(file, "utf8")}Hidden=true\n`);
+    await press(app, "login", "app");
+    expect(existsSync(file)).toBe(false);
+    expect(await entry(app, "login")).toMatchObject({ checked: false });
+
     // A file of that name that Taskville did not write stays, and that is said.
     writeFileSync(file, "[Desktop Entry]\nExec=something\n");
     await press(app, "login", "app");
@@ -445,6 +518,22 @@ describe.skipIf(!ENGINE_RUNS || process.platform !== "linux")("open at login", (
     ]);
     expect(await entry(app, "login")).toMatchObject({ checked: false });
     expect(await entry(app, "login")).toBeDefined();
+    await app.close();
+  });
+
+  it("writes nothing that would start a program others can replace, and says why", async () => {
+    const xdg = folder("xdg");
+    // Under the temporary folder, where anybody may take a name that is given up.
+    const node = join(folder("open"), "node");
+    writeFileSync(node, "#!/bin/sh\n", { mode: 0o700 });
+    const { app } = await ownCity({ env: { XDG_CONFIG_HOME: xdg, TASKVILLE_NODE: node } });
+
+    await press(app, "login", "app");
+    expect(existsSync(join(xdg, "autostart"))).toBe(false);
+    expect((await spied(app)).boxes).toEqual([
+      expect.stringMatching(/^Open at login was not turned on: .*writable by other accounts/),
+    ]);
+    expect(await entry(app, "login")).toMatchObject({ checked: false });
     await app.close();
   });
 

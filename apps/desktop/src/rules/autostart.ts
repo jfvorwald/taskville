@@ -1,5 +1,7 @@
 // Open at login (M13.06): what is started, and on Linux the autostart file that says so.
 import { isAbsolute, posix } from "node:path";
+import { programProblem } from "@taskville/cli/src/commands/install-files.ts";
+import { programCheck } from "@taskville/engine/src/config/private-files.ts";
 
 /** Marks a file as one Taskville wrote: only such a file is changed or removed. */
 const OURS = "X-Taskville-Autostart=true";
@@ -54,6 +56,56 @@ export interface Start {
 }
 
 /**
+ * A built Linux app is started by the script of its name beside the program, which says what
+ * Chromium's sandbox needs; the program itself would pass it by.
+ */
+const builtStart = ({ platform, exe }: Start) =>
+  platform === "linux" ? posix.join(posix.dirname(exe), "Taskville") : exe;
+
+/** A file that runs at login: `run` where it is started itself. */
+export interface Started {
+  path: string;
+  run: boolean;
+}
+
+/** What a login runs: each has to be one that no other account can put something else in place of. */
+export function startFiles(start: Start): Started[] {
+  const { packaged, exe, node, launcher } = start;
+  if (!packaged) {
+    return [
+      { path: node ?? "", run: true },
+      { path: launcher, run: false },
+    ];
+  }
+  // The script, and the program it starts.
+  return [...new Set([builtStart(start), exe])].map((path) => ({ path, run: true }));
+}
+
+/** macOS's group `admin`, which may write `/Applications`. */
+const MAC_ADMINS = 80;
+
+/**
+ * Why one of `files` may not be started at login, in the words of the check that the installer
+ * makes of what hooks run. On Windows that check asks PowerShell: ask only when something is chosen.
+ */
+export function startProblem(
+  files: readonly Started[],
+  platform: NodeJS.Platform,
+): string | undefined {
+  for (const { path, run } of files) {
+    let why: string | undefined;
+    if (platform === "win32") {
+      const found = programCheck(path);
+      why = "problem" in found ? found.problem : undefined;
+    } else {
+      why = programProblem(path, { run, admins: platform === "darwin" ? MAC_ADMINS : undefined });
+    }
+    if (why !== undefined) return why;
+  }
+  return undefined;
+}
+
+/**
  * The command that starts this app again as it was started, by full paths; undefined where login
  * cannot do that. macOS takes no arguments for a login item, so a checkout cannot be one there.
  */
@@ -62,12 +114,8 @@ export function loginCommand(start: Start): string[] | undefined {
   if (!packaged && (start.platform === "darwin" || node === undefined || !isAbsolute(node))) {
     return undefined;
   }
-  // A built Linux app is started by the script of its name beside the program, which says what
-  // Chromium's sandbox needs; the program itself would pass it by.
-  const built =
-    start.platform === "linux" ? posix.join(posix.dirname(start.exe), "Taskville") : start.exe;
   const command = [
-    ...(packaged ? [built] : [node as string, start.launcher]),
+    ...(packaged ? [builtStart(start)] : [node as string, start.launcher]),
     "--home",
     start.home,
     ...(port === undefined ? [] : ["--port", port]),
