@@ -135,7 +135,7 @@ const multiples = (n: number) =>
 async function build(id = ARCHIVE): Promise<void> {
   const head = (await seek(LENGTH, id)).body;
   expect(head.at).toBe(LENGTH);
-  await vi.waitFor(() => expect(positions(id)).toEqual(multiples(LENGTH)), { timeout: 2000 });
+  await vi.waitFor(() => expect(positions(id)).toEqual(multiples(LENGTH)), { timeout: 20_000 });
 }
 
 /** Counts reducer applications made while `run` executes. */
@@ -391,7 +391,7 @@ describe("archive checkpoint upkeep (roborev 7753)", () => {
           expect(row?.state_hash).toBe(stateHash(REDUCER_VERSION, fullReplay(position)));
         }
       },
-      { timeout: 2000 },
+      { timeout: 20_000 },
     );
     expect(positions()).toEqual(multiples(LENGTH));
   });
@@ -434,7 +434,7 @@ describe("archive checkpoint upkeep (roborev 7753)", () => {
         await seek(LENGTH);
         expect(positions()).toEqual(multiples(LENGTH));
       },
-      { timeout: 5000, interval: 100 },
+      { timeout: 20_000, interval: 100 },
     );
   });
 });

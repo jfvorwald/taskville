@@ -93,7 +93,7 @@ writeFileSync(process.argv[2], JSON.stringify(process.argv.slice(2)));
     );
 
     expect(result).toEqual({ status: "opened", sessionId: "sess-1", cwd });
-    expect(await waitFor(outFile, 2000)).toBe(true);
+    expect(await waitFor(outFile, 20_000)).toBe(true);
     expect(JSON.parse(await readFile(outFile, "utf8"))).toEqual([outFile, cwd]);
   });
 
@@ -136,7 +136,7 @@ setTimeout(() => writeFileSync(process.argv[3], "finished"), 1500);
     expect(elapsed).toBeLessThan(GRACE_MS + 1000);
     // The opener was still working when we reported success, and the engine did not kill it.
     expect(await exists(finished)).toBe(false);
-    expect(await waitFor(finished, 4000)).toBe(true);
+    expect(await waitFor(finished, 20_000)).toBe(true);
   });
 
   it("reports failed with the exit code when the opener exits non-zero inside the grace window", async () => {

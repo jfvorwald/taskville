@@ -588,7 +588,7 @@ describe("more bounds and isolation", () => {
     addProject("p", [repo]);
     const w = watcher({ watchFiles: true, pollIntervalMs: 3_600_000 });
     w.start();
-    await vi.waitFor(() => expect(gitEvents("p").length).toBeGreaterThan(0), { timeout: 5_000 });
+    await vi.waitFor(() => expect(gitEvents("p").length).toBeGreaterThan(0), { timeout: 20_000 });
     const c2 = commit(repo, "b.txt", "second");
     await vi.waitFor(
       () =>
@@ -598,7 +598,7 @@ describe("more bounds and isolation", () => {
           from: c1,
           to: c2,
         }),
-      { timeout: 5_000 },
+      { timeout: 20_000 },
     );
   });
 

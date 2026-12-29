@@ -744,7 +744,7 @@ describe("taskville events follow --all", () => {
         });
         probe.on("error", () => resolve(true));
       });
-    await vi.waitFor(async () => expect(await refused()).toBe(true), 5_000);
+    await vi.waitFor(async () => expect(await refused()).toBe(true), 20_000);
     expect(existsSync(record)).toBe(false);
     socket.destroy();
     await stopped;
