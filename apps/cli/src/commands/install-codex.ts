@@ -4,9 +4,11 @@ import type { Io } from "../context.ts";
 import { EXIT } from "../errors.ts";
 import {
   approve,
+  dropBackup,
   engineTarget,
   fail,
   lineEnd,
+  notInstalled,
   onWindows,
   type Plan,
   plan,
@@ -16,16 +18,14 @@ import {
   showPath,
   unchangedSince,
 } from "./install.ts";
-import { settingsDiff } from "./install-diff.ts";
 import {
-  backupPath,
   backupPreview,
   checkShim,
   installShim,
   readBackup,
   removeFile,
   writeAtomic,
-  writeBackupOnce,
+  writeBackup,
 } from "./install-files.ts";
 import {
   CODEX_ASYNC_EVENTS,
@@ -52,8 +52,8 @@ import { checkReplaceable, prepareReplace } from "./install-windows.ts";
 // <project>/.codex/hooks.json and never touches config.toml. Codex runs a new hook only after the
 // user trusts it in `/hooks`, so the installer says so. Same rules as the Claude Code installer:
 // the exact diff first, a yes before any write, the user's own hooks and unknown keys kept, a
-// reinstall that changes nothing. Uninstall removes only Taskville's entries (a file install
-// created is removed once nothing else is in it).
+// reinstall that changes nothing. Uninstall removes only Taskville's entries; a file is removed
+// only where the backup says install made it and nothing else is in it.
 
 const INSTALL_USAGE =
   "taskville install codex --scope user|project [--project-dir <dir>] [--yes] [--dry-run] [--home <dir>] [--url <base>] [--prompt-line]";
@@ -178,9 +178,9 @@ export async function installCodex(io: Io, args: string[]): Promise<number> {
   const backUp =
     !settingsDone && removeTaskvilleHooks(settings, isTaskvilleCodexHook).removed === 0;
   if (onWindows(io) && !settingsDone) checkReplaceable(p, state);
-  const diff = settingsDiff(p.target.shown, state.text, next);
   const extra = [...files.preview, ...(backUp ? backupPreview(p.target.path, state) : [])];
-  if (!(await approve(p, diff, extra, `Write these hooks to ${p.target.shown}?`))) {
+  const change = { before: state.text, after: next, isMine: isTaskvilleCodexHook };
+  if (!(await approve(p, change, extra, `Write these hooks to ${p.target.shown}?`))) {
     return p.values["dry-run"] === true ? EXIT.ok : EXIT.failure;
   }
   unchangedSince(p, state);
@@ -188,7 +188,7 @@ export async function installCodex(io: Io, args: string[]): Promise<number> {
 
   files.install();
   if (!settingsDone && next !== undefined) {
-    if (backUp) writeBackupOnce(p.target.path, state);
+    if (backUp) writeBackup(p.target.path, state);
     writeAtomic(p.target.path, next, state.mode);
   }
   io.stdout(
@@ -210,20 +210,22 @@ export async function uninstallCodex(io: Io, args: string[]): Promise<number> {
   const { state, settings } = readSettings(p);
   const { settings: stripped, removed } = removeTaskvilleHooks(settings, isTaskvilleCodexHook);
   if (removed === 0) {
-    io.stdout(`Taskville hooks are not installed in ${showPath(p.target)}; nothing to change.\n`);
+    notInstalled(p);
     return EXIT.ok;
   }
-  // A file left with nothing in it held only Taskville's hooks (install made it): remove it.
-  const empty = Object.keys(stripped).length === 0;
-  let next = empty
-    ? undefined
-    : serialize(stripped, detectIndent(state.text ?? ""), lineEnd(p, state.text));
-  let how = empty
-    ? "nothing else is in this file, so it is removed"
-    : "removing only Taskville's entries";
   // Byte-for-byte restore when the backup says what the file was and nothing else changed since.
   const backup = readBackup(p.target.path, onWindows(p.io));
-  if (backup !== undefined && backup !== "") {
+  let next: string | undefined = serialize(
+    stripped,
+    detectIndent(state.text ?? ""),
+    lineEnd(p, state.text),
+  );
+  let how = "removing only Taskville's entries";
+  // The empty backup says install made the file; it goes only if nothing else is in it.
+  if (backup === "" && Object.keys(stripped).length === 0) {
+    next = undefined;
+    how = "install created this file, so it is removed";
+  } else if (backup !== undefined && backup !== "") {
     try {
       const command = installedTelemetryCommand(settings, isTaskvilleCodexHook);
       const restored = serialize(
@@ -243,11 +245,10 @@ export async function uninstallCodex(io: Io, args: string[]): Promise<number> {
     }
   }
   if (onWindows(io) && next !== undefined) checkReplaceable(p, state);
-  const diff = settingsDiff(p.target.shown, state.text, next);
   if (
     !(await approve(
       p,
-      diff,
+      { before: state.text, after: next, isMine: isTaskvilleCodexHook },
       [`Uninstall: ${how}.`],
       `Remove Taskville's hooks from ${p.target.shown}?`,
     ))
@@ -259,7 +260,7 @@ export async function uninstallCodex(io: Io, args: string[]): Promise<number> {
 
   if (next === undefined) removeFile(p.target.path);
   else writeAtomic(p.target.path, next, state.mode);
-  removeFile(backupPath(p.target.path));
+  dropBackup(p, state);
   io.stdout(
     `Removed ${removed} Taskville hook entries from ${showPath(p.target)}. The scripts and context filter in ${join(p.home, "hooks")} are kept for other scopes.\n`,
   );

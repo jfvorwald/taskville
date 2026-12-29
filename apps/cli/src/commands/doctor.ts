@@ -16,7 +16,7 @@ import type { ProjectsResponse } from "@taskville/protocol";
 import { EngineClient, NoToken, OtherAddress } from "../client.ts";
 import { type Context, type DoctorProbes, discoverUrl, type Io, parseCommand } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
-import { onWindows } from "./install.ts";
+import { onWindows, toolFolder } from "./install.ts";
 import { readBytes } from "./install-files.ts";
 import {
   isTaskvilleHook,
@@ -219,18 +219,11 @@ function linkedSettings(dir: string): string | undefined {
 
 function checkHooks(io: Io, home: string, url: string): Check {
   const windows = onWindows(io);
-  const configDir = io.env.CLAUDE_CONFIG_DIR;
-  const userHome = windows ? io.env.USERPROFILE : io.env.HOME;
-  const userDir =
-    configDir !== undefined && configDir !== ""
-      ? configDir
-      : userHome === undefined || userHome === ""
-        ? undefined
-        : join(userHome, ".claude");
+  const folder = toolFolder(io, "claude-code");
   const unread: string[] = [];
   const inFile = (path: string) => matchingHooks(readSettings(path, unread), home, url, windows);
   const found: { scope: "user" | "project"; hooks: Hook[] }[] = [];
-  const user = userDir === undefined ? [] : inFile(join(userDir, "settings.json"));
+  const user = "dir" in folder ? inFile(join(folder.dir, "settings.json")) : [];
   if (user.length > 0) found.push({ scope: "user", hooks: user });
   // Project settings live at the project root; look in this folder and each parent.
   for (let dir = resolve(io.cwd); ; dir = dirname(dir)) {

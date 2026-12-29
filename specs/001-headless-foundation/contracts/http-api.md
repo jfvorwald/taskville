@@ -444,8 +444,11 @@ stops counting when its stream closes, is cut off, or its pairing is revoked.
 | --- | --- | --- |
 | Project stream of the request's project | held | held |
 | City stream with `selected` = the request's project | held | held |
-| City stream, the only project in storage (the built-in one counts) | held | held |
+| City stream without `selected`, the request's project is the only one | held | held |
 | City stream otherwise | held | not held |
+
+The built-in project counts as one only once something was recorded in it (`head` above 1), as in
+the project buttons, or while there is no other.
 
 The rule is applied once, when the hook arrives, to the viewers connected then. A window that
 connects or selects another project afterwards neither starts a hold nor takes one back. A Codex
