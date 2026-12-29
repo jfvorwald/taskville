@@ -1,7 +1,9 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import type { RequestListener } from "node:http";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { engineProof } from "@taskville/engine/src/auth/proof.ts";
 import { type Io, run } from "../src/main.ts";
 
 export const FIXTURES = join(import.meta.dirname, "..", "..", "..", "fixtures", "events");
@@ -54,6 +56,38 @@ export async function freePorts(count: number): Promise<number[]> {
     await Promise.all(servers.map((s) => new Promise((done) => s.close(done))));
   }
 }
+
+/** The key in the record of a scripted engine. */
+export const RECORD_KEY = "k".repeat(43);
+
+/**
+ * Records the engine at `url` in the home, as `serve` does: a command sends its token to no other.
+ * A member set to undefined is left out.
+ */
+export function recordEngine(
+  home: string,
+  url: string,
+  more: { pid?: number; proof?: string | undefined } = {},
+): void {
+  const startedAt = "2026-11-04T10:00:00.000Z";
+  const record = { url, pid: process.pid, startedAt, proof: RECORD_KEY, ...more };
+  writeFileSync(join(home, "engine.json"), `${JSON.stringify(record)}\n`, { mode: 0o600 });
+}
+
+/**
+ * A scripted engine that proves on `/health`, as the real one does, that it is the recorded one.
+ * `handler` gets every other request.
+ */
+export const proving =
+  (handler: RequestListener): RequestListener =>
+  (request, response) => {
+    const challenge = request.headers["taskville-challenge"];
+    if (request.url !== "/health" || typeof challenge !== "string") {
+      return handler(request, response);
+    }
+    const proof = engineProof(RECORD_KEY, `http://${request.headers.host}`, challenge);
+    response.writeHead(401, { "Taskville-Proof": proof, "Content-Length": 0 }).end();
+  };
 
 let sandboxHome: string | undefined;
 /** An empty home shared by every test that names none, so no test reads the real ~/.taskville. */

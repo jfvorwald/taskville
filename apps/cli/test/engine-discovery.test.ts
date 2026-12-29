@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_URL } from "../src/client.ts";
 import { discoverUrl, type Io } from "../src/context.ts";
-import { cli, freePorts, tempDir } from "./helpers.ts";
+import { cli, freePorts, proving, RECORD_KEY, recordEngine, tempDir } from "./helpers.ts";
 
 /** A fault of the disk, for the one call a test names: the record is read from an open file. */
 const disk = vi.hoisted(() => ({ fails: undefined as "lstat" | "read" | undefined }));
@@ -53,7 +53,12 @@ function homeWith(engine?: unknown | string): string {
   return dir.path;
 }
 
-const record = (url: string, pid = 4242) => ({ url, pid, startedAt: "2026-11-04T10:00:00.000Z" });
+const record = (url: string, pid = 4242) => ({
+  url,
+  pid,
+  startedAt: "2026-11-04T10:00:00.000Z",
+  proof: RECORD_KEY,
+});
 const alive = (pid: number) => pid === 4242;
 const dead = () => false;
 
@@ -116,7 +121,8 @@ describe("URL resolution (M7.09)", () => {
       },
     });
     expect(result.code).toBe(3);
-    expect(result.stderr).toContain(`${host}:${port}`);
+    // Asked at 127.0.0.1, whichever way the record writes it.
+    expect(result.stderr).toContain(`Engine unreachable at http://127.0.0.1:${port}`);
     expect(seen).toContain(4242);
   });
 
@@ -125,7 +131,7 @@ describe("URL resolution (M7.09)", () => {
     expect(DEFAULT_URL).toBe("http://127.0.0.1:4807");
   });
 
-  it("falls back to the default URL on the wire when nothing listens there", async () => {
+  it("sends nothing to the default URL where no engine is recorded", async () => {
     // Only meaningful when 4807 is free; otherwise the answer depends on the machine.
     const probe = createTcpServer();
     const free = await new Promise<boolean>((done) => {
@@ -133,9 +139,21 @@ describe("URL resolution (M7.09)", () => {
       probe.listen(4807, "127.0.0.1", () => probe.close(() => done(true)));
     });
     if (!free) return;
-    const result = await listAt(homeWith());
-    expect(result.code).toBe(3);
-    expect(result.stderr).toContain("127.0.0.1:4807");
+    let asked = 0;
+    const server = createServer((_, response) => {
+      asked++;
+      response.end();
+    });
+    await new Promise<void>((done) => server.listen(4807, "127.0.0.1", done));
+    try {
+      const result = await listAt(homeWith());
+      expect(result.code).toBe(3);
+      expect(result.stderr).toContain("No running engine is recorded");
+      expect(asked).toBe(0);
+    } finally {
+      server.closeAllConnections();
+      await new Promise((done) => server.close(done));
+    }
   });
 
   it("ignores engine.json when its pid is stale", async () => {
@@ -211,8 +229,9 @@ describe("URL resolution (M7.09)", () => {
     const [port] = await freePorts(1);
     const home = homeWith(record(`http://127.0.0.1:${port}/x`));
     const result = await listAt(home);
+    // `serve` writes no path: such a file is no record of an engine.
     expect(result.code).toBe(3);
-    expect(result.stderr).toContain(`127.0.0.1:${port}`);
+    expect(result.stderr).toContain("No running engine is recorded");
     expect(result.stderr).not.toContain(`${port}/x`);
   });
 });
@@ -247,17 +266,17 @@ describe("real liveness check (M7.09, no injected isAlive)", () => {
 describe("hermetic helper (M7.09)", () => {
   it("never reads the real ~/.taskville when a test names no home", async () => {
     const result = await cli(["project", "list"]);
-    expect(result.stderr).toContain("No token at");
+    expect(result.stderr).toContain("No running engine is recorded in");
     expect(result.stderr).not.toContain(join(homedir(), ".taskville"));
   });
 });
 
 describe("unreachable error (M7.09)", () => {
-  it("a missing token says `taskville start`, never `taskville serve`", async () => {
+  it("a home with nothing in it says `taskville start`, never `taskville serve`", async () => {
     const empty = tempDir("taskville-notoken-");
     homes.push(empty);
     const result = await cli(["project", "list", "--home", empty.path]);
-    expect(result.stderr).toContain("No token at");
+    expect(result.code).toBe(3);
     expect(result.stderr).toContain("taskville start");
     expect(result.stderr).not.toContain("taskville serve");
   });
@@ -266,7 +285,7 @@ describe("unreachable error (M7.09)", () => {
     const [port] = await freePorts(1);
     const result = await listAt(homeWith(), { args: ["--url", `http://127.0.0.1:${port}`] });
     expect(result.code).toBe(3);
-    expect(result.stderr).toMatch(/unreachable/i);
+    expect(result.stderr).toContain("nothing was sent");
     expect(result.stderr).toContain("`taskville start`");
   });
 });
@@ -275,19 +294,21 @@ describe("demo defaults (M7.09)", () => {
   /** An engine stub that records posted batches and says every project is unknown. */
   async function stub() {
     const batches: { events: { projectId: string; sourceId?: string }[] }[] = [];
-    const server: Server = createServer((req, res) => {
-      let body = "";
-      req.on("data", (chunk) => {
-        body += chunk;
-      });
-      req.on("end", () => {
-        if (req.method === "POST" && req.url === "/v1/events/batch") {
-          batches.push(JSON.parse(body));
-        }
-        res.writeHead(404, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: { code: "unknown_project", message: "unknown" } }));
-      });
-    });
+    const server: Server = createServer(
+      proving((req, res) => {
+        let body = "";
+        req.on("data", (chunk) => {
+          body += chunk;
+        });
+        req.on("end", () => {
+          if (req.method === "POST" && req.url === "/v1/events/batch") {
+            batches.push(JSON.parse(body));
+          }
+          res.writeHead(404, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: { code: "unknown_project", message: "unknown" } }));
+        });
+      }),
+    );
     const [port] = await freePorts(1);
     await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
     return {
@@ -303,6 +324,7 @@ describe("demo defaults (M7.09)", () => {
     const engine = await stub();
     try {
       const home = homeWith();
+      recordEngine(home, engine.url);
       const controller = new AbortController();
       let out = "";
       const result = await cli(["demo"], {
@@ -325,6 +347,7 @@ describe("demo defaults (M7.09)", () => {
     const engine = await stub();
     try {
       const home = homeWith();
+      recordEngine(home, engine.url);
       const result = await cli(["demo", ...demoArgs, "--home", home, "--url", engine.url], {
         cwd: home,
       });
@@ -342,6 +365,7 @@ describe("demo defaults (M7.09)", () => {
     const engine = await stub();
     try {
       const home = homeWith();
+      recordEngine(home, engine.url);
       const result = await cli(
         ["demo", "start", "--seed", "3", ...demoArgs, "--home", home, "--url", engine.url],
         { cwd: home },
@@ -357,6 +381,7 @@ describe("demo defaults (M7.09)", () => {
     const engine = await stub();
     try {
       const home = homeWith();
+      recordEngine(home, engine.url);
       const result = await cli(
         [
           "demo",
@@ -384,6 +409,7 @@ describe("demo defaults (M7.09)", () => {
     const engine = await stub();
     try {
       const home = homeWith();
+      recordEngine(home, engine.url);
       const args = ["--home", home, "--url", engine.url];
       const seeds = new Set<string>();
       for (let i = 0; i < 3; i++) {
@@ -413,6 +439,7 @@ describe("demo defaults (M7.09)", () => {
     const engine = await stub();
     try {
       const home = homeWith();
+      recordEngine(home, engine.url);
       const result = await cli(["demo", ...demoArgs, "--home", home, "--url", engine.url], {
         cwd: home,
       });
@@ -534,16 +561,18 @@ describe.skipIf(process.platform === "win32")("a record that is refused (M13.04)
     expect(asked ?? []).toEqual([]);
   });
 
-  it.each(["--url", "TASKVILLE_URL"])("leaves an address given by %s as it is", async (by) => {
+  it.each(["--url", "TASKVILLE_URL"])("stops an address given by %s as well", async (by) => {
     const home = linked();
     const [port] = await freePorts(1);
     const url = `http://127.0.0.1:${port}`;
     const asked = await askedOf(port as number, async () => {
-      await (by === "--url"
+      const result = await (by === "--url"
         ? run(`project list --url ${url}`, home)
         : run("project list", home, { env: { TASKVILLE_URL: url } }));
+      expect(result.stderr).toContain("is a symlink");
+      expect(result.code).toBe(1);
     });
-    expect(asked).toEqual(["GET /v1/projects"]);
+    expect(asked).toEqual([]);
   });
 
   it.each(["lstat", "read"] as const)(
