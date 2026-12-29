@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 import { liveEngine, processRuns, proves, readRecord } from "@taskville/cli/src/runtime-info.ts";
 import { resolveHome } from "@taskville/engine/src/config/home.ts";
 import { app, type BrowserWindow, Menu, screen, session } from "electron";
+import { BY_LINK, hasOwnProject, NO_CITY, NOT_PROVEN } from "../rules/connect.ts";
 import { answersAsTaskville, chooseEngine, lookAtHome, saysStopped } from "../rules/engine.ts";
 import { lookOrigin } from "../rules/launch.ts";
 import { type PairingLink, parsePairingLink } from "../rules/link.ts";
@@ -28,8 +29,10 @@ import {
   withoutLink,
 } from "../rules/settings.ts";
 import { createCityWindow, loadCity, lockCitySession, readPage } from "./city.ts";
+import { createConnect } from "./connect.ts";
 import { type OwnEngine, startOwnEngine } from "./own-engine.ts";
 import { createPageWindow, loadPage, type Page, servePage } from "./page.ts";
+import { runTaskville } from "./taskville-run.ts";
 
 const { values: flags } = parseArgs({
   args: process.argv.slice(1),
@@ -109,6 +112,8 @@ function windowOptions(): Electron.BrowserWindowConstructorOptions {
     minWidth: LEAST.width,
     minHeight: LEAST.height,
     backgroundColor: "#11141a",
+    // The menu comes up with Alt on Linux and Windows.
+    autoHideMenuBar: true,
   };
 }
 
@@ -162,12 +167,48 @@ async function showCity(at: string, store: string, link?: string): Promise<PageS
     origin = before;
     throw error;
   });
-  if (state === "paired") reveal(window);
-  else {
+  if (state === "paired") {
+    reveal(window);
+    if (store === HOME_STORE) void offerConnect();
+  } else {
     window.destroy();
     origin = before;
   }
   return state;
+}
+
+/**
+ * The home's engine, if its city is in front and it proves itself right now; else why not. Only
+ * then is a command run against it: the command sends the home's token there.
+ */
+async function homeCity(): Promise<string | { why: string }> {
+  if (shown === undefined || shown === pageWindow) return { why: NO_CITY };
+  if (shown.webContents.session === session.fromPartition(LINK_STORE)) return { why: BY_LINK };
+  const at = new URL(shown.webContents.getURL()).origin;
+  return (await record.allows(at)) ? at : { why: NOT_PROVEN };
+}
+
+let connect: ReturnType<typeof createConnect> | undefined;
+let offering = false;
+
+/** By itself, once: at the first city of a home that has no project of its own. */
+async function offerConnect(): Promise<void> {
+  if (settings.connectOffered === true || offering) return;
+  offering = true;
+  const at = await homeCity();
+  if (typeof at === "string") {
+    const list = ["project", "list", "--json", "--home", home, "--url", at];
+    const command = runTaskville(home, list);
+    const step = await command.first;
+    command.end();
+    // Remembered only when the window comes up: a later home with no project is still offered it.
+    const offer = step.code === 0 && !quitting && !hasOwnProject(step.text);
+    if (offer && (await connect?.open()) === true) {
+      settings.connectOffered = true;
+      remember();
+    }
+  }
+  offering = false;
 }
 
 /**
@@ -372,14 +413,28 @@ function once(kind: string, step: () => Promise<void>): void {
   });
 }
 
+/** No more than the app needs: nothing that reloads a page or opens its tools. */
+function menu(): Menu {
+  const mac = process.platform === "darwin";
+  const item: Electron.MenuItemConstructorOptions = {
+    id: "connect",
+    label: "Connect a project...",
+    accelerator: "CmdOrCtrl+O",
+    click: () => void connect?.open(),
+  };
+  return Menu.buildFromTemplate([
+    ...(mac ? [{ role: "appMenu" as const }] : []),
+    { label: "File", submenu: mac ? [item] : [item, { role: "quit" as const }] },
+    { role: "editMenu" },
+    ...(mac ? [{ role: "windowMenu" as const }] : []),
+  ]);
+}
+
 function start(): void {
   settingsFile = join(app.getPath("userData"), "taskville-desktop.json");
   settings = loadSettings(settingsFile);
-  Menu.setApplicationMenu(
-    process.platform === "darwin"
-      ? Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" }, { role: "windowMenu" }])
-      : null,
-  );
+  connect = createConnect({ home, engine: homeCity, windowOptions });
+  Menu.setApplicationMenu(menu());
   const linkStore = session.fromPartition(LINK_STORE);
   const refused = (contents: number) => {
     const window = shown;
@@ -445,9 +500,14 @@ if (!app.requestSingleInstanceLock()) {
     if (quitting) return;
     quitting = true;
     if (shown !== undefined) remember();
-    if (own === undefined) return;
+    // A change that waits for its yes gets a no; one that is being written is finished first.
+    connect?.drop();
+    const writing = connect?.writing();
+    if (own === undefined && writing === undefined) return;
     event.preventDefault();
-    void stopOwn().finally(() => app.quit());
+    void Promise.resolve(writing)
+      .then(stopOwn)
+      .finally(() => app.quit());
   });
   void app.whenReady().then(start);
 }

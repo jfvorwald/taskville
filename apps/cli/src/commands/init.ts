@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, isAbsolute, relative, sep } from "node:path";
 import { slugify } from "@taskville/engine/src/config/config.ts";
 import { sameFolder } from "@taskville/engine/src/sources/claude-code/resolve-project.ts";
 import type { CreateProjectResponse, ProjectsResponse } from "@taskville/protocol";
@@ -16,14 +16,22 @@ const NO_HOOKS = "To add the project without hooks, run: taskville init --no-hoo
 const LATER =
   "To watch Claude Code sessions here later, run: taskville install claude-code --scope project";
 
-/** The Git top-level of the current folder as a real path, or undefined outside a repository. */
+/**
+ * The Git top-level of the current folder as a real path, or undefined outside a repository.
+ * Throws where there is no git to ask.
+ */
 function gitTopLevel(io: Io): Promise<string | undefined> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     execFile(
       "git",
       ["rev-parse", "--show-toplevel"],
       { cwd: io.cwd, env: { ...process.env, ...io.env }, encoding: "utf8" },
       (error, stdout) => {
+        if (error?.code === "ENOENT") {
+          return reject(
+            new CliError(EXIT.failure, "git was not found. Install Git, then try again."),
+          );
+        }
         // Only the end of the line goes: a folder's name can end in a space.
         const top = stdout.replace(/\r?\n$/, "");
         if (error !== null || top === "") return resolve(undefined);
@@ -67,6 +75,14 @@ export async function init(io: Io, args: string[]): Promise<number> {
     throw new CliError(
       EXIT.failure,
       "This folder is not inside a Git repository; run taskville init from your project folder.",
+    );
+  }
+  // A repository's own config can name any folder as its top (`core.worktree`).
+  const below = relative(realpathSync.native(top), realpathSync.native(io.cwd));
+  if (isAbsolute(below) || below.split(sep)[0] === "..") {
+    throw new CliError(
+      EXIT.failure,
+      `Git says that this repository's folder is ${top}, which does not hold this folder (see core.worktree in .git/config), so nothing was written.`,
     );
   }
   const name = typeof values.name === "string" && values.name !== "" ? values.name : basename(top);

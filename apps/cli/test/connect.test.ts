@@ -79,6 +79,26 @@ describe("connecting a project", () => {
   const init = (sb: Sandbox, args: string[], confirm?: (question: string) => Promise<boolean>) =>
     cli(["init", ...args, ...at()], { env: { HOME: sb.home }, cwd: sb.repo, confirm });
 
+  // `core.worktree` in a folder's own `.git/config` tells git that its top is somewhere else.
+  it.each([
+    ["beside it, under a name that begins the same", ["my-app-2"]],
+    ["in another folder", ["other", "there"]],
+  ])("writes nothing where git places the repository %s", async (_what, elsewhere) => {
+    const sb = sandbox();
+    const there = join(sb.repo, "..", ...elsewhere);
+    mkdirSync(there, { recursive: true });
+    spawnSync("git", ["config", "core.worktree", there], { cwd: sb.repo });
+    const all = () => ({ files: contents(join(sb.repo, "..")), there: readdirSync(there) });
+    const before = all();
+    for (const args of [["--yes"], ["--ask-first"]]) {
+      const r = await init(sb, args, async () => true);
+      expect(r.code).toBe(1);
+      expect(r.stderr).toMatch(/does not hold this folder .*nothing was written/);
+    }
+    expect(all()).toEqual(before);
+    expect(await isAdded(realpathSync(there))).toBe(false);
+  });
+
   describe("init --ask-first", () => {
     it("shows the project, the backup and the diff, and has written nothing when it asks", async () => {
       const sb = sandbox();
@@ -275,6 +295,17 @@ describe("connecting a project", () => {
       expect(readFileSync(sb.settings, "utf8")).toBe(SETTINGS);
       expect(existsSync(`${sb.settings}.taskville-backup`)).toBe(false);
     });
+  });
+
+  // The app shows this sentence as it is.
+  it("says that git is missing, and not that the folder is no repository", async () => {
+    const sb = sandbox();
+    const r = await cli(["init", "--ask-first", ...at()], {
+      env: { HOME: sb.home, PATH: sb.home },
+      cwd: sb.repo,
+    });
+    expect(r.code).toBe(1);
+    expect(r.stderr).toBe("taskville: git was not found. Install Git, then try again.\n");
   });
 
   describe("--piped", () => {
