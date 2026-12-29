@@ -62,6 +62,16 @@ describe("onLocalDrive", () => {
     },
   );
 
+  // Node undoes `\??\` for a drive and for UNC only; any other target comes back as Windows keeps it.
+  it.each([
+    "\\??\\GLOBALROOT\\Device\\Mup\\evil\\share",
+    "\\??\\Volume{0f6b0a2c-1111-2222-3333-100000000000}\\",
+  ])("looks at nothing beyond a link that Windows keeps as %s", (target) => {
+    disk.links.set("C:\\work\\bin", target);
+    expect(onLocalDrive("C:\\work\\bin\\node.exe", fixed)).toBe(false);
+    expect(disk.looked).toEqual(["C:\\work", "C:\\work\\bin"]);
+  });
+
   it("says no where a part cannot be looked at", () => {
     disk.refused.add("C:\\work");
     expect(onLocalDrive("C:/work/node.exe", fixed)).toBe(false);
