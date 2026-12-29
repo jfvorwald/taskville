@@ -324,10 +324,10 @@ describe.skipIf(WINDOWS)("programProblem", () => {
 describe.skipIf(WINDOWS)("a Mac's access list", () => {
   /** What `ls -lde` prints of `path`: `nobody` may write it where it is one of `open`. */
   const acl =
-    (open: string[], who = "user:nobody", asked: string[] = []) =>
+    (open: string[], who = "user:nobody", asked: string[] = [], right = "write") =>
     (path: string) => {
       asked.push(path);
-      const entry = open.includes(path) ? ` 0: ${who} allow write\n` : "";
+      const entry = open.includes(path) ? ` 0: ${who} allow ${right}\n` : "";
       return `drwxr-xr-x+ 2 me  staff  64 Dec 29 09:00 ${path}\n${entry}`;
     };
   /** Every folder is closed by its mode, so only the list can open one. */
@@ -412,5 +412,41 @@ describe.skipIf(WINDOWS)("a Mac's access list", () => {
     const name = basename(sb.shim);
     expect(checkShim(sb.tv, name, "#!/bin/sh\n", real(acl([]))).changes).toBe(false);
     expect(checkShim(sb.tv, name, "#!/bin/sh\n", real(acl([sb.shim]))).changes).toBe(true);
+  });
+
+  const reads = (open: string[]) => acl(open, "user:nobody", [], "read");
+
+  // The home is nobody else's business. Above it, and what is started, only what changes counts.
+  it("shuts the home to an account that may only read, and nothing above or beside it", () => {
+    expect(privateDirProblem("/h", stat(), 1000, { acl: reads(["/h"]) })).toContain(
+      "lets user:nobody into it",
+    );
+    expect(parentDirProblem("/a/b/c", closed(reads(["/", "/a", "/a/b"])), 1000)).toBeUndefined();
+    const node = realpathSync(process.execPath);
+    const view = closed(reads([node, dirname(node)]));
+    expect(programProblem(process.execPath, { view })).toBeUndefined();
+  });
+
+  it("shuts it for the installer and for `watch on --keep`, not the hooks or the shim", () => {
+    sb = sandbox();
+    mkdirSync(dirname(sb.shim), { recursive: true, mode: 0o700 });
+    writeFileSync(sb.shim, "#!/bin/sh\n");
+    chmodSync(sb.shim, 0o755);
+    const name = basename(sb.shim);
+    const inside = real(reads([dirname(sb.shim), sb.shim]));
+    expect(checkShim(sb.tv, name, "#!/bin/sh\n", inside).changes).toBe(false);
+    const view = real(reads([sb.tv]));
+    expect(() => checkShim(sb.tv, name, "#!/bin/sh\n", view)).toThrow("lets user:nobody into it");
+    expect(homeProblem(sb.tv, view)).toContain("lets user:nobody into it");
+  });
+
+  it("takes the handed-down list off a home that the installer makes, and off no other", () => {
+    sb = sandbox();
+    const dropped: string[] = [];
+    const view = { ...real(acl([])), drop: (path: string) => void dropped.push(path) };
+    installShim(sb.tv, "s.sh", "#!/bin/sh\n", view);
+    expect(dropped).toEqual([sb.tv, join(sb.tv, "hooks")]);
+    installShim(sb.tv, "s.sh", "#!/bin/sh\n", view);
+    expect(dropped).toHaveLength(2);
   });
 });

@@ -17,7 +17,11 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ensureHome } from "../../../engine/src/config/home.ts";
 import { checkShim, parentDirProblem, programProblem } from "../../src/commands/install-files.ts";
+import { acquireLock } from "../../src/commands/serve.ts";
+import { recordText } from "../../src/runtime-info.ts";
 import { homeProblem } from "../../src/watch/keep/service.ts";
+import { setName } from "../../src/watch/names.ts";
+import { freePort } from "../helpers.ts";
 import { guardRealSettings, type Sandbox, sandbox, tv } from "./helpers.ts";
 
 guardRealSettings();
@@ -191,5 +195,91 @@ describe.skipIf(process.platform !== "darwin")("a Mac's access lists", () => {
     expect(homeProblem(home)).toBeUndefined();
     await allow(home, "nobody allow add_file");
     expect(homeProblem(home)).toContain(`chmod -N ${home} `);
+  });
+
+  // The token's mode still reads 0600 where an entry lets another account read it, so the home
+  // itself is shut: whatever an entry allows there is refused.
+  it("refuses a home another account may only read, wherever the home is checked", async () => {
+    const box = made();
+    const home = join(box.real, "home-read");
+    const tvHome = join(home, ".taskville");
+    const args = ["install", "claude-code", "--scope", "user", "--yes", "--home", tvHome];
+    expect((await tv(box, args)).code).toBe(0);
+    ensureHome(tvHome);
+    writeFileSync(join(tvHome, "engine.json"), "{}\n", { mode: 0o600 });
+    const source = readFileSync(join(tvHome, "hooks", "taskville-claude-code-shim.sh"), "utf8");
+    const shim = () => checkShim(tvHome, "taskville-claude-code-shim.sh", source);
+    expect(recordText(tvHome)).toBe("{}\n");
+    expect(homeProblem(tvHome)).toBeUndefined();
+
+    await allow(tvHome, "nobody allow list,search");
+    const why = `${tvHome} has an access list that lets user:nobody into it; run chmod -N ${tvHome} first`;
+    expect(() => ensureHome(tvHome)).toThrow(why);
+    expect(homeProblem(tvHome)).toBe(why);
+    expect(shim).toThrow(why);
+    expect(recordText(tvHome)).toEqual({ refused: why });
+    expect((await tv(box, args)).stderr).toContain(why);
+    const port = String(await freePort());
+    const start = ["serve", "--headless", "--port", port, "--home", tvHome];
+    const r = await tv(box, start, { signal: AbortSignal.timeout(10_000) });
+    expect(r.stderr).toContain(why);
+    expect(r.code).not.toBe(0);
+
+    execFileSync("/bin/chmod", ["-N", tvHome]);
+    await turn();
+    expect(homeProblem(tvHome)).toBeUndefined();
+  });
+
+  /** A folder whose list is handed down to all that is made in it, and lets `nobody` read it. */
+  async function handsDown(dir: string): Promise<string> {
+    mkdirSync(dir, { mode: 0o700 });
+    await allow(dir, "nobody allow list,search,readattr,file_inherit,directory_inherit");
+    return dir;
+  }
+
+  const entries = (path: string) =>
+    execFileSync("/bin/ls", ["-lde", path], { encoding: "utf8" }).trimEnd().split("\n").slice(1);
+
+  it("refuses a home that already has an inherited entry, and its command mends it", async () => {
+    const { real } = made();
+    const home = join(await handsDown(join(real, "down")), "old-home");
+    mkdirSync(home, { mode: 0o700 });
+    expect(entries(home)).toEqual([expect.stringContaining("user:nobody inherited allow")]);
+    expect(() => ensureHome(home)).toThrow(`run chmod -N ${home} first`);
+    expect(existsSync(join(home, "token"))).toBe(false);
+    execFileSync("/bin/chmod", ["-N", home]);
+    await turn();
+    ensureHome(home);
+    expect(entries(home)).toEqual([]);
+  });
+
+  it.each([
+    ["the engine's start", async (home: string) => (await acquireLock(home))()],
+    ["ensureHome", async (home: string) => void ensureHome(home)],
+    ["watch name", async (home: string) => setName(home, "sessions", "a name")],
+  ])("takes the handed-down list off a home that %s makes", async (_, make) => {
+    const { real } = made();
+    const above = await handsDown(join(real, "down"));
+    const home = join(above, "between", "home");
+    await make(home);
+    expect(entries(home)).toEqual([]);
+    // Only what it made to be the home: the folder above it keeps what it was handed.
+    expect(entries(join(above, "between"))).toHaveLength(1);
+    await turn();
+    ensureHome(home);
+    for (const part of ["spool", "token", "bridge-token"]) {
+      expect(entries(join(home, part)), part).toEqual([]);
+    }
+  });
+
+  it("installs into a home that it makes under such a folder", async () => {
+    const box = made();
+    const home = join(await handsDown(join(box.real, "down")), ".taskville");
+    const args = ["install", "claude-code", "--scope", "user", "--yes", "--home", home];
+    const r = await tv(box, args);
+    expect(r.code, r.stderr).toBe(0);
+    for (const part of ["", "hooks", "hooks/taskville-claude-code-shim.sh"]) {
+      expect(entries(join(home, part)), part).toEqual([]);
+    }
   });
 });

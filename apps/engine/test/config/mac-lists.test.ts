@@ -1,12 +1,25 @@
 // M13.15 (#773): the rule for a Mac's access lists, on what `/bin/ls -lde` prints there, some of it
 // word for word from GitHub's Mac. The real `ls` is asked in apps/cli/test/install/mac-lists.test.ts.
 
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ensurePrivateDir, HomeError } from "../../src/config/home.ts";
-import { macListProblem, oncePerTurn, type ReadAcl } from "../../src/config/private-files.ts";
+import {
+  macListProblem,
+  makeFolder,
+  oncePerTurn,
+  type ReadAcl,
+} from "../../src/config/private-files.ts";
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -154,6 +167,78 @@ describe("macListProblem", () => {
   });
 });
 
+// The home and the relay's rigs folder are nobody else's business: nothing may be allowed there.
+describe("a folder that is shut to everyone else", () => {
+  const shut = (said: string) => macListProblem(PATH, () => said, { shut: true, user: () => "me" });
+
+  it.each([
+    "read",
+    "list",
+    "execute",
+    "search",
+    "readattr",
+    "readextattr",
+    "readsecurity",
+    "list,search,file_inherit,directory_inherit",
+  ])("refuses an entry that only allows %s", (right) => {
+    expect(shut(listed(PATH, `user:nobody allow ${right}`))).toBe(
+      `${PATH} has an access list that lets user:nobody into it; run chmod -N '${PATH}' first`,
+    );
+  });
+
+  it("refuses an inherited entry, and the administrators' group", () => {
+    expect(shut(listed(PATH, "user:nobody inherited allow read"))).toContain("lets user:nobody");
+    expect(shut(listed(PATH, "group:admin allow list"))).toContain("lets group:admin into it");
+  });
+
+  it("accepts entries that deny, and those of this account and root", () => {
+    const said = listed(
+      PATH,
+      "group:everyone deny delete",
+      "user:nobody deny read,list,search",
+      "user:me allow list,search",
+      "user:root allow list",
+    );
+    expect(shut(said)).toBeUndefined();
+    expect(shut(listed(PATH))).toBeUndefined();
+  });
+});
+
+// A folder under one whose list is handed down would be refused as soon as Taskville made it.
+describe("makeFolder", () => {
+  const temp = () => {
+    const dir = mkdtempSync(join(tmpdir(), "taskville-made-"));
+    scratch.push(dir);
+    return dir;
+  };
+  const dropped: string[] = [];
+  const drop = (path: string) => void dropped.push(path);
+  afterEach(() => dropped.splice(0));
+
+  it("takes the list off the folder it makes itself, and off no other", () => {
+    const home = join(temp(), "a", "b", "home");
+    makeFolder(home, drop);
+    expect(dropped).toEqual([home]);
+    makeFolder(home, drop);
+    expect(dropped).toEqual([home]);
+    expect(statSync(home).isDirectory()).toBe(true);
+    if (process.platform !== "win32") expect(statSync(home).mode & 0o777).toBe(0o700);
+  });
+
+  it("leaves what is in its place as it is, and fails as it did", () => {
+    const dir = temp();
+    const file = join(dir, "file");
+    writeFileSync(file, "");
+    expect(() => makeFolder(file, drop)).toThrow(/EEXIST/);
+    expect(() => makeFolder(join(file, "home"), drop)).toThrow(/ENOTDIR|EEXIST/);
+    if (process.platform !== "win32") {
+      symlinkSync(dir, join(dir, "link"));
+      makeFolder(join(dir, "link"), drop);
+    }
+    expect(dropped).toEqual([]);
+  });
+});
+
 // One installation checks the same folders many times over.
 describe("oncePerTurn", () => {
   it("asks about a path once until Node has turned to its events, and then anew", async () => {
@@ -233,14 +318,26 @@ describe.skipIf(process.platform === "win32")("ensurePrivateDir on a Mac", () =>
   it("refuses a folder an access list opens, and changes nothing", () => {
     const dir = made();
     const open = read("user:nobody allow add_file");
-    expect(() => ensurePrivateDir(dir, open)).toThrow(HomeError);
-    expect(() => ensurePrivateDir(dir, open)).toThrow(`run chmod -N ${dir} first`);
+    expect(() => ensurePrivateDir(dir, { read: open })).toThrow(HomeError);
+    expect(() => ensurePrivateDir(dir, { read: open })).toThrow(`run chmod -N ${dir} first`);
     expect(statSync(dir).mode & 0o777).toBe(0o755);
   });
 
   it("takes a folder whose list only denies, and tightens its mode", () => {
     const dir = made();
-    ensurePrivateDir(dir, read("group:everyone deny delete"));
+    ensurePrivateDir(dir, { read: read("group:everyone deny delete"), shut: true });
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
+  });
+
+  // The home is shut; the spool and the logs in it are behind that.
+  it("refuses a shut folder for an entry that only lets somebody read", () => {
+    const dir = made();
+    const reads = read("user:nobody allow list,search");
+    expect(() => ensurePrivateDir(dir, { read: reads, shut: true })).toThrow(
+      `${dir} has an access list that lets user:nobody into it; run chmod -N ${dir} first`,
+    );
+    expect(statSync(dir).mode & 0o777).toBe(0o755);
+    ensurePrivateDir(dir, { read: reads });
     expect(statSync(dir).mode & 0o777).toBe(0o700);
   });
 });
