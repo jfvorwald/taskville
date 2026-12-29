@@ -1,0 +1,344 @@
+// Keeping the sharing across a restart (M12.10): what is written and which commands are run for
+// each system, how all of it is taken away again, and why it would not come back. User level only:
+// a systemd user unit, a launchd agent, a task of this user in the Windows scheduler.
+//
+// `<home>/watch-keep.json` is the yes: `watch run`, which the service starts, shares only while it
+// is there. So taking it away ends the sharing for good, whatever the service manager does.
+
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, isAbsolute, join } from "node:path";
+import { replaceFile } from "@taskville/engine/src/config/replace-file.ts";
+import { relayAddress } from "../address.ts";
+import { keyOfAnotherRelay } from "../secrets.ts";
+import { readPlain } from "../state.ts";
+import { plistText, shellWord, taskText, unitText } from "./format.ts";
+
+export const KEEP_FILE = "watch-keep.json";
+/** How long the service manager gets for one command before it counts as not answering. */
+const COMMAND_MS = 15_000;
+const NAME = /^taskville-watch-[a-z0-9-]+$/;
+
+/** What keeping needs of the process: given by `main`, so that nothing else reaches the system. */
+export interface Services {
+  /** The Node and the Taskville that run now, which the service is to start. */
+  node: string;
+  script: string;
+  uid: number | undefined;
+  /** Runs a program of the system without a shell. Never throws; `ok` is exit 0. */
+  run(argv: string[]): Promise<{ ok: boolean; out: string }>;
+}
+
+export const runSystem: Services["run"] = (argv) =>
+  new Promise((resolve) => {
+    const [program = "", ...args] = argv;
+    const options = { timeout: COMMAND_MS, killSignal: "SIGKILL" } as const;
+    execFile(program, args, options, (error, stdout, stderr) => {
+      resolve({ ok: error === null, out: `${stderr}${stdout}` || (error?.message ?? "") });
+    });
+  });
+
+export interface Kept {
+  home: string;
+  relay: string;
+  /** The file the system starts the publisher from. */
+  file: string;
+  node: string;
+  script: string;
+  /** The relay refused the key: it is not tried again. */
+  ended?: "bad_key";
+}
+
+/** The record as written, which is also how it is shown. */
+export const keptText = (kept: Kept): string => `${JSON.stringify(kept, null, 2)}\n`;
+
+export function readKept(home: string): Kept | undefined {
+  const file = readPlain(join(home, KEEP_FILE), 64 * 1024);
+  if (file === undefined) return undefined;
+  try {
+    const value = JSON.parse(file.text) as Record<string, unknown>;
+    const { relay, ended } = value;
+    const paths = ["home", "file", "node", "script"].map((field) => value[field]);
+    if (!paths.every((path) => typeof path === "string" && isAbsolute(path))) return undefined;
+    if (typeof relay !== "string" || relayAddress(relay) === undefined) return undefined;
+    if (ended !== undefined && ended !== "bad_key") return undefined;
+    return value as unknown as Kept;
+  } catch {
+    return undefined;
+  }
+}
+
+function put(path: string, content: string | Buffer, mode: number): void {
+  const temp = `${path}.${process.pid}.tmp`;
+  rmSync(temp, { force: true });
+  writeFileSync(temp, content, { mode, flag: "wx" });
+  // The mode as said, whatever the umask took.
+  chmodSync(temp, mode);
+  replaceFile(temp, path);
+}
+
+export const writeKept = (home: string, kept: Kept): void =>
+  put(join(home, KEEP_FILE), keptText(kept), 0o600);
+
+export interface Plan {
+  kind: "systemd" | "launchd" | "schtasks";
+  /** The unit, the agent or the task. */
+  name: string;
+  file: string;
+  mode: number;
+  text: string;
+  /** What enabling adds beside the file. */
+  link: string | undefined;
+  /** Succeeds while the service manager answers, and while it still runs or holds this one. */
+  check: string[];
+  loaded: string[];
+  start: string[][];
+  stop: string[][];
+  /** After the file is gone. `quiet` ones may fail where there is nothing to do. */
+  forget: string[][];
+  quiet: string[][];
+  /** How to see why it did not run. */
+  why: string;
+}
+
+export interface PlanInput {
+  platform: string;
+  env: Record<string, string | undefined>;
+  uid: number | undefined;
+  node: string;
+  script: string;
+  home: string;
+}
+
+const nameFor = (home: string): string => {
+  const slug = basename(home)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, 32)
+    .replace(/^-+|-+$/g, "");
+  const hash = createHash("sha256").update(home).digest("hex").slice(0, 8);
+  const own = slug === "" || slug === "taskville" ? "" : `${slug}-`;
+  return `taskville-watch-${own}${hash}`;
+};
+
+const EXTENSION = { systemd: ".service", launchd: ".plist", schtasks: ".xml" } as const;
+
+/**
+ * What keeping this home would write and run, or why it cannot be said. `at` is the file an
+ * earlier `--keep` wrote, where that is not the one this home would get now.
+ */
+export function planKeep(input: PlanInput, at?: string): Plan | string {
+  const { platform, env, uid, node, script, home } = input;
+  const kind =
+    platform === "linux"
+      ? "systemd"
+      : platform === "darwin"
+        ? "launchd"
+        : platform === "win32"
+          ? "schtasks"
+          : undefined;
+  if (kind === undefined) return "Sharing cannot be kept on this system: use `watch on` alone.";
+  const user = env.HOME;
+  if (kind !== "schtasks" && (user === undefined || !isAbsolute(user))) {
+    return "HOME is not set, so there is nowhere to write what keeps the sharing.";
+  }
+  const words = [node, "--max-semi-space-size=8", script, "watch", "run", "--home", home];
+  const extension = EXTENSION[kind];
+  // Only a file of our own name is ever taken for ours.
+  const earlier = at?.endsWith(extension) && NAME.test(basename(at, extension)) ? at : undefined;
+  const name =
+    earlier !== undefined && kind !== "schtasks" ? basename(earlier, extension) : nameFor(home);
+
+  if (kind === "systemd") {
+    const config = env.XDG_CONFIG_HOME;
+    const units =
+      earlier !== undefined
+        ? dirname(earlier)
+        : join(
+            config !== undefined && isAbsolute(config) ? config : join(user as string, ".config"),
+            "systemd",
+            "user",
+          );
+    const unit = `${name}.service`;
+    const ctl = (...args: string[]) => ["systemctl", "--user", ...args];
+    return {
+      kind,
+      name: unit,
+      file: join(units, unit),
+      mode: 0o600,
+      text: unitText(words),
+      link: join(units, "default.target.wants", unit),
+      check: ctl("show-environment"),
+      loaded: ctl("is-active", "--quiet", unit),
+      // `restart`, so that one which runs already takes up the new file.
+      start: [ctl("daemon-reload"), ctl("enable", unit), ctl("restart", unit)],
+      stop: [ctl("disable", "--now", unit)],
+      forget: [ctl("daemon-reload")],
+      quiet: [ctl("reset-failed", unit)],
+      why: `journalctl --user -u ${unit}`,
+    };
+  }
+  if (kind === "launchd") {
+    const file = earlier ?? join(user as string, "Library", "LaunchAgents", `${name}.plist`);
+    const domain = `gui/${uid}`;
+    const target = `${domain}/${name}`;
+    return {
+      kind,
+      name,
+      file,
+      mode: 0o644,
+      text: plistText(name, words),
+      link: undefined,
+      check: ["launchctl", "print", domain],
+      loaded: ["launchctl", "print", target],
+      start: [["launchctl", "bootstrap", domain, file]],
+      stop: [["launchctl", "bootout", target]],
+      forget: [],
+      quiet: [],
+      why: `launchctl print ${target}`,
+    };
+  }
+  const { USERDOMAIN, USERNAME } = env;
+  if (USERNAME === undefined || USERNAME === "") {
+    return "USERNAME is not set, so the task cannot be given to your account.";
+  }
+  const account = USERDOMAIN ? `${USERDOMAIN}\\${USERNAME}` : USERNAME;
+  const file = earlier ?? join(home, "watch-task.xml");
+  return {
+    kind,
+    name,
+    file,
+    mode: 0o600,
+    text: taskText(words, account),
+    link: undefined,
+    check: ["schtasks", "/Query"],
+    loaded: ["schtasks", "/Query", "/TN", name],
+    start: [
+      ["schtasks", "/Create", "/TN", name, "/XML", file, "/F"],
+      ["schtasks", "/Run", "/TN", name],
+    ],
+    stop: [
+      ["schtasks", "/End", "/TN", name],
+      ["schtasks", "/Delete", "/TN", name, "/F"],
+    ],
+    forget: [],
+    quiet: [],
+    why: "the history of the task in Task Scheduler",
+  };
+}
+
+/** A command as it can be pasted. */
+export const shownCommand = (plan: Plan, argv: string[]): string =>
+  argv
+    .map((word) =>
+      plan.kind === "schtasks" ? (/[\s&^]/.test(word) ? `"${word}"` : word) : shellWord(word),
+    )
+    .join(" ");
+
+/** The record first, then the file the system reads. */
+export function writeFiles(home: string, plan: Plan, kept: Kept): void {
+  writeKept(home, kept);
+  mkdirSync(dirname(plan.file), { recursive: true, mode: 0o700 });
+  // Task Scheduler reads UTF-16.
+  const content =
+    plan.kind === "schtasks" ? Buffer.from(`\u{FEFF}${plan.text}`, "utf16le") : plan.text;
+  put(plan.file, content, plan.mode);
+}
+
+const thereIs = (path: string): boolean => {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Has the service manager let go and removes the files, going on past whatever fails. What is
+ * left is returned as the commands that finish it by hand.
+ */
+export async function takeAway(
+  home: string,
+  plan: Plan,
+  services: Services | undefined,
+): Promise<string[]> {
+  const byHand: string[] = [];
+  const remove = (path: string) => {
+    try {
+      rmSync(path, { force: true });
+    } catch {
+      byHand.push(`rm ${shellWord(path)}`);
+    }
+  };
+  const run = async (argv: string[]) => (await services?.run(argv))?.ok === true;
+  remove(join(home, KEEP_FILE));
+  for (const argv of plan.stop) await run(argv);
+  // By what it says now, not by how the commands ended: there may have been nothing to stop.
+  if (!(await run(plan.check)) || (await run(plan.loaded))) {
+    for (const argv of plan.stop) {
+      // Without `--now`'s second half there is nothing left to do but stop it.
+      const by = plan.kind === "systemd" ? ["systemctl", "--user", "stop", plan.name] : argv;
+      byHand.push(shownCommand(plan, by));
+    }
+  }
+  if (plan.link !== undefined) remove(plan.link);
+  remove(plan.file);
+  for (const argv of plan.forget) {
+    if (!(await run(argv))) byHand.push(shownCommand(plan, argv));
+  }
+  for (const argv of plan.quiet) await run(argv);
+  return byHand;
+}
+
+/**
+ * Why it would not come back after a restart, from files alone. `expected` is the plan for what
+ * the record names.
+ */
+export function keptProblems(home: string, kept: Kept, expected: Plan, platform: string): string[] {
+  const problems: string[] = [];
+  if (kept.ended === "bad_key") problems.push("The relay refused this computer's key.");
+  if (kept.home !== home) {
+    problems.push(
+      `This home was moved or copied from ${kept.home}, which the service still names.`,
+    );
+  }
+  let text: string | undefined;
+  try {
+    const encoding = expected.kind === "schtasks" ? "utf16le" : "utf8";
+    text = readFileSync(expected.file, encoding).replace(/^\u{FEFF}/u, "");
+  } catch {
+    problems.push(`${expected.file} is gone.`);
+  }
+  if (text !== undefined && text !== expected.text) {
+    problems.push(`${expected.file} is not what \`--keep\` writes: it was changed since.`);
+  }
+  if (expected.link !== undefined && !thereIs(expected.link)) {
+    problems.push(`It is not enabled: ${expected.link} is gone.`);
+  }
+  if (!existsSync(kept.node)) {
+    problems.push(`The Node it starts, ${kept.node}, is not there any more.`);
+  }
+  if (!existsSync(kept.script)) {
+    problems.push(`The Taskville it starts, ${kept.script}, is not there any more.`);
+  }
+  const relay = relayAddress(kept.relay);
+  if (relay !== undefined) {
+    try {
+      const why = keyOfAnotherRelay(home, relay, platform);
+      if (why !== undefined) problems.push(`The stored rig key ${why}.`);
+    } catch (error) {
+      problems.push(`${(error as Error).message}.`);
+    }
+  }
+  return problems;
+}

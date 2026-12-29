@@ -1,9 +1,10 @@
 // `taskville watch on|off|status|name` (M12.05, contracts/cli.md): the watch-only live view of this
 // computer. On is visible, off is one command: `on` shows what it would send and asks, runs in the
-// foreground as `start` does, and the local page shows "Shared" while it runs.
+// foreground as `start` does, and the local page shows "Shared" while it runs. With `--keep`
+// (M12.10) it shows the file it writes for the system too, and the service runs `watch run`.
 
 import { randomUUID } from "node:crypto";
-import { lstatSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { privateFilesProblem } from "@taskville/engine/src/config/private-files.ts";
@@ -13,6 +14,21 @@ import { isAbort } from "../client.ts";
 import { discoverUrl, type Io, parseCommand, printJson } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { type RelayAddress, relayAddress } from "../watch/address.ts";
+import { pathProblem, shellWord } from "../watch/keep/format.ts";
+import {
+  KEEP_FILE,
+  type Kept,
+  keptProblems,
+  keptText,
+  type Plan,
+  planKeep,
+  readKept,
+  type Services,
+  shownCommand,
+  takeAway,
+  writeFiles,
+  writeKept,
+} from "../watch/keep/service.ts";
 import { type Names, readNames, setName } from "../watch/names.ts";
 import {
   type Preview,
@@ -39,6 +55,7 @@ import {
   type WatchRecord,
   writeRecord,
 } from "../watch/state.ts";
+import { parentDirProblem, privateDirProblem } from "./install-files.ts";
 import { acquireLock } from "./serve.ts";
 
 /** Where the relay listens unless told another port. */
@@ -54,10 +71,14 @@ const OFF_WAIT_MS = 6_000;
 const HEALTH_MS = 5_000;
 /** How long it gets to say whether it has a page at all. */
 const PAGE_MS = 2_000;
+/** How long the service that `--keep` started gets to share. */
+const START_MS = 15_000;
 /** Stopped at a question, or turned off meanwhile: what a shell gives after Ctrl-C. */
 const STOPPED = 130;
 
-const ON = "taskville watch on [--relay <url>] [--yes] [--home <dir>]";
+const ON = "taskville watch on [--relay <url>] [--keep] [--yes] [--home <dir>]";
+/** What the service starts, not a command for people. */
+const RUN = "taskville watch run [--home <dir>]";
 const OFF = "taskville watch off [--home <dir>]";
 const STATUS = "taskville watch status [--json] [--home <dir>]";
 const NAME = "taskville watch name [(--project <id> | --sessions) --name <name>] [--home <dir>]";
@@ -69,6 +90,8 @@ export interface WatchIo extends Io {
   readSecret?:
     | ((question: string, signal?: AbortSignal) => Promise<string | undefined>)
     | undefined;
+  /** What `--keep` needs of the system; absent, nothing is kept and no program of it is run. */
+  services?: Services | undefined;
 }
 
 export async function watch(io: WatchIo, args: string[]): Promise<number> {
@@ -77,6 +100,7 @@ export async function watch(io: WatchIo, args: string[]): Promise<number> {
   if (sub === "off") return off(io, rest);
   if (sub === "status") return status(io, rest);
   if (sub === "name") return name(io, rest);
+  if (sub === "run") return runKept(io, rest);
   throw new CliError(
     EXIT.failure,
     `Unknown watch command\nUsage: ${[ON, OFF, STATUS, NAME].join("\n       ")}`,
@@ -169,7 +193,7 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
   const { values, context } = parseCommand(
     io,
     args,
-    { relay: { type: "string" }, yes: { type: "boolean" } },
+    { relay: { type: "string" }, keep: { type: "boolean" }, yes: { type: "boolean" } },
     ON,
   );
   // Before the advice below to start an engine, which refuses there as this does.
@@ -179,6 +203,8 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
   const typed = typeof values.relay === "string" ? values.relay : DEFAULT_RELAY;
   // As it is shown, kept and sent to. What is refused is refused by the publisher, unrepeated.
   const relay = relayAddress(typed)?.url ?? typed;
+  // Whether it can be kept is said first: nothing is asked where it cannot.
+  const keep = values.keep === true ? await keeping(io, home) : undefined;
   const running = sharing(home);
   if (running !== undefined) alreadyOn(running);
   // Before anything is read or made in the home: there may be no such home.
@@ -190,7 +216,7 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
   try {
     // Everything that asks, and everything before it. Nothing is shared yet.
     try {
-      await consent(io, home, relay, values.yes === true);
+      await consent(io, home, relay, values.yes === true, keep);
       // Before the key is stored, so that two who ask at once cannot replace each other's.
       release = await takeLock(home);
       await lastOneEnded(io, home);
@@ -201,7 +227,11 @@ async function on(io: WatchIo, args: string[]): Promise<number> {
       if (io.signal?.aborted || isAbort(error)) return notShared(io);
       throw error;
     }
-    return await share(io, home, relay);
+    if (keep === undefined) return await share(io, home, relay);
+    // The service takes the lock itself.
+    release();
+    release = undefined;
+    return await keepOn(io, home, relay, keep);
   } finally {
     release?.();
   }
@@ -213,10 +243,17 @@ const notShared = (io: Io): number => {
 };
 
 /** Shows what would be sent, and fails unless it may be. */
-async function consent(io: WatchIo, home: string, relay: string, yes: boolean): Promise<void> {
+async function consent(
+  io: WatchIo,
+  home: string,
+  relay: string,
+  yes: boolean,
+  keep: Keeping | undefined,
+): Promise<void> {
   const names = readNames(home);
   const shown = await preview({ home, relay, names, signal: io.signal });
   show(io, relay, shown, names, await projects(io, home));
+  if (keep !== undefined) showKeep(io, home, relay, keep);
   io.signal?.throwIfAborted();
   if (yes) return;
   // Not asked where what it is about went elsewhere, unread.
@@ -224,7 +261,12 @@ async function consent(io: WatchIo, home: string, relay: string, yes: boolean): 
     fail("not a terminal, so nothing was sent; review what is above and rerun with --yes");
   }
   const confirm = io.confirm as NonNullable<WatchIo["confirm"]>;
-  const agreed = await confirm(`Turn sharing on and send this to ${relay}?`, io.signal);
+  const agreed = await confirm(
+    keep === undefined
+      ? `Turn sharing on and send this to ${relay}?`
+      : `Turn sharing on, keep it after a restart, and send this to ${relay}?`,
+    io.signal,
+  );
   io.signal?.throwIfAborted();
   if (!agreed) fail("not confirmed; nothing was sent");
 }
@@ -367,8 +409,212 @@ async function lastOneEnded(io: Io, home: string): Promise<void> {
   }
 }
 
+// --- on --keep ---
+
+interface Keeping {
+  services: Services;
+  plan: Plan;
+  /** What to know about when it comes back. */
+  when: string;
+}
+
+/** Why the service may not be given this home: the rule `install` has for its own folder. */
+function homeProblem(home: string): string | undefined {
+  try {
+    return privateDirProblem(home, lstatSync(home), process.getuid?.()) ?? parentDirProblem(home);
+  } catch (error) {
+    // No home yet: there is no engine either, which is said next.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+/** The plan for this home with what runs now, or with what an earlier `--keep` wrote down. */
+function planFor(io: WatchIo, home: string, kept?: Kept, at?: string): Plan | string {
+  const { services } = io;
+  return planKeep(
+    {
+      platform: io.platform ?? process.platform,
+      env: io.env,
+      uid: services?.uid,
+      node: kept?.node ?? services?.node ?? "",
+      script: kept?.script ?? services?.script ?? "",
+      home: kept?.home ?? home,
+    },
+    at,
+  );
+}
+
+/** Everything that says whether it can be kept, before anything is asked. Writes nothing. */
+async function keeping(io: WatchIo, home: string): Promise<Keeping> {
+  const { services } = io;
+  if (services === undefined) return fail("Sharing cannot be kept from here.");
+  const platform = io.platform ?? process.platform;
+  const paths = { node: services.node, script: services.script, home };
+  const problem = pathProblem(platform, paths) ?? homeProblem(home);
+  if (problem !== undefined) fail(problem);
+  let plan = planFor(io, home);
+  if (typeof plan === "string") return fail(plan);
+  if (!(await services.run(plan.check)).ok) {
+    fail(
+      `The service manager of your account does not answer (\`${shownCommand(plan, plan.check)}\` failed), so nothing was written.${
+        plan.kind === "systemd" ? " In WSL2, systemd has to be turned on." : ""
+      }`,
+    );
+  }
+  // Not written beside another one, which would then stay behind.
+  const earlier = readKept(home);
+  if (earlier !== undefined && earlier.file !== plan.file) {
+    fail(
+      `This home is kept already, as written in ${earlier.file}: \`taskville watch off\` takes that away first.`,
+    );
+  }
+  // launchd takes no file for a label it holds already.
+  if (plan.kind === "launchd" && (await services.run(plan.loaded)).ok) {
+    plan = { ...plan, start: [...plan.stop, ...plan.start] };
+  }
+  return { services, plan, when: await comesBackWhen(io, services, plan) };
+}
+
+async function comesBackWhen(io: WatchIo, services: Services, plan: Plan): Promise<string> {
+  if (plan.kind !== "systemd") return "It comes back when you log in after a restart.";
+  const wsl = io.env.WSL_DISTRO_NAME
+    ? "\nIn WSL2 it comes back when WSL starts, which Windows does not do by itself."
+    : "";
+  const linger = await services.run([
+    "loginctl",
+    "show-user",
+    String(services.uid),
+    "--property=Linger",
+    "--value",
+  ]);
+  if (linger.ok && linger.out.trim() === "yes") {
+    return `Lingering is on for you, so it comes back at boot, before anyone logs in.${wsl}`;
+  }
+  return `It comes back when you log in after a restart. For a computer nobody logs in to,
+\`loginctl enable-linger\` starts all your user services at boot and keeps them running after you
+log out. Taskville does not run it: run it yourself if you want that.${wsl}`;
+}
+
+/** With the relay it was for, or `--keep` would take the one on this computer. */
+const keepAgain = (kept: Kept): string => `taskville watch on --keep --relay ${kept.relay}`;
+
+const keptFor = (home: string, relay: string, { services, plan }: Keeping): Kept => ({
+  home,
+  relay,
+  file: plan.file,
+  node: services.node,
+  script: services.script,
+});
+
+/** The whole of each file and each command, before any of it. */
+function showKeep(io: Io, home: string, relay: string, keep: Keeping): void {
+  const { plan } = keep;
+  const octal = (mode: number) => mode.toString(8).padStart(4, "0");
+  io.stdout("To come back after a restart, two files are written and then commands are run.\n\n");
+  io.stdout(`${plan.file} (mode ${octal(plan.mode)}):\n${plan.text}\n`);
+  io.stdout(`${join(home, KEEP_FILE)} (mode 0600):\n${keptText(keptFor(home, relay, keep))}\n`);
+  io.stdout("Then it runs:\n");
+  for (const argv of plan.start) io.stdout(`  ${shownCommand(plan, argv)}\n`);
+  if (plan.link !== undefined) io.stdout(`which adds the link ${plan.link}\n`);
+  io.stdout(`\`taskville watch off\` takes all of it away.\n${keep.when}\n\n`);
+}
+
+/** Writes what was shown, starts it and waits for it to share; all of it goes where it does not. */
+async function keepOn(io: WatchIo, home: string, relay: string, keep: Keeping): Promise<number> {
+  const { services, plan } = keep;
+  const undo = async () => {
+    const byHand = await takeAway(home, plan, services);
+    return byHand.length === 0 ? "" : ` To finish by hand:\n  ${byHand.join("\n  ")}`;
+  };
+  let since: string;
+  try {
+    writeFiles(home, plan, keptFor(home, relay, keep));
+    for (const argv of plan.start) {
+      const { ok, out } = await services.run(argv);
+      if (!ok) fail(`\`${shownCommand(plan, argv)}\` failed (${visible(out.trim())})`);
+    }
+    const found = await sharingKept(io, home);
+    if (found === undefined) {
+      await undo();
+      return notShared(io);
+    }
+    since = found;
+  } catch (error) {
+    const message = error instanceof CliError ? error.message : (error as Error).message;
+    const rest = await undo();
+    return fail(
+      `${message}, so nothing is kept. To see why: ${plan.why}${rest}`,
+      error instanceof CliError ? error.code : EXIT.failure,
+    );
+  }
+  io.stdout(
+    `Sharing is on since ${since}, to ${relay}, and comes back by itself after a restart. \`taskville watch off\` ends it and removes what was written${await pageNote(io, home)}\n`,
+  );
+  return EXIT.ok;
+}
+
+/** Since when the service shares, or undefined where this command or another ended it first. */
+async function sharingKept(io: WatchIo, home: string): Promise<string | undefined> {
+  const stop = io.signal ?? new AbortController().signal;
+  const deadline = performance.now() + START_MS;
+  while (!stop.aborted) {
+    const kept = readKept(home);
+    if (kept === undefined) return undefined;
+    if (kept.ended === "bad_key") fail("The relay refused this computer's key", EXIT.auth);
+    const running = sharing(home);
+    if (running !== undefined) {
+      const shown = await shownByEngine(io, home, running.run, stop).catch(() => false);
+      if (shown) return running.since;
+    }
+    if (performance.now() >= deadline) fail("The service did not start sharing");
+    await sleep(200, undefined, { signal: stop }).catch(() => {});
+  }
+  return undefined;
+}
+
+const pageNote = async (io: Io, home: string): Promise<string> =>
+  (await servesPage(engineUrl(io, home)))
+    ? '; the local page shows "Shared". Reload a Taskville page that is already open.'
+    : ". The running engine has no web client, so no page shows it.";
+
+// --- run ---
+
+/**
+ * What the service starts: the publisher alone, under the yes that `--keep` wrote down. It waits
+ * for an engine, starts none, and asks nothing.
+ */
+async function runKept(io: WatchIo, args: string[]): Promise<number> {
+  const { context } = parseCommand(io, args, {}, RUN);
+  const { home } = context;
+  const refusal = privateFilesProblem(io.platform) ?? homeProblem(home);
+  if (refusal !== undefined) fail(refusal);
+  const kept = readKept(home);
+  if (kept === undefined || kept.home !== home) {
+    return fail("Nothing is kept for this home: `taskville watch on --keep` does that.");
+  }
+  if (kept.ended === "bad_key") {
+    fail(
+      `The relay refused this computer's key, so nothing is sent: make a new one and run \`${keepAgain(kept)}\`.`,
+      EXIT.auth,
+    );
+  }
+  const release = await takeLock(home);
+  try {
+    // Taken away while this one was starting.
+    if (readKept(home) === undefined) return EXIT.ok;
+    await lastOneEnded(io, home);
+    const code = await share(io, home, kept.relay, true);
+    const now = readKept(home);
+    if (code === EXIT.auth && now !== undefined) writeKept(home, { ...now, ended: "bad_key" });
+    return code;
+  } finally {
+    release();
+  }
+}
+
 /** Publishes until Ctrl-C, `watch off` or a refused key. */
-async function share(io: WatchIo, home: string, relay: string): Promise<number> {
+async function share(io: WatchIo, home: string, relay: string, keptRun = false): Promise<number> {
   let publisher: Publisher | undefined;
   const run = randomUUID();
   /** Never the state of a `watch on` that came after this one. */
@@ -393,6 +639,8 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
         return last === undefined || last.run === run || last.relay !== relay;
       },
       log: (code) => {
+        // A service waits for an engine without a word.
+        if (keptRun && (code === "engine_unreachable" || code === "not_shown")) return;
         if (started || code !== "not_shown") {
           io.stderr(`${problemSentence(code, { home, relay })}\n`);
         }
@@ -415,30 +663,35 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
     };
     writeRecord(home, record());
 
-    // Ctrl-C, or the lock gone or another's: `watch off`.
-    const over = () => io.signal?.aborted === true || lockHolder(home) !== process.pid;
+    // Ctrl-C, or the lock gone or another's: `watch off`. For a service, its record gone too.
+    const over = () =>
+      io.signal?.aborted === true ||
+      lockHolder(home) !== process.pid ||
+      (keptRun && !existsSync(join(home, KEEP_FILE)));
     const pause = (ms: number) => sleep(ms, undefined, { signal: io.signal }).catch(() => {});
-    let shown: boolean | undefined;
-    void publisher.look().then((yes) => {
-      shown = yes;
-    });
-    // For all of it: an engine whose stream is lost again and again is asked anew each time.
-    const deadline = performance.now() + HEALTH_MS;
-    while (shown === undefined && !over() && performance.now() < deadline) await pause(100);
-    if (!over()) {
-      if (shown !== true) {
-        removeOwn();
-        fail(
-          "The running engine did not say that its page shows this sharing, so no state was sent: it may be older than this command, not answering, or serving another home. Restart it with `taskville start`",
+    if (keptRun) {
+      io.stdout(`Sharing is on since ${since}, to ${relay}; it sends while an engine runs.\n`);
+      started = true;
+    } else {
+      let shown: boolean | undefined;
+      void publisher.look().then((yes) => {
+        shown = yes;
+      });
+      // For all of it: an engine whose stream is lost again and again is asked anew each time.
+      const deadline = performance.now() + HEALTH_MS;
+      while (shown === undefined && !over() && performance.now() < deadline) await pause(100);
+      if (!over()) {
+        if (shown !== true) {
+          removeOwn();
+          fail(
+            "The running engine did not say that its page shows this sharing, so no state was sent: it may be older than this command, not answering, or serving another home. Restart it with `taskville start`",
+          );
+        }
+        started = true;
+        io.stdout(
+          `Sharing is on since ${since}. Ctrl-C here or \`taskville watch off\` ends it${await pageNote(io, home)}\n`,
         );
       }
-      started = true;
-      const page = (await servesPage(engineUrl(io, home)))
-        ? '; the local page shows "Shared". Reload a Taskville page that is already open.'
-        : ". The running engine has no web client, so no page shows it.";
-      io.stdout(
-        `Sharing is on since ${since}. Ctrl-C here or \`taskville watch off\` ends it${page}\n`,
-      );
     }
     while (!over() && publisher.status().state === "running") {
       await pause(BEAT_MS);
@@ -462,22 +715,29 @@ async function share(io: WatchIo, home: string, relay: string): Promise<number> 
 
 // --- off ---
 
-async function off(io: Io, args: string[]): Promise<number> {
+async function off(io: WatchIo, args: string[]): Promise<number> {
   const { context } = parseCommand(io, args, {}, OFF);
   const { home } = context;
   const running = sharing(home);
   // What the one that is stopped left, read before anything can take its place.
   const record = readRecord(home);
+  const kept = readKept(home);
+  const keep = keptHere(io, home);
   // Without its lock the publisher sends nothing more, and the page shows no mark.
   const lock = join(home, WATCH_LOCK_FILE);
   try {
+    // With it goes the yes: from here on nothing starts again by itself.
+    // Also a record that cannot be read, or one whose system file cannot be told from here.
+    rmSync(join(home, KEEP_FILE), { force: true });
     rmSync(lock, { force: true });
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
+    // The service is taken away all the same, which ends what it runs.
+    const rest = keep === undefined ? [] : await takeAway(home, keep.plan, io.services);
     fail(
       `${running === undefined ? "" : "Sharing is still on: "}${lock} cannot be removed (${code}). Make the folder writable and run this again${
         running === undefined ? "" : `, or end process ${running.pid}`
-      }.`,
+      }.${rest.length === 0 ? "" : ` Also by hand:\n  ${rest.join("\n  ")}`}`,
     );
   }
 
@@ -497,7 +757,38 @@ async function off(io: Io, args: string[]): Promise<number> {
       `The \`taskville watch on\` process (number ${record?.pid}) has not ended yet. It sends nothing more, and ends by itself when it runs again.\n`,
     );
   }
-  return EXIT.ok;
+  if (keep === undefined) {
+    if (kept === undefined) return EXIT.ok;
+    io.stdout(
+      `It no longer comes back by itself, but the system's file could not be looked for. Remove it by hand:\n  rm ${shellWord(kept.file)}\n`,
+    );
+    return EXIT.failure;
+  }
+  const { file } = keep.plan;
+  const written = existsSync(file);
+  const byHand = await takeAway(home, keep.plan, io.services);
+  if (!existsSync(file)) {
+    io.stdout(`It no longer comes back by itself${written ? `: removed ${file}` : ""}.\n`);
+  }
+  if (byHand.length === 0) return EXIT.ok;
+  io.stdout(
+    `Not all of it could be taken away. It sends nothing more either way. To finish by hand:\n  ${byHand.join("\n  ")}\n`,
+  );
+  return EXIT.failure;
+}
+
+/**
+ * What an earlier `--keep` left for this home: its record, or else the file the home would have.
+ * Another home's file is left alone: where the record was copied and the first one still has its
+ * own, this home has none.
+ */
+function keptHere(io: WatchIo, home: string): { kept?: Kept; plan: Plan } | undefined {
+  const kept = readKept(home);
+  const copied = kept !== undefined && kept.home !== home && readKept(kept.home) !== undefined;
+  const plan = planFor(io, home, undefined, copied ? undefined : kept?.file);
+  if (typeof plan === "string") return undefined;
+  if (kept === undefined && !existsSync(plan.file)) return undefined;
+  return { ...(kept === undefined ? {} : { kept }), plan };
 }
 
 // --- status ---
@@ -511,13 +802,39 @@ function taking({ answer, problems }: WatchRecord): string {
   return answer === undefined ? "The relay has not answered yet." : `The relay answered ${answer}.`;
 }
 
-async function status(io: Io, args: string[]): Promise<number> {
+/** What `status` says about coming back: from files alone. */
+function comingBack(io: WatchIo, home: string, on: boolean) {
+  const here = keptHere(io, home);
+  if (here === undefined) return { text: "" };
+  const { kept, plan } = here;
+  if (kept === undefined) {
+    return {
+      text: `${plan.file} is still there, though nothing is kept for this home: \`taskville watch off\` removes it.\n`,
+    };
+  }
+  const expected = planFor(io, home, kept, kept.file);
+  const platform = io.platform ?? process.platform;
+  const problems =
+    typeof expected === "string" ? [expected] : keptProblems(home, kept, expected, platform);
+  const comesBack = problems.length === 0;
+  const stopped = on ? "" : `It is not running now. To see why: ${plan.why}\n`;
+  const text = comesBack
+    ? `It comes back by itself after a restart, as written in ${plan.file}. \`taskville watch off\` ends that too.\n${stopped}`
+    : `It will not come back by itself:\n  ${problems.map(visible).join("\n  ")}\n\`taskville watch off\` takes it away; \`${keepAgain(kept)}\` then writes it anew.\n${stopped}`;
+  return { text, json: { file: plan.file, comesBack, problems } };
+}
+
+async function status(io: WatchIo, args: string[]): Promise<number> {
   const { context } = parseCommand(io, args, {}, STATUS);
   const { home } = context;
   const running = sharing(home);
   const last = running === undefined ? readRecord(home) : undefined;
   const record = running ?? last;
-  const problems = (record?.problems ?? []).map((code) => ({
+  // A kept publisher waits for the engine; that no page shows it then says nothing more.
+  const waiting =
+    readKept(home) !== undefined && record?.problems.includes("engine_unreachable") === true;
+  const codes = (record?.problems ?? []).filter((code) => !(waiting && code === "not_shown"));
+  const problems = codes.map((code) => ({
     code,
     message: problemSentence(code, { home, relay: record?.relay ?? "" }),
   }));
@@ -527,6 +844,7 @@ async function status(io: Io, args: string[]): Promise<number> {
       ? undefined
       : { at: record.sent.at, body: visible(record.sent.body) };
 
+  const back = comingBack(io, home, running !== undefined);
   if (context.json) {
     printJson(io, {
       sharing: running !== undefined,
@@ -534,6 +852,7 @@ async function status(io: Io, args: string[]): Promise<number> {
       ...(record?.answer === undefined ? {} : { answer: record.answer }),
       ...(record?.refusedSince === undefined ? {} : { refusedSince: record.refusedSince }),
       ...(sent === undefined ? {} : { sent }),
+      ...(back.json === undefined ? {} : { kept: back.json }),
       problems,
     });
     return EXIT.ok;
@@ -546,7 +865,10 @@ async function status(io: Io, args: string[]): Promise<number> {
     io.stdout(`${taking(running)}\n`);
   } else {
     io.stdout("Sharing is off.\n");
-    if (last === undefined) return EXIT.ok;
+    if (last === undefined) {
+      io.stdout(back.text);
+      return EXIT.ok;
+    }
     const until = new Date(last.at).toISOString();
     io.stdout(`It last ran from ${last.since} to about ${until}, to ${last.relay}.\n`);
   }
@@ -559,6 +881,7 @@ async function status(io: Io, args: string[]): Promise<number> {
       : `Last sent and confirmed at ${sent.at}:\n${sent.body}\n`,
   );
   for (const { message } of problems) io.stdout(`${message}\n`);
+  io.stdout(back.text);
   return EXIT.ok;
 }
 
