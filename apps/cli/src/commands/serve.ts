@@ -281,6 +281,7 @@ export async function acquireLock(
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const deadline = Date.now() + (deps.waitMs ?? LOCK_WAIT_MS);
   for (;;) {
+    deps.attempt?.();
     try {
       const fd = openSync(path, "wx", 0o600);
       try {
@@ -333,7 +334,6 @@ export async function acquireLock(
       throw new CliError(EXIT.failure, `Another taskville start holds ${path}; try again shortly.`);
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
-    deps.attempt?.();
   }
 }
 

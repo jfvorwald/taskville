@@ -1129,6 +1129,25 @@ describe("the record that `off` reads on Windows", { timeout: 60_000 }, () => {
     expect(asides(home)).toEqual([]);
   });
 
+  it("has the task named, unread, where the lock cannot go and the home does not pass", async () => {
+    const { on, home, name } = await matched();
+    on.openFile(on.record(home));
+    rmSync(join(home, "watch-task.xml"));
+    mkdirSync(join(home, "watch.lock", "full"), { recursive: true });
+
+    const said = await off(on, home);
+
+    expect(said.code).toBe(5);
+    expect(said.err).toContain("watch.lock cannot be removed");
+    expect(said.err).toContain(EVERYONE);
+    expect(said.err).toContain("look at the task yourself");
+    expect(said.err).toContain(`${SCHTASKS} /Delete /TN ${name} /F`);
+    expect(said.out).not.toContain("Sharing is off");
+    expect(on.scheduler.calls).toEqual([]);
+    expect(on.scheduler.tasks.size).toBe(1);
+    expect(asides(home)).toEqual([]);
+  });
+
   it.each([
     ["passes", false],
     ["does not pass", true],

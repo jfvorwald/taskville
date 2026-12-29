@@ -1121,6 +1121,17 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
   let setAside = false;
   // Without its lock the publisher sends nothing more, and the page shows no mark.
   const lock = join(home, WATCH_LOCK_FILE);
+  /**
+   * The task of a record that was set aside in a home that does not pass, left to the person. It is
+   * named by this home's own name and file alone: what such a home says is neither acted on,
+   * printed nor looked up.
+   */
+  const taskByName = (): string => {
+    const own = setAside ? planFor(io, home) : "";
+    return typeof own === "string"
+      ? ""
+      : `The task ${own.name} may still be in the Task Scheduler. It shares nothing without its record. This home cannot be trusted, so look at the task yourself before you remove it:\n  ${removal(own, true).map(visible).join("\n  ")}`;
+  };
   // With the record goes the yes: from here on nothing starts again by itself. Each on its own,
   // as one that cannot go must not keep the other.
   const end = async (read: () => Kept | undefined) => {
@@ -1150,7 +1161,10 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
       keep?.ours !== true || left !== undefined
         ? []
         : await takeAway(home, keep.plan, io.services, io.checkWindows);
-    if (unchecked !== undefined) fail(`${what}. ${unchecked}`, EXIT.auth);
+    if (unchecked !== undefined) {
+      const named = at.moved() ? "" : taskByName();
+      fail(`${what}. ${unchecked}${named === "" ? "" : `\n${named}`}`, EXIT.auth);
+    }
     const on = running !== undefined && stuck.some(({ path }) => path === lock);
     fail(
       `${on ? "Sharing is still on: " : ""}${what}. Make the folder writable and run this again${
@@ -1174,14 +1188,8 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
   const leftToThePerson = (why: string): number => {
     // The state stays: a publisher may have started meanwhile, and it says nothing without a lock.
     io.stdout("Sharing is off.\n");
-    // The task is left to the person, and named by this home's own name and file alone: what a
-    // home that does not pass says is neither acted on, printed nor looked up.
-    const own = setAside ? planFor(io, home) : undefined;
-    if (own !== undefined && typeof own !== "string") {
-      io.stdout(
-        `The task ${own.name} may still be in the Task Scheduler. It shares nothing without its record. This home cannot be trusted, so look at the task yourself before you remove it:\n  ${removal(own, true).map(visible).join("\n  ")}\n`,
-      );
-    }
+    const named = taskByName();
+    if (named !== "") io.stdout(`${named}\n`);
     const stays = asideStays();
     // By the name that the person knows it by. Moving the home away would be for nothing.
     const said = stays ? why : why.replace(ASIDE_FILE, KEEP_FILE);
