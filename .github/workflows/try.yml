@@ -13,8 +13,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: app, run: "pnpm test:desktop app.test --reporter=verbose" }
-          - { part: rest, run: "pnpm test:desktop --exclude app.test.ts --reporter=verbose" }
+          - { part: home, run: "pnpm test:desktop app.test -t refused --reporter=verbose" }
+          - { part: connect, run: "pnpm test:desktop connect.test -t folder --reporter=verbose" }
+          - { part: unit, run: "pnpm exec vitest run apps/desktop/test/connect.test.ts apps/desktop/test/launch.test.ts" }
     name: ${{ matrix.part }}
     runs-on: windows-latest
     timeout-minutes: 45

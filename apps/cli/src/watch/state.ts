@@ -47,6 +47,8 @@ export interface WatchRecord {
   /** Since when the front of the relay has refused this computer. */
   refusedSince?: string;
   problems: PublisherProblem[];
+  /** The publisher is the one a service started. Told to nobody but this computer's commands. */
+  kept?: true;
 }
 
 const PROBLEMS = {
@@ -116,10 +118,8 @@ function parseRecord(text: string): WatchRecord | undefined {
     return undefined;
   }
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-  const { pid, run, since, relay, engine, sent, answer, refusedSince, problems } = value as Record<
-    string,
-    unknown
-  >;
+  const { pid, run, since, relay, engine, sent, answer, refusedSince, problems, kept } =
+    value as Record<string, unknown>;
   if (typeof pid !== "number" || !Number.isInteger(pid) || pid < 1 || pid > 2147483647) {
     return undefined;
   }
@@ -144,6 +144,7 @@ function parseRecord(text: string): WatchRecord | undefined {
     ...(typeof answer === "number" ? { answer } : {}),
     ...(refusedSince === undefined ? {} : { refusedSince }),
     problems: problems as PublisherProblem[],
+    ...(kept === true ? { kept } : {}),
   };
 }
 

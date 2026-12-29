@@ -403,6 +403,14 @@ const BUSY = [
   ["1440 x 900 with the list open", 1440, 900, true],
 ] as const;
 
+/** How high the city's room is, and how high its drawing: the drawing follows some frames later. */
+const heights = () => {
+  const canvas = document.querySelector("canvas");
+  return [canvas?.parentElement, canvas].map((el) =>
+    Math.round(el?.getBoundingClientRect().height ?? 0),
+  );
+};
+
 /** The recording is sampled this often, and at every moment something happens in it. */
 const SAMPLE_MS = 250;
 /** The least time between two placings of the cards (`Miniature.tsx`). */
@@ -458,6 +466,12 @@ it.each(BUSY)(
     /** Judges the screen at the clock's moment; a still city draws seldom, so it is woken. */
     const sample = async () => {
       window.dispatchEvent(new PointerEvent("pointermove"));
+      await frame();
+      // In a short window the first request takes room from the city.
+      await vi.waitFor(() => {
+        const [room, drawing] = heights();
+        expect(drawing).toBe(room);
+      }, WAIT);
       await frame();
       await frame();
       return faults(open).flat();

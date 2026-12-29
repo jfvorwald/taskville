@@ -327,7 +327,8 @@ describe("connecting a project", () => {
         symlinkSync(join(other.repo, ".claude"), join(repo, ".claude"), "junction");
         return repo;
       },
-      /\.claude is a symlink, so nothing was written/,
+      // From the path on: nothing stands before it.
+      /^(?:[A-Z]:)?[\\/]\S+\.claude is a symlink, so nothing was written\. Put a real file or folder there, then try again\.$/,
       false,
     ],
     ["no git", () => project().repo, /^git was not found\. Install Git/, true],

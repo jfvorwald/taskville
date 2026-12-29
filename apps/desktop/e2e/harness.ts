@@ -403,13 +403,32 @@ function standIn(profile: string): string {
   return dir;
 }
 
-/** On Windows no script can stand for Electron: the app is told its profile as it starts. */
-function profileSetter(profile: string): string {
-  const file = join(folder("preload"), "profile.cjs");
-  // `electron` is not to be had until the preload is done.
+/**
+ * A module for the main process of an app started from a terminal, where no test drives it.
+ * `profile` becomes its profile (on Windows no script can stand for Electron and add a switch), and
+ * `seen` is written with what its windows say.
+ */
+function preload(profile: string | undefined, seen: string | undefined): string {
+  const file = join(folder("preload"), "app.cjs");
   writeFileSync(
     file,
-    `if (process.type === "browser") {\n  setImmediate(() => require("electron").app.setPath("userData", ${JSON.stringify(profile)}));\n}\n`,
+    `if (process.type === "browser") {
+  const [profile, seen] = ${JSON.stringify([profile, seen])};
+  // \`electron\` is not to be had until the preload is done.
+  setImmediate(() => {
+    const { app, webContents } = require("electron");
+    if (profile !== null) app.setPath("userData", profile);
+    if (seen === null) return;
+    setInterval(async () => {
+      if (!app.isReady()) return;
+      const said = webContents.getAllWebContents().map((one) =>
+        one.executeJavaScript("document.body.innerText").catch(() => ""),
+      );
+      require("node:fs").writeFileSync(seen, (await Promise.all(said)).join("\\n"));
+    }, 200).unref();
+  });
+}
+`,
   );
   return `--require=${JSON.stringify(file.replaceAll("\\", "/"))}`;
 }
@@ -420,15 +439,22 @@ const CONSOLE_CALLS = ["FreeConsole()", "AttachConsole(uint pid)"]
   .map((call) => `[DllImport("kernel32.dll")] public static extern bool ${call};`)
   .join(" ");
 
+/** Where a command is run from a terminal, and `seen`, a file to write what the app then says. */
+interface Where {
+  cwd?: string;
+  env?: Record<string, string>;
+  seen?: string;
+}
+
 /** `startFromTerminal` on Windows: a console of its own, and the Ctrl-C that its keys would give. */
-function inConsole(args: string[], profile: string, where: { cwd?: string; env?: object }) {
+function inConsole(args: string[], profile: string, where: Where) {
   const pid = Number(
     powershell(
       "$p = Start-Process -FilePath $env:TV_NODE -ArgumentList $env:TV_ARGS " +
         "-WorkingDirectory $env:TV_CWD -WindowStyle Hidden -PassThru; [Console]::Out.Write($p.Id)",
       {
         ...where.env,
-        NODE_OPTIONS: profileSetter(profile),
+        NODE_OPTIONS: preload(profile, where.seen),
         TV_NODE: process.execPath,
         TV_ARGS: args.map((one) => `"${one}"`).join(" "),
         TV_CWD: where.cwd ?? process.cwd(),
@@ -466,7 +492,7 @@ function inConsole(args: string[], profile: string, where: { cwd?: string; env?:
 export function startFromTerminal(
   { home, port, profile }: Omit<Launch, "home"> & { home?: string },
   more: string[] = [],
-  where: { cwd?: string; env?: Record<string, string> } = {},
+  where: Where = {},
 ) {
   const named = home === undefined ? [] : ["--home", home];
   const args = [LAUNCHER, ...named, "--port", String(port), ...more];
@@ -479,6 +505,7 @@ export function startFromTerminal(
       ...process.env,
       XDG_CONFIG_HOME: config,
       ...where.env,
+      ...(where.seen === undefined ? {} : { NODE_OPTIONS: preload(undefined, where.seen) }),
       ELECTRON_OVERRIDE_DIST_PATH: standIn(profile),
     },
   });

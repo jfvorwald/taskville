@@ -16,6 +16,7 @@ import {
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { letOthersRead } from "../../engine/test/access.ts";
 import { homeStore, LINK_STORE } from "../src/rules/record.ts";
@@ -888,6 +889,69 @@ describe("a home that another account could have written", () => {
 });
 
 // A stopped engine is not a gone one.
+describe("a refused home", () => {
+  // The launcher makes the path whole and no more: the app judges the home, and its window says why.
+  it.each(["--home", "TASKVILLE_HOME"])(
+    "given to `pnpm desktop` by %s is said of in the window",
+    async (by) => {
+      const home = folder("home");
+      LINKED.spoil(home);
+      const port = await freePort();
+      const seen = join(folder("seen"), "page.txt");
+      writeFileSync(seen, "");
+      const option = by === "--home";
+      const terminal = startFromTerminal(
+        { ...(option ? { home } : {}), port, profile: folder("profile") },
+        [],
+        { seen, env: option ? {} : { TASKVILLE_HOME: home } },
+      );
+      await until("the window to say why", () => LINKED.why.test(readFileSync(seen, "utf8")));
+      expect(existsSync(join(home, "engine.json"))).toBe(false);
+      expect(await answering(`http://127.0.0.1:${port}`)).toBe(false);
+      await terminal.ctrlC();
+    },
+  );
+
+  // A look at a share goes to another computer, and can hang before the window says anything.
+  it.runIf(WINDOWS)("on a share is not looked at, at the start or from the menu", async () => {
+    const looked = join(folder("looked"), "log.txt");
+    writeFileSync(looked, "");
+    const app = await startApp({
+      home: "\\\\127.0.0.1\\tv-shut\\home",
+      port: await freePort(),
+      profile: folder("profile"),
+      main: fileURLToPath(new URL("./watched.ts", import.meta.url)),
+      env: { TV_WATCH: "tv-shut", TV_LOOKED: looked },
+    });
+    const problem = await app.ownPage("problem");
+    expect(await problem.locator("#body").textContent()).toMatch(/is on a network drive/);
+    const press = (id: string) =>
+      app.app.evaluate(({ Menu }, id) => {
+        const item = Menu.getApplicationMenu()?.getMenuItemById(id);
+        item?.click();
+        return item !== null && item !== undefined;
+      }, id);
+    // Nothing is offered to start at login for a home that is not read.
+    expect(await press("login")).toBe(false);
+    expect(await press("size")).toBe(true);
+    expect(await press("size")).toBe(true);
+    expect(await press("connect")).toBe(true);
+    const connect = await until("the window that connects", () =>
+      app.app.windows().find((page) => page.url().endsWith("/connect.html")),
+    );
+    await expect.poll(() => connect.getByRole("status").textContent()).not.toBe("");
+    await problem.getByRole("button", { name: "Try again" }).click();
+    await app.app.evaluate(({ app: electron }) => {
+      electron.emit("second-instance");
+      electron.emit("browser-window-focus");
+      // What the watch sees when something does look, so that an empty list means something.
+      process.getBuiltinModule("node:fs").existsSync("tv-shut-control");
+    });
+    await app.close();
+    expect(readFileSync(looked, "utf8")).toBe('existsSync "tv-shut-control"\n');
+  });
+});
+
 describe("a recorded engine that gives no answer", () => {
   /** Runs `step` while the engine of `home` is stopped, as `kill -STOP` leaves it. */
   async function stopped(home: string, step: (pid: number) => Promise<void>) {
