@@ -1,11 +1,12 @@
 import { act, type CSSProperties } from "react";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page, utils } from "vitest/browser";
+import { page, userEvent, utils } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import type { Attention } from "../../data/domain.ts";
 import { createDataStore, type DataStore } from "../../data/store.ts";
 import { SessionProvider } from "../../pairing/session.tsx";
+import { singleKey, stopWriting } from "../header/keys.ts";
 import { createAnchorSource } from "../host/anchors.ts";
 import type { OverlayMode, OverlayProps } from "../host/types.ts";
 import { getSettingsStore } from "../settings/store.ts";
@@ -2646,5 +2647,140 @@ describe("ActionCard: a kept card whose request is no longer live offers no deci
     store.setState({ attention: [], state: { ...current, requests: {} } as never });
     await sleep(200);
     expect(decisions()).toEqual([]);
+  });
+});
+
+// --- M11.59 (#790): what is typed is kept, and none of it is a shortcut --------------------------
+
+describe("ActionCard: the note outlives what becomes of its request", () => {
+  const field = () =>
+    document.querySelector<HTMLTextAreaElement>('[data-testid="action-card"] textarea');
+  const pressed = (key: string) => singleKey(new KeyboardEvent("keydown", { key }));
+
+  /** The card is up, its note has the keyboard and holds `text`. */
+  async function typed(options: MountOptions = {}, text = "use the cache") {
+    const mounted = await mount(options);
+    await loaded();
+    await note().click();
+    if (text !== "") await userEvent.keyboard(text);
+    return mounted;
+  }
+
+  const kept = (text = "use the cache") => {
+    expect(field()?.value).toBe(text);
+    // Not disabled: what is in a disabled field cannot be selected and copied.
+    expect(field()?.disabled).toBe(false);
+  };
+
+  afterEach(() => {
+    stopWriting();
+  });
+
+  it("keeps the note and the keyboard when the hold ends, and says it was not sent", async () => {
+    const engine = createEngine();
+    await typed({ engine });
+    engine.input = () => errorResponse(410, "request_expired");
+    await vi.waitFor(() => expect(cardText()).toContain("The hold ended"), { timeout: 6000 });
+    kept();
+    expect(cardText()).toContain("Your note was not sent.");
+    expect(document.activeElement).toBe(field());
+    await userEvent.keyboard("h");
+    kept();
+    expect(pressed("h")).toBeNull();
+  });
+
+  it.each(["answered_elsewhere", "expired", "resolved"])(
+    "keeps the note, to be read and copied, once the request is %s",
+    async (state) => {
+      const { store } = await typed();
+      closeRequest(store, "req-1", state);
+      await expectEnded();
+      kept();
+      expect(field()?.readOnly).toBe(true);
+      expect(cardText()).toContain("Your note was not sent.");
+      expect(document.activeElement).toBe(field());
+    },
+  );
+
+  it("says a note has not been sent while nothing can be answered", async () => {
+    const { store } = await typed();
+    store.setState({ connection: "stale" });
+    await vi.waitFor(() => expect(cardText()).toContain("Your note has not been sent."));
+    kept();
+  });
+
+  it("says nothing of an empty note, and does not drop the keyboard it had", async () => {
+    const { store } = await typed({}, "");
+    closeRequest(store, "req-1", "answered_elsewhere");
+    await expectEnded();
+    expect(document.activeElement).toBe(field());
+    expect(cardText()).not.toContain("not been sent");
+    expect(cardText()).not.toContain("not sent");
+  });
+
+  it("says a note sent with Deny was sent", async () => {
+    await typed();
+    await deny().click();
+    await vi.waitFor(() => expect(stateOf()).toBe("sent"));
+    kept();
+    expect(cardText()).toContain("Your note was sent with Deny.");
+  });
+
+  it("says a note does not go with Allow", async () => {
+    await typed();
+    await expect.element(allow(), { timeout: SETTLE }).toBeEnabled();
+    await allow().click();
+    await vi.waitFor(() => expect(stateOf()).toBe("sent"));
+    kept();
+    expect(cardText()).toContain("Your note was not sent: a note goes only with Deny.");
+  });
+
+  it("does not call a note unsent that may have reached the agent", async () => {
+    const engine = createEngine();
+    engine.command = () => Promise.reject(new TypeError("network"));
+    const { store } = await typed({ engine });
+    await deny().click();
+    await vi.waitFor(() => expect(cardText()).toContain("may have been sent"));
+    closeRequest(store, "req-1", "answered_elsewhere");
+    await expectEnded();
+    kept();
+    expect(cardText()).toContain("Your note may not have been sent.");
+  });
+
+  it("keeps the note over a fresh sync of the same request", async () => {
+    const { store } = await typed();
+    store.setState({ resetGeneration: store.getState().resetGeneration + 1 });
+    await loaded();
+    kept();
+  });
+
+  it("drops it when a fresh sync gives the request's ID to something else", async () => {
+    const { store } = await typed();
+    const current = store.getState().state as unknown as { requests: object };
+    store.setState({
+      resetGeneration: store.getState().resetGeneration + 1,
+      state: {
+        ...current,
+        requests: { "req-1": request({ sessionId: "sess-9", toolName: "Write" }) },
+      } as never,
+    });
+    await vi.waitFor(() => expect(field()?.value ?? "").toBe(""));
+  });
+
+  it.each([
+    ["a click elsewhere", async () => userEvent.click(document.body)],
+    ["Tab", async () => userEvent.keyboard("{Tab}")],
+  ])("lets the single keys work again after %s", async (_, leave) => {
+    await typed();
+    expect(pressed("h")).toBeNull();
+    await leave();
+    expect(pressed("h")).toBe("h");
+  });
+
+  it("keeps the single keys off when the card goes without the viewer doing it", async () => {
+    const { reselect } = await typed();
+    await reselect(null);
+    expect(cardEl()).toBeNull();
+    for (const key of ["h", "l", "n", "1"]) expect(pressed(key)).toBeNull();
   });
 });

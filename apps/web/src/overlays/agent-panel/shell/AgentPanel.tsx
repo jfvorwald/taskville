@@ -28,6 +28,7 @@ import { familyName, headingName, useCardNames } from "../../../wiring/agentWord
 import { ListSource } from "../../agent-list/source.ts";
 import { asksYou } from "../../header/attention.ts";
 import { useStrictAttribution } from "../../header/attentionSync.ts";
+import { isWriting } from "../../header/keys.ts";
 import { InteractiveRegion } from "../../host/InteractiveRegion.tsx";
 import type { OverlayDefinition, OverlayProps } from "../../host/types.ts";
 import { projectNameOf } from "../../project-picker/registry.ts";
@@ -206,7 +207,7 @@ export function AgentPanel({
         return;
       }
       if ((event.key !== "[" && event.key !== "]") || !isFree(event)) return;
-      if (!getSettingsStore().getSnapshot().singleKeys) return;
+      if (!getSettingsStore().getSnapshot().singleKeys || isWriting()) return;
       // Browser and system shortcuts (Cmd+[ is back) and a held key are not a request to step.
       if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
       const next = stepFamily(selectedId, agents, event.key === "]" ? 1 : -1, teams);

@@ -81,6 +81,18 @@ describe("SettingsPanel", () => {
     expect(store.getSnapshot().dayNight).toBe("day");
   });
 
+  it("says that a note being written keeps every single key", async () => {
+    await render(<SettingsPanel {...overlayProps} store={createSettingsStore(memoryStorage())} />);
+    await openPanel();
+    await expect
+      .element(
+        page.getByText(
+          "While you write a note, these keys type and do nothing else, until you click elsewhere or press Tab.",
+        ),
+      )
+      .toBeInTheDocument();
+  });
+
   it("changes a choice from the keyboard", async () => {
     const store = createSettingsStore(memoryStorage());
     await render(<SettingsPanel {...overlayProps} store={store} />);

@@ -13,6 +13,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { selectionStore } from "../../city/interaction/selection.ts";
 import { type ViewerContext, viewerCapabilities } from "../../data/capabilities.ts";
 import { UNTIMED } from "../../data/citySource.ts";
 import { describeAgent, GUESSED_NEED } from "../../data/describe.ts";
@@ -23,6 +24,7 @@ import { type DataStore, dataStore } from "../../data/store.ts";
 import { useOptionalSession } from "../../pairing/session.tsx";
 import { headingName, useCardNames } from "../../wiring/agentWords.ts";
 import { ListSource } from "../agent-list/source.ts";
+import { isWriting, NOTE_FIELD, startWriting } from "../header/keys.ts";
 import { InteractiveRegion } from "../host/InteractiveRegion.tsx";
 import type { OverlayDefinition, OverlayMode, OverlayProps } from "../host/types.ts";
 import { knownUntil } from "../miniature/list.ts";
@@ -467,6 +469,21 @@ function CardBody({
     [readOnly, store, projectId, requestId, resetGeneration],
   );
   useSyncExternalStore(ledger?.subscribe ?? noChanges, ledger?.version ?? noVersion);
+  const noteFor = JSON.stringify([sessionId ?? null, toolName ?? null]);
+  const note = ledger?.noteFor === noteFor ? ledger.note : "";
+  /** The field has had the keyboard: it stays, so that the keyboard has somewhere to be. */
+  const noted = useRef(false);
+  // A card that holds a note goes when the viewer closes it, and not because its agent left.
+  const holding = note !== "";
+  useEffect(() => {
+    const chosen = selectionStore.getSnapshot();
+    if (!holding || chosen === null) return;
+    return selectionStore.subscribe(() => {
+      if (selectionStore.getSnapshot() === null && isWriting()) {
+        selectionStore.restate(chosen, requestId);
+      }
+    });
+  }, [holding, requestId]);
 
   const recorded = recordedState(target.requestState);
   let state: CardState = ledger?.sent ? "sent" : ledger?.closed ? "closed" : recorded;
@@ -733,6 +750,8 @@ function CardBody({
   const submit = async (
     make: (idempotencyKey: string) => CommandBody,
     done: (command: CommandRecord) => Promise<void> | void,
+    /** The note that goes with it. */
+    sentNote: string | null = null,
   ) => {
     if (ledger === null || ledger.busy || state !== "open" || !stillShown()) return;
     // A retry of the same command after a lost answer reuses its key; anything else gets a new one.
@@ -758,7 +777,12 @@ function CardBody({
     const unresolved =
       code === "network" || code === "timeout" || code === "command_in_flight" || unreadableSuccess;
     // What the engine answered is kept even when this card has been replaced meanwhile.
-    ledger.change({ busy: false, deciding: false, retry: unresolved ? { signature, key } : null });
+    ledger.change({
+      busy: false,
+      deciding: false,
+      retry: unresolved ? { signature, key } : null,
+      ...(unresolved && sentNote !== null ? { noteDoubt: sentNote } : {}),
+    });
     if (!result.ok) return fail(code ?? "unknown");
     const answered = result.command.requestId;
     if (answered !== undefined && answered !== requestId) return fail("unknown");
@@ -767,6 +791,7 @@ function CardBody({
 
   const decide = (behavior: "allow" | "deny") => {
     if (shownInput === null || live === null || !ceiling().answerRequests) return;
+    const goes = behavior === "deny" && note.trim() !== "" ? note : null;
     void submit(
       (idempotencyKey) =>
         buildDecideBody({
@@ -775,12 +800,13 @@ function CardBody({
           idempotencyKey,
           mode,
           behavior,
-          note: ledger?.note,
+          note,
         }),
       ({ status }) => {
-        if (status === "delivered") ledger?.change({ sent: true });
+        if (status === "delivered") ledger?.change({ sent: true, noteSent: goes });
         else ledger?.change({ error: "unknown" });
       },
+      goes,
     );
   };
 
@@ -842,6 +868,47 @@ function CardBody({
     else if (lookup.kind === "refused") blocked = REFUSAL_TEXT[lookup.why];
   }
   const variant = !sessionOnly && target.answerable && blocked === null ? "decision" : "open-only";
+  const sendable = variant === "decision" && state === "open";
+  const noteFate = ((): string | null => {
+    if (note.trim() === "") return null;
+    if (note === ledger?.noteSent) return "Your note was sent with Deny.";
+    if (sendable) return null;
+    if (note === ledger?.noteDoubt) return "Your note may not have been sent.";
+    if (state === "sent") return "Your note was not sent: a note goes only with Deny.";
+    const ended = state !== "open" || ledger?.released === true || ledger?.holdEnded === true;
+    return ended ? "Your note was not sent." : "Your note has not been sent.";
+  })();
+  const noteField = !readOnly && (sendable || note !== "" || noted.current) && (
+    <>
+      <label className={styles.note} htmlFor={noteId}>
+        {sendable ? "Note for the agent (optional, sent with Deny)" : "Your note"}
+      </label>
+      <textarea
+        id={noteId}
+        className={styles.noteBox}
+        {...{ [NOTE_FIELD]: "" }}
+        rows={1}
+        maxLength={NOTE_MAX_CHARS}
+        value={note}
+        // Never disabled: that drops the keyboard, and what is in it could not be copied.
+        readOnly={locked || !sendable}
+        onFocus={() => {
+          noted.current = true;
+          startWriting();
+        }}
+        onChange={(event) => {
+          startWriting();
+          // The card stays on this request while its note is written.
+          const chosen = selectionStore.getSnapshot();
+          if (chosen !== null && selectionStore.getRequest() === undefined) {
+            selectionStore.restate(chosen, requestId);
+          }
+          ledger?.change({ note: event.target.value, noteFor });
+        }}
+      />
+      {noteFate !== null && <p className={styles.reason}>{noteFate}</p>}
+    </>
+  );
   const retryable =
     blocked !== null &&
     lookup.kind === "refused" &&
@@ -1091,22 +1158,7 @@ function CardBody({
             <p className={styles.hint}>Reveal every masked value to read it before you allow.</p>
           )}
           {blocked !== null && <p className={styles.reason}>{blocked}</p>}
-          {variant === "decision" && state === "open" && (
-            <>
-              <label className={styles.note} htmlFor={noteId}>
-                Note for the agent (optional, sent with Deny)
-              </label>
-              <textarea
-                id={noteId}
-                className={styles.noteBox}
-                rows={1}
-                maxLength={NOTE_MAX_CHARS}
-                value={ledger?.note ?? ""}
-                disabled={locked}
-                onChange={(event) => ledger?.change({ note: event.target.value })}
-              />
-            </>
-          )}
+          {noteField}
         </>
       )}
 

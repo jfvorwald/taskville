@@ -20,7 +20,14 @@ export interface Ledger {
   holdEnded: boolean;
   /** The code of the last refusal or failure. */
   error: string | null;
+  /** What has been typed for the agent. A fresh sync leaves it: it is the viewer's own. */
   note: string;
+  /** The session and tool the note was typed for, should a fresh sync give the ID to another. */
+  noteFor: string;
+  /** The note that went with a Deny the engine took. */
+  noteSent: string | null;
+  /** The note that went with a Deny of which no answer came back. */
+  noteDoubt: string | null;
   retry: { signature: string; key: string } | null;
   readonly subscribe: (listener: () => void) => () => void;
   readonly version: () => number;
@@ -33,7 +40,6 @@ const fresh = () => ({
   released: false,
   holdEnded: false,
   error: null,
-  note: "",
   retry: null,
 });
 
@@ -45,6 +51,10 @@ function createLedger(): Ledger {
     deciding: false,
     decisions: 0,
     ...fresh(),
+    note: "",
+    noteFor: "",
+    noteSent: null,
+    noteDoubt: null,
     subscribe(listener) {
       listeners.add(listener);
       return () => {
