@@ -60,11 +60,12 @@ The lead records each accepted base and result. A blocked ticket gets its main s
 | M11.52 | [A line reads against any wall and ground](https://github.com/jfvorwald/taskville/issues/757) | done | lead | M11.50 | 97f0c8b0 | All eight GitHub checks; the worst case is 3.07 to 1. Merged #758 at 4c26b7ed |
 | M11.53 | [The camera's test waits for the camera](https://github.com/jfvorwald/taskville/issues/771) | done | lead | none | 81bb866e | Its old form fails here with the numbers of GitHub's failure once frames are slow. Merged #772 at 2929af1b |
 | M11.54 | [The page says when a connected engine no longer answers](https://github.com/jfvorwald/taskville/issues/778) | done | builder | none | 0122e6ec | All ten GitHub checks. A real engine that hangs is noticed after 42 s; before, not in 62 s. Merged #781 at 7b77f4d3 |
-| M11.55 | [The README, the guide and the pictures show the new city](https://github.com/jfvorwald/taskville/issues/786) | open | builder | M11.58, M11.59 for the last pictures | 87798197 | On `m11/readme` |
+| M11.55 | [The README, the guide and the pictures show the new city](https://github.com/jfvorwald/taskville/issues/786) | open | builder | M11.58, M11.59 for the last pictures | 715b6a27 | Built and checked on `m11/readme`; waits for the last pictures |
 | M11.56 | [Installing the hooks keeps the settings file and its way back](https://github.com/jfvorwald/taskville/issues/787) | open | builder | M12.10 | 4aaebbd8 | On `m11/install-keeps` |
 | M11.57 | [The commands say what is so, and name a next step that works](https://github.com/jfvorwald/taskville/issues/788) | open | builder | M12.10 | - | Next |
 | M11.58 | [A request says truly whether it still waits, and where it can be answered](https://github.com/jfvorwald/taskville/issues/789) | open | builder | none | 87798197 | On `m11/request-truth` |
 | M11.59 | [The card keeps what you type and names what is asked](https://github.com/jfvorwald/taskville/issues/790) | open | builder | none | 87798197 | On `m11/card-words` |
+| M11.60 | [The only project is the sole project for a Codex request](https://github.com/jfvorwald/taskville/issues/791) | open | lead | M11.58 | - | Next |
 
 ## Watch-only live view, local half (M12)
 
