@@ -1,4 +1,12 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { mapClaudeCodeHook } from "@taskville/adapters/claude-code";
 import { type ProjectState, projectStateHash, replay } from "@taskville/domain/reducer";
@@ -124,6 +132,7 @@ describe("a request open when the engine starts", () => {
         type: "request.opened",
         sourceId: "taskville:bridge",
         occurredAt: new Date(ASKED).toISOString(),
+        correlationId: "prompt-1",
         payload: { requestId: "req-1", kind: "permission", toolName: "Bash" },
       }),
     );
@@ -134,6 +143,7 @@ describe("a request open when the engine starts", () => {
         hook_event_name: "Notification",
         notification_type: "permission_prompt",
         message: "Claude Code needs your permission",
+        prompt_id: "prompt-1",
       },
       {
         projectId: "demo",
@@ -171,6 +181,24 @@ describe("a request open when the engine starts", () => {
     start(boot(undefined), ASKED + 1000);
     expect(existsSync(file)).toBe(false);
   });
+
+  it.skipIf(process.platform === "win32")(
+    "never reads or writes what a link there names",
+    async () => {
+      await waiting();
+      const file = join(dirname(dbPath()), "boot-id");
+      const target = join(dirname(dbPath()), "someone-elses");
+      writeFileSync(target, "another-boot\n");
+      rmSync(file);
+      symlinkSync(target, file);
+      start(boot("boot-1"), ASKED + 1000);
+      // Read through the link, this would have been another boot, and the request over.
+      expect.soft(request()?.state).toBe("open");
+      expect.soft(readFileSync(target, "utf8")).toBe("another-boot\n");
+      expect.soft(lstatSync(file).isFile()).toBe(true);
+      expect.soft(readFileSync(file, "utf8")).toBe("boot-1\n");
+    },
+  );
 
   it.runIf(process.platform === "linux")("names this computer's boot", () => {
     const computer = computerNow();

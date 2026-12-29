@@ -404,6 +404,13 @@ function compatibleBridge(
   const promptId =
     sameAgent && !folded && bridge.state === "open" ? promptIdForMerge(bridge) : hold.promptId;
   if (promptsConflict(promptId, notice.noticePromptId)) return false;
+  // A kept request is a guess (M11.58). A notice joins it only where both name the same prompt:
+  // otherwise it is a wait of its own, and a certain one.
+  if (
+    bridge.restartedAt !== undefined &&
+    (promptId === undefined || notice.noticePromptId === undefined)
+  )
+    return false;
   if (bridge.state === "open") {
     return (
       (!sameAgent || folded || !namedTelemetryConflicts(bridge, notice)) &&
@@ -581,7 +588,10 @@ function splitLeadNotices(state: RequestsState, teammate: PendingRequest): Reque
     const ids = new Set(split.flatMap((notice) => [...notice.mergedRequestIds, notice.id]));
     const retained = leadNotices.requests.filter((notice) => !ids.has(notice.id));
     requests ??= { ...state.requests };
-    for (const notice of split) requests[notice.id] = notice;
+    // A notice taken out of a wait kept over a restart is as much a guess as that wait was.
+    const { restartedAt } = lead;
+    for (const notice of split)
+      requests[notice.id] = restartedAt === undefined ? notice : { ...notice, restartedAt };
     requests[lead.id] = {
       ...bridge,
       openedAt: retained.reduce(

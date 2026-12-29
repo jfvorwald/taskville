@@ -289,12 +289,17 @@ there is no other way to change them (ARCHITECTURE.md section 6).
   `agent.finished` or `activity.ended`, of the same session and agent; and
   `session.ended` of its session from any agent. A `late` event counts only if it
   occurred no earlier than the request was opened. No other request is merged
-  into or with it, except a `permission_prompt` notice of the same prompt.
+  into or with it, except a `permission_prompt` notice where both name the same
+  prompt ID; any other notice is a wait of its own. A notice folded into the
+  request and split out again later gets its `restartedAt`. On a watch page,
+  where `possibly` is all that is sent, strict attribution does set it aside.
 - At start the engine writes `request.expired` for every open request and folded
   bridge alias. It omits `stillWaits`, which closes the request, for an alias, and
   where the computer was started since the request was opened: no session outlives
   that. It knows by the boot ID (Linux, WSL2: `/proc/sys/kernel/random/boot_id`;
-  macOS: `kern.bootsessionuuid`), which it keeps in `boot-id` in the home. Where
+  macOS: `kern.bootsessionuuid`), which it keeps in `boot-id` in the home,
+  read only as a plain file and written as a new 0600 file renamed over the old
+  name, so a link there is neither read through nor written through. Where
   either start cannot name its boot (Windows, or the first start with this rule),
   the request must be older than the uptime by more than one hour. A request kept
   over an earlier start is written again only to close it in this way. The answer

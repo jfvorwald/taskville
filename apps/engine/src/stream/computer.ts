@@ -1,7 +1,18 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { uptime } from "node:os";
 import { dirname, join } from "node:path";
+import { replaceFile } from "../config/replace-file.ts";
 
 // Whether the computer itself was started since a request was asked: no session outlives that
 // (M11.58). It is asked once, at an engine start, and what that start writes to the log carries
@@ -40,18 +51,44 @@ function readBootId(): string | undefined {
 const UPTIME_SLACK_MS = 60 * 60_000;
 
 /**
+ * The marker's text, only from a plain file: the home was open to a group until this start
+ * tightened it, so a link there may be another account's, and nothing it names is read.
+ */
+function readMarker(file: string): string | undefined {
+  try {
+    // Looked at first for Windows, which has no O_NOFOLLOW. O_NONBLOCK: a FIFO would wait.
+    if (!lstatSync(file).isFile()) return undefined;
+    const { O_RDONLY, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = constants;
+    const fd = openSync(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    try {
+      return fstatSync(fd).isFile() ? readFileSync(fd, "utf8").trim() || undefined : undefined;
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+/** Written as a new file and renamed over the old name, so that no link's target is written. */
+function writeMarker(file: string, text: string): void {
+  const next = `${file}.${randomUUID()}`;
+  try {
+    writeFileSync(next, text, { mode: 0o600, flag: "wx" });
+    replaceFile(next, file);
+  } finally {
+    rmSync(next, { force: true });
+  }
+}
+
+/**
  * The computer as the engine's home last saw it. `since` says whether it was started after a
  * request was asked, and `remember` records this boot, to be called once that was acted on. Where
  * both starts can name their boot, that alone decides; otherwise the uptime does.
  */
 export function bootSeen(dbPath: string, computer: Computer, now: () => Date) {
   const file = join(dirname(dbPath), "boot-id");
-  let last: string | undefined;
-  try {
-    last = readFileSync(file, "utf8").trim() || undefined;
-  } catch {
-    last = undefined;
-  }
+  const last = readMarker(file);
   const { bootId, uptimeMs } = computer;
   return {
     since: (askedAt: string): boolean =>
@@ -60,7 +97,7 @@ export function bootSeen(dbPath: string, computer: Computer, now: () => Date) {
         : Date.parse(askedAt) < now().getTime() - uptimeMs - UPTIME_SLACK_MS,
     remember(): void {
       if (bootId === undefined) rmSync(file, { force: true });
-      else writeFileSync(file, `${bootId}\n`, { mode: 0o600 });
+      else writeMarker(file, `${bootId}\n`);
     },
   };
 }

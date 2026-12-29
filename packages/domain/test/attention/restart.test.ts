@@ -1,4 +1,8 @@
-import type { StoredEnvelope, StoredPayload } from "@taskville/protocol";
+import {
+  type StoredEnvelope,
+  type StoredPayload,
+  storedEnvelopeSchemas,
+} from "@taskville/protocol";
 import { describe, expect, it } from "vitest";
 import {
   initialRequestsState,
@@ -200,5 +204,74 @@ describe("a hold that ran out", () => {
     expect(run([wentOn(emit, "tool_call.started")], kept).requests.r1?.state).toBe(
       "answered_elsewhere",
     );
+  });
+});
+
+const NOTICE = "claude-code:request:n1";
+
+/** The same event, under the prompt the session was on. */
+const prompted = (event: StoredEnvelope, promptId: string | undefined) =>
+  promptId === undefined
+    ? event
+    : storedEnvelopeSchemas["request.opened"].parse({ ...event, correlationId: promptId });
+
+/** The `permission_prompt` notification as the telemetry mapper writes it: no tool, no input. */
+const notice = (emit: Emit, promptId: string | undefined) => {
+  const event = emit("request.opened", { requestId: NOTICE, kind: "permission" }, LEAD);
+  return prompted({ ...event, sourceEventId: "n1:request.opened" }, promptId);
+};
+
+describe("a notice and a kept request", () => {
+  it.each([
+    ["held", BRIDGE],
+    ["never held", UNHELD],
+  ])("are one wait where both name the same prompt, %s", (_, sourceId) => {
+    const emit = eventStream();
+    const state = run([
+      prompted(opened(emit, "r1", { sourceId }), "p1"),
+      restart(emit, "r1"),
+      notice(emit, "p1"),
+    ]);
+    expect(Object.keys(state.requests)).toEqual(["r1"]);
+    expect(state.requests.r1?.mergedRequestIds).toEqual([NOTICE]);
+  });
+
+  it.each([
+    ["the request names none", undefined, "p1"],
+    ["the notice names none", "p1", undefined],
+    ["neither names one", undefined, undefined],
+    ["they name two", "p1", "p2"],
+  ])("are two where %s, and the notice's is certain", (_, asked, noticed) => {
+    const emit = eventStream();
+    const state = run([
+      prompted(opened(emit, "r1"), asked),
+      restart(emit, "r1"),
+      notice(emit, noticed),
+    ]);
+    expect(state.requests.r1?.mergedRequestIds).toEqual([]);
+    expect(state.requests[NOTICE]).toMatchObject({ state: "open" });
+    expect(state.requests[NOTICE]?.restartedAt).toBeUndefined();
+  });
+
+  it("stay a guess when a teammate's request takes them apart again", () => {
+    const emit = eventStream();
+    const asked = prompted(opened(emit, "r1"), "p1");
+    const noticed = notice(emit, "p1");
+    const restarted = restart(emit, "r1");
+    const kept = run([asked, noticed, restarted]);
+    expect(kept.requests.r1?.mergedRequestIds).toEqual([NOTICE]);
+    // The clock stepped back, so the teammate's wait may be the one the notice told of.
+    const teammate = prompted(
+      opened(emit, "r2", { ...HELPER, occurredAt: asked.occurredAt }),
+      "p1",
+    );
+    const apart = run([teammate], kept);
+    expect(apart.requests[NOTICE]).toMatchObject({
+      state: "open",
+      restartedAt: restarted.occurredAt,
+    });
+    const after = run([wentOn(emit, "tool_call.started")], apart);
+    expect(after.requests[NOTICE]?.state).toBe("answered_elsewhere");
+    expect(after.requests.r2?.state).toBe("open");
   });
 });
