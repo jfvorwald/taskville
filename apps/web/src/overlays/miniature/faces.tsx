@@ -36,19 +36,24 @@ export function Sentence({ card }: { card: Card }) {
 const LEFTWARD =
   /^[^\p{L}]*[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}]/u;
 
-/** A name in two parts, so that a long one is cut before its sign, or its last word (`.card .name`). */
+/**
+ * A name in parts, so that a long one gives way in turn (`.card .name`). What tells it apart is its
+ * sign, or else its last word, and goes last. Of a path that is the parent: a folder comes with one
+ * only where somebody else has the same folder.
+ */
 function Name({ name, sign }: { name: string; sign: string | undefined }) {
   const cut =
     sign === undefined ? Math.max(name.lastIndexOf(" "), 0) : name.length - sign.length - 1;
-  const last = name.slice(cut);
-  // Of a path the start is kept, of anything else the end.
-  const keepsLeft = (sign?.includes("/") ?? false) !== LEFTWARD.test(last);
+  const slash = sign === undefined ? -1 : name.indexOf("/", cut);
+  const end = slash === -1 ? name.length : slash + 1;
+  const told = name.slice(cut, end);
   return (
     <>
-      {cut > 0 && <span>{name.slice(0, cut)}</span>}
-      <span data-keeps-left={keepsLeft ? "" : undefined}>
-        <span dir="auto">{last}</span>
+      {cut > 0 && <span data-start="">{name.slice(0, cut)}</span>}
+      <span data-sign={LEFTWARD.test(told) ? "leftward" : ""}>
+        <span dir="auto">{told}</span>
       </span>
+      {end < name.length && <span data-rest="">{name.slice(end)}</span>}
     </>
   );
 }
