@@ -14,14 +14,22 @@ const USAGE =
 const LATER =
   "To watch Claude Code sessions here later, run: taskville install claude-code --scope project";
 
-/** The Git top-level of the current folder as a real path, or undefined outside a repository. */
+/**
+ * The Git top-level of the current folder as a real path, or undefined outside a repository.
+ * Throws where there is no git to ask.
+ */
 function gitTopLevel(io: Io): Promise<string | undefined> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     execFile(
       "git",
       ["rev-parse", "--show-toplevel"],
       { cwd: io.cwd, env: { ...process.env, ...io.env }, encoding: "utf8" },
       (error, stdout) => {
+        if (error?.code === "ENOENT") {
+          return reject(
+            new CliError(EXIT.failure, "git was not found. Install Git, then try again."),
+          );
+        }
         // Only the end of the line goes: a folder's name can end in a space.
         const top = stdout.replace(/\r?\n$/, "");
         if (error !== null || top === "") return resolve(undefined);

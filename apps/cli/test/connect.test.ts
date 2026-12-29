@@ -275,6 +275,17 @@ describe("connecting a project", () => {
     });
   });
 
+  // The app shows this sentence as it is.
+  it("says that git is missing, and not that the folder is no repository", async () => {
+    const sb = sandbox();
+    const r = await cli(["init", "--ask-first", ...at()], {
+      env: { HOME: sb.home, PATH: sb.home },
+      cwd: sb.repo,
+    });
+    expect(r.code).toBe(1);
+    expect(r.stderr).toBe("taskville: git was not found. Install Git, then try again.\n");
+  });
+
   describe("--piped", () => {
     /** Runs the program itself, answers its question with `answer`, or ends its input. */
     async function piped(sb: Sandbox, args: string[], answer: string | undefined) {
