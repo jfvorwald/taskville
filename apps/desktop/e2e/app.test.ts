@@ -267,12 +267,16 @@ describe("quit in the middle of a start", () => {
     // The engine cannot answer just yet: the app waits for it, however often it is asked.
     const resume = suspend(engine);
     const quit = () => app.app.evaluate(({ app: electron }) => void electron.quit());
-    await quit();
-    await new Promise((done) => setTimeout(done, 300));
-    await quit();
-    await new Promise((done) => setTimeout(done, 300));
-    expect(app.running()).toBe(true);
-    resume();
+    try {
+      await quit();
+      await new Promise((done) => setTimeout(done, 300));
+      await quit();
+      await new Promise((done) => setTimeout(done, 300));
+      expect(app.running()).toBe(true);
+    } finally {
+      // Also when this fails: a stopped process would stay for good.
+      if (alive(engine)) resume();
+    }
     await until("the app to end", () => !app.running(), 10_000);
     await expectNothingLeft(home, [engine, ...pids]);
   });
