@@ -6,7 +6,7 @@
 //
 // Removing the lock therefore turns sharing off (`watch off`). The state's freshness is its
 // modification time, so that a process number that another program got after a `kill -9` keeps
-// nothing on.
+// nothing on. That time goes by this computer's clock, which can be set back or forward.
 
 import {
   closeSync,
@@ -20,6 +20,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { privateHomeProblem } from "@taskville/engine/src/config/private-files.ts";
 import { replaceFile } from "@taskville/engine/src/config/replace-file.ts";
 import { relayAddress } from "./address.ts";
@@ -29,6 +30,9 @@ export const WATCH_LOCK_FILE = "watch.lock";
 export const WATCH_STATE_FILE = "watch-state.json";
 /** A state that has not been touched for this long is taken for no publisher's. */
 export const STALE_MS = 10_000;
+
+/** How long `status` waits to see a state renewed, which a running publisher does every second. */
+const RENEWAL_MS = 3_000;
 
 /** A state holds one encoded state of 64 KiB at most, escaped once more, and little else. */
 const MAX_STATE_BYTES = 256 * 1024;
@@ -218,11 +222,39 @@ export function asFound(home: string): {
   };
 }
 
+/** Whether a state is dated so far ahead of the clock that the clock was set back since. */
+export const isAhead = (at: number, now: number = Date.now()): boolean => at - now >= STALE_MS;
+
+/** The state whose process holds the lock and runs, however old the state looks. */
+function holding(home: string): (WatchRecord & { at: number }) | undefined {
+  const record = readRecord(home);
+  if (record === undefined) return undefined;
+  return lockHolder(home) === record.pid && ownProcessAlive(record.pid) ? record : undefined;
+}
+
 /** The publisher that is sharing now, or undefined. */
 export function sharing(home: string, now: number = Date.now()): WatchRecord | undefined {
-  const record = readRecord(home);
+  const record = holding(home);
   if (record === undefined || !isFresh(record.at, now)) return undefined;
-  if (lockHolder(home) !== record.pid || !ownProcessAlive(record.pid)) return undefined;
   const { at: _, ...rest } = record;
   return rest;
+}
+
+/**
+ * What `watch status` can say. A state that looks old, or ahead of the clock, is no proof either
+ * way while a live process holds it: its next beat is waited for, which no setting of the clock
+ * keeps away. `on` is undefined where none came.
+ */
+export async function lookForSharing(
+  home: string,
+  signal?: AbortSignal,
+): Promise<{ on: boolean | undefined; record: (WatchRecord & { at: number }) | undefined }> {
+  const deadline = performance.now() + RENEWAL_MS;
+  for (;;) {
+    const record = holding(home);
+    if (record === undefined) return { on: false, record: readRecord(home) };
+    if (isFresh(record.at)) return { on: true, record };
+    if (signal?.aborted || performance.now() >= deadline) return { on: undefined, record };
+    await sleep(100, undefined, { signal }).catch(() => {});
+  }
 }

@@ -46,6 +46,7 @@ import { type Names, readNames, setName } from "../watch/names.ts";
 import {
   type Preview,
   type Publisher,
+  type PublisherProblem,
   preview,
   problemSentence,
   start,
@@ -60,8 +61,10 @@ import {
 } from "../watch/secrets.ts";
 import {
   asFound,
+  isAhead,
   isFresh,
   lockHolder,
+  lookForSharing,
   ownProcessAlive,
   readRecord,
   removeRecord,
@@ -984,10 +987,12 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
   const found = asFound(home);
   const { holder } = found;
   let { record } = found;
+  // A live process that holds the state: not "already off", however old its state looks.
+  const held = record !== undefined && holder === record.pid && ownProcessAlive(holder);
+  // One dated ahead of the clock says nothing of its age, so it is taken for a running one.
+  const beats = (at: number) => isFresh(at) || isAhead(at);
   let running: WatchRecord | undefined =
-    record !== undefined && isFresh(record.at) && holder === record.pid && ownProcessAlive(holder)
-      ? record
-      : undefined;
+    held && record !== undefined && beats(record.at) ? record : undefined;
   // Nothing is kept on Windows yet, and reading the record there would run the check first.
   const windows = (io.platform ?? process.platform) === "win32";
   const kept = windows ? undefined : readKept(home);
@@ -1061,15 +1066,16 @@ async function off(io: WatchIo, args: string[]): Promise<number> {
 
     const there = () =>
       record !== undefined && readRecord(home)?.run === record.run && ownProcessAlive(record.pid);
-    const fresh = record !== undefined && isFresh(record.at);
-    if (fresh) {
-      const deadline = Date.now() + OFF_WAIT_MS;
-      while (there() && Date.now() < deadline) await sleep(100);
+    const beating = record !== undefined && beats(record.at);
+    if (beating) {
+      // By the clock that no setting moves.
+      const deadline = performance.now() + OFF_WAIT_MS;
+      while (there() && performance.now() < deadline) await sleep(100);
     }
-    const left = fresh && there();
+    const left = beating && there();
     const now = readRecord(home);
     if (!left && (now === undefined || now.run === record?.run)) removeRecord(home);
-    io.stdout(running === undefined ? "Sharing is already off.\n" : "Sharing is off.\n");
+    io.stdout(running === undefined && !held ? "Sharing is already off.\n" : "Sharing is off.\n");
     if (left) {
       io.stdout(
         `The \`taskville watch on\` process (number ${record?.pid}) has not ended yet. It sends nothing more, and ends by itself when it runs again.\n`,
@@ -1209,9 +1215,9 @@ async function status(io: WatchIo, args: string[]): Promise<number> {
   const { home } = context;
   const refusal = failedHome(io, home);
   if (refusal !== undefined) fail(refusal, EXIT.auth);
-  const running = sharing(home);
-  const last = running === undefined ? readRecord(home) : undefined;
-  const record = running ?? last;
+  const { on, record } = await lookForSharing(home, io.signal);
+  // Where the clock is why it cannot be told more, that is said in one sentence.
+  const ahead = on !== true && record !== undefined && isAhead(record.at);
   // A kept publisher waits for the engine; that no page shows it then says nothing more.
   const waiting =
     readKept(home) !== undefined && record?.problems.includes("engine_unreachable") === true;
@@ -1221,6 +1227,11 @@ async function status(io: WatchIo, args: string[]): Promise<number> {
     code,
     message: problemSentence(code, { home, relay: record?.relay ?? "", keep }),
   }));
+  const unsure =
+    on === undefined && record !== undefined
+      ? `Sharing may be on: process ${record.pid} holds it and has not renewed its state while this looked.`
+      : undefined;
+  const setBack = "Its state is dated ahead of this computer's clock, which was set back since.";
   // What was sent is bytes of the safe list; a file written by another hand is made harmless.
   const sent =
     record?.sent === undefined
@@ -1228,10 +1239,15 @@ async function status(io: WatchIo, args: string[]): Promise<number> {
       : { at: record.sent.at, body: visible(record.sent.body) };
 
   // A `watch on` in a terminal is not the service.
-  const back = comingBack(io, home, running?.kept === true);
+  const back = comingBack(io, home, on !== false && record?.kept === true);
   if (context.json) {
+    if (unsure !== undefined) {
+      const message = `${unsure} \`taskville watch off\` ends it for certain.${ahead ? ` ${setBack}` : ""}`;
+      problems.push({ code: "not_renewed" as PublisherProblem, message });
+    }
     printJson(io, {
-      sharing: running !== undefined,
+      // Not `false` where that cannot be told: something may still be sending.
+      sharing: on ?? null,
       ...(record === undefined ? {} : { since: record.since, relay: record.relay }),
       ...(record?.answer === undefined ? {} : { answer: record.answer }),
       ...(record?.refusedSince === undefined ? {} : { refusedSince: record.refusedSince }),
@@ -1241,20 +1257,30 @@ async function status(io: WatchIo, args: string[]): Promise<number> {
     });
     return EXIT.ok;
   }
-  if (running !== undefined) {
-    io.stdout(`Sharing is on since ${running.since}, to ${running.relay}.\n`);
-    if (relayAddress(running.relay)?.tls === true) {
-      io.stdout(`This leaves your computer: it is sent to ${running.relay}.\n`);
-    }
-    io.stdout(`${taking(running)}\n`);
+  const leaves = record !== undefined && relayAddress(record.relay)?.tls === true;
+  if (on === true && record !== undefined) {
+    io.stdout(`Sharing is on since ${record.since}, to ${record.relay}.\n`);
+    if (leaves) io.stdout(`This leaves your computer: it is sent to ${record.relay}.\n`);
+    io.stdout(`${taking(record)}\n`);
+  } else if (unsure !== undefined && record !== undefined) {
+    io.stdout(
+      `${unsure}\nIt was on since ${record.since}, to ${record.relay}. \`taskville watch off\` ends it for certain.\n`,
+    );
+    if (leaves) io.stdout(`This leaves your computer: what it sends goes to ${record.relay}.\n`);
+    if (ahead) io.stdout(`${setBack}\n`);
   } else {
     io.stdout("Sharing is off.\n");
-    if (last === undefined) {
+    if (record === undefined) {
       io.stdout(back.text);
       return EXIT.ok;
     }
-    const until = new Date(last.at).toISOString();
-    io.stdout(`It last ran from ${last.since} to about ${until}, to ${last.relay}.\n`);
+    const until = ahead ? "" : ` to about ${new Date(record.at).toISOString()}`;
+    io.stdout(`It last ran from ${record.since}${until}, to ${record.relay}.\n`);
+    if (ahead) {
+      io.stdout(
+        "When it ended cannot be told: its state is dated ahead of this computer's clock.\n",
+      );
+    }
   }
   if (record?.refusedSince !== undefined) {
     io.stdout(`The relay's front has refused this computer since ${record.refusedSince}.\n`);

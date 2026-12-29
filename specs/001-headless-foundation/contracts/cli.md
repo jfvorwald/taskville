@@ -317,6 +317,14 @@ engine's address answers is repeated: an error or an unreadable answer gives a f
 (a crash, `kill -9`, a refused key), `status` says off and what it last sent. `kept` is there only
 where `--keep` was agreed to.
 
+The age of a state goes by this computer's clock, which can be set back or forward. So where a live
+process holds the lock and the state, and the state looks old or is dated ahead of the clock,
+`status` waits up to 3 s for the next beat. Where one comes, sharing is on. Where none comes,
+`status` says neither on nor off: that sharing may be on, which process holds it and that
+`taskville watch off` ends it (`--json`: `"sharing": null` and a problem `not_renewed`). Where the
+state is dated ahead, one sentence says so, also for a publisher that has ended, of which no end
+time is then given. `watch off` does not say "already off" where a live process held the state.
+
 ### Keeping it across a restart
 
 What runs unattended is held to more than what a person starts. `watch on --keep` takes a relay over
