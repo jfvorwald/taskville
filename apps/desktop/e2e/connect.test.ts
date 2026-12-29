@@ -549,7 +549,10 @@ globalThis.fetch = async (input, init) => {
     expect(
       await app.app.evaluate(({ Menu, BrowserWindow }) => [
         Menu.getApplicationMenu()?.getMenuItemById("connect")?.accelerator,
-        BrowserWindow.getAllWindows().every((window) => window.isMenuBarAutoHide()),
+        // macOS has one menu bar for the screen, and nothing to hide.
+        BrowserWindow.getAllWindows().every(
+          (window) => process.platform === "darwin" || window.isMenuBarAutoHide(),
+        ),
       ]),
     ).toEqual(["CmdOrCtrl+O", true]);
     await app.close();
