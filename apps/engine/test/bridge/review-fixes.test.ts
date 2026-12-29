@@ -198,9 +198,9 @@ describe("after the bridge is closed (engine shutdown)", () => {
   });
 });
 
-// 1000 requests, each written to the database before the next: 6 s on Linux; on GitHub's Windows
-// machine 19 to 29 s alone and 35 to 50 s beside the rest of the suite.
-const LIMIT = process.platform === "win32" ? 120_000 : 30_000;
+// 1000 requests, each written to the database before the next: 6 s on Linux, and up to 50 s on
+// GitHub's Windows machine and Intel Macs beside the rest of the suite.
+const LIMIT = 150_000;
 
 describe("eviction never drops a held request (roborev N3)", { timeout: LIMIT }, () => {
   /** Enough unheld requests that the bridge forgets its oldest tracked request. */
