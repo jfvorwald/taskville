@@ -60,8 +60,8 @@ up the engine in `<home>/engine.json` makes it too, before it reads the record a
 is one: a home or a record that another account may open or owns, a home that is a link, and a
 record that is no plain file are refused with why, as on Linux and macOS, and nothing is sent to an
 address from it. So each such command starts PowerShell once while an engine is recorded. With
-nothing recorded nothing is checked, also where the folder is another account's, which Linux and
-macOS refuse. Where no engine is looked up, the CLI token is read without the check, as it is read
+nothing recorded, or a record longer than 65,536 bytes, which is none, nothing is checked, also
+where the folder is another account's, which Linux and macOS refuse. Where no engine is looked up, the CLI token is read without the check, as it is read
 without a mode check elsewhere.
 
 Before any command reads from the folder, the way to it is looked at, once. Every command turns
