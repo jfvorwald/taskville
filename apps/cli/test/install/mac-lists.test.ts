@@ -8,12 +8,13 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ensureHome } from "../../../engine/src/config/home.ts";
 import { checkShim, parentDirProblem, programProblem } from "../../src/commands/install-files.ts";
@@ -22,6 +23,7 @@ import { recordText } from "../../src/runtime-info.ts";
 import { homeProblem } from "../../src/watch/keep/service.ts";
 import { setName } from "../../src/watch/names.ts";
 import { freePort } from "../helpers.ts";
+import { deadUrl, hookPayload, runShim, SHIM } from "../shim/harness.ts";
 import { guardRealSettings, type Sandbox, sandbox, tv } from "./helpers.ts";
 
 guardRealSettings();
@@ -271,6 +273,34 @@ describe.skipIf(process.platform !== "darwin")("a Mac's access lists", () => {
       expect(entries(join(home, part)), part).toEqual([]);
     }
   });
+
+  it.each(["claude-code-shim.sh", "codex-shim.sh"])(
+    "takes it off a home that a hook makes, before anything is written there: %s",
+    async (name) => {
+      const { real } = made();
+      const above = await handsDown(join(real, "down"));
+      const home = join(above, "between", "home");
+      const run = await runShim({
+        shell: "/bin/sh",
+        script: join(dirname(SHIM), name),
+        input: JSON.stringify(hookPayload(1)),
+        env: {
+          PATH: "/usr/bin:/bin",
+          HOME: real,
+          TASKVILLE_HOME: home,
+          TASKVILLE_URL: await deadUrl(),
+        },
+      });
+      expect(run.code).toBe(0);
+      const [spooled = ""] = readdirSync(join(home, "spool"));
+      expect(spooled).toMatch(/\.jsonl$/);
+      for (const path of [home, join(home, "spool"), join(home, "spool", spooled)]) {
+        expect(entries(path), path).toEqual([]);
+      }
+      // What mkdir alone leaves.
+      expect(entries(join(above, "between"))).toHaveLength(1);
+    },
+  );
 
   it("installs into a home that it makes under such a folder", async () => {
     const box = made();

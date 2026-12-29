@@ -394,7 +394,13 @@ fi
 # A concurrent hook may create either directory first: a failed mkdir is not
 # fatal, the checks after it decide. The home is vetted before the spool is
 # made inside it, and before anything is read from it or written to it.
-if [ ! -e "$home" ] && [ ! -h "$home" ]; then mkdir -p "$home" 2>/dev/null; fi
+if [ ! -e "$home" ] && [ ! -h "$home" ]; then
+  # A Mac hands the list of the folder above down to a new one, and it may let
+  # another account read: the list comes off before anything lies in it.
+  if mkdir -p "$home" 2>/dev/null && [ -d /System/Library ] && [ ! -h "$home" ]; then
+    /bin/chmod -N "$home" 2>/dev/null
+  fi
+fi
 if [ -h "$home" ] || [ ! -d "$home" ]; then bail; fi
 private_dir "$home" || bail
 spool=$home/spool

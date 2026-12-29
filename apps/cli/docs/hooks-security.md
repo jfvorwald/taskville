@@ -31,7 +31,7 @@ The Taskville home and the relay's rigs folder are nobody else's business (mode 
 
 Not covered:
 
-- A hook that finds no home makes one with `mkdir` and takes no list off it. Under a folder that hands a right to read down, that account can read what the hooks spool there until the list is taken off; the next command that checks the home refuses it and says how. No token is written there.
+- A hook that finds no home makes one with `mkdir`, and on a Mac takes the handed-down list off it with `/bin/chmod -N` before anything lies in it. A folder above it that it had to make as well keeps what it was handed.
 - The context hooks repeat the owner and mode checks on Node at every run, and do not read its list: that would start one more program at every prompt and session start.
 - The engine judges its home and not the folders above it, as for modes.
 - The self-hosted relay reads the list of its rigs folder once in a run, not at every sign-in, so an entry added while it runs is seen at the next start.
