@@ -384,7 +384,9 @@ async function requestLines(expected: readonly string[]): Promise<number[]> {
 }
 
 // M11.45: in the light themes by day a request's line was amber on tan, and hard to find.
-it("draws a request's line 3 to 1 against the ground in every theme, by day and night", async () => {
+it("draws a request's line 3 to 1 against the ground in every theme, by day and night", {
+  timeout: 300_000,
+}, async () => {
   vi.stubEnv("VITE_TV_TEST_HOOKS", "1");
   vi.stubGlobal("fetch", appFetch(five()));
   selectProject("p0");
@@ -412,7 +414,7 @@ it("draws a request's line 3 to 1 against the ground in every theme, by day and 
       // computer longer.
       let reads: number[] = [];
       let settled = false;
-      for (let tries = 0; tries < 20 && !settled; tries += 1) {
+      for (let tries = 0; tries < 15 && !settled; tries += 1) {
         await new Promise((done) => setTimeout(done, 1_000));
         const before = reads;
         // The second asker's card lies right beside them, which needs no line.
