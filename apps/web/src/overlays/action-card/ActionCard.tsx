@@ -16,7 +16,7 @@ import {
 import { selectionStore } from "../../city/interaction/selection.ts";
 import { type ViewerContext, viewerCapabilities } from "../../data/capabilities.ts";
 import { UNTIMED } from "../../data/citySource.ts";
-import { describeAgent, GUESSED_NEED } from "../../data/describe.ts";
+import { describeAgent, GUESSED_NEED, MASKED } from "../../data/describe.ts";
 import {
   type Agent,
   compareTimestamps,
@@ -170,20 +170,38 @@ const STATUS_TEXT: Record<Exclude<CardState, "open">, string> = {
   closed: "This request is no longer open.",
 };
 
+/** What a recording can name the call of this input by: what the agent said it is for, or does. */
+function namesOf(inputPreview: string | undefined): unknown[] {
+  try {
+    const { description, command, file_path, notebook_path } = JSON.parse(inputPreview ?? "");
+    return [description, command, file_path, notebook_path];
+  } catch {
+    // None, or cut off.
+    return [];
+  }
+}
+
 /**
- * The call that a request asks about: the one of its tool that ran when it was asked and still
- * waits. Looked up with the first answer, as a recording keeps one finished call for each agent,
- * the last. Null where several could be it, or none is recorded.
+ * The call that a request asks about: the one of its tool and its input that ran when it was asked
+ * and still waits. A request does not name its call, and the start of a call can come late, so one
+ * that is only of the same tool is not taken for it. Looked up with the first answer, as a
+ * recording keeps one finished call for each agent, the last. Null where several could be it, or
+ * none is recorded.
  */
 function callAsked(state: ProjectState | null | undefined, requestId: string): string | null {
   const request = recordOf(state?.requests, requestId);
   if (request === undefined) return null;
+  const names = namesOf(request.inputPreview);
   const waiting = Object.values(state?.toolCalls ?? {}).filter(
     (call) =>
       call.phase === "running" &&
       call.agentId === request.agentId &&
       call.sessionId === request.sessionId &&
       call.toolName === request.toolName &&
+      call.summary !== undefined &&
+      // Two that differ only in what is masked read the same.
+      !call.summary.includes(MASKED) &&
+      names.includes(call.summary) &&
       call.startedAt !== undefined &&
       compareTimestamps(call.startedAt, request.openedAt) <= 0,
   );

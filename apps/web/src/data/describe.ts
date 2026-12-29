@@ -255,7 +255,7 @@ function patchInput(patch: string | undefined, known: readonly string[]): string
 }
 
 /** The engine's mark for a value it masked. */
-const MASKED = "[REDACTED:";
+export const MASKED = "[REDACTED:";
 
 /** A preview at the engine's cap may have been cut anywhere. */
 const clipped = (preview: string): boolean => Array.from(preview).length >= INPUT_PREVIEW_MAX_CHARS;

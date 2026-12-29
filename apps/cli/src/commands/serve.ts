@@ -4,6 +4,7 @@ import {
   closeSync,
   constants,
   lstatSync,
+  mkdirSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -23,7 +24,7 @@ import {
 import { wirePermissionBridge } from "@taskville/engine/src/bridge/wire.ts";
 import { loadConfig } from "@taskville/engine/src/config/config.ts";
 import { ensureHome, ensurePrivateDir } from "@taskville/engine/src/config/home.ts";
-import { makeFolder, openPrivateHome } from "@taskville/engine/src/config/private-files.ts";
+import { openPrivateHome } from "@taskville/engine/src/config/private-files.ts";
 import { replaceFile } from "@taskville/engine/src/config/replace-file.ts";
 import { resolveWebDir } from "@taskville/engine/src/config/web-dir.ts";
 import { type EvidenceStore, openEvidenceStore } from "@taskville/engine/src/evidence/index.ts";
@@ -290,8 +291,7 @@ export async function acquireLock(
   const alive = deps.pidAlive ?? pidAlive;
   const path = join(home, deps.file ?? LOCK_FILE);
   deps.attempt?.();
-  // First on the way of a start: what makes the home here takes the handed-down list off it.
-  makeFolder(home);
+  mkdirSync(home, { recursive: true, mode: 0o700 });
   const deadline = Date.now() + (deps.waitMs ?? LOCK_WAIT_MS);
   for (;;) {
     deps.attempt?.();
@@ -590,8 +590,8 @@ export async function runEngine(
   prepare?: () => Promise<void>,
 ): Promise<number> {
   const { io, home } = context;
-  // On Windows, before anything is written there or built: the lock would otherwise create the
-  // home without its access list.
+  // Before anything is written there or built. On Windows the lock would otherwise create the home
+  // without its access list, and on macOS with the one it is handed.
   const refusal = openPrivateHome(home, { platform: io.platform });
   if (refusal !== undefined) throw new CliError(EXIT.failure, refusal);
   // A folder that cannot be made or used is said in a sentence, whatever first failed on it.

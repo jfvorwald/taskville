@@ -5,9 +5,9 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   rmSync,
   statSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,8 +16,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ensurePrivateDir, HomeError } from "../../src/config/home.ts";
 import {
   macListProblem,
-  makeFolder,
   oncePerTurn,
+  openPrivateHome,
   type ReadAcl,
 } from "../../src/config/private-files.ts";
 
@@ -204,38 +204,34 @@ describe("a folder that is shut to everyone else", () => {
   });
 });
 
-// A folder under one whose list is handed down would be refused as soon as Taskville made it.
-describe("makeFolder", () => {
+// macOS hands a folder's list down to what is made in it, so a home can be open from the start.
+describe("openPrivateHome on a Mac", () => {
   const temp = () => {
     const dir = mkdtempSync(join(tmpdir(), "taskville-made-"));
     scratch.push(dir);
     return dir;
   };
-  const dropped: string[] = [];
-  const drop = (path: string) => void dropped.push(path);
-  afterEach(() => dropped.splice(0));
+  const open = (home: string, ...entries: string[]) =>
+    openPrivateHome(home, { platform: "darwin", acl: (path) => listed(path, ...entries) });
 
-  it("takes the list off the folder it makes itself, and off no other", () => {
+  it("makes a missing home, and refuses it where it was handed a list that lets others in", () => {
     const home = join(temp(), "a", "b", "home");
-    makeFolder(home, drop);
-    expect(dropped).toEqual([home]);
-    makeFolder(home, drop);
-    expect(dropped).toEqual([home]);
-    expect(statSync(home).isDirectory()).toBe(true);
+    const handed = "user:nobody inherited allow list,search";
+    const why = `${home} has an access list that lets user:nobody into it; run chmod -N ${home} first`;
+    expect(open(home, handed)).toBe(why);
+    // It stays, empty, for the command that is named.
+    expect(readdirSync(home)).toEqual([]);
     if (process.platform !== "win32") expect(statSync(home).mode & 0o777).toBe(0o700);
+    expect(open(home, handed)).toBe(why);
+    expect(open(home)).toBeUndefined();
+    expect(open(home, "group:everyone deny delete")).toBeUndefined();
   });
 
-  it("leaves what is in its place as it is, and fails as it did", () => {
-    const dir = temp();
-    const file = join(dir, "file");
+  it("leaves a home that cannot be made to whoever writes there next", () => {
+    const file = join(temp(), "file");
     writeFileSync(file, "");
-    expect(() => makeFolder(file, drop)).toThrow(/EEXIST/);
-    expect(() => makeFolder(join(file, "home"), drop)).toThrow(/ENOTDIR|EEXIST/);
-    if (process.platform !== "win32") {
-      symlinkSync(dir, join(dir, "link"));
-      makeFolder(join(dir, "link"), drop);
-    }
-    expect(dropped).toEqual([]);
+    expect(open(file, "user:nobody allow read")).toBeUndefined();
+    expect(open(join(file, "home"), "user:nobody allow read")).toBeUndefined();
   });
 });
 

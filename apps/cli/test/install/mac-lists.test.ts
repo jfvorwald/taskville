@@ -18,7 +18,6 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ensureHome } from "../../../engine/src/config/home.ts";
 import { checkShim, parentDirProblem, programProblem } from "../../src/commands/install-files.ts";
-import { acquireLock } from "../../src/commands/serve.ts";
 import { recordText } from "../../src/runtime-info.ts";
 import { homeProblem } from "../../src/watch/keep/service.ts";
 import { setName } from "../../src/watch/names.ts";
@@ -255,85 +254,97 @@ describe.skipIf(process.platform !== "darwin")("a Mac's access lists", () => {
     expect(entries(home)).toEqual([]);
   });
 
+  const lets = (home: string) =>
+    `${home} has an access list that lets user:nobody into it; run chmod -N ${home} first`;
+
+  /** The one command of a refusal, run as it says; what was made under it is then closed. */
+  async function mend(home: string) {
+    execFileSync("/bin/chmod", ["-N", home]);
+    await turn();
+  }
+
   it.each([
-    ["the engine's start", async (home: string) => (await acquireLock(home))()],
-    ["ensureHome", async (home: string) => void ensureHome(home)],
-    ["watch name", async (home: string) => setName(home, "sessions", "a name")],
-  ])("takes the handed-down list off a home that %s makes", async (_, make) => {
+    ["ensureHome", (home: string) => void ensureHome(home)],
+    ["watch name", (home: string) => setName(home, "sessions", "a name")],
+  ])("writes nothing into a home that %s makes under such a folder", async (_, make) => {
     const { real } = made();
-    const above = await handsDown(join(real, "down"));
-    const home = join(above, "between", "home");
-    await make(home);
-    expect(entries(home)).toEqual([]);
-    // Only what it made to be the home: the folder above it keeps what it was handed.
-    expect(entries(join(above, "between"))).toHaveLength(1);
+    const home = join(await handsDown(join(real, "down")), "between", "home");
+    expect(() => make(home)).toThrow(lets(home));
+    expect(readdirSync(home)).toEqual([]);
+    await mend(home);
+    make(home);
     await turn();
     ensureHome(home);
-    for (const part of ["spool", "token", "bridge-token"]) {
+    for (const part of ["", "spool", "token", "bridge-token"]) {
       expect(entries(join(home, part)), part).toEqual([]);
     }
   });
 
+  it.each([
+    ["serve", ["serve", "--headless"]],
+    ["watch name", ["watch", "name", "--sessions", "--name", "a name"]],
+    ["install", ["install", "claude-code", "--scope", "user", "--yes"]],
+  ])("says so from the command line, with nothing written: %s", async (name, args) => {
+    const box = made();
+    const home = join(await handsDown(join(box.real, "down")), ".taskville");
+    const port = name === "serve" ? ["--port", String(await freePort())] : [];
+    const signal = AbortSignal.timeout(10_000);
+    const r = await tv(box, [...args, ...port, "--home", home], { signal });
+    expect(r.stderr).toContain(lets(home));
+    expect(r.code).not.toBe(0);
+    expect(readdirSync(home)).toEqual([]);
+    expect(existsSync(box.userSettings)).toBe(false);
+  });
+
   it.each(["claude-code-shim.sh", "codex-shim.sh"])(
-    "takes it off a home that a hook makes, before anything is written there: %s",
+    "spools nothing in a home that a hook makes there, until its list is off: %s",
     async (name) => {
       const { real } = made();
-      const above = await handsDown(join(real, "down"));
-      const home = join(above, "between", "home");
-      const run = await runShim({
-        shell: "/bin/sh",
-        script: join(dirname(SHIM), name),
-        input: JSON.stringify(hookPayload(1)),
-        env: {
-          PATH: "/usr/bin:/bin",
-          HOME: real,
-          TASKVILLE_HOME: home,
-          TASKVILLE_URL: await deadUrl(),
-        },
-      });
-      expect(run.code).toBe(0);
+      const home = join(await handsDown(join(real, "down")), "between", "home");
+      const run = async () => {
+        const { code } = await runShim({
+          shell: "/bin/sh",
+          script: join(dirname(SHIM), name),
+          input: JSON.stringify(hookPayload(1)),
+          env: {
+            PATH: "/usr/bin:/bin",
+            HOME: real,
+            TASKVILLE_HOME: home,
+            TASKVILLE_URL: await deadUrl(),
+          },
+        });
+        expect(code).toBe(0);
+      };
+      await run();
+      expect(readdirSync(home)).toEqual([]);
+      await mend(home);
+      await run();
       const [spooled = ""] = readdirSync(join(home, "spool"));
       expect(spooled).toMatch(/\.jsonl$/);
       for (const path of [home, join(home, "spool"), join(home, "spool", spooled)]) {
         expect(entries(path), path).toEqual([]);
       }
-      // What mkdir alone leaves.
-      expect(entries(join(above, "between"))).toHaveLength(1);
     },
   );
-
-  it("installs into a home that it makes under such a folder", async () => {
-    const box = made();
-    const home = join(await handsDown(join(box.real, "down")), ".taskville");
-    const args = ["install", "claude-code", "--scope", "user", "--yes", "--home", home];
-    const r = await tv(box, args);
-    expect(r.code, r.stderr).toBe(0);
-    for (const part of ["", "hooks", "hooks/taskville-claude-code-shim.sh"]) {
-      expect(entries(join(home, part)), part).toEqual([]);
-    }
-  });
 });
 
-// The lines of a Mac in the two hooks, with a stand-in for its chmod.
+// The lines of a Mac in the two hooks, with a stand-in for its `ls`.
 describe.skipIf(process.platform === "win32").each(["claude-code-shim.sh", "codex-shim.sh"])(
-  "a home that %s makes on a Mac",
+  "a home with no spool yet, for %s on a Mac",
   (name) => {
-    /** Runs the hook once where there is no home. `chmod` stands in for the Mac's own, by a name
-     * the hook's other calls don't use; `first` runs right before the home itself is made. */
-    async function hook(chmod: string, first?: string) {
+    /** The hook, where `ls` stands in for the Mac's own: it prints these entries of any path. */
+    async function hook(ls: string) {
       const { real } = made();
       const programs = join(real, "programs");
       mkdirSync(programs, { mode: 0o700 });
       const calls = join(real, "calls");
-      const macs = join(programs, "mac-chmod");
-      writeFileSync(macs, `#!/bin/sh\necho "$@" >>"${calls}"\n${chmod}\n`, { mode: 0o755 });
-      if (first !== undefined) {
-        const mkdir = `for last; do :; done\ncase $last in */home) ${first} ;; esac\nexec /bin/mkdir "$@"`;
-        writeFileSync(join(programs, "mkdir"), `#!/bin/sh\n${mkdir}\n`, { mode: 0o755 });
-      }
+      const macs = join(programs, "mac-ls");
+      const says = (script: string) =>
+        writeFileSync(macs, `#!/bin/sh\necho "$@" >>"${calls}"\n${script}\n`, { mode: 0o755 });
+      says(ls);
       const source = readFileSync(join(dirname(SHIM), name), "utf8");
       const script = join(programs, name);
-      const here = source.replaceAll("/System/Library", "/").replaceAll("/bin/chmod", macs);
+      const here = source.replaceAll("/System/Library", "/").replaceAll("/bin/ls", macs);
       expect(here).not.toBe(source);
       writeFileSync(script, here, { mode: 0o755 });
       const home = join(real, "between", "home");
@@ -351,35 +362,45 @@ describe.skipIf(process.platform === "win32").each(["claude-code-shim.sh", "code
         });
         expect(code).toBe(0);
       };
-      await run();
       const spooled = () =>
         existsSync(join(home, "spool"))
           ? readdirSync(join(home, "spool")).filter((file) => file.endsWith(".jsonl"))
           : [];
       const asked = () => (existsSync(calls) ? readFileSync(calls, "utf8") : "");
-      return { home, run, spooled, asked };
+      return { home, run, spooled, asked, says };
     }
+    const FIRST = "drwx------+ 2 me  staff  64 Dec 29 09:00 /a home";
+    const list = (...entries: string[]) =>
+      `cat <<'E'\n${[FIRST, ...entries.map((entry, i) => ` ${i}: ${entry}`)].join("\n")}\nE`;
 
-    it("has its list taken off once, and then holds the event", async () => {
-      const at = await hook("exit 0");
-      expect(at.asked()).toBe(`-N ${at.home}\n`);
+    it.each([
+      ["has no list", list()],
+      ["has one that only denies", list("group:everyone deny delete")],
+    ])("is used where it %s, and is asked about once", async (_, ls) => {
+      const at = await hook(ls);
+      await at.run();
+      expect(at.asked()).toBe(`-lde ${at.home}\n`);
       expect(at.spooled()).toHaveLength(1);
       await at.run();
-      expect(at.asked()).toBe(`-N ${at.home}\n`);
+      expect(at.asked()).toBe(`-lde ${at.home}\n`);
     });
 
-    it("goes again, with nothing written, where the list cannot be taken off", async () => {
-      const at = await hook("exit 1");
-      expect(at.spooled()).toEqual([]);
-      expect(existsSync(at.home)).toBe(false);
-      // Nor does the next hook take it for one that was there.
+    it.each([
+      ["lets another account in", list("user:nobody inherited allow list,search")],
+      [
+        "lets one in after an entry that denies",
+        list("group:everyone deny delete", "user:nobody allow read"),
+      ],
+      ["cannot be read", "exit 1"],
+    ])("gets nothing where its list %s, whoever made it", async (_, ls) => {
+      const at = await hook(ls);
       await at.run();
-      expect(at.spooled()).toEqual([]);
-    });
-
-    it("keeps its list where another process made it first", async () => {
-      const at = await hook("exit 0", '/bin/mkdir -p "$last"');
-      expect(at.asked()).toBe("");
+      expect(readdirSync(at.home)).toEqual([]);
+      // The next one finds the home there, as one does that starts beside the first.
+      await at.run();
+      expect(readdirSync(at.home)).toEqual([]);
+      at.says(list());
+      await at.run();
       expect(at.spooled()).toHaveLength(1);
     });
   },

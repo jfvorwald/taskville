@@ -2905,6 +2905,7 @@ describe("ActionCard: what became of an answer (M11.59)", () => {
     agentId: "a1",
     sessionId: "sess-1",
     toolName: "Bash",
+    summary: COMMAND as string | undefined,
     phase: "succeeded",
     startedAt: SINCE,
     finishedAt: at(2000),
@@ -2937,12 +2938,18 @@ describe("ActionCard: what became of an answer (M11.59)", () => {
   }
 
   /** Answers with these calls of the recording at work, by default the one that asks. */
-  async function answered(button = allow, running: ReturnType<typeof call>[] = [asking()]) {
+  async function answered(
+    button = allow,
+    running: ReturnType<typeof call>[] = [asking()],
+    input: Record<string, unknown> = { command: COMMAND },
+  ) {
     const mounted = await mount();
     const { store } = mounted;
+    const inputPreview = JSON.stringify(input);
     store.setState({
       state: {
         ...store.getState().state,
+        requests: { "req-1": request({ inputPreview }) },
         toolCalls: Object.fromEntries(running.map((c) => [c.id, c])),
       } as never,
     });
@@ -2990,6 +2997,22 @@ describe("ActionCard: what became of an answer (M11.59)", () => {
     expect(cardText()).not.toMatch(/\b(allowed|approved|granted|succeeded)\b/i);
   });
 
+  it("knows the call by what the agent said it was for, where the recording has that", async () => {
+    const summary = "Run the canopy tests";
+    const input = { command: COMMAND, description: summary };
+    const { store } = await answered(allow, [asking({ summary })], input);
+    recorded(store, [call({ summary, phase: "failed" })]);
+    await expect.poll(status).toBe("Sent. The command has failed since.");
+  });
+
+  it("says no outcome where what names the call is masked: another can read the same", async () => {
+    const summary = "deploy --token [REDACTED:token]";
+    const { store } = await answered(allow, [asking({ summary })], { command: summary });
+    recorded(store, [call({ summary })]);
+    await new Promise((r) => setTimeout(r, 150));
+    expect(status()).toBe(UNCONFIRMED);
+  });
+
   // The recording keeps one finished call for each agent, the last.
   it.each([
     ["two ran when it was answered", [asking(), asking({ id: "c2" })]],
@@ -2997,6 +3020,9 @@ describe("ActionCard: what became of an answer (M11.59)", () => {
     ["only another helper's ran", [asking({ id: "c2", agentId: "a2" })]],
     ["the call it asked about was not recorded", []],
     ["the call that is left ran for another session", [asking({ id: "c2", sessionId: "s2" })]],
+    // The start of the asked call can be late or lost, and this one is not it.
+    ["only another command ran", [asking({ id: "c2", summary: "pnpm lint" })]],
+    ["the one that ran says not what it is", [asking({ id: "c2", summary: undefined })]],
   ])("says no outcome where %s and one is left", async (_when, running) => {
     const { store } = await answered(allow, running);
     recorded(store, [call({ id: "c2", phase: "failed" })]);

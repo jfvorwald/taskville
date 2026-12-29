@@ -34,6 +34,8 @@ export interface PrivateOptions {
   realpath?: ((path: string) => string) | undefined;
   /** Look again, whatever was found before: right before something secret is written. */
   fresh?: boolean | undefined;
+  /** Reads a macOS access list, on macOS only. */
+  acl?: ReadAcl | undefined;
 }
 
 const SYSTEM = "S-1-5-18";
@@ -781,10 +783,24 @@ export function presentHomeProblem(home: string, options: PrivateOptions = {}): 
 
 /**
  * As `privateHomeProblem`, and on Windows a missing home is made first, with the access list of
- * the rule, once the folders above it have passed. A home that was there is only checked.
+ * the rule, once the folders above it have passed. A home that was there is only checked. macOS
+ * hands the list of the folder above down to a new home, so there it is made first too, and its
+ * list is read before anything lies in it. No list is ever changed: a path can be made to lead
+ * somewhere else between two steps, and the person is told the command.
  */
 export function openPrivateHome(home: string, options: PrivateOptions = {}): string | undefined {
-  if ((options.platform ?? process.platform) !== "win32") return undefined;
+  const platform = options.platform ?? process.platform;
+  const { acl = readMacList } = options;
+  if (platform === "darwin" && acl !== undefined) {
+    try {
+      mkdirSync(home, { recursive: true, mode: 0o700 });
+    } catch {
+      // Whoever writes there next fails the same way, and says why.
+      return undefined;
+    }
+    return macListProblem(home, acl, { shut: true });
+  }
+  if (platform !== "win32") return undefined;
   const at = whereToCheck(home, options);
   if ("problem" in at) return at.problem;
   const { folder } = at;
@@ -878,47 +894,6 @@ const listByLs: ReadAcl = (path) => {
 /** The `ls` of macOS, in an empty environment; no reader on another system. */
 export const readMacList: ReadAcl | undefined =
   process.platform === "darwin" ? oncePerTurn(listByLs) : undefined;
-
-/** Takes the access list off a path. */
-export type DropList = (path: string) => void;
-
-const dropByChmod: DropList = (path) => {
-  try {
-    execFileSync("/bin/chmod", ["-N", path], {
-      env: { LC_ALL: "C" },
-      stdio: "ignore",
-      timeout: 5_000,
-    });
-  } catch {
-    // The list is read next, and says what is still there.
-  }
-};
-
-/** The `chmod -N` of macOS, in an empty environment; nothing to take off on another system. */
-export const dropMacList: DropList | undefined =
-  process.platform === "darwin" ? dropByChmod : undefined;
-
-/**
- * Creates `dir`, and what is above it, mode 0700 where missing. macOS hands a folder's list down to
- * what is made in it, so the list comes off `dir` where this very call made it. A folder that was
- * there before keeps its list, and is asked about it.
- */
-export function makeFolder(dir: string, drop: DropList | undefined = dropMacList): void {
-  const all = () => mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (drop === undefined) {
-    all();
-    return;
-  }
-  try {
-    mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
-    // Alone, so that it fails where something is there already: that one was not made here.
-    mkdirSync(dir, { mode: 0o700 });
-  } catch {
-    all();
-    return;
-  }
-  drop(dir);
-}
 
 /** What an entry may allow and still change nothing. Any other word, a new one too, may change. */
 const MAC_HARMLESS = new Set([

@@ -274,19 +274,20 @@ fi
 # A concurrent hook may create either directory first: a failed mkdir is not
 # fatal, the checks after it decide. The home is vetted before the spool is
 # made inside it, and before anything is read from it or written to it.
-if [ ! -e "$home" ] && [ ! -h "$home" ]; then
-  mkdir -p "${home%/*}" 2>/dev/null
-  # A Mac hands the list of the folder above down to a new one, and it may let
-  # another account read: the list comes off before anything lies in it, or the
-  # home goes again. Only this very mkdir says that the home was made here.
-  if mkdir "$home" 2>/dev/null && [ -d /System/Library ]; then
-    /bin/chmod -N "$home" 2>/dev/null || { rmdir "$home" 2>/dev/null; bail; }
-  fi
-fi
+if [ ! -e "$home" ] && [ ! -h "$home" ]; then mkdir -p "$home" 2>/dev/null; fi
 if [ -h "$home" ] || [ ! -d "$home" ]; then bail; fi
 private_dir "$home" || bail
 spool=$home/spool
-if [ ! -e "$spool" ] && [ ! -h "$spool" ]; then mkdir "$spool" 2>/dev/null; fi
+if [ ! -e "$spool" ] && [ ! -h "$spool" ]; then
+  # A Mac hands the access list of a folder down to what is made in it, whatever
+  # the mode says, so a new home can let another account read. Nothing goes into
+  # one that lets anybody in, whichever hook made it. The engine says what to run.
+  if [ -d /System/Library ]; then
+    list=$(LC_ALL=C /bin/ls -lde "$home" 2>/dev/null) || bail
+    case $list in *': '*' allow '*) bail ;; esac
+  fi
+  mkdir "$spool" 2>/dev/null
+fi
 if [ -h "$spool" ] || [ ! -d "$spool" ] || [ ! -w "$spool" ]; then bail; fi
 private_dir "$spool" || bail
 

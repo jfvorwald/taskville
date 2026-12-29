@@ -3,6 +3,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readlinkSync,
   realpathSync,
   statSync,
@@ -440,13 +441,14 @@ describe.skipIf(WINDOWS)("a Mac's access list", () => {
     expect(homeProblem(sb.tv, view)).toContain("lets user:nobody into it");
   });
 
-  it("takes the handed-down list off a home that the installer makes, and off no other", () => {
+  it("puts nothing into a home that it makes where that is handed a list that lets others in", () => {
     sb = sandbox();
-    const dropped: string[] = [];
-    const view = { ...real(acl([])), drop: (path: string) => void dropped.push(path) };
-    installShim(sb.tv, "s.sh", "#!/bin/sh\n", view);
-    expect(dropped).toEqual([sb.tv, join(sb.tv, "hooks")]);
-    installShim(sb.tv, "s.sh", "#!/bin/sh\n", view);
-    expect(dropped).toHaveLength(2);
+    const home = join(sb.root, "handed", "home");
+    const view = real(reads([home]));
+    const why = `${home} has an access list that lets user:nobody into it; run chmod -N ${home} first`;
+    expect(() => installShim(home, "s.sh", "#!/bin/sh\n", view)).toThrow(why);
+    expect(readdirSync(home)).toEqual([]);
+    installShim(home, "s.sh", "#!/bin/sh\n", real(acl([])));
+    expect(readdirSync(join(home, "hooks"))).toEqual(["s.sh"]);
   });
 });
