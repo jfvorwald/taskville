@@ -129,6 +129,8 @@ export class FakeCityEngine {
   /** Answer like an engine that does not know `view=city`. */
   old = false;
   down = false;
+  /** Takes a city stream and sends nothing on it, as an engine that hangs. */
+  mute = false;
   revoked = false;
   reducerVersion = REDUCER_VERSION;
   /** Cuts timeline pages shorter than the asked limit. */
@@ -322,6 +324,7 @@ export class FakeCityEngine {
   }
 
   private attention(params: URLSearchParams, signal: AbortSignal | undefined): Response {
+    if (this.mute) return this.open("city", "", [], signal);
     if (this.old) {
       const first = sse("snapshot", { projects: [], computedAt: at(30) });
       return this.open("city", "", [first], signal);
