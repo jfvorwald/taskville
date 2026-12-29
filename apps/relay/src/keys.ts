@@ -24,6 +24,18 @@ export async function digestOf(key: string): Promise<string> {
   return [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/** Whose digest it is. Every one is compared, so the time does not say which one matched. */
+export function holderOf<T extends { sha256: string }>(
+  list: readonly T[],
+  digest: string,
+): T | undefined {
+  let found: T | undefined;
+  for (const one of list) {
+    if (sameDigest(one.sha256, digest)) found = one;
+  }
+  return found;
+}
+
 /** Takes the same time wherever two digests differ, so a wrong one teaches nothing. */
 export function sameDigest(a: string, b: string): boolean {
   if (a.length !== b.length) return false;

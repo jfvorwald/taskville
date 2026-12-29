@@ -3,6 +3,19 @@
 // address stand here. Test and live are two copies, each with a name, secrets and a
 // `namespace_id` of its own.
 //
+// Before a deploy:
+//   A release that goes live is built from a fresh clone after `pnpm install --frozen-lockfile`,
+//   as the build takes what is in node_modules as it finds it.
+//   The Access application's sign-in cookie must be `SameSite=Lax`, so that the browser does not
+//   send it along with what a page elsewhere loads.
+//
+// The free plan's daily limits are shared by every site of the account:
+//   100,000 requests. A refused request counts too, so a broken rig or a stolen key that does not
+//   stop can use up the day. A rig's pass at the edge is for that rig alone and is cancelled
+//   together with its key.
+//   13,000 GB-s of the Durable Object's time. A relay with a rig on all day stays awake and uses
+//   about 10,800, so no test relay is left with rigs on beside the live one.
+//
 // Secrets, each given with `wrangler secret put <name>`, never written here:
 //   RIGS                   what `relay export` prints
 //   ACCESS_ALLOWED_EMAILS  who may look, separated by commas; nobody if empty
@@ -34,7 +47,8 @@
   },
   "durable_objects": { "bindings": [{ "name": "RELAY", "class_name": "WatchRelay" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["WatchRelay"] }],
-  // Requests to /v1/state from one address: 40 in 10 seconds, several busy rigs behind one router.
+  // Requests to /v1/state: 40 in 10 seconds for each rig, and for each address that sends no
+  // rig's key.
   "ratelimits": [
     { "name": "STATE_RATE", "namespace_id": "1001", "simple": { "limit": 40, "period": 10 } }
   ],

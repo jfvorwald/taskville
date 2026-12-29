@@ -11,7 +11,7 @@ import {
   watchViewSchema,
 } from "@taskville/protocol";
 import { Hono } from "hono";
-import { digestOf, keyIn, sameDigest } from "./keys.ts";
+import { digestOf, holderOf, keyIn } from "./keys.ts";
 import { LIMITS } from "./limits.ts";
 import type { Rig, Rigs } from "./rigs.ts";
 import { type AccessOptions, createSignIn, isListed, type SignedIn } from "./signin.ts";
@@ -51,6 +51,9 @@ export interface RelayOptions {
   /** The addresses that may see the view. None means nobody. */
   allowed: () => readonly string[];
   log?: (code: RelayCode, count: number) => void;
+  /** A goodbye is written at once, unless a host's every write counts against a daily limit: then
+   * it waits as any other does, and the tick writes it. */
+  spaceGoodbyes?: boolean;
 }
 
 /** What is held of one rig in memory. The state goes with the process. */
@@ -146,12 +149,7 @@ export function createRelay(options: RelayOptions) {
     const key = keyIn(request.headers.get("authorization"));
     if (key === undefined) return undefined;
     const digest = await digestOf(key);
-    let found: Rig | undefined;
-    // Every rig is compared, so the time does not say which one matched.
-    for (const rig of await rigs.list()) {
-      if (sameDigest(rig.sha256, digest)) found = rig;
-    }
-    return found;
+    return holderOf(await rigs.list(), digest);
   }
 
   function liveOf(rig: string): Live {
@@ -245,10 +243,13 @@ export function createRelay(options: RelayOptions) {
 
     if (order > held.order) {
       held.order = order;
-      held.state = state;
-      held.at = clock.now();
-      changed();
-      await save(id, held, goodbye);
+      // The goodbye of a rig that is off says nothing new, and would be a write each time.
+      if (!goodbye || held.state !== undefined) {
+        held.state = state;
+        held.at = clock.now();
+        changed();
+        await save(id, held, goodbye && !options.spaceGoodbyes);
+      }
     }
     return new Response(null, { status: 204 });
   }

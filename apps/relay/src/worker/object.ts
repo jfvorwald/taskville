@@ -174,6 +174,7 @@ export class WatchRelay {
       origins: new Set([`https://${own}`]),
       access: { teamDomain: env.ACCESS_TEAM_DOMAIN, audience: env.ACCESS_AUD, fetch: keys },
       allowed: () => addresses(env.ACCESS_ALLOWED_EMAILS),
+      spaceGoodbyes: true,
       // Codes and counts, no names.
       log: (code, count) => console.log(code, count),
     });

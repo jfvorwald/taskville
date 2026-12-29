@@ -9,7 +9,8 @@ export interface Env {
     idFromName(name: string): unknown;
     get(id: never): { fetch(request: Request): Promise<Response> };
   };
-  /** Requests to `/v1/state` from one address. Without it none is taken. */
+  /** Requests to `/v1/state` of one rig, or of one address without a rig's key. Without it none is
+   * taken. */
   STATE_RATE?: { limit(of: { key: string }): Promise<{ success: boolean }> } | undefined;
   /** The one host name it answers to. */
   RELAY_HOST?: string | undefined;

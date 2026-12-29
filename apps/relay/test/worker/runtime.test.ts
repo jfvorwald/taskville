@@ -358,6 +358,13 @@ describe("the hosted relay in the Workers runtime", () => {
     }
   });
 
+  it("opens no view for a page elsewhere", async () => {
+    const headers = { ...(await signed()), "sec-fetch-site": "cross-site" };
+    const response = await call("/v1/view", { headers });
+    expect(await response.text()).toBe(REFUSED);
+    expect(response.status).toBe(403);
+  });
+
   it("refuses another host", async () => {
     const headers = { ...(await signed()), host: "other.example.invalid" };
     for (const path of ["/", "/v1/view", "/v1/state"]) {
@@ -390,7 +397,8 @@ describe("the hosted relay in the Workers runtime", () => {
     for (let i = 0; i < 90; i++) answers.push((await send("nonsense", flood)).status);
     expect(answers[0]).toBe(401);
     expect(answers).toContain(429);
-    expect((await send(desk.key)).status).toBe(204);
+    // A rig is counted by its ID, so wrong keys from its address do not shut it out.
+    expect((await send(desk.key, flood)).status).toBe(204);
   });
 
   it("frees the place of a viewer whose connection is gone", async () => {

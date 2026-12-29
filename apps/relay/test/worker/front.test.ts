@@ -5,6 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { WATCH_MAX_BYTES } from "@taskville/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { newRigKey } from "../../src/keys.ts";
 import { ROUTES } from "../../src/worker/front.ts";
 import { state, viewReader } from "../support.ts";
 import {
@@ -185,23 +186,51 @@ describe("a rig's request, before the Durable Object wakes", () => {
     expect(hosted.woken).toEqual([]);
   });
 
-  it("is held to a rate for each address", async () => {
+  const from = { "cf-connecting-ip": "192.0.2.7" };
+
+  it("is held to a rate for the rig whose key it carries", async () => {
     const hosted = await makeHosted();
     hosted.rate.limit.mockResolvedValue({ success: false });
-    const response = await hosted.send(hosted.desk.key, state(), {
-      "cf-connecting-ip": "192.0.2.7",
-    });
+    const response = await hosted.send(hosted.desk.key, state(), from);
     expect(response.status).toBe(429);
     expect(response.headers.get("retry-after")).toBe("10");
     expect(await response.text()).toBe('{"error":"too_fast"}');
-    expect(hosted.rate.limit).toHaveBeenCalledWith({ key: "192.0.2.7" });
+    expect(hosted.rate.limit).toHaveBeenCalledWith({ key: hosted.desk.record.rig });
     expect(hosted.woken).toEqual([]);
   });
 
-  it("is counted against the rate with a key that cannot be one", async () => {
+  it("is held to a rate for its address where no rig has the key, and ends here", async () => {
     const hosted = await makeHosted();
-    await hosted.send("nonsense", state(), { "cf-connecting-ip": "192.0.2.7" });
+    for (const key of ["nonsense", newRigKey()]) {
+      const response = await hosted.send(key, state(), from);
+      expect(await response.text()).toBe('{"error":"bad_key"}');
+      expect(response.status).toBe(401);
+      expect(hosted.rate.limit).toHaveBeenLastCalledWith({ key: "192.0.2.7" });
+    }
+    expect(hosted.woken).toEqual([]);
+  });
+
+  it("is taken from a rig behind an address that wrong keys have used up", async () => {
+    const hosted = await makeHosted();
+    const counts = new Map<string, number>();
+    hosted.rate.limit.mockImplementation(async ({ key }) => {
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+      return { success: (counts.get(key) as number) <= 40 };
+    });
+    const answers = [];
+    for (let i = 0; i < 90; i++) answers.push((await hosted.send("nonsense", {}, from)).status);
+    expect(answers).toContain(429);
+    expect((await hosted.send(hosted.desk.key, state(), from)).status).toBe(204);
+    expect(hosted.woken).toHaveLength(1);
+  });
+
+  it("is taken from nobody, and wakes nothing, where the rigs cannot be read", async () => {
+    const hosted = await makeHosted({ RIGS: "{" });
+    const response = await hosted.send(hosted.desk.key, state());
+    expect(await response.text()).toBe('{"error":"unavailable"}');
+    expect(response.status).toBe(503);
     expect(hosted.rate.limit).toHaveBeenCalledTimes(1);
+    expect(hosted.woken).toEqual([]);
   });
 
   for (const [name, limit] of [
@@ -421,6 +450,36 @@ describe("signed in", () => {
       expect((await hosted.call("/", { headers: await hosted.signed() })).status, missing).toBe(
         403,
       );
+    }
+  });
+});
+
+describe("a view asked for from elsewhere", () => {
+  const asked = async (hosted: Hosted, site?: string) =>
+    hosted.call("/v1/view", {
+      headers: {
+        ...(await hosted.signed()),
+        ...(site !== undefined && { "sec-fetch-site": site }),
+      },
+    });
+
+  // A page elsewhere could open views with the owner's cookie and take every viewer's place.
+  it("is refused as a stranger is, before the relay wakes", async () => {
+    const hosted = await makeHosted();
+    for (const site of ["cross-site", "same-site", "none", ""]) {
+      const response = await asked(hosted, site);
+      expect(await response.text(), site).toBe('{"error":"refused"}');
+      expect(response.status).toBe(403);
+    }
+    expect(hosted.woken).toEqual([]);
+  });
+
+  it("is not one that the page's own origin asks for, or one that does not say", async () => {
+    const hosted = await makeHosted();
+    for (const site of ["same-origin", undefined]) {
+      const response = await asked(hosted, site);
+      expect(response.status, String(site)).toBe(200);
+      await response.body?.cancel();
     }
   });
 });

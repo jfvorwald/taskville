@@ -215,6 +215,35 @@ describe("what is stored", () => {
   });
 });
 
+describe("what a rig can make it write", () => {
+  it("is nothing where it says goodbye while off", async () => {
+    const hosted = await makeObject();
+    for (let i = 0; i < 12; i++) {
+      expect((await hosted.bye(hosted.desk.key)).status).toBe(204);
+      await later(1_000);
+    }
+    expect(hosted.storage.put).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  // Each write counts against a daily limit of the whole account.
+  it("is one write in 10 seconds however it comes and goes, the last word included", async () => {
+    const hosted = await makeObject();
+    for (let i = 0; i < 8; i++) {
+      await hosted.send(hosted.desk.key);
+      await later(500);
+      expect((await hosted.bye(hosted.desk.key)).status).toBe(204);
+      await later(500);
+    }
+    expect(hosted.storage.put).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(1);
+    await later(LIMITS.savedMs);
+    expect(hosted.storage.put).toHaveBeenCalledTimes(2);
+    expect(hosted.storage.map.get(`heard:${hosted.desk.record.rig}`)).toBe("2026-12-28T12:00:07Z");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
 describe("the tick", () => {
   const running = () => vi.getTimerCount();
 
@@ -238,9 +267,10 @@ describe("the tick", () => {
     expect((await hosted.look()).rigs[0]).toMatchObject({ name: "Desk", online: false });
   });
 
-  it("stops after a goodbye", async () => {
+  it("stops after a goodbye that is written", async () => {
     const hosted = await makeObject();
     await hosted.send(hosted.desk.key);
+    await later(LIMITS.savedMs);
     await hosted.bye(hosted.desk.key);
     await later(LIMITS.tickMs);
     expect(running()).toBe(0);
@@ -272,14 +302,14 @@ describe("the tick", () => {
   it("goes on until a 'last heard' that could not be saved is saved", async () => {
     const hosted = await makeObject();
     await hosted.send(hosted.desk.key);
-    await later(2_000);
+    await later(LIMITS.savedMs);
     hosted.storage.put.mockRejectedValueOnce(new Error("no storage"));
     await hosted.bye(hosted.desk.key);
     expect(running()).toBe(1);
     await later(LIMITS.savedMs + LIMITS.tickMs);
     expect(running()).toBe(0);
     hosted.restart();
-    expect((await hosted.look()).rigs[0]).toMatchObject({ lastHeard: "2026-12-28T12:00:02Z" });
+    expect((await hosted.look()).rigs[0]).toMatchObject({ lastHeard: "2026-12-28T12:00:10Z" });
   });
 
   it("starts again when a rig comes back", async () => {

@@ -3,11 +3,11 @@
 // nothing that the edge before it did.
 
 import { WATCH_MAX_BYTES } from "@taskville/protocol";
-import { keyIn } from "../keys.ts";
+import { digestOf, holderOf, keyIn } from "../keys.ts";
 import { SECURITY_HEADERS } from "../relay.ts";
 import { type AccessOptions, addresses, createSignIn, isListed } from "../signin.ts";
 import { type Env, isOwnAddress, refusal } from "./env.ts";
-import { publicKeys } from "./object.ts";
+import { parseRigs, publicKeys } from "./object.ts";
 
 interface Route {
   /** `/*` at the end is every file under the folder. */
@@ -49,7 +49,7 @@ const PAGE_CSP = [
   "frame-ancestors 'none'",
 ].join("; ");
 
-/** How long an address over the rate is asked to wait: the limit's period. */
+/** How long somebody over the rate is asked to wait: the limit's period. */
 const RETRY_SECONDS = "10";
 
 // What goes on to the Durable Object, and nothing more: not a machine's pass, not a cookie.
@@ -81,18 +81,25 @@ async function toRelay(env: Env, request: Request): Promise<Response> {
   }
 }
 
-/** A rig's request. All that can be refused without its key being known is refused here. */
+/**
+ * A rig's request. Its key is looked up here too, so that a rig is counted on its own, whatever else
+ * comes from its address, and only a rig wakes the relay. That checks the key again for itself.
+ */
 async function fromRig(request: Request, env: Env): Promise<Response> {
+  const rigs = parseRigs(env.RIGS);
+  const key = keyIn(request.headers.get("authorization"));
+  const rig = rigs && key ? holderOf(rigs, await digestOf(key))?.rig : undefined;
   let within: boolean | undefined;
   try {
-    const key = request.headers.get("cf-connecting-ip") ?? "unknown";
-    within = (await env.STATE_RATE?.limit({ key }))?.success;
+    const counted = rig ?? request.headers.get("cf-connecting-ip") ?? "unknown";
+    within = (await env.STATE_RATE?.limit({ key: counted }))?.success;
   } catch {
     // As with no limit at all.
   }
   if (within === undefined) return refusal(503, "unavailable");
   if (!within) return refusal(429, "too_fast", { "retry-after": RETRY_SECONDS });
-  if (keyIn(request.headers.get("authorization")) === undefined) return refusal(401, "bad_key");
+  if (rigs === undefined) return refusal(503, "unavailable");
+  if (rig === undefined) return refusal(401, "bad_key");
 
   const declared = request.headers.get("content-length");
   if (Number(declared ?? 0) > WATCH_MAX_BYTES) return refusal(413, "too_large");
@@ -156,6 +163,10 @@ export function createFront({
     }
     if (route === undefined) return refusal(404, "not_found");
     if (route.path !== "/v1/view") return fromPage(request, env, url);
+    // A page elsewhere can make the owner's browser ask, with their sign-in. It could read nothing,
+    // but its streams would take every viewer's place. A browser says where the asking page is.
+    const site = request.headers.get("sec-fetch-site");
+    if (site !== null && site !== "same-origin") return refusal(403, "refused");
     const headers = only(request.headers, VIEW_HEADERS);
     return toRelay(env, new Request(request.url, { headers }));
   }
