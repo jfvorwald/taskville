@@ -8,6 +8,7 @@ import {
   REDUCER_VERSION,
   replay,
 } from "../../../../../packages/domain/src/reducer/index.ts";
+import { clickRow } from "../../../test/clickRow.ts";
 import {
   eventLog,
   FakeCityEngine,
@@ -331,7 +332,7 @@ it("opens every request with no slot by touch, also a later one from somebody in
     // The popover's own "Dismiss" is for a screen reader and clipped to nothing: no target.
     expect(small().filter((name) => name !== "Dismiss")).toEqual([]);
     // A real click: what lies under the row, or cut off outside the list, is not it.
-    await userEvent.click(rows(rest())[at] as HTMLElement);
+    await clickRow(() => rows(rest())[at]);
     await vi.waitFor(() => expect(cardText()).toContain(request), WAIT);
     expect(one("compact-rest")).toBeNull();
     selectionStore.select(null);
@@ -445,7 +446,7 @@ it("closes the compact list for good when nothing is left for it, and keeps the 
 
 it("goes to the slot of the request a key opened, not back to the button of the list", async () => {
   const { last } = await openedRest();
-  await userEvent.click(rows(rest())[0] as HTMLElement);
+  await clickRow(() => rows(rest())[0]);
   await vi.waitFor(() => expect(cardText()).toContain(`${last}-second`), WAIT);
   await userEvent.keyboard("n");
   await vi.waitFor(() => expect(cardText()).toContain("asker-1-first"), WAIT);
@@ -473,7 +474,7 @@ it.each([
   await vi.waitFor(() => expect(button(/^3 more requests$/u)).toBeDefined(), WAIT);
   await userEvent.click(button(/^3 more requests$/u) as HTMLElement);
   await vi.waitFor(() => expect(rows(rest())).toHaveLength(3), WAIT);
-  await userEvent.click(rows(rest())[0] as HTMLElement);
+  await clickRow(() => rows(rest())[0]);
   await vi.waitFor(() => expect(cardText()).toContain("asker-3-first"), WAIT);
   publish(
     engine,
