@@ -522,7 +522,11 @@ async function keepKey(
     if (moved()) return false;
     stillOn();
   }
-  storeRigKey(home, line, address, { replace });
+  try {
+    storeRigKey(home, line, address, { replace });
+  } catch (error) {
+    throw unwritten(home, RIG_KEY_FILE, error);
+  }
   return true;
 }
 

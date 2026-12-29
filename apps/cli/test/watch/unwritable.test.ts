@@ -1,17 +1,25 @@
 // M11.57 (#788): `watch on` where its state cannot be written says so of the folder, ends the
 // publisher and leaves no lock. Everything is invented and lives in a temporary home.
 
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { lockHolder, sharing } from "../../src/watch/state.ts";
 import { rig, WAIT } from "./keep-rig.ts";
 
-/** While set, the state cannot be written, with this code. */
-const disk = vi.hoisted(() => ({ fails: undefined as string | undefined }));
+/** While set, the state cannot be written, with this code; or what `only` names instead. */
+const disk = vi.hoisted(() => ({
+  fails: undefined as string | undefined,
+  only: undefined as "watch-key" | "watch-id-secret" | undefined,
+}));
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
-  const refuse = (path: unknown) => {
-    if (disk.fails === undefined || !String(path).includes("watch-state.json")) return;
+  const refuse = (path: unknown, text?: unknown) => {
+    if (disk.fails === undefined) return;
+    // The ID secret goes into a file that is open already.
+    const secret = typeof path === "number" && /^[\w-]{43}\n$/.test(String(text));
+    const what = disk.only ?? "watch-state.json";
+    if (what === "watch-id-secret" ? !secret : !String(path).includes(what)) return;
     // A full disk fails the write to the open file, which names no path.
     const named = disk.fails === "ENOSPC" ? {} : { path: String(path) };
     throw Object.assign(new Error(`${disk.fails}, write`), { code: disk.fails, ...named });
@@ -19,7 +27,13 @@ vi.mock("node:fs", async (original) => {
   return {
     ...fs,
     writeFileSync: (...args: Parameters<typeof fs.writeFileSync>) => {
-      refuse(args[0]);
+      try {
+        refuse(args[0], args[1]);
+      } catch (error) {
+        // The file is there by then, with a part of what was to be written.
+        if (disk.only === "watch-key") fs.writeFileSync(args[0], "tvw_", args[2]);
+        throw error;
+      }
       fs.writeFileSync(...args);
     },
     lutimesSync: (...args: Parameters<typeof fs.lutimesSync>) => {
@@ -48,6 +62,30 @@ describe("watch on where its state cannot be written", { timeout: 60_000 }, () =
     expect(running.said.err).toContain(why);
     expect(lockHolder(at.engine.home)).toBeUndefined();
   });
+
+  it.each(["watch-key", "watch-id-secret"] as const)(
+    "says so where the disk is full as %s is written, and keeps nothing of it",
+    async (only) => {
+      const at = await rig({ key: only !== "watch-key" });
+      const on = () =>
+        at.watch(["on", "--relay", at.relay.url, "--yes"], { readSecret: async () => at.key });
+      Object.assign(disk, { fails: "ENOSPC", only });
+      const running = on();
+      const ended = await running.done.finally(() => {
+        Object.assign(disk, { fails: undefined, only: undefined });
+      });
+      expect(ended).toBe(1);
+      const said = running.said.err;
+      expect(said).toContain(`${join(at.engine.home, only)}, in the Taskville folder`);
+      expect(said).toContain("the disk is full");
+      expect(said).not.toContain("    at ");
+      expect(readdirSync(at.engine.home).filter((name) => name.startsWith(only))).toEqual([]);
+      expect(lockHolder(at.engine.home)).toBeUndefined();
+      // Once there is room, the same command works.
+      on();
+      await vi.waitFor(() => expect(sharing(at.engine.home)?.sent).toBeDefined(), WAIT);
+    },
+  );
 
   it.each(CASES)("says so where a later write fails, and stops: %s", async (code, why) => {
     const at = await rig();

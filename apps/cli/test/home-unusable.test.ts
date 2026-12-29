@@ -9,7 +9,7 @@ import { run as main } from "../src/main.ts";
 import { cli, freePort, realTempDir, startServe } from "./helpers.ts";
 
 /** While set, the names file cannot be written: the disk is full. */
-const disk = vi.hoisted(() => ({ full: false, forLocks: false }));
+const disk = vi.hoisted(() => ({ full: false, forLocks: false, forTokens: false }));
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
   return {
@@ -17,7 +17,12 @@ vi.mock("node:fs", async (original) => {
     writeFileSync: (...args: Parameters<typeof fs.writeFileSync>) => {
       // As a full disk fails a write to an open file: with a code, and no path.
       const lock = typeof args[0] === "number" && args[1] === `${process.pid}`;
-      if ((disk.full && String(args[0]).includes("watch-names.json")) || (disk.forLocks && lock)) {
+      const token = typeof args[0] === "number" && /^[\w-]{43}\n$/.test(String(args[1]));
+      if (
+        (disk.full && String(args[0]).includes("watch-names.json")) ||
+        (disk.forLocks && lock) ||
+        (disk.forTokens && token)
+      ) {
         throw Object.assign(new Error("ENOSPC: no space left on device, write"), {
           code: "ENOSPC",
           syscall: "write",
@@ -249,6 +254,18 @@ describe.skipIf(skip)("a Taskville folder that cannot be used", () => {
     expect(result.stderr).toContain("the disk is full");
     expect(existsSync(join(home, "watch-names.lock"))).toBe(false);
     expect((await name()).code).toBe(0);
+  });
+
+  it.each(["start", "serve"])("has `%s` name the token it cannot write", async (command) => {
+    const home = folder("home", 0o700);
+    disk.forTokens = true;
+    const result = await engine(command, home).finally(() => {
+      disk.forTokens = false;
+    });
+    expect(result.code).toBe(1);
+    oneSentence(result.stderr);
+    expect(result.stderr).toMatch(/[\w-]*token, in the Taskville folder \(the disk is full\)/);
+    expect((await engine(command, home)).listened).toBe(true);
   });
 
   it.each([

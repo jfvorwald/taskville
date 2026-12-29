@@ -1,4 +1,4 @@
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { slugify } from "@taskville/engine/src/config/config.ts";
 import { projectTextProblem } from "@taskville/engine/src/projects/index.ts";
@@ -72,10 +72,37 @@ function isFolder(path: string): boolean {
   }
 }
 
-/** The top of the Git repository that `path` is in, past links, by its `.git`, or undefined. */
+/**
+ * Whether `at` holds a repository's `.git`, by what Git itself looks for before it goes on to the
+ * folder above: a head, and the objects and refs, which a linked worktree shares with another.
+ */
+function holdsRepository(at: string): boolean {
+  const own = join(at, ".git");
+  try {
+    // A worktree or a submodule has a file there that names its folder.
+    const named = isFolder(own)
+      ? "."
+      : /^gitdir: (.+?)[\r\n]*$/.exec(readFileSync(own, "utf8"))?.[1];
+    if (named === undefined) return false;
+    const folder = named === "." ? own : resolve(at, named);
+    const shared = join(folder, "commondir");
+    const common = existsSync(shared)
+      ? resolve(folder, readFileSync(shared, "utf8").trim())
+      : folder;
+    return (
+      existsSync(join(folder, "HEAD")) &&
+      isFolder(join(common, "objects")) &&
+      isFolder(join(common, "refs"))
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** The top of the Git repository that `path` is in, past links, or undefined. */
 function repositoryTop(path: string): string | undefined {
   for (let at = real(path); ; at = dirname(at)) {
-    if (existsSync(join(at, ".git"))) return at;
+    if (holdsRepository(at)) return at;
     if (dirname(at) === at) return undefined;
   }
 }
@@ -276,7 +303,13 @@ export async function importCommand(io: Io, args: string[]): Promise<number> {
       const why = `No project root contains ${visible(flagRoot ?? io.cwd)}.`;
       // One that was named, or a repository's: any folder a command is typed in could be the home.
       const folder = flagRoot ?? repositoryTop(io.cwd);
+      const elsewhere =
+        flagProject === undefined ? undefined : locate(projects, flagRoot ?? io.cwd).best;
       const message = withCommands(why, () => {
+        // The named project has no root at all, and another has this folder.
+        if (flagProject !== undefined && elsewhere !== undefined) {
+          return otherRoot(asked, projects, flagProject, elsewhere.root);
+        }
         const made =
           folder !== undefined && isFolder(folder)
             ? itsOwn(asked, projects, folder)

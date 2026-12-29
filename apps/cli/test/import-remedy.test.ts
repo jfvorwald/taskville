@@ -2,7 +2,7 @@
 // as it was printed, against a real engine. Everything is invented and lives in a temporary folder.
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cli, freePort, realTempDir, startServe } from "./helpers.ts";
@@ -247,6 +247,64 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
     const [added, imported] = await follow(refused.stderr.split("Or give")[1] as string);
     expect(added).toContain("Added project");
     expect(imported).toContain("Import done");
+  });
+
+  it("takes no empty `.git` for a repository, and finds the one above it, as Git does", async () => {
+    const hollow = join(dir.path, "hollow");
+    mkdirSync(join(hollow, ".git"), { recursive: true });
+    const refused = await run(["import", "git", "--project", "configured", "--root", hollow]);
+    expect(refused.stderr).toContain(`${hollow} is in no Git repository`);
+    expect(refused.stderr).not.toContain("project add");
+
+    const whole = repository("holds-hollow");
+    const inside = join(whole, "inside");
+    mkdirSync(join(inside, ".git"), { recursive: true });
+    const taken = await run(["import", "git"], inside);
+    expect(commands(taken.stderr)[0]).toContain(`--root ${whole}`);
+    expect(await follow(taken.stderr)).toHaveLength(2);
+  });
+
+  it("takes a linked worktree and a submodule's folder for repositories", async () => {
+    const whole = repository("has-worktree");
+    const git = (...args: string[]) =>
+      execFileSync("git", args, {
+        cwd: whole,
+        env: { PATH: process.env.PATH, HOME: nowhere, GIT_CONFIG_GLOBAL: "/dev/null" },
+        stdio: "pipe",
+      });
+    const beside = join(dir.path, "worktree-beside");
+    git("worktree", "add", "-q", beside);
+    // As a submodule has it: a `.git` file that names its folder by a relative path.
+    const inner = join(dir.path, "separate");
+    mkdirSync(inner);
+    execFileSync("cp", ["-R", join(whole, ".git"), join(dir.path, "separate.git")]);
+    writeFileSync(join(inner, ".git"), "gitdir: ../separate.git\n");
+    for (const root of [beside, inner]) {
+      const refused = await run(["import", "git", "--project", "configured", "--root", root]);
+      expect(await follow(refused.stderr.split("Or give")[1] as string)).toHaveLength(2);
+    }
+  });
+
+  it("names the project that has the folder where the named one has no root", async () => {
+    const owned = repository("owned-by-another");
+    const add = (id: string, ...rest: string[]) =>
+      run(["project", "add", "--id", id, "--name", id, ...rest]);
+    expect((await add("another", "--root", owned)).code).toBe(0);
+    const token = readFileSync(join(home, "token"), "utf8").trim();
+    const made = await fetch(`${engine.url}/v1/projects`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ id: "rootless", name: "rootless", roots: [] }),
+    });
+    expect(made.status).toBe(201);
+    mkdirSync(join(owned, "inside"));
+
+    for (const kind of ["git", "transcripts"]) {
+      const refused = await run(["import", kind, "--project", "rootless"], join(owned, "inside"));
+      expect(commands(refused.stderr)).toEqual([
+        `taskville import ${kind} --project another --root ${owned}`,
+      ]);
+    }
   });
 
   it("offers no root for `import git` that is in no Git repository", async () => {

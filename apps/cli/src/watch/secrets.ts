@@ -87,7 +87,13 @@ export function storeRigKey(
   // Looked up again right before: a person may take minutes to type the key.
   requirePrivateHome(home, { platform, run, fresh: true });
   rmSync(temp, { force: true });
-  writeFileSync(temp, `${line}\n${to.url}\n`, { mode: 0o600, flag: "wx" });
+  try {
+    writeFileSync(temp, `${line}\n${to.url}\n`, { mode: 0o600, flag: "wx" });
+  } catch (error) {
+    // No part of the key stays behind on a full disk. What was there already is not this one's.
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") rmSync(temp, { force: true });
+    throw error;
+  }
   try {
     // A rename replaces what is at the path, a link too, and follows none.
     if (replace) replaceFile(temp, path);
