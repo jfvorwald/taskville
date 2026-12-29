@@ -1,27 +1,29 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { loadConfig } from "@taskville/engine/src/config/config.ts";
 import { type Io, parseCommand, type Values } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
-import { PACKAGE_ROOT } from "../package-root.ts";
 import { settingsDiff } from "./install-diff.ts";
 import {
+  backupBytes,
   backupPath,
   backupPreview,
   checkHookRuntime,
   checkShim,
-  type FileState,
   installShim,
   projectSettingsTarget,
   readBackup,
   readBytes,
   readState,
+  removeBackup,
   removeFile,
+  type SettingsState,
   type SettingsTarget,
+  sameBytes,
   userSettingsTarget,
   writeAtomic,
-  writeBackupOnce,
+  writeBackup,
 } from "./install-files.ts";
 import {
   addOtelSettings,
@@ -40,7 +42,10 @@ import {
   isTaskvilleBridgeHook,
   isTaskvilleHook,
   type JsonObject,
+  keepsTheRest,
+  lostOtel,
   OTEL_HELPER_NAME,
+  othersOtel,
   parseSettings,
   powershellQuote,
   removeOtelSettings,
@@ -60,15 +65,16 @@ import { checkReplaceable, prepareReplace, windowsHooks } from "./install-window
 // "Installing"). Adds one async command hook per telemetry event, pointing at a copy of the shim
 // in the Taskville home; shows the exact settings diff and asks before writing.
 //
-// What uninstall guarantees: if nothing but Taskville's entries changed since the first install,
-// the settings file comes back byte for byte (or is removed, if install created it), from the
-// backup kept next to it. Otherwise only Taskville's entries are removed and the file is rewritten
-// with its own indent; JSON that round-trips differently (escapes, number forms) may be
-// reformatted, and the diff shows it before anything is written.
+// What uninstall guarantees: if nothing but Taskville's entries changed since the install that
+// took the backup next to the file, the settings file comes back byte for byte (or is removed, if
+// that install created it). Otherwise only Taskville's entries are removed and the file is
+// rewritten with its own indent. Numbers keep their spelling; layout and the escapes in strings
+// may change, and the diff shows it before anything is written. No write goes ahead that would
+// change anything else (`keepsTheRest`).
 
-const INSTALL_USAGE =
+export const INSTALL_USAGE =
   "taskville install claude-code --scope user|project [--project-dir <dir>] [--yes] [--dry-run] [--home <dir>] [--url <base>] [--otel] [--prompt-line]";
-const UNINSTALL_USAGE =
+export const UNINSTALL_USAGE =
   "taskville uninstall claude-code --scope user|project [--project-dir <dir>] [--yes] [--dry-run] [--home <dir>]";
 
 /** The options both installers take; `--otel` is Claude Code's alone. */
@@ -99,6 +105,10 @@ export interface Plan {
   target: SettingsTarget;
   home: string;
   values: Values;
+  /** What the preview says of how the settings file's folder was chosen, if it has to. */
+  note: string | undefined;
+  /** At user scope, why uninstall looked where it did, for when it finds nothing there. */
+  looked: string | undefined;
 }
 
 /** Whether the rules of Windows apply: the platform is passed in, so both are tested on Linux. */
@@ -109,6 +119,48 @@ function userFolder(io: Io): [name: string, path: string | undefined] {
   // Claude Code and Codex look under USERPROFILE on Windows; Git Bash sets HOME to what it likes.
   const name = onWindows(io) ? "USERPROFILE" : "HOME";
   return [name, nonEmpty(io.env[name])];
+}
+
+/**
+ * The folder where Claude Code or Codex keeps this user's own settings, picked as the tool picks
+ * it: the folder its variable names, unless that is empty, else its own in the user's folder. A
+ * name that is not a full path is taken from the folder the tool is started in, here `io.cwd`.
+ * Codex starts only where a folder it was named is there, and follows links to it before a `..`
+ * (codex-rs/utils/home-dir); Claude Code makes a missing one. Project settings are not moved by
+ * either variable.
+ */
+export function toolFolder(
+  io: Io,
+  tool: "claude-code" | "codex",
+): { variable: string; named: string | undefined } & ({ dir: string } | { problem: string }) {
+  const codex = tool === "codex";
+  const variable = codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR";
+  const usual = codex ? ".codex" : ".claude";
+  const named = nonEmpty(io.env[variable]);
+  const found = { variable, named };
+  if (named === undefined) {
+    const [own, userHome] = userFolder(io);
+    if (userHome !== undefined) return { ...found, dir: join(userHome, usual) };
+    const what = codex ? `~/${usual}` : "the user settings file";
+    return {
+      ...found,
+      problem: `${own} is not set, so ${what} cannot be located; set ${own} or ${variable}`,
+    };
+  }
+  if (!codex) return { ...found, dir: resolve(io.cwd, named) };
+  // Joined as it stands: `resolve` would fold a `..` before the link in front of it is followed.
+  const path = isAbsolute(named) ? named : `${io.cwd}${sep}${named}`;
+  const refused = (why: string) => ({
+    ...found,
+    problem: `CODEX_HOME names ${path}, which ${why}, so Codex would not start with it; put that right or unset CODEX_HOME, nothing was written`,
+  });
+  try {
+    if (!statSync(path).isDirectory()) return refused("is not a folder");
+    return { ...found, dir: realpathSync.native(path) };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return refused(code === "ENOENT" ? "does not exist" : `cannot be read (${code})`);
+  }
 }
 
 export function plan(
@@ -122,7 +174,7 @@ export function plan(
   const options = tool === "codex" ? CODEX_OPTIONS : OPTIONS;
   // Never fall back to the OS home directory: HOME (USERPROFILE) comes from the caller's
   // environment only, so a test or a scripted run can never reach the real user settings by accident.
-  const [variable, userHome] = userFolder(io);
+  const [, userHome] = userFolder(io);
   const { values, context } = parseCommand(
     io,
     rest,
@@ -144,35 +196,30 @@ export function plan(
   requireTaskvilleHome(io, values, userHome);
   const { home } = context;
   let settings: SettingsTarget;
-  if (tool === "codex") {
-    // Codex's hooks file: <HOME>/.codex/hooks.json or <project>/.codex/hooks.json, never config.toml.
-    if (scope === "user") {
-      if (userHome === undefined)
-        fail(`${variable} is not set, so ~/.codex cannot be located; set ${variable}`);
-      settings = userSettingsTarget(join(userHome as string, ".codex"), "hooks.json");
-    } else {
-      const dir = values["project-dir"];
-      settings = projectSettingsTarget(
-        resolve(io.cwd, typeof dir === "string" ? dir : "."),
-        ".codex",
-        "hooks.json",
-      );
+  let note: string | undefined;
+  let looked: string | undefined;
+  const file = tool === "codex" ? "hooks.json" : "settings.json";
+  if (scope === "user") {
+    const folder = toolFolder(io, tool);
+    if ("problem" in folder) return fail(folder.problem);
+    settings = userSettingsTarget(folder.dir, file);
+    const { variable, named } = folder;
+    if (named !== undefined && !isAbsolute(named)) {
+      note = `${variable} is not a full path, so this is the folder it means from here; started from another folder, ${tool === "codex" ? "Codex" : "Claude Code"} reads another.`;
     }
-  } else if (scope === "user") {
-    const configDir = nonEmpty(io.env.CLAUDE_CONFIG_DIR);
-    if (configDir === undefined && userHome === undefined) {
-      fail(
-        `${variable} is not set, so the user settings file cannot be located; set ${variable} or CLAUDE_CONFIG_DIR`,
-      );
-    }
-    const dir =
-      configDir === undefined ? join(userHome as string, ".claude") : resolve(io.cwd, configDir);
-    settings = userSettingsTarget(dir);
+    looked =
+      named === undefined
+        ? `It looked there because ${variable} is not set. If they were installed with it set, set it the same and run this again.`
+        : `It looked there because ${variable} is set to ${named}. If they were installed with another value, or none, run this again that way.`;
   } else {
     const dir = values["project-dir"];
-    settings = projectSettingsTarget(resolve(io.cwd, typeof dir === "string" ? dir : "."));
+    const project = resolve(io.cwd, typeof dir === "string" ? dir : ".");
+    settings =
+      tool === "codex"
+        ? projectSettingsTarget(project, ".codex", file)
+        : projectSettingsTarget(project);
   }
-  return { io, scope: scope as "user" | "project", target: settings, home, values };
+  return { io, scope: scope as "user" | "project", target: settings, home, values, note, looked };
 }
 
 const nonEmpty = (value: string | undefined) =>
@@ -223,9 +270,12 @@ export function engineTarget(p: Plan): { url: string; port: number; hookTimeoutS
   return { url: `http://${match[1]}:${port}`, port, hookTimeoutSeconds };
 }
 
-export function readSettings(p: Plan): { state: FileState; settings: JsonObject } {
+export function readSettings(p: Plan): { state: SettingsState; settings: JsonObject } {
   const { target } = p;
-  const state = readState(target.path, onWindows(p.io));
+  const state = {
+    ...readState(target.path, onWindows(p.io)),
+    backup: backupBytes(target.path),
+  };
   if (state.text === undefined) return { state, settings: {} };
   try {
     return { state, settings: parseSettings(state.text) };
@@ -304,16 +354,33 @@ export function planContextFilter(p: Plan, contextName: string, shimSource: stri
   };
 }
 
-/** Prints the diff, then gets a yes: --yes, an interactive answer, or a refusal. */
+/** A settings file as it is and as it would be written; undefined is no file. */
+export interface Change {
+  before: string | undefined;
+  after: string | undefined;
+  /** Which hooks are the installer's; Claude Code's where not said. */
+  isMine?: (handler: unknown) => boolean;
+}
+
+/**
+ * Checks that the change keeps what is not Taskville's, prints it, then gets a yes: --yes, an
+ * interactive answer, or a refusal. Every write of a settings file comes through here.
+ */
 export async function approve(
   p: Plan,
-  diff: string,
+  { before, after, isMine }: Change,
   extra: string[],
   question: string,
 ): Promise<boolean> {
+  if (!keepsTheRest(before, after, isMine)) {
+    fail(
+      `settings file ${p.target.shown} cannot be rewritten without changing something in it that is not Taskville's, so nothing was written; run the command again, and report it if it says the same`,
+    );
+  }
   p.io.stdout(`Settings file: ${showPath(p.target)}\n`);
+  if (p.note !== undefined) p.io.stdout(`${p.note}\n`);
   for (const line of extra) p.io.stdout(`${line}\n`);
-  p.io.stdout(diff);
+  p.io.stdout(settingsDiff(p.target.shown, before, after));
   if (p.values["dry-run"] === true) {
     p.io.stdout("Dry run: nothing was written.\n");
     return false;
@@ -328,14 +395,16 @@ export async function approve(
 }
 
 /** Refuses if the file changed while the user read the diff, or a link took its place. */
-export function unchangedSince(p: Plan, before: FileState, left = "nothing was written"): void {
+export function unchangedSince(p: Plan, before: SettingsState, left = "nothing was written"): void {
   const { path, shown } = p.target;
   if (p.scope === "project") {
     projectSettingsTarget(dirname(dirname(path)), basename(dirname(path)), basename(path));
   }
-  const now = readBytes(path).bytes;
-  if (now === undefined ? before.bytes !== undefined : !before.bytes?.equals(now))
+  if (!sameBytes(before.bytes, readBytes(path).bytes))
     fail(`settings file ${shown} changed while waiting; ${left}, rerun to see the new diff`);
+  // An install replaces the backup and an uninstall removes it: only the one that was read.
+  if (!sameBytes(before.backup, backupBytes(path)))
+    fail(`the backup ${backupPath(path)} changed while waiting; ${left}, run the command again`);
 }
 
 /** A matcher that matches every occurrence: absent, "", or "*" (hooks reference). */
@@ -457,6 +526,12 @@ export async function install(
           };
         })()
       : undefined;
+  const others = otel === undefined ? [] : othersOtel(settings);
+  if (others.length > 0) {
+    fail(
+      `settings file ${p.target.shown} sets ${others.join(" and ")} to something of its own, which --otel would replace, so nothing was written; take that out first, or install without --otel`,
+    );
+  }
   const hooksDone = alreadyInstalled(settings, command, bridge);
   const otelDone = otel === undefined || hasOtelSettings(settings, port, otel.command);
   const settingsDone = hooksDone && otelDone;
@@ -476,10 +551,9 @@ export async function install(
     : serialize(planned, detectIndent(state.text ?? ""), lineEnd(p, state.text));
   // Keep the original for a byte-for-byte uninstall, unless an earlier install's entries are
   // already in it (then the first install's backup, if any, is the original).
-  const backUp = !settingsDone && removeTaskvilleHooks(settings).removed === 0;
+  const backUp = !settingsDone && holdsNothingOfOurs(settings);
   // Before the question, so that a dry run says it too (`init`); the backup is a copy of the file.
   if (windows && !settingsDone) checkReplaceable(p, state);
-  const diff = settingsDiff(p.target.shown, state.text, next);
   const extra = [...files.preview, ...(backUp ? backupPreview(p.target.path, state) : [])];
   if (otel !== undefined) {
     extra.push(
@@ -488,7 +562,8 @@ export async function install(
         : `OpenTelemetry headers helper: ${otel.helper.path} is current`,
     );
   }
-  if (!(await approve(p, diff, extra, `Write these hooks to ${p.target.shown}?`))) {
+  const change = { before: state.text, after: next };
+  if (!(await approve(p, change, extra, `Write these hooks to ${p.target.shown}?`))) {
     return p.values["dry-run"] === true ? EXIT.ok : EXIT.failure;
   }
   unchangedSince(p, state);
@@ -507,7 +582,7 @@ export async function install(
   files.install();
   if (otel !== undefined) installShim(p.home, OTEL_HELPER_NAME, otel.source);
   if (!settingsDone && next !== undefined) {
-    if (backUp) writeBackupOnce(p.target.path, state);
+    if (backUp) writeBackup(p.target.path, state);
     writeAtomic(p.target.path, next, state.mode);
   }
   io.stdout(
@@ -529,11 +604,15 @@ export async function install(
   }
   if (p.scope === "project") {
     io.stdout(
-      "Note: .claude/settings.local.json holds machine-specific paths. Claude Code git-ignores it only when it creates the file itself, so add it to .gitignore if this project is a git repository.\n",
+      "Note: .claude/settings.local.json holds machine-specific paths. Claude Code git-ignores it only when it creates the file itself, so add it, and the .taskville-backup file beside it, to .gitignore if this project is a git repository.\n",
     );
   }
   return EXIT.ok;
 }
+
+/** Whether an install into `settings` takes a new backup: they hold no hooks or export of ours. */
+const holdsNothingOfOurs = (settings: JsonObject) =>
+  removeTaskvilleHooks(settings).removed === 0 && removeOtelSettings(settings).removed === 0;
 
 /** The first bridge `http` handler in `settings`, if any, so a restore rebuilds what was written. */
 function installedBridge(settings: JsonObject): JsonObject | undefined {
@@ -548,6 +627,17 @@ function installedBridge(settings: JsonObject): JsonObject | undefined {
   return undefined;
 }
 
+export function notInstalled(p: Plan): void {
+  p.io.stdout(`Taskville hooks are not installed in ${showPath(p.target)}; nothing to change.\n`);
+  if (p.looked !== undefined) p.io.stdout(`${p.looked}\n`);
+}
+
+/** Uninstall's last step: the backup is of no more use, unless it is not the one that was read. */
+export function dropBackup(p: Plan, state: SettingsState): void {
+  const left = removeBackup(p.target.path, state.backup);
+  if (left !== undefined) p.io.stdout(`${left} changed meanwhile, so it was left there.\n`);
+}
+
 export async function uninstall(io: Io, args: string[]): Promise<number> {
   const p = plan(io, args, UNINSTALL_USAGE);
   const { state, settings } = readSettings(p);
@@ -556,7 +646,7 @@ export async function uninstall(io: Io, args: string[]): Promise<number> {
   const stripped = otelStripped.settings;
   const removed = hooksStripped.removed + otelStripped.removed;
   if (removed === 0) {
-    io.stdout(`Taskville hooks are not installed in ${showPath(p.target)}; nothing to change.\n`);
+    notInstalled(p);
     return EXIT.ok;
   }
 
@@ -565,6 +655,7 @@ export async function uninstall(io: Io, args: string[]): Promise<number> {
   const indent = detectIndent(state.text ?? "");
   let next: string | undefined = serialize(stripped, indent, lineEnd(p, state.text));
   let how = "removing only Taskville's entries";
+  let others: string[] = [];
   if (backup === "" && Object.keys(stripped).length === 0) {
     next = undefined;
     how = "install created this file, so it is removed";
@@ -574,12 +665,17 @@ export async function uninstall(io: Io, args: string[]): Promise<number> {
       // since then must survive (roborev 5210).
       const command = installedTelemetryCommand(settings, isTaskvilleHook);
       const otel = installedOtel(settings);
-      let restored = addTaskvilleHooks(parseSettings(backup), command, installedBridge(settings));
+      const original = parseSettings(backup);
+      let restored = addTaskvilleHooks(original, command, installedBridge(settings));
       if (otel !== undefined) {
         restored = addOtelSettings(restored, otel.port, otel.helper);
       }
+      // `--otel` replaces none of these: an older Taskville did, or it is not our backup.
+      others = lostOtel(original, stripped);
       const written = serialize(restored, detectIndent(backup), lineEnd(p, backup));
-      if (written === state.text) {
+      if (others.length > 0) {
+        how += `; the backup is left there, as it sets ${others.join(" and ")} to something of its own`;
+      } else if (written === state.text) {
         next = backup;
         how = "restoring the original from the backup, byte for byte";
       }
@@ -588,11 +684,10 @@ export async function uninstall(io: Io, args: string[]): Promise<number> {
     }
   }
   if (onWindows(io) && next !== undefined) checkReplaceable(p, state);
-  const diff = settingsDiff(p.target.shown, state.text, next);
   if (
     !(await approve(
       p,
-      diff,
+      { before: state.text, after: next },
       [`Uninstall: ${how}.`],
       `Remove Taskville's hooks from ${p.target.shown}?`,
     ))
@@ -604,7 +699,7 @@ export async function uninstall(io: Io, args: string[]): Promise<number> {
 
   if (next === undefined) removeFile(p.target.path);
   else writeAtomic(p.target.path, next, state.mode);
-  removeFile(backupPath(p.target.path));
+  if (others.length === 0) dropBackup(p, state);
   const kept = onWindows(io) ? "hook program" : "shims";
   io.stdout(
     `Removed ${removed} Taskville hook entries from ${showPath(p.target)}. The ${kept} and context filter in ${join(p.home, "hooks")} are kept for other scopes.\n`,

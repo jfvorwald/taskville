@@ -19,7 +19,19 @@ export type Presence =
 /** The slice of ProjectState that says whether an agent has left. */
 export interface ClosureInput {
   agents: Readonly<Record<string, { finishedAt?: string }>>;
-  sessions?: Readonly<Record<string, { agentId: string; endedAt?: string }>> | undefined;
+  sessions?:
+    | Readonly<
+        Record<
+          string,
+          {
+            agentId: string;
+            endedAt?: string;
+            lastTurnEventAt?: string;
+            livePromptAt?: string;
+          }
+        >
+      >
+    | undefined;
   activity?: Readonly<Record<string, { openSessionCount: number } | undefined>> | undefined;
 }
 
@@ -113,6 +125,21 @@ function runningIndex({ toolCalls, sessions }: WorkInput): Map<string, Running> 
   return running;
 }
 
+/**
+ * Each agent in a turn that a prompt began and nothing has ended (M11.59). Only a prompt reported
+ * live counts: an imported conversation is nobody at work.
+ */
+function promptedIndex({ sessions }: ClosureInput): Set<string> {
+  const prompted = new Set<string>();
+  for (const session of Object.values(sessions ?? {})) {
+    const { livePromptAt, lastTurnEventAt } = session;
+    if (session.endedAt !== undefined || livePromptAt === undefined) continue;
+    if (isLater(lastTurnEventAt, livePromptAt)) continue;
+    prompted.add(session.agentId);
+  }
+  return prompted;
+}
+
 /** Whether `work` started after `at`. An unknown time never counts as later. */
 const isLater = (work: string | undefined, at: string | undefined): boolean =>
   at !== undefined && work !== undefined && compareTimestamps(work, at) > 0;
@@ -141,7 +168,8 @@ export function endsWaitIndex(
 /**
  * `presence` and `isClosed` for many agents, with one pass over the sessions, requests and tool
  * calls. In order: an open request, closed, the latest turn result, waiting or idle, observed
- * work, unknown. Work is a working activity or a running tool; nothing else implies it. A tool
+ * work, unknown. Work is a working activity, a running tool or a turn a prompt began that nothing
+ * has ended; nothing else implies it. A tool
  * that started after a turn result, or after the agent went idle or waiting, supersedes it. A
  * newer working activity supersedes only a failed turn. A wait in one session does not hide a tool
  * running in another.
@@ -156,6 +184,7 @@ export function presenceIndex(state: PresenceInput): {
     if (isOpenRequest(request)) asking.add(request.agentId);
   }
   const running = runningIndex(state);
+  const prompted = promptedIndex(state);
   return {
     isClosed: closed,
     presence(agentId) {
@@ -184,7 +213,7 @@ export function presenceIndex(state: PresenceInput): {
       ) {
         return entry.activity;
       }
-      return tools !== undefined || atWork ? "working" : "unknown";
+      return tools !== undefined || atWork || prompted.has(agentId) ? "working" : "unknown";
     },
   };
 }

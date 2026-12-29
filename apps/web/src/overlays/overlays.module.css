@@ -339,6 +339,12 @@
     pointer-events: auto;
   }
 
+  /* The bar has no ground here, so each button brings its own: the city is behind it (M11.59). */
+  .layer :global([role="group"][aria-label="Camera"] button:not(:hover)),
+  .layer :global([role="group"][aria-label="Camera"] button:disabled) {
+    background: color-mix(in srgb, var(--tv-surface) 88%, transparent);
+  }
+
   .layer :global([role="group"][aria-label="Camera"] button:nth-child(3)) {
     margin-inline-start: auto;
   }

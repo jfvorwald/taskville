@@ -403,6 +403,14 @@ const BUSY = [
   ["1440 x 900 with the list open", 1440, 900, true],
 ] as const;
 
+/** How high the city's room is, and how high its drawing: the drawing follows some frames later. */
+const heights = () => {
+  const canvas = document.querySelector("canvas");
+  return [canvas?.parentElement, canvas].map((el) =>
+    Math.round(el?.getBoundingClientRect().height ?? 0),
+  );
+};
+
 /** The recording is sampled this often, and at every moment something happens in it. */
 const SAMPLE_MS = 250;
 /** The least time between two placings of the cards (`Miniature.tsx`). */
@@ -458,6 +466,12 @@ it.each(BUSY)(
     /** Judges the screen at the clock's moment; a still city draws seldom, so it is woken. */
     const sample = async () => {
       window.dispatchEvent(new PointerEvent("pointermove"));
+      await frame();
+      // In a short window the first request takes room from the city.
+      await vi.waitFor(() => {
+        const [room, drawing] = heights();
+        expect(drawing).toBe(room);
+      }, WAIT);
       await frame();
       await frame();
       return faults(open).flat();
@@ -1218,15 +1232,15 @@ it.each([
 ])("shows the card's number on each robot that asks, %s", async (_name, width, height) => {
   const { engine } = askers(3);
   await appOn(engine, "p", { width, height });
-  // The last of them has two requests, and shows the older one's number.
-  const expected = { "asker-1": "1", "asker-2": "2", "asker-3": "3" };
+  // The last of them has two requests: the older one's number, and how many (M11.59).
+  const expected = { "asker-1": "1", "asker-2": "2", "asker-3": "3×2" };
   await vi.waitFor(() => expect(markFaults(expected)).toEqual([]), WAIT);
 });
 
 it("keeps the number on its robot when the city is turned", async () => {
   const { engine } = askers(2);
   await appOn(engine, "p", { width: 1440, height: 900 });
-  const expected = { "asker-1": "1", "asker-2": "2" };
+  const expected = { "asker-1": "1", "asker-2": "2×2" };
   await vi.waitFor(() => expect(markFaults(expected)).toEqual([]), WAIT);
   const places = () => marks().map((m) => Math.round(m.getBoundingClientRect().left));
   const before = places();

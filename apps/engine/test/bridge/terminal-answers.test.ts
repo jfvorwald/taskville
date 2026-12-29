@@ -1979,12 +1979,17 @@ describe("the registered Claude route scopes terminal outcomes to the ingested p
     const restarted = h.restart();
     expect(await (await within(pending)).text()).toBe("");
     expect.soft(restarted.expired).toEqual([{ projectId: PROJECT, requestId: heldId }]);
-    expect(projectState(restarted).requests[heldId]?.state).toBe("expired");
+    expect(projectState(restarted).requests[heldId]).toMatchObject({
+      state: "open",
+      answerable: false,
+    });
     const restartedEvents = eventsOf(restarted);
     expect(restartedEvents.slice(0, atAckEvents.length)).toEqual(atAckEvents);
     expect
       .soft(restartedEvents.slice(atAckEvents.length))
-      .toMatchObject([{ type: "request.expired", payload: { requestId: heldId } }]);
+      .toMatchObject([
+        { type: "request.expired", payload: { requestId: heldId, stillWaits: "possibly" } },
+      ]);
     expect(projectStateHash(replay(PROJECT, restartedEvents))).toBe(
       projectStateHash(projectState(restarted)),
     );

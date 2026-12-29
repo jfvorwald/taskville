@@ -611,6 +611,12 @@ function Opening({ store, opened }: { store: AttentionStore; opened: Notificatio
   return null;
 }
 
+/** The hook on a page that is told that somebody is needed, not for what. */
+function Fed({ store }: { store: AttentionStore }) {
+  useDesktopNotifications(store, undefined, { stateOf: () => null, untold: true });
+  return null;
+}
+
 // M11.19: a request goes by more than one ID. A telemetry notice and the request of its bridge are
 // merged, and may be told apart again.
 describe("desktop notifications of a request that is merged and split", () => {
@@ -652,7 +658,8 @@ describe("desktop notifications of a request that is merged and split", () => {
     getSettingsStore().set("desktopNotifications", false);
   });
 
-  const told = (...records: (ReturnType<typeof record> & { mergedRequestIds?: string[] })[]) =>
+  type Told = ReturnType<typeof record> & { mergedRequestIds?: string[]; waitUncertain?: true };
+  const told = (...records: Told[]) =>
     act(() =>
       store.setState({ feed: { beta: { projectId: "beta", name: "Beta", attention: records } } }),
     );
@@ -690,6 +697,45 @@ describe("desktop notifications of a request that is merged and split", () => {
     act(() => shown[2]?.click());
     expect(opened).toEqual([{ projectId: "beta", agentId: "worker", requestId: "worker-r" }]);
   });
+
+  // M11.58: a restart of the engine leaves the request open, and nothing says whether it was
+  // answered meanwhile. That is no guess of who asks, so strict attribution keeps it.
+  it.each([false, true])(
+    "says a wait that became uncertain as a possible one, silently in its place (strict %s)",
+    async (strict) => {
+      getSettingsStore().set("strictAttribution", strict);
+      onTestFinished(() => getSettingsStore().set("strictAttribution", false));
+      await announced();
+      // The engine restarts: the feed is lost, and comes back with the request kept.
+      act(() => store.setState({ ready: false }));
+      act(() => store.setState({ ready: true }));
+      const kept = { ...notice, waitUncertain: true as const };
+      told(kept);
+      expect(shown).toHaveLength(2);
+      expect(shown[1]).toMatchObject({ tag: shown[0]?.tag, silent: true, closed: false });
+      expect(shown[1]?.body).toMatch(/^Possibly needs you · /u);
+      told(kept);
+      expect(shown).toHaveLength(2);
+    },
+  );
+
+  // Where the page is only told that somebody is needed, one notice counts many, as certain ones.
+  it.each([{ heuristic: true }, { waitUncertain: true as const }])(
+    "closes the notice of many once one it counted as certain is not: %o",
+    async (doubt) => {
+      await render(<Fed store={store} />);
+      act(() => store.setState({ feed: {}, ready: true }));
+      const [first, ...rest] = [1, 2, 3, 4, 5, 6].map((n) => record(`a${n}`, `r${n}`)) as Told[];
+      const guess = { ...(rest.pop() as Told), heuristic: true };
+      told(first as Told, ...rest, guess);
+      await expect.poll(() => shown.length).toBe(1);
+      // One counted as a guess already changes nothing.
+      told(first as Told, ...rest.map((r) => ({ ...r })), guess);
+      expect(shown[0]?.closed).toBe(false);
+      told({ ...(first as Told), ...doubt }, ...rest, guess);
+      expect(shown.map((n) => n.closed)).toEqual([true]);
+    },
+  );
 
   it("only closes it where notifications have been turned off meanwhile", async () => {
     await announced();

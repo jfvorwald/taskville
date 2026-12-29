@@ -2,11 +2,11 @@
 // throwaway home with a short hold window, the recorded S-1 PermissionRequest payload adapted to a
 // throwaway project folder, and a fake Claude Code hook client that holds the connection open.
 
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { Database } from "../../../apps/engine/src/storage/sqlite.ts";
 
 export const REPO = resolve(import.meta.dirname, "../../..");
@@ -62,7 +62,7 @@ export interface PermissionEngine {
 /** Starts `taskville serve --headless` with a short hold window and waits for its pairing URL. */
 export async function startPermissionEngine(
   holdWindowSeconds = HOLD_WINDOW_SECONDS,
-  options: { root?: string; keepRoot?: boolean } = {},
+  options: { root?: string; keepRoot?: boolean; port?: number } = {},
 ): Promise<PermissionEngine> {
   const root = options.root ?? mkdtempSync(join(tmpdir(), "taskville-permission-e2e-"));
   const home = join(root, "home");
@@ -72,7 +72,8 @@ export async function startPermissionEngine(
   writeFileSync(join(home, "config.json"), JSON.stringify({ bridge: { holdWindowSeconds } }), {
     mode: 0o600,
   });
-  const port = await freePort();
+  // A second start of one home keeps the port, so that an open page finds it again.
+  const port = options.port ?? (await freePort());
   const child = spawn(
     process.execPath,
     [CLI_MAIN, "serve", "--headless", "--home", home, "--port", String(port)],
@@ -244,3 +245,11 @@ export function logEvents(home: string, projectId = PROJECT_ID): LoggedEvent[] {
 
 export const eventsOfType = (home: string, type: string): LoggedEvent[] =>
   logEvents(home).filter((e) => e.type === type);
+
+/** `taskville requests --json` against the engine of `home`, as the user runs it. */
+export function listedRequests(engine: PermissionEngine): Record<string, unknown>[] {
+  const args = [CLI_MAIN, "requests", "--json", "--home", engine.home];
+  const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dirname(engine.home) };
+  const out = execFileSync(process.execPath, args, { env, encoding: "utf8", timeout: 20_000 });
+  return (JSON.parse(out) as { requests: Record<string, unknown>[] }).requests;
+}

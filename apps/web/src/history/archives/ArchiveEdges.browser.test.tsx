@@ -186,7 +186,9 @@ describe("crew runs across windows", () => {
     const bar = page.getByRole("img", { name: /Late worker/ });
     await expect.element(bar).toBeVisible();
     const label = (bar.element() as HTMLElement).getAttribute("aria-label") ?? "";
-    expect(label).toContain(new Date(occurred(REGISTERED)).toLocaleString());
+    expect(label).toContain(
+      new Date(occurred(REGISTERED)).toLocaleString(undefined, { hourCycle: "h23" }),
+    );
   }, 120_000);
 });
 
@@ -259,11 +261,11 @@ describe("crew runs resolved from before the window", () => {
     await expect.element(bar(/Worker A/)).toBeVisible();
     await expect
       .poll(() => barLabel(/Worker A/))
-      .toContain(new Date(occurred(10)).toLocaleString());
+      .toContain(new Date(occurred(10)).toLocaleString(undefined, { hourCycle: "h23" }));
     await expect.poll(() => barLabel(/Worker A/)).toContain(`ran ${(7_000 - 10) * 60}s`);
     await expect
       .poll(() => barLabel(/Worker B/))
-      .toContain(new Date(occurred(20)).toLocaleString());
+      .toContain(new Date(occurred(20)).toLocaleString(undefined, { hourCycle: "h23" }));
     await expect.poll(() => barLabel(/Worker B/)).toContain(`ran ${(COUNT - 100 - 20) * 60}s`);
   }, 120_000);
 
@@ -278,7 +280,7 @@ describe("crew runs resolved from before the window", () => {
     await expect.element(bar(/Recorded worker/)).toBeVisible();
     await expect
       .poll(() => barLabel(/Recorded worker/))
-      .toContain(new Date(occurred(10)).toLocaleString());
+      .toContain(new Date(occurred(10)).toLocaleString(undefined, { hourCycle: "h23" }));
     await expect
       .poll(() => barLabel(/Recorded worker/))
       .toContain(`ran ${(COUNT - 100 - 10) * 60}s`);

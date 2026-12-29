@@ -23,7 +23,8 @@ export function bubbleCandidates(
   const seen = new Set<string>();
   const candidates: BubbleCandidate[] = [];
   for (const record of records) {
-    if (seen.has(record.agentId)) continue;
+    // A bubble states a wait as fact, and of this one nobody knows that (M11.58).
+    if (record.waitUncertain === true || seen.has(record.agentId)) continue;
     if (record.level === "waiting" && record.agentId !== selectedAgentId) continue;
     const sinceMs = Date.parse(record.since);
     if (Number.isNaN(sinceMs)) continue;

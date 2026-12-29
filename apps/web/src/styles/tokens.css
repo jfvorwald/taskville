@@ -32,6 +32,9 @@
    1.7, so that type and cards grow on a monitor. */
 :root {
   --tv-u: clamp(1px, min(100vw / 1440, 100vh / 900), 1.7px);
+  /* The browser's own text size, for words over the city and around it: as far as the window has
+     room, so by half again at 1440 and to twice from 1867 on (M11.59). */
+  --tv-words: min(0.875rem, 1.5vw);
 }
 
 /* Under the desktop size (M11.18): the header's height, and the short city's. */

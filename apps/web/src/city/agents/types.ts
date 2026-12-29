@@ -26,6 +26,8 @@ export interface AttentionView {
   readonly detail?: string;
   /** True for guesses (silent trouble). The label says so through `detail`. */
   readonly heuristic?: boolean;
+  /** The wait may be over (M11.58). */
+  readonly waitUncertain?: boolean;
   /** The domain attention kind (such as "permission" or "silent"); picks the emote. */
   readonly kind?: string;
   /** When the record began, epoch milliseconds; the pulse runs on the time since. */

@@ -2,6 +2,7 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -13,12 +14,21 @@ import {
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { _electron, type ElectronApplication, type Page } from "playwright";
+import { freePort } from "../../cli/test/free-port.ts";
+import { runPowerShell } from "../../engine/src/config/private-files.ts";
 
-const APP = fileURLToPath(new URL("../", import.meta.url));
+export { freePort };
+
+export const WINDOWS = process.platform === "win32";
+
+// With no separator at its end: on Windows Playwright starts Electron through cmd.exe, where a
+// backslash before the closing quote takes the quote with it.
+const APP = resolve(fileURLToPath(new URL("../", import.meta.url)));
+const PARENT_PORT = new URL("./parent-port.ts", import.meta.url).href;
 const CLI = fileURLToPath(new URL("../../cli/src/main.ts", import.meta.url));
 const LAUNCHER = fileURLToPath(new URL("../scripts/desktop.ts", import.meta.url));
 const ELECTRON = process.env.TASKVILLE_ELECTRON as string;
@@ -38,10 +48,7 @@ export const TRAY = SCREEN.length === 0;
 /** A tray can only be made where there is a screen to be had, be it a virtual one. */
 export const TRAY_RUNS = process.platform !== "linux" || Boolean(process.env.DISPLAY);
 
-/** The engine refuses to run on Windows itself (contracts/cli.md): tests that start one do not. */
-export const ENGINE_RUNS = process.platform !== "win32";
-
-export const scratch = mkdtempSync(join(tmpdir(), "tv-desktop-e2e-"));
+export const scratch = mkdtempSync(join(tmpdir(), "tv-app-"));
 const cleanups: (() => unknown)[] = [];
 export async function cleanUp(): Promise<void> {
   for (const stop of cleanups.splice(0).reverse()) await stop();
@@ -54,14 +61,6 @@ export function folder(name: string): string {
   const path = join(scratch, `${name}-${++folders}`);
   mkdirSync(path, { mode: 0o700 });
   return path;
-}
-
-export async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((done) => server.close(done));
-  return port;
 }
 
 export async function until<T>(
@@ -80,6 +79,145 @@ export async function until<T>(
   }
 }
 
+function powershell(script: string, env: Record<string, string> = {}): string {
+  const printed = runPowerShell(script, env);
+  if (printed === undefined) throw new Error(`PowerShell did not do as asked: ${script}`);
+  return printed;
+}
+
+/** Stops a process as `kill -STOP` does, and returns what lets it go on. */
+export function suspend(pid: number): () => void {
+  if (!WINDOWS) {
+    process.kill(pid, "SIGSTOP");
+    return () => void process.kill(pid, "SIGCONT");
+  }
+  // Windows has no such signal. ntdll has the two calls.
+  const call = (name: string) =>
+    powershell(
+      "$nt = Add-Type -Namespace Tv -Name Nt -PassThru -MemberDefinition $env:TV_MEMBER; " +
+        `if ($nt::${name}((Get-Process -Id ${pid}).Handle) -ne 0) { exit 1 }`,
+      { TV_MEMBER: `[DllImport("ntdll.dll")] public static extern int ${name}(IntPtr process);` },
+    );
+  call("NtSuspendProcess");
+  return () => void call("NtResumeProcess");
+}
+
+/** A program at `path` that leaves the file `mark` behind it and fails. */
+export function markingProgram(path: string, mark: string): void {
+  if (!WINDOWS) {
+    writeFileSync(path, `#!/bin/sh\n: > '${mark}'\nexit 1\n`, { mode: 0o755 });
+    return;
+  }
+  compiled(
+    path,
+    `public class Mark { public static int Main() { System.IO.File.WriteAllText(@"${mark}", ""); return 1; } }`,
+  );
+}
+
+/** Windows starts a program by name only if it is one: a small one is compiled, at `path`.exe. */
+function compiled(path: string, source: string): string {
+  powershell(
+    "Add-Type -TypeDefinition $env:TV_SOURCE -OutputType ConsoleApplication -OutputAssembly $env:TV_OUT",
+    { TV_SOURCE: source, TV_OUT: `${path}.exe` },
+  );
+  return `${path}.exe`;
+}
+
+/** A Node that is slow to start: what the app runs with it takes a while. */
+export function slowNode(): string {
+  const node = join(folder("node"), "node");
+  if (!WINDOWS) {
+    writeFileSync(node, `#!/bin/sh\nsleep 3\nexec '${process.execPath}' "$@"\n`, { mode: 0o700 });
+    return node;
+  }
+  // It waits, then runs Node with what it was given after its own name, on its own three streams.
+  return compiled(
+    node,
+    `public class Slow {
+  public static int Main() {
+    System.Threading.Thread.Sleep(3000);
+    var line = System.Environment.CommandLine;
+    var rest = line.Substring(line.StartsWith("\\"") ? line.IndexOf('"', 1) + 1 : line.IndexOf(' '));
+    var start = new System.Diagnostics.ProcessStartInfo(@"${process.execPath}", rest);
+    start.UseShellExecute = false;
+    var real = System.Diagnostics.Process.Start(start);
+    real.WaitForExit();
+    return real.ExitCode;
+  }
+}`,
+  );
+}
+
+/**
+ * A `pnpm` that never comes to the end of its build, to put before the real one: it starts one
+ * more program, as a build does. `env` also names a web client that is not built, so `taskville
+ * start` builds it; nothing of this checkout is built or emptied.
+ */
+export function slowBuild() {
+  const dir = folder("pnpm");
+  const script = join(dir, "build.cjs");
+  const ran = join(dir, "pids");
+  writeFileSync(
+    script,
+    `const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const more = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+fs.writeFileSync(${JSON.stringify(`${ran}.new`)}, process.pid + " " + more.pid);
+fs.renameSync(${JSON.stringify(`${ran}.new`)}, ${JSON.stringify(ran)});
+setInterval(() => {}, 1000);
+`,
+  );
+  if (WINDOWS) {
+    writeFileSync(join(dir, "pnpm.cmd"), `@"${process.execPath}" "${script}" %*\r\n`);
+  } else {
+    writeFileSync(join(dir, "pnpm"), `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`, {
+      mode: 0o700,
+    });
+  }
+  const pids = () =>
+    existsSync(ran) ? readFileSync(ran, "utf8").split(" ").map(Number) : undefined;
+  // A test that fails leaves nothing running.
+  cleanups.push(() => {
+    for (const pid of pids() ?? []) if (alive(pid)) process.kill(pid, "SIGKILL");
+  });
+  const path = Object.keys(process.env).find((name) => name.toUpperCase() === "PATH") ?? "PATH";
+  const env = {
+    [path]: `${dir}${delimiter}${process.env[path]}`,
+    TASKVILLE_WEB_DIR: folder("noweb"),
+  };
+  return { env, pids };
+}
+
+export function alive(pid: number): boolean {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+}
+
+/** `env` on top of this process's own. Windows takes no notice of the case of a name. */
+function environment(env: Record<string, string> = {}): Record<string, string> {
+  const all = { ...(process.env as Record<string, string>) };
+  if (!WINDOWS) return { ...all, ...env };
+  // A test names the person's folder as `HOME`; on Windows it is `USERPROFILE`.
+  const more = env.HOME === undefined ? env : { USERPROFILE: env.HOME, ...env };
+  const named = new Set(Object.keys(more).map((name) => name.toUpperCase()));
+  for (const name of Object.keys(all)) if (named.has(name.toUpperCase())) delete all[name];
+  return { ...all, ...more };
+}
+
+const system32 = (program: string) =>
+  join(process.env.SystemRoot ?? "C:\\Windows", "System32", program);
+
+/** Takes back what `letOthersRead` gave. */
+export function shutOthersOut(path: string): void {
+  if (!WINDOWS) chmodSync(path, 0o700);
+  else {
+    execFileSync(system32("icacls.exe"), [path, "/remove:g", "*S-1-1-0"], { stdio: "ignore" });
+  }
+}
+
 export const answering = async (origin: string): Promise<boolean> =>
   fetch(`${origin}/health`).then(
     () => true,
@@ -88,12 +226,13 @@ export const answering = async (origin: string): Promise<boolean> =>
 
 /** `taskville serve --headless`, as a person has it in a terminal. */
 export async function serve(home: string, port: number) {
-  if (!ENGINE_RUNS) throw new Error("no engine runs here: skip this test with ENGINE_RUNS");
   let out = "";
+  // Windows has no signal to ask it to stop with: it is asked there as the app asks its own.
+  const asked = WINDOWS ? ["--import", PARENT_PORT] : [];
   const child: ChildProcess = spawn(
     process.execPath,
-    [CLI, "serve", "--headless", "--home", home, "--port", String(port)],
-    { stdio: ["ignore", "pipe", "pipe"] },
+    [...asked, CLI, "serve", "--headless", "--home", home, "--port", String(port)],
+    { stdio: ["ignore", "pipe", "pipe", ...(WINDOWS ? (["ipc"] as const) : [])] },
   );
   child.stdout?.on("data", (chunk) => {
     out += chunk;
@@ -101,7 +240,11 @@ export async function serve(home: string, port: number) {
   child.stderr?.resume();
   const exited = new Promise((done) => child.once("exit", done));
   const stop = async () => {
-    if (child.exitCode === null) child.kill("SIGINT");
+    if (child.exitCode === null) {
+      // The channel of one that a test has killed takes nothing.
+      if (WINDOWS) child.send("stop", () => {});
+      else child.kill("SIGINT");
+    }
     await exited;
   };
   cleanups.push(stop);
@@ -251,7 +394,9 @@ export async function impostor(
       response.end('{"error":{"code":"unauthorized"}}');
     } else answer(request, response);
   });
-  await new Promise<void>((done) => server.listen(port, "127.0.0.1", done));
+  // A test may close it and start an engine where it was.
+  const wanted = port || (await freePort());
+  await new Promise<void>((done) => server.listen(wanted, "127.0.0.1", done));
   const close = () =>
     new Promise<void>((done) => {
       server.close(() => done());
@@ -307,6 +452,87 @@ function standIn(profile: string): string {
 }
 
 /**
+ * A module for the main process of an app started from a terminal, where no test drives it.
+ * `profile` becomes its profile (on Windows no script can stand for Electron and add a switch), and
+ * `seen` is written with what its windows say.
+ */
+function preload(profile: string | undefined, seen: string | undefined): string {
+  const file = join(folder("preload"), "app.cjs");
+  writeFileSync(
+    file,
+    `if (process.type === "browser") {
+  const [profile, seen] = ${JSON.stringify([profile, seen])};
+  // \`electron\` is not to be had until the preload is done.
+  setImmediate(() => {
+    const { app, webContents } = require("electron");
+    if (profile !== null) app.setPath("userData", profile);
+    if (seen === null) return;
+    setInterval(async () => {
+      if (!app.isReady()) return;
+      const said = webContents.getAllWebContents().map((one) =>
+        one.executeJavaScript("document.body.innerText").catch(() => ""),
+      );
+      require("node:fs").writeFileSync(seen, (await Promise.all(said)).join("\\n"));
+    }, 200).unref();
+  });
+}
+`,
+  );
+  return `--require=${JSON.stringify(file.replaceAll("\\", "/"))}`;
+}
+
+const CONSOLE_CALLS = ["FreeConsole()", "AttachConsole(uint pid)"]
+  .concat("SetConsoleCtrlHandler(System.IntPtr handler, bool add)")
+  .concat("GenerateConsoleCtrlEvent(uint type, uint group)")
+  .map((call) => `[DllImport("kernel32.dll")] public static extern bool ${call};`)
+  .join(" ");
+
+/** Where a command is run from a terminal, and `seen`, a file to write what the app then says. */
+interface Where {
+  cwd?: string;
+  env?: Record<string, string>;
+  seen?: string;
+}
+
+/** `startFromTerminal` on Windows: a console of its own, and the Ctrl-C that its keys would give. */
+function inConsole(args: string[], profile: string, where: Where) {
+  const pid = Number(
+    powershell(
+      "$p = Start-Process -FilePath $env:TV_NODE -ArgumentList $env:TV_ARGS " +
+        "-WorkingDirectory $env:TV_CWD -WindowStyle Hidden -PassThru; [Console]::Out.Write($p.Id)",
+      {
+        ...where.env,
+        NODE_OPTIONS: preload(profile, where.seen),
+        TV_NODE: process.execPath,
+        TV_ARGS: args.map((one) => `"${one}"`).join(" "),
+        TV_CWD: where.cwd ?? process.cwd(),
+      },
+    ),
+  );
+  const running = () => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  cleanups.push(() => {
+    if (running()) execFileSync(system32("taskkill.exe"), ["/T", "/F", "/PID", String(pid)]);
+  });
+  const ctrlC = async () => {
+    powershell(
+      "$k = Add-Type -Namespace Tv -Name K -PassThru -MemberDefinition $env:TV_MEMBER; " +
+        `$k::FreeConsole(); if (-not $k::AttachConsole(${pid})) { exit 1 }; ` +
+        "$k::SetConsoleCtrlHandler([IntPtr]::Zero, $true); " +
+        "$sent = $k::GenerateConsoleCtrlEvent(0, 0); Start-Sleep 1; if (-not $sent) { exit 1 }",
+      { TV_MEMBER: CONSOLE_CALLS },
+    );
+    await until("the command to end", () => !running());
+  };
+  return { ctrlC };
+}
+
+/**
  * `pnpm desktop` in a terminal of its own, with `more` on its command line; `--home` only where one
  * is given. `ctrlC` signals its whole process group, as a terminal does, and resolves when the
  * command has ended.
@@ -314,10 +540,12 @@ function standIn(profile: string): string {
 export function startFromTerminal(
   { home, port, profile }: Omit<Launch, "home"> & { home?: string },
   more: string[] = [],
-  where: { cwd?: string; env?: Record<string, string> } = {},
+  where: Where = {},
 ) {
   const named = home === undefined ? [] : ["--home", home];
-  const child = spawn(process.execPath, [LAUNCHER, ...named, "--port", String(port), ...more], {
+  const args = [LAUNCHER, ...named, "--port", String(port), ...more];
+  if (WINDOWS) return inConsole(args, profile, where);
+  const child = spawn(process.execPath, args, {
     detached: true,
     stdio: "ignore",
     cwd: where.cwd,
@@ -325,6 +553,7 @@ export function startFromTerminal(
       ...process.env,
       XDG_CONFIG_HOME: config,
       ...where.env,
+      ...(where.seen === undefined ? {} : { NODE_OPTIONS: preload(undefined, where.seen) }),
       ELECTRON_OVERRIDE_DIST_PATH: standIn(profile),
     },
   });
@@ -347,8 +576,11 @@ export async function startApp(launch: Launch) {
   const app: ElectronApplication = await _electron.launch({
     executablePath: ELECTRON,
     args: argv(launch),
-    env: { ...(process.env as Record<string, string>), XDG_CONFIG_HOME: config, ...launch.env },
+    env: environment({ XDG_CONFIG_HOME: config, ...launch.env }),
   });
+  // On Windows Playwright's child is the cmd.exe it started the app with: the app says who it is.
+  const pid = await app.evaluate(() => process.pid);
+  const kill = () => void process.kill(pid, "SIGKILL");
   let output = "";
   app.process().stdout?.on("data", (chunk) => {
     output += chunk;
@@ -363,7 +595,7 @@ export async function startApp(launch: Launch) {
   const close = async () => {
     if (!open) return;
     // An app that will not close is a failed test, not a process left behind.
-    const stuck = setTimeout(() => app.process().kill("SIGKILL"), 15_000);
+    const stuck = setTimeout(kill, 15_000);
     await app.close();
     clearTimeout(stuck);
   };
@@ -447,22 +679,56 @@ export async function startApp(launch: Launch) {
         ?.webContents.session.storagePath?.split(/[\\/]/)
         .pop(),
     );
-  return { app, appUntil, seen, city, ownPage, shownAddress, storeOf, close, output: () => output };
+  /** The engine the app has started, or is starting: its utility process. */
+  const enginePid = () =>
+    app.evaluate(
+      ({ app: electron }) =>
+        electron.getAppMetrics().find((one) => one.name === "Taskville engine")?.pid,
+    );
+  return {
+    app,
+    appUntil,
+    enginePid,
+    running: () => alive(pid),
+    seen,
+    city,
+    ownPage,
+    shownAddress,
+    storeOf,
+    close,
+    kill,
+    output: () => output,
+  };
 }
 
-/** Where `secret` was written: in any file below `dirs`, as bytes or as UTF-16. */
-export function filesHolding(secret: string, ...dirs: string[]): string[] {
+/**
+ * Where `secret` was written: in any file below `dirs`, as bytes or as UTF-16. While a program
+ * runs, Windows lets no other read some of its files: with `running` those are passed over, and a
+ * test looks again once the program has ended.
+ */
+export function filesHolding(secret: string, dirs: string[], running = false): string[] {
   const forms = [Buffer.from(secret, "latin1"), Buffer.from(secret, "utf16le")];
+  const read = (path: string): Buffer => {
+    try {
+      return readFileSync(path);
+    } catch (error) {
+      const held = WINDOWS && running && (error as NodeJS.ErrnoException).code === "EBUSY";
+      if (!held) throw error;
+      return Buffer.alloc(0);
+    }
+  };
   return dirs.flatMap((dir) =>
     readdirSync(dir, { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile())
       .map((entry) => join(entry.parentPath, entry.name))
       .filter((path) => {
-        const bytes = readFileSync(path);
+        const bytes = read(path);
         return forms.some((form) => bytes.includes(form));
       }),
   );
 }
 
 export const processList = (): string =>
-  execFileSync("ps", ["-ww", "-eo", "args"], { encoding: "utf8" });
+  WINDOWS
+    ? powershell("Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }")
+    : execFileSync("ps", ["-ww", "-eo", "args"], { encoding: "utf8" });

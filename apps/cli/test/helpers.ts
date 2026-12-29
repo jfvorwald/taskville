@@ -1,10 +1,11 @@
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import type { RequestListener } from "node:http";
-import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { engineProof } from "@taskville/engine/src/auth/proof.ts";
 import { type Io, run } from "../src/main.ts";
+
+export { freePort, freePorts } from "./free-port.ts";
 
 export const FIXTURES = join(import.meta.dirname, "..", "..", "..", "fixtures", "events");
 export const GOLDEN = join(import.meta.dirname, "golden");
@@ -18,43 +19,6 @@ export function tempDir(prefix = "tv-cli-"): { path: string; remove: () => void 
 export function realTempDir(prefix?: string): ReturnType<typeof tempDir> {
   const { path, remove } = tempDir(prefix);
   return { path: realpathSync.native(path), remove };
-}
-
-/** A port that was free a moment ago (the engine needs a fixed port for its Host check). */
-export function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      const port = typeof address === "object" && address !== null ? address.port : 0;
-      server.close(() => resolve(port));
-    });
-  });
-}
-
-/** `count` distinct ports, all held open together so none repeats. */
-export async function freePorts(count: number): Promise<number[]> {
-  const servers: Server[] = [];
-  try {
-    return await Promise.all(
-      Array.from(
-        { length: count },
-        () =>
-          new Promise<number>((resolve, reject) => {
-            const server = createServer();
-            servers.push(server);
-            server.once("error", reject);
-            server.listen(0, "127.0.0.1", () => {
-              const address = server.address();
-              resolve(typeof address === "object" && address !== null ? address.port : 0);
-            });
-          }),
-      ),
-    );
-  } finally {
-    await Promise.all(servers.map((s) => new Promise((done) => s.close(done))));
-  }
 }
 
 /** The key in the record of a scripted engine. */

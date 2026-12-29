@@ -59,7 +59,8 @@ function tryCreate(path: string): string | undefined {
     closeSync(fd);
     // Never leave a partial file behind: it would block every later start.
     unlinkSync(path);
-    throw err;
+    // A write to an open file names no path, and whoever says it has to name the file.
+    throw err instanceof Error ? Object.assign(err, { path }) : err;
   }
   closeSync(fd);
   return token;

@@ -1,7 +1,9 @@
 // Open at login (M13.06): the Linux autostart file, and what is started.
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import {
   desktopEntry,
   loginCommand,
@@ -99,13 +101,26 @@ describe("what is started at login", () => {
     expect(startFiles({ ...built, platform })).toEqual([{ path: "/x/electron", run: true }]);
   });
 
-  // Under the temporary folder, where anybody may take a name that is given up.
+  // The temporary folder itself is anybody's on Linux, but this account's alone on a Mac.
   it.skipIf(process.platform === "win32")("says why a place others can write is refused", () => {
-    const node = join(tmpdir(), "no-such-node");
+    const open = mkdtempSync(join(tmpdir(), "taskville-open-"));
+    onTestFinished(() => rmSync(open, { recursive: true }));
+    chmodSync(open, 0o777);
+    const node = join(open, "no-such-node");
     expect(startProblem([{ path: node, run: true }], "linux")).toMatch(
       /is writable by other accounts/,
     );
     expect(startProblem([], "linux")).toBeUndefined();
+  });
+
+  // An access list opens a file whose mode does not (M13.15): a real one, so only on a Mac.
+  it.runIf(process.platform === "darwin")("refuses a file an access list opens", () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "taskville-login-")));
+    const file = join(dir, "start");
+    writeFileSync(file, "", { mode: 0o755 });
+    execFileSync("/bin/chmod", ["+a", "nobody allow write", file]);
+    expect(startProblem([{ path: file, run: true }], "darwin")).toContain(`chmod -N ${file} `);
+    rmSync(dir, { recursive: true });
   });
 
   it.each([

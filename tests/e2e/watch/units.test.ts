@@ -2,13 +2,15 @@
 
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, describe, expect, it } from "vitest";
 import type { WatchState } from "../../../packages/protocol/src/watch.ts";
 import { settled } from "./lib/audit.ts";
 import type { Engine } from "./lib/engine.ts";
-import { Stack, until } from "./lib/proc.ts";
+import { removeFolder, Stack, throwaway, until } from "./lib/proc.ts";
 import { viewer } from "./lib/relay.ts";
 import { exampleState } from "./lib/rigs.ts";
 import { sampled } from "./lib/rss.ts";
@@ -145,4 +147,40 @@ describe("a stage whose start fails", () => {
     await expect(started).rejects.toThrow();
     expect(closed).toBe(true);
   }, 60_000);
+});
+
+describe("a throwaway folder", () => {
+  // Node's rmSync says nothing and leaves the folder where what it was about to remove is gone
+  // already: a worker of Vitest that is tidying up while the runner does.
+  it("goes also where another process removes what is in it at the same time", async () => {
+    const stack = new Stack();
+    const other = `
+      const [folder, ms] = process.argv.slice(1);
+      process.stdout.write("go");
+      const start = Date.now() + Number(ms);
+      while (Date.now() < start);
+      require("node:fs").rmSync(folder, { recursive: true, force: true });`;
+    try {
+      for (let round = 0; round < 20; round++) {
+        const folder = throwaway(stack);
+        const inner = join(folder, "inner");
+        for (const each of ["a", "b", "c", "d", "e", "f"]) {
+          mkdirSync(join(inner, each), { recursive: true });
+          for (let n = 0; n < 40; n++) writeFileSync(join(inner, each, `${n}`), "x");
+        }
+        const remover = spawn(process.execPath, ["-e", other, inner, String(round % 6)], {
+          stdio: ["ignore", "pipe", "inherit"],
+        });
+        const ended = once(remover, "close");
+        await once(remover.stdout, "data");
+        const start = performance.now() + 3;
+        while (performance.now() < start);
+        removeFolder(folder);
+        expect(existsSync(folder)).toBe(false);
+        await ended;
+      }
+    } finally {
+      await stack.close();
+    }
+  });
 });

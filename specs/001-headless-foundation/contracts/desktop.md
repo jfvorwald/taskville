@@ -8,12 +8,14 @@ no token and hands out no pairing code.
 | Command | Behavior |
 | --- | --- |
 | `pnpm desktop [--home <dir>] [--port N]` | Starts the app from a checkout. Only these two options are passed on; anything else is left out, and the command says so. `--home` defaults to `$TASKVILLE_HOME` or `~/.taskville`; the option and the variable are read as the engine reads them (`~` is your home folder), a relative path from the folder `pnpm` was run in. `--port` is the port of an engine the app starts and the port it looks at for a running one (default: the home's configuration, then 4807). The first run fetches Electron |
-| `pnpm test:desktop [vitest options]` | Fetches Electron if needed, builds the web client, typechecks `apps/desktop` and runs the real app against real engines with homes of their own under `$TMPDIR`. On Linux no window is put on a screen (`TASKVILLE_DESKTOP_SHOW=1` shows them); elsewhere they are shown. On Windows itself, where no engine runs, the tests that need one are skipped and the rest run against stand-in servers |
+| `pnpm test:desktop [vitest options]` | Fetches Electron if needed, builds the web client, typechecks `apps/desktop` and runs the real app against real engines with homes of their own under `$TMPDIR`. On Linux no window is put on a screen (`TASKVILLE_DESKTOP_SHOW=1` shows them); elsewhere they are shown. On Windows they have been run on GitHub's Windows machine. What has another shape there is tested in that shape (who may open a file is asked of the access list, not of the mode), and a test that cannot run there says why beside it |
 
 A second start with the same profile brings the first window forward, says on the terminal that its
 own `--home` and `--port` are not used, and exits 0. Closing the window leaves the app running
 ([Closing and quitting](#closing-and-quitting)). Ctrl-C in the terminal ends it, and the engine it
-started removes its `engine.json`.
+started removes its `engine.json`. Windows would end the app at once at a Ctrl-C: there the
+command starts it in a group of its own, where it hears none, and asks it to quit on a channel
+that only the command holds. A second Ctrl-C ends it at once.
 
 ## Electron
 
@@ -34,8 +36,13 @@ plain file of this account, writable by others or a link). The same where the ho
 cannot be looked at (a folder on the way may not be searched): only what is not there is no
 record; a record that is read and is not one (see cli.md) is as none. `taskville start` says the
 same and exits 1. A home of this account that others can write and that holds no `engine.json` is used: the
-engine's start tightens it to 0700. A record that others can merely read is believed. On Windows
-the owner is not checked here (M13.02).
+engine's start tightens it to 0700. A record that others can merely read is believed.
+
+On Windows the access lists are asked instead (M13.02). A home or a record that another account
+may open, also only to read, is refused, and so is a home that is a link, on a network drive or on
+a drive that keeps no access lists. A folder that was there is not tightened. Where the home is a
+link, on a share or on a network drive, the window says why, nothing in the app looks at its path
+again, and "Open at login" is not offered. `pnpm desktop` hands the path on as it was given.
 
 Then, in this order:
 
@@ -66,8 +73,20 @@ on, and the link is in no argument, log, title or file of the app, nor in a warn
 the start fails, the app's page says why in one sentence, with a button to try again and the field
 for a link.
 
-An engine the app started ends with the app. If it dies, the page says so and offers to start it
-again. An engine that was running already is never stopped by the app.
+An engine the app started ends with the app. The app asks it to stop with a message on the port
+between a utility process and the process that started it (`process.parentPort`), which nobody
+else holds: there is no route, file or network port for it, and it is the same on every system,
+since Windows has no signal to send. An engine that has not ended 5 s later is killed. If it dies
+by itself, the page says so and offers to start it again. An engine that was running already is
+never stopped by the app.
+
+That holds from the moment the app starts the process, not only from its link. Quit in the middle
+of a start asks the engine to stop in the same way, waits for it the same 5 s, however often Quit
+is asked for, and shows no error of the start. An engine that is still building the web client
+(the first start of a checkout) ends the build and every process of it, and leaves no record and no
+lock. `taskville start` in a terminal does the same on Ctrl-C. One that hangs and is killed after
+those 5 s can do neither: its build runs to its own end, and the next start takes over the lock, as
+it does any whose process is gone.
 
 ## The proof
 

@@ -12,6 +12,9 @@ const windows = process.platform === "win32";
 // Windows may hand out the temporary folder by its short name (RUNNER~1), and Taskville answers
 // with the long one. The tests work under the long one.
 if (windows) process.env.TEMP = process.env.TMP = realpathSync.native(tmpdir());
+// A Mac's temporary folder lies behind a link (/var), which the tests of the Windows rules would
+// meet in the sandboxes they make. The same there.
+if (process.platform === "darwin") process.env.TMPDIR = realpathSync.native(tmpdir());
 
 /** Test files with nothing to run on Windows, by project. */
 const notOnWindows: Record<string, string[]> = {
@@ -36,6 +39,8 @@ export default defineConfig({
         // GitHub's machines take two to three times as long as a developer's, and some tests walk
         // every way through the town. The limit is there to end a test that hangs, not to time one.
         testTimeout: 20_000,
+        // Clearing up after a test that writes a lot took more than 10 s on their Windows.
+        hookTimeout: 60_000,
       },
     })),
   },

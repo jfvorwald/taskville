@@ -87,6 +87,13 @@
   pointer-events: auto;
 }
 
+/* A card and a line of the list grow with the browser's text too (M11.59). The row for those
+   without a card keeps its size: its place is measured out before its words. */
+.card,
+.entry {
+  font-size: max(calc(14 * var(--tv-u, 1px)), var(--tv-words, 0px));
+}
+
 .card {
   position: absolute;
   top: 0;
@@ -190,8 +197,9 @@
   align-self: center;
   display: inline-grid;
   place-items: center;
-  min-width: calc(22 * var(--tv-u, 1px));
-  height: calc(22 * var(--tv-u, 1px));
+  /* 22 design pixels at the card's usual 14, and as much larger as its words. */
+  min-width: 1.5714em;
+  height: 1.5714em;
   padding-inline: 4px;
   border-radius: 5px;
   color: var(--tv-need-bg);
@@ -206,7 +214,7 @@
   max-width: calc(100% - 30px);
   white-space: normal;
   overflow-wrap: anywhere;
-  font-size: calc(15 * var(--tv-u, 1px));
+  font-size: 1.0714em;
   font-weight: 650;
 }
 
@@ -276,7 +284,7 @@
 
 .time {
   flex: none;
-  font-size: calc(15 * var(--tv-u, 1px));
+  font-size: 1.0714em;
   font-weight: 650;
   color: var(--tv-project, inherit);
 }
@@ -326,11 +334,11 @@
   -webkit-line-clamp: 3;
   line-clamp: 3;
   margin-top: 2px;
-  font-size: calc(15 * var(--tv-u, 1px));
+  font-size: 1.0714em;
 }
 
 .need .action {
-  font-size: calc(16 * var(--tv-u, 1px));
+  font-size: 1.1429em;
   font-weight: 650;
 }
 
@@ -406,14 +414,21 @@
   white-space: nowrap;
 }
 
+/* How many one robot asks, after the number of its first card (M11.59). */
+.askMany {
+  margin-inline-start: 3px;
+  font-weight: 400;
+}
+
 /* The card's number on the robot that asks: small, in the request's colour, with a dark edge. */
 .askMark {
   position: absolute;
   top: 0;
   left: 0;
   box-sizing: border-box;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   min-width: calc(20 * var(--tv-u, 1px));
   height: calc(20 * var(--tv-u, 1px));
   padding-inline: 4px;
@@ -671,6 +686,25 @@
 .close ~ * > :first-child,
 .close ~ * > nav:first-child + header {
   padding-inline-end: 36px;
+}
+
+/* On the desktop the panels are rounded, and Close stands inside their corner; the agent panel is
+   itself 16 px inside its slot. A sheet runs to the window's edges (M11.59). */
+@media (min-width: 1190px) and (min-height: 705px) {
+  .close {
+    top: 8px;
+    right: 8px;
+  }
+
+  .close:has(~ [data-testid="agent-panel"]) {
+    top: 24px;
+    right: 24px;
+  }
+
+  .close ~ [data-testid="agent-panel"] > :first-child,
+  .close ~ [data-testid="agent-panel"] > nav:first-child + header {
+    padding-inline-end: 40px;
+  }
 }
 
 .close button {

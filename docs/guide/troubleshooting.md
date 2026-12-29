@@ -16,13 +16,13 @@ Each check, with its fix:
 | --- | --- | --- |
 | `node` | `Node <version> is outside <range>` | Install Node 26.8.2 or a later 26, for example `nvm install 26`, then run `pnpm bootstrap` again. |
 | `web` | `web client is not built` | Run `pnpm bootstrap`, or `pnpm --filter @taskville/web build` from the checkout. |
-| `engine` | `no engine is running` or `no answer from <url>` | Run `taskville start`. Use the same `--home` as the engine. |
+| `engine` | `no engine is running` or `no answer from <url>` | Run `taskville start`. Use the same `--home` as the engine. Where the message goes on to name a database, or says that the engine cannot read one, follow the `fix:` line instead. |
 | `engine` | `the engine at <url> rejected the token in <home>` | Run `taskville start` with the same `--home` as the running engine. Doctor reads the token from that home. |
 | `hooks` | `no Claude Code hooks point at <home> and <url>` | Run `taskville init` in the repository, or `taskville install claude-code --scope user` (or `--scope project`). |
 | `shim` | `<path> is missing` or `is not executable` | Run `taskville install claude-code --scope user` again. |
 | `curl` | `curl is not on PATH` | Install `curl` with your package manager. The hook shim needs it. |
 | `project` | `this folder is not in any project` | Run `taskville init` in the repository. Doctor finds project hooks from any subfolder. |
-| `project` | `could not list projects` | Run `taskville start`, then check the engine check. |
+| `project` | `could not list projects` | Fix the `engine` check; the `fix:` line is the same. |
 
 ## Other problems
 

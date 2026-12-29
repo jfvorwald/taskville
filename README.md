@@ -97,6 +97,8 @@ The **[user guide](docs/guide/README.md)** covers [install](docs/guide/install.m
 
 From a checkout, `pnpm desktop` opens the city in a window of its own. It uses the engine that is running or starts one, and pairs as a browser does. The first run downloads Electron; `pnpm install` does not. On Linux it needs `libnss3` and `libasound2t64`. After pulling new code, rebuild the web client (`pnpm --filter @taskville/web build`). Details: [the desktop app's contract](specs/001-headless-foundation/contracts/desktop.md).
 
+On Windows itself the app has been tried on GitHub's Windows machine, by its tests. No person has yet started, paired, watched and answered with it there.
+
 Known limit: an engine the app knows only by its pairing link (one in WSL2 seen from Windows) is found again by its address, as in a browser, so whoever takes that port gets the session the app keeps for links. The other limits are in the contract.
 
 Run the project checks with `pnpm check` (typecheck, lint, and unit tests).

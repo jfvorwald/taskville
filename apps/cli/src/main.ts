@@ -1,7 +1,7 @@
 #!/usr/bin/env -S node --max-semi-space-size=8
 // `taskville`: the command-line client and the engine launcher (contracts/cli.md).
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,8 +12,8 @@ import { doctor } from "./commands/doctor.ts";
 import { events } from "./commands/events.ts";
 import { importCommand } from "./commands/import.ts";
 import { init } from "./commands/init.ts";
-import { install, uninstall } from "./commands/install.ts";
-import { installCodex, uninstallCodex } from "./commands/install-codex.ts";
+import { INSTALL_USAGE, install, UNINSTALL_USAGE, uninstall } from "./commands/install.ts";
+import * as codex from "./commands/install-codex.ts";
 import { project } from "./commands/projects.ts";
 import { requests } from "./commands/requests.ts";
 import { serve } from "./commands/serve.ts";
@@ -26,6 +26,7 @@ import { CliError, EXIT } from "./errors.ts";
 import { PACKAGE_ROOT } from "./package-root.ts";
 import { piped } from "./piped.ts";
 import { askHidden, askYes, firstLine } from "./watch/ask.ts";
+import { runSystem } from "./watch/keep/service.ts";
 
 // Before anything is started by name: `git` in `init`, the browser, `pnpm`.
 searchPathOnly();
@@ -34,6 +35,11 @@ searchPathOnly();
 const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
 export type { Io } from "./context.ts";
+
+/** As much of `process.parentPort` as is used here: plain Node has none. */
+interface ParentPort {
+  on(event: "message", listener: (message: { data: unknown }) => void): void;
+}
 
 function readField(file: string, field: string): string | undefined {
   try {
@@ -69,7 +75,8 @@ Commands:
   import git|transcripts [--project <id>] [--root <path>]   Import history into an archive timeline
       (you start it; transcripts are read for the root from CLAUDE_CONFIG_DIR or ~/.claude and stored redacted)
   unpair                                      Revoke every paired browser
-  watch on [--relay <url>] [--yes]            Show what would be shared with others, ask, and share it
+  watch on [--relay <url>] [--keep] [--yes]   Show what would be shared with others, ask, and share it
+                                              (--keep: again after a restart; shows what it writes)
   watch off | watch status                    End the sharing; what is shared now
   watch name [(--project <id> | --sessions) --name <name>]   The names the others see
   install claude-code|codex --scope user|project [--project-dir <dir>] [--yes] [--dry-run]
@@ -79,6 +86,38 @@ Commands:
 
 Global options: --home <dir>, --url <base>, --json
 `;
+
+/** What the system starts, and nobody has to type: told to who asks for it by name. */
+const STARTED = `  watch run [--home <dir>]                    What \`watch on --keep\` has the system start: shares what is kept`;
+
+/** The two tools take options of their own, which the one line of USAGE for both leaves out. */
+const TOOLS = [INSTALL_USAGE, UNINSTALL_USAGE, codex.INSTALL_USAGE, codex.UNINSTALL_USAGE].map(
+  (usage) => usage.replace("taskville", " "),
+);
+
+const isHelp = (arg: string | undefined): boolean => arg === "--help" || arg === "-h";
+
+/**
+ * The lines of USAGE about `name`: those about its subcommand `sub` where it has lines of its own,
+ * and all of them otherwise.
+ */
+function commandUsage(name: string, sub: string | undefined): string {
+  const [head, commands = "", globals] = USAGE.split(/\n\n(?:Commands:\n)?/);
+  const isOwn = (block: string) => block.startsWith(`  ${name} `);
+  const own = commands.split(/\n(?= {2}\S)/).filter(isOwn);
+  // A block's first line names what it is about, as in `watch off | watch status`.
+  const about = new RegExp(`(?:^ {2}|\\| )${name} \\[?([a-z][a-z|-]*)`, "g");
+  const named = [...own, STARTED]
+    .filter(isOwn)
+    .filter((block) =>
+      [...(block.split("\n")[0] as string).matchAll(about)].some((found) =>
+        (found[1] as string).split("|").includes(sub ?? ""),
+      ),
+    );
+  const tool = TOOLS.filter((line) => line.startsWith(`  ${name} ${sub} `));
+  const shown = [tool, named, own].find((blocks) => blocks.length > 0) ?? [];
+  return `${head}\n\n${shown.join("\n")}\n\n${globals}`;
+}
 
 const COMMANDS: Record<string, (io: Io, args: string[]) => Promise<number>> = {
   start,
@@ -91,8 +130,9 @@ const COMMANDS: Record<string, (io: Io, args: string[]) => Promise<number>> = {
   unpair,
   watch,
   demo,
-  install: (io, args) => (args[0] === "codex" ? installCodex(io, args) : install(io, args)),
-  uninstall: (io, args) => (args[0] === "codex" ? uninstallCodex(io, args) : uninstall(io, args)),
+  install: (io, args) => (args[0] === "codex" ? codex.installCodex(io, args) : install(io, args)),
+  uninstall: (io, args) =>
+    args[0] === "codex" ? codex.uninstallCodex(io, args) : uninstall(io, args),
   init,
   doctor,
 };
@@ -146,10 +186,17 @@ async function runCommand(argv: string[], io: WatchIo): Promise<number> {
   const args = [...rest.slice(0, insertAt), ...leading, ...rest.slice(insertAt)];
   const command = name === undefined ? undefined : COMMANDS[name];
   if (command === undefined || !Object.hasOwn(COMMANDS, name ?? "")) {
-    io.stderr(
-      name === undefined || name === "--help" ? USAGE : `Unknown command "${name}"\n${USAGE}`,
-    );
-    return name === "--help" ? EXIT.ok : EXIT.failure;
+    if (isHelp(name)) {
+      io.stdout(USAGE);
+      return EXIT.ok;
+    }
+    io.stderr(name === undefined ? USAGE : `Unknown command "${name}"\n${USAGE}`);
+    return EXIT.failure;
+  }
+  // Asked for help, a command does nothing: nothing is read, asked or started.
+  if (rest.some(isHelp)) {
+    io.stdout(commandUsage(name as string, rest[0]));
+    return EXIT.ok;
   }
   try {
     return await command(io, args);
@@ -171,6 +218,12 @@ if (import.meta.main) {
   const controller = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
     process.once(signal, () => controller.abort());
+  // The desktop app's engine is a utility process of Electron's, with a port that only the process
+  // that started it holds. Windows has no signal to ask it to stop with (contracts/desktop.md).
+  const { parentPort } = process as { parentPort?: ParentPort };
+  parentPort?.on("message", ({ data }) => {
+    if (data === "stop") controller.abort();
+  });
   // The reader of a pipe left (`| head`): nobody is there for more output, so stop as for SIGINT.
   process.stdout.on("error", (error: NodeJS.ErrnoException) => {
     if (error.code !== "EPIPE") throw error;
@@ -195,6 +248,13 @@ if (import.meta.main) {
         : firstLine(process.stdin, signal),
     stdoutIsTTY: process.stdout.isTTY === true,
     openUrl: (url: string) => openUrl(url),
+    // What `watch on --keep` writes into the service: this Node and this entry, wherever they are.
+    services: {
+      node: process.execPath,
+      script: fileURLToPath(import.meta.url),
+      uid: process.getuid?.(),
+      run: runSystem,
+    },
     scheduleCleanup: (cleanup, delayMs) => {
       setTimeout(cleanup, delayMs).unref();
     },
@@ -326,25 +386,52 @@ export function openerCommand(
 /** How much of the build's stderr is kept: the last 8 KB. */
 const BUILD_STDERR_BYTES = 8192;
 
-/** Builds the web client from the repository root (source checkout only). */
-function buildWeb(): Promise<void> {
+/** Ends a build and everything it started: `pnpm` alone would leave the bundler running. */
+function endBuild(pid: number): void {
+  if (process.platform === "win32") {
+    const root = process.env.SystemRoot ?? "C:\\Windows";
+    spawnSync(`${root}\\System32\\taskkill.exe`, ["/T", "/F", "/PID", String(pid)], {
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    return;
+  }
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    // Already ended.
+  }
+}
+
+/** Builds the web client from the repository root (source checkout only); `signal` ends it. */
+function buildWeb(signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("The build was not started"));
+      return;
+    }
     const pnpm = pnpmStart(["--filter", "@taskville/web", "build"]);
     const child = spawn(pnpm.command, pnpm.args, {
       cwd: REPO_ROOT,
       shell: pnpm.shell,
       stdio: ["ignore", "ignore", "pipe"],
+      // A process group of its own, which can be ended as a whole. Windows ends the tree instead.
+      detached: process.platform !== "win32",
     });
+    const end = () => {
+      if (child.pid !== undefined) endBuild(child.pid);
+    };
+    signal?.addEventListener("abort", end, { once: true });
     let stderr = "";
     child.stderr?.setEncoding("utf8");
     child.stderr?.on("data", (chunk: string) => {
       stderr = (stderr + chunk).slice(-BUILD_STDERR_BYTES);
     });
     child.once("error", reject);
-    child.once("close", (code) =>
-      code === 0
-        ? resolve()
-        : reject(Object.assign(new Error(`pnpm build exited with code ${code}`), { stderr })),
-    );
+    child.once("close", (code) => {
+      signal?.removeEventListener("abort", end);
+      if (code === 0) resolve();
+      else reject(Object.assign(new Error(`pnpm build exited with code ${code}`), { stderr }));
+    });
   });
 }

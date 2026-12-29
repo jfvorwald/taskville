@@ -28,16 +28,16 @@ export type Viewer =
 /**
  * Decision #589 D1: a project stream views its project. A city stream views every project for
  * Claude Code, which keeps its terminal prompt, and for Codex, which hides it while a hook runs,
- * only the selected project, or the only one there is.
+ * only the selected project, or with none selected the only one there is.
  */
 function canHold(
   viewer: Viewer,
   projectId: string,
   runtime: AgentRuntime,
-  soleProject: boolean,
+  soleProject: string | undefined,
 ): boolean {
   if (viewer.view === "project") return viewer.projectId === projectId;
-  return runtime === "claude-code" || soleProject || viewer.selected === projectId;
+  return runtime === "claude-code" || (viewer.selected ?? soleProject) === projectId;
 }
 
 /**
@@ -101,8 +101,12 @@ export class StreamHub {
   /**
    * The windows connected now, to be asked about a project once it is known: whether a request can
    * be held is settled when its hook arrives, and a window that has left since does not count.
+   * `soleProject` is the only one that city windows show, if there is only one.
    */
-  captureViewers(runtime: AgentRuntime, soleProject: boolean): (projectId: string) => boolean {
+  captureViewers(
+    runtime: AgentRuntime,
+    soleProject: string | undefined,
+  ): (projectId: string) => boolean {
     const present = [...this.#viewers];
     return (projectId) =>
       present.some(

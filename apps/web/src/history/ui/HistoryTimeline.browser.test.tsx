@@ -69,7 +69,9 @@ const escapePattern = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$
 const kinds = /needs.?you|permission|complet|commit/i;
 const markers = () => page.getByRole("button", { name: kinds });
 function marker(sequence: number, kind: string, agent?: string) {
-  const time = new Date(LOG[sequence - 1].receivedAt).toLocaleString();
+  const time = new Date(LOG[sequence - 1].receivedAt).toLocaleString(undefined, {
+    hourCycle: "h23",
+  });
   return page.getByRole("button", {
     name: new RegExp(
       `(?=.*(?:${kind}))(?=.*${escapePattern(time)})${agent ? `(?=.*${escapePattern(agent)})` : ""}`,
@@ -139,6 +141,9 @@ describe("recorded timeline strip through real provider and controls", () => {
       await expect.element(label).toBeVisible();
       expect(label.elements()).toHaveLength(1);
     }
+    // The blue strip says what it is (M11.59).
+    const row = page.getByText(days[0] as string, { exact: true }).element().parentElement;
+    expect(getComputedStyle(row as Element, "::after").content).toBe('"Events recorded"');
   });
 
   it("distinguishes recorded needs-you, completion and commit markers and seeks exact state", async () => {
@@ -220,7 +225,7 @@ describe("heuristic needs-you markers are labeled as guesses", () => {
       : event,
   );
   const labelAt = (sequence: number) =>
-    `${new Date(LOG[sequence - 1].receivedAt).toLocaleString()}`;
+    `${new Date(LOG[sequence - 1].receivedAt).toLocaleString(undefined, { hourCycle: "h23" })}`;
   const byLabel = (start: RegExp, sequence: number) =>
     page.getByRole("button", {
       name: new RegExp(`${start.source}.*${escapePattern(labelAt(sequence))}`, "i"),

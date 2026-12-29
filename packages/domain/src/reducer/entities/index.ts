@@ -21,6 +21,7 @@ import {
   endsEarlierRun,
   hasOtherOpenSession,
   leaveIdle,
+  markLivePrompt,
   markLiveWork,
   refreshActivity,
   setActivity,
@@ -128,7 +129,10 @@ function applyEvent(s0: EntitiesState, event: DomainEvent): EntitiesState {
       }
       if (e.type !== "session.started") s = clearLiveWork(s, e, agentId, sessionId);
       if (CLOSES_UNFINISHED.has(e.type)) s = closeUnfinishedCalls(s, e, agentId);
-      if (e.type === "session.prompt_submitted" && !stale) s = leaveIdle(s, e, agentId, sessionId);
+      if (e.type === "session.prompt_submitted" && !stale) {
+        s = leaveIdle(s, e, agentId, sessionId);
+        s = markLivePrompt(s, e, agentId);
+      }
       return refreshActivity(s, e, agentId);
     }
     case "task.created":

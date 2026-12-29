@@ -5,6 +5,7 @@ import { movementLabels } from "../../city/movement/labels.ts";
 import { createAnchorSource } from "../host/anchors.ts";
 import type { OverlayProps } from "../host/types.ts";
 import { AgentList } from "./AgentList.tsx";
+import { drawer } from "./drawer.ts";
 
 // M3.14 code-review fix (S5): the selected row must carry an accessible state, not only a
 // styling hook, so a screen reader user hears which agent is selected. React Aria's GridListItem
@@ -144,5 +145,56 @@ describe("AgentList selection state", () => {
       await userEvent.click(page.getByRole("row", { name: /Ada/ }));
       expect(picked).toEqual(["b2", "b2", "a1"]);
     });
+  });
+});
+
+describe("AgentList rows with long words (M11.59)", () => {
+  const long =
+    "Permission needed · Run “node /home/sam/projects/kite-fen/packages/illustrations/seasonal_woodland_transect_rendering_panels_windward.config.ts”";
+  const texts = [
+    { name: "recur #2lj", status: long },
+    { name: "recur_a_name_without_one_space_anywhere_in_it_at_all #cd7", status: long },
+    { name: "مساعد المشروع الطويل جدا #p35", status: long },
+    { name: "recur #6pa", status: "Unknown" },
+  ];
+
+  afterEach(async () => {
+    drawer.set(false);
+    document.documentElement.style.fontSize = "";
+    await page.viewport(414, 896);
+  });
+
+  it.each([
+    [1440, "100%"],
+    [390, "100%"],
+    [320, "100%"],
+    [720, "100%"],
+    [320, "200%"],
+  ])("keeps name and request apart and whole at %i px, text %s", async (width, size) => {
+    await page.viewport(width, 800);
+    document.documentElement.style.fontSize = size;
+    movementLabels.set(
+      texts.map((t, n) => ({ ...t, id: `r${n}`, onTheWay: false, state: "idle", urgent: false })),
+    );
+    await render(<AgentList {...props(null)} />);
+    // At desktop size the list is a drawer, closed until asked for.
+    drawer.set(true);
+    await expect.element(page.getByRole("row", { name: /6pa/ })).toBeInTheDocument();
+    const rows = [...document.querySelectorAll<HTMLElement>("[data-agent-id]")];
+    expect(rows).toHaveLength(texts.length);
+    for (const row of rows) {
+      const [name, status] = [
+        ...row.querySelectorAll<HTMLElement>(":scope [role=gridcell] > span"),
+      ];
+      if (name === undefined || status === undefined) throw new Error("a row has two parts");
+      const [r, a, b] = [row, name, status].map((e) => e.getBoundingClientRect());
+      if (r === undefined || a === undefined || b === undefined) throw new Error("no box");
+      for (const box of [a, b]) {
+        expect(box.left).toBeGreaterThanOrEqual(r.left - 0.5);
+        expect(box.right).toBeLessThanOrEqual(r.right + 0.5);
+      }
+      const apart = a.right <= b.left + 0.5 || b.right <= a.left + 0.5 || a.bottom <= b.top + 0.5;
+      expect(apart, row.textContent ?? "").toBe(true);
+    }
   });
 });
