@@ -431,6 +431,8 @@ export function openEvidenceStore(path: string, options: EvidenceStoreOptions = 
         COMMIT;
       `);
     }
+    // Read now: a table that is gone would otherwise first be missed by what is being stored.
+    for (const table of EVIDENCE_SCHEMA.tables) db.prepare(`SELECT * FROM ${table} LIMIT 1`).get();
     return new EvidenceStore(db, { ...options, capBytes: cap, archiveCapBytes: archiveCap });
   } catch (error) {
     db.close();

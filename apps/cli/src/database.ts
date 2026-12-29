@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 import { homePaths } from "@taskville/engine/src/config/home.ts";
 import { EVIDENCE_SCHEMA } from "@taskville/engine/src/evidence/index.ts";
 import { LATEST_SCHEMA_VERSION, schemaTables } from "@taskville/engine/src/storage/index.ts";
+import { visible } from "./context.ts";
 
 /** What one of the home's two databases is, and what a person loses with an empty one. */
 interface Kind {
@@ -45,15 +46,15 @@ export interface Trouble {
 }
 
 const putBack = (home: string) =>
-  `move ${home} aside and keep it, put the backup in its place (docs/RUNBOOK.md, section 4)`;
+  `move ${visible(home)} aside and keep it, put the backup in its place (docs/RUNBOOK.md, section 4)`;
 
 const damaged = (home: string, file: string, kind: Kind): Trouble => ({
-  what: `${file} is damaged or is not a database`,
-  fix: `restore a backup of the Taskville folder: ${putBack(home)}. With no backup, move ${kind.name}, with any ${kind.name}-wal and ${kind.name}-shm, out of ${home} and keep them: the next start makes an empty one, without ${kind.without}`,
+  what: `${visible(file)} is damaged or is not a database`,
+  fix: `restore a backup of the Taskville folder: ${putBack(home)}. With no backup, move ${kind.name}, with any ${kind.name}-wal and ${kind.name}-shm, out of ${visible(home)} and keep them: the next start makes an empty one, without ${kind.without}`,
 });
 
 const newer = (home: string, file: string, kind: Kind, version: number): Trouble => ({
-  what: `${file} was written by a newer Taskville (schema version ${version}; this one reads up to ${kind.latest})`,
+  what: `${visible(file)} was written by a newer Taskville (schema version ${version}; this one reads up to ${kind.latest})`,
   fix: `start that newer Taskville again, or restore a backup of the Taskville folder from before it was used: ${putBack(home)}`,
 });
 
@@ -95,9 +96,9 @@ export function openingDatabase<T>(
       throw refuse(sentences(newer(home, file, kind, Number(version))));
     }
     if (isDamage(error)) throw refuse(sentences(damaged(home, file, kind), message));
-    if (code === "ERR_SQLITE_ERROR") throw refuse(`${file}: ${message}`);
+    if (code === "ERR_SQLITE_ERROR") throw refuse(`${visible(file)}: ${message}`);
     // What the engine refuses by its own rules names the file already.
-    if (name === "StorageError") throw refuse(message);
+    if (name === "StorageError") throw refuse(visible(message));
     throw error;
   }
 }

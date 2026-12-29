@@ -2,11 +2,30 @@
 // in it say which path and why in one sentence with what to do, and print no stack. Each remedy is
 // carried out here. Everything lives in a temporary folder.
 
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { run as main } from "../src/main.ts";
 import { cli, freePort, realTempDir, startServe } from "./helpers.ts";
+
+/** While set, the names file cannot be written: the disk is full. */
+const disk = vi.hoisted(() => ({ full: false }));
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  return {
+    ...fs,
+    writeFileSync: (...args: Parameters<typeof fs.writeFileSync>) => {
+      // As a full disk fails a write to an open file: with a code, and no path.
+      if (disk.full && String(args[0]).includes("watch-names.json")) {
+        throw Object.assign(new Error("ENOSPC: no space left on device, write"), {
+          code: "ENOSPC",
+          syscall: "write",
+        });
+      }
+      fs.writeFileSync(...args);
+    },
+  };
+});
 
 // Windows gives the folder an access list instead, and root may write anywhere.
 const skip = process.platform === "win32" || process.getuid?.() === 0;
@@ -160,6 +179,62 @@ describe.skipIf(skip)("a Taskville folder that cannot be used", () => {
     expect(result.stderr).toContain(
       `Cannot tell whether this computer is shared: cannot use the Taskville folder ${home}`,
     );
+  });
+
+  // A line break in the path would put a line of its own, as a command, into the message.
+  it.each([
+    ["start", ["start", "--no-open"]],
+    ["watch name", ["watch", "name", "--sessions", "--name", "Abc"]],
+    ["watch status", ["watch", "status"]],
+  ])("is named by `%s` on one line, whatever its path holds", async (_, argv) => {
+    const home = file("odd\n  taskville unpair\u2028");
+    const result = await cli([...argv, "--home", home], {
+      cwd: dir.path,
+      sourceCheckout: false,
+      env: { TASKVILLE_WEB_DIR: web },
+    });
+    expect(result.code).toBe(1);
+    oneSentence(result.stderr);
+    expect(result.stderr).toContain(join(dir.path, "odd\ufffd  taskville unpair\ufffd"));
+  });
+
+  // Only a lock that is not there says that there is none.
+  it.each([
+    ["is a file", () => file("home"), "a file is where a folder has to be"],
+    ["lies under a file", () => join(file("above"), "home"), "a file is where a folder has to be"],
+    [
+      "is a link to itself",
+      () => {
+        const home = join(dir.path, "loop");
+        symlinkSync(home, home);
+        return home;
+      },
+      "its links go round in a circle",
+    ],
+  ])("has `watch status` say that it cannot tell, where it %s", async (_, make, why) => {
+    const home = make();
+    const result = await cli(["watch", "status", "--home", home], { cwd: dir.path });
+    expect(result.code).toBe(1);
+    oneSentence(result.stderr);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("Cannot tell whether this computer is shared: ");
+    expect(result.stderr).toContain(why);
+  });
+
+  it("has `watch name` say that the disk is full, and leaves no lock", async () => {
+    const home = folder("home", 0o700);
+    const name = () =>
+      cli(["watch", "name", "--sessions", "--name", "Abc", "--home", home], { cwd: dir.path });
+    disk.full = true;
+    const result = await name().finally(() => {
+      disk.full = false;
+    });
+    expect(result.code).toBe(1);
+    oneSentence(result.stderr);
+    expect(result.stderr).toContain(join(home, "watch-names.json"));
+    expect(result.stderr).toContain("the disk is full");
+    expect(existsSync(join(home, "watch-names.lock"))).toBe(false);
+    expect((await name()).code).toBe(0);
   });
 
   it("`watch name` says so of a names file in a folder that cannot be opened", async () => {

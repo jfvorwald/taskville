@@ -243,17 +243,21 @@ export function sharing(home: string, now: number = Date.now()): WatchRecord | u
 /**
  * What `watch status` can say. A state that looks old, or ahead of the clock, is no proof either
  * way while a live process holds it: its next beat is waited for, which no setting of the clock
- * keeps away. `on` is undefined where none came.
+ * keeps away. Once waited for, a beat is a state that changed, its time included, not one that the
+ * clock has caught up with. `on` is undefined where none came.
  */
 export async function lookForSharing(
   home: string,
   signal?: AbortSignal,
 ): Promise<{ on: boolean | undefined; record: (WatchRecord & { at: number }) | undefined }> {
   const deadline = performance.now() + RENEWAL_MS;
+  let first: string | undefined;
   for (;;) {
     const record = holding(home);
     if (record === undefined) return { on: false, record: readRecord(home) };
-    if (isFresh(record.at)) return { on: true, record };
+    const seen = JSON.stringify(record);
+    if (first === undefined ? isFresh(record.at) : seen !== first) return { on: true, record };
+    first ??= seen;
     if (signal?.aborted || performance.now() >= deadline) return { on: undefined, record };
     await sleep(100, undefined, { signal }).catch(() => {});
   }

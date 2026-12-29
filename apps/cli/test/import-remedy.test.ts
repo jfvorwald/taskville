@@ -2,7 +2,7 @@
 // as it was printed, against a real engine. Everything is invented and lives in a temporary folder.
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cli, freePort, realTempDir, startServe } from "./helpers.ts";
@@ -184,5 +184,57 @@ describe.skipIf(process.platform === "win32")("import of a folder the project la
     expect(refused.stderr).toContain(`There is no folder at ${gone}`);
     expect(refused.stderr).not.toContain("project add");
     await follow(refused.stderr);
+  });
+
+  // A line break in a name would put a line of its own, which reads as a command, into the message.
+  it.each([
+    ["a line feed", "odd\n  taskville unpair"],
+    ["a line separator", "odd\u2028  taskville unpair"],
+    ["a mark that turns the text round", "odd\u202ename"],
+  ])("prints no command for a folder whose name holds %s", async (_, name) => {
+    const odd = repository(name);
+    for (const [argv, cwd] of [
+      [["import", "git", "--project", "configured", "--root", odd], nowhere],
+      [["import", "git"], odd],
+    ] as const) {
+      const refused = await run([...argv], cwd);
+      expect(refused.code).toBe(1);
+      expect(commands(refused.stderr)).toEqual([]);
+      expect(refused.stderr).toContain("holds a character that cannot be pasted safely");
+      expect(refused.stderr).toContain(`${join(dir.path, "repos")}/odd\ufffd`);
+      // One line, with nothing in it that breaks or turns it.
+      expect(refused.stderr.slice(0, -1)).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+    }
+  });
+
+  // Alone on the line, such a name would ask `project add` for its usage instead.
+  it.each(["-h", "--help"])("names commands that work for a folder called %s", async (name) => {
+    const other = repository(name);
+    const refused = await run(["import", "git", "--project", "configured", "--root", other]);
+    const [added, imported] = await follow(refused.stderr.split("Or give")[1] as string);
+    expect(added).toContain(`(${name})`);
+    expect(imported).toContain("Import done");
+  });
+
+  it("names the first root that is still a folder, and none where no root is", async () => {
+    const gone = repository("was-here");
+    const stays = repository("stays");
+    const other = repository("fourth");
+    const add = ["project", "add", "--id", "two", "--name", "two", "--root", gone];
+    expect((await run([...add, "--root", stays])).code).toBe(0);
+    const one = repository("was-alone");
+    expect(
+      (await run(["project", "add", "--id", "one", "--name", "one", "--root", one])).code,
+    ).toBe(0);
+    rmSync(gone, { recursive: true });
+    rmSync(one, { recursive: true });
+
+    const refused = await run(["import", "git", "--project", "two", "--root", other]);
+    expect(commands(refused.stderr)[0]).toBe(`taskville import git --project two --root ${stays}`);
+    expect(await follow(`  ${commands(refused.stderr)[0]}`)).toHaveLength(1);
+
+    const none = await run(["import", "git", "--project", "one", "--root", other]);
+    expect(none.stderr).not.toContain("Import a root that it has");
+    expect(none.stderr).not.toContain(one);
   });
 });

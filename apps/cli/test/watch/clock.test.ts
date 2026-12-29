@@ -109,6 +109,18 @@ describe("watch status after the clock was set", { timeout: 60_000 }, () => {
     expect(after).not.toContain("may be on");
   });
 
+  it("does not take a state for renewed because the clock has caught up with it", async () => {
+    const at = await rig();
+    const pid = sleeper();
+    held(at, pid);
+    // Ahead by just more than a state stays fresh: a second on, it would pass for fresh.
+    dated(at.engine.home, 11_000);
+    const text = await at.status();
+    expect(text).toContain(`Sharing may be on: process ${pid} holds it`);
+    expect(text).not.toContain("Sharing is on");
+    expect(text).toContain("dated ahead of this computer's clock");
+  });
+
   it("claims no off either where an old state is not renewed by the process that holds it", async () => {
     const at = await rig();
     const pid = sleeper();

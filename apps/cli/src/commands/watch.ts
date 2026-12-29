@@ -22,6 +22,7 @@ import {
   type Io,
   parseCommand,
   printJson,
+  visible,
 } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { direct, oneConnection } from "../runtime-info.ts";
@@ -49,7 +50,7 @@ import {
   writeFiles,
   writeKept,
 } from "../watch/keep/service.ts";
-import { type Names, readNames, setName } from "../watch/names.ts";
+import { NAMES_FILE, type Names, readNames, setName } from "../watch/names.ts";
 import {
   type Preview,
   type Publisher,
@@ -156,9 +157,6 @@ function namesOf(home: string): Names {
     throw ofHome(home, error);
   }
 }
-
-/** An engine's own text on the terminal, with nothing in it that acts on the terminal. */
-const visible = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "\u{FFFD}");
 
 /**
  * `/health` answers 503 where the engine cannot read its database, with the same body otherwise:
@@ -1237,18 +1235,22 @@ async function status(io: WatchIo, args: string[]): Promise<number> {
   const { home } = context;
   const refusal = failedHome(io, home);
   if (refusal !== undefined) fail(refusal, EXIT.auth);
-  // A folder that cannot be looked into says nothing about what runs from it.
+  // Only a lock that is not there says that there is none.
+  const lock = join(home, WATCH_LOCK_FILE);
   try {
-    lstatSync(join(home, WATCH_LOCK_FILE));
+    lstatSync(lock);
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
-    if (code === "EACCES" || code === "EPERM") {
-      fail(`Cannot tell whether this computer is shared: ${homeUnusable(home, error)}`);
+    if (code !== "ENOENT") {
+      const why = homeUnusable(home, error) ?? `${visible(lock)} cannot be looked at (${code})`;
+      fail(`Cannot tell whether this computer is shared: ${why}`);
     }
   }
+  // A state dated ahead when first looked at may no longer seem so after the wait for its beat.
+  const looked = Date.now();
   const { on, record } = await lookForSharing(home, io.signal);
   // Where the clock is why it cannot be told more, that is said in one sentence.
-  const ahead = on !== true && record !== undefined && isAhead(record.at);
+  const ahead = on !== true && record !== undefined && isAhead(record.at, looked);
   // A kept publisher waits for the engine; that no page shows it then says nothing more.
   const waiting =
     readKept(home) !== undefined && record?.problems.includes("engine_unreachable") === true;
@@ -1353,6 +1355,11 @@ async function saveName(
   }
   try {
     setName(home, of, chosen);
+  } catch (error) {
+    // A write that fails on an open file names no path: it was the names file.
+    const { code, path = join(home, NAMES_FILE) } = error as NodeJS.ErrnoException;
+    const unusable = code === undefined ? undefined : homeUnusable(home, { code, path });
+    throw unusable === undefined ? error : new CliError(EXIT.failure, unusable);
   } finally {
     release();
   }

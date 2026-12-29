@@ -193,12 +193,50 @@ describe("start", () => {
     expect(await projects()).toEqual(["kept", "unsorted"]);
   });
 
+  it.each(["tool_call_bodies", "usage"])("names that one where it is without %s", async (table) => {
+    change(evidence, `DROP TABLE ${table}`);
+    const result = await start();
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(`${evidence} is damaged`);
+    moveOut("evidence.db");
+    expect(await projects()).toEqual(["kept", "unsorted"]);
+  });
+
   it("names that one too where it is of a newer Taskville", async () => {
     change(evidence, "PRAGMA user_version = 9");
     const result = await start();
     expect(result.stderr).toContain(`${evidence} was written by a newer Taskville`);
   });
 });
+
+// A line break in the path would put a line of its own, as a command, into the message.
+it.skipIf(process.platform === "win32")(
+  "names a damaged database on one line, whatever its path holds",
+  async () => {
+    const odd = join(dir.path, "odd\n  taskville unpair\u202e");
+    cpSync(backup, odd, { recursive: true });
+    writeFileSync(join(odd, "taskville.db"), "This is not a sqlite database".repeat(20));
+    const at = (argv: string[]) =>
+      cli([...argv, "--home", odd], {
+        cwd: nowhere,
+        sourceCheckout: false,
+        env: { TASKVILLE_WEB_DIR: web },
+      });
+    const shown = join(dir.path, "odd\ufffd  taskville unpair\ufffd", "taskville.db");
+    for (const argv of [
+      ["start", "--no-open"],
+      ["status", "--project", "kept"],
+    ]) {
+      const { stderr } = await at(argv);
+      expect(stderr).toContain(shown);
+      expect(stderr.slice(0, -1)).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+    }
+    const checks = JSON.parse((await at(["doctor", "--json"])).stdout) as Check[];
+    const engine = checks.find((c) => c.id === "engine") as Check;
+    expect(engine.message).toContain(shown);
+    expect(`${engine.message}${engine.fix}`).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+  },
+);
 
 interface Check {
   id: string;

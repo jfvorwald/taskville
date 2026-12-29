@@ -306,10 +306,18 @@ export function homeUnusable(home: string, error: unknown): string | undefined {
   const at = resolve(path);
   if (!within(home, at) && !within(at, home)) return undefined;
   const [why, mend] = known;
-  // The folder is named where it is the trouble, and the path in it where only that is.
+  // The folder is named where it is the trouble, and the path in it where only that is. Either is
+  // shown on one line, whatever its names hold.
   const what =
     folderUsable(home) && at !== home
-      ? `${at}, in the Taskville folder`
-      : `the Taskville folder ${home}`;
+      ? `${visible(at)}, in the Taskville folder`
+      : `the Taskville folder ${visible(home)}`;
   return `cannot use ${what} (${why}); ${mend}, or name another with --home or TASKVILLE_HOME`;
 }
+
+/**
+ * A text on the terminal with nothing in it that acts on the terminal or breaks its line: control,
+ * format, line and paragraph characters are replaced.
+ */
+export const visible = (text: string): string =>
+  text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "\u{FFFD}");

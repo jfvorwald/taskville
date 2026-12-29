@@ -15,7 +15,14 @@ import { resolveWebDir } from "@taskville/engine/src/config/web-dir.ts";
 import { containsFolder } from "@taskville/engine/src/sources/claude-code/resolve-project.ts";
 import type { ProjectsResponse } from "@taskville/protocol";
 import { EngineClient, NoToken, OtherAddress } from "../client.ts";
-import { type Context, type DoctorProbes, discoverUrl, type Io, parseCommand } from "../context.ts";
+import {
+  type Context,
+  type DoctorProbes,
+  discoverUrl,
+  type Io,
+  visible as oneLine,
+  parseCommand,
+} from "../context.ts";
 import { databaseTrouble } from "../database.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { onWindows } from "./install.ts";
@@ -81,7 +88,7 @@ function realProbes(context: Context): DoctorProbes {
         // The engine's 401 or 403: a token file of no use is this computer's own matter.
         if (error.code === EXIT.auth && !(error instanceof NoToken)) return "unauthorized";
         if (client.cannotRead) {
-          const file = discoverUrl(io, home) === url ? ` (${homePaths(home).db})` : "";
+          const file = discoverUrl(io, home) === url ? ` (${oneLine(homePaths(home).db)})` : "";
           return {
             why: `the engine at ${url} cannot read its database${file}`,
             fix: "stop that engine (Ctrl-C where it runs), then taskville start, which says what to do",

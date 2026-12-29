@@ -5,10 +5,9 @@ import { projectTextProblem } from "@taskville/engine/src/projects/index.ts";
 import type { ImportStarted, ImportStatusWire, ProjectsResponse } from "@taskville/protocol";
 import { isAbort } from "../client.ts";
 import type { Io, Values } from "../context.ts";
-import { parseCommand, printJson } from "../context.ts";
+import { parseCommand, printJson, visible } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
 import { shellWord } from "../watch/keep/format.ts";
-import { visible } from "./doctor.ts";
 import { freeId } from "./init.ts";
 import { powershellQuote } from "./install-settings.ts";
 
@@ -88,21 +87,42 @@ interface Asked {
   values: Values;
 }
 
+/** A word that would not be pasted as it reads: no command that holds it is printed. */
+class Unpasteable extends Error {}
+
+/** A flag and its value, as one word where the value alone would be read as a flag. */
+const flag = (name: string, value: string): string[] =>
+  value.startsWith("-") ? [`--${name}=${value}`] : [`--${name}`, value];
+
 /** A command on a line of its own, as it can be pasted. */
 function command({ io, values }: Asked, words: string[]): string {
   const quote =
     (io.platform ?? process.platform) === "win32"
       ? (word: string) => (/^[A-Za-z0-9@+=:.\\/_-]+$/.test(word) ? word : powershellQuote(word))
       : shellWord;
-  const given = (["home", "url"] as const).flatMap((flag) => {
-    const value = values[flag];
-    return typeof value === "string" ? [`--${flag}`, value] : [];
+  const given = (["home", "url"] as const).flatMap((name) => {
+    const value = values[name];
+    return typeof value === "string" ? flag(name, value) : [];
   });
-  return `  taskville ${[...words, ...given].map(quote).join(" ")}`;
+  const all = [...words, ...given];
+  // The last such word: a folder's path, which says more than the name made from it.
+  const odd = all.findLast((word) => visible(word) !== word);
+  if (odd !== undefined) throw new Unpasteable(odd);
+  return `  taskville ${all.map(quote).join(" ")}`;
+}
+
+/** The message, or where a command in it cannot be pasted safely, `why` and no command. */
+function withCommands(why: string, message: () => string): string {
+  try {
+    return message();
+  } catch (error) {
+    if (!(error instanceof Unpasteable)) throw error;
+    return `${why} The name ${visible(error.message)} holds a character that cannot be pasted safely, so no command is printed.`;
+  }
 }
 
 const importing = (asked: Asked, projectId: string, root: string): string =>
-  command(asked, ["import", asked.kind, "--project", projectId, "--root", root]);
+  command(asked, ["import", asked.kind, ...flag("project", projectId), ...flag("root", root)]);
 
 /**
  * The two commands that make a project of its own for `folder` and import it, or why none can be
@@ -122,7 +142,7 @@ function itsOwn(
   const unfit = projectTextProblem({ name, roots: [folder] }, platform);
   if (unfit !== undefined) return { not: `${unfit}, so no project can be made for it.` };
   const id = freeId(slugify(name), new Set(projects.map((p) => p.id)));
-  const add = ["project", "add", "--name", name, "--id", id, "--root", folder];
+  const add = ["project", "add", ...flag("name", name), ...flag("id", id), ...flag("root", folder)];
   return { commands: `${command(asked, add)}\n${importing(asked, id, folder)}` };
 }
 
@@ -131,7 +151,8 @@ const OWN = "that folder a project of its own, then import it:";
 /** Why the engine takes `root` for no root of the project, and what does work. */
 function otherRoot(asked: Asked, projects: Projects, projectId: string, root: string): string {
   const named = `the project "${visible(projectId)}"`;
-  const first = projects.find((p) => p.id === projectId)?.roots[0];
+  // One that can be imported: a root that was deleted or moved is refused too.
+  const first = projects.find((p) => p.id === projectId)?.roots.find(isFolder);
   const has =
     first === undefined ? "" : ` Import a root that it has:\n${importing(asked, projectId, first)}`;
   if (!isFolder(root)) return `There is no folder at ${visible(root)}.${has}`;
@@ -226,7 +247,7 @@ export async function importCommand(io: Io, args: string[]): Promise<number> {
       if (roots.length > 1) {
         throw new CliError(
           EXIT.failure,
-          `Project ${flagProject} has several roots (${roots.join(", ")}); pass --root <path>`,
+          `Project ${flagProject} has several roots (${visible(roots.join(", "))}); pass --root <path>`,
         );
       }
       if (roots[0] !== undefined) found = { projectId: flagProject, root: roots[0] };
@@ -236,22 +257,22 @@ export async function importCommand(io: Io, args: string[]): Promise<number> {
       if (flagProject !== undefined && named === undefined) {
         throw new CliError(
           EXIT.notFound,
-          `Unknown project "${flagProject}"; see \`taskville project list\``,
+          `Unknown project "${visible(flagProject)}"; see \`taskville project list\``,
         );
       }
       const why = `No project root contains ${visible(flagRoot ?? io.cwd)}.`;
       // One that was named, or a repository's: any folder a command is typed in could be the home.
       const folder = flagRoot ?? repositoryTop(io.cwd);
-      const made =
-        folder !== undefined && isFolder(folder)
-          ? itsOwn(asked, projects, folder)
-          : {
-              not: "Pass --project <id> and --root <path>, as `taskville project list` shows them.",
-            };
-      throw new CliError(
-        EXIT.failure,
-        "not" in made ? `${why} ${made.not}` : `${why} Give ${OWN}\n${made.commands}`,
-      );
+      const message = withCommands(why, () => {
+        const made =
+          folder !== undefined && isFolder(folder)
+            ? itsOwn(asked, projects, folder)
+            : {
+                not: "Pass --project <id> and --root <path>, as `taskville project list` shows them.",
+              };
+        return "not" in made ? `${why} ${made.not}` : `${why} Give ${OWN}\n${made.commands}`;
+      });
+      throw new CliError(EXIT.failure, message);
     }
     projectId ??= found.projectId;
     root ??= found.root;
@@ -273,7 +294,9 @@ export async function importCommand(io: Io, args: string[]): Promise<number> {
         : undefined;
     if (code === "root_not_configured") {
       const { projects } = await client.json<ProjectsResponse>("GET", "/v1/projects");
-      throw new CliError(EXIT.failure, otherRoot(asked, projects, projectId, root));
+      const asRoot = `The engine takes ${visible(root)} for no root of the project "${visible(projectId)}".`;
+      const message = withCommands(asRoot, () => otherRoot(asked, projects, projectId, root));
+      throw new CliError(EXIT.failure, message);
     }
     const refusal = code === undefined ? undefined : REFUSALS.get(code);
     if (refusal === undefined) throw error;
