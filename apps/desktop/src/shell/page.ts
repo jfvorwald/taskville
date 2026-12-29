@@ -24,7 +24,7 @@ export type Page =
    * An engine whose page could not be shown, and not for want of a link. With `city`, another try
    * loads that one again, and no engine is chosen.
    */
-  | { state: "problem"; message: string; city?: City }
+  | { state: "problem"; message: string; city?: City | undefined }
   | { state: "stopped" };
 
 /** The two calls of the bridge, taken from the app's own page only. */

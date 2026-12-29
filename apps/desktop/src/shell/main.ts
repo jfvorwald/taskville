@@ -355,8 +355,9 @@ async function loadOnce(at: string, store: string, link?: string): Promise<PageS
     throw error;
   });
   if (state === "paired") {
+    const city = { at, store };
     window.webContents.once("render-process-gone", () =>
-      once(`lost ${window.id}`, () => orSay(() => cityLost(window, { at, store }))),
+      once(`lost ${window.id}`, () => orSay(() => cityLost(window, city), city)),
     );
     leavePage();
     reveal(window);
@@ -515,10 +516,13 @@ async function startAndShow(): Promise<void> {
   });
 }
 
-/** Runs a step that shows something: where it fails, that is said, and nothing is loaded. */
-const orSay = (step: () => Promise<void>): Promise<void> =>
+/**
+ * Runs a step that shows something: where it fails, that is said, and nothing is loaded. With
+ * `city`, another try loads that one.
+ */
+const orSay = (step: () => Promise<void>, city?: City): Promise<void> =>
   step().catch((error: unknown) =>
-    showPage({ state: "problem", message: redact(`Nothing was loaded. ${String(error)}`) }),
+    showPage({ state: "problem", message: redact(`Nothing was loaded. ${String(error)}`), city }),
   );
 
 const decide = (again = 0): Promise<void> => orSay(() => choose(again));
@@ -732,7 +736,7 @@ function start(): void {
       const city = lostCity();
       void queued(() => {
         cityDied = false;
-        return city === undefined ? decide() : orSay(() => cityBack(city));
+        return city === undefined ? decide() : orSay(() => cityBack(city), city);
       });
     },
   });

@@ -1,9 +1,10 @@
 // The process that draws a window dies (M13.16): Chromium ends it, or the system does for want of
 // memory. The real app, with that process killed at each moment that matters.
 import { existsSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { homeStore } from "../src/rules/record.ts";
 import {
   alive,
   cleanUp,
@@ -19,7 +20,12 @@ import {
   writeRecord,
 } from "./harness.ts";
 
-afterAll(cleanUp);
+/** Servers that a test left open because it failed. */
+const servers: Server[] = [];
+afterAll(async () => {
+  for (const server of servers) server.close();
+  await cleanUp();
+});
 
 type App = Awaited<ReturnType<typeof startApp>>;
 
@@ -70,6 +76,7 @@ const noMore = (app: App) =>
 /** An app whose engine cannot start, since something else has its port. */
 async function failedApp() {
   const other = createServer((_request, response) => response.end("something else"));
+  servers.push(other);
   const port = await freePort();
   await new Promise<void>((done) => other.listen(port, "127.0.0.1", done));
   const app = await startApp({ home: folder("home"), port, profile: folder("profile") });
@@ -178,6 +185,26 @@ describe("the process behind a window dies", () => {
     await noAnswer();
     process.kill(engine, "SIGKILL");
     await app.ownPage("stopped");
+    await app.close();
+  });
+
+  it("and its store cannot be cleared: nothing is loaded, and the engine stays", async () => {
+    const { app, home, origin } = await cityApp();
+    const engine = record(home)?.pid;
+    const store = homeStore(home);
+    await app.app.evaluate(({ session }, name) => {
+      const of = session.fromPartition(name) as { clearStorageData?: unknown };
+      of.clearStorageData = () => Promise.reject(new Error("broken"));
+    }, store);
+    await kill(app);
+    const problem = await app.ownPage("problem");
+    expect(await problem.locator("#body").textContent()).toContain("Nothing was loaded");
+    await app.app.evaluate(({ session }, name) => {
+      delete (session.fromPartition(name) as { clearStorageData?: unknown }).clearStorageData;
+    }, store);
+    await problem.getByRole("button", { name: "Try again" }).click();
+    await app.city(origin);
+    expect(record(home)?.pid).toBe(engine);
     await app.close();
   });
 
