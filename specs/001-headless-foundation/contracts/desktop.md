@@ -183,7 +183,7 @@ would be seen to name it.
 | | City window | App's own page |
 | --- | --- | --- |
 | Shows | one engine's origin | a local file of the app |
-| Bridge | none (no preload) | `taskville.link(text)`, `taskville.retry()` |
+| Bridge | none (no preload) | `taskville.link(text)`, `taskville.retry()`; the window that connects a project: `view()`, `pick()`, `yes()`, `close()` |
 | Node in the page | no; sandboxed, context isolated | the same |
 
 The city window refuses, in either store: any other address (navigation, redirect, frame,
@@ -217,11 +217,34 @@ The app itself asks nothing of any other computer: Chromium's spelling dictionar
 off, and no name is looked up, so that a page's prefetch tells no resolver (`--host-resolver-rules`
 maps every name to nothing but `127.0.0.1` and `localhost`).
 
+## Connecting a project
+
+A window of its own, beside the city, one at a time. The app writes nothing: it runs
+`taskville --piped init --ask-first --home <home> --url <engine>` with the folder picked in the
+system's dialog as its working folder, shows what the command printed, whole, and answers its
+question ([cli.md](cli.md)). The page of the window sends no path and no text: the folder and the
+run that waits are held by the app, so a yes is a yes to what that run showed. Where the files are
+not as they were by then, the command writes no hooks, and the app shows the change again.
+
+| | |
+| --- | --- |
+| Node | the command runs under this computer's Node, as from a terminal: `install` writes the path of the Node that runs it into the hooks, and Electron's own would start the app where a hook wants its program. `pnpm desktop` names the Node it runs under (`TASKVILLE_NODE`); else `node` on `PATH`. Only whole paths of `PATH` that do not lie in the picked folder are searched, for `node` and for `git`: that folder may hold files of those names. With none left, nothing is started, and the window says so |
+| Only for the home's engine | the command sends the home's token there. Before it is run, and again before its yes, the city in front is of the home's store and the engine there has proved itself since its record last named another start. For an engine known by its link: one sentence that its projects are connected where it runs |
+| A no | the No button, closing the window, quitting, another folder: the run is ended while it waits, or its input ends. A window closed while the engine is still asked starts nothing. A run that has its yes is left to finish, also by a quit |
+| Time | a preview that gives nothing for 30 s is ended and said to have taken too long. After a yes the app never ends the run, and quitting waits for its end |
+| What fails | one sentence with what to do. No pairing link is in it, and nothing of a settings file that cannot be read |
+| What is shown | controls, direction marks and characters of no width appear as `[U+202E]` and the like. U+FE0F after a sign that can be a picture stays |
+| Way in | the menu entry "Connect a project..." (Ctrl/Cmd+O; on Linux and Windows the menu bar comes up with Alt); and by itself, once for a profile, at the first city of a home that has no project of its own. Only a window that came up counts |
+
+Only Claude Code's hooks are offered, as `init` does. Codex's are installed with `taskville install
+codex --scope project`.
+
 ## Files the app writes
 
 Electron's profile in its `userData` folder (`--user-data-dir` moves it), with the stores, and,
 inside it, `taskville-desktop.json` (mode 0600): for each home the origin of the last link given
-for an engine known only by it, the window's place and size, and whether it was maximized. A write that fails is reported
+for an engine known only by it, the window's place and size, whether it was maximized, and whether
+the offer to connect a project has had its turn. A write that fails is reported
 on the terminal and stops nothing.
 
 ## Graphics under WSL

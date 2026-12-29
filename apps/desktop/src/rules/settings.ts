@@ -8,6 +8,8 @@ export interface Settings {
   links?: Record<string, string>;
   window?: unknown;
   maximized?: boolean;
+  /** The offer to connect a project has had its turn: it comes by itself once. */
+  connectOffered?: boolean;
 }
 
 export function loadSettings(path: string): Settings {
@@ -18,7 +20,7 @@ export function loadSettings(path: string): Settings {
   } catch {
     return {};
   }
-  const { links, window, maximized } = raw;
+  const { links, window, maximized, connectOffered } = raw;
   const kept = Object.entries(typeof links === "object" && links !== null ? links : {}).flatMap(
     ([home, origin]) =>
       typeof origin === "string" && isLoopbackUrl(origin)
@@ -29,6 +31,7 @@ export function loadSettings(path: string): Settings {
     ...(kept.length === 0 ? {} : { links: Object.fromEntries(kept) }),
     ...(window === undefined ? {} : { window }),
     ...(maximized === true ? { maximized } : {}),
+    ...(connectOffered === true ? { connectOffered } : {}),
   };
 }
 

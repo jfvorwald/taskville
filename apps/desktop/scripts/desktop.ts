@@ -15,6 +15,8 @@ if (ignored.length > 0) {
 }
 
 const env = launchEnv(process.env, from);
+// The Node that runs this is the one `taskville init` runs under, and the one its hooks then name.
+env.TASKVILLE_NODE ??= process.execPath;
 delete env.ELECTRON_RUN_AS_NODE; // Some editors' terminals set it; Electron would be plain Node.
 // Under WSL, Mesa draws in software and Chromium then shows no city, unless it is told to use the
 // card. It has to be said before the app starts: the graphics process does not hear it later.
