@@ -33,7 +33,7 @@ const SCREEN =
     : ["--ozone-platform=headless", "--ozone-override-screen-size=1920,1080"];
 
 /** The engine refuses to run on Windows itself (contracts/cli.md): tests that start one do not. */
-export const ENGINE_RUNS = process.platform !== "win32";
+export const ENGINE_RUNS = true;
 
 export const scratch = mkdtempSync(join(tmpdir(), "tv-desktop-e2e-"));
 const cleanups: (() => unknown)[] = [];
