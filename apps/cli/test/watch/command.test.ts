@@ -223,12 +223,17 @@ describe("watch on", { timeout: 60_000 }, () => {
 
   it("asks for the rig key only where there is none, stores it and never repeats it", async () => {
     const at = await rig({ key: false });
-    const readSecret = vi.fn(async () => at.key);
+    const readSecret = vi.fn(async (_question: string) => at.key);
     const first = at.on({ readSecret });
     await at.firstState();
     expect(readSecret).toHaveBeenCalledTimes(1);
     expect(at.relay.received[0]?.headers.authorization).toBe(`Bearer ${at.key}`);
     expect(statSync(join(at.engine.home, "watch-key")).mode & 0o777).toBe(0o600);
+    expect(readFileSync(join(at.engine.home, "watch-key"), "utf8")).toBe(
+      `${at.key}\n${at.relay.url}\n`,
+    );
+    // The question says which relay the key will be for.
+    expect(readSecret.mock.calls[0]?.[0]).toContain(at.relay.url);
     await first.stop();
     const second = at.on({ readSecret });
     await at.isOn();
@@ -631,7 +636,9 @@ describe("what is left of an earlier one", { timeout: 60_000 }, () => {
     expect(readSecret).not.toHaveBeenCalled();
     type(at.key);
     await at.firstState();
-    expect(readFileSync(join(at.engine.home, "watch-key"), "utf8")).toBe(`${at.key}\n`);
+    expect(readFileSync(join(at.engine.home, "watch-key"), "utf8")).toBe(
+      `${at.key}\n${at.relay.url}\n`,
+    );
     await first.stop();
   });
 
@@ -1024,7 +1031,7 @@ describe("a relay that is not on this computer", { timeout: 60_000 }, () => {
       readSecret: async () => ` ${line} `,
     });
     await at.isOn();
-    expect(readFileSync(join(at.engine.home, "watch-key"), "utf8")).toBe(`${line}\n`);
+    expect(readFileSync(join(at.engine.home, "watch-key"), "utf8")).toBe(`${line}\n${AWAY}\n`);
     const status = at.watch(["status"]);
     await status.done;
     expect(status.said.out).toContain(`This leaves your computer: it is sent to ${AWAY}.`);
@@ -1034,6 +1041,85 @@ describe("a relay that is not on this computer", { timeout: 60_000 }, () => {
     expect(await command.stop()).toBe(0);
     const everything = [command, status, json].map((c) => c.said.out + c.said.err).join("") + state;
     for (const secret of [at.key, pass.secret, pass.id]) expect(everything).not.toContain(secret);
+  });
+
+  const keyFile = (at: { engine: { home: string } }) =>
+    readFileSync(join(at.engine.home, "watch-key"), "utf8");
+  const why = /The stored rig key .*, so it is not sent to .*\n/g;
+
+  it("asks again for another relay, says why, and sends the old key nowhere", async () => {
+    const at = await rig({ key: false });
+    const first = at.on({ readSecret: async () => at.key });
+    await at.firstState();
+    await first.stop();
+    const before = at.relay.received.length;
+    const other = await testRelay();
+    cleanup.push(() => other.close());
+    const next = rigKey();
+    const readSecret = vi.fn(async (_question: string) => next);
+    const second = at.watch(["on", "--relay", other.url, "--yes"], { readSecret });
+    await vi.waitFor(() => expect(other.states().length).toBeGreaterThan(0), WAIT);
+    expect(readSecret).toHaveBeenCalledTimes(1);
+    expect(readSecret.mock.calls[0]?.[0]).toContain(other.url);
+    expect(second.said.err.match(why)).toHaveLength(1);
+    expect(second.said.err).toContain(`given for ${at.relay.url}`);
+    expect(other.received.map((r) => r.headers.authorization)).not.toContain(`Bearer ${at.key}`);
+    expect(at.relay.received).toHaveLength(before);
+    expect(keyFile(at)).toBe(`${next}\n${other.url}\n`);
+    expect(await at.watch(["off"]).done).toBe(0);
+    await second.done;
+    // `off` leaves the key and the relay it is for.
+    expect(keyFile(at)).toBe(`${next}\n${other.url}\n`);
+  });
+
+  it.each([
+    ["an older file without an address", undefined, AWAY],
+    ["one given for another name", "https://other.taskville.test", AWAY],
+    // The relay forgotten: without `--relay` the default is this computer, in plain http.
+    ["one given for a relay elsewhere", AWAY, undefined],
+  ])("sends %s to no other relay, and keeps it until a new one comes", async (_, given, to) => {
+    const at = await rig({ key: false });
+    // At the default port where it is free, to see that nothing comes there.
+    const usual = await testRelay({ port: 4790 }).catch(() => undefined);
+    cleanup.push(() => usual?.close());
+    const pass = machinePass();
+    const line = given === undefined ? at.key : `${at.key},${pass.id},${pass.secret}`;
+    putKey(at.engine.home, line, given);
+    const stored = keyFile(at);
+    const readSecret = vi.fn(async () => undefined);
+    const relay = to === undefined ? [] : ["--relay", to];
+    const { said, done } = at.watch(["on", ...relay, "--yes"], { readSecret });
+    expect(await done).toBe(5);
+    expect(readSecret).toHaveBeenCalledTimes(1);
+    expect(said.err.match(why)).toHaveLength(1);
+    expect(said.err).toContain(`not sent to ${to ?? "http://127.0.0.1:4790"}`);
+    expect(said.out + said.err).not.toContain(at.key);
+    expect(said.out + said.err).not.toContain(pass.secret);
+    expect(keyFile(at)).toBe(stored);
+    expect(usual?.received ?? []).toEqual([]);
+  });
+
+  it("does not take a second line that cannot be read for none", async () => {
+    const at = await rig({ key: false });
+    putKey(at.engine.home, at.key, "http://relay.taskville.test:80");
+    const readSecret = vi.fn(async () => rigKey());
+    const { said, done } = at.on({ readSecret }, ["--yes"]);
+    expect(await done).toBe(5);
+    expect(said.err).toMatch(/does not say which relay/);
+    expect(readSecret).not.toHaveBeenCalled();
+    expect(at.relay.received).toEqual([]);
+  });
+
+  it("does not ask again where the port 443 is only said or not said", async () => {
+    const at = await rig({ key: false });
+    putKey(at.engine.home, at.key, AWAY);
+    const readSecret = vi.fn(async () => rigKey());
+    const command = at.watch(["on", "--relay", `${AWAY}:443`, "--yes"], { readSecret });
+    await at.isOn();
+    // Stopped before the first send, which is some seconds off.
+    expect(await command.stop()).toBe(0);
+    expect(readSecret).not.toHaveBeenCalled();
+    expect(sharing(at.engine.home)).toBeUndefined();
   });
 
   it("stores no line with a pass for a relay on this computer, and says why", async () => {

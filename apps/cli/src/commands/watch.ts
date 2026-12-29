@@ -12,7 +12,7 @@ import { LiveEngineClient } from "../city-stream.ts";
 import { isAbort } from "../client.ts";
 import { discoverUrl, type Io, parseCommand, printJson } from "../context.ts";
 import { CliError, EXIT } from "../errors.ts";
-import { relayAddress } from "../watch/address.ts";
+import { type RelayAddress, relayAddress } from "../watch/address.ts";
 import { type Names, readNames, setName } from "../watch/names.ts";
 import {
   type Preview,
@@ -21,7 +21,13 @@ import {
   problemSentence,
   start,
 } from "../watch/publisher.ts";
-import { passInTheClear, RIG_KEY_FILE, rigLine, storeRigKey } from "../watch/secrets.ts";
+import {
+  keyOfAnotherRelay,
+  passInTheClear,
+  RIG_KEY_FILE,
+  rigLine,
+  storeRigKey,
+} from "../watch/secrets.ts";
 import {
   isFresh,
   lockHolder,
@@ -255,15 +261,34 @@ function show(
   io.stdout(`The exact bytes, as they are now:\n${shown.body}\n\n`);
 }
 
-/** Asks for the rig's key where the home has none, and stores it. */
-async function keepKey(io: WatchIo, home: string, relay: string): Promise<void> {
+/** Whether the home has a key file, of whatever kind. */
+function hasKeyFile(home: string): boolean {
   try {
     lstatSync(join(home, RIG_KEY_FILE));
-    return;
+    return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return false;
   }
-  const key = await io.readSecret?.("Rig key, as the relay's `add` showed it: ", io.signal);
+}
+
+/**
+ * Asks for the rig's key where the home has none for this relay, and stores it. One that was given
+ * for another relay stays as it is until a new one has come.
+ */
+async function keepKey(io: WatchIo, home: string, relay: string): Promise<void> {
+  // The preview has refused every address that is none.
+  const address = relayAddress(relay) as RelayAddress;
+  const replace = hasKeyFile(home);
+  if (replace) {
+    const why = keyOfAnotherRelay(home, address);
+    if (why === undefined) return;
+    io.stderr(`The stored rig key ${why}: give the line for this relay, which takes its place.\n`);
+  }
+  const key = await io.readSecret?.(
+    `Rig key for ${relay}, as the relay's \`add\` showed it: `,
+    io.signal,
+  );
   if (key === undefined || key === "") {
     fail("no rig key came, so nothing was sent", EXIT.auth);
   }
@@ -271,10 +296,10 @@ async function keepKey(io: WatchIo, home: string, relay: string): Promise<void> 
   // Turned off while it asked: the next one asks for its own.
   if (lockHolder(home) !== process.pid) throw new DOMException("Turned off", "AbortError");
   const line = (key as string).trim();
-  if (rigLine(line)?.pass !== undefined && relayAddress(relay)?.tls !== true) {
+  if (rigLine(line)?.pass !== undefined && !address.tls) {
     throw passInTheClear("give the rig key alone");
   }
-  storeRigKey(home, line);
+  storeRigKey(home, line, address, { replace });
 }
 
 /** The publisher's lock. One whose state is no longer renewed is not alive, whatever its number. */

@@ -15,12 +15,14 @@ import {
 import { join } from "node:path";
 import { loadOrCreateToken } from "@taskville/engine/src/auth/token-file.ts";
 import { privateFilesProblem } from "@taskville/engine/src/config/private-files.ts";
+import { replaceFile } from "@taskville/engine/src/config/replace-file.ts";
 import { CliError, EXIT } from "../errors.ts";
+import { type RelayAddress, relayAddress } from "./address.ts";
 
 /**
  * The rig's key, made at the relay (`relay add`). It can write this rig's state there. For a
  * hosted relay the line holds the key and then the pass for machines that the edge in front of it
- * asks for.
+ * asks for. The file's second line is the relay they were given for.
  */
 export const RIG_KEY_FILE = "watch-key";
 /** Made here and nowhere else. It goes into the hashed IDs and is never sent. */
@@ -57,21 +59,29 @@ function requirePrivateFiles(platform: string | undefined): void {
   if (problem !== undefined) throw refused(problem);
 }
 
-export function storeRigKey(home: string, line: string, platform?: string): void {
+/** Keeps the line with the relay it is for. `replace` puts it in another relay's place. */
+export function storeRigKey(
+  home: string,
+  line: string,
+  to: RelayAddress,
+  { replace = false, platform }: { replace?: boolean; platform?: string } = {},
+): void {
   requirePrivateFiles(platform);
   if (rigLine(line) === undefined) {
     throw refused(
       `Not a rig key: it is not what ${RIG_KEY_FILE} takes (tvw_ and 43 characters, alone or followed by a comma, the pass's client ID, a comma and its secret)`,
     );
   }
-  // A new file, linked into place whole, and only where there is nothing: not over an older key,
-  // and not through a link.
+  // A new file, put in place whole. Unless told to replace, only where there is nothing: not over
+  // an older key, and not through a link.
   const path = join(home, RIG_KEY_FILE);
   const temp = `${path}.${process.pid}.tmp`;
   rmSync(temp, { force: true });
-  writeFileSync(temp, `${line}\n`, { mode: 0o600, flag: "wx" });
+  writeFileSync(temp, `${line}\n${to.url}\n`, { mode: 0o600, flag: "wx" });
   try {
-    linkSync(temp, path);
+    // A rename replaces what is at the path, a link too, and follows none.
+    if (replace) replaceFile(temp, path);
+    else linkSync(temp, path);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     throw refused(`There is already a file at ${path}, so no key was stored`);
@@ -109,18 +119,62 @@ function readKeyFile(path: string, platform: string | undefined): string {
       const mode = (stats.mode & 0o777).toString(8).padStart(3, "0");
       throw refused(`The key file ${path} has mode ${mode}; run: chmod 600 ${path}`);
     }
-    return readFileSync(fd, "utf8").trim();
+    return readFileSync(fd, "utf8");
   } finally {
     closeSync(fd);
   }
 }
 
-/** The stored line, checked: `rigLine` takes it apart. */
-export function readRigKey(home: string, platform?: string): string {
+/** The stored line and the relay it is for, both checked. An older file names no relay. */
+function readStored(home: string, platform: string | undefined) {
   const path = join(home, RIG_KEY_FILE);
-  const line = readKeyFile(path, platform);
+  const text = readKeyFile(path, platform).replace(/\n$/, "");
+  const [line = "", address, ...more] = text.split("\n");
   if (rigLine(line) === undefined) throw refused(`The key file ${path} does not hold a rig key`);
-  return line;
+  // A second line that cannot be read is not taken for none: none would count on this computer.
+  if (more.length > 0 || (address !== undefined && relayAddress(address)?.url !== address)) {
+    throw refused(
+      `The key file ${path} does not say which relay its key is for: remove it and give the line again`,
+    );
+  }
+  return { line, address };
+}
+
+/** Why the stored key is not sent to `to`, or undefined where it was given for that relay. */
+function notFor(stored: { address: string | undefined }, to: RelayAddress): string | undefined {
+  const { address } = stored;
+  if (address === undefined) {
+    return to.tls
+      ? `was kept without an address, which counts for a relay on this computer only, so it is not sent to ${to.url}`
+      : undefined;
+  }
+  return address === to.url
+    ? undefined
+    : `was given for ${address}, so it is not sent to ${to.url}`;
+}
+
+/** As `notFor`, of the key file in the home. */
+export function keyOfAnotherRelay(
+  home: string,
+  to: RelayAddress,
+  platform?: string,
+): string | undefined {
+  return notFor(readStored(home, platform), to);
+}
+
+/**
+ * The stored line for this relay, checked: `rigLine` takes it apart. One given for another relay
+ * is refused here, before anything connects.
+ */
+export function readRigKey(home: string, to: RelayAddress, platform?: string): string {
+  const stored = readStored(home, platform);
+  const why = notFor(stored, to);
+  if (why !== undefined) {
+    throw refused(
+      `The rig key in ${join(home, RIG_KEY_FILE)} ${why}. To give the line for that relay, run \`taskville watch on --relay ${to.url}\``,
+    );
+  }
+  return stored.line;
 }
 
 /** At least 32 random bytes, made the first time it is asked for. */

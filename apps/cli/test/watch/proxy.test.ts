@@ -55,7 +55,7 @@ describe("with a proxy named in the environment", { timeout: 90_000 }, () => {
     const relay = away ?? (await testRelay());
     cleanup.push(() => relay.close());
     const caught = await proxy();
-    putKey(engine.home, rigKey());
+    putKey(engine.home, rigKey(), away?.url);
 
     const proxied = Object.fromEntries(
       ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"].flatMap((name) => [

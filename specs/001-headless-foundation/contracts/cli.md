@@ -121,8 +121,17 @@ question, or before it, prints "Nothing is shared." and exits 130.
 
 The rig's key, made at the relay by `relay add`, is never an argument or an environment variable.
 Where `<home>/watch-key` is missing, `watch on` asks for it without showing it, or reads one line
-of standard input where that is no terminal (with `--yes`), and stores it with mode 0600, only
-where there is no such file. To use another key, remove the file.
+of standard input where that is no terminal (with `--yes`), and stores it with mode 0600. The
+question names the relay it will be kept for. To use another key with the same relay, remove the
+file.
+
+The key and the pass belong to that relay. Its address is the second line of `<home>/watch-key`,
+in its one spelling (above). Every start of the publisher reads it, also with `--yes`, and refuses
+another address before anything connects, naming both. `watch on` then says so in one sentence and
+asks for the line of the new relay, which takes the old one's place; where none comes, the file
+stays as it was and nothing is sent. A file without a second line, as older versions wrote it,
+counts for a relay on this computer only. A file whose second line cannot be read is refused.
+`watch off` leaves the file.
 
 The line is the key alone (`tvw_` and 43 characters), or the key and a pass for machines (a
 Cloudflare Access service token) in one: `tvw_<43>,<client id>,<client secret>`, where the ID is

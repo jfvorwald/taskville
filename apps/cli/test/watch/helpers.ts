@@ -24,8 +24,10 @@ export function machinePass() {
   return { id, secret: randomBytes(32).toString("hex") };
 }
 
-export function putKey(home: string, key: string): void {
-  writeFileSync(join(home, "watch-key"), `${key}\n`, { mode: 0o600 });
+/** The key file, with the relay it was given for where that is said. */
+export function putKey(home: string, key: string, address?: string): void {
+  const lines = address === undefined ? key : `${key}\n${address}`;
+  writeFileSync(join(home, "watch-key"), `${lines}\n`, { mode: 0o600 });
 }
 
 /** `serve` on a free port, taking another where something else got there first. */

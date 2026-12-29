@@ -253,7 +253,7 @@ describe("the publisher and a relay elsewhere", { timeout: 90_000 }, () => {
     const relay = await tlsRelay();
     cleanup.push(() => relay.close());
     const rigsKey = rigKey();
-    putKey(engine.home, rigsKey);
+    putKey(engine.home, rigsKey, relay.url);
     let looks = 0;
     const publish = (options: Partial<PublisherOptions> = {}) => {
       const publisher = start({
@@ -292,6 +292,7 @@ describe("the publisher and a relay elsewhere", { timeout: 90_000 }, () => {
     const run = await rig();
     const near = await testRelay();
     cleanup.push(() => near.close());
+    putKey(run.engine.home, run.key, near.url);
     run.publish({ relay: near.url, trust: undefined });
     await vi.waitFor(() => expect(near.states().length).toBeGreaterThan(0), WAIT);
     const from = near.states().length;
@@ -307,7 +308,7 @@ describe("the publisher and a relay elsewhere", { timeout: 90_000 }, () => {
     async (status, headers) => {
       const run = await rig();
       const front = machinePass();
-      putKey(run.engine.home, `${run.key},${front.id},${front.secret}`);
+      putKey(run.engine.home, `${run.key},${front.id},${front.secret}`, run.relay.url);
       run.relay.reply(() => ({ status, headers }));
       const logged: string[] = [];
       const publisher = run.publish({ log: (code) => logged.push(code) });
@@ -330,6 +331,45 @@ describe("the publisher and a relay elsewhere", { timeout: 90_000 }, () => {
     const publisher = run.publish();
     await vi.waitFor(() => expect(publisher.status().state).toBe("bad_key"), WAIT);
     expect(publisher.status().problems).toEqual(["bad_key"]);
+  });
+
+  it("sends neither key nor pass to another relay than the one they were given for", async () => {
+    const run = await rig();
+    const front = machinePass();
+    putKey(run.engine.home, `${run.key},${front.id},${front.secret}`, run.relay.url);
+    const first = run.publish();
+    await vi.waitFor(() => expect(run.relay.states().length).toBeGreaterThan(0), WAIT);
+    await first.stop();
+    // Another relay whose certificate is good: only the address stands in the way.
+    const ca = authority();
+    const second = await listener(ca.issue(RELAY_NAME));
+    let said = "";
+    try {
+      run.publish({ relay: second.url, trust: { ca: ca.cert, lookup: toThisComputer } });
+    } catch (error) {
+      said = `${(error as Error).message}\n${(error as Error).stack}`;
+    }
+    expect(said).toContain(`was given for ${run.relay.url}, so it is not sent to ${second.url}.`);
+    expect(said).not.toContain(run.key);
+    expect(said).not.toContain(front.secret);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect([second.seen.connections, second.seen.bytes]).toEqual([0, ""]);
+  });
+
+  it.each([
+    ["another name", "https://other.taskville.test:PORT"],
+    ["another port", `https://${RELAY_NAME}:1`],
+    ["this computer", "http://127.0.0.1:PORT"],
+    ["no relay at all, as an older file", undefined],
+  ])("does not connect with a key that was given for %s", async (_name, given) => {
+    const run = await rig();
+    const server = await listener(authority().issue(RELAY_NAME));
+    putKey(run.engine.home, run.key, given?.replace("PORT", String(server.port)));
+    expect(() => run.publish({ relay: server.url, trust: { lookup: toThisComputer } })).toThrow(
+      `so it is not sent to ${server.url}.`,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(server.seen.connections).toBe(0);
   });
 
   it("does not start with a pass for a relay on this computer, and says why", async () => {
@@ -356,7 +396,7 @@ describe("the publisher and a relay elsewhere", { timeout: 90_000 }, () => {
     const front = machinePass();
     // The relay gets the state and drops the connection over it.
     run.relay.reply(() => "cut");
-    putKey(run.engine.home, `${run.key},${front.id},${front.secret}`);
+    putKey(run.engine.home, `${run.key},${front.id},${front.secret}`, run.relay.url);
     const publisher = run.publish();
     await vi.waitFor(
       () => expect(publisher.status().problems).toContain("relay_unconfirmed"),
@@ -379,6 +419,7 @@ describe("the publisher and a relay elsewhere", { timeout: 90_000 }, () => {
   it("sends nothing to a relay whose certificate is not good, and says that", async () => {
     const run = await rig();
     const server = await listener(authority().issue(RELAY_NAME));
+    putKey(run.engine.home, run.key, server.url);
     const publisher = run.publish({ relay: server.url, trust: { lookup: toThisComputer } });
     await vi.waitFor(
       () => expect(publisher.status().problems).toContain("relay_unreachable"),
