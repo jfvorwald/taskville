@@ -20,6 +20,12 @@ Entry format:
 
 ## Entries
 
+### L-346. A wait that runs out has to say which processes still live
+- **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #779 · **Recorded by** lead
+- **What happened** Twice in some hundred runs the desktop app stood at "Starting Taskville" for good. The page "gave no answer", which I read as a page that hangs, and looked for a wait without a limit. A longer repeat that also printed each window's process showed that there was none: it had died, and the app had never asked to be told.
+- **Lesson** An app of several processes has to handle the death of each. A test's report on a wait that ran out names the processes that still live, not only what the window last showed.
+- **Action** The app opens the window again when its process dies, tested by killing it at each moment that matters (#779).
+
 ### L-345. A stand-in cannot say what the real program does with its path
 - **Date** 2026-12-29 · **Milestone** M13 · **Ticket** #718 · **Recorded by** lead
 - **What happened** On Ubuntu the packed app asked for two `sudo` commands, and then still did not start where its folder's path had a space: Chromium takes the path of its sandbox helper apart at spaces. The start script's tests had used such folders all along, with a stand-in for the app. The proof on GitHub's Ubuntu found it once it worked in such a folder.

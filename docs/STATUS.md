@@ -105,21 +105,28 @@ The checks run on GitHub again. [#741](https://github.com/jfvorwald/taskville/pu
 
 [#795](https://github.com/jfvorwald/taskville/pull/795) merged [M13.07](tasks/M13.07.md) at 6e0498d7, and #785 with it: the desktop app and its tests run on Windows in the checks of every pull request. The app asks its own engine to stop on a port that nobody else holds, and says in its window why it refuses a home. On GitHub's Windows machine 98 tests passed and 5 were skipped. No person has started, paired, watched and answered with it on Windows yet.
 
+[#805](https://github.com/jfvorwald/taskville/pull/805) merged twelve tickets at 5df91357, proven together by one run of all 19 checks, because GitHub's Mac machines are scarce:
+
+- [M13.12](tasks/M13.12.md): `taskville watch on --keep` works on Windows, as one task of the person's own account at their logon. It ran in the real Task Scheduler of GitHub's Windows machine; nobody has logged on to or restarted a computer with it yet.
+- [M11.58](tasks/M11.58.md): a request that was open when the engine restarted is kept as "Possibly needs you" and sends the reader to the terminal. Before, it vanished while the agent still waited.
+- [M11.57](tasks/M11.57.md): the commands say what is so, and name a next step that works.
+- [M11.56](tasks/M11.56.md): installing the hooks keeps the rest of the settings file, and its backup.
+- [M11.60](tasks/M11.60.md): the only project counts as the sole project, so its Codex requests can be answered in Taskville.
+- [M11.59](tasks/M11.59.md): the request card keeps what you type, names what is asked, and says after an answer only what is recorded. The city marks the request that the panel shows.
+- [M13.15](tasks/M13.15.md): on a Mac, a file that an access list opens to another account is refused, with the command that mends it.
+- [M11.61](https://github.com/jfvorwald/taskville/issues/802), [M11.62](tasks/M11.62.md) and [M13.19](tasks/M13.19.md): a test that failed at dusk, a sign that flashed in History, and which Macs check what.
+- [M12.13](tasks/M12.13.md) and [M13.18](tasks/M13.18.md): two repairs of the tests on slow computers.
+
 Being built or reviewed, and not merged yet:
 
 | Branch | What it is | Left before a merge |
 | --- | --- | --- |
-| `m11/install-keeps` ([#787](https://github.com/jfvorwald/taskville/issues/787)) | Installing the hooks keeps the rest of the settings file and its backup | Its checks on GitHub |
-| `m11/sole-project` ([#792](https://github.com/jfvorwald/taskville/pull/792), #791) | A Codex request can be answered in Taskville where there is only one project | Its checks on GitHub |
-| `m11/command-words` ([#788](https://github.com/jfvorwald/taskville/issues/788)) | The commands say what is so, and name a next step that works | Its review |
-| `m11/request-truth` ([#789](https://github.com/jfvorwald/taskville/issues/789)), `m11/card-words` ([#790](https://github.com/jfvorwald/taskville/issues/790)) | A request says truly whether it still waits; the card keeps what you type and names what is asked | Being built |
-| `m11/readme` ([#786](https://github.com/jfvorwald/taskville/issues/786)) | The README, the guide and the pictures | The last pictures |
-| `m12/leftovers` ([#796](https://github.com/jfvorwald/taskville/pull/796), #793) | The rehearsal's checks leave no folder behind on a slow computer | Its checks on GitHub |
-| `m13/windows-build` ([#718](https://github.com/jfvorwald/taskville/issues/718)) | A test build of the app for Windows, and the one command to try it | Being built |
-| `m13/mac-lists` ([#773](https://github.com/jfvorwald/taskville/issues/773)) | On a Mac an access list can open a file to another account, and Taskville does not see it. To be done before any release | Being built |
-| `m13/keep-windows` ([#759](https://github.com/jfvorwald/taskville/issues/759)) | Sharing comes back by itself on Windows too | Its review |
+| `m11/readme` ([#786](https://github.com/jfvorwald/taskville/issues/786)) | The README, the guide and the pictures | GitHub's checks, which also prove the three below |
+| `m13/windows-build` ([#718](https://github.com/jfvorwald/taskville/issues/718)) | A test build of the app for Windows, and the one command to try it | GitHub's checks |
+| `m13/connect-line` ([#809](https://github.com/jfvorwald/taskville/issues/809)) | The app shows the line that starts Claude Code so that it can answer | GitHub's checks |
+| `m13/page-gone` ([#779](https://github.com/jfvorwald/taskville/issues/779)) | The app opens its window again when the process that draws it has died | The last review |
 
-Small and open: [#729](https://github.com/jfvorwald/taskville/issues/729), a fault of Node 26.8.2 that fails one random test now and then; [#779](https://github.com/jfvorwald/taskville/issues/779), the app once showed no city after it had started its engine, not explained and not seen again. [#754](https://github.com/jfvorwald/taskville/issues/754), long folder names on Windows, is closed as not planned: the change would have let more secrets through and helped few names. Three pull requests from outside (#760, #761, #762) wait for the owner's word, since the repository has no license yet.
+Small and open: [#729](https://github.com/jfvorwald/taskville/issues/729), a fault of Node 26.8.2 that fails one random test now and then. [#754](https://github.com/jfvorwald/taskville/issues/754), long folder names on Windows, is closed as not planned: the change would have let more secrets through and helped few names. Three pull requests from outside (#760, #761, #762) wait for the owner's word, since the repository has no license yet.
 
 Next: the test version of the live view (#736), which waits for the owner's key; the proof of the app per system and the paper for [G11](https://github.com/jfvorwald/taskville/issues/568). Next stops for the owner: the second yes for the live view, and G11 before anything is published.
 
