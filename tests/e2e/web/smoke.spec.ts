@@ -1,3 +1,9 @@
+import {
+  CITY_CAMERA,
+  CITY_LAYOUT,
+  fitZoom,
+  projectToScreen,
+} from "../../../apps/web/src/city/layout/index.ts";
 import { type BrowserContext, expect, type Locator, type Page, test } from "./playwright.ts";
 import { CORE, PORT, runDemo, webCodes } from "./support.ts";
 
@@ -5,8 +11,8 @@ import { CORE, PORT, runDemo, webCodes } from "./support.ts";
 // It is mostly a regression suite over the integrated M3 work. One paired page is shared (the
 // pairing code is single use), after the seeded demo has put its six agents in the engine.
 //
-// Needs the test-hook build only for the engine's code list; it uses no URL hooks. Run it with
-// the commands in README.md.
+// Needs the test-hook build, for one read-only URL hook: where each robot stands, by which the
+// city is clicked. Run it with the commands in README.md.
 
 test.describe.configure({ mode: "serial" });
 
@@ -23,7 +29,7 @@ test.beforeAll(async ({ browser }) => {
   context = await browser.newContext({ baseURL: `http://127.0.0.1:${PORT}` });
   page = await context.newPage();
   page.on("pageerror", (error) => pageErrors.push(error.message));
-  await page.goto(`/#pair=${web}`);
+  await page.goto(`/?debug=movement#pair=${web}`);
   await expect(page.getByTestId("scene-root")).toBeVisible({ timeout: 20_000 });
 
   // Thirty simulated minutes at 120x (about 15 s): six demo agents exist in the engine.
@@ -85,8 +91,8 @@ test("the demo city renders with its six agents", async () => {
 
 test("the list selection reaches the city controls", async () => {
   // The 3D scene's selection marker (a ring on the ground) has no DOM or attribute outside the
-  // test-hook build, and this suite uses no URL hooks, so the observable city side is the camera
-  // controls' selection and the label of the same agent.
+  // test-hook build, and the one hook this suite uses does not give it, so the observable city side
+  // is the camera controls' selection and the label of the same agent.
   await expect(controls).toHaveAttribute("data-selected-id", "");
   for (const name of ["Cyd", "Fay"]) {
     const row = named(items, name);
@@ -101,14 +107,30 @@ test("the list selection reaches the city controls", async () => {
   }
 });
 
-/** Where a card's line ends, once the camera has finished moving aside for the list. */
-const lineEnd = async (id: string) => {
+/** Half the list drawer's width: how far the city stands to the right while it is open
+ *  (`ASIDE` in `CityCamera.tsx`). */
+const ASIDE = 160;
+
+/**
+ * Where `id`'s robot stands on the screen, once it has stopped: its feet, from its place in the
+ * world seen through the city's camera, and how large it is drawn beside a 1440 by 900 window.
+ */
+const robotFeet = async (id: string) => {
   const read = () =>
-    page.locator(`[data-testid="miniature-line"][data-for="${id}"]`).evaluate((line) => {
-      const origin = line.closest("svg")?.getBoundingClientRect();
-      const { x, y } = (line as SVGElement).dataset;
-      return { x: (origin?.left ?? 0) + Number(x), y: (origin?.top ?? 0) + Number(y) };
-    });
+    page.evaluate((id) => {
+      const hook = window as unknown as {
+        __taskvilleMovement(): { id: string; x: number; z: number }[];
+      };
+      const at = hook.__taskvilleMovement().find((a) => a.id === id);
+      const city = (document.querySelector("canvas") as HTMLCanvasElement).getBoundingClientRect();
+      return at === undefined
+        ? undefined
+        : {
+            x: at.x,
+            z: at.z,
+            view: { left: city.left, top: city.top, width: city.width, height: city.height },
+          };
+    }, id);
   let at = await read();
   await expect(async () => {
     const before = at;
@@ -116,13 +138,20 @@ const lineEnd = async (id: string) => {
     at = await read();
     expect(at).toEqual(before);
   }).toPass({ timeout: 10_000 });
-  return at;
+  if (at === undefined) throw new Error(`the city has no robot for ${id}`);
+  const zoom = fitZoom(at.view, CITY_CAMERA, CITY_LAYOUT);
+  const feet = projectToScreen({ x: at.x, y: 0, z: at.z }, zoom, at.view, CITY_CAMERA);
+  return {
+    x: at.view.left + feet.x + ASIDE,
+    y: at.view.top + feet.y,
+    scale: zoom / fitZoom({ width: 1440, height: 900 }, CITY_CAMERA, CITY_LAYOUT),
+  };
 };
 
 test("clicking an agent in the city selects it, and the list follows", async () => {
-  // No URL hooks: each card's line ends on its own figure, and neither the line nor the city
-  // around the figure takes the click from the canvas. Wait until the agent is not travelling
-  // (stuck is a standing state). Under 1190 by 705 the city carries no names (M11.18).
+  // A card need not have a line to its figure (none when it stands beside it), so the robot is
+  // found by where the movement hook says it stands. Wait until the agent is not travelling (stuck
+  // is a standing state). Under 1190 by 705 the city carries no names (M11.18).
   await clearSelection();
   const stillStates = /^(working|waiting|idle|stuck)$/;
   // Ada and Brook stand in the open; Dee and Eli sit behind buildings in the default view.
@@ -132,11 +161,18 @@ test("clicking an agent in the city selects it, and the list follows", async () 
     const id = (await label.getAttribute("data-agent-id")) ?? "";
     expect(id, `an id on the ${name} label`).not.toBe("");
 
-    // Try a few points about the line's end until one hits the agent.
+    // Try a few points of the robot's body until one hits it.
     let hit = false;
-    for (const down of [-10, -22, 0, 10]) {
-      const at = await lineEnd(id);
-      await page.mouse.click(at.x, at.y + down);
+    for (const up of [35, 55, 20]) {
+      const feet = await robotFeet(id);
+      const [x, y] = [feet.x, feet.y - up * feet.scale];
+      // Only where the city itself is on top: a click on a card selects its agent as well.
+      const top = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName, [
+        x,
+        y,
+      ] as const);
+      if (top !== "CANVAS") continue;
+      await page.mouse.click(x, y);
       if ((await controls.getAttribute("data-selected-id")) === id) {
         hit = true;
         break;

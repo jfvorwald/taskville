@@ -1,11 +1,9 @@
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { run } from "../../../apps/cli/src/main.ts";
+import { CODES_FILE } from "../../../apps/web/e2e/codes.ts";
 
-/** Where apps/web/e2e/engine.ts writes the one-time pairing codes and its throwaway home. */
-export const CODES_FILE = fileURLToPath(
-  new URL("../../../apps/web/test-results/pairing-codes.json", import.meta.url),
-);
+/** The engine's file of one-time pairing codes and its throwaway home. */
+export { CODES_FILE };
 
 export const PORT = Number(process.env.E2E_PORT ?? 4886);
 
